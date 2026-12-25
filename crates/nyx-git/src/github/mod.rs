@@ -135,8 +135,7 @@ impl GitHub {
     /// [`Error::NotFound`] when no remote is on one.
     pub fn for_repo(repo: &Repo) -> Result<GitHub> {
         let out = repo.read().args(["config", "-z", "--get-regexp", r"^remote\..*\.(url|gh-resolved)$"]).output()?;
-        // `config --get-regexp` exits with 1 when nothing matches.
-        let remotes = locate::parse_remote_config(&out.stdout);
+        let remotes = locate::parse_remote_config(out.if_any()?.unwrap_or_default())?;
         let known = locate::gh_hosts();
         let picked = locate::pick_remote(&remotes, &|host, url| locate::github_host(host, url, &known, &locate::ssh_hostname)).map_err(|others| {
             Error::NotFound(if others.is_empty() {
@@ -244,7 +243,10 @@ impl GitHub {
         for name in GH_ENV.iter().chain(REPO_ENV) {
             cmd.env_remove(name);
         }
-        run_process(&mut cmd, inv.stdin, Some(timeout), max_stdout, Program::Gh)
+        let out = run_process(&mut cmd, inv.stdin, Some(timeout), max_stdout, Program::Gh)?;
+        // Diffs and logs: a part of one looks whole. Other answers are JSON,
+        // or the exit status tells.
+        if max_stdout.is_some() { out.unbroken() } else { Ok(out) }
     }
 
     /// Runs gh and returns stdout when it succeeded, else the classified

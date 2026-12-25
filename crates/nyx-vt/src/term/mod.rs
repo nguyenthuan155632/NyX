@@ -532,8 +532,7 @@ impl Terminal {
         if cols != old_cols && self.active == 0 && !compat {
             self.clear_prompt_for_redraw();
         }
-        for i in 0..2 {
-            let scr = &mut self.screens[i];
+        for (i, scr) in self.screens.iter_mut().enumerate() {
             let (cx, mut cy) = (scr.cursor.x.min(old_cols - 1), scr.cursor.y);
             let reflow = i == 0 && cols != old_cols;
             // Moves the saved cursor along with a height change that shifted

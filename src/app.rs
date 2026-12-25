@@ -17,6 +17,9 @@ mod running;
 mod saving;
 mod shortcuts;
 mod sidepanels;
+mod teardown;
+#[cfg(test)]
+mod teardown_tests;
 mod voice;
 mod web;
 mod webasks;
@@ -25,6 +28,8 @@ mod webevents;
 mod webkeys;
 mod webopening;
 mod win;
+#[cfg(test)]
+mod workspace_tests;
 
 use super::*;
 
@@ -295,10 +300,10 @@ impl ApplicationHandler<UserEvent> for App {
         self.save_session();
         if !self.config.restore_session {
             // Of the sessions before that was turned off.
-            self.stores.sweep_states(&Default::default());
+            self.clear_session();
         }
         self.end_downloads();
-        self.stores.save();
+        self.stores.save_now(webstores::WAITS);
         webview::chrome::quit();
     }
 

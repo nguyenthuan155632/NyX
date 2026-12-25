@@ -48,6 +48,22 @@ most it lists, for a few queries (ASCII and not), on all threads and on one:
 cargo test --release --bin nyx finder_speed -- --ignored --nocapture
 ```
 
+How `nyx web read --find` copes with the two kinds of page that once took it
+seconds: a line of marks that are never closed (up to 20,000), and one letter
+with a pile of accents (up to 60,000 pairs).
+
+```sh
+cargo test --release --bin nyx page_find_growth -- --ignored --nocapture
+```
+
+It prints the median of 21 searches for each of three sizes, each twice the
+one before, and how much longer each takes than the last. It fails when four
+times the page takes eight times as long or more, by the fastest search of
+each. A search that reads the page once takes about 4 times as long (20,000
+marks take 50 to 60 ms, 60,000 pairs 7 ms); one that goes back over the page
+for each mark or accent takes 16 times. The normal run counts the steps of the
+search instead of the time.
+
 A test that feeds 300 MiB of OSC 52 to the parser, to check that a
 clipboard string past its 256 MiB limit is dropped without being kept, is
 left out of the normal run for its memory; run it with:
@@ -167,6 +183,72 @@ file shown; RSS once settled; median of 3–5 runs, same machine)
 vim runs with `-u NONE` and syntax on, nvim with `--clean`, hx with an
 empty config. Measure again with
 `cargo bench -p nyx-edit --bench edit -- compare`.
+
+## Saving
+
+How long the window's thread is held up when NyX saves by itself, on made-up
+data in a temporary folder:
+
+```sh
+cargo test --release --bin nyx save_speed -- --ignored --nocapture
+```
+
+**What is saved when.** `about_to_wait` runs at every turn of the event loop
+and saves only what is due. The web history is written whole 4 s after its
+first change (a page visited, or its title), so at most once in 4 s while
+pages come, and never when nothing changes. A thread writes it, from a copy;
+only clearing it and quitting wait for that. Bookmarks, downloads and site
+settings are written in the same call when they changed. The session is due
+1 s after the first change to a window, tab, pane or page. Then every window,
+shell and web view is asked where it is, and what differs is written. Both can
+come in one turn.
+
+**Budget.** 8.3 ms, a frame at 120 Hz, which the built-in display of a MacBook
+Pro shows. All the thread does for a frame has to fit in it, drawing too: a
+save that takes longer costs a frame of whatever moves, and holds up a key by
+as much.
+
+**Method.** Apple M4 Pro (Mac16,8, 12 cores, 24 GB), macOS 26.6.2, release
+profile. 200 samples in a row, and 100 with a rest of 25 ms before each, as a
+save mostly comes when the thread has slept: the processor has slowed down
+then. The thread has the priority of the window's. Each sample that writes is
+checked to have put a new file with the new content there. Milliseconds; each
+number is the middle one of three runs, which for the full history differ by
+up to 10 % at p50. "Before" is c8a1b9b, where the window's thread wrote the
+history itself.
+
+| | in a row: p50 | p95 | after a rest: p50 | p95 |
+|---|---|---|---|---|
+| **history of 200 pages, 41 KB**, as JSON | 0.04 | 0.05 | 0.12 | 0.15 |
+| copied, as for another thread | 0.01 | 0.03 | 0.04 | 0.05 |
+| the file replaced | 1.1 | 1.4 | 1.9 | 2.5 |
+| changed and saved, before | 1.2 | 1.6 | 2.0 | 2.6 |
+| **the same now: a copy, and a thread started** | 0.06 | 0.08 | 0.10 | 0.14 |
+| the same until it is on disk | 1.4 | 1.7 | 2.2 | 2.9 |
+| **history of 20,000 pages (the most), 4.2 MB**, as JSON | 2.1 | 2.3 | 5.9 | 9.2 |
+| copied, as for another thread | 0.4 | 0.6 | 2.4 | 2.6 |
+| the file replaced | 2.3 | 6.1 | 6.3 | 8.7 |
+| changed and saved, before | 4.4 | 7.0 | 10.4 | 14.0 |
+| **the same now: a copy, and a thread started** | 0.6 | 0.6 | 2.5 | 2.8 |
+| the same until it is on disk | 5.3 | 7.8 | 12.5 | 15.5 |
+| **session of 20 tabs, 6 KB**: its text, and the file replaced | 0.6 | 1.0 | 1.8 | 2.6 |
+| **state of one page, 64 KB**: the file replaced | 0.6 | 1.2 | 2.0 | 2.7 |
+
+Written by the window's thread, a full history took more than the frame after
+a rest, and half of it without one. Nearly all of that was the JSON and the
+file, which need no window; the copy for a thread that writes them takes a
+quarter of it or less. The rest of what is measured is well within the budget.
+
+**What this does not show.** On the window's thread as well, and not measured:
+asking each window for its frame, the kernel for the folder of each shell, and
+WebKit for the state of each page (`state_bytes`), of which up to 8 MB are
+kept. The files are not flushed to the disk (NyX does not ask for that either),
+so these are the times of the system's cache on a quiet machine: a busy or full
+disk takes longer. With 16 programs that never rest on the 12 cores, replacing
+the small file took 80 to 130 ms at p50 and 210 to 300 ms at p95, and the
+session and the states are still written by the window's thread. Longer
+addresses and titles than these (about 210 bytes a page) take more of
+everything.
 
 ---
 

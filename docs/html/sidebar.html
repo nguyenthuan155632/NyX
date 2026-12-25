@@ -160,7 +160,7 @@
 <tr><td><code>The name is too long</code></td><td>It has more than 255 bytes</td></tr>
 <tr><td><code>“x” already exists here</code></td><td>The folder has that name, also as a broken symlink or another hard link to the same file</td></tr>
 </table>
-<p>Errors of the disk show in the same place. Nothing is ever written over: a file is made only if it is new, and a rename uses the system call that fails when the target exists. Changing only the case or the Unicode form of a name works on volumes that ignore these.</p>
+<p>Errors of the disk show in the same place. Nothing is ever written over: a file is made only if it is new, and a rename uses the system call that fails when the target exists. On a volume without that call, such as an exFAT stick, NyX looks right before it renames. Changing only the case or the Unicode form of a name works on volumes that ignore these.</p>
 <h3>Special cases</h3>
 <ul>
 <li>A name that the ignore rules hide is made all the same. It is not shown, and a note says <code>“x” is hidden by .gitignore</code>.</li>

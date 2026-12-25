@@ -4,11 +4,11 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::error::{Error, Result};
 use crate::repo::Repo;
-use crate::run::{bytes_to_path, line};
+use crate::run::{broke_off, bytes_to_path, line, records};
 
 /// How a file changed. [`letter`](FileStatus::letter) gives the one-letter
 /// form shown in the panel.
@@ -243,21 +243,24 @@ fn change(path: &[u8], orig: Option<&[u8]>, status: FileStatus) -> FileChange {
 }
 
 /// Splits off the first `n` space-separated fields; the rest is the path,
-/// which may itself contain spaces.
-fn fields(record: &[u8], n: usize) -> Option<(Vec<&[u8]>, &[u8])> {
+/// which may itself contain spaces. An error when there is no path.
+fn fields(record: &[u8], n: usize) -> Result<(Vec<&[u8]>, &[u8])> {
     let mut out = Vec::with_capacity(n);
     let mut rest = record;
     for _ in 0..n {
-        let space = rest.iter().position(|&b| b == b' ')?;
+        let space = rest.iter().position(|&b| b == b' ').ok_or_else(broke_off)?;
         out.push(&rest[..space]);
         rest = &rest[space + 1..];
     }
-    Some((out, rest))
+    if rest.is_empty() { Err(broke_off()) } else { Ok((out, rest)) }
 }
 
 /// Parses `git status --porcelain=v2 -z --branch` output. Records git adds
-/// in later versions, and ignored files, are skipped.
-pub(crate) fn parse_porcelain(bytes: &[u8]) -> Porcelain {
+/// in later versions, and ignored files, are skipped. An error when any part
+/// is missing: a file that is not listed looks as if it had no change.
+pub(crate) fn parse_porcelain(bytes: &[u8]) -> Result<Porcelain> {
+    // Git says where HEAD is before all else, also when nothing changed.
+    let (mut has_oid, mut has_head) = (false, false);
     let mut oid: Option<String> = None;
     let mut branch: Option<String> = None;
     let mut upstream: Option<Upstream> = None;
@@ -266,7 +269,7 @@ pub(crate) fn parse_porcelain(bytes: &[u8]) -> Porcelain {
     let mut unstaged = Vec::new();
     let mut untracked = Vec::new();
 
-    let mut records = bytes.split(|&b| b == 0).filter(|r| !r.is_empty());
+    let mut records = records(bytes)?;
     while let Some(record) = records.next() {
         let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         if let Some(header) = record.strip_prefix(b"# ") {
@@ -274,6 +277,8 @@ pub(crate) fn parse_porcelain(bytes: &[u8]) -> Porcelain {
                 Some(i) => (&header[..i], &header[i + 1..]),
                 None => (header, &b""[..]),
             };
+            has_oid |= key == b"branch.oid";
+            has_head |= key == b"branch.head";
             match key {
                 b"branch.oid" if value != b"(initial)" => oid = Some(text(value)),
                 b"branch.head" if value != b"(detached)" => branch = Some(text(value)),
@@ -295,35 +300,34 @@ pub(crate) fn parse_porcelain(bytes: &[u8]) -> Porcelain {
             }
             continue;
         }
-        match record[0] {
+        match record.first().ok_or_else(broke_off)? {
             b'1' => {
                 // 1 XY sub mH mI mW hH hI path
-                if let Some((f, path)) = fields(record, 8) {
-                    push_ordinary(f[1], path, None, &mut staged, &mut unstaged);
-                }
+                let (f, path) = fields(record, 8)?;
+                push_ordinary(f[1], path, None, &mut staged, &mut unstaged)?;
             }
             b'2' => {
                 // 2 XY sub mH mI mW hH hI Xscore path NUL origPath
-                let orig = records.next();
-                if let Some((f, path)) = fields(record, 9) {
-                    push_ordinary(f[1], path, orig, &mut staged, &mut unstaged);
-                }
+                let (f, path) = fields(record, 9)?;
+                let orig = records.next().filter(|name| !name.is_empty()).ok_or_else(broke_off)?;
+                push_ordinary(f[1], path, Some(orig), &mut staged, &mut unstaged)?;
             }
             b'u' => {
                 // u XY sub m1 m2 m3 mW h1 h2 h3 path
-                if let Some((_, path)) = fields(record, 10) {
-                    unstaged.push(change(path, None, FileStatus::Unmerged));
-                }
+                let (_, path) = fields(record, 10)?;
+                unstaged.push(change(path, None, FileStatus::Unmerged));
             }
             b'?' => {
-                if let Some(path) = record.strip_prefix(b"? ") {
-                    untracked.push(change(path, None, FileStatus::Untracked));
-                }
+                let (_, path) = fields(record, 1)?;
+                untracked.push(change(path, None, FileStatus::Untracked));
             }
             _ => {}
         }
     }
 
+    if !has_oid || !has_head {
+        return Err(broke_off());
+    }
     if let Some(up) = upstream.as_mut() {
         // Git prints the upstream but no ahead/behind line when the
         // upstream branch no longer exists.
@@ -333,14 +337,11 @@ pub(crate) fn parse_porcelain(bytes: &[u8]) -> Porcelain {
         Some(name) => Head::Branch { name, sha: oid },
         None => Head::Detached { sha: oid.unwrap_or_default() },
     };
-    Porcelain { head, upstream, staged, unstaged, untracked }
+    Ok(Porcelain { head, upstream, staged, unstaged, untracked })
 }
 
-fn push_ordinary(xy: &[u8], path: &[u8], orig: Option<&[u8]>, staged: &mut Vec<FileChange>, unstaged: &mut Vec<FileChange>) {
-    let (x, y) = match xy {
-        [x, y] => (*x, *y),
-        _ => return,
-    };
+fn push_ordinary(xy: &[u8], path: &[u8], orig: Option<&[u8]>, staged: &mut Vec<FileChange>, unstaged: &mut Vec<FileChange>) -> Result<()> {
+    let &[x, y] = xy else { return Err(broke_off()) };
     if let Some(status) = FileStatus::from_letter(x) {
         staged.push(change(path, orig.filter(|_| matches!(status, FileStatus::Renamed | FileStatus::Copied)), status));
     }
@@ -349,6 +350,7 @@ fn push_ordinary(xy: &[u8], path: &[u8], orig: Option<&[u8]>, staged: &mut Vec<F
         let orig = if x == b'.' { orig } else { None };
         unstaged.push(change(path, orig.filter(|_| matches!(status, FileStatus::Renamed | FileStatus::Copied)), status));
     }
+    Ok(())
 }
 
 /// One `--numstat` record: counts (`None` for binary) and the new path.
@@ -361,36 +363,32 @@ pub(crate) struct Numstat {
 
 /// Parses `--numstat -z` output: `added TAB removed TAB path NUL`, or for a
 /// rename `added TAB removed TAB NUL old NUL new NUL`; binary files have `-`
-/// for both counts.
-pub(crate) fn parse_numstat(bytes: &[u8]) -> Vec<Numstat> {
+/// for both counts. An error when any part is missing.
+pub(crate) fn parse_numstat(bytes: &[u8]) -> Result<Vec<Numstat>> {
     let mut out = Vec::new();
-    let mut records = bytes.split(|&b| b == 0);
+    let mut records = records(bytes)?;
     while let Some(record) = records.next() {
-        if let Some(n) = numstat_record(record, &mut records) {
-            out.push(n);
-        }
+        out.push(numstat_record(record, &mut records)?);
     }
-    out
+    Ok(out)
 }
 
 /// One numstat record whose first part is `record`; takes the two extra
 /// path parts of a rename from `rest`.
-pub(crate) fn numstat_record<'a>(record: &'a [u8], rest: &mut impl Iterator<Item = &'a [u8]>) -> Option<Numstat> {
+pub(crate) fn numstat_record<'a>(record: &'a [u8], rest: &mut impl Iterator<Item = &'a [u8]>) -> Result<Numstat> {
     let mut parts = record.splitn(3, |&b| b == b'\t');
-    let added = parts.next()?;
-    let removed = parts.next()?;
-    let path = parts.next()?;
+    let (Some(added), Some(removed), Some(path)) = (parts.next(), parts.next(), parts.next()) else { return Err(broke_off()) };
     let count = |b: &[u8]| std::str::from_utf8(b).ok()?.parse::<u32>().ok();
     let lines = match (count(added), count(removed)) {
         (Some(added), Some(removed)) => Some(LineCounts { added, removed }),
         _ => None,
     };
     if path.is_empty() {
-        let old = rest.next()?;
-        let new = rest.next()?;
-        Some(Numstat { lines, path: bytes_to_path(new), orig_path: Some(bytes_to_path(old)) })
+        let mut name = || rest.next().filter(|name| !name.is_empty()).ok_or_else(broke_off);
+        let (old, new) = (name()?, name()?);
+        Ok(Numstat { lines, path: bytes_to_path(new), orig_path: Some(bytes_to_path(old)) })
     } else {
-        Some(Numstat { lines, path: bytes_to_path(path), orig_path: None })
+        Ok(Numstat { lines, path: bytes_to_path(path), orig_path: None })
     }
 }
 
@@ -430,22 +428,32 @@ fn operation(git_dir: &Path) -> Option<Operation> {
 pub(crate) const DIFF_OPTIONS: &[&str] =
     &["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--no-relative", "--find-renames", "--submodule=short"];
 
+/// The most bytes read of the list of changed files, and of each list of
+/// line counts: about a million files, untracked ones too.
+const MAX_STATUS: usize = 128 << 20;
+
+/// How long a lookup may hold up a status that does without it: the base
+/// branch, and whether there is a remote.
+pub(crate) const HINT_TIMEOUT: Duration = Duration::from_secs(10);
+
 impl Repo {
     /// The overview: HEAD, upstream with ahead/behind, base branch, last
     /// fetch time and the working tree in three groups with line counts.
-    /// The git calls behind it run in parallel.
+    /// The git calls behind it run in parallel. A list that is too long, late
+    /// or cut off is an error; only the base branch may be missing.
     pub fn status(&self) -> Result<Status> {
+        let read = || self.read_at_most(MAX_STATUS);
         let (porcelain, staged, unstaged, base) = std::thread::scope(|s| {
-            let staged = s.spawn(|| self.read().arg("diff").args(DIFF_OPTIONS).args(["--cached", "--numstat", "-z"]).run());
-            let unstaged = s.spawn(|| self.read().arg("diff").args(DIFF_OPTIONS).args(["--numstat", "-z"]).run());
-            let base = s.spawn(|| self.base_branch());
-            let porcelain = self.read().args(["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--find-renames"]).run();
+            let staged = s.spawn(|| read().arg("diff").args(DIFF_OPTIONS).args(["--cached", "--numstat", "-z"]).run());
+            let unstaged = s.spawn(|| read().arg("diff").args(DIFF_OPTIONS).args(["--numstat", "-z"]).run());
+            let base = s.spawn(|| self.base_branch(self.read_timeout.min(HINT_TIMEOUT)));
+            let porcelain = read().args(["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--find-renames"]).run();
             (porcelain, staged.join(), unstaged.join(), base.join())
         });
         let joined = |r: std::thread::Result<Result<Vec<u8>>>| r.unwrap_or_else(|_| Err(Error::Other("A git reader thread panicked".into())));
-        let mut p = parse_porcelain(&porcelain?);
-        join_counts(&mut p.staged, parse_numstat(&joined(staged)?));
-        join_counts(&mut p.unstaged, parse_numstat(&joined(unstaged)?));
+        let mut p = parse_porcelain(&porcelain?)?;
+        join_counts(&mut p.staged, parse_numstat(&joined(staged)?)?);
+        join_counts(&mut p.unstaged, parse_numstat(&joined(unstaged)?)?);
         let base = base.ok().and_then(Result::ok).flatten().map(|b| b.name);
         let last_fetch = std::fs::metadata(self.git_dir().join("FETCH_HEAD")).and_then(|m| m.modified()).ok();
         Ok(Status {
@@ -519,7 +527,7 @@ mod tests {
 u UU N... 100644 100644 100644 100644 a b c conflict.rs\0\
 ? docs/new file.md\0\
 ! target/x\0";
-        let st = parse_porcelain(out);
+        let st = parse_porcelain(out).unwrap();
         assert_eq!(st.head, Head::Branch { name: "feat/x".into(), sha: Some("1".repeat(40)) });
         assert_eq!(st.head.short_sha(), Some("1111111"));
         assert_eq!(st.upstream, Some(Upstream { name: "origin/feat/x".into(), ahead: 2, behind: 1, gone: false }));
@@ -535,22 +543,22 @@ u UU N... 100644 100644 100644 100644 a b c conflict.rs\0\
 
     #[test]
     fn porcelain_unborn_detached_and_gone() {
-        let st = parse_porcelain(b"# branch.oid (initial)\0# branch.head main\0");
+        let st = parse_porcelain(b"# branch.oid (initial)\0# branch.head main\0").unwrap();
         assert_eq!(st.head, Head::Branch { name: "main".into(), sha: None });
         assert_eq!(st.upstream, None);
 
-        let st = parse_porcelain(b"# branch.oid abcdef0123456789abcdef0123456789abcdef01\0# branch.head (detached)\0");
+        let st = parse_porcelain(b"# branch.oid abcdef0123456789abcdef0123456789abcdef01\0# branch.head (detached)\0").unwrap();
         assert_eq!(st.head, Head::Detached { sha: "abcdef0123456789abcdef0123456789abcdef01".into() });
         assert_eq!(st.head.short_sha(), Some("abcdef0"));
 
-        let st = parse_porcelain(b"# branch.oid abc\0# branch.head topic\0# branch.upstream origin/topic\0");
+        let st = parse_porcelain(b"# branch.oid abc\0# branch.head topic\0# branch.upstream origin/topic\0").unwrap();
         assert_eq!(st.upstream, Some(Upstream { name: "origin/topic".into(), ahead: 0, behind: 0, gone: true }));
     }
 
     #[test]
     fn porcelain_keeps_odd_names_exact() {
         use std::os::unix::ffi::OsStrExt;
-        let st = parse_porcelain(b"# branch.oid (initial)\0# branch.head main\0? line\nbreak\0? bad\xff name\0? \"quoted\"\0");
+        let st = parse_porcelain(b"# branch.oid (initial)\0# branch.head main\0? line\nbreak\0? bad\xff name\0? \"quoted\"\0").unwrap();
         let names: Vec<&[u8]> = st.untracked.iter().map(|f| f.path.as_os_str().as_bytes()).collect();
         assert_eq!(names, [&b"line\nbreak"[..], b"bad\xff name", b"\"quoted\""]);
         assert_eq!(st.untracked[1].display_path(), "bad\u{FFFD} name");
@@ -562,20 +570,20 @@ u UU N... 100644 100644 100644 100644 a b c conflict.rs\0\
         let rename = b"1\t2\t\0old name.rs\0new name.rs\0";
         let all = [out, rename].concat();
         assert_eq!(
-            parse_numstat(&all),
+            parse_numstat(&all).unwrap(),
             [
                 Numstat { lines: Some(LineCounts { added: 38, removed: 6 }), path: p("src/rank.rs"), orig_path: None },
                 Numstat { lines: None, path: p("image.png"), orig_path: None },
                 Numstat { lines: Some(LineCounts { added: 1, removed: 2 }), path: p("new name.rs"), orig_path: Some(p("old name.rs")) },
             ]
         );
-        assert_eq!(parse_numstat(b""), []);
+        assert_eq!(parse_numstat(b""), Ok(Vec::new()));
     }
 
     #[test]
     fn counts_join_by_new_path() {
         let mut files = vec![change(b"a.rs", None, FileStatus::Modified), change(b"b.png", None, FileStatus::Added), change(b"c", None, FileStatus::Modified)];
-        join_counts(&mut files, parse_numstat(b"3\t1\ta.rs\0-\t-\tb.png\0"));
+        join_counts(&mut files, parse_numstat(b"3\t1\ta.rs\0-\t-\tb.png\0").unwrap());
         assert_eq!(files[0].lines, Some(LineCounts { added: 3, removed: 1 }));
         assert!(!files[0].binary);
         assert_eq!(files[1].lines, None);

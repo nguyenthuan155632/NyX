@@ -1,13 +1,16 @@
 //! Runs the crate against real repositories built with git in temporary
 //! folders. Git's global and system configuration are switched off, so the
-//! user's settings (signing, hooks, default branch) cannot change results.
+//! user's settings (signing, hooks, default branch) cannot change results. Each
+//! test has a program of its own for that (see `apart`).
+
+mod apart;
 
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Once;
 use std::time::{Duration, Instant};
 
+use apart::is_apart;
 use nyx_git::{
     DiffLimits, Error, FileStatus, Graph, Group, Head, LineKind, LogQuery, LogScope, Operation, PushMode, PushTarget, RefKind, Repo, Upstream,
 };
@@ -16,11 +19,15 @@ use nyx_git::{
 const T0: i64 = 1_700_000_000;
 const DAY: i64 = 86_400;
 
-fn setup() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
+/// Every test begins with `if apart() { return; }`.
+fn apart() -> bool {
+    apart::apart(|| {
         let ceiling = std::env::temp_dir().canonicalize().unwrap();
-        let vars: [(&str, String); 12] = [
+        // The default global ignore and attributes files live under these; a
+        // user's `*.png` ignore rule must not reach the tests.
+        let home = ceiling.join(format!("nyx-git-home-{}", std::process::id()));
+        let date = format!("@{T0} +0000");
+        vec![
             ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
             ("GIT_CONFIG_NOSYSTEM", "1".into()),
             ("GIT_CONFIG_COUNT", "5".into()),
@@ -32,25 +39,15 @@ fn setup() {
             ("GIT_CONFIG_VALUE_2", "false".into()),
             ("GIT_CONFIG_KEY_3", "init.defaultBranch".into()),
             ("GIT_CONFIG_VALUE_3", "main".into()),
-            ("GIT_CEILING_DIRECTORIES", ceiling.to_string_lossy().into_owned()),
-        ];
-        // SAFETY: every test calls setup() before anything else, and Once
-        // holds the others back until the variables are set.
-        unsafe {
-            for (k, v) in vars {
-                std::env::set_var(k, v);
-            }
-            std::env::set_var("GIT_CONFIG_KEY_4", "tag.gpgsign");
-            std::env::set_var("GIT_CONFIG_VALUE_4", "false");
-            // The default global ignore and attributes files live under
-            // these; a user's `*.png` ignore rule must not reach the tests.
-            let home = ceiling.join(format!("nyx-git-home-{}", std::process::id()));
-            std::env::set_var("HOME", &home);
-            std::env::set_var("XDG_CONFIG_HOME", home.join(".config"));
-            std::env::set_var("GIT_AUTHOR_DATE", format!("@{T0} +0000"));
-            std::env::set_var("GIT_COMMITTER_DATE", format!("@{T0} +0000"));
-        }
-    });
+            ("GIT_CONFIG_KEY_4", "tag.gpgsign".into()),
+            ("GIT_CONFIG_VALUE_4", "false".into()),
+            ("GIT_CEILING_DIRECTORIES", ceiling.into()),
+            ("XDG_CONFIG_HOME", home.join(".config").into()),
+            ("HOME", home.into()),
+            ("GIT_AUTHOR_DATE", date.clone().into()),
+            ("GIT_COMMITTER_DATE", date.into()),
+        ]
+    })
 }
 
 /// A temporary folder removed at the end of the test.
@@ -58,7 +55,7 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new(name: &str) -> Temp {
-        setup();
+        assert!(is_apart(), "the test does not begin with `if apart() {{ return; }}`");
         let dir = std::env::temp_dir().join(format!("nyx-git-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -124,6 +121,9 @@ fn p(s: &str) -> PathBuf {
 
 #[test]
 fn open_init_and_not_a_repository() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("open");
     let plain = t.path("plain");
     std::fs::create_dir_all(&plain).unwrap();
@@ -154,6 +154,9 @@ fn open_init_and_not_a_repository() {
 
 #[test]
 fn status_groups_and_line_counts() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("status");
     let (dir, repo) = repo_with_commit(&t, "r");
     commit_file(&dir, "move me.txt", "a\nb\nc\nd\ne\n", "Second", T0 + 1);
@@ -205,6 +208,9 @@ fn status_groups_and_line_counts() {
 
 #[test]
 fn stage_unstage_and_commit_before_the_first_commit() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("unborn");
     let dir = t.path("r");
     std::fs::create_dir_all(&dir).unwrap();
@@ -243,6 +249,9 @@ fn stage_unstage_and_commit_before_the_first_commit() {
 
 #[test]
 fn odd_file_names_are_kept_exact() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("names");
     let (dir, repo) = repo_with_commit(&t, "r");
     let names = ["line\nbreak.txt", "quote\"d.txt", "-dash.txt", "star*.txt", "tab\there.txt", "café ünï.txt"];
@@ -287,6 +296,9 @@ fn odd_file_names_are_kept_exact() {
 
 #[test]
 fn working_tree_diffs() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("diffs");
     let (dir, repo) = repo_with_commit(&t, "r");
     commit_file(&dir, "code.rs", "fn score() -> f32 {\n    recency(entry.last_used)\n}\n", "Code", T0 + 1);
@@ -373,6 +385,9 @@ fn history(dir: &Path) -> std::collections::HashMap<&'static str, String> {
 
 #[test]
 fn log_refs_paging_filter_and_graph() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("log");
     let dir = t.path("r");
     std::fs::create_dir_all(&dir).unwrap();
@@ -435,6 +450,9 @@ fn log_refs_paging_filter_and_graph() {
 
 #[test]
 fn commit_detail_for_root_normal_and_merge() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("detail");
     let dir = t.path("r");
     std::fs::create_dir_all(&dir).unwrap();
@@ -468,6 +486,9 @@ fn commit_detail_for_root_normal_and_merge() {
 
 #[test]
 fn branch_and_tag_at_a_commit() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("create");
     let dir = t.path("r");
     std::fs::create_dir_all(&dir).unwrap();
@@ -509,6 +530,9 @@ fn remote_and_clone(t: &Temp) -> (PathBuf, PathBuf, Repo) {
 
 #[test]
 fn push_pull_fetch_and_force() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("sync");
     let (remote, work, repo) = remote_and_clone(&t);
     // A second clone plays the other person.
@@ -586,6 +610,9 @@ fn push_pull_fetch_and_force() {
 
 #[test]
 fn branches_list_and_actions() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("branches");
     let (_remote, work, repo) = remote_and_clone(&t);
     // Local branches from the remote ones, then local-only work.
@@ -646,6 +673,9 @@ fn branches_list_and_actions() {
 
 #[test]
 fn merge_conflicts_show_in_status() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("conflict");
     let (dir, repo) = repo_with_commit(&t, "r");
     git(&dir, &["switch", "-q", "-c", "other"]);
@@ -668,6 +698,9 @@ fn merge_conflicts_show_in_status() {
 
 #[test]
 fn last_fetch_in_a_linked_worktree() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("worktree");
     let (_remote, work, repo) = remote_and_clone(&t);
     let linked = t.path("linked");
@@ -682,6 +715,9 @@ fn last_fetch_in_a_linked_worktree() {
 
 #[test]
 fn network_errors_and_time_limit() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("network");
     let (dir, mut repo) = repo_with_commit(&t, "r");
 
@@ -712,6 +748,9 @@ fn with_moved_submodule(t: &Temp) -> (PathBuf, Repo) {
 
 #[test]
 fn a_broken_submodule_is_not_a_missing_repository() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("broken-sub");
     let (dir, repo) = with_moved_submodule(&t);
     std::fs::remove_dir_all(dir.join(".git/modules/s")).unwrap();
@@ -725,6 +764,9 @@ fn a_broken_submodule_is_not_a_missing_repository() {
 
 #[test]
 fn submodule_diffs_ignore_the_users_format() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("sub-diff");
     let (dir, repo) = with_moved_submodule(&t);
     for format in ["short", "log", "diff"] {
@@ -758,6 +800,9 @@ fn kill_left_behind(file: &Path) {
 
 #[test]
 fn hooks_that_leave_a_process_behind_do_not_hold_up_the_call() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("hook-bg");
     let (remote, work, mut repo) = remote_and_clone(&t);
     // The background process inherits git's stdout and stderr and holds them
@@ -783,6 +828,9 @@ fn hooks_that_leave_a_process_behind_do_not_hold_up_the_call() {
 
 #[test]
 fn push_refusals_other_than_missing_commits() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("refused");
     let (remote, work, repo) = remote_and_clone(&t);
     commit_file(&work, "n.txt", "n\n", "New", T0 + 10);
@@ -807,6 +855,9 @@ fn push_refusals_other_than_missing_commits() {
 
 #[test]
 fn push_targets_and_local_upstreams() {
+    if apart() {
+        return;
+    }
     let t = Temp::new("push-target");
     let (remote, work, repo) = remote_and_clone(&t);
     let other = t.path("other");

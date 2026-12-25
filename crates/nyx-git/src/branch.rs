@@ -2,11 +2,12 @@
 //! remote URLs, and the branch actions.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use crate::error::{Error, Result};
 use crate::repo::Repo;
-use crate::run::{check_rev, line};
-use crate::status::Upstream;
+use crate::run::{self, check_rev, rows};
+use crate::status::{HINT_TIMEOUT, Upstream};
 
 /// A branch with no commits for this long is stale.
 const STALE_AFTER: i64 = 90 * 24 * 60 * 60;
@@ -188,15 +189,16 @@ const LOCAL_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(HEAD)%00%(up
 /// Format for remote branches: 5 fields.
 const REMOTE_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(committerdate:unix)%00%(contents:subject)%00%(symref)%00";
 
-fn records(bytes: &[u8], n: usize) -> Vec<Vec<String>> {
-    let fields: Vec<String> = bytes.split(|&b| b == 0).map(|f| String::from_utf8_lossy(f).trim_start_matches('\n').to_string()).collect();
-    fields.chunks(n).filter(|c| c.len() == n).map(<[String]>::to_vec).collect()
+/// The records of a format of `n` fields; an error when they broke off.
+fn records(bytes: &[u8], n: usize) -> Result<Vec<Vec<String>>> {
+    let text = |row: Vec<&[u8]>| row.into_iter().map(|f| String::from_utf8_lossy(f).into_owned()).collect();
+    Ok(rows(bytes, n)?.into_iter().map(text).collect())
 }
 
 /// Parses local branches; `merged` holds the full refnames merged into the
 /// base, `base` is the base branch's short name.
-pub(crate) fn parse_local(bytes: &[u8], merged: &HashSet<String>, base: Option<&str>, now: i64) -> Vec<Branch> {
-    let mut out: Vec<Branch> = records(bytes, 9)
+pub(crate) fn parse_local(bytes: &[u8], merged: &HashSet<String>, base: Option<&str>, now: i64) -> Result<Vec<Branch>> {
+    let mut out: Vec<Branch> = records(bytes, 9)?
         .into_iter()
         .filter_map(|r| {
             let name = r[0].strip_prefix("refs/heads/")?.to_string();
@@ -223,33 +225,31 @@ pub(crate) fn parse_local(bytes: &[u8], merged: &HashSet<String>, base: Option<&
         let rank = |x: &Branch| if x.current { 0 } else if x.merged || x.stale { 2 } else { 1 };
         rank(a).cmp(&rank(b)).then(b.time.cmp(&a.time)).then(a.name.cmp(&b.name))
     });
-    out
+    Ok(out)
 }
 
 /// Parses `git config -z --get-regexp` output for remote URLs into
-/// `(name, url)` pairs.
-pub(crate) fn parse_remote_urls(bytes: &[u8]) -> Vec<(String, String)> {
-    bytes
-        .split(|&b| b == 0)
-        .filter_map(|rec| {
-            let rec = String::from_utf8_lossy(rec);
-            let (key, value) = rec.split_once('\n')?;
-            let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
-            Some((name.to_string(), value.to_string()))
-        })
-        .collect()
+/// `(name, url)` pairs; an error when it broke off.
+pub(crate) fn parse_remote_urls(bytes: &[u8]) -> Result<Vec<(String, String)>> {
+    let pair = |rec: &[u8]| {
+        let rec = String::from_utf8_lossy(rec);
+        let (key, value) = rec.split_once('\n')?;
+        let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
+        Some((name.to_string(), value.to_string()))
+    };
+    Ok(run::records(bytes)?.filter_map(pair).collect())
 }
 
 /// Groups remote branches under their remotes. Remote names may contain
 /// `/`, so the longest known remote name that prefixes the ref wins.
-pub(crate) fn parse_remotes(bytes: &[u8], urls: Vec<(String, String)>) -> Vec<Remote> {
+pub(crate) fn parse_remotes(bytes: &[u8], urls: Vec<(String, String)>) -> Result<Vec<Remote>> {
     let mut remotes: Vec<Remote> = Vec::new();
     for (name, url) in urls {
         if !remotes.iter().any(|r| r.name == name) {
             remotes.push(Remote { location: parse_remote_url(&url), url: Some(url), name, branches: Vec::new() });
         }
     }
-    for r in records(bytes, 5) {
+    for r in records(bytes, 5)? {
         if !r[4].is_empty() {
             // origin/HEAD and other symbolic refs.
             continue;
@@ -279,7 +279,7 @@ pub(crate) fn parse_remotes(bytes: &[u8], urls: Vec<(String, String)>) -> Vec<Re
         remote.branches.sort_by(|a, b| b.time.cmp(&a.time).then(a.branch.cmp(&b.branch)));
     }
     remotes.sort_by(|a, b| (a.name != "origin", &a.name).cmp(&(b.name != "origin", &b.name)));
-    remotes
+    Ok(remotes)
 }
 
 /// Where pushing a local branch writes, from [`Repo::push_target`].
@@ -311,27 +311,41 @@ pub(crate) struct UpstreamRef {
     pub tracking: String,
 }
 
+/// The most bytes read where git prints a few names.
+const MAX_LINES: usize = 1 << 20;
+
 impl Repo {
     /// The base (default) branch: `origin/HEAD`, else `main` or `master` on
-    /// origin, else locally.
-    pub(crate) fn base_branch(&self) -> Result<Option<Base>> {
-        let out = self.read().args(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]).output()?;
-        if out.status.success() {
-            let full = String::from_utf8_lossy(line(&out.stdout)).into_owned();
-            if let Some(name) = full.strip_prefix("refs/remotes/origin/") {
-                return Ok(Some(Base { name: name.to_string(), rev: full.clone() }));
-            }
+    /// origin, else locally. Each of the two lookups may take `timeout`.
+    pub(crate) fn base_branch(&self, timeout: Duration) -> Result<Option<Base>> {
+        let read = || self.read_at_most(MAX_LINES).timeout(timeout);
+        let out = read().args(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]).output()?;
+        let full = match out.status.code() {
+            // A damaged one is as good as none: the names below are looked for.
+            Some(code) if code != 0 && !out.truncated => None,
+            _ => out.line_if_any()?,
+        };
+        if let Some(full) = full
+            && let Some(name) = full.strip_prefix("refs/remotes/origin/")
+        {
+            return Ok(Some(Base { name: name.to_string(), rev: full.clone() }));
         }
         let candidates = ["refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"];
-        let out = self.read().arg("for-each-ref").arg("--format=%(refname)").args(candidates).run()?;
+        let out = read().arg("for-each-ref").arg("--format=%(refname)").args(candidates).run()?;
         let found: HashSet<String> = String::from_utf8_lossy(&out).lines().map(String::from).collect();
         Ok(candidates.iter().find(|c| found.contains(**c)).map(|c| Base { name: c.rsplit('/').next().unwrap_or(c).to_string(), rev: c.to_string() }))
+    }
+
+    /// Whether there is any remote ([`branches`](Repo::branches) reads every
+    /// branch to tell); false when git cannot say.
+    pub fn has_remote(&self) -> bool {
+        self.read_at_most(MAX_LINES).timeout(self.read_timeout.min(HINT_TIMEOUT)).arg("remote").run().is_ok_and(|out| !out.is_empty())
     }
 
     /// Local and remote branches with their state. `now` is the current time
     /// in seconds since the Unix epoch, for staleness.
     pub fn branches(&self, now: i64) -> Result<Branches> {
-        let base = self.base_branch()?;
+        let base = self.base_branch(self.read_timeout)?;
         let (local, remote, urls, merged) = std::thread::scope(|s| {
             let remote = s.spawn(|| self.read().args(["for-each-ref", REMOTE_FORMAT, "refs/remotes"]).run());
             let urls = s.spawn(|| self.read().args(["config", "-z", "--get-regexp", r"^remote\..*\.url$"]).output());
@@ -344,12 +358,11 @@ impl Repo {
         });
         let panicked = || Error::Other("A git reader thread panicked".into());
         let merged: HashSet<String> = String::from_utf8_lossy(&merged.map_err(|_| panicked())??).lines().map(String::from).collect();
-        // `config --get-regexp` exits with 1 when there are no remotes.
-        let urls = urls.map_err(|_| panicked())?.map(|o| parse_remote_urls(&o.stdout)).unwrap_or_default();
+        let urls = parse_remote_urls(urls.map_err(|_| panicked())??.if_any()?.unwrap_or_default())?;
         let base_name = base.map(|b| b.name);
         Ok(Branches {
-            local: parse_local(&local?, &merged, base_name.as_deref(), now),
-            remotes: parse_remotes(&remote.map_err(|_| panicked())??, urls),
+            local: parse_local(&local?, &merged, base_name.as_deref(), now)?,
+            remotes: parse_remotes(&remote.map_err(|_| panicked())??, urls)?,
             base: base_name,
         })
     }
@@ -361,7 +374,7 @@ impl Repo {
             .read()
             .args(["for-each-ref", "--format=%(refname)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)%00", &full])
             .run()?;
-        Ok(records(&out, 4).into_iter().find(|r| r[0] == full && !r[1].is_empty() && !r[2].is_empty()).map(|r| UpstreamRef {
+        Ok(records(&out, 4)?.into_iter().find(|r| r[0] == full && !r[1].is_empty() && !r[2].is_empty()).map(|r| UpstreamRef {
             remote: r[1].clone(),
             remote_ref: r[2].clone(),
             tracking: r[3].clone(),
@@ -402,7 +415,7 @@ impl Repo {
             None
         } else {
             let out = self.read().args(["rev-parse", "--quiet", "--verify", "--end-of-options", &format!("{tracking}^{{commit}}")]).output()?;
-            out.status.success().then(|| String::from_utf8_lossy(line(&out.stdout)).into_owned())
+            out.line_if_any()?
         };
         Ok(PushTarget {
             branch: dst.strip_prefix("refs/heads/").unwrap_or(&dst).to_string(),
@@ -415,8 +428,7 @@ impl Repo {
 
     /// The current branch's name, if HEAD is on one.
     pub(crate) fn current_branch(&self) -> Result<Option<String>> {
-        let out = self.read().args(["symbolic-ref", "--quiet", "--short", "HEAD"]).output()?;
-        Ok(out.status.success().then(|| String::from_utf8_lossy(line(&out.stdout)).into_owned()))
+        self.read().args(["symbolic-ref", "--quiet", "--short", "HEAD"]).output()?.line_if_any()
     }
 
     /// Switches to a local branch.
@@ -557,7 +569,7 @@ mod tests {
         ]
         .concat();
         let merged: HashSet<String> = ["refs/heads/main", "refs/heads/fix/scrollback-clamp"].map(String::from).into();
-        let branches = parse_local(out.as_bytes(), &merged, Some("main"), NOW);
+        let branches = parse_local(out.as_bytes(), &merged, Some("main"), NOW).unwrap();
         let names: Vec<&str> = branches.iter().map(|b| b.name.as_str()).collect();
         assert_eq!(names, ["feat/history-palette", "fix/csv", "main", "perf/glyph-atlas", "feat/on-main", "fix/scrollback-clamp", "spike/metal-direct"]);
         let cur = &branches[0];
@@ -579,7 +591,7 @@ mod tests {
 
     #[test]
     fn remotes_grouped() {
-        let urls = parse_remote_urls(b"remote.origin.url\ngit@github.com:nyx-term/nyx.git\0remote.my.fork.url\nhttps://github.com/me/nyx\0remote.local.url\n../elsewhere\0");
+        let urls = parse_remote_urls(b"remote.origin.url\ngit@github.com:nyx-term/nyx.git\0remote.my.fork.url\nhttps://github.com/me/nyx\0remote.local.url\n../elsewhere\0").unwrap();
         assert_eq!(urls.len(), 3);
         let rec = |name: &str, time: i64, symref: &str| format!("refs/remotes/{name}\0{:040}\0{time}\0subject of {name}\0{symref}\0\n", 1);
         let out = [
@@ -590,7 +602,7 @@ mod tests {
             rec("upstream/main", 3, ""),
         ]
         .concat();
-        let remotes = parse_remotes(out.as_bytes(), urls);
+        let remotes = parse_remotes(out.as_bytes(), urls).unwrap();
         let names: Vec<&str> = remotes.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["origin", "local", "my.fork", "upstream"]);
         let origin = &remotes[0];

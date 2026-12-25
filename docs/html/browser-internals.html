@@ -313,24 +313,24 @@
 
 <h2>What is remembered</h2>
 <p class="src">Source: <code>src/webstores.rs</code></p>
-<p><code>WebStores</code> holds the history, the bookmarks, the downloads and the site settings, and says when to write them. They are written 4 s after the first change, and at quit. <code>webhistory::write</code> writes a new file with mode 0600 beside the old one and renames it, so a crash never leaves half a file.</p>
+<p><code>WebStores</code> holds the history, the bookmarks, the downloads and the site settings, and says when to write them. They are written 4 s after the first change, and at quit. A thread writes the history (<code>src/webstores/writer.rs</code>), as a full one takes longer than a frame. While it writes one copy, only the newest of the others waits, and a copy counts as saved once it is on disk. <em>Clear…</em> and quitting wait for it, 5 s at the longest, so that an older copy never comes after them. <code>Writer::save_now</code> says whether the history is <code>Saved</code>, <code>Failed</code> or <code>TimedOut</code>. When a cleared one is not saved, <code>WebStores::clear_history</code> removes the old file, as a full disk still allows, or else tells the person and tries again. <code>files::write</code> writes a new file with mode 0600 beside the old one and renames it, so a crash never leaves half a file.</p>
 <p>Several NyX can run. Only the one that owns the session writes. The others read the files once and keep their changes to themselves.</p>
 <table>
 <tr><th>File</th><th>Format</th><th>When it cannot be read</th></tr>
 <tr><td><code>history.json</code></td><td><code>{"entries": [{"url", "title", "time", "visits", "agent"}]}</code></td><td>Empty history</td></tr>
-<tr><td><code>bookmarks.json</code></td><td><code>{"bookmarks": [{"url", "title", "added"}]}</code></td><td>Renamed to <code>bookmarks.json.broken</code></td></tr>
+<tr><td><code>bookmarks.json</code></td><td><code>{"bookmarks": [{"url", "title", "added"}]}</code></td><td>Damaged: renamed to <code>bookmarks.json.broken</code>, <code>.broken-2</code> and so on, never over another. Not readable: left there, and not written until it can be read or set aside (<code>settle</code> in <code>src/bookmarks.rs</code>). A volume that cannot rename a file without risk to another, such as exFAT, counts as one where it cannot be set aside</td></tr>
 <tr><td><code>downloads.json</code></td><td>Records with <code>name</code>, <code>path</code>, <code>host</code>, <code>size</code>, <code>time</code>, <code>failed</code></td><td>Empty list</td></tr>
 <tr><td><code>site-permissions.json</code></td><td><code>{"sites": {HOST: {…}}}</code></td><td>No settings: every site asks</td></tr>
 <tr><td><code>web-state/KEY</code></td><td>WebKit's archive of a pane's history and scroll</td><td>The page loads at its address</td></tr>
 </table>
-<p>Times are seconds since 1970. The key of a state is 32 hex digits. It comes back from the session file, which anybody may have edited, so <code>state_key</code> checks it before it names a file. A state over 8 MB is not kept, nor is the one before it, as that would lead to where the pane no longer is. States of panes that are gone are swept when the session is saved.</p>
+<p>Times are seconds since 1970. The key of a state is 32 hex digits. It comes back from the session file, which anybody may have edited, so <code>state_key</code> checks it before it names a file. A state over 8 MB is not kept, nor is the one before it, as that would lead to where the pane no longer is. A state that could not be written or removed is tried again the next time the session is saved. States of panes that are gone are swept when the session is saved.</p>
 <h3>History and suggestions</h3>
 <p class="src">Source: <code>src/webhistory.rs</code></p>
 <p><code>History</code> has each address once, by time, at most 20,000. Only <code>http</code> and <code>https</code> addresses of up to 2,048 characters are kept: a cut one would lead elsewhere. Titles are cut at 300 characters. <code>retitle</code> takes a title that came later without counting a visit. A page the person visited stays the person's, also when an agent visits it.</p>
 <p><code>suggest</code> runs on each key over the whole history. It lowers each entry into one buffer that is used again, and keeps only the best few, so no entry costs an allocation and nothing is sorted.</p>
 <h3>Bookmarks</h3>
 <p class="src">Source: <code>src/bookmarks.rs</code></p>
-<p>A flat list in the order they were added, each address once, at most 5,000. When it is full none is dropped. <code>load</code> sets a broken file aside, as nobody can visit bookmarks back into being. <code>glance</code> is for a NyX that may not write.</p>
+<p>A flat list in the order they were added, each address once. From 5,000 on no more are added. None is ever dropped, so there can be more: a file read late is joined with what was added meanwhile. <code>load</code> sets a broken file aside, as nobody can visit bookmarks back into being. <code>glance</code> is for a NyX that may not write.</p>
 <h3>Site settings</h3>
 <p class="src">Source: <code>src/sitesettings.rs</code></p>
 <pre><code>{
@@ -396,7 +396,8 @@ action      block</code></pre>
 <tr><th>File</th><th>What it does</th></tr>
 <tr><td><code>src/app/web.rs</code></td><td>Methods of <code>Web</code>: which field has the keys, the ads and zoom of a host (a private page has its own), and what the chrome shows beside the page</td></tr>
 <tr><td><code>src/app/webopening.rs</code></td><td>Opening panes and tabs, changing the engine, restoring from the session, carrying out effects, making and placing views, and the keyboard</td></tr>
-<tr><td><code>src/app/webevents.rs</code></td><td><code>nyx web</code> commands, <code>browser_events</code>, <code>web_time</code> (what is due), closing</td></tr>
+<tr><td><code>src/app/webevents.rs</code></td><td><code>nyx web</code> commands, <code>browser_events</code>, <code>web_time</code> (what is due)</td></tr>
+<tr><td><code>src/app/teardown.rs</code></td><td>Closing, and pages whose terminal ended</td></tr>
 <tr><td><code>src/app/webkeys.rs</code></td><td>Keys in a web pane, in its address, in its fields; take over, hand back; answers; clicks on the chrome</td></tr>
 <tr><td><code>src/app/webbeside.rs</code></td><td>What is beside the page: history, bookmarks, shield, bigger, hide and show, source, inspector, search, lists, clearing data</td></tr>
 <tr><td><code>src/app/webasks.rs</code></td><td>Downloads, permissions, dialogs, files and printing</td></tr>
@@ -412,6 +413,16 @@ action      block</code></pre>
 <h3>Time</h3>
 <p class="src">Source: <code>src/app/webevents.rs</code></p>
 <p><code>web_time</code> runs what is due and answers when the next is: ticks of the rules, searches, lists that changed, looks at the views, old tickets, downloads and saving. It never answers "at once", as something always due would spin the loop.</p>
+<h3>When a page goes</h3>
+<p class="src">Source: <code>src/app/teardown.rs</code></p>
+<p>Panes, tabs, windows and pages shown in the other engine instead all go through <code>Teardown::close</code>:</p>
+<ol>
+<li>Each command that waits for one of the pages is answered with <code>error  the page was closed</code>. Later answers to it are dropped.</li>
+<li>A page that stays, but whose terminal goes, answers with <code>error  the terminal of this page ended</code>. It is yours then.</li>
+<li>Files the pages offered are not asked about any more, and their file panels close.</li>
+<li>The panes go, each before its view. A view that goes says no to all its page still waits for.</li>
+<li>When no private page is left, the downloads of private pages are forgotten.</li>
+</ol>
 <h3>Page source</h3>
 <p class="src">Source: <code>src/app/webbeside.rs</code></p>
 <p>The source comes as the answer of a script with the tag <code>u64::MAX</code>. It is written to <code>~/Library/Caches/Nyx/page-source</code> with mode 0600 and opened in the editor as text, whatever the config says of previews. Files older than 7 days are removed then.</p>

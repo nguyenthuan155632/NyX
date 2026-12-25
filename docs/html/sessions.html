@@ -89,7 +89,7 @@
 <table>
 <tr><th>File</th><th>Content</th></tr>
 <tr><td><code>session.toml</code></td><td>The saved session</td></tr>
-<tr><td><code>.session.toml.tmp</code></td><td>The next session while it is written; renamed over <code>session.toml</code></td></tr>
+<tr><td><code>.session.toml.tmp</code></td><td>The next session while it is written; renamed over <code>session.toml</code>. Both can be read only by your user</td></tr>
 <tr><td><code>nyx.lock</code></td><td>Held by the running app</td></tr>
 <tr><td><code>nyx.sock</code></td><td>The socket the running app listens on; removed when it quits</td></tr>
 <tr><td><code>nyx.launch.lock</code></td><td>Held by the command that is starting the app</td></tr>
@@ -164,7 +164,7 @@ panes = [
 <li>The state of web pages is written beside it.</li>
 <li>If the text is the same as last time, nothing is written. Otherwise <code>session::store</code> writes the temporary file and renames it, so a crash never leaves half a file.</li>
 </ol>
-<p>It is also saved when the app exits. <code>clear_session</code> removes the file when the last window is closed by hand.</p>
+<p>It is also saved when the app exits. <code>clear_session</code> removes the file when the last window is closed by hand, and then where its web pages were (<code>web-state</code>). If the file cannot be removed, those stay too: the next start opens that session.</p>
 <p>Directories are not polled for this. NyX learns of a <code>cd</code> from the lookups for the <a href="status-bar.html">status bar</a> and from the shell's prompt marks.</p>
 <h3>What the editor tells</h3>
 <p>NyX's editor reports what it has open with user variables (<code>OSC 1337 ; SetUserVar</code>).</p>
@@ -183,7 +183,7 @@ panes = [
 <li><code>session::load</code> reads the file at startup, before the event loop exists. Directories and files that are gone are dropped. Those on a volume that is not local are kept unchecked, because a look at a dead server could block.</li>
 <li>The first shell is started early, in the directory of the first restored shell pane; see <a href="architecture.html#startup-sequence">Architecture</a>.</li>
 <li><code>App::restore_session</code> creates each window hidden, sets the sidebar and the Git panel, builds the tabs and shows the window.</li>
-<li>The early shell becomes the first pane. If the first tab has no shell pane, it is dropped.</li>
+<li>The early shell becomes the first pane. If the first tab has no shell pane, it is dropped. The other panes get new numbers (<code>numbered</code>); a tab that cannot be built uses none.</li>
 <li><code>regroup</code> puts the tabs in the order of their groups, for files from older versions.</li>
 </ol>
 <p>A pane that fails to start is left out; a tab without panes and a window without tabs are dropped. If nothing could be opened, a new window opens.</p>
@@ -210,6 +210,7 @@ panes = [
 <tr><td><code>Insisted(pane)</code></td><td>The same close came again: shows "An editor is still asking."</td></tr>
 </table>
 <p>Before it closes, <code>close_waited</code> looks for panes that were opened meanwhile, or that were idle and are busy now. They are asked about the same way. A new, different close replaces one that waits.</p>
+<p>The panes then go in one place, whatever was closed: <code>Teardown::close</code>, see <a href="browser-internals.html">Browser internals</a>.</p>
 <h3>The sheet</h3>
 <p><code>confirm::ask</code> runs a native <code>NSAlert</code> as a sheet, modally. <code>confirm::ask_safe</code>, used before moving a file to the Trash, has no default button, so <kbd>↩</kbd> does not delete.</p>
 <p>winit would end the app on a quit from the menu, the Dock or a logout. A <a href="architecture.html#patched-winit">patch</a> lets NyX ask first; the app ends only if it calls <code>exit()</code>.</p>

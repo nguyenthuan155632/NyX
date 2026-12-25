@@ -21,10 +21,9 @@
 <tr><td>Runs when</td><td>The panel asks for something</td><td>Pane output, focus and similar events, for any folder a shell is in</td></tr>
 <tr><td>Status format</td><td>Porcelain v2, with line counts</td><td>Porcelain v1, names and states only</td></tr>
 <tr><td>Threads</td><td>None of its own beyond short helper threads; every call blocks its caller</td><td>A long-lived worker thread with up to four git runs at a time</td></tr>
-<tr><td>Time limit</td><td>180 s for commands that talk to a remote; none for local ones</td><td>2 s for each query</td></tr>
+<tr><td>Time limit</td><td>180 s for commands that talk to a remote, for the status and for the log; none for other local ones</td><td>2 s for each query</td></tr>
 <tr><td>Repository config</td><td>Used as it is</td><td>Checked first; <code>git status</code> is not run if the repository's own config could start a program</td></tr>
 </table>
-<p>One more direct use of git exists in the panel: <code>src/gitpanel/shared.rs</code> runs <code>git remote</code> beside the status to learn whether the repository has any remote, since the crate has no cheap call for that.</p>
 
 <h2>Design of the crate</h2>
 <p class="src">Source: <code>crates/nyx-git/src/lib.rs</code>, <code>crates/nyx-git/Cargo.toml</code></p>
@@ -84,7 +83,7 @@ for commit in &amp;commits {
 <p>The types the panel keeps on disk (<code>Status</code>, <code>Branches</code>, <code>Commit</code>, <code>Diff</code> and what they hold) also implement serde's <code>Serialize</code> and <code>Deserialize</code>.</p>
 
 <h2>Running programs</h2>
-<p class="src">Source: <code>crates/nyx-git/src/run.rs</code></p>
+<p class="src">Source: <code>crates/nyx-git/src/run.rs</code>, <code>crates/nyx-git/src/run/stream.rs</code></p>
 
 <h3>The git command line</h3>
 <p><code>Git::new(dir, read_only)</code> builds every git call. It starts <code>git</code> from <code>PATH</code> in the given folder with these arguments first:</p>
@@ -110,10 +109,10 @@ for commit in &amp;commits {
 <tr><td><code>timeout(d)</code></td><td>Kill the whole process group after <code>d</code></td></tr>
 <tr><td><code>max_stdout(n)</code></td><td>Keep at most <code>n</code> bytes, then close the pipe</td></tr>
 <tr><td><code>output()</code></td><td>Run to the end; return status, stdout, stderr and whether stdout was cut</td></tr>
-<tr><td><code>run()</code></td><td>As <code>output</code>, but a failure becomes a sorted <code>Error</code> and success gives stdout</td></tr>
-<tr><td><code>stream()</code></td><td>Start git and read its output as it comes; used by the log</td></tr>
+<tr><td><code>run()</code></td><td>As <code>output</code>, but a failure becomes a sorted <code>Error</code>, a cut output is an error too, and success gives stdout</td></tr>
+<tr><td><code>stream(d)</code></td><td>Start git and read its output as it comes, for at most <code>d</code>; used by the log</td></tr>
 </table>
-<p><code>Repo</code> offers three starting points: <code>read()</code> (read-only), <code>write()</code>, and <code>network()</code> (not read-only, with the network time limit).</p>
+<p><code>Repo</code> offers four starting points: <code>read()</code> (read-only), <code>read_at_most(n)</code> (read-only, with the time limit for reads and at most <code>n</code> bytes), <code>write()</code>, and <code>network()</code> (not read-only, with the network time limit).</p>
 
 <h3>The read loop</h3>
 <p><code>run_process</code> runs git, gh and ssh to the end on the calling thread:</p>
@@ -121,17 +120,20 @@ for commit in &amp;commits {
 <li>It starts the program. Data for standard input is written by a helper thread that is not joined, so a program that never reads it cannot hold up the call.</li>
 <li>Both output pipes are set non-blocking. The loop reads what is there, checks whether the program has exited, then waits with <code>poll</code> for at most 20 ms.</li>
 <li>When the program has exited, the loop reads what is left in the pipes and returns. It does not wait for the pipes to close. A hook may leave a background process that holds them open, and that must not hang the call.</li>
-<li>When the deadline passes, the process group gets <code>SIGKILL</code>, the program is reaped, and the call returns <code>Error::TimedOut</code>.</li>
+<li>A read error on stdout is not the end of the output: for a read-only git command, and for a diff or a log from <code>gh</code>, the call fails. A command that changes something is judged by its exit status alone.</li>
+<li>A list that lacks its end is an error too, although git ended with 0. Git ends each record with a NUL, so <code>records</code> and <code>rows</code> refuse output without one at the end, and the parsers refuse a record that lacks a part. Only a list cut exactly between two records cannot be told from a whole one.</li>
+<li>Where git may have nothing to print, exit status 1 says so (<code>Output::if_any</code>). Any other failure is an error and never passes for "none".</li>
+<li>When the deadline passes, the process group gets <code>SIGKILL</code>, the program is reaped (by a thread, if it is not gone within a second, as on a disk that does not answer), and the call returns <code>Error::TimedOut</code>, or <code>Error::Other</code> for a read of the local repository.</li>
 </ol>
 <p>Past the stdout cap the pipe is closed, which stops git with <code>SIGPIPE</code>. A cut run that ended that way counts as a success. Stderr is always capped at 1 MB. If git fails and stderr is blank, the error is taken from stdout, because some refusals go there (such as "nothing to commit").</p>
-<p><code>Stream</code> is the incremental form. <code>stop()</code> closes the pipe and kills the group; <code>finish()</code> waits and checks the exit status; dropping an unfinished stream kills it. A helper thread drains stderr. A stream has no time limit.</p>
+<p><code>Stream</code> is the incremental form. It reads both pipes in the same way, without a thread: a read waits until there is output, git has ended, or the time is up. <code>finish()</code> waits for the end within the same time and checks the exit status; dropping a stream kills the group and reaps git. Of stderr it keeps the first 1 MB and reads on, so that many warnings do not stop the log.</p>
 
 <h3>Argument safety</h3>
 <p><code>check_rev</code> refuses a revision, branch or remote name that is empty, starts with <code>-</code>, or holds a control character. The error is <code>InvalidName</code>. Without this, a branch named like an option could be read as one. Paths always follow a <code>--</code>.</p>
 
 <h2>Opening a repository</h2>
 <p class="src">Source: <code>crates/nyx-git/src/repo.rs</code></p>
-<p><code>Repo</code> holds the root of the working tree, its git directory and the network time limit. It keeps no other state, so it is cheap to clone and every call reads the repository afresh.</p>
+<p><code>Repo</code> holds the root of the working tree, its git directory and the time limits. It keeps no other state, so it is cheap to clone and every call reads the repository afresh.</p>
 <table>
 <tr><th>Method</th><th>What it does</th></tr>
 <tr><td><code>Repo::open(dir)</code></td><td>Runs <code>git rev-parse --show-toplevel</code> in <code>dir</code>, then <code>git rev-parse --absolute-git-dir</code> in the root. These are two calls because a folder name may hold a newline. A bare repository, or a folder inside <code>.git</code>, gives <code>NotARepository</code>.</td></tr>
@@ -154,7 +156,7 @@ git diff &lt;diff options&gt; --numstat -z
 <p>The shared diff options make output independent of the user's diff settings. They are used for every diff the crate reads:</p>
 <pre><code>--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/
 --no-relative --find-renames --submodule=short</code></pre>
-<p>If the status or either diff fails, the whole call fails. If only the base branch cannot be read, <code>base</code> is <code>None</code>.</p>
+<p>Each of the three lists may take 3 minutes and have 128 MB, which is about a million files. If one of them fails, takes longer or has more, the whole call fails: a list without its end would show files as not changed. The panel then keeps the last status on screen and says why. If only the base branch cannot be read, <code>base</code> is <code>None</code>; its two lookups have 10 s each here, so that they do not hold up the rest.</p>
 
 <h3>The Status type</h3>
 <table>
@@ -285,13 +287,14 @@ git diff &lt;diff options&gt; --numstat -z
 <h3>Paging and filtering</h3>
 <p>Without a filter or <code>after</code>, git does the skipping and stops by itself. Otherwise the crate reads git's output as a stream, tests each commit, and stops git as soon as the page is full. A filter that matches little may therefore walk the whole history.</p>
 <p><code>Commit::matches</code> ignores case. It looks in the subject, the body, the author's name and the author's email. A query made only of hex digits also matches the start of the SHA. It runs in NyX, not through <code>git log --grep</code>.</p>
+<p>A page with fewer commits than the limit is the last one. A log that is not complete never passes for that. It is an error when git ends within a commit or with a failure, takes longer than 3 minutes, or prints a commit of more than 16 MB or a page of more than 128 MB.</p>
 <p>Before the first commit, <code>Head</code> gives an empty page, and <code>All</code> leaves <code>HEAD</code> out so other branches still show.</p>
 
 <h3>Refs on commits</h3>
 <p>Three reads run side by side before the log: <code>git rev-parse --quiet --verify HEAD</code>, <code>git symbolic-ref --quiet --short HEAD</code>, and:</p>
 <pre><code>git for-each-ref --format=%(objectname)%00%(*objectname)%00%(refname)%00%(symref)%00
                  refs/heads refs/remotes refs/tags</code></pre>
-<p>An annotated tag is put on the commit it points at. Symbolic refs such as <code>origin/HEAD</code> are skipped. On each commit the order is HEAD, local branches (the current one first), remote branches, tags; each kind by name.</p>
+<p>An annotated tag is put on the commit it points at. Symbolic refs such as <code>origin/HEAD</code> are skipped. These reads have 3 minutes too, and 64 MB; if one of them fails or breaks off, so does the log. In a repository whose branch is damaged, <code>rev-parse</code> ends with 1, as before the first commit, but <code>symbolic-ref</code> fails with 128, so that is an error and not an empty log. On each commit the order is HEAD, local branches (the current one first), remote branches, tags; each kind by name.</p>
 
 <h3>One commit</h3>
 <table>
@@ -349,7 +352,8 @@ a        lane 0   no edges         a root ends its line</code></pre>
 <p class="src">Source: <code>crates/nyx-git/src/branch.rs</code></p>
 
 <h3>The base branch</h3>
-<p>The base (default) branch decides which branches count as merged. It is what <code>git symbolic-ref --quiet refs/remotes/origin/HEAD</code> names. If that is not set, it is the first that exists of <code>origin/main</code>, <code>origin/master</code>, local <code>main</code>, local <code>master</code>.</p>
+<p>The base (default) branch decides which branches count as merged. It is what <code>git symbolic-ref --quiet refs/remotes/origin/HEAD</code> names. If that is not set, it is the first that exists of <code>origin/main</code>, <code>origin/master</code>, local <code>main</code>, local <code>master</code>. For the list of branches a base that cannot be read is an error, since it decides what counts as merged.</p>
+<p><code>Repo::has_remote()</code> asks <code>git remote</code> whether there is any remote. The panel reads it beside the status. It is <code>false</code> when git fails or takes longer than 10 s.</p>
 
 <h3>Listing branches</h3>
 <p><code>Repo::branches(now)</code> finds the base, then runs four reads side by side:</p>
@@ -437,7 +441,7 @@ a        lane 0   no edges         a root ends its line</code></pre>
 <tr><td><code>Diverged</code></td><td>A pull or branch update cannot fast-forward</td></tr>
 <tr><td><code>Conflict</code></td><td>Conflicts, or local changes would be overwritten, or unmerged paths</td></tr>
 <tr><td><code>InvalidName</code></td><td>A bad branch, tag, revision, host or repository name</td></tr>
-<tr><td><code>TimedOut</code></td><td>The time limit passed and the program was killed</td></tr>
+<tr><td><code>TimedOut</code></td><td>The time limit passed and the program was killed. Not for local reads: this case speaks of the remote.</td></tr>
 <tr><td><code>GhMissing</code></td><td>No <code>gh</code> program</td></tr>
 <tr><td><code>NotSignedIn</code></td><td><code>gh</code> has no account for the host</td></tr>
 <tr><td><code>RateLimited</code></td><td>GitHub's rate limit</td></tr>
@@ -659,14 +663,16 @@ a        lane 0   no edges         a root ends its line</code></pre>
 <table>
 <tr><th>Kind of call</th><th>Limit</th></tr>
 <tr><td>Fetch, pull, push, deleting a remote branch</td><td>180 s</td></tr>
-<tr><td>Local git commands</td><td>None</td></tr>
+<tr><td>The status, the base branch for the list of branches, the log, and the refs read before it</td><td>180 s for each run of git</td></tr>
+<tr><td>The base branch for the status, and <code>has_remote</code></td><td>10 s for each run of git</td></tr>
+<tr><td>Other local git commands</td><td>None</td></tr>
 <tr><td>GitHub reads</td><td>30 s for each run of <code>gh</code></td></tr>
 <tr><td>GitHub writes</td><td>120 s for each run of <code>gh</code></td></tr>
 <tr><td><code>ssh -G</code></td><td>5 s</td></tr>
 </table>
 
 <h2>The status worker</h2>
-<p class="src">Source: <code>src/git.rs</code>, <code>src/main.rs</code>, <code>src/app/pane.rs</code>, <code>src/app/chrome.rs</code>, <code>src/app/ptyevents.rs</code></p>
+<p class="src">Source: <code>src/git.rs</code>, <code>src/git/run.rs</code>, <code>src/main.rs</code>, <code>src/app/pane.rs</code>, <code>src/app/chrome.rs</code>, <code>src/app/ptyevents.rs</code></p>
 <p>This module does not use the crate. It answers a small question very often: what is the folder, branch, number of changed files and foreground job of this pane? The answers go to the <a href="status-bar.html">status bar</a> and the <a href="sidebar.html">sidebar</a>.</p>
 
 <h3>Requests and answers</h3>
@@ -688,11 +694,13 @@ a        lane 0   no edges         a root ends its line</code></pre>
 <tr><td>Shortest time between two queries for a pane</td><td>1 s</td></tr>
 <tr><td>Git queries at a time, over all panes</td><td>4, and one for each pane</td></tr>
 <tr><td>Time limit of a query, all its git runs together</td><td>2 s, then the process group is killed</td></tr>
+<tr><td>Most that is read of a run</td><td>32 MB of <code>git status</code>, 8 MB of <code>git config</code>, 16 KB of <code>git rev-parse</code>; past that the process group is killed. Output that lacks its end, or a part of a record, is not used either</td></tr>
 <tr><td>When the worker stops waiting for a stuck run</td><td>1 s after that</td></tr>
-<tr><td>Pause for a folder after a time-out</td><td>5 s, doubled each time in a row, at most 5 minutes</td></tr>
+<tr><td>Pause for a folder after a time-out or too much output</td><td>5 s, doubled each time in a row, at most 5 minutes</td></tr>
 <tr><td>A run that counts as slow</td><td>Over 500 ms; untracked files are then no longer listed for that folder</td></tr>
 <tr><td>A pane's state is forgotten after</td><td>10 minutes without a query</td></tr>
 </table>
+<p>An answer counts only when all of it was read. What came before a time-out, a limit, a read error or the death of git by a signal is dropped: it does not reach the status bar, and it cannot make a repository count as safe.</p>
 <p>While a folder is paused, the last known branch and count are shown. Each query runs on its own thread, so one stuck folder does not hold up other panes. A folder on a network file system is never queried: <code>is_local</code> reads the kernel's cached mount list, which does not wait for a server.</p>
 
 <h3>The command</h3>
@@ -732,14 +740,16 @@ git … config --list --show-scope --show-origin --includes -z</code></pre>
 <tr><th>Where</th><th>What it covers</th></tr>
 <tr><td>Test modules beside the code</td><td>Every parser on fixed bytes: porcelain, numstat, log records, refs, branches, remote URLs, diffs (quoted names, combined diffs, cut diffs), word changes, graph shapes, error sorting</td></tr>
 <tr><td><code>tests/repo.rs</code></td><td>Real repositories made with git in temporary folders, with the user's git configuration switched off. Covers pushes and leases between two clones, conflicts, linked worktrees, submodules, odd file names, time-outs, and hooks that leave a process behind.</td></tr>
+<tr><td><code>tests/limits.rs</code></td><td>A stand-in <code>git</code> that prints too much, breaks off, does not end or leaves a process behind, for the status and the log. It is run by way of <code>PATH</code>, for one command at a time.</td></tr>
+<tr><td><code>tests/apart/mod.rs</code></td><td>Runs each test of <code>repo.rs</code> and <code>limits.rs</code> again in a program of its own, started with the variables it needs. No test sets a variable of the running program, which others may read at that moment.</td></tr>
 <tr><td><code>tests/github.rs</code></td><td>A stand-in <code>gh</code>: a shell script that records its arguments, standard input and folder, and prints a fixed answer. Checks that user text goes only through standard input, and that a slow <code>gh</code> is killed.</td></tr>
 <tr><td><code>tests/fixtures/github/*.json</code></td><td>GraphQL answers for the list, counts, attention, files and several pull requests, read by the parsers' tests</td></tr>
-<tr><td><code>src/git.rs</code></td><td>The worker with a stand-in <code>git</code> that hangs or is slow, and real repositories whose configuration sets a trap. These belong to the app, not to the crate.</td></tr>
+<tr><td><code>src/git.rs</code>, <code>src/git/run/tests.rs</code></td><td>The worker with a stand-in <code>git</code> that hangs, is slow, prints too much or breaks off, and real repositories whose configuration sets a trap. These belong to the app, not to the crate.</td></tr>
 </table>
 
 <h2>Known limits</h2>
 <ul>
-<li>Local git commands have no time limit in the crate. On a disk that does not answer, a call can stay out for as long as git does.</li>
+<li>Local git commands other than those for the status and the log have no time limit in the crate. On a disk that does not answer, a call can stay out for as long as git does.</li>
 <li>A text filter on the log reads commits one by one until the page is full.</li>
 <li>Only the first 100 review threads and the first 100 commits of a pull request are read. The commit count is known; for threads nothing says that more exist.</li>
 <li>There are no calls to change labels, assignees or a milestone, or to open a pull request from a fork to its parent.</li>

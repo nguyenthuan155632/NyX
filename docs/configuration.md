@@ -146,8 +146,8 @@ is used.
 (and the names given to them), splits and each pane's working directory when NyX starts; a new shell starts
 in each pane, and a pane that had a file open in NyX's editor opens it
 again at the same line and column ([editor](editor.md#after-a-restart)). The session is kept in
-`~/Library/Application Support/Nyx/session.toml`, saved shortly after each
-change and when NyX quits. Closing every window yourself ends the session, so
+`~/Library/Application Support/Nyx/session.toml`, which only your user can
+read, saved shortly after each change and when NyX quits. Closing every window yourself ends the session, so
 the next start opens a single fresh window. A directory that no longer exists
 falls back to your home, and a window that was on a screen that is gone opens
 where macOS puts new windows.

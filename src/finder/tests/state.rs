@@ -41,16 +41,17 @@ fn finder_streams_and_narrows() {
     f.pop();
     f.pop();
     assert_eq!(f.matched(), 2);
-    // Opened again with the listing: everything at once, then refreshed.
-    let mut g = Finder::new(dir.clone(), Some((listing, false)), || {});
-    assert_eq!(g.total(), 4);
+    // Opened again with the listing: everything at once, then refreshed. The
+    // scan begins as it opens, so the file is there before that.
     std::fs::write(dir.join("new.txt"), "x").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while g.scanning() && Instant::now() < deadline {
-        g.poll();
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    assert_eq!(g.total(), 5);
+    let mut g = Finder::new(dir.clone(), Some((listing, false)), || {});
+    let mut cached = rows(&g);
+    cached.sort();
+    assert_eq!(cached, ["README.md", "src/find.rs", "src/finder.rs", "src/main.rs"]);
+    finish(&mut g);
+    let mut fresh = rows(&g);
+    fresh.sort();
+    assert_eq!(fresh, ["README.md", "new.txt", "src/find.rs", "src/finder.rs", "src/main.rs"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

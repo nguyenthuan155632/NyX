@@ -152,6 +152,11 @@ NYX_SEARCH_DIRS=~/work NYX_SEARCH_QUERY="fn main" \
   cargo test --release --bin nyx search_speed -- --ignored --nocapture</code></pre>
 <p>The first times matching on 500,000 made-up paths, the most the finder lists, for a few queries (ASCII and not), on all threads and on one: the median of 7 runs. The second prints the time to list a folder, to the first lines found and to the end; the default is the current folder and <code>fn main</code>. <code>NYX_SEARCH_DIRS</code> takes several folders with <code>:</code> between them.</p>
 
+<h2>Words in a web page</h2>
+<p class="src">Source: <code>src/webfind.rs</code></p>
+<pre><code>cargo test --release --bin nyx page_find_growth -- --ignored --nocapture</code></pre>
+<p>Times <code>nyx web read --find</code> on the two kinds of page that once took it seconds: a line of marks that are never closed (up to 20,000), and one letter with a pile of accents (up to 60,000 pairs). It prints the median of 21 searches for each of three sizes, each twice the one before, and fails when four times the page takes eight times as long or more, by the fastest search of each. A search that reads the page once takes about 4 times as long; one that goes back over the page for each mark or accent takes 16 times. The normal tests count the steps of the search instead.</p>
+
 <h2>The editor</h2>
 <p class="src">Source: <code>crates/nyx-edit/benches/edit</code>, <code>crates/nyx-edit/tests/perf.rs</code></p>
 <h3>Method</h3>
@@ -236,6 +241,25 @@ cargo test --release -p nyx-edit --test perf -- --ignored   # also a save of 200
 <p>The random tests can run longer:</p>
 <pre><code>NYX_EDIT_SEEDS=30000 cargo test --release -p nyx-edit --test fuzz
 NYX_EDIT_SEEDS=60 cargo test --release -p nyx-edit --test undo_model</code></pre>
+
+<h2>Saving</h2>
+<p class="src">Source: <code>src/webstores/save_speed.rs</code>, <code>docs/performance.md</code></p>
+<pre><code>cargo test --release --bin nyx save_speed -- --ignored --nocapture</code></pre>
+<p>How long the window's thread is held up when NyX saves by itself, on made-up data in a temporary folder. The history is written at most once in 4 s, and only when it changed, by a thread that gets a copy; the session 1 s after a change. The budget is 8.3 ms, a frame at 120 Hz. Milliseconds, on an Apple M4 Pro with macOS 26.6.2; "after a rest" has 25 ms of sleep before each sample, as a save mostly comes when the thread has slept.</p>
+<table>
+<tr><th></th><th>In a row: p50 / p95</th><th>After a rest: p50 / p95</th></tr>
+<tr><td>History of 200 pages (41 KB), changed and saved by the window's thread, as before</td><td>1.2 / 1.6</td><td>2.0 / 2.6</td></tr>
+<tr><td>The same now: a copy, and a thread started</td><td>0.06 / 0.08</td><td>0.10 / 0.14</td></tr>
+<tr><td>History of 20,000 pages (4.2 MB), as JSON</td><td>2.1 / 2.3</td><td>5.9 / 9.2</td></tr>
+<tr><td>The same, copied as for another thread</td><td>0.4 / 0.6</td><td>2.4 / 2.6</td></tr>
+<tr><td>The same, its file replaced</td><td>2.3 / 6.1</td><td>6.3 / 8.7</td></tr>
+<tr><td>The same, changed and saved by the window's thread, as before</td><td>4.4 / 7.0</td><td>10.4 / 14.0</td></tr>
+<tr><td>The same now: a copy, and a thread started</td><td>0.6 / 0.6</td><td>2.5 / 2.8</td></tr>
+<tr><td>The same until it is on disk, as clearing it and quitting wait for it</td><td>5.3 / 7.8</td><td>12.5 / 15.5</td></tr>
+<tr><td>Session of 20 tabs: its text, and the file replaced</td><td>0.6 / 1.0</td><td>1.8 / 2.6</td></tr>
+<tr><td>State of one page (64 KB), the file replaced</td><td>0.6 / 1.2</td><td>2.0 / 2.7</td></tr>
+</table>
+<p>Not measured: asking each window for its frame, the kernel for the folder of each shell, and WebKit for the state of each page, all on the window's thread too. The files are not flushed to the disk, so a busy or full one takes longer.</p>
 
 <h2>Driving a page: nyx web beside screenshots</h2>
 <p class="src">Source: <code>scripts/compare-web.sh</code>, <code>src/webview/compare.rs</code>, <code>src/webview/compare/</code></p>

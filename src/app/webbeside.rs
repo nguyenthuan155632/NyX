@@ -244,7 +244,7 @@ impl App {
         };
         let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let name = webtools::source_name(browsing::host(web.url()).as_deref(), count, history::now());
-        if let Err(err) = webhistory::write(&dir.join(&name), html) {
+        if let Err(err) = files::write(&dir.join(&name), html) {
             return eprintln!("nyx: cannot write the source of a page: {err}");
         }
         forget_sources(&dir);
@@ -563,10 +563,7 @@ impl App {
         };
         self.set_clear_sheet(id, None);
         if what.history {
-            self.stores.history.clear();
-            self.stores.visited(Instant::now());
-            // Not in a while: it is to be gone now.
-            self.stores.save();
+            self.stores.clear_history(Instant::now(), webstores::WAITS);
         }
         if what.cookies || what.cache {
             webview::browser::clear_data(Profile::Person, what.cookies, what.cache);

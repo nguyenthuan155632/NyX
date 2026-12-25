@@ -119,7 +119,7 @@ CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 cargo test -p nyx-git</code></pre>
 <h2>Tests</h2>
 <h3>The normal suite</h3>
 <pre><code>cargo test --workspace --no-fail-fast          # everything that needs nothing special
-cargo clippy --workspace --all-targets         # as CI runs it</code></pre>
+cargo clippy --locked --workspace --all-targets -- -D warnings  # as CI runs it</code></pre>
 <p>Unit tests sit beside the code they test: in a <code>tests</code> module of the file, or in <code>tests.rs</code> and a <code>tests/</code> folder beside it. The crates also have integration tests in <code>crates/*/tests</code>.</p>
 <table>
 <tr><th>Where</th><th>What stands out</th></tr>
@@ -154,6 +154,8 @@ cargo clippy --workspace --all-targets         # as CI runs it</code></pre>
 <tr><td class="wrap"><code>cargo test --release -p nyx-vt --lib -- --ignored clipboard</code></td><td>Feeds 300 MiB of OSC 52 to the parser</td></tr>
 <tr><td class="wrap"><code>cargo test --release --bin nyx finder_speed -- --ignored --nocapture</code></td><td>Times the finder on 500,000 made-up paths</td></tr>
 <tr><td class="wrap"><code>cargo test --release search_speed -- --ignored --nocapture</code></td><td>Times text search in <code>NYX_SEARCH_DIRS</code> for <code>NYX_SEARCH_QUERY</code></td></tr>
+<tr><td class="wrap"><code>cargo test --release page_find_growth -- --ignored --nocapture</code></td><td>Times <code>nyx web read --find</code> on pages of three sizes, and fails when the time grows much faster than the page</td></tr>
+<tr><td class="wrap"><code>cargo test --release save_speed -- --ignored --nocapture</code></td><td>Times saving the web history and the session, in a temporary folder: a little over a minute</td></tr>
 <tr><td class="wrap"><code>cargo test --release sidebar_layout_cost -- --ignored --nocapture</code></td><td>Times the layout with and without a sidebar</td></tr>
 <tr><td class="wrap"><code>NYX_FULL_SWEEP=1 cargo test trays_hold_at_every_width -- --ignored</code></td><td>Lays out the tab bar at every width: a few minutes</td></tr>
 <tr><td class="wrap"><code>NYX_PICTURES=DIR cargo test pictures_of_the_menu -- --ignored</code></td><td>Draws the title bar, its menu, an address row and a tip into <code>DIR</code> as PPM files</td></tr>
@@ -179,10 +181,11 @@ cargo fuzz run advance</code></pre>
 
 <h2>Continuous integration</h2>
 <p class="src">Source: <code>.github/workflows/ci.yml</code></p>
-<p>It runs on pushes to <code>main</code>, on pull requests and by hand. A newer push to the same branch replaces the run in progress. Both jobs run on <code>macos-latest</code> with a limit of 30 minutes.</p>
+<p>It runs on pushes to <code>main</code>, on pull requests and by hand. A newer push to the same branch replaces the run in progress. All jobs run on <code>macos-latest</code> with 4 threads and a limit of 30 minutes, the WebKit one of 15.</p>
 <table>
 <tr><th>Job</th><th>Steps</th></tr>
-<tr><td>Test</td><td><code>cargo clippy --workspace --all-targets</code>, then <code>cargo test --workspace --no-fail-fast</code></td></tr>
+<tr><td>Test</td><td><code>scripts/test-status-scripts.sh</code>, then <code>cargo clippy --locked --workspace --all-targets -- -D warnings</code>, then <code>cargo test --locked --workspace --no-fail-fast</code></td></tr>
+<tr><td>WebKit</td><td><code>cargo test --locked -p nyx --test webkit -- --ignored reads flow</code>: reading a page and the flows, in a real <code>WKWebView</code>. It fails too when one of the names no longer runs anything.</td></tr>
 <tr><td>Build NyX.app</td><td><code>scripts/bundle.sh</code>; <code>codesign --verify --deep --strict</code>; <code>nyx --version</code> from the bundle; an archive made with <code>ditto</code>, which keeps the signature, uploaded as <code>NyX-macos-arm64</code></td></tr>
 </table>
 

@@ -43,7 +43,7 @@
 <p>NyX runs <code>git status --porcelain=v1 -z -b</code> in the directory of the shell. The count is the number of entries it lists, untracked ones too. A detached head shows as <code>HEAD</code>.</p>
 <ul>
 <li>The item is refreshed when the focused pane prints something, at most once a second per pane.</li>
-<li>git runs in the background, at most four at a time, and is stopped after 2 seconds. The directory is then left alone for 5 seconds; each further timeout doubles that, up to 5 minutes. Meanwhile the bar shows the last known values.</li>
+<li>git runs in the background, at most four at a time, and is stopped after 2 seconds, or when it prints far more than large repositories do (32 MB for the status). The directory is then left alone for 5 seconds; each further time doubles that, up to 5 minutes. Meanwhile the bar shows the last known values, never a part of the new ones.</li>
 <li>If a run takes longer than half a second, untracked files are left out for that directory from then on.</li>
 <li>Directories on network volumes are not asked at all.</li>
 </ul>

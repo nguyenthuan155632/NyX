@@ -141,7 +141,7 @@
 <li>The engine updates its grid. Replies to questions of the program go straight back from this thread.</li>
 <li>The main thread gets one <code>Wakeup</code> for a batch of output, reads the terminal's events (title, directory, bell, clipboard, prompt marks) and asks for a redraw.</li>
 </ol>
-<p>A resize takes the same way: the new size reaches the grid at the point of the output where it took effect.</p>
+<p>A resize takes the same way. The I/O thread sets the size of the pseudo-terminal, and the grid gets it after the output read before that and ahead of what is read later. See <a href="pty.html">Shell I/O</a>.</p>
 <h3>Drawing</h3>
 <p class="src">Source: <code>src/app/chrome.rs</code>, <code>src/scene.rs</code>, <code>src/render/surface.rs</code></p>
 <ol>
@@ -254,6 +254,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/config/voice.rs</code></td><td>The <code>[voice]</code> table</td></tr>
 <tr><td><code>src/instance.rs</code></td><td>One NyX per user: the lock, the socket and its protocol</td></tr>
 <tr><td><code>src/session.rs</code></td><td>The saved session: format, reading, writing, placing windows</td></tr>
+<tr><td><code>src/workspace.rs</code></td><td>The one place that gives panes their numbers</td></tr>
 <tr><td><code>src/app.rs</code></td><td>The event loop: window events, events from threads, when to wake next</td></tr>
 <tr><td><code>src/tests.rs</code></td><td>Tests of the app's helpers</td></tr>
 </table>
@@ -273,6 +274,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/app/chrome.rs</code></td><td>Focus, layout, tab titles, the chrome's key, drawing a frame, glass</td></tr>
 <tr><td><code>src/app/opening.rs</code></td><td>New windows, tabs, splits and panes</td></tr>
 <tr><td><code>src/app/close.rs</code></td><td>Closing panes, tabs, windows and the app</td></tr>
+<tr><td><code>src/app/teardown.rs</code></td><td>The one place where panes go: what waits for their pages is answered, then they and their views are let go</td></tr>
 <tr><td><code>src/app/saving.rs</code></td><td>Taking, saving and restoring the session</td></tr>
 <tr><td><code>src/app/pane.rs</code></td><td>A pane's kind, its file, how it ends early</td></tr>
 <tr><td><code>src/app/win.rs</code></td><td>A window's areas, who has its keys, hover, and when to draw again</td></tr>
@@ -309,6 +311,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/terminal.rs</code></td><td>A pane's terminal, shared between threads</td></tr>
 <tr><td><code>src/status.rs</code></td><td>Status segments, command times, short messages</td></tr>
 <tr><td><code>src/git.rs</code></td><td>Directory, branch, changes and foreground program of a shell</td></tr>
+<tr><td><code>src/git/run.rs</code></td><td>One git run for these: all of its output or none</td></tr>
 <tr><td><code>src/find.rs</code></td><td>Search in the scrollback, jumping between prompts</td></tr>
 </table>
 <h3>Drawing</h3>
@@ -377,6 +380,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/history.rs</code></td><td>The shell's command history</td></tr>
 <tr><td><code>src/sidebar.rs</code></td><td>The file tree</td></tr>
 <tr><td><code>src/sidebar_menu.rs</code></td><td>The sidebar's menu and its file operations</td></tr>
+<tr><td><code>src/files.rs</code></td><td>Shared by all of NyX: writes a private file in one step, renames without replacing</td></tr>
 <tr><td><code>src/paths.rs</code></td><td>File paths in a terminal's text</td></tr>
 <tr><td><code>src/paths/blocks.rs</code></td><td>The directory each command ran in</td></tr>
 <tr><td><code>src/paths/candidates.rs</code></td><td>Finds what may be a path</td></tr>
@@ -491,6 +495,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/bookmarks.rs</code></td><td>Bookmarks</td></tr>
 <tr><td><code>src/sitesettings.rs</code></td><td>Settings of a site</td></tr>
 <tr><td><code>src/webstores.rs</code></td><td>Loads and saves all of these</td></tr>
+<tr><td><code>src/webstores/writer.rs</code></td><td>The thread that writes the pages visited</td></tr>
 <tr><td><code>src/adblock.rs</code></td><td>Hosts of ads and tracking</td></tr>
 </table>
 <h3>Web pages: views</h3>
@@ -540,6 +545,8 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <h3>Tests</h3>
 <table>
 <tr><th>File</th><th>Tests</th></tr>
+<tr><td><code>src/app/teardown_tests.rs</code></td><td>What closed pages, a changed engine and an ended terminal leave behind</td></tr>
+<tr><td><code>src/app/workspace_tests.rs</code></td><td>That every way to make a pane gives it a number of its own</td></tr>
 <tr><td><code>src/browsing/tests.rs</code></td><td>Tests of <code>src/browsing.rs</code></td></tr>
 <tr><td><code>src/browsing/tests/downloads.rs</code></td><td>Tests of <code>src/browsing.rs</code>: downloads</td></tr>
 <tr><td><code>src/browsing/tests/driving.rs</code></td><td>Tests of <code>src/browsing.rs</code>: driving</td></tr>
@@ -562,6 +569,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/finder/tests/matching.rs</code></td><td>Tests of <code>src/finder.rs</code>: matching</td></tr>
 <tr><td><code>src/finder/tests/recent.rs</code></td><td>Tests of <code>src/finder.rs</code>: recent</td></tr>
 <tr><td><code>src/finder/tests/state.rs</code></td><td>Tests of <code>src/finder.rs</code>: state</td></tr>
+<tr><td><code>src/git/run/tests.rs</code></td><td>Tests of <code>src/git/run.rs</code></td></tr>
 <tr><td><code>src/gitpanel/branches/tests.rs</code></td><td>Tests of <code>src/gitpanel/branches.rs</code></td></tr>
 <tr><td><code>src/gitpanel/branches/tests/real.rs</code></td><td>Tests of <code>src/gitpanel/branches.rs</code>: real</td></tr>
 <tr><td><code>src/gitpanel/click_tests.rs</code></td><td>Tests of <code>src/gitpanel.rs</code>: click</td></tr>
@@ -590,6 +598,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/preview/tests/markdown.rs</code></td><td>Tests of <code>src/preview.rs</code>: markdown</td></tr>
 <tr><td><code>src/render/tests.rs</code></td><td>Tests of <code>src/render.rs</code></td></tr>
 <tr><td><code>src/render/tests/text.rs</code></td><td>Tests of <code>src/render.rs</code>: text</td></tr>
+<tr><td><code>src/search/window_tests.rs</code></td><td>Tests of <code>src/search.rs</code>: window</td></tr>
 <tr><td><code>src/ui/git/pr/tests.rs</code></td><td>Tests of <code>src/ui/git/pr.rs</code></td></tr>
 <tr><td><code>src/ui/git/pr/tests/list.rs</code></td><td>Tests of <code>src/ui/git/pr.rs</code>: list</td></tr>
 <tr><td><code>src/ui/git/pr/tests/page.rs</code></td><td>Tests of <code>src/ui/git/pr.rs</code>: page</td></tr>

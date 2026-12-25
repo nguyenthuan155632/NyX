@@ -451,18 +451,9 @@ impl App {
 
     fn close_window(&mut self, event_loop: &ActiveEventLoop, wid: WindowId) {
         let ids = self.window_panes(wid);
-        self.leave_pages(&ids);
-        self.end_questions(&ids);
-        if let Some(win) = self.windows.remove(&wid) {
-            for tab in &win.tabs {
-                for id in tab.tree.ids() {
-                    self.panes.remove(&id);
-                    self.views.remove(&id);
-                    self.browsers.remove(&id);
-                }
-            }
-        }
-        self.forget_private_downloads();
+        // Before the window: the views of its pages are in it.
+        self.let_go(&ids);
+        self.windows.remove(&wid);
         if self.windows.is_empty() {
             // The editors of a quit closed every window: keep the session.
             if self.quit_session.pending() {
@@ -476,27 +467,14 @@ impl App {
         }
     }
 
-    /// The panes `ids` close: what their pages asked goes with them.
-    fn end_questions(&mut self, ids: &[u64]) {
-        for &id in ids {
-            self.downloads.pane_gone(id);
-            webview::filepanel::close_for(id);
-        }
-    }
-
+    /// The panes `ids` of window `wid` close, and it stays.
     pub(super) fn drop_panes(&mut self, wid: WindowId, ids: &[u64]) {
-        self.leave_pages(ids);
-        self.end_questions(ids);
-        let mut win = self.windows.get_mut(&wid);
-        for &id in ids {
-            self.panes.remove(&id);
-            self.views.remove(&id);
-            self.browsers.remove(&id);
-            if let Some(win) = win.as_mut() {
+        self.let_go(ids);
+        if let Some(win) = self.windows.get_mut(&wid) {
+            for &id in ids {
                 win.surface.forget_pane(id);
                 win.captured.forget(id);
             }
         }
-        self.forget_private_downloads();
     }
 }

@@ -1510,6 +1510,8 @@ mod tests {
             for text in ["--timeout", "--timeout=9", "--quiet", ""] {
                 assert_eq!(shell(&["web", "wait", flag, text]), web(&["wait", flag, text], None));
             }
+            // Only as the first word: after a prompt it takes no text.
+            assert_eq!(shell(&["web", "wait", "p1", flag, "--timeout", "5"]), web(&["wait", "p1", flag], Some(5)));
         }
         assert_eq!(shell(&["web", "wait", "--quiet", "--timeout=3"]), web(&["wait", "--quiet"], Some(3)));
         // The same for what goes with a command that acts.

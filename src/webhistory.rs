@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bookmarks::{Bookmark, Bookmarks};
 use crate::browsing;
+use crate::files::write;
 use crate::history::civil;
 
 /// Most pages kept, the ones visited longest ago dropped first.
@@ -39,13 +40,14 @@ pub struct Entry {
     pub agent: bool,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct History {
     /// By time, the oldest first, each address once.
     entries: Vec<Entry>,
-    /// Changed since it was loaded or saved.
+    /// How often it changed since it was loaded: tells a copy that is written
+    /// from what came after it.
     #[serde(skip)]
-    dirty: bool,
+    changes: u64,
 }
 
 /// The pages of one day, the newest first.
@@ -76,16 +78,14 @@ impl History {
         history
     }
 
-    /// Writes the history to `path`. It stays `dirty` when that fails.
-    pub fn save(&mut self, path: &Path) -> std::io::Result<()> {
-        write(path, serde_json::to_string(self)?)?;
-        self.dirty = false;
-        Ok(())
+    /// Writes the history to `path`.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        write(path, serde_json::to_string(self)?)
     }
 
-    /// Whether there is something to save.
-    pub fn dirty(&self) -> bool {
-        self.dirty
+    /// Grows with each change, from 0 when it was loaded.
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
     /// The page at `url` was opened at `now`, by an agent's page if `agent`.
@@ -116,7 +116,7 @@ impl History {
         if self.entries.len() > CAP {
             self.entries.remove(0);
         }
-        self.dirty = true;
+        self.changes += 1;
     }
 
     /// The title of a page already visited became known, or changed: no
@@ -128,7 +128,7 @@ impl History {
             && self.entries[i].title != name
         {
             self.entries[i].title = name;
-            self.dirty = true;
+            self.changes += 1;
             return true;
         }
         false
@@ -145,12 +145,14 @@ impl History {
             return false;
         };
         self.entries.remove(i);
-        self.dirty = true;
+        self.changes += 1;
         true
     }
 
+    /// Forgets all pages. A change even when there are none: a file that
+    /// could not be read may have some.
     pub fn clear(&mut self) {
-        self.dirty |= !self.entries.is_empty();
+        self.changes += 1;
         self.entries.clear();
     }
 
@@ -335,7 +337,7 @@ fn bare(url: &str) -> &str {
     rest.strip_prefix("www.").unwrap_or(rest)
 }
 
-// Shared with the bookmarks and the site settings ----------------------------
+// Shared with the bookmarks --------------------------------------------------
 
 /// Whether a page's address may be kept: http or https, with a host, and
 /// not too long.
@@ -346,25 +348,6 @@ pub fn kept(url: &str) -> bool {
 /// A page's title as it is kept.
 pub fn title(text: &str) -> String {
     text.trim().chars().take(TITLE).collect()
-}
-
-/// `text` as the file at `path`, whose folder is made if needed. The file is
-/// replaced in one step, so a crash never leaves half of it. Only the person
-/// may read it: it says where they were.
-pub fn write(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let bad = || std::io::Error::other("not the path of a file");
-    let dir = path.parent().ok_or_else(bad)?;
-    let name = path.file_name().ok_or_else(bad)?.to_string_lossy();
-    std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    // One left by a crash may have other permissions, which opening it keeps.
-    let _ = std::fs::remove_file(&tmp);
-    let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp);
-    file.and_then(|mut f| f.write_all(text.as_ref())).and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
 }
 
 #[cfg(test)]
@@ -390,11 +373,11 @@ mod tests {
     #[test]
     fn a_page_visited_again_is_counted_and_comes_first() {
         let mut h = History::default();
-        assert!(!h.dirty());
+        assert_eq!(h.changes(), 0);
         h.visit("https://a.test/", "A", 10, false);
         h.visit("https://b.test/", "B", 20, false);
         h.visit("https://a.test/", "A two", 30, false);
-        assert!(h.dirty());
+        assert_eq!(h.changes(), 3);
         assert_eq!(urls(h.entries()), ["https://a.test/", "https://b.test/"]);
         let a = h.entries().next().unwrap();
         assert_eq!((a.title.as_str(), a.time, a.visits), ("A two", 30, 2));
@@ -442,7 +425,7 @@ mod tests {
         let base = "https://a.test/";
         h.visit(&format!("{base}{}", "x".repeat(2_049 - base.len())), "too long", 1, false);
         assert_eq!(h.entries().count(), 0);
-        assert!(!h.dirty());
+        assert_eq!(h.changes(), 0);
         h.visit(&format!("{base}{}", "x".repeat(2_048 - base.len())), &"é".repeat(400), 1, false);
         h.visit("http://localhost:3000/", "plain http", 2, false);
         assert_eq!(h.entries().count(), 2);
@@ -453,7 +436,7 @@ mod tests {
     fn the_oldest_goes_when_it_is_full() {
         // Filled directly: `visit` looks through all entries each time.
         let entry = |i: usize| Entry { url: format!("https://a.test/{i}"), title: String::new(), time: i as u64, visits: 1, agent: false };
-        let mut h = History { entries: (0..CAP).map(entry).collect(), dirty: false };
+        let mut h = History { entries: (0..CAP).map(entry).collect(), changes: 0 };
         h.visit("https://new.test/", "", CAP as u64, false);
         assert_eq!(h.entries().count(), CAP);
         assert_eq!(h.entries().next().unwrap().url, "https://new.test/");
@@ -465,7 +448,7 @@ mod tests {
         // A file with too many.
         let dir = folder("cap");
         let path = dir.join("history.json");
-        let mut big = History { entries: (0..CAP + 5).map(entry).collect(), dirty: true };
+        let big = History { entries: (0..CAP + 5).map(entry).collect(), changes: 1 };
         big.save(&path).unwrap();
         let h = History::load(&path);
         assert_eq!(h.entries().count(), CAP);
@@ -476,8 +459,6 @@ mod tests {
     #[test]
     fn pages_are_forgotten() {
         let mut h = History::default();
-        h.clear();
-        assert!(!h.dirty());
         h.visit("https://a.test/", "A", 1, false);
         h.visit("https://b.test/", "B", 2, false);
         assert!(h.remove("https://a.test/"));
@@ -485,7 +466,10 @@ mod tests {
         assert_eq!(urls(h.entries()), ["https://b.test/"]);
         h.clear();
         assert_eq!(h.entries().count(), 0);
-        assert!(h.dirty());
+        assert_eq!(h.changes(), 4);
+        // Nothing is known of what the disk may have.
+        h.clear();
+        assert_eq!(h.changes(), 5);
     }
 
     #[test]
@@ -498,19 +482,15 @@ mod tests {
         h.visit("https://b.test/", "B", 2, false);
         h.visit("https://a.test/", "", 3, false);
         h.save(&path).unwrap();
-        assert!(!h.dirty());
         let back = History::load(&path);
-        assert!(!back.dirty());
+        assert_eq!(back.changes(), 0);
         assert!(back.entries().eq(h.entries()));
         // Over the old file, with nothing left beside it.
         h.clear();
         h.save(&path).unwrap();
         assert_eq!(History::load(&path).entries().count(), 0);
         assert_eq!(std::fs::read_dir(dir.join("deeper")).unwrap().count(), 1);
-        // One that cannot be written is still to be saved.
-        h.visit("https://a.test/", "", 4, false);
         assert!(h.save(&path.join("under-a-file.json")).is_err());
-        assert!(h.dirty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

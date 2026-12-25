@@ -1,24 +1,70 @@
 # How NyX is built
 
-NyX is its own code from top to bottom: the escape-sequence parser, the
-grid, the pty layer and the image protocols are three small crates in this
-repository. The engine has no dependencies and no `unsafe`. There is no
-plugin system, no scripting language and no settings UI to maintain.
+## Where to change what
+
+`App` is declared in [`src/main.rs`](../src/main.rs); its methods are in
+[`src/app.rs`](../src/app.rs) and `src/app/`. It needs a window and a GPU, so no
+test makes one: the commands test the parts its methods are made of.
+
+| Task | Start at | Who changes the state | Rule | Test |
+| --- | --- | --- | --- | --- |
+| Give a pane its number | `PaneIds` in [`src/workspace.rs`](../src/workspace.rs) | Only `PaneIds::fresh`. `Pane::start` uses the `PaneId` up | No number is given twice in a run, so what a closed pane still tells reaches no other pane | `cargo test --locked -p nyx --bin nyx workspace` |
+| Split a pane | `App::split` in [`src/app/opening.rs`](../src/app/opening.rs); for a page beside a terminal `App::add_page_beside` in [`src/app/webopening.rs`](../src/app/webopening.rs) | Both, in the tab's `Tree` ([`src/panes.rs`](../src/panes.rs)) and in `App::panes` | A pane is in both or in neither: one that does not start is taken out of the `Tree` again | `cargo test --locked -p nyx --bin nyx -- panes::tests --skip webpanes` |
+| Restore the panes of a session | `numbered` and `App::restore_tab` in [`src/app/saving.rs`](../src/app/saving.rs) | `numbered` gets the numbers from `PaneIds`, `restore_tab` makes the panes | No number is saved. The shell that was started early keeps the one it has, every other pane gets a new one, and a tab whose saved panes form no tree uses none | `cargo test --locked -p nyx --bin nyx restored` |
+| Close a pane, a tab or a window | `Teardown::close` in [`src/app/teardown.rs`](../src/app/teardown.rs) | Only that takes panes, and the views of their pages, out of `App`. [`src/app/close.rs`](../src/app/close.rs) changes the `Tree` and the windows | The commands that wait for a page are answered first (`Teardown::leave`), then its pane goes, then its view. A page that lost only its terminal stays | `cargo test --locked -p nyx --bin nyx teardown` |
+| Replace a web pane, to show its page in the other engine | `App::show_page_in` in [`src/app/webopening.rs`](../src/app/webopening.rs) | It puts a new pane in the place of the old one, which `Teardown::close` takes away | The new pane has a number and a page of its own: nothing meant for the old one reaches it | `cargo test --locked -p nyx --bin nyx teardown` |
+| Answer a `nyx web` command | `App::web_request` in [`src/app/webevents.rs`](../src/app/webevents.rs) | `Page::command` in [`src/browsing/navigation.rs`](../src/browsing/navigation.rs) decides, `App::web_effects` in [`src/app/webopening.rs`](../src/app/webopening.rs) carries it out | A command has one ticket, and only the first `Tickets::reply` to it counts ([`src/webpanes.rs`](../src/webpanes.rs)) | `cargo test --locked -p nyx --bin nyx -- webpanes browsing::tests` |
+| Save the session | `App::save_session` in [`src/app/saving.rs`](../src/app/saving.rs); the file is a `Session` of [`src/session.rs`](../src/session.rs) | What changes something calls `App::mark_session`. `save_session` writes a second later, and at quit | Where web pages were is removed only once no session file names it (`store_session`) | `cargo test --locked -p nyx --bin nyx -- saving session::tests` |
+| Save the bookmarks | `WebStores::save` in [`src/webstores.rs`](../src/webstores.rs); the list is `Bookmarks` in [`src/bookmarks.rs`](../src/bookmarks.rs) | [`src/app/webbeside.rs`](../src/app/webbeside.rs) changes the list and calls `WebStores::bookmarked`. `WebStores::save` writes it seconds later | A file that could not be read is never replaced (`Bookmarks::held`). No bookmark is dropped that the person did not remove, also when there are more than fit | `cargo test --locked -p nyx --bin nyx bookmarks` |
+| Save the web history | `Writer` in [`src/webstores/writer.rs`](../src/webstores/writer.rs); the list is `History` in [`src/webhistory.rs`](../src/webhistory.rs) | [`src/app/webbeside.rs`](../src/app/webbeside.rs) changes the list and calls `WebStores::visited`. `WebStores::save` gives a copy to `Writer`, whose thread writes it | Clearing (`WebStores::clear_history`) waits for that thread, or an older copy would bring pages back, and tells the person when the pages are still on disk | `cargo test --locked -p nyx --bin nyx webstores::writer` |
+| Git status in the status line | `git::worker` in [`src/git.rs`](../src/git.rs) | `App::git_result` in [`src/app/ptyevents.rs`](../src/app/ptyevents.rs) puts what it found in `Pane::git` | What git printed counts as a whole or not at all (`run` in [`src/git/run.rs`](../src/git/run.rs), `status_records`) | `cargo test --locked -p nyx --bin nyx -- git::tests git::run --skip ui::` |
+| Git status in the Git panel | `Repo::status` in [`crates/nyx-git/src/status.rs`](../crates/nyx-git/src/status.rs) | `Shared::loaded` in [`src/gitpanel/shared.rs`](../src/gitpanel/shared.rs) takes what `status_job` read | A status that is cut off or late is an error, and the last one stays on screen. `records` in [`crates/nyx-git/src/run.rs`](../crates/nyx-git/src/run.rs) tells whether it is whole | `cargo test --locked -p nyx-git status` |
+
+Some of this is still shared:
+
+- **Panes.** `App` holds the windows, the panes and their views in maps of its
+  own. Numbers and closing have one owner each, but each method that opens a
+  pane puts it into `App::panes` and a `Tree` itself.
+- **Git status.** `src/git.rs` and `crates/nyx-git` each run `git status` and
+  parse it, and share no code. The first asks often and for little, for the
+  status line and the marks in the sidebar; the second reads all that the panel
+  shows. When one finds other files, it has the other look again
+  (`App::git_result`, `Panel::deliver`).
+- **Replies to `nyx web`.** `App::web_effects` passes them to `Tickets` while
+  the page is there, `Teardown::leave` when it goes. `App::exiting` does neither:
+  after a quit `nyx web` says that NyX is not running.
+
+## The parts
+
+NyX is its own code from top to bottom. The workspace is the app, `nyx` in
+`src/`, and seven crates in `crates/`, which are the first seven parts below.
+The engine has no dependencies and no `unsafe`. There is no plugin system, no
+scripting language and no settings UI to maintain.
 
 - **Engine.** `crates/nyx-vt` is the terminal: a table-driven parser, a ring
   of 16-byte cells with scrollback and reflow, selection, and a damage list
   that tells the renderer which rows changed. It depends only on the standard
   library.
 - **Shell I/O.** `crates/nyx-pty` starts the shell and moves bytes: one thread
-  reads the pty into a lock-free buffer, another feeds the engine, and a window
-  resize reaches the grid at the exact point in the output where the shell saw
-  it, so a redraw in progress is never laid out at the wrong size. A prompt
-  the shell marks (OSC 133 `A`) is cleared rather than rewrapped on a width
-  change, so the shell's own redraw lands where the prompt started; earlier,
-  finished prompts keep a right-aligned part at the right edge.
+  reads the pty into a lock-free buffer, another feeds the engine. The thread
+  that reads also sets the size of the pty, and notes how much it had read by
+  then. That much is parsed at the old size, then the grid is resized, then
+  comes what is read later. So output that waits in the buffer keeps its layout.
+  What the shell had written but nobody had read yet, and what it writes until
+  it notices the new size, is still laid out for the old size and parsed at the
+  new one. A prompt the shell marks (OSC 133 `A`) is cleared rather than
+  rewrapped on a width change, so the shell's own redraw lands where the prompt
+  started; earlier, finished prompts keep a right-aligned part at the right edge.
 - **Images.** `crates/nyx-images` implements the kitty and iTerm2 image
   protocols on top of the engine, decodes off the main thread and keeps images
   attached to their text when lines rewrap.
+- **Editor.** `crates/nyx-edit` is `nyx edit`, a text editor that runs in a
+  terminal pane.
+- **Git.** `crates/nyx-git` runs `git` and `gh` for the Git panel and parses
+  what they print.
+- **Chromium.** `crates/nyx-sight` starts a Chromium browser for the pages that
+  WebKit does not draw, drives it over pipes and reports what changed in a page.
+- **Voice.** `crates/nyx-voice` turns speech into text while it is spoken.
 - **Renderer.** `src/render.rs` draws with wgpu on Metal: an instanced
   rounded-rectangle pipeline for the chrome and a glyph atlas for text, with
   rows cached by content so an unchanged line costs nothing.
@@ -30,7 +76,7 @@ plugin system, no scripting language and no settings UI to maintain.
 ## Development
 
 ```sh
-cargo test --release --workspace     # app, engine, pty and image tests
+cargo test --release --workspace     # the app and all crates
 cargo clippy --release --all-targets --workspace
 ```
 

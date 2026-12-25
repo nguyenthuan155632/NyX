@@ -115,9 +115,20 @@ fn as_read(text: &str, bare: bool) -> Vec<(char, usize)> {
     }
     // Accents typed in another order are the same.
     for run in out.split_mut(|(c, _)| combining_class(*c) == 0) {
-        run.sort_by_key(|(c, _)| combining_class(*c));
+        run.sort_by_key(|(c, _)| {
+            #[cfg(test)]
+            WORK.set(WORK.get() + 1);
+            combining_class(*c)
+        });
     }
     out
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Bytes read to see where marks end and accents asked for their order, on
+    /// this thread: what can grow faster than the page.
+    static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Where `want` is in `text`, from and to, without one in another.
@@ -155,24 +166,27 @@ fn marks(text: &str) -> impl Iterator<Item = Range<usize>> {
             return None;
         }
         // A name may have brackets of its own.
-        let mut deep = 0;
+        let (mut deep, mut read) = (0, 0);
         let mut first = None;
         // One that is not closed is none, however long the page goes on.
-        for (i, c) in text.as_bytes()[at..].iter().take(LONGEST_MARK).enumerate() {
+        for c in text.as_bytes()[at..].iter().take(LONGEST_MARK) {
+            read += 1;
             match c {
                 b'\n' => break,
                 b'[' => deep += 1,
                 b']' => {
                     deep -= 1;
-                    first.get_or_insert(i + 1);
+                    first.get_or_insert(read);
                     if deep == 0 {
-                        first = Some(i + 1);
+                        first = Some(read);
                         break;
                     }
                 }
                 _ => {}
             }
         }
+        #[cfg(test)]
+        WORK.set(WORK.get() + read);
         after = at + first?;
         Some(at..after)
     })
@@ -310,17 +324,86 @@ mod tests {
         assert!(find(&format!("{0} đích {0}", "ộ🙂".repeat(900)), "đích").unwrap().text.contains(" đích "));
     }
 
+    /// A line of `n` marks that are not closed.
+    fn open_marks(n: usize) -> String {
+        (1..=n).map(|i| format!("[e{i} [x] ")).collect()
+    }
+
+    /// One letter with `n` pairs of accents, each pair in the wrong order.
+    fn piled_accents(n: usize) -> String {
+        format!("a{}", "\u{301}\u{323}".repeat(n))
+    }
+
     #[test]
-    fn a_page_of_open_brackets_or_piled_accents_takes_no_time() {
-        // Each took seconds: every mark was read to the end of its line, and
-        // every accent was moved past all before it.
-        let marks: String = (1..=20_000).map(|i| format!("[e{i} [x] ")).collect();
-        let accents = format!("a{}", "\u{301}\u{323}".repeat(60_000));
-        for page in [marks, accents] {
-            let start = std::time::Instant::now();
+    fn open_marks_and_piled_accents_are_searched_like_any_text() {
+        let page = open_marks(20_000);
+        assert_eq!(find(&page, "needle"), None);
+        // All on one line, which is cut to what is around the first of them.
+        let f = find(&page, "x").unwrap();
+        assert_eq!((f.matches, f.given.len()), (20_000, 1));
+        assert!(f.text.starts_with("[e1 [x] [e2 [x] ") && f.text.ends_with('…'), "{}", f.text);
+        assert!(f.text.chars().count() <= PLACES * (2 * NEAR + 1), "{}", f.text.chars().count());
+
+        let page = piled_accents(60_000);
+        assert_eq!(find(&page, "needle"), None);
+        assert_eq!(find(&page, "x"), None);
+        // The letter has its accents, in whatever order they are typed.
+        assert_eq!(find(&page, "a"), None);
+        let sorted = format!("a{}{}", "\u{323}".repeat(60_000), "\u{301}".repeat(60_000));
+        assert_eq!(find(&page, &sorted).unwrap().matches, 1);
+    }
+
+    /// Once every mark was read to the end of its line, and every accent moved
+    /// past all before it: four times the work for twice the page.
+    #[test]
+    fn twice_the_open_marks_or_accents_are_twice_the_work() {
+        let work = |page: String| {
+            WORK.set(0);
             find(&page, "needle");
             find(&page, "x");
-            assert!(start.elapsed().as_millis() < 1500, "{:?}", start.elapsed());
+            WORK.get()
+        };
+        for (page, n) in [(open_marks as fn(usize) -> String, 5_000), (piled_accents, 10_000)] {
+            let (half, all) = (work(page(n / 2)), work(page(n)));
+            assert!(all < 3 * half, "{half} for {}, {all} for {n}", n / 2);
+        }
+    }
+
+    /// The same by the clock: the median time to search pages of three sizes,
+    /// each twice the one before, and how it grows. Fails when four times the
+    /// page takes eight times as long: a search that reads each part of it once
+    /// takes about 4, one that reads all of it for each part 16. That goes by
+    /// the fastest search of each size, which other programs disturb least. Run
+    /// with `cargo test --release page_find_growth -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn page_find_growth() {
+        use std::hint::black_box;
+        for (name, page, n) in [("open marks", open_marks as fn(usize) -> String, 5_000), ("pairs of accents", piled_accents, 15_000)] {
+            let pages = [n, 2 * n, 4 * n].map(|n| (n, page(n)));
+            let mut times = [const { Vec::new() }; 3];
+            // One size after the other, so that a busy moment slows them all.
+            for run in 0..22 {
+                for ((_, page), times) in pages.iter().zip(&mut times) {
+                    let start = std::time::Instant::now();
+                    black_box(find(black_box(page), "needle"));
+                    black_box(find(black_box(page), "x"));
+                    // The first is to warm up.
+                    if run > 0 {
+                        times.push(start.elapsed().as_secs_f64() * 1000.0);
+                    }
+                }
+            }
+            for t in &mut times {
+                t.sort_by(f64::total_cmp);
+            }
+            let medians = times.each_ref().map(|t| t[t.len() / 2]);
+            for (i, (n, page)) in pages.iter().enumerate() {
+                let growth = if i > 0 { format!(", ×{:.2}", medians[i] / medians[i - 1]) } else { String::new() };
+                println!("{n:>6} {name} ({} bytes): {:.2} ms{growth}, fastest {:.2} ms", page.len(), medians[i], times[i][0]);
+            }
+            let growth = times[2][0] / times[0][0];
+            assert!(growth < 8.0, "×{growth:.2} for 4 times the {name}");
         }
     }
 

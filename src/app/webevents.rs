@@ -119,35 +119,6 @@ impl App {
         }
     }
 
-    /// The panes `gone` close, or their programs ended: the pages among
-    /// them, and those their programs drove, answer what is still waited
-    /// for. A page whose terminal went stays, as the person's.
-    pub(super) fn leave_pages(&mut self, gone: &[u64]) {
-        let pages: Vec<u64> = self
-            .panes
-            .values()
-            .filter(|p| p.web.as_ref().is_some_and(|w| gone.contains(&p.id) || w.owner.is_some_and(|o| gone.contains(&o))))
-            .map(|p| p.id)
-            .collect();
-        for id in pages {
-            let closes = gone.contains(&id);
-            let Some(web) = self.web_mut(id) else {
-                continue;
-            };
-            web.owner = None;
-            if closes {
-                webpanes::set_takes(id, webpanes::Takes::default());
-            }
-            let why = if closes { "the page was closed" } else { "the terminal of this page ended" };
-            let mut effects = web.page.leave(why, Instant::now());
-            if closes {
-                // Nothing more is asked of its view.
-                effects.retain(|e| matches!(e, browsing::Effect::Reply { .. }));
-            }
-            self.web_effects(id, effects);
-        }
-    }
-
     /// Read what pane `id`'s page is at now from its view.
     pub(super) fn look_at_page(&mut self, id: u64) {
         let Some(mut state) = self.browsers.get(&id).map(webview::view::View::state) else {
@@ -382,10 +353,18 @@ impl App {
             sooner(at);
         }
         if self.stores.due().is_some_and(|at| at <= now) {
+            let rev = self.stores.rev();
             self.stores.save();
+            if self.stores.rev() != rev {
+                // Bookmarks came that could not be read before: their stars.
+                self.redraw_webs();
+            }
         }
         if let Some(at) = self.stores.due() {
             sooner(at);
+        }
+        if let Some(what) = self.stores.says() {
+            self.say(what);
         }
         next
     }

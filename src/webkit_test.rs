@@ -16,6 +16,7 @@ mod commands;
 mod config;
 mod confirm;
 mod emoji;
+mod files;
 mod find;
 mod finder;
 mod git;
@@ -66,6 +67,7 @@ mod webstores;
 mod webtools;
 mod webtyped;
 mod webview;
+mod workspace;
 
 /// As in `main.rs`.
 const MIN_WINDOW: (f64, f64) = (360.0, 240.0);
