@@ -68,8 +68,7 @@ impl App {
 
     /// Once no private tab is open, nothing says what they downloaded.
     pub(super) fn forget_private_downloads(&mut self) {
-        let private = self.panes.values().any(|p| p.web.as_ref().is_some_and(Web::private));
-        if !private && self.downloads.forget_private() {
+        if self.teardown().forget_private() {
             self.redraw_webs();
         }
     }

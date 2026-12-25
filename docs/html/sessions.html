@@ -210,6 +210,7 @@ panes = [
 <tr><td><code>Insisted(pane)</code></td><td>The same close came again: shows "An editor is still asking."</td></tr>
 </table>
 <p>Before it closes, <code>close_waited</code> looks for panes that were opened meanwhile, or that were idle and are busy now. They are asked about the same way. A new, different close replaces one that waits.</p>
+<p>The panes then go in one place, whatever was closed: <code>Teardown::close</code>, see <a href="browser-internals.html">Browser internals</a>.</p>
 <h3>The sheet</h3>
 <p><code>confirm::ask</code> runs a native <code>NSAlert</code> as a sheet, modally. <code>confirm::ask_safe</code>, used before moving a file to the Trash, has no default button, so <kbd>↩</kbd> does not delete.</p>
 <p>winit would end the app on a quit from the menu, the Dock or a logout. A <a href="architecture.html#patched-winit">patch</a> lets NyX ask first; the app ends only if it calls <code>exit()</code>.</p>

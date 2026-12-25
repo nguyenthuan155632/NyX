@@ -396,7 +396,8 @@ action      block</code></pre>
 <tr><th>File</th><th>What it does</th></tr>
 <tr><td><code>src/app/web.rs</code></td><td>Methods of <code>Web</code>: which field has the keys, the ads and zoom of a host (a private page has its own), and what the chrome shows beside the page</td></tr>
 <tr><td><code>src/app/webopening.rs</code></td><td>Opening panes and tabs, changing the engine, restoring from the session, carrying out effects, making and placing views, and the keyboard</td></tr>
-<tr><td><code>src/app/webevents.rs</code></td><td><code>nyx web</code> commands, <code>browser_events</code>, <code>web_time</code> (what is due), closing</td></tr>
+<tr><td><code>src/app/webevents.rs</code></td><td><code>nyx web</code> commands, <code>browser_events</code>, <code>web_time</code> (what is due)</td></tr>
+<tr><td><code>src/app/teardown.rs</code></td><td>Closing, and pages whose terminal ended</td></tr>
 <tr><td><code>src/app/webkeys.rs</code></td><td>Keys in a web pane, in its address, in its fields; take over, hand back; answers; clicks on the chrome</td></tr>
 <tr><td><code>src/app/webbeside.rs</code></td><td>What is beside the page: history, bookmarks, shield, bigger, hide and show, source, inspector, search, lists, clearing data</td></tr>
 <tr><td><code>src/app/webasks.rs</code></td><td>Downloads, permissions, dialogs, files and printing</td></tr>
@@ -412,6 +413,16 @@ action      block</code></pre>
 <h3>Time</h3>
 <p class="src">Source: <code>src/app/webevents.rs</code></p>
 <p><code>web_time</code> runs what is due and answers when the next is: ticks of the rules, searches, lists that changed, looks at the views, old tickets, downloads and saving. It never answers "at once", as something always due would spin the loop.</p>
+<h3>When a page goes</h3>
+<p class="src">Source: <code>src/app/teardown.rs</code></p>
+<p>Panes, tabs, windows and pages shown in the other engine instead all go through <code>Teardown::close</code>:</p>
+<ol>
+<li>Each command that waits for one of the pages is answered with <code>error  the page was closed</code>. Later answers to it are dropped.</li>
+<li>A page that stays, but whose terminal goes, answers with <code>error  the terminal of this page ended</code>. It is yours then.</li>
+<li>Files the pages offered are not asked about any more, and their file panels close.</li>
+<li>The panes go, each before its view. A view that goes says no to all its page still waits for.</li>
+<li>When no private page is left, the downloads of private pages are forgotten.</li>
+</ol>
 <h3>Page source</h3>
 <p class="src">Source: <code>src/app/webbeside.rs</code></p>
 <p>The source comes as the answer of a script with the tag <code>u64::MAX</code>. It is written to <code>~/Library/Caches/Nyx/page-source</code> with mode 0600 and opened in the editor as text, whatever the config says of previews. Files older than 7 days are removed then.</p>

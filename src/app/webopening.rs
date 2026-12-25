@@ -96,9 +96,9 @@ impl App {
         {
             return self.say(why);
         }
-        let (url, owner) = (web.url().to_string(), web.owner);
+        let url = web.url().to_string();
         let mut other = Web::new((web.profile, engine), None, &self.browsing);
-        other.zoom = web.zoom;
+        (other.zoom, other.owner) = (web.zoom, web.owner);
         let cwd = self.pane_cwd(id);
         let before = self.focused_pane(wid);
         let Some(win) = self.windows.get(&wid) else {
@@ -124,9 +124,6 @@ impl App {
         tab.bigger.iter_mut().chain(&mut tab.hidden).for_each(instead);
         self.panes.insert(new, pane);
         self.drop_panes(wid, &[id]);
-        if let Some(web) = self.web_mut(new) {
-            web.owner = owner;
-        }
         self.regroup(wid);
         self.after_focus(wid, before);
         if browsing::host(&url).is_some() {

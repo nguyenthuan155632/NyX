@@ -54,7 +54,7 @@ impl App {
                         end_pane(pane, &exit_notice(status));
                         let wid = pane.window;
                         self.redraw(wid);
-                        self.leave_pages(&[id]);
+                        self.terminal_ended(id);
                     }
                     _ => self.close_pane(event_loop, id),
                 }

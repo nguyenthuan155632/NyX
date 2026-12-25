@@ -5,6 +5,7 @@
 | Task | Start at | Who changes the state | Rule | Test |
 | --- | --- | --- | --- | --- |
 | Give a pane its number: the first shell, a new tab, a split, a page shown in the other engine, a restored pane | `PaneIds` in [`src/workspace.rs`](../src/workspace.rs) | Only `PaneIds::fresh`. `App` and `startup::first_shell` ask it for a `PaneId`, and `Pane::start` uses that up | No number is given twice in a run, so what a closed pane still tells reaches no other pane. A tab that cannot be restored uses none (`PaneIds::if_made`) | `cargo test --locked -p nyx --bin nyx workspace` |
+| Take panes away: one, a tab's or a window's, a page that is shown in the other engine instead, or a page's terminal | `Teardown` in [`src/app/teardown.rs`](../src/app/teardown.rs) | Only `Teardown::close` takes panes and the views of pages out of `App`, which calls it in `App::let_go`. `Teardown::terminals_ended` leaves a page to the person | A page answers each command that waits while it is there (`Tickets::reply` keeps the first answer), then its pane goes, then its view. A page that lost only its terminal stays, and `App::web_effects` does what it still asks | `cargo test --locked -p nyx --bin nyx teardown` |
 
 ## The parts
 

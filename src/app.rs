@@ -17,6 +17,9 @@ mod running;
 mod saving;
 mod shortcuts;
 mod sidepanels;
+mod teardown;
+#[cfg(test)]
+mod teardown_tests;
 mod voice;
 mod web;
 mod webasks;

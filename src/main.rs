@@ -549,7 +549,7 @@ struct App {
     /// Counts renders, so a page made for an older one is dropped.
     renders: u64,
     /// The views of the web panes. Never let go before their panes: they
-    /// hold live pages.
+    /// hold live pages (see `app::teardown`).
     browsers: HashMap<u64, webview::view::View>,
     /// What all pages are given.
     browsing: browsing::Shared,

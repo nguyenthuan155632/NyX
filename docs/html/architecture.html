@@ -274,6 +274,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/app/chrome.rs</code></td><td>Focus, layout, tab titles, the chrome's key, drawing a frame, glass</td></tr>
 <tr><td><code>src/app/opening.rs</code></td><td>New windows, tabs, splits and panes</td></tr>
 <tr><td><code>src/app/close.rs</code></td><td>Closing panes, tabs, windows and the app</td></tr>
+<tr><td><code>src/app/teardown.rs</code></td><td>The one place where panes go: what waits for their pages is answered, then they and their views are let go</td></tr>
 <tr><td><code>src/app/saving.rs</code></td><td>Taking, saving and restoring the session</td></tr>
 <tr><td><code>src/app/pane.rs</code></td><td>A pane's kind, its file, how it ends early</td></tr>
 <tr><td><code>src/app/win.rs</code></td><td>A window's areas, who has its keys, hover, and when to draw again</td></tr>
@@ -544,6 +545,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <h3>Tests</h3>
 <table>
 <tr><th>File</th><th>Tests</th></tr>
+<tr><td><code>src/app/teardown_tests.rs</code></td><td>What closed pages, a changed engine and an ended terminal leave behind</td></tr>
 <tr><td><code>src/app/workspace_tests.rs</code></td><td>That every way to make a pane gives it a number of its own</td></tr>
 <tr><td><code>src/browsing/tests.rs</code></td><td>Tests of <code>src/browsing.rs</code></td></tr>
 <tr><td><code>src/browsing/tests/downloads.rs</code></td><td>Tests of <code>src/browsing.rs</code>: downloads</td></tr>
