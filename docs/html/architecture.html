@@ -254,6 +254,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/config/voice.rs</code></td><td>The <code>[voice]</code> table</td></tr>
 <tr><td><code>src/instance.rs</code></td><td>One NyX per user: the lock, the socket and its protocol</td></tr>
 <tr><td><code>src/session.rs</code></td><td>The saved session: format, reading, writing, placing windows</td></tr>
+<tr><td><code>src/workspace.rs</code></td><td>The one place that gives panes their numbers</td></tr>
 <tr><td><code>src/app.rs</code></td><td>The event loop: window events, events from threads, when to wake next</td></tr>
 <tr><td><code>src/tests.rs</code></td><td>Tests of the app's helpers</td></tr>
 </table>
@@ -543,6 +544,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <h3>Tests</h3>
 <table>
 <tr><th>File</th><th>Tests</th></tr>
+<tr><td><code>src/app/workspace_tests.rs</code></td><td>That every way to make a pane gives it a number of its own</td></tr>
 <tr><td><code>src/browsing/tests.rs</code></td><td>Tests of <code>src/browsing.rs</code></td></tr>
 <tr><td><code>src/browsing/tests/downloads.rs</code></td><td>Tests of <code>src/browsing.rs</code>: downloads</td></tr>
 <tr><td><code>src/browsing/tests/driving.rs</code></td><td>Tests of <code>src/browsing.rs</code>: driving</td></tr>

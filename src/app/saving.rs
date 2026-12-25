@@ -176,23 +176,14 @@ impl App {
             return false;
         };
         let (content, pad, metrics) = (win.content(), self.config.padding * win.scale(), win.metrics);
-        // The shell started early becomes the first pane.
-        let mut early = self.prespawned.as_ref().map(|p| p.id);
-        let mut next = self.next_pane;
-        let Some(restored) = saved.build(|editor| {
-            early.take_if(|_| !editor).unwrap_or_else(|| {
-                next += 1;
-                next - 1
-            })
-        }) else {
+        let early = self.prespawned.as_ref().map(|p| p.id);
+        let Some((restored, mut numbers)) = numbered(saved, early, &mut self.pane_ids) else {
             return false;
         };
-        // It is only for the first tab's first shell (`Session::first_cwd`).
-        if early.is_some() {
-            self.prespawned = None;
-        }
-        self.next_pane = next;
         let mut tree = restored.tree;
+        // The early shell is only for the first tab's first shell
+        // (`Session::first_cwd`).
+        self.prespawned.take_if(|p| !tree.contains(p.id));
         let rects = tree.layout(content, PANE_GAP);
         let mut started = 0;
         let mut previews = Vec::new();
@@ -204,25 +195,27 @@ impl App {
                 .find(|(p, _)| *p == id)
                 .map_or(Rect::default(), |(_, r)| r.inset(pad));
             let page = restored.pages.iter().find(|(p, _)| *p == id).map(|(_, page)| page);
-            let pane = match self.prespawned.take_if(|p| p.id == id) {
-                Some(mut pane) => {
+            let pane = match (self.prespawned.take_if(|p| p.id == id), numbers.remove(&id)) {
+                (Some(mut pane), _) => {
                     pane.window = wid;
                     pane.rect = rect;
                     pane.force_resize(grid_of(metrics, rect), metrics);
                     Ok(pane)
                 }
-                None if let Some(page) = page => self.restore_web_pane(wid, id, metrics, rect, cwd, page),
-                None => match &edit {
+                // Not so: `numbered` gives each pane one or the other.
+                (None, None) => Err("it has no number".into()),
+                (None, Some(fresh)) if let Some(page) = page => self.restore_web_pane(wid, fresh, metrics, rect, cwd, page),
+                (None, Some(fresh)) => match &edit {
                     // Saved from NyX's own editor: back in it, whatever
                     // `[finder] editor` says now.
                     Some((file, _, _)) if view && preview::Kind::of(Path::new(file)) == Some(preview::Kind::Image) => {
-                        self.spawn_pane_at(wid, id, metrics, rect, cwd, Some((file.as_str(), startup::Editor::View)), None)
+                        self.spawn_pane_at(wid, fresh, metrics, rect, cwd, Some((file.as_str(), startup::Editor::View)), None)
                     }
                     Some((file, line, col)) => {
                         let edit = Some((file.as_str(), startup::Editor::Builtin));
-                        self.spawn_pane_at(wid, id, metrics, rect, cwd, edit, Some((*line, Some(*col))))
+                        self.spawn_pane_at(wid, fresh, metrics, rect, cwd, edit, Some((*line, Some(*col))))
                     }
-                    None => self.spawn_pane(wid, id, metrics, rect, cwd, None),
+                    None => self.spawn_pane(wid, fresh, metrics, rect, cwd, None),
                 },
             };
             match pane {
@@ -255,6 +248,24 @@ impl App {
         }
         true
     }
+}
+
+/// The panes of the saved tab with their numbers, and those of them that are
+/// new, by number. The shell started early, pane `early`, becomes the first
+/// that runs a shell. `None`, and no number is used, when they form no tab.
+pub(super) fn numbered(saved: &TabState, mut early: Option<u64>, ids: &mut PaneIds) -> Option<(session::Restored, HashMap<u64, PaneId>)> {
+    ids.if_made(|ids| {
+        let mut fresh = HashMap::new();
+        let restored = saved.build(|editor| {
+            early.take_if(|_| !editor).unwrap_or_else(|| {
+                let id = ids.fresh();
+                let number = id.get();
+                fresh.insert(number, id);
+                number
+            })
+        })?;
+        Some((restored, fresh))
+    })
 }
 
 /// Has `store` put `text` in the place of the session file (`None`: there is

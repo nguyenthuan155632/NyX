@@ -22,9 +22,7 @@ use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
 
 use crate::config::Config;
 use crate::render::{Gpu, GpuCore};
-
-/// Pane id of the first shell; `App::next_pane` starts here.
-pub const FIRST_PANE: u64 = 1;
+use crate::workspace::{PaneId, PaneIds};
 
 /// How a shell reaches the app it runs in, for `nyx segment`: set only when
 /// this app listens on the instance socket.
@@ -359,27 +357,20 @@ fn environment(mut cmd: nyx_pty::Command, cfg: &Config, cwd: Option<PathBuf>, re
     cmd
 }
 
-/// Startup work running in the background.
-pub struct Early {
-    /// The first shell, already running, at the provisional size `grid`.
-    /// Its output waits in the PTY's buffer until the pane attaches.
-    pub pty: Option<nyx_pty::Pty>,
-    pub grid: (usize, usize),
-    gpu: Option<JoinHandle<GpuCore>>,
-    fonts: Option<JoinHandle<FontSystem>>,
-}
-
-impl Early {
-    /// Spawns the first shell, pane `FIRST_PANE`, in `cwd`, then starts the
-    /// GPU and font threads.
-    pub fn start(cfg: &Config, cwd: Option<PathBuf>, reach: &Reach) -> Self {
-        // The window is not there yet, so the grid is the configured one; the
-        // first window resizes it to what really fits. Forking now, while
-        // the process is small and single-threaded, is also the cheapest.
-        let grid = (usize::from(cfg.cols).max(2), usize::from(cfg.rows).max(1));
-        let size = nyx_pty::WindowSize::new(grid.0 as u16, grid.1 as u16);
-        let pty = match nyx_pty::Pty::spawn(&command(cfg, cwd, reach, FIRST_PANE), size, nyx_pty::Options::default()) {
-            Ok(pty) => Some(pty),
+/// The first shell, started before there is an app to make its pane. It was
+/// told the pane's number in `NYX_PANE`, so the two stay together.
+pub fn first_shell(
+    cfg: &Config,
+    cwd: Option<PathBuf>,
+    reach: &Reach,
+    grid: (usize, usize),
+    ids: &mut PaneIds,
+) -> Option<(PaneId, nyx_pty::Pty)> {
+    let size = nyx_pty::WindowSize::new(grid.0 as u16, grid.1 as u16);
+    ids.if_made(|ids| {
+        let id = ids.fresh();
+        match nyx_pty::Pty::spawn(&command(cfg, cwd, reach, id.get()), size, nyx_pty::Options::default()) {
+            Ok(pty) => Some((id, pty)),
             Err(err) => {
                 // Retried, and reported, when the first window opens.
                 if enabled() {
@@ -387,7 +378,29 @@ impl Early {
                 }
                 None
             }
-        };
+        }
+    })
+}
+
+/// Startup work running in the background.
+pub struct Early {
+    /// The first shell, already running, at the provisional size `grid`, and
+    /// the number of its pane. Its output waits in the PTY's buffer until the
+    /// pane attaches.
+    pub shell: Option<(PaneId, nyx_pty::Pty)>,
+    pub grid: (usize, usize),
+    gpu: Option<JoinHandle<GpuCore>>,
+    fonts: Option<JoinHandle<FontSystem>>,
+}
+
+impl Early {
+    /// Spawns the first shell in `cwd`, then starts the GPU and font threads.
+    pub fn start(cfg: &Config, cwd: Option<PathBuf>, reach: &Reach, ids: &mut PaneIds) -> Self {
+        // The window is not there yet, so the grid is the configured one; the
+        // first window resizes it to what really fits. Forking now, while
+        // the process is small and single-threaded, is also the cheapest.
+        let grid = (usize::from(cfg.cols).max(2), usize::from(cfg.rows).max(1));
+        let shell = first_shell(cfg, cwd, reach, grid, ids);
         mark("shell spawned");
         let gpu = thread::Builder::new()
             .name("nyx-gpu-init".into())
@@ -406,7 +419,7 @@ impl Early {
             })
             .ok();
         Self {
-            pty,
+            shell,
             grid,
             gpu,
             fonts,

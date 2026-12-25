@@ -183,7 +183,7 @@ panes = [
 <li><code>session::load</code> reads the file at startup, before the event loop exists. Directories and files that are gone are dropped. Those on a volume that is not local are kept unchecked, because a look at a dead server could block.</li>
 <li>The first shell is started early, in the directory of the first restored shell pane; see <a href="architecture.html#startup-sequence">Architecture</a>.</li>
 <li><code>App::restore_session</code> creates each window hidden, sets the sidebar and the Git panel, builds the tabs and shows the window.</li>
-<li>The early shell becomes the first pane. If the first tab has no shell pane, it is dropped.</li>
+<li>The early shell becomes the first pane. If the first tab has no shell pane, it is dropped. The other panes get new numbers (<code>numbered</code>); a tab that cannot be built uses none.</li>
 <li><code>regroup</code> puts the tabs in the order of their groups, for files from older versions.</li>
 </ol>
 <p>A pane that fails to start is left out; a tab without panes and a window without tabs are dropped. If nothing could be opened, a new window opens.</p>

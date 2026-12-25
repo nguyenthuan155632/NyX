@@ -62,6 +62,7 @@ mod webstores;
 mod webtools;
 mod webtyped;
 mod webview;
+mod workspace;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -93,6 +94,7 @@ use scene::{PaneView, Rect, Scene};
 use session::{Frame, Placement, Session, TabState, WindowState};
 use terminal::{PaneTerm, SharedTerm};
 use ui::{Hit, Layout};
+use workspace::{PaneId, PaneIds};
 
 const TITLE: &str = tabs::DEFAULT_TITLE;
 const MULTI_CLICK: Duration = Duration::from_millis(400);
@@ -492,7 +494,7 @@ struct App {
     font_size: f32,
     windows: HashMap<WindowId, Win>,
     panes: HashMap<u64, Pane>,
-    next_pane: u64,
+    pane_ids: PaneIds,
     clipboard: Option<arboard::Clipboard>,
     proxy: EventLoopProxy<UserEvent>,
     git: mpsc::Sender<GitRequest>,
@@ -715,7 +717,8 @@ fn main() {
         Some(session) => session.first_cwd(),
         None => first_open.as_ref().and_then(|o| o.dir.clone()),
     };
-    let mut early = startup::Early::start(&config, first_cwd.clone(), &reach);
+    let mut pane_ids = PaneIds::new();
+    let mut early = startup::Early::start(&config, first_cwd.clone(), &reach, &mut pane_ids);
     let event_loop = match EventLoop::<UserEvent>::with_user_event().build() {
         Ok(event_loop) => event_loop,
         Err(err) => {
@@ -753,7 +756,7 @@ fn main() {
         gpu: None,
         windows: HashMap::new(),
         panes: HashMap::new(),
-        next_pane: startup::FIRST_PANE,
+        pane_ids,
         clipboard,
         proxy: event_loop.create_proxy(),
         git,
@@ -848,11 +851,7 @@ fn main() {
     }
     // Start reading the early shell now, so its first output is parsed by
     // the time the window draws.
-    if let Some(pty) = early.pty.take() {
-        let id = app.next_pane;
-        app.next_pane += 1;
-        // Its NYX_PANE was given before the app existed.
-        debug_assert_eq!(id, startup::FIRST_PANE);
+    if let Some((id, pty)) = early.shell.take() {
         // The real window id is set when the first window adopts the pane.
         match app.start_pane(WindowId::dummy(), id, early.grid, Rect::default(), pty) {
             Ok(pane) => app.prespawned = Some(pane),

@@ -16,7 +16,7 @@ impl App {
     fn spawn_web_pane(
         &self,
         window: WindowId,
-        id: u64,
+        id: PaneId,
         metrics: CellMetrics,
         rect: Rect,
         cwd: Option<PathBuf>,
@@ -24,7 +24,7 @@ impl App {
     ) -> Result<Pane, Box<dyn Error>> {
         let grid = grid_of(metrics, rect);
         let size = window_size(grid, metrics);
-        let command = startup::web_command(&self.config, cwd.clone(), &self.reach, id);
+        let command = startup::web_command(&self.config, cwd.clone(), &self.reach, id.get());
         let pty = Pty::spawn(&command, size, nyx_pty::Options::default()).or_else(|err| {
             // The page does not need NyX's own program: any that waits does.
             eprintln!("nyx: cannot start the program of a web pane: {err}");
@@ -56,10 +56,10 @@ impl App {
         let cwd = before.and_then(|id| self.pane_cwd(id));
         let win = self.windows.get(&wid)?;
         let (metrics, rect) = (win.metrics, win.content().inset(self.config.padding * win.scale()));
-        let id = self.next_pane;
-        self.next_pane += 1;
+        let fresh = self.pane_ids.fresh();
+        let id = fresh.get();
         let web = Web::new(kind, None, &self.browsing);
-        match self.spawn_web_pane(wid, id, metrics, rect, cwd, web) {
+        match self.spawn_web_pane(wid, fresh, metrics, rect, cwd, web) {
             Ok(pane) => self.panes.insert(id, pane),
             Err(err) => {
                 eprintln!("nyx: cannot open a web tab: {err}");
@@ -105,9 +105,9 @@ impl App {
             return;
         };
         let (metrics, rect) = (win.metrics, win.content().inset(self.config.padding * win.scale()));
-        let new = self.next_pane;
-        self.next_pane += 1;
-        let pane = match self.spawn_web_pane(wid, new, metrics, rect, cwd, other) {
+        let fresh = self.pane_ids.fresh();
+        let new = fresh.get();
+        let pane = match self.spawn_web_pane(wid, fresh, metrics, rect, cwd, other) {
             Ok(pane) => pane,
             Err(err) => return self.say(format!("NyX could not open the page in {}: {err}", engine.name())),
         };
@@ -149,8 +149,8 @@ impl App {
     pub(super) fn add_page_beside(&mut self, beside: u64, web: Web) -> Option<u64> {
         let wid = self.panes.get(&beside)?.window;
         let cwd = self.pane_cwd(beside);
-        let id = self.next_pane;
-        self.next_pane += 1;
+        let fresh = self.pane_ids.fresh();
+        let id = fresh.get();
         let win = self.windows.get_mut(&wid)?;
         let (content, metrics, pad) = (win.content(), win.metrics, self.config.padding * win.scale());
         let tab = win.tabs.iter_mut().find(|t| t.tree.contains(beside))?;
@@ -161,7 +161,7 @@ impl App {
         tab.bigger = None;
         tab.hidden.clear();
         let rect = tab.tree.layout(content, PANE_GAP).iter().find(|(p, _)| *p == id).map_or(Rect::default(), |(_, r)| r.inset(pad));
-        match self.spawn_web_pane(wid, id, metrics, rect, cwd, web) {
+        match self.spawn_web_pane(wid, fresh, metrics, rect, cwd, web) {
             Ok(pane) => self.panes.insert(id, pane),
             Err(err) => {
                 eprintln!("nyx: cannot open a web pane: {err}");
@@ -201,7 +201,7 @@ impl App {
     pub(super) fn restore_web_pane(
         &self,
         window: WindowId,
-        id: u64,
+        id: PaneId,
         metrics: CellMetrics,
         rect: Rect,
         cwd: Option<PathBuf>,

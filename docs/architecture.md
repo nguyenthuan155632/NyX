@@ -1,5 +1,13 @@
 # How NyX is built
 
+## Where to change what
+
+| Task | Start at | Who changes the state | Rule | Test |
+| --- | --- | --- | --- | --- |
+| Give a pane its number: the first shell, a new tab, a split, a page shown in the other engine, a restored pane | `PaneIds` in [`src/workspace.rs`](../src/workspace.rs) | Only `PaneIds::fresh`. `App` and `startup::first_shell` ask it for a `PaneId`, and `Pane::start` uses that up | No number is given twice in a run, so what a closed pane still tells reaches no other pane. A tab that cannot be restored uses none (`PaneIds::if_made`) | `cargo test --locked -p nyx --bin nyx workspace` |
+
+## The parts
+
 NyX is its own code from top to bottom: the escape-sequence parser, the
 grid, the pty layer and the image protocols are three small crates in this
 repository. The engine has no dependencies and no `unsafe`. There is no

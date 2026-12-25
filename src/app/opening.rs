@@ -313,8 +313,7 @@ impl App {
                 pane
             }
             None => {
-                let id = self.next_pane;
-                self.next_pane += 1;
+                let id = self.pane_ids.fresh();
                 self.spawn_pane_at(wid, id, win.metrics, rect, cwd, edit, at)?
             }
         };
@@ -336,8 +335,8 @@ impl App {
             return;
         };
         let cwd = self.pane_cwd(focus);
-        let id = self.next_pane;
-        self.next_pane += 1;
+        let fresh = self.pane_ids.fresh();
+        let id = fresh.get();
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
@@ -353,7 +352,7 @@ impl App {
         else {
             return;
         };
-        match self.spawn_pane(wid, id, metrics, rect.inset(pad), cwd, None) {
+        match self.spawn_pane(wid, fresh, metrics, rect.inset(pad), cwd, None) {
             Ok(pane) => {
                 self.panes.insert(id, pane);
                 if let Some(win) = self.windows.get_mut(&wid) {
@@ -370,13 +369,13 @@ impl App {
         }
     }
 
-    /// A pane running pane `id`'s shell in `cwd`, or, with `edit` (a path
+    /// Pane `id`, running a shell in `cwd`, or, with `edit` (a path
     /// relative to `cwd`), the editor on that file: NyX's own `nyx edit`
     /// unless `[finder] editor` names another.
     pub(super) fn spawn_pane(
         &self,
         window: WindowId,
-        id: u64,
+        id: PaneId,
         metrics: CellMetrics,
         rect: Rect,
         cwd: Option<PathBuf>,
@@ -391,7 +390,7 @@ impl App {
     pub(super) fn spawn_pane_at(
         &self,
         window: WindowId,
-        id: u64,
+        id: PaneId,
         metrics: CellMetrics,
         rect: Rect,
         cwd: Option<PathBuf>,
@@ -404,12 +403,12 @@ impl App {
         let cwd_for_title = cwd.clone();
         let command = match (edit, &cwd, editor) {
             (Some(file), Some(root), Some(startup::Editor::View)) => {
-                startup::view_command(&self.config, root.clone(), file, &self.reach, id)
+                startup::view_command(&self.config, root.clone(), file, &self.reach, id.get())
             }
             (Some(file), Some(root), Some(editor)) => {
-                startup::edit_command(&self.config, editor, root.clone(), file, at, &self.reach, id)
+                startup::edit_command(&self.config, editor, root.clone(), file, at, &self.reach, id.get())
             }
-            _ => startup::command(&self.config, cwd, &self.reach, id),
+            _ => startup::command(&self.config, cwd, &self.reach, id.get()),
         };
         let size = window_size(grid, metrics);
         let mut pane = match Pty::spawn(&command, size, nyx_pty::Options::default()) {
@@ -455,39 +454,53 @@ impl App {
     pub(crate) fn start_pane(
         &self,
         window: WindowId,
-        id: u64,
+        id: PaneId,
         grid: (usize, usize),
         rect: Rect,
         pty: Pty,
     ) -> Result<Pane, Box<dyn Error>> {
-        let config = nyx_vt::Config {
-            scrollback: self.config.scrollback,
-            version_string: self.config.version_report(),
+        let proxy = self.proxy.clone();
+        Pane::start(id, pty, (window, grid, rect), (&self.config, &self.theme), move |event| {
+            let _ = proxy.send_event(event);
+        })
+    }
+}
+
+impl Pane {
+    /// Pane `id` on the running `pty`, at the place given; `send` takes to the
+    /// app what happens in it. The one place that makes a pane.
+    pub(crate) fn start(
+        id: PaneId,
+        pty: Pty,
+        (window, grid, rect): (WindowId, (usize, usize), Rect),
+        (config, theme): (&Config, &Theme),
+        send: impl Fn(UserEvent) + Clone + Send + Sync + 'static,
+    ) -> Result<Pane, Box<dyn Error>> {
+        let first = id.is_first();
+        let id = id.get();
+        let vt = nyx_vt::Config {
+            scrollback: config.scrollback,
+            version_string: config.version_report(),
             ..Default::default()
         };
-        let proxy = self.proxy.clone();
-        let wake: nyx_images::Waker = Arc::new(move || {
-            let _ = proxy.send_event(UserEvent::Images(id));
-        });
+        let images = send.clone();
+        let wake: nyx_images::Waker = Arc::new(move || images(UserEvent::Images(id)));
         let term = PaneTerm::new(
             grid.0,
             grid.1,
-            config,
-            &self.theme,
-            (self.config.image_memory as usize) << 20,
+            vt,
+            theme,
+            (config.image_memory as usize) << 20,
             wake,
             pty.writer(),
         );
         let mut term = term;
-        if id == startup::FIRST_PANE && !self.config.warnings.is_empty() {
+        if first && !config.warnings.is_empty() {
             // Before the shell's first output, which waits until attached.
-            term.term.advance(config_notice(&self.config.warnings).as_bytes());
+            term.term.advance(config_notice(&config.warnings).as_bytes());
         }
         let term = Arc::new(TermLock::new(term));
-        let proxy = self.proxy.clone();
-        pty.attach(term.clone(), move |event| {
-            let _ = proxy.send_event(UserEvent::Pty(id, event));
-        })?;
+        pty.attach(term.clone(), move |event| send(UserEvent::Pty(id, event)))?;
         startup::mark_once("pty spawned");
         Ok(Pane {
             id,

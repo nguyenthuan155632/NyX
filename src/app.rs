@@ -25,6 +25,8 @@ mod webevents;
 mod webkeys;
 mod webopening;
 mod win;
+#[cfg(test)]
+mod workspace_tests;
 
 use super::*;
 

@@ -57,7 +57,7 @@
 <h3>Tab</h3>
 <p>A <code>Tab</code> has an <code>id</code>, a split <code>tree</code> of pane numbers, the pane with the <code>focus</code>, a <code>name</code> if one was given, the <code>rename</code> field while it is open, <code>bigger</code> (the web pane that fills the tab) and <code>hidden</code> (web panes out of sight).</p>
 <h3>Pane</h3>
-<p>A <code>Pane</code> has its terminal (<code>term</code>, shared with the parser thread), its <code>pty</code>, its grid and area, the title and directory, the state of the command that runs, status segments, the file its editor has open, and optionally a <code>preview</code> or a <code>web</code> page. Dropping the pane hangs up its program.</p>
+<p>A <code>Pane</code> has its terminal (<code>term</code>, shared with the parser thread), its <code>pty</code>, its grid and area, the title and directory, the state of the command that runs, status segments, the file its editor has open, and optionally a <code>preview</code> or a <code>web</code> page. Dropping the pane hangs up its program. <code>Pane::start</code> is the only place that makes one, with a <code>PaneId</code> that only <code>PaneIds</code> in <code>src/workspace.rs</code> gives. No number is given twice while NyX runs, so an event of a pane that is closed reaches no other.</p>
 
 <h2>The event loop</h2>
 <p class="src">Source: <code>src/app.rs</code></p>
