@@ -218,6 +218,43 @@ impl Image {
         self.crop(Rect::new(0, 0, width * by, height * by), width, height)
     }
 
+    /// About what a JPEG shows of it, to compare one with: that keeps the light
+    /// of each pixel, and the colour of four together. The thin blue letters of
+    /// a link are paler there, and their surroundings bluish.
+    pub fn like_jpeg(&self) -> Image {
+        let (width, height) = (self.width as usize, self.height as usize);
+        let (across, down) = (width.div_ceil(2), height.div_ceil(2));
+        let light = |dot: &[u8]| (77 * dot[0] as i32 + 150 * dot[1] as i32 + 29 * dot[2] as i32 + 128) >> 8;
+        // How far the samples of four pixels are from their light, summed up.
+        let mut colours = Vec::with_capacity(across * down);
+        for (row, column) in (0..down).flat_map(|row| (0..across).map(move |column| (row, column))) {
+            let mut sum = [0i32; 3];
+            for (y, x) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let (x, y) = ((column * 2 + x).min(width - 1), (row * 2 + y).min(height - 1));
+                let dot = &self.rgb[(y * width + x) * 3..][..3];
+                let light = light(dot);
+                (0..3).for_each(|c| sum[c] += dot[c] as i32 - light);
+            }
+            colours.push(sum);
+        }
+        // Between two of these it is mixed, by how near they are.
+        let near = |at: usize, most: usize| (at / 2, if at.is_multiple_of(2) { (at / 2).saturating_sub(1) } else { (at / 2 + 1).min(most - 1) });
+        let mut rgb = Vec::with_capacity(self.rgb.len());
+        for (y, row) in self.rgb.chunks_exact(self.stride().max(1)).enumerate() {
+            let (own, other) = near(y, down);
+            let (own, other) = (&colours[own * across..][..across], &colours[other * across..][..across]);
+            for (x, dot) in row.as_chunks::<3>().0.iter().enumerate() {
+                let (a, b) = near(x, across);
+                let light = light(dot);
+                rgb.extend((0..3).map(|c| {
+                    let colour = 9 * own[a][c] + 3 * own[b][c] + 3 * other[a][c] + other[b][c];
+                    (light + (colour + 32).div_euclid(64)).clamp(0, 255) as u8
+                }));
+            }
+        }
+        Image { width: self.width, height: self.height, rgb }
+    }
+
     /// Takes in a picture whose pixels have four bytes, blue, green, red and one
     /// of no meaning, with `across` bytes from one row to the next: what
     /// [`reduced`](Self::reduced) by `by` makes of it. By 2 in one go, which is
@@ -323,6 +360,24 @@ mod tests {
             let slow = image.crop(Rect::new(0, 0, small.width * by, small.height * by), small.width, small.height);
             assert!(small.rgb.iter().zip(&slow.rgb).all(|(a, b)| a.abs_diff(*b) <= 1), "{w}x{h} by {by}");
         }
+    }
+
+    #[test]
+    fn a_jpeg_keeps_the_light_of_a_line_and_spreads_its_colour() {
+        // One colour is what it was, also where a size is odd.
+        for (w, h) in [(8, 6), (7, 5), (1, 1), (0, 0)] {
+            let plain = Image { width: w, height: h, rgb: [30, 60, 200].repeat((w * h) as usize) };
+            assert_eq!(plain.like_jpeg(), plain);
+        }
+        // A blue line, one pixel wide, on white.
+        let mut line = Image { width: 9, height: 4, rgb: vec![255; 9 * 4 * 3] };
+        (0..4).for_each(|y| line.rgb[(y * 9 + 4) * 3..][..3].copy_from_slice(&[0, 0, 238]));
+        let seen = line.like_jpeg();
+        let dot = |x: usize| <[u8; 3]>::try_from(&seen.rgb[x * 3..][..3]).unwrap();
+        assert_eq!(dot(0), [255; 3]);
+        assert!(dot(4)[2] < 170 && dot(5)[0] < 250 && dot(5)[2] == 255, "{:?} {:?}", dot(4), dot(5));
+        let light = |[r, g, b]: [u8; 3]| (77 * r as i32 + 150 * g as i32 + 29 * b as i32) / 256;
+        assert!((light(dot(4)) - 27).abs() < 12, "{:?}", dot(4));
     }
 
     #[test]

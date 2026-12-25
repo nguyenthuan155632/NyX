@@ -125,8 +125,10 @@ impl Wait {
     /// Not on the main thread: it may read a picture. `tolerance`: how much the
     /// frames that follow differ from each other by themselves.
     pub fn begin(&self, tolerance: Tolerance) -> Rest {
+        // An exact picture has colours that one of the other kind never shows.
+        let exact = |image: Image| if tolerance == Tolerance::EXACT { image } else { image.like_jpeg() };
         let from = match &self.from {
-            Some(From::Given(png)) => read(png).ok(),
+            Some(From::Given(png)) => read(png).ok().map(exact),
             Some(From::Seen(image)) => Some((**image).clone()),
             None => None,
         };
