@@ -29,7 +29,7 @@ fn a_read_gives_the_text_and_numbers_never_repeat() {
     p.run(2, Command::Read(vec![]));
     assert!(p.ran(pagescript::snapshot(4)));
     p.answer_eval(snapshot(4, 9, "Surface"));
-    assert_eq!(p.said(2), "ok  1 table, 1 code block\nModes\n[e2 Link 2]");
+    assert_eq!(p.said(2), "ok  1 table, 1 code block, text 1\nModes\n[e2 Link 2]");
     assert_eq!(p.log()[1], (Verb::Read, "the page, 5 references", "ok"));
     // An answer nobody waits for any more still used its numbers.
     p.run(3, Command::Read(vec![]));
@@ -172,19 +172,19 @@ fn a_long_page_is_read_on_part_by_part() {
     p.run(2, Command::Read(vec![]));
     p.answer_eval(long(1450));
     let said = p.said(2);
-    assert!(said.starts_with("ok  1 table, 1 code block\n0 "), "{said}");
+    assert!(said.starts_with("ok  1 table, 1 code block, text 1\n0 "), "{said}");
     assert!(said.ends_with("\nnote  part 1 of 3; nyx web read --part 2 reads on"));
     p.run(3, Command::Part(2));
     // It asks the person nothing and does nothing in the page.
     assert!(p.ran(pagescript::snapshot(4)) && !p.out.contains(&Effect::Acts));
     p.answer_eval(long(1450));
     let said = p.said(3);
-    assert!(said.starts_with("ok  part 2 of 3\n600 ") && said.ends_with("\nnote  part 2 of 3; nyx web read --part 3 reads on"), "{said}");
+    assert!(said.starts_with("ok  part 2 of 3, text 2\n600 ") && said.ends_with("\nnote  part 2 of 3; nyx web read --part 3 reads on"), "{said}");
     assert_eq!(p.log().last(), Some(&(Verb::Read, "part 2 of the page, 0 references", "ok")));
     p.run(4, Command::Part(3));
     p.answer_eval(long(1450));
     let said = p.said(4);
-    assert!(said.starts_with("ok  part 3 of 3\n1200 ") && said.ends_with("1449\nnote  part 3 of 3, the last"), "{said}");
+    assert!(said.starts_with("ok  part 3 of 3, text 3\n1200 ") && said.ends_with("1449\nnote  part 3 of 3, the last"), "{said}");
     p.run(5, Command::Part(4));
     assert_eq!(p.said(5), "error  there is no part 4: the page has 3 parts");
     // Something the page was refused is told as well.
@@ -229,7 +229,7 @@ fn a_part_of_a_page_that_changed_is_never_given_as_the_next() {
     p.run(5, Command::Part(2));
     p.answer_eval(typed);
     let said = p.said(5);
-    assert!(said.starts_with("ok  part 2 of 3\n600 ") && said.contains("\nnote  the page changed before this part"), "{said}");
+    assert!(said.starts_with("ok  part 2 of 3, text 2\n600 ") && said.contains("\nnote  the page changed before this part"), "{said}");
     // Another page, also one with the same words.
     read(&mut p);
     p.arrive(URL, "Surface");
@@ -260,21 +260,26 @@ fn what_of_a_page_is_read_is_parsed() {
     assert_eq!(parse(&["read", "--find", "3 results"]), Ok(Command::Show(find("3 results"))));
     assert_eq!(parse(&["read", "--find=--main"]), Ok(Command::Show(find("--main"))));
     assert_eq!(parse(&["read", "--find", "--changes"]), Ok(Command::Show(find("--changes"))));
-    assert_eq!(parse(&["read", "--changes"]), Ok(Command::Show(Show::Changes)));
+    assert_eq!(parse(&["read", "--changes"]), Ok(Command::Show(Show::Changes(None))));
+    assert_eq!(parse(&["read", "--changes=12"]), Ok(Command::Show(Show::Changes(Some(12)))));
     assert_eq!(parse(&["read", "--main"]), Ok(Command::Show(Show::Main)));
     // With what acts, and --read says nothing more then.
     for (list, show) in [
         (&["click", "e4", "--find", "x"][..], find("x")),
         (&["click", "--find", "x", "e4", "--read"], find("x")),
-        (&["click", "--read", "--changes", "e4"], Show::Changes),
+        (&["click", "--read", "--changes", "e4"], Show::Changes(None)),
+        (&["click", "--changes=3", "e4", "--read"], Show::Changes(Some(3))),
         (&["click", "e4", "--main"], Show::Main),
     ] {
         assert_eq!(parse(list), Ok(Command::AndShow(Box::new(Command::Click(4)), show)), "{list:?}");
     }
     assert_eq!(parse(&["type", "e4", "--find"]), Ok(Command::Type(4, "--find".into())));
     assert_eq!(parse(&["type", "--find", "e4", "e4", "x"]), Ok(Command::AndShow(Box::new(Command::Type(4, "x".into())), find("e4"))));
+    assert_eq!(parse(&["type", "--changes=3", "e4", "x"]), Ok(Command::AndShow(Box::new(Command::Type(4, "x".into())), Show::Changes(Some(3)))));
+    assert_eq!(parse(&["type", "e4", "--changes=3"]), Ok(Command::Type(4, "--changes=3".into())));
     for list in [
-        &["read", "--find", "x", "--part", "2"][..], &["read", "--part=2", "--main"], &["read", "e3", "--find", "x"], &["read", "--changes", "e3"],
+        &["read", "--changes=3", "--changes"][..], &["read", "--changes=3", "e3"], &["read", "--part=2", "--changes=3"],
+        &["read", "--find", "x", "--part", "2"], &["read", "--part=2", "--main"], &["read", "e3", "--find", "x"], &["read", "--changes", "e3"],
         &["read", "--main", "--changes"], &["read", "--find", "x", "--main"], &["read", "--find", "x", "--find", "y"],
         &["click", "e4", "--main", "--changes"],
     ] {
@@ -283,7 +288,12 @@ fn what_of_a_page_is_read_is_parsed() {
     for list in [&["read", "--find"][..], &["read", "--find", " "], &["click", "e4", "--find="]] {
         assert!(parse(list).unwrap_err().starts_with("--find needs the text"), "{list:?}");
     }
-    for list in [&["read", "--read"][..], &["wait", "--find", "x"], &["shot", "--main"], &["status", "--changes"]] {
+    for bad in ["--changes=", "--changes=0", "--changes=x", "--changes=-1", "--changes=+1", "--changes=1.5", "--changes=99999999999"] {
+        for list in [&["read", bad][..], &["click", "e4", bad]] {
+            assert_eq!(parse(list), Err("--changes= takes the number of a text you were given, like 3".into()), "{list:?}");
+        }
+    }
+    for list in [&["read", "--read"][..], &["wait", "--find", "x"], &["shot", "--main"], &["status", "--changes"], &["status", "--changes=3"]] {
         assert!(parse(list).is_err(), "{list:?}");
     }
 }
@@ -309,7 +319,7 @@ fn a_find_gives_only_the_lines_around_the_text() {
     // After a read there is, and a find takes nothing from it.
     reads(&mut p, &["read"], &page);
     reads(&mut p, &["read", "--find", "Next"], &page);
-    assert!(reads(&mut p, &["read", "--part", "2"], &page).starts_with("ok  part 2 of 3\n600 "));
+    assert!(reads(&mut p, &["read", "--part", "2"], &page).starts_with("ok  part 2 of 3, text 3\n600 "));
     // It follows a step as a read does.
     p.run(4, parse_command(&words(&["click", "e4", "--find", "results"])).unwrap());
     p.answer_eval(button());
@@ -317,7 +327,7 @@ fn a_find_gives_only_the_lines_around_the_text() {
     p.pass(400);
     assert!(p.silent());
     p.answer_eval(holding("a\n3 results\nb"));
-    assert_eq!(p.said(4), "ok  “Surface”, clicked e4 “Upload”, 1 match for “results”\na\n3 results\nb");
+    assert_eq!(p.said(4), "ok  “Surface”, clicked e4 “Upload”, 1 match for “results”, text 4\na\n3 results\nb");
 }
 
 #[test]
@@ -326,10 +336,10 @@ fn changes_are_those_since_the_agent_was_given_the_text() {
     let mut p = Pane::open();
     // The list of an open is not the text.
     let first = reads(&mut p, changes, "first line\nb\nc\nd\nlast line");
-    assert_eq!(first, "ok  1 table, 1 code block\nfirst line\nb\nc\nd\nlast line\nnote  no text of this page was given before, so this is the page and not only what changed");
-    assert_eq!(reads(&mut p, changes, "first line\nb\nc\nd\nlast line"), "ok  no changes\nnote  the text of the page is as it was given before");
-    assert_eq!(reads(&mut p, changes, "first line\nB [e9 x]\nc\nd\nlast line"), "ok  1 change\n- b\n+ B [e9 x]");
-    assert!(reads(&mut p, changes, "first line\nB [e9 x]\nc\nd\nlast line").starts_with("ok  no changes"));
+    assert_eq!(first, "ok  1 table, 1 code block, text 1\nfirst line\nb\nc\nd\nlast line\nnote  no text of this page was given before, so this is the page and not only what changed");
+    assert_eq!(reads(&mut p, changes, "first line\nb\nc\nd\nlast line"), "ok  no changes since text 1\nnote  the text of the page is as it was given before");
+    assert_eq!(reads(&mut p, changes, "first line\nB [e9 x]\nc\nd\nlast line"), "ok  1 change since text 1, now text 2\n- b\n+ B [e9 x]");
+    assert!(reads(&mut p, changes, "first line\nB [e9 x]\nc\nd\nlast line").starts_with("ok  no changes since text 2\n"));
     let other = reads(&mut p, changes, "one\ntwo\nthree\nlast line");
     assert!(other.contains("\none\ntwo\nthree\nlast line\nnote  so much of it changed that this is the page"), "{other}");
     // A step that ends with it.
@@ -338,7 +348,7 @@ fn changes_are_those_since_the_agent_was_given_the_text() {
     p.answer_eval(done());
     p.pass(400);
     p.answer_eval(holding("one\ntwo\nthree\nlast line\nf"));
-    assert_eq!(p.said(4), "ok  “Surface”, clicked e4 “Upload”, 1 change\n+ f");
+    assert_eq!(p.said(4), "ok  “Surface”, clicked e4 “Upload”, 1 change since text 3, now text 4\n+ f");
     // Another page, also with the same words, was never given.
     p.arrive(URL, "Surface");
     assert!(reads(&mut p, changes, "one\ntwo\nthree\nlast line\nf").contains("note  no text of this page was given before"));
@@ -356,21 +366,92 @@ fn no_change_is_lost_to_a_reading_of_something_else() {
     // What a find showed is known, and nothing else is.
     assert!(reads(&mut p, &["read", "--find", "C"], &now).contains("\nC\n"));
     assert!(reads(&mut p, &["read"], &now).starts_with("ok  1 table"));
-    assert_eq!(squeezed(reads(&mut p, changes, &now)), "ok  1 change\n- 700\n+ B");
+    assert_eq!(squeezed(reads(&mut p, changes, &now)), "ok  1 change since text 5, now text 6\n- 700\n+ B");
     assert!(reads(&mut p, changes, &now).starts_with("ok  no changes"));
     // A reply nobody took.
     let next = numbers(&[(5, "A"), (700, "B"), (1300, "D")]);
-    assert_eq!(squeezed(reads(&mut p, changes, &next)), "ok  1 change\n- C\n+ D");
+    assert_eq!(squeezed(reads(&mut p, changes, &next)), "ok  1 change since text 6, now text 7\n- C\n+ D");
     p.page.unheard(89);
     assert!(reads(&mut p, changes, &next).starts_with("ok  no changes"));
     let last = numbers(&[(5, "A"), (700, "B"), (1300, "E")]);
     reads(&mut p, changes, &last);
     p.page.unheard(90);
-    assert_eq!(squeezed(reads(&mut p, changes, &last)), "ok  1 change\n- D\n+ E");
+    assert_eq!(squeezed(reads(&mut p, changes, &last)), "ok  1 change since text 7, now text 9\n- D\n+ E");
     // Only the first part was given: the note says that there is more.
     let mut p = Pane::open();
     reads(&mut p, &["read"], &numbers(&[]));
     assert!(reads(&mut p, changes, &numbers(&[])).ends_with("\nnote  some of the page was never given: only what changed there is told; nyx web read gives it"));
+}
+
+#[test]
+fn a_text_has_a_number_that_is_never_given_to_another() {
+    let mut p = Pane::open();
+    let mut head = |list: &[&str], page: &str| reads(&mut p, list, page).lines().next().unwrap_or_default().to_string();
+    let page = numbers(&[]);
+    // Some lines that were found are not the text of the page.
+    assert_eq!(head(&["read", "--find", "1300"], &page), "ok  1 match for “1300”");
+    assert_eq!(head(&["read"], &page), "ok  1 table, 1 code block, text 1");
+    assert_eq!(head(&["read", "--part", "2"], &page), "ok  part 2 of 3, text 2");
+    // What is given once more is what was held already.
+    assert_eq!(head(&["read", "--part", "2"], &page), "ok  part 2 of 3, text 2");
+    assert_eq!(head(&["read", "--find", "700"], &page), "ok  1 match for “700”, text 2");
+    assert_eq!(head(&["read", "--find", "1300"], &page), "ok  1 match for “1300”, text 3");
+    assert_eq!(head(&["read", "--find", "none"], &page), "ok  no match for “none”");
+    assert_eq!(head(&["read", "--changes"], &page), "ok  no changes since text 3");
+    let next = numbers(&[(5, "A"), (700, "B")]);
+    assert_eq!(head(&["read", "--changes"], &next), "ok  2 changes since text 3, now text 4");
+    assert_eq!(head(&["read", "--changes"], &next), "ok  no changes since text 4");
+    // It goes on in another page, of which nothing is held at first.
+    p.arrive(URL, "Surface");
+    let mut head = |list: &[&str], page: &str| reads(&mut p, list, page).lines().next().unwrap_or_default().to_string();
+    assert_eq!(head(&["read", "--find", "1300"], &next), "ok  1 match for “1300”");
+    assert_eq!(head(&["read", "--main"], &next), "ok  1 table, 1 code block, text 5");
+}
+
+#[test]
+fn one_that_has_another_text_than_the_last_is_given_the_page() {
+    let mut p = Pane::open();
+    let page = |last: &str| format!("a\nb\nc\nd\n{last}");
+    let whole = |number: u32, last: &str, why: &str| format!("1 table, 1 code block, text {number}\na\nb\nc\nd\n{last}\nnote  {why}, so this is the page and not only what changed");
+    // With nothing given yet the number says nothing.
+    assert_eq!(reads(&mut p, &["read", "--changes=7"], &page("e")), format!("ok  {}", whole(1, "e", "no text of this page was given before")));
+    assert_eq!(reads(&mut p, &["read", "--changes=1"], &page("f")), "ok  1 change since text 1, now text 2\n- e\n+ f");
+    assert!(reads(&mut p, &["read", "--changes=2"], &page("f")).starts_with("ok  no changes since text 2\n"));
+    // An older one, and one that never was.
+    assert_eq!(reads(&mut p, &["read", "--changes=1"], &page("g")), format!("ok  {}", whole(3, "g", "text 1 is not what you were given last, which was text 2")));
+    assert_eq!(reads(&mut p, &["read", "--changes=9"], &page("h")), format!("ok  {}", whole(4, "h", "text 9 is not what you were given last, which was text 3")));
+    // After a step.
+    let mut click = |ticket: u64, changes: &str, last: &str| {
+        p.run(ticket, parse_command(&words(&["click", "e4", changes])).unwrap());
+        p.answer_eval(button());
+        p.answer_eval(done());
+        p.pass(400);
+        p.answer_eval(holding(&page(last)));
+        p.said(ticket)
+    };
+    assert_eq!(click(4, "--changes=4", "i"), "ok  “Surface”, clicked e4 “Upload”, 1 change since text 4, now text 5\n- h\n+ i");
+    assert_eq!(click(5, "--changes=4", "j"), format!("ok  “Surface”, clicked e4 “Upload”, {}", whole(6, "j", "text 4 is not what you were given last, which was text 5")));
+    // Of a long page it has no more than the part that comes then.
+    let long = numbers(&[]);
+    for part in [&["read"][..], &["read", "--part", "2"], &["read", "--part", "3"]] {
+        reads(&mut p, part, &long);
+    }
+    assert!(!reads(&mut p, &["read", "--changes=9"], &long).contains("never given"));
+    assert!(reads(&mut p, &["read", "--changes=8"], &long).ends_with("\nnote  part 1 of 3; nyx web read --part 2 reads on"));
+    assert!(reads(&mut p, &["read", "--changes"], &long).contains("\nnote  some of the page was never given"));
+}
+
+#[test]
+fn a_text_nobody_took_leaves_the_number_of_the_one_before() {
+    let mut p = Pane::open();
+    let page = |last: &str| format!("a\nb\nc\nd\n{last}");
+    reads(&mut p, &["read"], &page("e"));
+    p.page.unheard(90);
+    assert!(reads(&mut p, &["read", "--changes=1"], &page("e")).contains("\nnote  no text of this page was given before"));
+    assert!(reads(&mut p, &["read", "--changes"], &page("f")).starts_with("ok  1 change since text 2, now text 3\n"));
+    p.page.unheard(90);
+    // Its own is not given again: it may have been taken after all.
+    assert_eq!(reads(&mut p, &["read", "--changes=2"], &page("f")), "ok  1 change since text 2, now text 4\n- e\n+ f");
 }
 
 #[test]
@@ -388,12 +469,12 @@ fn the_main_content_says_what_was_left_out() {
     let page = "Menu\n\nThe text\n\nFooter";
     assert_eq!(
         read(&mut p, main, page, json!([[4, 14]])),
-        "ok  1 table, 1 code block\nThe text\nnote  14 of 22 characters left out, such as menus, side columns and footers; nyx web read gives all of it"
+        "ok  1 table, 1 code block, text 1\nThe text\nnote  14 of 22 characters left out, such as menus, side columns and footers; nyx web read gives all of it"
     );
     // What was left out can change unseen: it is told.
     assert_eq!(
         reads(&mut p, &["read", "--changes"], "Menu 2\n\nThe text\n\nFooter"),
-        "ok  1 change\n+ Menu 2\nnote  some of the page was never given: only what changed there is told; nyx web read gives it"
+        "ok  1 change since text 1, now text 2\n+ Menu 2\nnote  some of the page was never given: only what changed there is told; nyx web read gives it"
     );
     for ends in [json!(null), json!([]), json!([[4, 900]])] {
         assert!(read(&mut p, main, page, ends).ends_with("Footer\nnote  this page does not tell what its main content is, so nothing was left out"));
@@ -403,10 +484,10 @@ fn the_main_content_says_what_was_left_out() {
     let text = format!("Menu\n{}Footer", numbers(&[]));
     let ends = json!([[5, 145_005]]);
     let said = read(&mut p, main, &text, ends.clone());
-    assert!(said.starts_with("ok  1 table, 1 code block\n0 ") && said.ends_with("\nnote  part 1 of 3; nyx web read --part 2 reads on"), "{said}");
+    assert!(said.starts_with("ok  1 table, 1 code block, text 4\n0 ") && said.ends_with("\nnote  part 1 of 3; nyx web read --part 2 reads on"), "{said}");
     assert!(said.contains("\nnote  "));
     let said = read(&mut p, &["read", "--part", "3"], &text, ends);
-    assert!(said.starts_with("ok  part 3 of 3\n1200 ") && !said.contains("Footer"), "{said}");
+    assert!(said.starts_with("ok  part 3 of 3, text 5\n1200 ") && !said.contains("Footer"), "{said}");
     assert!(read(&mut p, &["read", "--part", "2"], &text, json!(null)).ends_with("read it from the start with nyx web read --main"));
 }
 

@@ -83,7 +83,9 @@ Usage:
                              the page, and two around each; capitals do not
                              count
   nyx web read --changes     print only what is new in the text since you were
-                             last given it
+                             last given it. --changes=N says that you have
+                             text N: when that is not the last one, the page
+                             comes as by read
   nyx web read --main        print only the main content, without the menus,
                              side columns and footers
   nyx web read --ocr [REF]   print the words in the picture of what is in view,
@@ -129,7 +131,9 @@ Usage:
                              only what looks different since the last picture
                              you were given of the page, without what never
                              rests; more places go to FILE-2 and so on, and
-                             none writes no file
+                             none writes no file. --changes=N says that you
+                             have picture N: when that is not the last one,
+                             all that is in view comes, reduced
   nyx web shot --marks FILE  with the reference of each element on it; goes
                              with each of these
   nyx web status             say where the page is and who drives it
@@ -155,7 +159,7 @@ Usage:
   --read                     with open, click, type, press, scroll, back,
                              forward and reload: print the page's text as
                              well once that is done, as nyx web read does
-  --find TEXT, --changes, --main
+  --find TEXT, --changes[=N], --main
                              with the same, one of them: print that of it
   --until-text TEXT          with the same: answer as soon as TEXT is on the
                              page after the command did what it does
@@ -169,8 +173,11 @@ the page. A click waits up to 2 seconds until its element can be clicked.
 The first word of every reply is the result: ok when the command finished,
 needs-permission when the person has to answer first, or what went wrong.
 References look like e14 (from open and read), prompts like p2 (from
-needs-permission). --timeout works with every command (default: 30, and 10
-for wait with --text, --gone, --quiet or --changed).
+needs-permission). The first line of a reply with text of the page says the
+number of what you have of it then, such as text 3, and that of one with a
+picture says picture 3: --changes=3 names it. --timeout works with every
+command (default: 30, and 10 for wait with --text, --gone, --quiet or
+--changed).
 ";
 
 /// The arguments of the program a web pane holds (see `web_pane`). A
@@ -692,7 +699,7 @@ fn web_words(mut words: Vec<String>, cwd: impl Fn() -> Result<PathBuf, String>) 
         }
     }
     let shot = words.first().is_some_and(|w| w == "shot");
-    let mut plain = words.iter_mut().skip(1).filter(|w| !matches!(w.as_str(), "--marks" | "--small" | "--changes"));
+    let mut plain = words.iter_mut().skip(1).filter(|w| !matches!(w.as_str(), "--marks" | "--small" | "--changes") && !w.starts_with("--changes="));
     let file = match (plain.next(), plain.next(), plain.next()) {
         (Some(file), None, _) => Some(file),
         // The first is the element the picture is of.
@@ -1503,6 +1510,8 @@ mod tests {
         assert_eq!(run(&["shot", "e14", "b.png"]), ["shot", "e14", "/w/site/b.png"]);
         assert_eq!(run(&["shot", "--small", "a.png", "--marks"]), ["shot", "--small", "/w/site/a.png", "--marks"]);
         assert_eq!(run(&["shot", "--changes", "a.png"]), ["shot", "--changes", "/w/site/a.png"]);
+        assert_eq!(run(&["shot", "--changes=3", "a.png"]), ["shot", "--changes=3", "/w/site/a.png"]);
+        assert_eq!(run(&["shot", "a.png", "--marks", "--changes="]), ["shot", "/w/site/a.png", "--marks", "--changes="]);
         assert_eq!(run(&["shot", "a", "b", "c"]), ["shot", "a", "b", "c"]);
         assert_eq!(run(&["open", "a"]), ["open", "a"]);
     }

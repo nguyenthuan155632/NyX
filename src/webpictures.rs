@@ -43,8 +43,9 @@ pub enum Of {
     /// The same, reduced.
     Small,
     Element(u32),
-    /// What changed since the last picture that was given.
-    Changes,
+    /// What changed since the last picture that was given. The agent may say which
+    /// one it has.
+    Changes(Option<u32>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -312,7 +313,7 @@ impl Work {
                 let picture = view(shown, part, size(part, geometry.scale, area[2] * area[3] <= SHARP, LONG), geometry)?;
                 one(picture, None, self.knows(image, part, seat))
             }
-            Of::Changes => {
+            Of::Changes(_) => {
                 let Some((before, stood)) = &self.given.view else {
                     return one(whole(SMALL)?, Some("no picture of this page was given before"), given()?);
                 };

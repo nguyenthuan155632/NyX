@@ -158,10 +158,12 @@ pub(super) fn with_page(told: &str, read: &str) -> String {
         return format!("{head}{notes}\nnote  the page was not read: {}", read.lines().next().unwrap_or_default());
     };
     let (holds, page) = read.split_once('\n').unwrap_or((read, ""));
-    // An `open` says it already, and one that typed says nothing else.
+    // An `open` says it already but for the number of the text, and one that typed
+    // says nothing else.
+    let (what, number) = holds.split_at(holds.rfind(", text ").unwrap_or(holds.len()));
     let holds = match head {
         "ok" => format!("  {holds}"),
-        head if head.ends_with(&format!(", {holds}")) => String::new(),
+        head if head.ends_with(&format!(", {what}")) => number.to_string(),
         _ => format!(", {holds}"),
     };
     format!("{head}{holds}\n{page}{notes}")
@@ -202,24 +204,25 @@ pub(super) fn wordless_note(Wordless { id, canvas }: Wordless) -> String {
 }
 
 /// What an agent is told of the pictures it was given, `file` the first. `why`:
-/// they are not what it asked for.
-pub(super) fn given_note(file: &Path, order: Order, list: &[webpictures::Picture], why: Option<&str>, look: &Look) -> String {
+/// they are not what it asked for. `number`: what it holds with them.
+pub(super) fn given_note(file: &Path, order: Order, list: &[webpictures::Picture], why: Option<&str>, look: &Look, number: &str) -> String {
     let line = |p: &webpictures::Picture| format!("{}, {}", webpictures::shows(&p.map), webpictures::way(&p.map));
     let [one] = list else {
         let lines: Vec<String> = list.iter().enumerate().map(|(n, p)| format!("{}  {}", webpictures::file(file, n).display(), line(p))).collect();
-        return format!("ok  {} of what changed\n{}", count(list.len(), "picture"), lines.join("\n"));
+        return format!("ok  {} of what changed{number}\n{}", count(list.len(), "picture"), lines.join("\n"));
     };
     if order.of == Of::View {
-        return format!("ok  {}{}", file.display(), size_note(look, one.map.width));
+        return format!("ok  {}{number}{}", file.display(), size_note(look, one.map.width));
     }
-    let mut text = format!("ok  {}", file.display());
+    let what = if matches!(order.of, Of::Changes(_)) && why.is_none() { ", what changed" } else { "" };
+    let mut text = format!("ok  {}{what}{number}", file.display());
     if let Some(why) = why {
         text.push_str(&format!("\nnote  {why}, so this is all that is in view, reduced"));
     }
     if look.part.as_ref().is_some_and(|part| part.cut) {
         text.push_str("\nnote  only a part of it is in view, and in the picture");
     }
-    let at = if one.map.part.x == 0 && one.map.part.y == 0 && matches!(order.of, Of::Small | Of::Changes) { format!(", page scrolled to y={}", look.y) } else { String::new() };
+    let at = if one.map.part.x == 0 && one.map.part.y == 0 && matches!(order.of, Of::Small | Of::Changes(_)) { format!(", page scrolled to y={}", look.y) } else { String::new() };
     format!("{text}\nnote  {}{at}", line(one))
 }
 

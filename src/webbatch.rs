@@ -224,7 +224,8 @@ mod tests {
             Step::new(&words, words.clone(), None).unwrap().reads
         };
         assert!(reads("read") && reads("read --ocr") && reads("read --ocr e4") && reads("click e4 --read"));
-        assert!(!reads("shot --changes /a.png") && !reads("wait --changed") && !reads("click e4"));
+        assert!(reads("read --changes=3") && reads("click e4 --changes=3"));
+        assert!(!reads("shot --changes /a.png") && !reads("shot --changes=3 /a.png") && !reads("wait --changed") && !reads("click e4"));
     }
 
     #[test]

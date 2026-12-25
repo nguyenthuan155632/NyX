@@ -171,14 +171,14 @@ nyx setup --remove           # undo everything</code></pre>
 <table>
 <tr><th>Command</th><th>What it does</th></tr>
 <tr><td><code>open [--chrome | --webkit] URL</code></td><td>Opens a page and lists its references</td></tr>
-<tr><td><code>read [REF...]</code></td><td>Prints the page as text, or only these elements. Also <code>--part N</code>, <code>--find TEXT</code>, <code>--changes</code>, <code>--main</code>, <code>--ocr [REF]</code></td></tr>
+<tr><td><code>read [REF...]</code></td><td>Prints the page as text, or only these elements. Also <code>--part N</code>, <code>--find TEXT</code>, <code>--changes[=N]</code>, <code>--main</code>, <code>--ocr [REF]</code></td></tr>
 <tr><td><code>click REF</code></td><td>Clicks an element. Also <code>--at X,Y</code>, <code>--file PATH</code></td></tr>
 <tr><td><code>type REF TEXT</code></td><td>Types into a field</td></tr>
 <tr><td><code>press KEY [REF]</code></td><td>Presses a key</td></tr>
 <tr><td><code>scroll [up|down|top|bottom] [N] [REF]</code></td><td>Scrolls the page or a box in it</td></tr>
 <tr><td><code>wait [PROMPT]</code></td><td>Waits for the person. Also <code>--text TEXT</code>, <code>--gone TEXT</code>, <code>--quiet</code>, <code>--changed</code> to wait for the page</td></tr>
 <tr><td><code>back</code>, <code>forward</code>, <code>reload</code></td><td>Moves through the history, or loads again</td></tr>
-<tr><td><code>shot [REF] FILE</code></td><td>Saves the visible page as a PNG. Also <code>--small</code>, <code>--changes</code>, <code>--marks</code></td></tr>
+<tr><td><code>shot [REF] FILE</code></td><td>Saves the visible page as a PNG. Also <code>--small</code>, <code>--changes[=N]</code>, <code>--marks</code></td></tr>
 <tr><td><code>status</code></td><td>Says where the page is and who drives it</td></tr>
 <tr><td><code>batch STEP...</code></td><td>Runs up to 20 commands, one after the other</td></tr>
 <tr><td><code>flow save | run | list | show | delete</code></td><td>Keeps steps and runs them again</td></tr>
@@ -187,7 +187,7 @@ nyx setup --remove           # undo everything</code></pre>
 <tr><th>Option</th><th>Goes with</th><th>Effect</th></tr>
 <tr><td><code>--timeout SECONDS</code></td><td>every command</td><td>How long to wait for the reply. 30 when not given, and 10 for <code>wait</code> with <code>--text</code>, <code>--gone</code>, <code>--quiet</code> or <code>--changed</code>.</td></tr>
 <tr><td><code>--read</code></td><td>commands that act or load</td><td>Prints the page's text after it.</td></tr>
-<tr><td><code>--find TEXT</code>, <code>--changes</code>, <code>--main</code></td><td>the same</td><td>Prints only that part of it.</td></tr>
+<tr><td><code>--find TEXT</code>, <code>--changes[=N]</code>, <code>--main</code></td><td>the same</td><td>Prints only that part of it. N is the number of the text the program still has.</td></tr>
 <tr><td><code>--until-text TEXT</code>, <code>--until-gone TEXT</code></td><td>the same</td><td>Answers as soon as the text is there, or gone.</td></tr>
 </table>
 <p>Exit status: 0 for every reply, also for one that starts with <code>error</code>; read its first word. 1 when the app cannot be reached, or outside a NyX pane (<code>run it in a NyX pane</code>). 2 for a <code>--timeout</code> that is not a whole number, and for words that are not UTF-8.</p>

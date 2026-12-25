@@ -7,7 +7,7 @@ In what order to look is in SKILL.md: text first.
 ```sh
 nyx web read --ocr [REF]    # the words in the picture of what is in view, or of one element
 nyx web shot FILE.png       # save what the page shows now
-nyx web shot --changes FILE.png # only what looks different since your last picture
+nyx web shot --changes FILE.png # only what looks different since your last picture; =N: since picture N
 nyx web shot REF FILE.png       # only this element
 nyx web shot --small FILE.png   # all that is in view, reduced
 nyx web shot --marks FILE.png   # with the references written on it; goes with each of these
@@ -17,7 +17,9 @@ nyx web wait --changed      # wait until something in view looks different and i
 
 The `note` of a picture says how a point of it becomes one for `click --at`, as in
 `a point X,Y of the picture is 752+X*0.5,539+Y*0.5 for click --at`: do that sum.
-`ok  nothing changed` writes no file. `note  something keeps moving in …`: a spinner
+`ok  nothing changed since picture 3` writes no file. If you no longer have the picture
+of that number, use `shot --small`; `shot --changes=N FILE`, with the last number you
+have, gives all that is in view when N is not the last. `note  something keeps moving in …`: a spinner
 or the like is there and is not counted; do not look again for it alone. `shot --changes` can write several, all named
 in the reply. For something that has no words, such as a chart that loads, use
 `wait --changed`, then `shot --changes`.

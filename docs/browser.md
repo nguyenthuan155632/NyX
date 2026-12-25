@@ -423,7 +423,8 @@ It reads a long page in parts, one after the other. If the page changes
 meanwhile so that the parts no longer fit together, it is told to start again.
 It can also ask for less: the lines around a text, what changed since it was
 last given the page, or only the main content
-([how](command-line.md#read-only-some-of-the-page)).
+([how](command-line.md#read-only-some-of-the-page)). What it was given has a number,
+so that it can say when it no longer has that.
 
 It can send several steps [in one command](command-line.md#several-commands-in-one).
 They run one after the other, and each is held to what a single one is: in a

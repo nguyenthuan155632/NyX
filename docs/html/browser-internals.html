@@ -421,7 +421,7 @@ action      block</code></pre>
 <tr><th>Module</th><th>What it does</th></tr>
 <tr><td><code>src/webfind.rs</code></td><td><code>read --find</code>: the lines of a page's text that hold some words, with 2 lines around each and at most 8,000 characters. The person's search in a page is not here, but in <code>browser/tools.rs</code></td></tr>
 <tr><td><code>src/webfit.rs</code></td><td>Finds an element of a saved flow again. <code>Element</code> is what is kept of it, and <code>choose</code> names the one that is meant or says why none is. Nothing is weighed or guessed. It has nothing to do with zoom</td></tr>
-<tr><td><code>src/webchanges.rs</code></td><td><code>read --changes</code>: compares the page with what the program was last given, not with what the page last was. At most 20,000 characters</td></tr>
+<tr><td><code>src/webchanges.rs</code></td><td><code>read --changes</code>: compares the page with what the program was last given, not with what the page last was. At most 20,000 characters. The number of that text, and that of the last picture, are in <code>src/browsing/numbers.rs</code></td></tr>
 <tr><td><code>src/webpictures.rs</code></td><td>Pictures no larger than needed: all in view, reduced to 1,280, one element, or only what changed. Each comes with the way from its points back to the page</td></tr>
 <tr><td><code>src/webmoving.rs</code></td><td>Tells what moves all the time, such as a spinner, from a change. It takes up to 11 pictures, or 22 when unsure, and compares tiles of 32 dots</td></tr>
 <tr><td><code>src/webmarks.rs</code></td><td>Places the reference tags (<code>e14</code>) in a picture, in 6 colours, where they cover the least. The page never has them</td></tr>

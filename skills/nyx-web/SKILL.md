@@ -33,7 +33,7 @@ nyx web open URL            # open a page; lists what can be clicked or typed in
 nyx web read [REF...]       # the page as text, or only these elements
 nyx web read --part N       # the next part of a long page
 nyx web read --find TEXT    # only the lines around TEXT, from all of the page
-nyx web read --changes      # only what is new since you were last given the text
+nyx web read --changes      # only what is new since you were last given the text; =N: since text N
 nyx web read --main         # without menus, side columns and footers
 nyx web read --ocr [REF]    # the words in the picture of what is in view, or of one element
 nyx web click REF           # click a link or a button
@@ -122,6 +122,11 @@ A whole page is long, and you pay for it again with every read. Ask for less:
   `nyx web click e4 --changes`. `+ ` is new, `- ` is gone; use no reference from a
   `- ` line. Nothing that changed since you were given the text is left out. If
   the page is another by now you get it whole, with a `note`.
+- Each text you get has a number: `ok  1 table, text 3`, then `1 change since text 3,
+  now text 4`. NyX cannot know what you still have. If you no longer have the text a
+  reply names, as your context was shortened or the output was cut, run
+  `nyx web read`. `--changes=3`, with the last number you have, does the right thing
+  by itself: what changed if text 3 is still the last, else the page.
 - You want an article or a document: `--main`. The `note` says how much was left
   out; when what you need is not there, `read`.
 

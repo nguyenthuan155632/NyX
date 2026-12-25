@@ -51,7 +51,7 @@ fn nothing_from_a_page_can_act_on_the_terminal() {
     page["text"] = json!("a\tb\n\u{1b}[31mred\u{85}");
     p.run(3, Command::Read(vec![]));
     p.answer_eval(page);
-    assert_eq!(p.said(3), "ok  1 table, 1 code block\na\tb\n[31mred");
+    assert_eq!(p.said(3), "ok  1 table, 1 code block, text 1\na\tb\n[31mred");
 }
 
 #[test]

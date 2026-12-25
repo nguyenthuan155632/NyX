@@ -203,8 +203,9 @@ pub enum Show {
     All,
     /// The main content, in parts.
     Main,
-    /// What changed since the agent was last given it.
-    Changes,
+    /// What changed since the agent was last given it. It may say which text it
+    /// has (see `Numbers`).
+    Changes(Option<u32>),
     /// The lines around this.
     Find(String),
 }

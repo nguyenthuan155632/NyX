@@ -113,12 +113,13 @@ fn a_point_of_a_smaller_picture_leads_back_to_the_page() {
 fn a_small_picture_and_one_of_an_element_say_what_they_show() {
     let mut p = Pane::open();
     let (said, files) = p.shot(2, &["shot", "--small", "/tmp/a.png"], stands(30), &blank(1000, 800));
-    assert_eq!(said, "ok  /tmp/a.png\nnote  500x400 px, a point X,Y of the picture is X,Y for click --at, page scrolled to y=30");
+    assert_eq!(said, "ok  /tmp/a.png, picture 1\nnote  500x400 px, a point X,Y of the picture is X,Y for click --at, page scrolled to y=30");
     assert_eq!((files[0].1.width, files[0].1.height), (500, 400));
     let look = |cut: bool| json!({ "width": 500, "height": 400, "y": 0, "part": { "box": [100, 0, 40, 20], "cut": cut } });
-    // A little room around it, and as sharp as it is drawn.
+    // A little room around it, and as sharp as it is drawn. The page stands
+    // elsewhere, so nothing of the picture before is another.
     let (said, files) = p.shot(3, &["shot", "e14", "/tmp/a.png"], look(true), &blank(1000, 800));
-    assert_eq!(said, "ok  /tmp/a.png\nnote  only a part of it is in view, and in the picture\nnote  64x64 px, a point X,Y of the picture is 88+X*0.5,Y*0.5 for click --at");
+    assert_eq!(said, "ok  /tmp/a.png, picture 1\nnote  only a part of it is in view, and in the picture\nnote  64x64 px, a point X,Y of the picture is 88+X*0.5,Y*0.5 for click --at");
     assert_eq!((files[0].1.width, files[0].1.height), (128, 128));
     let (said, _) = p.shot(4, &["shot", "e14", "/tmp/a.png"], look(false), &blank(1000, 800));
     assert!(!said.contains("only a part"), "{said}");
@@ -153,47 +154,71 @@ fn a_picture_of_what_changed_is_against_the_last_that_was_given() {
     const CHANGES: &[&str] = &["shot", "--changes", "/tmp/a.png"];
     let mut p = Pane::open();
     let mut screen = blank(1000, 800);
-    let whole = |said: &str, why: &str| {
-        assert_eq!(said, format!("ok  /tmp/a.png\nnote  {why}, so this is all that is in view, reduced\nnote  500x400 px, a point X,Y of the picture is X,Y for click --at, page scrolled to y={}", if why.contains("scrolled") { 30 } else { 0 }));
+    let whole = |said: &str, number: u32, why: &str| {
+        assert_eq!(said, format!("ok  /tmp/a.png, picture {number}\nnote  {why}, so this is all that is in view, reduced\nnote  500x400 px, a point X,Y of the picture is X,Y for click --at, page scrolled to y={}", if why.contains("scrolled") { 30 } else { 0 }));
     };
     let (said, files) = p.shot(2, CHANGES, stands(0), &screen);
-    whole(&said, "no picture of this page was given before");
+    whole(&said, 1, "no picture of this page was given before");
     assert_eq!(files.len(), 1);
-    let nothing = "ok  nothing changed\nnote  no file was written: what is in view looks as in the last picture of it";
-    assert_eq!(p.shot(3, CHANGES, stands(0), &screen), (nothing.into(), vec![]));
+    let nothing = |number: u32| format!("ok  nothing changed since picture {number}\nnote  no file was written: what is in view looks as in the last picture of it");
+    assert_eq!(p.shot(3, CHANGES, stands(0), &screen), (nothing(1), vec![]));
     // Two places far from each other.
     screen.blank(Rect::new(40, 40, 60, 20), [0; 3]);
     screen.blank(Rect::new(900, 700, 60, 20), [0; 3]);
     let (said, files) = p.shot(4, CHANGES, stands(0), &screen);
     let lines: Vec<&str> = said.lines().collect();
-    assert_eq!((lines[0], lines.len()), ("ok  2 pictures of what changed", 3), "{said}");
+    assert_eq!((lines[0], lines.len()), ("ok  2 pictures of what changed since picture 1, now picture 2", 3), "{said}");
     assert!(lines[1].starts_with("/tmp/a.png  200x200 px, a point") && lines[2].starts_with("/tmp/a-2.png  200x200 px, a point"), "{said}");
     assert_eq!(files.iter().map(|(f, _)| f.as_path()).collect::<Vec<_>>(), [Path::new("/tmp/a.png"), Path::new("/tmp/a-2.png")]);
     let (x, y) = clicked_at(lines[2], (100.0, 100.0));
     assert!((350.0..=450.0).contains(&x) && (250.0..=350.0).contains(&y), "{x},{y}");
-    assert_eq!(p.shot(5, CHANGES, stands(0), &screen).0, nothing);
+    assert_eq!(p.shot(5, CHANGES, stands(0), &screen).0, nothing(2));
     // A reply nobody took told nothing.
     screen.blank(Rect::new(40, 700, 60, 20), [0; 3]);
     let first = p.shot(6, CHANGES, stands(0), &screen);
+    assert!(first.0.starts_with("ok  /tmp/a.png, what changed since picture 2, now picture 3\nnote  "), "{}", first.0);
     p.page.unheard(6);
-    assert_eq!(p.shot(7, CHANGES, stands(0), &screen), first);
+    // Its number is not given again: it may have been taken after all.
+    assert_eq!(p.shot(7, CHANGES, stands(0), &screen), (first.0.replace("now picture 3", "now picture 4"), first.1));
     // A picture of an element gives only that.
     screen.blank(Rect::new(40, 40, 60, 20), [90; 3]);
     screen.blank(Rect::new(900, 700, 60, 20), [90; 3]);
     let look = json!({ "width": 500, "height": 400, "x": 0, "y": 0, "part": { "box": [0, 0, 80, 60], "cut": false } });
-    p.shot(8, &["shot", "e14", "/tmp/a.png"], look, &screen);
+    assert!(p.shot(8, &["shot", "e14", "/tmp/a.png"], look, &screen).0.starts_with("ok  /tmp/a.png, picture 5\nnote  "));
     let (said, files) = p.shot(9, CHANGES, stands(0), &screen);
     assert_eq!(files.len(), 1, "{said}");
     assert!(clicked_at(said.lines().last().unwrap(), (0.0, 0.0)).0 > 200.0, "{said}");
     // It stands elsewhere, or is another one.
-    whole(&p.shot(10, CHANGES, stands(30), &screen).0, "the page was scrolled since the last one");
+    whole(&p.shot(10, CHANGES, stands(30), &screen).0, 7, "the page was scrolled since the last one");
     let narrow = json!({ "width": 400, "height": 400, "x": 0, "y": 30 });
     assert!(p.shot(11, CHANGES, narrow, &screen).0.contains("shows in another size"));
     p.shot(12, &["shot", "/tmp/a.png"], stands(0), &screen);
     screen.blank(Rect::new(0, 0, 1000, 790), [40; 3]);
-    whole(&p.shot(13, CHANGES, stands(0), &screen).0, "most of what is in view changed");
+    whole(&p.shot(13, CHANGES, stands(0), &screen).0, 10, "most of what is in view changed");
     p.arrive("https://docs.nyx.test/other", "Other");
-    whole(&p.shot(14, CHANGES, stands(0), &screen).0, "no picture of this page was given before");
+    whole(&p.shot(14, CHANGES, stands(0), &screen).0, 11, "no picture of this page was given before");
+}
+
+#[test]
+fn one_that_has_another_picture_than_the_last_is_given_all_that_is_in_view() {
+    let mut p = Pane::open();
+    let mut screen = blank(1000, 800);
+    let mut shot = |ticket: u64, changes: &str, screen: &nyx_sight::Image| p.shot(ticket, &["shot", changes, "/tmp/a.png"], stands(0), screen);
+    let whole = |number: u32, why: &str| format!("ok  /tmp/a.png, picture {number}\nnote  {why}, so this is all that is in view, reduced\nnote  500x400 px, a point X,Y of the picture is X,Y for click --at, page scrolled to y=0");
+    // With nothing given yet the number says nothing.
+    assert_eq!(shot(2, "--changes=4", &screen).0, whole(1, "no picture of this page was given before"));
+    screen.blank(Rect::new(40, 40, 60, 20), [0; 3]);
+    let (said, _) = shot(3, "--changes=1", &screen);
+    assert!(said.starts_with("ok  /tmp/a.png, what changed since picture 1, now picture 2\nnote  "), "{said}");
+    // An older one, and one that never was.
+    screen.blank(Rect::new(900, 700, 60, 20), [0; 3]);
+    let (said, files) = shot(4, "--changes=1", &screen);
+    assert_eq!(said, whole(3, "picture 1 is not what you were given last, which was picture 2"));
+    assert_eq!((files.len(), files[0].1.width, files[0].1.height), (1, 500, 400));
+    // Also when nothing changed since the last: it is that one still.
+    assert_eq!(shot(5, "--changes=9", &screen).0, whole(3, "picture 9 is not what you were given last, which was picture 3"));
+    let (said, files) = shot(6, "--changes=3", &screen);
+    assert!(said.starts_with("ok  nothing changed since picture 3\n") && files.is_empty(), "{said}");
 }
 
 #[test]
@@ -209,10 +234,10 @@ fn what_keeps_moving_is_no_change_in_a_picture_but_what_is_beside_it_is() {
     p.shot(2, &["shot", "/tmp/a.png"], stands(0), &page(4, 250));
     for ticket in [3, 5, 6] {
         let (said, files) = p.shots(ticket, CHANGES, |_| stands(0), |n| page(n + ticket as u32, 250));
-        assert!(said.starts_with("ok  nothing changed\nnote  something keeps moving in 32x") && files.is_empty(), "{said}");
+        assert!(said.starts_with("ok  nothing changed since picture 1\nnote  something keeps moving in 32x") && files.is_empty(), "{said}");
     }
     let (said, files) = p.shots(7, CHANGES, |_| stands(0), |n| page(n, 90));
-    assert!(said.starts_with("ok  /tmp/a.png\n") && said.contains("\nnote  something keeps moving in ") && files.len() == 1, "{said}");
+    assert!(said.starts_with("ok  /tmp/a.png, what changed since picture 1, now picture 2\n") && said.contains("\nnote  something keeps moving in ") && files.len() == 1, "{said}");
     // It was told, and is not again; that it stopped is.
     assert!(p.shots(8, CHANGES, |_| stands(0), |n| page(n + 1, 90)).0.starts_with("ok  nothing changed"));
     let (said, files) = p.shot(9, CHANGES, stands(0), &blank(1000, 800));
@@ -389,8 +414,14 @@ fn pictures_and_their_text_are_parsed() {
     assert_eq!(parse(&["shot", "e14", "/a.png"]), picture(Of::Element(14), false));
     assert_eq!(parse(&["shot", "--marks", "e14", "/a.png"]), picture(Of::Element(14), true));
     assert_eq!(parse(&["shot", "--small", "/a.png"]), picture(Of::Small, false));
-    assert_eq!(parse(&["shot", "/a.png", "--changes", "--marks"]), picture(Of::Changes, true));
+    assert_eq!(parse(&["shot", "/a.png", "--changes", "--marks"]), picture(Of::Changes(None), true));
+    assert_eq!(parse(&["shot", "--changes=3", "/a.png"]), picture(Of::Changes(Some(3)), false));
+    assert_eq!(parse(&["shot", "/a.png", "--marks", "--changes=12"]), picture(Of::Changes(Some(12)), true));
+    for bad in ["--changes=", "--changes=0", "--changes=x"] {
+        assert_eq!(parse(&["shot", bad, "/a.png"]), Err("--changes= takes the number of a picture you were given, like 3".into()));
+    }
     for bad in [&["shot"][..], &["shot", "a.png"], &["shot", "e14"], &["shot", "/a.png", "e14"], &["shot", "--small", "e14", "/a.png"], &["shot", "--small", "--changes", "/a.png"],
+        &["shot", "--changes=3", "--changes", "/a.png"], &["shot", "--changes=3", "e14", "/a.png"], &["shot", "--small", "--changes=3", "/a.png"],
         &["shot", "--small", "--small", "/a.png"], &["shot", "--large", "/a.png"], &["shot", "e1", "e2", "/a.png"]] {
         assert!(parse(bad).is_err(), "{bad:?}");
     }
@@ -411,8 +442,8 @@ fn a_picture_is_answered_when_it_is_written() {
     let note = "note  1280x900 px, page scrolled to y=640";
     let two = "; the picture has 2 dots to a px, so divide what you measure in it by 2 for click --at";
     for (ticket, ok, text) in [
-        (2, Some((1280, true)), format!("ok  /tmp/a.png\n{note}")),
-        (3, Some((2560, true)), format!("ok  /tmp/a.png\n{note}{two}")),
+        (2, Some((1280, true)), format!("ok  /tmp/a.png, picture 1\n{note}")),
+        (3, Some((2560, true)), format!("ok  /tmp/a.png, picture 2\n{note}{two}")),
         (4, Some((1280, false)), "error  could not write /tmp/a.png".into()),
         (5, None, "error  no picture could be taken of the page".into()),
     ] {
@@ -494,7 +525,7 @@ fn a_picture_with_marks_numbers_the_page_and_never_marks_it() {
     assert_eq!((marks.width, marks.list.len(), marks.list[0].text.as_str()), (800.0, 1, "e8"));
     assert!(!p.out.iter().any(|e| matches!(e, Effect::Eval { .. })));
     let files = p.make(tag, work);
-    assert_eq!(p.said(2), "ok  /tmp/a.png\nnote  800x600 px, page scrolled to y=0");
+    assert_eq!(p.said(2), "ok  /tmp/a.png, picture 1\nnote  800x600 px, page scrolled to y=0");
     // Around the element, and nowhere else.
     let picture = image(&files[0].1);
     let dot = |x: usize, y: usize| picture.rgb[(y * 800 + x) * 3..][..3].to_vec();

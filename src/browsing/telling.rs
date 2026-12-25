@@ -55,8 +55,7 @@ impl Page {
             _ => None,
         };
         if let Some(show) = show {
-            let changes = show == Show::Changes;
-            let text = self.shows(show, s);
+            let (text, changes) = self.shows(show, s);
             self.not_given(&retold, &text, changes, out);
             return self.finish(text, out);
         }
@@ -73,9 +72,8 @@ impl Page {
     }
 
     /// Has the page forget what became of the `retold` that are not in `text`.
+    /// `changes`: that is only what changed.
     fn not_given(&mut self, retold: &[(u32, String)], text: &str, changes: bool, out: &mut Vec<Effect>) {
-        // All of the page, in place of what changed, has no such lines.
-        let changes = changes && text.lines().next().is_some_and(|head| head.ends_with(" change") || head.ends_with(" changes"));
         let given = given_in(text, changes);
         // With what changed all is told that is new, wherever it stands. What
         // was never given may be what tells an element now.
@@ -86,27 +84,36 @@ impl Page {
         }
     }
 
-    /// The result of reading the page `s`, of which `show` is given.
-    fn shows(&mut self, show: Show, mut s: Snapshot) -> String {
+    /// The result of reading the page `s`, of which `show` is given, and whether
+    /// that is only what changed: all of the page can come in place of it.
+    fn shows(&mut self, show: Show, mut s: Snapshot) -> (String, bool) {
         let n = if s.new.is_empty() { references(&s) } else { s.new.len() };
         let line = self.job.as_ref().and_then(|job| job.line);
         let page = std::mem::take(&mut s.text);
         // Said when it is not what was asked for.
-        let (mut main, mut why) = (None, String::new());
+        let (mut main, mut why, mut gives) = (None, String::new(), Gives::Start);
         match show {
             Show::All => {}
-            Show::Find(want) => return self.finds(&want, &page, s.over),
+            Show::Find(want) => return (self.finds(&want, &page, s.over), false),
             Show::Main => {
                 main = s.main.as_deref().and_then(|ends| Pieces::new(&page, ends));
                 if main.is_none() {
                     why = "\nnote  this page does not tell what its main content is, so nothing was left out".into();
                 }
             }
-            Show::Changes => match self.known.as_ref().map(|known| known.since(&page)) {
-                None => why = "\nnote  no text of this page was given before, so this is the page and not only what changed".into(),
-                Some(Changes::Most) => why = "\nnote  so much of it changed that this is the page and not only what changed".into(),
-                Some(changes) => return self.tells(changes, &page, s.over),
-            },
+            Show::Changes(n) => {
+                let other = self.known.as_ref().and_then(|_| self.texts.other(n, "text"));
+                let changes = self.known.as_ref().filter(|_| other.is_none()).map(|known| known.since(&page));
+                match (changes, other) {
+                    (_, Some(other)) => {
+                        why = format!("\nnote  {other}, so this is the page and not only what changed");
+                        gives = Gives::Anew;
+                    }
+                    (None, None) => why = "\nnote  no text of this page was given before, so this is the page and not only what changed".into(),
+                    (Some(Changes::Most), None) => why = "\nnote  so much of it changed that this is the page and not only what changed".into(),
+                    (Some(changes), None) => return (self.tells(changes, &page, s.over), true),
+                }
+            }
         }
         if let Some(line) = line {
             self.rewrite(line, format!("{}, {}", if main.is_some() { "the main content" } else { "the page" }, count(n, "reference")));
@@ -128,10 +135,10 @@ impl Page {
             why.push_str(&wordless_note(lacks));
         }
         let reading = Reading::new(text, main.is_some());
-        self.knows(&page, &whole_lines(&page, &pieces.within(reading.range(1, reading.length()))), true);
-        let text = format!("ok  {}\n{}{why}{}", contents(&s), own(reading.part(1)), part_note(1, reading.parts(), s.over));
+        self.knows(&page, &whole_lines(&page, &pieces.within(reading.range(1, reading.length()))), gives);
+        let text = format!("ok  {}{}\n{}{why}{}", contents(&s), self.text_number(), own(reading.part(1)), part_note(1, reading.parts(), s.over));
         self.reading = Some(reading);
-        text
+        (text, false)
     }
 
     /// The result of looking for `want` in `page`. The parts of an earlier
@@ -146,30 +153,34 @@ impl Page {
         for (n, cut) in found.given {
             given[n] = cut.map_or(Given::All, Given::Cut);
         }
-        self.knows(page, &given, false);
+        self.knows(page, &given, Gives::Part);
         let few = if found.shown < found.matches {
             format!("\nnote  {} of {} matches are here; look for a longer text to see the others", found.shown, found.matches)
         } else {
             String::new()
         };
         let matches = if found.matches == 1 { "1 match".into() } else { format!("{} matches", found.matches) };
-        format!("ok  {matches} for {want_of}\n{}{few}", found.text)
+        format!("ok  {matches} for {want_of}{}\n{}{few}", self.text_number(), found.text)
     }
 
     /// The result of asking what changed, when that is little: `page` is as it
     /// is now.
     fn tells(&mut self, changes: Changes, page: &str, over: bool) -> String {
-        let text = match changes {
-            Changes::Some(n, text) => format!("ok  {}\n{text}", count(n, "change")),
-            _ => "ok  no changes\nnote  the text of the page is as it was given before".into(),
-        };
         let whole = self.known.as_ref().is_some_and(Known::whole);
+        let since = self.texts.held;
         if let Some(&ticket) = self.job.as_ref().and_then(|job| job.tickets.first()) {
-            self.before = Some((ticket, self.known.clone()));
+            self.before = Some((ticket, self.known.clone(), since));
             if let Some(known) = &mut self.known {
                 known.told(page);
             }
+            if matches!(changes, Changes::Some(..)) {
+                self.texts.go_on();
+            }
         }
+        let text = match changes {
+            Changes::Some(n, text) => format!("ok  {} since text {since}, now text {}\n{text}", count(n, "change"), self.texts.held),
+            _ => format!("ok  no changes since text {since}\nnote  the text of the page is as it was given before"),
+        };
         let rest = if whole { "" } else { "\nnote  some of the page was never given: only what changed there is told; nyx web read gives it" };
         let over = if over { "\nnote  the page goes on after what NyX reads" } else { "" };
         format!("{text}{rest}{over}")
@@ -188,9 +199,9 @@ impl Page {
             return format!("stale-ref  the page changed since it was read, so what follows is no longer part {n}; read it from the start with {again}");
         };
         let (parts, marks) = (reading.parts(), reading.marks(n));
-        self.knows(&page, &whole_lines(&page, &pieces.within(reading.range(n, length))), false);
+        self.knows(&page, &whole_lines(&page, &pieces.within(reading.range(n, length))), Gives::Part);
         let changed = if since == Since::Before { "\nnote  the page changed before this part since that was read; this part is as it was" } else { "" };
-        let text = format!("ok  part {n} of {parts}\n{}{changed}{}", own(reading.part(n)), part_note(n, parts, s.over));
+        let text = format!("ok  part {n} of {parts}{}\n{}{changed}{}", self.text_number(), own(reading.part(n)), part_note(n, parts, s.over));
         self.reading = Some(reading);
         if let Some(line) = self.job.as_ref().and_then(|job| job.line) {
             self.rewrite(line, format!("part {n} of the page, {}", count(marks, "reference")));

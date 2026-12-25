@@ -524,7 +524,7 @@ mod real {
         let add = all.split('[').find_map(|m| m.split_once(" Add]").map(|(id, _)| id.to_string())).expect("a button");
         rig.web(&["click", &add], None);
         let changes = rig.web(&["read", "--changes"], None);
-        assert!(changes.starts_with("ok  1 change\n") && changes.contains("Four open") && !changes.contains("# Orders\n\nThree"), "{changes}");
+        assert!(changes.starts_with("ok  1 change since text ") && changes.contains("Four open") && !changes.contains("# Orders\n\nThree"), "{changes}");
         assert!(rig.web(&["read", "--find", "four"], None).starts_with("ok  1 match"));
     }
 

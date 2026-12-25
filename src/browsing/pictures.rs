@@ -68,7 +68,11 @@ impl Page {
         let Some(taken) = taken else { return self.finish(no_answer(NO_PICTURE), out) };
         let task = match &job.act {
             act if job.document != self.document && !plain(act) => return self.finish(OTHER_PAGE.into(), out),
-            Act::Shot(_, order) => Task::Picture(*order, order.marks.then(|| webmarks::marks(&job.look))),
+            Act::Shot(_, order) => {
+                // One that has another picture gets all that is in view.
+                let of = if self.other_picture(order.of).is_some() { Of::Small } else { order.of };
+                Task::Picture(Order { of, ..*order }, order.marks.then(|| webmarks::marks(&job.look)))
+            }
             Act::Recognise(_) => Task::Read(self.recognised.clone()),
             _ => return,
         };
@@ -83,7 +87,12 @@ impl Page {
     /// The step under way gives the agent the page as `given` says.
     fn pictures(&mut self, given: Pictured) {
         let Some(&ticket) = self.job.as_ref().and_then(|job| job.tickets.first()) else { return };
-        self.pictured_before = Some((ticket, std::mem::replace(&mut self.pictured, given)));
+        let number = self.shots.held;
+        // What a wait saw is no picture it was given.
+        if given.view != self.pictured.view {
+            self.shots.go_on();
+        }
+        self.pictured_before = Some((ticket, std::mem::replace(&mut self.pictured, given), number));
     }
 
     /// The work with this tag is done. `write` puts a picture in the file it is
@@ -114,18 +123,21 @@ impl Page {
                 (Made::Nothing { given, moves }, _) => {
                     self.pictures(given);
                     let but = if moves.is_empty() { "" } else { " but for that" };
-                    format!("ok  nothing changed{}\nnote  no file was written: what is in view looks as in the last picture of it{but}", moves_note(&moves))
+                    format!("ok  nothing changed since picture {}{}\nnote  no file was written: what is in view looks as in the last picture of it{but}", self.shots.held, moves_note(&moves))
                 }
                 (Made::Pictures { list, why, given, moves }, Act::Shot(file, order)) => {
                     let failed = list.iter().enumerate().map(|(n, p)| (webpictures::file(file, n), p)).find(|(file, p)| !write(file, &p.png));
                     if let Some((file, _)) = failed {
                         format!("error  could not write {}", file.display())
                     } else {
+                        let (other, since) = (self.other_picture(order.of), self.shots.held);
+                        let why = other.as_deref().or(why);
                         // Of another page it says nothing of this one.
                         if same {
                             self.pictures(given);
                         }
-                        given_note(file, *order, &list, why, &look) + &moves_note(&moves)
+                        let number = if matches!(order.of, Of::Changes(_)) && why.is_none() { format!(" since picture {since}, now picture {}", self.shots.held) } else { self.picture_number() };
+                        given_note(file, *order, &list, why, &look, &number) + &moves_note(&moves)
                     }
                 }
                 _ => "error  the picture could not be made".into(),

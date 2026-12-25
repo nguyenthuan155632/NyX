@@ -174,7 +174,7 @@ pub fn is_text(words: &[String], at: usize) -> bool {
             text = true;
         } else if !typed && words[0] == "wait" && i == 1 && matches!(word.as_str(), "--text" | "--gone") {
             text = true;
-        } else if typed || !matches!(word.as_str(), "--read" | "--changes" | "--main") && !word.starts_with("--until-") && !word.starts_with("--find=") {
+        } else if typed || !matches!(word.as_str(), "--read" | "--changes" | "--main") && !["--until-", "--find=", "--changes="].iter().any(|flag| word.starts_with(flag)) {
             plain += 1;
         }
     }
@@ -202,7 +202,7 @@ fn without_more(args: &[String]) -> Result<(Vec<String>, More), String> {
         let (name, given) = flag.split_once('=').map_or((flag, None), |(name, text)| (name, Some(text.to_string())));
         match name {
             "--read" if given.is_none() && !reads => drop(more.reads.get_or_insert(Show::All)),
-            "--changes" if given.is_none() => show(Show::Changes, &mut more)?,
+            "--changes" => show(Show::Changes(given.map(|n| number_of("text", &n)).transpose()?), &mut more)?,
             "--main" if given.is_none() => show(Show::Main, &mut more)?,
             "--find" => {
                 let text = given.or_else(|| {
@@ -459,14 +459,15 @@ fn parse_alone(word: &String, rest: &[String]) -> Result<Command, String> {
                 _ => return Err(USAGE.into()),
             };
             let has = |name: &str| flags.iter().filter(|w| **w == name).count();
-            let (marks, small, changes) = (has("--marks"), has("--small"), has("--changes"));
+            let numbers: Vec<u32> = flags.iter().filter_map(|w| w.strip_prefix("--changes=")).map(|n| number_of("picture", n)).collect::<Result<_, _>>()?;
+            let (marks, small, changes) = (has("--marks"), has("--small"), has("--changes") + numbers.len());
             if !file.starts_with('/') || marks > 1 || marks + small + changes != flags.len() || small + changes + usize::from(id.is_some()) > 1 {
                 return Err(USAGE.into());
             }
             let of = match id {
                 Some(id) => Of::Element(id),
                 None if small == 1 => Of::Small,
-                None if changes == 1 => Of::Changes,
+                None if changes == 1 => Of::Changes(numbers.first().copied()),
                 None => Of::View,
             };
             let order = Order { of, marks: marks == 1 };

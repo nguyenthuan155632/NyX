@@ -222,7 +222,8 @@ impl Page {
     }
 
     /// Asks the page for its elements, numbered on from this pane's last.
-    /// The agent has yet to be given the text of the page that is there.
+    /// The agent has yet to be given the text of the page that is there. The
+    /// numbers go on: one of the page before is none of this one.
     pub(super) fn forget_text(&mut self) {
         self.reading = None;
         self.known = None;
@@ -234,26 +235,38 @@ impl Page {
 
     /// The reply to `ticket` was never taken: what it said is not known.
     pub fn unheard(&mut self, ticket: u64) -> Vec<Effect> {
-        if let Some((_, known)) = self.before.take_if(|before| before.0 == ticket) {
+        if let Some((_, known, number)) = self.before.take_if(|before| before.0 == ticket) {
             self.known = known;
+            self.texts.held = number;
         }
-        if let Some((_, pictured)) = self.pictured_before.take_if(|before| before.0 == ticket) {
+        if let Some((_, pictured, number)) = self.pictured_before.take_if(|before| before.0 == ticket) {
             self.pictured = pictured;
+            self.shots.held = number;
         }
         Vec::new()
     }
 
     /// The step under way, which reads the page, gives `given` of its text
-    /// `now`. `start`: from its start on.
-    pub(super) fn knows(&mut self, now: &str, given: &[Given], start: bool) {
+    /// `now`.
+    pub(super) fn knows(&mut self, now: &str, given: &[Given], gives: Gives) {
         let Some(&ticket) = self.job.as_ref().and_then(|job| job.tickets.first()) else { return };
-        self.before = Some((ticket, self.known.clone()));
+        let before = self.known.clone();
+        if gives == Gives::Anew {
+            self.known = None;
+        }
+        let start = gives != Gives::Part;
         match &mut self.known {
             Some(known) => known.learn(now, given, start),
             None if start => self.known = Some(Known::new(now, given)),
             // Some lines are not the text of the page.
             None => {}
         }
+        let number = self.texts.held;
+        // What it holds already is no other text for being given again.
+        if self.known != before {
+            self.texts.go_on();
+        }
+        self.before = Some((ticket, before, number));
     }
 
     pub(super) fn number(&mut self, out: &mut Vec<Effect>) -> u64 {

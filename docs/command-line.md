@@ -92,6 +92,7 @@ nyx web read                         # the page as text
 nyx web read --part 2                # go on reading a long page
 nyx web read --find "3 results"      # only the lines around this text
 nyx web read --changes               # only what is new since the last time
+nyx web read --changes=3             # the same, if text 3 is still the last you were given
 nyx web read --main                  # without menus, side columns and footers
 nyx web read --ocr                   # the words in the picture of what is in view
 nyx web read --ocr e11               # the words in the picture of one element
@@ -254,7 +255,7 @@ and a line saying that the step itself was done: do not do it twice.
 
 ```
 $ nyx web click e7 --until-text "3 results" --read
-ok  “Orders”, clicked e7 “Search”, 1 table
+ok  “Orders”, clicked e7 “Search”, 1 table, text 2
 3 results
 …
 ```
@@ -335,7 +336,7 @@ is new, and `…` between two places.
 
 ```
 $ nyx web click e4 --changes
-ok  “Orders”, clicked e4 “Add”, 1 change
+ok  “Orders”, clicked e4 “Add”, 1 change since text 3, now text 4
 - Total: 0
 + Total: 5
 ```
@@ -347,8 +348,32 @@ ok  “Orders”, clicked e4 “Add”, 1 change
 - When no text of this page was given yet, or most of it changed, the page comes
   as by `read`, and a `note` says why. `open` begins anew, and so does every
   page that is loaded.
-- When nothing changed the reply is `ok  no changes`, with a `note`.
+- When nothing changed the reply is `ok  no changes since text 4`, with a `note`.
 - The text of single elements (`read e3`) does not count as given.
+
+**`text 4`** is the number of what the program was given of the page's text so far.
+It stands at the end of the first line of each reply that gives some of that text,
+as in `ok  1 table, text 4` or `ok  part 2 of 3, text 5`. What gives the program
+something it did not have yet has the next number; the same text once more has the
+number it had. The numbers of a pane never start again, also not in another page.
+Lines that `--find` gives before the text of the page was read have none, as there
+is nothing to compare with later.
+
+NyX knows what it gave, not what the program still has: its output may have been
+cut, or an agent's context shortened since. **`--changes=N`** says which text it
+has:
+
+- When N is the last number, it is the same as `--changes`.
+- When it is any other, the page comes as by `read`, and is what counts as given
+  from then on. A `note` says why:
+
+```
+note  text 3 is not what you were given last, which was text 5, so this is the page and not only what changed
+```
+
+It goes with `read` and with every command that takes `--changes`. In a `batch` use
+`--changes` alone for a text that an earlier step gives, as its number is not known
+yet.
 
 **`--main`** gives the main content: the page's one `main`, or its one
 `article` when there is none, with every dialog that is open. Menus in it are left
@@ -410,11 +435,14 @@ a very large pane. The `note` says how a point of the picture becomes one for
 
 ```
 $ nyx web shot e9 button.png
-ok  /Users/me/button.png
+ok  /Users/me/button.png, picture 2
 note  78x64 px, a point X,Y of the picture is 752+X*0.5,539+Y*0.5 for click --at
 ```
 
-The point 80,60 of this picture is `click --at 792,569`.
+The point 80,60 of this picture is `click --at 792,569`. `picture 2` is the number of
+what the program was given of the page in pictures so far. It counts as that of a
+text does, by itself. A picture of one element has none when what is in view was
+never given.
 
 **`shot --changes FILE`** shows only what looks different since the last picture
 the program was given of the page. Several places are several files, each with its
@@ -422,14 +450,15 @@ own way back to the page:
 
 ```
 $ nyx web shot --changes new.png
-ok  2 pictures of what changed
+ok  2 pictures of what changed since picture 2, now picture 3
 /Users/me/new.png  200x200 px, a point X,Y of the picture is 724+X,Y for click --at
 /Users/me/new-2.png  200x200 px, a point X,Y of the picture is 652+X,220+Y for click --at
 ```
 
 - It is compared with what was given, so nothing that changed in between is left
   out. A picture of one element counts for that element only.
-- When nothing changed the reply is `ok  nothing changed` and no file is written.
+- When nothing changed the reply is `ok  nothing changed since picture 3` and no file
+  is written.
 - What never rests, such as a spinner or a text cursor, is left out, and a `note`
   says where it is. NyX looks at it for some moments to tell, so the reply takes up
   to about three seconds longer then. Something else that changes beside or under it is
@@ -437,6 +466,8 @@ ok  2 pictures of what changed
 - The whole view comes, reduced, and a `note` says why, when no picture of this
   page was given yet, when it was scrolled or shows in another size, or when most
   of it changed.
+- `shot --changes=N FILE` says that the program has picture N. When that is not the
+  last one it was given, the whole view comes, reduced, and a `note` says so.
 
 `--marks` goes with each of them.
 
@@ -613,7 +644,7 @@ page as `read` gives it, its first part when it is long:
 
 ```
 $ nyx web click e3 --read
-ok  “Present modes”, clicked e3 “Present modes”, 1 table
+ok  “Present modes”, clicked e3 “Present modes”, 1 table, text 1
 # Present modes
 …
 ```
@@ -641,7 +672,7 @@ You are asked nothing.
 
 ```
 $ nyx web shot --marks page.png
-ok  /Users/me/page.png
+ok  /Users/me/page.png, picture 1
 note  1280x900 px, page scrolled to y=640; the picture has 2 dots to a px, so divide what you measure in it by 2 for click --at
 ```
 

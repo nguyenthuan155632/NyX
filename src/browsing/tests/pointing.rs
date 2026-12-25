@@ -53,12 +53,12 @@ fn a_step_can_be_told_with_the_page_after_it() {
     p.pass(400);
     assert!(p.ran(pagescript::snapshot(4)) && p.silent());
     p.answer_eval(snapshot(4, 6, "Surface"));
-    assert_eq!(p.said(2), "ok  “Surface”, clicked e3 “Fold”, 1 table, 1 code block\nModes\n[e2 Link 2]");
+    assert_eq!(p.said(2), "ok  “Surface”, clicked e3 “Fold”, 1 table, 1 code block, text 1\nModes\n[e2 Link 2]");
     assert!(p.replies(3).is_empty());
     let log = p.log();
     assert_eq!(log[1..3], [(Verb::Click, "e3 “Fold”", "ok"), (Verb::Read, "the page, 2 references", "ok")]);
     p.answer_eval(snapshot(6, 6, "Surface"));
-    assert_eq!(p.said(3), "ok  1 table, 1 code block\nModes\n[e2 Link 2]");
+    assert_eq!(p.said(3), "ok  1 table, 1 code block, text 1\nModes\n[e2 Link 2]");
     // Typing says nothing of its own; the rest of a long page is there.
     p.run(4, and_read(Command::Type(3, "x".into())));
     p.answer_eval(field("City", false));
@@ -79,9 +79,12 @@ fn an_open_told_with_its_page_lists_nothing_twice() {
     p.answer_eval(snapshot(1, 4, "Surface"));
     assert!(p.silent());
     p.answer_eval(snapshot(4, 4, "Surface"));
-    assert_eq!(p.said(1), "ok  “Surface”, 3 references, 1 table, 1 code block\nModes\n[e2 Link 2]");
+    assert_eq!(p.said(1), "ok  “Surface”, 3 references, 1 table, 1 code block, text 1\nModes\n[e2 Link 2]");
     assert_eq!(with_page("ok  “A”, 3 references\ne1  link  A", "ok  3 references\nA"), "ok  “A”, 3 references\nA");
+    assert_eq!(with_page("ok  “A”, 3 references\ne1  link  A", "ok  3 references, text 3\nA"), "ok  “A”, 3 references, text 3\nA");
     assert_eq!(with_page("ok", "ok  1 table\nA"), "ok  1 table\nA");
+    assert_eq!(with_page("ok", "ok  1 table, text 3\nA"), "ok  1 table, text 3\nA");
+    assert_eq!(with_page("ok  “A”", "ok  2 changes since text 3, now text 4\n+ A"), "ok  “A”, 2 changes since text 3, now text 4\n+ A");
     assert_eq!(with_page("ok  “A”\nnote  at the bottom", "ok  1 table\nA"), "ok  “A”, 1 table\nA\nnote  at the bottom");
 }
 
@@ -198,7 +201,7 @@ fn a_scroll_waits_for_what_the_page_adds() {
     p.answer_tag(tag, json!({ "done": true, "ms": 0, "edge": "bottom" }));
     assert!(p.silent());
     p.answer_eval(snapshot(1, 4, "Surface"));
-    assert!(p.said(2).starts_with("ok  “Surface”, 1 table, 1 code block\n"), "{}", p.said(2));
+    assert!(p.said(2).starts_with("ok  “Surface”, 1 table, 1 code block, text 1\n"), "{}", p.said(2));
     assert!(p.said(2).ends_with("\nnote  at the bottom\nnote  not settled after 3.0 s: the page changed 40 ms ago"), "{}", p.said(2));
     // One that cannot be watched has a moment, once.
     let mut p = stands(bottom());

@@ -259,7 +259,7 @@ impl Act {
             Act::Read(ids) if ids.is_empty() => "the page".into(),
             Act::Show(Show::All) => "the page".into(),
             Act::Show(Show::Main) => "the main content".into(),
-            Act::Show(Show::Changes) => "what changed".into(),
+            Act::Show(Show::Changes(_)) => "what changed".into(),
             Act::Show(Show::Find(text)) => format!("the page for {}", awaited(text)),
             Act::Read(ids) => list(ids),
             Act::Until(until) => until.subject(),
@@ -271,7 +271,7 @@ impl Act {
                 let what = match of {
                     Of::View | Of::Small => "the page".into(),
                     Of::Element(id) => format!("e{id}"),
-                    Of::Changes => "what changed".into(),
+                    Of::Changes(_) => "what changed".into(),
                 };
                 format!("{what} to {}", file.file_name().unwrap_or_default().to_string_lossy())
             }

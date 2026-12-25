@@ -780,7 +780,7 @@ fn a_long_page_costs_little_when_only_some_of_it_is_asked_for() {
     let find = rig.web(&["read", "--find", "paragraph 690 tells of surfaces, formats and"]);
     starts(&find, "ok  1 match");
     let said = rig.web(&["click", &mark(&whole[0], " Count]"), "--changes"]);
-    starts(&said, "ok  “Test”, clicked e201 “Count”, 1 change\n- Not counted\n+ Now 3 results");
+    starts(&said, "ok  “Test”, clicked e201 “Count”, 1 change since text 3, now text 4\n- Not counted\n+ Now 3 results");
     assert!(!said.contains("note  some of the page was never given"), "{said}");
     starts(&rig.web(&["read", "--changes"]), "ok  no changes");
     // The longest marks are no longer than parts are made for.

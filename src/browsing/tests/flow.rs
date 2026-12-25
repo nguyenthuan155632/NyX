@@ -161,7 +161,7 @@ fn what_changed_tells_what_a_button_is_for_now() {
     p.answer_eval(page("Question 1 of 9", &[]));
     // Told by the lines that changed, also when there are none any more.
     for (ticket, retold) in [(3, "Question 2 of 9"), (4, "Question 2 of 9"), (5, "Written otherwise")] {
-        p.run(ticket, Command::Show(Show::Changes));
+        p.run(ticket, Command::Show(Show::Changes(None)));
         p.answer_eval(page("Question 2 of 9", &[(2, retold)]));
         assert!(!untold(&p), "{:?}", p.out);
     }

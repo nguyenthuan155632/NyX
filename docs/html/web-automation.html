@@ -171,7 +171,7 @@ error  another NyX uses the Chrome profile: close its Chrome pages, or use a Web
 <tr><td><code>read REF…</code></td><td>Only the text of these elements</td></tr>
 <tr><td><code>read --part N</code></td><td>Part N of a long page</td></tr>
 <tr><td><code>read --find TEXT</code></td><td>Only the lines around TEXT, from all of the page</td></tr>
-<tr><td><code>read --changes</code></td><td>Only what is new since the agent was last given the text</td></tr>
+<tr><td><code>read --changes</code></td><td>Only what is new since the agent was last given the text. <code>--changes=N</code>: if that was text N, else the page</td></tr>
 <tr><td><code>read --main</code></td><td>Without menus, side columns and footers</td></tr>
 <tr><td><code>read --ocr [REF]</code></td><td>The words in the picture of what is in view, or of one element</td></tr>
 <tr><td><code>click REF</code></td><td>Clicks a link, a button or any other element with a reference</td></tr>
@@ -187,7 +187,7 @@ error  another NyX uses the Chrome profile: close its Chrome pages, or use a Web
 <tr><td><code>wait --changed</code></td><td>Waits until something in view looks different and is at rest</td></tr>
 <tr><td><code>back</code>, <code>forward</code>, <code>reload</code></td><td>As the browser's buttons. They take no words after them but options</td></tr>
 <tr><td><code>shot FILE</code></td><td>Saves what shows as a PNG</td></tr>
-<tr><td><code>shot REF FILE</code>, <code>shot --small FILE</code>, <code>shot --changes FILE</code></td><td>One element; reduced; only what looks different since the last picture. <code>--marks</code> goes with each</td></tr>
+<tr><td><code>shot REF FILE</code>, <code>shot --small FILE</code>, <code>shot --changes FILE</code></td><td>One element; reduced; only what looks different since the last picture (<code>--changes=N</code>: if that was picture N). <code>--marks</code> goes with each</td></tr>
 <tr><td><code>status</code></td><td>Where the page is, who drives it, and whether the last step has settled</td></tr>
 <tr><td><code>batch STEP…</code></td><td>Up to 20 commands one after the other</td></tr>
 <tr><td><code>flow save|run|list|show|delete</code></td><td>Keeps steps that worked and runs them again</td></tr>
@@ -199,7 +199,7 @@ error  another NyX uses the Chrome profile: close its Chrome pages, or use a Web
 <tr><th>Option</th><th>Effect</th></tr>
 <tr><td><code>--read</code></td><td>After the step, the reply goes on with the page as <code>read</code> gives it</td></tr>
 <tr><td><code>--find TEXT</code></td><td>The same, only the lines around TEXT</td></tr>
-<tr><td><code>--changes</code></td><td>The same, only what changed</td></tr>
+<tr><td><code>--changes</code>, <code>--changes=N</code></td><td>The same, only what changed</td></tr>
 <tr><td><code>--main</code></td><td>The same, only the main content</td></tr>
 <tr><td><code>--until-text TEXT</code></td><td>The reply comes as soon as TEXT is on the page</td></tr>
 <tr><td><code>--until-gone TEXT</code></td><td>The reply comes as soon as TEXT is not on the page any more</td></tr>
@@ -305,10 +305,12 @@ ok  “Orders”, shop.example/orders, the person drives</code></pre>
 
 <h3>--changes</h3>
 <pre><code>$ nyx web click e4 --changes
-ok  “Orders”, clicked e4 “Add”, 1 change
+ok  “Orders”, clicked e4 “Add”, 1 change since text 3, now text 4
 - Total: 0
 + Total: 5</code></pre>
-<p>A line with <code>- </code> is gone, one with <code>+ </code> is new. The comparison is with what the agent was <strong>given</strong>, not with the page as it last was, so nothing in between is lost. The page comes whole, with a note, when no text of it was given yet, when more than half of it is new, or when the changes come to more than 20,000 characters. Every loaded page begins anew. When nothing changed the reply is <code>ok  no changes</code>.</p>
+<p>A line with <code>- </code> is gone, one with <code>+ </code> is new. The comparison is with what the agent was <strong>given</strong>, not with the page as it last was, so nothing in between is lost. The page comes whole, with a note, when no text of it was given yet, when more than half of it is new, or when the changes come to more than 20,000 characters. Every loaded page begins anew. When nothing changed the reply is <code>ok  no changes since text 4</code>.</p>
+<p>The number is that of what the agent was given of the text so far. The first line of each reply that gives some of it ends with it, as in <code>ok  1 table, text 4</code>. It goes up when the agent is given something it did not have, and never starts again in a pane, also not for another page. What <code>--find</code> gives before the text was read has none.</p>
+<p>NyX knows what it gave, not what the agent still has: its output may have been cut, or its context shortened. <code>--changes=N</code> names the text it has. When that is the last one, it does what <code>--changes</code> does. When it is another, the page comes as by <code>read</code>, with <code>note  text 3 is not what you were given last, which was text 5, so this is the page and not only what changed</code>. In a batch, a text that an earlier step gives has no number that is known before, so use <code>--changes</code> alone there.</p>
 
 <h3>--main</h3>
 <p>Gives the page's one <code>main</code>, or its one <code>article</code> when there is none, with every dialog that is open. Menus are left out, and so are side columns and footers that have nothing to fill in or press. A note says how much was left out. A page that does not tell its main content comes whole, and the note says that.</p>
@@ -431,16 +433,16 @@ ok  what is in view changed and is at rest, 1 place
 </table>
 <p>FILE counts from the directory the command runs in. The note says how a point of the picture becomes one for <code>click --at</code>:</p>
 <pre><code>$ nyx web shot e9 button.png
-ok  /Users/me/button.png
+ok  /Users/me/button.png, picture 2
 note  78x64 px, a point X,Y of the picture is 752+X*0.5,539+Y*0.5 for click --at</code></pre>
-<p>The point 80,60 of this picture is <code>click --at 792,569</code>.</p>
+<p>The point 80,60 of this picture is <code>click --at 792,569</code>. <code>picture 2</code> is the number of what the agent was given of the page in pictures so far. It counts by itself, as that of a text does. A picture of one element has none when what is in view was never given.</p>
 
 <h3>shot --changes</h3>
 <ul>
-<li>Several places give several files: <code>new.png</code>, <code>new-2.png</code> and so on, each with its own way back to the page.</li>
-<li>When nothing changed the reply is <code>ok  nothing changed</code> and no file is written.</li>
+<li>Several places give several files: <code>new.png</code>, <code>new-2.png</code> and so on, each with its own way back to the page. The first line is <code>ok  2 pictures of what changed since picture 2, now picture 3</code>, and for one place <code>ok  /Users/me/new.png, what changed since picture 2, now picture 3</code>.</li>
+<li>When nothing changed the reply is <code>ok  nothing changed since picture 3</code> and no file is written.</li>
 <li>What never rests is left out, and a note says where it is. NyX takes several pictures to tell, so this can take up to about three seconds longer.</li>
-<li>The whole view comes, reduced, with the reason in a note: <code>no picture of this page was given before</code>, <code>the page was scrolled since the last one</code>, <code>the page shows in another size since the last one</code>, or <code>most of what is in view changed</code>.</li>
+<li>The whole view comes, reduced, with the reason in a note: <code>no picture of this page was given before</code>, <code>the page was scrolled since the last one</code>, <code>the page shows in another size since the last one</code>, or <code>most of what is in view changed</code>. So it does after <code>--changes=N</code> when N is not the last picture given: <code>picture 1 is not what you were given last, which was picture 3</code>.</li>
 </ul>
 
 <h2>Files</h2>
@@ -576,7 +578,7 @@ note  do step 3 by hand, then nyx web flow run shop --from 4; nyx web flow save 
 <li>It finds the web pane whose <code>owner</code> is the terminal pane. For an <code>open</code> without one it adopts or makes a pane.</li>
 <li>It opens a <strong>ticket</strong>, hands the command to the pane's <code>Page</code>, and answers with the reply if there is one at once, else with the ticket.</li>
 </ol>
-<p><code>Tickets</code> keeps a reply for 10 seconds after it was first handed over. A command nobody has asked about for 5 seconds is dropped, and the page forgets it. That is what happens when the command is interrupted with <kbd>⌃</kbd><kbd>C</kbd>. A reply nobody took is not counted as known to the agent: <code>--changes</code> still tells of it.</p>
+<p><code>Tickets</code> keeps a reply for 10 seconds after it was first handed over. A command nobody has asked about for 5 seconds is dropped, and the page forgets it. That is what happens when the command is interrupted with <kbd>⌃</kbd><kbd>C</kbd>. A reply nobody took is not counted as known to the agent: <code>--changes</code> still tells of it, and the number of the text before it holds again. Its own number is not given to another text.</p>
 
 <h2>The page as a state machine</h2>
 <p class="src">Source: <code>src/browsing.rs</code>, <code>src/browsing/*.rs</code></p>
@@ -595,6 +597,7 @@ note  do step 3 by hand, then nyx web flow run shop --from 4; nyx web flow save 
 <tr><td><code>handover.rs</code></td><td>Take over, hand back, an agent that leaves</td></tr>
 <tr><td><code>pictures.rs</code></td><td><code>shot</code>, <code>--ocr</code>, <code>wait --changed</code></td></tr>
 <tr><td><code>telling.rs</code>, <code>words.rs</code></td><td>Replies, notes, clean text</td></tr>
+<tr><td><code>numbers.rs</code></td><td>The numbers of the texts and pictures the agent was given</td></tr>
 <tr><td><code>view.rs</code></td><td>What the pane shows: driver, bar, log lines, prompt</td></tr>
 </table>
 

@@ -38,6 +38,7 @@ mod address;
 mod command;
 mod handover;
 mod navigation;
+mod numbers;
 mod pictures;
 mod prompts;
 mod requests;
@@ -53,6 +54,7 @@ mod tests;
 pub use act::*;
 pub use address::*;
 pub use command::*;
+use numbers::{Gives, Numbers, number_of};
 pub use view::*;
 pub use words::*;
 
@@ -630,12 +632,16 @@ pub struct Page {
     reading: Option<Reading>,
     /// Its text as the agent was given it, whatever it asked for.
     known: Option<Known>,
-    /// The same before the reply to this ticket, which may not be taken.
-    before: Option<(u64, Option<Known>)>,
-    /// The page as the agent was given it in pictures, and that before the
-    /// reply to this ticket.
+    /// Its number, and those of the texts before it.
+    texts: Numbers,
+    /// The text and its number before the reply to this ticket, which may not be
+    /// taken.
+    before: Option<(u64, Option<Known>, u32)>,
+    /// The page as the agent was given it in pictures, the number of that, and
+    /// both before the reply to this ticket.
     pictured: Pictured,
-    pictured_before: Option<(u64, Pictured)>,
+    shots: Numbers,
+    pictured_before: Option<(u64, Pictured, u32)>,
     /// What was recognised in its pictures.
     recognised: webocr::Known,
     /// The tag the web view watches what is in view for.
@@ -769,8 +775,10 @@ impl Page {
             numbering: Vec::new(),
             reading: None,
             known: None,
+            texts: Numbers::default(),
             before: None,
             pictured: Pictured::default(),
+            shots: Numbers::default(),
             pictured_before: None,
             recognised: webocr::Known::default(),
             looks_on: None,
