@@ -10,6 +10,7 @@ mod commands;
 mod config;
 mod confirm;
 mod emoji;
+mod files;
 mod find;
 mod finder;
 mod git;

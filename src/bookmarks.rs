@@ -1,16 +1,18 @@
 //! The person's bookmarks: a flat list of web pages, in the order they were
 //! added.
 //!
-//! Stored in bookmarks.json in NyX's data folder. A missing or unreadable
-//! file is an empty list. Nobody can visit the bookmarks back into being, so
-//! a file that is not a list, or cannot be read, is set aside before a new one
-//! takes its place.
+//! Stored in bookmarks.json in NyX's data folder. A missing file is an empty
+//! list. Nobody can visit the bookmarks back into being, so a file that is not
+//! a list is set aside before a new one takes its place, and one that cannot be
+//! read stays where it is: until it can be, nothing is written.
 
 use std::collections::HashSet;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::files::rename_new;
 use crate::webhistory::{Query, kept, title, write};
 
 /// Most bookmarks kept. When it is full no more are added: none is dropped
@@ -31,21 +33,68 @@ pub struct Bookmark {
 pub struct Bookmarks {
     /// Each address once.
     bookmarks: Vec<Bookmark>,
+    /// There may be a file with bookmarks that are not known here, which
+    /// nothing may replace (see `settle`).
+    #[serde(skip)]
+    held: bool,
+}
+
+/// How the file is read, and renamed when the new name is free. Tests have
+/// these fail.
+#[derive(Clone, Copy, Debug)]
+pub struct Io {
+    pub read: fn(&Path) -> io::Result<Vec<u8>>,
+    pub rename: fn(&Path, &Path) -> io::Result<()>,
+}
+
+impl Default for Io {
+    fn default() -> Io {
+        Io { read: |path| std::fs::read(path), rename: rename_new }
+    }
 }
 
 impl Bookmarks {
-    /// The bookmarks saved at `path`, none when there are none to read. A
-    /// file that is something else, or that cannot be read, is renamed (see
-    /// `aside`).
-    pub fn load(path: &Path) -> Bookmarks {
-        match std::fs::read(path).map(|text| Bookmarks::parse(&text)) {
-            Ok(Some(list)) => list,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Bookmarks::default(),
-            Ok(None) | Err(_) => {
-                let _ = std::fs::rename(path, aside(path));
-                Bookmarks::default()
+    /// The bookmarks saved at `path`, and what went wrong: then there are
+    /// none, and the file is left as it is (see `settle`).
+    pub fn load(path: &Path, io: &Io) -> (Bookmarks, io::Result<()>) {
+        let mut b = Bookmarks { held: true, ..Bookmarks::default() };
+        let done = b.settle(path, io);
+        (b, done)
+    }
+
+    /// Finds out what is at `path`, so that it may be replaced. The bookmarks
+    /// there come before those added since the start; what is no list is set
+    /// aside. While a file can be neither read nor set aside, writing would
+    /// lose it, and the list is `held`. That is tried again at each `save` and
+    /// at the next start: writing goes on once the file was read or set aside,
+    /// or is gone.
+    fn settle(&mut self, path: &Path, io: &Io) -> io::Result<()> {
+        let list = match (io.read)(path) {
+            Ok(text) => Bookmarks::parse(&text),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Some(Bookmarks::default()),
+            Err(err) => return Err(io::Error::other(format!("their file cannot be read: {err}"))),
+        };
+        match list {
+            Some(list) => {
+                let new = std::mem::replace(&mut self.bookmarks, list.bookmarks);
+                for b in new {
+                    if self.bookmarks.len() < CAP && !self.has(&b.url) {
+                        self.bookmarks.push(b);
+                    }
+                }
+            }
+            None => {
+                let to = set_aside(path, io).map_err(|err| io::Error::other(format!("their file is broken and cannot be set aside: {err}")))?;
+                eprintln!("nyx: the file of the bookmarks is broken: it is now {}", to.display());
             }
         }
+        self.held = false;
+        Ok(())
+    }
+
+    /// Whether changes are not saved, for a file that is in the way.
+    pub fn held(&self) -> bool {
+        self.held
     }
 
     /// The same for one who may only look: nothing is renamed.
@@ -65,7 +114,11 @@ impl Bookmarks {
         Some(list)
     }
 
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+    /// Writes the bookmarks to `path`, unless what is there would be lost.
+    pub fn save(&mut self, path: &Path, io: &Io) -> io::Result<()> {
+        if self.held {
+            self.settle(path, io)?;
+        }
         write(path, serde_json::to_string_pretty(self)?)
     }
 
@@ -106,12 +159,20 @@ impl Bookmarks {
     }
 }
 
-/// Where a file that gives no list of bookmarks goes: beside it, as
-/// bookmarks.json.broken.
-fn aside(path: &Path) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(".broken");
-    PathBuf::from(name)
+/// Renames a file that is no list of bookmarks, and tells to what:
+/// bookmarks.json.broken beside it, or else bookmarks.json.broken-2 and so on.
+/// Each may be the only copy of somebody's bookmarks, so none is replaced.
+fn set_aside(path: &Path, io: &Io) -> io::Result<PathBuf> {
+    let mut n = 1;
+    loop {
+        let mut name = path.as_os_str().to_owned();
+        name.push(if n == 1 { ".broken".to_string() } else { format!(".broken-{n}") });
+        let to = PathBuf::from(name);
+        match (io.rename)(path, &to) {
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => n += 1,
+            done => return done.map(|()| to),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -120,6 +181,17 @@ mod tests {
 
     fn urls(b: &Bookmarks) -> Vec<&str> {
         b.list().iter().map(|b| b.url.as_str()).collect()
+    }
+
+    /// The bookmarks at `path`, with which nothing is wrong.
+    fn load(path: &Path) -> Bookmarks {
+        let (list, done) = Bookmarks::load(path, &Io::default());
+        done.unwrap();
+        list
+    }
+
+    fn save(list: &mut Bookmarks, path: &Path) {
+        list.save(path, &Io::default()).unwrap();
     }
 
     /// An empty folder of the test's own.
@@ -158,7 +230,7 @@ mod tests {
         assert_eq!(b.list()[0].title.chars().count(), 300);
 
         let mark = |i: usize| Bookmark { url: format!("https://a.test/{i}"), title: String::new(), added: 0 };
-        let mut full = Bookmarks { bookmarks: (0..CAP).map(mark).collect() };
+        let mut full = Bookmarks { bookmarks: (0..CAP).map(mark).collect(), held: false };
         assert!(!full.toggle("https://new.test/", "", 1));
         assert!(!full.has("https://new.test/"));
         assert_eq!(full.list().len(), CAP);
@@ -170,8 +242,8 @@ mod tests {
         // A file with too many.
         let dir = folder("cap");
         let path = dir.join("bookmarks.json");
-        Bookmarks { bookmarks: (0..CAP + 5).map(mark).collect() }.save(&path).unwrap();
-        let back = Bookmarks::load(&path);
+        save(&mut Bookmarks { bookmarks: (0..CAP + 5).map(mark).collect(), held: false }, &path);
+        let back = load(&path);
         assert_eq!(back.list().len(), CAP);
         assert!(back.has("https://a.test/0"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -181,15 +253,15 @@ mod tests {
     fn saved_and_read_back() {
         let dir = folder("save");
         let path = dir.join("bookmarks.json");
-        assert_eq!(Bookmarks::load(&path), Bookmarks::default());
+        assert_eq!(load(&path), Bookmarks::default());
         let mut b = Bookmarks::default();
         b.toggle("https://b.test/", "Đường \"B\"", 1);
         b.toggle("https://a.test/", "A", 2);
-        b.save(&path).unwrap();
-        assert_eq!(Bookmarks::load(&path), b);
+        save(&mut b, &path);
+        assert_eq!(load(&path), b);
         b.remove("https://b.test/");
-        b.save(&path).unwrap();
-        assert_eq!(Bookmarks::load(&path), b);
+        save(&mut b, &path);
+        assert_eq!(load(&path), b);
         // Nothing is left beside it.
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
@@ -199,20 +271,20 @@ mod tests {
     fn a_broken_file_is_set_aside() {
         let dir = folder("broken");
         let path = dir.join("bookmarks.json");
-        for text in [&b""[..], b"{", b"{\"bookmarks\": 3}", b"{\"bookmarks\": [{\"title\": \"no address\"}]}", b"\xff\xfe"] {
+        // Names that are taken, by anything, are left alone.
+        std::fs::create_dir(dir.join("bookmarks.json.broken-2")).unwrap();
+        std::os::unix::fs::symlink("nowhere", dir.join("bookmarks.json.broken-4")).unwrap();
+        let bad = [&b""[..], b"{", b"{\"bookmarks\": 3}", b"{\"bookmarks\": [{\"title\": \"no address\"}]}", b"\xff\xfe"];
+        for text in bad {
             std::fs::write(&path, text).unwrap();
-            assert_eq!(Bookmarks::load(&path), Bookmarks::default(), "{text:?}");
+            assert_eq!(load(&path), Bookmarks::default(), "{text:?}");
             assert!(!path.exists());
-            assert_eq!(std::fs::read(dir.join("bookmarks.json.broken")).unwrap(), text);
         }
-        // Nor is one lost that cannot be read.
-        std::fs::write(&path, "theirs").unwrap();
-        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o200)).unwrap();
-        assert_eq!(Bookmarks::load(&path), Bookmarks::default());
-        assert!(!path.exists());
-        let kept = dir.join("bookmarks.json.broken");
-        std::fs::set_permissions(&kept, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
-        assert_eq!(std::fs::read(&kept).unwrap(), b"theirs");
+        let names = ["bookmarks.json.broken", "bookmarks.json.broken-3", "bookmarks.json.broken-5", "bookmarks.json.broken-6", "bookmarks.json.broken-7"];
+        for (name, text) in names.iter().zip(bad) {
+            assert_eq!(std::fs::read(dir.join(name)).unwrap(), text, "{name}");
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 7);
         // One that was edited loses only what cannot be kept.
         let text = r#"{"bookmarks": [
             {"url": "https://a.test/", "title": "first"},
@@ -221,9 +293,51 @@ mod tests {
             {"url": "https://b.test/"}
         ]}"#;
         std::fs::write(&path, text).unwrap();
-        let b = Bookmarks::load(&path);
+        let b = load(&path);
         assert_eq!(urls(&b), ["https://a.test/", "https://b.test/"]);
         assert_eq!(b.list()[0].title, "first");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_cannot_be_read_stays_where_it_is() {
+        let dir = folder("unread");
+        let path = dir.join("bookmarks.json");
+        // A folder, and a link that leads to itself: neither is a file that
+        // is missing, nor one that is broken.
+        std::fs::create_dir(&path).unwrap();
+        let (mut b, done) = Bookmarks::load(&path, &Io::default());
+        assert!(done.is_err() && b.held());
+        b.toggle("https://new.test/", "", 1);
+        assert!(b.save(&path, &Io::default()).is_err() && path.is_dir());
+        std::fs::remove_dir(&path).unwrap();
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        assert!(b.save(&path, &Io::default()).is_err() && path.is_symlink());
+        // It is gone: nothing is lost by writing now.
+        std::fs::remove_file(&path).unwrap();
+        save(&mut b, &path);
+        assert_eq!(urls(&load(&path)), ["https://new.test/"]);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bookmarks_read_late_come_before_those_added_meanwhile() {
+        let dir = folder("late");
+        let path = dir.join("bookmarks.json");
+        let mut old = Bookmarks::default();
+        old.toggle("https://a.test/", "A", 1);
+        old.toggle("https://b.test/", "B", 2);
+        save(&mut old, &path);
+        let (mut b, _) = Bookmarks::load(&path, &Io { read: |_| Err(io::ErrorKind::TimedOut.into()), ..Io::default() });
+        assert!(b.held() && b.list().is_empty());
+        for url in ["https://c.test/", "https://b.test/"] {
+            assert!(b.toggle(url, "again", 3));
+        }
+        save(&mut b, &path);
+        assert!(!b.held());
+        assert_eq!(urls(&b), ["https://a.test/", "https://b.test/", "https://c.test/"]);
+        assert_eq!((b.list()[1].title.as_str(), load(&path) == b), ("B", true));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

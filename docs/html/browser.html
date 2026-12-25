@@ -509,7 +509,7 @@ block_ads = true</code></pre>
 <tr><td>Downloaded files</td><td>Your Downloads folder</td><td></td></tr>
 </table>
 <p>Cookies and site data of WebKit pages are in WebKit's own store for NyX. Use <a href="#clearing-browsing-data">Clear…</a> to remove them.</p>
-<p>When several NyX run at once, the first one writes these files. What you do in the others is not kept. A <code>bookmarks.json</code> that cannot be read is not thrown away: it is renamed to <code>bookmarks.json.broken</code>.</p>
+<p>When several NyX run at once, the first one writes these files. What you do in the others is not kept. A damaged <code>bookmarks.json</code> is not thrown away: it is renamed to <code>bookmarks.json.broken</code>, or to <code>bookmarks.json.broken-2</code> and so on if there is one already. One that cannot be read stays as it is. Until it can be, bookmarks you add are not saved, and the status bar says so.</p>
 
 <h2>Not there yet</h2>
 <ul>

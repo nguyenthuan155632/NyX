@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::files::rename_new;
 use crate::tabs::{next_boundary, prev_boundary};
 
 /// One item of the menu.
@@ -762,25 +763,6 @@ pub fn rename(dir: &Path, old: &str, new: &str) -> Result<(), String> {
 /// Two hard links to one file are two entries, so not that.
 fn alias(dir: &Path, old: &str, new: &str) -> bool {
     old != new && same_entry(&dir.join(old), &dir.join(new)) && !listed_exactly(dir, new)
-}
-
-/// `rename`, failing when `to` exists.
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-    let (a, b) = (std::ffi::CString::new(from.as_os_str().as_bytes())?, std::ffi::CString::new(to.as_os_str().as_bytes())?);
-    // SAFETY: two NUL-terminated paths.
-    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) } == 0 {
-        return Ok(());
-    }
-    let err = std::io::Error::last_os_error();
-    // A volume that cannot rename exclusively: look, then rename.
-    if matches!(err.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) {
-        if std::fs::symlink_metadata(to).is_ok() {
-            return Err(std::io::ErrorKind::AlreadyExists.into());
-        }
-        return std::fs::rename(from, to);
-    }
-    Err(err)
 }
 
 /// Work done through AppKit, on a thread of its own: it can wait on a

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::bookmarks::Bookmarks;
+use crate::bookmarks::{Bookmarks, Io};
 use crate::sitesettings::Sites;
 use crate::webdownloads::Downloads;
 use crate::webhistory::{History, write};
@@ -37,12 +37,17 @@ pub struct WebStores {
     rev: u64,
     unsaved: Unsaved,
     due: Option<Instant>,
+    /// What the person is to be told.
+    says: Option<String>,
+    io: Io,
 }
 
 /// The files that are behind (the history knows by itself).
 #[derive(Debug, Default)]
 struct Unsaved {
     bookmarks: bool,
+    /// The person was not told yet that they are.
+    untold: bool,
     sites: bool,
     downloads: bool,
 }
@@ -50,17 +55,27 @@ struct Unsaved {
 impl WebStores {
     /// What is in `dir`. `owner`: this NyX may write there.
     pub fn load(dir: Option<PathBuf>, owner: bool) -> WebStores {
+        WebStores::load_with(dir, owner, Io::default())
+    }
+
+    fn load_with(dir: Option<PathBuf>, owner: bool, io: Io) -> WebStores {
         let Some(dir) = dir else {
             return WebStores::default();
         };
         let marks = dir.join(BOOKMARKS);
+        // Loading may set a broken file aside, which is a change too.
+        let (bookmarks, read) = if owner { Bookmarks::load(&marks, &io) } else { (Bookmarks::glance(&marks), Ok(())) };
         WebStores {
             history: History::load(&dir.join(HISTORY)),
-            // Loading may set a broken file aside, which is a change too.
-            bookmarks: if owner { Bookmarks::load(&marks) } else { Bookmarks::glance(&marks) },
+            bookmarks,
             sites: Sites::load(&dir.join(SITES)),
             downloads: Downloads::load(&dir.join(DOWNLOADS)),
             dir: owner.then_some(dir),
+            says: read.err().map(|err| {
+                eprintln!("nyx: cannot load the bookmarks: {err}");
+                not_saved(&err)
+            }),
+            io,
             ..WebStores::default()
         }
     }
@@ -73,7 +88,7 @@ impl WebStores {
 
     pub fn bookmarked(&mut self, now: Instant) {
         self.rev += 1;
-        self.unsaved.bookmarks = true;
+        (self.unsaved.bookmarks, self.unsaved.untold) = (true, true);
         self.wait(now);
     }
 
@@ -108,6 +123,11 @@ impl WebStores {
         self.rev
     }
 
+    /// What the person is to be told, once.
+    pub fn says(&mut self) -> Option<String> {
+        self.says.take()
+    }
+
     /// When `save` is due.
     pub fn due(&self) -> Option<Instant> {
         self.due
@@ -131,7 +151,19 @@ impl WebStores {
             told("the web history", self.history.save(&dir.join(HISTORY)));
         }
         if self.unsaved.bookmarks {
-            self.unsaved.bookmarks = !told("the bookmarks", self.bookmarks.save(&dir.join(BOOKMARKS)));
+            let held = self.bookmarks.held();
+            let done = self.bookmarks.save(&dir.join(BOOKMARKS), &self.io);
+            if held && !self.bookmarks.held() {
+                // Those of the file came to those added here.
+                self.rev += 1;
+            }
+            // Once for each change, not with each page visited after it.
+            if let Err(err) = &done
+                && std::mem::take(&mut self.unsaved.untold)
+            {
+                self.says = Some(not_saved(err));
+            }
+            self.unsaved.bookmarks = !told("the bookmarks", done);
         }
         if self.unsaved.sites {
             self.unsaved.sites = !told("the settings of web sites", self.sites.save(&dir.join(SITES)));
@@ -220,6 +252,12 @@ fn hash(bytes: &[u8]) -> u64 {
     let mut hash = DefaultHasher::new();
     bytes.hash(&mut hash);
     hash.finish()
+}
+
+/// What the person is told of bookmarks that could not be saved, or will not
+/// be.
+fn not_saved(err: &std::io::Error) -> String {
+    format!("Changes to your bookmarks are not saved: {err}")
 }
 
 const HISTORY: &str = "history.json";
@@ -331,6 +369,104 @@ mod tests {
         none.bookmarked(Instant::now());
         none.save();
         assert_eq!(none.state(&key), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn refuses<T>() -> std::io::Result<T> {
+        Err(std::io::ErrorKind::PermissionDenied.into())
+    }
+
+    /// Adds a bookmark and visits a page, and saves both.
+    fn edit(s: &mut WebStores, url: &str) {
+        s.bookmarks.toggle(url, "", 1);
+        s.bookmarked(Instant::now());
+        s.history.visit(url, "", 1, false);
+        s.visited(Instant::now());
+        s.save();
+    }
+
+    fn marked(s: &WebStores) -> Vec<&str> {
+        s.bookmarks.list().iter().map(|b| b.url.as_str()).collect()
+    }
+
+    #[test]
+    fn bookmarks_that_could_not_be_read_are_never_replaced() {
+        let dir = folder("unread");
+        let path = dir.join(BOOKMARKS);
+        let text = br#"{"bookmarks": [{"url": "https://old.test/"}]}"#;
+        std::fs::write(&path, text).unwrap();
+        let mut s = WebStores::load_with(Some(dir.clone()), true, Io { read: |_| refuses(), ..Io::default() });
+        assert!(s.says().is_some_and(|w| w.starts_with("Changes to your bookmarks are not saved: ")));
+        for (n, url) in ["https://a.test/", "https://b.test/"].into_iter().enumerate() {
+            edit(&mut s, url);
+            assert_eq!(std::fs::read(&path).unwrap(), text);
+            assert_eq!(marked(&s).len(), n + 1, "what was added stays, here");
+            assert!(s.says().is_some(), "and the person knows");
+            assert_eq!(History::load(&dir.join(HISTORY)).entries().count(), n + 1, "the rest is saved");
+        }
+        // Tried again with whatever is saved next, but told once.
+        s.visited(Instant::now());
+        s.save();
+        assert_eq!((std::fs::read(&path).unwrap(), s.says()), (text.to_vec(), None));
+        // It can be read again: nothing is lost, of neither.
+        s.io = Io::default();
+        let rev = s.rev();
+        s.save();
+        assert!(s.rev() > rev, "the lists show those of the file too");
+        let all = ["https://old.test/", "https://a.test/", "https://b.test/"];
+        assert_eq!(marked(&s), all);
+        assert_eq!(s.says(), None);
+        assert_eq!(marked(&WebStores::load(Some(dir.clone()), true)), all);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn broken_bookmarks_that_could_not_be_set_aside_are_never_replaced() {
+        let dir = folder("stuck");
+        let (path, copy) = (dir.join(BOOKMARKS), dir.join("bookmarks.json.broken"));
+        std::fs::write(&path, "broken").unwrap();
+        std::fs::write(&copy, "broken before").unwrap();
+        let mut s = WebStores::load_with(Some(dir.clone()), true, Io { rename: |_, _| refuses(), ..Io::default() });
+        assert!(s.says().is_some());
+        edit(&mut s, "https://a.test/");
+        edit(&mut s, "https://b.test/");
+        assert_eq!(std::fs::read(&path).unwrap(), b"broken");
+        assert!(s.says().is_some() && marked(&s).len() == 2);
+        s.io = Io::default();
+        s.save();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"broken before");
+        assert_eq!(std::fs::read(dir.join("bookmarks.json.broken-2")).unwrap(), b"broken");
+        assert_eq!(marked(&WebStores::load(Some(dir.clone()), true)), ["https://a.test/", "https://b.test/"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bookmarks_are_saved_as_ever_after_a_broken_file_was_set_aside() {
+        let dir = folder("aside");
+        for text in ["one", "two"] {
+            std::fs::write(dir.join(BOOKMARKS), text).unwrap();
+            let mut s = WebStores::load(Some(dir.clone()), true);
+            edit(&mut s, "https://a.test/");
+            edit(&mut s, "https://b.test/");
+            assert_eq!(s.says(), None);
+            assert_eq!(marked(&WebStores::load(Some(dir.clone()), true)), ["https://a.test/", "https://b.test/"]);
+        }
+        assert_eq!(std::fs::read(dir.join("bookmarks.json.broken")).unwrap(), b"one");
+        assert_eq!(std::fs::read(dir.join("bookmarks.json.broken-2")).unwrap(), b"two");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_guest_only_looks_at_the_bookmarks() {
+        let dir = folder("looks");
+        std::fs::write(dir.join(BOOKMARKS), "broken").unwrap();
+        let io = Io { rename: |_, _| panic!("a guest renames nothing"), ..Io::default() };
+        let mut guest = WebStores::load_with(Some(dir.clone()), false, io);
+        edit(&mut guest, "https://a.test/");
+        assert_eq!(marked(&guest), ["https://a.test/"]);
+        assert_eq!(guest.says(), None);
+        assert_eq!(std::fs::read(dir.join(BOOKMARKS)).unwrap(), b"broken");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

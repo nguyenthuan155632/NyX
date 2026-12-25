@@ -205,6 +205,12 @@ writes them; what you do in the others is not kept.
 lists the bookmarks; its keys are those of the history. (⌘D splits the pane,
 as everywhere in NyX.)
 
+They are in `bookmarks.json`. If that file is damaged, NyX starts a new one and
+keeps the old one beside it as `bookmarks.json.broken`, the next as
+`bookmarks.json.broken-2` and so on. A file that cannot be read stays as it is.
+Until it can be, what you add is only in the running NyX, and the status bar
+says that it is not saved.
+
 ## Find in page
 
 ⌘F opens a field under the address row and searches as you type. ↩ or ⌘G

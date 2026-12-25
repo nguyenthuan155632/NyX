@@ -382,10 +382,18 @@ impl App {
             sooner(at);
         }
         if self.stores.due().is_some_and(|at| at <= now) {
+            let rev = self.stores.rev();
             self.stores.save();
+            if self.stores.rev() != rev {
+                // Bookmarks came that could not be read before: their stars.
+                self.redraw_webs();
+            }
         }
         if let Some(at) = self.stores.due() {
             sooner(at);
+        }
+        if let Some(what) = self.stores.says() {
+            self.say(what);
         }
         next
     }
