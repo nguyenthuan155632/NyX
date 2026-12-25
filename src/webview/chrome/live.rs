@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use nyx_sight::coords::Rect;
 use nyx_sight::diff::Tolerance;
 use nyx_sight::capture::Waker;
-use nyx_sight::{Capture, CaptureOptions, Cause, Encoding, Image, Moved, ObserveOptions, Observer, Page, Rest};
+use nyx_sight::{Capture, CaptureOptions, Cause, Encoding, Gaps, Image, Moved, ObserveOptions, Observer, Page, Rest};
 
 use super::engine::lock;
 use crate::webpictures::Wait;
@@ -19,6 +19,11 @@ use crate::webpictures::Wait;
 /// Quick to take apart, and hard to tell from the page itself.
 const QUALITY: Encoding = Encoding::Jpeg(92);
 const FPS: u32 = 60;
+/// The time between frames where the page is seen, and where it is not and only
+/// somebody waits for it to change: 8 a second, as a WebKit page is looked at.
+/// Not evenly then, or what turns at the same pace would stand still.
+const SEEN: Gaps = [Duration::from_nanos(1_000_000_000 / FPS as u64); 2];
+const UNSEEN: Gaps = [Duration::from_millis(105), Duration::from_millis(135)];
 /// How long a still page is waited for before the thread looks up.
 const LOOKS: Duration = Duration::from_millis(500);
 /// How soon a page whose frames ended is tried again.
@@ -97,6 +102,8 @@ pub struct Stats {
     /// Frames made ready, and of them those nobody took in time.
     pub frames: u64,
     pub missed: u64,
+    /// Frames Chrome sent, also of a page that is not seen.
+    pub came: u64,
     /// A capture runs now.
     pub runs: bool,
 }
@@ -229,10 +236,15 @@ impl Live {
     fn capture(&self, page: &Page, number: u64) -> nyx_sight::Result<()> {
         let capture = Capture::start(page, CaptureOptions { fps: FPS, encoding: QUALITY, ring: 1 })?;
         *lock(&self.wakes) = Some(capture.waker());
-        lock(&self.stats).runs = true;
+        let before = {
+            let mut stats = lock(&self.stats);
+            stats.runs = true;
+            stats.came
+        };
         let mut observer: Option<Observer> = None;
         let (mut file, mut image) = (Vec::new(), Image::default());
         let mut wait = LOOKS;
+        let mut gaps = SEEN;
         let mut rest: Option<(u64, Rest)> = None;
         // Since when the page has a size nobody gave it, and how often it was
         // given its own again.
@@ -247,6 +259,11 @@ impl Live {
                 rest.take_if(|(t, _)| Some(*t) != tag);
                 (wants.marks && wants.visible, wants.visible, wants.wait.clone().filter(|_| rest.is_none()))
             };
+            let wanted = if visible { SEEN } else { UNSEEN };
+            if gaps != wanted {
+                gaps = wanted;
+                capture.pace(gaps)?;
+            }
             if let Some((tag, begins)) = begins {
                 rest = Some((tag, begins.begin(Tolerance::LOSSY)));
                 capture.refresh()?;
@@ -271,7 +288,9 @@ impl Live {
             if shrunk.is_some() {
                 wait = wait.min(FITS);
             }
-            if let Some(frame) = capture.latest(wait)? {
+            let frame = capture.latest(wait)?;
+            lock(&self.stats).came = before + capture.stats().received;
+            if let Some(frame) = frame {
                 let Ok(geometry) = frame.decode(&mut file, &mut image) else {
                     // A page that is still by now would not send another.
                     capture.refresh()?;

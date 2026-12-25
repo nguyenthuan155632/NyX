@@ -349,6 +349,55 @@ fn a_wait_for_a_change_begins_at_once_on_a_page_that_is_seen_and_still() {
     }
 }
 
+/// A page that is only waited for is looked at 8 times a second, and at the full
+/// pace for as long as it is seen, also when that begins or ends in the middle
+/// of a wait. What it comes to rest in is told all the same.
+#[test]
+#[ignore = "needs a browser"]
+fn a_page_that_is_not_seen_is_looked_at_seldom_and_loses_no_change() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/where")]);
+    // Something small turns all the time.
+    rig.eval("field.remove(); const ring = document.body.appendChild(document.createElement('div')); ring.style = 'position:absolute;left:20px;top:20px;width:24px;height:24px;border:3px solid #ddd;border-top-color:#000;border-radius:50%'; let turn = 0; setInterval(() => ring.style.transform = `rotate(${turn += 17}deg)`, 30); ''");
+    assert_eq!(rig.tab.live.stats().came, 0, "nobody looks");
+    let came = |rig: &mut Rig, time: u64| {
+        let before = rig.tab.live.stats().came;
+        rig.pass(time);
+        rig.tab.live.stats().came - before
+    };
+    for round in 0..3 {
+        rig.tab.live.watch(Some((77, Wait { from: None, width: 1000.0 })));
+        rig.pass(700);
+        let seldom = came(&mut rig, 1500);
+        assert!((8..=15).contains(&seldom), "round {round}: {seldom}");
+        rig.tab.live.visible(true);
+        let often = came(&mut rig, 500);
+        assert!(often >= 10, "round {round}: {often} once it is seen");
+        rig.tab.live.visible(false);
+        rig.pass(150);
+        let seldom = came(&mut rig, 1500);
+        assert!((8..=15).contains(&seldom), "round {round}: {seldom} once it is hidden");
+
+        // It changes at every drawing for a while, and stops anywhere.
+        while rig.told.try_recv().is_ok() {}
+        let blue = 90 + 50 * round as u8;
+        let script = format!("{{ const end = performance.now() + 200 + {round} * 37; (function f() {{ const on = performance.now() < end; box.style.background = on ? `rgb(${{Math.random() * 255}}, 200, 0)` : 'rgb(0, 0, {blue})'; if (on) requestAnimationFrame(f); }})(); }} ''");
+        rig.send(Msg::Eval { tag: 1, script, gesture: false });
+        let by = Instant::now() + Duration::from_secs(4);
+        let mut moved = None;
+        while Instant::now() < by && moved.is_none() {
+            if let Ok(Told::Event(Event::Moved { tag: 77, moved: what, .. })) = rig.told.recv_timeout(Duration::from_millis(20)) {
+                moved = Some(what);
+            }
+        }
+        let moved: Moved = moved.unwrap_or_else(|| panic!("round {round}: nothing was told of the change"));
+        let at = (220 * moved.known.width as usize + 330) * 3;
+        let dot = &moved.known.rgb[at..at + 3];
+        assert!(dot[0] < 12 && dot[1] < 12 && dot[2].abs_diff(blue) < 12, "round {round}: {dot:?}, not {blue}");
+    }
+}
+
 #[test]
 #[ignore = "needs a browser"]
 fn a_list_with_a_name_cut_short_is_shown() {

@@ -115,10 +115,6 @@ pub(super) fn on_main(work: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// How often a page is looked at that somebody waits for: a third of the time
-/// a change has to rest, at little cost (see docs/browser.md).
-pub(super) const LOOKS: Duration = Duration::from_millis(120);
-
 /// What its style moves is drawn past the page, and a picture has it as it was
 /// when the page was last drawn. An update that changes nothing brings it up to
 /// date.

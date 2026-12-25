@@ -218,6 +218,41 @@ impl Image {
         self.crop(Rect::new(0, 0, width * by, height * by), width, height)
     }
 
+    /// Takes in a picture whose pixels have four bytes, blue, green, red and one
+    /// of no meaning, with `across` bytes from one row to the next: what
+    /// [`reduced`](Self::reduced) by `by` makes of it. By 2 in one go, which is
+    /// the usual on a sharp screen. False when it has fewer bytes than that.
+    pub fn read_bgra(&mut self, bytes: &[u8], (width, height): (u32, u32), across: usize, by: u32) -> bool {
+        let (w, h) = (width as usize, height as usize);
+        if w == 0 || h == 0 || across < w * 4 || bytes.len() < across * (h - 1) + w * 4 {
+            return false;
+        }
+        if by == 2 && w > 1 && h > 1 {
+            (self.width, self.height) = (width / 2, height / 2);
+            let row = w / 2;
+            self.rgb.resize(row * (h / 2) * 3, 0);
+            for (rows, to) in bytes.chunks(across * 2).zip(self.rgb.chunks_exact_mut(row * 3)) {
+                let (upper, lower) = rows.split_at(across);
+                let (upper, lower) = (upper[..row * 8].as_chunks::<8>().0, lower[..row * 8].as_chunks::<8>().0);
+                for ((a, b), to) in upper.iter().zip(lower).zip(to.as_chunks_mut::<3>().0) {
+                    *to = mean(*a, *b);
+                }
+            }
+            return true;
+        }
+        (self.width, self.height) = (width, height);
+        self.rgb.resize(w * h * 3, 0);
+        for (row, to) in bytes.chunks(across).zip(self.rgb.chunks_exact_mut(w * 3)) {
+            for (from, to) in row.as_chunks::<4>().0.iter().zip(to.as_chunks_mut::<3>().0) {
+                *to = [from[2], from[1], from[0]];
+            }
+        }
+        if by > 1 {
+            *self = self.reduced(by);
+        }
+        true
+    }
+
     /// Paints `part` in one colour.
     pub fn blank(&mut self, part: Rect<u32>, colour: [u8; 3]) {
         let stride = self.stride();
@@ -243,6 +278,20 @@ impl Image {
         writer.finish().map_err(bad)?;
         Ok(out)
     }
+}
+
+/// The mean of two pixels of blue, green, red and one more, and the two below
+/// them, as red, green and blue. A colour of all in one word, with 16 bits
+/// for each: a third of the time that byte by byte takes.
+fn mean(upper: [u8; 8], lower: [u8; 8]) -> [u8; 3] {
+    const EVEN: u64 = 0x00ff_00ff_00ff_00ff;
+    let (upper, lower) = (u64::from_le_bytes(upper), u64::from_le_bytes(lower));
+    // Two pixels in the word, then their sum in half of it. Four times 255 is
+    // far from the next colour.
+    let sum = |two: u64| (two as u32) + (two >> 32) as u32;
+    let others = sum((upper & EVEN) + (lower & EVEN)) + 0x0002_0002;
+    let green = sum((upper >> 8 & EVEN) + (lower >> 8 & EVEN)) + 2;
+    [(others >> 18) as u8, (green >> 2) as u8, ((others & 0xffff) >> 2) as u8]
 }
 
 /// For each of `to` new pixels along an axis of `from`: the first old pixel
@@ -274,6 +323,31 @@ mod tests {
             let slow = image.crop(Rect::new(0, 0, small.width * by, small.height * by), small.width, small.height);
             assert!(small.rgb.iter().zip(&slow.rgb).all(|(a, b)| a.abs_diff(*b) <= 1), "{w}x{h} by {by}");
         }
+    }
+
+    #[test]
+    fn four_bytes_a_pixel_are_reduced_as_three_are() {
+        // Reused from one to the next, as frames are.
+        let mut read = Image::default();
+        for (w, h) in [(40, 30), (41, 31), (64, 1), (1, 9), (2, 2), (3, 2)] {
+            let mut image = gradient(w, h);
+            for (n, v) in image.rgb.iter_mut().enumerate() {
+                *v = ((n as u32).wrapping_mul(2_654_435_761) >> 13) as u8;
+            }
+            for more in [0, 12] {
+                let row = |row: &[u8]| row.as_chunks::<3>().0.iter().flat_map(|[r, g, b]| [*b, *g, *r, 9]).chain(vec![7; more]).collect::<Vec<u8>>();
+                let mut bytes: Vec<u8> = image.rgb.chunks(image.stride()).flat_map(row).collect();
+                // The last row may end with its last pixel.
+                bytes.truncate(bytes.len() - more);
+                let across = w as usize * 4 + more;
+                for by in 1..=5 {
+                    assert!(read.read_bgra(&bytes, (w, h), across, by));
+                    assert!(read == image.reduced(by), "{w}x{h} by {by}, {more} more");
+                }
+                assert!(!read.read_bgra(&bytes[1..], (w, h), across, 2) && !read.read_bgra(&bytes, (w, h), w as usize * 4 - 1, 2));
+            }
+        }
+        assert!(!read.read_bgra(&[], (0, 0), 0, 2));
     }
 
     #[test]

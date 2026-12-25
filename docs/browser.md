@@ -467,11 +467,16 @@ reduced one, or one of only what changed, and have the words in a picture
 recognised on this Mac. [Command line](command-line.md#see-only-what-you-need)
 says in which order to try them, and [Driving a page](browser-benchmark.md) what that
 saves beside whole screenshots, and where it does not. No picture is taken unless it asks. While it
-waits for something in view to change (`nyx web wait --changed`), a WebKit page is
-looked at 8 times a second: a look takes 5 to 8 ms, most of it in WebKit. For a
-pane of 1000 x 700 all of it came to about 6% of one core more than the page took
-by itself, and for one of 1600 x 1000 to 13%. A Chrome page sends its picture by
-itself when it changes.
+waits for something in view to change (`nyx web wait --changed`), a page is looked at
+about 8 times a second. In WebKit a picture is taken each time: a small one while
+the page is still, which only tells that something changed, and a full one when it
+did and for as long as it moves. For a pane of 1600 x 1000 on a sharp screen NyX
+took about 4% of one core and WebKit's processes another 4% for a still page, and
+9% and 11% for one with a small spinner. A Chrome page sends its picture by itself
+when it changes, so a still one costs next to nothing. With a spinner in a page
+nobody sees NyX took about 9%, and Chrome itself about 77%, as it goes on drawing the
+page; a change there is told up to about 0.1 s later than in one that is seen. While
+you see the page as well, Chrome draws it at its full pace.
 
 A coding agent learns the command from [skills/nyx-web](../skills/nyx-web/SKILL.md);
 [skills](../skills/README.md) says how to give it to one.

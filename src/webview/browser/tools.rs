@@ -26,7 +26,7 @@ impl Browser {
         run(&self.view, CURRENT, false, |_| ());
         // SAFETY: a web view, on the main thread.
         unsafe {
-            snapshot(&self.view, move |taken| push(Event::Shot { pane, tag, taken: taken.map(Taken::Snapshot) }));
+            snapshot(&self.view, 1, move |taken| push(Event::Shot { pane, tag, taken: taken.map(Taken::Snapshot) }));
         }
     }
 
@@ -38,40 +38,12 @@ impl Browser {
         let pane = self.pane;
         self.entry(|e| e.watched = Some(tag));
         let looks = move || {
-            let mut rest = wait.begin(Tolerance::EXACT);
-            let (mut before, mut image) = (None::<Pixels>, Image::default());
-            let ticks = [LOOKS - LOOKS / 8, LOOKS + LOOKS / 8];
-            // Not at an even pace, or what turns at the same one would stand
-            // still.
-            for tick in ticks.into_iter().cycle() {
-                let began = Instant::now();
-                let (tx, rx) = mpsc::channel();
-                on_main(move || look(view, tag, tx));
-                match rx.recv().map(|taken| taken.and_then(|taken| taken.pixels())) {
-                    Ok(Some(frame)) => {
-                        let now = Instant::now();
-                        let moved = if before.as_ref().is_some_and(|before| before.bytes() == frame.bytes()) {
-                            None
-                        } else {
-                            let read = frame.read(&mut image);
-                            before = Some(frame);
-                            if read { rest.push(&image, now) } else { None }
-                        };
-                        if let Some(moved) = moved.or_else(|| rest.take(now)) {
-                            return on_main(move || {
-                                if entry(view as *const AnyObject, |e| e.watched.take_if(|t| *t == tag)).flatten().is_some() {
-                                    push(Event::Moved { pane, tag, moved });
-                                }
-                            });
-                        }
-                    }
-                    // It could not be taken this once.
-                    Ok(None) => {}
-                    // Nobody waits any more, or the view is gone.
-                    Err(_) => return,
+            let Some(moved) = until_moved(view, tag, &wait) else { return };
+            on_main(move || {
+                if entry(view as *const AnyObject, |e| e.watched.take_if(|t| *t == tag)).flatten().is_some() {
+                    push(Event::Moved { pane, tag, moved });
                 }
-                std::thread::sleep(tick.saturating_sub(began.elapsed()));
-            }
+            });
         };
         let _ = std::thread::Builder::new().name("nyx-web-looks".into()).spawn(looks);
     }

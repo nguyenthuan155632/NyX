@@ -23,11 +23,12 @@ use crate::cdp::{Event, Events};
 use crate::coords::{Geometry, Point};
 use crate::error::{Error, Result};
 use crate::image::Image;
+use crate::pace::{Gaps, Pace};
 use crate::page::{Encoding, Page};
 
 #[derive(Debug, Clone, Copy)]
 pub struct CaptureOptions {
-    /// Most frames in a second, 1 to 60.
+    /// Most frames in a second, 1 to 60, until [`Capture::pace`] says other.
     pub fps: u32,
     /// PNG by default: it is exact, and decodes faster than JPEG.
     pub encoding: Encoding,
@@ -147,15 +148,19 @@ struct Ring {
     ended: Option<Error>,
 }
 
-#[derive(Default)]
 struct Shared {
     ring: Mutex<Ring>,
     changed: Condvar,
+    pace: Mutex<Pace>,
 }
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Ring> {
         self.ring.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn pace(&self) -> MutexGuard<'_, Pace> {
+        self.pace.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn push(&self, frame: Frame, keep: usize) {
@@ -221,16 +226,17 @@ impl Capture {
             "Page.screencastVisibilityChanged",
         ]);
         let cancel = Box::new(events.canceller());
-        let shared = Arc::new(Shared::default());
+        let gap = Duration::from_secs(1) / options.fps.clamp(1, 60);
+        let pace = Mutex::new(Pace::new([gap; 2], Instant::now()));
+        let shared = Arc::new(Shared { ring: Mutex::default(), changed: Condvar::new(), pace });
         let thread = {
             let (page, shared) = (page.clone(), shared.clone());
             let params = params(options.encoding);
-            let gap = Duration::from_secs(1) / options.fps.clamp(1, 60);
             let keep = options.ring.max(1);
             std::thread::Builder::new()
                 .name("nyx-sight-capture".into())
                 .spawn(move || {
-                    let ended = run(&page, &params, &events, &shared, gap, keep);
+                    let ended = run(&page, &params, &events, &shared, keep);
                     shared.end(ended);
                 })
                 .map_err(|e| Error::Launch(e.to_string()))?
@@ -249,6 +255,14 @@ impl Capture {
     /// Asks for a frame even if the page is still.
     pub fn refresh(&self) -> Result<()> {
         restart(&self.page, &params(self.encoding), &self.shared)
+    }
+
+    /// Leaves this much time between frames from now on, without a frame
+    /// less. A quicker pace begins at once.
+    pub fn pace(&self, gaps: Gaps) -> Result<()> {
+        self.shared.pace().set(gaps, Instant::now());
+        // The thread sleeps until those were due before.
+        acknowledge(&self.page, &self.shared)
     }
 
     /// The newest frame, waiting up to `timeout` for one. Older ones are
@@ -295,7 +309,7 @@ impl Drop for Capture {
 fn params(encoding: Encoding) -> Value {
     let mut params = encoding.params();
     // Making one takes longer than the time for one where a page is large: the
-    // next are begun meanwhile. `gap` still keeps the pace.
+    // next are begun meanwhile. `Pace` still keeps the pace.
     params["maxFramesInFlight"] = 3.into();
     params["sendLastFrame"] = true.into();
     params
@@ -317,6 +331,16 @@ fn restart(page: &Page, params: &Value, shared: &Shared) -> Result<()> {
     page.send("Page.startScreencast", params.clone())
 }
 
+/// Tells the browser of the frames that are due that it may send others: one it
+/// held back, which is the newest it drew, or else the next it draws.
+fn acknowledge(page: &Page, shared: &Shared) -> Result<()> {
+    loop {
+        let due = shared.pace().due(Instant::now());
+        let Some(frame) = due else { return Ok(()) };
+        page.send("Page.screencastFrameAck", json!({"sessionId": frame}))?;
+    }
+}
+
 /// Moves frames from the browser to the ring until the connection or the
 /// subscription ends; returns why.
 fn run(
@@ -324,15 +348,13 @@ fn run(
     params: &Value,
     events: &Events,
     shared: &Shared,
-    gap: Duration,
     keep: usize,
 ) -> Error {
     const IDLE: Duration = Duration::from_secs(3600);
-    // The frames to acknowledge, and when.
-    let mut acks: VecDeque<(u64, Instant)> = VecDeque::new();
-    let mut beat = Instant::now();
     let mut id = 0;
     let mut document = 0;
+    // The screencast of the newest frame, and when that was drawn.
+    let mut newest = (0, SystemTime::UNIX_EPOCH);
     loop {
         // Asked for as the page goes to another, it can be lost: the browser says
         // nothing then. A hidden page has none.
@@ -344,19 +366,16 @@ fn run(
             if let Err(e) = restart(page, params, shared) {
                 return e;
             }
-            acks.clear();
             continue;
         }
-        let next = acks.front().map(|(_, at)| *at).into_iter().chain(again).min();
+        let next = shared.pace().next().into_iter().chain(again).min();
         let wait = next.map_or(IDLE, |at| at.saturating_duration_since(Instant::now()));
         let event = match events.next(wait) {
             Ok(event) => event,
             Err(e) => return e,
         };
-        while let Some((frame, _)) = acks.pop_front_if(|(_, at)| *at <= Instant::now()) {
-            if let Err(e) = page.send("Page.screencastFrameAck", json!({"sessionId": frame})) {
-                return e;
-            }
+        if let Err(e) = acknowledge(page, shared) {
+            return e;
         }
         let Some(event) = event else { continue };
         if event.method == "Page.frameNavigated" {
@@ -378,33 +397,42 @@ fn run(
             if let Err(e) = restart(page, params, shared) {
                 return e;
             }
-            acks.clear();
             continue;
         }
         let Ok(header) = event.params::<Header>() else {
             return Error::Bad("a frame without its metadata".into());
         };
-        // Counted from when the last frame was due, not from when this one
-        // came, or the time the browser takes would slow the pace down.
         {
             let mut ring = shared.lock();
             ring.session = header.session_id;
             ring.asked.take_if(|a| a.over != header.session_id);
         }
-        beat = (beat + gap).max(event.received);
-        acks.push_back((header.session_id, beat));
-        id += 1;
+        shared.pace().came(header.session_id, event.received);
         let drawn = header.metadata.timestamp.unwrap_or(0.0).max(0.0);
+        let drawn = SystemTime::UNIX_EPOCH + Duration::from_secs_f64(drawn);
+        if newest.0 == header.session_id && is_overtaken(drawn, newest.1) {
+            continue;
+        }
+        newest = (header.session_id, drawn);
+        id += 1;
         let frame = Frame {
             id,
             document,
-            drawn: SystemTime::UNIX_EPOCH + Duration::from_secs_f64(drawn),
+            drawn,
             received: event.received,
             metadata: header.metadata,
             event,
         };
         shared.push(frame, keep);
     }
+}
+
+/// Whether a frame came after a newer one of its screencast. The browser encodes
+/// several at a time, and a light one is done before a heavy one: without this
+/// the page could come to rest and be shown as it was just before. By more than
+/// a second it is the clock that was set.
+fn is_overtaken(drawn: SystemTime, newest: SystemTime) -> bool {
+    newest.duration_since(drawn).is_ok_and(|by| !by.is_zero() && by < Duration::from_secs(1))
 }
 
 fn is_main_frame(event: &Event) -> bool {
@@ -420,4 +448,17 @@ fn is_main_frame(event: &Event) -> bool {
     event
         .params::<Navigated>()
         .is_ok_and(|n| n.frame.parent_id.is_none())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_that_a_newer_one_overtook_is_told_from_a_clock_that_was_set() {
+        let newest = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        assert!(is_overtaken(newest - Duration::from_millis(16), newest));
+        assert!(!is_overtaken(newest, newest) && !is_overtaken(newest + Duration::from_millis(16), newest));
+        assert!(!is_overtaken(newest - Duration::from_secs(3600), newest));
+    }
 }

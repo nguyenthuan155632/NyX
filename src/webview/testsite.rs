@@ -173,10 +173,16 @@ const NICE: [&str; 6] = [
     r#"<body style="margin:0"><canvas style="position:absolute;width:900px;height:500px"></canvas><h1 style="position:relative;padding:200px">Everything you need, in one place</h1>"#,
 ];
 
+/// Nothing moves here until some time after a click.
+const STILL: &str = r#"<style>button{appearance:none;outline:none;border:1px solid;background:#fff;position:absolute;left:20px;top:20px}
+#box{position:absolute;left:300px;top:200px;width:120px;height:60px;background:#c33}</style><h1 style="margin-top:80px">Still</h1><div id=box></div>
+<button onclick="setTimeout(() => box.style.background = box.style.background ? '' : '#33c', 2000)">Soon</button>"#;
+
 fn dot(r: &Request) -> (String, String) {
     match r.path.as_str() {
         "/dot.svg" => ("200 OK\r\nContent-Type: image/svg+xml".into(), r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="teal"/></svg>"#.into()),
         "/turns" => html(TURNS),
+        "/still" => html(STILL),
         path => match path.strip_prefix("/nice/").and_then(|n| n.parse::<usize>().ok()) {
             Some(n) => html(NICE[n]),
             None => (String::new(), SIGHT.into()),
@@ -329,6 +335,30 @@ pub fn sees_little(rig: &mut dyn Drives) {
         rig.web(&["open", &server.url(&format!("/nice/{n}"))], None);
         let read = rig.web(&["read"], None);
         assert!(!read.contains("--ocr"), "{n}: {read}");
+    }
+}
+
+/// The change of a page that was still for a while of the wait is told as soon as
+/// that of any other, in either engine.
+pub fn tells_of_a_still_page(rig: &mut dyn Drives) {
+    let server = Server::start(|r, _| dot(r));
+    let read = rig.web(&["open", &server.url("/still"), "--read"], None);
+    let end = read.find(" Soon]").unwrap_or_else(|| panic!("{read}"));
+    let soon = read[..end].rsplit(['[', ' ', '\n']).next().unwrap().trim_end_matches(',').to_string();
+    let said = rig.web(&["wait", "--changed"], Some(Duration::from_secs(4)));
+    assert!(said.starts_with("timed-out  nothing in view changed"), "{said}");
+    for _ in 0..3 {
+        rig.web(&["click", &soon], None);
+        let began = Instant::now();
+        let said = rig.web(&["wait", "--changed"], Some(Duration::from_secs(8)));
+        let after = began.elapsed();
+        println!("  a change after 2 s was told after {after:?}");
+        assert!(said.starts_with("ok  what is in view changed and is at rest, "), "{said}");
+        // Of the box, which is at 300,200, and of nothing else.
+        let parts: Vec<Vec<f64>> = said.lines().map(|line| line.split([',', ' ', 'x']).map_while(|n| n.parse().ok()).collect()).filter(|part: &Vec<f64>| part.len() == 4).collect();
+        assert!(!parts.is_empty() && parts.iter().all(|p| p[0] >= 200.0 && p[0] <= 420.0 && p[1] >= 100.0 && p[1] <= 260.0), "{said}");
+        // A page known late would be told about two seconds late.
+        assert!(after > Duration::from_millis(1800) && after < Duration::from_millis(3700), "{after:?}");
     }
 }
 

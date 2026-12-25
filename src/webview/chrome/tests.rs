@@ -1069,6 +1069,12 @@ fn an_agent_sees_as_little_as_it_needs() {
     testsite::sees_little(&mut Rig::new());
 }
 
+#[test]
+#[ignore = "runs Chrome"]
+fn a_page_that_is_still_tells_its_change() {
+    testsite::tells_of_a_still_page(&mut Rig::new());
+}
+
 /// Each of what is checked of `nyx web flow`, in a Chrome of its own.
 fn flow(name: &str) {
     let (_, test) = testsite::FLOWS.into_iter().find(|(n, _)| *n == name).unwrap();

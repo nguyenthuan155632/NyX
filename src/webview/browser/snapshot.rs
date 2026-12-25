@@ -20,7 +20,7 @@ impl Taken {
     pub fn image(&self) -> Result<Image, String> {
         let mut image = Image::default();
         let png = match self {
-            Taken::Snapshot(snapshot) if snapshot.pixels().is_some_and(|pixels| pixels.read(&mut image)) => return Ok(image),
+            Taken::Snapshot(snapshot) if snapshot.pixels().is_some_and(|pixels| pixels.read(&mut image, 1)) => return Ok(image),
             // Of another kind than WebKit makes so far.
             Taken::Snapshot(_) => &self.file().ok_or(NO_PICTURE)?,
             Taken::Png(png) => png,
@@ -151,8 +151,14 @@ pub(super) struct Pixels {
     data: Retained<AnyObject>,
 }
 
+impl PartialEq for Pixels {
+    fn eq(&self, other: &Pixels) -> bool {
+        (self.width, self.height, self.across) == (other.width, other.height, other.across) && self.bytes() == other.bytes()
+    }
+}
+
 impl Pixels {
-    pub(super) fn bytes(&self) -> &[u8] {
+    fn bytes(&self) -> &[u8] {
         // SAFETY: an NSData that nobody changes (see `Snapshot`), and that is
         // held as long as the slice is.
         unsafe {
@@ -162,43 +168,48 @@ impl Pixels {
         }
     }
 
-    pub(super) fn read(&self, image: &mut Image) -> bool {
-        let (w, h, bytes) = (self.width, self.height, self.bytes());
-        if w == 0 || h == 0 || self.across < w * 4 || bytes.len() < self.across * (h - 1) + w * 4 {
-            return false;
-        }
-        (image.width, image.height) = (w as u32, h as u32);
-        image.rgb.resize(w * h * 3, 0);
-        for (row, to) in bytes.chunks(self.across).zip(image.rgb.chunks_exact_mut(w * 3)) {
-            for (from, to) in row.as_chunks::<4>().0.iter().zip(to.as_chunks_mut::<3>().0) {
-                *to = [from[2], from[1], from[0]];
-            }
-        }
-        true
+    pub(super) fn size(&self) -> (u32, u32) {
+        (self.width as u32, self.height as u32)
+    }
+
+    /// Makes `image` of them, with `by` of them along each side for one.
+    pub(super) fn read(&self, image: &mut Image, by: u32) -> bool {
+        image.read_bgra(self.bytes(), self.size(), self.across, by)
     }
 }
 
-/// Takes a picture of what `view` shows, for `done`.
-pub(super) unsafe fn snapshot(view: &AnyObject, done: impl Fn(Option<Snapshot>) + 'static) {
+/// Takes a picture of what `view` shows, for `done`: with every dot, or one for
+/// `by` along each side, which WebKit is done with sooner. It draws the page
+/// anew at that size, so such a picture is like no other but one of the same
+/// size, and it has what is selected marked, which one with every dot has not.
+pub(super) unsafe fn snapshot(view: &AnyObject, by: u32, done: impl Fn(Option<Snapshot>) + 'static) {
     // SAFETY: WebKit passes an NSImage or nil, alive during the call, on the
     // main thread.
     let done = RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| done(unsafe { image.as_ref().and_then(|image| Snapshot::of(image)) }));
     // SAFETY: the caller passes a web view, on the main thread; a nil
-    // configuration takes what is visible, and WebKit copies the block, whose
-    // two arguments are objects.
+    // configuration, or one that only has a width in points, takes what is
+    // visible. WebKit copies the block, whose two arguments are objects.
     unsafe {
-        let _: () = msg_send![view, takeSnapshotWithConfiguration: std::ptr::null::<AnyObject>(), completionHandler: &*done];
+        let small: Option<Retained<AnyObject>> = (by > 1).then(|| {
+            let small: Retained<AnyObject> = msg_send_id![class!(WKSnapshotConfiguration), new];
+            let bounds: Frame = msg_send![view, bounds];
+            let width: Retained<AnyObject> = msg_send_id![class!(NSNumber), numberWithDouble: bounds.w / f64::from(by)];
+            let _: () = msg_send![&small, setSnapshotWidth: &*width];
+            small
+        });
+        let small = small.as_ref().map_or(std::ptr::null(), Retained::as_ptr);
+        let _: () = msg_send![view, takeSnapshotWithConfiguration: small, completionHandler: &*done];
     }
 }
 
 /// Takes one look at the web view at this address for the wait `tag`, which
-/// gets nothing at all once it is over.
-pub(super) fn look(view: usize, tag: u64, tx: mpsc::Sender<Option<Snapshot>>) {
+/// gets nothing at all once it is over. `by`: see [`snapshot`].
+pub(super) fn look(view: usize, tag: u64, by: u32, tx: mpsc::Sender<Option<Snapshot>>) {
     if entry(view as *const AnyObject, |e| e.watched) != Some(Some(tag)) {
         return;
     }
     // SAFETY: on the main thread; a web view with an entry is alive.
     unsafe {
-        snapshot(&*(view as *const AnyObject), move |taken| drop(tx.send(taken)));
+        snapshot(&*(view as *const AnyObject), by, move |taken| drop(tx.send(taken)));
     }
 }

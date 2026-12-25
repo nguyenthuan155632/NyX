@@ -115,17 +115,19 @@ while let Some(sight) = watch.next(Duration::from_secs(2))? {
 <p>The default <code>Viewport</code> is 1920 x 1080 at scale 1. Each page is told to behave as if it had the focus. Without that the browser stops drawing a page as soon as another one is opened, and a watch would take that for stillness.</p>
 
 <h2>Capturing</h2>
-<p class="src">Source: <code>crates/nyx-sight/src/capture.rs</code></p>
+<p class="src">Source: <code>crates/nyx-sight/src/capture.rs</code>, <code>crates/nyx-sight/src/pace.rs</code></p>
 <p>The browser sends a frame (<code>Page.screencastFrame</code>) whenever the page is drawn anew. It goes on only once frames are acknowledged. Holding that back sets the pace: the browser skips frames instead of encoding ones nobody will look at. It keeps the last frame it skipped and sends it later, so the final state of a burst always arrives.</p>
 <table>
 <tr><th>Field of <code>CaptureOptions</code></th><th>Default</th><th>Meaning</th></tr>
-<tr><td><code>fps</code></td><td>30</td><td>Most frames in a second, 1 to 60</td></tr>
+<tr><td><code>fps</code></td><td>30</td><td>Most frames in a second, 1 to 60, until <code>pace</code> says other</td></tr>
 <tr><td><code>encoding</code></td><td>PNG</td><td>PNG is exact. JPEG takes a quality from 0 to 100</td></tr>
 <tr><td><code>ring</code></td><td>4</td><td>Frames kept, still encoded, before the oldest is dropped</td></tr>
 </table>
 <ul>
 <li><code>latest</code> gives the newest frame and drops older ones. <code>next</code> gives the oldest that is kept. <code>CaptureStats</code> counts what was received and dropped.</li>
 <li><code>refresh</code> asks for a frame even if the page is still, by starting the screencast again. The first frame can be lost while a page goes to another. So it is asked for again after 150 ms, then after twice that, up to every 5 seconds.</li>
+<li><code>pace</code> sets the time between frames while the capture runs, as two times taken by turns. At a slow pace they should differ, or what turns in step would seem to stand still. No frame is lost by it. A quicker pace begins at once, and a screencast that was started again is not held back by the frames of the one before.</li>
+<li>The browser encodes up to three frames at a time, so one can overtake the one before it. The older one is dropped then.</li>
 <li>When the page changes size, the screencast is started again, because the browser often sends no frame of the new size by itself.</li>
 <li><code>CaptureStats::hidden</code> says that the browser has stopped drawing the page. Silence then says nothing about the page.</li>
 <li>Each <code>Frame</code> has a number, a count of the documents loaded so far, when it was drawn and when it arrived.</li>
@@ -138,7 +140,7 @@ while let Some(sight) = watch.next(Duration::from_secs(2))? {
 <ul>
 <li><code>decode</code> reads a PNG or JPEG into the memory the image already has.</li>
 <li><code>crop</code> cuts out a part and makes it smaller by averaging. It never makes one larger.</li>
-<li><code>reduced</code> makes one pixel of each square of N by N, with a quick path for 2.</li>
+<li><code>reduced</code> makes one pixel of each square of N by N, with a quick path for 2. <code>read_bgra</code> does the same from WebKit's four bytes a pixel, for 2 without the whole picture in between.</li>
 <li><code>copy_part</code> and <code>blank</code> copy or paint a part. <code>to_png</code> writes a file.</li>
 </ul>
 <p>The crate has a decoder of its own because the one in <a href="images.html">nyx-images</a> makes a new RGBA buffer for every image.</p>
@@ -207,7 +209,7 @@ while let Some(sight) = watch.next(Duration::from_secs(2))? {
 
 <h2>Waiting for one change</h2>
 <p class="src">Source: <code>crates/nyx-sight/src/rest.rs</code></p>
-<p><code>Rest</code> waits until a page changed and came to rest, once, and says where. It is an observer that is more patient, because who waited acts on the answer and is not told again. It works on frames reduced to the page's own pixels.</p>
+<p><code>Rest</code> waits until a page changed and came to rest, once, and says where. It is an observer that is more patient, because who waited acts on the answer and is not told again. It works on frames reduced to the page's own pixels: <code>push</code> reduces one, <code>push_reduced</code> takes one that is, by as much as <code>sharp</code> says.</p>
 <table>
 <tr><th>Quiet time</th><th>Value</th></tr>
 <tr><td>After a change</td><td>300 ms</td></tr>
@@ -347,7 +349,7 @@ while let Some(sight) = watch.next(Duration::from_secs(2))? {
 <p class="src">Source: <code>src/webview/chrome/live.rs</code>, <code>src/webview/chrome/view.rs</code></p>
 <p>The pane shows a picture of the page that is renewed as Chrome draws. The thread <code>nyx-chrome-live</code> captures JPEG frames of quality 92, at most 60 a second, with a ring of one frame. It decodes the newest, turns it into the pixels the screen takes, and says that it is there. It never waits for the app, nor the app for it: a picture that is not taken in time is replaced by the next.</p>
 <ul>
-<li><strong>Nothing is captured while the page cannot be seen</strong>: the pane is hidden, or its window is covered or minimized. It goes on only when somebody waits for the page to change.</li>
+<li><strong>Nothing is captured while the page cannot be seen</strong>: the pane is hidden, or its window is covered or minimized. It goes on only when somebody waits for the page to change, and then at about 8 frames a second, as many as a WebKit page is looked at. It is back at 60 as soon as the page is seen, also in the middle of a wait.</li>
 <li>The buffer of a picture that is not shown any more is used for the next one.</li>
 <li>Chrome sometimes makes a page as small as its own unseen window. A picture of a size nobody asked for is not shown. The page is given its size again, every 150 ms, up to 5 times; after that the picture is shown as it is.</li>
 <li>If the frames end though the page is still wanted, the capture is tried again after 300 ms.</li>
@@ -357,7 +359,7 @@ while let Some(sight) = watch.next(Duration::from_secs(2))? {
 <p>While an agent drives, an <code>Observer</code> looks at the same frames. What changed is outlined in the view for 0.9 seconds, up to 8 places at once. Whole frames are not outlined, only parts. The outlines are layers of NyX's view and are not in the page or in pictures of it.</p>
 
 <h3>wait --changed</h3>
-<p>For <code>nyx web wait --changed</code> the live thread runs a <code>Rest</code> on the frames, also when the pane is hidden. It starts from the last picture the agent was given, if there is one, and answers when the change has come to rest. A WebKit page has no such stream: there <code>src/webview/browser/tools.rs</code> takes pictures of it and gives them to a <code>Rest</code> in the same way.</p>
+<p>For <code>nyx web wait --changed</code> the live thread runs a <code>Rest</code> on the frames, also when the pane is hidden. It starts from the last picture the agent was given, if there is one, and answers when the change has come to rest. A WebKit page has no such stream: there <code>src/webview/browser/looks.rs</code> takes pictures of it and gives them to a <code>Rest</code> in the same way.</p>
 
 <h3>The view</h3>
 <p>The view is a plain AppKit view with one layer for the picture and one for each outline. Changes are shown without animation. The picture goes to the layer as a <code>CGImage</code> on the same memory, with nothing copied. The view also answers what an input method asks, so Vietnamese or Japanese text can be composed in a Chrome page.</p>

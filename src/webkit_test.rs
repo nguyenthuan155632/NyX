@@ -461,8 +461,8 @@ mod real {
     pub fn all() {
         type Test = fn(&mut Rig);
         let flows = testsite::FLOWS.map(|(name, _)| name);
-        let tests: [(&str, Test); 6] =
-            [("draws", draws), ("many-controls", many_controls), ("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("costs", costs), ("frames", |rig| framecosts::frames(rig))];
+        let tests: [(&str, Test); 7] =
+            [("draws", draws), ("many-controls", many_controls), ("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("still", |rig| testsite::tells_of_a_still_page(rig)), ("costs", costs), ("frames", |rig| framecosts::frames(rig))];
         let named: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect();
         let wanted = |name: &str| named.is_empty() || named.iter().any(|n| name.contains(n.as_str()));
         let mut ran = 0;

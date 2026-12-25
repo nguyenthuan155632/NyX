@@ -37,7 +37,7 @@
 <table>
 <tr><th>Thread</th><th>What runs there</th></tr>
 <tr><td>Main</td><td>All of WebKit and AppKit, the rules, the app, the drawing</td></tr>
-<tr><td><code>nyx-web-looks</code></td><td>One for each wait on a WebKit page's picture: compares snapshots</td></tr>
+<tr><td><code>nyx-web-looks</code></td><td>One for each wait on a WebKit page's picture: takes and compares snapshots</td></tr>
 <tr><td><code>nyx-web-picture</code></td><td>One for each <code>pictures::make</code>: reads the pixels of a snapshot, makes PNG files, cuts, reduces and compares pictures, or recognises text</td></tr>
 <tr><td><code>nyx-chrome</code></td><td>Lets each new Chrome page go on or closes it, for as long as Chrome runs</td></tr>
 <tr><td><code>nyx-chrome-PANE</code></td><td>One for each Chrome tab: takes the app's messages and Chrome's events in one line</td></tr>
@@ -174,7 +174,7 @@
 <tr><th>Method</th><th>How</th></tr>
 <tr><td><code>find</code></td><td>WebKit's <code>findString:</code>, either case, wrapping. WebKit does not count, so the script <code>COUNT</code> does, for at most 300 ms and 10,000 matches. When the script and WebKit disagree the count is left out. A number for each search drops late answers</td></tr>
 <tr><td><code>guard</code>, <code>allow_form</code>, <code>acts</code></td><td>What holds an agent's page: allowed hosts, the one form it may send, and that an act comes next</td></tr>
-<tr><td><code>shot</code>, <code>watch</code></td><td>A picture; and a look 8 times a second until what is in view changed and rests, at an uneven pace so that something turning at the same speed does not seem to stand still</td></tr>
+<tr><td><code>shot</code>, <code>watch</code></td><td>A picture; and looks until what is in view changed and rests (see <code>looks.rs</code> below)</td></tr>
 <tr><td><code>state_bytes</code>, <code>restore_state</code></td><td>WebKit's <code>interactionState</code> as bytes: history, scroll, form fields. Not for a private page</td></tr>
 <tr><td><code>print</code>, <code>print_asked</code></td><td>The system's print panel as a sheet, for the page or the frame that asked</td></tr>
 <tr><td><code>inspect</code>, <code>undock</code></td><td>The inspector; one docked in NyX's window is moved out</td></tr>
@@ -184,6 +184,17 @@
 <p class="src">Source: <code>src/webview/browser/snapshot.rs</code>, <code>src/webview/browser/pictures.rs</code></p>
 <p><code>snapshot.rs</code> takes snapshots. The main thread only takes hold of WebKit's <code>CGImage</code> and copies nothing. Its pixels are read, and its PNG file is made, on the thread that needs them. The event <code>Shot</code> carries a <code>Taken</code>: such a snapshot, or the PNG file Chrome sends.</p>
 <p><code>pictures.rs</code> draws the reference marks into a layer (<code>marks_layer</code>), and runs picture work on its own thread (<code>make</code>). Other threads hand work to the main thread through the queue <code>FOR_MAIN</code>.</p>
+<h3>Looks at a page somebody waits for: <code>looks.rs</code></h3>
+<p class="src">Source: <code>src/webview/browser/looks.rs</code></p>
+<p>WebKit does not tell when it draws. So while <code>wait --changed</code> runs, the thread <code>nyx-web-looks</code> has a snapshot taken about 8 times a second. The pace is uneven, so that something turning at the same speed does not seem to stand still.</p>
+<table>
+<tr><th>The page</th><th>What is taken</th></tr>
+<tr><td>Moves, or was not looked at yet</td><td>A full snapshot each time, which <code>Rest</code> gets when it is another than the last</td></tr>
+<tr><td>Was the same in two full ones</td><td>A small one and a full one in one turn of the main thread. If the full one is still the same, the small one is what the next are compared with</td></tr>
+<tr><td>Is still</td><td>A small one, compared byte for byte. When it is another, a full one at once</td></tr>
+<tr><td>Is still for 16 small ones, about 2 seconds</td><td>Both again, for a change that no small one showed</td></tr>
+</table>
+<p>WebKit draws the page anew for a small snapshot, so it looks like no full one made smaller, and is only ever compared with another small one. In the pair the small one comes first: a change between the two is then in the full one, and the next small one is another. There are small ones only where <code>Rest</code> makes several dots into one, as on a screen with two to a point; elsewhere they would save little and be too coarse for text.</p>
 <h3>Cookies and content rules: <code>store.rs</code></h3>
 <p class="src">Source: <code>src/webview/browser/store.rs</code></p>
 <table>
@@ -243,7 +254,7 @@
 </ul>
 <h3>The picture: <code>live.rs</code></h3>
 <p class="src">Source: <code>src/webview/chrome/live.rs</code></p>
-<p>A thread takes the newest frame, as JPEG of quality 92 and at most 60 a second, decodes it and puts it in one slot. A frame not taken in time is replaced by the next, so neither side waits. Nothing is captured while the page is hidden and nobody waits for a change. <code>Sizes</code> drops frames of a size nobody asked for, which Chrome sends when a tab comes to its front.</p>
+<p>A thread takes the newest frame, as JPEG of quality 92 and at most 60 a second, decodes it and puts it in one slot. A frame not taken in time is replaced by the next, so neither side waits. Nothing is captured while the page is hidden and nobody waits for a change. A hidden page that somebody waits for sends about 8 frames a second, at an uneven pace, and is back at 60 as soon as it is shown. <code>Sizes</code> drops frames of a size nobody asked for, which Chrome sends when a tab comes to its front.</p>
 <h3>The view: <code>view.rs</code></h3>
 <p class="src">Source: <code>src/webview/chrome/view.rs</code></p>
 <p>An <code>NSView</code> with a layer for the picture. While an agent drives, up to 8 outlines show what changed, for 0.9 s. The view sends mouse, wheel and keys to the tab, and is an <code>NSTextInputClient</code>, so input methods work and their window is at the caret. It also shows the pointer's shape and a page's select list as an <code>NSMenu</code>, and does copy, cut and paste.</p>
@@ -423,7 +434,7 @@ action      block</code></pre>
 
 <h2>Tests</h2>
 <h3>Without a window</h3>
-<p>The plain modules have unit tests beside them. The view's have theirs in <code>src/webview/browser/tests/</code> by topic: answers, downloads, forms, keys, loads, navigation, page, policy, snapshot. The drawing is tested on its primitives in <code>src/ui/webpane/tests/</code> and <code>src/ui/webextras/tests/</code>, in many sizes of pane.</p>
+<p>The plain modules have unit tests beside them. The view's have theirs in <code>src/webview/browser/tests/</code> by topic: answers, downloads, forms, keys, loads, navigation, page, policy, snapshot. The order of the looks has its tests in <code>looks.rs</code>. The drawing is tested on its primitives in <code>src/ui/webpane/tests/</code> and <code>src/ui/webextras/tests/</code>, in many sizes of pane.</p>
 <h3>With a real page</h3>
 <p class="src">Source: <code>src/webkit_test.rs</code>, <code>src/webview/testsite.rs</code>, <code>src/webview/asagent.rs</code></p>
 <pre><code>cargo test -p nyx --test webkit -- --ignored          # WebKit

@@ -80,23 +80,34 @@ impl Rest {
         self.tolerance
     }
 
+    /// How many pixels of a frame this wide become one, along each side.
+    pub fn sharp(&self, width: u32) -> u32 {
+        (width as f64 / self.width.max(1.0)).round().max(1.0) as u32
+    }
+
     /// Takes in a frame. One of another size than those before ends the wait:
     /// all of it changed.
     pub fn push(&mut self, frame: &Image, now: Instant) -> Option<Moved> {
-        let sharp = (frame.width as f64 / self.width.max(1.0)).round().max(1.0) as u32;
-        let mut image = frame.reduced(sharp);
+        let mut image = frame.reduced(self.sharp(frame.width));
+        self.push_reduced(&mut image, (frame.width, frame.height), now)
+    }
+
+    /// The same with a frame of this `size` that is reduced already, by as much
+    /// as [`sharp`](Self::sharp) says. `image` gets an old buffer in exchange,
+    /// to make the next one in.
+    pub fn push_reduced(&mut self, image: &mut Image, size: (u32, u32), now: Instant) -> Option<Moved> {
+        let sharp = self.sharp(size.0);
         let scale = image.width as f64 / self.width.max(1.0);
         let geometry = Geometry {
             scale: Point::new(scale, scale),
             ..Geometry::default()
         };
-        let size = (frame.width, frame.height);
         match self.seen.replace(size) {
             None => {
                 let from = self.from.take().and_then(|from| {
                     if from.bounds() == image.bounds() {
                         Some(from)
-                    } else if from.bounds() == frame.bounds() {
+                    } else if (from.width, from.height) == size {
                         Some(from.reduced(sharp))
                     } else {
                         None
@@ -113,12 +124,12 @@ impl Rest {
                 return Some(Moved {
                     parts: vec![Rect::new(0.0, 0.0, self.width, height)],
                     most: true,
-                    known: image,
+                    known: std::mem::take(image),
                 });
             }
             Some(_) => {}
         }
-        self.observer.push(&mut image, geometry, 0, now);
+        self.observer.push(image, geometry, 0, now);
         None
     }
 
