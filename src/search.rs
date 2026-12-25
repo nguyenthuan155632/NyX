@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use grep_matcher::Matcher;
@@ -35,6 +35,10 @@ const SHOWN: usize = 180;
 const BEFORE: usize = 40;
 /// Matches highlighted in one line.
 const MAX_HITS: usize = 32;
+/// How far ahead of the first file not handed over a file may begin. Far, as
+/// a file without matches costs next to nothing to keep: the threads need
+/// about half a second for as many, more than for one large file.
+const WINDOW: usize = 1 << 14;
 
 /// The toggles: ⌥C, ⌥W, ⌥R.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -88,19 +92,64 @@ struct Shared {
     done: AtomicBool,
     /// A wake-up was sent and `take` has not run since.
     woken: AtomicBool,
+    /// `Out::next` moved on, or the search was stopped.
+    moved: Condvar,
 }
 
 /// Results in order, and those waiting for files before them.
+///
+/// However long the file `next` takes, what is kept is bounded, as the files
+/// after it begin only when [`Shared::may_begin`] lets them:
+///
+/// - Files being searched or waiting in `early`, also those without a match:
+///   at most `WINDOW`, 16,384.
+/// - Lines: fewer than `MAX_MATCHES` waited when the last of those files
+///   began, and each of the 12 threads has at most one file of
+///   `MAX_MATCHES` in hand. `ready` gets no more than `MAX_MATCHES` in the
+///   whole search. So at most 4,999 + 12 × 5,000 + 5,000 = 69,999 lines.
 #[derive(Default)]
 struct Out {
     ready: Vec<Line>,
     /// The next file whose results can be handed over.
     next: usize,
     early: BTreeMap<usize, Vec<Line>>,
+    /// Lines in `early`.
+    waiting: usize,
+    /// Threads that wait in `may_begin`.
+    blocked: usize,
     /// Lines and files with matches handed over so far.
     lines: usize,
     files: usize,
     capped: bool,
+}
+
+impl Shared {
+    /// Waits until file `i` may be searched; false once the search was
+    /// stopped. The file `next` always may, so the one all others wait for
+    /// never waits itself. A file after it has to be less than `window` ahead,
+    /// and only while fewer than `MAX_MATCHES` lines wait: that many end the
+    /// search as soon as they can be handed over, without another file.
+    fn may_begin(&self, i: usize, window: usize) -> bool {
+        let mut o = self.out.lock().unwrap();
+        while !self.cancel.load(Ordering::Relaxed) {
+            if i == o.next || (i < o.next + window && o.waiting < MAX_MATCHES) {
+                return true;
+            }
+            o.blocked += 1;
+            o = self.moved.wait(o).unwrap();
+            o.blocked -= 1;
+        }
+        false
+    }
+
+    /// Stops the search, also the threads that wait in `may_begin`.
+    fn stop(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        // A thread that saw `cancel` unset holds the lock until it waits, so
+        // after this it hears the call. A poisoned lock will do.
+        drop(self.out.lock());
+        self.moved.notify_all();
+    }
 }
 
 /// A running search. Dropping it stops it.
@@ -110,7 +159,7 @@ pub struct Search {
 
 impl Drop for Search {
     fn drop(&mut self) {
-        self.shared.cancel.store(true, Ordering::Relaxed);
+        self.shared.stop();
     }
 }
 
@@ -188,24 +237,47 @@ fn file_list(files: &Index) -> Vec<String> {
 
 fn run(root: &Path, matcher: &RegexMatcher, files: &Index, shared: &Arc<Shared>, wake: &Arc<dyn Fn() + Send + Sync>) {
     let list = file_list(files);
-    let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 12);
+    in_order(shared, wake, list.len(), threads, WINDOW, |searcher, i| search_file(searcher, matcher, root, &list[i], &shared.cancel));
+}
+
+/// Stops the search when a thread panics: its file is never handed over, and
+/// the others would wait for that for ever.
+struct StopOnPanic<'a>(&'a Shared);
+
+impl Drop for StopOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.stop();
+        }
+    }
+}
+
+/// Runs `search` on the files `0..count`, on `threads` threads and at most
+/// `window` files ahead, and hands their lines over in order.
+fn in_order(
+    shared: &Shared,
+    wake: &Arc<dyn Fn() + Send + Sync>,
+    count: usize,
+    threads: usize,
+    window: usize,
+    search: impl Fn(&mut Searcher, usize) -> Vec<Line> + Sync,
+) {
+    let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
+                let _stop = StopOnPanic(shared);
                 let mut searcher = SearcherBuilder::new()
                     .binary_detection(BinaryDetection::quit(0))
                     .line_number(true)
                     .build();
                 loop {
-                    if shared.cancel.load(Ordering::Relaxed) {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= count || !shared.may_begin(i, window) {
                         return;
                     }
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(rel) = list.get(i) else {
-                        return;
-                    };
-                    let lines = search_file(&mut searcher, matcher, root, rel, &shared.cancel);
+                    let lines = search(&mut searcher, i);
                     hand_over(shared, wake, i, lines);
                 }
             });
@@ -248,13 +320,15 @@ fn hand_over(shared: &Shared, wake: &Arc<dyn Fn() + Send + Sync>, i: usize, line
     if o.capped {
         return;
     }
+    o.waiting += lines.len();
     o.early.insert(i, lines);
-    let before = o.lines;
+    let (from, before) = (o.next, o.lines);
     while let Some(lines) = {
         let next = o.next;
         o.early.remove(&next)
     } {
         o.next += 1;
+        o.waiting -= lines.len();
         if lines.is_empty() {
             continue;
         }
@@ -266,12 +340,17 @@ fn hand_over(shared: &Shared, wake: &Arc<dyn Fn() + Send + Sync>, i: usize, line
         if o.lines >= MAX_MATCHES {
             o.capped = true;
             o.early.clear();
+            o.waiting = 0;
             shared.cancel.store(true, Ordering::Relaxed);
             break;
         }
     }
     let grew = o.lines > before;
+    let call = o.next > from && o.blocked > 0;
     drop(o);
+    if call {
+        shared.moved.notify_all();
+    }
     if grew && !shared.woken.swap(true, Ordering::AcqRel) {
         wake();
     }
@@ -371,6 +450,9 @@ pub fn shown(line: &[u8], hits: &[Range<usize>]) -> (String, Vec<Range<usize>>) 
     let text = text.chars().map(|c| if c.is_ascii_control() { ' ' } else { c }).collect();
     (text, out)
 }
+
+#[cfg(test)]
+mod window_tests;
 
 #[cfg(test)]
 #[allow(clippy::single_range_in_vec_init)]

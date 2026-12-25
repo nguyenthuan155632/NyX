@@ -227,7 +227,7 @@ editor = "nvim"          # or "zed --wait", "code --wait", "hx"</code></pre>
 <p>From 16,384 paths on, matching is spread over the processor's cores, at most 16 threads. When you add letters to a query, only the paths that matched before are matched again. The positions to highlight are worked out only for the rows shown.</p>
 
 <h3>Text search</h3>
-<p>The search runs on a thread named <code>nyx-search</code>, which uses up to 12 worker threads. Files may finish out of order, so results are handed over in the order of the listing. The next key press stops the running search and starts the 40 ms wait again. Files are opened without blocking, so a FIFO that took a file's place cannot hang a thread.</p>
+<p>The search runs on a thread named <code>nyx-search</code>, which uses up to 12 worker threads. Files may finish out of order, so results are handed over in the order of the listing. What waits for a slow file is limited: no other file is begun while 5,000 lines wait, nor one more than 16,384 files ahead. The next key press stops the running search and starts the 40 ms wait again. Files are opened without blocking, so a FIFO that took a file's place cannot hang a thread.</p>
 
 <h3>Searching the scrollback</h3>
 <p><code>FindState</code> keeps the query, the matches and the part of the terminal they cover (<code>Scope</code>). For new output only the rows that may have changed are searched again: the old screen, the row above it, and what is new. When the scrollback drops its oldest rows, the start of the oldest line is searched until the result agrees with the old one. A resize, a switch of screens, a reset or new tab stops lead to a full search. Matches are kept by absolute line number, which stays the same while the text scrolls.</p>
