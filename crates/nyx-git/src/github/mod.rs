@@ -244,7 +244,10 @@ impl GitHub {
         for name in GH_ENV.iter().chain(REPO_ENV) {
             cmd.env_remove(name);
         }
-        run_process(&mut cmd, inv.stdin, Some(timeout), max_stdout, Program::Gh)
+        let out = run_process(&mut cmd, inv.stdin, Some(timeout), max_stdout, Program::Gh)?;
+        // Diffs and logs: a part of one looks whole. Other answers are JSON,
+        // or the exit status tells.
+        if max_stdout.is_some() { out.unbroken() } else { Ok(out) }
     }
 
     /// Runs gh and returns stdout when it succeeded, else the classified

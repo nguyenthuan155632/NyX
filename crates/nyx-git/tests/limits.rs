@@ -10,7 +10,7 @@ use std::sync::Once;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use nyx_git::{Commit, Error, LogQuery, LogScope, Repo};
+use nyx_git::{Commit, Error, FileChange, LogQuery, LogScope, Repo, Status};
 
 /// Longer than anything here takes; a test that waits for it has failed.
 const LONG: Duration = Duration::from_secs(30);
@@ -280,4 +280,99 @@ fn a_repository_without_a_commit_has_an_empty_log() {
     let f = Fixture::new("unborn");
     git(&f.dir, &["checkout", "-q", "--orphan", "new"]);
     assert_eq!(f.log(LogQuery::default()), Ok(Vec::new()));
+}
+
+/// What the panel cannot do without: a list that lacks its end would show a
+/// file as not changed.
+const PORCELAIN: &str = "printf '# branch.oid (initial)\\0# branch.head main\\0? new.txt\\0'";
+
+impl Fixture {
+    /// As [`fake`](Fixture::fake), for one of the two counts of a status.
+    fn fake_counts(&self, staged: bool, script: &str) {
+        let test = if staged { "=" } else { "!=" };
+        self.fake("diff", &format!("case \" $* \" in *' --cached '*) c=1;; *) c=0;; esac\nif [ $c {test} 1 ]; then {script}; fi"));
+    }
+
+    fn status(&self) -> Result<Status, Error> {
+        self.soon(Repo::status)
+    }
+}
+
+#[test]
+fn a_whole_status_is_read() {
+    let f = Fixture::new("status");
+    std::fs::write(f.dir.join("a.txt"), "one\ntwo\n").unwrap();
+    std::fs::write(f.dir.join("b.txt"), "b\n").unwrap();
+    git(&f.dir, &["add", "b.txt"]);
+    let st = f.status().unwrap();
+    let lines = |files: &[FileChange]| files.iter().map(|f| (f.display_path(), f.lines.map(|l| (l.added, l.removed)))).collect::<Vec<_>>();
+    assert_eq!(lines(&st.staged), [("b.txt".into(), Some((1, 0)))]);
+    assert_eq!(lines(&st.unstaged), [("a.txt".into(), Some((1, 0)))]);
+    assert_eq!(st.base.as_deref(), Some("main"));
+}
+
+#[test]
+fn a_status_or_a_count_of_too_many_bytes_is_an_error() {
+    let f = Fixture::new("long");
+    let long = |start: &str, n: usize| format!("{start}; {}; printf '\\0'; exit 0", letters(n));
+    // One untracked file with a very long name.
+    f.fake("status", &long(&PORCELAIN.replace("new.txt\\0", ""), 128 << 20));
+    assert!(message(f.status().unwrap_err()).contains("128 MB"));
+    f.fake("status", &format!("{PORCELAIN}; exit 0"));
+    assert_eq!(f.status().unwrap().untracked.len(), 1);
+    for staged in [true, false] {
+        f.fake_counts(staged, &long("printf '1\\t1\\t'", 128 << 20));
+        assert!(message(f.status().unwrap_err()).contains("128 MB"), "{staged}");
+    }
+}
+
+#[test]
+fn a_status_that_stalls_or_dies_is_an_error() {
+    let mut f = Fixture::new("stalls");
+    f.repo.set_read_timeout(Duration::from_millis(1000));
+    let stall = "echo $$ > .git/pid; sleep 60; exit 0";
+    // What it said before does not count.
+    f.fake("status", &format!("{PORCELAIN}; {stall}"));
+    assert!(message(f.status().unwrap_err()).contains("took too long"));
+    assert!(gone(&f.pid("pid")));
+    f.fake("status", &format!("{PORCELAIN}; kill -9 $$"));
+    assert!(f.status().is_err());
+    f.fake("status", &format!("{PORCELAIN}; exit 0"));
+    for staged in [true, false] {
+        std::fs::remove_file(f.pid("pid")).unwrap();
+        f.fake_counts(staged, stall);
+        assert!(message(f.status().unwrap_err()).contains("took too long"), "{staged}");
+        assert!(gone(&f.pid("pid")));
+    }
+}
+
+/// The base branch is a hint in the status, and what counts as merged in the
+/// list of branches.
+#[test]
+fn a_base_branch_that_cannot_be_read_is_left_out_of_the_status_only() {
+    let mut f = Fixture::new("base");
+    git(&f.dir, &["update-ref", "refs/remotes/origin/next", "HEAD"]);
+    git(&f.dir, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/next"]);
+    assert_eq!(f.status().unwrap().base.as_deref(), Some("next"));
+    f.repo.set_read_timeout(Duration::from_millis(1000));
+    for script in ["sleep 60", "kill -9 $$", &format!("{}; exit 0", letters(2 << 20))] {
+        f.fake("symbolic-ref", script);
+        assert_eq!(f.status().unwrap().base, None, "{script}");
+        assert!(f.soon(|repo| repo.branches(0)).is_err(), "{script}");
+    }
+    f.fake("symbolic-ref", "exit 1");
+    assert_eq!(f.status().unwrap().base.as_deref(), Some("main"));
+    f.fake("for-each-ref", "sleep 60");
+    assert_eq!(f.status().unwrap().base, None);
+}
+
+#[test]
+fn a_repository_has_a_remote_or_none() {
+    let mut f = Fixture::new("remote");
+    assert!(!f.soon(Repo::has_remote));
+    git(&f.dir, &["remote", "add", "origin", "/nonexistent/origin"]);
+    assert!(f.soon(Repo::has_remote));
+    f.repo.set_read_timeout(Duration::from_millis(1000));
+    f.fake("remote", "sleep 60");
+    assert!(!f.soon(Repo::has_remote));
 }

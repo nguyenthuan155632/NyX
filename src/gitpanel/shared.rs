@@ -30,7 +30,7 @@ pub fn status_job() -> Job {
     Job::on_repo(worker::INDEX, "status", |repo| {
         // `git remote` beside the status, not after it.
         let (status, remote) = std::thread::scope(|s| {
-            let remote = s.spawn(|| has_remote(repo.root()));
+            let remote = s.spawn(|| repo.has_remote());
             (repo.status(), remote.join().unwrap_or(false))
         });
         let status = status?;
@@ -62,19 +62,6 @@ pub fn save_local<T: Serialize + Send + 'static>(root: Option<&Path>, dir: Optio
 pub fn load_local<T: DeserializeOwned + Send + 'static>(root: Option<&Path>, dir: Option<&Path>, tag: &'static str, key: String) -> Option<Job> {
     let (root, dir) = (root?.to_path_buf(), dir?.to_path_buf());
     Some(Job::new(worker::CACHE, tag, move |_| Ok::<_, Error>(LocalRepo::new(&root).load::<T>(&dir, &key))))
-}
-
-/// Whether the repository at `root` has a remote. nyx-git has no cheap
-/// call for it (`branches` reads every branch), so `git remote` is asked
-/// here, with the environment nyx-git gives git.
-fn has_remote(root: &Path) -> bool {
-    let mut cmd = std::process::Command::new("git");
-    cmd.arg("-C").arg(root).args(["--no-optional-locks", "remote"]).env("LC_ALL", "C").env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0");
-    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE"] {
-        cmd.env_remove(name);
-    }
-    cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    cmd.output().is_ok_and(|o| o.status.success() && o.stdout.iter().any(|b| !b.is_ascii_whitespace()))
 }
 
 /// The repository as the panel knows it.

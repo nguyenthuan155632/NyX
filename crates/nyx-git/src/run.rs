@@ -55,6 +55,8 @@ pub(crate) struct Output {
     pub stderr: Vec<u8>,
     /// Stdout was longer than the cap and was cut there; git was stopped.
     pub truncated: bool,
+    /// Why stdout could not be read to its end.
+    broken: Option<io::Error>,
 }
 
 impl Git {
@@ -123,10 +125,13 @@ impl Git {
 
     /// Runs to the end and returns what it printed, whatever the exit status.
     pub fn output(mut self) -> Result<Output> {
-        run_process(&mut self.cmd, self.stdin.take(), self.timeout, self.max_stdout, Program::Git).map_err(|e| match e {
+        let out = run_process(&mut self.cmd, self.stdin.take(), self.timeout, self.max_stdout, Program::Git).map_err(|e| match e {
             Error::TimedOut if self.read_only => Error::Other(TOOK_TOO_LONG.into()),
             e => e,
-        })
+        })?;
+        // What changes the repository has done so, whatever became of its
+        // output: there the exit status tells.
+        if self.read_only { out.unbroken() } else { Ok(out) }
     }
 
     /// Runs and returns stdout when git succeeded, else the classified error.
@@ -154,6 +159,15 @@ impl Output {
             Err(classify(&self.stdout))
         } else {
             Err(classify(&self.stderr))
+        }
+    }
+
+    /// An error when stdout could not be read to its end, which looks like
+    /// the end otherwise.
+    pub fn unbroken(self) -> Result<Output> {
+        match &self.broken {
+            Some(e) => Err(Error::Other(format!("The output could not be read: {e}"))),
+            None => Ok(self),
         }
     }
 
@@ -276,7 +290,7 @@ pub(crate) fn run_process(cmd: &mut Command, stdin: Option<Vec<u8>>, timeout: Op
         poll([&out, &err], wait);
     }
     let status = status.expect("the loop ends with an exit status");
-    Ok(Output { status, stdout: out.buf, stderr: err.buf, truncated: out.truncated })
+    Ok(Output { status, stdout: out.buf, stderr: err.buf, truncated: out.truncated, broken: out.error })
 }
 
 /// How long one wait for output lasts before the exit status is checked
@@ -292,6 +306,8 @@ struct Pipe {
     truncated: bool,
     /// Past the cap, read on and drop what comes instead of closing.
     drain: bool,
+    /// Why it was closed, when that was not its end nor the cap.
+    error: Option<io::Error>,
 }
 
 impl Pipe {
@@ -304,7 +320,7 @@ impl Pipe {
             }
             std::fs::File::from(fd)
         });
-        Pipe { fd, buf: Vec::new(), max, truncated: false, drain: false }
+        Pipe { fd, buf: Vec::new(), max, truncated: false, drain: false, error: None }
     }
 
     /// Reads everything available now. Past the cap the pipe is closed,
@@ -333,7 +349,7 @@ impl Pipe {
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => return true,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return false,
-            Err(_) => {}
+            Err(e) => self.error = Some(e),
         }
         self.fd = None;
         false
@@ -443,6 +459,27 @@ pub(crate) fn line(bytes: &[u8]) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_that_cannot_be_read_is_not_output_that_ends() {
+        let (reader, mut writer) = io::pipe().unwrap();
+        writer.write_all(b"some").unwrap();
+        let mut good = Pipe::new(Some(reader.into()), Some(10));
+        good.read();
+        assert!(good.fd.is_some() && good.error.is_none(), "nothing more for now");
+        drop(writer);
+        good.read();
+        assert!(good.fd.is_none() && good.error.is_none(), "the end");
+        assert_eq!(good.buf, b"some");
+        // The writing end cannot be read.
+        let (_reader, writer) = io::pipe().unwrap();
+        let mut bad = Pipe::new(Some(writer.into()), Some(10));
+        bad.read();
+        assert!(bad.fd.is_none() && bad.error.is_some());
+        let output = |pipe: Pipe| Output { status: ExitStatus::default(), stdout: pipe.buf, stderr: Vec::new(), truncated: pipe.truncated, broken: pipe.error };
+        assert!(output(good).unbroken().is_ok());
+        assert!(output(bad).unbroken().is_err_and(|e| e.to_string().starts_with("The output could not be read")));
+    }
 
     #[test]
     fn a_program_that_does_not_go_is_reaped_later() {

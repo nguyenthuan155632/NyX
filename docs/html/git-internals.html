@@ -276,7 +276,7 @@ if done.tag == "commit_diff" {
 <p>The app calls <code>follow(dir, branch)</code> with the focused pane's directory. The root is looked up once per directory and remembered. A directory that is no repository is looked up each time, because <code>git init</code> can make it one. When the root changes, <code>Hub::set_place</code> starts a new generation, and the stacks, filters, dialog, shared status, GitHub store and screens are reset.</p>
 
 <h3>Status</h3>
-<p><code>status_job</code> reads <code>Repo::status</code> and, on a second thread, <code>git remote</code>. The answer goes into <code>Shared</code>, which every screen sees through <code>Ctx::git</code>. Its <code>version</code> grows with each read. <code>deliver</code> then calls <code>changed</code> on all four screens.</p>
+<p><code>status_job</code> reads <code>Repo::status</code> and, on a second thread, <code>Repo::has_remote</code>. The answer goes into <code>Shared</code>, which every screen sees through <code>Ctx::git</code>. Its <code>version</code> grows with each read. <code>deliver</code> then calls <code>changed</code> on all four screens.</p>
 <p>If the number of files or HEAD changed, <code>changed</code> is set on the panel, and the app reads the branch shown in the <a href="status-bar.html">status bar</a> again.</p>
 
 <h3>When reads happen</h3>

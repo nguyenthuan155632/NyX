@@ -2,11 +2,12 @@
 //! remote URLs, and the branch actions.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use crate::error::{Error, Result};
 use crate::repo::Repo;
 use crate::run::{check_rev, line};
-use crate::status::Upstream;
+use crate::status::{HINT_TIMEOUT, Upstream};
 
 /// A branch with no commits for this long is stale.
 const STALE_AFTER: i64 = 90 * 24 * 60 * 60;
@@ -311,27 +312,36 @@ pub(crate) struct UpstreamRef {
     pub tracking: String,
 }
 
+/// The most bytes read where git prints a few names.
+const MAX_LINES: usize = 1 << 20;
+
 impl Repo {
     /// The base (default) branch: `origin/HEAD`, else `main` or `master` on
-    /// origin, else locally.
-    pub(crate) fn base_branch(&self) -> Result<Option<Base>> {
-        let out = self.read().args(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]).output()?;
-        if out.status.success() {
-            let full = String::from_utf8_lossy(line(&out.stdout)).into_owned();
-            if let Some(name) = full.strip_prefix("refs/remotes/origin/") {
-                return Ok(Some(Base { name: name.to_string(), rev: full.clone() }));
-            }
+    /// origin, else locally. Each of the two lookups may take `timeout`.
+    pub(crate) fn base_branch(&self, timeout: Duration) -> Result<Option<Base>> {
+        let read = || self.read_at_most(MAX_LINES).timeout(timeout);
+        let out = read().args(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]).output()?;
+        if let Some(full) = out.line_if_any()?
+            && let Some(name) = full.strip_prefix("refs/remotes/origin/")
+        {
+            return Ok(Some(Base { name: name.to_string(), rev: full.clone() }));
         }
         let candidates = ["refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"];
-        let out = self.read().arg("for-each-ref").arg("--format=%(refname)").args(candidates).run()?;
+        let out = read().arg("for-each-ref").arg("--format=%(refname)").args(candidates).run()?;
         let found: HashSet<String> = String::from_utf8_lossy(&out).lines().map(String::from).collect();
         Ok(candidates.iter().find(|c| found.contains(**c)).map(|c| Base { name: c.rsplit('/').next().unwrap_or(c).to_string(), rev: c.to_string() }))
+    }
+
+    /// Whether there is any remote ([`branches`](Repo::branches) reads every
+    /// branch to tell); false when git cannot say.
+    pub fn has_remote(&self) -> bool {
+        self.read_at_most(MAX_LINES).timeout(self.read_timeout.min(HINT_TIMEOUT)).arg("remote").run().is_ok_and(|out| !out.is_empty())
     }
 
     /// Local and remote branches with their state. `now` is the current time
     /// in seconds since the Unix epoch, for staleness.
     pub fn branches(&self, now: i64) -> Result<Branches> {
-        let base = self.base_branch()?;
+        let base = self.base_branch(self.read_timeout)?;
         let (local, remote, urls, merged) = std::thread::scope(|s| {
             let remote = s.spawn(|| self.read().args(["for-each-ref", REMOTE_FORMAT, "refs/remotes"]).run());
             let urls = s.spawn(|| self.read().args(["config", "-z", "--get-regexp", r"^remote\..*\.url$"]).output());

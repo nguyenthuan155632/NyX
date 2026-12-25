@@ -75,8 +75,9 @@ impl Repo {
         self.network_timeout = timeout;
     }
 
-    /// Sets how long git may take for a page of the [log](Repo::log) before
-    /// it is killed and the call fails. Three minutes by default.
+    /// Sets how long git may take for a [status](Repo::status) or a page of
+    /// the [log](Repo::log) before it is killed and the call fails. Three
+    /// minutes by default.
     pub fn set_read_timeout(&mut self, timeout: Duration) {
         self.read_timeout = timeout;
     }

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::error::{Error, Result};
 use crate::repo::Repo;
@@ -430,16 +430,26 @@ fn operation(git_dir: &Path) -> Option<Operation> {
 pub(crate) const DIFF_OPTIONS: &[&str] =
     &["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--no-relative", "--find-renames", "--submodule=short"];
 
+/// The most bytes read of the list of changed files, and of each list of
+/// line counts: about a million files, untracked ones too.
+const MAX_STATUS: usize = 128 << 20;
+
+/// How long a lookup may hold up a status that does without it: the base
+/// branch, and whether there is a remote.
+pub(crate) const HINT_TIMEOUT: Duration = Duration::from_secs(10);
+
 impl Repo {
     /// The overview: HEAD, upstream with ahead/behind, base branch, last
     /// fetch time and the working tree in three groups with line counts.
-    /// The git calls behind it run in parallel.
+    /// The git calls behind it run in parallel. A list that is too long, late
+    /// or cut off is an error; only the base branch may be missing.
     pub fn status(&self) -> Result<Status> {
+        let read = || self.read_at_most(MAX_STATUS);
         let (porcelain, staged, unstaged, base) = std::thread::scope(|s| {
-            let staged = s.spawn(|| self.read().arg("diff").args(DIFF_OPTIONS).args(["--cached", "--numstat", "-z"]).run());
-            let unstaged = s.spawn(|| self.read().arg("diff").args(DIFF_OPTIONS).args(["--numstat", "-z"]).run());
-            let base = s.spawn(|| self.base_branch());
-            let porcelain = self.read().args(["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--find-renames"]).run();
+            let staged = s.spawn(|| read().arg("diff").args(DIFF_OPTIONS).args(["--cached", "--numstat", "-z"]).run());
+            let unstaged = s.spawn(|| read().arg("diff").args(DIFF_OPTIONS).args(["--numstat", "-z"]).run());
+            let base = s.spawn(|| self.base_branch(self.read_timeout.min(HINT_TIMEOUT)));
+            let porcelain = read().args(["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--find-renames"]).run();
             (porcelain, staged.join(), unstaged.join(), base.join())
         });
         let joined = |r: std::thread::Result<Result<Vec<u8>>>| r.unwrap_or_else(|_| Err(Error::Other("A git reader thread panicked".into())));
