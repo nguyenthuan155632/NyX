@@ -49,6 +49,7 @@ use super::{ABOVE, ALLOW, AT_DOCUMENT_START, CANCEL, Decision, Frame};
 use super::{DENY, LINK_ACTIVATED};
 use super::{file_url, may_revive, ns_text, nsstring, url_parts, webkit};
 use crate::input;
+use crate::pagescript::Points;
 use crate::webmarks::{Area, COLOURS, Marks};
 use crate::webpictures::{Made, Wait, Work};
 
@@ -244,6 +245,9 @@ pub enum Event {
     /// `pagescript::wait`).
     /// `idle`: nothing at all in the page changed since the last click or key.
     Holds { pane: u64, tag: u64, idle: bool },
+    /// What became by itself of what an agent points at, which the script calls
+    /// `n` (see `pagescript::point`).
+    Points { pane: u64, n: u64, points: Points },
     /// A picture was taken (see `Browser::shot`), or could not be.
     Shot { pane: u64, tag: u64, taken: Option<Taken> },
     /// What `make` was given is done.

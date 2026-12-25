@@ -14,7 +14,7 @@ use nyx_sight::capture::Waker;
 use nyx_sight::{Capture, CaptureOptions, Cause, Encoding, Gaps, Image, Moved, ObserveOptions, Observer, Page, Rest};
 
 use super::engine::lock;
-use crate::webpictures::Wait;
+use crate::webpictures::{Cover, Wait};
 
 /// Quick to take apart, and hard to tell from the page itself.
 const QUALITY: Encoding = Encoding::Jpeg(92);
@@ -245,7 +245,7 @@ impl Live {
         let (mut file, mut image) = (Vec::new(), Image::default());
         let mut wait = LOOKS;
         let mut gaps = SEEN;
-        let mut rest: Option<(u64, Rest)> = None;
+        let mut rest: Option<(u64, Rest, Cover)> = None;
         // Since when the page has a size nobody gave it, and how often it was
         // given its own again.
         let mut shrunk: Option<(Instant, u32)> = None;
@@ -256,7 +256,7 @@ impl Live {
                     return Ok(());
                 }
                 let tag = wants.wait.as_ref().map(|(tag, _)| *tag);
-                rest.take_if(|(t, _)| Some(*t) != tag);
+                rest.take_if(|(t, ..)| Some(*t) != tag);
                 (wants.marks && wants.visible, wants.visible, wants.wait.clone().filter(|_| rest.is_none()))
             };
             let wanted = if visible { SEEN } else { UNSEEN };
@@ -265,7 +265,7 @@ impl Live {
                 capture.pace(gaps)?;
             }
             if let Some((tag, begins)) = begins {
-                rest = Some((tag, begins.begin(Tolerance::LOSSY)));
+                rest = Some((tag, begins.begin(Tolerance::LOSSY), begins.cover.clone()));
                 capture.refresh()?;
             }
             if !marks {
@@ -290,6 +290,9 @@ impl Live {
             }
             let frame = capture.latest(wait)?;
             lock(&self.stats).came = before + capture.stats().received;
+            if let Some((_, rest, cover)) = &mut rest {
+                rest.cover(&cover.areas(), Instant::now());
+            }
             if let Some(frame) = frame {
                 let Ok(geometry) = frame.decode(&mut file, &mut image) else {
                     // A page that is still by now would not send another.
@@ -311,7 +314,7 @@ impl Live {
                 if visible {
                     self.put(&image);
                 }
-                if let Some((tag, rest)) = &mut rest
+                if let Some((tag, rest, _)) = &mut rest
                     && let Some(moved) = rest.push(&image, Instant::now())
                 {
                     self.rests(*tag, moved);
@@ -321,7 +324,7 @@ impl Live {
                 }
             }
             wait = LOOKS;
-            if let Some((tag, rest)) = &mut rest {
+            if let Some((tag, rest, _)) = &mut rest {
                 if let Some(moved) = rest.take(Instant::now()) {
                     self.rests(*tag, moved);
                 }

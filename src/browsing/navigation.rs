@@ -15,6 +15,7 @@ impl Page {
                     text.push_str(&format!("\nnote  {note}"));
                 }
                 self.tell(&mut text);
+                text.push_str(&self.points_note());
                 text.push_str(&self.engine_note());
                 reply(&mut out, &[ticket], &text);
             }
@@ -112,6 +113,7 @@ impl Page {
     pub fn committed(&mut self, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
         self.forget_text();
+        self.shows_no_more("gone");
         self.document += 1;
         self.watching = None;
         self.after = None;

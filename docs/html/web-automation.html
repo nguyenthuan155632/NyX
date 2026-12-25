@@ -46,6 +46,7 @@ $ nyx web click e6 --until-text "Welcome" --read</code></pre>
 
 <h3>The mark on the page</h3>
 <p>What the agent clicks is outlined and labelled on the page, as in <code>Click e14</code>, for 0.8 seconds. What gets a key is marked too, as in <code>Press Return in e4</code>. The click or key lands at once, so the mark goes sooner when it leads to another page.</p>
+<p>What the agent points at (<a href="#point"><code>point</code></a>) looks different: a blue-green outline with an arrow and words in a light box, which always begin with <code>Agent:</code>. The words are the agent's, not NyX's, and NyX never asks you anything that way.</p>
 <div class="note"><p>A page can draw something that looks like such a mark. Trust the bars of NyX above and under the page: no page can draw there.</p></div>
 
 <h2>What you are asked</h2>
@@ -188,6 +189,9 @@ error  another NyX uses the Chrome profile: close its Chrome pages, or use a Web
 <tr><td><code>back</code>, <code>forward</code>, <code>reload</code></td><td>As the browser's buttons. They take no words after them but options</td></tr>
 <tr><td><code>shot FILE</code></td><td>Saves what shows as a PNG</td></tr>
 <tr><td><code>shot REF FILE</code>, <code>shot --small FILE</code>, <code>shot --changes FILE</code></td><td>One element; reduced; only what looks different since the last picture (<code>--changes=N</code>: if that was picture N). <code>--marks</code> goes with each</td></tr>
+<tr><td><code>point REF… [TEXT]</code></td><td>Shows you these elements: an outline, an arrow and TEXT</td></tr>
+<tr><td><code>point --area X,Y,W,H [TEXT]</code></td><td>The same for a part of the page as it shows</td></tr>
+<tr><td><code>point --off</code></td><td>Takes it away</td></tr>
 <tr><td><code>status</code></td><td>Where the page is, who drives it, and whether the last step has settled</td></tr>
 <tr><td><code>batch STEP…</code></td><td>Up to 20 commands one after the other</td></tr>
 <tr><td><code>flow save|run|list|show|delete</code></td><td>Keeps steps that worked and runs them again</td></tr>
@@ -275,7 +279,7 @@ e3  link  Present modes
 <h3>status</h3>
 <pre><code>ok  “Orders”, shop.example/orders, agent drives
 ok  “Orders”, shop.example/orders, the person drives</code></pre>
-<p>It also repeats the <code>not settled</code> note of the last step as it stands now, and says which engine the page is in.</p>
+<p>It also repeats the <code>not settled</code> note of the last step as it stands now, and says which engine the page is in. When something is pointed at, a note names it.</p>
 
 <h2>Reading</h2>
 <p class="src">Source: <code>src/webreading.rs</code>, <code>src/webfind.rs</code>, <code>src/webchanges.rs</code>, <code>src/webocr.rs</code>, <code>assets/page.js</code></p>
@@ -446,6 +450,31 @@ note  78x64 px, a point X,Y of the picture is 752+X*0.5,539+Y*0.5 for click --at
 <li>What never rests is left out, and a note says where it is. NyX takes several pictures to tell, so this can take up to about three seconds longer.</li>
 <li>The whole view comes, reduced, with the reason in a note: <code>no picture of this page was given before</code>, <code>the page was scrolled since the last one</code>, <code>the page shows in another size since the last one</code>, or <code>most of what is in view changed</code>. So it does after <code>--changes=N</code> when N is not the last picture given: <code>picture 1 is not what you were given last, which was picture 3</code>.</li>
 </ul>
+
+<h2 id="point">Pointing at something</h2>
+<p class="src">Source: <code>src/browsing/pointing_out.rs</code>, <code>src/pagescript/pointing.rs</code>, <code>assets/page.js</code></p>
+<p><code>point</code> shows you something on the page, such as where to sign in. It does nothing in the page, sends nothing and asks you nothing.</p>
+<pre><code>$ nyx web point e4 "Sign in here"
+ok  “Shop”, pointed at e4 “Email”
+$ nyx web point --area 300,200,120,40 "This total is wrong"
+ok  “Shop”, pointed at 300,200 120x40 px
+$ nyx web point --off
+ok  “Shop”, no longer points at 300,200 120x40 px with “This total is wrong”</code></pre>
+<ul>
+<li>Up to 20 references, and up to 200 characters. The words are beside the first element, on the side where they hide least of the page. Without words it says <code>look here</code>.</li>
+<li>What is out of view is scrolled to first. Then the outline goes where its element goes, and keeps inside the view. When you scroll further, the arrow stays at the edge and shows the way.</li>
+<li>Clicks and keys go through it, and the focus stays where it is.</li>
+<li>No text, reference or picture the agent gets has it, and it is no change for <code>wait --changed</code> or <code>shot --changes</code>. It is out of sight for a moment while a picture is taken. What changes just under it is told by <code>wait --changed</code> only once it has moved or gone.</li>
+<li>A workflow does not keep it.</li>
+</ul>
+<table>
+<tr><th>It ends</th><th>The log says</th></tr>
+<tr><td>With <code>point --off</code>, with the next <code>point</code>, and when the agent's program ends</td><td><code>taken away</code></td></tr>
+<tr><td>When you click in what is outlined</td><td><code>you clicked it</code></td></tr>
+<tr><td>When the first element has left the page or is another thing now, and when the page goes to another</td><td><code>gone</code></td></tr>
+</table>
+<p>It stays when you take over, so that you still see what the agent meant. While you have the page <code>point</code> is answered <code>paused</code>, as other commands are.</p>
+<p>When the page is in a tab or a pane that is hidden, the reply has <code>note  the person does not see it now: the page is hidden; ask them to go to its tab</code>.</p>
 
 <h2>Files</h2>
 <p class="src">Source: <code>src/browsing/requests.rs</code>, <code>src/browsing/prompts.rs</code>, <code>src/app/webasks.rs</code></p>

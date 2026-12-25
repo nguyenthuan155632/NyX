@@ -3,7 +3,7 @@
 //! other programs.
 
 use super::*;
-use crate::webpictures::Wait;
+use crate::webpictures::{Cover, Wait};
 use nyx_sight::Moved;
 
 /// A frame with a field, a list and its own notes of what it is told, which it
@@ -334,7 +334,7 @@ fn a_wait_for_a_change_begins_at_once_on_a_page_that_is_seen_and_still() {
     rig.pass(1500);
     for round in 0..4 {
         rig.pass(130);
-        rig.tab.live.watch(Some((77, Wait { from: None, width: 1000.0 })));
+        rig.tab.live.watch(Some((77, Wait { from: None, width: 1000.0, cover: Cover::default() })));
         std::thread::sleep(Duration::from_millis(100));
         rig.send(Msg::Eval { tag: 1, script: format!("box.style.background = 'rgb(0, {}, 200)'; ''", 60 * round), gesture: false });
         let by = Instant::now() + Duration::from_secs(3);
@@ -367,7 +367,7 @@ fn a_page_that_is_not_seen_is_looked_at_seldom_and_loses_no_change() {
         rig.tab.live.stats().came - before
     };
     for round in 0..3 {
-        rig.tab.live.watch(Some((77, Wait { from: None, width: 1000.0 })));
+        rig.tab.live.watch(Some((77, Wait { from: None, width: 1000.0, cover: Cover::default() })));
         rig.pass(700);
         let seldom = came(&mut rig, 1500);
         assert!((8..=15).contains(&seldom), "round {round}: {seldom}");

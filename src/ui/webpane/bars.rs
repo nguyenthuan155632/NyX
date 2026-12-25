@@ -397,6 +397,7 @@ fn verb(v: Verb) -> (&'static str, Glyph, Rgba) {
         Verb::Forward => ("Forward", Glyph::Forward, PURPLE),
         Verb::Reload => ("Reload", Glyph::Reload, PURPLE),
         Verb::Shot => ("Shot", Glyph::Picture, PURPLE),
+        Verb::Point => ("Point", Glyph::Pointer, PURPLE),
     }
 }
 

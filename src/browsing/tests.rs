@@ -11,6 +11,7 @@ mod loading;
 mod permissions;
 mod pictures;
 mod pointing;
+mod pointing_out;
 mod reading;
 mod refusals;
 mod settling;

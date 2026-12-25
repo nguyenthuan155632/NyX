@@ -33,6 +33,8 @@ pub enum Command {
     /// Scroll so many screens; an element, or what scrolls around it, or the
     /// page.
     Scroll(Way, u32, Option<u32>),
+    /// Show the person something in the page.
+    Point(Point),
     /// One that acts, and then a `Read` of the page, told together.
     AndRead(Box<Command>),
     /// The same with a `Show`.
@@ -378,7 +380,7 @@ pub fn waits_for_page(words: &[String], timeout: Option<Duration>) -> Option<Dur
 }
 
 /// `e14` as 14, with `letter` `e`.
-fn numbered(word: &str, letter: char) -> Option<u32> {
+pub(super) fn numbered(word: &str, letter: char) -> Option<u32> {
     let digits = word.strip_prefix(letter)?;
     if digits.bytes().all(|b| b.is_ascii_digit()) { digits.parse().ok() } else { None }
 }
@@ -496,6 +498,7 @@ fn parse_alone(word: &String, rest: &[String]) -> Result<Command, String> {
             [id] => numbered(id, 'p').map(|id| Command::Wait(Some(id))).ok_or_else(|| format!("{id:?} is not a prompt like p2")),
             _ => Err("wait takes one prompt, like p2".into()),
         },
+        "point" => Point::parse(rest).map(Command::Point),
         "back" => alone(Command::Back),
         "forward" => alone(Command::Forward),
         "reload" => alone(Command::Reload),

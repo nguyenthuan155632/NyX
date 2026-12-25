@@ -307,7 +307,7 @@ fn a_wait_for_a_change_says_where_it_was() {
     assert!(p.watches().is_none());
     p.answer_eval(stands(0));
     let (tag, wait) = p.watches().expect("a watch");
-    assert_eq!(wait, Wait { from: None, width: 500.0 });
+    assert_eq!(wait, Wait { from: None, width: 500.0, cover: Cover::default() });
     p.out = p.page.moved(tag + 1, moved(&[], true), p.now);
     assert!(p.silent());
     p.out = p.page.moved(tag, moved(&[[0.0, 0.0, 64.0, 32.0], [288.0, 200.0, 32.0, 32.0]], false), p.now);

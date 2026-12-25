@@ -1739,10 +1739,12 @@ impl Tab {
             list: Option<List>,
         }
         let Ok(says) = serde_json::from_str::<Says>(payload) else { return };
-        if frame == self.target()
-            && let Some((tag, idle)) = says.told.and_then(|t| pagescript::parse_told(&t))
-        {
-            self.tell(Event::Holds { pane: self.pane, tag, idle });
+        if let Some(told) = says.told.filter(|_| frame == self.target()) {
+            if let Some((tag, idle)) = pagescript::parse_told(&told) {
+                self.tell(Event::Holds { pane: self.pane, tag, idle });
+            } else if let Some((n, points)) = pagescript::parse_points(&told) {
+                self.tell(Event::Points { pane: self.pane, n, points });
+            }
         }
         if let Some(url) = says.stray.filter(|_| self.strays < MOST_STRAYS) {
             self.strays += 1;

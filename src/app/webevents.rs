@@ -79,7 +79,11 @@ impl App {
             self.on_page(id, |page, _| page.unheard(ticket));
         }
         let ticket = self.tickets.open(id, now);
-        self.on_page(id, |page, now| page.command(ticket, &name, command, web.timing.timeout, now));
+        let seen = self.browsers.get(&id).is_some_and(|view| view.visible());
+        self.on_page(id, |page, now| {
+            page.in_view(seen);
+            page.command(ticket, &name, command, web.timing.timeout, now)
+        });
         self.tickets.first(ticket)
     }
 
@@ -235,6 +239,7 @@ impl App {
                     self.look_at_page(pane);
                     self.on_page(pane, |page, now| page.holds(tag, idle, now));
                 }
+                Event::Points { pane, n, points } => self.on_page(pane, |page, now| page.points_now(n, points, now)),
                 Event::Shot { pane, tag, taken } => self.on_page(pane, |page, now| page.shot(tag, taken, now)),
                 Event::Made { pane, tag, made } => {
                     self.on_page(pane, |page, now| page.made(tag, made, |file, png| std::fs::write(file, png).is_ok(), now));

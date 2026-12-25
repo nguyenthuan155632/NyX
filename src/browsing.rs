@@ -17,7 +17,7 @@ use nyx_sight::Moved;
 use nyx_sight::coords::Rect;
 
 use crate::actions;
-use crate::pagescript::{self, Edge, ElementKind, Found, Key, Look, Snapshot, Submit, Target, Thing, Way, Wordless};
+use crate::pagescript::{self, Edge, ElementKind, Found, Key, Look, Points, Snapshot, Submit, Target, Thing, Way, Wordless};
 use crate::tabs::Rename;
 use crate::webchanges::{Changes, Given, Known};
 use crate::webfind;
@@ -28,7 +28,7 @@ use crate::webtyped::Typed;
 use crate::webmarks;
 use crate::webocr;
 use crate::webpanes;
-use crate::webpictures::{self, Given as Pictured, Made, Of, Order, Seat, Task, Wait, Work};
+use crate::webpictures::{self, Cover, Given as Pictured, Made, Of, Order, Seat, Task, Wait, Work};
 use crate::webreading::{self, Pieces, Reading, Since};
 use crate::webview::browser::{Dialog, Permission};
 pub use crate::webview::browser::{Failure, Fetched, Fetching, Load, Profile, State};
@@ -40,6 +40,7 @@ mod handover;
 mod navigation;
 mod numbers;
 mod pictures;
+mod pointing_out;
 mod prompts;
 mod requests;
 mod scripts;
@@ -55,6 +56,8 @@ pub use act::*;
 pub use address::*;
 pub use command::*;
 use numbers::{Gives, Numbers, number_of};
+pub use pointing_out::Point;
+use pointing_out::Pointing;
 pub use view::*;
 pub use words::*;
 
@@ -242,6 +245,8 @@ enum Stage {
     Moves(u64),
     /// It did, and the page is asked what is there.
     Where(u64),
+    /// Something is shown to the person (see `Page::points`).
+    Point(u64),
 }
 
 /// The step under way.
@@ -646,6 +651,8 @@ pub struct Page {
     recognised: webocr::Known,
     /// The tag the web view watches what is in view for.
     looks_on: Option<u64>,
+    /// What the agent points at.
+    pointing: Pointing,
     /// Counts the pages that were here.
     document: u64,
     /// The last prompt number given.
@@ -782,6 +789,7 @@ impl Page {
             pictured_before: None,
             recognised: webocr::Known::default(),
             looks_on: None,
+            pointing: Pointing::default(),
             document: 0,
             prompts: 0,
             asked: None,

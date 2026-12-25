@@ -1,4 +1,5 @@
 use super::*;
+use crate::webpictures::From;
 use crate::webview::browser::{NO_PICTURE, Taken};
 
 /// Whether `act` is a picture of what is in view as it is drawn. It is taken
@@ -21,16 +22,32 @@ impl Page {
         }
         job.document = document;
         if matches!(job.act, Act::Until(_)) {
-            self.tag += 1;
-            let tag = self.tag;
-            let wait = Wait { from: self.pictured.from(&job.look), width: job.look.width };
-            job.stage = Stage::Moves(tag);
-            job.until = job.by.max(now + ONE_LOOK);
-            self.looks_on = Some(tag);
-            out.push(Effect::Watch { tag, wait });
+            let from = self.pictured.from(&job.look);
+            match self.needs_bare().filter(|_| from.is_none()) {
+                None => self.watches_view(from, now, out),
+                Some(true) => self.takes_picture(now, out),
+                Some(false) => {
+                    let script = self.bare(pagescript::look(None));
+                    let tag = self.eval(script, out);
+                    self.stage(Stage::Look(tag), now);
+                }
+            }
             return;
         }
         self.takes_picture(now, out);
+    }
+
+    /// Has the web view watch for a change of what is in view since `from`.
+    fn watches_view(&mut self, from: Option<From>, now: Instant, out: &mut Vec<Effect>) {
+        let cover = self.covered_by();
+        self.tag += 1;
+        let tag = self.tag;
+        let Some(job) = &mut self.job else { return };
+        let wait = Wait { from, width: job.look.width, cover };
+        job.stage = Stage::Moves(tag);
+        job.until = job.by.max(now + ONE_LOOK);
+        self.looks_on = Some(tag);
+        out.push(Effect::Watch { tag, wait });
     }
 
     /// Asks the page what the picture that `order` tells will show.
@@ -40,6 +57,7 @@ impl Page {
             Of::Element(id) => pagescript::look_at(next, Some(id), false),
             _ => pagescript::look(next),
         };
+        let script = self.bare(script);
         let tag = if marks { self.numbers(script, out) } else { self.eval(script, out) };
         self.stage(Stage::Look(tag), now);
     }
@@ -66,6 +84,15 @@ impl Page {
             return self.finish(NOT_YOURS.into(), out);
         }
         let Some(taken) = taken else { return self.finish(no_answer(NO_PICTURE), out) };
+        if matches!(job.act, Act::Until(_)) {
+            let other = job.document != self.document;
+            self.watches_view(Some(From::Taken(taken)), now, out);
+            if let Some(job) = self.job.as_mut().filter(|_| other) {
+                // That is a change already.
+                job.moved = Some(Moved { parts: Vec::new(), most: true, known: nyx_sight::Image::default() });
+            }
+            return;
+        }
         let task = match &job.act {
             act if job.document != self.document && !plain(act) => return self.finish(OTHER_PAGE.into(), out),
             Act::Shot(_, order) => {

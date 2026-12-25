@@ -285,7 +285,8 @@ pub(super) extern "C" fn did_ready(_this: &AnyObject, _sel: Sel, view: *mut AnyO
     });
 }
 
-/// Word from NyX's own script in a page: the tag of a wait that is over.
+/// Word from NyX's own script in a page: the tag of a wait that is over, or
+/// what became of what an agent points at.
 pub(super) extern "C" fn script_tells(_this: &AnyObject, _sel: Sel, _controller: *mut AnyObject, message: *mut AnyObject) {
     // SAFETY: WebKit passes a WKScriptMessage, whose body is any object and
     // whose view may be gone.
@@ -295,10 +296,11 @@ pub(super) extern "C" fn script_tells(_this: &AnyObject, _sel: Sel, _controller:
         let body: *mut AnyObject = msg_send![message, body];
         (view, body.as_ref().and_then(ns_text))
     };
-    if let Some((tag, idle)) = body.and_then(|text| crate::pagescript::parse_told(&text))
-        && let Some(pane) = entry(view, |e| e.pane)
-    {
+    let (Some(text), Some(pane)) = (body, entry(view, |e| e.pane)) else { return };
+    if let Some((tag, idle)) = crate::pagescript::parse_told(&text) {
         push(Event::Holds { pane, tag, idle });
+    } else if let Some((n, points)) = crate::pagescript::parse_points(&text) {
+        push(Event::Points { pane, n, points });
     }
 }
 

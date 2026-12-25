@@ -136,6 +136,17 @@ Usage:
                              all that is in view comes, reduced
   nyx web shot --marks FILE  with the reference of each element on it; goes
                              with each of these
+  nyx web point REF... [TEXT]
+                             show the person these elements: an outline, an
+                             arrow and TEXT, at most 200 characters. It does
+                             nothing in the page and is in no text or picture
+                             you get. It stays until another point, until the
+                             person clicks there, and until the first of them
+                             or the page is gone
+  nyx web point --area X,Y,W,H [TEXT]
+                             the same for a part of the page as it shows, in
+                             the px that shot tells
+  nyx web point --off        take it away
   nyx web status             say where the page is and who drives it
   nyx web batch STEP...      run up to 20 of these commands one after the other,
                              each STEP one argument, such as 'type e4 \"a b\"',

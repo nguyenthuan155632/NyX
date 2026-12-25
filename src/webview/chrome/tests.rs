@@ -7,6 +7,7 @@ use crate::browsing::{Command, Effect, Engine as Kind, Page, Profile, Shared, Wi
 use crate::webview::browser::Dialog;
 use crate::webview::compare::{self, Both};
 use crate::webview::framecosts::{self, Costs};
+use crate::webview::pointshown;
 use crate::webview::testsite::{self, Drives, Folder, Request, Server, html};
 
 #[path = "tests_more.rs"]
@@ -226,6 +227,7 @@ impl Rig {
                 self.page.fetches(fetching);
                 self.page.evaluated(tag, result, now)
             }
+            Event::Points { n, points, .. } => self.page.points_now(n, points, now),
             Event::Holds { tag, idle, .. } => {
                 self.look();
                 self.page.holds(tag, idle, now)
@@ -1145,6 +1147,34 @@ agent!(
     agent_copies "agent-copies", agent_month "agent-month", agent_live "agent-live", agent_numbered "agent-numbered", agent_question "agent-question",
     agent_typed_away "agent-typed-away", agent_code "agent-code"
 );
+
+/// What an agent points at, the same way.
+fn points(name: &str) {
+    let (_, test) = pointshown::SCENARIOS.into_iter().find(|(n, _)| *n == name).unwrap();
+    test(&mut Rig::new());
+}
+
+macro_rules! points {
+    ($($test:ident $name:literal),*) => {$(
+        #[test]
+        #[ignore = "needs a browser"]
+        fn $test() {
+            points($name);
+        }
+    )*};
+}
+
+points!(
+    agent_point_ends "agent-point-ends", agent_point_unread "agent-point-unread", agent_point_follows "agent-point-follows",
+    agent_point_pictures "agent-point-pictures", agent_point_waits "agent-point-waits", agent_point_looks "agent-point-looks",
+    agent_point_beside "agent-point-beside"
+);
+
+impl pointshown::Person for Rig {
+    fn presses(&mut self, x: f64, y: f64) {
+        self.click_at(x, y);
+    }
+}
 
 impl Both for Rig {
     fn pids(&self) -> compare::Pids {

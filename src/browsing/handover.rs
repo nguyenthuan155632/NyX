@@ -184,6 +184,7 @@ impl Page {
         if self.driver != Driver::Person {
             self.eval(pagescript::unmark(), &mut out);
         }
+        self.points_no_more("taken away", &mut out);
         if matches!(self.driver, Driver::Agent(_)) {
             self.taken(now);
         }

@@ -83,6 +83,7 @@ mod real {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
+    use objc2::encode::{Encode, Encoding};
     use objc2::rc::{Allocated, Retained, autoreleasepool};
     use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
     use objc2::{class, msg_send, msg_send_id, sel};
@@ -91,6 +92,7 @@ mod real {
     use crate::webview::browser::{self, Browser, Dialog, Event};
     use crate::webview::compare::{self, Both};
     use crate::webview::framecosts::{self, Costs};
+    use crate::webview::pointshown;
     use crate::webview::testsite::{self, Drives, Folder, Server};
     use crate::webview::{Frame, nsstring};
 
@@ -245,6 +247,7 @@ mod real {
                     self.page.fetches(self.browser.fetching());
                     self.page.evaluated(tag, result, now)
                 }
+                Event::Points { n, points, .. } => self.page.points_now(n, points, now),
                 Event::Holds { tag, idle, .. } => {
                     self.look();
                     self.page.holds(tag, idle, now)
@@ -290,6 +293,8 @@ mod real {
                     effects.extend(self.page.dialog(says.as_deref(), now));
                     effects
                 }
+                // The person pressed the mouse in it: the app gives its pane the keys.
+                Event::Clicked(_) => vec![],
                 other => panic!("{other:?}"),
             };
             self.effects(effects);
@@ -392,6 +397,59 @@ mod real {
         }
     }
 
+    /// AppKit's CGPoint.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Point {
+        x: f64,
+        y: f64,
+    }
+
+    // SAFETY: laid out as CGPoint, two CGFloats.
+    unsafe impl Encode for Point {
+        const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+    }
+
+    impl pointshown::Person for Rig {
+        /// The events AppKit would send: by them alone is a page told that it
+        /// was a person.
+        fn presses(&mut self, x: f64, y: f64) {
+            // SAFETY: AppKit's messages on the main thread, with the types it
+            // declares. The page is over the window's content, beside it.
+            let (view, at, window) = unsafe {
+                let around: Retained<AnyObject> = msg_send_id![&self.content, superview];
+                let views: Retained<AnyObject> = msg_send_id![&around, subviews];
+                let view: Retained<AnyObject> = msg_send_id![&views, lastObject];
+                let at: Point = msg_send![&view, convertPoint: Point { x, y }, toView: std::ptr::null::<AnyObject>()];
+                let window: isize = msg_send![&self._window, windowNumber];
+                (view, at, window)
+            };
+            for down in [true, false] {
+                // SAFETY: as above.
+                unsafe {
+                    let event: Retained<AnyObject> = msg_send_id![
+                        class!(NSEvent),
+                        mouseEventWithType: if down { 1usize } else { 2 },
+                        location: at,
+                        modifierFlags: 0usize,
+                        timestamp: 0.0f64,
+                        windowNumber: window,
+                        context: std::ptr::null::<AnyObject>(),
+                        eventNumber: 0isize,
+                        clickCount: 1isize,
+                        pressure: 1.0f32
+                    ];
+                    if down {
+                        let _: () = msg_send![&view, mouseDown: &*event];
+                    } else {
+                        let _: () = msg_send![&view, mouseUp: &*event];
+                    }
+                }
+                self.rest(Duration::from_millis(100));
+            }
+        }
+    }
+
     impl Both for Rig {
         fn pids(&self) -> compare::Pids {
             compare::Pids::These(engine_pids(self))
@@ -484,6 +542,12 @@ mod real {
             });
         }
         for (name, test) in crate::webview::asagent::SCENARIOS {
+            run(name, &|rig| {
+                rig.asks = true;
+                test(rig);
+            });
+        }
+        for (name, test) in pointshown::SCENARIOS {
             run(name, &|rig| {
                 rig.asks = true;
                 test(rig);

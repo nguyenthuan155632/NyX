@@ -14,6 +14,10 @@ use serde_json::Value;
 
 use crate::webfit::{self, Seen, Sought};
 
+mod pointing;
+
+pub use pointing::*;
+
 /// Installed in every browsed page before the page's own scripts run.
 pub const SOURCE: &str = include_str!("../assets/page.js");
 

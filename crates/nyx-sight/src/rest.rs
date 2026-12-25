@@ -21,6 +21,10 @@ const GATHER: Duration = Duration::from_secs(1);
 /// Quiet time beside what goes on moving: longer than most things that turn
 /// take to come round.
 const BESIDE: Duration = Duration::from_millis(1500);
+/// How far around what covers a JPEG frame its pixels are not the page's own:
+/// colours are kept for blocks of sixteen, and a frame may be sent as small as
+/// it is compared.
+const LOSSY_ROOM: f64 = 16.0;
 /// Longer than anyone waits.
 const NEVER: Duration = Duration::from_secs(48 * 60 * 60);
 
@@ -45,6 +49,10 @@ pub struct Rest {
     width: f64,
     tolerance: Tolerance,
     seen: Option<(u32, u32)>,
+    /// See [`cover`](Self::cover).
+    covered: Vec<Rect<f64>>,
+    /// The last frame as it came, while anything is covered.
+    raw: Option<Image>,
 }
 
 impl Rest {
@@ -72,6 +80,55 @@ impl Rest {
             width,
             tolerance,
             seen: None,
+            covered: Vec::new(),
+            raw: None,
+        }
+    }
+
+    /// Where the frames show something from now on that is not the page's own,
+    /// in pixels of the page from the top left of the view: none of that is a
+    /// change. What it hides is taken to be as it was known, and compared again
+    /// once it is not covered any more.
+    pub fn cover(&mut self, areas: &[Rect<f64>], now: Instant) {
+        if self.covered == areas {
+            return;
+        }
+        self.covered = areas.to_vec();
+        if let Some(mut image) = self.raw.clone() {
+            let geometry = self.geometry(&image);
+            self.uncover(&mut image);
+            self.observer.push(&mut image, geometry, 0, now);
+        }
+    }
+
+    /// Has `image` show what is known where it is covered.
+    fn uncover(&self, image: &mut Image) {
+        let known = self.observer.delivered();
+        if known.bounds() != image.bounds() {
+            return;
+        }
+        let scale = image.width as f64 / self.width.max(1.0);
+        // A change also disturbs the blocks of a JPEG that it is in.
+        let room = if self.tolerance == Tolerance::EXACT { 1.0 } else { LOSSY_ROOM };
+        let along = |from: f64, long: f64, most: u32| {
+            let at = |v: f64| v.clamp(0.0, most as f64) as u32;
+            let from_dot = at((from * scale - room).floor());
+            (from_dot, at(((from + long) * scale + room).ceil()).saturating_sub(from_dot))
+        };
+        for area in &self.covered {
+            let (x, width) = along(area.x, area.width, image.width);
+            let (y, height) = along(area.y, area.height, image.height);
+            if width > 0 && height > 0 {
+                image.copy_part(known, Rect::new(x, y, width, height));
+            }
+        }
+    }
+
+    fn geometry(&self, image: &Image) -> Geometry {
+        let scale = image.width as f64 / self.width.max(1.0);
+        Geometry {
+            scale: Point::new(scale, scale),
+            ..Geometry::default()
         }
     }
 
@@ -97,11 +154,7 @@ impl Rest {
     /// to make the next one in.
     pub fn push_reduced(&mut self, image: &mut Image, size: (u32, u32), now: Instant) -> Option<Moved> {
         let sharp = self.sharp(size.0);
-        let scale = image.width as f64 / self.width.max(1.0);
-        let geometry = Geometry {
-            scale: Point::new(scale, scale),
-            ..Geometry::default()
-        };
+        let geometry = self.geometry(image);
         match self.seen.replace(size) {
             None => {
                 let from = self.from.take().and_then(|from| {
@@ -120,7 +173,7 @@ impl Rest {
                 self.observer.take(long_ago + SETTLE);
             }
             Some(before) if before != size => {
-                let height = image.height as f64 / scale;
+                let height = image.height as f64 / geometry.scale.y;
                 return Some(Moved {
                     parts: vec![Rect::new(0.0, 0.0, self.width, height)],
                     most: true,
@@ -129,6 +182,8 @@ impl Rest {
             }
             Some(_) => {}
         }
+        self.raw = (!self.covered.is_empty()).then(|| image.clone());
+        self.uncover(image);
         self.observer.push(image, geometry, 0, now);
         None
     }
@@ -267,6 +322,65 @@ mod tests {
         // One of another size says nothing.
         let small = given_of(100, 80);
         assert_eq!(Sim::new(Some(small)).run(3000, |_, _| {}), None);
+    }
+
+    #[test]
+    fn what_covers_the_page_is_no_change_and_hides_none_for_good() {
+        // A box over the page, in the page's pixels and in dots.
+        let area = Rect::new(100.0, 50.0, 60.0, 40.0);
+        let dots = Rect::new(200, 100, 120, 80);
+        let covered = |sim: &mut Sim, areas: &[Rect<f64>]| sim.rest.cover(areas, sim.now);
+
+        // It is there from the start and goes: the page is as it was given.
+        let mut sim = Sim::new(Some(blank()));
+        covered(&mut sim, &[area]);
+        fill(&mut sim.screen, dots, 20);
+        assert_eq!(sim.run(3000, |_, _| {}), None);
+        // The frame without it comes before word of that, or after.
+        fill(&mut sim.screen, dots, 250);
+        assert_eq!(sim.run(200, |_, _| {}), None);
+        covered(&mut sim, &[]);
+        assert_eq!(sim.run(3000, |_, _| {}), None);
+        let mut sim = Sim::new(Some(blank()));
+        covered(&mut sim, &[area]);
+        fill(&mut sim.screen, dots, 20);
+        assert_eq!(sim.run(1000, |_, _| {}), None);
+        covered(&mut sim, &[]);
+        assert_eq!(sim.run(200, |_, _| {}), None);
+        fill(&mut sim.screen, dots, 250);
+        assert_eq!(sim.run(3000, |_, _| {}), None);
+
+        // It moves.
+        let mut sim = Sim::new(Some(blank()));
+        covered(&mut sim, &[area]);
+        fill(&mut sim.screen, dots, 20);
+        assert_eq!(sim.run(1000, |_, _| {}), None);
+        sim.screen = blank();
+        fill(&mut sim.screen, Rect::new(500, 300, 120, 80), 20);
+        assert_eq!(sim.run(100, |_, _| {}), None);
+        covered(&mut sim, &[Rect::new(250.0, 150.0, 60.0, 40.0)]);
+        assert_eq!(sim.run(3000, |_, _| {}), None);
+
+        // What changes beside it is told, and it alone; nothing of the box is
+        // in what is known then.
+        fill(&mut sim.screen, Rect::new(20, 500, 100, 40), 90);
+        let (_, moved) = sim.run(3000, |_, _| {}).expect("a change");
+        assert_eq!(moved.parts.len(), 1);
+        assert!(moved.parts[0].y >= 224.0 && moved.parts[0].x < 100.0, "{moved:?}");
+        let mut clean = blank();
+        fill(&mut clean, Rect::new(20, 500, 100, 40), 90);
+        assert_eq!(moved.known, clean.reduced(2));
+
+        // What changed under it is told once it is gone, without another frame.
+        let mut sim = Sim::new(Some(blank()));
+        covered(&mut sim, &[area]);
+        fill(&mut sim.screen, dots, 20);
+        assert_eq!(sim.run(1000, |_, _| {}), None);
+        fill(&mut sim.screen, dots, 120);
+        assert_eq!(sim.run(1000, |_, _| {}), None);
+        covered(&mut sim, &[]);
+        let later = sim.now + Duration::from_secs(1);
+        assert_eq!(sim.rest.take(later).map(|moved| moved.parts.len()), Some(1));
     }
 
     /// A ring of 32 pixels with a quarter of its own colour, turned by `turn`.

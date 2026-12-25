@@ -225,7 +225,7 @@ impl Page {
             Some(Act::Click { id, .. } | Act::Type { id, .. } | Act::Press { id: Some(id), .. }) => format!("e{id} has left the page"),
             Some(Act::Scroll { id: Some(id), .. }) => format!("e{id} has left the page"),
             Some(Act::Recognise(Some(id)) | Act::Shot(_, Order { of: Of::Element(id), .. })) => format!("e{id} has left the page"),
-            Some(Act::Read(ids)) if ids.len() == 1 => format!("e{} has left the page", ids[0]),
+            Some(Act::Read(ids) | Act::Point(Point::At(ids, _))) if ids.len() == 1 => format!("e{} has left the page", ids[0]),
             _ => "one of those has left the page".into(),
         };
         self.finish(format!("stale-ref  {what}; read it again"), out);

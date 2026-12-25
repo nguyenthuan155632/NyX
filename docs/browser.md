@@ -463,6 +463,11 @@ point asks you all that a click on a reference does, and is outlined and
 labelled the same. Scrolling asks nothing, and counts as pressing Page Down
 does: after it the page may send no form by itself.
 
+It can point at something on the page for you, such as where to sign in, with an
+outline, an arrow and a few words
+([how](command-line.md#web-pages)). That does nothing in the page and asks you
+nothing.
+
 So that it need not look at a whole page, it can take a picture of one element, a
 reduced one, or one of only what changed, and have the words in a picture
 recognised on this Mac. [Command line](command-line.md#see-only-what-you-need)
@@ -508,6 +513,10 @@ cannot go back to your pages behind its first one either. This has
   in `Click e14`, for 0.8 seconds. So is what gets a key, as in
   `Press Return in e4`. The click or the key lands at once, so the mark goes
   sooner when it leads to another page.
+- **What the agent points at.** A blue-green outline with an arrow and words in a
+  light box, which always begin with `Agent:`. The words are the agent's, not NyX's,
+  and NyX never asks you anything that way. It stays until you click there or the
+  agent takes it away, also while you have the page.
 
 The marks on the page are a convenience: a page can draw something that
 looks the same. The bars of NyX, above and under the page, are what to

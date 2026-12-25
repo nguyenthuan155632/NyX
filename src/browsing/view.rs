@@ -127,6 +127,7 @@ pub enum Verb {
     Reload,
     Shot,
     Scroll,
+    Point,
 }
 
 #[derive(Clone, Debug, PartialEq)]

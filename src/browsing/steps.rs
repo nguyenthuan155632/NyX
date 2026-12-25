@@ -44,6 +44,7 @@ impl Page {
             self.reads.clear();
         }
         self.looks_on(now, &mut out);
+        self.unveils(&mut out);
         self.watch(&mut out);
         if self.job.is_none() {
             self.once = None;
@@ -119,7 +120,7 @@ impl Page {
         self.driver = Driver::Agent(name);
         self.resumed = None;
         self.notice = None;
-        if !matches!(act, Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Shot(..) | Act::Recognise(_)) {
+        if !matches!(act, Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Shot(..) | Act::Recognise(_) | Act::Point(_)) {
             self.late = None;
         }
         out.push(Effect::Redraw);
@@ -145,7 +146,7 @@ impl Page {
         }
         if matches!(
             act,
-            Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Click { .. } | Act::Type { .. } | Act::Press { .. } | Act::Shot(..) | Act::Recognise(_) | Act::ClickAt { .. } | Act::Scroll { .. } | Act::Seek { .. }
+            Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Click { .. } | Act::Type { .. } | Act::Press { .. } | Act::Shot(..) | Act::Recognise(_) | Act::ClickAt { .. } | Act::Scroll { .. } | Act::Point(_) | Act::Seek { .. }
         ) {
             // Who only looks sees that it did not.
             let acts = !matches!(act, Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Shot(..) | Act::Recognise(_));
@@ -209,7 +210,7 @@ impl Page {
                     self.settles(now);
                 }
             }
-            Act::Click { .. } | Act::Type { .. } | Act::Press { .. } | Act::ClickAt { .. } | Act::Scroll { .. } if self.goes_on() => self.finish(GOES_ON.into(), out),
+            Act::Click { .. } | Act::Type { .. } | Act::Press { .. } | Act::ClickAt { .. } | Act::Scroll { .. } | Act::Point(_) if self.goes_on() => self.finish(GOES_ON.into(), out),
             Act::ClickAt { x, y, .. } => {
                 let tag = self.eval(pagescript::describe_at(x, y, self.next), out);
                 self.numbering.push(tag);
@@ -284,9 +285,11 @@ impl Page {
             }
             Act::Reload if self.shown == Shown::Blank => self.finish("error  no page is open".into(), out),
             Act::Reload => self.load_again(out),
+            Act::Point(point) => self.points(&point, now, out),
             Act::Shot(_, order) => self.looks_at(order, now, out),
             Act::Recognise(id) => {
-                let tag = self.eval(pagescript::look_at(None, id, true), out);
+                let script = self.bare(pagescript::look_at(None, id, true));
+                let tag = self.eval(script, out);
                 self.stage(Stage::Look(tag), now);
             }
             // Only `hand_back` starts the one, a prompt holds the other, and the

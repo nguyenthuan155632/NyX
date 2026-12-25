@@ -55,6 +55,8 @@ pub mod compare;
 #[cfg(test)]
 pub mod framecosts;
 #[cfg(test)]
+pub mod pointshown;
+#[cfg(test)]
 pub mod testsite;
 pub mod view;
 

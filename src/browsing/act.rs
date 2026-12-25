@@ -103,6 +103,7 @@ pub(super) enum Act {
     Reload,
     Shot(PathBuf, Order),
     Recognise(Option<u32>),
+    Point(Point),
     /// Find the element of a step of a flow, and become that step.
     Seek { order: Box<webflow::Order>, files: Vec<PathBuf> },
     /// Keep the file of download `id`. Not a step of its own: it is only
@@ -134,6 +135,7 @@ impl Act {
             Command::Shot(file) => Act::Shot(file, Order::default()),
             Command::Picture(file, order) => Act::Shot(file, order),
             Command::Recognise(id) => Act::Recognise(id),
+            Command::Point(point) => Act::Point(point),
             Command::Flow(order) => Act::Seek { order, files: Vec::new() },
             Command::Wait(_) | Command::Status | Command::Recorded(..) => return None,
         })
@@ -225,6 +227,7 @@ impl Act {
             Act::Forward => Verb::Forward,
             Act::Reload => Verb::Reload,
             Act::Shot(..) => Verb::Shot,
+            Act::Point(_) => Verb::Point,
             Act::Download { .. } => Verb::Ask,
             Act::HandBack => Verb::You,
         }
@@ -275,6 +278,7 @@ impl Act {
                 };
                 format!("{what} to {}", file.file_name().unwrap_or_default().to_string_lossy())
             }
+            Act::Point(point) => point.subject(&[]),
             Act::Recognise(None) => "the picture of the page".into(),
             Act::Recognise(Some(id)) => format!("the picture of e{id}"),
             Act::Download { name, .. } => format!("download {}", quoted(name)),
@@ -300,6 +304,7 @@ impl Act {
             Act::Forward => "going forward".into(),
             Act::Reload => "loading the page again".into(),
             Act::Shot(..) => "taking a picture".into(),
+            Act::Point(_) => format!("pointing {}", self.subject()),
             Act::Download { name, .. } => format!("downloading {}", quoted(name)),
             Act::HandBack => "reading what you changed".into(),
         }
@@ -321,6 +326,7 @@ impl Act {
             Act::Forward => ("went forward".into(), "go forward".into()),
             Act::Reload => ("loaded the page again".into(), "load the page again".into()),
             Act::Shot(..) => ("took a picture".into(), "take a picture".into()),
+            Act::Point(point) => point.did(),
             Act::Download { name, .. } => (format!("downloaded {}", quoted(name)), format!("download {}", quoted(name))),
             Act::HandBack => return "you handed back".into(),
         };
@@ -345,6 +351,7 @@ impl Act {
             (Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Recognise(_), _) => "the page was not read".into(),
             (Act::Until(_), _) => "the wait is over".into(),
             (Act::Seek { .. }, _) => "nothing was done yet".into(),
+            (Act::Point(_), _) => "nothing was pointed at".into(),
             (Act::Shot(..), false) => "no picture was taken".into(),
             (Act::Shot(..), true) => "the picture was being taken".into(),
             (Act::Download { name, .. }, _) => format!("{} was not downloaded", quoted(name)),
@@ -428,6 +435,6 @@ impl Act {
 
     /// Whether the page settles after it.
     pub(super) fn acts(&self) -> bool {
-        !matches!(self, Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Shot(..) | Act::Recognise(_) | Act::Download { .. } | Act::HandBack | Act::Seek { .. })
+        !matches!(self, Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Shot(..) | Act::Recognise(_) | Act::Point(_) | Act::Download { .. } | Act::HandBack | Act::Seek { .. })
     }
 }

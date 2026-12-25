@@ -3535,6 +3535,390 @@
     return { done: true };
   };
 
+  // --- What an agent points at ------------------------------------------
+
+  // Beside the mark further up, which is NyX's own and tells what it does or
+  // asks. These words are the agent's, and a page may have talked it into them:
+  // whatever they say they look the same, begin with who says them, and look
+  // like nothing of NyX's. Neither mark takes the other away.
+  const SVG = 'http://www.w3.org/2000/svg';
+  const [LINE, HALO, PAPER, INK] = ['#0b8a9c', '#ffffff', '#f2fbfc', '#0c2a31'];
+  const AROUND = 5; // From an element to the line around it,
+  const THICK = 3; // which is this wide,
+  const RING = 2; // and has a ring outside, to be seen on any page.
+  const STRIP = 8; // What the line takes of the page with that, also in a corner.
+  const LONG = 26; // The arrow,
+  const WIDE = 14; // and its head.
+  const FREE = 6; // At the edges of the view.
+  const WIDEST = 320;
+  const LEAST = 160; // Words are made no narrower than this to have them beside it.
+  const MOST_SAID = 200;
+  const SLOW = 120; // How often it is looked whether anything moved,
+  const FRAMES_ON = 10; // and in how many frames after something did.
+  const VEILED = 4000; // No longer than this out of sight for a picture.
+
+  let pointing = null;
+
+  // Styles are only set anew when they are others: most of the time nothing moves.
+  const dress = (el, styles) => {
+    for (const [name, value] of Object.entries(styles)) {
+      if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value, 'important');
+    }
+  };
+  const between = (least, n, most) => Math.max(least, Math.min(n, most));
+
+  // What shows of the page, without the bars that scroll it.
+  const openPart = () => {
+    const [part, near] = [shownPart(), visualViewport];
+    return near ? { ...part, width: Math.min(part.width, near.width), height: Math.min(part.height, near.height) } : part;
+  };
+
+  // The same where `el` is.
+  const roomOf = (el) => {
+    let part = openPart();
+    for (let frame = frameAround(el); frame; frame = frameAround(frame)) part = cross(part, boxHere(frame));
+    return ownerDocument(el) === document ? leftOf(el, part) : part;
+  };
+
+  // An element that is pointed at: where it is, and what cuts it off there.
+  const spotOn = (el) => ({ el, box: () => boxHere(el), room: () => roomOf(el) });
+  // The same for a part of the page: it goes where the element under its
+  // middle goes, and what that has in it.
+  const spotAt = ({ left, top, width, height }) => {
+    const el = hit(left + width / 2, top + height / 2)?.el ?? root(document);
+    const whole = [root(ownerDocument(el)), bodyOf(ownerDocument(el))].includes(el);
+    const went = () => (whole ? [0, 0] : [el.scrollLeft, el.scrollTop]);
+    const [was, from] = [boxHere(el), went()];
+    const seen = () => some(cross(boxHere(el), roomOf(el)));
+    const shown = seen();
+    return {
+      el,
+      box: () => {
+        const [b, to] = [boxHere(el), went()];
+        return { left: left + b.left - was.left + from[0] - to[0], top: top + b.top - was.top + from[1] - to[1], width, height };
+      },
+      room: () => (shown && !seen() ? roomOf(el) : openPart()),
+    };
+  };
+
+  // The line around what shows of `spot`, with its ring; null when nothing does.
+  const lineAround = (spot, part) => {
+    const b = cross(spot.box(), spot.room());
+    if (b.width <= 0 || b.height <= 0) return null;
+    const out = AROUND + THICK + RING;
+    const left = Math.round(Math.max(b.left - out, part.left));
+    const top = Math.round(Math.max(b.top - out, part.top));
+    return {
+      left, top,
+      width: Math.round(Math.min(b.left + b.width + out, part.left + part.width)) - left,
+      height: Math.round(Math.min(b.top + b.height + out, part.top + part.height)) - top,
+    };
+  };
+
+  // How much of use the words would hide at `place`: more for what else is
+  // outlined than for what can be pressed or written in, and that more than text.
+  const EVERY = 16;
+  const hiddenBy = (place, others) => {
+    const [right, bottom] = [place.left + place.width, place.top + place.height];
+    let sum = 0;
+    for (let x = place.left + EVERY / 2; x < right; x += EVERY) {
+      for (let y = place.top + EVERY / 2; y < bottom; y += EVERY) {
+        if (others.some((b) => x >= b.left && x < b.left + b.width && y >= b.top && y < b.top + b.height)) sum += 20;
+        const el = hit(x, y)?.el;
+        let used = false;
+        for (let up = el, n = 0; up && n < 4 && !used; up = parentOf(up), n++) used = kindOf(up) !== null;
+        if (used) sum += 5;
+        else if (el && [...childNodes(el)].some((node) => nodeType(node) === 3 && textIn(node).trim() !== '')) sum += 1;
+      }
+    }
+    return sum;
+  };
+
+  // Where the words go for a `line`, and the way the arrow shows from them:
+  // beside it where there is room, and where they hide least; inside it when it
+  // takes all of the view. They stay on that side while there is room, as nobody
+  // can read what jumps about. `sized` gives how large they are at most so wide.
+  const wordsBy = (line, others, sized, part, was) => {
+    const [right, bottom] = [part.left + part.width, part.top + part.height];
+    const all = part.width - 2 * FREE;
+    const along = (from, long, own, low, high) => Math.round(between(low + FREE, from + long / 2 - own / 2, high - FREE - own));
+    const at = (way) => {
+      const across = { left: right - FREE - line.left - line.width - LONG, right: line.left - LONG - part.left - FREE }[way] ?? all;
+      const { width, height } = sized(Math.max(across, LEAST));
+      const [x, y] = [along(line.left, line.width, width, part.left, right), along(line.top, line.height, height, part.top, bottom)];
+      const [left, top] = {
+        up: [x, line.top + line.height + LONG],
+        down: [x, line.top - LONG - height],
+        left: [line.left + line.width + LONG, y],
+        right: [line.left - LONG - width, y],
+      }[way];
+      const fits = left >= part.left + FREE && top >= part.top + FREE && left + width <= right - FREE && top + height <= bottom - FREE;
+      return fits ? { way, left, top, width, height } : null;
+    };
+    const kept = was && at(was);
+    if (kept) return kept;
+    let [best, least] = [null, Infinity];
+    for (const place of ['up', 'down', 'left', 'right'].map(at)) {
+      const hides = place ? hiddenBy(place, others) : Infinity;
+      if (hides < least) [best, least] = [place, hides];
+    }
+    if (best) return { ...best, ...at(best.way) };
+    const { width, height } = sized(all);
+    const inside = { way: 'up', left: along(line.left, line.width, width, part.left, right), inside: true };
+    return { ...inside, top: along(line.top, 2 * (RING + THICK + LONG) + height, height, part.top, bottom), width, height };
+  };
+
+  // The same for what is out of view, or scrolled off in what it is in: at the
+  // edge it is behind.
+  const wordsTo = (b, room, sized, part) => {
+    const { width, height } = sized(part.width - 2 * FREE);
+    const edge = some(cross(room, part)) ? cross(room, part) : part;
+    const [right, bottom] = [edge.left + edge.width, edge.top + edge.height];
+    let way = 'down';
+    if (b.top + b.height <= edge.top) way = 'up';
+    else if (b.top < bottom && b.left + b.width <= edge.left) way = 'left';
+    else if (b.top < bottom && b.left >= right) way = 'right';
+    const x = Math.round(between(edge.left + FREE + WIDE, b.left + b.width / 2, right - FREE - WIDE));
+    const y = Math.round(between(edge.top + FREE + WIDE, b.top + b.height / 2, bottom - FREE - WIDE));
+    const inX = (left) => Math.round(between(part.left + FREE, left, part.left + part.width - FREE - width));
+    const inY = (top) => Math.round(between(part.top + FREE, top, part.top + part.height - FREE - height));
+    const [high, low] = [Math.round(edge.top + FREE), Math.round(bottom - FREE)];
+    const [near, far] = [Math.round(edge.left + FREE), Math.round(right - FREE)];
+    const place = {
+      up: { way, tip: { left: x, top: high }, left: inX(x - width / 2), top: inY(high + LONG) },
+      down: { way, tip: { left: x, top: low }, left: inX(x - width / 2), top: inY(low - LONG - height) },
+      left: { way, tip: { left: near, top: y }, left: inX(near + LONG), top: inY(y - height / 2) },
+      right: { way, tip: { left: far, top: y }, left: inX(far - LONG - width), top: inY(y - height / 2) },
+    }[way];
+    return { ...place, width, height };
+  };
+
+  // The tip of the arrow from the words at `place` to `line`.
+  const tipOn = (line, { way, left, top, width, height, inside }) => {
+    const [right, bottom] = [line.left + line.width, line.top + line.height];
+    const x = Math.round(between(line.left, between(left + WIDE, line.left + line.width / 2, left + width - WIDE), right));
+    const y = Math.round(between(line.top, between(top + WIDE, line.top + line.height / 2, top + height - WIDE), bottom));
+    if (inside) return { left: x, top: top - LONG };
+    return { up: { left: x, top: bottom }, down: { left: x, top: line.top }, left: { left: right, top: y }, right: { left: line.left, top: y } }[way];
+  };
+
+  // The arrow that goes `way`, to its `tip`: its box, and its shape in that.
+  const arrowTo = (way, tip) => {
+    const box = {
+      up: { left: tip.left - WIDE / 2, top: tip.top, width: WIDE, height: LONG },
+      down: { left: tip.left - WIDE / 2, top: tip.top - LONG, width: WIDE, height: LONG },
+      left: { left: tip.left, top: tip.top - WIDE / 2, width: LONG, height: WIDE },
+      right: { left: tip.left - LONG, top: tip.top - WIDE / 2, width: LONG, height: WIDE },
+    }[way];
+    // One that goes up, from its tip on: how far across, and how far down.
+    const shape = [[7, 1], [13, 11], [9, 11], [9, LONG], [5, LONG], [5, 11], [1, 11]];
+    const turned = shape.map(([x, y]) => ({ up: [x, y], down: [x, LONG - y], left: [y, x], right: [LONG - y, x] })[way]);
+    return { box, path: `M${turned.map((p) => p.join(' ')).join('L')}Z` };
+  };
+
+  // Puts all of it where it belongs now, and tells what it takes of the view.
+  const lay = () => {
+    const { host, layer, spots, lines, words, arrow } = pointing;
+    const part = openPart();
+    const first = spots[0];
+    const b = first.box();
+    if (!(b.width > 0 && b.height > 0) || !visible(first.el)) {
+      dress(layer, { display: 'none' });
+      return [];
+    }
+    dress(layer, { display: 'block' });
+    // A page that moves its root moves what is fixed in it as well.
+    const off = box(host);
+    const set = (el, { left, top, width, height }) => dress(el, {
+      left: `${left - off.left}px`, top: `${top - off.top}px`, width: `${width}px`, height: `${height}px`,
+    });
+    const around = spots.map((spot, i) => (i === 0 || (inPage(spot.el) && visible(spot.el)) ? lineAround(spot, part) : null));
+    const sized = (most) => {
+      dress(words, { 'max-width': `${Math.min(WIDEST, Math.floor(most)) - 2 * RING}px` });
+      return { width: words.offsetWidth + 2 * RING, height: words.offsetHeight + 2 * RING };
+    };
+    const place = around[0]
+      ? wordsBy(around[0], around.slice(1).filter(Boolean), sized, part, pointing.way)
+      : wordsTo(b, first.room(), sized, part);
+    if (around[0]) pointing.way = place.inside ? null : place.way;
+    dress(words, { left: `${place.left + RING - off.left}px`, top: `${place.top + RING - off.top}px` });
+    const shaft = arrowTo(place.way, place.tip ?? tipOn(around[0], place));
+    set(arrow, shaft.box);
+    if (attr(arrow.firstChild, 'd') !== shaft.path) arrow.firstChild.setAttribute('d', shaft.path);
+    const areas = [place, shaft.box];
+    lines.forEach((el, i) => {
+      const line = around[i];
+      dress(el, { display: line ? 'block' : 'none' });
+      if (!line) return;
+      const { left, top, width, height } = line;
+      set(el, { left: left + RING, top: top + RING, width: Math.max(width - 2 * RING, 0), height: Math.max(height - 2 * RING, 0) });
+      areas.push(
+        { left, top, width, height: STRIP }, { left, top: top + height - STRIP, width, height: STRIP },
+        { left, top, width: STRIP, height }, { left: left + width - STRIP, top, width: STRIP, height },
+      );
+    });
+    return areas.map((a) => [a.left - part.left, a.top - part.top, a.width, a.height].map(Math.round));
+  };
+
+  const tellPoint = (n, what) => webkit.messageHandlers.nyx.postMessage(`point ${n} ${what}`);
+  const unpoint = (why = null) => {
+    if (pointing) {
+      const { n, host, unveils, ends } = pointing;
+      pointing = null;
+      clearTimeout(unveils);
+      for (const end of ends) end();
+      host.remove();
+      if (why) tellPoint(n, why);
+    }
+    return { done: true };
+  };
+
+  // Whether what the words are beside has left the page, or is another thing
+  // now than was told, as in a list that uses its rows again.
+  const lost = (mine) => {
+    const { el } = mine.spots[0];
+    if (!inPage(el)) return true;
+    const now = performance.now();
+    if (!mine.told || now - mine.looked < 1000) return false;
+    mine.looked = now;
+    return becameOther(el, mine.told) !== null;
+  };
+
+  // Over the page; and over a dialog or the like that is over all of that, when
+  // what is pointed at is in one.
+  const lift = ({ host, spots }) => {
+    appendChild(root(document), host);
+    let over = false;
+    try {
+      for (let up = spots[0].el; up && !over; up = parentOf(up)) over = matches(up, ':modal, :popover-open, :fullscreen');
+    } catch {
+      // Not known here.
+    }
+    if (!over || typeof host.showPopover !== 'function') return;
+    host.setAttribute('popover', 'manual');
+    host.showPopover();
+  };
+
+  const follow = () => {
+    const mine = pointing;
+    if (!mine) return;
+    if (lost(mine)) {
+      unpoint('gone');
+      return;
+    }
+    // A page can throw out what it does not know, but not for ever.
+    if (!isConnected(mine.host) && mine.thrown++ < 20) lift(mine);
+    const takes = lay().join(' ');
+    mine.still = takes === mine.takes ? mine.still + 1 : 0;
+    mine.takes = takes;
+    if (takes !== mine.said && performance.now() - mine.saidAt >= 50) {
+      [mine.said, mine.saidAt] = [takes, performance.now()];
+      tellPoint(mine.n, `at ${takes}`);
+    }
+    // In frames while something moves, which a page nobody sees has none of.
+    const turn = ++mine.turn;
+    const next = () => {
+      if (pointing === mine && mine.turn === turn) follow();
+    };
+    setTimeout(next, SLOW);
+    if (mine.still < FRAMES_ON) requestAnimationFrame(next);
+  };
+
+  // Shows `text` as the agent's beside the first of these elements, or beside
+  // `area`: a part of the page as it shows. `n`: what NyX calls it.
+  const pointAt = (n, ids, area, text) => {
+    const els = ids.map(element);
+    els.forEach((el, i) => {
+      isStill(ids[i], el, toldOf(el));
+      if (!visible(el)) throw new Error(`e${ids[i]} is hidden now`);
+    });
+    const part = shownPart();
+    if (area && (area[0] >= part.width || area[1] >= part.height)) {
+      const size = `${Math.round(part.width)}x${Math.round(part.height)}`;
+      throw new Error(`${area.join()} is outside the page as it shows, which is ${size} px; scroll first`);
+    }
+    unpoint();
+    const cutOff = (el) => {
+      const [b, seen] = [boxHere(el), cross(boxHere(el), roomOf(el))];
+      return seen.width < Math.min(b.width, part.width) - 1 || seen.height < Math.min(b.height, part.height) - 1;
+    };
+    if (els.length > 0 && cutOff(els[0])) scrollTo(els[0], { block: 'center', inline: 'nearest', behavior: 'instant' });
+    const spots = area
+      ? [spotAt(cross({ left: part.left + area[0], top: part.top + area[1], width: area[2], height: area[3] }, part))]
+      : els.map(spotOn);
+
+    // Under NyX's own mark: these words never hide what that asks.
+    const host = styled(null, {
+      all: 'initial', display: 'block', position: 'fixed', left: '0', top: '0', width: '0', height: '0', overflow: 'visible',
+      'z-index': '2147483646', 'pointer-events': 'none', 'user-select': 'none', '-webkit-user-select': 'none', direction: 'ltr',
+    });
+    host.setAttribute('aria-hidden', 'true');
+    const layer = styled(host.attachShadow({ mode: 'closed' }), { 'pointer-events': 'none' });
+    const lines = spots.map(() => styled(layer, {
+      position: 'fixed', 'box-sizing': 'border-box', border: `${THICK}px solid ${LINE}`, 'border-radius': '8px',
+      'box-shadow': `0 0 0 ${RING}px ${HALO}, inset 0 0 0 1px ${HALO}`,
+    }));
+    const arrow = appendChild(layer, create(document, SVG, 'svg'));
+    dress(arrow, { position: 'fixed', overflow: 'visible' });
+    const drawn = appendChild(arrow, create(document, SVG, 'path'));
+    const paints = { fill: LINE, stroke: HALO, 'stroke-width': '3', 'stroke-linejoin': 'round', 'paint-order': 'stroke' };
+    for (const [name, value] of Object.entries(paints)) drawn.setAttribute(name, value);
+    const words = styled(layer, {
+      position: 'fixed', 'box-sizing': 'border-box', width: 'max-content', padding: '7px 11px',
+      background: PAPER, color: INK, border: `2px solid ${LINE}`, 'border-radius': '10px', 'box-shadow': `0 0 0 ${RING}px ${HALO}`,
+      font: '500 13px/19px -apple-system, BlinkMacSystemFont, system-ui, sans-serif', 'text-align': 'left',
+      'white-space': 'normal', 'overflow-wrap': 'anywhere',
+    });
+    styled(words, { display: 'inline', 'font-weight': '700', color: '#07687a' }).textContent = 'Agent: ';
+    // Written from right to left they stay behind that all the same.
+    const said = styled(words, { display: 'inline', 'unicode-bidi': 'isolate' });
+    said.setAttribute('dir', 'auto');
+    said.textContent = cut(composed(seenOf(safe(text))).replace(/\s+/g, ' ').trim(), MOST_SAID) || 'look here';
+
+    hosts.add(host);
+    const mine = {
+      n, host, layer, spots, lines, words, arrow, unveils: 0, ends: [], way: null, turn: 0, still: 0, thrown: 0,
+      told: els.length > 0 ? toldOf(els[0]) : null, looked: performance.now(), takes: '', said: '', saidAt: 0,
+    };
+    // A click of the person in it says that they saw it. One that NyX makes
+    // does not: `later` is what is left to do of that. A key that clicks has no
+    // place.
+    const clicked = (event) => {
+      if (!event.isTrusted || later !== null) return;
+      const inside = (b) => event.clientX >= b.left && event.clientX < b.left + b.width && event.clientY >= b.top && event.clientY < b.top + b.height;
+      const placed = event.detail > 0 && event.view === window;
+      const hits = (spot) => (!area && within(under(event), spot.el)) || (placed && inside(cross(spot.box(), spot.room())));
+      if (mine.spots.some((spot) => inPage(spot.el) && hits(spot))) unpoint('clicked');
+    };
+    const move = () => follow();
+    const leave = () => unpoint();
+    addEventListener('scroll', move, { capture: true, passive: true });
+    addEventListener('resize', move, true);
+    addEventListener('pagehide', leave, true);
+    mine.ends.push(hearing(els.map(viewOf).filter(Boolean), ['click'], clicked), () => {
+      removeEventListener('scroll', move, true);
+      removeEventListener('resize', move, true);
+      removeEventListener('pagehide', leave, true);
+    });
+    pointing = mine;
+    lift(mine);
+    const areas = lay();
+    [mine.said, mine.saidAt] = [areas.join(' '), performance.now()];
+    follow();
+    return { names: els.map(nameOf), areas };
+  };
+
+  // Out of sight for a picture of the page, and back.
+  const veil = (on) => {
+    const mine = pointing;
+    if (mine) {
+      clearTimeout(mine.unveils);
+      dress(mine.layer, { visibility: on ? 'hidden' : 'visible' });
+      if (on) mine.unveils = setTimeout(veil, VEILED, false);
+    }
+    return { done: true };
+  };
+
   // --- Answers ----------------------------------------------------------
 
   // Half of a character pair is not valid text and would spoil the JSON.
@@ -3576,6 +3960,9 @@
       roll: answer(roll),
       rolled: answer(rolled),
       stay: answer(stay),
+      point: answer(pointAt),
+      unpoint: answer(() => unpoint()),
+      veil: answer(veil),
     }),
   });
 })();

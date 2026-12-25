@@ -47,6 +47,7 @@ nyx web back | forward | reload
 nyx web scroll [up|down|top|bottom] [N] [REF]   # N screens; REF: that list or box
 nyx web status              # where the page is and who drives it
 nyx web shot FILE.png       # save what the page shows now
+nyx web point REF... "TEXT" # show the person these elements, with TEXT beside the first; --off takes it away
 nyx web batch 'STEP' 'STEP'...  # several of these in one call
 nyx web flow list               # the saved workflows, and what each needs
 ```
@@ -155,6 +156,18 @@ first that does:
 5. `shot --changes FILE` after a step when you had a picture before; `shot REF FILE`
    for one element; `shot --small FILE` for the layout.
 6. `shot FILE`, only when the reduced one is not sharp enough.
+
+### Show the person where
+
+When the person is to do or see something on the page, such as signing in, point at
+it, tell them in the terminal too, and wait:
+`nyx web point e4 "Sign in here"`, then
+`nyx web wait --gone "Sign in" --timeout 180`. On `paused` they took the page over:
+`nyx web wait` until it is back. It does nothing in the page and is in no text or
+picture you get. It goes when they click there or the page goes to another; take it
+away with `nyx web point --off` once it is not true any more. For what has no
+reference: `point --area X,Y,W,H "TEXT"`, in px as for `click --at`. With
+`note  the person does not see it now`, ask them to go to the page's tab.
 
 ## Replies
 

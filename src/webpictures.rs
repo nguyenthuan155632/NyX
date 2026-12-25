@@ -7,7 +7,7 @@
 //! for either engine.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use nyx_sight::coords::{Geometry, Point, Rect, ViewMap};
@@ -111,6 +111,30 @@ impl Given {
 pub enum From {
     Given(Arc<Vec<u8>>),
     Seen(Arc<Image>),
+    /// It was taken for this.
+    Taken(Taken),
+}
+
+/// Where something of NyX's own shows over the page, in the page's pixels from
+/// the top left of the view: no change of the page. Clones share it, so that a
+/// wait under way hears of what moved.
+#[derive(Clone, Debug, Default)]
+pub struct Cover(Arc<Mutex<Vec<Rect<f64>>>>);
+
+impl Cover {
+    pub fn set(&self, areas: Vec<Rect<f64>>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = areas;
+    }
+
+    pub fn areas(&self) -> Vec<Rect<f64>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl PartialEq for Cover {
+    fn eq(&self, other: &Cover) -> bool {
+        self.areas() == other.areas()
+    }
 }
 
 /// A wait for what is in view to change.
@@ -119,6 +143,7 @@ pub struct Wait {
     pub from: Option<From>,
     /// How wide the page shows, in its pixels.
     pub width: f64,
+    pub cover: Cover,
 }
 
 impl Wait {
@@ -130,6 +155,7 @@ impl Wait {
         let from = match &self.from {
             Some(From::Given(png)) => read(png).ok().map(exact),
             Some(From::Seen(image)) => Some((**image).clone()),
+            Some(From::Taken(taken)) => taken.image().ok().map(exact),
             None => None,
         };
         Rest::new(from, self.width, tolerance)

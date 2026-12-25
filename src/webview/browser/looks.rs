@@ -101,6 +101,7 @@ pub(super) fn until_moved(view: usize, tag: u64, wait: &Wait) -> Option<Moved> {
         let began = Instant::now();
         let seen = looks.look(by > 1, |what| take(view, tag, what, by)).ok()?;
         let now = Instant::now();
+        rest.cover(&wait.cover.areas(), now);
         let moved = match seen {
             Seen::Nothing => None,
             Seen::Same => rest.take(now),

@@ -127,11 +127,14 @@ nyx web scroll bottom e7             # scroll a list or a box to its end
 nyx web shot --marks page.png        # the picture with the references on it
 nyx web click --at 300,200           # click a point of the picture
 nyx web click e8 --file logo.png     # click, and give the page this file when it asks
+nyx web point e4 "Sign in here"      # show the person something on the page
+nyx web point --area 300,200,120,40 "This total is wrong"   # the same for a part of the page
+nyx web point --off                  # take that away
 ```
 
 When `open` goes to a pane that holds a page of yours, the program is not
 shown that page. Until a page it may open is there, `read`, `click`, `type`,
-`press`, `shot`, `back`, `forward` and `reload` end with `error  no page is open`, or
+`press`, `shot`, `point`, `back`, `forward` and `reload` end with `error  no page is open`, or
 with why its address did not load, and `status` says that no page is open.
 That page is mostly the one it opened, but it can be yours, when yours loads
 again or goes on by itself on a site the program may open without a question.
@@ -694,6 +697,39 @@ that which is clicked, and you are asked the same as for its reference. The
 reply names it: `ok  “Surface”, clicked e14 “Save”`, or `clicked <canvas> at
 300,200`. The point can be in a frame of the page's own site, but not in one of
 another site.
+
+`point` shows you something on the page, such as where to sign in. Each element it
+names has an outline, and beside the first is an arrow with the words, which begin
+with `Agent:`. It does nothing in the page and asks you nothing:
+
+```
+$ nyx web point e4 "Sign in here"
+ok  “Shop”, pointed at e4 “Email”
+$ nyx web wait --gone "Sign in" --timeout 180
+```
+
+- Up to 20 references go in one command, and up to 200 characters. Without words
+  it says `look here`. `--area X,Y,W,H` is a part of the page: its left, top, width
+  and height, counted as for `click --at`.
+- What is out of view is scrolled to first. After that the outline goes where the
+  element goes. When the page is scrolled further, the arrow stays at the edge and
+  shows the way.
+- Clicks and keys go through it. The focus stays where it is.
+- It stays while the agent goes on, and also when you take the page over. It goes
+  with `point --off`, with the next `point`, when you click in what is outlined, when
+  the first element has left the page or is another thing now, and when the page
+  goes to another. The log under the page tells which it was, and `status` says
+  what is pointed at.
+- No text or picture the agent gets has it, and it is no change for `wait --changed`
+  or `shot --changes`. It is out of sight for a moment while a picture is taken. What
+  changes on the page just under it is told by `wait --changed` only once it has
+  moved or gone.
+- While you have the page, `point` is answered `paused`, as other commands are. What
+  was shown before stays.
+- `note  the person does not see it now` says that the page is in a tab or a pane that
+  is hidden.
+
+A workflow does not keep it.
 
 `open` and `read` give the things on the page references such as `e14`, which
 the other commands take. A command that needs your answer names its prompt,

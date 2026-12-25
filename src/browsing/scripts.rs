@@ -22,6 +22,10 @@ impl Page {
             }
             return self.settle(out, now);
         }
+        if self.pointing.asked(tag) {
+            self.pointed(tag, result, &mut out);
+            return self.settle(out, now);
+        }
         let Some(stage) = self.job.as_ref().map(|job| job.stage) else { return self.settle(out, now) };
         if let Some(job) = self.job.as_mut().filter(|job| job.press == Some(tag) || matches!(stage, Stage::Press(t) | Stage::Fill(t) if t == tag)) {
             job.noted = result.as_deref().ok().and_then(pagescript::parse_note);
