@@ -3512,7 +3512,12 @@
     const part = shownPart();
     const things = [];
     const flat = (b) => [b.left - part.left, b.top - part.top, b.width, b.height];
-    if (mark?.timer) unmark(); // Of a step that is over: no picture has it.
+    // Of a step that is over: no picture has it. Chrome sends what it drew last,
+    // which has it still until the page is drawn again.
+    if (mark?.timer) {
+      unmark();
+      if (real) return handed([['frame']], () => look(next, id, words));
+    }
     if (next !== null) {
       unused = Math.max(unused, next, 1);
       render(root(document), true, MOST_PAGE);

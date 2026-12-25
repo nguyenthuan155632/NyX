@@ -289,6 +289,9 @@ impl Live {
                 wait = wait.min(FITS);
             }
             let frame = capture.latest(wait)?;
+            // Until then nothing newer came. What it takes to go through a
+            // large frame is no time in which the page was still.
+            let looked = Instant::now();
             lock(&self.stats).came = before + capture.stats().received;
             if let Some((_, rest, cover)) = &mut rest {
                 rest.cover(&cover.areas(), Instant::now());
@@ -315,7 +318,7 @@ impl Live {
                     self.put(&image);
                 }
                 if let Some((tag, rest, _)) = &mut rest
-                    && let Some(moved) = rest.push(&image, Instant::now())
+                    && let Some(moved) = rest.push(&image, looked)
                 {
                     self.rests(*tag, moved);
                 }
@@ -325,7 +328,7 @@ impl Live {
             }
             wait = LOOKS;
             if let Some((tag, rest, _)) = &mut rest {
-                if let Some(moved) = rest.take(Instant::now()) {
+                if let Some(moved) = rest.take(looked) {
                     self.rests(*tag, moved);
                 }
                 if let Some(at) = rest.due() {
