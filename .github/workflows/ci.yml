@@ -16,6 +16,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 4
+  RUST_TEST_THREADS: 4
 
 jobs:
   test:
@@ -24,14 +26,42 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      # jq comes with the hosted image today, but nobody promises that.
+      - name: Status scripts
+        run: |
+          command -v jq || brew install jq
+          scripts/test-status-scripts.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test # The WebKit job reads it too.
       - name: Clippy
-        run: cargo clippy --workspace --all-targets
+        run: cargo clippy --locked --workspace --all-targets
       - name: Test
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --locked --workspace --no-fail-fast
+
+  webkit:
+    name: WebKit
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test
+          save-if: false
+      # Without --ignored it does nothing, and without names it also measures
+      # costs and frames. One name that fits is enough for it to pass, so the
+      # step looks for both in what it said.
+      - name: Read and drive pages
+        shell: bash # With pipefail, or tee would hide a failure.
+        run: |
+          cargo test --locked -p nyx --test webkit -- --ignored reads flow | tee "$RUNNER_TEMP/webkit.log"
+          grep '^reads: good' "$RUNNER_TEMP/webkit.log"
+          grep '^flow-.*: good' "$RUNNER_TEMP/webkit.log"
 
   app:
     name: Build NyX.app
