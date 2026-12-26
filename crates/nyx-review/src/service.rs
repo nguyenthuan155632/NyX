@@ -44,6 +44,11 @@ impl Service {
         }
     }
 
+    /// No review was started, or read from a file.
+    pub fn is_empty(&self) -> bool {
+        self.store.is_empty()
+    }
+
     /// The reviews as they are now.
     pub fn reviews(&self) -> Reviews {
         self.store.reviews()

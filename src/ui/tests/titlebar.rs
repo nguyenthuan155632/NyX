@@ -182,6 +182,59 @@ fn the_words_of_the_chips_go_before_the_chips() {
     assert!(seen.contains(&(4, 4)) && seen.contains(&(0, 4)), "{seen:?}");
 }
 
+/// The Review chip is there while the repository has reviews, left of the
+/// other chips. It comes without moving a tab or a button: in a narrow
+/// window one of the last three chips goes for it.
+#[test]
+fn the_review_chip_moves_nothing() {
+    let (t, status) = (tabs(3), StatusInfo::default());
+    let kept = [Hit::MenuButton, Hit::GlassButton, Hit::SplitButton, Hit::WatermarkButton, Hit::FinderButton];
+    let others = [Hit::HistoryButton, Hit::GitButton, Hit::WebButton];
+    let mut seen = std::collections::BTreeSet::new();
+    for w in (400..3200).step_by(4) {
+        let mut st = state(w as f32, 1200.0, &t, &status);
+        let without = build(&st, &mut Fake);
+        assert!(without.hits.iter().all(|(_, h)| *h != Hit::ReviewButton));
+        st.review = Some(12);
+        let with = build(&st, &mut Fake);
+        let at = |l: &Layout, hit| l.hits.iter().find(|(_, h)| *h == hit).map(|(r, _)| *r);
+        for i in 0..3 {
+            assert_eq!(at(&with, Hit::Tab(i)), at(&without, Hit::Tab(i)), "{w}: tab {i}");
+        }
+        for hit in kept {
+            assert_eq!(at(&with, hit), at(&without, hit), "{w}: {hit:?}");
+        }
+        let gone = others.iter().filter(|&&h| at(&with, h) != at(&without, h)).count();
+        let chip = at(&with, Hit::ReviewButton);
+        assert!(gone == 0 || chip.is_some(), "{w}: {gone} chips went for nothing");
+        if let Some(r) = chip {
+            let next = others.iter().chain(&kept).filter_map(|&h| at(&with, h)).map(|r| r.x).fold(f32::MAX, f32::min);
+            assert!(r.x + r.w <= next && r.x > 0.0, "{w}");
+            let texts: Vec<&str> = labels(&with.under).iter().map(|l| l.text.as_str()).collect();
+            assert!(texts.windows(2).any(|t| t == ["Review", "12"]), "{w}: {texts:?}");
+        }
+        seen.insert((chip.is_some(), gone));
+    }
+    assert!(seen.contains(&(true, 0)) && seen.contains(&(true, 1)), "{seen:?}");
+    // A review with nothing found yet has no number, and the chip is lit
+    // while the panel is on the reviews.
+    let mut st = state(3200.0, 1200.0, &t, &status);
+    st.review = Some(0);
+    let fill = |st: &UiState| {
+        let l = build(st, &mut Fake);
+        assert!(labels(&l.under).iter().any(|l| l.text == "Review") && labels(&l.under).iter().all(|l| l.text != "0"));
+        let r = rect_of(&l, Hit::ReviewButton);
+        l.under.iter().find_map(|p| if let Prim::Quad(q) = p && q.rect == r { Some(q.fill) } else { None }).unwrap()
+    };
+    let v = git::GitView { width: 1280.0, docked: 1280.0, ..git::GitView::default() };
+    let on = git::GitView { section: crate::gitpanel::Section::Review, ..v.clone() };
+    assert_eq!(fill(&st), white(0.08));
+    st.git = Some(&v);
+    assert_eq!(fill(&st), white(0.08), "on another section");
+    st.git = Some(&on);
+    assert_eq!(fill(&st), mint(0.16));
+}
+
 /// A folded group does not hide the ⇧⌘H chip: one session active and
 /// six files folded into their chip leave room for it.
 #[test]

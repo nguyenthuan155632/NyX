@@ -215,6 +215,7 @@ impl App {
                     git.set_mono(mono);
                     git.set_ui_advance(ui_advance);
                     git.set_ui_advances(ui_advances.clone());
+                    git.show_reviews(&self.reviews.reviews(), None);
                     gitpanel::Watched::new(git)
                 },
                 sidebar: sidebar::Sidebar::new({

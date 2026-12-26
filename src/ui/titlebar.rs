@@ -1,6 +1,8 @@
 //! The title bar: its chips, buttons and icons, the field of a tab being
 //! renamed, and the watermark.
 
+use std::borrow::Cow;
+
 use super::*;
 
 /// Draws the title bar; returns the first tab shown.
@@ -50,7 +52,7 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let whole = tabs.plan(ui, room(&buttons));
     let base = tabs.plan(ui, room(&row(&plain)[..5]));
     let words = buttons.iter().all(fits) && whole.same(&base) && !whole.crowded(st.tabs.len(), s);
-    let (chips, buttons) = if words { (worded, buttons) } else { (plain, row(&plain)) };
+    let (chips, buttons) = if words { (&worded, buttons) } else { (&plain, row(&plain)) };
     let mut shown = buttons.iter().take_while(|r| fits(r)).count();
     let mut plan = tabs.plan(ui, room(&buttons[..shown]));
     // The last three chips never take room from the tabs: they show only in
@@ -63,7 +65,22 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
         shown -= 1;
         plan = tabs.plan(ui, room(&buttons[..shown]));
     }
-    for chip in chips.iter().take(shown.saturating_sub(4)).rev() {
+    // The Review chip comes and goes with the reviews, so nothing moves for
+    // it: it is left of the others, in room the tabs leave. Without that one
+    // of the last three goes for it, as it tells of something new.
+    let mut review = None;
+    if let Some(found) = st.review {
+        let lit = st.git.is_some_and(|g| g.section == crate::gitpanel::Section::Review);
+        for keep in (shown.min(5)..=shown).rev().filter(|&k| k > 0) {
+            let chip = Chip::review(ui, buttons[keep - 1], found, lit);
+            let beside = tabs.plan(ui, room(&[chip.rect]));
+            if fits(&chip.rect) && beside.same(&plan) {
+                (review, shown, plan) = (Some(chip), keep, beside);
+                break;
+            }
+        }
+    }
+    for chip in chips.iter().take(shown.saturating_sub(4)).chain(&review).rev() {
         chip.draw(ui);
     }
     if shown >= 4 {
@@ -90,12 +107,12 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
 }
 
 /// A chip of the title bar: a word, while there is room for it, and keys.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Chip {
     rect: Rect,
     /// "" when it shows only the keys.
     word: &'static str,
-    keys: &'static str,
+    keys: Cow<'static, str>,
     /// Where the keys start, from the chip's left edge.
     keys_x: f32,
     hit: Hit,
@@ -106,10 +123,21 @@ struct Chip {
 impl Chip {
     /// Left of `next`.
     fn new(ui: &mut Ui, next: Rect, action: Action, hit: Hit, lit: Option<bool>, words: bool) -> Chip {
-        let (s, keys) = (ui.s, keys(action));
         let word = if words { chip_word(action) } else { "" };
+        Chip::of(ui, next, (word, keys(action).into()), hit, lit)
+    }
+
+    /// The one of the reviews: how many findings they have, for its keys.
+    fn review(ui: &mut Ui, next: Rect, found: usize, lit: bool) -> Chip {
+        let count = if found == 0 { String::new() } else { found.to_string() };
+        Chip::of(ui, next, ("Review", count.into()), Hit::ReviewButton, Some(lit))
+    }
+
+    fn of(ui: &mut Ui, next: Rect, (word, keys): (&'static str, Cow<'static, str>), hit: Hit, lit: Option<bool>) -> Chip {
+        let s = ui.s;
         let keys_x = if word.is_empty() { 10.0 * s } else { 16.0 * s + ui.width(word, Font::UiMedium, CHIP_SIZE * s) };
-        let w = keys_x + ui.width(keys, Font::UiMedium, CHIP_SIZE * s) + 10.0 * s;
+        let after = if keys.is_empty() { 4.0 * s } else { ui.width(&keys, Font::UiMedium, CHIP_SIZE * s) + 10.0 * s };
+        let w = keys_x + after;
         Chip { rect: Rect::new(next.x - 6.0 * s - w, next.y, w, next.h), word, keys, keys_x, hit, lit }
     }
 
@@ -124,11 +152,13 @@ impl Chip {
         let cy = r.y + r.h / 2.0;
         quad(&mut ui.under, r, 8.0 * s, fill);
         // Alone, the keys are what the chip says.
-        let keys = if self.word.is_empty() { color } else { keys };
+        let keys_color = if self.word.is_empty() { color } else { keys };
         if !self.word.is_empty() {
             label(&mut ui.under, r.x + 10.0 * s, cy, self.word, (Font::UiMedium, CHIP_SIZE * s, color), None);
         }
-        label(&mut ui.under, r.x + self.keys_x, cy, self.keys, (Font::UiMedium, CHIP_SIZE * s, keys), None);
+        if !self.keys.is_empty() {
+            label(&mut ui.under, r.x + self.keys_x, cy, self.keys.as_ref(), (Font::UiMedium, CHIP_SIZE * s, keys_color), None);
+        }
         ui.hits.push((r, self.hit));
     }
 }

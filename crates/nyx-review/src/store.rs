@@ -157,6 +157,10 @@ impl Store {
         self.reviews.iter().find(|r| r.id == *id).ok_or_else(|| Refusal::NoReview(id.clone()))
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.reviews.is_empty()
+    }
+
     /// All of them.
     pub fn reviews(&self) -> Reviews {
         self.reviews.iter().cloned().collect()

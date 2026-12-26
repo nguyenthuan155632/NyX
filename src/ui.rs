@@ -248,6 +248,9 @@ pub struct UiState<'a> {
     pub sidebar: Option<&'a SidebarView>,
     /// The Git panel on the right, when shown.
     pub git: Option<&'a GitView>,
+    /// How many findings the reviews of the focused pane's repository have;
+    /// `None` with no review, and no chip.
+    pub review: Option<usize>,
     /// Element under the mouse, for hover highlights.
     pub hover: Hit,
     /// First tab shown when there are more tabs than fit, counted in the
@@ -338,6 +341,9 @@ pub enum Hit {
     PreviewChip(usize),
     /// The "Git ⇧⌘G" chip: shows or hides the Git panel.
     GitButton,
+    /// The "Review 2" chip, while the repository has reviews: shows them in
+    /// the Git panel, or hides it.
+    ReviewButton,
     /// The "Web ⇧⌘L" chip: shows or hides the web pages of the tab.
     WebButton,
     /// Opens the menu of commands.

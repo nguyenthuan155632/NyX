@@ -40,6 +40,7 @@ impl Panel {
                 self.field = None;
                 self.dialog = None;
                 self.last_click = None;
+                self.env.reviews = self.reviews_here();
                 self.env.github.forget();
                 for s in &mut self.screens {
                     s.forget();
@@ -185,7 +186,7 @@ impl Panel {
 
     /// Run the jobs a test's panel has waiting, and take their answers.
     #[cfg(test)]
-    pub(super) fn run_jobs(&mut self) -> usize {
+    pub(crate) fn run_jobs(&mut self) -> usize {
         let mut n = 0;
         loop {
             let answers = self.manual.run_all();

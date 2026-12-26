@@ -63,7 +63,7 @@ impl App {
 
     /// The panel gets the keys: the sidebar lets go of them, and what was
     /// being composed in the pane goes.
-    fn git_takes_keys(&mut self, wid: WindowId) {
+    pub(super) fn git_takes_keys(&mut self, wid: WindowId) {
         if self.windows.get(&wid).is_some_and(|w| w.git.keys()) {
             return;
         }
@@ -187,8 +187,9 @@ impl App {
             win.sidebar.follow(cwd.as_deref());
             win.sidebar.set_git(files.as_ref(), git_cwd.as_deref());
         }
-        // The Git panel follows the same pane, to its repository.
-        if win.git.open {
+        // The Git panel follows the same pane, to its repository; hidden, for
+        // the reviews of it that the title bar tells of.
+        if win.git.open || !self.reviews.is_empty() {
             win.git.follow(cwd.as_deref(), branch.as_deref());
         }
         // Another root is shown: the field named an entry of the last one.

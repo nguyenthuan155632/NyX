@@ -10,15 +10,19 @@
 //! drawn. `layout` does that once per diff and width (screens keep it,
 //! see `gitpanel::diffpane`); `DiffLayout::view` picks the rows in view.
 //!
+//! Some lines can be marked (what a finding of a local review is about):
+//! which, comes from outside, as a place in this very diff.
+//!
 //! This is the unified view of whole diffs. A pull request's review lays
 //! one file out unified or split, with its threads, in `split`.
 
 use std::ops::Range;
 
 use nyx_git::{Diff, FileDiff, FileStatus, LineKind};
+use nyx_review::DiffPlace;
 use unicode_width::UnicodeWidthChar;
 
-use super::widgets::{self, BLUE, BORDER, DANGER, DIM_RAISED, MINT, SURFACE_2, TEXT, WINDOW, quad, text};
+use super::widgets::{self, AMBER, BLUE, BORDER, DANGER, DIM_RAISED, MINT, SURFACE_2, TEXT, WINDOW, quad, text};
 use super::{CardPart, Span, Status, Tone};
 use crate::scene::{Font, Prim, Rect, Rgba, rgb};
 use crate::ui::Ui;
@@ -45,6 +49,10 @@ pub const ADDED_WORD: Rgba = rgb(0x28573F, 1.0);
 pub const REMOVED: Rgba = rgb(0x3D2429, 1.0);
 pub const REMOVED_WORD: Rgba = rgb(0x5E2F37, 1.0);
 pub const HUNK: Rgba = rgb(0x1D2433, 1.0);
+/// Over the lines a finding is about, with a bar at their left: thin enough
+/// that what is added or removed still shows under it.
+pub const MARKED: Rgba = rgb(0xF0C674, 0.12);
+const MARK_BAR: f32 = 3.0;
 
 /// Where a line's text starts in its box, from the box's left edge.
 pub fn text_x() -> f32 {
@@ -307,9 +315,29 @@ impl DiffLayout {
         }
     }
 
+    /// Whether row `i` is of a line of `place`.
+    fn marked(&self, i: usize, diff: &Diff, place: &DiffPlace) -> bool {
+        let row = &self.rows[i];
+        let Part::Line { hunk, line, .. } = row.part else {
+            return false;
+        };
+        (row.file, hunk) == (place.file, place.hunk)
+            && place.lines.contains(&line)
+            && diff.files.get(row.file).and_then(|f| f.hunks.get(hunk)?.lines.get(line)).is_some_and(|l| place.has(l))
+    }
+
+    /// From the top of the first line of `place` to the end of its last, in
+    /// points from the diff's top.
+    pub fn span(&self, diff: &Diff, place: &DiffPlace) -> Option<(f32, f32)> {
+        let mut rows = (0..self.rows.len()).filter(|&i| self.marked(i, diff, place));
+        let first = rows.next()?;
+        let last = rows.next_back().unwrap_or(first);
+        Some((self.tops[first], self.tops[last] + self.rows[last].part.height()))
+    }
+
     /// What to draw of `diff` (the one laid out) in a view of `room`
-    /// points scrolled to `top`.
-    pub fn view(&self, diff: &Diff, top: f32, room: f32) -> DiffView {
+    /// points scrolled to `top`, the lines of `mark` marked.
+    pub fn view(&self, diff: &Diff, top: f32, room: f32, mark: Option<&DiffPlace>) -> DiffView {
         let top = self.clamp(top, room);
         let mut rows = Vec::new();
         for i in self.visible(top, room) {
@@ -337,7 +365,8 @@ impl DiffLayout {
                     DiffRowKind::Line { kind, old, new, first: *first, text, marks }
                 }
             };
-            rows.push(DiffRowView { y: self.tops[i] - top, h: row.part.height(), card: self.card(i), kind });
+            let marked = mark.is_some_and(|m| self.marked(i, diff, m));
+            rows.push(DiffRowView { y: self.tops[i] - top, h: row.part.height(), card: self.card(i), marked, kind });
         }
         DiffView { rows, top, total: self.total, button: None }
     }
@@ -384,6 +413,8 @@ pub struct DiffRowView {
     pub h: f32,
     /// The part of its file's box.
     pub card: CardPart,
+    /// It is of the lines pointed at (a finding's).
+    pub marked: bool,
     pub kind: DiffRowKind,
 }
 
@@ -475,6 +506,10 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, area: Rect, v: &Diff
                     let x0 = tx + a as f32 * adv;
                     let w = ((b - a) as f32 * adv).min((r.x + r.w - x0).max(0.0));
                     quad(out, Rect::new(x0, r.y + 1.0 * s, w, r.h - 2.0 * s), 2.0 * s, word);
+                }
+                if row.marked {
+                    quad(out, Rect::new(inner.x, r.y, inner.w, r.h - bottom), 0.0, MARKED);
+                    quad(out, Rect::new(inner.x, r.y, MARK_BAR * s, r.h - bottom), 0.0, AMBER);
                 }
                 if *first {
                     let num = |ui: &mut Ui, out: &mut Vec<Prim>, n: Option<u32>, right: f32| {
@@ -605,7 +640,7 @@ new mode 100755
         assert_eq!(l.clamp(-5.0, 60.0), 0.0);
         assert_eq!(l.clamp(1e9, 60.0), l.total - 60.0);
         assert_eq!(l.clamp(30.0, 1e9), 0.0, "a diff shorter than the view does not scroll");
-        let v = l.view(&d, 10.0, 70.0);
+        let v = l.view(&d, 10.0, 70.0, None);
         assert_eq!(v.rows.len(), 2);
         assert_eq!(v.rows[0].y, FILE_H - 10.0);
         assert!(v.rows.iter().all(|r| r.y >= 0.0 && r.y + r.h <= 70.0));
@@ -615,7 +650,7 @@ new mode 100755
     fn the_view_carries_numbers_signs_and_marks() {
         let d = parse(TWO);
         let l = layout(&d, 200);
-        let v = l.view(&d, 0.0, 200.0);
+        let v = l.view(&d, 0.0, 200.0, None);
         let lines: Vec<&DiffRowKind> = v.rows.iter().map(|r| &r.kind).filter(|k| matches!(k, DiffRowKind::Line { .. })).collect();
         let DiffRowKind::Line { kind, old, new, marks, text, .. } = lines[0] else { unreachable!() };
         assert_eq!((*kind, *old, *new, text.as_str()), (Kind::Removed, Some(1), None, "old line that is quite long indeed"));
@@ -627,7 +662,7 @@ new mode 100755
         assert_eq!((path.last().unwrap().text.as_str(), *added, *removed), ("a.rs", 1, 1));
         // Numbers only on a line's first piece.
         let narrow = layout(&d, 20);
-        let v = narrow.view(&d, 0.0, 400.0);
+        let v = narrow.view(&d, 0.0, 400.0, None);
         let pieces: Vec<_> = v.rows.iter().filter_map(|r| if let DiffRowKind::Line { first, old, .. } = &r.kind { Some((*first, *old)) } else { None }).collect();
         assert_eq!(&pieces[..2], &[(true, Some(1)), (false, None)]);
     }
@@ -649,6 +684,27 @@ new mode 100755
         assert!(l.rows.iter().any(|r| r.part == Part::Note(Note::Cut)));
     }
 
+    /// Of a marked range only the lines of its side are marked, every piece
+    /// of a wrapped one, and its span is where they are.
+    #[test]
+    fn a_marked_range_is_its_own_lines_only() {
+        let d = parse(TWO);
+        // The second line of the new side: after the removed one.
+        let (place, _) = nyx_review::anchor::find(&d, "a.rs", nyx_review::Side::New, (1, 1)).unwrap();
+        for cols in [200, 12] {
+            let l = layout(&d, cols);
+            let v = l.view(&d, 0.0, 2_000.0, Some(&place));
+            let marked: Vec<&DiffRowView> = v.rows.iter().filter(|r| r.marked).collect();
+            assert!(!marked.is_empty() && marked.iter().all(|r| matches!(r.kind, DiffRowKind::Line { kind: Kind::Added, .. })), "{cols}: {marked:?}");
+            let (from, to) = l.span(&d, &place).unwrap();
+            assert_eq!((from, to), (marked[0].y, marked.last().unwrap().y + LINE_H), "{cols}");
+        }
+        let l = layout(&d, 200);
+        assert!(l.view(&d, 0.0, 2_000.0, None).rows.iter().all(|r| !r.marked));
+        let elsewhere = DiffPlace { file: 1, ..place };
+        assert_eq!(l.span(&d, &elsewhere), None);
+    }
+
     /// 20,000 lines lay out once; picking the rows in view is a search,
     /// not a walk over them.
     #[test]
@@ -660,7 +716,7 @@ new mode 100755
         let d = parse(&t);
         let l = layout(&d, 80);
         assert!(l.rows.len() > 20_000);
-        let v = l.view(&d, l.total / 2.0, 600.0);
+        let v = l.view(&d, l.total / 2.0, 600.0, None);
         assert!(!v.rows.is_empty() && v.rows.len() <= 30);
         assert_eq!(columns(640.0 - 56.0 - 28.0, 0.6), ((556.0 - text_x() - TEXT_PAD - 1.0) / 7.5) as usize);
     }

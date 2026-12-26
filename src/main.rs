@@ -367,6 +367,8 @@ struct ChromeKey {
     /// The Git panel, while it shows (`git_key`): its view is built only
     /// when the layout is.
     git: Option<GitKey>,
+    /// The findings of the reviews of its repository, when it has any.
+    review: Option<usize>,
     hover: Hit,
     tab_scroll: usize,
     reveal_active: bool,

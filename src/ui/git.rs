@@ -10,6 +10,7 @@ pub mod branchrow;
 pub mod cards;
 pub mod commits;
 pub mod diff;
+pub mod finding;
 pub mod graph;
 pub mod popover;
 pub mod pr;
@@ -270,6 +271,8 @@ pub enum RowView {
     Branch(branchrow::Line),
     /// A line of the Pull requests list, or of "Needs your attention".
     Pr(pr::Line),
+    /// A line of the Review list: a review, one of its findings.
+    Finding(finding::Line),
 }
 
 impl RowView {
@@ -282,6 +285,7 @@ impl RowView {
             RowView::InCard { row, .. } => row.height(),
             RowView::Branch(l) => l.height(),
             RowView::Pr(l) => l.height(),
+            RowView::Finding(l) => l.height(),
         }
     }
 
@@ -293,6 +297,7 @@ impl RowView {
             RowView::InCard { row, .. } => row.selectable(),
             RowView::Branch(l) => l.selectable(),
             RowView::Pr(l) => l.selectable(),
+            RowView::Finding(l) => l.selectable(),
         }
     }
 
@@ -397,6 +402,8 @@ pub enum Body {
     Commits(Box<commits::CommitsView>),
     /// A pull request's review, over the whole body (see `review`).
     Review(Box<review::ReviewView>),
+    /// A finding of a local review, over the lines it is about.
+    Finding(Box<finding::FindingView>),
 }
 
 /// Rows of a long list, made only around what shows.
@@ -980,6 +987,7 @@ fn body(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
         Body::Pull(p) => pr::draw_pull(ui, out, list, p),
         Body::Commits(c) => commits::draw(ui, out, list, v, c),
         Body::Review(r) => review::draw(ui, out, a.body, r, a.body.w / s + RAIL_W),
+        Body::Finding(f) => finding::draw(ui, out, list, f),
     }
     if let Some(note) = &sv.footnote
         && a.footnote.h > 0.0
@@ -1057,11 +1065,12 @@ fn draw_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &RowView, sel: bool,
             // Selection and hover inside the card are on its colour; a
             // one-line row draws a selection over its hover itself, and
             // shows its button under the pointer either way.
-            let hov = if matches!(**row, RowView::One(_)) { hov } else { hov && !sel };
+            let hov = if matches!(**row, RowView::One(_) | RowView::Finding(_)) { hov } else { hov && !sel };
             return draw_row(ui, out, inner, row, sel, hov);
         }
         RowView::Branch(l) => return branchrow::draw(ui, out, r, l, sel, hov),
         RowView::Pr(l) => pr::draw_line(ui, out, r, l, sel, hov),
+        RowView::Finding(l) => return finding::draw_line(ui, out, r, l, sel, hov),
     }
     None
 }
@@ -1197,6 +1206,7 @@ mod tests {
             reveal_active: true,
             recent: Default::default(),
             web: Some(false),
+            review: None,
             popup: None,
             tip: None,
         }

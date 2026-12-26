@@ -1,8 +1,9 @@
 //! The Git panel (⇧⌘G): a panel docked on the right of the window, under
 //! the title bar and above the status bar, for the repository of the
 //! focused pane. A rail on its left picks the section (Overview, Pull
-//! requests, Commits, Branches); the rest shows that section's list, or an
-//! item opened from it, one at a time (↩ pushes, Esc goes back).
+//! requests, Commits, Branches, Review); the rest shows that section's
+//! list, or an item opened from it, one at a time (↩ pushes, Esc goes
+//! back).
 //!
 //! This module holds the panel's state and decides where every key goes;
 //! `ui::git` draws it from the `GitView` made here. What a section shows
@@ -19,6 +20,7 @@
 //! with files changed, after anything the panel did, and on `r`. Nothing
 //! runs while it is hidden.
 
+mod arrivals;
 pub mod branches;
 #[cfg(test)]
 mod click_tests;
@@ -28,6 +30,7 @@ pub mod commits;
 pub mod create;
 pub mod dialog;
 pub mod diffpane;
+pub mod findings;
 pub mod github;
 mod input;
 pub mod list;
@@ -81,10 +84,12 @@ pub enum Section {
     PullRequests,
     Commits,
     Branches,
+    /// What agents found (`nyx review`).
+    Review,
 }
 
 impl Section {
-    pub const ALL: [Section; 4] = [Section::Overview, Section::PullRequests, Section::Commits, Section::Branches];
+    pub const ALL: [Section; 5] = [Section::Overview, Section::PullRequests, Section::Commits, Section::Branches, Section::Review];
 
     pub fn index(self) -> usize {
         self as usize
@@ -97,6 +102,7 @@ impl Section {
             Section::PullRequests => "p",
             Section::Commits => "c",
             Section::Branches => "b",
+            Section::Review => "r",
         }
     }
 
@@ -110,6 +116,7 @@ impl Section {
             Section::PullRequests => "Pull requests",
             Section::Commits => "Commits",
             Section::Branches => "Branches",
+            Section::Review => "Review",
         }
     }
 
@@ -119,6 +126,7 @@ impl Section {
             Section::PullRequests => Icon::PullRequest,
             Section::Commits => Icon::Commit,
             Section::Branches => Icon::Branch,
+            Section::Review => Icon::Search,
         }
     }
 }
@@ -192,6 +200,10 @@ struct Env {
     /// The pointer's distance from the panel's right edge while the wheel
     /// turns.
     wheel: Option<f32>,
+    /// The reviews of the repository, the newest first (`arrivals`).
+    reviews: Vec<Arc<nyx_review::Review>>,
+    /// The screen called shows: the panel is open, on its section.
+    here: bool,
 }
 
 /// The `Ctx` of a screen call, from the panel's parts.
@@ -211,6 +223,8 @@ fn ctx<'a>(env: &'a Env, filter: &'a str, narrow: bool, list: &ListState, size: 
         github: &env.github,
         shift: env.shift,
         wheel: env.wheel,
+        reviews: &env.reviews,
+        here: env.here,
     }
 }
 
@@ -255,9 +269,9 @@ pub struct Panel {
     /// The panel has the keys, not the panes.
     pub focused: bool,
     section: Section,
-    stacks: [Stack; 4],
+    stacks: [Stack; 5],
     screens: Vec<Box<dyn Screen>>,
-    filters: [Input; 4],
+    filters: [Input; 5],
     /// The filter of the page shown when the page has its own
     /// (`Screen::own_filter`); emptied when another page shows.
     page_filter: Input,
@@ -276,6 +290,8 @@ pub struct Panel {
     /// it confirms nothing.
     repeating: bool,
     env: Env,
+    /// The reviews of every repository, as the app has them.
+    reviews: nyx_review::Reviews,
     hub: Hub,
     /// When the header's "fetched … ago" next says something else.
     tick_at: Option<Instant>,
@@ -352,6 +368,7 @@ impl Panel {
                 Section::Branches => Box::new(branches::Branches::default()) as Box<dyn Screen>,
                 Section::Commits => Box::new(commits::Commits::default()) as Box<dyn Screen>,
                 Section::PullRequests => Box::new(pulls::Pulls::default()) as Box<dyn Screen>,
+                Section::Review => Box::new(findings::Findings::default()) as Box<dyn Screen>,
             })
             .collect();
         Panel {
@@ -370,7 +387,8 @@ impl Panel {
             dialog: None,
             dialog_section: Section::Overview,
             repeating: false,
-            env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default(), shift: false, wheel: None },
+            env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default(), shift: false, wheel: None, reviews: Vec::new(), here: false },
+            reviews: nyx_review::Reviews::default(),
             hub,
             tick_at: None,
             #[cfg(test)]
@@ -633,6 +651,12 @@ impl Watched {
             self.panel.follow(dir, branch);
             self.rev = self.rev.wrapping_add(1);
         }
+    }
+
+    /// `Panel::show_reviews`: a change when they are of this repository.
+    pub fn show_reviews(&mut self, all: &nyx_review::Reviews, change: Option<&nyx_review::Change>) {
+        let any = self.panel.show_reviews(all, change);
+        self.touch_if(any);
     }
 
     /// `Panel::poll`: a change when answers came.

@@ -389,6 +389,7 @@ impl App {
                 win.sidebar.view(rows, current, w)
             }),
             git: git_key(&win.git, SystemTime::now()),
+            review: win.git.findings(),
             hover: win.hover,
             tab_scroll: win.tab_scroll[active_kind.index()],
             reveal_active: win.reveal_active,
@@ -550,6 +551,7 @@ impl App {
             watermark: key.watermark,
             sidebar: key.sidebar.as_ref(),
             git: git.as_ref(),
+            review: key.review,
             hover: key.hover,
             tab_scroll: key.tab_scroll,
             reveal_active: key.reveal_active,

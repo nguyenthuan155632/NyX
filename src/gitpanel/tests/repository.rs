@@ -27,6 +27,8 @@ fn placeholders_wait_or_say_not_a_repository() {
     std::fs::create_dir_all(dir.join(".git")).unwrap();
     p.roots.clear();
     p.env.repo.dir = None;
+    // The reviews are in memory: they alone have nothing to wait for.
+    p.go(Section::Branches);
     p.follow(Some(&dir.join("")), Some("main"));
     let v = p.view(1.0);
     assert!(matches!(v.screen.body, Body::Loading { .. }));

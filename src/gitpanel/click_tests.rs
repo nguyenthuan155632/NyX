@@ -49,6 +49,7 @@ fn layout_with(p: &Panel, hover: Hit) -> Layout {
         reveal_active: true,
         recent: Default::default(),
         web: Some(false),
+        review: None,
         popup: None,
         tip: None,
     };
@@ -238,6 +239,43 @@ fn commits_and_branches_controls_take_their_clicks() {
         audit(&format!("Branches at {width} pt"), &|| on_disk(&work, window, Section::Branches), &[]);
     }
     let _ = std::fs::remove_dir_all(top);
+}
+
+/// The Review section: Show, under the pointer, opens its own row and not
+/// the one selected; the page's buttons act.
+#[test]
+fn review_controls_take_their_clicks() {
+    use super::findings::{ACT_SHOW, tests::World};
+    let mut w = World::new("clicks");
+    let (review, _) = w.start("Checkout");
+    w.add(&review, "price", (12, 12));
+    w.add_with(&review, "submit", (200, 201), 1, &"It was sent twice.\n\n".repeat(40));
+    w.add(&review, "last", (201, 201));
+    for (window, width) in WINDOWS {
+        let what = format!("Review at {width} pt");
+        assert_reachable(&layout(&w.panel(window)), &what);
+        let opened = || {
+            let mut p = w.panel(window);
+            let row = p.view(SCALE).selected.expect("the first finding") + 1;
+            let l = layout_with(&p, Hit::GitRow(row));
+            let show = Hit::GitRowAction(row, ACT_SHOW);
+            let (x, y) = centre(rect_of(&l, show).unwrap_or_else(|| panic!("{what}: no Show")));
+            assert_eq!(l.hit(x, y), show, "{what}");
+            p.press(show, Instant::now());
+            assert_eq!(p.stacks[Section::Review.index()].top().page, Page::Detail(format!("{review}/submit")), "{what}");
+            p.run_jobs();
+            p
+        };
+        let seen = audit(&format!("a finding at {width} pt"), &opened, &[]);
+        for b in ["Review", "Whole text"] {
+            assert!(seen.iter().any(|s| s.contains(b)), "{what}: no {b} in {seen:?}");
+        }
+        let mut p = opened();
+        click_named(&mut p, "Whole text");
+        click_named(&mut p, "Show diff");
+        click_named(&mut p, "Review");
+        assert_eq!(p.stacks[Section::Review.index()].top().page, Page::List, "{what}");
+    }
 }
 
 /// The rail, `?`, the expand button and the fields, on every section.

@@ -23,6 +23,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use nyx_git::Diff;
+use nyx_review::DiffPlace;
 
 use super::{Key, Mods};
 use crate::ui::git::diff::{self, DiffLayout, LINE_H};
@@ -35,6 +36,8 @@ pub struct DiffPane {
     layout: RefCell<Option<Rc<DiffLayout>>>,
     /// Scrolled this far, in points.
     pub top: f32,
+    /// The lines marked in `diff`, and nowhere else.
+    mark: Option<DiffPlace>,
 }
 
 impl DiffPane {
@@ -48,7 +51,28 @@ impl DiffPane {
         if !Arc::ptr_eq(&self.diff, &diff) && *self.diff != *diff {
             self.diff = diff;
             self.layout.replace(None);
+            self.mark = None;
         }
+    }
+
+    /// Show `diff` with the lines of `mark` marked. With `reveal` it is
+    /// scrolled to them, a little of what is above them in view; else they
+    /// stay where they were on screen, as the ones marked before.
+    pub fn show_marked(&mut self, diff: Arc<Diff>, mark: DiffPlace, reveal: bool, (width, room, mono): (f32, f32, f32)) {
+        let span = |p: &DiffPane, m: &DiffPlace| p.layout(width, mono).span(&p.diff, m);
+        let before = self.mark.as_ref().filter(|_| !reveal).and_then(|m| span(self, m));
+        self.set(diff);
+        if let Some((from, to)) = span(self, &mark) {
+            self.top = match before {
+                Some((was, _)) => self.top + from - was,
+                // Lines that leave no room for a quarter of the view above
+                // them have a line there.
+                None if to - from > room * 0.75 => from - LINE_H,
+                None => from - room / 4.0,
+            };
+            self.top = self.layout(width, mono).clamp(self.top, room);
+        }
+        self.mark = Some(mark);
     }
 
     /// The diff has no file in it, and nothing was cut: nothing changed.
@@ -73,7 +97,7 @@ impl DiffPane {
 
     /// What to draw in a view `width` × `room` points.
     pub fn view(&self, width: f32, room: f32, mono: f32) -> DiffView {
-        self.layout(width, mono).view(&self.diff, self.top, room)
+        self.layout(width, mono).view(&self.diff, self.top, room, self.mark.as_ref())
     }
 
     /// Scroll by `points` (down when positive), within the diff.
@@ -126,6 +150,32 @@ mod tests {
             t.push_str(&format!("+line {i}\n"));
         }
         Arc::new(parse_diff(t.as_bytes(), DiffLimits::default()))
+    }
+
+    /// Marked lines come into view with something above them, and stay
+    /// where they are on screen when the diff changes over them.
+    #[test]
+    fn marked_lines_are_revealed_once() {
+        let at = |d: &Diff, n: u32| nyx_review::anchor::find(d, "f", nyx_review::Side::New, (n, n + 1)).unwrap().0;
+        let (w, room) = (500.0, 400.0);
+        let marked = |p: &DiffPane| p.view(w, room, 0.6).rows.iter().filter(|r| r.marked).map(|r| r.y).collect::<Vec<_>>();
+        let mut p = DiffPane::default();
+        let d = long(200);
+        let place = at(&d, 100);
+        p.show_marked(Arc::clone(&d), place, true, (w, room, 0.6));
+        assert_eq!(marked(&p), [100.0, 100.0 + LINE_H]);
+        // Scrolled on by hand, then the lines are ten further down.
+        p.scroll(40.0, w, room, 0.6);
+        p.show_marked(long(210), at(&d, 110), false, (w, room, 0.6));
+        assert_eq!(marked(&p), [60.0, 60.0 + LINE_H]);
+        // The first and the last lines: as far as the diff goes.
+        p.show_marked(long(200), at(&d, 1), true, (w, room, 0.6));
+        assert_eq!((p.top, marked(&p).len()), (0.0, 2));
+        p.show_marked(long(200), at(&d, 199), true, (w, room, 0.6));
+        assert_eq!((p.top, marked(&p).len()), (p.layout(w, 0.6).most(room), 2));
+        // Another diff has none of its own.
+        p.set(long(20));
+        assert!(marked(&p).is_empty());
     }
 
     /// The layout is made once per width, not on every view.

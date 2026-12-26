@@ -73,6 +73,7 @@ impl Panel {
     /// the jobs it asks for are submitted after.
     pub(super) fn with_section<R>(&mut self, section: Section, f: impl FnOnce(&mut dyn Screen, &Page, Option<usize>, &Ctx) -> R) -> R {
         let (narrow, size) = (self.narrow(), self.body_size());
+        self.env.here = self.open && section == self.section;
         let i = section.index();
         let frame = self.stacks[i].top();
         let r = {
@@ -238,6 +239,7 @@ impl Panel {
                     k(&["g", "p"], "Pull requests"),
                     k(&["g", "c"], "Commits"),
                     k(&["g", "b"], "Branches"),
+                    k(&["g", "r"], "Review: what agents found"),
                     k(&["?"], "This sheet"),
                     k(&["Esc"], "Back, then keys to the terminal"),
                 ],

@@ -87,6 +87,10 @@ pub struct Ctx<'a> {
     /// right edge, in points (a screen with two columns scrolls the one
     /// under it).
     pub wheel: Option<f32>,
+    /// What agents found in the repository, the newest review first.
+    pub reviews: &'a [std::sync::Arc<nyx_review::Review>],
+    /// The screen shows: the panel is open on its section.
+    pub here: bool,
 }
 
 impl Ctx<'_> {

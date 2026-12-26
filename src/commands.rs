@@ -244,6 +244,7 @@ fn tip_of(hit: Hit) -> Option<Tip> {
         Hit::FinderButton | Hit::NewFile => Does(Action::ToggleFinder),
         Hit::HistoryButton => Does(Action::ToggleHistory),
         Hit::GitButton => Does(Action::ToggleGit),
+        Hit::ReviewButton => Says("What agents found in this repository"),
         Hit::WebButton => Does(Action::ToggleWebPanes),
         Hit::NewTab => Does(Action::NewTab),
         Hit::NewWebTab => Does(Action::WebPage),
