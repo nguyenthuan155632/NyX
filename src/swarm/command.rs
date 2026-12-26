@@ -6,13 +6,19 @@ use super::scenario::{self, MOST_JOBS, MOST_QUEUE};
 use super::{Plan, Scenario, Size, Storage};
 use crate::browsing::Engine;
 
+/// What a session is in that names no engine. The engine that the configuration has
+/// for the single page of an agent does not count: several at once take much more
+/// memory in Chrome, and nobody is asked about anything there. So it is only for who
+/// asked for it.
+pub(super) const USUAL: Engine = Engine::WebKit;
+
 /// What such words ask for. Handles are as they were given: whether they name
 /// something is for `Swarm` to say.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Engines,
     Start { name: String, plan: Plan },
-    Create { run: String, name: String, engine: Option<Engine>, storage: Storage, viewport: Option<Size>, scenario: Scenario },
+    Create { run: String, name: String, engine: Engine, storage: Storage, viewport: Option<Size>, scenario: Scenario },
     CloseSession { session: String },
     Status { run: String },
     CancelTask { run: String, task: String },
@@ -75,9 +81,9 @@ fn order(group: &str, verb: &str, rest: &[String]) -> Result<Order, String> {
             let run = words.needs("--swarm", "the handle of a run, from nyx web swarm start")?;
             let name = words.name("--name")?;
             let engine = match words.option("--engine")?.as_deref() {
-                None => None,
-                Some("webkit") => Some(Engine::WebKit),
-                Some("chrome") => Some(Engine::Chrome),
+                None => USUAL,
+                Some("webkit") => Engine::WebKit,
+                Some("chrome") => Engine::Chrome,
                 Some(_) => return Err("--engine takes webkit or chrome".into()),
             };
             // Isolated is what a session is anyway: the option only says so.
@@ -238,10 +244,10 @@ mod tests {
         let plan = Plan { jobs: 3, queue: 9, time: Duration::from_secs(90), suite: Some("orders-v1".into()), seed: Some(47), build: Some("a1b2".into()) };
         assert_eq!(is("swarm start --suite orders-v1 --seed 47 --build a1b2 --deadline 90 --queue 9 --jobs 3 --name a"), Command::Start { name: "a".into(), plan });
         let create = |engine, storage| Command::Create { run: "run_1-x".into(), name: "login".into(), engine, storage, viewport: None, scenario: Scenario::default() };
-        assert_eq!(is("session create --swarm run_1-x --name login"), create(None, Storage::Isolated));
-        assert_eq!(is("session create --isolated --name=login --engine chrome --swarm=run_1-x"), create(Some(Engine::Chrome), Storage::Isolated));
-        assert_eq!(is("session create --swarm run_1-x --name login --engine webkit"), create(Some(Engine::WebKit), Storage::Isolated));
-        assert_eq!(is("session create --swarm run_1-x --shared-auth --name login"), create(None, Storage::SharedAuth));
+        assert_eq!(is("session create --swarm run_1-x --name login"), create(Engine::WebKit, Storage::Isolated));
+        assert_eq!(is("session create --isolated --name=login --engine chrome --swarm=run_1-x"), create(Engine::Chrome, Storage::Isolated));
+        assert_eq!(is("session create --swarm run_1-x --name login --engine webkit"), create(Engine::WebKit, Storage::Isolated));
+        assert_eq!(is("session create --swarm run_1-x --shared-auth --name login"), create(Engine::WebKit, Storage::SharedAuth));
         assert_eq!(is("swarm engines"), Command::Engines);
         assert_eq!(is("swarm results --json run_1-x"), Command::Results { run: "run_1-x".into() });
         assert_eq!(is("swarm retry run_1-x --task login"), Command::Retry { run: "run_1-x".into(), task: "login".into(), build: None });

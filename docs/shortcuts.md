@@ -228,13 +228,14 @@ finder, **History** ⇧⌘H the [command history](history.md), **Git** ⇧⌘G t
 [web pages](browser.md) and **Pilot** ⇧⌘P opens or closes [Pilot](pilot.md); a
 click does the same. Each is lit while what it shows
 is there; **Web** is dim in a tab with web pages only, where there is nothing to
-hide them for. In a narrower window the words go first and the keys stay. Then the
-chips go where the tabs leave no room for them, Pilot first, then Web, then Git,
-then ⇧⌘H:
-they never make a tab narrower or fold a group. ⌘P stays as long as the buttons.
-While the repository has a [review](review.md) by your agents, a **Review** chip is left
-of the others; where there is no room for both, the last of them goes for it.
-The menu button is the last of all to go.
+hide them for. In a narrower window the words go first, down to their first letter,
+and the keys stay. Then the chips go where the tabs leave no room for them, Pilot
+first, then Web, then Git, then ⇧⌘H: they never make a tab narrower or fold a group.
+⌘P stays as long as the buttons, at last without its letter. While the repository
+has a [review](review.md) by your agents, a **Review** chip is left of the others;
+where there is no room for both, the last of them goes for it. While findings are
+open that can be ⌘P too: the chip is then there as long as any of these would be, at
+last as **R** alone. The menu button is the last of all to go.
 
 While a program in the window has a run of [browser workers](browser-swarm.md#the-list-of-workers)
 open, a **Swarm** chip is there too, beside the buttons. It is the last of the chips to go.

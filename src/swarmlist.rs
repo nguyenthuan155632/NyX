@@ -193,7 +193,13 @@ impl List {
                 None => deeds.extend(first_page(run).map(Deed::Inspect)),
             }
             if run.open {
-                deeds.push(if run.paused.is_some() { Deed::Resume(run.run) } else { Deed::Pause(run.run) });
+                // Once all have ended there is nothing to hold up. A pause can
+                // still be ended: else no task that is tried again would begin.
+                let goes_on = run.counts.active + run.counts.queued > 0;
+                match run.paused {
+                    Some(_) => deeds.push(Deed::Resume(run.run)),
+                    None => deeds.extend(goes_on.then_some(Deed::Pause(run.run))),
+                }
                 deeds.push(Deed::Stop(run.run));
             }
         }

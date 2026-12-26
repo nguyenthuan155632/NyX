@@ -88,7 +88,8 @@ impl App {
         let name = format!("{} · {}", self.agent_in(web.pane)?, member.task);
         let engine = self.swarm.setup(session).unwrap_or_default().engine;
         if more.engine.is_some_and(|e| e != engine) {
-            return Err(format!("{member} is in {}: make another session with --engine for the other", engine.name()));
+            let other = if engine == browsing::Engine::WebKit { ". Chrome is only for a session that was made with --engine chrome, as the person asked for" } else { "" };
+            return Err(format!("{member} is in {} and stays there{other}", engine.name()));
         }
         let timeout = web.timing.timeout;
         let page = match self.swarm.page(session) {
@@ -159,14 +160,14 @@ impl App {
     fn swarm_order(&mut self, terminal: u64, order: Order, now: Instant) -> Result<Reply, String> {
         self.agent_in(terminal)?;
         match order.command {
-            Command::Engines => Ok(Reply::engines(&[browsing::Engine::WebKit, browsing::Engine::Chrome].map(able), self.config.browser.agent_engine)),
+            Command::Engines => Ok(Reply::engines(&[browsing::Engine::WebKit, browsing::Engine::Chrome].map(able))),
             Command::Start { name, plan } => {
                 let (run, handle) = self.swarm.start(terminal, &name, plan.clone(), now)?;
                 Ok(Reply::started(run, &handle, &name, &plan))
             }
             Command::Create { run, name, engine, storage, viewport, scenario } => {
                 let run = self.swarm.open_run(&run, terminal)?;
-                let setup = Setup { engine: engine.unwrap_or(self.config.browser.agent_engine), storage, viewport };
+                let setup = Setup { engine, storage, viewport };
                 let (member, handle) = self.swarm.create(run, &name, (setup, scenario), able(setup.engine).can(), now)?;
                 Ok(self.swarm.created(member.session, &handle))
             }

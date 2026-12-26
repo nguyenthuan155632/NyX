@@ -89,6 +89,8 @@ fn attempt_json(id: RunId, run: &Run, task: &Task, attempt: usize, session: &Ses
         "evidence": record.evidence.iter().map(evidence).collect::<Vec<_>>(),
         "assertions": record.assertions.iter().map(asserted).collect::<Vec<_>>(),
         "missing": record.missing(scenario).collect::<Vec<_>>(),
+        // Of failures: nothing else has them, whatever it ended as.
+        "not_taken": record.lost,
         "interrupted": interrupted,
         "storage": stored(setup.storage),
         "after": scenario.after,
@@ -112,6 +114,11 @@ fn line(task: &Task, attempt: usize, session: &Session, now: Instant) -> String 
         (Some(why), _) => line.push_str(&format!("  {why}")),
         (None, 0) => {}
         (None, all) => line.push_str(&format!("  {held} of {all} assertions hold")),
+    }
+    // The first may be why it ended, and is that as far as there was room.
+    let why = session.state.why().unwrap_or_default();
+    for lost in session.record.lost.iter().filter(|lost| why.is_empty() || !lost.starts_with(why.trim_end_matches('…'))) {
+        line.push_str(&format!("  {lost}"));
     }
     if let Some(cut) = &session.record.cut {
         line.push_str(&format!("  cut off at {}: {}", cut.command, cut.what));

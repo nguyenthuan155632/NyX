@@ -4,6 +4,7 @@
 use serde_json::json;
 
 use super::Reply;
+use super::command::USUAL;
 use super::replies::word;
 use crate::browsing::Engine;
 
@@ -25,8 +26,7 @@ impl Able {
 }
 
 impl Reply {
-    /// `usual`: the engine of a session that names none.
-    pub fn engines(all: &[Able], usual: Engine) -> Reply {
+    pub fn engines(all: &[Able]) -> Reply {
         let good = all.iter().filter(|able| able.can().is_ok()).count();
         let mut text = format!("ok  {good} of {} engines can be used for sessions", all.len());
         let mut rows = Vec::new();
@@ -37,7 +37,7 @@ impl Reply {
                 (_, Err(why)) => format!("no sessions of their own: {why}"),
                 _ => "available, with isolated sessions and shared auth".into(),
             };
-            text.push_str(&format!("\n{}  {says}{}", able.engine.name(), if able.engine == usual { "  used without --engine" } else { "" }));
+            text.push_str(&format!("\n{}  {says}{}", able.engine.name(), if able.engine == USUAL { "  used without --engine" } else { "" }));
             rows.push(json!({
                 "engine": word(able.engine),
                 "available": able.ready.is_ok(),
@@ -46,6 +46,6 @@ impl Reply {
                 "why": able.can().err(),
             }));
         }
-        Reply { text, json: json!({ "ok": true, "engines": rows, "default": word(usual) }) }
+        Reply { text, json: json!({ "ok": true, "engines": rows, "default": word(USUAL) }) }
     }
 }

@@ -88,7 +88,7 @@ pub fn error(args: &[String], why: impl ToString) -> String {
 /// What `args` say of an assertion, whatever else is wrong with them: which one, by
 /// its name or by what was expected, and whether it holds. `None` when they are no
 /// report of one.
-fn unread(args: &[String]) -> Option<(Option<String>, Option<bool>)> {
+pub(super) fn unread(args: &[String]) -> Option<(Option<String>, Option<bool>)> {
     let rest = args.strip_prefix(&["report".to_string()])?;
     let mut words = Words::new("report", rest);
     let mut text = |option: &str| words.options(option).ok().and_then(|mut all| all.pop()).filter(|text| !text.trim().is_empty());
@@ -109,9 +109,9 @@ impl Swarm {
     pub fn not_done(&mut self, session: SessionId, args: &[String], why: &str) {
         if self.too_late(session).is_none()
             && let Some((of, verdict)) = unread(args)
-            && let Some(session) = self.session_mut(session)
+            && let Some((session, kept)) = self.with_kept(session)
         {
-            session.record.not_taken(of.as_deref(), verdict, why);
+            session.record.not_taken((of.as_deref(), verdict), why, &session.scenario, kept);
         }
     }
 

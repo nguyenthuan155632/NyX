@@ -157,7 +157,8 @@ fn pilot_chip_goes_first_and_the_menu_last() {
 }
 
 /// The chips' words go before any of the chips does, all at once, and take
-/// no room from the tabs; the keys stay with each chip.
+/// no room from the tabs; the keys stay with each chip, and a letter that tells
+/// two of them apart. Only the last chip can be without it.
 #[test]
 fn the_words_of_the_chips_go_before_the_chips() {
     let (t, status) = (tabs(3), StatusInfo::default());
@@ -169,7 +170,7 @@ fn the_words_of_the_chips_go_before_the_chips() {
         ("Pilot", "⇧⌘P", Hit::PilotToggle),
     ];
     let wide = build(&state(3200.0, 1200.0, &t, &status), &mut Fake);
-    let mut seen = std::collections::BTreeSet::new();
+    let (mut seen, mut alone) = (std::collections::BTreeSet::new(), false);
     for w in (400..3200).step_by(4) {
         let l = build(&state(w as f32, 1200.0, &t, &status), &mut Fake);
         let texts: Vec<&str> = labels(&l.under).iter().map(|l| l.text.as_str()).collect();
@@ -179,6 +180,9 @@ fn the_words_of_the_chips_go_before_the_chips() {
             assert_eq!(texts.contains(&keys), l.hits.iter().any(|(_, h)| *h == hit), "{w}: {keys}");
         }
         assert!(words == 0 || (words, shown) == (5, 5), "{w}: {words} words on {shown} chips");
+        let letters = chips.iter().filter(|c| texts.windows(2).any(|t| t == [&c.0[..1], c.1])).count();
+        assert!(words > 0 || letters == shown || (letters, shown) == (0, 1), "{w}: {letters} letters on {shown} chips");
+        alone |= (words, letters, shown) == (0, 0, 1);
         if words > 0 {
             for i in 0..3 {
                 assert_eq!(rect_of(&l, Hit::Tab(i)).w, rect_of(&wide, Hit::Tab(i)).w, "{w}");
@@ -186,13 +190,15 @@ fn the_words_of_the_chips_go_before_the_chips() {
         }
         seen.insert((words, shown));
     }
-    assert!(seen.contains(&(5, 5)) && seen.contains(&(0, 5)), "{seen:?}");
+    assert!(seen.contains(&(5, 5)) && seen.contains(&(0, 5)) && alone, "{seen:?}");
+    let first: std::collections::BTreeSet<&str> = chips.iter().map(|c| &c.0[..1]).chain(["R"]).collect();
+    assert_eq!(first.len(), 6, "no two begin alike");
 }
 
 /// The Review chip is there while the repository has reviews, left of the
 /// other chips. It comes without moving a tab or a button: in a narrow
-/// window the last of the others goes for it, which is Pilot's first, and
-/// never that of the browser workers.
+/// window the last of the others goes for it, which is Pilot's first and
+/// at last that of the files, and never that of the browser workers.
 #[test]
 fn the_review_chip_moves_nothing() {
     let run = crate::swarm::RunView::sample(1, "checkout-suite", &[("login", crate::swarm::Stands::Running)]);
@@ -204,9 +210,9 @@ fn the_review_chip_moves_nothing() {
 
 fn review_chip_moves_nothing(workers: Option<&WorkersView>) {
     let (t, status) = (tabs(3), StatusInfo::default());
-    let mut kept = vec![Hit::MenuButton, Hit::GlassButton, Hit::SplitButton, Hit::WatermarkButton, Hit::FinderButton];
+    let mut kept = vec![Hit::MenuButton, Hit::GlassButton, Hit::SplitButton, Hit::WatermarkButton];
     kept.extend(workers.map(|_| Hit::SwarmButton));
-    let others = [Hit::HistoryButton, Hit::GitButton, Hit::WebButton, Hit::PilotToggle];
+    let others = [Hit::FinderButton, Hit::HistoryButton, Hit::GitButton, Hit::WebButton, Hit::PilotToggle];
     let mut seen = std::collections::BTreeSet::new();
     for w in (400..3200).step_by(4) {
         let mut st = state(w as f32, 1200.0, &t, &status);
@@ -233,9 +239,14 @@ fn review_chip_moves_nothing(workers: Option<&WorkersView>) {
             let next = others.iter().chain(&kept).filter_map(|&h| at(&with, h)).map(|r| r.x).fold(f32::MAX, f32::min);
             assert!(r.x + r.w <= next && r.x > 0.0, "{w}");
             let texts: Vec<&str> = labels(&with.under).iter().map(|l| l.text.as_str()).collect();
-            assert!(texts.windows(2).any(|t| t == ["Review", "12"]), "{w}: {texts:?}");
+            let word = texts.windows(2).any(|t| t == ["Review", "12"]);
+            assert!(word || texts.contains(&"R") && !texts.contains(&"Pilot"), "{w}: {texts:?}");
         }
+        assert_eq!(chip.is_some(), has(&without) > 0, "{w}: it tells of something, and a shortcut does not");
         seen.insert((chip.is_some(), gone, at(&with, Hit::PilotToggle).is_some()));
+        // With nothing open it does not go before the files.
+        st.review = Some(0);
+        assert_eq!(at(&build(&st, &mut Fake), Hit::FinderButton), at(&without, Hit::FinderButton), "{w}");
     }
     assert!(seen.contains(&(true, 0, true)) && seen.contains(&(true, 1, false)), "both chips show, or the one of the reviews: {seen:?}");
     // A review with nothing found yet has no number, and the chip is lit

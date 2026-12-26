@@ -23,6 +23,7 @@ mod replies;
 pub mod report;
 mod results;
 mod scenario;
+pub mod sending;
 #[cfg(test)]
 mod tests;
 

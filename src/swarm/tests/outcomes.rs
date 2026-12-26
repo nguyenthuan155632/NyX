@@ -216,7 +216,7 @@ fn a_failure_is_taken_whatever_its_texts_are() {
     assert_eq!(swarm.finishes(session, None), (Outcome::Failed, "order: expected 1 order, found (nothing)".into()));
     let told = &swarm.told(run)[0]["assertions"][1];
     assert_eq!(told["expected"].as_str().unwrap(), "é".repeat(1000), "no longer than it may be");
-    assert_eq!(told["actual"].as_str().unwrap(), format!("{}… (cut, it had 1234 characters)", "é".repeat(1000)));
+    assert_eq!(told["actual"].as_str().unwrap(), format!("{}… (cut, it was longer)", "é".repeat(1000)));
     // What is the same at its beginning is not the same.
     let (mut swarm, _, session) = task(&["order"]);
     let long = |end: &str| format!("{}{end}", "x".repeat(1000));
@@ -249,6 +249,44 @@ fn a_failure_that_was_not_taken_is_no_pass() {
         let told = &swarm.told(run)[0];
         assert!(told["assertion_id"].is_null() && told["actual"].is_null(), "one that holds is not why: {told}");
     }
+}
+
+/// `why` has room for one thing. What else went wrong is beside it.
+#[test]
+fn each_failure_that_was_not_taken_is_in_the_results() {
+    let refuse = |swarm: &mut Bench, session, id: &str| {
+        let args = ["report", "assert", id, "--expected", "hunter2 is let in", "--fail"].map(String::from);
+        swarm.not_done(session, &args, "report assert needs --actual");
+    };
+    let lost = |of: &str| format!("{of}: a report that it failed was not taken: report assert needs --actual");
+    let (mut swarm, run, session) = task(&["order", "total"]);
+    swarm.takes_it(session, found("order", "1", "2"));
+    assert_eq!(swarm.told(run)[0]["not_taken"], serde_json::json!([]));
+    for id in ["total", "total", "Total !"] {
+        refuse(&mut swarm, session, id);
+    }
+    swarm.finishes(session, None);
+    let told = &swarm.told(run)[0];
+    assert_eq!((told["why"].as_str(), told["assertion_id"].as_str()), (Some("order: expected 1, found 2"), Some("order")));
+    assert_eq!(told["not_taken"], serde_json::json!([lost("total"), lost("••• is let in")]), "each once, and no secret");
+    let text = swarm.results(run, swarm.now).print(false);
+    assert!(text.contains(&format!("found 2  {}  {}", lost("total"), lost("••• is let in"))), "{text}");
+
+    // Also of one that was stopped. The one that `why` tells is not told twice.
+    for (outcome, times) in [(Outcome::TimedOut, 1), (Outcome::Failed, 1)] {
+        let (mut swarm, run, session) = task(&["total"]);
+        refuse(&mut swarm, session, "total");
+        let why = if outcome == Outcome::Failed { swarm.outcome(session, None).unwrap().1 } else { Some("its 600 s are over".into()) };
+        let now = swarm.now;
+        swarm.end(session, outcome, why, None, now);
+        assert_eq!(swarm.told(run)[0]["not_taken"], serde_json::json!([lost("total")]));
+        assert_eq!(swarm.results(run, now).print(false).matches(&lost("total")).count(), times, "{outcome:?}");
+    }
+
+    let (mut swarm, run, session) = task(&["total"]);
+    (0..9).for_each(|n| refuse(&mut swarm, session, &format!("a{n}")));
+    let told = swarm.told(run)[0]["not_taken"].clone();
+    assert_eq!((told.as_array().unwrap().len(), told[3].as_str(), told[4].as_str()), (5, Some(lost("a3").as_str()), Some("and more")));
 }
 
 #[test]
@@ -299,6 +337,9 @@ fn the_results_of_a_run_that_kept_all_it_can_still_fit_in_a_reply() {
             let said = swarm.takes_it(session, found(id, &format!("{n}{text}x"), &format!("{text}{n}x")));
             full += usize::from(said.starts_with("error  this run has kept 600 KB of text"));
         }
+        for m in 0..9 {
+            swarm.not_done(session, &["report", "assert", &format!("a{m}"), "--fail"].map(String::from), &"\"".repeat(2000));
+        }
         swarm.finishes(session, None);
     }
     assert!(full > 0, "it did not get that far");
@@ -323,6 +364,9 @@ fn what_stands_around_the_reports_of_a_run_fits_in_a_reply_too() {
             made += 1;
             for m in 0..if many_small { 64 } else { 0 } {
                 swarm.takes_it(member.session, found(&format!("a{m}"), "1", "1"));
+            }
+            for m in 0..9 {
+                swarm.not_done(member.session, &["report", "assert", &format!("a{m}"), "--fail"].map(String::from), &"\"".repeat(200));
             }
             let (now, cut) = (swarm.now, Cut { command: "\"".repeat(9000), sent: Sent::Unsure, what: "\\".repeat(9000) });
             swarm.end(member.session, Outcome::Cancelled, Some("\"".repeat(2000)), Some(cut), now);

@@ -64,6 +64,28 @@ fn a_row_has_only_what_can_be_done_with_it_now() {
     assert!(list.deeds(&[&closed], false).is_empty());
 }
 
+/// The run is still open, for its results and the pages of what failed.
+#[test]
+fn a_run_whose_tasks_have_all_ended_has_no_queue_to_pause() {
+    let run = RunView::sample(1, "shop", &[("login", PASSED), ("cart", FAILED), ("pay", Over(Outcome::Blocked))]);
+    let mut list = opened(&[&run]);
+    for (task, can) in [(Some(0), &["Stop run"][..]), (Some(1), &["Inspect", "Keep page", "Stop run"]), (Some(2), &["Stop run"]), (None, &["Inspect", "Stop run"])] {
+        list.light((run.run, task));
+        assert_eq!(words(&list.deeds(&[&run], false)), can, "{task:?}");
+    }
+    assert_eq!(deed(&list.deeds(&[&run], false), Press::Char("p"), Mods::default()), None);
+    let paused = RunView { paused: Some(Pauser::Person), ..run.clone() };
+    assert_eq!(words(&list.deeds(&[&paused], false)), ["Inspect", "Resume queue", "Stop run"]);
+    // One that waits is enough.
+    let waits = RunView::sample(2, "shop", &[("login", PASSED), ("pay", Queued)]);
+    list.light((waits.run, Some(0)));
+    assert_eq!(words(&list.deeds(&[&waits], false)), ["Pause queue", "Stop run"]);
+    // Closed, with the page of one still there: nothing is left to stop.
+    let closed = RunView { open: false, ..run };
+    list.light((closed.run, Some(1)));
+    assert_eq!(words(&list.deeds(&[&closed], false)), ["Inspect", "Keep page"]);
+}
+
 #[test]
 fn the_keys_on_the_buttons_do_what_those_say_and_no_letter_ends_anything() {
     let run = shop();

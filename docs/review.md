@@ -30,12 +30,14 @@ to GitHub is [something else](git.md#reviewing), and the two share nothing.
 
 Review is the fifth section of the Git panel: `g` then `r`, or the last icon of
 the rail. As long as the repository has a review, the title bar has a chip,
-"Review 4", with the number of findings that are left: those that still need you,
-so all but the dismissed and the resolved ones. One that is acknowledged or
-assigned counts, and so does a resolved one whose check failed. A click on the chip
-goes to the section. When the panel shows another section and the first finding of a
-review comes in, a line says so; it takes no key, and does not come over another
-line that you are reading.
+"Review 4", with the number of findings that are left: those that still need
+you, so all but the dismissed and the resolved ones. One that is acknowledged or
+assigned counts, and so does a resolved one whose check failed. In a narrow
+window it is "R 4", and while findings are left it stays longer than the chips
+that are only [shortcuts](shortcuts.md). A click on the chip goes to the
+section. When the panel shows another section and the first finding of a review
+comes in, a line says so; it takes no key, and does not come over another line
+that you are reading.
 
 Each review is a card, the newest first: its title, whether its agent is still
 at it (open) or done (finished), what is compared ("feat against main"), how

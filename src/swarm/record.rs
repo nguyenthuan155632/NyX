@@ -13,6 +13,8 @@ const MOST_STEPS: usize = 100;
 const MOST_REPORTED: usize = 2 * MOST_ASSERTS;
 pub const MOST_EVIDENCE: usize = 20;
 const MOST_BUILDS: usize = 4;
+/// Most reports of a failure that were not taken and are told one by one.
+const MOST_LOST: usize = 4;
 /// Most characters of a step, of what was expected or found, and of a text kept
 /// as evidence.
 const STEP: usize = 300;
@@ -119,9 +121,9 @@ pub struct Record {
     /// What its server said that it serves, once for each answer.
     served: Vec<String>,
     pub viewport: Option<Size>,
-    /// Why a report of a failure was not taken, when one was not: nothing else
-    /// has what it found.
-    lost: Option<String>,
+    /// The reports of a failure that were not taken, and why: nothing else has what
+    /// they found. The last one says when there were more.
+    pub lost: Vec<String>,
     /// The assertions of which a report was not taken that did not say whether it
     /// holds, until one is: by name, or by what was expected where that is no
     /// name. `None` for one that has neither, which nothing settles.
@@ -181,7 +183,7 @@ fn told(what: &str, text: String, fails: bool) -> Result<String, String> {
         return if fails { Ok(NOTHING.into()) } else { Err(format!("{what} is empty")) };
     }
     let end = text.char_indices().nth(FOUND).map(|(at, _)| at);
-    Ok(end.map_or_else(|| text.clone(), |end| format!("{}… (cut, it had {} characters)", &text[..end], text.chars().count())))
+    Ok(end.map_or_else(|| text.clone(), |end| format!("{}… (cut, it was longer)", &text[..end])))
 }
 
 /// `text` as it is kept, if it is not too long.
@@ -227,7 +229,7 @@ impl Record {
         let took = self.keeps(id, (clean(expected, scenario), clean(actual, scenario)), verdict, viewport, scenario, kept);
         match &took {
             Ok(_) => self.unsure.retain(|known| known.as_deref().is_none_or(|known| known != id && known != expected.trim())),
-            Err(why) => self.not_taken(Some(id), verdict, why),
+            Err(why) => self.not_taken((Some(id), verdict), why, scenario, kept),
         }
         took
     }
@@ -255,13 +257,26 @@ impl Record {
     /// A report was not taken, for `why`. `of`: the name of the assertion, or what
     /// was expected where that is no name. `verdict`: whether it was to hold. One
     /// that was needs nothing: it is missing, or was not asked for.
-    pub fn not_taken(&mut self, of: Option<&str>, verdict: Option<bool>, why: &str) {
-        let of = of.filter(|of| of.len() <= FOUND);
+    pub fn not_taken(&mut self, (of, verdict): (Option<&str>, Option<bool>), why: &str, scenario: &Scenario, kept: &mut Kept) {
         match verdict {
             Some(true) => {}
-            Some(false) => _ = self.lost.get_or_insert_with(|| format!("{}: a report that it failed was not taken: {why}", of.unwrap_or("an assertion"))),
+            Some(false) => {
+                let of = of.map_or("an assertion".into(), |of| short(&clean(of, scenario)));
+                let text = reason(&format!("{of}: a report that it failed was not taken: {why}"), scenario);
+                let less = short(&text);
+                if self.lost.contains(&text) || self.lost.contains(&less) || self.lost.len() > MOST_LOST {
+                    return;
+                }
+                // As with why it ended: in any case, and shorter when the run has no
+                // room left.
+                self.lost.push(match self.lost.len() {
+                    MOST_LOST => "and more".into(),
+                    _ if kept.takes(&[&text], false).is_ok() => text,
+                    _ => less,
+                });
+            }
             None => {
-                let of = of.filter(|_| self.unsure.len() < MOST_ASSERTS).map(String::from);
+                let of = of.filter(|of| of.len() <= FOUND && self.unsure.len() < MOST_ASSERTS).map(String::from);
                 if !self.unsure.contains(&of) {
                     self.unsure.push(of);
                 }
@@ -343,7 +358,7 @@ impl Record {
     /// The assertion that says most of the outcome: the first that failed, else
     /// the first. None when what failed is not there: one that holds is not why.
     pub fn telling(&self) -> Option<&Assertion> {
-        self.assertions.iter().find(|a| !a.passed).or(self.assertions.first().filter(|_| self.lost.is_none()))
+        self.assertions.iter().find(|a| !a.passed).or(self.assertions.first().filter(|_| self.lost.is_empty()))
     }
 
     /// The names of those that were to be reported and are not.
@@ -357,8 +372,8 @@ impl Record {
         if let Some(failed) = self.assertions.iter().find(|a| !a.passed) {
             return (Outcome::Failed, Some(format!("{}: expected {}, found {}", failed.id, failed.expected, failed.actual)));
         }
-        if self.lost.is_some() {
-            return (Outcome::Failed, self.lost.clone());
+        if let Some(lost) = self.lost.first() {
+            return (Outcome::Failed, Some(lost.clone()));
         }
         if blocked.is_some() {
             return (Outcome::Blocked, blocked);

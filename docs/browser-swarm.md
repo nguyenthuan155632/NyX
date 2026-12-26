@@ -126,8 +126,8 @@ What you can do with the lit row:
 | **Hand back** | T | Its helper goes on, and is told which fields you changed |
 | **Keep page** | T | The page of a task that failed becomes yours, and stays when the run closes |
 | **Cancel task** | ⌘⌫ | Ends this task |
-| **Pause queue**, **Resume queue** | P | See [below](#a-paused-queue) |
-| **Stop run** | ⇧⌘⌫ | Closes the run. It asks first while tasks still go on |
+| **Pause queue**, **Resume queue** | P | See [below](#a-paused-queue). There is nothing to pause once all tasks have ended |
+| **Stop run** | ⇧⌘⌫ | Closes the run, and the pages of what failed with it. It asks first while tasks still go on |
 
 ↑ ↓ go through the rows and Esc closes the list. Nothing ends by a letter typed by mistake:
 that takes ⌘. A draft in [Pilot](pilot.md) stays while the list is over it, and has the keys
@@ -178,7 +178,7 @@ is cancelled, stays yours in the same way. One you handed back goes with the run
 | `--after NAME` | That task has to pass first. Up to 16 |
 | `--deadline SECONDS` | How long it may take, from its turn on. Without it 600, or what the run has if that is less |
 | `--viewport WxH` | The [size of its page](#the-size-of-the-page) in CSS pixels, 200 to 4000 each way |
-| `--engine webkit \| chrome` | Its [engine](#engines-and-blocked-sessions). Without it the one agents have by the [configuration](configuration.md) |
+| `--engine webkit \| chrome` | Its [engine](#engines-and-blocked-sessions). Without it WebKit |
 | `--isolated`, `--shared-auth` | Whose [logins](#cookies-and-logins) it has |
 
 The reply to `session create`, and `brief` later, have all of this for that task and
@@ -228,13 +228,14 @@ texts are the same: NyX does not guess whether two wordings mean the same, and a
 second report of the same assertion does not take back the first: what failed once has
 failed. `--shot` keeps a picture of the page beside the [results](#results).
 
-Both texts take up to 1000 characters. What is longer is cut there, and the end of the text
-says so. With `--fail` they may be empty: the results then have `(nothing)`.
+Both texts take up to 1000 characters. What is longer, however long, is cut there, and the
+end of the text says so. With `--fail` they may be empty: the results then have `(nothing)`.
 
 When NyX cannot take a report of an assertion, because it is wrong or there is no room, the
 answer is an error. A script that does not look at it still gets no pass: with `--fail` the
-task has `failed`, and `why` says that the report was not taken. When the report did not say
-whether the assertion holds, the task is `incomplete` until the same one is reported again.
+task has `failed`, and `not_taken` in the results says which report it was, and why. When
+the report did not say whether the assertion holds, the task is `incomplete` until the same
+one is reported again.
 
 `report build` says which build the server says it serves, as a page or an address of it
 has it. The `--build` of a run or a retry is only what was meant to be tested; a server that
@@ -280,6 +281,7 @@ said, and times are in milliseconds since the run started.
 | `served` | What `report build` said. Two builds are `shop-1, then shop-2` |
 | `assertion_id`, `expected`, `actual` | Of the first that failed, else of the first. `null` when what failed could not be taken |
 | `assertions`, `missing` | All that were reported, with `says`, `passed`, `declared` and their `viewport`, and the names of those that were not |
+| `not_taken` | The reports of a failure that could not be taken, a line each with the assertion and the reason: up to 4, then `and more`. `why` is the first of them when nothing else failed |
 | `steps`, `evidence` | As reported. A picture is `{"kind": "picture", "file": …}` |
 | `interrupted` | The command the attempt was cut off in, see [below](#trying-again) |
 | `after`, `data` | As given to `session create` |
@@ -366,13 +368,16 @@ nyx review verify r_1 checkout.single-order --build shop-2
 - with the engine, the seed and the `--viewport` it failed with. When it failed with several,
   each has to pass,
 - the attempt was for that build, which is not the one it failed on, and the server did not
-  say that it serves another, and
-- it holds, and that attempt ended as `passed` or `failed`. One that was stopped or not
-  finished shows nothing.
+  say that it serves another,
+- it holds, and that attempt ended as `passed`. One that failed in something else, was
+  stopped or not finished shows nothing, and
+- it never failed on that build, and did not fail again later on another. Give each repair a
+  build name of its own.
 
 When it does not hold, the check has failed. Anything else is refused with the reason, and
-nothing is changed. An attempt that fails again opens a finding that was resolved or
-verified. The first failure stays as it was.
+nothing is changed. An attempt that fails again later, on a build that was not known to fail,
+opens a finding that was resolved or verified. What you said yourself stays. The first
+failure stays as it was.
 
 A commit is no proof, and neither is `--build` alone. Have the helper read the build from the
 page and say it with `report build`. NyX does not compare the `--data` of two attempts, nor the
@@ -387,9 +392,11 @@ nyx review report r_1 --baseline one-at-a-time.json
 
 It counts scenarios and attempts apart. A scenario is a task with its engine, seed and size,
 and stands as its last attempt says; one whose server served another build than it was to
-test is incomplete. Then come the findings: verified, unproven (somebody says
-that it is gone, and no attempt shows it) and unresolved. A speedup is told only beside the
-results of a run that did the same scenarios one at a time, with the same outcome.
+test is incomplete. One that failed because NyX did not take the report of a failure makes
+no finding. It is counted apart, with the reason. Then come the findings: verified, unproven
+(somebody says that it is gone, and no attempt shows it) and unresolved. A speedup is told
+only beside the results of a run that did the same scenarios one at a time, with the same
+outcome.
 
 Finish the review last: a finished one takes no more attempts. `nyx review export` keeps all
 of it in a file. No handle is in the results, the review or that file, and no page can be
@@ -443,13 +450,18 @@ Chrome  not available: another NyX uses the Chrome profile: close its Chrome pag
 
 With `--json` each engine has `available`, `isolated`, `shared_auth` and `why`.
 
+A session is in WebKit unless `--engine chrome` was given for it, also when
+[`agent_engine`](configuration.md) has Chrome for the single page of an agent: several pages at
+once take much more memory in Chrome, and there nobody is asked about anything. It stays in its
+engine, and `swarm retry` makes the next attempt in the same one.
+
 A session for an engine that cannot be used is made, but it is **blocked**, and the first
 word of the reply is not `ok`:
 
 ```
 blocked  s_pay-5f0c…
 note  another NyX uses the Chrome profile: close its Chrome pages
-note  it gets no page and none in its place: make it again with another --engine, or once that is put right
+note  it gets no page and none in its place: make it again once that is put right, or without --engine if that is why
 ```
 
 It never gets a page in the other engine or with shared logins instead. Its
