@@ -3,7 +3,7 @@
 //! as it was. And what the editors said of the lines they were asked to
 //! show, for that page.
 
-use super::findings::{At, InEditor};
+use super::findings::{At, InEditor, Repairs, Terminal};
 use super::screen::Seen;
 use super::*;
 
@@ -100,15 +100,31 @@ impl Panel {
         new
     }
 
+    /// The reviews were started in the terminals `all`; whether that is
+    /// anything new.
+    pub fn show_terminals(&mut self, all: Vec<Terminal>) -> bool {
+        let new = self.env.terminals != all;
+        self.env.terminals = all;
+        new
+    }
+
     /// The panel knows that the lines of `at` are not there any more. One
     /// that is hidden reads nothing, so what it knows can be long over.
     pub fn lost(&self, at: &At) -> bool {
-        if !self.open {
-            return false;
-        }
+        self.of_reviews(|screen, c| screen.lost(at, c)).unwrap_or(false)
+    }
+
+    /// The request to repair the findings `of`, made again: what they are, and
+    /// its text. `None` when the panel does not know all of them as they are now.
+    pub fn ask_again(&self, of: &Repairs) -> Option<(String, String)> {
+        self.of_reviews(|screen, c| screen.ask_again(of, c)).flatten()
+    }
+
+    /// What the screen of the reviews says, unless the panel is hidden.
+    fn of_reviews<T>(&self, says: impl FnOnce(&dyn Screen, &Ctx) -> T) -> Option<T> {
         let i = Section::Review.index();
         let frame = self.stacks[i].top();
         let c = ctx(&self.env, self.filter_of(i, &frame.page), self.narrow(), &frame.list, self.body_size());
-        self.screens[i].lost(at, &c)
+        self.open.then(|| says(&*self.screens[i], &c))
     }
 }

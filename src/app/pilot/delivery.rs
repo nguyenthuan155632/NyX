@@ -120,10 +120,18 @@ impl App {
         self.redraw(wid);
     }
 
-    /// It is known what became of a draft of `wid` that was on its way. It may
-    /// be closed by now, and another one be there.
+    /// It is known what became of a draft of `wid` that was on its way. Pilot may
+    /// be closed by now: then it is there again with a draft that arrived, as what
+    /// the agent points back at is in it, and else it is said why not.
     pub(in crate::app) fn pilot_went(&mut self, wid: WindowId) {
-        let Some(did) = self.windows.get_mut(&wid).and_then(|w| w.pilot.as_mut()).and_then(|pilot| went_in(pilot, &self.panes, Instant::now())) else {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let did = match &mut win.pilot {
+            Some(pilot) => went_in(pilot, &self.panes, Instant::now()),
+            none => came_apart(none, &mut win.pilot_apart, &self.panes, Instant::now()).and_then(|came| came.map_err(|why| self.say(why)).ok()),
+        };
+        let Some(did) = did else {
             return;
         };
         if did == Next::Given {
@@ -360,13 +368,27 @@ pub(in crate::app) fn went_in(pilot: &mut Pilot, panes: &HashMap<u64, Pane>, now
     })
 }
 
+/// The same for the draft `apart`, whose Pilot was closed meanwhile. One that is
+/// with the agent is in `pilot` again; one that is not stays where it is, for when
+/// Pilot opens the next time, and what to say of it comes back.
+pub(in crate::app) fn came_apart(pilot: &mut Option<Pilot>, apart: &mut Option<Pilot>, panes: &HashMap<u64, Pane>, now: Instant) -> Option<Result<Next, String>> {
+    let draft = apart.as_mut()?;
+    let did = went_in(draft, panes, now)?;
+    if let (Next::Refused(why), Some(review)) = (did, draft.reviewed()) {
+        return Some(Err(format!("Not inserted: {} {}. ⇧⌘P has the draft", review.to().label, why.says())));
+    }
+    *pilot = apart.take();
+    Some(Ok(did))
+}
+
 /// Puts `text` in the prompt of the agent `to`, wherever the focus is: as one
 /// pasted text, with no Return in it or after it. Nothing is written when
 /// `to` does not have the terminal of `pane` any more, or did not ask to be
 /// told pasted text from typed. It goes a line at a time and to that process
 /// alone (`nyx_pty::Pty::write_to`): what it leaves unread as it ends, as it
 /// says that it takes no more or as an editor opens, does not go to its shell
-/// or to that.
+/// or to that. When it has a part by then, it gets the end of the paste once it
+/// takes such text again, before what is typed: else that would go on with it.
 pub(in crate::app) fn deliver(pane: Option<&Pane>, to: Agent, text: &Payload, told: impl FnOnce() + Send + 'static) -> Result<Way, Refused> {
     let pane = pane.filter(|p| p.id == to.pane && !p.ended && p.web.is_none()).ok_or(Refused::Closed)?;
     // Held until it is written: what the program asked for does not change
@@ -384,7 +406,8 @@ pub(in crate::app) fn deliver(pane: Option<&Pane>, to: Agent, text: &Payload, to
     // that it takes no more, or be of an editor: that draws before it reads.
     let mut marking = Marking::default();
     let takes = move |printed: &[u8]| marking.stays(printed) && !has_editor(to.job);
-    let sent = pane.pty.write_to(to.job.reader(), input::paste(text.text(), TermMode::BRACKETED_PASTE), takes, told).map_err(|why| match why {
+    let (text, end) = (input::paste(text.text(), TermMode::BRACKETED_PASTE), input::PASTE_END.as_bytes());
+    let sent = pane.pty.write_to(to.job.reader(), text, end, takes, told).map_err(|why| match why {
         nyx_pty::WriteError::Closed => Refused::Closed,
         nyx_pty::WriteError::Full => Refused::Busy,
     })?;

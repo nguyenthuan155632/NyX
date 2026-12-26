@@ -1354,6 +1354,7 @@ mod tests {
             reviews: &[],
             here: true,
             in_editor: &[],
+            terminals: &[],
         }
     }
 

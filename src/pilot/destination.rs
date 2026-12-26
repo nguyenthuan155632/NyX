@@ -298,20 +298,25 @@ pub struct Place {
     pub agent: Agent,
     /// The name the person gave its tab, else that of its directory.
     pub project: String,
+    /// The one of the draft is the first, and the others follow as they lie, from
+    /// the front to the back.
     pub window: usize,
     pub tab: usize,
     pub pane: usize,
 }
 
-/// What each agent is called. Those that would be called the same are told
-/// apart by their tabs, or by all of where they are.
+/// What each agent is called. One in another window than the draft says so first,
+/// where nothing cuts it off. Those that would be called the same are told apart
+/// by their tabs, or by all of where they are.
 pub fn labelled(places: &[Place]) -> Vec<Dest> {
-    let plain = |p: &Place| match p.project.as_str() {
-        "" => p.agent.job.kind.name().to_string(),
-        project => format!("{} · {project}", p.agent.job.kind.name()),
+    let plain = |p: &Place| {
+        let window = (p.window > 1).then(|| format!("window {}", p.window));
+        let project = Some(p.project.clone()).filter(|project| !project.is_empty());
+        let parts: Vec<String> = std::iter::once(p.agent.job.kind.name().into()).chain(window).chain(project).collect();
+        parts.join(" · ")
     };
     let tab = |p: &Place| format!("{} · tab {}", plain(p), p.tab);
-    let all = |p: &Place| format!("{} · window {}, tab {}, pane {}", plain(p), p.window, p.tab, p.pane);
+    let all = |p: &Place| format!("{} · tab {}, pane {}", plain(p), p.tab, p.pane);
     let alone = |name: &dyn Fn(&Place) -> String, p: &Place| places.iter().filter(|q| name(q) == name(p)).count() == 1;
     let label = |p: &Place| if alone(&plain, p) { plain(p) } else if alone(&tab, p) { tab(p) } else { all(p) };
     places.iter().map(|p| Dest { agent: p.agent, label: label(p) }).collect()

@@ -5,11 +5,12 @@
 
 use std::time::Instant;
 
-use nyx_review::Caller;
+use nyx_review::{Caller, Change};
 use nyx_review::wire::Message;
 
 use super::*;
 use crate::gitpanel::Section;
+use crate::gitpanel::findings::Terminal;
 
 impl App {
     /// Do what `message` asks, which was sent at `asked`.
@@ -23,9 +24,29 @@ impl App {
         let caller = Caller { pane: message.pane, there: self.panes.contains_key(&message.pane.pane) };
         let done = self.reviews.handle(caller, message.request);
         if let Some(change) = &done.change {
+            if let Change::Started(review) = change {
+                self.review_panes.insert(review.clone(), message.pane.pane);
+            }
             self.reviews_changed(change);
         }
         done.answer
+    }
+
+    /// Before the panel of `wid` is drawn: it knows the terminals its reviews were
+    /// started in by the titles their tabs have now.
+    pub(super) fn name_review_terminals(&mut self, wid: WindowId) {
+        let shows = self.windows.get(&wid).is_some_and(|w| w.git.open && w.git.section() == Section::Review);
+        if !shows || self.review_panes.is_empty() {
+            return;
+        }
+        let tab = |pane: &u64| {
+            let win = self.windows.get(&self.panes.get(pane)?.window)?;
+            win.tabs.iter().find(|t| t.tree.contains(*pane)).map(|t| self.listed_title(t))
+        };
+        let all = self.review_panes.iter().map(|(review, pane)| Terminal { review: review.clone(), tab: tab(pane) }).collect();
+        if let Some(win) = self.windows.get_mut(&wid) {
+            win.git.show_terminals(all);
+        }
     }
 
     /// A click on the "Review" chip: the Git panel on its Review section, or

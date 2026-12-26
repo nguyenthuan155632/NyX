@@ -97,8 +97,8 @@ impl App {
         true
     }
 
-    /// Return: the words that are being said come first. Whether it waits for
-    /// them.
+    /// Return: the words that are being said come first, and what was picked and
+    /// is still asked for. Whether it waits for them.
     pub(super) fn words_first(&mut self, wid: WindowId) -> bool {
         let Some((what, waits)) = self.pilot(wid).map(|p| p.words_first(Instant::now())) else {
             return false;
@@ -173,15 +173,19 @@ impl App {
         }
         self.sync_voice();
         let mut next: Option<Instant> = None;
-        for win in self.windows.values_mut() {
-            let Some((late, at)) = win.pilot.as_mut().map(|p| p.forget_late(now)) else {
+        let mut counts = Vec::new();
+        for (&wid, win) in &mut self.windows {
+            let Some(pilot) = win.pilot.as_mut() else {
                 continue;
             };
+            let (late, at) = pilot.forget_late(now);
             if late {
                 win.window.request_redraw();
+                counts.extend(pilot.counts().then_some(wid));
             }
             next = next.into_iter().chain(at).min();
         }
+        counts.into_iter().for_each(|wid| self.pilot_next(wid));
         next
     }
 }

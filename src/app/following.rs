@@ -12,6 +12,7 @@
 use nyx_edit::reviewed::{Reviewed, Said, Show};
 use nyx_review::{Change, ReviewId, source};
 
+use super::pilot::repair::make_again;
 use super::*;
 use crate::gitpanel::Spot;
 use crate::gitpanel::findings::{Ask, At, Edit, InEditor};
@@ -176,11 +177,16 @@ impl App {
                     self.reviews_changed(&change);
                 }
             }
+            Ask::Terminal(review) => {
+                if let Some(&pane) = self.review_panes.get(&review) {
+                    self.reveal_pane(pane);
+                }
+            }
             Ask::Move(at, to) => match self.reviews.rebind(&at.review, &at.finding, at.location, to) {
                 Ok(change) => self.reviews_changed(&change),
                 Err(why) => self.say_in_git(wid, "Not moved:", &format!("{why}.")),
             },
-            Ask::Repair { what, text } => self.ask_repair(wid, &what, &text),
+            Ask::Repair { what, text, of } => self.ask_repair(wid, &what, &text, of),
             Ask::Say(of, say) => {
                 for (review, findings) in of {
                     match say.tell(&mut self.reviews, &review, &findings) {
@@ -198,6 +204,7 @@ impl App {
         let reviews = self.reviews.reviews();
         let over = self.following.keep(|id| reviews.iter().any(|r| r.id == *id), change);
         self.unmark(over);
+        self.review_panes.retain(|id, _| reviews.iter().any(|r| r.id == *id));
         if matches!(change, Change::Started(_)) {
             // With the first review, the title bars begin to tell of them.
             for wid in self.windows.keys().copied().collect::<Vec<_>>() {
@@ -206,6 +213,7 @@ impl App {
         }
         for win in self.windows.values_mut() {
             win.git.show_reviews(&reviews, Some(change));
+            make_again(&mut win.pilot, &win.git);
             win.window.request_redraw();
         }
     }
@@ -340,12 +348,16 @@ impl App {
     }
 
     /// The panel of `wid` read something: lines that it knows not to be there
-    /// any more are not marked in an editor either. Only that one is asked, as
-    /// another can have read the same place before it was as it is now.
-    pub(super) fn unmark_lost(&mut self, wid: WindowId) {
-        let Some(win) = self.windows.get(&wid) else {
+    /// any more are not marked in an editor either, and a request to repair them
+    /// says how they are now. Only that one is asked, as another can have read the
+    /// same place before it was as it is now.
+    pub(super) fn see_places(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
+        if make_again(&mut win.pilot, &win.git) {
+            win.window.request_redraw();
+        }
         let lost = self.following.take(|at| win.git.lost(at));
         self.unmark(lost);
     }

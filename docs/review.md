@@ -39,9 +39,11 @@ line that you are reading.
 
 Each review is a card, the newest first: its title, whether its agent is still
 at it (open) or done (finished), what is compared ("feat against main"), how
-many findings there are and how many of them are left, and who reviews. A newer
-review goes above the others without moving what you see: scroll up for it. Under
-that are the findings in the order they came. A row has
+many findings there are and how many of them are left, and who reviews. On the
+right it says which terminal it was started in, by the name of its tab, and a
+click on that goes there; once that is closed it says so. A newer review goes
+above the others without moving what you see: scroll up for it. Under that are
+the findings in the order they came. A row has
 
 - an icon and a word for how bad it is: Critical, High, Medium or Low;
 - the title, and the file and lines it is about ("+1" when there is another

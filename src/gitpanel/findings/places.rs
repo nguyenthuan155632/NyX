@@ -26,13 +26,15 @@ pub enum Ask {
     Edit(Edit),
     /// The review goes, with all that is kept of it.
     Dismiss(ReviewId),
+    /// Go to the terminal it was started in.
+    Terminal(ReviewId),
     /// The lines of this place are at the other one now.
     Move(At, Location),
     /// What the person makes of findings, each of its review.
     Say(Vec<(ReviewId, Vec<FindingId>)>, Say),
     /// An agent is to be asked to repair findings: what they are, in a few
     /// words, and the text that asks for it.
-    Repair { what: String, text: String },
+    Repair { what: String, text: String, of: Repairs },
 }
 
 /// A place to show in the editor.
@@ -47,6 +49,14 @@ pub struct Edit {
     /// the file does not have: those from before the change, and those that
     /// have changed since.
     pub lines: Option<Reviewed>,
+}
+
+/// The terminal a review was started in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Terminal {
+    pub review: ReviewId,
+    /// What its tab is called; `None` once it is closed.
+    pub tab: Option<String>,
 }
 
 /// What an editor said of a place it was asked to show.

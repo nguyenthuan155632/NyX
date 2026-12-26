@@ -96,7 +96,7 @@ pub fn take(term: &mut Terminal, pane: u64, found: &Found) -> Option<Target> {
 fn read(term: &mut Terminal, pane: u64, range: &SelectionRange, cut: bool) -> Option<(Excerpt, Source)> {
     let mark = term.add_mark(range)?;
     let excerpt = Excerpt::new(tidy(&term.range_text_shown(range, CONCEALED)), cut);
-    let seen = letters(&term.range_text_shown(range, ""));
+    let seen = words(&term.range_text_shown(range, ""));
     Some((excerpt, Source::Terminal(Anchor { pane, mark, seen })))
 }
 
@@ -109,8 +109,10 @@ fn tidy(text: &str) -> &str {
     if text.contains('\n') { text } else { text.trim() }
 }
 
-fn letters(text: &str) -> String {
-    text.chars().filter(|c| !c.is_whitespace()).collect()
+/// `text` with one blank wherever there are any: how wide they are, and where a
+/// line ends, can change with the size of the pane.
+fn words(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Whether `target` is what was found in pane `pane`.
@@ -128,7 +130,7 @@ pub fn is_on(term: &Terminal, pane: u64, target: &Target, found: &Found) -> bool
 /// The cells the text of `anchor` is on, while it is there.
 fn place(term: &Terminal, anchor: &Anchor) -> Option<SelectionRange> {
     match term.mark_place(anchor.mark) {
-        MarkPlace::Here(range) if letters(&term.range_text_shown(&range, "")) == anchor.seen => Some(range),
+        MarkPlace::Here(range) if words(&term.range_text_shown(&range, "")) == anchor.seen => Some(range),
         _ => None,
     }
 }

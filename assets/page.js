@@ -4051,7 +4051,7 @@
     hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameBy, leadsTo, words, secret,
     seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, editable, isHtml, isElement, tag, attr, box,
     localName, nodeType, parentNode, isConnected, ownerDocument, shadowRoot, textIn, createRange, bodyOf, root, SILENT, CONTROLS,
-    tellingOf, inRow: (el, told) => rowNow(el, told).inRow, following: followWith({ boxHere, roomOf, cross, parentOf, frameAround, rootOf, nodeType, ownerDocument, windowOf }),
+    tellingOf, inRow: (el, told) => rowNow(el, told).inRow, summaryOf, following: followWith({ boxHere, roomOf, cross, parentOf, frameAround, rootOf, nodeType, ownerDocument, windowOf }),
   });
 
   const answer = (f) => (...args) => {

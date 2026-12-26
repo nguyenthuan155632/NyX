@@ -457,7 +457,7 @@ fn a_log_has_no_word_of_what_is_shared() {
     let mut pilot = Pilot::new();
     assert_eq!(pilot.pick(PANE, &mut term, at(1, 0)), Picked::At(Slot::A));
     let line = pilot.target(Slot::A).unwrap().clone();
-    assert_eq!(format!("{line:?} {:?} {:?}", line.source, line.excerpt), "Target(terminal, 10 bytes) Terminal(Anchor(pane 7, 9 bytes)) Excerpt(10 bytes)");
+    assert_eq!(format!("{line:?} {:?} {:?}", line.source, line.excerpt), "Target(terminal, 10 bytes) Terminal(Anchor(pane 7, 10 bytes)) Excerpt(10 bytes)");
     // Nor of what it was before, with the lines around it or changed.
     let mut wide = line.clone();
     assert!(turn_around(&mut term, &mut wide) && wide.alone.is_some());
@@ -468,4 +468,22 @@ fn a_log_has_no_word_of_what_is_shared() {
     let words = reply::Words::parse("the secret is here").unwrap();
     let all = format!("{wide:?} {changed:?} {:?} {edit:?} {words:?}", Picked::Asks(Some(Box::new(line))));
     assert_eq!(all, "Target(terminal, 21 bytes) Target(terminal, 9 bytes) Asks(Some(Target(terminal, 10 bytes))) Edit(Insert(6 bytes)) Words(18 bytes)");
+}
+
+#[test]
+fn a_line_whose_words_end_elsewhere_is_another_one() {
+    let mut term = term(30, 4, 100, "value = 1 23\r\n");
+    let mut pilot = Pilot::new();
+    pilot.pick(PANE, &mut term, at(0, 0));
+    let target = pilot.target(Slot::A).unwrap().clone();
+    // Written again, as a program does that draws all of its screen, and in a
+    // pane that is narrower and wider: the same words.
+    term.advance(b"\x1b[Hvalue = 1 23");
+    assert!(matches!(place(&term, &target), Look::Shown(_)));
+    for cols in [9, 10, 5, 30] {
+        term.resize(cols, 4);
+        assert!(matches!(place(&term, &target), Look::Shown(_)), "{cols}");
+    }
+    term.advance(b"\x1b[Hvalue = 12 3");
+    assert_eq!(place(&term, &target), Look::Gone);
 }

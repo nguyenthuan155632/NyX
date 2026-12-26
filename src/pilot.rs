@@ -178,6 +178,7 @@ impl Pilot {
         if self.goes() {
             return Picked::Nothing;
         }
+        self.written();
         if self.waits() {
             self.turns.queue(target);
             return Picked::Waits(None);
@@ -185,8 +186,10 @@ impl Pilot {
         self.seat(target)
     }
 
+    /// `target` goes in the first slot that is free. It may have been picked a
+    /// while ago, so a text that is being changed since stays open.
     fn seat(&mut self, target: Target) -> Picked {
-        self.written();
+        self.joined();
         match Slot::ALL.into_iter().find(|slot| self.target(*slot).is_none()) {
             Some(slot) => {
                 self.pins[slot.index()] = Some(target);

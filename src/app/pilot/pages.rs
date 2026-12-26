@@ -82,7 +82,7 @@ impl App {
     /// not to be followed any more.
     fn ask_where(&mut self, id: u64) {
         let waits = self.page_asks.iter().any(|ask| ask.question.pane == id);
-        let wanted: Vec<u64> = self.windows.values().filter_map(|w| w.pilot.as_ref()).flat_map(|pilot| pilot.pins_in(id)).collect();
+        let wanted: Vec<u64> = self.windows.values().flat_map(|w| w.pilot.iter().chain(&w.pilot_apart)).flat_map(|pilot| pilot.pins_in(id)).collect();
         let Some(browser) = self.browsers.get(&id) else {
             return;
         };
@@ -133,10 +133,15 @@ impl App {
 
     /// What Pilot shows of the page of pane `id` may be another thing now.
     pub(in crate::app) fn pilot_page(&mut self, id: u64) {
-        if let Some(wid) = self.panes.get(&id).map(|p| p.window)
-            && self.windows.values().any(|w| w.pilot.is_some())
-            && !self.moved_over(wid, id)
-        {
+        let Some(pane) = self.panes.get(&id).filter(|_| self.windows.values().any(|w| w.pilot.is_some())) else {
+            return;
+        };
+        let wid = pane.window;
+        let pilots = self.windows.iter().filter(|(other, _)| **other != wid).filter_map(|(&other, win)| Some((other, win.pilot.as_ref()?)));
+        for other in outdated(pilots, id, pane.web.as_ref().map(|web| web.for_pilot(id))) {
+            self.redraw(other);
+        }
+        if !self.moved_over(wid, id) {
             self.redraw(wid);
         }
     }
@@ -221,6 +226,14 @@ impl App {
             self.redraw(wid);
         }
     }
+}
+
+/// Which of `pilots`, each in a window that `page` of pane `id` is not in, point
+/// at something that is gone from there: their chips are to say so. As long as it
+/// only moves there is nothing of it to draw in those windows.
+fn outdated<'a, W>(pilots: impl Iterator<Item = (W, &'a Pilot)>, id: u64, page: Option<web::Page>) -> Vec<W> {
+    let gone = |target: &Target| matches!(&target.source, Source::Web(anchor) if anchor.pane == id && web::look(page, anchor) == Look::Gone);
+    pilots.filter(|(_, pilot)| pilot.pointed().any(gone)).map(|(window, _)| window).collect()
 }
 
 /// The pages of window `wid` that Pilot has to do with at a frame. While it is

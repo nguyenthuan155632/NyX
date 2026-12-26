@@ -22,14 +22,16 @@ mod fields;
 mod others;
 mod rests;
 mod scenarios;
+mod unseen;
 
 type Scenario = fn(&mut dyn Picks);
 
-pub const SCENARIOS: [(&str, Scenario); 18] = [
+pub const SCENARIOS: [(&str, Scenario); 19] = [
     ("pilot-web-press", press),
     ("pilot-web-kinds", kinds),
     ("pilot-web-secrets", secrets),
     ("pilot-web-fields", fields::fields),
+    ("pilot-web-unseen", unseen::unseen),
     ("pilot-web-private", private),
     ("pilot-web-follows", follows),
     ("pilot-web-alike", alike),

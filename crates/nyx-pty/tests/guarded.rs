@@ -93,10 +93,24 @@ impl Shell {
 
     /// The same for one that has the lock of the sink.
     fn give_held(&self, reader: Reader, text: &str, told: impl FnOnce() + Send + 'static) -> Sent {
-        let takes = |printed: &[u8]| !printed.windows(8).any(|w| w == b"\x1b[?2004l");
+        let mut marks = true;
+        let takes = move |printed: &[u8]| {
+            let last = |mode: &[u8]| printed.windows(8).rposition(|w| w == mode);
+            let (on, off) = (last(b"\x1b[?2004h"), last(b"\x1b[?2004l"));
+            if on != off {
+                marks = on > off;
+            }
+            marks
+        };
         self.session
             .pty()
-            .write_to(reader, text.as_bytes().to_vec(), takes, told)
+            .write_to(
+                reader,
+                text.as_bytes().to_vec(),
+                END.as_bytes(),
+                takes,
+                told,
+            )
             .unwrap()
     }
 }
@@ -106,6 +120,9 @@ impl Drop for Shell {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
+
+/// What ends a pasted text.
+const END: &str = "\x1b[201~";
 
 /// A draft of many lines, more than a terminal holds.
 fn long() -> String {
@@ -265,6 +282,137 @@ fn a_reader_that_says_so_in_the_middle_gets_no_more() {
     assert_eq!(left_over(&shell), "");
 }
 
+/// A program that reads `count` bytes of a draft to `got`, says that it takes no
+/// more once there is the file `go`, and does `then` once there is `on`. The
+/// draft is broken off by then.
+fn breaks_off(shell: &Shell, count: usize, then: &str) -> Reader {
+    let until = |file: &str| format!("until [ -e {file} ]; do sleep 0.01; done");
+    let script = format!(
+        "dd bs=1 count={count} of=got 2>/dev/null; {}; printf '\\033[?2004l'; {}; {then}",
+        until("go"),
+        until("on")
+    );
+    std::fs::write(shell.dir.join("breaks"), script).unwrap();
+    let reader = shell.run(
+        &format!("sh ./breaks; {READS_ON}"),
+        if count == 0 { "sleep" } else { "dd" },
+    );
+    let sent = shell.give(reader, &long(), || ());
+    let pending = shell.session.pty().writer();
+    wait("the first piece", || pending.pending() < long().len());
+    wait("its part", || shell.file("got").len() == count);
+    std::fs::write(shell.dir.join("go"), "").unwrap();
+    wait("what became of it", || sent.fate().is_some());
+    assert_eq!((sent.fate(), pending.pending()), (Some(Fate::Declined), 0));
+    reader
+}
+
+/// It takes such input again, and keeps what it gets.
+const BACK: &str = "printf '\\033[?2004h'; cat > kept";
+
+#[test]
+fn a_reader_with_a_part_gets_the_end_of_it_before_anything_else() {
+    let shell = Shell::new("back");
+    let reader = breaks_off(&shell, 1500, BACK);
+    std::fs::write(shell.dir.join("on"), "").unwrap();
+    wait("the end", || shell.file("kept") == END);
+    shell.session.pty().write(&b"typed"[..]).unwrap();
+    wait("what is typed", || {
+        shell.file("kept") == format!("{END}typed")
+    });
+    // It came once, and what it takes from now on is whole.
+    assert_eq!(shell.send(reader, "next"), Fate::Read);
+    wait("the next one", || {
+        shell.file("kept") == format!("{END}typednext")
+    });
+    assert_eq!(shell.session.pty().writer().pending(), 0);
+    kill(reader);
+    assert_eq!(left_over(&shell), "");
+}
+
+/// Nobody is told by a word of it that it has the terminal again, and what comes
+/// next is another draft.
+#[test]
+fn another_draft_comes_after_the_end_of_the_one_before() {
+    let shell = Shell::new("another");
+    let reader = breaks_off(&shell, 1500, BACK);
+    let held = shell.session.term.lock();
+    std::fs::write(shell.dir.join("on"), "").unwrap();
+    wait("what it prints", || shell.session.pty().buffered() >= 8);
+    let sent = shell.give_held(reader, &long(), || ());
+    drop(held);
+    wait("both", || shell.file("kept") == format!("{END}{}", long()));
+    wait("that it is told", || sent.fate().is_some());
+    assert_eq!(sent.fate(), Some(Fate::Read));
+    kill(reader);
+    assert_eq!(left_over(&shell), "");
+}
+
+#[test]
+fn a_reader_that_got_nothing_gets_no_end() {
+    let shell = Shell::new("nothing");
+    let reader = breaks_off(&shell, 0, BACK);
+    std::fs::write(shell.dir.join("on"), "").unwrap();
+    assert!(shell.session.wait_for("\x1b[?2004h", PATIENCE));
+    shell.session.pty().write(&b"typed"[..]).unwrap();
+    wait("what is typed", || shell.file("kept") == "typed");
+    kill(reader);
+}
+
+#[test]
+fn the_end_is_for_nobody_but_that_reader() {
+    // It ends: its shell reads next.
+    let shell = Shell::new("gone");
+    let reader = breaks_off(&shell, 1500, "exit");
+    std::fs::write(shell.dir.join("on"), "").unwrap();
+    wait("its end", || shell.session.pty().shell_in_foreground());
+    assert_eq!(left_over(&shell), "");
+    kill(reader);
+    // It becomes another program, with the number and the time it had.
+    let shell = Shell::new("other");
+    let other = "exec sh -c \"printf '\\033[?2004h'; exec cat > kept\"";
+    let reader = breaks_off(&shell, 1500, other);
+    std::fs::write(shell.dir.join("on"), "").unwrap();
+    assert!(shell.session.wait_for("\x1b[?2004h", PATIENCE));
+    shell.session.pty().write(&b"typed"[..]).unwrap();
+    wait("what is typed", || shell.file("kept") == "typed");
+    assert_eq!(nyx_pty::process_started(reader.pid), Some(reader.started));
+    kill(reader);
+}
+
+/// It is stopped in the middle, and its shell is used meanwhile.
+#[test]
+fn a_reader_that_was_stopped_gets_the_end_when_it_goes_on() {
+    let shell = Shell::new("goes-on");
+    let script = format!(
+        "dd bs=1 count=1500 of=got 2>/dev/null; until [ -e on ]; do sleep 0.01; done; {BACK}"
+    );
+    std::fs::write(shell.dir.join("waits"), script).unwrap();
+    let reader = shell.run("sh ./waits", "dd");
+    let sent = shell.give(reader, &long(), || ());
+    wait("its part", || shell.file("got").len() == 1500);
+    // SAFETY: the job of this test's own shell.
+    unsafe { libc::killpg(reader.group, libc::SIGSTOP) };
+    wait("what became of it", || sent.fate().is_some());
+    assert_eq!(sent.fate(), Some(Fate::Left));
+    let pty = shell.session.pty();
+    wait("its shell", || pty.shell_in_foreground());
+    pty.write(&b"printf '\\033[?2004h'; echo mine > other\r"[..])
+        .unwrap();
+    wait("the shell's own", || shell.file("other") == "mine\n");
+    pty.write(&b"fg\r"[..]).unwrap();
+    wait("that it goes on", || {
+        pty.foreground_pgrp() == Some(reader.group as u32)
+    });
+    std::fs::write(shell.dir.join("on"), "").unwrap();
+    wait("the end", || shell.file("kept") == END);
+    pty.write(&b"typed"[..]).unwrap();
+    wait("what is typed", || {
+        shell.file("kept") == format!("{END}typed")
+    });
+    kill(reader);
+}
+
 #[test]
 fn what_it_printed_and_nobody_was_fed_yet_counts() {
     let shell = Shell::new("unseen");
@@ -320,6 +468,80 @@ fn a_reader_that_reads_nothing_does_not_get_it_later() {
     wait("what is typed", || {
         shell.file("rest") == "typed before\n<typed>\n"
     });
+}
+
+/// A reader that takes 1500 bytes of a draft, and reads on to `kept` once there is
+/// the file `on`.
+fn stalls(shell: &Shell) -> Reader {
+    let script =
+        "dd bs=1 count=1500 of=got 2>/dev/null; until [ -e on ]; do sleep 0.01; done; cat > kept";
+    std::fs::write(shell.dir.join("stalls"), script).unwrap();
+    shell.run(&format!("sh ./stalls; {READS_ON}"), "dd")
+}
+
+#[test]
+fn a_reader_that_stops_in_the_middle_does_not_hold_it_up() {
+    let shell = Shell::new("stalls");
+    let reader = stalls(&shell);
+    let pty = shell.session.pty();
+    let begun = Instant::now();
+    assert_eq!(shell.send(reader, &long()), Fate::Unread);
+    assert!(begun.elapsed() < Duration::from_secs(4));
+    assert_eq!(shell.file("got"), long()[..1500]);
+    // The next one does not wait for it either, and is not written: only the end
+    // of this is there for it, and what is typed.
+    assert_eq!(shell.send(reader, "next"), Fate::Unread);
+    pty.write(&b"typed"[..]).unwrap();
+    wait("what is typed", || pty.writer().pending() == 0);
+    std::fs::write(shell.dir.join("on"), "").unwrap();
+    wait("the end", || shell.file("kept") == format!("{END}typed"));
+    assert_eq!(shell.send(reader, "next"), Fate::Read);
+    wait("the next one", || {
+        shell.file("kept") == format!("{END}typednext")
+    });
+    kill(reader);
+    assert_eq!(left_over(&shell), "");
+}
+
+/// What is typed at a reader that does not read is not lost with the draft.
+#[test]
+fn what_is_typed_after_it_stays_when_it_is_taken_back() {
+    let text = "\x1b[200~one\n\x1b[201~";
+    for (count, kept) in [(0, "typed"), (4, "\x1b[201~typed")] {
+        let shell = Shell::new("typed-after");
+        let script = format!(
+            "dd bs=1 count={count} of=got 2>/dev/null; until [ -e on ]; do sleep 0.01; done; cat > kept"
+        );
+        std::fs::write(shell.dir.join("waits"), script).unwrap();
+        let reader = shell.run("sh ./waits", if count == 0 { "sleep" } else { "dd" });
+        let sent = shell.give(reader, text, || ());
+        let pty = shell.session.pty();
+        // All that is there to be read is, so what is typed goes after it.
+        wait("the start", || pty.writer().pending() < text.len());
+        pty.write(&b"typed"[..]).unwrap();
+        wait("what became of it", || sent.fate().is_some());
+        assert_eq!(sent.fate(), Some(Fate::Unread));
+        std::fs::write(shell.dir.join("on"), "").unwrap();
+        wait("what is typed", || shell.file("kept") == kept);
+        assert_eq!(pty.writer().pending(), 0);
+        kill(reader);
+    }
+}
+
+/// One that is slow reads all the same, however long that takes.
+#[test]
+fn a_reader_that_reads_a_little_now_and_then_gets_all_of_it() {
+    let shell = Shell::new("slow");
+    let text = "\x1b[200~one two\x1b[201~";
+    let script =
+        "for n in 1 2 3; do dd bs=1 count=5 >> got 2>/dev/null; sleep 0.9; done; cat >> got";
+    std::fs::write(shell.dir.join("slow"), script).unwrap();
+    let reader = shell.run("sh ./slow", "dd");
+    let begun = Instant::now();
+    assert_eq!(shell.send(reader, text), Fate::Read);
+    assert!(begun.elapsed() > Duration::from_millis(2500));
+    wait("all of it", || shell.file("got") == text);
+    kill(reader);
 }
 
 #[test]

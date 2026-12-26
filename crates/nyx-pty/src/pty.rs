@@ -313,6 +313,46 @@ impl Shared {
         Ok(())
     }
 
+    /// I/O thread: `n` more bytes for one process wait.
+    pub(crate) fn input_comes(&self, n: usize) {
+        let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
+        input.bytes += n;
+    }
+
+    /// I/O thread: `bytes` were typed after input for one process and taken back
+    /// with that: they are next.
+    pub(crate) fn put_back(&self, bytes: Vec<u8>) {
+        let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
+        if bytes.is_empty() || input.closed {
+            return;
+        }
+        let begun = std::mem::take(&mut input.offset);
+        if let Some(next) = input.queue.front_mut().filter(|_| begun > 0) {
+            next.bytes = next.bytes[begun..].to_vec().into();
+        }
+        input.bytes += bytes.len();
+        input.queue.push_front(Chunk {
+            bytes: bytes.into(),
+            guard: None,
+        });
+        self.pending.fetch_or(INPUT, Ordering::AcqRel);
+    }
+
+    /// I/O thread: nothing of what waits for one process is written, as nobody
+    /// reads.
+    fn refuse_guarded(&self) {
+        let mut refused = Vec::new();
+        {
+            let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
+            while let Some(i) = input.queue.iter().position(|c| c.guard.is_some()) {
+                let chunk = input.queue.remove(i).expect("it was found there");
+                input.bytes -= chunk.bytes.len();
+                refused.extend(chunk.guard);
+            }
+        }
+        refused.into_iter().for_each(|g| g.refuse(Fate::Unread));
+    }
+
     /// I/O thread: `n` bytes for one process are not waiting any more.
     pub(crate) fn input_went(&self, n: usize) {
         let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
@@ -522,21 +562,29 @@ impl Pty {
     /// ends, or when another one takes the terminal, is taken back. The next
     /// such input waits until this was read. Never blocks.
     ///
+    /// `end` is what ends such input, for a `reader` that got a part of it and
+    /// waits for more: it is written once that process has the terminal again
+    /// and `takes` says yes again, before anything else that it is to read. It
+    /// can be empty.
+    ///
     /// `takes` is given what the child prints from here on and what the sink
-    /// was not fed yet, in order and with a few bytes from before that: once it
-    /// says no, `reader` gets no more of it. For that, hold the lock of the
-    /// sink during this call. `told` is called when [`Sent::fate`] is known.
-    /// Both are called on the I/O thread, and must not wait for anything.
+    /// was not fed yet, in order and with a few bytes from before that, which
+    /// can be nothing new: once it says no, `reader` gets no more of it. For
+    /// that, hold the lock of the sink during this call. `told` is called when
+    /// [`Sent::fate`] is known. Both are called on the I/O thread, and must not
+    /// wait for anything.
     pub fn write_to(
         &self,
         reader: Reader,
         bytes: impl Into<Cow<'static, [u8]>>,
+        end: impl Into<Cow<'static, [u8]>>,
         takes: impl FnMut(&[u8]) -> bool + Send + 'static,
         told: impl FnOnce() + Send + 'static,
     ) -> Result<Sent, WriteError> {
         let (guard, sent) = Guard::new(
             reader,
             self.shared.ring.consumed(),
+            end.into(),
             Box::new(takes),
             Box::new(told),
         );
@@ -782,6 +830,10 @@ fn io_loop(shared: &Shared, master: Arc<OwnedFd>, initial: WindowSize) {
     let mut events = [kevent(0, 0, 0, 0, 0); 8];
     // Input for one process that is not all read yet.
     let mut flight: Option<Flight> = None;
+    // Who got a part of such input, and waits for its end; and whether that was
+    // just now.
+    let mut open: Vec<Guard> = Vec::new();
+    let mut broken_off = false;
     let ask_for_room = || {
         let _ = shared.kq.apply(&[kevent(
             fd as usize,
@@ -811,7 +863,10 @@ fn io_loop(shared: &Shared, master: Arc<OwnedFd>, initial: WindowSize) {
             shared.record_resize(size);
         }
 
-        if can_write && pending & INPUT != 0 {
+        // When somebody waits for an end, what was printed is read first: it
+        // tells whether that one is who reads next.
+        let typed = pending & INPUT != 0;
+        if can_write && typed && open.is_empty() {
             can_write = write_some(shared, fd, &mut flight);
             if !can_write {
                 ask_for_room();
@@ -839,6 +894,19 @@ fn io_loop(shared: &Shared, master: Arc<OwnedFd>, initial: WindowSize) {
             }
         }
 
+        if !open.is_empty() {
+            if flight.is_none() {
+                let now = std::mem::take(&mut broken_off) || typed;
+                flight = end_open(shared, fd, &mut open, now);
+            }
+            if can_write && typed {
+                can_write = write_some(shared, fd, &mut flight);
+                if !can_write {
+                    ask_for_room();
+                }
+            }
+        }
+
         // After what the child printed was read, which may say that it takes
         // no more.
         let mut timeout = None;
@@ -848,9 +916,13 @@ fn io_loop(shared: &Shared, master: Arc<OwnedFd>, initial: WindowSize) {
             if could && !can_write {
                 ask_for_room();
             }
+            if timeout.is_some() && input.is_stuck() {
+                shared.refuse_guarded();
+            }
             if timeout.is_none() {
                 // What was queued after it is next.
-                flight = None;
+                open.extend(flight.take().and_then(Flight::open));
+                broken_off = !open.is_empty();
                 timeout = Some(Duration::ZERO);
             }
         }
@@ -888,8 +960,9 @@ fn io_loop(shared: &Shared, master: Arc<OwnedFd>, initial: WindowSize) {
             }
             // At once: the shell is about to be told, and reads next.
             if let Some(mut input) = flight.take_if(|f| f.is_left(ev)) {
-                input.end(shared, fd, &mut can_write, Fate::Left);
+                input.left(shared, fd, &mut can_write);
             }
+            open.retain(|guard| !guard.is_left(ev));
         }
     }
     // Nobody reads what is queued. Dropped without the lock: who waits to
@@ -905,6 +978,19 @@ fn io_loop(shared: &Shared, master: Arc<OwnedFd>, initial: WindowSize) {
     // Leaving drops this thread's reference to the master; with the `Pty`
     // gone too, the descriptor closes and the slave side sees the hangup.
     drop(master);
+}
+
+/// The end of what one of `open` has the start of, for the one that has the
+/// terminal again: it is written before anything else. All of them hear what is
+/// printed.
+fn end_open(shared: &Shared, fd: i32, open: &mut Vec<Guard>, now: bool) -> Option<Flight> {
+    let mut back = None;
+    for (i, guard) in open.iter_mut().enumerate() {
+        if guard.is_back(shared, fd, now) {
+            back = Some(i);
+        }
+    }
+    Some(Flight::end_of(shared, open.remove(back?)))
 }
 
 enum ReadResult {
@@ -1039,15 +1125,15 @@ fn write_some(shared: &Shared, fd: i32, flight: &mut Option<Flight>) -> bool {
         }
         let n = n as usize;
         input.bytes -= n;
+        if let Some(flight) = flight {
+            flight.other_input(&chunk[offset..offset + n]);
+        }
         if offset + n < chunk.len() {
             input.queue.push_front(Chunk {
                 bytes: chunk,
                 guard: None,
             });
             input.offset = offset + n;
-        }
-        if let Some(flight) = flight {
-            flight.other_input();
         }
     }
 }

@@ -208,6 +208,7 @@ impl App {
                 came_from: None,
                 find: None,
                 pilot: None,
+                pilot_apart: None,
                 popup: None,
                 tips: Default::default(),
                 git: {

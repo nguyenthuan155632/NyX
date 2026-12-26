@@ -31,7 +31,13 @@ fn page(r: &Request, _port: u16) -> (String, String) {
             <label class=at style="left:40px;top:100px"><span id=says>Street</span> <input id=field style="width:200px;height:30px"></label>
             <button class=at id=icon aria-label="Archive" style="left:40px;top:160px;width:40px;height:40px"></button>
             <div class=at id=tile style="left:40px;top:220px;width:80px;height:40px;background:#dde">Tile</div>
-            <div class=at id=other style="left:300px;top:220px;width:80px;height:40px;background:#dde">Other</div>"#
+            <div class=at id=other style="left:300px;top:220px;width:80px;height:40px;background:#dde">Other</div>
+            <style>.pic{width:80px;height:40px;background:#cdd}</style>
+            <img class="at pic" id=photo alt=Shoe src="/one.png" style="left:40px;top:280px">
+            <img class="at pic" id=wide src="/one.png" srcset="/one.png 1x, /two.png 2x" style="left:160px;top:280px">
+            <picture><source id=kind srcset="/one.webp" type="image/webp"><img class="at pic" id=framed alt=Shoe src="/one.png" style="left:280px;top:280px"></picture>
+            <a class=at id=thumb href="/one" style="left:400px;top:280px"><img class=pic id=inner src="/one.png"></a>
+            <div class=at id=shoe style="left:40px;top:340px;width:300px;height:80px;background:#dde"><img class=pic id=worn src="/one.png"> A shoe</div>"#
         }
         _ => return ("404 Not Found".into(), String::new()),
     };
@@ -86,6 +92,13 @@ pub fn renamed(rig: &mut dyn Picks) {
         ("#icon", "icon.title = 'With a hint', icon.disabled = true", "icon.setAttribute('aria-label', 'Delete')"),
         ("#tile", "tile.title = 'With a hint', tile.dataset.on = 'yes'", "tile.setAttribute('role', 'tab')"),
         ("#other", "other.append(''), other.normalize()", "other.replaceChildren('Another')"),
+        // A picture is another one with another address, and not as it loads.
+        ("#photo", "photo.title = 'With a hint', photo.style.opacity = 0.8", "photo.src = '/two.png'"),
+        ("#wide", "wide.sizes = '80px', wide.loading = 'lazy'", "wide.srcset = '/three.png 1x, /four.png 2x'"),
+        ("#framed", "framed.title = 'With a hint'", "kind.srcset = '/two.webp'"),
+        ("#thumb", "inner.className = 'pic on'", "inner.src = '/two.png'"),
+        // The words tell what this is, and its picture may come late.
+        ("#shoe", "worn.src = '/two.png'", "shoe.lastChild.data = 'A boot'"),
     ] {
         desk.pick(at);
         desk.moves(900.0, 650.0);

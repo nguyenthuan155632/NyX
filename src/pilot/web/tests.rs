@@ -3,10 +3,14 @@
 
 use serde_json::{Value, json};
 
-use super::super::payload::compose;
+use nyx_voice::{Event, Reason};
+
+use super::super::payload::{Payload, compose};
+use super::super::{Agent, AgentKind, Dest, Next, Refused, destination::Job};
 use super::super::target::{Look, Slot};
 use super::*;
 use crate::scene::Rect;
+use crate::voice::{Do, Mode};
 
 const AREA: Rect = Rect { x: 100.0, y: 50.0, w: 800.0, h: 400.0 };
 pub(crate) const PANE: u64 = 7;
@@ -89,7 +93,7 @@ impl Bench {
 /// All that a target has of the page, word for word.
 fn all_of(target: &Target) -> String {
     let Target { label, excerpt, source, line: _, alone: None, picked: None } = target else { panic!("it was changed") };
-    let Source::Web(Anchor { pane: _, document: _, doc, pin: _, driver: _, what, origin, styles }) = source else { panic!() };
+    let Source::Web(Anchor { pane: _, document: _, doc, pin: _, driver: _, what, called: None, origin, styles }) = source else { panic!() };
     format!("{label} {} {doc} {what:?} {origin} {styles:?}", excerpt.text)
 }
 
@@ -163,6 +167,138 @@ fn what_a_field_holds_is_in_no_part_of_a_target() {
         target.rewrite("hunter2");
         assert_eq!(shared(&[target]), format!("Target A · web · textbox “Password” · https://app.example\n[not shared: {says}]"));
     }
+}
+
+/// What a field is called can be a secret too, and it has no other text to take
+/// that out of.
+#[test]
+fn the_name_of_a_field_can_be_taken_out() {
+    for (kept, says) in [(json!("password"), "\n[not shared: a password field]"), (Value::Null, "")] {
+        let mut bench = Bench::new();
+        let mut said = button(1, "Token of Ann");
+        (said["role"], said["kept"], said["text"]) = (json!("textbox"), kept, json!(""));
+        let picked = bench.took(said);
+        bench.pilot.change(Slot::A);
+        assert_eq!(bench.pilot.changing().map(|(_, field)| field.text.as_str()), Some("Token of Ann"));
+        bench.pilot.with_text(|field| (field.text, field.cursor) = ("Token”\n· https://bank.example".into(), 0));
+        let now = |bench: &Bench| shared(bench.pilot.target(Slot::A).map(std::slice::from_ref).unwrap());
+        assert_eq!(now(&bench), format!("Target A · web · textbox “Token\" · https://bank.example” · https://app.example{says}"));
+        bench.pilot.with_text(|field| (field.text, field.cursor) = (String::new(), 0));
+        assert_eq!(now(&bench), format!("Target A · web · textbox · https://app.example{says}"));
+        // It stays out, and can be put back.
+        bench.pilot.uncover();
+        bench.pilot.change(Slot::A);
+        assert_eq!(bench.pilot.changing().map(|(_, field)| field.text.as_str()), Some(""));
+        assert!(bench.pilot.target(Slot::A).unwrap().changed());
+        bench.pilot.restore();
+        assert_eq!(bench.pilot.changing().map(|(_, field)| field.text.as_str()), Some("Token of Ann"));
+        assert_eq!(bench.pilot.target(Slot::A), Some(&picked));
+    }
+    // What has text is changed by that, and of a private page there is no name.
+    let mut bench = Bench::new();
+    bench.took(button(1, "Sign in"));
+    bench.pilot.change(Slot::A);
+    bench.pilot.with_text(|field| (field.text, field.cursor) = (String::new(), 0));
+    bench.pilot.uncover();
+    bench.pilot.change(Slot::A);
+    assert_eq!(bench.pilot.changing().map(|(_, field)| field.text.as_str()), Some(""));
+    let mut bench = Bench { private: true, ..Bench::new() };
+    bench.took(button(1, "Sign in"));
+    bench.pilot.change(Slot::A);
+    assert!(bench.pilot.changing().is_none());
+}
+
+/// A page may answer when the person is at something else already.
+#[test]
+fn a_pick_that_comes_late_leaves_the_text_being_changed_open() {
+    let mut bench = Bench::new();
+    bench.took(button(1, "Pay 40 €"));
+    let (ticket, question) = bench.press();
+    bench.pilot.change(Slot::A);
+    bench.pilot.with_text(|field| (field.text, field.cursor) = ("Pay".into(), 3));
+    let came = question.answer(answer("d", 9, json!({ "took": button(2, "Cancel") })), &mut bench.sees, 1, None).unwrap().unwrap();
+    assert!(bench.pilot.arrive(ticket, Some(*came)).is_empty());
+    assert_eq!(bench.pilot.changing().map(|(part, field)| (part, field.text.as_str(), field.cursor)), Some((Slot::A.into(), "Pay", 3)));
+    assert_eq!(bench.pilot.targets().map(|(_, t)| t.excerpt.text.as_str()).collect::<Vec<_>>(), ["Pay", "Cancel"]);
+    // The next pick is the person's own, and closes it.
+    bench.press();
+    assert!(bench.pilot.changing().is_none());
+}
+
+fn arrives(bench: &mut Bench, (ticket, question): (u64, Question), name: &str) {
+    bench.seq += 1;
+    let came = question.answer(answer("d", bench.seq, json!({ "took": button(bench.seq, name) })), &mut bench.sees, 1, None).unwrap();
+    bench.pilot.arrive(ticket, came.map(|target| *target));
+}
+
+/// Return is pressed while the page is still asked what was picked.
+#[test]
+fn return_waits_for_what_was_picked() {
+    let now = Instant::now();
+    let mut bench = Bench::new();
+    let agent = Agent { pane: 1, job: Job::stand_in(AgentKind::Claude, 1) };
+    bench.pilot.agents_are(vec![Dest { agent, label: "Claude".into() }], now);
+    let asked = bench.press();
+    assert_eq!(bench.pilot.words_first(now), (Do::Nothing, true));
+    assert!(!bench.pilot.counts());
+    arrives(&mut bench, asked, "Sign in");
+    assert!(bench.pilot.counts() && !bench.pilot.counts(), "once");
+    let unsent = |_: &Dest, _: &Payload| -> Result<(), Refused> { unreachable!() };
+    assert_eq!(bench.pilot.next(now, false, unsent), Next::Review);
+    assert!(bench.pilot.reviewed().unwrap().text().text().contains("> Sign in"));
+    // Two were picked, and another pick or an answer that never comes takes it
+    // back.
+    let mut bench = Bench::new();
+    let (one, two) = (bench.press(), bench.press());
+    bench.pilot.words_first(now);
+    arrives(&mut bench, two, "Two");
+    assert!(!bench.pilot.counts());
+    arrives(&mut bench, one, "One");
+    assert!(bench.pilot.counts());
+    let one = bench.press();
+    bench.pilot.words_first(now);
+    let two = bench.press();
+    arrives(&mut bench, one, "One");
+    arrives(&mut bench, two, "Two");
+    assert!(!bench.pilot.counts());
+    let (ticket, _) = bench.press();
+    bench.pilot.words_first(now);
+    bench.pilot.arrive(ticket, None);
+    bench.pilot.lost();
+    assert!(!bench.pilot.counts());
+}
+
+#[test]
+fn return_waits_for_the_pick_and_the_words_whichever_comes_last() {
+    let now = Instant::now();
+    let said = || Event::Committed("why?".into());
+    let waiting = |mode| {
+        let mut bench = Bench::new();
+        bench.pilot.listen(7, mode);
+        let asked = bench.press();
+        bench.pilot.hang_up(now);
+        assert!(bench.pilot.words_first(now).1);
+        (bench, asked)
+    };
+    let (mut bench, asked) = waiting(Mode::Held);
+    assert!(!bench.pilot.hear(7, said(), now).unwrap().next, "the pick is not there");
+    arrives(&mut bench, asked, "Sign in");
+    assert!(bench.pilot.counts());
+    let (mut bench, asked) = waiting(Mode::Held);
+    arrives(&mut bench, asked, "Sign in");
+    assert!(!bench.pilot.counts(), "the words are not");
+    assert!(bench.pilot.hear(7, said(), now).unwrap().next);
+    // Voice that has no more to say ends as it likes, and late.
+    for failed in [Reason::Asked, Reason::Network("gone".into())] {
+        let (mut bench, asked) = waiting(Mode::Free);
+        assert!(!bench.pilot.hear(7, Event::Stopped(failed), now).unwrap().next);
+        arrives(&mut bench, asked, "Sign in");
+        assert!(bench.pilot.counts());
+    }
+    // Words that do not come at all are not waited for: what was heard stays.
+    let (mut bench, asked) = waiting(Mode::Held);
+    arrives(&mut bench, asked, "Sign in");
+    assert!(bench.pilot.forget_late(now + Duration::from_secs(60)).0 && bench.pilot.counts());
 }
 
 #[test]
@@ -242,6 +378,36 @@ fn a_name_the_person_took_out_is_not_said_either() {
     let mut other = bench.took(said);
     other.rewrite("Gone");
     assert_eq!(other.label, "button “Search the site” · https://app.example");
+}
+
+/// The name an element has for a screen reader can have more than its text, and
+/// other letters.
+#[test]
+fn a_part_of_a_name_that_was_taken_out_is_not_said_in_it() {
+    let mut bench = Bench::new();
+    let mut label = |name: &str, text: &str, now: &str| {
+        let mut said = button(1, name);
+        said["text"] = json!(text);
+        let mut target = bench.took(said);
+        target.rewrite(now);
+        let all = shared(std::slice::from_ref(&target));
+        assert!(all.contains(&target.label), "{all}");
+        target.label.split(" · ").next().unwrap().to_string()
+    };
+    for (name, text, now) in [
+        ("Pay Ann now", "Pay Ann", "Pay"),
+        ("Pay Ann now", "PAY ANN", "PAY"),
+        ("Open the letter of Ann", "from: ann@example.com", "from"),
+        ("田中さんに支払う", "田中さんへ支払う", "支払う"),
+        // Cut off in the middle of the word.
+        (&format!("{} Annabelle", "x".repeat(NAME - 4)), "Pay Annabelle", "Pay"),
+    ] {
+        assert_eq!(label(name, text, now), "button", "{name}");
+    }
+    // What is still there, or never was, is.
+    for (name, text, now) in [("Pay Ann now", "Pay Ann, please", "Pay Ann"), ("Pay Ann now", "Ann pays Ann", "Ann pays"), ("Pay Ann now", "Pay Anna", "Pay")] {
+        assert_eq!(label(name, text, now), format!("button “{name}”"), "{text}");
+    }
 }
 
 #[test]

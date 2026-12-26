@@ -12,7 +12,7 @@ globalThis.__nyxPilot = (page) => {
     hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameBy, leadsTo, words, secret,
     seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, editable, isHtml, isElement, tag, attr, box,
     localName, nodeType, parentNode, isConnected, ownerDocument, shadowRoot, textIn, createRange, bodyOf, root, SILENT, CONTROLS,
-    tellingOf, inRow, following,
+    tellingOf, inRow, summaryOf, following,
   } = page;
 
   const MOST_SAID = 1000; // Of the words of one element,
@@ -67,6 +67,59 @@ globalThis.__nyxPilot = (page) => {
   // Drawn as dots, whatever it is.
   const dotted = (style) => !['', 'none'].includes(style.getPropertyValue('-webkit-text-security'));
 
+  // What is laid out in `el`: of one that is folded only what opens it again.
+  const openIn = (el, style) => {
+    if (style.contentVisibility === 'hidden') return [];
+    if (tag(el) === 'details' && attr(el, 'open') === null) return [summaryOf(el)].filter(Boolean);
+    return childrenOf(el);
+  };
+  // Made so narrow or so low that all in it is cut off, as a part that opens
+  // when it is pressed is until then.
+  const collapsed = (el, style) => {
+    if (['inline', 'contents'].includes(style.display)) return false;
+    const { width, height } = box(el);
+    return (width <= 1 && style.overflowX !== 'visible') || (height <= 1 && style.overflowY !== 'visible');
+  };
+  // Whether letters right in `el` show: they have a size, and a colour or
+  // something else that brings them out, such as a picture cut to their shape.
+  const CLEAR = /^rgba\(.*, 0\)$|\/ 0\)$/;
+  const inked = (el, style) => {
+    if (parseFloat(style.fontSize) === 0) return false;
+    if (!CLEAR.test(style.getPropertyValue('-webkit-text-fill-color') || style.color)) return true;
+    if (style.textShadow !== 'none' || parseFloat(style.getPropertyValue('-webkit-text-stroke-width')) > 0) return true;
+    for (let up = el; up; up = parentOf(up)) {
+      if (styleOf(up).getPropertyValue('-webkit-background-clip').includes('text')) return true;
+    }
+    return false;
+  };
+  // Whether `b`, a place in `el`, is off the left or the top edge of the page,
+  // where nobody can scroll to. What was scrolled away, in the page or in a box in
+  // it, is not. By how far that is, and not by how much there is in it: Chrome
+  // counts what is off the left edge in that too.
+  const beyond = (el, b) => {
+    let [right, bottom] = [b.right, b.bottom];
+    if (b.width === 0 || (right > 0 && bottom > 0)) return false;
+    const all = root(ownerDocument(el));
+    // One that begins at its right or its lower edge counts from there.
+    const turned = ({ direction, writingMode, flexDirection }) => direction === 'rtl' || writingMode.endsWith('rl') || flexDirection.endsWith('reverse');
+    const over = (of, style) => (turned(style) ? [of.scrollWidth - of.clientWidth, of.scrollHeight - of.clientHeight] : [0, 0]);
+    for (let up = el; up && up !== all; up = parentOf(up)) {
+      const style = styleOf(up);
+      const [x, y] = over(up, style);
+      if (style.overflowX !== 'visible') right += up.scrollLeft + x;
+      if (style.overflowY !== 'visible') bottom += up.scrollTop + y;
+      if (style.position === 'fixed') return right <= 0 || bottom <= 0; // It stays as the page is scrolled.
+    }
+    const { scrollX, scrollY } = viewOf(el) ?? window;
+    const [x] = over(all, styleOf(bodyOf(ownerDocument(el)) ?? all));
+    return right + scrollX + x <= 0 || bottom + scrollY <= 0;
+  };
+  const placeOf = (text) => {
+    const all = createRange(ownerDocument(text));
+    all.selectNodeContents(text);
+    return all.getBoundingClientRect();
+  };
+
   // The words in `outer` that a person sees, line by line: never what a
   // field holds, and nothing when `outer` is in one. `range`: only what is in
   // there; `pieces` has the text that was taken then. `kept`: there was some
@@ -85,7 +138,10 @@ globalThis.__nyxPilot = (page) => {
         }
         const said = node.data.slice(from, to);
         if (!shows || said === '') return;
-        if (range && said.trim() !== '') pieces.push([node, from, to]);
+        if (said.trim() !== '') {
+          if (beyond(holder(node), placeOf(node))) return;
+          if (range) pieces.push([node, from, to]);
+        }
         out += lines ? said : said.replace(/\s+/g, ' ');
         more = out.length > 4 * most;
         return;
@@ -100,9 +156,8 @@ globalThis.__nyxPilot = (page) => {
         kept = kept || textIn(node).trim() !== '';
         return;
       }
-      // Only for who has the page read to them.
-      const { width, height } = box(node);
-      if (width <= 1 && height <= 1 && style.overflow !== 'visible' && style.display !== 'contents') return;
+      // Folded, or only for who has the page read to them.
+      if (collapsed(node, style)) return;
       shows = style.visibility === 'visible';
       if (name === 'img' || localName(node) === 'svg') {
         if (shows && !range) out += ` ${name === 'img' ? attr(node, 'alt') ?? '' : attr(node, 'aria-label') ?? ''} `;
@@ -111,7 +166,8 @@ globalThis.__nyxPilot = (page) => {
       const apart = !['inline', 'contents', 'table-cell'].includes(style.display);
       if (apart || name === 'br') out += '\n';
       if (style.display === 'table-cell') out += ' ';
-      for (const child of childrenOf(node)) walk(child, shows, style.whiteSpace.startsWith('pre'));
+      const reads = shows && inked(node, style);
+      for (const child of openIn(node, style)) walk(child, reads, style.whiteSpace.startsWith('pre'));
       if (apart) out += '\n';
     };
     if (!fieldOf(outer)) walk(outer, styleOf(outer).visibility === 'visible', false);
@@ -135,10 +191,18 @@ globalThis.__nyxPilot = (page) => {
   };
 
   // What it is called. Where a link leads is no name of it, and what is drawn as
-  // dots or typed is no part of one, wherever that comes from.
+  // dots or typed is no part of one, wherever that comes from. Of its own words
+  // it is those that are seen; what is pressed or drawn and shows none, as a
+  // button with a picture, has those for who has the page read to them.
   const nameNow = (el) => {
-    const leaves = (style, node) => dotted(style) || isTyped(node);
-    const name = nameBy(el, (by, names) => (fieldOf(by) ? '' : words(by, names, undefined, leaves)), fieldOf);
+    const say = (by, names) => {
+      if (fieldOf(by)) return '';
+      const seen = names ? '' : wordsSeen(by, MOST_SAID).text;
+      if (seen !== '' || !(names || kindOf(by) || localName(by) === 'svg')) return seen;
+      const folded = (node, style) => style.contentVisibility === 'hidden' || (tag(node) === 'details' && attr(node, 'open') === null);
+      return words(by, names, undefined, (style, node) => dotted(style) || isTyped(node) || (node !== by && folded(node, style)));
+    };
+    const name = nameBy(el, say, (by) => fieldOf(by) || (by !== el && !visible(by)));
     return kindOf(el) === 'link' && name === leadsTo(el) ? '' : name;
   };
 
@@ -238,10 +302,10 @@ globalThis.__nyxPilot = (page) => {
 
   // A page can have an element stand for something else from one moment to the
   // next, as a list that has rows for what shows of it alone. What was picked is
-  // known by what it is, what it says and is called, and by what tells its row
-  // from others. All of that is as the page has it and not as it shows: what
-  // the pointer brings out in it does not make it another one. It is told
-  // nobody, so it has what is drawn as dots too.
+  // known by what it is, what it says and is called, by its picture, and by what
+  // tells its row from others. All of that is as the page has it and not as it
+  // shows: what the pointer brings out in it does not make it another one. It is
+  // told nobody, so it has what is drawn as dots too.
   const lettersIn = (el, inner = null) => {
     let [out, left] = ['', MOST_NODES];
     const walk = (node) => {
@@ -259,13 +323,31 @@ globalThis.__nyxPilot = (page) => {
     walk(el);
     return tidy(out.slice(0, MOST_KNOWN));
   };
+  // A picture is known by its address too, as the page has it: which size of it the
+  // browser took is no matter. So is what has nothing but pictures in it. Where
+  // there are words those tell it, and a picture may come late or change as the
+  // pointer is over it.
+  const picturesIn = (el) => {
+    let [out, left] = ['', MOST_NODES];
+    const only = (node) => {
+      if (nodeType(node) === 3) return node.data.trim() === '';
+      if (!isElement(node) || SILENT.has(tag(node)) || left-- <= 0) return true;
+      if (['img', 'source'].includes(tag(node)) && out.length <= MOST_KNOWN) {
+        for (const address of [attr(node, 'src') ?? '', attr(node, 'srcset') ?? '']) out += `${address.length} ${address.slice(0, MOST_KNOWN)}\n`;
+      }
+      return childrenOf(node).every(only);
+    };
+    const up = parentOf(el);
+    return only(up && tag(up) === 'picture' ? up : el) ? out : '';
+  };
   // A link by its address alone: `kindOf` also goes by what NyX read before.
   const markOf = (el) => (tag(el) === 'a' ? `${roleOf(el)} ${attr(el, 'href') !== null}` : roleNow(el));
-  const knownBy = (el) => ({ mark: markOf(el), name: nameBy(el, (by) => lettersIn(by)), said: lettersIn(el), row: tellingOf(el) });
+  const knownBy = (el) => ({ mark: markOf(el), name: nameBy(el, (by) => lettersIn(by)), said: lettersIn(el), pictures: picturesIn(el), row: tellingOf(el) });
   const isStill = ({ el, was, inner }) => {
     if (!was) return true;
     inner.length = 0;
-    return markOf(el) === was.mark && lettersIn(el, inner) === was.said && nameBy(el, (by) => lettersIn(by)) === was.name && inRow(el, was.row);
+    return markOf(el) === was.mark && lettersIn(el, inner) === was.said && nameBy(el, (by) => lettersIn(by)) === was.name
+      && picturesIn(el) === was.pictures && inRow(el, was.row);
   };
 
   // --- Where it is ------------------------------------------------------
