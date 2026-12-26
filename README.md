@@ -205,6 +205,11 @@ How these were measured, and how to run them yourself:
   [docs/browser-swarm.md](docs/browser-swarm.md#from-a-failure-to-a-repair).
 
 <p align="center">
+  <img src="docs/screenshots/review-swarm.png" width="410" alt="A finding made of a failed browser test, open in the Git panel, and the editor beside it with the lines it is about outlined and labelled with the finding's title">
+  <img src="docs/screenshots/review-verified.png" width="410" alt="A terminal where a check of the repair was refused before the test ran again and taken after it passed on a new build, and the finding beside it, now verified, with the attempt that shows it">
+</p>
+
+<p align="center">
   <img src="docs/screenshots/git.png" width="820" alt="The Git panel beside a terminal: the branch and how far it is from its upstream, the commits with their graph, and the diff of the chosen commit">
 </p>
 
@@ -226,7 +231,7 @@ How these were measured, and how to run them yourself:
   [docs/browser.md](docs/browser.md).
 
 <p align="center">
-  <img src="docs/screenshots/browser.png" width="820" alt="A web page in a tab of its own, in the web pages' tray of the tab bar, with the address row above it and a mint outline that says you are driving">
+  <img src="docs/screenshots/browser.png" width="820" alt="A shop page spread over the window, with the address row above it, a mint outline and a bar that say you are driving, and what was done on the page listed under it">
 </p>
 
 **Pages your coding agent can drive**
@@ -262,7 +267,12 @@ How these were measured, and how to run them yourself:
   [docs/command-line.md](docs/command-line.md#web-pages).
 
 <p align="center">
-  <img src="docs/screenshots/web-agent.png" width="820" alt="A terminal on the left where a program ran nyx web commands, and the page it drives on the right, outlined in orange: NyX asks whether the agent may submit the form, and shows where it goes and what is in it">
+  <img src="docs/screenshots/web-agent.png" width="820" alt="A terminal on the left where a program ran nyx web commands, and the page it drives on the right, outlined in amber while NyX asks whether the agent may type into a password field">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/swarm.png" width="410" alt="The list of browser workers under the Swarm chip: four tests of one run, two running and two queued, with buttons to inspect, take over, cancel, pause and stop">
+  <img src="docs/screenshots/swarm-inspect.png" width="410" alt="Two sessions of one run side by side, each in a page of its own and signed in as another user of the same shop">
 </p>
 
 **Voice typing**
