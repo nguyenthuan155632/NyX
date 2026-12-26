@@ -10,6 +10,7 @@ only when it comes to that. Link or copy the whole folder, not `SKILL.md` alone.
 | [nyx-web](nyx-web/SKILL.md) | Driving the web page beside the terminal with `nyx web`, and [several at once](nyx-web/swarm.md) with a subagent for each |
 | [nyx-web-learn](nyx-web-learn/SKILL.md) | Keeping a guide to a site in its own repo, with scripts for the slow steps, and correcting it after every run. Needs `nyx-web` |
 | [nyx-review](nyx-review/SKILL.md) | Showing the findings of a code review in the Git panel with `nyx review`, and saying what became of them |
+| [nyx-pilot](nyx-pilot/SKILL.md) | Answering a request that came through Pilot: what its references are, and pointing back at what the person showed with `nyx pilot point` |
 
 ## Installing
 
@@ -21,6 +22,7 @@ mkdir -p ~/.claude/skills
 ln -s "$PWD/skills/nyx-web" ~/.claude/skills/nyx-web
 ln -s "$PWD/skills/nyx-web-learn" ~/.claude/skills/nyx-web-learn
 ln -s "$PWD/skills/nyx-review" ~/.claude/skills/nyx-review
+ln -s "$PWD/skills/nyx-pilot" ~/.claude/skills/nyx-pilot
 ```
 
 **Codex** and **Cursor** read the same kind of folder, from `~/.codex/skills`
@@ -30,6 +32,7 @@ and `~/.cursor/skills`:
 ln -s "$PWD/skills/nyx-web" ~/.codex/skills/nyx-web
 ln -s "$PWD/skills/nyx-web" ~/.cursor/skills/nyx-web
 ln -s "$PWD/skills/nyx-review" ~/.codex/skills/nyx-review
+ln -s "$PWD/skills/nyx-pilot" ~/.codex/skills/nyx-pilot
 ln -s "$PWD/skills/nyx-review" ~/.cursor/skills/nyx-review
 ```
 

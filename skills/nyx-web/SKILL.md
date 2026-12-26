@@ -1,6 +1,6 @@
 ---
 name: nyx-web
-description: Drive the web page beside the terminal in NyX with the `nyx web` command - open pages, read them as text, click, type, press keys, wait for the person's answer, take screenshots. Use when running inside NyX (the NYX_PANE environment variable is set) and the task needs a web page - reading documentation, checking a local dev server, filling in a form, following links, downloading a file - instead of fetching the page blind or starting another browser.
+description: Drive the web page beside the terminal in NyX with the `nyx web` command - open pages, read them as text, click, type, press keys, wait for the person's answer, take screenshots. Use when running inside NyX (the NYX_PANE environment variable is set) and the task needs a web page - reading documentation, checking a local dev server, filling in a form, following links, downloading a file - instead of fetching the page blind or starting another browser. Use it also to test several things in a browser at the same time ("test login, checkout and search in parallel", a QA pass, a browser swarm): each subagent gets a page of its own with `nyx web swarm`, and what they find is kept; and when you were handed a handle such as `s_login-5f0c…`.
 ---
 
 # Driving a web page in NyX
