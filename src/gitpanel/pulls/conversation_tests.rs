@@ -107,7 +107,7 @@ fn the_conversation_has_mouse_targets() {
     let mut p = opened(&t);
     drop_tasks(&mut p);
     let all = rows(&mut p);
-    assert!(all.iter().any(|r| matches!(&r.kind, PullKind::Note { button: Some(b), .. } if b.action == pull::COMPOSE && b.button.label == "Write a comment")));
+    assert!(all.iter().any(|r| matches!(&r.kind, PullKind::Note { buttons, .. } if buttons.iter().any(|b| b.action == pull::COMPOSE && b.button.label == "Write a comment"))));
     p.click_action(pull::COMPOSE);
     assert!(p.editing());
     assert_eq!(dock_title(&p).as_deref(), Some("Comment on #418"));

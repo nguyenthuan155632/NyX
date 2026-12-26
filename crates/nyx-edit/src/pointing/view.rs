@@ -8,6 +8,10 @@ use crate::text;
 /// The form of what is told. NyX takes no other than its own.
 const FORM: &str = "1";
 
+/// Stands among the pins for the lines of a review that are marked (see
+/// `crate::reviewed`), while they are: what is given out counts from 1.
+pub const MARK: u64 = 0;
+
 /// Rows and columns of the screen from the first cell to the one before
 /// `end`, going on from row to row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,10 +52,16 @@ pub struct View {
     /// wraps.
     pub rows: Vec<usize>,
     pub selection: Option<Part>,
+    /// What was given out and is followed, by its number, after [`MARK`].
     pub pins: Vec<(u64, Part)>,
 }
 
 impl View {
+    /// Where the marked lines of a review are.
+    pub fn mark(&self) -> Option<&Part> {
+        self.pins.iter().find(|(id, _)| *id == MARK).map(|(_, part)| part)
+    }
+
     /// What `ed` shows now, as it was drawn.
     pub(crate) fn of(ed: &Editor, key: &str, seq: u64) -> View {
         let mut rows: Vec<usize> = Vec::new();
@@ -82,7 +92,7 @@ impl View {
             above: ed.top_row,
             rows,
             selection: Some(ed.sel.range()).filter(|r| !r.is_empty()).map(part),
-            pins: ed.pins.iter().map(|(id, chars)| (id, part(chars))).collect(),
+            pins: ed.marked_chars().map(|chars| (MARK, chars)).into_iter().chain(ed.pins.iter()).map(|(id, chars)| (id, part(chars))).collect(),
         }
     }
 

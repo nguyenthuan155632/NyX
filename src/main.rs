@@ -410,6 +410,8 @@ struct ChromeKey {
     tip_clear: Vec<Rect>,
     /// Pilot: what is written, what is pinned and where that is now.
     pilot: Option<ui::pilotbar::PilotView>,
+    /// The place of a finding that has a mark, where it is now.
+    found: Option<ui::pilotbar::Found>,
 }
 
 /// What a web pane's chrome depends on: the pane, its changes (`Web::rev`),

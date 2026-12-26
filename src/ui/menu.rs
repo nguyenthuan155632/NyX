@@ -512,6 +512,7 @@ mod tests {
             popup: None,
             tip: None,
             pilot: None,
+            found: None,
         }
     }
 

@@ -15,6 +15,7 @@ mod keys;
 pub mod marking;
 pub mod payload;
 pub mod reply;
+mod request;
 mod routing;
 #[cfg(test)]
 pub(crate) mod stand_in;
@@ -36,6 +37,7 @@ pub use asked::{Asked, Question};
 pub use destination::{Agent, AgentKind, Dest, Refused, To};
 pub use keys::{Edit, KeyUse, Keys, Lends, key_use, lends};
 pub use payload::Payload;
+pub use request::{Part, Request};
 pub use routing::{Press, motion, press};
 pub use steps::{Next, TextUse, Way};
 pub use target::{Look, Place, Slot, Source, Target};
@@ -56,6 +58,8 @@ pub struct Pilot {
     pins: [Option<Target>; 2],
     /// Picked while both were taken: it waits for the slot it is to have.
     third: Option<Target>,
+    /// The findings it asks to have repaired.
+    request: Option<Request>,
     /// Picked, and not known yet what it is.
     turns: asked::Turns,
     keys: Keys,
@@ -97,6 +101,7 @@ impl Pilot {
             draft: Rename::new("", true).holding(MAX_DRAFT),
             pins: [None, None],
             third: None,
+            request: None,
             turns: asked::Turns::default(),
             keys: Keys::Held,
             step: steps::Step::default(),

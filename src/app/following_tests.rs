@@ -161,16 +161,16 @@ fn what_the_editors_say_is_kept_by_pane() {
     f.asked(1, at(1, "a"), Some(LINES));
     f.asked(2, at(2, "b"), Some(LINES));
     assert!(f.in_editor().is_empty(), "none has answered");
-    let said = |same| Said { asked: LINES, same }.to_string();
-    assert!(f.said(1, &said(true)) && !f.said(1, &said(true)), "only what is new");
-    assert!(f.said(2, &said(false)));
+    let (said, by) = (|same| Said { asked: LINES, same }.to_string(), Some("e1"));
+    assert!(f.said(1, by, &said(true)) && !f.said(1, by, &said(true)), "only what is new");
+    assert!(f.said(2, by, &said(false)));
     assert_eq!(f.in_editor(), [InEditor { at: at(1, "a"), same: true }, InEditor { at: at(2, "b"), same: false }]);
     // About other lines, asked for before; from a pane that was asked nothing;
     // and what is no answer.
     let late = Said { asked: Reviewed { start: 1, ..LINES }, same: false }.to_string();
-    assert!(!f.said(1, &late) && !f.said(3, &said(true)) && !f.said(1, "41-45"));
+    assert!(!f.said(1, by, &late) && !f.said(3, by, &said(true)) && !f.said(1, by, "41-45"));
     // Its lines were edited, then Esc.
-    assert!(f.said(1, &said(false)) && f.said(1, "") && !f.said(1, ""));
+    assert!(f.said(1, by, &said(false)) && f.said(1, by, "") && !f.said(1, by, ""));
     assert_eq!(f.in_editor().len(), 1);
     // A place without lines to mark takes the place of one that had some.
     f.asked(2, at(2, "c"), None);

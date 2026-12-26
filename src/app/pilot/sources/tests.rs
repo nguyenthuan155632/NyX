@@ -104,20 +104,23 @@ impl Desk {
     }
 
     /// Takes what the editor in shell `n` said beside its screen, as
-    /// `App::pane_output` does.
-    fn hear(&mut self, n: usize) {
+    /// `App::pane_output` does. Gives what that was about the lines of a
+    /// review.
+    pub(in crate::app::pilot) fn hear(&mut self, n: usize) -> Vec<String> {
+        let mut said = Vec::new();
         let pane = self.panes.get_mut(&self.ids[n]).unwrap();
         let events: Vec<nyx_vt::Event> = pane.term.lock().term.drain_events().collect();
         for event in events {
-            if let nyx_vt::Event::UserVar { name, value } = event
-                && name == DOOR_VAR
-            {
-                pane.edit_door = Door::parse(&value);
+            match event {
+                nyx_vt::Event::UserVar { name, value } if name == DOOR_VAR => pane.edit_door = Door::parse(&value),
+                nyx_vt::Event::UserVar { name, value } if name == nyx_edit::reviewed::VAR => said.push(value),
+                _ => {}
             }
         }
         if !input::editor_mode(pane.mode()) {
             forget_editor(pane);
         }
+        said
     }
 
     /// What the editor in shell `n` says it shows.

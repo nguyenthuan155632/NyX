@@ -97,6 +97,22 @@ was edited, the diff changed, the page was loaded again, or it uses the element 
 something else now) the chip says `gone`. The
 text can still be shared. Nothing else is ever taken for it.
 
+## A request to repair findings
+
+In a [review by your agents](review.md#asking-an-agent), ⇧F or **Fix…** puts a
+request to repair the finding, or the ones selected, into the draft. Pilot opens if
+it was closed. The strip has a chip for it, **Fix**, before A and B:
+
+- it takes no place from A and B, and what you typed stays;
+- a click on it opens the text, for you to read and change. Esc or ⌘↩ closes it, and
+  `As made` brings back what the review made;
+- the × takes it out;
+- there is one at a time. Asking for other findings puts theirs in its place; asking
+  for the same ones again keeps what you changed.
+
+It is a copy: when a finding changes later, the text does not. It goes to an agent
+as everything here does, when you insert it and press Return there.
+
 ## Saying what you want
 
 Type it, or [say it](voice.md#in-nyx-pilot): hold Fn, or turn hands-free voice on
@@ -141,7 +157,8 @@ Computed styles:
 To highlight B while explaining, run nyx pilot point p_8w3n5r0z6bjf2csy "short label"
 ```
 
-First what you wrote, then each target: its letter, the kind of place, what it is
+First what you wrote, then the request to repair findings if there is one, then
+each target: its letter, the kind of place, what it is
 called, its text after `> `, and how the agent can point at it. Styles come only
 when both targets are elements of a page, to tell them apart. ↑ ↓ and ⇞ ⇟ scroll it.
 Esc goes back to the draft, and after any change you see it again before it goes.
@@ -228,7 +245,8 @@ The command, its answers and its limits are in
 - **No pictures** are taken of anything.
 - **Bounds.** Of one target at most 6,000 characters and 60 lines go; a terminal
   gives at most 40 rows, a page the first 1,000 characters of an element. A range of
-  a diff has at most 40 lines or 5,000 characters. What was left out is said:
+  a diff has at most 40 lines or 5,000 characters, and a request to repair findings
+  32 KB. What was left out is said:
   `[part of a longer text]`, or how many more characters there are.
 - **Only sound goes to the speech service** when you dictate: not the draft, and
   nothing you pinned.

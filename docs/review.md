@@ -8,9 +8,9 @@ terminal of the repository:
 
 The agent reads the branch and publishes each finding with `nyx review` as soon
 as it has it. You see it at once, go from one to the next with the keys, open
-the lines in the editor, say what is to become of it, and copy a request to
-repair the ones you picked. Nothing an agent publishes moves your selection,
-your scrolling or the keys.
+the lines in the editor, say what is to become of it, and ask an agent to repair
+the ones you picked. Nothing an agent publishes moves your selection, your
+scrolling or the keys, and nothing is repaired before you ask.
 
 An agent has to know the command. The skill
 [nyx-review](../skills/nyx-review/SKILL.md) teaches it;
@@ -56,6 +56,22 @@ its lines, which are marked. A finding can have several places; `]` and `[` go
 through them, also those in a file that was not changed. `n` and `p` go to the
 next and the previous finding without a way back to the list.
 
+The lines also have an outline with a pointer, the name of the reviewer and the
+title, as an agent makes one with [Pilot](pilot.md#how-the-agent-points-back). It
+shows where the finding is that you have before you, and nothing else:
+
+- it goes to another place only when you do, with `n`, `p`, `]`, `[` or `o`. What
+  agents publish meanwhile does not move it;
+- it is hidden while its lines are scrolled out of view or something lies over
+  them, and there is none when the lines are not [as they were](#when-the-code-changes);
+- once you opened the place in the editor, it is there instead, and moves with the
+  lines as you type above them. It is gone when you change the lines themselves;
+- it takes no click and no key, Pilot need not be open, and what you have typed and
+  pinned there stays.
+
+A place in a file that was not changed has no diff, so it has the outline in the
+editor only.
+
 `o` opens the place in NyX's [editor](editor.md#lines-of-a-review), with its lines
 marked there too. When the file is open in a tab already, that one is used. ⌘[
 brings you back to where you were: the tab, the finding and how far it was
@@ -76,6 +92,7 @@ In the list and over a finding:
 | `v` | Resolved (again: open) |
 | `x` | Dismissed (again: open) |
 | `y` | Verified (again: not checked) |
+| ⇧F | [Ask an agent to fix it](#asking-an-agent), with a draft of Pilot |
 | `c` | Copy a [request to repair it](#a-request-to-repair) |
 | ⇧X | Remove the whole review (asks first, ⌘⌫) |
 | `r` | Read the diff again |
@@ -164,7 +181,7 @@ they are not the same issue after all, `b` takes the one shown out for as long a
 the review is there, and `b` on it again lets it back in.
 
 In the list, a key is about all findings of a row. Over a finding, a status is
-too, but `c` copies only the one shown.
+too, but `c` and ⇧F are about the one shown only.
 
 ## The filter
 
@@ -225,9 +242,22 @@ the commands to mark it resolved and to say how that was checked.
 
 It has at most 32 KB. Long parts are cut, and what is cut or left out is said,
 with the command that has all of it; of long lines, NyX itself keeps only the first
-2 KB. What the reviewers wrote is quoted, or said to be theirs. NyX only copies: it
-starts no agent and types nothing into a terminal. An agent can also ask for it
-itself, with `nyx review request r_1`.
+2 KB. What the reviewers wrote is quoted, or said to be theirs. An agent can also
+ask for it itself, with `nyx review request r_1`.
+
+### Asking an agent
+
+⇧F, or **Fix…** beside the status of a finding and under the list when rows are
+selected, or **Ask an agent to fix it** in the menu of `s`, gives the same text to
+[Pilot](pilot.md#a-request-to-repair-findings). It is a part of the draft there,
+called Fix, beside what you typed and pinned:
+
+1. Read it, change it or write a line of your own. Nothing has been sent.
+2. ↩ shows all that goes, and to which agent. ↩ again puts it in that agent's prompt.
+3. Press ↩ there. Only then does the agent begin.
+
+It says nothing of the finding: that stays open until the agent, or you, say what
+became of it.
 
 ## What is kept
 

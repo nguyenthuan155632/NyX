@@ -257,6 +257,10 @@ resolved; when there are none, it prints nothing and a
 warning. It has at most 32 KB, and says what it left out, with the command that
 prints that. `--as` only says whose a FINDING without a name is.
 
+Printing it asks nobody for anything. A repair begins when the person asks for it:
+in your prompt, or with this text, which they can [send from the
+panel](review.md#asking-an-agent).
+
 ### finish, dismiss
 
 `nyx review finish REVIEW` says that nothing more comes. Findings and

@@ -2,14 +2,18 @@
 //! place of the status bar: no pane is under it, so it never covers what is
 //! pointed at, and the panes keep their size. What delivers the draft is in
 //! `controls`, what is shown of it over the panes in `panel`, what an agent
-//! points at in `ghost`, and how voice stands in `talk`.
+//! points at in `ghost`, the place of a finding in `found`, and how voice
+//! stands in `talk`.
 
 mod controls;
+mod found;
 mod ghost;
 mod panel;
 mod talk;
 
 pub use controls::{Button, Goes};
+pub use found::Found;
+pub(super) use found::mark;
 pub use ghost::{Ghost, Pointer, Told};
 pub(super) use panel::over;
 pub use panel::{LINE, Panel, Rows, Share};
@@ -18,7 +22,7 @@ use super::statusbar::bar_rect;
 use super::titlebar::close_icon;
 use super::voicebar::voice_mark;
 use super::*;
-use crate::pilot::{Mic, Slot};
+use crate::pilot::{Mic, Part, Slot};
 
 /// What Pilot shows in a window.
 // It holds what is typed and picked: the app cannot print it, nor its parts.
@@ -33,6 +37,8 @@ pub struct PilotView {
     pub keys: bool,
     /// The targets A and B.
     pub chips: [Option<Chip>; 2],
+    /// The request to repair findings.
+    pub request: Option<Chip>,
     /// A third pick waits: a click on a chip says which target it replaces.
     pub asks: bool,
     /// The targets that are in view.
@@ -105,11 +111,30 @@ const LABEL_W: f32 = 250.0;
 const LABEL_LEAST: f32 = 40.0;
 /// A small button in a chip.
 const BUTTON: f32 = 20.0;
+/// A target's letter, and the least of the request's chip with its button.
+const LETTER: f32 = 24.0;
+const REQUEST_LEAST: f32 = 64.0;
 
 fn color(slot: Slot) -> Rgba {
     match slot {
         Slot::A => BLUE,
         Slot::B => VIOLET,
+    }
+}
+
+/// What a part of the draft is called in the strip, and in what colour.
+fn sign(part: Part) -> (&'static str, Rgba) {
+    match part {
+        Part::Target(slot) => (slot.letter(), color(slot)),
+        Part::Request => ("Fix", MINT),
+    }
+}
+
+/// The chip of a part, and what takes it out.
+fn chip_hits(part: Part) -> (Hit, Hit) {
+    match part {
+        Part::Target(slot) => (Hit::PilotChip(slot), Hit::PilotRemove(slot)),
+        Part::Request => (Hit::PilotRequest, Hit::PilotDropRequest),
     }
 }
 
@@ -152,11 +177,19 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &PilotView) -> Option<Rect> {
             // With an agent, there is nothing more to point at.
             let given = matches!(v.goes, Goes::Given(..));
             let free = v.chips.iter().position(Option::is_none).filter(|_| !given);
+            let most = |x: f32, rest: usize| ((left - x) / rest as f32 - GAP * s).max(0.0);
+            if let Some(c) = &v.request {
+                // What takes it out comes before the words of A and B, and
+                // their letters before that.
+                let letters = Slot::ALL.len() as f32 * (LETTER + GAP) * s;
+                let least = (left - x - letters - GAP * s).min(REQUEST_LEAST * s);
+                let most = most(x, Slot::ALL.len() + 1).max(least);
+                x += chip(ui, Part::Request, c, (false, v.asks || given), (x, cy), most);
+            }
             for slot in Slot::ALL {
-                let rest = Slot::ALL.len() - slot.index();
-                let most = ((left - x) / rest as f32 - GAP * s).max(0.0);
+                let most = most(x, Slot::ALL.len() - slot.index());
                 x += match &v.chips[slot.index()] {
-                    Some(c) => chip(ui, slot, c, (v.asks, given), (x, cy), most),
+                    Some(c) => chip(ui, Part::Target(slot), c, (v.asks, given), (x, cy), most),
                     None if given => 0.0,
                     None => vacant(ui, slot, free == Some(slot.index()), (x, cy), most),
                 };
@@ -249,12 +282,18 @@ fn vacant(ui: &mut Ui, slot: Slot, next: bool, (x, cy): (f32, f32), most: f32) -
     w + GAP * s
 }
 
-/// A target: its letter, what it is, and what can be done with it. While a
-/// third pick waits, all of it is a button that has it replaced. Once the
-/// draft was `given` to an agent it only says what the agent was told of.
-fn chip(ui: &mut Ui, slot: Slot, c: &Chip, (asks, given): (bool, bool), (x, cy): (f32, f32), most: f32) -> f32 {
+/// A target or the request: its letter, what it is, and what can be done with
+/// it. While a third pick waits, all of a target is a button that has it
+/// replaced. Once the draft was `given` to an agent it only says what the
+/// agent was told of.
+fn chip(ui: &mut Ui, part: Part, c: &Chip, (asks, given): (bool, bool), (x, cy): (f32, f32), most: f32) -> f32 {
     let (s, size) = (ui.s, 12.0 * ui.s);
-    let (letter, pad) = (24.0 * s, 8.0 * s);
+    let ((sign, tint), (whole, remove)) = (sign(part), chip_hits(part));
+    let pad = 8.0 * s;
+    let letter = match part {
+        Part::Target(_) => LETTER * s,
+        Part::Request => ui.width(sign, Font::UiBold, size) + 2.0 * pad,
+    };
     let buttons = if asks || given { 0.0 } else { BUTTON * s * (1.0 + c.around.is_some() as u8 as f32) };
     let note = match (c.gone, c.lines) {
         (true, _) => "gone".to_string(),
@@ -277,11 +316,11 @@ fn chip(ui: &mut Ui, slot: Slot, c: &Chip, (asks, given): (bool, bool), (x, cy):
     let after = if words > 0.0 { words + pad } else { 0.0 };
     let w = (letter + after + note_w + buttons + if buttons > 0.0 { 4.0 * s } else { 0.0 }).min(most);
     let r = Rect::new(x, cy - PIECE_H * s / 2.0, w, PIECE_H * s);
-    let over = matches!(ui.hover, Hit::PilotChip(h) if h == slot);
-    let tint = if asks { ORANGE } else { color(slot) };
+    let over = ui.hover == whole;
+    let tint = if asks { ORANGE } else { tint };
     framed(&mut ui.under, r, 7.0 * s, faint(tint, if over { 0.26 } else { 0.14 }), faint(tint, if over { 0.9 } else { 0.5 }), ui.hair);
-    ui.hits.push((r, Hit::PilotChip(slot)));
-    label(&mut ui.under, x + 8.0 * s, cy, slot.letter(), (Font::UiBold, size, tint), None);
+    ui.hits.push((r, whole));
+    label(&mut ui.under, x + pad, cy, sign, (Font::UiBold, size, tint), None);
     let mut at = x + letter;
     if words > 0.0 {
         let text = ellipsize(ui, &c.label, Font::UiMedium, size, words);
@@ -294,7 +333,7 @@ fn chip(ui: &mut Ui, slot: Slot, c: &Chip, (asks, given): (bool, bool), (x, cy):
     }
     if buttons > 0.0 {
         let square = |x: f32| Rect::new(x, cy - BUTTON * s / 2.0, BUTTON * s, BUTTON * s);
-        if let Some(on) = c.around {
+        if let (Some(on), Part::Target(slot)) = (c.around, part) {
             let (b, hit) = (square(at), Hit::PilotAround(slot));
             button(ui, b, hit);
             let ink = if on { MINT } else if ui.hover == hit { BRIGHT } else { BAR_MUTED };
@@ -302,7 +341,7 @@ fn chip(ui: &mut Ui, slot: Slot, c: &Chip, (asks, given): (bool, bool), (x, cy):
             label(&mut ui.under, b.x + (b.w - tw) / 2.0, cy, "±", (Font::UiMedium, 14.0 * s, ink), None);
             at += BUTTON * s;
         }
-        let (b, hit) = (square(at), Hit::PilotRemove(slot));
+        let (b, hit) = (square(at), remove);
         button(ui, b, hit);
         close_icon(&mut ui.under, b, s, if ui.hover == hit { BRIGHT } else { BAR_MUTED });
     }
@@ -311,8 +350,9 @@ fn chip(ui: &mut Ui, slot: Slot, c: &Chip, (asks, given): (bool, bool), (x, cy):
 
 /// Draws what is pointed at on `layer`, after what that is. It takes no
 /// clicks: they pick. The letters are left out where `clear` refuses them, as
-/// what is drawn there later would have them show through.
-pub(super) fn outlines(ui: &mut Ui, v: &PilotView, layer: Layer, clear: &dyn Fn(Rect) -> bool) {
+/// what is drawn there later would have them show through. Gives where the words
+/// of the agent are.
+pub(super) fn outlines(ui: &mut Ui, v: &PilotView, layer: Layer, clear: &dyn Fn(Rect) -> bool) -> Vec<Rect> {
     let candidate = (white(0.07), white(0.5), ui.hair);
     let pinned = |c: Rgba| (faint(c, 0.16), faint(c, 0.95), 1.5 * ui.s);
     let picked = v.outlines.iter().map(|o| (o, o.slot.map_or(candidate, |slot| pinned(color(slot)))));
@@ -320,7 +360,7 @@ pub(super) fn outlines(ui: &mut Ui, v: &PilotView, layer: Layer, clear: &dyn Fn(
     for (o, look) in all.into_iter().filter(|(o, _)| o.on == layer) {
         outline(ui, o, look, clear);
     }
-    ghost::draw(ui, v, layer, clear);
+    ghost::draw(ui, v, layer, clear)
 }
 
 /// The same for each page that has something pointed at: what goes in the

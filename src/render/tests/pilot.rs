@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::gitpanel::textarea::TextArea;
-use crate::pilot::{AgentKind, Edit, Mic, Pilot, Slot, payload, terminal};
+use crate::pilot::{AgentKind, Edit, Mic, Part, Pilot, Slot, payload, terminal};
 use crate::ui::pilotbar::{Chip, Ghost, Goes, Layer, Outline, Panel, PilotView, Pointer, Share, Told};
 use crate::ui::{self, Hit};
 
@@ -95,7 +95,7 @@ fn pictures_of_pilot() {
             "pilot-change" => {
                 let text = "error[E0308]: mismatched types\n  left: 1".to_string();
                 (view.keys, view.over) = (false, None);
-                view.panel = Some(Panel::Change { slot: Slot::A, field: TextArea { cursor: 13, text, ..TextArea::default() }, changed: true });
+                view.panel = Some(Panel::Change { part: Part::Target(Slot::A), field: TextArea { cursor: 13, text, ..TextArea::default() }, changed: true });
             }
             "pilot-ask" => view.goes = Goes::Ask,
             "pilot-given" => (view.keys, view.over, view.goes) = (false, None, Goes::Given(AgentKind::Claude, to.clone())),
@@ -234,6 +234,7 @@ fn paint(
             popup: None,
             tip: None,
             pilot: Some(view),
+            found: None,
         },
         gpu,
     );

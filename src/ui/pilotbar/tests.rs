@@ -10,7 +10,7 @@ use crate::swarmlist::List;
 mod over_git;
 mod over_page;
 
-fn state<'a>(w: f32, status: &'a StatusInfo, pilot: Option<&'a PilotView>, hover: Hit) -> UiState<'a> {
+pub(super) fn state<'a>(w: f32, status: &'a StatusInfo, pilot: Option<&'a PilotView>, hover: Hit) -> UiState<'a> {
     UiState {
         width: w,
         height: 900.0,
@@ -36,6 +36,7 @@ fn state<'a>(w: f32, status: &'a StatusInfo, pilot: Option<&'a PilotView>, hover
         popup: None,
         tip: None,
         pilot,
+        found: None,
     }
 }
 
@@ -73,6 +74,11 @@ fn says(l: &Layout, text: &str) -> bool {
 
 fn chip_of(label: &str) -> Option<Chip> {
     Some(Chip { label: label.into(), lines: 1, around: Some(false), gone: false })
+}
+
+/// The chip of a request, which has no lines around it.
+fn asked() -> Option<Chip> {
+    chip_of("A second click submits twice").map(|chip| Chip { around: None, lines: 31, ..chip })
 }
 
 fn both() -> PilotView {
@@ -314,21 +320,43 @@ fn the_pilot_strip_says_where_the_draft_goes() {
     assert!(rect_of(&l, INSERT).is_none() && rect_of(&l, COPY).is_none());
 }
 
+/// The request to repair findings has a chip of its own before A and B: one
+/// click reads it, one takes it out, and none does once an agent has it.
+#[test]
+fn a_request_to_repair_has_a_chip_beside_both_targets() {
+    let v = PilotView { request: asked(), ..full(to_claude()) };
+    for w in [450.0, 700.0, 900.0, 1200.0] {
+        let l = built(w, &v, Hit::None);
+        let at = |hit| rect_of(&l, hit).unwrap_or_else(|| panic!("{w}: no {hit:?}"));
+        let (chip, out) = (at(Hit::PilotRequest), center(at(Hit::PilotDropRequest)));
+        assert!(says(&l, "Fix") && chip.x + chip.w <= at(Hit::PilotChip(Slot::A)).x && at(Hit::PilotChip(Slot::B)).w > 0.0, "{w}");
+        assert_eq!((l.hit(chip.x + 5.0, chip.y + chip.h / 2.0), l.hit(out.0, out.1)), (Hit::PilotRequest, Hit::PilotDropRequest), "{w}");
+    }
+    let given = PilotView { goes: Goes::Given(AgentKind::Claude, "Claude · api".into()), ..v.clone() };
+    assert_eq!(rect_of(&built(1200.0, &given, Hit::None), Hit::PilotDropRequest), None);
+    // Open to be changed, its text can be had back as the review made it.
+    let change = |changed| PilotView { keys: false, panel: Some(Panel::Change { part: Part::Request, field: Default::default(), changed }), ..v.clone() };
+    let l = built(1200.0, &change(true), Hit::None);
+    assert!(says(&l, "As made") && !says(&l, "As picked") && rect_of(&l, Hit::PilotButton(Button::Restore)).is_some());
+    assert!(!says(&built(1200.0, &change(false), Hit::None), "As made"));
+}
+
 #[test]
 fn what_delivers_a_pilot_draft_leaves_room_for_the_rest() {
-    let changing = Panel::Change { slot: Slot::A, field: Default::default(), changed: true };
+    let changing = Panel::Change { part: Part::Target(Slot::A), field: Default::default(), changed: true };
     let views = [
         full(to_claude()),
         full(Goes::Ask),
         full(Goes::Gone("Claude · a project with a long name".into())),
         PilotView { panel: Some(changing), ..full(to_claude()) },
         full(Goes::Given(AgentKind::Codex, "Codex · api".into())),
+        PilotView { request: asked(), ..full(to_claude()) },
     ];
     for (n, v) in views.iter().enumerate() {
         for w in (60..1600).step_by(3) {
             let l = built(w as f32, v, Hit::None);
             let bar = rect_of(&l, Hit::Pilot).unwrap();
-            let on_strip = |h: &Hit| matches!(h, Hit::PilotField | Hit::PilotChip(_) | Hit::PilotCancel | Hit::PilotButton(_));
+            let on_strip = |h: &Hit| matches!(h, Hit::PilotField | Hit::PilotChip(_) | Hit::PilotRequest | Hit::PilotCancel | Hit::PilotButton(_));
             let mut pieces: Vec<Rect> = l.hits.iter().filter(|(_, h)| on_strip(h)).map(|(r, _)| *r).collect();
             pieces.sort_by(|a, b| a.x.total_cmp(&b.x));
             for pair in pieces.windows(2) {
@@ -392,7 +420,7 @@ fn a_pilot_review_under_a_palette_is_not_on_screen() {
 #[test]
 fn the_text_of_a_pilot_target_is_changed_where_it_shows() {
     let field = TextArea { text: "token=abc\nretry".into(), cursor: 5, ..TextArea::default() };
-    let v = PilotView { keys: false, panel: Some(Panel::Change { slot: Slot::A, field, changed: true }), ..full(to_claude()) };
+    let v = PilotView { keys: false, panel: Some(Panel::Change { part: Part::Target(Slot::A), field, changed: true }), ..full(to_claude()) };
     let l = built(1200.0, &v, Hit::None);
     let shown = texts(&l.over);
     assert_eq!(shown[2..], ["token=abc", "retry"]);

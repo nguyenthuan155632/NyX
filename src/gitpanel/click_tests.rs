@@ -60,6 +60,7 @@ pub(super) fn layout_under(p: &Panel, hover: Hit, pilot: Option<&PilotView>) -> 
         popup: None,
         tip: None,
         pilot,
+        found: None,
     };
     build(&st, &mut Fake)
 }

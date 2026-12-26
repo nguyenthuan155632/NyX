@@ -3,19 +3,26 @@
 use super::*;
 use crate::gitpanel::findings::tests::World;
 use crate::gitpanel::{Key, Mods, Panel};
+use crate::pilot::AgentKind;
+use crate::ui::pilotbar::{Chip, Goes, PilotView};
 use crate::ui::{self, Hit};
 
 /// Draws the window with `panel` in it into `NYX_PICTURES`, as a PPM file.
 fn picture(gpu: &mut Gpu, name: &str, panel: &Panel, size: (f32, f32), hover: Hit) {
-    picture_beside(gpu, name, panel, size, hover, None);
+    picture_with(gpu, name, panel, size, hover, None, None);
 }
 
 /// The same with the editor `beside` the panel.
-fn picture_beside(gpu: &mut Gpu, name: &str, panel: &Panel, (w, h): (f32, f32), hover: Hit, beside: Option<&mut nyx_edit::Editor>) {
+fn picture_beside(gpu: &mut Gpu, name: &str, panel: &Panel, size: (f32, f32), hover: Hit, beside: Option<&mut nyx_edit::Editor>) {
+    picture_with(gpu, name, panel, size, hover, beside, None);
+}
+
+/// The same with Pilot's strip. The page of a finding has its mark.
+fn picture_with(gpu: &mut Gpu, name: &str, panel: &Panel, (w, h): (f32, f32), hover: Hit, beside: Option<&mut nyx_edit::Editor>, pilot: Option<&PilotView>) {
     let dir = std::path::PathBuf::from(std::env::var_os("NYX_PICTURES").expect("NYX_PICTURES"));
     let theme = crate::config::Colors::default().theme();
     let s = 2.0;
-    let v = panel.view(s);
+    let (v, found) = (panel.view(s), crate::app::marked_in(panel, (w, h), s));
     let status = ui::StatusInfo::default();
     let tabs = [ui::TabInfo { title: "~/workspaces/shop".into(), active: true, ..Default::default() }];
     let st = ui::UiState {
@@ -42,7 +49,8 @@ fn picture_beside(gpu: &mut Gpu, name: &str, panel: &Panel, (w, h): (f32, f32), 
         review: panel.findings(),
         popup: None,
         tip: None,
-        pilot: None,
+        pilot,
+        found: found.as_ref(),
     };
     let layout = ui::build(&st, gpu);
     let metrics = CellMetrics::new(gpu, "Menlo", 14.0, s.into());
@@ -108,6 +116,10 @@ fn pictures_of_the_reviews() {
         press(&mut p, Key::Char("j".into()));
         press(&mut p, Key::Enter);
         picture(&mut gpu, &format!("review-finding-{tag}"), &p, size, Hit::None);
+        let request = Chip { label: "Finding submit".into(), lines: 31, around: None, gone: false };
+        let mut pilot = PilotView { request: Some(request), keys: true, full: true, ..PilotView::default() };
+        pilot.goes = Goes::To(AgentKind::Claude, "Claude · shop".into());
+        picture_with(&mut gpu, &format!("review-fix-{tag}"), &p, size, Hit::None, None, Some(&pilot));
         press(&mut p, Key::Char("e".into()));
         picture(&mut gpu, &format!("review-words-{tag}"), &p, size, Hit::None);
     }

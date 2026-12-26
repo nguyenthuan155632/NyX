@@ -85,7 +85,7 @@ fn texts(p: &Panel) -> Vec<String> {
 
 fn note_button(p: &Panel, label: &str) -> Option<u8> {
     page(p).rows.into_iter().find_map(|(_, r)| match r.kind {
-        PullKind::Note { button: Some(b), .. } if b.button.label == label => Some(b.action),
+        PullKind::Note { buttons, .. } => buttons.into_iter().find(|b| b.button.label == label).map(|b| b.action),
         _ => None,
     })
 }

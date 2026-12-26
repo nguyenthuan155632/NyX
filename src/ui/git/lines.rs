@@ -58,33 +58,30 @@ const SPLIT: (f32, f32, f32) = (SPLIT_NUMBER_W + 6.0, SPLIT_TEXT_X, SPLIT_PAD);
 /// The lines of `diff`, laid out as `layout`, that show in `area` with it
 /// scrolled to `top`: rows that are whole in it, as no others are drawn.
 pub fn whole(diff: &Diff, layout: &DiffLayout, area: Rect, top: f32, m: Scale) -> Vec<Piece> {
-    let rows = layout.visible(top, area.h / m.s);
-    let piece = |i: usize| {
+    let of_row = |i: usize| {
         let row = &layout.rows[i];
-        let Part::Line { hunk, line, range, col, first } = &row.part else {
-            return None;
-        };
-        let text = &diff.files.get(row.file)?.hunks.get(*hunk)?.lines.get(*line)?.text;
         let r = Rect::new(area.x, area.y + (layout.tops[i] - top) * m.s, area.w, row.part.height() * m.s);
-        let (shown, _) = diff::piece(text, range.clone(), *col, &[]);
-        let text = m.text(r, (UNIFIED.0, diff::text_x(), UNIFIED.1), *first, &shown);
-        Some(Piece { file: row.file, hunk: *hunk, line: *line, text, row: r, half: None })
+        match &row.part {
+            Part::Line { hunk, line, range, col, first } => {
+                let p = split::Piece { line: *line, range: range.clone(), col: *col, first: *first };
+                [piece(diff, (row.file, *hunk), &p, None, r, m), None]
+            }
+            Part::Pair { hunk, left, right } => {
+                let half = |p: &Option<split::Piece>, half| piece(diff, (row.file, *hunk), p.as_ref()?, Some(half), r, m);
+                [half(left, Column::Left), half(right, Column::Right)]
+            }
+            _ => [None, None],
+        }
     };
-    rows.filter_map(piece).collect()
+    layout.visible(top, area.h / m.s).flat_map(of_row).flatten().collect()
 }
 
 /// The lines that row `part` of the review of file `file` shows, drawn in
 /// `row` and cut to `area`.
 pub fn of_row(diff: &Diff, file: usize, part: &split::Part, row: Rect, area: Rect, m: Scale) -> Vec<Piece> {
     let piece = |hunk: usize, p: &split::Piece, half: Option<Column>| {
-        let text = &diff.files.get(file)?.hunks.get(hunk)?.lines.get(p.line)?.text;
-        let (shown, _) = diff::piece(text, p.range.clone(), p.col, &[]);
-        let (r, places) = match half {
-            Some(half) => (column_rect(row, half), SPLIT),
-            None => (row, (UNIFIED.0, diff::text_x(), UNIFIED.1)),
-        };
-        let text = m.text(r, places, p.first, &shown);
-        Some(Piece { file, hunk, line: p.line, text: cut(text, area)?, row: cut(r, area)?, half })
+        let p = piece(diff, (file, hunk), p, half, row, m)?;
+        Some(Piece { text: cut(p.text, area)?, row: cut(p.row, area)?, ..p })
     };
     match part {
         split::Part::Line { hunk, piece: p } => piece(*hunk, p, None).into_iter().collect(),
@@ -94,6 +91,17 @@ pub fn of_row(diff: &Diff, file: usize, part: &split::Part, row: Rect, area: Rec
         }
         _ => Vec::new(),
     }
+}
+
+/// Piece `p` of a line of `hunk` of `file`, in `row` or its half of that.
+fn piece(diff: &Diff, (file, hunk): (usize, usize), p: &split::Piece, half: Option<Column>, row: Rect, m: Scale) -> Option<Piece> {
+    let text = &diff.files.get(file)?.hunks.get(hunk)?.lines.get(p.line)?.text;
+    let (shown, _) = diff::piece(text, p.range.clone(), p.col, &[]);
+    let (row, places) = match half {
+        Some(half) => (column_rect(row, half), SPLIT),
+        None => (row, (UNIFIED.0, diff::text_x(), UNIFIED.1)),
+    };
+    Some(Piece { file, hunk, line: p.line, text: m.text(row, places, p.first, &shown), row, half })
 }
 
 /// The part of `r` between the top and the bottom of `area`.

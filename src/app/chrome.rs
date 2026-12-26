@@ -407,6 +407,7 @@ impl App {
             }),
             tip_clear: Vec::new(),
             pilot: self.pilot_view(win),
+            found: self.found_view(win),
         }
     }
 
@@ -580,6 +581,7 @@ impl App {
             popup: key.popup.as_ref(),
             tip: tip.as_ref(),
             pilot: key.pilot.as_ref(),
+            found: key.found.as_ref(),
         };
         let layout = ui::build(&state, gpu);
         if let Some(win) = self.windows.get_mut(&wid) {

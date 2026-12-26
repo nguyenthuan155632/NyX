@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::pilot::destination::{Held, Place, has_editor, labelled, recheck};
-use crate::pilot::{Agent, Dest, Next, Payload, Refused, TextUse, To, Way, marking::Marking, payload};
+use crate::pilot::{Agent, Dest, Next, Part, Payload, Refused, Request, TextUse, To, Way, marking::Marking, payload};
 use nyx_pty::Fate;
 use ui::pilotbar::{Button, Goes, Panel};
 
@@ -258,9 +258,12 @@ pub(super) fn goes(pilot: &Pilot) -> Goes {
 
 /// What `pilot` has over the panes.
 pub(super) fn panel(pilot: &Pilot) -> Option<Panel> {
-    if let Some((slot, field)) = pilot.changing() {
-        let changed = pilot.target(slot).is_some_and(Target::changed);
-        return Some(Panel::Change { slot, field: field.clone(), changed });
+    if let Some((part, field)) = pilot.changing() {
+        let changed = match part {
+            Part::Target(slot) => pilot.target(slot).is_some_and(Target::changed),
+            Part::Request => pilot.request().is_some_and(Request::changed),
+        };
+        return Some(Panel::Change { part, field: field.clone(), changed });
     }
     let review = pilot.reviewed()?;
     let to = review.to();
