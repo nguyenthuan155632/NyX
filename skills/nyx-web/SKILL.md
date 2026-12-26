@@ -25,6 +25,8 @@ Read these only when you need them; they stand beside this file:
   `note` says `not settled` or `nothing on the page
   changed yet`, an element is covered, a page loads more as you scroll, or you are
   given the person's own page. It has examples too.
+- [swarm.md](swarm.md): when you are to test or do several things in pages at the same
+  time, with a subagent for each, or were given a handle such as `s_login-5f0c…`.
 
 ## Commands
 
