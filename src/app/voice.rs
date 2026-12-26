@@ -19,6 +19,9 @@ impl App {
 
     /// ⇧⌘M, or the menu.
     pub(super) fn toggle_voice(&mut self) {
+        if self.toggle_dictation() {
+            return;
+        }
         let what = self.voice.toggle(self.here());
         self.do_voice(what);
     }
@@ -51,6 +54,7 @@ impl App {
     /// pane that has the keys now.
     pub(super) fn end_voice(&mut self) {
         self.fn_left();
+        self.end_dictation();
         let what = self.voice.finish(self.here());
         self.do_voice(what);
     }
@@ -72,16 +76,17 @@ impl App {
         self.words_go(wid).is_some_and(|taker| taker != held::Taker::Below)
     }
 
-    /// What takes spoken words in window `wid`: its terminal (`Below`) or a
-    /// field of NyX. `None` for a page, a preview, lists and menus.
-    fn words_go(&self, wid: WindowId) -> Option<held::Taker> {
+    /// What takes spoken words in window `wid`: its terminal (`Below`), a
+    /// field of NyX or the draft of Pilot, which has a way of its own (see
+    /// `app::pilot::voice`). `None` for a page, a preview, lists and menus.
+    pub(super) fn words_go(&self, wid: WindowId) -> Option<held::Taker> {
         use held::Taker;
         let win = self.windows.get(&wid)?;
         // The menu of languages is about voice: words go on under it.
         let languages = win.popup.as_ref().is_some_and(|p| p.target == popup::Kind::Languages);
         let taker = if languages { win.taker_under_popup(false) } else { win.taker(false) };
         let takes = match taker {
-            Taker::Rename | Taker::SidebarField | Taker::Finder | Taker::History | Taker::Find => true,
+            Taker::Rename | Taker::SidebarField | Taker::Finder | Taker::History | Taker::Find | Taker::Pilot => true,
             Taker::Git => win.git.editing(),
             Taker::Below => self.focused(wid).is_some_and(|p| p.web.is_none() && p.preview.is_none() && !p.ended),
             _ => false,
@@ -125,7 +130,10 @@ impl App {
         self.redraw_bars();
     }
 
-    pub(super) fn voice_event(&mut self, id: u64, mut event: nyx_voice::Event) {
+    pub(super) fn voice_event(&mut self, id: u64, event: nyx_voice::Event) {
+        let Some(mut event) = self.heard_by_draft(id, event) else {
+            return;
+        };
         let here = self.here();
         match &event {
             nyx_voice::Event::Partial(text) => self.type_live(id, &one_line(text), here.pane),
@@ -144,7 +152,7 @@ impl App {
             _ => {}
         }
         let outcomes = self.voice.heard(id, event, here);
-        if !self.voice.on() {
+        if !self.voice.on() && !self.dictating() {
             self.voice_session = None;
         }
         // Of a session that is over nothing comes to change them.

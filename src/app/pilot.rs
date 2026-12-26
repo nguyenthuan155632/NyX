@@ -1,13 +1,14 @@
 //! Pilot in a window: opening and closing it, the keys and presses it gets,
 //! and where what it points at is now. The rules are in `crate::pilot`, and
 //! `ui::pilotbar` draws it. How a draft gets to an agent is in `delivery`,
-//! and how that agent points back in `pointing`.
+//! how that agent points back in `pointing`, and what is said in `voice`.
 
 pub(super) mod delivery;
 pub(super) mod pointing;
+pub(super) mod voice;
 
 use super::*;
-use crate::pilot::{Edit, KeyUse, Keys, Lends, Picked, Pilot, Slot, Source, Stand, Target, key_use, lends, terminal};
+use crate::pilot::{Edit, Heard, KeyUse, Keys, Lends, Picked, Pilot, Slot, Source, Stand, Target, key_use, lends, terminal};
 use ui::pilotbar::{Chip, Outline, PilotView, Share};
 
 /// ⇧⌘P, and what it gives the keys to.
@@ -103,6 +104,8 @@ impl App {
         for target in pilot.into_targets() {
             self.forget_target(&target);
         }
+        // Nobody hears what is being said to it.
+        self.sync_voice();
         self.redraw(wid);
         self.update_link_hover(wid);
         self.pilot_icon(wid);
@@ -179,9 +182,12 @@ impl App {
         }
     }
 
-    /// Esc: what lies over the panes goes, or the pick that waits for a slot,
-    /// else Pilot does.
+    /// Esc: what is being said goes, else what lies over the panes, or the
+    /// pick that waits for a slot, else Pilot does.
     fn cancel_pilot(&mut self, wid: WindowId) {
+        if self.hush_pilot(wid) {
+            return;
+        }
         if self.pilot(wid).is_some_and(Pilot::uncover) {
             self.end_pilot_composition(wid);
             self.redraw(wid);
@@ -258,6 +264,11 @@ impl App {
                 old.iter().for_each(|t| self.forget_target(t));
             }
             Hit::PilotAround(slot) => self.turn_around(wid, slot),
+            Hit::PilotTalk => self.press_talk(wid),
+            Hit::PilotHush => {
+                self.hush_pilot(wid);
+                return Some(true);
+            }
             Hit::PilotCancel => {
                 self.cancel_pilot(wid);
                 return Some(true);
@@ -330,14 +341,19 @@ impl App {
 impl App {
     /// What a click would pick in `win` now.
     fn pilot_over(&self, win: &Win) -> Option<Outline> {
-        let pilot = win.pilot.as_ref().filter(|p| p.picks())?;
+        let (id, area) = self.pilot_pane(win)?;
+        over_in(win.pilot.as_ref()?, self.panes.get(&id)?, area, win.metrics, win.pos())
+    }
+
+    /// The pane a click in `win` would pick in now, and where it is.
+    fn pilot_pane(&self, win: &Win) -> Option<(u64, Rect)> {
+        win.pilot.as_ref().filter(|p| p.picks())?;
         let (x, y) = win.pos();
         let covered = win.menu_open() || win.finder.is_some() || win.history.is_some() || win.glass_open;
         if !win.cursor_in || covered || win.drag.is_some() || win.captured.pane.is_some() || win.hit(x, y) != Hit::None || win.divider_at(x, y).is_some() {
             return None;
         }
-        let (id, area) = win.rects.iter().find(|(_, r)| r.contains(x, y))?;
-        over_in(pilot, self.panes.get(id)?, *area, win.metrics, (x, y))
+        win.rects.iter().find(|(_, r)| r.contains(x, y)).copied()
     }
 
     /// What the strip of `win` shows, with what is pointed at where it is
@@ -347,7 +363,8 @@ impl App {
         let before = win.chrome.as_ref().and_then(|(key, _)| key.pilot.as_ref());
         let now = Instant::now();
         let mut view = PilotView {
-            draft: pilot.draft().view(),
+            draft: pilot.view(),
+            mic: pilot.mic(),
             keys: win.taker(false) == held::Taker::Pilot && pilot.changing().is_none(),
             asks: pilot.third().is_some(),
             waits: pilot.third().and_then(|third| Some(Outline { slot: None, ..self.outline_of(win, third, Slot::A).1? })),
@@ -355,7 +372,7 @@ impl App {
             share: win.shares_of().and_then(|slot| Some(delivery::share(slot, pilot.target(slot)?))),
             panel: delivery::panel(pilot),
             goes: delivery::goes(pilot),
-            full: pilot.targets().next().is_some() || !pilot.draft().view().text.trim().is_empty(),
+            full: pilot.targets().next().is_some() || !pilot.view().text.trim().is_empty(),
             ..PilotView::default()
         };
         place_targets(&mut view, pilot, &self.panes, &win.rects, win.metrics, before, now);

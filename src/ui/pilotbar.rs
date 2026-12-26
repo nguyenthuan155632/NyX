@@ -1,12 +1,13 @@
 //! NyX Pilot's strip, and what it draws over the panes. The strip has the
 //! place of the status bar: no pane is under it, so it never covers what is
 //! pointed at, and the panes keep their size. What delivers the draft is in
-//! `controls`, what is shown of it over the panes in `panel`, and what an
-//! agent points at in `ghost`.
+//! `controls`, what is shown of it over the panes in `panel`, what an agent
+//! points at in `ghost`, and how voice stands in `talk`.
 
 mod controls;
 mod ghost;
 mod panel;
+mod talk;
 
 pub use controls::{Button, Goes};
 pub use ghost::{Ghost, Pointer, Told};
@@ -17,13 +18,15 @@ use super::statusbar::bar_rect;
 use super::titlebar::close_icon;
 use super::voicebar::voice_mark;
 use super::*;
-use crate::pilot::Slot;
+use crate::pilot::{Mic, Slot};
 
 /// What Pilot shows in a window.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PilotView {
-    /// The instruction.
+    /// The instruction, with what is heard so far of what is being said.
     pub draft: TabEdit,
+    /// Whether that is said to it.
+    pub mic: Mic,
     /// What is typed goes there.
     pub keys: bool,
     /// The targets A and B.
@@ -116,7 +119,9 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &PilotView) -> Option<Rect> {
         close_icon(&mut ui.under, cancel, s, if ui.hover == Hit::PilotCancel { BRIGHT } else { BAR_MUTED });
         end = cancel.x - GAP * s;
     }
-    end = controls::draw(ui, v, (x, end), cy);
+    let kept = talk::room(ui, v, end - x);
+    end = controls::draw(ui, v, (x + kept, end), cy);
+    end = talk::draw(ui, v, (x, end), cy, kept);
 
     let room = (end - x).max(0.0);
     let field_w = (FIELD * room).max(FIELD_LEAST * s).min(room);
@@ -180,6 +185,7 @@ fn draft(ui: &mut Ui, v: &PilotView, r: Rect) -> Option<Rect> {
     }
     let hint = match (&v.panel, v.keys) {
         (Some(Panel::Change { .. }), _) => "Click to type here",
+        (_, true) if v.mic == Mic::Listening => "Speak: only the sound goes to ElevenLabs",
         (_, true) => "Ask about it…",
         (_, false) => "⇧⌘P to type here",
     };

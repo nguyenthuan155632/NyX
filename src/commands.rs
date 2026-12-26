@@ -261,6 +261,8 @@ fn tip_of(hit: Hit) -> Option<Tip> {
         Hit::VoiceLanguage => Says("Voice language"),
         Hit::PilotRemove(_) => Says("Take this out"),
         Hit::PilotCancel => Says("Cancel: Esc"),
+        Hit::PilotTalk => Says("Hold this or Fn and talk. Only the sound goes to ElevenLabs"),
+        Hit::PilotHush => Says("Drop what is being said: Esc"),
         Hit::PilotButton(pilotbar::Button::To) => Says("The agent this is for"),
         Hit::PilotButton(pilotbar::Button::Insert) => Says("Shows all of it, then puts it in the prompt: ↩"),
         Hit::PilotButton(pilotbar::Button::Copy) => Says("Copy all of it as plain text"),

@@ -14,6 +14,7 @@ mod routing;
 mod steps;
 mod target;
 pub mod terminal;
+mod voice;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +28,7 @@ pub use payload::Payload;
 pub use routing::{Press, motion, press};
 pub use steps::{Next, TextUse};
 pub use target::{Slot, Source, Stand, Target};
+pub use voice::{Heard, Mic};
 
 use crate::tabs::Rename;
 
@@ -49,6 +51,8 @@ pub struct Pilot {
     /// The agent the draft is for: the person chose it, or was shown it with
     /// the text.
     chosen: Option<Dest>,
+    /// What is being said into the instruction.
+    voice: voice::Dictation,
 }
 
 /// What a pick did.
@@ -75,6 +79,7 @@ impl Pilot {
             live: Vec::new(),
             looked: None,
             chosen: None,
+            voice: voice::Dictation::default(),
         }
     }
 
@@ -160,6 +165,10 @@ impl Pilot {
 
     pub fn edit(&mut self, edit: Edit) {
         self.written();
+        if edit == Edit::Backspace && self.said_at_caret() {
+            return;
+        }
+        let (was, ahead) = (self.draft.clone(), edit == Edit::Delete);
         let d = &mut self.draft;
         match edit {
             Edit::Insert(text) => d.insert(&one_line(&payload::clean(&text))),
@@ -172,6 +181,7 @@ impl Pilot {
             Edit::DeleteToStart => d.delete_to_start(),
             Edit::SelectAll => d.select_all(),
         }
+        self.voice.follow(&was, &self.draft, ahead);
     }
 
     /// What an input method composes or has composed; whether it changed

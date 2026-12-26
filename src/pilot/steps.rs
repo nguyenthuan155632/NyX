@@ -134,7 +134,7 @@ impl Pilot {
 impl Pilot {
     /// All of the draft as it is copied: without a reference.
     pub fn payload(&self) -> Payload {
-        compose(&self.draft.text, self.targets())
+        compose(&self.asks(), self.targets())
     }
 
     /// The draft changed, or is about to: what was shown is not it any more.
@@ -142,6 +142,7 @@ impl Pilot {
         if self.picks() {
             self.step = Step::Write;
         }
+        self.voice.wait_no_more();
     }
 
     /// The person asked for the draft to go: first it is shown, and the next
@@ -162,6 +163,8 @@ impl Pilot {
                 let reply = Reply::new(std::mem::take(&mut review.refs), now);
                 self.step = Step::Given(Given { to: review.to.clone(), at: now, reply });
                 self.draft = Rename::new("", true).holding(super::MAX_DRAFT);
+                // What still comes of what was said is not for the next one.
+                self.voice = Default::default();
                 Next::Given
             }
         }
@@ -181,7 +184,7 @@ impl Pilot {
         self.chosen = Some(to.clone());
         // New ones each time it is shown: what was shown before is not sent.
         let refs = Slot::ALL.map(|slot| self.target(slot).map(|_| Ref::fresh()));
-        let text = compose_with(&self.draft.text, self.targets(), &refs);
+        let text = compose_with(&self.asks(), self.targets(), &refs);
         self.step = Step::Review(Review { text, refs, to, since: now, refused: None, top: 0, px: 0.0 });
         Next::Review
     }
@@ -249,6 +252,11 @@ impl Pilot {
     /// target's text.
     pub fn covers(&self) -> bool {
         matches!(self.step, Step::Review(_) | Step::Change(..))
+    }
+
+    /// The draft is being written, with nothing over the panes.
+    pub fn writes(&self) -> bool {
+        matches!(self.step, Step::Write)
     }
 
     /// Back to the draft from what lies over the panes; whether something

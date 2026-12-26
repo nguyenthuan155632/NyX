@@ -362,7 +362,12 @@ pub enum Hit {
     /// A row of the text that is changed, by the byte it ends at: the caret
     /// goes there.
     PilotLine(usize),
-    /// As Esc: drops the pick that waits, else closes Pilot.
+    /// Listens while it is held, as while Fn is; ends voice that is on.
+    PilotTalk,
+    /// Drops what is being said.
+    PilotHush,
+    /// As Esc: drops what is being said or the pick that waits, else closes
+    /// Pilot.
     PilotCancel,
     /// Anywhere on the Git panel that is not a control.
     Git,

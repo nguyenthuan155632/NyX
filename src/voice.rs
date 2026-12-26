@@ -145,6 +145,25 @@ impl Voice {
         self.on() && self.mode == Mode::Free
     }
 
+    /// Something else takes what is said from now on, as the draft of Pilot
+    /// does: nothing comes any more of what was said before. How it was on, if
+    /// it was; the microphone is still to go off then.
+    pub fn leave(&mut self) -> Option<Mode> {
+        let was = self.on().then_some(self.mode);
+        self.off();
+        self.ending.clear();
+        self.kept.clear();
+        self.lost = None;
+        was
+    }
+
+    /// The number of a session that is for something else, while voice is off:
+    /// what it hears does not come here.
+    pub fn number(&mut self) -> u64 {
+        self.id += 1;
+        self.id
+    }
+
     /// Begins a session at once, also while others end: what is said now
     /// must not be lost.
     fn begin(&mut self, mode: Mode) -> Do {

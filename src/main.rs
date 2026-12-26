@@ -342,6 +342,8 @@ enum Drag {
     },
     /// The sidebar's right edge.
     Sidebar,
+    /// The control that listens while it is held (see `App::press_talk`).
+    Talk,
 }
 
 /// Everything the chrome layout depends on. The layout is rebuilt only when
@@ -575,6 +577,8 @@ struct App {
     /// What is typed of the piece being said, where it is typed as it is said.
     voice_live: Option<voice::live::Live>,
     fn_hold: voice::hold::Hold,
+    /// The control of Pilot is held in the place of Fn.
+    talk_pressed: bool,
 }
 
 /// A preview's web view.
@@ -802,6 +806,7 @@ fn main() {
         voice_session: None,
         voice_live: None,
         fn_hold: Default::default(),
+        talk_pressed: false,
     };
     // Neither loads WebKit: the first page does.
     let proxy = event_loop.create_proxy();

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::gitpanel::textarea::TextArea;
-use crate::pilot::{AgentKind, Pilot, Slot, payload, terminal};
+use crate::pilot::{AgentKind, Edit, Mic, Pilot, Slot, payload, terminal};
 use crate::ui::pilotbar::{Chip, Ghost, Goes, Outline, Panel, PilotView, Pointer, Share, Told};
 use crate::ui::{self, Hit};
 
@@ -34,6 +34,11 @@ fn pictures_of_pilot() {
         ("pilot-points-on-its-way", 1200.0, 1.0, 3, "", Hit::None),
         ("pilot-points-narrow", 420.0, 2.0, 2, "", Hit::None),
         ("pilot-points-left", 760.0, 1.0, 2, "", Hit::None),
+        ("pilot-listens", 1200.0, 2.0, 1, "Giải thích", Hit::None),
+        ("pilot-listens-first", 1200.0, 2.0, 0, "", Hit::None),
+        ("pilot-listens-ends", 1200.0, 1.0, 2, "Giải thích", Hit::PilotHush),
+        ("pilot-listens-narrow", 420.0, 2.0, 1, "Giải thích", Hit::None),
+        ("pilot-denied", 1200.0, 2.0, 1, "why?", Hit::None),
     ] {
         let (pw, ph) = (w * s, 420.0 * s);
         let metrics = CellMetrics::new(&mut gpu, "Menlo", 14.0, s.into());
@@ -42,7 +47,7 @@ fn pictures_of_pilot() {
         let (cols, lines) = ((rect.w / metrics.cell_w) as usize, (rect.h / metrics.cell_h) as usize);
         let (_pty, term) = pane_term(cols, lines, &theme, LOG);
         let mut pilot = Pilot::new();
-        pilot.edit(crate::pilot::Edit::Insert(typed.into()));
+        pilot.edit(Edit::Insert(typed.into()));
         let mut view = PilotView { keys: true, draft: pilot.draft().view(), ..PilotView::default() };
         {
             let mut guard = term.lock();
@@ -109,7 +114,25 @@ fn pictures_of_pilot() {
             }
             _ => {}
         }
-        let (status, tabs) = (ui::StatusInfo::default(), [ui::TabInfo { title: "~/workspaces/nyx".into(), active: true, ..Default::default() }]);
+        // A made-up session: the words are told to the draft as it would.
+        if name.starts_with("pilot-listens") {
+            let now = std::time::Instant::now();
+            pilot.listen(1, crate::voice::Mode::Held);
+            let words = if name.ends_with("first") { "" } else { "vì sao test này fail" };
+            for event in [nyx_voice::Event::Listening, nyx_voice::Event::Partial(words.into())] {
+                pilot.hear(1, event, now);
+            }
+            if name.ends_with("ends") {
+                pilot.hang_up(now);
+            }
+            (view.draft, view.mic) = (pilot.view(), pilot.mic());
+            assert_eq!(view.mic, if name.ends_with("ends") { Mic::Ending } else { Mic::Listening });
+        }
+        let says = (name == "pilot-denied").then(|| {
+            pilot.listen(1, crate::voice::Mode::Held);
+            pilot.hear(1, nyx_voice::Event::Stopped(nyx_voice::Reason::MicDenied), std::time::Instant::now()).unwrap().says.unwrap()
+        });
+        let (status, tabs) = (ui::StatusInfo { says, ..Default::default() }, [ui::TabInfo { title: "~/workspaces/nyx".into(), active: true, ..Default::default() }]);
         let panes = [ui::PaneChrome { rect: area, focused: true, chip: None, web: None }];
         let layout = ui::build(
             &ui::UiState {

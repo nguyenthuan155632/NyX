@@ -160,6 +160,8 @@ impl App {
                 self.relayout(wid);
                 self.redraw(wid);
             }
+            // It is only held.
+            Some(Drag::Talk) => {}
             Some(Drag::Sidebar) => {
                 let s = win.scale();
                 let width = sidebar::clamp_width(x / s, (win.size.width as f32 - win.git_px()) / s).round();
@@ -476,7 +478,7 @@ impl App {
             Hit::GitButton => self.toggle_git(wid),
             Hit::WebButton => self.run(event_loop, wid, Action::ToggleWebPanes),
             Hit::MenuButton | Hit::VoiceLanguage | Hit::WebEngine(_) => self.open_popup(wid, hit),
-            Hit::Pilot | Hit::PilotField | Hit::PilotChip(_) | Hit::PilotAround(_) | Hit::PilotRemove(_) | Hit::PilotCancel | Hit::PilotButton(_) | Hit::PilotLine(_) => {}
+            Hit::Pilot | Hit::PilotField | Hit::PilotChip(_) | Hit::PilotAround(_) | Hit::PilotRemove(_) | Hit::PilotCancel | Hit::PilotTalk | Hit::PilotHush | Hit::PilotButton(_) | Hit::PilotLine(_) => {}
             Hit::Finder | Hit::History | Hit::Glass | Hit::Find | Hit::Rename | Hit::SidebarField | Hit::SidebarNote | Hit::Menu | Hit::MenuItem(_) => {}
             Hit::Git
             | Hit::GitSection(_)

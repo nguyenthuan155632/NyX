@@ -79,9 +79,13 @@ impl App {
     }
 
     /// Return, or the button: all of the draft shows, and once it does it
-    /// goes in the prompt of the agent. The person sends it there.
+    /// goes in the prompt of the agent. The person sends it there. Words that
+    /// are being said come first: then it shows once they are there.
     pub(super) fn pilot_next(&mut self, wid: WindowId) {
         self.settle_pilot(wid);
+        if self.words_first(wid) {
+            return;
+        }
         let now = Instant::now();
         self.find_agents(wid, now);
         let Some(win) = self.windows.get_mut(&wid) else {
@@ -95,6 +99,7 @@ impl App {
             Next::Choose => self.open_popup(wid, Hit::PilotButton(Button::To)),
             Next::Given => {
                 self.replace_requests(wid);
+                self.sync_voice();
                 // The keys and the mouse are the panes' again.
                 self.pilot_icon(wid);
                 self.update_link_hover(wid);

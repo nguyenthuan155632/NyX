@@ -261,3 +261,22 @@ fn a_command_does_not_act_without_the_words_before_it() {
     v.heard(2, Event::Stopped(Reason::Asked), at(t0, 2000));
     assert_eq!(v.heard(3, commit("gửi"), at(t0, 2100)), [Outcome::Redraw, Outcome::Spoken(Spoken::Send, Some(1))]);
 }
+
+#[test]
+fn what_was_said_before_something_else_took_the_words_goes_nowhere() {
+    // Hands-free, with the last words of a hold still to come.
+    let mut v = held();
+    v.let_go(Talk::Finish, here());
+    v.toggle(here());
+    assert_eq!(v.leave(), Some(Mode::Free));
+    assert_eq!((v.on(), v.shown(), v.leave()), (false, None, None));
+    let other = v.number();
+    for id in [1, 2, other] {
+        assert_eq!(v.heard(id, Event::Committed("send".into()), here()), []);
+        assert_eq!(v.heard(id, Event::Stopped(Reason::NoKey), here()), []);
+    }
+    assert_eq!(v.due(here().now), (vec![], None));
+    // Then it is as new, and gives no number twice.
+    assert_eq!(v.hold(), Do::Start(other + 1, Mode::Held));
+    assert_eq!(v.leave(), Some(Mode::Held));
+}

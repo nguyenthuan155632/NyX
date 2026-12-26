@@ -446,7 +446,7 @@ impl App {
             git_expanded: win.git.expanded,
             watermark: self.glass.watermark,
             fullscreen: win.window.fullscreen().is_some(),
-            voice: self.voice.on(),
+            voice: self.voice.on() || self.dictating(),
             pilot: win.pilot.is_some(),
             ..tab.map(|t| self.webs_of(t)).unwrap_or_default()
         }

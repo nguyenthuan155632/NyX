@@ -11,19 +11,19 @@ use super::*;
 use crate::pilot::{Lends, Picked, Pilot, Press, Slot, motion, press};
 
 const PATIENCE: Duration = Duration::from_secs(20);
-const M: CellMetrics = CellMetrics { font_px: 14.0, cell_w: 10.0, cell_h: 20.0 };
+pub(super) const M: CellMetrics = CellMetrics { font_px: 14.0, cell_w: 10.0, cell_h: 20.0 };
 const COLS: f32 = 80.0;
 
 /// Two panes beside each other. Both programs asked for every report of the
 /// mouse and of the focus, and write what they are told to a file.
-struct Two {
+pub(super) struct Two {
     dir: PathBuf,
-    panes: [Pane; 2],
+    pub(super) panes: [Pane; 2],
     _events: mpsc::Receiver<UserEvent>,
 }
 
 impl Two {
-    fn new(name: &str, says: &str) -> Self {
+    pub(super) fn new(name: &str, says: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("nyx-pilot-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -52,7 +52,7 @@ impl Two {
         self.panes.iter().find(|p| p.rect.contains(x, y))
     }
 
-    fn by_id(&self, id: u64) -> &Pane {
+    pub(super) fn by_id(&self, id: u64) -> &Pane {
         self.panes.iter().find(|p| p.id == id).unwrap()
     }
 
@@ -82,7 +82,7 @@ impl Two {
 
     /// Everything each program was told: a word is sent after it, which
     /// comes last.
-    fn told(&self) -> [String; 2] {
+    pub(super) fn told(&self) -> [String; 2] {
         [0, 1].map(|n| {
             self.panes[n].write(&b"<end>"[..]);
             let read = || {
@@ -101,12 +101,12 @@ impl Drop for Two {
     }
 }
 
-fn area(n: usize) -> Rect {
+pub(super) fn area(n: usize) -> Rect {
     Rect::new(n as f32 * (COLS * M.cell_w + 20.0), 50.0, COLS * M.cell_w, 24.0 * M.cell_h)
 }
 
 /// The middle of a cell of pane `n`.
-fn cell(n: usize, col: usize, row: usize) -> (f32, f32) {
+pub(super) fn cell(n: usize, col: usize, row: usize) -> (f32, f32) {
     let r = area(n);
     (r.x + (col as f32 + 0.5) * M.cell_w, r.y + (row as f32 + 0.5) * M.cell_h)
 }

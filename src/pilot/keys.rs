@@ -38,8 +38,8 @@ pub enum KeyUse {
     Paste,
     /// What is selected of the instruction goes to the clipboard.
     Copy,
-    /// What lies over the panes closes, or the pick that waits is dropped,
-    /// else the whole draft.
+    /// What is being said is dropped, or what lies over the panes closes, or
+    /// the pick that waits is dropped, else the whole draft.
     Cancel,
     /// Return: all of the draft is shown, and once it is, inserted.
     Next,
