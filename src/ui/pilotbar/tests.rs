@@ -266,7 +266,7 @@ fn full(goes: Goes) -> PilotView {
 }
 
 fn review(text: &str, refused: Option<(&'static str, bool)>, top: usize) -> Option<Panel> {
-    Some(Panel::Review { text: text.into(), kind: AgentKind::Claude, to: "Claude · api".into(), refused, top })
+    Some(Panel::Review { text: text.into(), kind: AgentKind::Claude, to: "Claude · api".into(), refused, goes: false, top })
 }
 
 #[test]

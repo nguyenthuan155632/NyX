@@ -34,6 +34,8 @@ pub enum Panel {
         to: String,
         /// Why it was not inserted, and whether another try can go well.
         refused: Option<(&'static str, bool)>,
+        /// It is on its way there.
+        goes: bool,
         /// The first row shown.
         top: usize,
     },
@@ -56,7 +58,7 @@ pub(in crate::ui) fn over(ui: &mut Ui, st: &UiState, v: &PilotView) -> Option<(R
     match &v.panel {
         // A menu or a palette is over it, and closes first.
         Some(_) if menu::open(st).is_some() || st.finder.is_some() || st.history.is_some() || st.glass.is_some() => None,
-        Some(Panel::Review { text, kind, to, refused, top }) => review(ui, st, text, (*kind, to), *refused, *top).map(|(r, rows)| (r, Some(rows))),
+        Some(Panel::Review { text, kind, to, refused, goes, top }) => review(ui, st, text, (*kind, to, *goes), *refused, *top).map(|(r, rows)| (r, Some(rows))),
         Some(Panel::Change { slot, field, .. }) => change(ui, st, *slot, field).map(|r| (r, None)),
         None => share(ui, st, v).map(|r| (r, None)),
     }
@@ -98,10 +100,11 @@ fn mono(ui: &mut Ui, (x, cy): (f32, f32), w: f32, text: &str) {
 }
 
 /// All that goes to an agent. What does not fit can be scrolled to.
-fn review(ui: &mut Ui, st: &UiState, text: &str, (kind, to): (AgentKind, &str), refused: Option<(&str, bool)>, top: usize) -> Option<(Rect, Rows)> {
+fn review(ui: &mut Ui, st: &UiState, text: &str, (kind, to, goes): (AgentKind, &str, bool), refused: Option<(&str, bool)>, top: usize) -> Option<(Rect, Rows)> {
     let s = ui.s;
     let tint = if refused.is_some() { RED } else { agent_color(kind.program()) };
     let heads = match refused {
+        None if goes => [format!("This goes into the prompt of {to}, exactly like this"), "It is on its way: the agent has not read all of it yet. ⇧⌘P closes Pilot".into()],
         None => [format!("This goes into the prompt of {to}, exactly like this"), "↩ inserts it, and you send it there. Esc goes back to the draft".into()],
         Some((why, again)) => {
             [format!("Not inserted: {to} {why}"), format!("The draft is kept. Copy it, or {}", if again { "try again" } else { "choose another agent" })]

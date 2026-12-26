@@ -171,6 +171,7 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = reply.try_send(answer);
             }
             UserEvent::PilotAnswer(wid, ticket, came) => self.pilot_answer(wid, ticket, came),
+            UserEvent::PilotWent(wid) => self.pilot_went(wid),
             UserEvent::Pilot(ask, reply, asked) => {
                 let late = instance::too_late(asked, Instant::now());
                 let _ = reply.try_send(if late { Err(instance::BUSY.into()) } else { self.pilot_request(&ask) });

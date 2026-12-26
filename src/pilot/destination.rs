@@ -46,6 +46,13 @@ pub struct Job {
     started: (u64, u64),
 }
 
+impl Job {
+    /// It, as who is to read what is written to its terminal.
+    pub fn reader(self) -> nyx_pty::Reader {
+        nyx_pty::Reader { group: self.group, pid: self.pid, started: self.started }
+    }
+}
+
 /// An agent and the pane it runs in. No pane gets the number of another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Agent {
@@ -75,7 +82,8 @@ pub enum Refused {
     /// It did not ask for pasted text to be marked as such: a line break in
     /// it would be a Return.
     Unmarked,
-    /// What was typed before still waits to be read.
+    /// It reads nothing of what is typed: what was typed before still waits,
+    /// or nothing of this was read for a while.
     Busy,
 }
 
@@ -162,7 +170,8 @@ pub fn recheck(pty: &Pty, job: Job) -> Result<(), Refused> {
         Some(now) if now == job => {}
         Some(_) => return Err(Refused::Replaced),
         None if pty.live_shell_pid().is_none() => return Err(Refused::Closed),
-        None if pty.shell_in_foreground() => return Err(Refused::Ended),
+        // Its shell may not have the terminal back yet.
+        None if pty.shell_in_foreground() || pty.foreground_pgrp() == u32::try_from(job.group).ok() => return Err(Refused::Ended),
         None => return Err(Refused::Replaced),
     }
     let editor = |pid: i32| nyx_pty::process_name(pid).is_some_and(|name| EDITORS.contains(&name.as_str()));

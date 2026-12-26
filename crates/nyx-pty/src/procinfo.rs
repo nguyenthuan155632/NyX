@@ -196,6 +196,13 @@ pub fn process_started(pid: libc::pid_t) -> Option<(u64, u64)> {
     bsd_info(pid).map(|info| (info.pbi_start_tvsec, info.pbi_start_tvusec))
 }
 
+/// Whether process `pid` is the one that `started` then, and has not exited.
+pub(crate) fn runs(pid: libc::pid_t, started: (u64, u64)) -> bool {
+    bsd_info(pid).is_some_and(|info| {
+        info.pbi_status != libc::SZOMB && (info.pbi_start_tvsec, info.pbi_start_tvusec) == started
+    })
+}
+
 /// The process that `pid` is a child of; 1 (launchd) once that has ended.
 pub fn process_parent(pid: libc::pid_t) -> Option<libc::pid_t> {
     bsd_info(pid).map(|info| info.pbi_ppid as libc::pid_t)

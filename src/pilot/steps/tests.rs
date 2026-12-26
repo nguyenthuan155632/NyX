@@ -201,7 +201,7 @@ fn nothing_goes_without_an_agent_or_anything_to_say() {
     let mut empty = Pilot::new();
     empty.edit(Edit::Insert("  ".into()));
     empty.agents_are(vec![dest(1)], d.now);
-    assert_eq!(empty.next(d.now, true, |_, _| panic!("nothing to send")), Next::Nothing);
+    assert_eq!(empty.next(d.now, true, |_, _| -> Result<(), Refused> { panic!("nothing to send") }), Next::Nothing);
 }
 
 #[test]
@@ -317,6 +317,69 @@ fn a_request_without_a_target_has_no_reference() {
     pilot.edit(Edit::Insert("what now?".into()));
     let now = Instant::now();
     pilot.agents_are(vec![dest(1)], now);
-    assert_eq!(pilot.next(now, true, |_, _| panic!("it is shown first")), Next::Review);
+    assert_eq!(pilot.next(now, true, |_, _| -> Result<(), Refused> { panic!("it is shown first") }), Next::Review);
     assert_eq!(pilot.reviewed().unwrap().text().text(), "what now?");
+}
+
+/// A draft that `d` sent and of which nothing is known yet: tells what became
+/// of it with the cell.
+fn sent(d: &mut Draft) -> std::rc::Rc<std::cell::Cell<Option<Result<(), Refused>>>> {
+    let came = std::rc::Rc::<std::cell::Cell<_>>::default();
+    let (tells, count) = (came.clone(), &mut d.sent);
+    d.now += LATER;
+    let did = d.pilot.next(d.now, true, |to, text| {
+        count.push((to.agent.pane, text.text().into()));
+        Ok(Way::new(move || tells.get()))
+    });
+    assert_eq!(did, Next::Goes);
+    came
+}
+
+#[test]
+fn while_it_goes_nothing_about_it_changes() {
+    let mut d = Draft::new(&[dest(1), dest(2)]);
+    d.pilot.choose(dest(1).agent);
+    assert_eq!(d.enter(LATER), Next::Review);
+    let was = d.pilot.payload();
+    let came = sent(&mut d);
+    let shown = d.sent[0].1.clone();
+    // Another Return, from a finger or from a key that is held.
+    assert_eq!((d.enter(LATER), d.enter(SOON)), (Next::Nothing, Next::Nothing));
+    d.pilot.edit(Edit::Insert("more".into()));
+    d.pilot.ime(&Ime::Commit("more".into()));
+    assert_eq!(d.pilot.pick(PANE, &mut d.term, Point::new(2, 0)), Picked::Nothing);
+    assert!(d.pilot.remove(Slot::A).is_none() && d.pilot.target_mut(Slot::A).is_none());
+    d.pilot.change(Slot::A);
+    d.pilot.choose(dest(2).agent);
+    assert_eq!(d.pilot.listen(1, crate::voice::Mode::Free), crate::voice::Do::Nothing);
+    d.pilot.uncover();
+    assert!(d.pilot.goes() && d.pilot.reply().is_none());
+    assert_eq!((d.pilot.reviewed().unwrap().text().text(), d.pilot.payload().text()), (shown.as_str(), was.text()));
+    assert_eq!(d.pilot.went(d.now, |_, why| why), None);
+    came.set(Some(Ok(())));
+    assert_eq!(d.pilot.went(d.now, |_, why| why), Some(Next::Given));
+    assert_eq!((d.pilot.given().unwrap().agent, d.sent.len()), (dest(1).agent, 1));
+    assert_eq!(d.pilot.went(d.now, |_, why| why), None, "it is told once");
+    assert!(d.pilot.bounced(d.now + SOON), "a Return that waited for it is one too many");
+}
+
+#[test]
+fn what_comes_back_is_kept_with_the_reason() {
+    let mut d = Draft::new(&[dest(1)]);
+    assert_eq!(d.enter(LATER), Next::Review);
+    let was = d.pilot.payload();
+    let came = sent(&mut d);
+    came.set(Some(Err(Refused::Ended)));
+    assert_eq!(d.pilot.went(d.now, |to, _| if to.agent.pane == 1 { Refused::Closed } else { Refused::Busy }), Some(Next::Refused(Refused::Closed)));
+    assert_eq!((d.pilot.payload().text(), d.pilot.reviewed().unwrap().refused()), (was.text(), Some(Refused::Closed)));
+    // As shown, it may go another time.
+    let came = sent(&mut d);
+    assert_eq!((d.sent.len(), d.sent[0] == d.sent[1], d.pilot.reviewed().unwrap().refused()), (2, true, None));
+    // What it points at moves meanwhile: what comes back is shown anew first.
+    d.pilot.follow(|t| t.rename("was elsewhere".into()));
+    came.set(Some(Err(Refused::Busy)));
+    assert_eq!(d.pilot.went(d.now, |_, why| why), Some(Next::Refused(Refused::Busy)));
+    assert_eq!((d.enter(LATER), d.sent.len()), (Next::Review, 2));
+    assert!(d.pilot.reviewed().unwrap().text().text().contains("was elsewhere"));
+    assert_eq!((d.enter(LATER), d.sent.len()), (Next::Given, 3));
 }

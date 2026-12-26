@@ -156,6 +156,12 @@ Right before it is inserted NyX looks again. When the agent ended, another progr
 runs there now, it has an editor open, or it would take pasted lines for typed ones,
 nothing is written, the review says why, and the draft is kept.
 
+It goes on looking until the agent has read all of it, which takes a moment, and
+nothing of the draft can be changed meanwhile. When the agent ends in the middle, or
+turns pasted text off as it leaves, or reads nothing for two seconds, NyX takes back
+what was not read: the shell behind it does not get the rest as commands. The review
+says why, and the draft is kept.
+
 ## How the agent points back
 
 Under each target the text names a reference and a command. The agent that got it
@@ -228,6 +234,9 @@ take it out.
 - A page of another site inside a page, a canvas, a PDF and a part that a page keeps
   closed to scripts cannot be looked into. The preview of a file cannot be pointed at.
 - While a click picks, the buttons inside a diff do nothing.
+- A shell can be faster than NyX in the instant its agent ends. It can then get the
+  beginning of one line of the draft, never a whole one, so it runs nothing of it: look
+  at its command line before you press Return there.
 - Whether an agent points back is up to it. NyX only tells it how.
 - NyX's own tests go this whole way with real terminals, pages and repositories, but
   with a stand-in for the agent and without a window. How the shown versions of Claude

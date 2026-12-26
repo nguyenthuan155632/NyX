@@ -125,7 +125,20 @@ impl Desk {
     pub(in crate::app) fn enter(&mut self, pilot: &mut Pilot, after: Duration) -> Next {
         self.now += after;
         pilot.agents_are(self.agents(), self.now);
-        next_in(pilot, self.on(), self.now, true)
+        let did = next_in(pilot, self.on(), self.now, true, || ());
+        if did == Next::Goes { self.went(pilot) } else { did }
+    }
+
+    /// What becomes of the draft that is on its way.
+    fn went(&self, pilot: &mut Pilot) -> Next {
+        let mut did = None;
+        let by = Instant::now() + Duration::from_secs(10);
+        while did.is_none() {
+            assert!(pilot.goes() && Instant::now() < by, "nobody knows what became of it");
+            std::thread::sleep(Duration::from_millis(1));
+            did = went_in(pilot, &self.panes, self.now);
+        }
+        did.unwrap()
     }
 }
 
@@ -363,6 +376,116 @@ fn an_agent_that_does_not_read_gets_nothing_more() {
     desk.end(0);
 }
 
+/// A draft that is shown, for the agent in the first shell: more than a
+/// terminal holds, in lines that a shell would run.
+fn long(desk: &mut Desk) -> Pilot {
+    let mut pilot = desk.draft("why?");
+    {
+        let mut guard = desk.pane(0).term.lock();
+        assert_eq!(pilot.pick(desk.ids[0], &mut guard.term, Point::new(0, 0)), Picked::At(Slot::A));
+    }
+    let lines = (10..70).map(|n| format!("line {n} of what it is about"));
+    pilot.target_mut(Slot::A).unwrap().excerpt.text = lines.collect::<Vec<_>>().join("\n");
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Review);
+    assert!(pilot.payload().text().len() > 1500);
+    pilot
+}
+
+/// What `pilot` shows, as the agent is to get it.
+fn reviewed(pilot: &Pilot) -> String {
+    pilot.reviewed().unwrap().text().text().into()
+}
+
+/// All of it is still there after Return, with `why` in the review.
+fn keeps(pilot: &Pilot, text: &str, why: Refused) {
+    assert!(!pilot.goes() && pilot.given().is_none());
+    assert!(pilot.payload().text().contains("\n> line 69 of what"));
+    let Some(Panel::Review { text: shown, refused, goes, .. }) = panel(pilot) else { panic!("it still shows") };
+    assert_eq!((shown.as_str(), refused, goes), (text, Some((why.says(), why.may_pass())), false));
+}
+
+#[test]
+fn an_agent_that_ends_in_the_middle_of_it_leaves_no_line_to_its_shell() {
+    let mut desk = Desk::new("middle", 1);
+    std::os::unix::fs::symlink("/bin/dd", desk.dir.join("claude")).unwrap();
+    // Then the shell reads on by itself, as at a prompt that is faster.
+    let rest = "while read -r l; do echo \"$l\" >> rest; done";
+    desk.run(0, &format!("stty raw -echo; printf '{MARKED}'; ./claude bs=1 count=300 of=a 2>/dev/null; {rest}"));
+    wait(|| agent_in(desk.pane(0)).is_some() && desk.pane(0).mode().contains(TermMode::BRACKETED_PASTE));
+    let mut pilot = long(&mut desk);
+    let text = reviewed(&pilot);
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Refused(Refused::Ended));
+    keeps(&pilot, &text, Refused::Ended);
+    assert_eq!(std::fs::read_to_string(desk.dir.join("a")).unwrap(), pasted(&text)[..300]);
+    // Nothing comes later, and what is typed then does.
+    desk.pane(0).write(&b"\n<typed>\n"[..]);
+    let read = || std::fs::read_to_string(desk.dir.join("rest")).unwrap_or_default();
+    wait(|| read().ends_with("<typed>\n"));
+    assert!(!read().contains("about\n"), "{:?}", read());
+    // Another Return does not try the shell.
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Refused(Refused::Ended));
+}
+
+#[test]
+fn an_agent_that_says_it_takes_no_more_gets_no_more() {
+    let mut desk = Desk::new("leaves", 1);
+    // It reads some, says so, and stays for a while.
+    let script = "dd bs=1 count=300 of=a 2>/dev/null; printf \"\\033[?2004l\"; sleep 600; :";
+    desk.run(0, &format!("stty raw -echo; printf '{MARKED}'; (exec -a claude /bin/bash -c '{script}'); cat > rest"));
+    wait(|| agent_in(desk.pane(0)).is_some() && desk.pane(0).mode().contains(TermMode::BRACKETED_PASTE));
+    let mut pilot = long(&mut desk);
+    let text = reviewed(&pilot);
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Refused(Refused::Unmarked));
+    keeps(&pilot, &text, Refused::Unmarked);
+    let group = desk.pane(0).pty.foreground_pgrp().unwrap();
+    assert!(std::process::Command::new("/bin/kill").args(["-9", "--", &format!("-{group}")]).status().unwrap().success());
+    wait(|| desk.dir.join("rest").exists());
+    assert_eq!(desk.told(0, "rest"), "");
+}
+
+#[test]
+fn an_agent_that_prints_all_the_time_gets_it() {
+    let mut desk = Desk::new("prints", 1);
+    desk.run(0, "yes 'still working' &");
+    desk.start(0, "claude", "a", MARKED);
+    let mut pilot = long(&mut desk);
+    let text = reviewed(&pilot);
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Given);
+    assert_eq!(desk.told(0, "a"), pasted(&text));
+}
+
+#[test]
+fn what_an_agent_did_not_read_is_taken_back() {
+    let mut desk = Desk::new("deaf", 1);
+    desk.run(0, &format!("stty raw -echo; printf '{MARKED}'; deaf/claude 600"));
+    wait(|| agent_in(desk.pane(0)).is_some() && desk.pane(0).mode().contains(TermMode::BRACKETED_PASTE));
+    let mut pilot = shown(&mut desk);
+    refuses(&mut desk, &mut pilot, Refused::Busy);
+    // Its shell does not find it there.
+    desk.end(0);
+    desk.run(0, "printf 'do%s' ne");
+    wait(|| text(desk.pane(0)).contains("done"));
+    assert!(!text(desk.pane(0)).contains("why?"));
+}
+
+#[test]
+fn a_pane_that_closes_meanwhile_keeps_the_draft() {
+    let mut desk = Desk::new("closes", 1);
+    desk.run(0, &format!("stty raw -echo; printf '{MARKED}'; deaf/claude 600"));
+    wait(|| agent_in(desk.pane(0)).is_some() && desk.pane(0).mode().contains(TermMode::BRACKETED_PASTE));
+    let mut pilot = long(&mut desk);
+    let text = reviewed(&pilot);
+    let (told, came) = mpsc::channel();
+    desk.now += LATER;
+    assert_eq!(next_in(&mut pilot, desk.on(), desk.now, true, move || told.send(()).unwrap()), Next::Goes);
+    let Some(Panel::Review { goes: true, .. }) = panel(&pilot) else { panic!("it says so") };
+    assert_eq!(went_in(&mut pilot, &desk.panes, desk.now), None);
+    desk.panes.clear();
+    came.recv_timeout(LATER).unwrap();
+    assert_eq!(went_in(&mut pilot, &desk.panes, desk.now), Some(Next::Refused(Refused::Closed)));
+    keeps(&pilot, &text, Refused::Closed);
+}
+
 #[test]
 fn the_text_for_a_pane_is_only_for_that_pane() {
     let desk = Desk::new("number", 2);
@@ -371,9 +494,9 @@ fn the_text_for_a_pane_is_only_for_that_pane() {
     let to = agent_in(desk.pane(0)).unwrap();
     let text = compose("why?", std::iter::empty());
     // Were the wrong pane looked up, it would still get nothing.
-    assert_eq!(deliver(Some(desk.pane(1)), to, &text), Err(Refused::Closed));
-    assert_eq!(deliver(Some(desk.pane(1)), Agent { pane: desk.ids[1], ..to }, &text), Err(Refused::Replaced));
-    assert_eq!(deliver(None, to, &text), Err(Refused::Closed));
+    assert_eq!(deliver(Some(desk.pane(1)), to, &text, || ()).map(drop), Err(Refused::Closed));
+    assert_eq!(deliver(Some(desk.pane(1)), Agent { pane: desk.ids[1], ..to }, &text, || ()).map(drop), Err(Refused::Replaced));
+    assert_eq!(deliver(None, to, &text, || ()).map(drop), Err(Refused::Closed));
     assert_eq!((desk.told(0, "a"), desk.told(1, "b")), (String::new(), String::new()));
 }
 

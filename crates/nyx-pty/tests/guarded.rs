@@ -1,0 +1,336 @@
+//! Input for one process: who reads it on a real terminal, and who does not.
+//! The process is a stand-in that a shell started, as an agent is, and what
+//! reads after it writes every line it gets to a file.
+
+#![cfg(target_os = "macos")]
+
+mod common;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use common::*;
+use nyx_pty::{Command, Fate, Reader, Sent};
+
+const PATIENCE: Duration = Duration::from_secs(10);
+
+fn wait(what: &str, done: impl Fn() -> bool) {
+    let by = Instant::now() + PATIENCE;
+    while !done() {
+        assert!(Instant::now() < by, "it took too long: {what}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// An interactive shell in a folder of its own.
+struct Shell {
+    session: Session,
+    dir: PathBuf,
+}
+
+impl Shell {
+    fn new(name: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = scratch_dir().join(format!("{name}-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-i")
+            .cwd(&dir)
+            .env("HOME", &dir)
+            .env("PS1", "$ ")
+            .env("HISTFILE", "/dev/null")
+            .env_remove("ENV");
+        let shell = Self {
+            session: start(&command),
+            dir,
+        };
+        assert!(shell.session.wait_for("$", PATIENCE));
+        shell
+    }
+
+    /// Runs `line`, and gives the job it has in the foreground then, once that
+    /// is `program`.
+    fn run(&self, line: &str, program: &str) -> Reader {
+        let pty = self.session.pty();
+        pty.write(format!("stty raw -echo; {line}\r").into_bytes())
+            .unwrap();
+        let runs = |p: &u32| {
+            *p != pty.shell_pid()
+                && nyx_pty::group_pids(*p as i32)
+                    .into_iter()
+                    .any(|p| nyx_pty::process_name(p).as_deref() == Some(program))
+        };
+        let now = || pty.foreground_pgrp().filter(runs);
+        wait(line, || now().is_some());
+        let pid = now().unwrap() as i32;
+        Reader {
+            group: pid,
+            pid,
+            started: nyx_pty::process_started(pid).unwrap(),
+        }
+    }
+
+    fn file(&self, name: &str) -> String {
+        std::fs::read_to_string(self.dir.join(name)).unwrap_or_default()
+    }
+
+    /// Writes `text` for `reader`, and gives what became of it.
+    fn send(&self, reader: Reader, text: &str) -> Fate {
+        let (tx, told) = mpsc::channel();
+        let sent = self.give(reader, text, move || tx.send(()).unwrap());
+        told.recv_timeout(PATIENCE)
+            .expect("nobody told what became of it");
+        sent.fate().unwrap()
+    }
+
+    fn give(&self, reader: Reader, text: &str, told: impl FnOnce() + Send + 'static) -> Sent {
+        let _held = self.session.term.lock();
+        self.give_held(reader, text, told)
+    }
+
+    /// The same for one that has the lock of the sink.
+    fn give_held(&self, reader: Reader, text: &str, told: impl FnOnce() + Send + 'static) -> Sent {
+        let takes = |printed: &[u8]| !printed.windows(8).any(|w| w == b"\x1b[?2004l");
+        self.session
+            .pty()
+            .write_to(reader, text.as_bytes().to_vec(), takes, told)
+            .unwrap()
+    }
+}
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A draft of many lines, more than a terminal holds.
+fn long() -> String {
+    let lines: String = (0..400).map(|n| format!("> line {n} of it\n")).collect();
+    format!("\x1b[200~{lines}\x1b[201~")
+}
+
+#[test]
+fn a_reader_that_stays_gets_all_of_it_in_its_place() {
+    let shell = Shell::new("stays");
+    let reader = shell.run("cat > got", "cat");
+    let pty = shell.session.pty();
+    pty.write(&b"before "[..]).unwrap();
+    let sent = shell.give(reader, &long(), || ());
+    let next = shell.give(reader, "next", || ());
+    pty.write(&b" after"[..]).unwrap();
+    let whole = format!("before {}next after", long());
+    wait("all of it", || shell.file("got") == whole);
+    wait("that it is told", || next.fate().is_some());
+    assert_eq!(
+        (sent.fate(), next.fate()),
+        (Some(Fate::Read), Some(Fate::Read))
+    );
+    assert_eq!(pty.writer().pending(), 0);
+}
+
+/// What a shell does once its job is over: it reads on itself, without a
+/// prompt in between.
+const READS_ON: &str = "while read -r l; do echo \"$l\" >> rest; done";
+
+/// What the shell of `shell` has on its line once its job is over, where it is
+/// typed something. It got no whole line, and ran nothing.
+fn left_over(shell: &Shell) -> String {
+    let pty = shell.session.pty();
+    assert_eq!(pty.writer().pending(), 0);
+    pty.write(&b"<typed>\n"[..]).unwrap();
+    wait("what is typed", || {
+        shell.file("rest").ends_with("<typed>\n")
+    });
+    let rest = shell.file("rest");
+    let line = rest
+        .trim_start_matches('\n')
+        .strip_suffix("<typed>\n")
+        .unwrap();
+    assert!(!line.contains('\n'), "it ran {line:?}");
+    line.into()
+}
+
+#[test]
+fn a_reader_that_ends_in_the_middle_leaves_no_line_to_its_shell() {
+    let mut faster = Vec::new();
+    for _ in 0..iterations() {
+        let shell = Shell::new("ends");
+        let reader = shell.run(
+            &format!("dd bs=1 count=2000 of=got 2>/dev/null; {READS_ON}"),
+            "dd",
+        );
+        assert_eq!(shell.send(reader, &long()), Fate::Left);
+        assert_eq!(shell.file("got"), long()[..2000]);
+        faster.extend(Some(left_over(&shell)).filter(|line| !line.is_empty()));
+    }
+    eprintln!(
+        "of {} shells, {} got the start of a line: {faster:?}",
+        iterations(),
+        faster.len()
+    );
+}
+
+#[test]
+fn a_reader_that_is_killed_leaves_nothing_either() {
+    // More than the terminal holds, and less: that is all written at once.
+    for text in [long(), "\x1b[200~one\nrm -rf x\n\x1b[201~".to_string()] {
+        for _ in 0..iterations() {
+            let shell = Shell::new("killed");
+            let reader = shell.run(&format!("sleep 600; {READS_ON}"), "sleep");
+            let sent = shell.give(reader, &text, || ());
+            let pending = shell.session.pty().writer();
+            wait("the first piece", || pending.pending() < text.len());
+            assert_eq!(sent.fate(), None);
+            kill(reader);
+            wait("what became of it", || sent.fate().is_some());
+            assert_eq!(sent.fate(), Some(Fate::Left));
+            left_over(&shell);
+        }
+    }
+}
+
+#[test]
+fn a_reader_that_is_stopped_or_was_never_there_gets_nothing_more() {
+    let shell = Shell::new("stopped");
+    let reader = shell.run("sleep 600", "sleep");
+    let sent = shell.give(reader, &long(), || ());
+    let pending = shell.session.pty().writer();
+    wait("the first piece", || pending.pending() < long().len());
+    // SAFETY: the job of this test's own shell.
+    unsafe { libc::kill(reader.pid, libc::SIGSTOP) };
+    wait("what became of it", || sent.fate().is_some());
+    assert_eq!((sent.fate(), pending.pending()), (Some(Fate::Left), 0));
+    // Its shell has the terminal again. What it runs now is not that job, and
+    // neither is one that had its number before.
+    let next = shell.run(&format!("cat > got; {READS_ON}"), "cat");
+    assert_eq!(shell.send(reader, "text"), Fate::Left);
+    assert_eq!(
+        shell.send(
+            Reader {
+                started: (1, 1),
+                ..next
+            },
+            "text"
+        ),
+        Fate::Left
+    );
+    assert_eq!(
+        shell.send(
+            Reader {
+                group: next.group + 1,
+                ..next
+            },
+            "text"
+        ),
+        Fate::Left
+    );
+    assert_eq!(shell.send(next, "for it"), Fate::Read);
+    wait("what it got", || shell.file("got") == "for it");
+    kill(reader);
+}
+
+/// A program that reads `count` bytes to `got`, waits for the file `go`, says
+/// that it takes no more, and stays.
+fn declines(shell: &Shell, count: usize) -> Reader {
+    let script = format!(
+        "dd bs=1 count={count} of=got 2>/dev/null; until [ -e go ]; do sleep 0.01; done; printf 'bye\\033[?2004l'; sleep 600"
+    );
+    std::fs::write(shell.dir.join("leaves"), script).unwrap();
+    shell.run(
+        &format!("sh ./leaves; {READS_ON}"),
+        if count == 0 { "sleep" } else { "dd" },
+    )
+}
+
+fn kill(reader: Reader) {
+    // SAFETY: the job of a test's own shell, with all it started.
+    unsafe { libc::killpg(reader.group, libc::SIGKILL) };
+}
+
+#[test]
+fn a_reader_that_says_so_in_the_middle_gets_no_more() {
+    let shell = Shell::new("declines");
+    let reader = declines(&shell, 1500);
+    let sent = shell.give(reader, &long(), || ());
+    wait("its part", || shell.file("got").len() == 1500);
+    assert_eq!(sent.fate(), None);
+    std::fs::write(shell.dir.join("go"), "").unwrap();
+    wait("what became of it", || sent.fate().is_some());
+    assert_eq!(sent.fate(), Some(Fate::Declined));
+    kill(reader);
+    assert_eq!(left_over(&shell), "");
+}
+
+#[test]
+fn what_it_printed_and_nobody_was_fed_yet_counts() {
+    let shell = Shell::new("unseen");
+    let reader = declines(&shell, 0);
+    let held = shell.session.term.lock();
+    std::fs::write(shell.dir.join("go"), "").unwrap();
+    wait("what it prints", || shell.session.pty().buffered() >= 11);
+    assert!(!String::from_utf8_lossy(&held.data).contains("bye"));
+    let sent = shell.give_held(reader, &long(), || ());
+    drop(held);
+    wait("what became of it", || sent.fate().is_some());
+    assert_eq!(sent.fate(), Some(Fate::Declined));
+    kill(reader);
+    assert_eq!(left_over(&shell), "");
+}
+
+#[test]
+fn a_reader_that_prints_all_the_time_gets_all_of_it() {
+    let shell = Shell::new("prints");
+    std::fs::write(shell.dir.join("prints"), "yes 'more output' & cat > got").unwrap();
+    let reader = shell.run("sh ./prints", "cat");
+    for n in 1..=5 {
+        assert_eq!(shell.send(reader, &long()), Fate::Read);
+        wait("all of it", || shell.file("got") == long().repeat(n));
+    }
+    kill(reader);
+}
+
+#[test]
+fn a_terminal_that_hands_over_lines_is_not_at_a_prompt() {
+    let shell = Shell::new("lines");
+    let reader = shell.run("stty sane; cat > got", "cat");
+    assert_eq!(shell.send(reader, "text"), Fate::Declined);
+    shell.session.pty().write(&b"\n\x04"[..]).unwrap();
+    wait("its end", || shell.session.pty().shell_in_foreground());
+    assert_eq!(shell.file("got"), "\n");
+}
+
+#[test]
+fn a_reader_that_reads_nothing_does_not_get_it_later() {
+    let shell = Shell::new("deaf");
+    let reader = shell.run(&format!("sleep 600; {READS_ON}"), "sleep");
+    let pty = shell.session.pty();
+    // What was typed before stays, and nothing is written after it.
+    for typed in ["", "typed before\n"] {
+        pty.write(typed.as_bytes().to_vec()).unwrap();
+        assert_eq!(shell.send(reader, &long()), Fate::Unread);
+        assert_eq!(pty.writer().pending(), 0);
+    }
+    kill(reader);
+    let typed = b"<typed>\n";
+    pty.write(&typed[..]).unwrap();
+    wait("what is typed", || {
+        shell.file("rest") == "typed before\n<typed>\n"
+    });
+}
+
+#[test]
+fn a_terminal_that_closes_tells_too() {
+    let mut shell = Shell::new("closes");
+    let reader = shell.run("sleep 600", "sleep");
+    let first = shell.give(reader, &long(), || ());
+    let second = shell.give(reader, "next", || ());
+    assert!(shell.session.close(PATIENCE));
+    assert_eq!(
+        (first.fate(), second.fate()),
+        (Some(Fate::Left), Some(Fate::Left))
+    );
+}

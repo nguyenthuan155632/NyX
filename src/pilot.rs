@@ -11,6 +11,7 @@ pub mod destination;
 pub mod diff;
 pub mod editor;
 mod keys;
+pub mod marking;
 pub mod payload;
 pub mod reply;
 mod routing;
@@ -33,7 +34,7 @@ pub use destination::{Agent, AgentKind, Dest, Refused, To};
 pub use keys::{Edit, KeyUse, Keys, Lends, key_use, lends};
 pub use payload::Payload;
 pub use routing::{Press, motion, press};
-pub use steps::{Next, TextUse};
+pub use steps::{Next, TextUse, Way};
 pub use target::{Look, Place, Slot, Source, Target};
 #[cfg(test)]
 pub use target::{Excerpt, Withheld};
@@ -110,6 +111,9 @@ impl Pilot {
     }
 
     pub fn target_mut(&mut self, slot: Slot) -> Option<&mut Target> {
+        if self.goes() {
+            return None;
+        }
         self.written();
         self.pins[slot.index()].as_mut()
     }
@@ -132,6 +136,9 @@ impl Pilot {
     /// A press on the terminal of pane `pane` at `at`: what is there goes in
     /// the first slot that is free. The keys come back to the instruction.
     pub fn pick(&mut self, pane: u64, term: &mut nyx_vt::Terminal, at: nyx_vt::Point) -> Picked {
+        if self.goes() {
+            return Picked::Nothing;
+        }
         let Some(found) = terminal::find(term, at) else {
             return Picked::Nothing;
         };
@@ -155,6 +162,9 @@ impl Pilot {
 
     /// Pins `target`, wherever it is from, after what was picked before it.
     pub fn pin(&mut self, target: Target) -> Picked {
+        if self.goes() {
+            return Picked::Nothing;
+        }
         if self.waits() {
             self.turns.queue(target);
             return Picked::Waits(None);
@@ -184,6 +194,9 @@ impl Pilot {
     /// Takes the target in `slot` out. The other one keeps its letter, and a
     /// pick that waited for a slot gets this one.
     pub fn remove(&mut self, slot: Slot) -> Option<Target> {
+        if self.goes() {
+            return None;
+        }
         self.written();
         let third = self.third.take();
         std::mem::replace(&mut self.pins[slot.index()], third)
@@ -205,12 +218,15 @@ impl Pilot {
     /// is not it any more then.
     pub fn follow(&mut self, says: impl FnMut(&mut Target) -> bool) {
         let news = self.pins.iter_mut().flatten().chain(&mut self.third).map(says).fold(false, |news, one| news | one);
-        if news && self.reviewed().is_some() {
-            self.written();
+        if news {
+            self.moved();
         }
     }
 
     pub fn edit(&mut self, edit: Edit) {
+        if self.goes() {
+            return;
+        }
         self.written();
         if edit == Edit::Backspace && self.said_at_caret() {
             return;
@@ -234,6 +250,9 @@ impl Pilot {
     /// What an input method composes or has composed; whether it changed
     /// anything.
     pub fn ime(&mut self, ime: &Ime) -> bool {
+        if self.goes() {
+            return false;
+        }
         if self.changing().is_some() {
             match ime {
                 Ime::Preedit(text, _) => self.with_text(|field| field.preedit.clone_from(text)),

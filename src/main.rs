@@ -146,6 +146,8 @@ enum UserEvent {
     Pilot(instance::pilot::Ask, mpsc::SyncSender<instance::Answer>, Instant),
     /// What was picked for question `.1` of the draft in this window.
     PilotAnswer(WindowId, u64, app::Came),
+    /// What became of the draft that this window sends to an agent is known.
+    PilotWent(WindowId),
     /// The page for pane `.0`'s preview, made for its render `.1`.
     PreviewPage(u64, u64, String),
     /// What the sidebar's menu asked of AppKit in this window is done.

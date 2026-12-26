@@ -596,7 +596,7 @@ fn what_is_clicked_first_is_a_whichever_is_there_first() {
     assert_eq!((press(&mut pilot, 1, 0), press(&mut pilot, 1, 0)), (Picked::Waits(None), Picked::Waits(None)));
     assert!(pilot.targets().next().is_none() && pilot.waits());
     assert_eq!(lock_in_waits(&mut pilot, &desk), None);
-    assert_eq!(pilot.next(desk.now, true, |_, _| panic!("nothing goes")), Next::Nothing, "it is not all there");
+    assert_eq!(pilot.next(desk.now, true, |_, _| -> Result<(), crate::pilot::Refused> { panic!("nothing goes") }), Next::Nothing, "it is not all there");
     let (one, two) = (desk.answer(first.what), desk.answer(again.what));
     // The second answer is there first.
     assert_eq!(pilot.arrive(again.ticket, two.unwrap().map(|t| *t)), []);

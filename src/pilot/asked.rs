@@ -66,6 +66,9 @@ impl Pilot {
     /// A pick of what `what` asks for: it has its turn from now on. The keys
     /// come back to the instruction.
     pub fn ask(&mut self, what: Question) -> Picked {
+        if self.goes() {
+            return Picked::Nothing;
+        }
         self.written();
         self.keys = Keys::Held;
         Picked::Waits(Some(Asked { ticket: self.turns.add(None), what }))

@@ -132,8 +132,12 @@ impl Dictation {
 /// The microphone.
 impl Pilot {
     /// The session `id` begins, for this draft. What lies over the panes
-    /// closes: what is said goes to the instruction.
+    /// closes: what is said goes to the instruction. Not while that is on its
+    /// way to an agent.
     pub fn listen(&mut self, id: u64, mode: Mode) -> Do {
+        if self.goes() {
+            return Do::Nothing;
+        }
         self.written();
         let (at, over) = (self.draft.cursor, self.draft.all);
         self.voice.said.push(Said { id, mode, stage: Stage::Starting, at, over, partial: String::new(), last: false });

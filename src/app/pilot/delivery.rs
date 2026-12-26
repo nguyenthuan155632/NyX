@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::pilot::destination::{Place, job_in, labelled, recheck};
-use crate::pilot::{Agent, Dest, Next, Payload, Refused, TextUse, To, payload};
+use crate::pilot::{Agent, Dest, Next, Payload, Refused, TextUse, To, Way, marking::Marking, payload};
+use nyx_pty::Fate;
 use ui::pilotbar::{Button, Goes, Panel};
 
 /// The agents.
@@ -95,18 +96,36 @@ impl App {
         let Some((pilot, on)) = win.pointing(&self.panes) else {
             return;
         };
-        match next_in(pilot, on, now, shown) {
+        let proxy = self.proxy.clone();
+        let told = move || drop(proxy.send_event(UserEvent::PilotWent(wid)));
+        match next_in(pilot, on, now, shown, told) {
             Next::Choose => self.open_popup(wid, Hit::PilotButton(Button::To)),
-            Next::Given => {
-                self.replace_requests(wid);
-                self.sync_voice();
-                // The keys and the mouse are the panes' again.
-                self.pilot_icon(wid);
-                self.update_link_hover(wid);
-            }
+            Next::Given => self.pilot_given(wid),
+            Next::Goes => self.sync_voice(),
             Next::Nothing | Next::Review | Next::Refused(_) => {}
         }
         self.redraw(wid);
+    }
+
+    /// It is known what became of a draft of `wid` that was on its way. It may
+    /// be closed by now, and another one be there.
+    pub(in crate::app) fn pilot_went(&mut self, wid: WindowId) {
+        let Some(did) = self.windows.get_mut(&wid).and_then(|w| w.pilot.as_mut()).and_then(|pilot| went_in(pilot, &self.panes, Instant::now())) else {
+            return;
+        };
+        if did == Next::Given {
+            self.pilot_given(wid);
+        }
+        self.redraw(wid);
+    }
+
+    /// The draft of `wid` is with an agent.
+    fn pilot_given(&mut self, wid: WindowId) {
+        self.replace_requests(wid);
+        self.sync_voice();
+        // The keys and the mouse are the panes' again.
+        self.pilot_icon(wid);
+        self.update_link_hover(wid);
     }
 
     /// A Return too many for that, from anywhere in the window: it does
@@ -233,6 +252,7 @@ pub(super) fn panel(pilot: &Pilot) -> Option<Panel> {
         kind: to.agent.job.kind,
         to: to.label.clone(),
         refused: review.refused().map(|why| (why.says(), why.may_pass())),
+        goes: review.goes(),
         top: review.top(),
     })
 }
@@ -263,17 +283,30 @@ pub(in crate::app) fn agent_in(pane: &Pane) -> Option<Agent> {
 
 /// What Return does with the draft of `pilot`: whichever pane has the focus,
 /// the one the draft is for gets it. What it points at may have moved since
-/// it was shown: then it shows again.
-pub(in crate::app) fn next_in(pilot: &mut Pilot, on: Surfaces, now: Instant, shown: bool) -> Next {
+/// it was shown: then it shows again. `told` is called, on another thread,
+/// when there is something for `went_in` to see.
+pub(in crate::app) fn next_in(pilot: &mut Pilot, on: Surfaces, now: Instant, shown: bool, told: impl FnOnce() + Send + 'static) -> Next {
     sources::follow_in(pilot, on, now);
-    pilot.next(now, shown, |to, text| deliver(on.panes.get(&to.agent.pane), to.agent, text))
+    pilot.next(now, shown, |to, text| deliver(on.panes.get(&to.agent.pane), to.agent, text, told))
+}
+
+/// What became of the draft of `pilot` that was on its way, once that is
+/// known.
+pub(in crate::app) fn went_in(pilot: &mut Pilot, panes: &HashMap<u64, Pane>, now: Instant) -> Option<Next> {
+    pilot.went(now, |to, why| match panes.get(&to.agent.pane).filter(|p| !p.ended) {
+        None => Refused::Closed,
+        // It was taken back as the agent left: how it did is seen now.
+        Some(pane) => recheck(&pane.pty, to.agent.job).err().filter(|now| *now != Refused::Busy).unwrap_or(why),
+    })
 }
 
 /// Puts `text` in the prompt of the agent `to`, wherever the focus is: as one
 /// pasted text, with no Return in it or after it. Nothing is written when
 /// `to` does not have the terminal of `pane` any more, or did not ask to be
-/// told pasted text from typed.
-pub(in crate::app) fn deliver(pane: Option<&Pane>, to: Agent, text: &Payload) -> Result<(), Refused> {
+/// told pasted text from typed. It goes a line at a time and to that process
+/// alone (`nyx_pty::Pty::write_to`): what it leaves unread as it ends, or as it
+/// says that it takes no more, does not go to its shell.
+pub(in crate::app) fn deliver(pane: Option<&Pane>, to: Agent, text: &Payload, told: impl FnOnce() + Send + 'static) -> Result<Way, Refused> {
     let pane = pane.filter(|p| p.id == to.pane && !p.ended && p.web.is_none()).ok_or(Refused::Closed)?;
     // Held until it is written: what the program asked for does not change
     // meanwhile.
@@ -286,13 +319,24 @@ pub(in crate::app) fn deliver(pane: Option<&Pane>, to: Agent, text: &Payload) ->
     if !mode.contains(TermMode::BRACKETED_PASTE) {
         return Err(Refused::Unmarked);
     }
-    pane.pty.write(input::paste(text.text(), TermMode::BRACKETED_PASTE)).map_err(|why| match why {
+    // The screen has what was read of its output by now. The rest may say
+    // that it takes no more.
+    let mut marking = Marking::default();
+    let takes = move |printed: &[u8]| marking.stays(printed);
+    let sent = pane.pty.write_to(to.job.reader(), input::paste(text.text(), TermMode::BRACKETED_PASTE), takes, told).map_err(|why| match why {
         nyx_pty::WriteError::Closed => Refused::Closed,
         nyx_pty::WriteError::Full => Refused::Busy,
     })?;
     // Its prompt shows, for the person to send it.
     guard.term.scroll_display(Scroll::Bottom);
-    Ok(())
+    Ok(Way::new(move || {
+        Some(match sent.fate()? {
+            Fate::Read => Ok(()),
+            Fate::Left => Err(Refused::Ended),
+            Fate::Declined => Err(Refused::Unmarked),
+            Fate::Unread => Err(Refused::Busy),
+        })
+    }))
 }
 
 #[cfg(test)]

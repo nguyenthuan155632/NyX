@@ -1,6 +1,9 @@
 //! How a draft gets to an agent: it is written, all of it is shown as it
 //! would arrive, and then it is inserted, once. What is inserted is what was
 //! shown: whatever changes the draft ends the review.
+//!
+//! It is with the agent once that has read all of it. Until then it goes, and
+//! nothing about it changes: it may still come back whole.
 
 use std::time::{Duration, Instant};
 
@@ -42,6 +45,11 @@ pub struct Review {
     to: Dest,
     since: Instant,
     refused: Option<Refused>,
+    /// It is being inserted.
+    way: Option<Way>,
+    /// What it points at moved meanwhile: it is to be shown again before it
+    /// goes another time.
+    moved: bool,
     /// The first row shown, when they do not all fit.
     top: usize,
     /// Scrolling not yet worth a row, in pixels.
@@ -61,8 +69,29 @@ impl Review {
         self.refused
     }
 
+    pub fn goes(&self) -> bool {
+        self.way.is_some()
+    }
+
     pub fn top(&self) -> usize {
         self.top
+    }
+}
+
+/// A draft on its way into a prompt: tells what became of it, `None` while
+/// that is not known.
+pub struct Way(Box<dyn Fn() -> Option<Result<(), Refused>>>);
+
+impl Way {
+    pub fn new(came: impl Fn() -> Option<Result<(), Refused>> + 'static) -> Self {
+        Self(Box::new(came))
+    }
+}
+
+/// It is there already.
+impl From<()> for Way {
+    fn from((): ()) -> Self {
+        Self::new(|| Some(Ok(())))
     }
 }
 
@@ -81,6 +110,8 @@ pub enum Next {
     /// The person is to say which agent.
     Choose,
     Review,
+    /// It is on its way: `Pilot::went` tells what becomes of it.
+    Goes,
     Refused(Refused),
     Given,
 }
@@ -123,7 +154,7 @@ impl Pilot {
 
     /// The person chose `agent`.
     pub fn choose(&mut self, agent: Agent) {
-        if let Some(dest) = self.live.iter().find(|d| d.agent == agent).cloned() {
+        if let Some(dest) = self.live.iter().find(|d| d.agent == agent).filter(|_| !self.goes()).cloned() {
             self.written();
             self.chosen = Some(dest);
         }
@@ -139,7 +170,7 @@ impl Pilot {
 
     /// The draft changed, or is about to: what was shown is not it any more.
     pub(super) fn written(&mut self) {
-        if self.picks() {
+        if self.picks() && !self.goes() {
             self.step = Step::Write;
         }
         self.voice.wait_no_more();
@@ -148,25 +179,60 @@ impl Pilot {
     /// The person asked for the draft to go: first it is shown, and the next
     /// time `send` inserts it, if it is on screen (`shown`). It can go only
     /// once, and what does not go is kept.
-    pub fn next(&mut self, now: Instant, shown: bool, send: impl FnOnce(&Dest, &Payload) -> Result<(), Refused>) -> Next {
+    pub fn next<W: Into<Way>>(&mut self, now: Instant, shown: bool, send: impl FnOnce(&Dest, &Payload) -> Result<W, Refused>) -> Next {
         match &mut self.step {
             Step::Given(..) | Step::Change(..) => Next::Nothing,
             Step::Write => self.review(now),
+            Step::Review(review) if review.moved && !review.goes() => self.review(now),
             Step::Review(review) => {
-                if !shown || now.duration_since(review.since) < UNREAD {
+                if review.goes() || !shown || now.duration_since(review.since) < UNREAD {
                     return Next::Nothing;
                 }
-                if let Err(why) = send(&review.to, &review.text) {
-                    review.refused = Some(why);
-                    return Next::Refused(why);
+                match send(&review.to, &review.text) {
+                    Ok(way) => (review.way, review.refused) = (Some(way.into()), None),
+                    Err(why) => {
+                        review.refused = Some(why);
+                        return Next::Refused(why);
+                    }
                 }
-                let reply = Reply::new(std::mem::take(&mut review.refs), now);
-                self.step = Step::Given(Given { to: review.to.clone(), at: now, reply });
-                self.draft = Rename::new("", true).holding(super::MAX_DRAFT);
                 // What still comes of what was said is not for the next one.
                 self.voice = Default::default();
-                Next::Given
+                self.went(now, |_, why| why).unwrap_or(Next::Goes)
             }
+        }
+    }
+
+    /// What became of the draft that was on its way, once that is known: it is
+    /// with the agent, or it is kept, and `why` has the last word on the
+    /// reason.
+    pub fn went(&mut self, now: Instant, why: impl FnOnce(&Dest, Refused) -> Refused) -> Option<Next> {
+        let Step::Review(review) = &mut self.step else {
+            return None;
+        };
+        let came = review.way.as_ref().and_then(|way| way.0())?;
+        review.way = None;
+        if let Err(first) = came {
+            let why = why(&review.to, first);
+            review.refused = Some(why);
+            return Some(Next::Refused(why));
+        }
+        let reply = Reply::new(std::mem::take(&mut review.refs), now);
+        self.step = Step::Given(Given { to: review.to.clone(), at: now, reply });
+        self.draft = Rename::new("", true).holding(super::MAX_DRAFT);
+        Some(Next::Given)
+    }
+
+    /// Whether the draft is on its way: nothing about it changes then.
+    pub fn goes(&self) -> bool {
+        self.reviewed().is_some_and(Review::goes)
+    }
+
+    /// What it points at says something else of itself now than what was shown.
+    pub(super) fn moved(&mut self) {
+        match &mut self.step {
+            Step::Review(review) if review.goes() => review.moved = true,
+            Step::Review(_) => self.written(),
+            _ => {}
         }
     }
 
@@ -185,7 +251,7 @@ impl Pilot {
         // New ones each time it is shown: what was shown before is not sent.
         let refs = Slot::ALL.map(|slot| self.target(slot).map(|_| Ref::fresh()));
         let text = compose_with(&self.asks(), self.targets(), &refs);
-        self.step = Step::Review(Review { text, refs, to, since: now, refused: None, top: 0, px: 0.0 });
+        self.step = Step::Review(Review { text, refs, to, since: now, refused: None, way: None, moved: false, top: 0, px: 0.0 });
         Next::Review
     }
 
@@ -272,7 +338,7 @@ impl Pilot {
 impl Pilot {
     /// Opens the field with the text of the target in `slot`.
     pub fn change(&mut self, slot: Slot) {
-        let Some(target) = self.target(slot).filter(|t| t.excerpt.withheld.is_none() && self.picks()) else {
+        let Some(target) = self.target(slot).filter(|t| t.excerpt.withheld.is_none() && self.picks() && !self.goes()) else {
             return;
         };
         let text = target.excerpt.text.clone();

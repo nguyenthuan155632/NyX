@@ -88,7 +88,7 @@ fn pictures_of_pilot() {
         }
         let to = String::from("Claude · api");
         (view.full, view.goes) = (picks > 0, if picks > 0 { Goes::To(AgentKind::Claude, to.clone()) } else { Goes::Nobody });
-        let review = |refused| Some(Panel::Review { text: pilot.payload().text().into(), kind: AgentKind::Claude, to: to.clone(), refused, top: 0 });
+        let review = |refused| Some(Panel::Review { text: pilot.payload().text().into(), kind: AgentKind::Claude, to: to.clone(), refused, goes: false, top: 0 });
         match name {
             "pilot-review" => view.panel = review(None),
             "pilot-refused" => (view.panel, view.goes) = (review(Some(("has ended", false))), Goes::Gone(to.clone())),
@@ -154,7 +154,7 @@ fn pictures_of_pilot_over_the_editor() {
         let (_desk, term, mut view, text) = crate::app::pictured((rect, area), metrics);
         view.goes = Goes::To(AgentKind::Claude, "Claude · api".into());
         if name.ends_with("review") {
-            view.panel = Some(Panel::Review { text, kind: AgentKind::Claude, to: "Claude · api".into(), refused: None, top: 0 });
+            view.panel = Some(Panel::Review { text, kind: AgentKind::Claude, to: "Claude · api".into(), refused: None, goes: false, top: 0 });
         }
         paint(&mut gpu, &dir.join(format!("{name}.ppm")), (pw, ph, s), (&theme, metrics), &term, (rect, area), (&view, None), hover, None);
     }

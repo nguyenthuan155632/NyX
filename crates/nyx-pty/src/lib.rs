@@ -32,6 +32,7 @@
 #![cfg(target_os = "macos")]
 
 mod command;
+mod guarded;
 mod lock;
 mod procinfo;
 mod pty;
@@ -41,6 +42,7 @@ mod spawn;
 mod sys;
 
 pub use command::{Command, Login};
+pub use guarded::{Fate, Reader, Sent};
 pub use lock::{TermGuard, TermLock};
 pub use procinfo::{
     child_pids, group_name, group_pids, is_zombie, process_args, process_cwd, process_name, process_parent,
