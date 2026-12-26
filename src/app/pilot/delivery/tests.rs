@@ -521,8 +521,11 @@ fn an_agent_that_says_it_takes_no_more_gets_no_more() {
 #[test]
 fn an_agent_that_prints_all_the_time_gets_it() {
     let mut desk = Desk::new("prints", 1);
-    desk.run(0, "yes 'still working' &");
+    // Not before it said what it takes: that would be torn apart by it.
+    desk.run(0, "(until test -e said; do sleep 0.01; done; yes 'still working') &");
     desk.start(0, "claude", "a", MARKED);
+    std::fs::write(desk.dir.join("said"), "").unwrap();
+    wait(|| text(desk.pane(0)).matches("still working").count() > 2);
     let mut pilot = long(&mut desk);
     let text = reviewed(&pilot);
     assert_eq!(desk.enter(&mut pilot, LATER), Next::Given);
