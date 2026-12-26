@@ -83,7 +83,7 @@ pub enum Kept {
 }
 
 /// What was pinned. Of a private page only `pin` is told.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Took {
     pub pin: u64,
@@ -98,6 +98,13 @@ pub struct Took {
     pub origin: String,
     pub scheme: String,
     pub styles: Vec<(String, String)>,
+}
+
+/// How much it is and no more: what was picked is in no log.
+impl std::fmt::Debug for Took {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Took(pin {}, {} bytes)", self.pin, self.text.len())
+    }
 }
 
 /// The answer to `pick`.
@@ -170,6 +177,18 @@ mod tests {
         }
         let message = r#"pilot {"doc":"d","seq":4,"over":null,"pins":[]}"#;
         assert!(parse_message(message).is_some() && parse_told(message).is_none() && parse_points(message).is_none());
+    }
+
+    #[test]
+    fn a_log_of_what_a_page_told_has_no_word_of_it() {
+        let took = r#""took":{"pin":3,"role":"button","name":"Pay Anna","text":"Pay Anna 40","origin":"https://bank.example","scheme":"https:","styles":[["color","red"]]}"#;
+        let pick = parse_pick(&format!(r#"{{"now":{{"doc":"d","seq":5,"over":null,"pins":[]}},{took}}}"#)).unwrap();
+        assert_eq!(pick.took.as_ref().unwrap().text, "Pay Anna 40");
+        let log = format!("{pick:?}");
+        assert!(log.contains("Took(pin 3, 11 bytes)"), "{log}");
+        for word in ["Pay", "Anna", "button", "bank", "red"] {
+            assert!(!log.contains(word), "{word}: {log}");
+        }
     }
 
     #[test]
