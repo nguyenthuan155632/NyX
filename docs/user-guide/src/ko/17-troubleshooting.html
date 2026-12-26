@@ -1,102 +1,102 @@
 <section class="chapter">
-<h1>뭔가 잘못되었을 때</h1>
-<p class="lede">대부분의 놀라움에는 간단한 설명이 있습니다. 이 장에서 무엇을 볼 수 있는지 찾아보고, 왜 그런 일이 발생하는지 읽어보고, 항목의 마지막 줄에 나와 있는 대로 수행하세요.</p>
+<h1>문제가 생겼을 때</h1>
+<p class="lede">뜻밖의 일에는 대부분 간단한 이유가 있습니다. 이 장에서 지금 보이는 증상을 찾아 원인을 읽고, 항목의 마지막 줄에 있는 대로 해 보세요.</p>
 
 <div class="glance"><p class="glance-title">이 장의 내용</p>
-<ul><li>NyX가 무엇이 잘못되었는지 말하는 곳</li><li>다른 프로그램이나 키가 필요한 기능</li><li>기능별로 사람들이 만나는 16가지 사항</li></ul></div>
+<ul><li>NyX가 문제를 알려 주는 곳과 기능별로 필요한 것</li><li>기능별로 묶은, 자주 만나는 열여섯 가지 상황</li></ul></div>
 
 <h2>먼저 살펴볼 곳</h2>
-<p>NyX는 모든 문제에 대해 알림을 열지는 않습니다. 발생한 장소 근처에서 무슨 일이 일어났는지 한 줄로, 종종 몇 초 동안만 설명합니다. 그러니 더 검색하기 전에 먼저 그곳을 살펴보세요.</p>
+<p>NyX는 문제가 생긴 곳 가까이에서 무슨 일인지 알려 줍니다. 몇 초 동안만 보일 때도 많으니 그곳부터 살펴보세요.</p>
 
 <div class="cards">
-<div class="card mint"><p class="card-title">상태 표시줄</p><p>음성 입력이 중지된 이유와 NyX 자체에 대한 기타 소식입니다. 6초 동안 유지됩니다.</p></div>
-<div class="card amber"><p class="card-title">웹페이지 아래</p><p>페이지가 거부된 내용과 클릭한 내용이 열리지 않는 이유</p></div>
-<div class="card violet"><p class="card-title">Git 패널</p><p>Git 또는 GitHub가 제공한 이유가 포함된 배너(주로 <span class="ui">Retry</span> 포함).</p></div>
-<div class="card grey"><p class="card-title">첫 번째 창</p><p>NyX 시작 시: 사용할 수 없는 설정.</p></div>
+<div class="card mint"><p class="card-title">상태 표시줄</p><p>음성 입력이 멈춘 이유와 그 밖의 소식이 6초 동안 나옵니다.</p></div>
+<div class="card amber"><p class="card-title">웹 페이지 아래</p><p>페이지가 거절당한 요청이나 링크가 열리지 않은 이유가 나옵니다.</p></div>
+<div class="card violet"><p class="card-title">Git 패널</p><p>이유를 적은 띠가 나오며, <span class="ui">Retry</span>(다시 시도) 버튼이 있을 때도 많습니다.</p></div>
+<div class="card grey"><p class="card-title">첫 번째 패널</p><p>NyX를 시작할 때 쓸 수 없었던 설정이 나옵니다.</p></div>
 </div>
 
-<p>그런 다음 기능에 필요한 것이 있는지 확인하세요. NyX의 몇몇 부분은 NyX의 일부가 아니고 그것 없이는 존재하지 않는 것과 함께 작동합니다.</p>
+<p>다음으로 그 기능에 필요한 것이 갖추어져 있는지 확인하세요. 몇 가지 기능은 NyX 밖에 있는 것을 이용합니다.</p>
 
-<table><thead><tr><th>기능</th><th>필요한 것</th><th>없음</th></tr></thead><tbody>
-<tr><td>풀 요청</td><td>GitHub의 프로그램 <code>gh</code>, 로그인</td><td>이 섹션에서는 설치 또는 로그인 방법을 설명합니다. Git 패널의 나머지 부분은 작동합니다</td></tr>
-<tr><td>Chrome 페이지</td><td>이 Mac의 Google Chrome, Chromium 또는 Edge</td><td>페이지는 WebKit에서만 열립니다. Chrome을 요청한 상담원에게 그렇게 안내함</td></tr>
-<tr><td>음성 입력</td><td><b>텍스트 음성 변환</b> 권한이 있는 ElevenLabs 키 및 네트워크 연결</td><td>음성이 즉시 중지되고 상태 표시줄에 이유가 표시됩니다.</td></tr>
-<tr><td>상태 표시줄의 에이전트</td><td><code>nyx setup</code>, 한 번 실행하면 프로그램 <code>jq</code></td><td>바에는 NyX의 자체 항목만 표시됩니다.</td></tr>
+<table><thead><tr><th>기능</th><th>필요한 것</th><th>없으면</th></tr></thead><tbody>
+<tr><td>풀 리퀘스트</td><td>로그인된 GitHub 프로그램 <code>gh</code></td><td>설치하거나 로그인하는 방법이 그 구역에 나옵니다. Git 패널의 나머지는 작동합니다</td></tr>
+<tr><td>Chrome 페이지</td><td>이 Mac에 설치된 Google Chrome, Chromium 또는 Edge</td><td>페이지는 WebKit으로만 열립니다. Chrome을 요청한 에이전트에게도 그렇게 알립니다</td></tr>
+<tr><td>음성 입력</td><td><b>Speech to Text</b> 권한이 있는 ElevenLabs API 키와 네트워크 연결</td><td>음성 입력이 시작되지 않고, 상태 표시줄에 이유가 나옵니다</td></tr>
+<tr><td>상태 표시줄의 에이전트 정보</td><td>한 번 실행한 <code>nyx setup</code>과 프로그램 <code>jq</code></td><td>상태 표시줄에 NyX 자체 항목만 나옵니다</td></tr>
 </tbody></table>
 
-<h2>앱, 설정 및 상태 표시줄</h2>
+<h2>앱, 설정, 상태 표시줄</h2>
 
-<h3>새 버전을 설치했지만 변경된 사항이 없습니다.</h3>
-<p><b>이유.</b> 실행 중인 NyX는 시작된 버전으로 계속됩니다. 새 항목은 다음 시작 시에만 자리를 잡습니다.</p>
-<p><b>해야 할 일.</b> <kbd>⌘</kbd><kbd>Q</kbd>를 종료하고 NyX를 다시 엽니다. 창과 탭이 다시 나타납니다. 그런 다음 <code>nyx setup</code>를 사용하는 경우 한 번 더 실행하여 스크립트를 업데이트하십시오. macOS에서는 NyX가 마이크를 사용할 수 있는지 다시 물어볼 수 있습니다.</p>
+<h3>새 버전을 설치했는데 바뀐 것이 없습니다</h3>
+<p><b>원인.</b> 실행 중인 NyX는 시작할 때의 버전 그대로 계속 작동합니다. 새 버전은 다음에 시작할 때부터 쓰입니다.</p>
+<p><b>해결 방법.</b> <kbd>⌘</kbd><kbd>Q</kbd>로 종료하고 NyX를 다시 여세요. 창과 탭은 그대로 돌아옵니다. 그런 다음 <code>nyx setup</code>을 쓰고 있다면 한 번 더 실행해 스크립트를 업데이트하세요. NyX가 마이크를 써도 되는지 macOS가 다시 물을 수 있습니다.</p>
 
 <h3>설정이 적용되지 않습니다</h3>
-<p><b>이유.</b> NyX는 시작 시 설정 파일을 읽으므로 그 이후 변경 사항은 아직 표시되지 않습니다. 또는 이름의 철자가 틀리거나 값의 종류가 잘못되어 NyX가 건너뛰었습니다.</p>
-<p><b>해야 할 일.</b> NyX를 다시 시작하고 첫 번째 창 상단을 읽어보세요. 건너뛴 항목이 있으면 이유와 함께 이름이 지정됩니다. <a class="xref" href="#ch15">15장</a>에 그러한 내용이 나와 있습니다.</p>
+<p><b>원인.</b> NyX는 시작할 때 설정 파일을 읽으므로, 그 뒤에 바꾼 내용은 아직 모릅니다. 또는 이름의 철자가 틀렸거나 값의 종류가 맞지 않아 NyX가 건너뛰었을 수도 있습니다.</p>
+<p><b>해결 방법.</b> NyX를 다시 시작하고 첫 번째 패널의 맨 위를 읽으세요. 건너뛴 설정이 있으면 이유와 함께 나와 있습니다. 안내문의 예는 <a class="xref" href="#ch15">15장</a>에 있습니다.</p>
 
-<h3>쉘은 <code>nyx</code>를 모른다고 말합니다</h3>
-<p><b>이유.</b> 명령은 앱 내부에 있으며 셸은 거기에서 보이지 않습니다.</p>
-<p><b>해야 할 일.</b> <code>/Applications/NyX.app/Contents/MacOS/nyx setup path</code>를 한 번 실행하세요. 링크 폴더가 <code>PATH</code>에 없다는 경고 메시지가 나타나면 표시되는 줄을 셸의 시작 파일에 추가하고 새 탭을 엽니다.</p>
+<h3>셸이 <code>nyx</code>를 모른다고 합니다</h3>
+<p><b>원인.</b> 이 명령은 앱 안에 있는데, 셸은 그곳을 찾아보지 않습니다.</p>
+<p><b>해결 방법.</b> <code>/Applications/NyX.app/Contents/MacOS/nyx setup path</code>를 한 번 실행하세요. 링크가 있는 폴더가 <code>PATH</code>에 없다는 경고가 나오면, 화면에 나온 줄을 셸의 시작 파일에 추가하고 새 탭을 여세요.</p>
 
-<h3>상태 표시줄에는 마지막 명령이 어떻게 끝났는지 표시되지 않습니다.</h3>
-<p><b>이유.</b> NyX는 명령이 아닌 텍스트를 봅니다. 셸은 명령이 시작하고 끝나는 위치를 표시해야 하며 대부분의 셸은 자체적으로 이를 수행하지 않습니다.</p>
-<p><b>해야 할 일.</b> zsh를 사용하여 <code>nyx setup zsh</code>를 실행하고 새 탭을 엽니다. 동일한 표시를 사용하면 프롬프트에서 프롬프트로 이동할 수 있으며 각 명령 후에 Git 패널을 최신 상태로 유지할 수 있습니다.</p>
+<h3>마지막 명령의 결과가 상태 표시줄에 나오지 않습니다</h3>
+<p><b>원인.</b> NyX가 보기에 셸의 출력은 그저 텍스트입니다. 명령이 어디서 시작되고 끝나는지는 셸이 표시해 주어야 하며, 그렇게 하도록 설정한 뒤에만 표시합니다.</p>
+<p><b>해결 방법.</b> zsh를 쓴다면 <code>nyx setup zsh</code>를 실행하고 새 탭을 여세요. 같은 표시 덕분에 프롬프트에서 프롬프트로 이동할 수 있고, 명령이 끝날 때마다 Git 패널도 최신 상태가 됩니다.</p>
 
 <h2>음성 입력</h2>
 
-<h3><kbd>Fn</kbd>를 놓으면 이모티콘 창이 열리거나 키보드가 변경됩니다.</h3>
-<p><b>이유.</b> macOS에는 이 키에 대한 자체 작업이 있으며 NyX는 키를 억제할 수 없습니다.</p>
-<p><b>해야 할 일.</b> 시스템 설정에서 키보드를 열고 "🌐 키를 누르세요"를 "아무 것도 하지 않음"으로 설정하세요. 아니면 키를 그대로 두고 핸즈프리 음성인 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>를 사용하세요.</p>
+<h3><kbd>Fn</kbd> 키에서 손을 떼면 이모지 창이 열리거나 키보드가 바뀝니다</h3>
+<p><b>원인.</b> macOS가 이 키에 자체 동작을 연결해 두며, NyX가 이를 막을 수는 없습니다.</p>
+<p><b>해결 방법.</b> 시스템 설정에서 키보드를 열고, 🌐 키(지구본 키)를 누를 때 실행할 동작을 ‘안 함’으로 바꾸세요. 이 키가 바로 <kbd>Fn</kbd> 키입니다. 또는 이 키를 쓰지 말고 핸즈프리로 음성을 입력하세요. <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>을 누르면 됩니다.</p>
 
-<h3><kbd>Fn</kbd>를 처음 잡으면 아무것도 입력되지 않습니다.</h3>
-<p><b>이유.</b> macOS는 NyX가 마이크를 사용할 수 있는지 묻습니다. 그 질문은 키보드를 필요로 하며 NyX의 경우 그것은 키를 놓는 것과 같습니다.</p>
-<p><b>해야 할 일.</b> 허용한 다음 <kbd>Fn</kbd>를 다시 길게 누르세요. 아니요라고 답하신 경우 시스템 설정의 개인 정보 보호 및 보안, 마이크에서 NyX를 켜세요.</p>
+<h3>처음 <kbd>Fn</kbd> 키를 눌렀을 때 아무것도 입력되지 않습니다</h3>
+<p><b>원인.</b> NyX가 마이크를 써도 되는지 macOS가 묻습니다. 이 질문이 키보드 입력을 가져가는데, NyX에게는 키에서 손을 뗀 것과 같습니다.</p>
+<p><b>해결 방법.</b> 허용한 다음 <kbd>Fn</kbd> 키를 다시 누르세요. 허용하지 않았다면 시스템 설정의 ‘개인정보 보호 및 보안’에서 ‘마이크’를 열고 NyX를 켜세요.</p>
 
-<h3>상태 표시줄에 키가 없다고 표시됩니다</h3>
-<p><b>이유.</b> Voice에는 변수 <code>ELEVENLABS_API_KEY</code>에 ElevenLabs 키가 필요합니다. NyX는 로그인 쉘에 이를 요청했지만 쉘에는 해당 정보가 없습니다.</p>
-<p><b>해야 할 일.</b> <code>13장</code>에 설명된 대로 쉘의 시작 파일에 <a class="xref" href="#ch13">export</a> 줄을 넣고 음성을 다시 켜세요. 키가 있지만 거부된 경우 음성 텍스트 변환 권한이 부족할 수 있습니다.</p>
+<h3>상태 표시줄에 API 키가 없다고 나옵니다</h3>
+<p><b>원인.</b> 음성 입력에는 변수 <code>ELEVENLABS_API_KEY</code>에 든 ElevenLabs API 키가 필요합니다. NyX가 로그인 셸에 물어보았지만 셸에 그 키가 없었습니다.</p>
+<p><b>해결 방법.</b> 셸의 시작 파일에 <code>export</code> 줄을 넣고(<a class="xref" href="#ch13">13장</a>) 음성 입력을 다시 켜세요. 키가 있는데도 거절된다면 Speech to Text 권한이 없는 키일 수 있습니다.</p>
 
-<h2>Git 및 파일</h2>
+<h2>Git과 파일</h2>
 
-<h3>Git 패널에 풀 요청이 표시되지 않음</h3>
-<p><b>이유.</b> 패널은 <code>gh</code>를 통해 GitHub를 읽습니다. 설치되지 않았거나, 로그인하지 않았거나, 저장소에 GitHub에 대한 원격 장치가 없습니다.</p>
-<p><b>해야 할 일.</b> 섹션에는 다음 중 어떤 것이 있는지 나와 있습니다. <code>brew install gh</code>로 프로그램을 설치합니다. 로그인하려면 버튼을 누르세요. 프롬프트에 <code>gh auth login</code>가 기록되고 거기에서 Return 키를 누릅니다. 그런 다음 <span class="ui">Retry</span>를 선택하세요.</p>
+<h3>Git 패널에 풀 리퀘스트가 나오지 않습니다</h3>
+<p><b>원인.</b> Git 패널은 <code>gh</code>를 통해 GitHub를 읽습니다. 이 프로그램이 설치되어 있지 않거나, 로그인하지 않았거나, 저장소의 원격 저장소가 GitHub에 없는 경우입니다.</p>
+<p><b>해결 방법.</b> 셋 중 무엇인지 그 구역에 나옵니다. 프로그램은 <code>brew install gh</code>로 설치하세요. 로그인하려면 버튼을 누르세요. 프롬프트에 <code>gh auth login</code>이 입력되면 거기서 직접 Return을 누르면 됩니다. 그런 다음 <span class="ui">Retry</span>를 선택하세요.</p>
 
-<h3>가지 옆의 숫자가 낡아보이네요</h3>
-<p><b>이유.</b> 앞서거나 뒤처진 정도는 마지막 가져오기를 기준으로 측정되며 패널 자체는 가져오지 않습니다. GitHub에서 삭제된 브랜치도 같은 이유로 살아있는 것처럼 보입니다.</p>
-<p><b>해야 할 일.</b> 지점 이름 아래에 있는 행을 클릭하면 마지막으로 가져온 시간이 표시됩니다. 방금 다른 폴더로 변경한 경우 잠시 기다리십시오. 패널에 그 동안 이전 폴더가 표시될 수 있습니다.</p>
+<h3>브랜치 옆의 숫자가 예전 것 같습니다</h3>
+<p><b>원인.</b> 얼마나 앞서거나 뒤처졌는지는 마지막으로 페치한 시점을 기준으로 계산하며, Git 패널은 스스로 페치하지 않습니다. GitHub에서 삭제된 브랜치가 아직 있는 것처럼 보이는 것도 같은 이유입니다.</p>
+<p><b>해결 방법.</b> 브랜치 이름 아래에 마지막으로 페치한 때를 알려 주는 줄이 있습니다. 그 줄을 클릭하면 다시 페치합니다.</p>
 
-<h3>Git 패널이 줄 끝을 덮습니다</h3>
-<p><b>이유.</b> 너비가 1,000포인트 미만인 창에서는 창 옆에 공간이 없으므로 패널이 창 위에 놓입니다. 문서에는 "오버레이가 작동하는 방식은 다음과 같습니다. 이는 오류로 읽혀집니다."</p>
-<p><b>해야 할 일.</b> 창을 더 넓게 만들고 창을 패널 옆으로 이동시킵니다. 아니면 완료되면 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd>로 숨기세요.</p>
+<h3>Git 패널이 줄의 끝부분을 가립니다</h3>
+<p><b>원인.</b> 창의 너비가 1,000포인트보다 좁으면 다른 패널 옆에 자리가 없어서 Git 패널이 그 위에 겹쳐집니다. 원래 이렇게 작동하도록 만들어졌습니다.</p>
+<p><b>해결 방법.</b> 창을 넓히면 다른 패널들이 옆으로 비켜 줍니다. 또는 다 쓴 다음 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd>로 숨기세요.</p>
 
-<h3>편집기에 "파일이 디스크에서 변경되었습니다"라고 표시됩니다.</h3>
-<p><b>이유.</b> 저장되지 않은 변경 사항이 있는 동안 다른 프로그램이 파일을 썼습니다. 다른 브랜치로 전환해도 이 작업이 수행되며 Git 패널은 전환하기 전에 저장되지 않은 파일에 대해 경고하지 않습니다.</p>
-<p><b>해야 할 일.</b> 아직 손실된 것은 없습니다. <kbd>⌘</kbd><kbd>S</kbd>를 누르면 편집자가 묻습니다. 텍스트를 유지하고 파일 위에 쓰거나 파일을 다시 읽고 변경 사항을 삭제하십시오. 지점을 전환하기 전에 파일을 저장하세요.</p>
+<h3>편집기에 “File changed on disk”가 나옵니다</h3>
+<p><b>원인.</b> 저장하지 않은 변경 사항이 있는 동안 다른 프로그램이 그 파일을 썼습니다. 다른 브랜치로 옮겨도 이런 일이 생기며, Git 패널은 브랜치를 옮기기 전에 저장하지 않은 파일이 있다고 경고하지 않습니다.</p>
+<p><b>해결 방법.</b> 아직 잃은 것은 없습니다. <kbd>⌘</kbd><kbd>S</kbd>를 누르면 편집기가 묻습니다. 자신의 텍스트를 살려 파일을 덮어쓰거나, 파일을 다시 읽고 바꾼 내용을 버릴 수 있습니다. 브랜치를 옮기기 전에는 파일을 저장하세요.</p>
 
-<aside class="note"><p class="callout-title">참고</p><p>Git 패널은 GitHub가 수행하는 모든 작업을 수행하지 않습니다. 끌어오기 요청의 레이블, 담당자 및 마일스톤은 변경할 수 없으며 포크에서 상위 항목으로의 끌어오기 요청을 수행할 수 없습니다. 이를 위해서는 GitHub의 자체 페이지를 사용하십시오. 알려진 격차 목록인 <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>는 다음과 같이 덧붙였습니다. "여기에 나열된 어떤 것도 요청 없이 작업을 잃거나 GitHub에서 작동하지 않습니다."</p></aside>
+<aside class="note"><p class="callout-title">참고</p><p>GitHub에서 할 수 있는 일을 Git 패널에서 모두 할 수 있는 것은 아닙니다. 풀 리퀘스트의 레이블, 담당자, 마일스톤은 바꿀 수 없고, 포크에서 원본 저장소로 보내는 풀 리퀘스트도 만들 수 없습니다. 이런 일은 GitHub 페이지에서 하세요. 이렇게 빠진 기능의 목록에 대해 NyX 문서는 이렇게 말합니다. “여기 적힌 것 가운데 작업 내용을 잃게 하거나, 묻지 않고 GitHub에서 무언가를 실행하는 것은 없습니다.”</p></aside>
 
-<h2>웹페이지 및 에이전트</h2>
+<h2>웹 페이지와 에이전트</h2>
 
 <h3>사이트가 작동하지 않거나 일부가 비어 있습니다</h3>
-<p><b>이유.</b> NyX는 광고 및 추적으로 알려진 약 600개의 호스트로부터 아무것도 로드하지 않습니다. 일부 사이트에는 그 중 하나가 필요합니다.</p>
-<p><b>해결 방법.</b> 주소 행에 있는 방패를 클릭하세요. 페이지가 차단되지 않고 다시 로드되며 NyX는 이 사이트에 대해 이를 기억합니다.</p>
+<p><b>원인.</b> NyX는 광고와 추적으로 알려진 600개 정도의 호스트에서는 아무것도 불러오지 않습니다. 그중 하나가 꼭 필요한 사이트도 있습니다.</p>
+<p><b>해결 방법.</b> 주소 표시줄의 방패를 클릭하세요. 차단하지 않은 상태로 페이지를 다시 불러오며, NyX는 이 사이트에 대한 선택을 기억합니다.</p>
 
-<h3>사이트를 다시 시작한 후 다시 로그인하라는 메시지가 표시됩니다.</h3>
-<p><b>이유.</b> 일부 사이트에서는 브라우저가 닫힐 때까지만 로그인을 유지하며 NyX를 종료하는 것도 이에 해당합니다.</p>
-<p><b>해야 할 일.</b> 해당 상자가 있는 경우 사이트에서 '로그인 상태 유지'를 선택하세요.</p>
+<h3>다시 시작하면 사이트가 또 로그인하라고 합니다</h3>
+<p><b>원인.</b> 브라우저를 닫을 때까지만 로그인을 유지하는 사이트가 있으며, NyX를 종료하는 것도 브라우저를 닫는 것에 해당합니다.</p>
+<p><b>해결 방법.</b> 사이트에 “로그인 상태 유지” 선택란이 있으면 선택하세요.</p>
 
-<h3>귀하에게 제공되는 유일한 대답은 <span class="ui">Don’t allow</span>입니다</h3>
-<p><b>이유.</b> 상담원이 작업을 수행하려고 하는데 창이 너무 작아서 전체 주소, 양식의 모든 필드 또는 모든 파일을 모두 표시할 수 없습니다. NyX는 읽을 수 없는 것을 허용하지 않습니다.</p>
-<p><b>해야 할 일.</b> 창을 더 크게 만드세요. 다른 답변이 표시됩니다.</p>
+<h3>선택할 수 있는 답이 <span class="ui">Don’t allow</span>뿐입니다</h3>
+<p><b>원인.</b> 에이전트가 하려는 일을 모두 보여 주기에는 패널이 너무 작습니다. 전체 주소, 양식의 모든 항목, 또는 모든 파일이 보여야 합니다. NyX는 읽을 수 없는 것을 허용하게 하지 않습니다.</p>
+<p><b>해결 방법.</b> 패널을 넓히세요. 다른 답이 나타납니다.</p>
 
-<h3>상담원은 로그인 페이지를 통과할 수 없습니다.</h3>
-<p><b>이유.</b> 이러한 페이지 중 일부는 버튼을 누르지 않고 자체적으로 양식을 보냅니다. 상담원이 운전하는 동안 NyX는 이러한 양식을 중지하고 상담원에게 알립니다.</p>
-<p><b>해야 할 일.</b> <kbd>⌘</kbd><kbd>.</kbd>로 인계받아 페이지를 직접 살펴본 다음 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd>로 돌려주세요. 사이트에서 Chrome 페이지를 거부하는 경우 WebKit에서 사용해 보세요. 일부 사이트에서는 창 없이 실행되는 Chrome을 거부합니다.</p>
+<h3>에이전트가 로그인 페이지에서 더 나아가지 못합니다</h3>
+<p><b>원인.</b> 이런 페이지 가운데에는 아무도 버튼을 누르지 않았는데 스스로 양식을 보내는 것이 있습니다. 에이전트가 조작하는 동안 NyX는 그런 양식을 막고 에이전트에게 알립니다.</p>
+<p><b>해결 방법.</b> <kbd>⌘</kbd><kbd>.</kbd>를 눌러 페이지를 넘겨받고 직접 로그인한 다음, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd>를 눌러 돌려주세요.</p>
 
-<h3>브라우저 작업자가 대기열에 있거나 차단되었습니다</h3>
-<p><b>이유.</b> <span class="ui">Queued</span>는 정상입니다. 에이전트가 다른 번호를 선택하지 않는 한 실행은 한 번에 4페이지를 실행하며 모두 최대 8페이지까지 함께 실행됩니다. 차단된 작업자는 해당 작업자가 의존하는 테스트를 통과하지 못했거나 브라우저 엔진을 사용할 수 없기 때문에 시작할 수 없습니다.</p>
-<p><b>해야 할 일.</b> <span class="ui">Swarm</span> 칩 아래 목록을 엽니다. 각 워커의 두 번째 줄에는 이유가 나와 있습니다. <span class="ui">Needs you</span>라고 적힌 하나는 귀하의 답변을 기다리고 있고 다른 하나는 그 동안 계속됩니다.</p>
+<h3>브라우저 워커가 대기 중이거나 차단되었습니다</h3>
+<p><b>원인.</b> <span class="ui">Queued</span>(대기 중)는 정상입니다. 에이전트가 다른 수를 정하지 않으면 테스트 런은 페이지를 한 번에 네 개씩 조작하고, 모든 테스트 런을 합쳐도 최대 여덟 개입니다. <span class="ui">Blocked</span>(차단됨)는 테스트를 할 수 없었다는 뜻입니다. 먼저 끝나야 하는 테스트가 통과하지 못했거나 브라우저 엔진을 쓸 수 없는 경우 등입니다.</p>
+<p><b>해결 방법.</b> <span class="ui">Swarm</span> 칩을 클릭해 목록을 여세요. 워커마다 둘째 줄에 이유가 나옵니다. <span class="ui">Needs you</span>라고 나온 워커는 사용자의 답을 기다리는 중이며, 다른 워커는 그동안에도 계속 진행됩니다.</p>
 
-<p class="sources"><b>소스</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+<p class="sources"><b>출처</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
 </section>

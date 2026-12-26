@@ -1,75 +1,76 @@
 <section class="chapter">
 <h1>La fenêtre, les onglets et les volets</h1>
-<p class="lede">Les onglets séparent les différents éléments de travail et les volets mettent les parties d'un seul élément côte à côte. Ce chapitre explique comment NyX les trie, où va votre saisie et pourquoi tout est toujours là demain.</p>
+<p class="lede">Les onglets séparent vos différents travaux, et les volets placent côte à côte les éléments d’un même travail. Ce chapitre explique comment NyX les range, où arrive ce que vous tapez, et pourquoi tout sera encore là demain.</p>
 
 <div class="glance"><p class="glance-title">Dans ce chapitre</p>
-<ul><li>Trois groupes d'onglets</li><li>Partager un onglet et le volet contenant les clés</li><li>Ce qui revient après un redémarrage</li><li>Le fond en verre</li><li>Comment NyX vous empêche de fermer quelque chose par erreur</li></ul></div>
+<ul><li>Trois groupes d’onglets</li><li>Diviser un onglet, et reconnaître le volet actif</li><li>Ce qui revient après un redémarrage</li><li>Comment NyX vous évite de fermer quelque chose par erreur</li><li>L’effet de verre</li></ul></div>
 
-<h2>Trois groupes d'onglets</h2>
-<p>Dans la plupart des programmes, les onglets se présentent dans l'ordre dans lequel vous les avez ouverts, et après une heure, un terminal, deux fichiers et une page Web sont mélangés. NyX les trie pour vous. La barre de titre comporte trois groupes, chacun dans un cadre qui lui est propre appelé <span class="term">plateau</span>, et un nouvel onglet va toujours à la fin du groupe auquel il appartient.</p>
-
-<figure class="diagram-fig"><div class="mock">
-<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>boutique</span><span class="mock-chip"><span class="dot amber"></span>api</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip"><span class="dim">TS</span> cart.ts</span><span class="mock-chip"><span class="dim">MD</span> README.md</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip">Shop, checkout</span><span class="dim">+</span><span class="mock-grow"></span></div>
-<div class="mock-body" style="min-height:18mm"><div class="mock-pane"><span class="lbl">Sessions</span><span class="dim">Terminaux. Le + en ouvre un nouveau.</span></div>
-<div class="mock-pane"><span class="lbl">Fichiers</span><span class="dim">Fichiers que vous avez ouverts dans l'éditeur. Le + ouvre le Finder.</span></div>
-<div class="mock-pane"><span class="lbl">Pages Web</span><span class="dim">Pages dans un onglet qui leur est propre. Le + ouvre une page vide.</span></div></div>
-</div><figcaption>Un dessin de la barre de titre. Le point menthe indique que la dernière commande de l'onglet s'est bien déroulée, le orange qu'elle a échoué.</figcaption></figure>
-
-<p>Un onglet de terminal est appelé une <span class="term">session</span>. Son point est menthe et devient orange lorsque la dernière commande échoue, vous pouvez donc voir depuis un autre onglet que les tests n'ont pas réussi. Un onglet de fichier affiche le type du fichier et un point gris lorsque le fichier contient des modifications que vous n'avez pas enregistrées. Les bacs pour les fichiers et les pages Web n'apparaissent que lorsqu'ils contiennent quelque chose.</p>
-<p>Lorsque la fenêtre devient trop étroite pour tous les onglets, les groupes que vous n'utilisez pas se replient en un petit fragment avec un symbole, un numéro et un nom. Rien n'est fermé : un clic sur la puce vous ramène au dernier onglet utilisé dans ce groupe.</p>
-
-<h3>Noms qui suivent votre travail</h3>
-<p>Vous n'êtes pas obligé de nommer un onglet. Une session est appelée d'après le dossier dans lequel elle se trouve et vous suit lorsque vous passez à une autre. Un onglet de fichier porte le nom de son fichier, et une page Web son titre. Alors qu'un programme tel que vim ou une connexion ssh définit un titre, l'onglet l'affiche à la place.</p>
-<p>Si vous conservez plusieurs terminaux dans le même dossier, il est utile de donner votre propre nom. Double-cliquez sur l'onglet, saisissez un nom tel que <code>server</code> et appuyez sur <kbd>↩</kbd>. Ce nom reste, même après un redémarrage, jusqu'à ce que vous vidiez à nouveau le champ.</p>
-
-<h2>Volets, et celui qui a les clés</h2>
-<p>Un onglet commence par un volet qui le remplit. Appuyez sur <kbd>⌘</kbd><kbd>D</kbd>, ou sur le bouton avec le carré divisé dans la barre de titre, et il est divisé en deux, côte à côte. Avec <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd>, le nouveau volet se place en dessous. Chaque moitié peut être à nouveau divisée, aussi profondément que vous le souhaitez, et vous pouvez faire glisser la ligne entre deux volets. Un nouveau volet, comme un nouvel onglet, démarre dans le dossier du volet d'où vous venez.</p>
-<p>Plusieurs volets peuvent être visibles, mais votre clavier ne peut en servir qu'un seul. Ce guide l'appelle <em>le volet qui contient les clés</em> ; d'autres livres disent qu'il a le focus. Un clic dans un volet lui donne les clés. NyX vous montre lequel il s'agit de deux manières : les autres volets sont grisés et leur curseur est un contour au lieu d'un bloc rempli.</p>
+<h2>Trois groupes d’onglets</h2>
+<p>Dans la plupart des programmes, les onglets se suivent dans l’ordre où vous les avez ouverts, et bientôt terminaux, fichiers et pages web se mélangent. NyX les trie pour vous. La barre de titre comporte trois groupes, chacun dans un cadre à lui appelé <span class="term">compartiment</span>, et un nouvel onglet va toujours à la fin du groupe auquel il appartient.</p>
 
 <figure class="diagram-fig"><div class="mock">
-<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>boutique</span><span class="mock-grow"></span><span class="mock-chip">Files</span></div>
-<div class="mock-body"><div class="mock-pane mint"><span class="lbl">A les clés</span><span class="prompt">❯</span> git status<br><span class="dim">Lors du paiement de la branche</span></div>
-<div class="mock-col"><div class="mock-pane"><span class="lbl">S'exécute tout seul</span><span class="dim">npm run dev<br>Prêt sur le port 3000</span></div>
-<div class="mock-pane"><span class="lbl">Fonctionne tout seul</span><span class="dim">Test npm -- --watch<br>12 réussis</span></div></div></div>
-<div class="mock-status"><span>paiement</span><span class="dim">3 volets</span><span class="mock-grow"></span></div>
-</div><figcaption>Une tâche dans trois volets. Le cadre autour du volet de gauche est ajouté ici pour le marquer ; dans NyX, les volets de droite seraient grisés.</figcaption></figure>
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-chip"><span class="dot amber"></span>api</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip"><span class="dim">TS</span> cart.ts</span><span class="mock-chip"><span class="dim">MD</span> README.md</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip">Shop, checkout</span><span class="dim">+</span><span class="mock-grow"></span></div>
+<div class="mock-body" style="min-height:18mm"><div class="mock-pane"><span class="lbl">Sessions</span><span class="dim">Les terminaux. Le + en ouvre un nouveau.</span></div>
+<div class="mock-pane"><span class="lbl">Fichiers</span><span class="dim">Ceux que vous avez ouverts dans l’éditeur. Le + ouvre la recherche de fichiers.</span></div>
+<div class="mock-pane"><span class="lbl">Pages web</span><span class="dim">Les pages qui ont leur propre onglet. Le + ouvre une page vide.</span></div></div>
+</div><figcaption>Un dessin de la barre de titre. Le point vert menthe signifie que la dernière commande de l’onglet a réussi, le point orange qu’elle a échoué.</figcaption></figure>
 
-<p>Ce volet ne décide pas seulement de l'endroit où vont les lettres. La barre d'état en parle. Le chercheur de fichiers recherche son dossier, la barre latérale affiche son projet et le panneau Git son référentiel. Si l'un d'eux présente un projet auquel vous ne vous attendiez pas, regardez d'abord quel volet contient les clés.</p>
-<p>Les fractionnements et les tabulations répondent à différentes questions. Divisez un onglet lorsque vous souhaitez voir deux choses à la fois, comme un serveur et les requêtes que vous lui envoyez. Ouvrez un nouvel onglet lorsque vous passez à autre chose.</p>
+<p>Un onglet de terminal s’appelle une <span class="term">session</span>. Son point est vert menthe, et passe à l’orange quand la dernière commande a échoué : depuis un autre onglet, vous voyez ainsi que les tests ne sont pas passés. Pour cela, votre shell doit marquer ses commandes, comme l’explique le <a class="xref" href="#ch04">chapitre 4</a>. Un onglet de fichier indique le type du fichier, et porte un point gris tant que des modifications n’ont pas été enregistrées. Les compartiments des fichiers et des pages web n’apparaissent que s’ils contiennent quelque chose.</p>
+<p>Lorsque la fenêtre devient trop étroite pour tous les onglets, les groupes que vous n’utilisez pas se replient en une petite pastille avec un symbole, un nombre et un nom. Rien n’est fermé : un clic sur la pastille vous ramène au dernier onglet utilisé dans ce groupe.</p>
+
+<h3>Des noms qui suivent votre travail</h3>
+<p>Vous n’avez pas à nommer vos onglets. Une session porte le nom du dossier où elle se trouve et change avec vous quand vous passez à un autre. Un onglet de fichier porte le nom de son fichier, et une page web son titre. Quand un programme comme vim ou une connexion ssh définit un titre, l’onglet affiche celui-ci.</p>
+<p>Si vous avez plusieurs terminaux dans le même dossier, un nom de votre choix aide à s’y retrouver. Double-cliquez sur l’onglet, tapez un nom tel que <code>server</code>, et appuyez sur <kbd>↩</kbd>. Ce nom reste, même après un redémarrage, jusqu’à ce que vous vidiez de nouveau le champ.</p>
+
+<h2>Les volets, et celui qui est actif</h2>
+<p>Un onglet commence avec un seul volet qui l’occupe entièrement. Appuyez sur <kbd>⌘</kbd><kbd>D</kbd>, ou cliquez sur le bouton au carré divisé dans la barre de titre, et il se partage en deux, côte à côte. Avec <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd>, le nouveau volet se place en dessous. Chaque moitié peut être divisée à son tour, autant de fois que vous le voulez, et vous pouvez déplacer la ligne qui sépare deux volets. Un nouveau volet, comme un nouvel onglet, démarre dans le dossier du volet d’où vous venez.</p>
+<p>Plusieurs volets peuvent être visibles, mais votre clavier n’en sert qu’un à la fois. Ce guide l’appelle <em>le volet actif</em>. Un clic dans un volet le rend actif. NyX vous montre lequel c’est de deux façons : les autres volets sont assombris, et leur curseur est un simple contour au lieu d’un bloc plein.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-grow"></span><span class="mock-chip">Files</span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Volet actif</span><span class="prompt">❯</span> git status<br><span class="dim">On branch checkout</span></div>
+<div class="mock-col"><div class="mock-pane"><span class="lbl">Continue tout seul</span><span class="dim">npm run dev<br>Ready on port 3000</span></div>
+<div class="mock-pane"><span class="lbl">Continue tout seul</span><span class="dim">npm test -- --watch<br>12 passed</span></div></div></div>
+<div class="mock-status"><span>checkout</span><span class="dim">3 panes</span><span class="mock-grow"></span></div>
+</div><figcaption>Un même travail dans trois volets. Le cadre du volet de gauche a été ajouté ici pour le signaler ; dans NyX, les volets de droite seraient assombris.</figcaption></figure>
+
+<p>Le volet actif ne décide pas seulement de l’endroit où vont les lettres. La barre d’état parle de lui. La recherche de fichiers explore son dossier, la barre latérale montre son projet, et le panneau Git son dépôt. Si l’un d’eux affiche un projet inattendu, vérifiez d’abord quel volet est actif.</p>
+<p>Divisions et onglets répondent à des besoins différents. Divisez un onglet pour voir deux choses en même temps, par exemple un serveur et les requêtes que vous lui envoyez. Ouvrez un nouvel onglet quand vous passez à autre chose.</p>
 
 <h2>Ce qui revient après un redémarrage</h2>
-<p>NyX se souvient de la façon dont vous l'avez laissé. Peu de temps après chaque changement, et une fois de plus lorsque vous quittez, il note quelles fenêtres sont ouvertes, où elles se trouvent et ce qu'elles contiennent. La prochaine fois que vous le démarrerez, l’ensemble de l’arrangement sera à nouveau là. Ceci est activé depuis le début et une ligne dans les paramètres le désactive.</p>
+<p>NyX se souvient de l’état dans lequel vous l’avez laissé. Peu après chaque changement, et une dernière fois quand vous quittez, il note quelles fenêtres sont ouvertes, où elles se trouvent et ce qu’elles contiennent. Au démarrage suivant, vous retrouvez toute la disposition. Ce comportement est activé d’origine, et une ligne dans les réglages le désactive.</p>
 
 <div class="cards">
-<div class="card mint"><p class="card-title">Revient tel qu'il était</p><p>Windows avec leur taille et leur emplacement, les onglets avec leurs noms et leurs divisions.</p><p>Fichiers dans l'éditeur de NyX, à la ligne sur laquelle vous étiez. Aperçus et pages Web indiquant jusqu'où vous avez défilé.</p></div>
-<div class="card amber"><p class="card-title">Recommence à zéro</p><p>Chaque terminal reçoit un nouveau shell, dans le dossier dans lequel se trouvait l'ancien.</p><p>Un dossier qui a disparu vous donne votre dossier personnel.</p></div>
-<div class="card grey"><p class="card-title">Ne revient pas</p><p>Programmes en cours d'exécution.</p><p>Pages Web privées, qui ne laissent rien derrière.</p></div>
+<div class="card mint"><p class="card-title">Revient tel quel</p><p>Les fenêtres avec leur taille et leur position, les onglets avec leurs noms, et les divisions.</p><p>Les fichiers de l’éditeur de NyX, à la ligne où vous étiez. Les aperçus, et les pages web à la hauteur où vous les aviez fait défiler.</p></div>
+<div class="card amber"><p class="card-title">Repart à neuf</p><p>Chaque terminal reçoit un nouveau shell, dans le dossier où se trouvait l’ancien.</p><p>Si ce dossier n’existe plus, vous arrivez dans votre dossier de départ.</p></div>
+<div class="card grey"><p class="card-title">Ne revient pas</p><p>Les programmes qui étaient en cours d’exécution.</p><p>Les pages web privées, qui ne laissent aucune trace.</p></div>
 </div>
-<p>Il existe une façon de commencer avec un bureau propre : fermez vous-même toutes les fenêtres. NyX considère cela comme la fin de la session et le prochain démarrage ouvre une nouvelle fenêtre. L'enregistrement est conservé dans votre dossier Bibliothèque, dans un fichier que seul votre compte utilisateur peut lire.</p>
 
-<h2>Le fond en verre</h2>
-<p>La fenêtre de NyX laisse transparaître un peu du bureau, adouci pour ne pas perturber le texte. C'est une question de goût et de papier peint, vous le réglez donc à l'œil nu. Appuyez sur <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd>, ou sur le cercle à moitié rempli dans la barre de titre, et deux curseurs s'ouvrent sur la fenêtre.</p>
+<p>Il existe un moyen de repartir d’un bureau vide : fermez vous-même toutes les fenêtres. NyX considère alors que la session est terminée, et le démarrage suivant ouvre une seule fenêtre neuve. Ces informations sont conservées dans votre dossier Bibliothèque, dans un fichier que seul votre compte utilisateur peut lire.</p>
 
-<figure class="shot"><img src="screenshots/glass.png" alt=""><figcaption>Les commandes en verre, ouvertes sur une vitre. Chaque mouvement d'un curseur s'affiche en même temps, afin que vous puissiez juger du résultat derrière votre propre texte.</figcaption></figure>
-
-<p><span class="ui">Fill</span> témoigne de la solidité de l'arrière-plan : à l'extrémité droite, rien ne transparaît. <span class="ui">Blur</span> montre à quel point l'image derrière est adoucie. Les modifications comptent immédiatement pour chaque fenêtre et NyX les écrit pour vous dans son fichier de paramètres. La légère marque NyX au milieu de la fenêtre appartient également à l'arrière-plan. Le bouton avec un N dans la barre de titre l'enlève et le ramène.</p>
-
-<h2>Fermer sans perdre de travail</h2>
-<p>La clôture va du petit au grand. <kbd>⌘</kbd><kbd>W</kbd> ferme le volet contenant les clés. Lorsqu'il était le seul volet, son onglet l'accompagne, et avec le dernier onglet la fenêtre. <kbd>⌘</kbd><kbd>Q</kbd> quitte NyX. Un shell qui attend son invite n'a rien à perdre et se ferme immédiatement. Pour tout le reste, NyX demande d'abord.</p>
+<h2>Fermer sans perdre son travail</h2>
+<p>La fermeture va du plus petit au plus grand. <kbd>⌘</kbd><kbd>W</kbd> ferme le volet actif. S’il était seul, son onglet disparaît avec lui, et avec le dernier onglet, la fenêtre. <kbd>⌘</kbd><kbd>Q</kbd> quitte NyX. Un shell qui attend à son invite n’a rien à perdre et se ferme aussitôt. Pour tout le reste, NyX demande d’abord.</p>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>Vous quittez</b>Ou vous fermez un volet, un onglet ou une fenêtre.</li>
-<li><span class="step">2</span><b>Programmes</b>S'il y en a un en cours d'exécution, NyX le nomme et le demande.</li>
-<li><span class="step">3</span><b>Fichiers non enregistrés</b>Chaque éditeur se présente et demande quoi faire.</li>
-<li><span class="step">4</span><b>NyX ferme</b>Uniquement lorsque chaque question a reçu une réponse.</li>
+<li><span class="step">1</span><b>Vous quittez</b>Ou vous fermez un volet, un onglet, une fenêtre.</li>
+<li><span class="step">2</span><b>Programmes</b>Si l’un d’eux tourne encore, NyX le nomme et demande.</li>
+<li><span class="step">3</span><b>Fichiers non enregistrés</b>Chaque éditeur passe au premier plan et demande quoi faire.</li>
+<li><span class="step">4</span><b>NyX se ferme</b>Seulement quand chaque question a sa réponse.</li>
 </ol></div>
-<figcaption>Que se passe-t-il entre votre souhait d'arrêter et la fin. Annulez à tout moment et tout reste ouvert.</figcaption></figure>
+<figcaption>Ce qui se passe entre votre intention de quitter et la fermeture. Annulez à n’importe quelle étape, et tout reste ouvert.</figcaption></figure>
 
-<p>La question indique quels sont les enjeux, par exemple « Claude court dans ce volet ». Avec plusieurs, il les compte et nomme les premiers. Un éditeur avec des modifications non enregistrées propose de les enregistrer, de les ignorer ou de les annuler, et une annulation annule toute la clôture.</p>
+<p>La question précise ce qui est en jeu, par exemple « claude is running in this pane » (claude s’exécute dans ce volet). S’il y a plusieurs programmes, elle en donne le nombre et nomme les premiers. Un éditeur dont les modifications ne sont pas enregistrées propose de les enregistrer, de les abandonner ou d’annuler, et une seule annulation interrompt toute la fermeture.</p>
 
-<blockquote><p>Il n'est pas nécessaire de les connaître par cœur.</p><footer>Documentation NyX, <cite>Shortcuts</cite></footer></blockquote>
-<p>Cette phrase ouvre la liste de toutes les clés, et elle est également valable pour ce chapitre. Tout ce qui est nommé ici se trouve dans le menu à l'extrémité droite de la barre de titre, avec ses touches à côté.</p>
+<h2>L’effet de verre</h2>
+<p>La fenêtre laisse transparaître un peu du bureau, adouci pour ne pas gêner la lecture. L’intensité est une affaire de goût : vous la réglez donc à l’œil. Appuyez sur <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd>, ou cliquez sur le cercle à moitié rempli dans la barre de titre, et deux curseurs s’ouvrent par-dessus la fenêtre.</p>
+
+<figure class="shot"><img src="screenshots/glass.png" alt=""><figcaption>Les réglages de l’effet de verre, ouverts par-dessus un volet. Chaque mouvement d’un curseur se voit immédiatement : vous jugez le résultat derrière votre propre texte.</figcaption></figure>
+
+<p><span class="ui">Fill</span> (remplissage) règle l’opacité de l’arrière-plan : à l’extrémité droite, plus rien ne transparaît. <span class="ui">Blur</span> (flou) règle l’adoucissement de l’image située derrière. Les changements s’appliquent aussitôt à toutes les fenêtres, et NyX les inscrit pour vous dans son fichier de réglages. Le logo NyX, en filigrane au milieu de la fenêtre, fait lui aussi partie de l’arrière-plan. Le bouton marqué d’un N dans la barre de titre le masque et le rétablit.</p>
+
+<blockquote><p>Il n’est pas nécessaire de les connaître par cœur.</p><footer>Documentation de NyX, <cite>Shortcuts</cite></footer></blockquote>
+<p>Cette phrase ouvre la liste de toutes les touches. Nouveaux onglets, divisions, noms, effet de verre : tout se trouve dans le menu, à l’extrémité droite de la barre de titre, avec les touches correspondantes.</p>
 
 <p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
 </section>

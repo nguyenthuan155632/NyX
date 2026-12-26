@@ -1,102 +1,105 @@
 <section class="chapter">
-<h1>Cấu hình và dòng lệnh</h1>
-<p class="lede">NyX có một tệp cài đặt ngắn mà bạn có thể không bao giờ cần đến và một lệnh, <code>nyx</code>, truy cập ứng dụng từ bất kỳ hệ vỏ nào. Chương này giải thích cách hoạt động của cả hai.</p>
+<h1>Cài đặt và dòng lệnh</h1>
+<p class="lede">NyX có một tệp cấu hình ngắn, có thể bạn chẳng bao giờ cần đến, và một lệnh là <code>nyx</code>, dùng để gọi ứng dụng từ mọi shell. Chương này giải thích cách hoạt động của cả hai.</p>
 
 <div class="glance"><p class="glance-title">Trong chương này</p>
-<ul><li>Các cài đặt nằm ở đâu và khi NyX đọc chúng</li><li>Điều gì xảy ra khi tệp bị lỗi</li><li>Cách một ứng dụng đang chạy phục vụ mọi shell</li><li>Mở các thư mục và tệp từ shell và tìm các tab từ tập lệnh</li></ul></div>
+<ul><li>Cài đặt nằm ở đâu, và khi nào NyX đọc chúng</li><li>Điều gì xảy ra khi tệp có lỗi</li><li>Một ứng dụng đang chạy phục vụ mọi shell như thế nào</li><li>Mở thư mục và tệp từ shell, và tìm tab từ script</li></ul></div>
 
-<h2>Tệp cấu hình trung tâm</h2>
-<p>NyX hoạt động mà không cần bất kỳ cài đặt nào. Khi bạn muốn điều gì đó khác biệt, bạn viết nó vào một tệp văn bản, <code>~/.config/nyx/config.toml</code>. Tên kết thúc bằng <code>.toml</code> vì tệp được viết bằng TOML, một định dạng đơn giản gồm tên và giá trị: một cài đặt trên một dòng, với tiêu đề trong dấu ngoặc vuông phía trên các cài đặt thuộc về nhau.</p>
-<p>Mọi cài đặt đều là tùy chọn. Tệp chỉ chứa những gì bạn muốn thay đổi và NyX sử dụng giá trị riêng của nó cho tất cả những thứ còn lại. Vì vậy, một tập tin ngắn là một tập tin tốt, còn một tập tin trống không phải là một lỗi.</p>
+<h2>Một tệp cho mọi cài đặt</h2>
+<p>NyX hoạt động mà không cần cài đặt nào. Khi muốn thay đổi điều gì, bạn viết điều đó vào một tệp văn bản, <code>~/.config/nyx/config.toml</code>. Tên tệp kết thúc bằng <code>.toml</code> vì tệp được viết theo TOML, một định dạng đơn giản gồm tên và giá trị: mỗi dòng một cài đặt, với tiêu đề trong ngoặc vuông đứng trên các cài đặt cùng nhóm.</p>
+<p>Mọi cài đặt đều là tuỳ chọn. Tệp chỉ chứa những gì bạn muốn đổi, còn lại NyX dùng giá trị của mình. Vì vậy tệp ngắn là tệp tốt, và tệp trống cũng không phải là lỗi.</p>
+
+<p>NyX đọc tệp này khi khởi động. Sau khi tự sửa tệp, bạn hãy thoát NyX rồi mở lại để thấy kết quả.</p>
+<p>Một số cài đặt còn có nút điều khiển ngay trên cửa sổ: các thanh trượt của nền kính, nút ẩn hình NyX trên nền, nút ngôn ngữ của phần giọng nói. Khi bạn dùng những nút này, NyX ghi lựa chọn vào cùng tệp đó để lần sau vẫn còn. NyX chỉ đổi đúng giá trị ấy và giữ nguyên phần còn lại của tệp.</p>
+
+<p>Dưới đây là một tệp cấu hình hoàn chỉnh, dành cho người muốn chữ lớn hơn, nền đặc hơn, mở liên kết bằng trang web của NyX và nhập bằng giọng nói tiếng Anh:</p>
 
 <pre><span class="c"># ~/.config/nyx/config.toml</span>
 font_family = "JetBrains Mono"
 font_size = 14.0
 
 [glass]
-fill = 0.70          <span class="c"># how solid the background is, 0.20 to 1.0</span>
+fill = 0.70          <span class="c"># độ đặc của nền, từ 0.20 đến 1.0</span>
 
 [browser]
-links = "nyx"        <span class="c"># open links from a terminal in a NyX page</span>
+links = "nyx"        <span class="c"># mở liên kết trong terminal bằng trang của NyX</span>
 
 [voice]
-language = "en"      <span class="c"># the language you speak</span></pre>
-
-<p>NyX đọc tệp khi nó khởi động. Sau khi bạn thay đổi bằng tay, hãy thoát NyX và mở lại để xem hiệu ứng.</p>
-<p>Một số cài đặt còn có điều khiển trong cửa sổ: thanh trượt của kính, nút ẩn dấu NyX ở chế độ nền, nút ngôn ngữ nhập liệu bằng giọng nói. Khi bạn sử dụng một trong những thứ này, NyX sẽ ghi lựa chọn của bạn vào cùng một tệp để nó vẫn ở đó vào lần tiếp theo. Nó thay đổi một giá trị đó và giữ nguyên phần còn lại của tệp.</p>
+language = "en"      <span class="c"># ngôn ngữ bạn nói</span></pre>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>Bạn viết</b>Một dòng cho mỗi điều bạn muốn trở nên khác biệt.</li>
-<li><span class="step">2</span><b>NyX khởi động</b>Nó đọc tệp và xem xét từng cài đặt riêng.</li>
-<li><span class="step">3</span><b>Số lượng dòng tốt</b>Những gì NyX hiểu đều áp dụng cho mọi cửa sổ.</li>
-<li><span class="step">4</span><b>Các dòng xấu được đặt tên</b>Những gì nó bỏ qua sẽ được hiển thị trong khung đầu tiên.</li>
+<li><span class="step">1</span><b>Bạn viết</b>Mỗi điều muốn thay đổi là một dòng.</li>
+<li><span class="step">2</span><b>NyX khởi động</b>NyX đọc tệp và xem riêng từng cài đặt.</li>
+<li><span class="step">3</span><b>Dòng đúng có hiệu lực</b>Những gì NyX hiểu được áp dụng cho mọi cửa sổ.</li>
+<li><span class="step">4</span><b>Dòng sai được nêu tên</b>Những gì bị bỏ qua hiện ở khung đầu tiên.</li>
 </ol></div>
-<figcaption>Cách cài đặt từ tệp tới cửa sổ. Một dòng sai sẽ không ảnh hưởng đến những dòng khác.</figcaption></figure>
+<figcaption>Đường đi của một cài đặt từ tệp đến cửa sổ. Một dòng sai không kéo theo các dòng khác.</figcaption></figure>
 
-<h2>Nội dung tệp cấu hình</h2>
-<p>Các cài đặt có một số loại. Hầu hết mọi người chỉ chạm vào cái đầu tiên.</p>
+<h2>Trong tệp có những gì</h2>
+<p>Các cài đặt chia thành vài loại. Phần lớn người dùng chỉ động đến loại đầu tiên.</p>
 
 <div class="cards">
-<div class="card mint"><p class="card-title">Nó trông như thế nào</p><p>Phông chữ và kích thước, màu sắc, khoảng không xung quanh văn bản và kính: nền chắc chắn như thế nào và mức độ mờ của những gì phía sau cửa sổ.</p></div>
-<div class="card violet"><p class="card-title">Cách shell khởi động</p><p>Shell nào chạy, biến bổ sung nào nhận được, số dòng kết quả được giữ lại và liệu phiên cuối cùng có quay trở lại hay không.</p></div>
-<div class="card amber"><p class="card-title">Cách hoạt động của một tính năng</p><p>Trình chỉnh sửa mà công cụ tìm tệp sử dụng, nơi liên kết mở, liệu quảng cáo có bị chặn hay không, thông tin đăng nhập của trang của nhân viên hỗ trợ và ngôn ngữ giọng nói của bạn.</p></div>
+<div class="card mint"><p class="card-title">Hình thức</p><p>Phông chữ và cỡ chữ, màu sắc, khoảng trống quanh chữ, và nền kính: nền đặc đến đâu và làm nhoè những gì phía sau cửa sổ đến mức nào.</p></div>
+<div class="card violet"><p class="card-title">Cách shell khởi động</p><p>Shell nào chạy, nhận thêm những biến nào, giữ lại bao nhiêu dòng, và phiên trước có trở lại hay không.</p></div>
+<div class="card amber"><p class="card-title">Cách một tính năng hoạt động</p><p>Trình soạn thảo mà trình tìm tệp dùng, liên kết mở ở đâu, có chặn quảng cáo không, trang của agent dùng đăng nhập của ai, và ngôn ngữ bạn nói.</p></div>
 </div>
-<p>Hai trong số này xứng đáng được nói thêm một lời. <b>shell</b> là shell đăng nhập của bạn trừ khi bạn đặt tên cho một shell khác. NyX tìm kiếm nó ở những nơi thông thường, chẳng hạn như thư mục của Homebrew, vì ứng dụng được mở từ Dock không biết đường dẫn tìm kiếm mà shell của bạn tự thiết lập.</p>
-<p><b>Khôi phục phiên</b> được bật ngay từ đầu. NyX lưu cách sắp xếp các cửa sổ của bạn ngay sau mỗi lần thay đổi và lưu lại khi nó thoát: kích thước và vị trí của chúng, các tab và tên bạn đặt cho chúng, các phần tách và thư mục của mỗi khung. Ở lần khởi động tiếp theo, nó sẽ đặt lại tất cả những thứ đó và bắt đầu một trình bao mới trong mỗi khung. Nếu bạn tự đóng mọi cửa sổ thì bạn đã kết thúc phiên và lần bắt đầu tiếp theo sẽ cung cấp cho bạn một cửa sổ mới.</p>
-<p>Không phải mọi thứ bạn chọn đều là cài đặt. Những gì bạn quyết định đối với một trang web, chẳng hạn như thu phóng của trang web đó hoặc liệu trang web đó có thể sử dụng máy ảnh của bạn hay không, sẽ được tách riêng khỏi tệp cấu hình và phiên của bạn cũng vậy.</p>
 
-<table><thead><tr><th>Tệp</th><th>Ai viết nó</th><th>Nó chứa nội dung gì</th></tr></thead><tbody>
-<tr><td><code>~/.config/nyx/config.toml</code></td><td>Bạn và các điều khiển trong cửa sổ</td><td>Cài đặt của bạn</td></tr>
-<tr><td><code>session.toml</code></td><td>NyX</td><td>Các cửa sổ, tab, phần tách và thư mục cần mang trở lại</td></tr>
-<tr><td><code>site-permissions.json</code></td><td>NyX, từ câu trả lời của bạn</td><td>Đối với mỗi trang web: thu phóng, chặn quảng cáo và những gì nó luôn có thể sử dụng</td></tr>
+<p>Có hai cài đặt cần nói thêm. <b>Shell</b> là shell đăng nhập của bạn, trừ khi bạn nêu tên shell khác. NyX tìm shell ở những nơi thông thường, như thư mục của Homebrew, vì một ứng dụng mở từ Dock không biết đường dẫn tìm kiếm mà shell tự đặt cho mình.</p>
+<p><b>Khôi phục phiên</b> được bật sẵn. NyX lưu cách sắp xếp cửa sổ ngay sau mỗi thay đổi và thêm một lần khi thoát: kích thước và vị trí, các tab và tên bạn đặt cho chúng, các khung đã chia và thư mục của từng khung. Lần khởi động sau, NyX đặt tất cả trở lại và mở một shell mới trong mỗi khung. Nếu bạn tự tay đóng hết các cửa sổ, tức là bạn đã kết thúc phiên, và lần sau NyX mở một cửa sổ mới.</p>
+<p>Không phải mọi thứ bạn chọn đều là cài đặt. Những gì bạn quyết định cho một website, như mức phóng to hay việc cho dùng camera, được giữ riêng, ngoài tệp cấu hình, và phiên làm việc cũng vậy.</p>
+
+<table><thead><tr><th>Tệp</th><th>Ai ghi</th><th>Chứa gì</th></tr></thead><tbody>
+<tr><td><code>~/.config/nyx/config.toml</code></td><td>Bạn, và các nút điều khiển trên cửa sổ</td><td>Cài đặt của bạn</td></tr>
+<tr><td><code>session.toml</code></td><td>NyX</td><td>Cửa sổ, tab, khung và thư mục cần đưa trở lại</td></tr>
+<tr><td><code>site-permissions.json</code></td><td>NyX, theo câu trả lời của bạn</td><td>Cho từng website: mức phóng to, chặn quảng cáo, và những gì website luôn được dùng</td></tr>
 </tbody></table>
-<p>Hai cái cuối cùng nằm trong thư mục dữ liệu của NyX, <code>~/Library/Application Support/Nyx</code>. Một thứ không có trong những tập tin này: phím để nhập bằng giọng nói. Nó nằm trong một biến trong shell của bạn, như <a class="xref" href="#ch13">Chương 13</a> giải thích.</p>
+<p>Hai tệp sau nằm trong thư mục dữ liệu của NyX, <code>~/Library/Application Support/Nyx</code>. Có một thứ không nằm trong tệp nào kể trên: API key để nhập bằng giọng nói. API key nằm trong một biến của shell, như <a class="xref" href="#ch13">Chương 13</a> giải thích.</p>
 
-<h2>Xử lý lỗi cấu hình</h2>
-<p>Lỗi đánh máy trong tệp cài đặt sẽ không khiến bạn mất các cài đặt khác. Do đó NyX sẽ kiểm tra từng cái một.</p>
+<h2>Khi tệp có lỗi</h2>
+<p>Một lỗi gõ trong tệp cấu hình không nên làm bạn mất các cài đặt khác. Vì vậy NyX kiểm tra từng cài đặt một.</p>
 
-<blockquote class="principle"><p>Một cài đặt mà NyX không biết hoặc một giá trị sai loại sẽ bị bỏ qua và phần còn lại của tệp vẫn được áp dụng; những gì bị bỏ qua sẽ được hiển thị trong khung đầu tiên khi NyX khởi động.</p><footer>Tài liệu của NyX, <cite>Configuration</cite></footer></blockquote>
+<blockquote class="principle"><p>Cài đặt nào NyX không biết, hoặc có giá trị sai kiểu, sẽ bị bỏ qua và phần còn lại của tệp vẫn có hiệu lực; những gì bị bỏ qua được hiển thị ở khung đầu tiên khi NyX khởi động.</p><footer>Tài liệu NyX, <cite>Configuration</cite></footer></blockquote>
 
-<p>Giả sử bạn viết <code>font-size</code> trong đó NyX mong đợi <code>font_size</code>. Lần tiếp theo bạn khởi động NyX, khung đầu tiên sẽ bắt đầu bằng một ghi chú và ghi chú đó sẽ đoán ý bạn:</p>
+<p>Giả sử bạn viết <code>font-size</code> trong khi NyX chờ <code>font_size</code>. Lần sau bạn mở NyX, khung đầu tiên bắt đầu bằng một thông báo, và thông báo này đoán xem bạn định viết gì (“did you mean”, nghĩa là “có phải ý bạn là”):</p>
 
 <pre><span class="o">nyx: some settings in ~/.config/nyx/config.toml were skipped:
   - unknown setting `font-size` (did you mean `font_size`?); skipped</span></pre>
 
-<p>Sửa dòng, khởi động lại NyX và ghi chú sẽ biến mất. Chỉ có một loại lỗi ảnh hưởng đến toàn bộ tệp: văn bản hoàn toàn không hợp lệ với TOML, chẳng hạn như dấu ngoặc kép không bao giờ đóng. NyX không thể biết khi nào một cài đặt kết thúc và cài đặt tiếp theo bắt đầu. Nó sử dụng các giá trị riêng cho mọi thứ và ghi chú nêu tên dòng nơi sự cố bắt đầu.</p>
+<p>Hãy sửa dòng đó, mở lại NyX, và thông báo sẽ không còn. Chỉ có một loại lỗi ảnh hưởng đến cả tệp: nội dung hoàn toàn không hợp lệ theo TOML, chẳng hạn một dấu nháy không bao giờ được đóng. Khi đó NyX không biết cài đặt này kết thúc và cài đặt kia bắt đầu ở đâu. NyX dùng giá trị của mình cho mọi thứ, và thông báo nêu dòng bắt đầu gây rắc rối.</p>
 
-<h2>Sử dụng NyX từ các shell</h2>
-<p>Nửa sau của chương này nói về lệnh <code>nyx</code>. Đây là chương trình giống như ứng dụng, nhưng khi bạn nhập nó vào shell, nó có một công việc khác: nó mang một yêu cầu đến NyX đang chạy và sau đó nó được thực hiện.</p>
-<p>Điều này hiệu quả vì chỉ có một ứng dụng để hỏi. Nếu hai bản sao chạy cạnh nhau, mỗi bản sẽ lưu các cửa sổ riêng của nó lên trên các cửa sổ của bản kia.</p>
+<h2>Một ứng dụng cho mọi shell</h2>
+<p>Nửa sau của chương này nói về lệnh <code>nyx</code>. Đây chính là chương trình của ứng dụng, nhưng khi bạn gõ nó trong shell thì nó làm việc khác: chuyển yêu cầu đến NyX đang chạy, rồi kết thúc.</p>
+<p>Làm được như vậy là vì lúc nào cũng chỉ có một ứng dụng để hỏi. Nếu hai bản chạy song song, mỗi bản sẽ lưu cửa sổ của mình đè lên cửa sổ của bản kia.</p>
 
-<blockquote><p>Mỗi lần chỉ có một NyX chạy, vì vậy hai trong số chúng không bao giờ khôi phục và ghi đè lên cùng một phiên.</p><footer>Tài liệu NyX, <cite>Command line</cite></footer></blockquote>
+<blockquote><p>Mỗi lúc chỉ có một NyX chạy, nên không bao giờ có hai bản cùng khôi phục và ghi đè lên cùng một phiên.</p><footer>Tài liệu NyX, <cite>Command line</cite></footer></blockquote>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>Bạn nhập lệnh</b><code>nyx ~/work/api</code> trong bất kỳ shell nào.</li>
-<li><span class="step">2</span><b>Nó tìm thấy ứng dụng</b>Nếu NyX không chạy, nó sẽ khởi động và khôi phục phiên của bạn trước.</li>
-<li><span class="step">3</span><b>Ứng dụng hoạt động</b>Một cửa sổ mới mở ra với một shell trong thư mục đó.</li>
-<li><span class="step">4</span><b>Lệnh kết thúc</b>Nó quay trở lại ngay lập tức và shell của bạn lại trống.</li>
+<li><span class="step">1</span><b>Bạn gõ một lệnh</b><code>nyx ~/work/api</code> trong shell bất kỳ.</li>
+<li><span class="step">2</span><b>Lệnh tìm ứng dụng</b>Nếu NyX chưa chạy, nó khởi động và khôi phục phiên trước đã.</li>
+<li><span class="step">3</span><b>Ứng dụng thực hiện</b>Một cửa sổ mới mở ra với shell ở thư mục đó.</li>
+<li><span class="step">4</span><b>Lệnh kết thúc</b>Lệnh trở về ngay, và shell lại rảnh.</li>
 </ol></div>
-<figcaption>Điều gì xảy ra khi bạn mở một thư mục từ shell. Cửa sổ thuộc về ứng dụng chứ không thuộc về shell bạn đã nhập.</figcaption></figure>
+<figcaption>Mở một thư mục từ shell. Cửa sổ mới thuộc về ứng dụng, không thuộc về shell bạn đã gõ lệnh.</figcaption></figure>
 
-<p>Trước lần sử dụng đầu tiên, shell của bạn phải biết lệnh ở đâu. Chạy nó một lần theo đường dẫn đầy đủ và nó sẽ đặt một liên kết đến chính nó trong <code>~/.local/bin</code>. Từ đó trở đi tên viết tắt là đủ.</p>
+<p>Trước lần dùng đầu tiên, shell phải biết lệnh nằm ở đâu. Hãy chạy lệnh một lần bằng đường dẫn đầy đủ, và nó đặt một liên kết đến chính mình vào <code>~/.local/bin</code>. Từ đó về sau chỉ cần tên ngắn.</p>
 
 <div class="example"><p class="example-title">Hãy thử</p>
-<pre><span class="c"># once: make the short name available</span>
+<pre><span class="c"># một lần: để dùng được tên ngắn</span>
 /Applications/NyX.app/Contents/MacOS/nyx setup path
 
-<span class="c"># open a folder in a new window</span>
+<span class="c"># mở một thư mục trong cửa sổ mới</span>
 nyx ~/work/project
 
-<span class="c"># open a folder as a tab of the front window instead</span>
+<span class="c"># hoặc mở thư mục thành một tab của cửa sổ trên cùng</span>
 nyx --tab ~/work/project</pre></div>
 
-<p>Nếu shell vẫn không thể tìm thấy <code>nyx</code> thì thư mục <code>~/.local/bin</code> không có trong đường dẫn tìm kiếm của nó. Lệnh thiết lập sẽ cho bạn biết điều đó và hiển thị dòng cần thêm.</p>
+<p>Nếu shell vẫn không tìm thấy <code>nyx</code>, tức là thư mục <code>~/.local/bin</code> chưa nằm trong đường dẫn tìm kiếm của nó. Lệnh thiết lập sẽ báo cho bạn và hiển thị dòng cần thêm.</p>
 
-<h2>Mở tệp và tab từ shell</h2>
-<p>Hai lệnh nữa giúp bạn tiết kiệm được một chuyến di chuột. <code>nyx edit notes.md</code> mở một tệp trong trình soạn thảo của NyX, trong terminal nơi bạn đã nhập tệp đó, giống như bất kỳ trình soạn thảo terminal nào. Thêm số dòng, như trong <code>nyx edit src/main.rs:120</code>, và con trỏ bắt đầu ở đó. <code>nyx preview report.csv</code> hiển thị tệp theo cách nó được hiển thị trong một tab mới. <a class="xref" href="#ch06">Chương 6</a> nói về cả hai.</p>
-<p>Tập lệnh cũng có thể hỏi ứng dụng đang mở cái gì. <code>nyx tabs</code> in một dòng cho mỗi tab và <code>nyx tab</code> biến một trong số chúng thành dòng hoạt động:</p>
+<h2>Tệp và tab từ shell</h2>
+<p>Còn hai lệnh nữa giúp bạn đỡ phải với tay đến chuột. <code>nyx edit notes.md</code> mở tệp trong trình soạn thảo của NyX, ngay tại terminal nơi bạn gõ, như mọi trình soạn thảo trong terminal. Thêm số dòng, như <code>nyx edit src/main.rs:120</code>, thì con trỏ bắt đầu ở đó. <code>nyx preview report.csv</code> hiển thị tệp đúng như cách nó cần được xem, ở một tab mới. <a class="xref" href="#ch06">Chương 6</a> nói về cả hai.</p>
+<p>Script cũng có thể hỏi ứng dụng đang mở những gì. <code>nyx tabs</code> in ra mỗi tab một dòng, còn <code>nyx tab</code> chuyển một tab thành tab đang dùng:</p>
 
 <pre>nyx tabs
 <span class="o">4521    0    0    nyx        session    3
@@ -105,10 +108,10 @@ nyx --tab ~/work/project</pre></div>
 
 nyx tab --id 12</pre>
 
-<p>Đọc một dòng từ trái sang phải: số cửa sổ, vị trí của tab trong đó, số 1 nếu đó là tab đang hoạt động của cửa sổ, tiêu đề, nhóm chứa nó và id của nó. Vị trí của tab có thể thay đổi, chẳng hạn như khi bạn đóng tab trước nó. Id vẫn tồn tại trong tab cho đến khi tab đóng lại, vì vậy tập lệnh sẽ sử dụng id.</p>
-<p>Hai lệnh này chỉ nhìn và chuyển đổi. Họ không khởi động NyX khi nó không chạy và việc chuyển tab không đưa cửa sổ của nó lên phía trước. Trong tab riêng tư, danh sách chỉ ghi <span class="ui">Private</span>, không bao giờ có tiêu đề.</p>
+<p>Đọc mỗi dòng từ trái sang phải: số của cửa sổ, vị trí của tab trong đó, số 1 nếu đây là tab đang dùng của cửa sổ, tiêu đề, nhóm mà tab thuộc về, và id. Vị trí của tab có thể thay đổi, chẳng hạn khi bạn đóng tab đứng trước nó. Còn id đi cùng tab cho đến khi tab đóng, nên script cần dùng id.</p>
+<p>Hai lệnh này chỉ xem và chuyển. Chúng không khởi động NyX khi NyX chưa chạy, và việc chuyển tab không đưa cửa sổ của tab lên trên cùng. Với tab riêng tư, danh sách chỉ ghi <span class="ui">Private</span>, không bao giờ ghi tiêu đề.</p>
 
-<aside class="note"><p class="callout-title">Lưu ý</p><p>Lệnh này có hai phần lớn hơn với các chương riêng: <code>nyx web</code>, trong đó trợ lý lập trình điều khiển một trang web (<a class="xref" href="#ch10">Chương 10</a>) và <code>nyx review</code>, trong đó nó hiển thị những gì nó tìm thấy trong mã của bạn (<a class="xref" href="#ch08">Chương 8</a>).</p></aside>
+<aside class="note"><p class="callout-title">Lưu ý</p><p>Lệnh này còn có hai phần lớn hơn, mỗi phần có chương riêng: <code>nyx web</code>, để agent lập trình điều khiển trang web (<a class="xref" href="#ch10">Chương 10</a>), và <code>nyx review</code>, để agent trình bày những gì tìm thấy trong mã của bạn (<a class="xref" href="#ch08">Chương 8</a>).</p></aside>
 
 <p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a></p>
 </section>

@@ -1,72 +1,72 @@
 <section class="chapter">
 <h1>Buscar archivos y texto</h1>
-<p class="lede">Hay tres formas de acceder a un archivo en NyX: por su nombre, por la palabra que contiene y por su lugar en el proyecto. Este capítulo explica cómo se ve cada uno de ellos y qué omite.</p>
+<p class="lede">En NyX hay tres caminos para llegar a un archivo: por su nombre, por una palabra que contiene y por su lugar en el proyecto. Este capítulo explica cómo busca cada uno y qué deja fuera.</p>
 
 <div class="glance"><p class="glance-title">En este capítulo</p>
-<ul><li>Cuál de las tres formas elegir</li><li>Cómo algunas letras encuentran un archivo</li><li>Buscar en el texto de un proyecto completo</li><li>La barra lateral y cambiar archivos en ella</li></ul></div>
+<ul><li>Cuál de los tres caminos elegir</li><li>Cómo unas pocas letras encuentran un archivo</li><li>Buscar en el texto de todo un proyecto</li><li>La barra lateral, y cómo modificar archivos en ella</li></ul></div>
 
-<h2>Tres formas de acceder a un archivo</h2>
-<p>Si sabes cómo se llama un archivo, utiliza el <span class="term">buscador</span>. Si solo sabes lo que dice, busca el texto. Si desea mirar a su alrededor, crear, cambiar el nombre o eliminar algo, abra la <span class="term">barra lateral</span>. Los tres abren un archivo de la misma manera: en una nueva pestaña entre tus archivos o, si el archivo ya está abierto, llevándote a su pestaña.</p>
+<h2>Tres caminos hasta un archivo</h2>
+<p>Si sabes cómo se llama un archivo, usa el <span class="term">buscador</span>. Si solo sabes lo que dice, busca en el texto. Si quieres echar un vistazo, o crear, renombrar o eliminar algo, abre la <span class="term">barra lateral</span>. Los tres abren los archivos de la misma manera: en una pestaña nueva junto a tus otros archivos o, si el archivo ya está abierto, llevándote a su pestaña.</p>
 
 <table>
-<thead><tr><th></th><th>Finder</th><th>Búsqueda de texto</th><th>Barra lateral</th></tr></thead>
+<thead><tr><th></th><th>Buscador</th><th>Búsqueda de texto</th><th>Barra lateral</th></tr></thead>
 <tbody>
-<tr><td>Ya sabes</td><td>Parte del nombre o ruta</td><td>Una palabra dentro del archivo</td><td>Dónde está</td></tr>
-<tr><td>Busca en</td><td>La carpeta en la que está tu terminal y todo lo que hay debajo</td><td>Los mismos archivos que el buscador</td><td>Todo el repositorio Git, o la carpeta si no hay ninguna</td></tr>
-<tr><td>El archivo se abre</td><td>Al principio</td><td>En la línea que eligió</td><td>Al principio</td></tr>
+<tr><td>Lo que sabes</td><td>Parte del nombre o de la ruta</td><td>Una palabra del archivo</td><td>Dónde está</td></tr>
+<tr><td>Dónde busca</td><td>En la carpeta de tu terminal y en todo lo que hay debajo</td><td>En los mismos archivos que el buscador</td><td>En todo el repositorio de Git o, si no lo hay, en la carpeta</td></tr>
+<tr><td>El archivo se abre</td><td>Por el principio</td><td>En la línea que elegiste</td><td>Por el principio</td></tr>
 </tbody></table>
 
-<p>Vale la pena echarle un segundo vistazo a la segunda fila. El buscador comienza en la carpeta del panel que tiene las claves. Si ha profundizado en un proyecto con <code>cd</code>, solo enumera lo que está debajo de ese punto, lo cual es útil en un proyecto grande y sorprendente si no lo espera. El pie del buscador siempre nombra la carpeta que busca.</p>
+<p>La segunda fila merece un poco más de atención. El buscador empieza en la carpeta del panel activo. Si has entrado muy adentro de un proyecto con <code>cd</code>, solo muestra lo que hay por debajo de ese punto, algo útil en un proyecto grande y sorprendente si no lo esperas. El pie del buscador indica siempre en qué carpeta busca.</p>
 
 <h3>Lo que queda fuera</h3>
-<p>Una carpeta de proyecto contiene muchos archivos que nadie escribió a mano: bibliotecas descargadas, resultados de una compilación, copias temporales. Los desarrolladores los enumeran en un archivo llamado <code>.gitignore</code>, para que Git los pase por alto. NyX lee las mismas listas y omite esos archivos, en los tres lugares. Se muestran los archivos cuyo nombre comienza con un punto, que el Finder de macOS oculta, ya que un desarrollador los necesita. Sólo la carpeta propia de Git, <code>.git</code>, nunca aparece.</p>
-<p>Si un archivo que esperaba no aparece, esto es lo primero que debe verificar: ¿tiene el nombre <code>.gitignore</code>?</p>
+<p>La carpeta de un proyecto contiene muchos archivos que nadie ha escrito a mano: bibliotecas descargadas, resultados de una compilación, copias temporales. Los programadores los anotan en un archivo llamado <code>.gitignore</code> para que Git los pase por alto. NyX lee esas mismas listas y deja fuera esos archivos en los tres sitios. Los archivos cuyo nombre empieza por un punto, que el Finder de macOS oculta, sí se muestran, porque un programador los necesita. Solo la carpeta propia de Git, <code>.git</code>, no aparece nunca.</p>
+<p>Si no encuentras un archivo que esperabas, mira primero en <code>.gitignore</code>.</p>
 
 <h2>El buscador</h2>
-<p>Presione <kbd>⌘</kbd><kbd>P</kbd> o haga clic en <span class="ui">Files</span> en la barra de título. Se abre un panel sobre sus paneles con una línea para escribir y una lista debajo. Antes de escribir algo, los archivos que abriste últimamente aparecen primero y el último está en la parte superior. Entonces, <kbd>⌘</kbd><kbd>P</kbd> seguido de <kbd>↩</kbd> recupera el archivo que tenía hace un momento.</p>
+<p>Pulsa <kbd>⌘</kbd><kbd>P</kbd>, o haz clic en <span class="ui">Files</span> en la barra de título. Sobre tus paneles se abre un recuadro con una línea para escribir y una lista debajo. Antes de que escribas nada, los archivos que has abierto hace poco aparecen primero, con el último arriba. Así, <kbd>⌘</kbd><kbd>P</kbd> seguido de <kbd>↩</kbd> recupera el archivo que tenías hace un momento. En un proyecto muy grande, la lista se va llenando mientras NyX todavía lee las carpetas; entretanto puedes escribir, y la mejor coincidencia sigue seleccionada.</p>
 
 <figure class="shot"><div class="shot-wrap"><img src="screenshots/finder.png" alt="">
 <span class="pin" style="left:37%;top:27.6%">1</span><span class="pin" style="left:67%;top:27.6%">2</span><span class="pin" style="left:77%;top:36.7%">3</span><span class="pin" style="left:45%;top:57.7%">4</span><span class="pin" style="left:74.5%;top:72%">5</span></div>
 <ol class="legend">
-<li><b>Lo que escribiste.</b> La lista cambia con cada letra.</li>
-<li><b>Archivos o Texto.</b> El mismo panel busca nombres o contenidos.</li>
-<li><b>La mejor combinación.</b> Volver la abre.</li>
-<li><b>Letras encontradas separadas.</b> También cuentan, pero tienen un rango inferior.</li>
-<li><b>Contar.</b> Archivos que coinciden, de todos los archivos enumerados.</li>
+<li><b>Lo que has escrito.</b> La lista cambia con cada letra.</li>
+<li><b>Files o Text.</b> El mismo recuadro busca nombres o contenido.</li>
+<li><b>La mejor coincidencia.</b> Retorno la abre.</li>
+<li><b>Letras separadas.</b> También cuentan, pero quedan más abajo.</li>
+<li><b>Recuento.</b> Los archivos que coinciden, del total de la lista.</li>
 </ol>
-<figcaption>El buscador con una palabra escrita. Las letras que coinciden están coloreadas, para que puedas ver por qué cada archivo está en la lista.</figcaption></figure>
+<figcaption>El buscador con una palabra escrita. Las letras que coinciden están en color, así que ves por qué aparece cada archivo.</figcaption></figure>
 
-<h3>Cómo bastan unas pocas letras</h3>
-<p>No es necesario escribir un nombre desde el principio, ni sin espacios. La regla es breve:</p>
-<blockquote><p>Las letras que escriba deben aparecer en la ruta en ese orden, no necesariamente una al lado de la otra: <code>fmain</code> busca <code>src/finder/main.rs</code>.</p><footer>Documentación de NyX, <cite>File finder</cite></footer></blockquote>
-<p>Muchos archivos pueden ajustarse a una regla tan vaga, por lo que lo que importa es su orden en la lista. NyX pone en primer lugar aquellas que una persona querría decir: las letras al comienzo de una palabra cuentan más que las letras en el medio, las letras que están juntas más que las dispersas, y el nombre del archivo más que las carpetas en las que se encuentra. Un archivo que abrió recientemente gana sobre otro que también encaja. Las letras mayúsculas y minúsculas se tratan por igual. Las letras acentuadas no lo son: <code>e</code> no encuentra <code>é</code>.</p>
-<p>En la práctica, escriba las primeras letras de dos o tres partes de la ruta, mire la fila superior y presione <kbd>↩</kbd>. Si la fila superior no es la misma, una letra más suele resolver el asunto.</p>
+<h3>Por qué bastan unas pocas letras</h3>
+<p>No tienes que escribir un nombre desde el principio ni sin saltos. La regla es breve:</p>
+<blockquote><p>Las letras que escribes deben aparecer en la ruta en ese orden, no necesariamente seguidas: <code>fmain</code> encuentra <code>src/finder/main.rs</code>.</p><footer>Documentación de NyX, <cite>File finder</cite></footer></blockquote>
+<p>Muchos archivos pueden cumplir una regla tan amplia, así que lo que importa es su orden en la lista. NyX pone delante los que una persona querría decir: las letras al inicio de una palabra cuentan más que las del medio, las letras seguidas más que las dispersas, y el nombre del archivo más que las carpetas en las que está. Un archivo que has abierto hace poco gana a otro que encaje más o menos igual. Las mayúsculas y las minúsculas se tratan igual. Las letras con acento, no: <code>e</code> no encuentra <code>é</code>.</p>
+<p>En la práctica, escribe las primeras letras de dos o tres partes de la ruta, mira la primera fila y pulsa <kbd>↩</kbd>. Si no es la que buscas, una letra más suele resolverlo.</p>
 
-<h2>Buscando el texto</h2>
-<p>Presione <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd> o elija <span class="ui">Text</span> en el buscador abierto. Ahora NyX mira dentro de los archivos. Cada fila de la lista es una línea en la que se encontraron sus palabras, con su número de línea a la izquierda y el nombre del archivo debajo. <kbd>↩</kbd> abre el archivo en esa misma línea.</p>
+<h2>Buscar en el texto</h2>
+<p>Pulsa <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd>, o elige <span class="ui">Text</span> en el buscador abierto. Ahora NyX mira dentro de los archivos. Cada fila de la lista es una línea en la que se han encontrado tus palabras, con su número a la izquierda y el nombre del archivo debajo. <kbd>↩</kbd> abre el archivo justo en esa línea.</p>
 
-<figure class="shot half"><img src="screenshots/search.png" alt=""><figcaption>Cada lugar donde se usa <code>clean_name</code>, en una lista. El pie dice cuántos hay y en cuántos archivos.</figcaption></figure>
+<figure class="shot half"><img src="screenshots/search.png" alt=""><figcaption>Todos los lugares donde se usa <code>clean_name</code>, en una sola lista. El pie indica cuántos son y en cuántos archivos están.</figcaption></figure>
 
-<p>La búsqueda comienza tan pronto como haya escrito dos caracteres y comienza de nuevo con cada uno más. Lo que escribe se toma como texto sin formato. Las letras mayúsculas solo importan si usa una: <code>error</code> también encuentra <code>Error</code>, pero <code>Error</code> solo se encuentra a sí mismo. Tres pequeños interruptores al lado del campo hacen que la búsqueda sea más estricta o más general: mayúsculas exactas, sólo palabras completas y patrones, que los programadores llaman expresiones regulares.</p>
-<p>Los archivos que no contienen texto, como imágenes y programas, se pasan por alto, al igual que los archivos de más de 16 MB. Una búsqueda que encuentra demasiado se detiene en 5.000 líneas y te lo indica. Entonces una palabra más larga es una mejor respuesta que una lista más larga.</p>
+<p>La búsqueda empieza en cuanto has escrito dos caracteres, y vuelve a empezar con cada uno que añades. Lo que escribes se toma como texto corriente. Las mayúsculas solo importan si usas alguna: <code>error</code> también encuentra <code>Error</code>, pero <code>Error</code> solo se encuentra a sí mismo. Tres pequeños interruptores junto al campo hacen la búsqueda más estricta o más general: mayúsculas exactas, solo palabras completas y patrones, lo que los programadores llaman expresiones regulares.</p>
+<p>Los archivos sin texto, como las imágenes, se pasan por alto, igual que los de más de 16&nbsp;MB. Una búsqueda que encuentra demasiado se detiene en 5000 líneas y te lo dice: en ese caso, escribe una palabra más larga.</p>
 
 <h2>La barra lateral</h2>
-<p>Presiona <kbd>⌘</kbd><kbd>B</kbd> o haz clic en el botón a la izquierda de tus pestañas. Los archivos del proyecto aparecen en el borde izquierdo y los paneles se mueven para hacer espacio. Un clic abre una carpeta en la lista o un archivo en una nueva pestaña. Presione las mismas teclas nuevamente y los paneles recuperarán su espacio. La imagen al comienzo del <a class="xref" href="#ch06">Capítulo 6</a> muestra la barra lateral al lado de un archivo abierto.</p>
-<p>La lista siempre pertenece al panel que tiene las claves. Si ese panel está en otro proyecto, la barra lateral muestra ese proyecto. Cuando vuelves, el primero está como lo dejaste, con las mismas carpetas abiertas.</p>
+<p>Pulsa <kbd>⌘</kbd><kbd>B</kbd>, o haz clic en el botón situado a la izquierda de tus pestañas. Los archivos del proyecto aparecen en el borde izquierdo, y los paneles se apartan para dejarles sitio. Un clic despliega una carpeta en la lista o abre un archivo en una pestaña nueva. Pulsa otra vez las mismas teclas y los paneles recuperan su espacio. La imagen del principio del <a class="xref" href="#ch06">capítulo 6</a> muestra la barra lateral junto a un archivo abierto.</p>
+<p>La lista corresponde siempre al panel activo. Si ese panel está en otro proyecto, la barra lateral muestra ese otro proyecto. Cuando vuelves, el primero está como lo dejaste, con las mismas carpetas desplegadas.</p>
 
 <figure class="diagram-fig"><div class="mock">
-<div class="mock-body"><div class="mock-side"><span class="lbl">TIENDA</span><span class="dim">docs</span><br><span class="dot amber"></span>src<br>   <span class="dot amber"></span>cart.ts<br>   <span class="dot mint"></span>coupon.ts<br><span class="dim">paquete.json</span></div>
-<div class="mock-pane mint"><span class="lbl">Tiene las claves, en la tienda del proyecto</span><span class="prompt">❯</span> npm test</div>
-<div class="mock-pane"><span class="lbl">En el blog del proyecto</span><span class="prompt">❯</span> npm run build<br><br><span class="dim">Haga clic aquí y la barra lateral mostrará el blog.</span></div></div>
-</div><figcaption>La barra lateral sigue al panel. Los puntos en este dibujo representan los colores que NyX da los nombres: un archivo modificado y la carpeta en la que se encuentra se vuelven amarillos; un archivo nuevo se vuelve verde.</figcaption></figure>
+<div class="mock-body"><div class="mock-side"><span class="lbl">SHOP</span><span class="dim">docs</span><br><span class="dot amber"></span>src<br>&nbsp;&nbsp;&nbsp;<span class="dot amber"></span>cart.ts<br>&nbsp;&nbsp;&nbsp;<span class="dot mint"></span>coupon.ts<br><span class="dim">package.json</span></div>
+<div class="mock-pane mint"><span class="lbl">Panel activo, en el proyecto shop</span><span class="prompt">❯</span> npm test</div>
+<div class="mock-pane"><span class="lbl">En el proyecto blog</span><span class="prompt">❯</span> npm run build<br><br><span class="dim">Haz clic aquí y la barra lateral mostrará blog.</span></div></div>
+</div><figcaption>La barra lateral sigue al panel. Los puntos de este dibujo representan los colores que NyX da a los nombres: un archivo modificado, y la carpeta en la que está, se vuelven amarillos; un archivo nuevo se vuelve verde.</figcaption></figure>
 
-<p>Los colores provienen de Git y responden a una pregunta común sin un comando: ¿qué he tocado desde mi última confirmación? La lista también se mantiene actualizada por sí sola. Cuando un programa crea o elimina un archivo en una carpeta abierta, el cambio se muestra después de unos dos segundos.</p>
+<p>Los colores vienen de Git y responden sin ningún comando a una pregunta frecuente: ¿qué he tocado desde mi último commit? Además, la lista se mantiene al día por sí sola. Cuando un programa crea o elimina un archivo en una carpeta desplegada, el cambio se ve al cabo de unos dos segundos.</p>
 
 <h3>Crear, renombrar y eliminar</h3>
-<p>Haga clic en un archivo o carpeta con el botón derecho del mouse para acceder a un menú que indica lo que se puede hacer con él. Allí creas un nuevo archivo o carpeta, le das un nombre, copias su ruta, lo muestras en el Finder de macOS o abres un terminal en una carpeta. Se escribe un nuevo nombre directamente en la lista y no sucede nada hasta que presiona <kbd>↩</kbd>.</p>
-<p>NyX tiene cuidado aquí, porque estos son sus archivos reales. Si se toma el nombre que escribe, NyX se niega y dice el motivo debajo del campo: nunca se escribe nada. <span class="ui">Move to Trash</span> pregunta antes de actuar, y la tecla Retorno por sí sola no lo confirma, por lo que el hábito de los dedos no puede eliminar una carpeta. Lo que eliminas va a la Papelera de tu Mac y puedes volver a colocarlo desde allí.</p>
+<p>Haz clic con el botón derecho en un archivo o una carpeta para abrir un menú con lo que se puede hacer. Ahí creas un archivo o una carpeta, cambias un nombre, copias una ruta, muestras el elemento en el Finder de macOS o abres una terminal en una carpeta. El nombre nuevo se escribe directamente en la lista, y no ocurre nada hasta que pulsas <kbd>↩</kbd>.</p>
+<p>NyX va con cuidado en este punto, porque son tus archivos de verdad. Si el nombre que escribes ya existe, NyX lo rechaza y explica el motivo debajo del campo: nunca se sobrescribe nada. <span class="ui">Move to Trash</span> (trasladar a la Papelera) pregunta antes de actuar, y la tecla Retorno por sí sola no lo confirma, de modo que un gesto automático no puede eliminar una carpeta. Lo que eliminas va a la Papelera de tu Mac, y desde allí puedes recuperarlo.</p>
 
-<aside class="important"><p class="callout-title">Importante</p><p>Si cambia el nombre de un archivo que está abierto en el editor, cierre su pestaña y abra el archivo nuevamente. El editor abierto no conoce el nuevo nombre y continúa guardando con el anterior.</p></aside>
+<aside class="important"><p class="callout-title">Importante</p><p>Si renombras un archivo que está abierto en el editor, cierra su pestaña y abre el archivo de nuevo. El editor abierto no conoce el nombre nuevo y sigue guardando con el antiguo.</p></aside>
 
 <p class="sources"><b>Fuentes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/finder.md"><code>docs/finder.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/sidebar.md"><code>docs/sidebar.md</code></a></p>
 </section>

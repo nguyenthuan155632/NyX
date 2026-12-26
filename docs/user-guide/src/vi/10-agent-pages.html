@@ -1,28 +1,28 @@
 <section class="chapter">
-<h1>Điều khiển trang web bằng trợ lý lập trình</h1>
-<p class="lede">Một chương trình trong terminal của bạn có thể mở một trang web bên cạnh nó, đọc và sử dụng nó trong khi bạn xem. Chương này giải thích cách nó thực hiện điều đó, nó phải hỏi bạn những gì và cách bạn lấy trang từ đó.</p>
+<h1>Trang web do agent điều khiển</h1>
+<p class="lede">Một chương trình trong terminal có thể mở trang web ở bên cạnh, đọc và sử dụng trang đó trong khi bạn quan sát. Chương này giải thích chương trình làm việc đó ra sao, phải hỏi bạn những gì, và bạn giành lấy trang bằng cách nào.</p>
 
 <div class="glance"><p class="glance-title">Trong chương này</p>
-<ul><li>Cách nhân viên đọc một trang và hành động trên trang đó</li><li>Cách bạn biết ai đang điều khiển và việc gì đã được thực hiện</li><li>Những câu hỏi mà NyX đặt ra trước một bước quan trọng</li><li>Nhận và giao lại trang</li><li>Tại sao các trang trong Chrome lại khác</li></ul></div>
+<ul><li>Agent đọc một trang và thao tác trên đó như thế nào</li><li>Cách nhận ra ai đang điều khiển và những gì đã được làm</li><li>Những câu hỏi NyX đặt ra trước một bước quan trọng</li><li>Tiếp quản trang và trao lại</li><li>Vì sao trang Chrome khác biệt</li></ul></div>
 
-<h2>Cách trợ lý tương tác với trang</h2>
-<p><span class="term">trợ lý lập trình</span> là một chương trình như Claude Code hoặc Codex hoạt động trong một terminal thực hiện nhiệm vụ mà bạn giao cho nó. Một số nhiệm vụ cần có trang web: tìm kiếm nội dung nào đó, thử trang web đang thay đổi, điền vào biểu mẫu. NyX đưa ra một lệnh cho chương trình như vậy, <code>nyx web</code>. Với nó, trợ lý sẽ mở một trang ở bên phải terminal của chính nó. Bạn nhìn thấy cùng một trang, tại cùng một thời điểm và các phím trên bàn phím của bạn vẫn ở trong terminal.</p>
-<p>Người đại diện không xem trang như bạn. NyX cung cấp cho nó trang dưới dạng văn bản. Trong văn bản đó, mọi thứ có thể được sử dụng, chẳng hạn như liên kết, nút hoặc trường, đều có tên ngắn trong ngoặc: <code>[e14 Sign in]</code>. Tên này được gọi là <span class="term">tài liệu tham khảo</span>. Để nhấn nút, nhân viên nói <code>click e14</code>. Bạn và người đại diện sử dụng cùng tên vì NyX cũng cho bạn xem chúng.</p>
+<h2>Agent dùng một trang như thế nào</h2>
+<p><span class="term">Agent lập trình</span> là chương trình như Claude Code hay Codex, làm trong terminal công việc bạn giao. Có những việc cần đến trang web: tra cứu một điều, thử website mà nó đang sửa, điền một biểu mẫu. NyX cho chương trình như vậy một lệnh duy nhất để làm việc này, <code>nyx web</code>. Với lệnh đó, agent mở một trang ở bên phải terminal của nó. Bạn thấy cùng trang ấy, cùng lúc, còn bàn phím của bạn vẫn thuộc về terminal.</p>
+<p>Agent không nhìn trang như bạn. NyX đưa trang cho agent dưới dạng văn bản. Trong đó, mọi thứ dùng được, như liên kết, nút bấm hay ô nhập, đều có một tên ngắn trong ngoặc vuông: <code>[e14 Sign in]</code>. Tên này gọi là <span class="term">tham chiếu</span> (reference). Để bấm nút, agent gõ <code>click e14</code>. Bạn và agent dùng cùng những cái tên, vì NyX cũng cho bạn thấy chúng.</p>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>Mở</b>Trang này xuất hiện bên cạnh terminal của trợ lý.</li>
-<li><span class="step">2</span><b>Đọc</b>NyX cung cấp trang này dưới dạng văn bản, kèm theo tham chiếu cho từng nội dung.</li>
-<li><span class="step">3</span><b>Hành động</b>Trợ lý nhấp, nhập hoặc nhấn một phím. NyX có thể hỏi bạn trước.</li>
-<li><span class="step">4</span><b>Đợi</b>NyX trả lời khi trang đã hoàn thành những gì bước bắt đầu.</li>
+<li><span class="step">1</span><b>Mở</b>Trang xuất hiện cạnh terminal của agent.</li>
+<li><span class="step">2</span><b>Đọc</b>NyX đưa trang dưới dạng văn bản, mỗi thứ một tham chiếu.</li>
+<li><span class="step">3</span><b>Thao tác</b>Agent bấm, gõ hoặc nhấn phím. NyX có thể hỏi bạn trước.</li>
+<li><span class="step">4</span><b>Chờ</b>NyX trả lời khi trang đã làm xong điều mà bước đó khởi động.</li>
 </ol></div>
-<figcaption>Một vòng làm việc. Sau đó, trợ lý sẽ đọc lại, chỉ những gì đã thay đổi nếu nó thích và tiếp tục.</figcaption></figure>
+<figcaption>Một vòng làm việc. Sau đó agent đọc lại, có thể chỉ đọc phần đã thay đổi, rồi đi tiếp.</figcaption></figure>
 
-<p>Trước khi nhấp chuột tiếp đất, NyX đợi tối đa hai giây cho đến khi một người có thể làm điều tương tự: nút ở chế độ xem, không bị che, không bị tắt và đứng yên. Nếu một tham chiếu có ý nghĩa khác kể từ khi trợ lý đọc trang thì không có gì được nhấp vào và trợ lý được yêu cầu đọc lại.</p>
+<p>Trước khi một cú bấm có hiệu lực, NyX chờ tối đa hai giây cho đến khi một người cũng bấm được: nút nằm trong tầm nhìn, không bị che, không bị vô hiệu và đứng yên. Nếu từ lúc agent đọc trang, một tham chiếu đã chuyển sang chỉ thứ khác, NyX không bấm gì cả và bảo agent đọc lại.</p>
 
 <h3>Một ví dụ ngắn</h3>
-<p>Tại đây, trợ lý đăng nhập vào cửa hàng trên máy Mac này. Những dòng màu xanh là câu trả lời của NyX.</p>
-<pre><span class="c"># read the main part of the page</span>
+<p>Trong ví dụ này, agent đăng nhập vào một trang bán hàng chạy trên chính máy Mac này. Các dòng màu xanh là câu trả lời của NyX.</p>
+<pre><span class="c"># đọc phần chính của trang</span>
 nyx web read --main
 <span class="o">ok  1 form, text 1
 # Sign in
@@ -31,74 +31,76 @@ User
 Password
 [e13 field Password]
 [e14 Sign in]</span>
-<span class="c"># type into the field called e12</span>
+<span class="c"># gõ vào ô có tên e12</span>
 nyx web type e12 ada
 <span class="o">ok</span>
-<span class="c"># a password field: NyX asks you before anything is typed</span>
+<span class="c"># ô mật khẩu: NyX hỏi bạn trước khi gõ bất cứ gì</span>
 nyx web type e13 ada-code
 <span class="o">needs-permission p1  type into a password field</span></pre>
-<p>Đến dòng cuối cùng, nhân viên phải dừng lại. Hình ảnh bên dưới thể hiện những gì bạn nhìn thấy tại thời điểm đó.</p>
+<p>Ở dòng cuối cùng, agent phải dừng lại. Hình dưới đây là những gì bạn thấy vào lúc đó.</p>
 
 <figure class="shot"><div class="shot-wrap"><img src="screenshots/web-agent.png" alt="">
 <span class="pin" style="left:36.4%;top:57.1%">1</span><span class="pin" style="left:28.2%;top:9.4%">2</span><span class="pin" style="left:78.4%;top:18.7%">3</span><span class="pin" style="left:79.5%;top:25.6%">4</span><span class="pin" style="left:62.5%;top:70.1%">5</span><span class="pin" style="left:79.5%;top:78.9%">6</span></div>
-<ol class="legend"><li><b>Lệnh.</b> Nhân viên muốn nhập vào <code>e13</code>.</li><li><b>Tab này.</b> Nó cho biết rằng tab này cần bạn.</li><li><b>Thanh.</b> Ai đang điều khiển, bước cuối cùng và bước tiếp theo.</li><li><b>Câu hỏi.</b> Điều gì sẽ được thực hiện và trên trang web nào.</li><li><b>Dấu hiệu.</b> Trường đó là về, được nêu trên trang.</li><li><b>Các bước cuối cùng.</b> Với thời gian và cách mỗi bước kết thúc.</li></ol>
-<figcaption>NyX hỏi trước khi nhân viên nhập vào trường mật khẩu. Bạn thấy nó sẽ gõ bao nhiêu ký tự và ở đâu, nhưng không thấy các ký tự.</figcaption></figure>
+<ol class="legend"><li><b>Lệnh.</b> Agent muốn gõ vào <code>e13</code>.</li><li><b>Tab.</b> Cho biết tab này đang cần bạn.</li><li><b>Thanh điều khiển.</b> Ai đang điều khiển, bước vừa rồi và bước tiếp theo.</li><li><b>Câu hỏi.</b> Điều gì sẽ được làm, và trên website nào.</li><li><b>Dấu.</b> Ô được nói đến, có viền ngay trên trang.</li><li><b>Các bước gần nhất.</b> Kèm giờ và kết quả của từng bước.</li></ol>
+<figcaption>NyX hỏi trước khi agent gõ vào ô mật khẩu. Bạn thấy agent sẽ gõ bao nhiêu ký tự và gõ vào đâu, nhưng không thấy các ký tự đó.</figcaption></figure>
 
-<h2>Nhận biết bên đang điều khiển</h2>
-<p>Một trang được điều khiển bởi một trong số các bạn tại một thời điểm. Đường viền của khung cho bạn biết ai là người và tab cũng cho biết điều đó, vì vậy bạn cũng biết điều đó khi làm việc ở nơi khác.</p>
+<h2>Ai đang điều khiển</h2>
+<p>Mỗi lúc chỉ có một bên điều khiển trang, bạn hoặc agent. Viền của khung cho bạn biết đó là ai, và tab cũng vậy, nên bạn vẫn biết khi đang làm việc ở chỗ khác.</p>
 
 <figure class="diagram-fig"><div class="mock">
 <div class="mock-body">
-<div class="mock-pane violet"><span class="lbl">Màu tím: trợ lý điều khiển</span><span class="dim">Thanh đặt tên cho chương trình, bước cuối cùng và hoạt động hiện tại của chương trình. Tab hiển thị tên chương trình.</span></div>
-<div class="mock-pane amber"><span class="lbl">Màu cam: nó đang đợi bạn</span><span class="dim">Một câu hỏi đang mở và nhân viên hỗ trợ không thể làm gì khác trên trang. Tab có nội dung “Cần bạn”.</span></div>
-<div class="mock-pane mint"><span class="lbl">Mint: bạn điều khiển</span><span class="dim">Trang này là của bạn. Người đại diện được thông báo rằng bạn đã tiếp quản. Tab có nội dung “Bạn”.</span></div></div>
-</div><figcaption>Ba màu của một khung web và nội dung của từng tab.</figcaption></figure>
+<div class="mock-pane violet"><span class="lbl">Tím: agent điều khiển</span><span class="dim">Thanh điều khiển nêu tên chương trình, bước vừa làm và việc đang làm. Tab hiển thị tên chương trình.</span></div>
+<div class="mock-pane amber"><span class="lbl">Cam: đang chờ bạn</span><span class="dim">Có một câu hỏi đang mở, và agent không làm được gì khác trên trang. Tab ghi “Needs you” (cần bạn).</span></div>
+<div class="mock-pane mint"><span class="lbl">Bạc hà: bạn điều khiển</span><span class="dim">Trang thuộc về bạn. Agent được báo là bạn đã tiếp quản. Tab ghi “You” (bạn).</span></div></div>
+</div><figcaption>Ba màu của khung web, và những gì tab hiển thị với từng màu.</figcaption></figure>
 
-<p>Những gì trợ lý nhấp chuột sẽ được hiển thị trên trang trong giây lát và được gắn nhãn, như trong <code>Click e14</code>. Nó cũng có thể trỏ đến nội dung nào đó cho bạn, chẳng hạn như nơi đăng nhập, bằng mũi tên và các từ bắt đầu bằng “Trợ lý:”. Những dấu hiệu này chỉ mang tính tiện lợi. Chúng được vẽ trên trang và một trang có thể vẽ thứ gì đó trông giống nhau.</p>
+<p>Thứ mà agent bấm vào được viền lại trên trang trong chốc lát kèm nhãn, chẳng hạn <code>Click e14</code>. Agent cũng có thể chỉ cho bạn một chỗ, như nơi cần đăng nhập, bằng mũi tên và dòng chữ bắt đầu bằng “Agent:”. Những dấu này chỉ để tiện theo dõi. Chúng được vẽ trên trang, và một trang cũng có thể tự vẽ ra thứ trông giống hệt.</p>
 
-<blockquote class="principle"><p>Các thanh NyX, bên trên và bên dưới trang, là những gì đáng tin cậy vì không trang nào có thể vẽ ở đó.</p><footer>Tài liệu NyX, <cite>Browser</cite></footer></blockquote>
+<blockquote class="principle"><p>Các thanh của NyX, ở trên và ở dưới trang, mới là thứ đáng tin, vì không trang nào vẽ được lên đó.</p><footer>Tài liệu NyX, <cite>Browser</cite></footer></blockquote>
 
-<h2>Các thao tác cần xác nhận</h2>
-<p>Một số bước tiếp cận xa hơn trang: chúng gửi thứ gì đó đi hoặc mang thứ gì đó vào. Trong trang WebKit, nhân viên không thể thực hiện những việc này một mình. NyX lùi lại một bước và cho bạn thấy điều gì sẽ xảy ra.</p>
+<h2>Những gì agent phải hỏi bạn</h2>
+<p>Có những bước vượt ra ngoài phạm vi của trang: chúng gửi một thứ đi hoặc mang một thứ về. Trên trang WebKit, agent không thể tự mình làm những bước này. NyX giữ bước đó lại và cho bạn thấy điều gì sẽ xảy ra.</p>
 
-<table><thead><tr><th>Người đại diện muốn</th><th>Câu hỏi cho bạn biết</th></tr></thead><tbody>
-<tr><td>Mở một trang web mới</td><td>Toàn bộ địa chỉ và liên kết theo sau</td></tr>
-<tr><td>Gửi biểu mẫu</td><td>Nơi biểu mẫu được gửi và mọi trường có giá trị của nó, cả các trường ẩn. Mật khẩu được đặt tên, không bao giờ hiển thị</td></tr>
-<tr><td>Nhập vào trường mật khẩu</td><td>Có bao nhiêu ký tự, vào trường nào, trên trang web nào</td></tr>
-<tr><td>Tải xuống tệp</td><td>Tên tệp và trang web chứa tệp đó</td></tr>
-<tr><td>Cung cấp cho trang một tệp</td><td>Toàn bộ đường dẫn của tệp và trang web nhận được nó</td></tr>
+<table><thead><tr><th>Bước</th><th>Câu hỏi cho bạn thấy</th></tr></thead><tbody>
+<tr><td>Mở một website mới</td><td>Toàn bộ địa chỉ, và liên kết dẫn đến đó</td></tr>
+<tr><td>Gửi biểu mẫu</td><td>Biểu mẫu được gửi đi đâu, và từng ô kèm giá trị, kể cả ô ẩn. Mật khẩu chỉ được nêu tên, không bao giờ hiện ra</td></tr>
+<tr><td>Gõ vào ô mật khẩu</td><td>Bao nhiêu ký tự, vào ô nào, trên website nào</td></tr>
+<tr><td>Tải tệp xuống</td><td>Tên tệp và website cung cấp tệp</td></tr>
+<tr><td>Đưa tệp cho trang</td><td>Đường dẫn đầy đủ của tệp, và website nhận tệp</td></tr>
 </tbody></table>
-<p><span class="ui">Don’t allow</span> bỏ bước và thông báo cho người đại diện. <span class="ui">Allow once</span> cho phép tiếp tục một bước này. Đối với một trang web mới, có câu trả lời thứ ba, <span class="ui">Always allow this site</span>, câu trả lời này giữ nguyên cho đến khi NyX thoát. Các biểu mẫu, mật khẩu và tập tin luôn được hỏi. Câu hỏi vẫn còn cho đến khi bạn trả lời hoặc tiếp tục.</p>
-<p>Đọc địa chỉ trước khi bạn cho phép. Phần sau <code>?</code> có thể mang văn bản từ trang hoặc từ terminal đến trang đó.</p>
 
-<aside class="important"><p class="callout-title">Nội dung không được hỏi</p><p>Một trang mà trợ lý mở ra có thông tin đăng nhập của bạn. Trang web đầu tiên nó mở không được hỏi về, cũng như các trang trên máy Mac này. Việc đọc một trang không bao giờ được yêu cầu và một cú nhấp chuột cũng không thực hiện được những việc trong bảng. Trên trang web mà bạn đăng nhập, nhân viên có thể đọc những gì bạn có thể đọc. Hãy để các nhân viên làm việc ở nơi có thể chấp nhận được hoặc cung cấp cho họ thông tin đăng nhập của riêng họ bằng <code>agent_profile = "separate"</code> trong tệp cấu hình.</p></aside>
+<p><span class="ui">Don’t allow</span> bỏ bước đó và báo cho agent. <span class="ui">Allow once</span> cho riêng bước này đi tiếp. Với website mới còn có câu trả lời thứ ba, <span class="ui">Always allow this site</span>, có hiệu lực cho đến khi thoát NyX. Với biểu mẫu, mật khẩu và tệp thì lần nào NyX cũng hỏi. Câu hỏi nằm đó cho đến khi bạn trả lời hoặc tiếp quản trang.</p>
+<p>Hãy đọc kỹ địa chỉ trước khi cho phép. Phần nằm sau dấu <code>?</code> có thể mang nội dung từ trang hoặc từ terminal đến website đó.</p>
 
-<h2>Tiếp quản và bàn giao</h2>
-<p>Bạn có thể có trang này bất kỳ lúc nào. <span class="ui">Take over</span> hoặc <kbd>⌘</kbd><kbd>.</kbd>, dừng trợ lý ngay lập tức. Một lệnh chưa đến trang sẽ bị loại bỏ và một câu hỏi mở sẽ đi kèm với nó. Một nhấp chuột đang được tiến hành có thể đã được thực hiện hoặc chưa được thực hiện và trợ lý được thông báo như vậy. Từ đó trở đi mỗi lệnh của nó đều được trả lời bằng từ <code>paused</code>.</p>
-<p><span class="ui">Hand back</span> trả về trang. Nhân viên hỗ trợ sẽ tìm hiểu những trường bạn đã chỉnh sửa và thanh sẽ hiển thị trước cho bạn những gì nó sẽ được thông báo. Đây là cách đăng nhập mà bạn muốn tự mình thực hiện.</p>
+<aside class="important"><p class="callout-title">Những gì không được hỏi</p><p>Trang do agent mở dùng các đăng nhập của bạn. NyX không hỏi về website đầu tiên mà agent mở, cũng không hỏi về các trang trên máy Mac này. Việc đọc trang không bao giờ được hỏi, và một cú bấm không thuộc các bước trong bảng trên cũng vậy. Trên website bạn đang đăng nhập, agent đọc được những gì bạn đọc được. Hãy để agent làm việc ở những nơi mà điều đó chấp nhận được, hoặc cho agent đăng nhập riêng bằng <code>agent_profile = "separate"</code> trong tệp cấu hình.</p></aside>
 
-<div class="example"><p class="example-title">Hãy thử: bạn tự đăng nhập rồi để nhân viên tiếp tục</p>
-<ol class="steps"><li>Yêu cầu trợ lý mở trang web của bạn bằng <code>nyx web</code>. Trang này xuất hiện với đường viền màu tím.</li><li>Nhấp vào <span class="ui">Take over</span>. Đường viền trở nên hoàn hảo.</li><li>Đăng nhập như bạn vẫn thường làm. Không ai hỏi bạn bất cứ điều gì khi bạn đang điều khiển.</li><li>Nhấp vào <span class="ui">Hand back</span>. Đường viền lại có màu tím và trợ lý tiếp tục từ trang bạn đã rời đi.</li></ol></div>
+<h2>Tiếp quản và trao lại</h2>
+<p>Bạn có thể lấy trang bất cứ lúc nào. <span class="ui">Take over</span> (tiếp quản), hoặc <kbd>⌘</kbd><kbd>.</kbd>, dừng agent ngay lập tức. Lệnh nào chưa đến được trang thì bị bỏ, và câu hỏi đang mở cũng mất theo. Một cú bấm đang diễn ra có thể đã hoặc chưa được thực hiện, và agent được báo như vậy. Từ lúc đó, mỗi lệnh của agent đều nhận câu trả lời <code>paused</code>.</p>
+<p><span class="ui">Hand back</span> (trao lại) trả trang cho agent. Agent được biết bạn đã sửa những ô nào, và thanh điều khiển cho bạn xem trước agent sẽ được báo gì. Đây là cách để bạn tự mình đăng nhập khi muốn.</p>
 
-<h2>Điều khiển trang Chrome</h2>
-<p>Một trang có thể được vẽ bằng Google Chrome thay vì WebKit (<a class="xref" href="#ch09">Chương 9</a>). Nhân viên hỗ trợ sẽ nhận được trang như vậy khi yêu cầu Chrome hoặc khi bạn đặt Chrome làm công cụ cho nhân viên hỗ trợ. Đối với bạn có một sự khác biệt lớn.</p>
+<div class="example"><p class="example-title">Hãy thử: tự đăng nhập rồi để agent làm tiếp</p>
+<ol class="steps"><li>Nhờ agent mở website của bạn bằng <code>nyx web</code>. Trang xuất hiện với viền tím.</li><li>Bấm <span class="ui">Take over</span>. Viền chuyển sang màu bạc hà.</li><li>Đăng nhập như bạn vẫn làm. NyX không hỏi về biểu mẫu và mật khẩu của chính bạn.</li><li>Bấm <span class="ui">Hand back</span>. Viền trở lại màu tím, và agent làm tiếp từ trang bạn để lại.</li></ol></div>
 
-<aside class="warning"><p class="callout-title">Cảnh báo</p><p>“Trong trang Chrome, nhân viên sẽ mở bất kỳ trang web nào, gửi biểu mẫu, nhập mật khẩu, tải tệp xuống và cung cấp tệp cho một trang mà không cần dấu nhắc.” Thanh bên dưới địa chỉ cho biết như vậy khi nó điều khiển. (Tài liệu NyX, Trình duyệt)</p></aside>
+<h2>Trang Chrome: không có câu hỏi nào</h2>
+<p>Trang có thể được vẽ bằng Google Chrome thay vì WebKit (<a class="xref" href="#ch09">Chương 9</a>). Agent nhận được trang như vậy khi nó yêu cầu Chrome, hoặc khi bạn đã chọn Chrome làm engine cho agent. Với bạn, có một điểm khác biệt lớn.</p>
+
+<aside class="warning"><p class="callout-title">Cảnh báo</p><p>“Trong trang Chrome, agent mở bất kỳ website nào, gửi biểu mẫu, gõ mật khẩu, tải tệp xuống và đưa tệp cho trang mà không có câu hỏi nào.” Tài liệu của NyX viết như vậy, và điều này cần được hiểu đúng từng chữ. Thanh bên dưới địa chỉ cũng nói rõ như thế trong lúc agent điều khiển.</p></aside>
 
 <div class="cards">
-<div class="card mint"><p class="card-title">Trong trang WebKit</p><p>Mọi câu hỏi vẫn giữ nguyên, bất kể công cụ nào được đặt cho tổng đài viên.</p><p>Nhân viên hỗ trợ có thông tin đăng nhập WebKit của bạn hoặc thông tin đăng nhập của chính họ nếu bạn đặt thông tin đó.</p><p>Camera, micrô và vị trí đều được hỏi về.</p></div>
-<div class="card red"><p class="card-title">Trong trang Chrome</p><p>Không có yêu cầu nào. <b>Tiếp quản</b> và <b>Trao lại</b> hoạt động như mọi khi.</p><p>Bạn và tất cả nhân viên chia sẻ một hồ sơ trên Chrome với tất cả thông tin đăng nhập của hồ sơ đó.</p><p>Camera, micrô và vị trí cũng bị từ chối đối với bạn.</p></div>
+<div class="card mint"><p class="card-title">Trên trang WebKit</p><p>Mọi câu hỏi vẫn còn, dù bạn chọn engine nào cho agent.</p><p>Agent dùng các đăng nhập WebKit của bạn, hoặc đăng nhập riêng nếu bạn đặt như vậy.</p><p>Camera, micrô và vị trí được hỏi trước.</p></div>
+<div class="card red"><p class="card-title">Trên trang Chrome</p><p>Không hỏi gì. <b>Take over</b> và <b>Hand back</b> vẫn hoạt động như thường.</p><p>Bạn và mọi agent dùng chung một hồ sơ Chrome, với tất cả đăng nhập trong đó.</p><p>Camera, micrô và vị trí bị từ chối, kể cả với bạn.</p></div>
 </div>
-<p>Một số giới hạn được áp dụng trong Chrome mà không cần thắc mắc. Chỉ những gì lệnh riêng của trợ lý gây ra mới được tính: tải xuống mà trang tự khởi động sẽ bị từ chối. Một trang chỉ nhận được các tập tin mà trợ lý đặt tên. Không có nội dung nào trong thư mục Tải xuống của bạn bị ghi đè và chỉ các địa chỉ web mới được mở.</p>
-<p>Hồ sơ này là của riêng NyX. Nó không bao giờ là Chrome mà bạn sử dụng hàng ngày và không có gì được sao chép từ đó. Cookie của nó không được lập trình bằng chuỗi khóa của bạn, vì vậy bất kỳ chương trình nào bạn chạy đều có thể đọc chúng. Vì lý do này, tài liệu đưa ra một quy tắc rõ ràng.</p>
 
-<blockquote class="principle"><p>Không đăng nhập vào đó bằng các tài khoản có giá trị, chẳng hạn như thư hoặc ngân hàng của bạn.</p><footer>Tài liệu NyX, <cite>Browser</cite></footer></blockquote>
+<p>Trên Chrome vẫn có vài giới hạn mà không cần hỏi. Chỉ những gì do chính lệnh của agent gây ra mới được tính: trang tự ý bắt đầu tải xuống thì bị từ chối. Trang chỉ nhận được những tệp mà agent nêu tên. Không có gì trong thư mục Downloads bị ghi đè, và chỉ địa chỉ web mới mở được.</p>
+<p>Hồ sơ này là của riêng NyX. Đó không bao giờ là hồ sơ của Chrome bạn dùng hằng ngày, và không có gì được chép từ đó sang. Cookie trong hồ sơ này không được mã hoá bằng keychain của bạn, nên bất kỳ chương trình nào bạn chạy cũng đọc được. Vì lý do đó, tài liệu nêu một quy tắc đơn giản.</p>
 
-<h2>Đọc nội dung có chọn lọc</h2>
-<p>Người đại diện trả tiền cho tất cả những gì họ đọc và một bức ảnh có giá cao hơn nhiều so với văn bản. Vì vậy, <code>nyx web</code> cho phép nó yêu cầu ít hơn toàn bộ trang: các dòng xung quanh một từ, chỉ nội dung chính hoặc chỉ những gì đã thay đổi kể từ lần cuối nó nhìn. Nếu các từ chỉ tồn tại trong một bức ảnh, NyX có thể nhận ra chúng và điều đó xảy ra trên máy Mac này. Trong so sánh của riêng NyX, việc tìm kiếm một sự thật trong một trang dài phải mất 16 lần xem ảnh chụp màn hình hoặc một lệnh đưa ra một vài dòng văn bản. Điều ngược lại cũng đúng: khi một trang vẽ các từ trong một bức tranh thì ảnh chụp màn hình cần ít bước hơn.</p>
-<p><b>Hàng loạt.</b> Một trợ lý có thể gửi tối đa 20 bước trong một lệnh. Chúng chạy lần lượt và mỗi cái đều tuân theo các quy tắc giống nhau như một quy tắc duy nhất. Lô kết thúc ở bước đầu tiên không thành công hoặc cần câu trả lời của bạn. Các bước sau đó không tự chạy sau đó.</p>
-<p><b>Các luồng đã lưu.</b> Các bước đã hoạt động có thể được giữ dưới tên và chạy lại bằng một lệnh, chẳng hạn như tìm kiếm cần thiết hàng ngày. Một quy trình sẽ lưu giữ các bước và nội dung cho biết từng nút này với các nút khác chứ không phải nội dung được nhập. Nó cũng không có quyền, vì vậy trong trang WebKit, mỗi lần bạn đều được hỏi những câu hỏi giống nhau. Nếu không có nút nào hoặc có hai lần thì quy trình sẽ dừng và không đoán được gì.</p>
-<p><b>Kỹ năng.</b> Trợ lý phải biết rằng lệnh tồn tại. NyX đi kèm với <span class="term">các kỹ năng</span>, các thư mục hướng dẫn đơn giản hướng dẫn Claude Code, Codex và Cursor cách sử dụng nó. Bạn liên kết một thư mục với nơi trợ lý của bạn tìm kiếm các kỹ năng. Một kỹ năng dạy <code>nyx web</code>. Một người khác yêu cầu người đại diện lưu giữ hướng dẫn về trang web của bạn và sửa nó sau mỗi lần chạy. Trang <code>skills/README.md</code> hướng dẫn cách cài đặt chúng.</p>
+<blockquote class="principle"><p>Đừng đăng nhập ở đó bằng những tài khoản có giá trị, như email hay ngân hàng của bạn.</p><footer>Tài liệu NyX, <cite>Browser</cite></footer></blockquote>
+
+<h2>Đọc ít hơn, học được nhiều hơn</h2>
+<p>Mọi thứ agent đọc đều tốn chi phí, và một tấm hình tốn hơn văn bản rất nhiều. Vì vậy <code>nyx web</code> cho agent xin ít hơn cả một trang: vài dòng quanh một từ, riêng phần nội dung chính, hoặc chỉ những gì thay đổi kể từ lần xem trước. Nếu chữ chỉ có trong hình, NyX nhận dạng được, và việc đó diễn ra ngay trên máy Mac này. Trong phép so sánh của chính NyX, do script thực hiện mà không có mô hình nào, để tìm một dữ kiện trong một trang dài cần xem 16 ảnh chụp màn hình, hoặc chỉ một lệnh trả về vài dòng chữ. Cũng có trường hợp ngược lại: khi trang vẽ chữ của mình thành hình, dùng ảnh chụp màn hình lại cần ít bước hơn.</p>
+<p><b>Lô lệnh (batch).</b> Agent có thể gửi tới 20 bước trong một lệnh. Các bước chạy lần lượt, và mỗi bước chịu cùng những quy tắc như khi gửi riêng. Lô lệnh kết thúc ở bước đầu tiên thất bại hoặc cần bạn trả lời. Các bước còn lại không tự chạy tiếp về sau.</p>
+<p><b>Luồng đã lưu (flow).</b> Những bước đã chạy tốt có thể được lưu dưới một cái tên rồi chạy lại bằng một lệnh, chẳng hạn một lần tìm kiếm ngày nào cũng cần. Luồng giữ các bước và những gì phân biệt nút này với nút khác, nhưng không giữ nội dung đã gõ. Luồng cũng không mang theo quyền nào, nên trên trang WebKit lần nào bạn cũng được hỏi các câu như cũ. Nếu một nút không có ở đó, hoặc có đến hai nút giống nhau, luồng dừng lại và không đoán mò.</p>
+<p><b>Skill.</b> Agent phải biết là có lệnh này. Thư mục mã nguồn của NyX chứa các <span class="term">skill</span>: những thư mục hướng dẫn bằng lời thường, dạy Claude Code, Codex và Cursor cách dùng lệnh. Bạn tạo liên kết đến một skill trong nơi mà agent của bạn tìm skill. Có một skill dạy <code>nyx web</code>. Một skill khác giúp agent ghi lại hướng dẫn về website của bạn và chỉnh sửa hướng dẫn đó sau mỗi lần chạy. Trang <code>skills/README.md</code> cho biết cách cài đặt.</p>
 
 <p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-benchmark.md"><code>docs/browser-benchmark.md</code></a>, <code>skills/README.md</code></p>
 </section>

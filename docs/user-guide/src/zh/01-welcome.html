@@ -1,67 +1,65 @@
 <section class="chapter">
 <h1>认识 NyX</h1>
-<p class="lede">NyX 是 Mac 的终端，还可以保存您的文件、Git 存储库、网页和编码代理。本章向您展示了这个窗口及其背后的想法。</p>
+<p class="lede">NyX 是一款 Mac 终端，同时也容纳了你的文件、Git 仓库、网页和编程智能体。本章带你认识它的窗口，以及背后的设计思路。</p>
 
 <div class="glance"><p class="glance-title">本章内容</p>
-<ul><li>为什么一个窗口可以容纳这么多东西</li><li>窗口浏览</li><li>是什么让 NyX 变得快速</li><li>它是为谁服务的，以及它不做什么</li></ul></div>
+<ul><li>为什么要把这么多东西放进一个窗口</li><li>窗口导览</li><li>NyX 有多快，适合哪些人</li></ul></div>
 
-<h2>一个窗口完成整个工作</h2>
-<p>终端是一个窗口，您可以在其中键入命令并阅读它们打印的内容。里面几乎没有任务。您运行测试，打开失败的文件，查看自昨天以来发生的更改，阅读一页文档，然后返回再次运行测试。通常，每个步骤都是另一个应用程序，并且必须再次告知每个应用程序您正在处理哪个项目。</p>
-<p>NyX 将这些步骤保存在一个窗口中。航站楼位于中心。其周围是文件查找器、项目文件列表、文本编辑器、文档和图片预览、Git 面板和 Web 浏览器。它们都从同一个地方开始：终端正在运行的文件夹。转到终端中的另一个项目，查找器、文件列表和 Git 面板就会随之而来。</p>
+<h2>一个窗口，完成整件工作</h2>
+<p>终端是一个输入命令、查看输出的窗口。但很少有工作能只在终端里做完。你运行测试，打开出错的文件，看看从昨天到现在改了什么，查一页文档，然后回来重新运行测试。通常，每一步都要换一个应用，而每个应用都得重新知道你正在做哪个项目。</p>
+<p>NyX 把这些步骤放在同一个窗口里。终端始终是中心，周围是文件查找器、项目文件列表、文本编辑器、文档和图片预览、Git 面板以及网页浏览器。文件查找器、文件列表和 Git 面板都以终端为准：终端在哪个文件夹中工作，它们就显示哪个文件夹。你在终端里转到另一个项目，它们也会跟着过去。</p>
 
 <figure class="diagram-fig"><div class="mock">
 <div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">shop</span><span class="mock-chip">cart.ts</span><span class="mock-grow"></span><span class="mock-chip">Web</span><span class="mock-chip">Git</span><span class="mock-chip">History</span><span class="mock-chip">Files</span></div>
-<div class="mock-body"><div class="mock-side"><span class="lbl">您的文件</span><span class="dim">docs/<br>src/<br>tests/<br>package.json</span></div>
-<div class="mock-pane mint"><span class="lbl">您的终端</span><span class="prompt">❯</span> npm test<br><span class="dim">12 项通过，1 项失败</span><br><span class="prompt">❯</span></div>
-<div class="mock-pane violet"><span class="lbl">网页</span><span class="dim">您正在构建的商店，在运行它的终端旁边打开</span></div></div>
-<div class="mock-status"><span>main ±2</span><span class="dim">2 个窗格</span><span class="mock-grow"></span><span class="dim">语音自动</span></div>
-</div><figcaption>一张图中的 NyX 理念：终端周围的一切都属于终端所在的项目。</figcaption></figure>
+<div class="mock-body" style="min-height:20mm"><div class="mock-side"><span class="lbl">你的文件</span><span class="dim">docs/<br>src/<br>tests/</span></div>
+<div class="mock-pane mint"><span class="lbl">你的终端</span><span class="prompt">❯</span> npm test<br><span class="dim">12 passed, 1 failed</span><br><span class="prompt">❯</span></div>
+<div class="mock-pane violet"><span class="lbl">网页</span><span class="dim">你正在开发的商店网站，就在运行它的终端旁边</span></div></div>
+<div class="mock-status"><span>main ±2</span><span class="dim">2 panes</span><span class="mock-grow"></span><span class="dim">Voice Auto</span></div>
+</div><figcaption>一张图看懂 NyX 的思路：项目的文件、网页和工具，都围绕着你工作的终端。</figcaption></figure>
 
-<p>NyX 还专为与<span class="term">编码代理</span>一起工作的人员而设计。这是一个诸如 Claude Code 或 Codex 之类的程序，它在终端中运行，读取您的项目并在您要求时更改它。 NyX 在其状态栏中显示代理正在执行的操作。它为代理提供了一个您可以观看的网页、一个显示它在代码中找到的内容的位置以及一种让您指向某些内容并询问它的方法。您也可以对它说话而不是打字。使用 NyX 作为终端不需要这些，您可以稍后再使用。</p>
+<p>NyX 也是为使用<span class="term">编程智能体</span>的人设计的。编程智能体是 Claude Code、Codex 这类在终端中运行的程序，能读懂你的项目，并按你的要求修改它。NyX 在状态栏中显示智能体正在做什么；给它一个你可以旁观的网页，和一个展示代码审查结果的地方；你也可以指着屏幕上的某处，直接向它提问。你还可以用说话代替打字。如果只把 NyX 当作终端来用，这些都不是必需的，留到以后再了解也可以。</p>
 
-<h2>窗口游览</h2>
-<p>下图显示了一个并排有两个终端的窗口。三个部分始终位于同一位置：顶部的标题栏、中间的窗格和底部的状态栏。</p>
+<h2>窗口导览</h2>
+<p>下图是一个窗口，里面并排放着两个终端。有三个部分的位置始终不变：顶部的标题栏、中间的窗格和底部的状态栏。</p>
 
 <figure class="shot"><div class="shot-wrap"><img src="screenshots/splits.png" alt="">
 <span class="pin" style="left:31.6%;top:11%">1</span><span class="pin" style="left:72%;top:11%">2</span><span class="pin" style="left:30%;top:66%">3</span><span class="pin" style="left:72%;top:66%">4</span><span class="pin" style="left:69.5%;top:81.5%">5</span></div>
 <ol class="legend">
-<li><b>选项卡。</b>每个选项卡都是一件作品。该文件以其所在的文件夹命名。</li>
-<li><b>按钮。</b>文件查找器、背景中的标记、新分割和玻璃控件。</li>
-<li><b>具有按键的窗格。</b>其光标已填充。您输入的内容将显示在此处。</li>
-<li><b>另一个窗格。</b>第二个 shell，位于同一选项卡中。它的光标是一个轮廓。</li>
-<li><b>状态栏。</b>Git 分支、窗格数量、Claude Code 报告的内容以及右侧窗格的大小。</li>
+<li><b>标签页。</b>每个标签页是一项工作。这一个以所在的文件夹命名。</li>
+<li><b>按钮。</b>文件查找器、背景标志、拆分窗格和毛玻璃调节。</li>
+<li><b>当前窗格。</b>光标是实心的，你输入的内容会到这里。</li>
+<li><b>另一个窗格。</b>同一标签页中的第二个 shell，光标只有轮廓。</li>
+<li><b>状态栏。</b>Git 分支、窗格数量、Claude Code 报告的信息，右侧是窗格的尺寸。</li>
 </ol>
-<figcaption>一个选项卡有两个窗格。相同的颜色、字体和圆形贯穿整个窗口，因为 NyX 自己绘制了所有内容。</figcaption></figure>
+<figcaption>一个标签页，两个窗格。整个窗口的颜色、字体和圆角风格一致，因为所有内容都由 NyX 自己绘制。</figcaption></figure>
 
-<p><span class="term">pane</span> 是选项卡的一个区域：终端、文件或网页。一个选项卡可以容纳一个或多个窗格。 <a class="xref" href="#ch03">第 3 章</a>解释了选项卡和窗格如何协同工作。</p>
-<p>您的标题栏可能显示的不止这个。在一个宽阔的窗口中，按钮旁边立着带有文字的芯片，例如<span class="ui">Web</span>、<span class="ui">Git</span>、<span class="ui">History</span>和<span class="ui">Files</span>，每个芯片上都有打开它的钥匙。在狭窄的窗口中，它们为您的选项卡腾出空间。最右边的三行按钮是菜单：它按组列出了 NyX 的命令，单击运行一个。如果您在这次巡演中只记得一件事，那就是那个按钮。</p>
+<p><span class="term">窗格</span>是标签页中的一块区域，可以是终端、文件或网页。一个标签页可以有一个窗格，也可以有多个。<a class="xref" href="#ch03">第 3 章</a> 会介绍标签页和窗格如何配合。</p>
+<p>你的标题栏可能比图中显示得更多。窗口较宽时，图标按钮旁会出现带文字的胶囊按钮，例如 <span class="ui">Web</span>、<span class="ui">Git</span>、<span class="ui">History</span> 和 <span class="ui">Files</span>，上面标有相应的按键。最右侧有三条横线的按钮是菜单，分组列出 NyX 的命令，点按即可执行。</p>
 
-<h2>什么让它变得更快</h2>
-<p>您在终端上花费的大部分时间都花在等待上，这些时间碎片太小而无法一一注意到。 NyX 的诞生就是为了消除它们。当您打开它时，它会在窗口存在之前启动 shell，并在显示之前绘制第一张图片。当您看到该窗口时，提示已出现。</p>
-<p>下面的数字是在运行 macOS 26 的 Apple M4 Pro 上测量的，在相同大小的窗口中测量，旁边还有另一个 Mac 终端 Ghostty 1.3.1。将它们作为比较来阅读：您的 Mac 会给出其他值。</p>
+<h2>快在哪里</h2>
+<p>使用终端时，等待往往藏在许多细小的环节里：打开窗口要等，程序输出大量内容时也要等。NyX 从设计之初就力求缩短这些等待。窗口还没有出现，它就已经启动了你的 shell，并在显示窗口之前画好第一帧画面。你看到窗口时，提示符已经在那里了。</p>
+<p>下表的数据在搭载 Apple M4 Pro、运行 macOS 26 的 Mac 上测得，并与另一款 Mac 终端 Ghostty 1.3.1 对比，两者的窗口大小相同。请把这些数字当作相对比较来看。</p>
 
 <table>
-<thead><tr><th>测量</th><th>NyX</th><th>幽灵</th></tr></thead>
+<thead><tr><th>测量项目</th><th>NyX</th><th>Ghostty</th></tr></thead>
 <tbody>
-<tr><td>启动到第一个提示</td><td>19毫秒</td><td>204毫秒</td></tr>
-<tr><td>打印 50 MB 纯文本</td><td>0.21 秒</td><td>0.47 秒</td></tr>
-<tr><td>以全彩打印 30 MB 文本</td><td>0.15 秒</td><td>0.44 秒</td></tr>
-<tr><td>新窗口内存</td><td>100 MB</td><td>122 MB</td></tr>
+<tr><td>从启动到出现提示符</td><td>19 毫秒</td><td>204 毫秒</td></tr>
+<tr><td>输出 50 MB 纯文本</td><td>0.21 秒</td><td>0.47 秒</td></tr>
+<tr><td>输出 30 MB 全彩文本</td><td>0.15 秒</td><td>0.44 秒</td></tr>
+<tr><td>一个新窗口占用的内存</td><td>100 MB</td><td>122 MB</td></tr>
 </tbody></table>
 
-<p>第二种节省是当您什么都不做时 NyX 所做的事情。它不会每秒查找更改，也不会在后台闪烁光标，因此您整天打开的窗口不会消耗电池来保持原样。</p>
+<p>另一种节省发生在你什么都不做的时候。终端停在提示符处等待时，没有新内容要显示，NyX 也就不会为了维持画面而做任何工作。你可以让它整天开着。</p>
 
-<blockquote><p>没有轮询，没有闪烁，没有后台工作。空闲的 NyX 使用 0% CPU。</p><footer>NyX 文档，<cite>README</cite></footer></blockquote>
+<blockquote><p>不轮询，不闪烁，没有后台任务。空闲时的 NyX 占用 0% 的 CPU。</p><footer>NyX 文档，<cite>README</cite></footer></blockquote>
 
-<h2>它适合谁，不适合什么</h2>
-<p>如果您在 Mac 终端上度过一整天，并且希望周围的东西、文件、差异和您正在构建的页面触手可及，而无需进行设置，那么 NyX 适合您。无需添加任何内容：本指南描述的内容在安装后即可使用，但<a class="xref" href="#ch02">第 2 章</a> 列出了一些使用其他程序或您自己的密钥的功能。</p>
+<h2>适合谁，不适合谁</h2>
+<p>如果你整天在 Mac 的终端里工作，又希望文件、改动和正在开发的网页都近在手边，NyX 就很适合你。本指南介绍的功能，安装之后即可使用；少数几项需要其他程序或你自己的密钥，<a class="xref" href="#ch02">第 2 章</a> 会列出。</p>
 
 <div class="cards">
-<div class="card mint"><p class="card-title">NyX 是什么</p><p>一个完整的终端，其中 vim、tmux、htop 和其他功能都可以工作。</p><p>一个带有自己的查找器、编辑器、Git 面板和浏览器的应用程序。</p><p>一个简短的设置文件，您可能永远不需要它。</p></div>
-<div class="card grey"><p class="card-title">NyX 不是什么</p><p>它不适用于 Linux 或 Windows。</p><p>它没有插件，也没有脚本语言。</p><p>它的编辑器是一个普通的编辑器，不能替代大型开发环境。</p></div>
+<div class="card mint"><p class="card-title">NyX 是什么</p><p>功能完整的终端：vim、tmux、htop 等都能运行。</p><p>集文件查找器、编辑器、Git 面板和浏览器于一身。</p><p>一个简短的设置文件，你也许永远用不着它。</p></div>
+<div class="card grey"><p class="card-title">NyX 不是什么</p><p>它只支持 Mac，不支持 Linux 和 Windows。</p><p>它没有插件，也没有脚本语言。</p><p>如需其中任何一项，目前选用别的终端更合适。</p></div>
 </div>
 
-<p>如果您需要右侧的其中一个功能，那么今天另一个终端是更好的选择。如果没有，下一章将安装 NyX 并带您完成前五分钟的学习。</p>
-
-<p class="sources"><b>来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/performance.md"><code>docs/performance.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a></p>
+<p class="sources"><b>资料来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/performance.md"><code>docs/performance.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a></p>
 </section>

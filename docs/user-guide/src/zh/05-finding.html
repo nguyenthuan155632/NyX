@@ -1,72 +1,72 @@
 <section class="chapter">
 <h1>查找文件和文本</h1>
-<p class="lede">在 NyX 中可以通过三种方式访问文件：按文件名、按文件中的单词以及按文件在项目中的位置。本章解释了它们各自的外观以及遗漏的内容。</p>
+<p class="lede">在 NyX 中，有三种途径可以找到一个文件：按名称、按其中的某个词，或者按它在项目中的位置。本章说明每种途径如何查找，又会略过哪些内容。</p>
 
 <div class="glance"><p class="glance-title">本章内容</p>
-<ul><li>三种方式选择哪一种</li><li>几个字母如何找到一个文件</li><li>搜索整个项目的文本</li><li>侧边栏，以及更改其中的文件</li></ul></div>
+<ul><li>三种途径，该选哪一种</li><li>为什么几个字母就能找到文件</li><li>搜索整个项目中的文本</li><li>侧边栏，以及在其中改动文件</li></ul></div>
 
-<h2>访问文件的三种方法</h2>
-<p>如果您知道文件的名称，请使用<span class="term">查找器</span>。如果您只知道它说什么，请搜索文本。如果您想环顾四周，或者创建、重命名或删除某些内容，请打开<span class="term">侧边栏</span>。这三个文件都以相同的方式打开文件：在文件中的新选项卡中，或者，如果文件已打开，则将您带到其选项卡。</p>
+<h2>找到文件的三种途径</h2>
+<p>知道文件叫什么，就用<span class="term">文件查找器</span>。只记得里面写了什么，就搜索文本。想四处看看，或者要新建、重命名、删除文件，就打开<span class="term">侧边栏</span>。三种途径打开文件的方式相同：在文件组中新开一个标签页；如果文件已经打开，则带你到它所在的标签页。</p>
 
 <table>
-<thead><tr><th></th><th>Finder</th><th>文本搜索</th><th>侧边栏</th></tr></thead>
+<thead><tr><th></th><th>文件查找器</th><th>文本搜索</th><th>侧边栏</th></tr></thead>
 <tbody>
-<tr><td>你知道</td><td>名称或路径的一部分</td><td>文件中的一个单词</td><td>它在哪里</td></tr>
-<tr><td>它查找</td><td>终端所在的文件夹及其下面的所有内容</td><td>与查找器相同的文件</td><td>整个 Git 存储库，或者如果没有则查找文件夹</td></tr>
-<tr><td>文件打开</td><td>在开头</td><td>在您选择的行</td><td>在开头</td></tr>
+<tr><td>你知道的</td><td>名称或路径的一部分</td><td>文件中的某个词</td><td>它在哪里</td></tr>
+<tr><td>查找范围</td><td>终端所在的文件夹及其下的所有内容</td><td>与文件查找器相同的文件</td><td>整个 Git 仓库；如果没有仓库，则为该文件夹</td></tr>
+<tr><td>打开位置</td><td>文件开头</td><td>你选择的那一行</td><td>文件开头</td></tr>
 </tbody></table>
 
-<p>第二行值得再看一下。查找器从包含密钥的窗格的文件夹中启动。如果您深入研究了 <code>cd</code> 的项目，它只会列出该点以下的内容，这在大型项目中很有用，如果您没有想到的话，这会令人惊讶。查找器的底部总是为其搜索的文件夹命名。</p>
+<p>第二行值得再看一眼。文件查找器从当前窗格所在的文件夹开始。如果你用 <code>cd</code> 进入了项目的深处，它就只列出那里以下的内容。这在大型项目中很有用，但如果事先不知道，也可能感到意外。文件查找器底部始终会注明正在搜索哪个文件夹。</p>
 
-<h3>遗漏了什么</h3>
-<p>项目文件夹包含许多没有人手工编写的文件：下载的库、构建结果、临时副本。开发人员将它们列在名为 <code>.gitignore</code> 的文件中，以便 Git 忽略它们。 NyX 在所有三个位置读取相同的列表并忽略这些文件。显示名称以点开头的文件（macOS 的 Finder 隐藏这些文件），因为开发人员需要它们。只有 Git 自己的文件夹 <code>.git</code> 永远不会出现。</p>
-<p>如果您期望的文件没有出现，首先要检查的是：它是否以 <code>.gitignore</code> 命名？</p>
+<h3>略过的内容</h3>
+<p>项目文件夹中有许多文件并不是人手写的：下载来的库、构建的产物、临时副本。开发者把它们列在名为 <code>.gitignore</code> 的文件中，让 Git 忽略它们。NyX 读取同样的列表，在上述三处都略过这些文件。名称以点开头的文件在 macOS 的“访达”中是隐藏的，这里则会显示，因为开发者需要它们。只有 Git 自己的文件夹 <code>.git</code> 从不出现。</p>
+<p>如果某个应该有的文件没有出现，请先检查 <code>.gitignore</code>。</p>
 
-<h2>取景器</h2>
-<p>按 <kbd>⌘</kbd><kbd>P</kbd>，或单击标题栏中的 <span class="ui">Files</span>。您的窗格上方会打开一个面板，其中有一行可供输入，下面有一个列表。在您键入任何内容之前，您最近打开的文件会排在第一位，最后一个位于顶部。因此，<kbd>⌘</kbd><kbd>P</kbd> 和 <kbd>↩</kbd> 会带回您刚才拥有的文件。</p>
+<h2>文件查找器</h2>
+<p>按 <kbd>⌘</kbd><kbd>P</kbd>，或点按标题栏中的 <span class="ui">Files</span>。一个面板会浮现在窗格之上，上部是输入框，下部是列表。在你输入之前，最近打开过的文件排在前面，最后打开的排在最上方。所以按 <kbd>⌘</kbd><kbd>P</kbd> 再按 <kbd>↩</kbd>，就能回到刚才的文件。在非常大的项目中，NyX 会一边读取文件夹一边填充列表；这时你就可以输入，最佳匹配项会一直保持选中。</p>
 
 <figure class="shot"><div class="shot-wrap"><img src="screenshots/finder.png" alt="">
 <span class="pin" style="left:37%;top:27.6%">1</span><span class="pin" style="left:67%;top:27.6%">2</span><span class="pin" style="left:77%;top:36.7%">3</span><span class="pin" style="left:45%;top:57.7%">4</span><span class="pin" style="left:74.5%;top:72%">5</span></div>
 <ol class="legend">
-<li><b>您输入的内容。</b>列表随每个字母而变化。</li>
-<li><b>文件或文本。</b>同一面板搜索名称或内容。</li>
-<li><b>最佳匹配。</b>返回打开它。</li>
-<li><b>分开找到的字母。</b>它们也算数，但排名较低。</li>
-<li><b>计数。</b> 在列出的所有文件中匹配的文件。</li>
+<li><b>你输入的内容。</b>每输入一个字母，列表都会更新。</li>
+<li><b>Files 或 Text。</b>同一个面板既能搜索名称，也能搜索内容。</li>
+<li><b>最佳匹配项。</b>按回车键打开。</li>
+<li><b>分散的字母。</b>也算匹配，但排名较低。</li>
+<li><b>数量。</b>列出的全部文件中，有多少个匹配。</li>
 </ol>
-<figcaption>输入一个单词的查找器。匹配的字母是彩色的，因此您可以看到每个文件出现在列表中的原因。</figcaption></figure>
+<figcaption>输入了一个词的文件查找器。匹配的字母以彩色显示，你可以看出某个文件为什么会列在这里。</figcaption></figure>
 
-<h3>几个字母就够了</h3>
-<p>您不必从头开始输入名称，也不必中间留空。规则很短：</p>
-<blockquote><p>您键入的字母必须按该顺序出现在路径中，不一定彼此相邻：<code>fmain</code> 找到 <code>src/finder/main.rs</code>。</p><footer>NyX 文档，<cite>File finder</cite></footer></blockquote>
-<p>许多文件都可以满足如此宽松的规则，因此重要的是它们在列表中的顺序。 NyX 将人们的意思放在第一位：单词开头的字母比中间的字母多，在一起的字母比分散的字母多，文件名比文件所在的文件夹多。您最近打开的文件胜过另一个同样合适的文件。大写字母和小写字母的处理方式相同。重音字母不是：<code>e</code> 找不到 <code>é</code>。</p>
-<p>实际上，键入路径的两个或三个部分的第一个字母，查看顶行，然后按 <kbd>↩</kbd>。如果顶行不是，通常再写一个字母就可以解决问题。</p>
+<h3>为什么几个字母就够了</h3>
+<p>你不必从名称的开头输入，也不必连续输入。规则很简单：</p>
+<blockquote><p>你输入的字母必须按顺序出现在路径中，但不一定相邻：<code>fmain</code> 可以找到 <code>src/finder/main.rs</code>。</p><footer>NyX 文档，<cite>File finder</cite></footer></blockquote>
+<p>这样宽松的规则可能匹配许多文件，所以列表的排序才是关键。NyX 会把人最可能想找的排在前面：词首的字母比词中的字母更重要，连在一起的字母比分散的更重要，文件名比所在文件夹的名称更重要。如果两个文件的匹配程度差不多，最近打开过的那个优先。大小写不作区分，但带重音符号的字母会区分：输入 <code>e</code> 不会找到 <code>é</code>。</p>
+<p>实际使用时，输入路径中两三个部分的首字母，看一眼最上面的一行，然后按 <kbd>↩</kbd>。如果第一行不是你要的，通常再输入一个字母就可以了。</p>
 
 <h2>搜索文本</h2>
-<p>按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd>，或在打开的取景器中选择 <span class="ui">Text</span>。现在 NyX 查看文件内部。列表的每一行都是在其中找到您的单词的一行，其行号位于左侧，文件名位于下方。 <kbd>↩</kbd> 在该行打开文件。</p>
+<p>按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd>，或在打开的文件查找器中选择 <span class="ui">Text</span>，NyX 就会在文件内容中查找。列表中的每一项都是包含所查内容的一行文字，左边是行号，下面是文件名。按 <kbd>↩</kbd> 会打开文件，并停在那一行。</p>
 
-<figure class="shot half"><img src="screenshots/search.png" alt=""><figcaption>每个使用 <code>clean_name</code> 的地方都在一个列表中。脚上显示有多少个，以及有多少个文件。</figcaption></figure>
+<figure class="shot half"><img src="screenshots/search.png" alt=""><figcaption>一个列表，列出所有用到 <code>clean_name</code> 的地方。底部注明共有多少处，分布在多少个文件中。</figcaption></figure>
 
-<p>一旦您输入两个字符，搜索就会开始，然后每输入一个字符就会重新开始。您输入的内容将被视为纯文本。仅当您使用大写字母时，大写字母才重要：<code>error</code> 也可以找到 <code>Error</code>，但 <code>Error</code> 只能找到其本身。该字段旁边的三个小开关使搜索更严格或更通用：精确大写、仅整个单词和模式，程序员将其称为正则表达式。</p>
-<p>不包含任何文本的文件（例如图片和程序）将被忽略，大于 16 MB 的文件也会被忽略。发现太多内容的搜索会在 5,000 行处停止并告诉您这一点。那么较长的单词比较长的列表是更好的答案。</p>
+<p>输入两个字符后，搜索就会开始，之后每输入一个字符都会重新搜索。你输入的内容按普通文本处理。只有当你用了大写字母时才区分大小写：<code>error</code> 也能找到 <code>Error</code>，而 <code>Error</code> 只能找到它自己。输入框旁边有三个小开关，可以让搜索更严格或更灵活：区分大小写、只匹配整个单词，以及使用模式，也就是程序员所说的正则表达式。</p>
+<p>图片等不含文本的文件会被跳过，大于 16&nbsp;MB 的文件也一样。如果匹配太多，搜索会在 5,000 行处停止，并加以说明，这时请输入更长的词。</p>
 
 <h2>侧边栏</h2>
-<p>按 <kbd>⌘</kbd><kbd>B</kbd>，或单击选项卡左侧的按钮。项目的文件出现在左边缘，窗格会移动以腾出空间。单击可打开列表中的文件夹或新选项卡中的文件。再次按相同的键，窗格就会恢复原来的空间。 <a class="xref" href="#ch06">第 6 章</a>开头的图片显示了打开文件旁边的侧边栏。</p>
-<p>该列表始终属于具有键的窗格。如果该窗格位于另一个项目中，侧边栏将显示该项目。当您回来时，第一个文件夹与您离开时一样，并且打开了相同的文件夹。</p>
+<p>按 <kbd>⌘</kbd><kbd>B</kbd>，或点按标签页左边的按钮。项目文件会沿窗口左侧列出，窗格则向旁边让出位置。点按文件夹会在列表中展开它，点按文件会在新标签页中打开它。再按一次同样的按键，窗格就会重新占满空间。<a class="xref" href="#ch06">第 6 章</a> 开头的图片展示了侧边栏与打开的文件并排的样子。</p>
+<p>列表始终对应当前窗格。如果那个窗格位于另一个项目中，侧边栏就显示那个项目。等你回来时，原来的项目仍是你离开时的样子，展开的文件夹也没有变。</p>
 
 <figure class="diagram-fig"><div class="mock">
-<div class="mock-body"><div class="mock-side"><span class="lbl">商店</span><span class="dim">docs</span><br><span class="dot amber"></span>src<br>   <span class="dot amber"></span>cart.ts<br>   <span class="dot mint"></span>coupon.ts<br><span class="dim">package.json</span></div>
-<div class="mock-pane mint"><span class="lbl">有密钥，在项目商店</span><span class="prompt">❯</span> npm test</div>
-<div class="mock-pane"><span class="lbl">在项目博客中</span><span class="prompt">❯</span> npm run build<br><br><span class="dim">点击此处，侧边栏显示博客</span></div></div>
-</div><figcaption>侧边栏位于窗格后面。图中的点代表 NyX 给出的颜色名称：已更改的文件及其所在的文件夹变为黄色；新文件变成绿色。</figcaption></figure>
+<div class="mock-body"><div class="mock-side"><span class="lbl">SHOP</span><span class="dim">docs</span><br><span class="dot amber"></span>src<br>&nbsp;&nbsp;&nbsp;<span class="dot amber"></span>cart.ts<br>&nbsp;&nbsp;&nbsp;<span class="dot mint"></span>coupon.ts<br><span class="dim">package.json</span></div>
+<div class="mock-pane mint"><span class="lbl">当前窗格，位于项目 shop</span><span class="prompt">❯</span> npm test</div>
+<div class="mock-pane"><span class="lbl">位于项目 blog</span><span class="prompt">❯</span> npm run build<br><br><span class="dim">点按这里，侧边栏就会显示 blog。</span></div></div>
+</div><figcaption>侧边栏跟随当前窗格。图中的圆点代表 NyX 给名称加上的颜色：有改动的文件和它所在的文件夹变成黄色，新文件变成绿色。</figcaption></figure>
 
-<p>这些颜色来自 Git，无需命令即可回答一个常见问题：自上次提交以来我碰过什么？该列表本身也会保持最新。当程序在打开的文件夹中创建或删除文件时，大约两秒钟后就会显示更改。</p>
+<p>这些颜色来自 Git，不用输入命令就能回答一个常见的问题：从上次提交到现在，我动过哪些文件？列表也会自动更新。当某个程序在已展开的文件夹中创建或删除文件时，大约两秒后就能看到变化。</p>
 
-<h3>制作、重命名和删除</h3>
-<p>用鼠标右键单击文件或文件夹，即可查看可用其执行的操作的菜单。您可以在其中创建一个新文件或文件夹、指定另一个名称、复制其路径、在 macOS 的 Finder 中显示它，或者在文件夹中打开一个终端。直接在列表中输入新名称，直到按 <kbd>↩</kbd> 才会发生任何反应。</p>
-<p>NyX 在这里要小心，因为这些是你的真实文件。如果您输入的名字被占用，NyX 会拒绝并在字段下说明原因：没有任何内容被覆盖。 <span class="ui">Move to Trash</span> 在执行之前会询问，而仅靠 Return 键并不能确认，因此手指的习惯无法删除文件夹。您删除的内容将进入 Mac 的“废纸篓”，您可以从那里将其放回去。</p>
+<h3>新建、重命名和删除</h3>
+<p>用鼠标右键点按文件或文件夹，会出现一个菜单，列出可以对它进行的操作。你可以新建文件或文件夹、重命名、复制路径、在 macOS 的“访达”中显示，或者在文件夹中打开终端。新名称直接在列表中输入，在你按下 <kbd>↩</kbd> 之前，什么都不会改变。</p>
+<p>NyX 在这里格外谨慎，因为这些都是你真实的文件。如果输入的名称已被占用，NyX 会拒绝，并在输入框下方说明原因：它从不覆盖任何文件。<span class="ui">Move to Trash</span>（移到废纸篓）会先询问，而且单按回车键不能确认，所以不会因为手快而删掉一个文件夹。删除的内容会进入 Mac 的废纸篓，你可以从那里把它放回原处。</p>
 
-<aside class="important"><p class="callout-title">重要</p><p>如果您重命名在编辑器中打开的文件，请关闭其选项卡并再次打开该文件。打开的编辑器不知道新名称，并继续在旧名称下保存。</p></aside>
+<aside class="important"><p class="callout-title">重要</p><p>如果你重命名了正在编辑器中打开的文件，请关闭它的标签页，再重新打开。已打开的编辑器不知道新名称，会继续以旧名称保存。</p></aside>
 
-<p class="sources"><b>来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/finder.md"><code>docs/finder.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/sidebar.md"><code>docs/sidebar.md</code></a></p>
+<p class="sources"><b>资料来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/finder.md"><code>docs/finder.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/sidebar.md"><code>docs/sidebar.md</code></a></p>
 </section>

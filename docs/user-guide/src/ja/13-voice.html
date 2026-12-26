@@ -1,78 +1,79 @@
 <section class="chapter">
 <h1>音声入力</h1>
-<p class="lede">キーを押したままにして、言いたいことを言い、放します。あなたの言葉はプロンプトに入力されます。この章では、音声通話の方法、NyX が音声通話を送信しない理由、音声サービスの聞き取りと料金について説明します。</p>
+<p class="lede">キーを押したまま話し、放すと、話した言葉がプロンプトに入力されます。この章では、言葉が届くまでの流れ、NyX が自動的に送信しない理由、そして音声サービスに何が送られ、いくらかかるのかを説明します。</p>
 
-<div class="glance"><p class="glance-title">この章では</p>
-<ul><li>あなたの声とプロンプトの間に何が起こるか</li><li>鍵を持つか両手を空けておく</li><li>言葉がどこに行き、どこに行かないのか</li><li>入力される代わりに機能するいくつかの単語</li><li>言語、必要なキー、Mac に残っているもの</li></ul></div>
+<div class="glance"><p class="glance-title">この章の内容</p>
+<ul><li>声がプロンプトに届くまで</li><li>キーを押して話す方法と、ハンズフリーで話す方法</li><li>言葉が入る場所と、入らない場所</li><li>入力されずに働く、いくつかの言葉</li><li>言語、必要な API キー、Mac の外に送られるもの</li></ul></div>
 
-<h2>あなたの声からプロンプトまで</h2>
-<p>音声入力は、通常入力する行を入力するもう 1 つの方法です。これは、シェル プロンプトや、要求が長い文になることが多い、Claude Code や Codex などのターミナルで実行されるプログラムでも機能します。単語はペーストとして端末に届くため、そこにあるプログラムは音声について何も知る必要がありません。</p>
-<p>NyX は音声そのものをテキストに変換しません。音声がオンになっている間、マイクの音声はインターネット上のサービス イレブンラボに送られ、テキストが戻ってきます。 NyX はあなたに代わってテキストを入力します。サービスは文を話せば話すほど理解するため、単語に対する考えが変わる可能性があります。その後、NyX はその単語を削除し、より適切な単語を入力します。これはキーを放すまで続きます。</p>
+<h2>声がプロンプトに届くまで</h2>
+<p>音声入力は、キーで打つはずの行を、声で埋めるためのものです。シェルのプロンプトでも、Claude Code や Codex のようにターミナルで動くプログラムでも使えます。こうしたプログラムへの依頼は、長い文になることがよくあります。言葉は、貼り付けたときと同じように入ります。</p>
+<p>声を文字に変えるのは、NyX ではありません。音声入力がオンのあいだ、マイクの音はインターネット上のサービスである ElevenLabs に送られ、文字になって戻ってきます。NyX は、あなたがまだ話しているうちから、その文字を入力していきます。少しあとになって、サービスが言葉を聞き取り直すこともあります。そのとき NyX は、前の文字を消して新しい文字を入力します。これは、話のひと区切りが終わるまで続きます。</p>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>あなたは話します</b>マイクは音声がオンになっている間のみ開きます。</li>
-<li><span class="step">2</span><b>音が文字になる</b>イレブンラボはその音を聞いて言葉を送り返します。</li>
-<li><span class="step">3</span><b>NyX タイプ</b>単語はプロンプトに表示されますが、変更される可能性があります。</li>
-<li><span class="step">4</span><b>あなたが送信します</b>行を読み、「送信」と言うか、Return キーを押します。</li>
+<li><span class="step">1</span><b>話す</b>マイクが使われるのは、音声入力がオンのあいだだけです。</li>
+<li><span class="step">2</span><b>音が文字になる</b>ElevenLabs が音を聞き取り、言葉を返します。</li>
+<li><span class="step">3</span><b>NyX が入力する</b>言葉がプロンプトに現れます。まだ変わることもあります。</li>
+<li><span class="step">4</span><b>送る</b>行を読み、「send」と言うか、Return キーを押します。</li>
 </ol></div>
-<figcaption>話し言葉のやり方。最後のステップは常にあなたのものです。</figcaption></figure>
+<figcaption>話した文がたどる道筋です。最後の手順は、必ずあなたが行います。</figcaption></figure>
 
-<p>ウィンドウの下部にあるステータス バーには、音声が何を行っているかが表示されます。 <span class="ui">Voice…</span> それは始まっていること、または最後の言葉がまだ途中であることを意味します。 <span class="ui">● Listening</span> あなたの声が聞こえることを意味します。音声が自動的に停止する場合は、キーがない、接続されていないなどの理由が 6 秒間存続します。</p>
+<p>音声入力の状態は、ウインドウの下のステータスバーでわかります。<span class="ui">Voice…</span> は、開始しているところか、最後の言葉がまだ届いていないことを示します。<span class="ui">● Listening</span> は、あなたの声を聞いていることを示します。音声入力が自動的に止まったときは、API キーがない、接続がないといった理由が、6 秒間表示されます。</p>
 
 <figure class="diagram-fig"><div class="mock">
 <div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span></div>
-<div class="mock-body"><div class="mock-pane mint"><span class="lbl">クロード・コード</span><span class="dim">何をしたいですか?</span><br><br><span class="prompt">❯</span> add a test for the empty cart and run it</div>
-<div class="mock-pane"><span class="lbl">シェル</span><span class="prompt">❯</span><br><span class="dim">このペインにはキーがないため、何も取得されません。</span></div></div>
-<div class="mock-status"><span>メイン</span><span class="prompt">● Listening</span><span class="mock-grow"></span><span>音声EN</span></div>
-</div><figcaption>あなたが話している間の窓の絵。キーのあるペインに単語が表示されます。ステータス バーには、NyX がリッスンしていることが示され、その右端には、NyX が期待する言語が表示されます。</figcaption></figure>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Claude Code</span><span class="dim">依頼を待っているエージェント</span><br><br><span class="prompt">❯</span> add a test for the empty cart and run it</div>
+<div class="mock-pane"><span class="lbl">シェル</span><span class="prompt">❯</span><br><span class="dim">このペインはキー入力を受け取っていないので、何も入りません。</span></div></div>
+<div class="mock-status"><span>main</span><span class="prompt">● Listening</span><span class="mock-grow"></span><span>Voice EN</span></div>
+</div><figcaption>話しているあいだのウインドウの模式図です。言葉は、キー入力を受け取るペインに入ります。ステータスバーには NyX が聞いていることが、その右端には想定している言語（ここでは英語）が表示されます。</figcaption></figure>
 
 <h2>2 つの話し方</h2>
+<p>音声入力をいつ始め、話のひと区切りをいつ終えるかは、あなたが決めます。方法は 2 つあります。</p>
 <div class="cards">
-<div class="card mint"><p class="card-title">押し続けて話す</p><p>ホールド <kbd>Fn</kbd> (🌐 キー) だけで話し、手を放します。手放すと作品が終わります。</p><p>コマンドまたは 1 つのリクエストの場合。</p></div>
-<div class="card violet"><p class="card-title">ハンズフリー</p><p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> 音声をオンにし、後でオフにします。スピーチの短い休止で各作品が終わります。</p><p>もっと長く話すために。</p></div>
+<div class="card mint"><p class="card-title">押しながら話す</p><p><kbd>Fn</kbd>（🌐 キー）だけを押したまま話し、放します。放すと、ひと区切りになります。</p><p>途中で NyX のウインドウがキー入力を受け取らなくなると、キーを放したものとみなされます。</p></div>
+<div class="card violet"><p class="card-title">ハンズフリー</p><p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> で音声入力をオンにし、もう一度押すとオフにします。話の途中の短い間が、ひと区切りになります。</p><p>間の長さは、設定ファイルで変えられます。</p></div>
 </div>
-<p>音声が 1 回始まります <kbd>Fn</kbd> 4分の1秒だけ単独でダウンしていました。待ってください <span class="ui">● Listening</span> 最初の言葉の前に。他のキーを一緒に押すと、 <kbd>Fn</kbd>、矢印など、いつもと同じことが行われ、音声で何も入力されません。</p>
-<p>あなたが手を放した後、最後の言葉が出るまでには少し時間がかかります。彼らを待つ必要はありません。もう一度キーを押し続けると、すぐに音声が聞こえます。部分は、発言した順序で入力されます。</p>
-<aside class="tip"><p class="callout-title">ヒント</p><p>macOS には、🌐 キーに対して入力ソースの変更などの独自のアクションがあり、NyX はそれを抑制できません。システム設定を開き、キーボードを選択し、「🌐 キーを押して」を「何もしない」に設定します。このキーのないキーボードでは、ハンズフリー音声を使用します。</p></aside>
+<p>音声入力は、<kbd>Fn</kbd> だけを 4 分の 1 秒押し続けると始まります。話しはじめる前に、<span class="ui">● Listening</span> と表示されるのを待ってください。矢印キーなど、ほかのキーを <kbd>Fn</kbd> と一緒に押したときは、いつもどおりの働きをし、音声入力は行われません。</p>
+<p>キーを放したあと、最後の言葉が届くまでには少し時間がかかります。待つ必要はありません。もう一度キーを押せば、すぐに聞き取りが始まります。言葉は、話した順に入力されます。</p>
+<aside class="tip"><p class="callout-title">ヒント</p><p>macOS では、🌐 キーに、入力ソースの切り替えなどの動作が割り当てられています。NyX がそれを止めることはできません。「システム設定」の「キーボード」を開き、「🌐 キーを押して」を「何もしない」に設定してください。このキーのないキーボードでは、ハンズフリーを使ってください。</p></aside>
 
-<h2>言葉はどこへ行くのか</h2>
-<p>あなたの言葉は、音声がオンになった場所ではなく、キーのあるものに届くとどこにでも届きます。話しているときに別のペインをクリックすると、そこに次の単語が入力されます。</p>
+<h2>言葉が入る場所</h2>
+<p>言葉は、音声入力をオンにした場所ではなく、届いた時点でキー入力を受け取っているところに入ります。話している途中で別のペインをクリックすると、続きの言葉はそのペインに入ります。</p>
 
 <div class="cards">
-<div class="card mint"><p class="card-title">端末</p><p>プロンプトで、またはそこで実行されるプログラムに、各部分の後にスペースを入れて入力します。</p></div>
-<div class="card violet"><p class="card-title">NyXのフィールド</p><p>ファイル ファインダー、検索、タブの名前がテキストに追加されました。パイロットの草稿にも言葉が必要です（<a class="xref" href="#ch12">第12章</a>).</p></div>
-<div class="card grey"><p class="card-title">どこにもない</p><p>Web ページ、プレビュー、リストは音声を必要としません。また、他のアプリも同様です。それらはドロップされ、ステータス バーにそのことが表示されます。</p></div>
+<div class="card mint"><p class="card-title">ターミナル</p><p>プロンプト、またはそこで動いているプログラムに入ります。ひと区切りごとに空白が付きます。</p></div>
+<div class="card violet"><p class="card-title">NyX の入力欄</p><p>ファインダー、検索、タブの名前などに、書き足されます。Pilot の下書きにも入ります（<a class="xref" href="#ch12">第 12 章</a>）。</p></div>
+<div class="card grey"><p class="card-title">入らない場所</p><p>Web ページ、プレビュー、一覧、ほかのアプリには入りません。言葉は破棄され、ステータスバーに表示されます。</p></div>
 </div>
 
-<h2>行動する言葉</h2>
-<p>いくつかの単語を入力する代わりに、何かを実行します。 NyX は、キーを 1 回押し続けるか、前後にポーズを入れて単独で発声した場合にのみ、それらをコマンドとして受け取ります。長い文の中では他の単語と同じように単語なので、「レポートをエイダに送信する」と入力したとおりに入力されます。</p>
+<h2>操作になる言葉</h2>
+<p>入力される代わりに、操作として働く言葉がいくつかあります。NyX がこれらを操作とみなすのは、その言葉だけを言ったときに限ります。つまり、キーを 1 回押しているあいだにその言葉だけを言うか、前後に間を置いたときです。長い文の中では、ほかの言葉と同じように扱われます。たとえば「send the report to Ada」と言えば、そのまま入力されます。</p>
 
-<table><thead><tr><th>一人で言った</th><th>何が起こるか</th></tr></thead><tbody>
-<tr><td>ベトナム語で「送る」または「gửi」</td><td>Return キーが押されると、行はシェルまたはエージェントに移動します。</td></tr>
-<tr><td>「クリア」または「ショア」</td><td>ラインがクリアされ、再び開始できます</td></tr>
-<tr><td>「聞くのをやめて」または「マイクをやめて」</td><td>音声がオフになっています</td></tr>
+<table><thead><tr><th>単独で言う言葉</th><th>働き</th></tr></thead><tbody>
+<tr><td>「send」（送る）、ベトナム語では「gửi」</td><td>Return キーが押され、その行がシェルまたはエージェントに送られます</td></tr>
+<tr><td>「clear」（消す）、「xoá」</td><td>行が消去され、はじめから言い直せます</td></tr>
+<tr><td>「stop listening」（聞くのをやめる）、「tắt mic」</td><td>音声入力がオフになります</td></tr>
 </tbody></table>
 
-<p>シェルのコマンドでファイルを削除したり、エージェントへのリクエストで 1 時間の作業を開始したりできます。言葉の聞き間違いを聞いてくれるサービス。したがって、文は終了しているため、送信されることはありません。</p>
+<p>音声サービスは、言葉を聞き間違えることがあります。そして、実行してしまったコマンドは取り消せません。そのため NyX は、文を入力したあと、間がどれほど長くても、そのまま待ちます。</p>
 
-<blockquote class="principle"><p>音声が単独で Return を押すことはありません。入力された内容を読み、「送信」と言うか、↩ を押します。</p><footer>NyX ドキュメント、 <cite>Voice typing</cite></footer></blockquote>
+<blockquote class="principle"><p>音声入力が、自動的に Return キーを押すことは決してありません。</p><footer>NyX ドキュメント、<cite>Voice typing</cite></footer></blockquote>
 
-<p>「送信」と「クリア」は、指示したペインに属します。単語が到着するまでに別のペインにキーがあった場合、または単語が到着するまでに 5 秒以上かかった場合、NyX はコマンドをドロップし、ステータス バーにその旨を表示します。</p>
+<p>「send」と「clear」は、それを言ったときのペインに対して働きます。言葉が届くまでに別のペインがキー入力を受け取るようになっていたときや、届くまでに 5 秒以上かかったときは、NyX はその操作を取りやめ、ステータスバーで知らせます。</p>
 
-<div class="example"><p class="example-title">試してみてください</p>
-<ol class="steps"><li>ターミナル ペインをクリックすると、キーが表示されます。</li><li>ホールド <kbd>Fn</kbd> そして待ってください <span class="ui">● Listening</span>。初めて、macOS がマイクを要求し、保留が終了します。許可してから保留します <kbd>Fn</kbd> またまた。</li><li>「git status」などのいくつかの単語を発声して放します。</li><li>行を読んでください。間違っていたらそのままにしておいて <kbd>Fn</kbd> そして「クリア」と言います。</li><li>それが正しい場合は、保持してください <kbd>Fn</kbd> そして「送信」と言います。</li></ol></div>
+<div class="example"><p class="example-title">使ってみる</p>
+<ol class="steps"><li>ターミナルのペインをクリックし、キー入力を受け取るようにします。</li><li><kbd>Fn</kbd> を押したまま、<span class="ui">● Listening</span> と表示されるのを待ちます。はじめて使うときは macOS がマイクの使用について確認し、そこでキーを放したことになります。許可してから、もう一度 <kbd>Fn</kbd> を押し続けてください。</li><li>「git status」のような短い言葉を言って、キーを放します。</li><li>行を読みます。間違っていたら、<kbd>Fn</kbd> を押したまま「clear」と言います。</li><li>正しければ、<kbd>Fn</kbd> を押したまま「send」と言います。</li></ol></div>
 
-<h2>あなたが話す言語</h2>
-<p>ステータスバーの右端にあるボタン <span class="ui">Voice EN</span>、音声が期待する言語を示します。クリックして別のものを選択します。と <span class="ui">Auto</span> サービスはあなたの発言から言語を見つけます。それ以外の場合は、Tiếng Việt、English、日本語、中文、한국어、Français、Deutsch、Español、Português、または Русский の 10 つのうち 1 つを指定します。名前を付けると、根拠がほとんどない短いフレーズの場合に役立ちます。 NyX はあなたの選択を記憶します。</p>
+<h2>話す言語</h2>
+<p>ステータスバーの右端にある <span class="ui">Voice EN</span> のようなボタンは、音声入力が想定している言語を示します。クリックすると、別の言語を選べます。<span class="ui">Auto</span> にすると、サービスが、話した内容から言語を判断します。言語を指定する場合は、Tiếng Việt、English、日本語、中文、한국어、Français、Deutsch、Español、Português、Русский の 10 言語から選びます。短い言葉は判断の手がかりが少ないので、言語を指定しておくと確実です。選んだ言語は記憶されます。</p>
 
-<h2>鍵、費用、プライバシー</h2>
-<p>あなたは自分のアカウントで イレブンラボを使用しており、NyX にはそのキーが必要です。キーには Speech to Text という権限が必要です。それをシェルの起動ファイルに置きます。</p>
+<h2>API キー、費用、プライバシー</h2>
+<p>ElevenLabs は、ご自身のアカウントで利用します。NyX には、その API キーが必要です。API キーには、Speech to Text という権限が付いていなければなりません。シェルの起動ファイルに、次のように書いてください。</p>
 <pre>export ELEVENLABS_API_KEY="..."</pre>
-<p>初めて音声をオンにするときに、NyX がシェルにこのキーを要求するため、少し時間がかかることがあります。 NyX の設定ファイルにもログにも書き込まれません。</p>
-<p>イレブンラボでは秒単位で請求が行われ、沈黙も重要です。マイクを忘れてしまうと、出費が発生し続けることになります。このため、NyX の起動時は音声が常にオフになり、無言で 60 秒後に自動的にオフになります。ネットワーク接続も必要です。ネットワーク接続がなければ音声入力はできません。</p>
+<p>NyX は、はじめて音声入力をオンにしたときに、シェルにこの API キーを問い合わせます。そのため、少し時間がかかることがあります。NyX が API キーをファイルやログに書き込むことはありません。</p>
+<p>ElevenLabs の料金は秒単位で計算され、無音の時間も含まれます。マイクを切り忘れると、費用がかかり続けることになります。そのため、言葉のない状態が 60 秒続くと、音声入力は自動的にオフになります。また、NyX を起動したときは、必ずオフになっています。音声入力にはネットワーク接続が必要で、接続がないときは使えません。</p>
 
-<aside class="privacy"><p class="callout-title">Mac に残るもの</p><p>音声がオンになっている間、マイクの音声は Celebrities に送信され、他の場所には送信されません。オフの間、NyX は聞きません。 NyX はあなたの発言の記録を保持しません。シェルに入力した内容は、入力した内容と同様に、シェルを実行するとそのシェルの履歴に残ります。</p></aside>
+<aside class="privacy"><p class="callout-title">Mac の外に送られるもの</p><p>音声入力がオンのあいだ、マイクの音は ElevenLabs に送られ、ほかには送られません。オフのあいだ、NyX は音を聞いていません。話した内容を NyX が記録することもありません。シェルに入力された言葉は、実行すると、キーで打ったときと同じようにシェルの履歴に残ります。</p></aside>
 
-<p class="sources"><b>情報源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
+<p class="sources"><b>出典</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
 </section>

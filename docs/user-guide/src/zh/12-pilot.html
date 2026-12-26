@@ -1,84 +1,84 @@
 <section class="chapter">
-<h1>试点</h1>
-<p class="lede">指向屏幕上的某些内容，说出您想了解的内容或对此所做的操作，并将两者提供给您的编码代理。本章解释了当您指向时会采取什么、在它消失之前您会看到什么以及代理如何返回。</p>
+<h1>Pilot</h1>
+<p class="lede">指着屏幕上的某处，说出你想知道什么或想怎么处理，再把两者一起交给编程智能体。本章说明指向时会取走什么，发出之前你能看到什么，以及智能体如何反过来为你指出位置。</p>
 
 <div class="glance"><p class="glance-title">本章内容</p>
-<ul><li>指向一件事或两件事</li><li>在发送之前阅读共享的所有内容</li><li>哪个代理收到它，以及为什么您自己发送它</li><li>代理如何在屏幕上通过标记进行回答</li></ul></div>
+<ul><li>指向一处，或者两处</li><li>发出之前，看清要分享的全部内容</li><li>由哪个智能体接收，为什么要由你自己发送</li><li>智能体如何用屏幕上的标记来回答</li></ul></div>
 
-<h2>想法</h2>
-<p>当你和另一个人一起工作时，你指着：“这里这条线，为什么会失败？”终端中的编码代理无法看到您的手指。你必须复制文本，说出它的来源，并用文字描述其余部分。 Pilot 会为您完成这部分工作。</p>
-<p>按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>，或单击标题栏中的 <span class="ui">Pilot</span>。条形图取代了状态栏。从现在开始，单击窗格不会按下、打开或选择其中的任何内容。它选择指针下方的内容，而不选择其他内容。您可以指向网页上的按钮并确定它没有被按下。</p>
+<h2>基本思路</h2>
+<p>如果身边坐着一个人，你会用手指着说：“这一行，为什么会失败？”而面对终端里的编程智能体，你得复制文字，说明它来自哪里，再用语言描述其余的情况。这些事，Pilot 会替你做。</p>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>您点击</b>单击即可选择一个事物并为其提供一个字母。</li>
-<li><span class="step">2</span><b>您提出请求</b>在条中输入您的请求，或说出您的请求。</li>
-<li><span class="step">3</span><b>您检查</b>NyX 显示了要显示的整个文本。</li>
-<li><span class="step">4</span><b>您发送</b>它出现在代理的提示中。你按回车键。</li>
+<li><span class="step">1</span><b>你来指向</b>点按选中一处，并给它一个字母。</li>
+<li><span class="step">2</span><b>你来提问</b>在操作条中输入请求，或者说出来。</li>
+<li><span class="step">3</span><b>你来检查</b>NyX 显示将要发出的全部文字。</li>
+<li><span class="step">4</span><b>你来发送</b>文字进入智能体的提示符处，由你按回车键。</li>
 </ol></div>
-<figcaption>请求的路径。在第三步之前没有任何东西离开 Pilot，并且代理在第四步之前不会开始。</figcaption></figure>
+<figcaption>一个请求经过的路径。第三步之前，没有任何内容离开 Pilot；第四步之前，智能体不会开始工作。</figcaption></figure>
 
-<h2>指向A和B</h2>
-<p>您点击的第一个内容称为<b>A</b>，第二个内容称为<b>B</b>。每个都在其所在位置有一个轮廓，并且条带上有一个带有其字母的芯片。这些字母是为你的句子准备的。你可以写“让 A 看起来像 B”，代理就能准确地知道哪个是哪个。通常一个目标就足够了，您也可以发送没有任何目标的文字。</p>
+<p>按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>，或点按标题栏中的 <span class="ui">Pilot</span>。状态栏的位置会换成一条操作条。从这时起，在窗格中点按只会选中指针下的内容，不会有别的作用。你可以指向网页上的按钮，而不会真的按下它。</p>
+
+<h2>指向 A 和 B</h2>
+<p>你点按的第一处叫做 <b>A</b>，第二处叫做 <b>B</b>。每一处都会在原位加上边框，并在操作条中显示一个带有字母的胶囊按钮。这些字母是为你写句子准备的。你可以写“让 A 看起来和 B 一样”，智能体就能准确知道哪个是哪个。多数时候一个目标就够了，你也可以不带任何目标，只发送文字。</p>
 
 <figure class="shot"><div class="shot-wrap"><img src="screenshots/pilot.png" alt="">
-<span class="pin" style="left:38.6%;top:18.4%">1</span><span class="pin" style="left:29.6%;top:27.6%">2</span><span class="pin" style="left:24.5%;top:84%">3</span><span class="pin" style="left:55.7%;top:84%">4</span><span class="pin" style="left:79.3%;top:84%">5</span><span class="pin" style="left:88.5%;top:84%">6</span></div>
-<ol class="legend"><li><b>目标 A。</b> 终端的七行。</li><li><b>目标 B。</b> 其中一行，单独存在。</li><li><b>Chips。</b> 每个目标的名称。单击其中一个即可阅读或更改其文本。</li><li><b>您的请求。</b>它命名了两个字母。</li><li><b>代理。</b>请求将发送到何处。</li><li><b>插入。</b>在发送之前显示所有内容。</li></ol>
-<figcaption>终端中有两个目标的飞行员。底部的条带是整个 Pilot：你选择了什么，你问什么，以及谁被问到。</figcaption></figure>
+<span class="pin" style="left:38.6%;top:18.4%">1</span><span class="pin" style="left:29.6%;top:28.7%">2</span><span class="pin" style="left:24.5%;top:84%">3</span><span class="pin" style="left:55.7%;top:84%">4</span><span class="pin" style="left:79.3%;top:84%">5</span><span class="pin" style="left:88.5%;top:84%">6</span></div>
+<ol class="legend"><li><b>目标 A。</b>终端中的七行。</li><li><b>目标 B。</b>其中单独的一行。</li><li><b>胶囊按钮。</b>每个目标的名称。点按可以阅读或修改它的文字。</li><li><b>你的请求。</b>其中提到了两个字母。</li><li><b>智能体。</b>请求将会送到哪里。</li><li><b>Insert（插入）。</b>发出之前显示全部内容。</li></ol>
+<figcaption>在终端中选了两个目标的 Pilot。底部的操作条就是 Pilot 的全部：你选了什么，问了什么，以及由谁来答。</figcaption></figure>
 
-<p>你可以指出四种事物，然后将它们混合起来。 A 可能是终端中的错误，B 可能是您怀疑的代码行。</p>
+<p>可以指向的内容有四种，还可以混合使用。例如，A 是终端中的一条错误，B 是你怀疑有问题的那行代码。</p>
 <div class="cards">
-<div class="card mint"><p class="card-title">终端</p><p>您单击的行或您选择的文本。</p></div>
-<div class="card violet"><p class="card-title">编辑器</p><p>NyX 编辑器中的行或选择，即使未保存。</p></div>
-<div class="card amber"><p class="card-title">差异</p><p>Git 面板中更改的行及其周围的行。</p></div>
-<div class="card grey"><p class="card-title">网页</p><p>按钮、字段、段落：指针下方的元素。</p></div>
+<div class="card mint"><p class="card-title">终端</p><p>你点按的那一行，或你已选中的文字。</p></div>
+<div class="card violet"><p class="card-title">编辑器</p><p>NyX 编辑器中的一行或选中的内容，尚未保存也可以。</p></div>
+<div class="card amber"><p class="card-title">差异</p><p>Git 面板中改动过的一行，以及它前后的几行。</p></div>
+<div class="card grey"><p class="card-title">网页</p><p>按钮、输入框、段落：指针下方的元素。</p></div>
 </div>
-<p>您选择的内容会按当时的样子被记住。当窗格滚动时，其轮廓随之移动。如果该东西本身消失，因为该行被编辑或页面被再次加载，芯片会显示<span class="ui">gone</span>。您仍然可以共享其文本，但 NyX 绝不会在其位置上放置其他内容。</p>
-<p>第三种内容可以加入草稿。当您在评论中请求维修时（请参阅<a class="xref" href="#ch08">第 8 章</a>），该请求将显示为名为 <span class="ui">Fix</span> 的芯片，位于 A 和 B 之前。</p>
-<p>您可以说出您的请求，而无需键入。虽然飞行员的领域有钥匙，但你的话只会进入选秀，而不会出现在其他地方； <a class="xref" href="#ch13">第 13 章</a>解释了语音。</p>
+<p>Pilot 记住的是你选中那一刻的内容。窗格滚动时，边框会跟着移动。如果目标本身消失了，例如那一行被修改，或者网页重新载入，胶囊按钮上就会显示 <span class="ui">gone</span>（已消失）。你仍然可以分享它的文字，但 NyX 绝不会用别的内容来顶替它。</p>
+<p>草稿中还可以加入第三种内容。当你在审查中要求修复时（参见<a class="xref" href="#ch08">第 8 章</a>），请求会显示为名为 <span class="ui">Fix</span> 的胶囊按钮，排在 A 和 B 前面。</p>
+<p>你也可以用说话代替打字来写请求。只要键盘焦点在 Pilot 的输入框中，你说的话就只会进入草稿，不会到别处；<a class="xref" href="#ch13">第 13 章</a> 介绍语音功能。</p>
 
-<h2>共享内容</h2>
-<p>当您按 Return 键或单击 <span class="ui">Insert…</span> 时，NyX 不会发送任何内容。它会在窗格上向您显示整个文本。代理准确地得到了这个文本，除此之外什么也没有。对于失败的测试的一行，它看起来像这样：</p>
+<h2>分享哪些内容</h2>
+<p>按回车键或点按 <span class="ui">Insert…</span> 时，NyX 并不会发送任何内容，而是把这段文字完整地显示在窗格之上。智能体得到的就是这段文字，一字不多。以一行失败的测试为例，它看起来是这样的：</p>
 <pre>Why does this test fail?
 
 <span class="o">Target A · terminal · one_day_later: expected … got 32 Jan</span>
 &gt; one_day_later: expected 1 Feb, got 32 Jan
 <span class="c">To highlight A while explaining, run nyx pilot point p_4k9v0c2m7x1qhd3t "short label"</span></pre>
-<p>首先是您的请求。然后是每个目标：它的字母、地点的类型、它的名称和它的文本。最后一行告诉代理如何向后指，这将在下面解释。当两个目标都是网页的一部分时，它们的大小、颜色和间距都会被添加，以便代理可以区分它们有何不同。</p>
-<p>如果文本中有不应该出现的内容，请返回草稿并单击碎片。您可以剪切或更改共享的内容，进行任何更改后，您将再次看到整个文本。</p>
-<p>有些事情从一开始就被遗漏了。您在网页字段中输入的内容不会共享，也不会共享密码，也不会共享任何私人页面，除非您指向它。文本在那个地方是这样说的，例如<code>[not shared: a password field]</code>。页面向您隐藏的文本也会被省略，因此页面无法隐藏您没有看到的代理文字。长文本被剪切，并且剪切被标记。</p>
-<aside class="important"><p class="callout-title">重要</p><p>NyX 无法识别每个秘密。日志中打印的密钥只是文本。插入之前请阅读显示的内容。</p></aside>
+<p>最前面是你的请求（这里问的是“这个测试为什么会失败？”）。然后是各个目标：它的字母、所在位置的类型、名称和文字。最后一行告诉智能体如何反过来为你指出位置，下文会作介绍。如果两个目标都是网页的一部分，还会附上它们的尺寸、颜色和间距，让智能体看出两者的差别。</p>
+<p>如果文字中有不该发出的内容，请返回草稿，点按相应的胶囊按钮。你可以删去或修改要分享的内容；每次修改之后，都会再次看到全文。</p>
+<p>有些内容从一开始就不会包括在内。你在网页输入框中输入的文字不会分享，密码也不会；对于无痕网页，只会说明你指向了它，其他一概不分享。文字中会在相应位置注明，例如 <code>[not shared: a password field]</code>（未分享：密码框）。网页折叠起来的文字、没有尺寸的文字，以及不可见的字符，同样会略去。过长的文字会被截断，并标明截断的位置。</p>
+<aside class="important"><p class="callout-title">重要</p><p>NyX 无法识别所有机密信息。日志中输出的密钥，对它来说只是普通文字。请在插入之前读完显示的内容。</p></aside>
+<aside class="privacy"><p class="callout-title">隐私</p><p>指向某处不会发送任何内容。草稿、目标和标记只保存在内存中，不会随会话一起保存，也不会写入日志，关闭 Pilot 后就会消失。整个过程不会截取图片。请求一旦发送，就归智能体所有，它会像处理你的其他提示词一样，把内容发往它平时发送的地方。</p></aside>
 
-<h2>它去哪里</h2>
-<p>NyX 在所有窗口的窗格中查找 Claude Code 和 Codex。如果其中一台正在运行，那么您的请求就是针对该一台的。如果您指向代理自己的输出，则会选择该代理。如果有多个且无法区分它们，NyX 会询问您。该条始终显示名称，单击它即可选择另一个名称。</p>
-<p>插入文本，它就会出现在代理的提示中，就像您已粘贴它一样。它在那里等待。</p>
-<blockquote class="principle"><p>NyX 永远不会在此处按下 Return 键：您可以在代理自己的提示中发送它，您仍然可以在其中更改它。</p><footer>NyX 文档，<cite>Pilot</cite></footer></blockquote>
-<p>就在插入之前，NyX 再次查看该窗格。如果代理已经结束，或者编辑现在在那里，则不会写任何内容，您会被告知原因，并且您的草稿将被保留。这很重要，因为用于代理的文本可以被 shell 读取为命令。</p>
-<p>对于任何其他程序，请使用 <span class="ui">Copy</span> 并将文本粘贴到您喜欢的位置。这也是 tmux 内部或另一台机器上的代理的方式，NyX 无法找到该代理。</p>
+<h2>发送到哪里</h2>
+<p>NyX 会在你所有窗口的窗格中查找 Claude Code 和 Codex。如果只有一个在运行，请求就交给它。如果你指向的是某个智能体自己的输出，就选择那个智能体。其他情况下，NyX 会问你。操作条中显示智能体的名称，点按它可以另选一个。</p>
+<p>插入之后，文字会出现在智能体的提示符处，就像你粘贴进去的一样，并在那里等着你。</p>
+<blockquote class="principle"><p>NyX 从不在那里按下回车键：由你在智能体自己的提示符处发送，在此之前你仍可修改。</p><footer>NyX 文档，<cite>Pilot</cite></footer></blockquote>
+<p>就在插入之前，NyX 会再查看一次那个窗格。如果智能体已经结束，或者那里现在打开的是编辑器，就不会写入任何内容，NyX 会告诉你原因，并保留你的草稿。这一点很重要，因为写给智能体的文字，可能会被 shell 当作命令执行。</p>
+<p>对于其他程序，请使用 <span class="ui">Copy</span>（复制），再把文字粘贴到你想要的地方。NyX 找不到 tmux 中或另一台机器上的智能体，也可以用这个办法把请求交给它们。</p>
 
-<h2>代理如何返回</h2>
-<p>当您了解解释的内容时，会更容易理解它。您共享的每个目标都有一个<span class="term">参考</span>，即以 <code>p_</code> 开头的代码。有了它，特工可以在该目标上做一个标记：用自己的颜色画出一个轮廓，并写上它的名字和几个单词。</p>
+<h2>智能体如何为你指出位置</h2>
+<p>看得见说的是哪里，解释就更容易理解。你分享的每个目标都有一个<span class="term">引用</span>，也就是以 <code>p_</code> 开头的那串代码。智能体可以用它在该目标上做标记：一个使用它专属颜色的边框，加上它的名称和几个字的说明。</p>
 
 <figure class="diagram-fig"><div class="mock">
 <div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">tests</span><span class="mock-grow"></span><span class="mock-chip on">Pilot</span></div>
-<div class="mock-body"><div class="mock-pane"><span class="lbl">您的终端</span><span class="dim">运行 2 个测试<br>测试 one_day_later ... 失败</span><br><br><span class="mock-chip on">one_day_later: expected 1 Feb, got 32 Jan</span><br><span class="dot amber"></span>克劳德：“一月有 31 天”<br><br><span class="dim">1 过去了； 1 失败</span></div>
-<div class="mock-pane"><span class="lbl">Claude 代码</span><span class="prompt">❯</span> Why does this test fail?<br><br><span class="dim">该测试在 1 月 31 日的基础上增加了一天，而代码只计算了这一天。我已经标记了这条线。</span></div></div>
-</div><figcaption>答案的示意图。代理在自己的窗格中进行解释，并在您的窗格中标记您询问的行。</figcaption></figure>
+<div class="mock-body"><div class="mock-pane"><span class="lbl">你的终端</span><span class="dim">running 2 tests<br>test one_day_later ... FAILED</span><br><br><span class="mock-chip on">one_day_later: expected 1 Feb, got 32 Jan</span><br><br><span class="dot amber"></span>Claude：“一月有 31 天”<br><br><span class="dim">1 passed; 1 failed</span></div>
+<div class="mock-pane"><span class="lbl">Claude Code</span><span class="prompt">❯</span> 这个测试为什么会失败？<br><br><span class="dim">测试在 1 月 31 日上加一天，而代码只是把日期数字加一。我已经标出了那一行。</span></div></div>
+</div><figcaption>一次回答的示意图。智能体在自己的窗格中解释，并在你的窗格中标出你询问的那一行。</figcaption></figure>
 
-<p>引用是一种狭义的权限。代理可以在该目标上放置一小行文本，更改它，然后将其删除。它无法用它读取任何内容、单击、键入、滚动或打开文件。这些标记只是绘制出来的，因此您自己的点击会穿过它们。没有其他程序可以使用该引用：NyX 检查哪个进程请求。</p>
-<p>当您关闭 Pilot、开始另一个请求、代理结束或目标消失时，引用就会结束。无论如何，他们会在 30 分钟后结束。代理人是否回指由代理人决定； NyX 只告诉它如何做。</p>
+<p>引用是一种范围很窄的许可。智能体可以在这一个目标上放一行简短的文字，可以修改它，也可以撤掉它。但它不能借此读取任何内容，也不能点按、输入、滚动或打开文件。标记只是画上去的，你自己的点按会直接穿过它们。别人也无法使用这个引用：只有在接收请求的那个窗格中运行的程序，NyX 才会响应。</p>
+<p>当你关闭 Pilot、开始新的请求，或者智能体结束、目标消失时，引用就会失效。无论如何，30 分钟后都会失效。智能体是否会为你指出位置，由它自己决定；NyX 只是告诉它方法。</p>
 
-<div class="example"><p class="example-title">尝试一下</p>
+<h2>第一个请求</h2>
+<div class="example"><p class="example-title">动手试试</p>
 <ol class="steps">
-<li>在一个窗格中启动 <code>claude</code> 或 <code>codex</code>。在第二个窗格中，运行任何打印错误的命令。</li>
-<li>按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> 并单击出现错误的行。现在是A。</li>
-<li>输入“为什么会失败？”并按回车键。阅读所显示的内容。</li>
-<li>再次按回车键。该文本位于代理的提示中。</li>
-<li>单击代理的窗格并按 Return 键。现在已发送。</li>
+<li>在一个窗格中启动 <code>claude</code> 或 <code>codex</code>。在另一个窗格中，运行任意一条会输出错误的命令。</li>
+<li>按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>，点按有错误的那一行。它现在就是 A。</li>
+<li>输入“为什么会失败？”并按回车键。阅读显示的内容。</li>
+<li>再按一次回车键。文字进入智能体的提示符处。</li>
+<li>点按智能体的窗格，在那里按回车键。这时才真正发送。</li>
 </ol></div>
 
-<h2>什么是私密的</h2>
-<aside class="privacy"><p class="callout-title">隐私</p><p>指向不会发送任何内容。草稿、目标和标记仅存在于内存中：它们不会与您的会话一起保存，也不会写入日志，并且当您关闭 Pilot 时它们就会消失。没有拍照。一旦您发送了请求，该请求就属于代理，代理将其发送到发送所有提示的位置。</p></aside>
-
-<p class="sources"><b>来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+<p class="sources"><b>资料来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
 </section>

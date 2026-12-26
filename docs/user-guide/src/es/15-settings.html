@@ -1,102 +1,105 @@
 <section class="chapter">
-<h1>Configuración y línea de comando</h1>
-<p class="lede">NyX tiene un archivo de configuración breve, que quizás nunca necesite, y un comando, <code>nyx</code>, que llega a la aplicación desde cualquier shell. Este capítulo explica cómo funcionan ambos.</p>
+<h1>Los ajustes y la línea de comandos</h1>
+<p class="lede">NyX tiene un único archivo de configuración, corto, que quizá nunca necesites, y un comando, <code>nyx</code>, que llega a la app desde cualquier shell. Este capítulo explica cómo funcionan los dos.</p>
 
 <div class="glance"><p class="glance-title">En este capítulo</p>
-<ul><li>Dónde están las configuraciones y cuándo NyX las lee</li><li>Qué sucede cuando el archivo tiene un error</li><li>Cómo una aplicación en ejecución sirve a cada shell</li><li>Abrir carpetas y archivos desde un shell y buscar pestañas desde un script</li></ul></div>
+<ul><li>Dónde están los ajustes y cuándo los lee NyX</li><li>Qué ocurre cuando el archivo tiene un error</li><li>Cómo atiende una sola app a todos los shells</li><li>Abrir carpetas y archivos desde un shell, y encontrar pestañas desde un script</li></ul></div>
 
-<h2>Un archivo para tu configuración</h2>
-<p>NyX funciona sin ninguna configuración. Cuando quieras algo diferente, lo escribes en un archivo de texto, <code>~/.config/nyx/config.toml</code>. El nombre termina en <code>.toml</code> porque el archivo está escrito en TOML, un formato simple de nombres y valores: una configuración en una línea, con un encabezado entre corchetes encima de las configuraciones que van juntas.</p>
-<p>Cada configuración es opcional. El archivo contiene sólo lo que desea cambiar y NyX usa su propio valor para el resto. Por lo tanto, un archivo corto es un buen archivo y uno vacío no es un error.</p>
+<h2>Un archivo para tus ajustes</h2>
+<p>NyX funciona sin ningún ajuste. Cuando quieres algo distinto, lo escribes en un archivo de texto, <code>~/.config/nyx/config.toml</code>. El nombre acaba en <code>.toml</code> porque el archivo está escrito en TOML, un formato sencillo de nombres y valores: un ajuste por línea, con un encabezado entre corchetes encima de los que van juntos.</p>
+<p>Todos los ajustes son opcionales. El archivo contiene solo lo que quieres cambiar, y para el resto NyX usa sus propios valores. Por eso un archivo corto es un buen archivo, y uno vacío no es un error.</p>
+
+<p>NyX lee el archivo al arrancar. Después de cambiarlo a mano, cierra NyX y ábrelo de nuevo para ver el efecto.</p>
+<p>Algunos ajustes tienen también un control en la ventana: los controles deslizantes del cristal, el botón que oculta la marca de NyX del fondo, el botón de idioma de la escritura por voz. Cuando usas uno de ellos, NyX anota tu elección en ese mismo archivo, para que siga ahí la próxima vez. Cambia solo ese valor y deja el resto del archivo como está.</p>
+
+<p>Este es un archivo de configuración completo, para alguien que quiere letras más grandes, un fondo más opaco, los enlaces en las páginas web de NyX y la escritura por voz en inglés:</p>
 
 <pre><span class="c"># ~/.config/nyx/config.toml</span>
 font_family = "JetBrains Mono"
 font_size = 14.0
 
 [glass]
-fill = 0.70          <span class="c"># how solid the background is, 0.20 to 1.0</span>
+fill = 0.70          <span class="c"># lo opaco que es el fondo, de 0.20 a 1.0</span>
 
 [browser]
-links = "nyx"        <span class="c"># open links from a terminal in a NyX page</span>
+links = "nyx"        <span class="c"># abrir los enlaces de una terminal en una página de NyX</span>
 
 [voice]
-language = "en"      <span class="c"># the language you speak</span></pre>
-
-<p>NyX lee el archivo cuando se inicia. Después de cambiarlo a mano, salga de NyX y ábralo nuevamente para ver el efecto.</p>
-<p>Algunas configuraciones también tienen un control en la ventana: los controles deslizantes del cristal, el botón que oculta la marca NyX en el fondo, el botón de idioma de escritura por voz. Cuando utiliza uno de estos, NyX escribe su elección en el mismo archivo, para que siga ahí la próxima vez. Cambia ese valor y deja el resto del archivo como está.</p>
+language = "en"      <span class="c"># el idioma en el que hablas</span></pre>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>Escribes</b>Una línea por cada cosa que quieras que sea diferente.</li>
-<li><span class="step">2</span><b>Se inicia NyX</b>Lee el archivo y analiza cada configuración por sí sola.</li>
-<li><span class="step">3</span><b>Las buenas líneas cuentan</b>Lo que NyX entiende se aplica a cada ventana.</li>
-<li><span class="step">4</span><b>Las líneas incorrectas tienen nombre</b>Lo que se omitió se muestra en el primer panel.</li>
+<li><span class="step">1</span><b>Tú escribes</b>Una línea para cada cosa que quieras distinta.</li>
+<li><span class="step">2</span><b>NyX arranca</b>Lee el archivo y mira cada ajuste por separado.</li>
+<li><span class="step">3</span><b>Lo correcto cuenta</b>Lo que NyX entiende se aplica a todas las ventanas.</li>
+<li><span class="step">4</span><b>Lo incorrecto se nombra</b>Lo que ha omitido se muestra en el primer panel.</li>
 </ol></div>
-<figcaption>La forma de configurar desde el archivo a la ventana. Una línea incorrecta no se lleva a las demás.</figcaption></figure>
+<figcaption>El camino de un ajuste, del archivo a la ventana. Una línea incorrecta no arrastra a las demás.</figcaption></figure>
 
-<h2>Qué contiene el archivo</h2>
-<p>Las configuraciones se dividen en varios tipos. La mayoría de la gente toca sólo el primero.</p>
+<h2>Lo que contiene el archivo</h2>
+<p>Los ajustes son de unas pocas clases. La mayoría de la gente solo toca la primera.</p>
 
 <div class="cards">
-<div class="card mint"><p class="card-title">Cómo se ve</p><p>La fuente y su tamaño, los colores, el espacio alrededor del texto y el cristal: qué tan sólido es el fondo y cuánto difumina lo que hay detrás de la ventana.</p></div>
-<div class="card violet"><p class="card-title">Cómo se inicia un shell</p><p>Qué shell se ejecuta, qué variables adicionales obtiene, cuántas líneas de salida se mantienen y si se regresa a la última sesión.</p></div>
-<div class="card amber"><p class="card-title">Cómo se comporta una función</p><p>El editor que utiliza el buscador, dónde se abren los enlaces, si los anuncios están bloqueados, qué inicios de sesión tiene la página de un agente y el idioma de su voz.</p></div>
+<div class="card mint"><p class="card-title">El aspecto</p><p>El tipo de letra y su tamaño, los colores, el espacio alrededor del texto y el cristal: lo opaco que es el fondo y cuánto desenfoca lo que hay detrás de la ventana.</p></div>
+<div class="card violet"><p class="card-title">Cómo empieza un shell</p><p>Qué shell se ejecuta, qué variables adicionales recibe, cuántas líneas de salida se conservan y si vuelve la última sesión.</p></div>
+<div class="card amber"><p class="card-title">Cómo se comporta una función</p><p>El editor que usa el buscador, dónde se abren los enlaces, si se bloquean los anuncios, qué sesiones tiene la página de un agente y el idioma de tu voz.</p></div>
 </div>
-<p>Dos de ellos merecen una palabra más. El <b>shell</b> es su shell de inicio de sesión a menos que nombre otro. NyX lo busca en los lugares habituales, como la carpeta Homebrew, porque una aplicación abierta desde el Dock no conoce la ruta de búsqueda que su shell configura para sí misma.</p>
-La <p><b>restauración de sesión</b> está activada desde el principio. NyX guarda la disposición de sus ventanas poco después de cada cambio y nuevamente cuando sale: su tamaño y ubicación, las pestañas y los nombres que les dio, las divisiones y la carpeta de cada panel. En el siguiente inicio, vuelve a colocar todo eso e inicia un nuevo shell en cada panel. Si cierra todas las ventanas usted mismo, habrá finalizado la sesión y el siguiente inicio le brindará una ventana nueva.</p>
-<p>No todo lo que eliges es un escenario. Lo que usted decide para un sitio web, como su zoom o si puede usar su cámara, se mantiene aparte del archivo de configuración, al igual que su sesión.</p>
+
+<p>Dos de ellos merecen unas palabras más. El <b>shell</b> es el de inicio de sesión de tu cuenta, salvo que indiques otro. NyX lo busca en los lugares habituales, como la carpeta de Homebrew, porque una app abierta desde el Dock no conoce la ruta de búsqueda que tu shell se prepara para sí mismo.</p>
+<p>La <b>restauración de la sesión</b> está activada desde el principio. NyX guarda la disposición de tus ventanas poco después de cada cambio y otra vez al cerrarse: su tamaño y posición, las pestañas y los nombres que les has dado, las divisiones y la carpeta de cada panel. En el siguiente arranque lo devuelve todo a su sitio e inicia un shell nuevo en cada panel. Si cierras tú todas las ventanas, has terminado la sesión, y el siguiente arranque te da una sola ventana nueva.</p>
+<p>No todo lo que eliges es un ajuste. Lo que decides para un sitio web, como su zoom o si puede usar tu cámara, se guarda aparte del archivo de configuración, y tu sesión también.</p>
 
 <table><thead><tr><th>Archivo</th><th>Quién lo escribe</th><th>Qué contiene</th></tr></thead><tbody>
-<tr><td><code>~/.config/nyx/config.toml</code></td><td>Tú y los controles en la ventana</td><td>Tu configuración</td></tr>
-<tr><td><code>session.toml</code></td><td>NyX</td><td>Las ventanas, pestañas, divisiones y carpetas para recuperar</td></tr>
-<tr><td><code>site-permissions.json</code></td><td>NyX, a partir de tus respuestas</td><td>Para cada sitio web: zoom, bloqueo de anuncios y lo que siempre puede usar</td></tr>
+<tr><td><code>~/.config/nyx/config.toml</code></td><td>Tú, y los controles de la ventana</td><td>Tus ajustes</td></tr>
+<tr><td><code>session.toml</code></td><td>NyX</td><td>Las ventanas, pestañas, divisiones y carpetas que hay que recuperar</td></tr>
+<tr><td><code>site-permissions.json</code></td><td>NyX, a partir de tus respuestas</td><td>Para cada sitio web: el zoom, el bloqueo de anuncios y lo que puede usar siempre</td></tr>
 </tbody></table>
-<p>Los dos últimos están en la carpeta de datos de NyX, <code>~/Library/Application Support/Nyx</code>. Una cosa no está en ninguno de estos archivos: la clave para escribir por voz. Permanece en una variable de tu shell, como explica el <a class="xref" href="#ch13">Capítulo 13</a>.</p>
+<p>Los dos últimos están en la carpeta de datos de NyX, <code>~/Library/Application Support/Nyx</code>. Hay algo que no está en ninguno de estos archivos: la clave de la escritura por voz. Se queda en una variable de tu shell, como explica el <a class="xref" href="#ch13">capítulo 13</a>.</p>
 
 <h2>Cuando el archivo tiene un error</h2>
-<p>Un error de escritura en un archivo de configuración no debería costarle las otras configuraciones. Por lo tanto, NyX los comprueba uno por uno.</p>
+<p>Un error al teclear en un archivo de configuración no debería costarte los demás ajustes. Por eso NyX los comprueba uno por uno.</p>
 
-<blockquote class="principle"><p>Una configuración que NyX no conoce, o un valor del tipo incorrecto, se omite y el resto del archivo aún se aplica; lo que se omitió se muestra en el primer panel cuando se inicia NyX.</p><footer>Documentación de NyX, <cite>Configuration</cite></footer></blockquote>
+<blockquote class="principle"><p>Un ajuste que NyX no conoce, o un valor del tipo equivocado, se omite, y el resto del archivo se sigue aplicando; lo que se ha omitido se muestra en el primer panel cuando arranca NyX.</p><footer>Documentación de NyX, <cite>Configuration</cite></footer></blockquote>
 
-<p>Supongamos que escribió <code>font-size</code> donde NyX espera <code>font_size</code>. La próxima vez que inicie NyX, el primer panel comienza con una nota, y la nota adivina lo que quiso decir:</p>
+<p>Imagina que has escrito <code>font-size</code> donde NyX espera <code>font_size</code>. La próxima vez que abras NyX, el primer panel empezará con un aviso, y el aviso adivina lo que querías decir:</p>
 
 <pre><span class="o">nyx: some settings in ~/.config/nyx/config.toml were skipped:
   - unknown setting `font-size` (did you mean `font_size`?); skipped</span></pre>
 
-<p>Corrige la línea, inicia NyX nuevamente y la nota desaparece. Sólo un tipo de error afecta a todo el archivo: texto que no es TOML válido en absoluto, como una comilla que nunca se cierra. NyX no puede decir entonces dónde termina una configuración y comienza la siguiente. Utiliza sus propios valores para todo y la nota nombra la línea donde comienza el problema.</p>
+<p>Corrige la línea, abre NyX de nuevo y el aviso habrá desaparecido. Solo una clase de error afecta a todo el archivo: un texto que no es TOML válido, por ejemplo unas comillas que no se cierran. En ese caso, NyX no puede saber dónde acaba un ajuste y dónde empieza el siguiente. Usa sus propios valores para todo, y el aviso indica la línea en la que empieza el problema.</p>
 
-<h2>Una aplicación, cada shell</h2>
-<p>La segunda mitad de este capítulo trata sobre el comando <code>nyx</code>. Es el mismo programa que la aplicación, pero cuando lo escribes en un shell tiene un trabajo diferente: lleva una solicitud al NyX que ya se está ejecutando y luego listo.</p>
-<p>Esto funciona porque solo hay una aplicación para preguntar. Si se ejecutaran dos copias una al lado de la otra, cada una guardaría sus propias ventanas sobre las de la otra.</p>
+<h2>Una app para todos los shells</h2>
+<p>La segunda mitad de este capítulo trata del comando <code>nyx</code>. Es el mismo programa que la app, pero cuando lo escribes en un shell tiene otra función: lleva una petición al NyX que ya está en marcha y ahí termina su trabajo.</p>
+<p>Esto funciona porque siempre hay una sola app a la que preguntar. Si hubiera dos copias en marcha a la vez, cada una guardaría sus ventanas encima de las de la otra.</p>
 
-<blockquote><p>Solo se ejecuta un NyX a la vez, por lo que dos de ellos nunca restauran ni sobrescriben la misma sesión.</p><footer>Documentación de NyX, <cite>Command line</cite></footer></blockquote>
+<blockquote><p>Solo se ejecuta un NyX a la vez, de modo que nunca hay dos que restauren y sobrescriban la misma sesión.</p><footer>Documentación de NyX, <cite>Command line</cite></footer></blockquote>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
 <li><span class="step">1</span><b>Escribes un comando</b><code>nyx ~/work/api</code> en cualquier shell.</li>
-<li><span class="step">2</span><b>Encuentra la aplicación</b>Si NyX no se está ejecutando, primero inicia y restaura su sesión.</li>
-<li><span class="step">3</span><b>La aplicación actúa</b>Se abre una nueva ventana con un shell en esa carpeta.</li>
-<li><span class="step">4</span><b>El comando finaliza</b>Regresa de inmediato y su shell vuelve a estar libre.</li>
+<li><span class="step">2</span><b>Encuentra la app</b>Si NyX no está en marcha, arranca y recupera antes tu sesión.</li>
+<li><span class="step">3</span><b>La app actúa</b>Se abre una ventana nueva con un shell en esa carpeta.</li>
+<li><span class="step">4</span><b>El comando termina</b>Acaba enseguida, y tu shell vuelve a estar libre.</li>
 </ol></div>
-<figcaption>Qué sucede cuando abres una carpeta desde un shell. La ventana pertenece a la aplicación, no al shell que escribiste.</figcaption></figure>
+<figcaption>Abrir una carpeta desde un shell. La ventana nueva pertenece a la app, no al shell en el que has escrito.</figcaption></figure>
 
-<p>Antes del primer uso, su shell debe saber dónde está el comando. Ejecútelo una vez por su ruta completa y colocará un enlace a sí mismo en <code>~/.local/bin</code>. A partir de ahí el nombre corto es suficiente.</p>
+<p>Antes del primer uso, tu shell tiene que saber dónde está el comando. Ejecútalo una vez con su ruta completa y pondrá un enlace a sí mismo en <code>~/.local/bin</code>. Desde ese momento basta con el nombre corto.</p>
 
 <div class="example"><p class="example-title">Pruébalo</p>
-<pre><span class="c"># once: make the short name available</span>
+<pre><span class="c"># una sola vez: activar el nombre corto</span>
 /Applications/NyX.app/Contents/MacOS/nyx setup path
 
-<span class="c"># open a folder in a new window</span>
+<span class="c"># abrir una carpeta en una ventana nueva</span>
 nyx ~/work/project
 
-<span class="c"># open a folder as a tab of the front window instead</span>
+<span class="c"># abrir una carpeta como pestaña de la ventana de delante</span>
 nyx --tab ~/work/project</pre></div>
 
-<p>Si el shell aún no puede encontrar <code>nyx</code>, la carpeta <code>~/.local/bin</code> no está en su ruta de búsqueda. El comando de configuración se lo indica y muestra la línea que desea agregar.</p>
+<p>Si el shell sigue sin encontrar <code>nyx</code>, es que la carpeta <code>~/.local/bin</code> no está en su ruta de búsqueda. El comando de configuración te lo dice y muestra la línea que hay que añadir.</p>
 
 <h2>Archivos y pestañas desde un shell</h2>
-<p>Dos comandos más te ahorran un viaje con el mouse. <code>nyx edit notes.md</code> abre un archivo en el editor de NyX, en la terminal donde lo escribió, como lo haría cualquier editor de terminal. Agregue un número de línea, como en <code>nyx edit src/main.rs:120</code>, y el cursor comenzará allí. <code>nyx preview report.csv</code> muestra un archivo tal como debe verse, en una nueva pestaña. El <a class="xref" href="#ch06">Capítulo 6</a> trata sobre ambos.</p>
-<p>Los scripts también pueden preguntarle a la aplicación qué está abierto. <code>nyx tabs</code> imprime una línea para cada pestaña y <code>nyx tab</code> convierte una de ellas en activa:</p>
+<p>Otros dos comandos te ahorran ir hasta el ratón. <code>nyx edit notes.md</code> abre un archivo en el editor de NyX, en la terminal en la que lo has escrito, como haría cualquier editor de terminal. Añade un número de línea, como en <code>nyx edit src/main.rs:120</code>, y el cursor empezará ahí. <code>nyx preview report.csv</code> muestra un archivo tal como debe verse, en una pestaña nueva. El <a class="xref" href="#ch06">capítulo 6</a> trata de ambas cosas.</p>
+<p>Los scripts también pueden preguntar a la app qué está abierto. <code>nyx tabs</code> muestra una línea por pestaña, y <code>nyx tab</code> convierte una de ellas en la pestaña activa:</p>
 
 <pre>nyx tabs
 <span class="o">4521    0    0    nyx        session    3
@@ -105,10 +108,10 @@ nyx --tab ~/work/project</pre></div>
 
 nyx tab --id 12</pre>
 
-<p>Lee una línea de izquierda a derecha: el número de la ventana, el lugar de la pestaña en ella, un 1 si es la pestaña activa de su ventana, su título, el grupo en el que se encuentra y su id. La ubicación de una pestaña puede cambiar, por ejemplo, cuando cierra la anterior. La identificación permanece en la pestaña hasta que ésta se cierra, por lo que un script debe usar la identificación.</p>
-<p>Estos dos comandos solo buscan y cambian. No inician NyX cuando no se está ejecutando y al cambiar de pestaña no se muestra la ventana al frente. De una pestaña privada la lista solo dice <span class="ui">Private</span>, nunca su título.</p>
+<p>Lee cada línea de izquierda a derecha: el número de la ventana, el lugar de la pestaña en ella, un 1 si es la pestaña activa de su ventana, su título, el grupo en el que está y su id. El lugar de una pestaña puede cambiar, por ejemplo cuando cierras la anterior. El id acompaña a la pestaña hasta que esta se cierra, así que un script debe usar el id.</p>
+<p>Estos dos comandos solo miran y cambian de pestaña. No abren NyX si no está en marcha, y al cambiar de pestaña no se trae su ventana al frente. De una pestaña privada, la lista solo dice <span class="ui">Private</span>, nunca su título.</p>
 
-<aside class="note"><p class="callout-title">Nota</p><p>El comando tiene dos partes más grandes con sus propios capítulos: <code>nyx web</code>, con el que un agente de codificación gestiona una página web (<a class="xref" href="#ch10">Capítulo 10</a>), y <code>nyx review</code>, con el que muestra lo que encontró en su código (<a class="xref" href="#ch08">Capítulo 8</a>).</p></aside>
+<aside class="note"><p class="callout-title">Nota</p><p>El comando tiene dos partes más grandes con capítulos propios: <code>nyx web</code>, con el que un agente de programación controla una página web (<a class="xref" href="#ch10">capítulo 10</a>), y <code>nyx review</code>, con el que muestra lo que ha encontrado en tu código (<a class="xref" href="#ch08">capítulo 8</a>).</p></aside>
 
 <p class="sources"><b>Fuentes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a></p>
 </section>

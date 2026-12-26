@@ -1,98 +1,93 @@
 <section class="chapter">
 <h1>O painel Git</h1>
-<p class="lede">O painel Git mostra o projeto no qual você está trabalhando ao lado do terminal em que está trabalhando. Este capítulo explica como ele segue você, o que faz em seu nome e o que pergunta antes de fazê-lo.</p>
+<p class="lede">O painel Git mostra o projeto em que você está trabalhando ao lado do terminal em que você trabalha. Este capítulo explica como ele acompanha você, o que faz em seu nome e o que pergunta antes de fazer.</p>
 
 <div class="glance"><p class="glance-title">Neste capítulo</p>
-<ul><li>Como o painel sabe qual projeto mostrar</li><li>O caminho de uma mudança, desde um arquivo editado até o remoto</li><li>Histórico de leitura, ramificações e pull requests</li><li>As perguntas que o painel faz antes de agir</li></ul></div>
+<ul><li>Como o painel Git sabe qual projeto mostrar</li><li>O caminho de uma alteração, do arquivo editado ao repositório remoto</li><li>Como ler o histórico, as branches e os pull requests</li><li>As perguntas feitas antes de uma ação</li></ul></div>
 
-<h2>Um painel que segue você</h2>
-<p>Git é o programa que registra o histórico de um projeto. Uma pasta que ela cuida é chamada de <span class="term">repositório</span>. Você pode trabalhar com o Git digitando comandos, e no NyX ainda pode. O painel é uma segunda maneira de fazer o mesmo trabalho: ele executa o Git em segundo plano e mostra a resposta na forma de listas, botões e linhas coloridas.</p>
-<p>Pressione <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> ou clique em <span class="ui">Git</span> na barra de título. O painel é aberto no lado direito da janela. Seus painéis se movem para liberar espaço e recuperam o espaço quando você os oculta novamente.</p>
-<p>Você nunca informa ao painel qual repositório abrir. Ele examina o painel que contém suas chaves, pega a pasta em que o painel está e encontra o repositório ao qual essa pasta pertence. Quando você clica em um painel que funciona em outro projeto, o painel muda com você. Para ver outro repositório, acesse sua pasta no terminal com <code>cd</code>. Em uma pasta que não pertence a nenhum repositório, o painel informa isso e se oferece para iniciar um lá.</p>
+<h2>Um painel que acompanha você</h2>
+<p>O Git é o programa que registra o histórico de um projeto. Uma pasta de que ele cuida se chama <span class="term">repositório</span>. Você pode trabalhar com ele digitando comandos, e no NyX isso continua valendo. O painel Git é uma segunda maneira de fazer o mesmo trabalho: ele executa o Git para você em segundo plano e mostra a resposta em listas, botões e linhas coloridas.</p>
+<p>Pressione <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd>, ou clique em <span class="ui">Git</span> na barra de título. O painel Git se abre à direita da janela. Os painéis da aba abrem espaço para ele e o recuperam quando você o esconde.</p>
+<p>Você nunca precisa dizer qual repositório abrir. O painel Git parte da pasta do painel em foco e encontra o repositório a que ela pertence. Quando você clica em um painel que trabalha em outro projeto, ele muda junto. Para ver outro repositório, vá até a pasta dele no terminal com <code>cd</code>. Em uma pasta que não pertence a nenhum, o painel Git avisa e oferece criar um.</p>
 
 <figure class="shot"><div class="shot-wrap"><img src="screenshots/git.png" alt="">
-<span class="pin" style="left:28.5%;top:37%">1</span><span class="pin" style="left:51.4%;top:14.4%">2</span><span class="pin" style="left:53.2%;top:44%">3</span><span class="pin" style="left:82.7%;top:32.3%">4</span><span class="pin" style="left:73.9%;top:54.9%">5</span><span class="pin" style="left:87.2%;top:14.4%">6</span></div>
-<ol class="legend"><li><b>O painel em foco.</b> Sua pasta decide qual repositório você vê.</li><li><b>Cabeçalho.</b> O repositório, a ramificação e a que distância ele está do remoto.</li><li><b>Trilho.</b> Um ícone para cada seção. Os commits estão abertos aqui.</li><li><b>Histórico.</b> O commit mais recente está no topo, com o gráfico à esquerda.</li><li><b>O commit escolhido.</b> Quem o fez e as linhas que ele mudou.</li><li><b>Espalhe.</b> Dá ao painel a janela inteira e de volta.</li></ol>
-<figcaption>O painel Git ao lado de um terminal. Ambos mostram os mesmos seis commits: o terminal como texto, o painel como um histórico que você pode abrir.</figcaption></figure>
+<span class="pin" style="left:28.5%;top:37%">1</span><span class="pin" style="left:51.4%;top:14.4%">2</span><span class="pin" style="left:53.2%;top:44%">3</span><span class="pin" style="left:82.7%;top:32.3%">4</span><span class="pin" style="left:73.9%;top:54.9%">5</span><span class="pin" style="left:86.2%;top:14.4%">6</span></div>
+<ol class="legend"><li><b>O painel em foco.</b> A pasta dele decide qual repositório você vê.</li><li><b>Cabeçalho.</b> O repositório, a branch e a distância dela em relação ao remoto.</li><li><b>Faixa de ícones.</b> Um ícone para cada seção. Aqui, Commits está aberta.</li><li><b>Histórico.</b> O commit mais recente está no topo, com o grafo à esquerda.</li><li><b>O commit escolhido.</b> Quem o fez e as linhas que ele alterou.</li><li><b>Expandir.</b> Dá ao painel Git a janela inteira, e a devolve.</li></ol>
+<figcaption>O painel Git ao lado de um terminal. Os dois mostram o mesmo histórico: o terminal como texto, o painel Git como uma lista que você pode abrir.</figcaption></figure>
 
-<p>O painel tem cinco seções, uma para cada tipo de dúvida que você possa ter:</p>
+<p>O painel Git tem cinco seções. Cada uma responde a um tipo de pergunta:</p>
 <ul>
-<li><b>Visão geral:</b> o que mudei e já está salvo no Git?</li>
-<li><b>Solicitações pull:</b> o que está esperando no GitHub?</li>
-<li><b>Commits:</b> o que aconteceu antes e quem fez isso?</li>
-<li><b>Ramos:</b> quais linhas de trabalho existem, aqui e remotamente?</li>
-<li><b>Revisão:</b> o que meus agentes de codificação encontraram neste código? Esta seção possui um capítulo próprio, <a class="xref" href="#ch08">Capítulo 8</a>.</li>
+<li><b>Overview (visão geral):</b> o que eu alterei, e isso já está guardado no Git?</li>
+<li><b>Pull requests:</b> o que está à espera no GitHub?</li>
+<li><b>Commits:</b> o que aconteceu antes, e quem fez?</li>
+<li><b>Branches:</b> quais linhas de trabalho existem, aqui e no remoto?</li>
+<li><b>Review (revisão):</b> o que os meus agentes de programação encontraram neste código? Consulte o <a class="xref" href="#ch08">Capítulo 8</a>.</li>
 </ul>
-<p>Quando o painel parece estreito, o botão no canto superior direito o espalha por toda a janela. Os painéis permanecem como estão embaixo e o mesmo botão os traz de volta.</p>
+<p>Quando você precisa de mais largura, o botão no canto superior direito expande o painel Git sobre a janela inteira. Os painéis da aba continuam como estavam por baixo, e o mesmo botão os traz de volta.</p>
 
-<h3>Quando lê o repositório</h3>
-<p>Você não espera pelo Git. O painel mostra o que foi lido por último, de uma só vez, e o substitui quando a nova resposta chega. Ele lê novamente quando abre, quando você volta para a janela, depois de qualquer coisa que você faz no painel e quando NyX vê que um comando no terminal mudou alguma coisa. Enquanto o painel estiver oculto, ele não lê nada.</p>
-<p>O que foi lido por último também é mantido no seu Mac, para que o painel não fique vazio após a reinicialização. Essa cópia é mostrada desbotada até que a resposta real chegue, e você não pode confirmar, enviar ou extrair dela.</p>
+<p>Você não espera pelo Git. O painel Git mostra na hora o que leu da última vez e o substitui quando a nova resposta chega. Ele lê de novo quando se abre, quando você volta à janela, depois de tudo o que você faz nele e quando o NyX percebe que um comando no terminal alterou arquivos. Enquanto está escondido, não lê nada.</p>
 
-<h2>De uma mudança para um commit</h2>
-<p>Os arquivos que estão no seu disco são chamados de <span class="term">árvore de trabalho</span>. Quando você salva um arquivo, a árvore de trabalho muda, mas o Git ainda não gravou nada. Duas etapas estão entre eles. Primeiro você <span class="term">prepara</span> as alterações que deseja manter juntas, o que significa que você as coloca no próximo pacote. Então você <span class="term">compromete-se</span>: o pacote é fechado, recebe uma mensagem e passa a fazer parte da história.</p>
+<h2>De uma alteração a um commit</h2>
+<p>Os arquivos como estão no seu disco formam a <span class="term">árvore de trabalho</span>. Quando você salva um arquivo, a árvore de trabalho muda, mas o Git ainda não registrou nada. Seguem-se dois passos. Primeiro, você <span class="term">prepara</span> (stage) as alterações que andam juntas, como se as colocasse em um pacote. Depois, faz o <span class="term">commit</span>: o pacote é fechado, recebe uma mensagem e passa a fazer parte do histórico.</p>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>Alterado</b>Você salvou um arquivo. Somente o seu disco sabe.</li>
-<li><span class="step">2</span><b>Escalado</b>Você o escolheu para o próximo commit.</li>
-<li><span class="step">3</span><b>Comprometido</b>Está na história deste Mac.</li>
-<li><span class="step">4</span><b>Enviado</b>O controle remoto está com ele e outras pessoas podem obtê-lo.</li>
+<li><span class="step">1</span><b>Alterado</b>Você salvou um arquivo. Só o seu disco sabe.</li>
+<li><span class="step">2</span><b>Preparado</b>Você o escolheu para o próximo commit.</li>
+<li><span class="step">3</span><b>Registrado</b>O commit está no histórico deste Mac.</li>
+<li><span class="step">4</span><b>Enviado</b>Está no remoto, e outras pessoas podem obtê-lo.</li>
 </ol></div>
-<figcaption>O caminho da mudança. A visão geral mostra quantos arquivos estão nas duas primeiras etapas, e o cabeçalho conta os commits que aguardam a última.</figcaption></figure>
+<figcaption>O caminho de uma alteração. A seção Overview mostra quantos arquivos estão nos dois primeiros passos, e o cabeçalho conta os commits que aguardam o último.</figcaption></figure>
 
-<p>A visão geral é apresentada ao longo deste caminho. No topo está o galho. Abaixo dela, a árvore de trabalho lista seus arquivos em três grupos: testados, não testados e não rastreados, que são arquivos novos que o Git ainda não conhece. Cada arquivo mostra quantas linhas foram adicionadas e removidas. Abra um arquivo para ver a alteração em si, com linhas removidas em vermelho, linhas adicionadas em verde e as palavras que diferem em um tom mais claro.</p>
+<p>A seção Overview segue esse caminho. No topo está a branch. Abaixo dela, a árvore de trabalho lista os arquivos em três grupos: preparados (staged), não preparados (unstaged) e não rastreados (untracked), que são arquivos novos que o Git ainda não conhece. Abra um arquivo para ver a alteração em si, com as linhas removidas em vermelho, as acrescentadas em verde e as palavras diferentes em um tom mais vivo.</p>
 
 <div class="example"><p class="example-title">Experimente</p>
 <ol class="steps">
-<li>Altere um arquivo de um projeto e salve-o. Abra o painel nesse projeto e escolha <span class="ui">Overview</span>.</li>
-<li>Aponte para o arquivo na lista e clique em <span class="ui">Stage</span>. Ele passa para o grupo preparado.</li>
-<li>Clique em <span class="ui">Commit…</span> e escreva o que você alterou. Return inicia uma nova linha, então a mensagem pode ter o tamanho que você precisar.</li>
-<li>Clique no botão <span class="ui">Commit</span>. O arquivo sai da lista e o commit fica no topo de <span class="ui">Commits</span>.</li>
+<li>Altere um arquivo de um projeto e salve-o. Abra o painel Git nesse projeto e escolha <span class="ui">Overview</span>.</li>
+<li>Leve o ponteiro até o arquivo na lista e clique em <span class="ui">Stage</span>. Ele passa para o grupo dos preparados.</li>
+<li>Clique em <span class="ui">Commit…</span> e escreva o que você alterou. Return começa uma nova linha.</li>
+<li>Clique no botão <span class="ui">Commit</span>. O arquivo sai da lista, e o commit aparece no topo de <span class="ui">Commits</span>.</li>
 </ol></div>
 
-<p>Se o botão estiver desativado, ele diz o motivo: nada está preparado ou a mensagem está vazia. Uma mensagem que você deixa inacabada não se perde. Cada repositório mantém o seu próprio até que você o confirme ou saia do NyX.</p>
+<p>Se o botão está desativado, ele diz por quê: nada foi preparado ou a mensagem está vazia. Uma mensagem inacabada não se perde. Cada repositório guarda a sua até que você faça o commit ou encerre o NyX.</p>
 
-<h2>Empurrar, puxar e buscar</h2>
-<p>Um commit está disponível apenas no seu Mac. A maioria dos projetos também possui uma cópia em um servidor, chamado <span class="term">remoto</span>, e sua filial tem um parceiro lá, seu <span class="term">upstream</span>. A linha no cabeçalho compara os dois. “↑2 à frente ↓1 atrás” significa que você tem dois commits que faltam no controle remoto e que ele tem um que falta.</p>
-<p><b>buscar</b> é perguntar ao controle remoto o que há de novo, para que esses números estejam corretos. <b>pull</b> traz seus commits para o seu branch. Para <b>push</b> envia o seu para lá. Todos os três são executados em segundo plano e, quando um funciona, os números mudam e nada mais é dito. Se sua filial ainda não tiver upstream, o primeiro push cria um.</p>
-<p>Às vezes o controle remoto recusa um push porque possui commits que você não possui. O painel então pergunta se deve <span class="term">forçar push</span>, o que substitui a filial remota pela sua. A pergunta nomeia essa ramificação e lista os commits que ela perderia. A opção chamada “Com arrendamento” é selecionada primeiro: ela para se alguém mudou de filial desde sua última busca. Na maioria dos casos, a melhor resposta é cancelar, puxar e empurrar novamente.</p>
+<h2>Push, pull e fetch</h2>
+<p>Um commit existe apenas no seu Mac. A maioria dos projetos também tem uma cópia em um servidor, chamada <span class="term">remoto</span>, e a sua branch tem lá uma parceira, a <span class="term">upstream</span> dela. A linha no cabeçalho compara as duas. “↑2 ahead ↓1 behind” significa que você tem dois commits que faltam no remoto e que ele tem um que falta a você.</p>
+<p>O <b>fetch</b> pergunta ao remoto o que há de novo, para que esses números estejam certos. O <b>pull</b> traz os commits dele para a sua branch, e o <b>push</b> envia os seus para lá. Os três são executados em segundo plano e, quando um deles dá certo, os números mudam e nada mais é dito. Um pull só faz a sua branch avançar: quando os dois lados têm commits novos, ele para e avisa. Se a sua branch ainda não tem upstream, o primeiro push cria uma.</p>
+<p>Às vezes o remoto recusa um push porque tem commits que você não tem. O painel Git pergunta então se deve fazer um <span class="term">push forçado</span> (force push), que substitui a branch do remoto pela sua. A pergunta diz qual é essa branch e lista os commits que ela perderia. A opção “With lease” já vem selecionada: ela interrompe a operação se alguém alterou a branch desde o seu último fetch. Se você cancelar, nada é enviado.</p>
 
-<h2>Histórico e ramificações</h2>
-<p><span class="ui">Commits</span> mostra o histórico, o mais recente primeiro. As linhas à esquerda são o gráfico: cada ramificação é uma linha em sua própria cor, cada commit é um ponto e uma fusão de duas ramificações é um quadrado. O anel marca onde você está agora. Escolha um commit e seus arquivos e alterações aparecerão na lista. Você também pode iniciar um novo branch a partir de qualquer commit que encontrar lá.</p>
-<p><span class="ui">Branches</span> lista as ramificações neste Mac e depois aquelas em cada controle remoto. Cada um mostra o quão longe está à frente ou atrás e quando foi alterado pela última vez. Duas palavras ajudam você a se arrumar. Um branch <b>mesclado</b> já faz parte do branch base, então nada é perdido quando você o exclui. Um branch <b>obsoleto</b> não teve commit por três meses.</p>
-<p>Mudar para um branch é <span class="term">verificá-lo</span>: os arquivos em seu disco se tornam os daquele branch. Quando isso substituiria suas alterações, o Git se recusaria, o painel informaria quais arquivos estão no caminho e nada mudaria.</p>
-<aside class="important"><p class="callout-title">Importante</p><p>Salve seus arquivos antes de mudar de branch. O painel não avisa sobre arquivos abertos no editor do NyX com alterações não salvas.</p></aside>
+<h2>Histórico e branches</h2>
+<p><span class="ui">Commits</span> mostra o histórico, do mais recente ao mais antigo. As linhas à esquerda são o grafo: cada branch é uma linha com cor própria, cada commit é um ponto, e a junção de duas branches (merge) é um quadrado. O anel marca onde você está agora. Escolha um commit, e os arquivos e as alterações dele aparecem abaixo da lista.</p>
+<p><span class="ui">Branches</span> lista as branches deste Mac e depois as de cada remoto. Cada uma mostra quanto está à frente ou atrás e quando mudou pela última vez. Duas palavras ajudam você a fazer uma limpeza. Uma branch <b>merged</b> (mesclada) já faz parte da branch base, e nada se perde quando você a exclui. Uma branch <b>stale</b> (parada) não recebe um commit há três meses.</p>
+<p>Mudar para uma branch é <span class="term">fazer checkout</span> dela: os arquivos no seu disco passam a ser os dessa branch. Quando isso sobrescreveria as suas alterações, o Git recusa, o painel Git diz quais arquivos estão no caminho, e nada muda.</p>
+<aside class="important"><p class="callout-title">Importante</p><p>Salve os seus arquivos antes de mudar de branch. O painel Git não avisa sobre arquivos abertos no editor do NyX com alterações não salvas.</p></aside>
 
-<h2>Solicitações pull</h2>
-<p>Uma <span class="term">solicitação pull</span> é uma proposta no GitHub para mesclar um branch em outro. Para estes, o painel usa o próprio programa de linha de comando do GitHub, <code>gh</code>. Você instala uma vez e faz login com ele, e o painel funciona por meio desse login.</p>
-<blockquote><p>NyX não mantém nenhum token próprio.</p><footer>Documentação do NyX, <cite>Git panel</cite></footer></blockquote>
-<p>A seção lista as solicitações pull do repositório. Você pode restringir a lista à sua própria lista, àquelas que aguardam sua revisão, aos rascunhos ou aos mesclados. A Visão Geral também possui um cartão curto, <span class="ui">Needs your attention</span>, quando uma revisão é solicitada a você ou quando uma verificação falha em seu próprio trabalho.</p>
-<p>Abra um pull request para lê-lo como no GitHub: a descrição, a conversa, seus commits, suas verificações e seus arquivos. Você pode responder, pedir uma revisão e mesclar aqui. O que você escreve aparece de uma vez. Se o GitHub recusar, o painel coloca tudo como estava e diz o porquê, e seu texto retorna ao campo. Você também pode abrir uma nova solicitação pull para o branch em que está. As imagens em uma descrição não são carregadas; uma pequena etiqueta fica em seu lugar.</p>
+<h2>Pull requests</h2>
+<p>Um <span class="term">pull request</span> é uma proposta no GitHub para mesclar uma branch em outra. Para isso, o painel Git usa o programa de linha de comando do próprio GitHub, o <code>gh</code>. Você o instala uma vez e inicia sessão, e o painel Git trabalha com esse login. O NyX não guarda nenhum token próprio.</p>
+<p>A seção lista os pull requests do repositório, e você pode reduzir a lista, por exemplo, aos seus ou aos que aguardam a sua revisão. A seção Overview também traz um pequeno cartão, <span class="ui">Needs your attention</span> (precisa da sua atenção), quando pedem uma revisão a você ou quando uma verificação falha no seu próprio trabalho.</p>
+<p>Abra um pull request para lê-lo como no GitHub: a descrição, a conversa, os commits, as verificações e os arquivos. Você pode responder, pedir uma revisão e fazer o merge daqui mesmo, ou abrir um novo pull request para a branch em que está. O que você escreve aparece na hora. Se o GitHub recusar, o painel Git diz por quê e devolve o seu texto ao campo.</p>
 
-<h3>Revisando os arquivos alterados</h3>
-<p>Quando você escolhe <span class="ui">Review</span> em uma solicitação pull, o painel se espalha sozinho pela janela, porque o código precisa de largura. Os arquivos ficam à esquerda e a alteração à direita, seja em uma coluna ou com o antigo e o novo lado a lado. Ao fechar a revisão, o painel volta à largura que tinha.</p>
+<h3>Como revisar os arquivos alterados</h3>
+<p>Quando você escolhe <span class="ui">Review</span> em um pull request, o painel Git se expande sozinho sobre a janela, porque código precisa de largura. Os arquivos ficam à esquerda e a alteração à direita, em uma só coluna ou com o antigo e o novo lado a lado. Quando você fecha a revisão, o painel Git volta à largura que tinha.</p>
 
 <figure class="diagram-fig"><div class="mock">
-<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip">#418</span><span class="dim">3 arquivos · 1 visualizado</span><span class="mock-grow"></span><span class="mock-chip on">Unified</span><span class="mock-chip">Split</span></div>
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip">#418</span><span class="dim">3 files · 1 viewed</span><span class="mock-grow"></span><span class="mock-chip on">Unified</span><span class="mock-chip">Split</span></div>
 <div class="mock-body"><div class="mock-side"><span class="lbl">Arquivos alterados</span><span class="dim">✓ README.md</span><br>☐ src/login.rs<br>☐ src/token.rs</div>
-<div class="mock-pane mint"><span class="lbl">src/login.rs</span><span class="dim">40</span> let user = find(name);<br><span class="dim">41 −</span> if user.old { return; }<br><span class="dim">41 +</span> if user.expired() { return recusar(); }<br><br><span class="lbl">Seu comentário</span><span class="dim">Pendente: só você pode vê-lo</span></div></div>
-<div class="mock-status"><span>Revisão pendente · 1 comentário em 1 arquivo</span><span class="mock-grow"></span><span class="dim">Comentário</span><span class="dim">Solicitar alterações</span><span>Aprovar</span></div>
-</div><figcaption>Um esquema de uma revisão. As marcações à esquerda mostram quais arquivos você concluiu, e a barra na parte inferior contém seus comentários até você enviá-los.</figcaption></figure>
+<div class="mock-pane mint"><span class="lbl">src/login.rs</span><span class="dim">40</span>  let user = find(name);<br><span class="dim">41 −</span> if user.old { return; }<br><span class="dim">41 +</span> if user.expired() { return refuse(); }<br><br><span class="lbl">Seu comentário</span><span class="dim">Pendente: só você pode vê-lo</span></div></div>
+<div class="mock-status"><span>Pending review · 1 comment on 1 file</span><span class="mock-grow"></span><span class="dim">Comment</span><span class="dim">Request changes</span><span>Approve</span></div>
+</div><figcaption>Um esquema de uma revisão. As marcas à esquerda mostram quais arquivos você já concluiu, e a barra inferior guarda os seus comentários até que você os envie.</figcaption></figure>
 
-<p>Duas coisas são guardadas enquanto você lê. A primeira é o que você <b>viu</b>. Marque um arquivo como visualizado e o painel passará para o próximo que você não viu. A marca está armazenada no GitHub, então ainda estará lá amanhã. A segunda são seus comentários. Eles se reúnem em uma <span class="term">revisão pendente</span> que só você pode ver. O autor os lê quando você envia a revisão como um comentário, uma aprovação ou uma solicitação de alterações.</p>
-<p>Sem uma conexão, os commits, as ramificações e a árvore de trabalho continuam funcionando, e a última lista de pull requests é mostrada desbotada com a idade.</p>
+<p>Duas coisas são guardadas enquanto você lê. A primeira é o que você já <b>viu</b>. Marque um arquivo como visto, e o painel Git passa para o próximo que você ainda não viu. A marca fica guardada no GitHub e continua lá quando você volta. A segunda são os seus comentários. Eles se acumulam em uma <span class="term">revisão pendente</span> que só você pode ver. O autor os lê quando você envia a revisão como comentário, aprovação ou pedido de alterações.</p>
 
-<h2>O que ele pergunta primeiro</h2>
-<blockquote class="principle"><p>Uma ação que perde trabalho ou que outros verão é solicitada primeiro, no painel.</p><footer>Documentação do NyX, <cite>Git panel</cite></footer></blockquote>
-<p>Cada pergunta diz o que acontecerá neste caso, não em geral. Cancelar é sempre escolhido para começar, então um Return pressionado pelo hábito não faz mal. Para prosseguir, você clica na ação em si ou pressiona suas próprias teclas, que são mostradas nela.</p>
-<table><thead><tr><th>Antes…</th><th>A pergunta diz</th></tr></thead><tbody>
-<tr><td>Exclui um branch</td><td>Se os commits não estão em nenhum outro branch e seriam perdidos</td></tr>
-<tr><td>Forçar push</td><td>Qual branch remoto foi gravado e quais commits ele perderia</td></tr>
-<tr><td>Mescla uma solicitação pull</td><td>Qual solicitação pull, por qual método, em qual ramificação</td></tr>
-<tr><td>Envia uma revisão</td><td>Qual resposta você dá e em qual pull request</td></tr>
+<h2>O que ele pergunta antes</h2>
+<blockquote class="principle"><p>Uma ação que descarta trabalho ou que outras pessoas verão só acontece depois de uma pergunta, mostrada sobre o painel Git.</p><footer>Documentação do NyX, <cite>Git panel</cite></footer></blockquote>
+<p>Cada pergunta diz o que vai acontecer neste caso, e não em geral. A opção de cancelar vem sempre escolhida, de modo que um Return pressionado por hábito não causa danos. Para prosseguir, você clica na própria ação ou pressiona as teclas dela.</p>
+<table><thead><tr><th>Antes de…</th><th>A pergunta informa</th></tr></thead><tbody>
+<tr><td>Excluir uma branch</td><td>Se há commits que não estão em nenhuma outra branch e seriam perdidos</td></tr>
+<tr><td>Fazer um push forçado</td><td>Qual branch do remoto será gravada e quais commits ela perderia</td></tr>
+<tr><td>Fazer o merge de um pull request</td><td>Qual pull request, por qual método e em qual branch. Se chegarem commits novos nesse meio-tempo, o merge não é feito</td></tr>
+<tr><td>Enviar uma revisão</td><td>Que resposta você dá e em qual pull request</td></tr>
 </tbody></table>
-<p>Se a solicitação pull receber novos commits enquanto a pergunta estiver aberta, o painel não será mesclado. Ele diz o que mudou e lê a solicitação pull novamente. Um push, um pull e um commit não são questionados: você os pediu e nenhum deles perde nada.</p>
 
 <p class="sources"><b>Fontes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
 </section>

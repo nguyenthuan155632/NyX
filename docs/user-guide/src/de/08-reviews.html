@@ -1,93 +1,94 @@
 <section class="chapter">
-<h1>Bewertungen durch Ihre Programmierer</h1>
-<p class="lede">Ein Codierungsagent kann Ihren Code lesen und Ihnen sagen, was daran falsch ist. In diesem Kapitel wird erläutert, wie die Ergebnisse das Git-Panel erreichen, was Ihnen die einzelnen Informationen sagen und wie aus einem Ergebnis eine Reparatur wird, allerdings nur, wenn Sie danach fragen.</p>
+<h1>Reviews durch Ihre Coding-Agenten</h1>
+<p class="lede">Ein Coding-Agent kann Ihren Code lesen und Ihnen sagen, was daran nicht stimmt. Dieses Kapitel erklärt, wie seine Befunde in das Git-Panel gelangen, was jeder davon aussagt und wie aus einem Befund eine Korrektur wird, aber nur, wenn Sie darum bitten.</p>
 
 <div class="glance"><p class="glance-title">In diesem Kapitel</p>
-<ul><li>Wie man um eine Bewertung bittet und wo sie erscheint</li><li>Was ein Befund bringt und wie weit man ihm vertrauen kann</li><li>Die Lebensdauer eines Befundes, von offen bis verifiziert</li><li>Wie man um eine Reparatur bittet und was aufbewahrt wird</li></ul></div>
+<ul><li>Wie Sie um ein Review bitten und wo es erscheint</li><li>Was ein Befund enthält und wie weit Sie ihm trauen können</li><li>Der Weg eines Befunds, von offen bis verifiziert</li><li>Wie Sie um eine Korrektur bitten und was aufbewahrt wird</li></ul></div>
 
-<h2>Wie eine Rezension entsteht</h2>
-<p>Ein <span class="term">Codierungsagent</span> ist ein Programm wie Claude Code oder Codex, das in einem Terminal ausgeführt wird und Ihren Code bearbeitet, wenn Sie es dazu auffordern. Wenn Sie jemanden um eine Bewertung bitten, ist die Antwort normalerweise ein langer Text im Terminal, und Sie müssen jede Stelle im Code selbst finden. NyX bietet dem Agenten einen besseren Ort zum Antworten: das <a class="xref" href="#ch07">Git-Panel</a>, in dem jede Bemerkung über den Zeilen liegt, um die es geht.</p>
-<p>Sie beginnen es mit einem einfachen Satz an der Eingabeaufforderung des Agenten in einem Terminal des Repositorys:</p>
-<div class="example"><p class="example-title">Probieren Sie es aus</p>
+<h2>Wie ein Review entsteht</h2>
+<p>Ein <span class="term">Coding-Agent</span> ist ein Programm wie Claude Code oder Codex, das in einem Terminal läuft und an Ihrem Code arbeitet, wenn Sie es darum bitten. Für die Antwort auf Ihre Bitte um ein Review gibt NyX ihm einen eigenen Ort: das <a class="xref" href="#ch07">Git-Panel</a>, in dem jede Anmerkung über den Zeilen steht, um die es geht.</p>
+<p>Sie beginnen es mit einem einfachen Satz am Prompt des Agenten, in einem Terminal des Repositorys:</p>
+<div class="example"><p class="example-title">Ausprobieren</p>
 <pre>Review this branch and show me what needs improvement.</pre>
-<ol class="steps"><li>Geben Sie dies Ihrem Agenten ein und lassen Sie es funktionieren.</li><li>Beobachten Sie die Titelleiste. Wenn der erste Befund eingeht, erscheint ein Chip namens <span class="ui">Review</span> mit einer Nummer: die Befunde, die Sie noch benötigen.</li><li>Klicken Sie auf den Chip. Die Überprüfung wird im Git-Bereich geöffnet und wächst, während der Agent fortfährt.</li></ol></div>
-<p>Dahinter steht ein Befehl, <code>nyx review</code>. Sie geben es nicht ein; Der Agent tut es. Es startet eine Überprüfung, sagt, was mit was verglichen wird, und veröffentlicht jedes <span class="term">Ergebnis</span>, sobald es eines hat. Der Befehl liest nur Git. Es ändert keine Datei und keinen Zweig.</p>
-<aside class="note"><p class="callout-title">Hinweis</p><p>Der Agent muss diesen Befehl kennen. Der Skill <code>nyx-review</code>, eine Anleitungsseite, die der Quelle von NyX beiliegt, lehrt ihn. Ohne den Skill weisen Sie den Agenten an, zuerst <code>nyx review help</code> auszuführen.</p></aside>
-<p>Sie können weiterarbeiten, während die Ergebnisse eintreffen. Sie lenken Sie nie von dem ab, was Sie gerade lesen:</p>
-<blockquote class="principle"><p>Nichts, was ein Agent veröffentlicht, bewegt Ihre Auswahl, Ihr Scrollen oder die Tasten, und nichts wird repariert, bevor Sie danach fragen.</p><footer>NyX-Dokumentation, <cite>Reviews by your agents</cite></footer></blockquote>
+<ol class="steps"><li>Geben Sie diesen Satz ein („Prüfe diesen Branch und zeige mir, was besser werden muss“) und lassen Sie den Agenten arbeiten.</li><li>Achten Sie auf die Titelleiste. Dort erscheint ein Chip namens <span class="ui">Review</span> mit der Zahl der Befunde, um die Sie sich noch kümmern müssen.</li><li>Klicken Sie auf den Chip. Das Review öffnet sich im Git-Panel und wächst, während der Agent weiterarbeitet.</li></ol></div>
+<p>Dahinter steht ein Befehl, <code>nyx review</code>. Nicht Sie geben ihn ein, sondern der Agent. Der Befehl beginnt ein Review, sagt, was womit verglichen wird, und veröffentlicht jeden <span class="term">Befund</span>, sobald es ihn gibt. Aus Git liest er nur. Er ändert keine Datei und keinen Branch.</p>
+<aside class="note"><p class="callout-title">Hinweis</p><p>Der Agent muss diesen Befehl kennen. Der Skill <code>nyx-review</code>, eine Seite mit Anweisungen, die dem Quellcode von NyX beiliegt, bringt ihn ihm bei. Ohne den Skill bitten Sie den Agenten, zuerst <code>nyx review help</code> auszuführen.</p></aside>
+<p>Während die Befunde eintreffen, können Sie weiterarbeiten:</p>
+<blockquote class="principle"><p>Nichts, was ein Agent veröffentlicht, verändert Ihre Auswahl, Ihre Scrollposition oder den aktiven Bereich, und nichts wird behoben, bevor Sie darum bitten.</p><footer>NyX-Dokumentation, <cite>Reviews by your agents</cite></footer></blockquote>
 
 <h2>Was Ihnen ein Befund sagt</h2>
-<p>Eine Rezension ist eine Karte mit einem Titel, dem verglichenen Inhalt und den unten aufgeführten Ergebnissen. Jeder Befund besteht aus einer Zeile mit einem Titel, einer Datei und ihren Zeilen. Öffnen Sie es und Sie lesen die Worte des Agenten mit dem Code darunter, scrollen an die richtige Stelle und markieren.</p>
+<p>Ein Review ist eine Karte mit einem Titel, der Angabe, was verglichen wurde, und darunter den Befunden, einer je Zeile. Öffnen Sie eine Zeile, lesen Sie die Worte des Agenten und darunter den Code, bereits an die richtige Stelle gescrollt und markiert.</p>
 
-<figure class="pair shot"><div class="pair-row"><img src="screenshots/review.png" alt=""><img src="screenshots/review-finding.png" alt=""></div><figcaption>Links eine Rezension mit fünf Zeilen: einige sind festgelegt und dunkel, eine ist Kim zugewiesen und eine wurde als gelöst bezeichnet, hat aber die Prüfung nicht bestanden. Rechts öffnete sich die erste Zeile: Wer sagt es, wie schlimm es ist, die Beweise und die gelb markierten Linien am Rand.</figcaption></figure>
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/review.png" alt=""></div><div><img src="screenshots/review-finding.png" alt=""></div></div><figcaption>Links ein Review mit fünf Zeilen: Einige sind erledigt und blass, eine ist Kim zugewiesen, und eine galt als behoben, bestand aber die Prüfung nicht. Rechts die erste Zeile, geöffnet: wer es sagt, wie schwer es wiegt, die Belege und die am Rand gelb markierten Zeilen.</figcaption></figure>
 
-<p>Zwei der Wörter in einer Reihe werden leicht verwechselt, daher hält NyX sie auseinander:</p>
+<p>Wie schwer ein Befund wiegt und wie sicher der Agent ist, sind zwei verschiedene Dinge. NyX hält sie auseinander.</p>
 <div class="cards">
-<div class="card amber"><p class="card-title">Wie schlimm es ist</p><p>Kritisch, hoch, mittel oder niedrig. Das ist der Schaden, wenn es passiert.</p></div>
-<div class="card violet"><p class="card-title">Wie sicher ist der Agent?</p><p>Reproduziert, wahrscheinlich oder möglich. „Reproduziert“ bedeutet, dass der Agent es möglich gemacht hat.</p></div>
-<div class="card mint"><p class="card-title">Was es zeigt</p><p>Der Beweis: Was der Agent gesehen hat. Oft auch die Schritte, was erwartet wurde und ein Vorschlag.</p></div>
+<div class="card amber"><p class="card-title">Wie schwer er wiegt</p><p>Critical, High, Medium oder Low, also kritisch, hoch, mittel oder gering. Das ist der Schaden, wenn der Fall eintritt.</p></div>
+<div class="card violet"><p class="card-title">Wie sicher der Agent ist</p><p>Nachgestellt, wahrscheinlich oder möglich. „Reproduced“ (nachgestellt) heißt: Der Agent hat den Fehler selbst ausgelöst.</p></div>
+<div class="card mint"><p class="card-title">Was dafür spricht</p><p>Die Belege: was der Agent gesehen hat. Oft auch die Schritte, das erwartete Ergebnis und ein Vorschlag.</p></div>
 </div>
-<p>Ein kritischer Befund kann eine Vermutung sein und ein kleiner Befund kann bewiesen werden. Lesen Sie die Beweise, bevor Sie dem Titel glauben.</p>
-<p>Von einem Befund aus können Sie die Zeilen im NyX-Editor öffnen, wo sie auch markiert werden. <kbd>⌘</kbd><kbd>[</kbd> bringt Sie zurück zu dem Ergebnis, von dem Sie gekommen sind.</p>
+<p>Ein kritischer Befund kann eine Vermutung sein, ein kleiner kann bewiesen sein. Lesen Sie die Belege, bevor Sie dem Titel glauben.</p>
+<p>Von einem Befund aus können Sie die Zeilen im Editor von NyX öffnen, wo sie ebenfalls markiert sind. <kbd>⌘</kbd><kbd>[</kbd> bringt Sie zurück zu dem Befund, von dem Sie kamen.</p>
 
 <h3>Wenn sich der Code geändert hat</h3>
-<p>Code bewegt sich, während Sie daran arbeiten, und eine Zeilennummer allein würde schnell an die falsche Stelle verweisen. NyX verknüpft daher einen Befund mit dem Text seiner Zeilen. Solange dieser Text noch vorhanden ist, ist er markiert. Ist dies nicht der Fall, wird der Befund als <span class="term">veraltet</span> bezeichnet: Es wird nichts markiert und auf der Seite werden die Zeilen so angezeigt, wie sie waren, als sie gefunden wurden. Steht der gleiche Text nun an genau einer anderen Stelle in der Datei, bietet NyX diese Stelle an und Sie entscheiden, ob Sie sie übernehmen möchten.</p>
+<p>Eine Zeilennummer allein würde bald auf die falsche Stelle zeigen. NyX bindet einen Befund deshalb an den Text seiner Zeilen. Solange dieser Text noch da ist, wird er markiert. Ist er es nicht mehr, gilt der Befund als <span class="term">veraltet</span> (stale): Nichts wird markiert, und die Seite zeigt die Zeilen so, wie sie waren, als der Befund entstand. Steht derselbe Text jetzt an genau einer anderen Stelle der Datei, bietet NyX diese Stelle an, und Sie entscheiden, ob Sie sie übernehmen.</p>
 
-<h3>Mehrere Prüfer, eine Zeile</h3>
-<p>Ein Agent kann andere an seiner Überprüfung teilnehmen lassen, jeder unter einem eigenen Namen: zum Beispiel einer, der nach Fehlern sucht, und einer, der nach langsamem Code sucht. Zwei von ihnen finden oft dasselbe. Wenn ihre Ergebnisse von der gleichen Art sind, in den gleichen Zeilen liegen und genügend Wörter enthalten, zeigt NyX sie als eine Zeile mit „2 Rezensenten“ an. Nichts wird zusammengeführt. Die Seite listet auf, was jeder sagt und wie schlecht und wie sicher jeder es findet. Wenn es sich doch um zwei unterschiedliche Probleme handelt, können Sie eines aus der Reihe herausnehmen.</p>
+<h3>Mehrere Reviewer, eine Zeile</h3>
+<p>Ein Agent kann andere an seinem Review teilnehmen lassen, jeden unter eigenem Namen: zum Beispiel einen, der nach Fehlern sucht, und einen, der nach langsamem Code sucht. Oft finden zwei von ihnen dasselbe. Sind ihre Befunde von derselben Art, betreffen sie dieselben Zeilen und haben sie genügend Wörter gemeinsam, zeigt NyX sie als eine Zeile mit dem Vermerk „2 reviewers“. Verschmolzen wird nichts. Die Seite führt auf, was jeder sagt, wie schwer der Befund für ihn wiegt und wie sicher er ist. Sind es doch zwei verschiedene Probleme, können Sie eines davon aus der Zeile herausnehmen.</p>
 
-<h2>Das Leben eines Fundes</h2>
-<p>Ein Befund ist offen, bis jemand etwas anderes sagt. Von da an enthält es zwei Tatsachen. Der erste ist sein <b>Status</b>: was dagegen unternommen wird. Die zweite Frage ist, ob jemand die Reparatur <b>überprüft</b> hat. Sie sind getrennt, weil „Ich habe es repariert“ und „Es ist weg“ nicht dieselbe Aussage sind.</p>
+<h2>Der Weg eines Befunds</h2>
+<p>Ein Befund ist offen, bis jemand etwas anderes sagt. Er trägt zwei Angaben: seinen <b>Status</b>, der sagt, was damit geschieht, und ob ihn jemand <b>geprüft</b> hat. Beides ist getrennt, denn „Ich habe es behoben“ und „Es ist weg“ sind nicht dieselbe Aussage.</p>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>Öffnen</b>Ein Agent hat es veröffentlicht. Niemand hat es beurteilt.</li>
-<li><span class="step">2</span><b>Bestätigt oder zugewiesen</b>Sie stimmen zu, dass es sich um ein Problem handelt, oder notieren Sie, wer daran arbeitet.</li>
-<li><span class="step">3</span><b>Gelöst</b>Jemand sagt, dass es repariert ist.</li>
-<li><span class="step">4</span><b>Verifiziert</b>Jemand hat noch einmal nachgeschaut, und es ist weg. Oder die Prüfung ist fehlgeschlagen.</li>
+<li><span class="step">1</span><b>Offen</b>Ein Agent hat ihn veröffentlicht. Noch hat ihn niemand beurteilt.</li>
+<li><span class="step">2</span><b>Anerkannt oder zugewiesen</b>Sie stimmen zu, dass es ein Problem ist, oder notieren, wer daran arbeitet.</li>
+<li><span class="step">3</span><b>Behoben</b>Jemand sagt, dass es korrigiert ist.</li>
+<li><span class="step">4</span><b>Verifiziert</b>Jemand hat noch einmal nachgesehen, und es ist weg. Oder die Prüfung schlug fehl.</li>
 </ol></div>
-<figcaption>Die übliche Art einer Feststellung. Sie können Schritte überspringen. Sie können es auch jederzeit verwerfen: Es muss nichts getan werden, und die Zeile bleibt in der Liste, ausgeblendet, für den Fall, dass Sie Ihre Meinung ändern.</figcaption></figure>
+<figcaption>Der übliche Weg eines Befunds. Schritte dürfen Sie überspringen. Jederzeit können Sie ihn auch verwerfen: Dann ist nichts zu tun, und die Zeile bleibt blass in der Liste, falls Sie es sich anders überlegen.</figcaption></figure>
 
-<p>Um einen Befund zuzuordnen, muss der Name einer Person oder eines Agenten notiert werden. NyX erzählt es niemandem. Ein Befund, der gelöst ist, dessen Prüfung jedoch fehlgeschlagen ist, zählt erneut als einer, der Sie benötigt.</p>
-<p>Agenten können auch darüber berichten, aber nicht über alles. Die Tabelle zeigt, wer das Sagen hat.</p>
-<table><thead><tr><th>Was gesagt wird</th><th>Sie</th><th>Der Agent, der damit begonnen hat</th><th>Ein anderer Rezensent</th></tr></thead><tbody>
-<tr><td>Offen, zugewiesen, gelöst</td><td>Alle Ergebnisse</td><td>Alle in der Überprüfung</td><td>Seine eigenen</td></tr>
-<tr><td>Bestätigt, abgewiesen</td><td>Alle Feststellungen</td><td>Nein</td><td>Nein</td></tr>
-<tr><td>Überprüft, Prüfung fehlgeschlagen</td><td>Alle Ergebnisse</td><td>Alle in der Bewertung</td><td>Seine eigenen</td></tr>
+<p>Einen Befund zuzuweisen heißt, einen Namen zu notieren, den einer Person oder eines Agenten. NyX benachrichtigt niemanden. Ein Befund, der als behoben gilt, dessen Prüfung aber fehlschlug, zählt wieder zu denen, um die Sie sich kümmern müssen.</p>
+<p>Auch Agenten dürfen sich dazu äußern, aber nicht zu allem. Die Tabelle zeigt, wer worüber entscheidet.</p>
+<table><thead><tr><th>Aussage</th><th>Sie</th><th>Der Agent, der das Review begann</th><th>Ein anderer Reviewer</th></tr></thead><tbody>
+<tr><td>Offen, zugewiesen, behoben</td><td>Jeder Befund</td><td>Jeder im Review</td><td>Nur eigene</td></tr>
+<tr><td>Anerkannt, verworfen</td><td>Jeder Befund</td><td>Nein</td><td>Nein</td></tr>
+<tr><td>Verifiziert, Prüfung fehlgeschlagen</td><td>Jeder Befund</td><td>Jeder im Review</td><td>Nur eigene</td></tr>
 </tbody></table>
-<p>Ihr Wort steht auch über ihrem. Ein Agent kann nicht ändern, was Sie abgelehnt oder gelöst haben.</p>
-<blockquote><p>Ob ein Befund überhaupt ein Problem darstellt, müssen Sie selbst sagen.</p><footer>NyX-Dokumentation, <cite>Reviews by your agents</cite></footer></blockquote>
+<p>Ihr Wort steht auch über dem der Agenten. Was Sie verworfen oder als behoben gekennzeichnet haben, kann ein Agent nicht ändern.</p>
+<blockquote><p>Ob ein Befund überhaupt ein Problem ist, entscheiden Sie.</p><footer>NyX-Dokumentation, <cite>Reviews by your agents</cite></footer></blockquote>
 
-<h2>Bitte um eine Reparatur</h2>
-<p>Wenn Sie die wichtigen Ergebnisse ausgewählt haben, können Sie sie von einem Agenten reparieren lassen. NyX schreibt die Anfrage für Sie. Es hat alles, was eine gute Ordnung braucht: was falsch ist, wo, die Zeilen, wie sie überprüft wurden, die Beweise und was wahr sein muss, wenn die Arbeit erledigt ist. Klicken Sie neben einem Ergebnis auf <span class="ui">Fix…</span> oder wählen Sie zunächst mehrere Zeilen aus.</p>
-<p>Die Anfrage geht noch nicht an den Agenten. Es geht in einen Entwurf in Pilot, dem Teil von NyX, der Dinge an Agenten übergibt (siehe <a class="xref" href="#ch12">Kapitel 12</a>).</p>
+<h2>Um eine Korrektur bitten</h2>
+<p>Haben Sie die Befunde ausgewählt, auf die es ankommt, können Sie sie von einem Agenten beheben lassen. NyX schreibt die Anfrage für Sie. Darin steht, was wo nicht stimmt, mit den Zeilen, wie sie beim Review waren, den Belegen und dem, was am Ende erfüllt sein muss. Klicken Sie neben einem Befund auf <span class="ui">Fix…</span> oder wählen Sie vorher mehrere Zeilen aus.</p>
+<p>Die Anfrage geht noch nicht an den Agenten. Sie kommt in einen Entwurf in Pilot, dem Teil von NyX, der Agenten etwas übergibt (siehe <a class="xref" href="#ch12">Kapitel 12</a>).</p>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>Sie wählen</b>Fixieren... setzt die Anfrage in einen Entwurf.</li>
-<li><span class="step">2</span><b>Sie lesen es</b>Ändern Sie es oder fügen Sie eine eigene Zeile hinzu.</li>
-<li><span class="step">3</span><b>Sie fügen es ein</b>Es landet in der Eingabeaufforderung des Agenten, den Sie benannt sehen.</li>
+<li><span class="step">1</span><b>Sie wählen</b>„Fix…“ legt die Anfrage in einen Entwurf.</li>
+<li><span class="step">2</span><b>Sie lesen</b>Ändern Sie den Text oder ergänzen Sie eine eigene Zeile.</li>
+<li><span class="step">3</span><b>Sie fügen ein</b>Der Text landet im Prompt des Agenten, dessen Namen Sie sehen.</li>
 <li><span class="step">4</span><b>Sie drücken dort die Eingabetaste</b>Erst dann beginnt der Agent.</li>
 </ol></div>
-<figcaption>Der Weg einer Reparatur. Jeder Schritt gehört Ihnen und Sie können bei jedem Schritt anhalten.</figcaption></figure>
+<figcaption>Der Weg einer Korrektur. Jeder Schritt liegt bei Ihnen, und Sie können bei jedem aufhören.</figcaption></figure>
 
-<p>Das Senden einer Anfrage ändert nichts am Ergebnis. Es bleibt offen, bis der Agent oder Sie sagen, was daraus geworden ist. Wenn Sie die Anfrage lieber an anderer Stelle einfügen möchten, beispielsweise in ein Problem, können Sie sie stattdessen kopieren.</p>
+<p>Eine Anfrage zu senden ändert am Befund nichts. Er bleibt offen, bis der Agent oder Sie sagen, was daraus geworden ist. Möchten Sie die Anfrage lieber an anderer Stelle einfügen, etwa in einem Issue, können Sie sie stattdessen kopieren.</p>
 
-<h2>Fehler bei Browsertests</h2>
-<p>Ein Befund kann auch von einer Webseite stammen. Wenn ein Agent Ihre App mit <a class="xref" href="#ch11">Browser Swarm</a> testet, kann jede fehlgeschlagene Prüfung in eine Überprüfung einbezogen werden. Es kommt mit den Schritten, was erwartet wurde und was auf der Seite gesagt wurde, und es bleibt lesbar, nachdem die Seite geschlossen wurde.</p>
+<h2>Fehler aus Browsertests</h2>
+<p>Ein Befund kann auch von einer Webseite stammen. Testet ein Agent Ihre App mit <a class="xref" href="#ch11">Browser Swarm</a>, lässt sich jede fehlgeschlagene Prüfung in ein Review übernehmen. Sie bringt die Schritte mit, das erwartete Ergebnis und das, was die Seite sagte, und bleibt lesbar, wenn die Seite geschlossen ist.</p>
 
 <figure class="shot"><div class="shot-wrap"><img src="screenshots/review-swarm.png" alt="">
-<span class="pin" style="left:44.6%;top:42.4%">1</span><span class="pin" style="left:38%;top:50.8%">2</span><span class="pin" style="left:80.6%;top:26.3%">3</span><span class="pin" style="left:67.5%;top:29.1%">4</span><span class="pin" style="left:84%;top:46.7%">5</span></div>
-<ol class="legend"><li><b>Die Zeilen.</b> Im Editor markiert, als sie überprüft wurden.</li><li><b>Wer sagt das.</b> Der Name des Rezensenten und der Titel des Ergebnisses.</li><li><b>Wie schlecht, wie sicher.</b> Mittelmäßig und vom Test reproduziert.</li><li><b>Wo es steht.</b> Offen und nicht überprüft von irgendjemand.</li><li><b>Beweise.</b> Eine Bestellung wurde erwartet und zwei wurden gefunden.</li></ol>
-<figcaption>Ein fehlgeschlagener Browsertest als Ergebnis, mit dem Code, von dem er möglicherweise stammt, daneben geöffnet.</figcaption></figure>
+<span class="pin" style="left:44.6%;top:42.4%">1</span><span class="pin" style="left:38%;top:50.8%">2</span><span class="pin" style="left:83%;top:24.8%">3</span><span class="pin" style="left:79.8%;top:29.6%">4</span><span class="pin" style="left:84%;top:46.7%">5</span></div>
+<ol class="legend"><li><b>Die Zeilen.</b> Im Editor markiert, so wie sie geprüft wurden.</li><li><b>Wer es sagt.</b> Der Name des Reviewers und der Titel des Befunds.</li><li><b>Wie schwer, wie sicher.</b> Mittel, und durch den Test nachgestellt.</li><li><b>Der Stand.</b> Offen und von niemandem geprüft.</li><li><b>Belege.</b> Erwartet wurde eine Bestellung, gefunden wurden zwei.</li></ol>
+<figcaption>Ein fehlgeschlagener Browsertest als Befund, daneben geöffnet der Code, aus dem er stammen könnte.</figcaption></figure>
 
-<p>Eine Webseite verrät nicht, welche Codezeile fehlerhaft ist. Eine solche Feststellung hat im Code keinen Platz, bis ein Agent oder eine Person den Code gelesen hat und einen benennt. Eine damit benannte Ursache wird als Vermutung angezeigt.</p>
-<p>Hier kann eine Reparatur nachgewiesen werden. Der Agent führt denselben Test erneut bei einem neuen Build der App durch und fordert NyX zur Überprüfung auf. NyX verlässt sich nicht auf sein Wort: Es erwartet einen späteren Versuch des gleichen Tests auf dem neuen Build, der bestanden wurde. Ohne eine weigert es sich und sagt warum.</p>
-<figure class="shot"><img src="screenshots/review-verified.png" alt=""><figcaption>Der gleiche Befund nach der Reparatur. Im Terminal wurde die erste Prüfung verweigert, da der Test nicht erneut gelaufen war. Nachdem der neue Build übergeben wurde, wird der Befund überprüft und der Versuch benannt, der ihn anzeigt. Es ist auch veraltet, da sich die Zeilen geändert haben.</figcaption></figure>
+<p>Eine Webseite verrät nicht, welche Codezeile schuld ist. Ein solcher Befund hat keinen Platz im Code, bis ein Agent oder ein Mensch den Code gelesen hat und eine Stelle nennt. Eine dabei genannte Ursache wird als Vermutung gekennzeichnet.</p>
+<p>Bei einem solchen Befund kann NyX die Korrektur selbst prüfen. Der Agent führt denselben Test mit einem neuen Build der App noch einmal aus und bittet NyX, das Ergebnis zu verifizieren. NyX verlässt sich nicht auf das Wort des Agenten: Es sucht nach einem späteren Versuch desselben Tests, der mit dem neuen Build bestanden wurde. Gibt es keinen, lehnt es ab und nennt den Grund.</p>
 
-<h2>Was bleibt erhalten</h2>
-<p>NyX behält die letzten 20 Bewertungen im Speicher, bis Sie es beenden. Um eine Datei länger aufzubewahren, bitten Sie den Agenten, sie in eine Datei mit <code>nyx review export</code> zu exportieren; Dieselbe Datei kann später noch einmal angezeigt werden. Die Datei enthält Code von Ihnen, also behandeln Sie sie genauso wie den Code.</p>
-<aside class="privacy"><p class="callout-title">Datenschutz</p><p>Nichts von einer Rezension wird automatisch auf die Festplatte geschrieben und nichts davon geht an GitHub oder an irgendjemanden anderen. Dies ist unabhängig von der Überprüfung einer Pull-Anfrage, die Sie selbst an GitHub senden. Beim Agenten ist es eine andere Sache: Was er liest, sendet er wie immer an seinen eigenen Dienst. NyX sucht nicht nach Geheimnissen in dem, was ein Agent veröffentlicht.</p></aside>
+<figure class="shot"><img src="screenshots/review-verified.png" alt=""><figcaption>Derselbe Befund nach der Korrektur. Im Terminal wurde die erste Prüfung abgelehnt, weil der Test nicht noch einmal gelaufen war. Nachdem er mit dem neuen Build bestanden wurde, ist der Befund verifiziert und nennt den Versuch, der es belegt. Er ist außerdem veraltet, weil sich die Zeilen geändert haben.</figcaption></figure>
+
+<h2>Was aufbewahrt wird</h2>
+<p>NyX behält die letzten 20 Reviews im Arbeitsspeicher, bis Sie es beenden. Möchten Sie eines länger aufbewahren, bitten Sie den Agenten, es mit <code>nyx review export</code> in eine Datei zu exportieren; diese Datei lässt sich später wieder anzeigen. Sie enthält Teile Ihres Codes. Behandeln Sie sie deshalb so wie den Code selbst.</p>
+<aside class="privacy"><p class="callout-title">Datenschutz</p><p>Nichts von einem Review wird von selbst auf die Festplatte geschrieben, und nichts davon geht an GitHub oder an sonst jemanden. Es ist unabhängig vom Review eines Pull Requests, das Sie selbst an GitHub schicken. NyX sucht in dem, was ein Agent veröffentlicht, nicht nach Geheimnissen.</p></aside>
 
 <p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review-agents.md"><code>docs/review-agents.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
 </section>

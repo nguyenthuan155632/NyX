@@ -1,71 +1,74 @@
 <section class="chapter">
 <h1>Browser Swarm</h1>
-<p class="lede">Một trợ lý có thể kiểm tra nhiều trang web cùng lúc, mỗi trang web được thực hiện bởi một người trợ giúp có một trang riêng. Chương này giải thích cách NyX tách chúng ra, cho phép chúng thay phiên nhau và cho bạn biết mỗi người đang làm gì.</p>
+<p class="lede">Một agent có thể test nhiều trang web cùng một lúc. Chương này giải thích NyX tách các trang ra khỏi nhau như thế nào, cho chúng lần lượt chạy ra sao, và cho bạn thấy từng trang đang làm gì.</p>
 
 <div class="glance"><p class="glance-title">Trong chương này</p>
-<ul><li>Các lượt chạy, các phiên và người trợ giúp</li><li>Tại sao hai trang có thể được đăng nhập với tư cách là hai người</li><li>Ai là người đầu tiên khi có quá nhiều trang</li><li>Xem, can thiệp và dừng</li><li>Một lượt chạy bao gồm những gì, nó tiết kiệm được những gì và chi phí là bao nhiêu</li></ul></div>
+<ul><li>Lượt chạy, phiên và agent phụ</li><li>Vì sao hai trang có thể đăng nhập bằng hai người khác nhau</li><li>Chờ đến lượt, theo dõi và can thiệp</li><li>Lượt chạy để lại gì, tiết kiệm được gì và tốn bao nhiêu</li></ul></div>
 
-<h2>Mỗi bài kiểm thử có một trang riêng</h2>
-<p>Trong <a class="xref" href="#ch10">Chương 10</a> một trợ lý điều khiển một trang. Thế là đủ cho một nhiệm vụ. Khi bạn yêu cầu nó kiểm tra việc đăng nhập, tìm kiếm và thanh toán, nó phải thực hiện lần lượt từng việc một. Với một đàn, chúng có thể được thực hiện cùng nhau.</p>
-<p>Công việc được phân chia như thế này. Trợ lý của bạn lập kế hoạch. Nó bắt đầu một <span class="term">chạy</span>, có tên và tab riêng, đồng thời tạo một <span class="term">phiên</span> cho mỗi bài kiểm tra. Một phiên là một nhiệm vụ với một trang. Sau đó, tổng đài viên bắt đầu <span class="term">người trợ giúp</span>, vốn là các trợ lý nhỏ hơn của chính nó và cung cấp cho mỗi trợ lý một phiên. Không người trợ giúp nào có thể nhấp vào trang của người khác, vì mỗi người chỉ có tên bí mật của phiên riêng của mình.</p>
-<p>NyX bắt đầu không có người trợ giúp và không lập kế hoạch. Nó cung cấp cho mỗi phiên một trang, giữ lại những gì quá nhiều cùng một lúc và giữ lại những gì người trợ giúp báo cáo.</p>
-
+<h2>Mỗi bài test một trang</h2>
+<p>Trong <a class="xref" href="#ch10">Chương 10</a>, agent điều khiển một trang. Với một công việc thì thế là đủ. Nhưng khi bạn nhờ agent test việc đăng nhập, tìm kiếm và thanh toán, nó phải làm lần lượt từng việc. Với một swarm (nghĩa là “bầy”), các việc này được làm song song.</p>
+<p>Công việc được chia như sau. Agent của bạn lập kế hoạch. Agent mở một <span class="term">lượt chạy</span> (run), có tên và tab riêng, rồi tạo một <span class="term">phiên</span> (session) cho mỗi bài test. Mỗi phiên là một việc với một trang. Sau đó agent khởi động các <span class="term">agent phụ</span> (còn gọi là subagent) và giao cho mỗi agent phụ một phiên. Không agent phụ nào bấm được vào trang của agent phụ khác, vì mỗi bên chỉ có tên bí mật của phiên mình.</p>
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>Kế hoạch</b>Nhân viên hỗ trợ cho biết nội dung cần kiểm tra và cuối cùng điều gì phải đúng.</li>
-<li><span class="step">2</span><b>Phiên</b>Mỗi bài kiểm tra có một phiên và mỗi phiên có một người trợ giúp.</li>
-<li><span class="step">3</span><b>Thử nghiệm</b>Những người trợ giúp điều khiển trang của họ, một số cùng một lúc, một số khác lần lượt.</li>
-<li><span class="step">4</span><b>Kết quả</b>NyX giữ nguyên những gì được mong đợi và những gì được tìm thấy.</li>
+<li><span class="step">1</span><b>Kế hoạch</b>Agent nêu cần test gì, và cuối cùng điều gì phải đúng.</li>
+<li><span class="step">2</span><b>Phiên</b>Mỗi bài test có một phiên, mỗi phiên có một agent phụ.</li>
+<li><span class="step">3</span><b>Chạy test</b>Các agent phụ điều khiển trang, một số cùng lúc, số khác chờ đến lượt.</li>
+<li><span class="step">4</span><b>Kết quả</b>NyX giữ lại điều được mong đợi và điều tìm thấy.</li>
 </ol></div>
-<figcaption>Cách chạy. Kế hoạch và những người trợ giúp thuộc về trợ lý. Các trang, lượt và kết quả thuộc về NyX.</figcaption></figure>
+<figcaption>Các bước của một lượt chạy. Kế hoạch và các agent phụ thuộc về agent: NyX không khởi động agent phụ nào. NyX cấp trang cho mỗi phiên, giữ lại phần vượt quá số lượng chạy cùng lúc, và lưu những gì được báo cáo.</figcaption></figure>
 
-<p>Bạn không gõ bất kỳ thứ gì trong số này. Nói cách riêng của bạn, hãy yêu cầu người đại diện của bạn kiểm tra một số điều song song. Nó học cách thực hiện từ kỹ năng có tên trong <a class="xref" href="#ch10">Chương 10</a>. Các trang sẽ mở trong tab đang chạy, phía sau tab bạn đang truy cập và các phím của bạn vẫn giữ nguyên vị trí.</p>
+<p>Bạn không phải gõ lệnh nào trong số này. Hãy nhờ agent test nhiều thứ song song; agent biết cách làm nhờ skill nói đến trong <a class="xref" href="#ch10">Chương 10</a>. Các trang mở ra phía sau tab bạn đang dùng, và bàn phím của bạn vẫn ở nguyên chỗ cũ.</p>
 
-<h2>Cô lập phiên đăng nhập</h2>
-<p>Hai tab của trình duyệt thông thường chia sẻ cookie nên cả hai đều được đăng nhập với tư cách là cùng một người. Phiên không chia sẻ gì cả. Mỗi trang bắt đầu không được đăng nhập, không có thông tin đăng nhập nào của bạn và những gì nó đăng nhập vào không trang nào khác nhìn thấy. Tất cả đều được lưu trong bộ nhớ, không bao giờ lưu trên đĩa và sẽ biến mất khi phiên đóng. Nếu kế hoạch muốn, thay vào đó, các phiên của một lần chạy có thể chia sẻ một lần đăng nhập.</p>
+<h2>Đăng nhập không lẫn vào nhau</h2>
+<p>Hai tab của một trình duyệt thông thường dùng chung cookie, nên cả hai đăng nhập bằng cùng một người. Các phiên thì không dùng chung gì cả. Mỗi phiên bắt đầu ở trạng thái chưa đăng nhập vào đâu, không có đăng nhập nào của bạn, và nó đăng nhập vào đâu thì không trang nào khác thấy. Tất cả chỉ nằm trong bộ nhớ, không bao giờ xuống đĩa, và mất đi khi phiên đóng.</p>
+<p>Thứ mà NyX tách riêng là những gì nằm trong trình duyệt. NyX không thể chia tách những gì website lưu trên máy chủ của nó. Hai phiên đăng nhập bằng cùng một người dùng sẽ có chung một giỏ hàng ở đó, và bài test nào xoá một đơn hàng thì xoá cho cả hai. Vì vậy, mỗi bài test có thay đổi dữ liệu cần một tài khoản riêng.</p>
 
-<figure class="shot"><img src="screenshots/swarm-inspect.png" alt=""><figcaption>Hai phiên của một lần chạy, cạnh nhau trong tab của lần chạy. Hãy nhìn vào góc trên bên phải của mỗi trang: cùng một cửa hàng có Ada đăng nhập ở bên trái và Grace ở bên phải.</figcaption></figure>
+<div class="cards">
+<div class="card mint"><p class="card-title">Mỗi phiên có riêng</p><p>Trang, cookie, đăng nhập, và mọi thứ website lưu trong trình duyệt.</p></div>
+<div class="card violet"><p class="card-title">Dùng chung nếu kế hoạch nêu</p><p>Một đăng nhập cho những phiên trong lượt chạy có yêu cầu. Đăng nhập này còn cho đến khi lượt chạy đóng.</p></div>
+<div class="card amber"><p class="card-title">Chung cho tất cả</p><p>Những gì nằm trên máy chủ của website: tài khoản, giỏ hàng, đơn hàng và cài đặt.</p></div>
+</div>
 
-<p>Điều NyX khác biệt chính là những gì có trong trình duyệt. Những gì một trang web có trên máy chủ của nó đều giống nhau đối với tất cả các trang web. Hai phiên đăng nhập với tư cách là cùng một người dùng có một giỏ hàng ở đó và quá trình kiểm tra xóa đơn hàng sẽ xóa đơn hàng đó cho cả hai. Vì vậy, hãy cung cấp cho mỗi bài kiểm tra một tài khoản riêng để nó thay đổi điều gì đó.</p>
+<figure class="shot"><img src="screenshots/swarm-inspect.png" alt=""><figcaption>Hai phiên của cùng một lượt chạy, nằm cạnh nhau trong tab của lượt chạy đó. Hãy nhìn góc trên bên phải của mỗi trang: cùng một trang bán hàng, bên trái Ada đang đăng nhập, bên phải là Grace.</figcaption></figure>
 
-<h2>Điều phối các tác vụ</h2>
-<p>Một lần chạy có bốn trang hoạt động cùng một lúc trừ khi nhân viên yêu cầu một số khác và nhiều nhất là tám trang. Tám cũng là giới hạn cho tất cả các lần chạy NyX cùng nhau. Các phiên khác xếp hàng chờ. Khi một trang trống, trang nào được hỏi đầu tiên sẽ được truy cập tiếp theo. Một bài kiểm tra cũng có thể đợi một bài kiểm tra khác: “trả tiền” bắt đầu sau khi “đăng nhập” đã trôi qua. Nếu "đăng nhập" không thành công, "thanh toán" sẽ không được thử và bị đánh dấu là bị chặn.</p>
-<p>Bất kỳ phần kết thúc nào của nhiệm vụ đều có chỗ trống ngay lập tức. Mỗi nhiệm vụ cũng có giới hạn thời gian, mười phút nếu không nói gì thêm, vì vậy người trợ giúp bị mắc kẹt sẽ không thể giữ nguyên vị trí mãi mãi.</p>
-<p>Phía sau tab của bạn, các trang hoạt động như thể bạn đã nhìn thấy chúng. Trong WebKit, các câu hỏi của <a class="xref" href="#ch10">Chương 10</a> vẫn giữ nguyên: một biểu mẫu hoặc mật khẩu trong bất kỳ trang nào đang chờ câu trả lời của bạn và những trang khác sẽ tiếp tục trong khi chờ đợi. Phiên có trong WebKit trừ khi Chrome được yêu cầu. Trong Chrome không có gì được yêu cầu.</p>
+<h2>Lần lượt từng phiên</h2>
+<p>Một lượt chạy có bốn trang làm việc cùng lúc, trừ khi agent yêu cầu con số khác, và nhiều nhất là tám. Tám cũng là giới hạn cho tất cả các lượt chạy của NyX cộng lại. Các phiên còn lại xếp hàng chờ. Khi có một trang trống, phiên nào yêu cầu trước thì đi trước. Một bài test cũng có thể chờ bài test khác: “thanh toán” chỉ bắt đầu khi “đăng nhập” đã đạt. Nếu “đăng nhập” không đạt, “thanh toán” không được chạy và mang nhãn bị chặn (blocked).</p>
+<p>Một việc kết thúc bằng cách nào thì chỗ của nó cũng trống ngay. Mỗi việc còn có giới hạn thời gian, mười phút nếu không nêu gì khác, nên một agent phụ bị kẹt không thể chiếm chỗ mãi.</p>
+<p>Ở phía sau tab của bạn, các trang vẫn làm việc như khi bạn đang nhìn thấy chúng. Trên WebKit, các câu hỏi ở <a class="xref" href="#ch10">Chương 10</a> vẫn còn: biểu mẫu hoặc mật khẩu ở bất kỳ trang nào cũng chờ bạn trả lời, trong khi các trang khác tiếp tục. Các phiên dùng WebKit, trừ khi có yêu cầu dùng Chrome. Trên Chrome thì không có câu hỏi nào.</p>
 
-<h2>Quan sát và can thiệp</h2>
-<p>Khi một lượt chạy đang mở, thanh tiêu đề có chip <span class="ui">Swarm</span>. Nó đếm số người trợ giúp theo màu: <span class="dot amber"></span>màu cam đang đợi bạn, <span class="dot mint"></span>mint đang chạy, <span class="dot"></span>màu xám đang chờ đến lượt, <span class="dot red"></span>màu đỏ đã thất bại. Bấm vào nó để mở danh sách. Không có gì khác mở được nó.</p>
+<h2>Theo dõi và can thiệp</h2>
+<p>Khi có lượt chạy đang mở, thanh tiêu đề có chip <span class="ui">Swarm</span>. Chip đếm các agent phụ theo màu: <span class="dot amber"></span>cam là đang chờ bạn, <span class="dot mint"></span>bạc hà là đang chạy, <span class="dot"></span>xám là chờ đến lượt, <span class="dot red"></span>đỏ là không đạt. Bấm vào chip để mở danh sách. Không có gì khác mở danh sách này.</p>
 
 <figure class="shot"><div class="shot-wrap"><img src="screenshots/swarm.png" alt="">
-<span class="pin" style="left:85.2%;top:9.5%">1</span><span class="pin" style="left:42%;top:9.5%">2</span><span class="pin" style="left:69%;top:22.2%">3</span><span class="pin" style="left:69%;top:26.8%">4</span><span class="pin" style="left:87.5%;top:43.2%">5</span></div>
-<ol class="legend"><li><b>Chip Swarm.</b> Hai con đang chạy và hai con đang chờ. Trong một thanh tiêu đề hẹp, nó hiển thị một robot nhỏ thay cho tên của nó.</li><li><b>Tab của đường chạy.</b> Nó cho biết ai điều khiển hoặc ai cần bạn.</li><li><b>Hàng đã chọn.</b> Nội dung người trợ giúp đã báo cáo cuối cùng, động cơ, hoạt động kiểm tra và thời gian thực hiện.</li><li><b>Một nhiệm vụ được xếp hàng.</b> Nó chưa có trang nào và hàng này cho biết lý do.</li><li><b>Các nút.</b> Chúng hoạt động theo thao tác đã chọn. hàng hoặc đang chạy.</li></ol>
-<figcaption>Danh sách nhân viên trình duyệt trên terminal. Bốn bài kiểm tra trong một lần chạy, hai bài kiểm tra cùng một lúc.</figcaption></figure>
+<span class="pin" style="left:85.7%;top:9.5%">1</span><span class="pin" style="left:48%;top:9.5%">2</span><span class="pin" style="left:69%;top:22.2%">3</span><span class="pin" style="left:69%;top:36.3%">4</span><span class="pin" style="left:87.5%;top:43.2%">5</span></div>
+<ol class="legend"><li><b>Chip Swarm.</b> Hai việc đang chạy và hai việc đang chờ. Khi thiếu chỗ, một hình robot nhỏ thay cho tên.</li><li><b>Tab của lượt chạy.</b> Cho biết ai đang điều khiển hoặc đang cần bạn.</li><li><b>Hàng đang chọn.</b> Báo cáo gần nhất của agent phụ, engine, các điểm kiểm tra và thời gian.</li><li><b>Việc đang xếp hàng.</b> Chưa có trang, và hàng này cho biết vì sao.</li><li><b>Các nút.</b> Tác động lên hàng đang chọn, hoặc lên lượt chạy của nó.</li></ol>
+<figcaption>Danh sách các worker trình duyệt mở trên một terminal. Bốn bài test của một lượt chạy, mỗi lần hai bài.</figcaption></figure>
 
-<p><span class="ui">Inspect</span> hiển thị trang của hàng đã chọn. Nó đang hoạt động và người trợ giúp của nó sẽ tiếp tục trong khi bạn xem. <span class="ui">Take over</span> cung cấp cho bạn trang đó và không có trang nào khác. Người trợ giúp của nó được yêu cầu đợi và <span class="ui">Hand back</span> cho phép nó tiếp tục. <span class="ui">Pause queue</span> cho phép các trang đang hoạt động kết thúc và không bắt đầu trang mới, điều này rất hữu ích khi bạn khởi động lại máy chủ.</p>
-<p><span class="ui">Cancel task</span> kết thúc một bài kiểm tra. <span class="ui">Stop run</span> kết thúc tất cả chúng: mọi trang của quá trình chạy sẽ đóng lại và thông tin đăng nhập của nó cũng đi theo. Nó hỏi bạn trước trong khi nhiệm vụ vẫn tiếp tục. Trang mà bạn đã tiếp quản sẽ ở lại và là của bạn.</p>
+<p><span class="ui">Inspect</span> (xem) hiển thị trang của hàng đang chọn. Đây là trang đang chạy thật, và agent phụ vẫn tiếp tục trong lúc bạn xem. <span class="ui">Take over</span> trao cho bạn đúng trang đó, không thêm trang nào. Agent phụ của trang được bảo chờ, và <span class="ui">Hand back</span> cho nó làm tiếp. <span class="ui">Pause queue</span> (tạm dừng hàng chờ) để các trang đang làm việc chạy nốt và không mở trang mới, rất tiện khi bạn cần khởi động lại máy chủ.</p>
+<p><span class="ui">Cancel task</span> (huỷ việc) kết thúc một bài test. <span class="ui">Stop run</span> (dừng lượt chạy) kết thúc tất cả: mọi trang của lượt chạy đóng lại, và đăng nhập của chúng cũng mất. Nếu còn việc đang chạy, NyX hỏi bạn trước. Trang nào bạn đã tiếp quản thì ở lại và thuộc về bạn.</p>
 
-<aside class="important"><p class="callout-title">Những gì không thể hoàn tác</p><p>Cả bạn và trợ lý đều không thể lấy lại một nhấp chuột hoặc đơn đặt hàng đã truy cập trang. Nếu bài kiểm tra bị cắt giữa chừng, kết quả của bài kiểm tra đó sẽ cho biết bài kiểm tra đó là gì và liệu bài kiểm tra đó đã được gửi hay chưa.</p></aside>
+<aside class="important"><p class="callout-title">Những gì không thể hoàn tác</p><p>Cả bạn lẫn agent đều không rút lại được một cú bấm hay một đơn hàng đã đến trang. Nếu một bài test bị cắt ngang giữa chừng, kết quả của nó cho biết đó là thao tác gì và đã được gửi đi hay chưa.</p></aside>
 
-<blockquote class="principle"><p>NyX không bao giờ tự gửi lệnh lần thứ hai.</p><footer>Tài liệu của NyX, <cite>Browser Swarm</cite></footer></blockquote>
+<blockquote class="principle"><p>NyX không bao giờ tự mình gửi một lệnh lần thứ hai.</p><footer>Tài liệu NyX, <cite>Browser Swarm</cite></footer></blockquote>
 
-<h2>Kết quả của một lượt chạy</h2>
-<p>Người trợ giúp không tự mình quyết định rằng bài kiểm tra của mình đã diễn ra tốt đẹp. Khi bắt đầu, mỗi bài kiểm tra đều được đưa ra những điều cuối cùng phải đúng. Người trợ giúp báo cáo cho từng điều được mong đợi và những gì nó tìm thấy. Một bài kiểm tra chỉ được thông qua khi tất cả chúng đều được báo cáo và giữ nguyên. Nếu thiếu một cái, bài kiểm tra chưa hoàn thành và điều đó không bao giờ được tính là đạt. Trang của bài kiểm tra đã vượt qua sẽ đóng lại ngay lập tức. Trang của trang không thành công vẫn ở lại để bạn xem cho đến khi quá trình chạy kết thúc.</p>
-<p>Kết quả vẫn có thể được đọc khi hết trang, bằng cùng một terminal và cho đến khi NyX thoát. Trợ lý cũng có thể lưu chúng vào một tập tin. Các giá trị được cung cấp cho bài kiểm tra dưới dạng mật khẩu hoặc mã thông báo sẽ bị ẩn trong đó. Những bức ảnh mà người trợ giúp đã chụp nằm trong một thư mục mà chỉ bạn mới có thể đọc và sẽ bị xóa sau một tuần.</p>
-<p>Thất bại không nhất thiết phải dừng lại ở đó. Nhân viên hỗ trợ của bạn có thể chuyển kết quả đến bảng Git, trong đó mỗi lần kiểm tra không thành công sẽ trở thành một <span class="term">kết quả</span>: nội dung được mong đợi, nội dung được tìm thấy, các bước và sau đó là các dòng mã mà kết quả đó có thể đến. Sau khi sửa chữa, bài kiểm tra tương tự sẽ được chạy lại trên bản dựng mới. Chỉ khi nó đi qua đó thì phát hiện mới được tính là đã được xác minh. <a class="xref" href="#ch08">Chương 8</a> giải thích các phát hiện và kết quả của chúng.</p>
+<h2>Lượt chạy để lại những gì</h2>
+<p>Agent phụ không tự một mình quyết định rằng bài test đã ổn. Ngay từ đầu, mỗi bài test được giao những điều phải đúng khi kết thúc. Với từng điều, agent phụ báo cáo điều được mong đợi và điều nó tìm thấy. Bài test chỉ đạt khi mọi điều đều được báo cáo và đều đúng. Nếu thiếu một điều, bài test bị coi là chưa hoàn tất, và như thế không bao giờ được tính là đạt. Trang của bài test đã đạt đóng ngay. Trang của các bài không đạt, bốn trang gần nhất trong một lượt chạy, được giữ lại để bạn xem cho đến khi lượt chạy đóng.</p>
+<p>Khi các trang không còn, vẫn đọc được kết quả từ chính terminal đó, cho đến khi thoát NyX. Agent cũng có thể lưu kết quả ra tệp. Những giá trị giao cho bài test dưới dạng mật khẩu hoặc token đều được che đi. Hình ảnh mà agent phụ chụp nằm trong một thư mục chỉ bạn đọc được, và bị xoá sau một tuần.</p>
+<p>Một bài test không đạt không nhất thiết dừng ở đó. Agent có thể chuyển kết quả sang bảng Git, nơi mỗi điểm kiểm tra không đạt trở thành một <span class="term">phát hiện</span>: điều được mong đợi, điều tìm thấy, các bước, và về sau là những dòng mã có thể đã gây ra lỗi. Sau khi sửa, đúng bài test đó được chạy lại trên bản build mới. Chỉ khi bài test đạt ở đó thì phát hiện mới được coi là đã xác minh. <a class="xref" href="#ch08">Chương 8</a> giải thích về phát hiện và những gì diễn ra sau đó.</p>
 
-<h2>Hiệu quả và chi phí</h2>
-<p>NyX được đo bằng 16 bài kiểm tra nhỏ của một cửa hàng trên cùng một máy Mac, được phát bằng tập lệnh và không có bất kỳ kiểu máy nào, trên Apple M4 Pro. Cửa hàng đợi 300 ms trước mỗi câu trả lời.</p>
+<h2>Tiết kiệm được gì, và tốn bao nhiêu</h2>
+<p>NyX được đo với mười sáu bài test nhỏ của một trang bán hàng trên cùng một máy Mac, do script thực hiện và không có mô hình nào, trên máy Apple M4 Pro. Trang bán hàng chờ 300 ms trước mỗi lần trả lời.</p>
 
-<table><thead><tr><th>Các trang cùng một lúc</th><th>WebKit, thời gian</th><th>WebKit, bộ nhớ</th><th>Chrome, thời gian</th><th>Chrome, bộ nhớ</th></tr></thead><tbody>
-<tr><td>1</td><td>41,6 giây</td><td>482 MB</td><td>41,3 giây</td><td>1313 MB</td></tr>
-<tr><td>4</td><td>11,3 giây</td><td>633 MB</td><td>12,3 giây</td><td>1812 MB</td></tr>
-<tr><td>8</td><td>7,7 giây</td><td>819 MB</td><td>8,9 giây</td><td>2405 MB</td></tr>
+<table><thead><tr><th>Số trang cùng lúc</th><th>WebKit, thời gian</th><th>WebKit, bộ nhớ</th><th>Chrome, thời gian</th><th>Chrome, bộ nhớ</th></tr></thead><tbody>
+<tr><td>1</td><td>41,6 giây</td><td>482 MB</td><td>41,3 giây</td><td>1.313 MB</td></tr>
+<tr><td>4</td><td>11,3 giây</td><td>633 MB</td><td>12,3 giây</td><td>1.812 MB</td></tr>
+<tr><td>8</td><td>7,7 giây</td><td>819 MB</td><td>8,9 giây</td><td>2.405 MB</td></tr>
 </tbody></table>
 
-<p>Mọi lượt chạy đều giống nhau, tuy nhiên có nhiều lượt chạy cùng một lúc. Trong WebKit, các bài kiểm tra đặt ra giới hạn: riêng bài kiểm tra dài nhất mất 4,5 trong số 7,7 giây. Chrome bị giới hạn bởi chính nó vì một tiến trình có cửa sổ, phím và chuột của tất cả các trang của nó. Đây là lý do tại sao phiên có trong WebKit theo mặc định và tại sao bốn phiên cùng một lúc là con số thông thường.</p>
-<p>Với những người trợ giúp thực sự, phần lớn thời gian thuộc về mô hình đọc và quyết định. Tám trong số các bài kiểm tra này mất Claude Code 319 giây với một người trợ giúp mỗi lần và 97 giây với bốn người trợ giúp. Tài liệu cung cấp một lần chạy cho mỗi lần và nói rằng một phần của lợi ích là cơ hội: nếu những người trợ giúp đều nhanh như nhau cả hai lần thì nó sẽ nhanh gấp đôi. Mô hình được trả tiền trong cả hai trường hợp và NyX không thêm gì vào đó.</p>
+<p>Lượt chạy nào cũng tìm ra kết quả như nhau, dù có bao nhiêu trang chạy cùng lúc. Trên WebKit, chính các bài test đặt ra giới hạn: riêng bài dài nhất đã mất 4,5 trong 7,7 giây. Chrome thì bị giới hạn bởi chính nó, vì một tiến trình duy nhất giữ cửa sổ, bàn phím và chuột của mọi trang. Tám trang cùng lúc nhanh hơn bốn, nhưng phần nhanh thêm không nhiều mà lại cần nhiều bộ nhớ hơn. Vì vậy bốn là con số thông thường.</p>
+<p>Với agent phụ thật, phần lớn thời gian thuộc về mô hình đang đọc và quyết định. Tám bài test trong số này mất 319 giây với Claude Code khi mỗi lần một agent phụ, và 97 giây khi có bốn. Đây là một lần đo cho mỗi trường hợp, và ở lần thứ hai bản thân các agent phụ cũng nhanh hơn. Nếu chúng mất thời gian như nhau ở cả hai lần, tốc độ sẽ gấp khoảng hai lần. Chi phí gần như bằng nhau, 0,39 và 0,37 đô la Mỹ.</p>
 
-<aside class="tip"><p class="callout-title">Mẹo</p><p>Nếu máy chủ mà bạn kiểm tra chậm hoặc chỉ hoạt động theo một yêu cầu tại một thời điểm, hãy yêu cầu trợ lý của bạn chạy một hoặc hai cuộc kiểm tra cùng một lúc.</p></aside>
+<p>Nếu máy chủ bạn test chạy chậm, hoặc mỗi lần chỉ xử lý được một yêu cầu, hãy bảo agent chỉ chạy một hoặc hai bài test cùng lúc.</p>
 
 <p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm-benchmark.md"><code>docs/browser-swarm-benchmark.md</code></a></p>
 </section>

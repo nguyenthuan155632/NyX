@@ -1,102 +1,102 @@
 <section class="chapter">
-<h1>Khắc phục sự cố</h1>
-<p class="lede">Hầu hết những điều ngạc nhiên đều có lời giải thích ngắn gọn. Hãy tìm những gì bạn thấy trong chương này, đọc lý do tại sao điều đó xảy ra và làm theo những gì dòng cuối cùng của mục nói.</p>
+<h1>Khi gặp sự cố</h1>
+<p class="lede">Phần lớn những điều bất ngờ đều có lời giải thích ngắn. Hãy tìm trong chương này hiện tượng bạn gặp, đọc nguyên nhân, rồi làm theo dòng cuối của mục đó.</p>
 
 <div class="glance"><p class="glance-title">Trong chương này</p>
-<ul><li>Nơi NyX nói điều gì sai</li><li>Các tính năng cần chương trình khác hoặc chìa khóa</li><li>Mười sáu điều mọi người gặp, theo tính năng</li></ul></div>
+<ul><li>NyX báo lỗi ở đâu, và các tính năng cần những gì</li><li>Mười sáu tình huống hay gặp, xếp theo tính năng</li></ul></div>
 
-<h2>Xác định nguyên nhân đầu tiên</h2>
-<p>NyX không mở cảnh báo cho mọi sự cố. Nó kể những gì đã xảy ra gần nơi nó xảy ra, trong một dòng và thường chỉ trong vài giây. Vì vậy, hãy nhìn vào đó trước khi bạn tìm kiếm thêm.</p>
+<h2>Xem ở đâu trước</h2>
+<p>NyX cho biết chuyện gì đã xảy ra ở ngay gần nơi xảy ra, thường chỉ trong vài giây. Hãy nhìn vào đó trước.</p>
 
 <div class="cards">
-<div class="card mint"><p class="card-title">Thanh trạng thái</p><p>Tại sao tính năng nhập giọng nói bị dừng và các tin tức khác về chính NyX. Nó tồn tại trong sáu giây.</p></div>
-<div class="card amber"><p class="card-title">Dưới một trang web</p><p>Trang bị từ chối là gì và tại sao nội dung bạn nhấp vào không mở ra.</p></div>
-<div class="card violet"><p class="card-title">Trong bảng Git</p><p>Một biểu ngữ có lý do Git hoặc GitHub đưa ra, thường kèm theo <span class="ui">Retry</span>.</p></div>
-<div class="card grey"><p class="card-title">Khung đầu tiên</p><p>Khi bắt đầu NyX: các cài đặt nó không thể sử dụng.</p></div>
+<div class="card mint"><p class="card-title">Thanh trạng thái</p><p>Vì sao giọng nói dừng lại, và các tin khác, trong sáu giây.</p></div>
+<div class="card amber"><p class="card-title">Bên dưới trang web</p><p>Trang bị từ chối điều gì, hoặc vì sao một liên kết không mở.</p></div>
+<div class="card violet"><p class="card-title">Trong bảng Git</p><p>Một dải thông báo nêu lý do, thường kèm nút <span class="ui">Retry</span> (thử lại).</p></div>
+<div class="card grey"><p class="card-title">Khung đầu tiên</p><p>Khi NyX khởi động: những cài đặt không dùng được.</p></div>
 </div>
 
-<p>Sau đó, hãy kiểm tra xem tính năng này có những gì nó cần hay không. Một số phần của NyX hoạt động với thứ không phải là một phần của NyX và không thể tồn tại nếu không có nó.</p>
+<p>Sau đó hãy kiểm tra xem tính năng có đủ những gì nó cần không. Một vài phần của NyX dựa vào thứ nằm ngoài NyX.</p>
 
-<table><thead><tr><th>Tính năng</th><th>Nó cần gì</th><th>Không có nó</th></tr></thead><tbody>
-<tr><td>Yêu cầu kéo</td><td>Chương trình <code>gh</code> của GitHub, đã đăng nhập</td><td>Phần này cho biết cách cài đặt hoặc đăng nhập. Phần còn lại của bảng Git hoạt động</td></tr>
-<tr><td>Các trang Chrome</td><td>Google Chrome, Chrome hoặc Edge trên máy Mac này</td><td>Các trang chỉ mở trong WebKit. Trợ lý hỏi Chrome thì bảo thế</td></tr>
-<tr><td>Nhập bằng giọng nói</td><td>Phím ElevenLabs có quyền <b>Speech to Text</b> và kết nối mạng</td><td>Giọng nói dừng ngay lập tức và thanh trạng thái cho biết lý do</td></tr>
-<tr><td>Các trợ lý trên thanh trạng thái</td><td><code>nyx setup</code>, chạy một lần và chương trình <code>jq</code></td><td>Thanh chỉ hiển thị các vật phẩm của NyX</td></tr>
+<table><thead><tr><th>Tính năng</th><th>Cần có</th><th>Nếu thiếu</th></tr></thead><tbody>
+<tr><td>Pull request</td><td>Chương trình <code>gh</code> của GitHub, đã đăng nhập</td><td>Mục này cho biết cách cài đặt hoặc đăng nhập. Phần còn lại của bảng Git vẫn hoạt động</td></tr>
+<tr><td>Trang Chrome</td><td>Google Chrome, Chromium hoặc Edge trên máy Mac này</td><td>Trang chỉ mở bằng WebKit. Agent nào yêu cầu Chrome sẽ được báo như vậy</td></tr>
+<tr><td>Nhập bằng giọng nói</td><td>API key của ElevenLabs có quyền <b>Speech to Text</b>, và kết nối mạng</td><td>Giọng nói không khởi động, và thanh trạng thái cho biết lý do</td></tr>
+<tr><td>Agent trên thanh trạng thái</td><td><code>nyx setup</code>, chạy một lần, và chương trình <code>jq</code></td><td>Thanh chỉ hiển thị các mục của chính NyX</td></tr>
 </tbody></table>
 
-<h2>Ứng dụng, cấu hình và thanh trạng thái</h2>
+<h2>Ứng dụng, cài đặt và thanh trạng thái</h2>
 
-<h3>Bạn đã cài đặt phiên bản mới nhưng không có gì thay đổi</h3>
-<p><b>Tại sao.</b> NyX đang chạy sẽ tiếp tục như phiên bản ban đầu của nó. Cái mới chỉ diễn ra ở lần bắt đầu tiếp theo.</p>
-<p><b>Phải làm gì.</b> Thoát khỏi <kbd>⌘</kbd><kbd>Q</kbd> và mở lại NyX. Cửa sổ và tab của bạn quay trở lại. Sau đó chạy <code>nyx setup</code> một lần nữa nếu bạn sử dụng nó để cập nhật các tập lệnh của nó. macOS có thể hỏi lại xem NyX có thể sử dụng micrô hay không.</p>
+<h3>Bạn đã cài phiên bản mới nhưng không thấy gì thay đổi</h3>
+<p><b>Nguyên nhân.</b> NyX đang chạy vẫn là phiên bản lúc nó được khởi động. Phiên bản mới chỉ thế chỗ ở lần khởi động sau.</p>
+<p><b>Cách xử lý.</b> Thoát bằng <kbd>⌘</kbd><kbd>Q</kbd> rồi mở lại NyX. Cửa sổ và tab của bạn sẽ trở lại. Sau đó, nếu bạn có dùng <code>nyx setup</code>, hãy chạy lại lệnh này để cập nhật các script. macOS có thể hỏi lại xem NyX có được dùng micrô không.</p>
 
-<h3>Cài đặt không có hiệu lực</h3>
-<p><b>Tại sao.</b> NyX đọc tệp cài đặt khi nó khởi động, do đó vẫn chưa thấy thay đổi nào được thực hiện kể từ đó. Hoặc tên bị sai chính tả hoặc giá trị không đúng loại và NyX đã bỏ qua.</p>
-<p><b>Phải làm gì.</b> Khởi động lại NyX và đọc phần trên cùng của khung đầu tiên. Nếu điều gì đó bị bỏ qua, nó sẽ được đặt tên ở đó cùng với lý do. <a class="xref" href="#ch15">Chương 15</a> có ghi chú như vậy.</p>
+<h3>Một cài đặt không có tác dụng</h3>
+<p><b>Nguyên nhân.</b> NyX đọc tệp cấu hình khi khởi động, nên chưa thấy những thay đổi thực hiện sau đó. Hoặc tên cài đặt viết sai, hay giá trị sai kiểu, và NyX đã bỏ qua nó.</p>
+<p><b>Cách xử lý.</b> Khởi động lại NyX và đọc phần đầu của khung đầu tiên. Nếu có gì bị bỏ qua, nó được nêu tên ở đó kèm lý do. <a class="xref" href="#ch15">Chương 15</a> có ví dụ về thông báo này.</p>
 
-<h3>Shell nói rằng nó không biết <code>nyx</code></h3>
-<p><b>Tại sao.</b> Lệnh nằm bên trong ứng dụng và shell của bạn không nhìn thấy ở đó.</p>
-<p><b>Phải làm gì.</b> Chạy <code>/Applications/NyX.app/Contents/MacOS/nyx setup path</code> một lần. Nếu nó cảnh báo rằng thư mục liên kết không có trên <code>PATH</code> của bạn, hãy thêm dòng nó hiển thị vào tệp khởi động shell của bạn và mở một tab mới.</p>
+<h3>Shell báo không biết lệnh <code>nyx</code></h3>
+<p><b>Nguyên nhân.</b> Lệnh nằm bên trong ứng dụng, và shell của bạn không tìm ở đó.</p>
+<p><b>Cách xử lý.</b> Chạy <code>/Applications/NyX.app/Contents/MacOS/nyx setup path</code> một lần. Nếu lệnh cảnh báo rằng thư mục chứa liên kết không nằm trong <code>PATH</code>, hãy thêm dòng mà nó hiển thị vào tệp khởi động của shell rồi mở một tab mới.</p>
 
-<h3>Thanh trạng thái không bao giờ cho biết lệnh cuối cùng đã kết thúc như thế nào</h3>
-<p><b>Tại sao.</b> NyX nhìn thấy văn bản chứ không phải lệnh. Shell phải đánh dấu nơi lệnh bắt đầu và kết thúc, và hầu hết các shell không tự làm như vậy.</p>
-<p><b>Phải làm gì.</b> Với zsh, hãy chạy <code>nyx setup zsh</code> và mở một tab mới. Các dấu giống nhau cho phép bạn chuyển từ dấu nhắc này sang dấu nhắc khác và cập nhật bảng Git sau mỗi lệnh.</p>
+<h3>Thanh trạng thái không bao giờ cho biết lệnh vừa rồi kết thúc ra sao</h3>
+<p><b>Nguyên nhân.</b> Với NyX, những gì shell in ra chỉ là chữ. Shell phải đánh dấu chỗ một lệnh bắt đầu và kết thúc, và shell chỉ làm vậy khi đã được thiết lập.</p>
+<p><b>Cách xử lý.</b> Với zsh, hãy chạy <code>nyx setup zsh</code> rồi mở một tab mới. Cũng nhờ các dấu này mà bạn nhảy được từ dấu nhắc lệnh này sang dấu nhắc lệnh khác, và bảng Git được cập nhật sau mỗi lệnh.</p>
 
-<h2>Nhập liệu bằng giọng nói</h2>
+<h2>Nhập bằng giọng nói</h2>
 
-<h3>Thả <kbd>Fn</kbd> sẽ mở cửa sổ biểu tượng cảm xúc hoặc thay đổi bàn phím</h3>
-<p><b>Tại sao.</b> macOS có hành động riêng đối với phím này và NyX không thể giữ lại được.</p>
-<p><b>Việc cần làm.</b> Trong Cài đặt hệ thống, hãy mở Bàn phím và đặt “Nhấn phím 🌐 để” thành “Không làm gì cả”. Hoặc để nguyên phím và sử dụng giọng nói rảnh tay, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>.</p>
+<h3>Thả phím <kbd>Fn</kbd> thì mở cửa sổ emoji hoặc đổi bàn phím</h3>
+<p><b>Nguyên nhân.</b> macOS có thao tác riêng cho phím này, và NyX không ngăn được.</p>
+<p><b>Cách xử lý.</b> Trong Cài đặt hệ thống (System Settings), mở Bàn phím (Keyboard) và chọn “Do Nothing” (không làm gì) cho thao tác khi nhấn phím quả địa cầu, tức phím <kbd>Fn</kbd>. Hoặc bỏ qua phím này và dùng cách nói rảnh tay, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>.</p>
 
-<h3>Lần đầu tiên bạn cầm <kbd>Fn</kbd>, không gõ được gì</h3>
-<p><b>Tại sao.</b> macOS hỏi liệu NyX có thể sử dụng micrô hay không. Câu hỏi của nó lấy bàn phím, và đối với NyX điều đó cũng giống như việc buông phím.</p>
-<p><b>Phải làm gì.</b> Cho phép rồi giữ lại <kbd>Fn</kbd>. Nếu bạn nói không, hãy bật NyX trong Cài đặt hệ thống, trong phần Quyền riêng tư & Bảo mật, Micrô.</p>
+<h3>Lần đầu giữ phím <kbd>Fn</kbd>, không có gì được gõ ra</h3>
+<p><b>Nguyên nhân.</b> macOS hỏi xem NyX có được dùng micrô không. Câu hỏi này chiếm bàn phím, và với NyX thì như vậy cũng giống như bạn đã thả phím.</p>
+<p><b>Cách xử lý.</b> Hãy cho phép, rồi giữ <kbd>Fn</kbd> lần nữa. Nếu bạn đã từ chối, hãy bật NyX trong Cài đặt hệ thống, mục Quyền riêng tư &amp; Bảo mật (Privacy &amp; Security), Micrô (Microphone).</p>
 
-<h3>Thanh trạng thái báo không đang nhận thao tác bàn phím</h3>
-<p><b>Tại sao.</b> Voice cần khóa ElevenLabs của bạn trong biến <code>ELEVENLABS_API_KEY</code>. NyX yêu cầu shell đăng nhập của bạn và shell không có nó.</p>
-<p><b>Phải làm gì.</b> Đặt dòng <code>export</code> vào tệp khởi động shell của bạn, như <a class="xref" href="#ch13">Chương 13</a> mô tả và bật lại giọng nói. Một khóa có ở đó nhưng bị từ chối có thể thiếu quyền Chuyển giọng nói thành văn bản.</p>
+<h3>Thanh trạng thái báo không có API key</h3>
+<p><b>Nguyên nhân.</b> Giọng nói cần API key ElevenLabs của bạn trong biến <code>ELEVENLABS_API_KEY</code>. NyX đã hỏi shell đăng nhập của bạn, nhưng shell không có.</p>
+<p><b>Cách xử lý.</b> Đặt dòng <code>export</code> vào tệp khởi động của shell như <a class="xref" href="#ch13">Chương 13</a> mô tả, rồi bật lại giọng nói. Nếu có API key mà vẫn bị từ chối, có thể nó thiếu quyền Speech to Text.</p>
 
 <h2>Git và tệp</h2>
 
-<h3>Bảng Git không hiển thị yêu cầu kéo</h3>
-<p><b>Tại sao.</b> Bảng điều khiển đọc GitHub thông qua <code>gh</code>. Nó chưa được cài đặt, bạn chưa đăng nhập hoặc kho lưu trữ không có điều khiển từ xa trên GitHub.</p>
-<p><b>Phải làm gì.</b> Phần này cho biết đó là cái nào trong số này. Cài đặt chương trình với <code>brew install gh</code>. Để đăng nhập, hãy nhấn nút: nó ghi <code>gh auth login</code> theo dấu nhắc của bạn và bạn nhấn Return ở đó. Sau đó chọn <span class="ui">Retry</span>.</p>
+<h3>Bảng Git không hiển thị pull request nào</h3>
+<p><b>Nguyên nhân.</b> Bảng đọc GitHub qua <code>gh</code>. Chương trình này chưa được cài, bạn chưa đăng nhập, hoặc repository không có remote trên GitHub.</p>
+<p><b>Cách xử lý.</b> Mục đó cho biết bạn đang gặp trường hợp nào. Cài chương trình bằng <code>brew install gh</code>. Để đăng nhập, hãy bấm nút: nút này viết <code>gh auth login</code> vào dấu nhắc lệnh, và bạn nhấn Return ở đó. Sau đó chọn <span class="ui">Retry</span>.</p>
 
-<h3>Các con số bên cạnh nhánh trông cũ kỹ</h3>
-<p><b>Tại sao.</b> Khoảng cách bạn dẫn trước hoặc tụt lại phía sau được đo lường so với lần tìm nạp cuối cùng của bạn và bảng điều khiển không tự tìm nạp. Một nhánh đã bị xóa trên GitHub vẫn còn hoạt động vì lý do tương tự.</p>
-<p><b>Việc cần làm.</b> Nhấp vào dòng bên dưới tên chi nhánh cho biết thời điểm bạn tìm nạp lần cuối. Nếu bạn vừa đổi sang thư mục khác, hãy đợi một chút: bảng điều khiển có thể hiển thị thư mục cũ trong thời gian dài.</p>
+<h3>Các con số cạnh tên nhánh có vẻ đã cũ</h3>
+<p><b>Nguyên nhân.</b> Việc bạn đi trước hay đi sau bao nhiêu được tính theo lần fetch gần nhất, và bảng không tự fetch. Cũng vì thế mà một nhánh đã bị xoá trên GitHub trông như vẫn còn.</p>
+<p><b>Cách xử lý.</b> Bấm vào dòng dưới tên nhánh, nơi ghi lần fetch gần nhất. Cú bấm đó sẽ fetch lại.</p>
 
-<h3>Bảng Git bao phủ phần cuối dòng của bạn</h3>
-<p><b>Tại sao.</b> Trong một cửa sổ rộng dưới 1.000 điểm, không có chỗ trống bên cạnh các ô kính, vì vậy các ô cửa nằm phía trên chúng. Tài liệu nói về điều này: “Đây là cách lớp phủ hoạt động; nó được hiểu là có lỗi.”</p>
-<p><b>Phải làm gì.</b> Làm cho cửa sổ rộng hơn và các ô di chuyển sang một bên cho bảng điều khiển. Hoặc ẩn nó bằng <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> khi bạn hoàn tất.</p>
+<h3>Bảng Git che mất phần cuối các dòng</h3>
+<p><b>Nguyên nhân.</b> Trong cửa sổ hẹp hơn 1.000 điểm, cạnh các khung không còn chỗ nên bảng nằm đè lên chúng. NyX được thiết kế như vậy.</p>
+<p><b>Cách xử lý.</b> Mở cửa sổ rộng hơn, và các khung sẽ dịch sang nhường chỗ cho bảng. Hoặc ẩn bảng bằng <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> khi bạn dùng xong.</p>
 
-<h3>Người chỉnh sửa nói “Tệp đã thay đổi trên đĩa”</h3>
-<p><b>Tại sao.</b> Một chương trình khác đã ghi tệp trong khi bạn có những thay đổi chưa được lưu. Việc chuyển sang nhánh khác cũng thực hiện điều này và bảng Git không cảnh báo bạn về các tệp chưa được lưu trước khi chuyển.</p>
-<p><b>Phải làm gì.</b> Chưa mất gì cả. Nhấn <kbd>⌘</kbd><kbd>S</kbd> và người chỉnh sửa sẽ hỏi: giữ văn bản của bạn và ghi lên tệp hoặc đọc lại tệp và bỏ các thay đổi của bạn. Lưu tệp của bạn trước khi chuyển nhánh.</p>
+<h3>Trình soạn thảo báo “File changed on disk”</h3>
+<p><b>Nguyên nhân.</b> Một chương trình khác đã ghi vào tệp trong khi bạn còn thay đổi chưa lưu. Chuyển sang nhánh khác cũng gây ra điều này, và bảng Git không cảnh báo về tệp chưa lưu trước khi chuyển nhánh.</p>
+<p><b>Cách xử lý.</b> Chưa mất gì cả. Nhấn <kbd>⌘</kbd><kbd>S</kbd>, trình soạn thảo sẽ hỏi: giữ nội dung của bạn và ghi đè lên tệp, hoặc đọc lại tệp và bỏ các thay đổi của bạn. Hãy lưu các tệp trước khi chuyển nhánh.</p>
 
-<aside class="note"><p class="callout-title">Lưu ý</p><p>Bảng điều khiển Git không thực hiện mọi việc mà GitHub thực hiện. Không thể thay đổi nhãn, người được chuyển nhượng và cột mốc của yêu cầu kéo từ nó và không thể thực hiện yêu cầu kéo từ ngã ba đến cấp độ gốc của nó. Sử dụng trang riêng của GitHub cho những điều này. Danh sách các lỗ hổng đã biết, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, cho biết thêm: “Không có gì được liệt kê ở đây mất tác dụng hoặc hoạt động trên GitHub mà không hỏi.”</p></aside>
+<aside class="note"><p class="callout-title">Lưu ý</p><p>Bảng Git không làm được tất cả những gì GitHub làm. Bạn không đổi được nhãn, người phụ trách và milestone của pull request từ đây, cũng không tạo được pull request từ một bản fork về repository gốc. Hãy dùng trang của GitHub cho những việc này. Về danh sách những điểm còn thiếu, tài liệu viết: “Không điều nào trong danh sách này làm mất công sức của bạn hoặc tác động lên GitHub mà không hỏi.”</p></aside>
 
-<h2>Trang web và trợ lý</h2>
+<h2>Trang web và agent</h2>
 
-<h3>Một trang web không hoạt động hoặc một phần của trang web bị trống</h3>
-<p><b>Tại sao.</b> NyX không tải bất cứ thứ gì từ khoảng 600 máy chủ nổi tiếng về quảng cáo và theo dõi. Một số trang web cần một trong số chúng.</p>
-<p><b>Việc cần làm.</b> Nhấp vào tấm chắn trong hàng địa chỉ. Trang tải lại mà không bị chặn và NyX ghi nhớ điều đó đối với trang web này.</p>
+<h3>Website không hoạt động, hoặc một phần trang bị trống</h3>
+<p><b>Nguyên nhân.</b> NyX không tải gì từ khoảng 600 host được biết là dùng cho quảng cáo và theo dõi. Một số website cần đến một trong các host đó.</p>
+<p><b>Cách xử lý.</b> Bấm vào tấm khiên trên hàng địa chỉ. Trang được tải lại mà không chặn gì, và NyX nhớ lựa chọn này cho website đó.</p>
 
-<h3>Một trang web yêu cầu bạn đăng nhập lại sau khi khởi động lại</h3>
-<p><b>Tại sao.</b> Một số trang web chỉ giữ thông tin đăng nhập cho đến khi trình duyệt đóng và việc thoát khỏi NyX được tính là như vậy.</p>
-<p><b>Phải làm gì.</b> Đánh dấu vào “Giữ cho tôi đăng nhập” trên trang web nếu có hộp như vậy.</p>
+<h3>Website bắt đăng nhập lại sau khi khởi động lại</h3>
+<p><b>Nguyên nhân.</b> Một số website chỉ giữ đăng nhập cho đến khi đóng trình duyệt, và thoát NyX được tính là như vậy.</p>
+<p><b>Cách xử lý.</b> Đánh dấu ô “Keep me signed in” (duy trì đăng nhập) trên website, nếu có.</p>
 
-<h3>Câu trả lời duy nhất bạn được đưa ra là <span class="ui">Don’t allow</span></h3>
-<p><b>Tại sao.</b> Một nhân viên muốn làm điều gì đó và khung quá nhỏ để hiển thị tất cả: toàn bộ địa chỉ, mọi trường của biểu mẫu hoặc mọi tệp. NyX không cho phép bạn cho phép những gì bạn không thể đọc.</p>
-<p><b>Việc cần làm.</b> Làm cho khung này lớn hơn. Các câu trả lời khác xuất hiện.</p>
+<h3>Câu trả lời duy nhất bạn chọn được là <span class="ui">Don’t allow</span></h3>
+<p><b>Nguyên nhân.</b> Agent muốn làm một việc, và khung quá nhỏ để hiển thị hết việc đó: toàn bộ địa chỉ, từng ô của biểu mẫu, hoặc từng tệp. NyX không để bạn cho phép điều bạn không đọc được.</p>
+<p><b>Cách xử lý.</b> Mở khung to hơn. Các câu trả lời khác sẽ hiện ra.</p>
 
-<h3>Nhân viên không thể vượt qua trang đăng nhập</h3>
-<p><b>Tại sao.</b> Một số trang này tự gửi biểu mẫu mà không cần nhấn nút. Trong khi một trợ lý điều khiển, NyX dừng biểu mẫu đó và thông báo cho trợ lý.</p>
-<p><b>Phải làm gì.</b> Tiếp quản <kbd>⌘</kbd><kbd>.</kbd>, tự mình xem qua trang và giao lại cho <kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd>. Nếu trang web từ chối một trang Chrome, hãy thử trang đó trong WebKit: một số trang web từ chối Chrome chạy không có cửa sổ.</p>
+<h3>Agent không qua được trang đăng nhập</h3>
+<p><b>Nguyên nhân.</b> Một số trang đăng nhập tự gửi biểu mẫu mà không có ai bấm nút. Khi agent đang điều khiển, NyX chặn biểu mẫu như vậy và báo cho agent.</p>
+<p><b>Cách xử lý.</b> Tiếp quản bằng <kbd>⌘</kbd><kbd>.</kbd>, tự mình đi qua trang đó, rồi trao lại bằng <kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd>.</p>
 
-<h3>Nhân viên trình duyệt bị xếp hàng hoặc bị chặn</h3>
-<p><b>Tại sao.</b> <span class="ui">Queued</span> là bình thường: một lần chạy sẽ chạy bốn trang cùng một lúc trừ khi trợ lý của nó chọn một số khác và tất cả chạy cùng nhau tối đa là tám. Worker bị chặn không thể bắt đầu vì bài kiểm tra mà nó phụ thuộc đã không vượt qua hoặc do không thể sử dụng công cụ trình duyệt của nó.</p>
-<p><b>Phải làm gì.</b> Mở danh sách theo chip <span class="ui">Swarm</span>. Dòng thứ hai của mỗi công nhân đưa ra lý do. Một cái cho biết <span class="ui">Needs you</span> đang đợi câu trả lời từ bạn, còn những cái khác thì tiếp tục.</p>
+<h3>Một worker trình duyệt đang xếp hàng hoặc bị chặn</h3>
+<p><b>Nguyên nhân.</b> <span class="ui">Queued</span> (đang xếp hàng) là bình thường: một lượt chạy điều khiển bốn trang cùng lúc, trừ khi agent của nó chọn con số khác, và tất cả các lượt chạy cộng lại nhiều nhất là tám. <span class="ui">Blocked</span> (bị chặn) nghĩa là bài test không thực hiện được, chẳng hạn vì bài test mà nó phụ thuộc không đạt, hoặc vì engine trình duyệt của nó không dùng được.</p>
+<p><b>Cách xử lý.</b> Mở danh sách dưới chip <span class="ui">Swarm</span>. Dòng thứ hai của mỗi worker nêu lý do. Worker nào ghi <span class="ui">Needs you</span> thì đang chờ bạn trả lời, còn các worker khác vẫn tiếp tục.</p>
 
 <p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
 </section>

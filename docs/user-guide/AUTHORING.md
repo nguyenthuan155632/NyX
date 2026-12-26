@@ -139,4 +139,28 @@ A language is a copy of `src/en/` under its code (`vi`, `ja`, `zh`, `ko`,
   manufacturer's manual: natural, polite, exact, with the terms that
   language's Mac and developer community really use. Do not translate word
   for word. Keep the same facts, and add none.
+- Preserve technical vocabulary where developers already use the English
+  term. In particular, Git operations (`stage`, `commit`, `fetch`, `pull`,
+  `push`, `force push`) must be recognizable as the corresponding Git
+  operation. Use the established local terms for repository, branch, remote,
+  upstream, diff and pull request, or retain the English where that is more
+  natural. Never translate these terms as ordinary verbs or unrelated
+  everyday nouns.
+- Distinguish an API key from a keyboard key, a remote repository from a
+  remote control, and a coding agent from a commercial agent. Explain a
+  technical term at first use when necessary, then use it consistently.
+- In Vietnamese, prefer the vocabulary developers use in practice: terminal,
+  shell, repository, branch, commit, stage, push, pull, fetch, diff, remote,
+  upstream, pull request (PR), API key, agent, workspace, tab, log and test.
+  Translate the surrounding explanation into natural Vietnamese. A keyboard
+  key is a phím, while an API key remains an API key. Common interface concepts
+  such as thanh trạng thái, cửa sổ and thanh bên may be translated naturally.
+- Preserve executable examples, including commands and their sample output
+  inside window illustrations. Review translated headings, captions, glossary
+  definitions and explanatory paragraphs for meaning and idiomatic technical
+  usage, including text surrounding inline code and UI labels.
 - Use the punctuation and quotation marks of the language. No em dashes.
+
+Run `python3 docs/user-guide/check.py` before building the translated PDFs.
+The check compares markup and protected technical literals against English.
+Read the translated prose separately to check idiomatic usage and meaning.

@@ -1,28 +1,28 @@
 <section class="chapter">
-<h1>Páginas que seu agente de codificação pode direcionar</h1>
-<p class="lede">Um programa em seu terminal pode abrir uma página web ao lado dele, lê-la e usá-la enquanto você assiste. Este capítulo explica como isso acontece, o que ele tem a perguntar e como você extrai a página dele.</p>
+<h1>Páginas que o seu agente de programação pode controlar</h1>
+<p class="lede">Um programa no seu terminal pode abrir uma página da web ao lado dele, lê-la e usá-la enquanto você observa. Este capítulo explica como ele faz isso, o que precisa perguntar a você e como você assume o controle da página.</p>
 
 <div class="glance"><p class="glance-title">Neste capítulo</p>
-<ul><li>Como um agente lê uma página e age nela</li><li>Como você vê quem está dirigindo e o que foi feito</li><li>As perguntas que NyX faz antes de uma etapa importante</li><li>Receber a página e devolvê-la</li><li>Por que as páginas no Chrome são diferentes</li></ul></div>
+<ul><li>Como um agente lê uma página e age nela</li><li>Como você vê quem está no controle e o que foi feito</li><li>As perguntas que o NyX faz antes de um passo importante</li><li>Como assumir o controle da página e devolvê-la</li><li>Por que as páginas no Chrome são diferentes</li></ul></div>
 
 <h2>Como um agente usa uma página</h2>
-<p>Um <span class="term">agente de codificação</span> é um programa como Claude Code ou Codex que funciona em um terminal em uma tarefa que você atribuiu a ele. Algumas tarefas precisam de uma página web: pesquisar algo, experimentar o site que está mudando, preencher um formulário. NyX fornece a esse programa um comando para isso, <code>nyx web</code>. Com ele o agente abre uma página à direita do seu próprio terminal. Você vê a mesma página, no mesmo momento, e as teclas do seu teclado ficam no terminal.</p>
-<p>O agente não olha para a página como você. NyX fornece a página como texto. Nesse texto tudo o que pode ser utilizado, como um link, um botão ou um campo, tem um nome abreviado entre colchetes: <code>[e14 Sign in]</code>. Esse nome é chamado de <span class="term">referência</span>. Para apertar o botão, o agente diz <code>click e14</code>. Você e o agente usam os mesmos nomes, porque NyX também os mostra para você.</p>
+<p>Um <span class="term">agente de programação</span> é um programa, como o Claude Code ou o Codex, que trabalha em um terminal na tarefa que você lhe deu. Algumas tarefas precisam de uma página da web: para consultar algo, para experimentar o site que está sendo alterado, para preencher um formulário. O NyX dá a esse programa um único comando para isso, <code>nyx web</code>. Com ele, o agente abre uma página à direita do próprio terminal. Você vê a mesma página, no mesmo momento, e o seu teclado continua com o terminal.</p>
+<p>O agente não olha para a página como você. O NyX a entrega a ele como texto. Nesse texto, tudo o que pode ser usado, como um link, um botão ou um campo, tem um nome curto entre colchetes: <code>[e14 Sign in]</code>. Esse nome se chama <span class="term">referência</span>. Para pressionar o botão, o agente diz <code>click e14</code>. Você e o agente usam os mesmos nomes, porque o NyX também os mostra a você.</p>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
 <li><span class="step">1</span><b>Abrir</b>A página aparece ao lado do terminal do agente.</li>
-<li><span class="step">2</span><b>Ler</b>NyX fornece a página como texto, com uma referência para cada coisa.</li>
-<li><span class="step">3</span><b>Agir</b>O agente clica, digita ou pressiona uma tecla. NyX pode perguntar a você primeiro.</li>
-<li><span class="step">4</span><b>Aguarde</b>NyX responde quando a página tiver feito o que a etapa iniciou.</li>
+<li><span class="step">2</span><b>Ler</b>O NyX entrega a página como texto, com uma referência para cada item.</li>
+<li><span class="step">3</span><b>Agir</b>O agente clica, digita ou pressiona uma tecla. O NyX pode perguntar antes.</li>
+<li><span class="step">4</span><b>Esperar</b>O NyX responde quando a página conclui o que o passo iniciou.</li>
 </ol></div>
-<figcaption>Uma rodada de trabalho. O agente então lê novamente, apenas o que mudou se quiser, e continua.</figcaption></figure>
+<figcaption>Um ciclo de trabalho. Depois, o agente lê de novo, se quiser só o que mudou, e continua.</figcaption></figure>
 
-<p>Antes de um clique chegar, o NyX espera até dois segundos até que uma pessoa possa fazer o mesmo: o botão fica visível, não coberto, não desativado e fica parado. Se uma referência passou a significar outra coisa desde que o agente leu a página, nada será clicado e o agente será instruído a ler novamente.</p>
+<p>Antes que um clique chegue à página, o NyX aguarda, por até dois segundos, o momento em que uma pessoa poderia fazer o mesmo: o botão está à vista, não está coberto nem desativado e não se move. Se uma referência passou a significar outra coisa desde que o agente leu a página, nada é clicado, e o agente recebe o aviso de que deve ler de novo.</p>
 
-<h3>Um breve exemplo</h3>
-<p>Aqui, um agente entra em uma loja neste Mac. As linhas em verde são as respostas do NyX.</p>
-<pre><span class="c"># read the main part of the page</span>
+<h3>Um exemplo curto</h3>
+<p>Aqui, um agente inicia sessão em uma loja neste Mac. As linhas em verde são as respostas do NyX.</p>
+<pre><span class="c"># lê a parte principal da página</span>
 nyx web read --main
 <span class="o">ok  1 form, text 1
 # Sign in
@@ -31,74 +31,76 @@ User
 Password
 [e13 field Password]
 [e14 Sign in]</span>
-<span class="c"># type into the field called e12</span>
+<span class="c"># digita no campo chamado e12</span>
 nyx web type e12 ada
 <span class="o">ok</span>
-<span class="c"># a password field: NyX asks you before anything is typed</span>
+<span class="c"># um campo de senha: o NyX pergunta a você antes de digitar</span>
 nyx web type e13 ada-code
 <span class="o">needs-permission p1  type into a password field</span></pre>
-<p>Na última linha o agente deve parar. A imagem abaixo mostra o que você vê naquele momento.</p>
+<p>Na última linha, o agente tem de parar. A imagem abaixo mostra o que você vê nesse momento.</p>
 
 <figure class="shot"><div class="shot-wrap"><img src="screenshots/web-agent.png" alt="">
 <span class="pin" style="left:36.4%;top:57.1%">1</span><span class="pin" style="left:28.2%;top:9.4%">2</span><span class="pin" style="left:78.4%;top:18.7%">3</span><span class="pin" style="left:79.5%;top:25.6%">4</span><span class="pin" style="left:62.5%;top:70.1%">5</span><span class="pin" style="left:79.5%;top:78.9%">6</span></div>
-<ol class="legend"><li><b>O comando.</b> O agente deseja digitar em <code>e13</code>.</li><li><b>A guia.</b> Diz que esta guia precisa de você.</li><li><b>A barra.</b> Quem está dirigindo, o último passo e o próximo.</li><li><b>A pergunta.</b> O que seria feito e em qual site.</li><li><b>A marca.</b> O campo é se trata, descrito na página.</li><li><b>As últimas etapas.</b> Com a hora e como cada uma terminou.</li></ol>
-<figcaption>NyX pergunta antes que um agente digite um campo de senha. Você vê quantos caracteres ele digitaria e onde, mas não os caracteres.</figcaption></figure>
+<ol class="legend"><li><b>O comando.</b> O agente quer digitar em <code>e13</code>.</li><li><b>A aba.</b> Ela diz que esta aba precisa de você.</li><li><b>A barra.</b> Quem está no controle, o último passo e o próximo.</li><li><b>A pergunta.</b> O que seria feito e em qual site.</li><li><b>A marca.</b> O campo em questão, contornado na página.</li><li><b>Os últimos passos.</b> Com a hora e como cada um terminou.</li></ol>
+<figcaption>O NyX pergunta antes que um agente digite em um campo de senha. Você vê quantos caracteres ele digitaria e onde, mas não os caracteres.</figcaption></figure>
 
-<h2>Quem está dirigindo</h2>
-<p>Uma página é dirigida por um de vocês por vez. O contorno do painel informa por quem, e a guia também diz isso, para que você também saiba quando trabalhar em outro lugar.</p>
+<h2>Quem está no controle</h2>
+<p>Só um de vocês controla a página de cada vez. O contorno do painel diz quem, e a aba também, de modo que você sabe disso mesmo quando trabalha em outro lugar.</p>
 
 <figure class="diagram-fig"><div class="mock">
 <div class="mock-body">
-<div class="mock-pane violet"><span class="lbl">Roxo: um agente dirige</span><span class="dim">A barra nomeia o programa, sua última etapa e o que ele faz agora. A guia mostra o nome do programa.</span></div>
-<div class="mock-pane amber"><span class="lbl">Laranja: espera por você</span><span class="dim">Uma pergunta está aberta e o agente não pode fazer mais nada na página. A guia diz “Precisa de você”.</span></div>
-<div class="mock-pane mint"><span class="lbl">Mint: você dirige</span><span class="dim">A página é sua. O agente é informado de que você assumiu. A guia diz “Você”.</span></div></div>
-</div><figcaption>As três cores de um painel da web e o que a guia indica em cada uma delas.</figcaption></figure>
+<div class="mock-pane violet"><span class="lbl">Roxo: um agente controla</span><span class="dim">A barra cita o programa, o último passo e o que ele faz agora. A aba mostra o nome do programa.</span></div>
+<div class="mock-pane amber"><span class="lbl">Laranja: ele espera por você</span><span class="dim">Há uma pergunta aberta, e o agente não pode fazer mais nada na página. A aba diz “Needs you”.</span></div>
+<div class="mock-pane mint"><span class="lbl">Verde-menta: você controla</span><span class="dim">A página é sua. O agente é avisado de que você assumiu o controle. A aba diz “You”.</span></div></div>
+</div><figcaption>As três cores de um painel da web e o que a aba diz em cada caso: “Needs you” (precisa de você) e “You” (você).</figcaption></figure>
 
-<p>O que o agente clica é destacado na página por um momento e rotulado, como em <code>Click e14</code>. Ele também pode indicar algo para você, como onde fazer login, com uma seta e palavras que começam com “Agente:”. Essas marcas são apenas uma conveniência. Eles são desenhados na página, e uma página pode desenhar algo parecido.</p>
+<p>O elemento em que o agente clica fica contornado na página por um momento e recebe um rótulo, como <code>Click e14</code>. Ele também pode apontar algo para você, por exemplo onde iniciar sessão, com uma seta e palavras que começam com “Agent:”. Essas marcas são apenas uma ajuda. Elas são desenhadas na página, e uma página poderia desenhar algo com a mesma aparência.</p>
 
-<blockquote class="principle"><p>As barras do NyX, acima e abaixo da página, são algo em que confiar, pois nenhuma página pode desenhar ali.</p><footer>Documentação do NyX, <cite>Browser</cite></footer></blockquote>
+<blockquote class="principle"><p>Confie nas barras do NyX, acima e abaixo da página, porque nenhuma página consegue desenhar ali.</p><footer>Documentação do NyX, <cite>Browser</cite></footer></blockquote>
 
-<h2>O que ele tem a lhe perguntar</h2>
-<p>Algumas etapas vão além da página: elas enviam algo ou trazem algo. Em uma página WebKit, o agente não pode fazer isso sozinho. NyX dá um passo para trás e mostra o que aconteceria.</p>
+<h2>O que ele precisa perguntar a você</h2>
+<p>Alguns passos vão além da página: enviam algo para fora ou trazem algo para dentro. Em uma página no WebKit, o agente não pode dar esses passos sozinho. O NyX retém o passo e mostra a você o que aconteceria.</p>
 
-<table><thead><tr><th>O agente quer</th><th>A pergunta mostra a você</th></tr></thead><tbody>
-<tr><td>Abra um novo site</td><td>O endereço completo e o link que ele segue</td></tr>
-<tr><td>Enviar um formulário</td><td>Para onde o formulário é enviado, e cada campo com seu valor, os ocultos também. Uma senha é nomeada, nunca mostrada</td></tr>
-<tr><td>Digite em um campo de senha</td><td>Quantos caracteres, em qual campo, em qual site</td></tr>
+<table><thead><tr><th>O passo</th><th>O que a pergunta mostra</th></tr></thead><tbody>
+<tr><td>Abrir um site novo</td><td>O endereço completo e o link que ele segue</td></tr>
+<tr><td>Enviar um formulário</td><td>Para onde o formulário é enviado e cada campo com o seu valor, inclusive os ocultos. Uma senha é citada, nunca mostrada</td></tr>
+<tr><td>Digitar em um campo de senha</td><td>Quantos caracteres, em qual campo e em qual site</td></tr>
 <tr><td>Baixar um arquivo</td><td>O nome do arquivo e o site de onde ele vem</td></tr>
-<tr><td>Dê um arquivo à página</td><td>O caminho completo do arquivo e o site que o recebe</td></tr>
+<tr><td>Entregar um arquivo à página</td><td>O caminho completo do arquivo e o site que o recebe</td></tr>
 </tbody></table>
-<p><span class="ui">Don’t allow</span> abandona a etapa e informa ao agente. <span class="ui">Allow once</span> permite que este passo continue. Para um novo site, há uma terceira resposta, <span class="ui">Always allow this site</span>, que se mantém até que o NyX seja encerrado. Formulários, senhas e arquivos são sempre solicitados. A pergunta permanece até que você responda ou assuma.</p>
-<p>Leia um endereço antes de permiti-lo. A parte após <code>?</code> pode transportar texto da página ou do terminal para esse site.</p>
 
-<aside class="important"><p class="callout-title">O que não é perguntado</p><p>Uma página que um agente abre contém seus logins. O primeiro site que abre não é questionado, nem as páginas deste Mac. Nunca se pergunta sobre a leitura de uma página, nem um clique que não faz nenhuma das coisas da tabela. Em um site onde você está conectado, o agente pode ler o que você lê. Deixe os agentes trabalharem onde isso for aceitável ou forneça a eles seus próprios logins com <code>agent_profile = "separate"</code> no arquivo de configuração.</p></aside>
+<p><span class="ui">Don’t allow</span> descarta o passo e avisa o agente. <span class="ui">Allow once</span> deixa este único passo seguir. Para um site novo há uma terceira resposta, <span class="ui">Always allow this site</span>, que vale até o NyX ser encerrado. Para formulários, senhas e arquivos, a pergunta é feita todas as vezes. Ela permanece até que você responda ou assuma o controle.</p>
+<p>Leia um endereço antes de permiti-lo. A parte depois do <code>?</code> pode levar texto da página ou do terminal para aquele site.</p>
 
-<h2>Assumir e devolver</h2>
-<p>Você pode ter a página a qualquer momento. <span class="ui">Take over</span> ou <kbd>⌘</kbd><kbd>.</kbd> interrompe o agente imediatamente. Um comando que não chegou à página é descartado e uma pergunta aberta o acompanha. Um clique que já está em andamento pode ou não ter sido realizado, e o agente é informado disso. A partir daí cada um de seus comandos é respondido com a palavra <code>paused</code>.</p>
-<p><span class="ui">Hand back</span> retorna a página. O agente fica sabendo quais campos você editou e a barra mostra antecipadamente o que será informado. Esta é a forma de login que você mesmo deseja fazer.</p>
+<aside class="important"><p class="callout-title">O que não é perguntado</p><p>Uma página que um agente abre tem os seus logins. Não há pergunta para o primeiro site que ele abre nem para páginas deste Mac. Ler uma página nunca gera uma pergunta, e um clique que não faz nada do que está na tabela também não. Em um site em que você tem sessão iniciada, o agente pode ler o que você pode ler. Deixe os agentes trabalharem onde isso é aceitável, ou dê a eles logins próprios com <code>agent_profile = "separate"</code> no arquivo de configuração.</p></aside>
 
-<div class="example"><p class="example-title">Experimente: faça login você mesmo e deixe o agente continuar</p>
-<ol class="steps"><li>Peça ao seu agente para abrir seu site com <code>nyx web</code>. A página aparece com um contorno roxo.</li><li>Clique em <span class="ui">Take over</span>. O contorno fica perfeito.</li><li>Faça login como sempre faz. Ninguém pergunta nada enquanto você dirige.</li><li>Clique em <span class="ui">Hand back</span>. O contorno fica roxo novamente e o agente continua na página que você deixou.</li></ol></div>
+<h2>Assumir o controle e devolver a página</h2>
+<p>Você pode ficar com a página a qualquer momento. <span class="ui">Take over</span> (assumir o controle), ou <kbd>⌘</kbd><kbd>.</kbd>, para o agente na hora. Um comando que ainda não chegou à página é descartado, e uma pergunta aberta vai junto. Um clique que já está em andamento pode ter sido feito ou não, e o agente é avisado disso. A partir daí, cada comando dele recebe como resposta a palavra <code>paused</code>.</p>
+<p><span class="ui">Hand back</span> devolve a página ao agente. Ele fica sabendo quais campos você editou, e a barra mostra a você, antes, o que será dito a ele. É assim que se resolve um login que você mesmo quer fazer.</p>
 
-<h2>Páginas do Chrome: sem perguntas</h2>
-<p>Uma página pode ser desenhada pelo Google Chrome em vez do WebKit (<a class="xref" href="#ch09">Capítulo 9</a>). Um agente obtém essa página quando solicita o Chrome ou quando você define o Chrome como mecanismo para agentes. Para você há uma grande diferença.</p>
+<div class="example"><p class="example-title">Experimente: inicie sessão você mesmo e deixe o agente continuar</p>
+<ol class="steps"><li>Peça ao seu agente que abra o seu site com <code>nyx web</code>. A página aparece com um contorno roxo.</li><li>Clique em <span class="ui">Take over</span>. O contorno fica verde-menta.</li><li>Inicie sessão como sempre. O NyX não faz perguntas sobre os seus próprios formulários e senhas.</li><li>Clique em <span class="ui">Hand back</span>. O contorno volta a ser roxo, e o agente continua a partir da página que você deixou.</li></ol></div>
 
-<aside class="warning"><p class="callout-title">Aviso</p><p>“Em uma página do Chrome, um agente abre qualquer site, envia formulários, digita senhas, baixa arquivos e entrega arquivos a uma página sem aviso.” A barra abaixo do endereço indica isso enquanto ele dirige. (documentação NyX, navegador)</p></aside>
+<h2>Páginas no Chrome: nenhuma pergunta</h2>
+<p>Uma página pode ser desenhada pelo Google Chrome em vez do WebKit (<a class="xref" href="#ch09">Capítulo 9</a>). Um agente recebe uma página dessas quando pede o Chrome ou quando você definiu o Chrome como motor para os agentes. Para você, há uma grande diferença.</p>
+
+<aside class="warning"><p class="callout-title">Atenção</p><p>“Em uma página no Chrome, um agente abre qualquer site, envia formulários, digita senhas, baixa arquivos e entrega arquivos a uma página sem nenhuma pergunta.” É assim que a documentação descreve a situação, e a frase deve ser entendida ao pé da letra. A barra abaixo do endereço avisa disso enquanto o agente está no controle.</p></aside>
 
 <div class="cards">
-<div class="card mint"><p class="card-title">Em uma página do WebKit</p><p>Todas as perguntas permanecem, qualquer que seja o mecanismo definido para os agentes.</p><p>O agente tem seus logins do WebKit, ou seus próprios logins, se você definir isso.</p><p>Câmera, microfone e localização são questionados.</p></div>
-<div class="card red"><p class="card-title">Em uma página do Chrome</p><p>Nada é solicitado. <b>Assuma</b> e <b>devolva</b> o trabalho como sempre.</p><p>Você e todos os agentes compartilham um perfil do Chrome, com todos os seus logins.</p><p>Câmera, microfone e localização também são recusados para você.</p></div>
+<div class="card mint"><p class="card-title">Em uma página no WebKit</p><p>Todas as perguntas permanecem, seja qual for o motor definido para os agentes.</p><p>O agente tem os seus logins do WebKit, ou logins próprios, se você definiu assim.</p><p>Câmera, microfone e localização geram uma pergunta.</p></div>
+<div class="card red"><p class="card-title">Em uma página no Chrome</p><p>Nada é perguntado. <b>Take over</b> e <b>Hand back</b> funcionam como sempre.</p><p>Você e todos os agentes compartilham um só perfil do Chrome, com todos os logins dele.</p><p>Câmera, microfone e localização são recusados, também para você.</p></div>
 </div>
-<p>Alguns limites são válidos no Chrome sem dúvida. Só conta o que o comando do próprio agente provoca: um download que a página inicia sozinha é recusado. Uma página obtém apenas os arquivos nomeados pelo agente. Nada na sua pasta Downloads é substituído e apenas endereços da Web são abertos.</p>
-<p>O perfil é do próprio NyX. Nunca é o Chrome que você usa todos os dias e nada é copiado dele. Seus cookies não são criptografados com suas chaves, portanto, qualquer programa que você executar poderá lê-los. Por esta razão, a documentação fornece uma regra clara.</p>
 
-<blockquote class="principle"><p>Não faça login com contas de valor, como seu correio ou seu banco.</p><footer>Documentação NyX, <cite>Browser</cite></footer></blockquote>
+<p>No Chrome, alguns limites existem mesmo sem pergunta. Só vale o que o próprio comando do agente provoca: um download que a página inicia por conta própria é recusado. Uma página recebe apenas os arquivos que o agente indicou. Nada na sua pasta Downloads é sobrescrito, e só endereços da web podem ser abertos.</p>
+<p>O perfil é do próprio NyX. Nunca é o do Chrome que você usa no dia a dia, e nada é copiado de lá. Os cookies não são criptografados com as chaves do macOS, portanto qualquer programa que você execute pode lê-los. Por esse motivo, a documentação dá uma regra clara.</p>
 
-<h2>Leia menos e aprenda mais</h2>
-<p>Um agente paga por tudo que lê, e uma imagem custa muito mais do que um texto. Portanto, <code>nyx web</code> permite solicitar menos do que uma página inteira: as linhas ao redor de uma palavra, apenas o conteúdo principal ou apenas o que mudou desde a última vez que foi visualizada. Se as palavras existirem apenas em uma imagem, o NyX poderá reconhecê-las, e isso acontece neste Mac. Na própria comparação do NyX, encontrar um fato em uma página longa exigiu 16 visualizações de capturas de tela ou um comando que forneceu algumas linhas de texto. O inverso também é verdadeiro: onde uma página desenha suas palavras em uma imagem, uma captura de tela precisa de menos etapas.</p>
-<p><b>Lotes.</b> Um agente pode enviar até 20 etapas em um comando. Eles correm um após o outro, e cada um segue as mesmas regras de um único. O lote termina na primeira etapa que falha ou precisa de sua resposta. As etapas posteriores não são executadas posteriormente sozinhas.</p>
-<p><b>Fluxos salvos.</b> As etapas que funcionaram podem ser mantidas com um nome e executadas novamente em um comando, como uma pesquisa necessária todos os dias. Um fluxo mantém as etapas e o que diferencia cada botão dos demais, mas não o que foi digitado. Ele também não possui permissão, portanto, em uma página do WebKit, você sempre recebe as mesmas perguntas. Se um botão não estiver lá, ou estiver lá duas vezes, o fluxo para e não adivinha nada.</p>
-<p><b>Habilidades.</b> Um agente precisa saber que o comando existe. NyX vem com <span class="term">habilidades</span>, pastas de instruções simples que ensinam Claude Code, Codex e Cursor a usá-lo. Você vincula uma pasta uma vez ao local onde seu agente procura habilidades. Uma habilidade ensina <code>nyx web</code>. Outra faz com que o agente mantenha um guia do seu site e o corrija após cada execução. A página <code>skills/README.md</code> diz como instalá-los.</p>
+<blockquote class="principle"><p>Não inicie sessão ali com contas de valor, como a do seu e-mail ou a do seu banco.</p><footer>Documentação do NyX, <cite>Browser</cite></footer></blockquote>
+
+<h2>Ler menos e aprender mais</h2>
+<p>Tudo o que um agente lê tem um custo, e uma imagem lhe custa muito mais do que texto. Por isso, <code>nyx web</code> permite que ele peça menos do que uma página inteira: as linhas em torno de uma palavra, só o conteúdo principal ou só o que mudou desde a última vez que olhou. Se há palavras que só existem em uma imagem, o NyX pode reconhecê-las, e isso acontece neste Mac. Na comparação do próprio NyX, executada por scripts, sem um modelo, encontrar uma informação em uma página longa exigiu 16 capturas de tela, ou um único comando que devolveu algumas linhas de texto. O contrário também acontece: onde uma página desenha as palavras em uma imagem, as capturas de tela precisaram de menos passos.</p>
+<p><b>Lotes.</b> Um agente pode enviar até 20 passos em um só comando. Eles são executados um após o outro, e cada um segue as mesmas regras de um passo isolado. O lote termina no primeiro passo que falha ou precisa da sua resposta. Os passos seguintes não são executados mais tarde por conta própria.</p>
+<p><b>Fluxos salvos.</b> Passos que funcionaram podem ser guardados com um nome e executados de novo em um só comando, como uma pesquisa necessária todos os dias. Um fluxo guarda os passos e o que distingue cada botão dos demais, mas não o que foi digitado. Também não guarda nenhuma permissão, portanto, em uma página no WebKit, as mesmas perguntas são feitas a você todas as vezes. Se um botão não está lá, ou aparece duas vezes, o fluxo para e não adivinha nada.</p>
+<p><b>Skills.</b> Um agente precisa saber que o comando existe. A pasta do código-fonte do NyX contém <span class="term">skills</span>: pastas com instruções simples que ensinam o Claude Code, o Codex e o Cursor a usá-lo. Você cria um link para uma delas no lugar em que o seu agente procura skills. Uma skill ensina <code>nyx web</code>. Outra faz o agente manter um guia do seu site e corrigi-lo depois de cada uso. A página <code>skills/README.md</code> explica como instalá-las.</p>
 
 <p class="sources"><b>Fontes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-benchmark.md"><code>docs/browser-benchmark.md</code></a>, <code>skills/README.md</code></p>
 </section>

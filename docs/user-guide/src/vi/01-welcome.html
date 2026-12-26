@@ -1,67 +1,65 @@
 <section class="chapter">
 <h1>Làm quen với NyX</h1>
-<p class="lede">NyX là terminal dành cho máy Mac, đồng thời chứa các tệp, kho Git, trang web và trợ lý lập trình của bạn. Chương này giới thiệu cách tổ chức cửa sổ và nguyên lý thiết kế của NyX.</p>
+<p class="lede">NyX là một terminal cho máy Mac, đồng thời là nơi chứa tệp, repository Git, trang web và các agent lập trình của bạn. Chương này giới thiệu cửa sổ NyX và ý tưởng đằng sau nó.</p>
 
 <div class="glance"><p class="glance-title">Trong chương này</p>
-<ul><li>Tại sao một cửa sổ lại chứa được nhiều thứ như vậy</li><li>Khám phá cửa sổ</li><li>Điều gì khiến NyX nhanh chóng, xét về số lượng được đo lường</li><li>Nó dành cho ai và nó không làm gì</li></ul></div>
+<ul><li>Vì sao một cửa sổ lại chứa nhiều thứ đến vậy</li><li>Tham quan cửa sổ</li><li>NyX nhanh đến đâu và dành cho ai</li></ul></div>
 
-<h2>Một cửa sổ cho toàn bộ công việc</h2>
-<p>Terminal là cửa sổ nơi bạn nhập lệnh và đọc nội dung chúng in ra. Trong thực tế, nhiều công việc cần phối hợp terminal với các công cụ khác. Bạn chạy thử nghiệm, mở tệp không thành công, xem những gì đã thay đổi kể từ ngày hôm qua, đọc một trang tài liệu và quay lại để chạy thử nghiệm lại. Thông thường, mỗi bước này là một ứng dụng khác và mỗi ứng dụng phải được thông báo lại về dự án bạn đang thực hiện.</p>
-<p>NyX lưu giữ các bước này trong một cửa sổ. Terminal vẫn ở trung tâm. Xung quanh nó là một công cụ tìm tệp, danh sách các tệp của dự án, trình soạn thảo văn bản, bản xem trước tài liệu và ảnh, bảng Git và trình duyệt web. Tất cả đều bắt đầu từ cùng một nơi: thư mục mà terminal của bạn đang hoạt động. Đi đến một dự án khác trong terminal và công cụ tìm tệp, danh sách tệp và bảng Git sẽ đi cùng bạn.</p>
+<h2>Một cửa sổ cho cả công việc</h2>
+<p>Terminal là cửa sổ để bạn gõ lệnh và đọc những gì lệnh in ra. Nhưng ít có việc nào chỉ gói gọn trong đó. Bạn chạy test, mở tệp bị lỗi, xem từ hôm qua đến nay có gì thay đổi, đọc một trang tài liệu, rồi quay lại chạy test lần nữa. Thông thường mỗi bước như thế là một ứng dụng khác, và ứng dụng nào cũng cần được chỉ lại bạn đang làm dự án nào.</p>
+<p>NyX gom các bước ấy vào một cửa sổ. Terminal vẫn ở vị trí trung tâm. Xung quanh là trình tìm tệp, danh sách tệp của dự án, trình soạn thảo văn bản, chế độ xem trước cho tài liệu và hình ảnh, bảng Git và trình duyệt web. Trình tìm tệp, danh sách tệp và bảng Git đều dựa vào terminal: chúng hiển thị thư mục mà terminal đang làm việc. Khi bạn chuyển sang dự án khác trong terminal, chúng đi theo.</p>
 
 <figure class="diagram-fig"><div class="mock">
 <div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">shop</span><span class="mock-chip">cart.ts</span><span class="mock-grow"></span><span class="mock-chip">Web</span><span class="mock-chip">Git</span><span class="mock-chip">History</span><span class="mock-chip">Files</span></div>
-<div class="mock-body"><div class="mock-side"><span class="lbl">Các tệp của bạn</span><span class="dim">docs/<br>src/<br>tests/<br>package.json</span></div>
-<div class="mock-pane mint"><span class="lbl">Terminal của bạn</span><span class="prompt">❯</span> npm test<br><span class="dim">12 đã vượt qua, 1 thất bại</span><br><span class="prompt">❯</span></div>
-<div class="mock-pane violet"><span class="lbl">Một trang web</span><span class="dim">Cửa hàng bạn đang xây dựng, mở bên cạnh terminal chạy nó</span></div></div>
-<div class="mock-status"><span>main ±2</span><span class="dim">2 bảng</span><span class="mock-grow"></span><span class="dim">Tự động hóa giọng nói</span></div>
-</div><figcaption>Ý tưởng về NyX trong một bản vẽ: mọi thứ xung quanh nhà ga đều thuộc về dự án chứa nhà ga.</figcaption></figure>
+<div class="mock-body" style="min-height:20mm"><div class="mock-side"><span class="lbl">Tệp của bạn</span><span class="dim">docs/<br>src/<br>tests/</span></div>
+<div class="mock-pane mint"><span class="lbl">Terminal của bạn</span><span class="prompt">❯</span> npm test<br><span class="dim">12 passed, 1 failed</span><br><span class="prompt">❯</span></div>
+<div class="mock-pane violet"><span class="lbl">Một trang web</span><span class="dim">Trang bán hàng bạn đang làm, mở ngay cạnh terminal chạy nó</span></div></div>
+<div class="mock-status"><span>main ±2</span><span class="dim">2 panes</span><span class="mock-grow"></span><span class="dim">Voice Auto</span></div>
+</div><figcaption>Ý tưởng của NyX trong một hình vẽ: tệp, trang web và công cụ của dự án nằm quanh terminal mà bạn làm việc.</figcaption></figure>
 
-<p>NyX cũng được tạo ra cho những người làm việc với <span class="term">trợ lý lập trình</span>. Đó là một chương trình như Claude Code hoặc Codex, chạy trong một terminal, đọc dự án của bạn và thay đổi nó khi bạn yêu cầu. NyX hiển thị trên thanh trạng thái những gì trợ lý đang làm. Nó cung cấp cho nhân viên một trang web mà bạn có thể xem, một nơi để hiển thị những gì họ tìm thấy trong mã của bạn và một cách để bạn chỉ vào điều gì đó và hỏi về điều đó. Bạn cũng có thể nói chuyện với nó thay vì gõ. Không cần những thứ này để sử dụng NyX làm terminal và bạn có thể để nó sau.</p>
+<p>NyX cũng được làm cho những người làm việc cùng <span class="term">agent lập trình</span> (coding agent). Đó là chương trình như Claude Code hay Codex: chạy trong terminal, đọc dự án của bạn và sửa mã khi bạn yêu cầu. NyX cho biết trên thanh trạng thái agent đang làm gì. NyX dành cho agent một trang web mà bạn theo dõi được, một chỗ để trình bày những gì nó tìm thấy trong mã, và cho bạn cách trỏ vào một thứ rồi hỏi về thứ đó. Bạn cũng có thể nói với agent thay vì gõ. Nếu chỉ dùng NyX như một terminal, bạn không cần đến những tính năng này và có thể để dành tìm hiểu sau.</p>
 
-<h2>Khám phá giao diện</h2>
-<p>Hình ảnh bên dưới hiển thị một cửa sổ có hai terminal cạnh nhau. Ba phần luôn ở cùng một vị trí: thanh tiêu đề ở trên cùng, các khung ở giữa và thanh trạng thái ở dưới cùng.</p>
+<h2>Tham quan cửa sổ</h2>
+<p>Hình dưới đây là một cửa sổ có hai terminal cạnh nhau. Ba phần luôn nằm ở chỗ cố định: thanh tiêu đề ở trên cùng, các khung ở giữa và thanh trạng thái ở dưới cùng.</p>
 
 <figure class="shot"><div class="shot-wrap"><img src="screenshots/splits.png" alt="">
 <span class="pin" style="left:31.6%;top:11%">1</span><span class="pin" style="left:72%;top:11%">2</span><span class="pin" style="left:30%;top:66%">3</span><span class="pin" style="left:72%;top:66%">4</span><span class="pin" style="left:69.5%;top:81.5%">5</span></div>
 <ol class="legend">
-<li><b>Tab.</b> Mỗi tab là một tác phẩm. Cái này được đặt tên theo thư mục chứa nó.</li>
-<li><b>Các nút.</b> Công cụ tìm tệp, dấu ở nền, phần tách mới và các nút điều khiển bằng kính.</li>
-<li><b>Khung chứa các phím.</b> Con trỏ của nó được lấp đầy. Nội dung bạn nhập sẽ xuất hiện ở đây.</li>
-<li><b>Một khung khác.</b> Một khung thứ hai, trong cùng một tab. Con trỏ của nó là một đường viền.</li>
-<li><b>Thanh trạng thái.</b> Nhánh Git, số lượng khung, nội dung Claude Code báo cáo và ở bên phải kích thước của khung.</li>
+<li><b>Tab.</b> Mỗi tab là một phần việc. Tab này mang tên thư mục mà nó đang mở.</li>
+<li><b>Các nút.</b> Trình tìm tệp, dấu hiệu NyX trên nền, chia khung mới và phần điều chỉnh nền kính.</li>
+<li><b>Khung đang nhận phím.</b> Con trỏ ở đây được tô đặc. Những gì bạn gõ sẽ vào khung này.</li>
+<li><b>Một khung khác.</b> Shell thứ hai trong cùng tab. Con trỏ chỉ là đường viền.</li>
+<li><b>Thanh trạng thái.</b> Nhánh Git, số khung, thông tin do Claude Code báo về, và ở bên phải là kích thước khung.</li>
 </ol>
-<figcaption>Một tab có hai khung. Màu sắc, phông chữ và hình dạng bo tròn giống nhau chạy xuyên suốt toàn bộ cửa sổ vì NyX tự vẽ tất cả những thứ đó.</figcaption></figure>
+<figcaption>Một tab có hai khung. Màu sắc, phông chữ và các góc bo tròn thống nhất trên toàn cửa sổ, vì NyX tự vẽ tất cả.</figcaption></figure>
 
-<p>Một <span class="term">khung</span> là một khu vực của tab: terminal, tệp hoặc trang web. Một tab có thể chứa một hoặc nhiều khung. <a class="xref" href="#ch03">Chương 3</a> giải thích cách các tab và khung hoạt động cùng nhau.</p>
-<p>Thanh tiêu đề của bạn có thể hiển thị nhiều hơn thanh tiêu đề này. Trong một cửa sổ rộng, các chip có chữ đứng bên cạnh các nút, chẳng hạn như <span class="ui">Web</span>, <span class="ui">Git</span>, <span class="ui">History</span> và <span class="ui">Files</span>, mỗi chip đang nhận thao tác bàn phím mở nó. Trong một cửa sổ hẹp, chúng nhường chỗ cho các tab của bạn. Nút có ba dòng ở ngoài cùng bên phải là menu: nó liệt kê các lệnh của NyX theo nhóm và một cú nhấp chuột sẽ chạy một lệnh. Nếu bạn chỉ nhớ một điều trong khám phá này, hãy nhớ đó là nút đó.</p>
+<p><span class="term">Khung</span> (pane) là một vùng của tab: một terminal, một tệp hoặc một trang web. Một tab có thể có một hoặc nhiều khung. <a class="xref" href="#ch03">Chương 3</a> giải thích tab và khung phối hợp với nhau ra sao.</p>
+<p>Thanh tiêu đề trên máy bạn có thể có nhiều thứ hơn trong hình. Khi cửa sổ đủ rộng, cạnh các nút còn có những chip, tức là nút nhỏ có chữ, như <span class="ui">Web</span>, <span class="ui">Git</span>, <span class="ui">History</span> và <span class="ui">Files</span>, mỗi chip ghi kèm tổ hợp phím để mở. Nút có ba gạch ngang ở ngoài cùng bên phải là menu: ở đó các lệnh của NyX được xếp theo nhóm, bấm vào lệnh nào thì lệnh đó chạy.</p>
 
-<h2>Hiệu năng của NyX</h2>
-<p>Phần lớn thời gian bạn dành cho terminal là để chờ đợi nó, từng phần quá nhỏ để có thể nhận ra từng cái một. NyX được xây dựng để loại bỏ chúng. Khi bạn mở nó, nó sẽ khởi động shell của bạn trước khi cửa sổ tồn tại và vẽ bức ảnh đầu tiên trước khi hiển thị nó. Khi bạn nhìn thấy cửa sổ, dấu nhắc đã xuất hiện.</p>
-<p>Các con số bên dưới được đo trên Apple M4 Pro chạy macOS 26, trong các cửa sổ có cùng kích thước, bên cạnh Ghostty 1.3.1, một terminal khác dành cho Mac. Đọc chúng dưới dạng so sánh: máy Mac của bạn sẽ đưa ra các giá trị khác.</p>
+<h2>Vì sao NyX nhanh</h2>
+<p>Terminal có thể bắt bạn chờ bằng nhiều quãng rất ngắn: khi mở lên, và mỗi khi một chương trình in ra nhiều chữ. NyX được làm ra để rút ngắn những quãng ấy. NyX khởi động shell trước cả khi cửa sổ tồn tại, và vẽ xong hình ảnh đầu tiên rồi mới cho cửa sổ hiện ra. Khi bạn nhìn thấy cửa sổ thì dấu nhắc lệnh đã ở đó.</p>
+<p>Các số liệu dưới đây được đo trên máy Apple M4 Pro chạy macOS 26, với các cửa sổ cùng kích thước, đặt cạnh Ghostty 1.3.1, một terminal khác cho máy Mac. Hãy xem chúng như một phép so sánh.</p>
 
 <table>
-<thead><tr><th>Đã đo</th><th>NyX</th><th>Ghostty</th></tr></thead>
+<thead><tr><th>Hạng mục đo</th><th>NyX</th><th>Ghostty</th></tr></thead>
 <tbody>
-<tr><td>Khởi chạy tới dấu nhắc đầu tiên</td><td>19 mili giây</td><td>204 mili giây</td></tr>
-<tr><td>In 50 MB văn bản thuần túy</td><td>0,21 s</td><td>0,47 s</td></tr>
-<tr><td>In 30 MB văn bản đủ màu</td><td>0,15 s</td><td>0,44 s</td></tr>
+<tr><td>Từ lúc mở đến dấu nhắc lệnh đầu tiên</td><td>19 ms</td><td>204 ms</td></tr>
+<tr><td>In 50 MB văn bản thường</td><td>0,21 giây</td><td>0,47 giây</td></tr>
+<tr><td>In 30 MB văn bản đủ màu</td><td>0,15 giây</td><td>0,44 giây</td></tr>
 <tr><td>Bộ nhớ của một cửa sổ mới</td><td>100 MB</td><td>122 MB</td></tr>
 </tbody></table>
 
-<p>Loại tiết kiệm thứ hai là cách NyX thực hiện khi bạn không làm gì cả. Nó không tìm kiếm các thay đổi mỗi giây và không nhấp nháy con trỏ ở chế độ nền, do đó, một cửa sổ bạn mở cả ngày sẽ không sử dụng pin để giữ nguyên như cũ.</p>
+<p>Khoản tiết kiệm thứ hai đến khi bạn không làm gì cả. Một terminal đang chờ ở dấu nhắc lệnh không có gì mới để hiển thị, và khi đó NyX không tốn chút công nào để duy trì hình ảnh. Bạn có thể để NyX mở cả ngày.</p>
 
-<blockquote><p>Không bỏ phiếu, không chớp mắt, không làm việc nền. NyX nhàn rỗi sử dụng 0% CPU.</p><footer>Tài liệu NyX, <cite>README</cite></footer></blockquote>
+<blockquote><p>Không thăm dò định kỳ, không nhấp nháy, không chạy ngầm. Khi rảnh, NyX dùng 0% CPU.</p><footer>Tài liệu NyX, <cite>README</cite></footer></blockquote>
 
-<h2>Đối tượng sử dụng và phạm vi hỗ trợ</h2>
-<p>NyX phù hợp với bạn nếu bạn dành cả ngày làm việc trên terminal trên máy Mac và muốn những thứ xung quanh nó, các tệp, khác biệt và trang bạn đang xây dựng, ở gần mà không cần thiết lập chúng. Không có gì để thêm vào: những gì hướng dẫn này mô tả đều có sau khi cài đặt, ngoại trừ một số tính năng sử dụng chương trình khác hoặc khóa của riêng bạn mà <a class="xref" href="#ch02">Chương 2</a> liệt kê.</p>
+<h2>NyX dành cho ai, và không phải là gì</h2>
+<p>NyX hợp với bạn nếu bạn làm việc cả ngày trong terminal trên máy Mac và muốn tệp, các thay đổi và trang web đang làm luôn ở trong tầm tay. Những gì sách này mô tả đều có sẵn sau khi cài đặt, trừ vài tính năng cần đến một chương trình khác hoặc một API key của riêng bạn; <a class="xref" href="#ch02">Chương 2</a> liệt kê các tính năng đó.</p>
 
 <div class="cards">
-<div class="card mint"><p class="card-title">NyX là gì</p><p>Một terminal đầy đủ trong đó vim, tmux, htop và phần còn lại hoạt động.</p><p>Một ứng dụng có công cụ tìm, trình chỉnh sửa, bảng Git và trình duyệt riêng.</p><p>Một tệp cài đặt ngắn mà bạn có thể không bao giờ cần đến.</p></div>
-<div class="card grey"><p class="card-title">NyX không phải là gì</p><p>Nó không dành cho Linux hay Windows.</p><p>Nó không có plugin và không có ngôn ngữ tập lệnh.</p><p>Trình soạn thảo của nó là một trình soạn thảo đơn giản, không phải là sự thay thế cho môi trường phát triển lớn.</p></div>
+<div class="card mint"><p class="card-title">NyX là gì</p><p>Một terminal đầy đủ: vim, tmux, htop và các chương trình khác đều chạy được.</p><p>Một ứng dụng có trình tìm tệp, trình soạn thảo, bảng Git và trình duyệt.</p><p>Một tệp cấu hình ngắn, có thể bạn chẳng bao giờ cần đến.</p></div>
+<div class="card grey"><p class="card-title">NyX không phải là gì</p><p>NyX chỉ dành cho máy Mac, không có bản cho Linux hay Windows.</p><p>NyX không có plugin và không có ngôn ngữ kịch bản.</p><p>Nếu bạn cần một trong những thứ này, hiện nay một terminal khác sẽ phù hợp hơn.</p></div>
 </div>
-
-<p>Nếu bạn cần một trong những thứ ở bên phải thì hiện nay một terminal khác là lựa chọn tốt hơn. Nếu không, chương tiếp theo sẽ cài đặt NyX và hướng dẫn bạn năm phút đầu tiên.</p>
 
 <p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/performance.md"><code>docs/performance.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a></p>
 </section>

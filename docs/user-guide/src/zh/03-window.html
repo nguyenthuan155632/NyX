@@ -1,75 +1,76 @@
 <section class="chapter">
-<h1>窗口、选项卡和窗格</h1>
-<p class="lede">选项卡将不同的工作分开，而窗格将一个工作的各个部分并排放置。本章解释了 NyX 如何对它们进行排序、您的输入内容以及为什么明天所有内容仍然存在。</p>
+<h1>窗口、标签页和窗格</h1>
+<p class="lede">标签页把不同的工作分开，窗格则把同一项工作的各个部分并排放在一起。本章说明 NyX 如何整理它们，你输入的内容会到哪里，以及为什么明天打开时一切都还在原处。</p>
 
 <div class="glance"><p class="glance-title">本章内容</p>
-<ul><li>三组选项卡</li><li>拆分选项卡以及包含按键的窗格</li><li>重新启动后返回的内容</li><li>玻璃背景</li><li>NyX 如何防止您错误地关闭某些内容</li></ul></div>
+<ul><li>三个标签页组</li><li>拆分标签页，以及什么是当前窗格</li><li>重新启动后会恢复什么</li><li>NyX 如何防止你误关</li><li>毛玻璃背景</li></ul></div>
 
-<h2>三组选项卡</h2>
-<p>在大多数程序中，选项卡按照您打开它们的顺序排列，一小时后，终端、两个文件和一个网页会混合在一起。 NyX 为您分类。标题栏有三个组，每个组都在自己的框架中，称为<span class="term">托盘</span>，并且新选项卡始终位于其所属组的末尾。</p>
-
-<figure class="diagram-fig"><div class="mock">
-<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>商店</span><span class="mock-chip"><span class="dot amber"></span>api</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip"><span class="dim">TS</span> cart.ts</span><span class="mock-chip"><span class="dim">MD</span> README.md</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip">Shop, checkout</span><span class="dim">+</span><span class="mock-grow"></span></div>
-<div class="mock-body" style="min-height:18mm"><div class="mock-pane"><span class="lbl">会话</span><span class="dim">终端。 + 打开一个新的。</span></div>
-<div class="mock-pane"><span class="lbl">文件</span><span class="dim">您在编辑器中打开的文件。 + 打开取景器。</span></div>
-<div class="mock-pane"><span class="lbl">网页</span><span class="dim">自己的选项卡中的页面。 + 打开一个空白页面。</span></div></div>
-</div><figcaption>标题栏的绘图。薄荷点表示选项卡中的最后一个命令运行良好，橙色的表示失败。</figcaption></figure>
-
-<p>终端选项卡称为<span class="term">会话</span>。它的点是薄荷色的，当其中的最后一个命令失败时，它会变成橙色，因此您可以从另一个选项卡中看到测试未通过。文件选项卡显示文件的类型，当文件有您尚未保存的更改时，会显示一个灰点。仅当其中有内容时，文件和网页托盘才会出现。</p>
-<p>当窗口变得太窄而无法容纳所有选项卡时，您不使用的组会折叠在一起，形成一个带有符号、数字和名称的小片。没有任何内容被关闭：单击芯片即可返回到该组中使用的最后一个选项卡。</p>
-
-<h3>跟随你的作品的名字</h3>
-<p>您不必命名选项卡。会话在其所在的文件夹之后被调用，并在您更改到另一个文件夹时跟随您。文件选项卡有文件名，网页有标题。当 vim 或 ssh 连接等程序设置标题时，选项卡会显示该标题。</p>
-<p>如果您将多个终端保存在同一个文件夹中，您自己的名称会有所帮助。双击该选项卡，键入名称（例如 <code>server</code>），然后按 <kbd>↩</kbd>。该名称在重新启动后也会保留，直到您再次清空该字段。</p>
-
-<h2>窗格，以及具有按键的窗格</h2>
-<p>选项卡以填充它的一个窗格开始。按<kbd>⌘</kbd><kbd>D</kbd>，或者标题栏中带有分割方块的按钮，它就会被分成两部分，并排。对于 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd>，新窗格位于下方。每半部分都可以再次分割，深度任意，并且您可以拖动两个窗格之间的线。新窗格与新选项卡一样，从您所在窗格的文件夹中开始。</p>
-<p>可以看到多个窗格，但您的键盘只能服务其中一个。本指南将其称为<em>具有按键的窗格</em>；其他书说它有重点。单击窗格即可获得密钥。 NyX 通过两种方式向您显示它是哪一个：其他窗格变暗，并且它们的光标是轮廓而不是填充块。</p>
+<h2>三个标签页组</h2>
+<p>在大多数程序中，标签页按打开的先后排列，用不了多久，终端、文件和网页就混在了一起。NyX 会替你分好类。标题栏上有三个组，每组有自己的边框，称为<span class="term">标签槽</span>；新标签页总是排在所属那一组的末尾。</p>
 
 <figure class="diagram-fig"><div class="mock">
-<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>商店</span><span class="mock-grow"></span><span class="mock-chip">Files</span></div>
-<div class="mock-body"><div class="mock-pane mint"><span class="lbl">有密钥</span><span class="prompt">❯</span> git status<br><span class="dim">在分支结账</span></div>
-<div class="mock-col"><div class="mock-pane"><span class="lbl">自行运行</span><span class="dim">npm run dev<br>在端口 3000 上就绪</span></div>
-<div class="mock-pane"><span class="lbl">自行运行</span><span class="dim">npm 测试 -- --watch<br>12 通过</span></div></div></div>
-<div class="mock-status"><span>结帐</span><span class="dim">3 个窗格</span><span class="mock-grow"></span></div>
-</div><figcaption>三个窗格中的一项任务。此处添加左窗格周围的框架以对其进行标记；在 NyX 中，右侧的窗格会变暗。</figcaption></figure>
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-chip"><span class="dot amber"></span>api</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip"><span class="dim">TS</span> cart.ts</span><span class="mock-chip"><span class="dim">MD</span> README.md</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip">Shop, checkout</span><span class="dim">+</span><span class="mock-grow"></span></div>
+<div class="mock-body" style="min-height:18mm"><div class="mock-pane"><span class="lbl">会话</span><span class="dim">终端。点按 + 新建一个终端。</span></div>
+<div class="mock-pane"><span class="lbl">文件</span><span class="dim">在编辑器中打开的文件。点按 + 打开文件查找器。</span></div>
+<div class="mock-pane"><span class="lbl">网页</span><span class="dim">独占一个标签页的网页。点按 + 打开空白页。</span></div></div>
+</div><figcaption>标题栏示意图。薄荷绿圆点表示该标签页中上一条命令执行成功，橙色圆点表示执行失败。</figcaption></figure>
 
-<p>此窗格决定的不仅仅是字母的去向。状态栏说明了这一点。文件查找器搜索其文件夹，侧边栏显示其项目，Git 面板显示其存储库。如果其中一个显示了您不期望的项目，请首先查看哪个窗格有键。</p>
-<p>拆分和选项卡回答不同的问题。当您想要同时查看两个内容（例如服务器和发送到它的请求）时，请拆分选项卡。当您转向其他内容时打开一个新选项卡。</p>
+<p>终端标签页称为<span class="term">会话</span>。它的圆点是薄荷绿色，上一条命令失败时变成橙色，所以即使你在另一个标签页中，也能看出测试没有通过。要做到这一点，shell 需要为命令加上标记，<a class="xref" href="#ch04">第 4 章</a> 会加以说明。文件标签页显示文件的类型，有未保存的改动时还会出现一个灰色圆点。文件和网页的标签槽只在其中有内容时才会出现。</p>
+<p>当窗口窄到放不下所有标签页时，你当前没有使用的组会收拢成一个小的胶囊按钮，上面有符号、数量和名称。什么都不会被关闭：点按这个按钮，就能回到该组中你最后使用的标签页。</p>
 
-<h2>重启后返回什么</h2>
-<p>NyX 记得你是如何离开它的。每次更改后不久，以及当您退出时，它都会记录下哪些窗口是打开的、它们所在的位置以及其中的内容。下次启动时，整个安排又会出现。此功能从一开始就处于打开状态，设置中的一行将其关闭。</p>
+<h3>随工作变化的名称</h3>
+<p>你不必为标签页命名。会话以所在的文件夹命名，你转到别的文件夹时，名称也随之改变。文件标签页使用文件名，网页使用网页标题。如果 vim 或 ssh 连接之类的程序设置了标题，标签页就显示那个标题。</p>
+<p>如果你在同一个文件夹中开了好几个终端，自己起个名字会很有帮助。连按标签页，输入名称，例如 <code>server</code>，再按 <kbd>↩</kbd>。这个名称会一直保留，重新启动后也不变，直到你把它清空。</p>
+
+<h2>窗格与当前窗格</h2>
+<p>标签页起初只有一个窗格，占满整个空间。按 <kbd>⌘</kbd><kbd>D</kbd>，或点按标题栏中方框一分为二的按钮，它就会左右拆分成两个。按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd> 则把新窗格放在下方。每一半都可以继续拆分，层数不限；两个窗格之间的分隔线可以拖动。新窗格和新标签页一样，从你原来所在窗格的文件夹开始。</p>
+<p>你可以同时看到多个窗格，但键盘一次只能用于其中一个。拥有键盘焦点的那个窗格，本指南称为<em>当前窗格</em>。点按某个窗格，它就成为当前窗格。NyX 用两种方式标示：其他窗格会变暗，它们的光标也只有轮廓，不是实心方块。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-grow"></span><span class="mock-chip">Files</span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">当前窗格</span><span class="prompt">❯</span> git status<br><span class="dim">On branch checkout</span></div>
+<div class="mock-col"><div class="mock-pane"><span class="lbl">自行运行</span><span class="dim">npm run dev<br>Ready on port 3000</span></div>
+<div class="mock-pane"><span class="lbl">自行运行</span><span class="dim">npm test -- --watch<br>12 passed</span></div></div></div>
+<div class="mock-status"><span>checkout</span><span class="dim">3 panes</span><span class="mock-grow"></span></div>
+</div><figcaption>一项工作，三个窗格。左侧窗格的边框是为了说明而加上的；在 NyX 中，变暗的是右侧的窗格。</figcaption></figure>
+
+<p>当前窗格决定的不只是文字输入到哪里。状态栏显示的是它的信息，文件查找器搜索它所在的文件夹，侧边栏显示它的项目，Git 面板显示它的仓库。如果其中某一处显示的项目与你预期的不同，请先看看哪个是当前窗格。</p>
+<p>拆分窗格和新建标签页各有用处。需要同时看到两样东西时，例如服务器和发给它的请求，就拆分标签页。要转去做另一件事时，就新建标签页。</p>
+
+<h2>重新启动后会恢复什么</h2>
+<p>NyX 会记住你离开时的样子。每次变动后不久，以及退出时，它都会记下打开了哪些窗口、位置在哪里、里面有什么。下次启动时，整个布局会重新出现。这项功能默认开启，在设置中写一行就能关闭。</p>
 
 <div class="cards">
-<div class="card mint"><p class="card-title">按原样返回</p><p>窗口及其大小和位置、选项卡及其名称和拆分。</p><p>NyX 编辑器中的文件，位于您所在的行。预览以及显示您滚动了多远的网页。</p></div>
-<div class="card amber"><p class="card-title">重新启动</p><p>每个终端都会在旧终端所在的文件夹中获得一个新 shell。</p><p>消失的文件夹将为您提供主文件夹。</p></div>
-<div class="card grey"><p class="card-title">不会回来</p><p>正在运行的程序。</p><p>私人网页，不会留下任何痕迹。</p></div>
+<div class="card mint"><p class="card-title">原样恢复</p><p>窗口的大小和位置、标签页及其名称、拆分布局。</p><p>在 NyX 编辑器中打开的文件，停在你上次所在的行。还有预览，以及网页和它的滚动位置。</p></div>
+<div class="card amber"><p class="card-title">重新开始</p><p>每个终端都会启动一个新的 shell，位于原来的文件夹。</p><p>如果那个文件夹已经不在了，则从主目录开始。</p></div>
+<div class="card grey"><p class="card-title">不会恢复</p><p>退出时正在运行的程序。</p><p>无痕网页，它们不留下任何痕迹。</p></div>
 </div>
-<p>有一种方法可以让你的办公桌变得干净：自己关闭所有窗户。 NyX 将此视为会话结束，下次开始时将打开一个新窗口。该记录保存在您的“库”文件夹中，只有您的用户帐户才能读取的文件中。</p>
 
-<h2>玻璃背景</h2>
-<p>NyX 的窗口让桌面的一小部分光线透过，柔和起来，这样就不会干扰文本。多少取决于你的品味和壁纸的问题，所以你可以凭眼睛来设置。按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd> 或标题栏中的半实心圆圈，窗口上方会打开两个滑块。</p>
+<p>如果想从头开始，有一个办法：自己关闭所有窗口。NyX 会把这当作会话结束，下次启动时只打开一个新窗口。用于恢复的记录保存在你的“资源库”文件夹中，只有你的用户账户能够读取。</p>
 
-<figure class="shot"><img src="screenshots/glass.png" alt=""><figcaption>玻璃控制器在窗格上打开。滑块的每次移动都会立即显示，因此您可以判断自己文本背后的结果。</figcaption></figure>
-
-<p><span class="ui">Fill</span> 是背景的坚固程度：在右端没有任何东西透过。 <span class="ui">Blur</span>是后面的画面柔化了多少。每个窗口的更改都会立即生效，NyX 会为您将它们写入其设置文件中。窗口中间的微弱 NyX 标记也属于背景。标题栏中带有 N 的按钮可将其移走或恢复。</p>
-
-<h2>关闭而不丢失工作</h2>
-<p>关闭是从小到大进行的。 <kbd>⌘</kbd><kbd>W</kbd> 关闭包含按键的窗格。当它是唯一的窗格时，它的选项卡会随之出现，最后一个选项卡会随窗口一起出现。 <kbd>⌘</kbd><kbd>Q</kbd> 退出 NyX。等待提示符的 shell 不会丢失任何内容，并且会立即关闭。对于其他一切，NyX 首先询问。</p>
+<h2>关闭时不丢失工作成果</h2>
+<p>关闭是从小到大进行的。<kbd>⌘</kbd><kbd>W</kbd> 关闭当前窗格。如果它是唯一的窗格，标签页随之关闭；最后一个标签页关闭时，窗口也随之关闭。<kbd>⌘</kbd><kbd>Q</kbd> 退出 NyX。停在提示符处等待的 shell 没有什么可丢失的，会立即关闭。其他情况下，NyX 都会先问你。</p>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>你退出了</b>或者您关闭一个窗格、一个选项卡或一个窗口。</li>
-<li><span class="step">2</span><b>节目</b>如果其中一个正在运行，NyX 会为其命名并询问。</li>
-<li><span class="step">3</span><b>未保存的文件</b>每个编辑都走到前面询问该怎么做。</li>
-<li><span class="step">4</span><b>NyX 关闭</b>只有当每个问题都得到解答时。</li>
+<li><span class="step">1</span><b>你要退出</b>或者关闭窗格、标签页、窗口。</li>
+<li><span class="step">2</span><b>检查程序</b>如果有程序在运行，NyX 会说出它的名字并询问。</li>
+<li><span class="step">3</span><b>未保存的文件</b>编辑器逐个来到最前面，问你如何处理。</li>
+<li><span class="step">4</span><b>NyX 关闭</b>所有问题都得到回答之后才会关闭。</li>
 </ol></div>
-<figcaption>从你想要戒烟到结束之间会发生什么？在任何步骤中取消，一切都保持开放状态。</figcaption></figure>
+<figcaption>从你想要退出到真正退出之间的过程。在任何一步取消，一切都会保持打开。</figcaption></figure>
 
-<p>这个问题说明了什么是危险的，例如“克劳德正在这个窗格中运行”。对于几个，它会计算它们并命名第一个。具有未保存更改的编辑器会提出保存它们、放弃它们或取消它们，并且一个取消会取消整个关闭。</p>
+<p>询问会说明有什么受到影响，例如“claude is running in this pane.”（claude 正在此窗格中运行）。如果有多个程序，它会给出数量，并列出前几个的名称。编辑器中有未保存的改动时，你可以选择保存、放弃或取消；只要取消一次，整个关闭操作就会中止。</p>
 
-<blockquote><p>不需要记住这些。</p><footer>NyX 文档，<cite>Shortcuts</cite></footer></blockquote>
-<p>这句话打开了所有键的列表，它也适用于本章。此处命名的所有内容都位于标题栏右端的菜单中，其按键位于旁边。</p>
+<h2>毛玻璃背景</h2>
+<p>窗口会微微透出后面的桌面，并加以柔化，以免干扰文字。透出多少因人而异，所以由你边看边调。按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd>，或点按标题栏中半填充的圆形按钮，两个滑块就会浮现在窗口上。</p>
 
-<p class="sources"><b>来源</b><a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+<figure class="shot"><img src="screenshots/glass.png" alt=""><figcaption>毛玻璃调节面板，浮现在窗格之上。拖动滑块时效果立即可见，你可以对照自己的文字来判断。</figcaption></figure>
+
+<p><span class="ui">Fill</span>（填充）是背景的不透明程度：拖到最右端，就完全不透光。<span class="ui">Blur</span>（模糊）是背后画面的柔化程度。改动会立即应用到所有窗口，NyX 也会替你写入设置文件。窗口中央淡淡的 NyX 标志也属于背景，点按标题栏中带字母 N 的按钮可以隐藏或重新显示它。</p>
+
+<blockquote><p>这些不必熟记于心。</p><footer>NyX 文档，<cite>Shortcuts</cite></footer></blockquote>
+<p>这句话写在按键总表的开头。新建标签页、拆分、命名、毛玻璃调节，全都可以在标题栏右端的菜单中找到，旁边还标有对应的按键。</p>
+
+<p class="sources"><b>资料来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
 </section>

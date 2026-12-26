@@ -1,30 +1,30 @@
 <section class="front">
-<h1>Über diesen Leitfaden</h1>
-<p>Diese Anleitung erklärt, wie NyX funktioniert, jeweils eine Funktion. Es ist für jemanden geschrieben, der NyX gerade installiert hat oder gerade dabei ist, und der weiß, was ein Terminal ist und nicht mehr. Hier erfahren Sie, wozu die einzelnen Funktionen dienen, was passiert, wenn Sie sie verwenden, was beibehalten wird und was nicht. Es werden nicht alle Tasten und Optionen aufgelistet: Die Referenzseiten, die mit NyX im Ordner <code>docs</code> geliefert werden, tun dies.</p>
+<h1>Über dieses Handbuch</h1>
+<p>Dieses Handbuch erklärt Funktion für Funktion, wie NyX arbeitet. Sie müssen dafür nur wissen, was ein Terminal ist. Sie erfahren, wozu eine Funktion dient, was geschieht, wenn Sie sie verwenden, und was davon gespeichert bleibt. Eine Liste aller Tasten und Optionen finden Sie auf den Referenzseiten im Ordner <code>docs</code> von NyX.</p>
 
-<h2>Wie es organisiert ist</h2>
-<p>Der Leitfaden besteht aus 18 Kapiteln. Jeder kann einzeln gelesen werden, aber die ersten drei machen es einfacher, den anderen zu folgen.</p>
+<h2>Aufbau</h2>
+<p>Das Handbuch hat 18 Kapitel. Wer die ersten drei gelesen hat, versteht alle weiteren leichter.</p>
 <ul>
-<li><b>Kapitel 1 bis 6, die Grundlagen.</b> Was NyX ist, wie man es installiert und wie sein Fenster, Terminal, Dateifinder und Editor funktionieren. Beginnen Sie mit <a class="xref" href="#ch01">Kapitel 1</a>.</li>
-<li><b>Kapitel 7 und 8, Git und Rezensionen.</b> Der Status Ihres Repositorys, Pull-Anfragen und was Ihre Codierungsagenten in Ihrem Code finden. Siehe <a class="xref" href="#ch07">Kapitel 7</a>.</li>
-<li><b>Kapitel 9 bis 11, das Web.</b> Webseiten neben Ihrem Terminal, für Sie und für die Agenten, die sie steuern. Siehe <a class="xref" href="#ch09">Kapitel 9</a>.</li>
-<li><b>Kapitel 12 bis 14, Pilot, Stimme und die Statusleiste.</b> Auf Dinge zeigen, sprechen statt tippen und was Ihnen die Leiste unten sagt. Siehe <a class="xref" href="#ch12">Kapitel 12</a>.</li>
-<li><b>Kapitel 15 bis 18 für später.</b> Einstellungen, Datenschutz, Fehlerbehebung und ein Glossar der hier verwendeten Begriffe. Siehe <a class="xref" href="#ch15">Kapitel 15</a>.</li>
+<li><b>Kapitel 1 bis 6: die Grundlagen.</b> Was NyX ist, wie Sie es installieren und wie Fenster, Terminal, Dateisuche und Editor funktionieren. Beginnen Sie mit <a class="xref" href="#ch01">Kapitel 1</a>.</li>
+<li><b>Kapitel 7 und 8: Git und Reviews.</b> Der Zustand Ihres Repositorys, Pull Requests und das, was Ihre Coding-Agenten in Ihrem Code finden. Siehe <a class="xref" href="#ch07">Kapitel 7</a>.</li>
+<li><b>Kapitel 9 bis 11: das Web.</b> Webseiten neben Ihrem Terminal, für Sie und für die Agenten, die sie steuern. Siehe <a class="xref" href="#ch09">Kapitel 9</a>.</li>
+<li><b>Kapitel 12 bis 14: Pilot, Sprache und Statusleiste.</b> Auf etwas zeigen, sprechen statt tippen, und was Ihnen die Leiste am unteren Rand mitteilt. Siehe <a class="xref" href="#ch12">Kapitel 12</a>.</li>
+<li><b>Kapitel 15 bis 18: für später.</b> Einstellungen, Datenschutz, Hilfe bei Problemen und ein Glossar der hier verwendeten Begriffe. Siehe <a class="xref" href="#ch15">Kapitel 15</a>.</li>
 </ul>
 
-<h2>Wie Dinge angezeigt werden</h2>
-<p>Schlüssel sehen so aus: <kbd>⌘</kbd><kbd>P</kbd>. Nebeneinander liegende Tasten werden gleichzeitig gedrückt. Namen, die NyX auf dem Bildschirm anzeigt, sehen wie <span class="ui">Pilot</span> aus. Was Sie eingeben und die Namen der Dateien sehen wie folgt aus: <code>nyx setup</code>. Ein <span class="term">Begriff</span> in Farbe wird dort erklärt, wo er zuerst erscheint.</p>
+<h2>Schreibweisen und Symbole</h2>
+<p>Tasten sehen so aus: <kbd>⌘</kbd><kbd>P</kbd>. Tasten, die nebeneinanderstehen, drücken Sie gleichzeitig. Namen, die NyX auf dem Bildschirm zeigt, sehen aus wie <span class="ui">Pilot</span>. Was Sie eintippen, und ebenso Dateinamen, sehen aus wie <code>nyx setup</code>. Ein farbig gesetzter <span class="term">Begriff</span> wird dort erklärt, wo er zum ersten Mal vorkommt.</p>
 <table>
-<thead><tr><th>Symbol</th><th>Schlüssel</th><th>Symbol</th><th>Schlüssel</th></tr></thead>
+<thead><tr><th>Symbol</th><th>Taste</th><th>Symbol</th><th>Taste</th></tr></thead>
 <tbody>
-<tr><td><kbd>⌘</kbd></td><td>Befehl</td><td><kbd>⌃</kbd></td><td>Steuerung</td></tr>
-<tr><td><kbd>⇧</kbd></td><td>Umschalt</td><td><kbd>↩</kbd></td><td>Zurück</td></tr>
-<tr><td><kbd>⌥</kbd></td><td>Option</td><td><kbd>Fn</kbd></td><td>Fn, ebenfalls mit einem Globus markiert</td></tr>
+<tr><td><kbd>⌘</kbd></td><td>Befehlstaste (Command)</td><td><kbd>⌃</kbd></td><td>Control</td></tr>
+<tr><td><kbd>⇧</kbd></td><td>Umschalttaste (Shift)</td><td><kbd>↩</kbd></td><td>Eingabetaste (Return)</td></tr>
+<tr><td><kbd>⌥</kbd></td><td>Wahltaste (Option)</td><td><kbd>Fn</kbd></td><td>Fn, auch mit einem Globus gekennzeichnet</td></tr>
 </tbody></table>
-<p>Kästchen neben dem Text tragen einen Titel. Eine <b>Hinweis</b> fügt ein Detail hinzu und ein <b>Tipp</b> macht etwas einfacher. <b>Wichtig</b> ist etwas, das Sie wissen sollten, bevor Sie fortfahren. Unter <b>Datenschutz</b> steht, was Ihren Mac verlässt oder wer es sehen kann. Eine <b>Warnung</b> markiert, was Ihnen Arbeit kosten könnte. Die in großer Kursivschrift gesetzten Sätze stammen aus der Dokumentation von NyX.</p>
+<p>In den farbigen Kästen ergänzt ein <b>Hinweis</b> eine Einzelheit, ein <b>Tipp</b> macht etwas einfacher, und <b>Wichtig</b> steht bei dem, was Sie vor dem Weiterlesen wissen sollten. <b>Datenschutz</b> sagt Ihnen, was Ihren Mac verlässt, und eine <b>Warnung</b> kennzeichnet, was Sie Arbeit kosten könnte. Große kursive Texte sind Zitate aus der Dokumentation von NyX.</p>
 
 <div class="imprint">
-<p>Diese Anleitung beschreibt NyX 0.1 für macOS 13 oder höher. NyX wird wahlweise unter der MIT-Lizenz oder der Apache-Lizenz 2.0 veröffentlicht.</p>
-<p>Die Namen anderer Produkte und Programme in diesem Handbuch gehören ihren Besitzern.</p>
+<p>Dieses Handbuch beschreibt NyX 0.1. NyX wird nach Ihrer Wahl unter der MIT-Lizenz oder der Apache License 2.0 veröffentlicht.</p>
+<p>Die Namen anderer Produkte und Programme in diesem Handbuch gehören ihren jeweiligen Inhabern.</p>
 </div>
 </section>

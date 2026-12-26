@@ -1,102 +1,102 @@
 <section class="chapter">
-<h1>当出现问题时</h1>
-<p class="lede">大多数惊喜都有一个简短的解释。找到您在本章中看到的内容，了解其发生的原因，然后按照条目最后一行的说明进行操作。</p>
+<h1>遇到问题时</h1>
+<p class="lede">大多数意外都有简单的原因。请在本章中找到你看到的现象，读一读为什么会这样，再按每个条目最后一段的说明去做。</p>
 
 <div class="glance"><p class="glance-title">本章内容</p>
-<ul><li>NyX 指出错误的地方</li><li>需要其他程序或密钥的功能</li><li>人们会遇到的十六件事，按功能划分</li></ul></div>
+<ul><li>NyX 在哪里说明问题，各项功能需要什么</li><li>大家常遇到的十六种情况，按功能分组</li></ul></div>
 
-<h2>首先看哪里</h2>
-<p>NyX 不会针对所有问题打开警报。它用一行文字讲述了发生在事情发生地点附近的事情，而且通常只有几秒钟。因此，在进一步搜索之前先看看那里。</p>
+<h2>先看哪里</h2>
+<p>NyX 会在事情发生的地方附近说明情况，往往只显示几秒钟。请先看那里。</p>
 
 <div class="cards">
-<div class="card mint"><p class="card-title">状态栏</p><p>为什么语音输入停止，以及 NyX 本身的其他新闻。它停留六秒钟。</p></div>
-<div class="card amber"><p class="card-title">在网页下</p><p>哪些页面被拒绝，以及为什么您单击的内容无法打开。</p></div>
-<div class="card violet"><p class="card-title">在 Git 面板中</p><p>带有 Git 或 GitHub 给出原因的横幅，通常带有 <span class="ui">Retry</span>。</p></div>
-<div class="card grey"><p class="card-title">第一个窗格</p><p>在 NyX 的开头：它无法使用的设置。</p></div>
+<div class="card mint"><p class="card-title">状态栏</p><p>语音输入为什么停止，以及其他消息，显示六秒。</p></div>
+<div class="card amber"><p class="card-title">网页下方</p><p>网页被拒绝了什么，或者链接为什么没有打开。</p></div>
+<div class="card violet"><p class="card-title">Git 面板中</p><p>写明原因的横幅，通常带有 <span class="ui">Retry</span>（重试）。</p></div>
+<div class="card grey"><p class="card-title">第一个窗格</p><p>NyX 启动时，列出它无法使用的设置。</p></div>
 </div>
 
-<p>然后检查该功能是否满足其需要。 NyX 的一些部分可以与不属于 NyX 的部分配合使用，并且如果没有它，就不存在。</p>
+<p>然后检查这项功能所需的条件是否齐备。NyX 有几个部分依赖它以外的东西。</p>
 
-<table><thead><tr><th>功能</th><th>需要什么</th><th>没有它</th></tr></thead><tbody>
-<tr><td>拉取请求</td><td>GitHub 的程序 <code>gh</code>，已登录</td><td>该部分说明如何安装或登录。Git 面板的其余部分有效</td></tr>
-<tr><td>Chrome 页面</td><td>此 Mac 上的 Google Chrome、Chromium 或 Edge</td><td>页面仅在 WebKit 中打开。请求 Chrome 的代理被告知</td></tr>
-<tr><td>语音输入</td><td>具有<b>语音转文本</b>权限的 ElevenLabs 键和网络连接</td><td>语音立即停止，状态栏会显示原因</td></tr>
-<tr><td>状态栏中的代理</td><td><code>nyx setup</code>，运行一次，程序<code>jq</code></td><td>状态栏中仅显示NyX自己的项目</td></tr>
+<table><thead><tr><th>功能</th><th>需要什么</th><th>如果没有</th></tr></thead><tbody>
+<tr><td>拉取请求</td><td>GitHub 的程序 <code>gh</code>，并已登录</td><td>该分区会说明如何安装或登录。Git 面板的其他部分照常工作</td></tr>
+<tr><td>Chrome 网页</td><td>这台 Mac 上装有 Google Chrome、Chromium 或 Edge</td><td>网页只能在 WebKit 中打开。智能体要求使用 Chrome 时，会得到相应的提示</td></tr>
+<tr><td>语音输入</td><td>具有 <b>Speech to Text</b>（语音转文字）权限的 ElevenLabs 密钥，以及网络连接</td><td>语音不会启动，状态栏会说明原因</td></tr>
+<tr><td>状态栏中的智能体信息</td><td>运行过一次 <code>nyx setup</code>，并装有程序 <code>jq</code></td><td>状态栏只显示 NyX 自己的项目</td></tr>
 </tbody></table>
 
-<h2>应用程序、其设置和状态栏</h2>
+<h2>应用、设置和状态栏</h2>
 
-<h3>您安装了新版本，但没有任何变化</h3>
-<p><b>为什么。</b> 正在运行的 NyX 会按照其启动时的版本继续运行。新的只有在下一次开始时才会取代它的位置。</p>
-<p><b>该怎么办。</b>使用 <kbd>⌘</kbd><kbd>Q</kbd> 退出并再次打开 NyX。您的窗口和选项卡又回来了。如果您使用 <code>nyx setup</code>，请再次运行它，以更新其脚本。 macOS 可能会再次询问 NyX 是否可以使用麦克风。</p>
+<h3>安装了新版本，但没有任何变化</h3>
+<p><b>原因。</b>正在运行的 NyX 会一直保持启动时的版本，新版本要到下次启动时才会生效。</p>
+<p><b>解决办法。</b>按 <kbd>⌘</kbd><kbd>Q</kbd> 退出，再重新打开 NyX。你的窗口和标签页都会恢复。如果你使用 <code>nyx setup</code>，请再运行一次，以更新它的脚本。macOS 可能会再次询问 NyX 能否使用麦克风。</p>
 
-<h3>设置无效</h3>
-<p><b>为什么。</b> NyX 在启动时读取设置文件，因此尚未看到此后所做的更改。或者名称拼写错误，或者值类型错误，NyX 跳过了它。</p>
-<p><b>要做什么。</b> 再次启动 NyX 并阅读第一个窗格的顶部。如果某些内容被跳过，则会在此处命名并注明原因。 <a class="xref" href="#ch15">第 15 章</a>显示了这样的注释。</p>
+<h3>某项设置不起作用</h3>
+<p><b>原因。</b>NyX 在启动时读取设置文件，所以之后所做的修改还没有生效。也可能是名称拼写有误，或者值的类型不对，NyX 因此跳过了它。</p>
+<p><b>解决办法。</b>重新启动 NyX，查看第一个窗格的开头。如果跳过了什么，那里会写明名称和原因。<a class="xref" href="#ch15">第 15 章</a> 中有这种提示的示例。</p>
 
-<h3>shell 说它不知道 <code>nyx</code></h3>
-<p><b>为什么。</b>该命令位于应用程序内部，而您的 shell 在那里看不到。</p>
-<p><b>要做什么。</b>运行 <code>/Applications/NyX.app/Contents/MacOS/nyx setup path</code> 一次。如果它警告链接的文件夹不在您的 <code>PATH</code> 上，请将其显示的行添加到 shell 的启动文件中并打开一个新选项卡。</p>
+<h3>shell 说它不认识 <code>nyx</code></h3>
+<p><b>原因。</b>这条命令在应用内部，而你的 shell 不会到那里查找。</p>
+<p><b>解决办法。</b>运行一次 <code>/Applications/NyX.app/Contents/MacOS/nyx setup path</code>。如果它提醒你，链接所在的文件夹不在 <code>PATH</code> 中，请把它显示的那一行添加到 shell 的启动文件，再打开一个新标签页。</p>
 
-<h3>状态栏永远不会显示最后一个命令是如何结束的</h3>
-<p><b>为什么。</b>NyX 看到的是文本，而不是命令。 shell 必须标记命令的开始和结束位置，而大多数 shell 本身不会这样做。</p>
-<p><b>要做什么。</b>使用 zsh，运行 <code>nyx setup zsh</code> 并打开一个新选项卡。相同的标记可让您从一个提示跳转到另一个提示，并在每个命令后保持 Git 面板最新。</p>
+<h3>状态栏从不显示上一条命令的结果</h3>
+<p><b>原因。</b>对 NyX 来说，shell 输出的只是文字。shell 必须标出命令从哪里开始、到哪里结束，而这需要先做设置。</p>
+<p><b>解决办法。</b>如果使用 zsh，请运行 <code>nyx setup zsh</code>，再打开一个新标签页。有了这些标记，你还可以在提示符之间跳转，Git 面板也会在每条命令之后保持最新。</p>
 
 <h2>语音输入</h2>
 
-<h3>放开<kbd>Fn</kbd>会打开表情符号窗口或更改键盘</h3>
-<p><b>为什么。</b>macOS对此键有自己的操作，NyX无法阻止它。</p>
-<p><b>要做什么。</b>在系统设置中，打开键盘并将“按 🌐 键”设置为“不执行任何操作”。或者不理会钥匙，使用免提语音，<kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>。</p>
+<h3>松开 <kbd>Fn</kbd> 后出现表情符号窗口，或者切换了键盘</h3>
+<p><b>原因。</b>macOS 自己也为这个键设置了功能，NyX 无法阻止它。</p>
+<p><b>解决办法。</b>在“系统设置”中打开“键盘”，把按下地球键（也就是 <kbd>Fn</kbd>）时的操作设为“Do Nothing”（不执行任何操作）。或者不用这个键，改用免提语音 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>。</p>
 
-<h3>第一次持有 <kbd>Fn</kbd> 时，没有输入任何内容</h3>
-<p><b>为什么。</b>macOS 询问 NyX 是否可以使用麦克风。它的问题需要键盘，对于 NyX 来说这相当于放开按键。</p>
-<p><b>做什么。</b>允许它，然后再次按住 <kbd>Fn</kbd>。如果您拒绝，请在“系统设置”中的“隐私与安全”、“麦克风”下打开 NyX。</p>
+<h3>第一次按住 <kbd>Fn</kbd> 时，什么都没有输入</h3>
+<p><b>原因。</b>macOS 正在询问 NyX 能否使用麦克风。这个询问占用了键盘，对 NyX 来说，就等于你松开了按键。</p>
+<p><b>解决办法。</b>选择允许，然后再次按住 <kbd>Fn</kbd>。如果你选择了不允许，请在“系统设置”的“隐私与安全性”中打开“麦克风”，开启 NyX。</p>
 
-<h3>状态栏显示没有按键</h3>
-<p><b>为什么。</b> Voice 需要变量 <code>ELEVENLABS_API_KEY</code> 中的 ElevenLabs 密钥。 NyX 向您的登录 shell 询问它，但 shell 没有。</p>
-<p><b>要做什么。</b>将 <code>export</code> 行放入 shell 的启动文件中，如<a class="xref" href="#ch13">第 13 章</a>所述，然后再次打开语音。存在但被拒绝的密钥可能缺少语音转文本权限。</p>
+<h3>状态栏说没有密钥</h3>
+<p><b>原因。</b>语音需要变量 <code>ELEVENLABS_API_KEY</code> 中的 ElevenLabs 密钥。NyX 向你的登录 shell 查询，而 shell 中没有。</p>
+<p><b>解决办法。</b>把 <code>export</code> 那一行写入 shell 的启动文件，具体写法见<a class="xref" href="#ch13">第 13 章</a>，然后再次开启语音。如果密钥已经存在却被拒绝，可能是缺少 Speech to Text 权限。</p>
 
 <h2>Git 和文件</h2>
 
-<h3>Git 面板显示没有拉取请求</h3>
-<p><b>为什么。</b>面板通过 <code>gh</code> 读取 GitHub。它尚未安装，您尚未登录，或者存储库在 GitHub 上没有远程。</p>
-<p><b>要做什么。</b>该部分说明了它是其中的哪一个。使用<code>brew install gh</code>安装程序。要登录，请按按钮：它会在您提示时写入 <code>gh auth login</code>，然后按 Return 键。然后选择<span class="ui">Retry</span>。</p>
+<h3>Git 面板不显示任何拉取请求</h3>
+<p><b>原因。</b>面板通过 <code>gh</code> 读取 GitHub。可能是没有安装它，可能是你没有登录，也可能是仓库在 GitHub 上没有远程仓库。</p>
+<p><b>解决办法。</b>该分区会说明属于哪一种情况。安装程序请用 <code>brew install gh</code>。要登录，请点按按钮：它会把 <code>gh auth login</code> 写到你的提示符处，由你在那里按回车键。然后选择 <span class="ui">Retry</span>。</p>
 
-<h3>分支旁边的数字看起来很旧</h3>
-<p><b>为什么。</b>您领先或落后的距离是根据您上次的提取来衡量的，并且面板不会自行提取。出于同样的原因，GitHub 上被删除的分支看起来还活着。</p>
-<p><b>要做什么。</b>单击分支名称下方的行，该行显示您上次提取的时间。如果您刚刚更改为另一个文件夹，请稍等：面板可以显示旧文件夹那么长时间。</p>
+<h3>分支旁边的数字看起来是旧的</h3>
+<p><b>原因。</b>领先或落后多少，是与你上次获取的结果相比，而面板不会自行获取。在 GitHub 上已经删除的分支看起来仍然存在，也是同样的原因。</p>
+<p><b>解决办法。</b>点按分支名称下方写有上次获取时间的那一行，就会重新获取。</p>
 
-<h3>Git 面板覆盖了行尾</h3>
-<p><b>为什么。</b>在宽度小于 1,000 点的窗口中，窗格旁边没有空间，因此面板位于窗格上方。文档中这样描述：“这就是覆盖层的工作方式；它读取为错误。”</p>
-<p><b>要做什么。</b>使窗口变宽，并且窗格移至面板旁边。或者完成后用 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> 隐藏它。</p>
+<h3>Git 面板遮住了行尾</h3>
+<p><b>原因。</b>窗口宽度小于 1,000 点时，窗格旁边放不下面板，所以面板会盖在窗格上。这是有意的设计。</p>
+<p><b>解决办法。</b>把窗口拉宽，窗格就会为面板让出位置。也可以在用完后按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> 隐藏面板。</p>
 
-<h3>编辑器显示“磁盘上的文件已更改”</h3>
-<p><b>为什么。</b>当您进行了未保存的更改时，另一个程序写入了该文件。切换到另一个分支也会执行此操作，并且 Git 面板在切换之前不会警告您未保存的文件。</p>
-<p><b>该做什么。</b>还没有丢失任何东西。按 <kbd>⌘</kbd><kbd>S</kbd>，编辑器会询问：保留文本并覆盖文件，或再次读取文件并删除更改。在切换分支之前保存文件。</p>
+<h3>编辑器显示“File changed on disk”（磁盘上的文件已更改）</h3>
+<p><b>原因。</b>你有未保存的改动时，另一个程序写入了这个文件。切换到另一个分支也会造成这种情况，而且 Git 面板在切换之前不会提醒你有未保存的文件。</p>
+<p><b>解决办法。</b>现在还没有丢失任何内容。按 <kbd>⌘</kbd><kbd>S</kbd>，编辑器会问你：保留你的文字并覆盖文件，还是重新读取文件并放弃你的改动。切换分支之前，请先保存文件。</p>
 
-<aside class="note"><p class="callout-title">注意</p><p>Git 面板并不能完成 GitHub 所做的所有事情。无法从中更改拉取请求的标签、受让人和里程碑，并且无法发出从分支到其父级的拉取请求。使用 GitHub 自己的页面来实现这些。已知差距列表 <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a> 补充道：“此处列出的任何内容都不会在未经询问的情况下丢失工作或在 GitHub 上运行。”</p></aside>
+<aside class="note"><p class="callout-title">注意</p><p>GitHub 能做的事，Git 面板并非都能做。拉取请求的标签、受理人和里程碑不能在这里更改，也不能从复刻仓库向上级仓库新建拉取请求。这些操作请在 GitHub 网站上进行。对于列出这类不足的清单，文档是这样说的：“这里列出的任何一项都不会丢失工作成果，也不会不经询问就在 GitHub 上执行操作。”</p></aside>
 
-<h2>网页和代理</h2>
+<h2>网页和智能体</h2>
 
-<h3>网站无法运行，或者部分内容为空</h3>
-<p><b>为什么。</b>NyX 不会从大约 600 个以广告和跟踪闻名的主机加载任何内容。有些网站需要其中之一。</p>
-<p><b>要做什么。</b>单击地址行中的盾牌。页面再次加载而不会阻塞，NyX 会记住该网站的这一点。</p>
+<h3>某个网站无法使用，或者有一部分是空白</h3>
+<p><b>原因。</b>NyX 不会从约 600 台已知的广告和跟踪主机载入任何内容，而有些网站离不开其中某一台。</p>
+<p><b>解决办法。</b>点按地址栏中的盾牌。网页会在不拦截的情况下重新载入，NyX 也会为这个网站记住这一选择。</p>
 
-<h3>网站要求您在重新启动后重新登录</h3>
-<p><b>为什么。</b>有些网站仅在浏览器关闭之前保留登录状态，退出 NyX 也算作登录。</p>
-<p><b>该怎么做。</b>在网站上勾选“让我保持登录状态”（如果有这样的框）。</p>
+<h3>重新启动后，网站要求重新登录</h3>
+<p><b>原因。</b>有些网站只把登录状态保留到浏览器关闭为止，而退出 NyX 就相当于关闭浏览器。</p>
+<p><b>解决办法。</b>如果网站提供“保持登录状态”选项，请将它勾选。</p>
 
-<h3>为您提供的唯一答案是 <span class="ui">Don’t allow</span></h3>
-<p><b>为什么。</b> 代理想要做某事，而窗格太小而无法显示所有内容：整个地址、表单的每个字段或每个文件。 NyX 不允许您允许您无法阅读的内容。</p>
-<p><b>要做什么。</b>使窗格更大。其他答案出现。</p>
+<h3>唯一可选的答复是 <span class="ui">Don’t allow</span></h3>
+<p><b>原因。</b>智能体想做某件事，而窗格太小，无法显示全部内容：完整的网址、表单中的每个字段，或每一个文件。NyX 不会让你允许你读不到的内容。</p>
+<p><b>解决办法。</b>把窗格放大，其他答复就会出现。</p>
 
-<h3>客服人员无法通过登录页面</h3>
-<p><b>为什么。</b>其中一些页面会自行发送表单，而无需任何人按下按钮。当特工开车时，NyX 会停止此类表格并告诉特工。</p>
-<p><b>做什么。</b>用<kbd>⌘</kbd><kbd>.</kbd>接管，自己浏览页面，然后用<kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd>将其交还。如果网站拒绝 Chrome 页面，请在 WebKit 中尝试：有些网站拒绝运行没有窗口的 Chrome。</p>
+<h3>智能体无法通过登录页面</h3>
+<p><b>原因。</b>有些登录页面会自行提交表单，并没有人按下按钮。智能体操控期间，NyX 会拦下这样的表单，并告知智能体。</p>
+<p><b>解决办法。</b>按 <kbd>⌘</kbd><kbd>.</kbd> 接管网页，自己完成这个页面，再按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd> 交还。</p>
 
-<h3>浏览器工作线程已排队或被阻止</h3>
-<p><b>为什么。</b> <span class="ui">Queued</span> 是正常的：一次运行一次驱动四个页面，除非其代理选择另一个数字，并且所有页面最多一起运行八个。被阻止的工作线程无法启动，因为它所依赖的测试未通过或者因为其浏览器引擎无法使用。</p>
-<p><b>做什么。</b>打开<span class="ui">Swarm</span>芯片下的列表。每个工人的第二行给出了原因。一个写着 <span class="ui">Needs you</span> 等待您的答复，其他人同时继续。</p>
+<h3>浏览器工作单元正在排队或受阻</h3>
+<p><b>原因。</b><span class="ui">Queued</span>（排队中）是正常现象：一轮测试默认同时操控四个网页，除非它的智能体选择了其他数量；所有测试合计最多八个。<span class="ui">Blocked</span>（受阻）表示某项测试无法进行，例如它依赖的另一项测试没有通过，或者它需要的浏览器引擎无法使用。</p>
+<p><b>解决办法。</b>点按 <span class="ui">Swarm</span> 按钮打开列表，每个工作单元的第二行会说明原因。显示 <span class="ui">Needs you</span>（需要你）的那一个正在等待你的答复，其他的则继续进行。</p>
 
-<p class="sources"><b>来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+<p class="sources"><b>资料来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
 </section>

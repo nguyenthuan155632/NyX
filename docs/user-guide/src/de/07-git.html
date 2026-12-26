@@ -1,97 +1,93 @@
 <section class="chapter">
-<h1>Das Git-Bedienfeld</h1>
-<p class="lede">Das Git-Bedienfeld zeigt das Projekt, an dem Sie arbeiten, neben dem Terminal, an dem Sie arbeiten. In diesem Kapitel wird erklärt, wie es Ihnen folgt, was es in Ihrem Namen tut und was es fragt, bevor es es tut.</p>
+<h1>Das Git-Panel</h1>
+<p class="lede">Das Git-Panel zeigt das Projekt, an dem Sie arbeiten, neben dem Terminal, in dem Sie arbeiten. Dieses Kapitel erklärt, wie es Ihnen folgt, was es für Sie erledigt und wonach es vorher fragt.</p>
 
 <div class="glance"><p class="glance-title">In diesem Kapitel</p>
-<ul><li>Wie das Panel weiß, welches Projekt angezeigt werden soll</li><li>Der Weg einer Änderung, von einer bearbeiteten Datei zur Remote</li><li>Leseverlauf, Verzweigungen und Pull-Requests</li><li>Die Fragen, die das Panel stellt, bevor es handelt</li></ul></div>
+<ul><li>Woher das Panel weiß, welches Projekt es zeigen soll</li><li>Der Weg einer Änderung, von der bearbeiteten Datei zum Remote</li><li>Verlauf, Branches und Pull Requests lesen</li><li>Was das Panel fragt, bevor es handelt</li></ul></div>
 
 <h2>Ein Panel, das Ihnen folgt</h2>
-<p>Git ist das Programm, das den Verlauf eines Projekts aufzeichnet. Ein Ordner, den es verwaltet, wird als <span class="term">Repository</span> bezeichnet. Sie können mit Git arbeiten, indem Sie Befehle eingeben, und in NyX ist dies immer noch möglich. Das Panel ist eine zweite Möglichkeit, die gleiche Arbeit zu erledigen: Es führt Git für Sie im Hintergrund aus und zeigt Ihnen die Antwort in Form von Listen, Schaltflächen und farbigen Linien.</p>
-<p>Drücken Sie <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> oder klicken Sie in der Titelleiste auf <span class="ui">Git</span>. Das Panel wird auf der rechten Seite des Fensters geöffnet. Ihre Scheiben werden verschoben, um Platz zu schaffen, und sie erhalten ihren Platz zurück, wenn Sie sie wieder ausblenden.</p>
-<p>Sie sagen dem Panel nie, welches Repository geöffnet werden soll. Es schaut sich den Bereich an, der Ihre Schlüssel enthält, nimmt den Ordner, in dem sich dieser Bereich befindet, und findet das Repository, zu dem dieser Ordner gehört. Wenn Sie auf einen Bereich klicken, der in einem anderen Projekt funktioniert, ändert sich der Bereich mit Ihnen. Um ein anderes Repository anzuzeigen, gehen Sie mit <code>cd</code> zu dessen Ordner im Terminal. In einem Ordner, der zu keinem Repository gehört, sagt das Panel dies und bietet an, dort eines zu starten.</p>
+<p>Git ist das Programm, das die Geschichte eines Projekts aufzeichnet. Ein Ordner, um den es sich kümmert, heißt <span class="term">Repository</span>. Sie können mit Befehlen damit arbeiten, und in NyX können Sie das weiterhin. Das Panel ist ein zweiter Weg für dieselbe Arbeit: Es führt Git im Hintergrund für Sie aus und zeigt die Antwort als Listen, Schaltflächen und farbige Zeilen.</p>
+<p>Drücken Sie <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> oder klicken Sie in der Titelleiste auf <span class="ui">Git</span>. Das Panel öffnet sich rechts im Fenster. Ihre Bereiche machen ihm Platz und erhalten ihn zurück, wenn Sie es ausblenden.</p>
+<p>Sie müssen dem Panel nie sagen, welches Repository es öffnen soll. Es nimmt den Ordner des aktiven Bereichs und findet das Repository, zu dem er gehört. Klicken Sie in einen Bereich, der in einem anderen Projekt arbeitet, wechselt das Panel mit. Um ein anderes Repository zu sehen, gehen Sie im Terminal mit <code>cd</code> in dessen Ordner. Gehört ein Ordner zu keinem Repository, sagt das Panel es und bietet an, eines anzulegen.</p>
 
 <figure class="shot"><div class="shot-wrap"><img src="screenshots/git.png" alt="">
-<span class="pin" style="left:28.5%;top:37%">1</span><span class="pin" style="left:51.4%;top:14.4%">2</span><span class="pin" style="left:53.2%;top:44%">3</span><span class="pin" style="left:82.7%;top:32.3%">4</span><span class="pin" style="left:73.9%;top:54.9%">5</span><span class="pin" style="left:87.2%;top:14.4%">6</span></div>
-<ol class="legend"><li><b>Der fokussierte Bereich.</b> Sein Ordner entscheidet, welches Repository Sie sehen.</li><li><b>Kopfzeile.</b> Das Repository, der Zweig und wie weit es von der Fernbedienung entfernt ist.</li><li><b>Schiene.</b> Ein Symbol für jeden Abschnitt. Commits sind hier geöffnet.</li><li><b>Verlauf.</b> Der neueste Commit befindet sich oben, mit der Grafik links.</li><li><b>Der ausgewählte Commit.</b> Wer hat ihn erstellt und die Zeilen, die er geändert hat.</li><li><b>Verteilung.</b> Gibt dem Panel das gesamte Fenster und zurück.</li></ol>
-<figcaption>Das Git-Panel neben einem Terminal. Beide zeigen die gleichen sechs Commits: das Terminal als Text, das Panel als Verlauf, den Sie öffnen können.</figcaption></figure>
+<span class="pin" style="left:28.5%;top:37%">1</span><span class="pin" style="left:51.4%;top:14.4%">2</span><span class="pin" style="left:53.2%;top:44%">3</span><span class="pin" style="left:82.7%;top:32.3%">4</span><span class="pin" style="left:73.9%;top:54.9%">5</span><span class="pin" style="left:86.2%;top:14.4%">6</span></div>
+<ol class="legend"><li><b>Der aktive Bereich.</b> Sein Ordner entscheidet, welches Repository Sie sehen.</li><li><b>Kopfzeile.</b> Das Repository, der Branch und sein Abstand zum Remote.</li><li><b>Symbolleiste.</b> Ein Symbol für jeden Abschnitt. Hier ist Commits geöffnet.</li><li><b>Verlauf.</b> Der neueste Commit steht oben, links daneben der Graph.</li><li><b>Der gewählte Commit.</b> Von wem er stammt und welche Zeilen er geändert hat.</li><li><b>Vergrößern.</b> Gibt dem Panel das ganze Fenster und nimmt es wieder zurück.</li></ol>
+<figcaption>Das Git-Panel neben einem Terminal. Beide zeigen denselben Verlauf: das Terminal als Text, das Panel als Liste, die Sie öffnen können.</figcaption></figure>
 
-<p>Das Panel besteht aus fünf Abschnitten, einem für jede Art von Frage, die Sie möglicherweise haben:</p>
+<p>Das Panel hat fünf Abschnitte. Jeder beantwortet eine Art von Frage:</p>
 <ul>
-<li><b>Übersicht:</b> Was habe ich geändert und ist es schon in Git gespeichert?</li>
-<li><b>Pull-Anfragen:</b> Was wartet auf GitHub?</li>
-<li><b>Commits:</b> Was ist vorher passiert und wer hat es getan?</li>
-<li><b>Zweige:</b> Welche Arbeitsbereiche gibt es hier und auf der Fernbedienung?</li>
-<li><b>Rezension:</b> Was haben meine Programmierer in diesem Code gefunden? Dieser Abschnitt hat ein eigenes Kapitel, <a class="xref" href="#ch08">Kapitel 8</a>.</li>
+<li><b>Overview (Übersicht):</b> Was habe ich geändert, und ist es schon in Git gesichert?</li>
+<li><b>Pull requests:</b> Was wartet auf GitHub?</li>
+<li><b>Commits:</b> Was ist bisher geschehen, und wer hat es getan?</li>
+<li><b>Branches:</b> Welche Entwicklungszweige gibt es, hier und auf dem Remote?</li>
+<li><b>Review:</b> Was haben meine Coding-Agenten in diesem Code gefunden? Siehe <a class="xref" href="#ch08">Kapitel 8</a>.</li>
 </ul>
-<p>Wenn sich das Panel schmal anfühlt, wird es mit der Schaltfläche oben rechts über das gesamte Fenster verteilt. Die Fenster bleiben so, wie sie darunter sind, und mit derselben Schaltfläche werden sie wieder zurückgeholt.</p>
+<p>Brauchen Sie mehr Breite, vergrößert die Schaltfläche oben rechts das Panel auf das ganze Fenster. Die Bereiche bleiben darunter, wie sie sind, und dieselbe Schaltfläche holt sie zurück.</p>
 
-<h3>Wenn das Repository gelesen wird</h3>
-<p>Sie warten nicht auf Git. Das Panel zeigt sofort an, was zuletzt gelesen wurde, und ersetzt es, wenn die neue Antwort eintrifft. Es liest erneut, wenn es geöffnet wird, wenn Sie zum Fenster zurückkehren, nach allem, was Sie im Bedienfeld tun, und wenn NyX erkennt, dass ein Befehl im Terminal etwas geändert hat. Während das Panel ausgeblendet ist, wird nichts angezeigt.</p>
-<p>Was zuletzt gelesen wurde, bleibt auch auf Ihrem Mac erhalten, sodass das Panel nach einem Neustart nicht leer ist. Eine solche Kopie wird verblasst angezeigt, bis die eigentliche Antwort kommt, und Sie können sie nicht festschreiben, pushen oder ziehen.</p>
+<p>Auf Git müssen Sie nicht warten. Das Panel zeigt sofort, was es zuletzt gelesen hat, und ersetzt es, sobald die neue Antwort eintrifft. Es liest neu, wenn es sich öffnet, wenn Sie zum Fenster zurückkehren, nach allem, was Sie im Panel tun, und wenn NyX bemerkt, dass ein Befehl im Terminal Dateien geändert hat. Solange es ausgeblendet ist, liest es nichts.</p>
 
-<h2>Von einer Änderung zu einem Commit</h2>
-<p>Die Dateien, so wie sie sich auf Ihrer Festplatte befinden, werden als <span class="term">Arbeitsbaum</span> bezeichnet. Wenn Sie eine Datei speichern, ändert sich der Arbeitsbaum, aber Git hat noch nichts aufgezeichnet. Dazwischen liegen zwei Schritte. Zuerst <span class="term">bereitstellen</span> Sie die Änderungen, die Sie zusammenhalten möchten, was bedeutet, dass Sie sie in das nächste Paket einfügen. Dann <span class="term">commit</span>: Das Paket wird geschlossen, erhält eine Nachricht und wird Teil des Verlaufs.</p>
+<h2>Von der Änderung zum Commit</h2>
+<p>Die Dateien, wie sie gerade auf Ihrer Festplatte liegen, heißen <span class="term">Arbeitsverzeichnis</span>. Wenn Sie eine Datei sichern, ändert sich das Arbeitsverzeichnis, aber Git hat noch nichts aufgezeichnet. Dazu folgen zwei Schritte. Zuerst <span class="term">merken Sie die Änderungen vor</span>, die zusammengehören (in Git heißt das „stage“), so als legten Sie sie in ein Paket. Dann erstellen Sie den <span class="term">Commit</span>: Das Paket wird geschlossen, erhält eine Nachricht und wird Teil des Verlaufs.</p>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>Geändert</b>Sie haben eine Datei gespeichert. Nur Ihre Festplatte weiß es.</li>
-<li><span class="step">2</span><b>Staging</b>Sie haben es für den nächsten Commit ausgewählt.</li>
-<li><span class="step">3</span><b>Festgeschrieben</b>Es befindet sich im Verlauf auf diesem Mac.</li>
-<li><span class="step">4</span><b>Gedrückt</b>Die Fernbedienung hat es und andere können es bekommen.</li>
+<li><span class="step">1</span><b>Geändert</b>Sie haben eine Datei gesichert. Nur Ihre Festplatte weiß davon.</li>
+<li><span class="step">2</span><b>Vorgemerkt</b>Sie haben sie für den nächsten Commit ausgewählt.</li>
+<li><span class="step">3</span><b>Im Commit</b>Sie gehört zum Verlauf auf diesem Mac.</li>
+<li><span class="step">4</span><b>Gepusht</b>Das Remote hat sie, und andere können sie holen.</li>
 </ol></div>
-<figcaption>Der Weg einer Veränderung. Die Übersicht zeigt, wie viele Dateien sich in den ersten beiden Schritten befinden, und der Header zählt die Commits, die auf den letzten warten.</figcaption></figure>
+<figcaption>Der Weg einer Änderung. Die Übersicht zeigt, wie viele Dateien bei den ersten beiden Schritten stehen, und die Kopfzeile zählt die Commits, die auf den letzten warten.</figcaption></figure>
 
-<p>Die Übersicht ist entlang dieses Pfads angelegt. Oben ist der Zweig. Darunter listet der Arbeitsbaum Ihre Dateien in drei Gruppen auf: bereitgestellt, nicht bereitgestellt und nicht verfolgt. Dabei handelt es sich um neue Dateien, die Git noch nicht kennt. In jeder Datei wird angezeigt, wie viele Zeilen hinzugefügt und entfernt wurden. Öffnen Sie eine Datei, um die Änderung selbst zu sehen: entfernte Zeilen in Rot, hinzugefügte Zeilen in Grün und die Wörter, die sich unterscheiden, in einem helleren Farbton.</p>
+<p>Die Übersicht folgt diesem Weg. Oben steht der Branch. Darunter führt das Arbeitsverzeichnis Ihre Dateien in drei Gruppen auf: vorgemerkte, nicht vorgemerkte und unversionierte. Das sind neue Dateien, die Git noch nicht kennt. Öffnen Sie eine Datei, sehen Sie die Änderung selbst: entfernte Zeilen in Rot, hinzugefügte in Grün und die abweichenden Wörter in einem helleren Ton.</p>
 
-<div class="example"><p class="example-title">Probieren Sie es aus</p>
+<div class="example"><p class="example-title">Ausprobieren</p>
 <ol class="steps">
-<li>Ändern Sie eine Datei eines Projekts und speichern Sie sie. Öffnen Sie das Panel in diesem Projekt und wählen Sie <span class="ui">Overview</span>.</li>
-<li>Zeigen Sie auf die Datei in der Liste und klicken Sie auf <span class="ui">Stage</span>. Es wird in die bereitgestellte Gruppe verschoben.</li>
-<li>Klicken Sie auf <span class="ui">Commit…</span> und schreiben Sie, was Sie geändert haben. Return beginnt eine neue Zeile, sodass eine Nachricht so lang sein kann, wie Sie benötigen.</li>
-<li>Klicken Sie auf die Schaltfläche <span class="ui">Commit</span>. Die Datei verlässt die Liste und der Commit steht ganz oben in <span class="ui">Commits</span>.</li>
+<li>Ändern Sie eine Datei eines Projekts und sichern Sie sie. Öffnen Sie in diesem Projekt das Panel und wählen Sie <span class="ui">Overview</span>.</li>
+<li>Zeigen Sie in der Liste auf die Datei und klicken Sie auf <span class="ui">Stage</span>. Sie wandert in die Gruppe der vorgemerkten Dateien.</li>
+<li>Klicken Sie auf <span class="ui">Commit…</span> und schreiben Sie, was Sie geändert haben. Die Eingabetaste beginnt eine neue Zeile.</li>
+<li>Klicken Sie auf die Schaltfläche <span class="ui">Commit</span>. Die Datei verschwindet aus der Liste, und der Commit steht ganz oben unter <span class="ui">Commits</span>.</li>
 </ol></div>
-<p>Wenn die Schaltfläche deaktiviert ist, wird der Grund angezeigt: Es wird nichts bereitgestellt oder die Nachricht ist leer. Eine Nachricht, die Sie unvollendet lassen, geht nicht verloren. Jedes Repository behält sein eigenes, bis Sie es festschreiben oder NyX beenden.</p>
 
-<h2>Drücken, Ziehen und Holen</h2>
-<p>Ein Commit ist nur auf Ihrem Mac möglich. Die meisten Projekte haben auch eine Kopie auf einem Server, die als <span class="term">Remote</span> bezeichnet wird, und Ihre Zweigstelle hat dort einen Partner, ihren <span class="term">Upstream</span>. Die Zeile in der Kopfzeile vergleicht die beiden. „ ↑2 voraus ↓1 hinten“ bedeutet, dass Sie zwei Commits haben, die der Fernbedienung fehlen, und dass es einen gibt, der Ihnen fehlt.</p>
-<p>Zu <b>abrufen</b> bedeutet, die Fernbedienung zu fragen, was neu ist, damit diese Zahlen stimmen. Durch <b>Pull</b> werden die Commits in Ihren Zweig übertragen. Durch <b>Push</b> werden Ihre Daten dorthin gesendet. Alle drei laufen im Hintergrund, und wenn einer gearbeitet hat, ändern sich die Zahlen und es wird nichts mehr gesagt. Wenn Ihr Zweig noch keinen Upstream hat, wird beim ersten Push einer erstellt.</p>
-<p>Manchmal lehnt die Fernbedienung einen Push ab, weil sie Commits hat, die Sie nicht haben. Das Panel fragt dann, ob <span class="term">Push erzwungen werden soll</span>, wodurch der Remote-Zweig durch Ihren ersetzt wird. Die Frage benennt diesen Zweig und listet die Commits auf, die er verlieren würde. Zuerst wird die Option „Mit Lease“ ausgewählt: Sie stoppt, wenn seit Ihrem letzten Abruf jemand den Zweig geändert hat. In den meisten Fällen ist es besser, abzubrechen, zu ziehen und erneut zu drücken.</p>
+<p>Ist die Schaltfläche nicht verfügbar, sagt sie, warum: Es ist nichts vorgemerkt, oder die Nachricht ist leer. Eine angefangene Nachricht geht nicht verloren. Jedes Repository behält seine eigene, bis Sie sie mit einem Commit verwenden oder NyX beenden.</p>
 
-<h2>Geschichte und Zweige</h2>
-<p><span class="ui">Commits</span> zeigt den Verlauf, das Neueste zuerst. Die Linien auf der linken Seite stellen das Diagramm dar: Jeder Zweig ist eine Linie in seiner eigenen Farbe, jedes Commit ist ein Punkt und eine Zusammenführung zweier Zweige ist ein Quadrat. Der Ring markiert, wo Sie sich gerade befinden. Wählen Sie ein Commit aus. Die zugehörigen Dateien und Änderungen werden in der Liste angezeigt. Sie können auch einen neuen Zweig von jedem Commit aus starten, den Sie dort finden.</p>
-<p><span class="ui">Branches</span> listet die Zweige auf diesem Mac und dann die auf jeder Fernbedienung auf. Jedes zeigt an, wie weit es vorne oder hinten liegt und wann es sich zuletzt geändert hat. Zwei Worte helfen beim Aufräumen. Ein <b>zusammengeführter</b> Zweig ist bereits Teil des Basiszweigs, sodass beim Löschen nichts verloren geht. Für einen <b>veralteten</b> Zweig gab es seit drei Monaten kein Commit.</p>
-<p>Um zu einem Zweig zu wechseln, müssen Sie ihn <span class="term">auschecken</span>: Die Dateien auf Ihrer Festplatte werden zu denen dieses Zweigs. Wenn dies Ihre Änderungen überschreiben würde, weigert sich Git, das Panel zeigt an, welche Dateien im Weg sind, und es ändert sich nichts.</p>
-<aside class="important"><p class="callout-title">Wichtig</p><p>Speichern Sie Ihre Dateien, bevor Sie den Zweig wechseln. Das Panel warnt Sie nicht vor Dateien, die im NyX-Editor mit nicht gespeicherten Änderungen geöffnet sind.</p></aside>
+<h2>Push, Pull und Fetch</h2>
+<p>Ein Commit liegt nur auf Ihrem Mac. Von den meisten Projekten gibt es außerdem eine Kopie auf einem Server, das <span class="term">Remote</span>, und Ihr Branch hat dort ein Gegenstück, seinen <span class="term">Upstream</span>. Die Zeile im Kopf des Panels vergleicht die beiden. „↑2 ahead ↓1 behind“ bedeutet, dass Sie zwei Commits haben, die dem Remote fehlen, und dass es einen hat, der Ihnen fehlt.</p>
+<p><b>Fetch</b> fragt das Remote, was es Neues gibt, damit diese Zahlen stimmen. <b>Pull</b> holt seine Commits in Ihren Branch, und <b>Push</b> schickt Ihre dorthin. Alle drei laufen im Hintergrund. Hat es geklappt, ändern sich die Zahlen, und mehr wird nicht gemeldet. Ein Pull bewegt Ihren Branch nur vorwärts: Gibt es auf beiden Seiten neue Commits, hält er an und sagt es. Hat Ihr Branch noch keinen Upstream, legt der erste Push einen an.</p>
+<p>Manchmal lehnt das Remote einen Push ab, weil es Commits enthält, die Sie nicht haben. Das Panel fragt dann, ob Sie einen <span class="term">Force-Push</span> möchten, der den Branch auf dem Remote durch Ihren ersetzt. Die Frage nennt diesen Branch und führt die Commits auf, die er verlieren würde. Vorausgewählt ist die Möglichkeit „With lease“: Sie bricht ab, wenn jemand den Branch seit Ihrem letzten Fetch geändert hat. Wenn Sie abbrechen, wird nichts gepusht.</p>
 
-<h2>Pull-Anfragen</h2>
-<p>Eine <span class="term">Pull-Anfrage</span> ist ein Vorschlag auf GitHub, einen Zweig mit einem anderen zusammenzuführen. Dafür nutzt das Panel das GitHub-eigene Befehlszeilenprogramm <code>gh</code>. Sie installieren es einmal und melden sich damit an, und das Panel funktioniert über diese Anmeldung.</p>
-<blockquote><p>NyX behält kein eigenes Token.</p><footer>NyX-Dokumentation, <cite>Git panel</cite></footer></blockquote>
-<p>Der Abschnitt listet die Pull-Requests des Repositorys auf. Sie können die Liste auf Ihre eigene Liste, auf diejenigen, die auf Ihre Überprüfung warten, auf Entwürfe oder auf zusammengeführte eingrenzen. Die Übersicht verfügt auch über eine kurze Karte, <span class="ui">Needs your attention</span>, wenn Sie um eine Überprüfung gebeten werden oder wenn eine Überprüfung Ihrer eigenen Arbeit fehlschlägt.</p>
-<p>Öffnen Sie eine Pull-Anfrage, um sie wie auf GitHub zu lesen: die Beschreibung, die Konversation, ihre Commits, ihre Prüfungen und ihre Dateien. Von hier aus können Sie antworten, um eine Bewertung bitten und zusammenführen. Was Sie schreiben, zeigt sich sofort. Wenn GitHub dies ablehnt, stellt das Panel alles wieder so her, wie es war, sagt den Grund und Ihr Text kehrt in das Feld zurück. Sie können auch eine neue Pull-Anfrage für den Zweig öffnen, in dem Sie sich befinden. Bilder in einer Beschreibung werden nicht geladen; An ihrer Stelle steht ein kleines Etikett.</p>
+<h2>Verlauf und Branches</h2>
+<p><span class="ui">Commits</span> zeigt den Verlauf, das Neueste zuerst. Die Linien links bilden den Graphen: Jeder Branch ist eine Linie in eigener Farbe, jeder Commit ein Punkt, und wo zwei Branches zusammengeführt wurden (Merge), steht ein Quadrat. Der Ring markiert, wo Sie gerade sind. Wählen Sie einen Commit, erscheinen seine Dateien und Änderungen unter der Liste.</p>
+<p><span class="ui">Branches</span> führt die Branches auf diesem Mac auf, danach die jedes Remotes. Bei jedem steht, wie weit er voraus oder zurück ist und wann er sich zuletzt geändert hat. Zwei Wörter helfen beim Aufräumen. Ein Branch mit dem Vermerk <b>merged</b> (zusammengeführt) ist bereits Teil des Basis-Branches; Sie verlieren also nichts, wenn Sie ihn löschen. Ein Branch mit dem Vermerk <b>stale</b> (veraltet) hat seit drei Monaten keinen Commit erhalten.</p>
+<p>Zu einem Branch zu wechseln heißt, ihn <span class="term">auszuchecken</span>: Die Dateien auf Ihrer Festplatte werden zu denen dieses Branches. Würde das Ihre Änderungen überschreiben, weigert sich Git. Das Panel sagt dann, welche Dateien im Weg sind, und nichts ändert sich.</p>
+<aside class="important"><p class="callout-title">Wichtig</p><p>Sichern Sie Ihre Dateien, bevor Sie den Branch wechseln. Das Panel warnt Sie nicht vor Dateien, die mit ungesicherten Änderungen im Editor von NyX geöffnet sind.</p></aside>
 
-<h3>Überprüfen der geänderten Dateien</h3>
-<p>Wenn Sie <span class="ui">Review</span> bei einer Pull-Anfrage auswählen, breitet sich das Panel von selbst über das Fenster aus, da der Code Breite benötigt. Die Dateien befinden sich links und die Änderung rechts, entweder in einer Spalte oder mit Alt und Neu nebeneinander. Wenn Sie die Überprüfung schließen, wird das Bedienfeld wieder auf die vorherige Breite zurückgesetzt.</p>
+<h2>Pull Requests</h2>
+<p>Ein <span class="term">Pull Request</span> ist der Vorschlag auf GitHub, einen Branch in einen anderen zu übernehmen. Dafür verwendet das Panel <code>gh</code>, das Befehlszeilenprogramm von GitHub. Sie installieren es einmal und melden sich an, und das Panel arbeitet über diese Anmeldung. NyX bewahrt selbst kein Token auf.</p>
+<p>Der Abschnitt führt die Pull Requests des Repositorys auf. Sie können die Liste eingrenzen, zum Beispiel auf Ihre eigenen oder auf solche, die auf Ihr Review warten. Wenn Sie um ein Review gebeten werden oder bei Ihrer eigenen Arbeit eine Prüfung fehlschlägt, zeigt auch die Übersicht eine kurze Karte, <span class="ui">Needs your attention</span> (Braucht Ihre Aufmerksamkeit).</p>
+<p>Öffnen Sie einen Pull Request, lesen Sie ihn wie auf GitHub: die Beschreibung, die Unterhaltung, die Commits, die Prüfungen und die Dateien. Sie können von hier aus antworten, um ein Review bitten, den Pull Request mergen oder für Ihren aktuellen Branch einen neuen öffnen. Was Sie schreiben, erscheint sofort. Weist GitHub es zurück, nennt das Panel den Grund und stellt Ihren Text wieder in das Feld.</p>
+
+<h3>Die geänderten Dateien prüfen</h3>
+<p>Wenn Sie bei einem Pull Request <span class="ui">Review</span> wählen, breitet sich das Panel von selbst über das Fenster aus, denn Code braucht Breite. Links stehen die Dateien, rechts die Änderung, in einer Spalte oder mit Alt und Neu nebeneinander. Schließen Sie das Review, nimmt das Panel wieder seine vorherige Breite an.</p>
 
 <figure class="diagram-fig"><div class="mock">
-<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip">#418</span><span class="dim">3 Dateien · 1 angezeigt</span><span class="mock-grow"></span><span class="mock-chip on">Unified</span><span class="mock-chip">Split</span></div>
-<div class="mock-body"><div class="mock-side"><span class="lbl">Geänderte Dateien</span><span class="dim"> ✓ README.md</span><br>☐ src/login.rs<br>☐ src/token.rs</div>
-<div class="mock-pane mint"><span class="lbl">src/login.rs</span><span class="dim">40</span> let user = find(name);<br><span class="dim">41 −</span> if user.old { return; }<br><span class="dim">41 +</span> if user.expired() { return restart(); }<br><br><span class="lbl">Ihr Kommentar</span><span class="dim">Ausstehend: Nur Sie können ihn sehen</span></div></div>
-<div class="mock-status"><span>Überprüfung ausstehend · 1 Kommentar zu 1 Datei</span><span class="mock-grow"></span><span class="dim">Kommentar</span><span class="dim">Änderungen anfordern</span><span>Genehmigen</span></div>
-</div><figcaption>A schematic of a review. Die Häkchen auf der linken Seite zeigen an, mit welchen Dateien Sie fertig sind, und in der Leiste unten werden Ihre Kommentare gespeichert, bis Sie sie absenden.</figcaption></figure>
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip">#418</span><span class="dim">3 files · 1 viewed</span><span class="mock-grow"></span><span class="mock-chip on">Unified</span><span class="mock-chip">Split</span></div>
+<div class="mock-body"><div class="mock-side"><span class="lbl">Geänderte Dateien</span><span class="dim">✓ README.md</span><br>☐ src/login.rs<br>☐ src/token.rs</div>
+<div class="mock-pane mint"><span class="lbl">src/login.rs</span><span class="dim">40</span>  let user = find(name);<br><span class="dim">41 −</span> if user.old { return; }<br><span class="dim">41 +</span> if user.expired() { return refuse(); }<br><br><span class="lbl">Ihr Kommentar</span><span class="dim">Noch nicht abgeschickt: nur Sie sehen ihn</span></div></div>
+<div class="mock-status"><span>Pending review · 1 comment on 1 file</span><span class="mock-grow"></span><span class="dim">Comment</span><span class="dim">Request changes</span><span>Approve</span></div>
+</div><figcaption>Ein Review, schematisch dargestellt. Die Häkchen links zeigen, mit welchen Dateien Sie fertig sind, und die Leiste unten sammelt Ihre Kommentare, bis Sie sie abschicken.</figcaption></figure>
 
-<p>Two things are kept while you read. The first is what you have <b>viewed</b>. Markieren Sie eine Datei als angezeigt und das Panel geht zur nächsten Datei über, die Sie noch nicht gesehen haben. Die Markierung ist auf GitHub gespeichert, sodass sie auch morgen noch vorhanden ist. The second is your comments. Sie werden in einer <span class="term">ausstehenden Überprüfung</span> zusammengefasst, die nur Sie sehen können. Der Autor liest sie, wenn Sie die Bewertung als Kommentar, Genehmigung oder Änderungsantrag einreichen.</p>
-<p>Ohne Verbindung funktionieren Commits, Branches und der Arbeitsbaum weiterhin und die letzte Liste der Pull-Requests wird mit ihrem Alter verblasst angezeigt.</p>
+<p>Während Sie lesen, wird zweierlei festgehalten. Das Erste ist, was Sie <b>angesehen</b> haben. Markieren Sie eine Datei als angesehen, geht das Panel zur nächsten weiter, die Sie noch nicht gesehen haben. Die Markierung wird auf GitHub gespeichert und ist deshalb noch da, wenn Sie zurückkommen. Das Zweite sind Ihre Kommentare. Sie sammeln sich in einem <span class="term">ausstehenden Review</span>, das nur Sie sehen. Der Autor liest sie erst, wenn Sie das Review abschicken: als Kommentar, als Zustimmung oder mit der Bitte um Änderungen.</p>
 
-<h2>What it asks you first</h2>
-<blockquote class="principle"><p>Eine Aktion, die Arbeit verliert oder die andere sehen, fragt zuerst über das Panel.</p><footer>NyX-Dokumentation, <cite>Git panel</cite></footer></blockquote>
-<p>Jede Frage sagt, was in diesem Fall passieren wird, nicht im Allgemeinen. Von Anfang an wird immer „Abbrechen“ gewählt, sodass ein aus Gewohnheit gedrückter „Zurück“ keinen Schaden anrichtet. Um fortzufahren, klicken Sie auf die Aktion selbst oder drücken ihre eigenen Tasten, die darauf angezeigt werden.</p>
-<table><thead><tr><th>Vorher...</th><th>Die Frage verrät es Ihnen</th></tr></thead><tbody>
-<tr><td>Löscht einen Zweig</td><td>Gibt an, ob sich Commits in keinem anderen Zweig befinden und verloren gehen würden</td></tr>
-<tr><td>Pushes erzwingen</td><td>Welcher Remote-Zweig geschrieben wird und welche Commits er verlieren würde</td></tr>
-<tr><td>Führt eine Pull-Anfrage zusammen</td><td>Welche Pull-Anfrage, mit welcher Methode, in welchem Zweig</td></tr>
-<tr><td>Sendet eine Bewertung</td><td>Welche Antwort geben Sie und auf welche Pull-Anfrage</td></tr>
+<h2>Wonach es zuerst fragt</h2>
+<blockquote class="principle"><p>Eine Aktion, durch die Arbeit verloren geht oder die andere sehen werden, fragt zuerst nach, und zwar über dem Panel.</p><footer>NyX-Dokumentation, <cite>Git panel</cite></footer></blockquote>
+<p>Jede Frage sagt, was in diesem Fall geschehen wird, nicht im Allgemeinen. Vorausgewählt ist immer das Abbrechen, damit eine aus Gewohnheit gedrückte Eingabetaste keinen Schaden anrichtet. Um fortzufahren, klicken Sie auf die Aktion selbst oder drücken deren eigene Tasten.</p>
+<table><thead><tr><th>Bevor das Panel…</th><th>sagt Ihnen die Frage</th></tr></thead><tbody>
+<tr><td>einen Branch löscht</td><td>Ob Commits auf keinem anderen Branch liegen und verloren gingen</td></tr>
+<tr><td>einen Force-Push ausführt</td><td>Welcher Branch auf dem Remote überschrieben wird und welche Commits er verlieren würde</td></tr>
+<tr><td>einen Pull Request mergt</td><td>Welcher Pull Request, mit welcher Methode, in welchen Branch. Treffen inzwischen neue Commits ein, wird nicht gemergt</td></tr>
+<tr><td>ein Review abschickt</td><td>Welche Antwort Sie geben und zu welchem Pull Request</td></tr>
 </tbody></table>
-<p>Wenn der Pull-Request neue Commits erhält, während die Frage geöffnet ist, wird das Panel nicht zusammengeführt. Es sagt, was sich geändert hat, und liest die Pull-Anfrage erneut. Ein Push, ein Pull und ein Commit werden nicht in Frage gestellt: Sie haben danach gefragt, und keiner von ihnen verliert etwas.</p>
 
 <p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
 </section>

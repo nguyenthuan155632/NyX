@@ -1,69 +1,67 @@
 <section class="chapter">
 <h1>Bắt đầu sử dụng</h1>
-<p class="lede">Bạn xây dựng NyX trên máy Mac của riêng mình bằng một lệnh. Chương này sẽ đưa bạn từ một thư mục trống đến một cửa sổ mà bạn có thể làm việc trong đó trong năm phút đầu tiên.</p>
+<p class="lede">Bạn tự build NyX trên máy Mac của mình bằng một lệnh. Chương này đưa bạn đi từ một thư mục trống đến một cửa sổ sẵn sàng làm việc, rồi qua năm phút đầu tiên với NyX.</p>
 
 <div class="glance"><p class="glance-title">Trong chương này</p>
-<ul><li>Máy Mac của bạn cần những gì</li><li>Cài đặt NyX và mở nó</li><li>Hai lệnh thiết lập và những thay đổi của chúng</li><li>Năm phút đầu tiên của bạn</li></ul></div>
+<ul><li>Máy Mac cần có những gì</li><li>Cài đặt và mở NyX</li><li>Hai lệnh thiết lập, và những gì chúng thay đổi</li><li>Năm phút đầu tiên</li></ul></div>
 
-<h2>Yêu cầu hệ thống</h2>
-<p>NyX cần macOS 13 trở lên. Nó được phân phối dưới dạng mã nguồn, văn bản mà các lập trình viên của nó đã viết và máy Mac của bạn sẽ biến văn bản đó thành ứng dụng. Hai công cụ thực hiện công việc này. Đầu tiên là các công cụ dòng lệnh của Apple, bạn có được bằng cách nhập <code>xcode-select --install</code> vào bất kỳ terminal nào. Thứ hai là chuỗi công cụ Rust, trình biên dịch cho ngôn ngữ NyX được viết.</p>
-<p>Bạn cần những công cụ này để xây dựng NyX và một lần nữa khi bạn muốn xây dựng phiên bản mới hơn. Ứng dụng đã hoàn thành không sử dụng chúng.</p>
+<h2>Những gì cần có</h2>
+<p>NyX cần macOS 13 trở lên. NyX được phân phối dưới dạng mã nguồn, tức là phần văn bản do lập trình viên viết ra, và máy Mac của bạn biến phần văn bản đó thành ứng dụng. Có hai công cụ làm việc này. Thứ nhất là bộ công cụ dòng lệnh của Apple, cài bằng cách gõ <code>xcode-select --install</code> trong một terminal bất kỳ. Thứ hai là bộ công cụ Rust, trình biên dịch cho ngôn ngữ mà NyX được viết.</p>
+<p>Bạn cần hai công cụ này để build NyX, và cần lại khi muốn build một phiên bản mới hơn. Ứng dụng sau khi hoàn thành thì không dùng đến chúng.</p>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>Lấy nguồn</b>Git sao chép mã nguồn vào một thư mục có tên NyX.</li>
-<li><span class="step">2</span><b>Xây dựng và cài đặt</b>Một tập lệnh tạo ứng dụng và đưa ứng dụng vào Ứng dụng.</li>
-<li><span class="step">3</span><b>Đặt tên cho lệnh</b>Từ <code>nyx</code> hoạt động trong mọi shell.</li>
-<li><span class="step">4</span><b>Thông báo cho trợ lý của bạn</b>Claude Code và Codex báo cáo trên thanh trạng thái.</li>
+<li><span class="step">1</span><b>Lấy mã nguồn</b>Git chép mã về một thư mục tên là NyX.</li>
+<li><span class="step">2</span><b>Build và cài đặt</b>Một script tạo ứng dụng rồi đặt vào Applications.</li>
+<li><span class="step">3</span><b>Đăng ký lệnh</b>Từ <code>nyx</code> dùng được trong mọi shell.</li>
+<li><span class="step">4</span><b>Kết nối agent</b>Claude Code và Codex báo tin lên thanh trạng thái.</li>
 </ol></div>
-<figcaption>Cách cài đặt hoàn chỉnh. NyX sẵn sàng sử dụng sau bước thứ hai; hai cái cuối cùng là tùy chọn.</figcaption></figure>
+<figcaption>Các bước để cài đặt đầy đủ. Sau bước thứ hai là đã dùng được NyX; hai bước cuối là tuỳ chọn.</figcaption></figure>
 
-<h2>Cài đặt và khởi chạy NyX</h2>
-<p>Mở terminal bạn đang sử dụng và gõ ba dòng bên dưới. Cái đầu tiên sao chép nguồn vào máy Mac của bạn, cái thứ hai đi vào thư mục của nó và cái thứ ba xây dựng ứng dụng.</p>
+<h2>Cài đặt và mở NyX</h2>
+<p>Mở terminal bạn đang dùng và gõ ba dòng dưới đây. Dòng đầu chép mã nguồn về máy, dòng thứ hai vào thư mục chứa mã, dòng thứ ba build ứng dụng.</p>
 <pre>git clone https://github.com/nguyenthuan155632/NyX.git
 cd NyX
-scripts/bundle.sh --install    <span class="c"># builds NyX.app and copies it to /Applications</span></pre>
-<p>Khi tập lệnh kết thúc, <span class="ui">NyX</span> sẽ nằm trong thư mục Ứng dụng của bạn. Giữ thư mục có nguồn: cùng một tập lệnh, chạy lại trên nguồn mới hơn, thay thế ứng dụng bằng phiên bản mới hơn.</p>
+scripts/bundle.sh --install    <span class="c"># build NyX.app rồi chép vào /Applications</span></pre>
+<p>Khi script chạy xong, <span class="ui">NyX</span> đã nằm trong thư mục Applications. Hãy giữ lại thư mục mã nguồn: khi có mã mới hơn, bạn chạy lại đúng script đó và ứng dụng sẽ được thay bằng phiên bản mới.</p>
 
-<aside class="note"><p class="callout-title">Lưu ý</p><p>Ứng dụng được ký đặc biệt và không được công chứng. Nói một cách dễ hiểu: nó mang chữ ký được tạo trên máy Mac của chính bạn và Apple chưa kiểm tra nó. Đó là điều bình thường đối với một ứng dụng do bạn tự xây dựng.</p></aside>
+<aside class="note"><p class="callout-title">Lưu ý</p><p>Ứng dụng được ký theo kiểu ad hoc và chưa được công chứng (notarize). Nói dễ hiểu: chữ ký của ứng dụng được tạo ngay trên máy bạn, và Apple chưa kiểm tra nó. Đây là chuyện bình thường với một ứng dụng do bạn tự build.</p></aside>
 
-<p>Mở NyX khi bạn mở bất kỳ ứng dụng nào. Bạn thấy một cửa sổ có một tab và trong đó có một terminal chạy <span class="term">shell</span>, chương trình đọc lệnh của bạn. NyX sử dụng shell mà tài khoản của bạn sử dụng, với các cài đặt riêng cho nó, vì vậy dấu nhắc, phím tắt và lịch sử lệnh của bạn là những thứ bạn biết. Không có màn hình chào mừng và không có gì để điền vào.</p>
+<p>Mở NyX như mọi ứng dụng khác. Bạn sẽ thấy một cửa sổ có một tab, trong đó là terminal đang chạy <span class="term">shell</span>, chương trình đọc các lệnh bạn gõ. NyX dùng đúng shell của tài khoản bạn, với các thiết lập bạn đã có, nên dấu nhắc lệnh và lịch sử lệnh vẫn quen thuộc như trước.</p>
 
 <h2>Hai lệnh thiết lập</h2>
-<p>Ứng dụng này cũng là một lệnh. Với nó, bạn có thể mở một thư mục trong NyX, chỉnh sửa tệp hoặc hiển thị bản xem trước từ bất kỳ shell nào. Để làm được điều đó, shell phải tìm từ <code>nyx</code>, từ này nó tìm trong danh sách các thư mục có tên là <span class="term">PATH</span>. Lệnh thiết lập đầu tiên đặt một liên kết ở đó, trong <code>~/.local/bin</code>. Lần đầu tiên bạn gọi nó bằng địa chỉ đầy đủ:</p>
-<pre>/Applications/NyX.app/Contents/MacOS/nyx setup path   <span class="c"># once</span>
-nyx ~/work/project                                    <span class="c"># from now on: open a folder in NyX</span></pre>
-<p>Nếu <code>~/.local/bin</code> không có trong danh sách shell của bạn tìm kiếm, lệnh sẽ cho biết như vậy.</p>
+<p>Ứng dụng NyX cũng là một lệnh. Nhờ lệnh này, từ một shell bất kỳ bạn có thể mở thư mục trong NyX, sửa một tệp hoặc xem trước nó. Muốn vậy, shell phải tìm được từ <code>nyx</code>; shell tìm lệnh trong một danh sách thư mục gọi là <span class="term">PATH</span>. Lệnh thiết lập thứ nhất đặt một liên kết đến NyX vào một thư mục như thế, <code>~/.local/bin</code>. Riêng lần này bạn gọi lệnh bằng đường dẫn đầy đủ, và lệnh sẽ báo nếu shell của bạn không tìm trong thư mục đó:</p>
+<pre>/Applications/NyX.app/Contents/MacOS/nyx setup path   <span class="c"># chỉ một lần</span>
+nyx ~/work/project                                    <span class="c"># từ nay: mở một thư mục trong NyX</span></pre>
+<p>Lệnh thứ hai, <code>nyx setup</code>, dành cho người dùng Claude Code hoặc Codex. Lệnh này chỉ cho hai chương trình đó cách báo tin cho NyX, để thanh trạng thái hiển thị được mô hình, chi phí và hạn mức. NyX cài ba script nhỏ vào <code>~/.config/nyx/scripts</code> và thêm vài dòng vào phần cài đặt của hai chương trình. Chương trình nào không có trên máy thì được bỏ qua, và NyX sẽ báo nếu thiếu <code>jq</code>, một công cụ nhỏ mà các script cần đến. <a class="xref" href="#ch14">Chương 14</a> cho thấy kết quả bạn nhận được.</p>
 
-<p>Lệnh thứ hai, <code>nyx setup</code>, dành cho những người sử dụng Claude Code hoặc Codex. Nó dạy họ báo cáo với NyX, để thanh trạng thái có thể hiển thị mô hình, mức độ bộ nhớ của cuộc trò chuyện, chi phí và các giới hạn. NyX cài đặt ba tập lệnh nhỏ trong <code>~/.config/nyx/scripts</code> và thêm một vài dòng vào cài đặt của hai chương trình. Nếu một trong số chúng không có trên máy Mac của bạn thì nó sẽ bị bỏ qua. Các tập lệnh sử dụng một công cụ nhỏ có tên <code>jq</code> và NyX sẽ cho bạn biết nếu công cụ này bị thiếu. <a class="xref" href="#ch14">Chương 14</a> cho biết những gì bạn nhận được.</p>
+<blockquote class="principle"><p>Chạy lại lệnh thiết lập là an toàn: những gì đã có sẵn được giữ nguyên.</p><footer>Tài liệu NyX, <cite>Status bar</cite></footer></blockquote>
 
-<blockquote class="principle"><p>Thiết lập có thể chạy lại một cách an toàn: những gì đã có sẵn sẽ được giữ nguyên.</p><footer>Tài liệu của NyX, <cite>Status bar</cite></footer></blockquote>
+<p>Bạn có thể xem trước khi quyết định. <code>nyx setup --dry-run</code> in ra những gì sẽ thay đổi mà không thay đổi gì, còn <code>nyx setup --remove</code> gỡ bỏ tất cả. Trước khi sửa một tệp, NyX đặt ngay cạnh đó một bản sao có ghi ngày trong tên. Nếu bạn đã có dòng trạng thái riêng, dòng đó được giữ lại, trừ khi bạn yêu cầu lệnh thiết lập thay thế.</p>
 
-<p>Bạn có thể xem trước khi quyết định. <code>nyx setup --dry-run</code> in những gì sẽ thay đổi và không thay đổi gì, còn <code>nyx setup --remove</code> sẽ lấy lại mọi thứ. Trước khi NyX thay đổi một tập tin, nó sẽ đặt một bản sao bên cạnh nó, có ghi ngày tháng trong tên của nó. Dòng trạng thái của riêng bạn cho Mã Claude sẽ được giữ lại, trừ khi bạn yêu cầu thiết lập thay thế nó.</p>
+<aside class="tip"><p class="callout-title">Mẹo</p><p>Nếu shell của bạn là zsh, hãy chạy thêm <code>nyx setup zsh</code>. Phần này không nằm trong lệnh <code>nyx setup</code> thông thường, vì nó thêm vài dòng vào tệp <code>~/.zshrc</code> của bạn. Nhờ những dòng đó, NyX biết mỗi lệnh bắt đầu và kết thúc ở đâu; <a class="xref" href="#ch04">Chương 4</a> cho thấy điều này hữu ích thế nào.</p></aside>
 
-<aside class="tip"><p class="callout-title">Mẹo</p><p>Nếu shell của bạn là zsh, hãy chạy <code>nyx setup zsh</code>. Nó không phải là một phần của <code>nyx setup</code> đơn giản vì nó thêm một vài dòng vào <code>~/.zshrc</code> của bạn. Với chúng, NyX biết mỗi lệnh bắt đầu và kết thúc ở đâu, điều này <a class="xref" href="#ch04">Chương 4</a> sẽ được sử dụng hiệu quả.</p></aside>
-
-<h3>Các tính năng bổ sung tùy chọn</h3>
-<p>Ba tính năng sử dụng thứ mà NyX không mang theo. Không có nó thì tính năng đó sẽ không có và tất cả những tính năng còn lại đều hoạt động như mô tả.</p>
+<h3>Các phần bổ sung tuỳ chọn</h3>
+<p>Có ba tính năng cần thêm một thứ khác. Nếu không có, bạn chỉ thiếu đúng tính năng đó.</p>
 <div class="cards">
-<div class="card mint"><p class="card-title">Kéo yêu cầu</p><p>Bảng điều khiển Git đọc chúng bằng <code>gh</code>, lệnh riêng của GitHub. Cài đặt nó và đăng nhập. Xem <a class="xref" href="#ch07">Chương 7</a>.</p></div>
-<div class="card violet"><p class="card-title">Các trang Chrome</p><p>Các trang web hoạt động mà không cần Chrome. Đối với các trang trong Chrome, bạn cần có Google Chrome, Chrome hoặc Edge. Xem <a class="xref" href="#ch09">Chương 9</a>.</p></div>
-<div class="card amber"><p class="card-title">Nhập bằng giọng nói</p><p>Bạn cần một khóa từ ElevenLabs có quyền Chuyển giọng nói thành văn bản trong <code>ELEVENLABS_API_KEY</code>. Xem <a class="xref" href="#ch13">Chương 13</a>.</p></div>
+<div class="card mint"><p class="card-title">Pull request</p><p>Bảng Git đọc pull request qua <code>gh</code>, lệnh của chính GitHub. Hãy cài lệnh này và đăng nhập. Xem <a class="xref" href="#ch07">Chương 7</a>.</p></div>
+<div class="card violet"><p class="card-title">Trang Chrome</p><p>Trang web vẫn dùng được mà không cần Chrome. Để mở trang bằng Chrome, máy phải có Google Chrome, Chromium hoặc Edge. Xem <a class="xref" href="#ch09">Chương 9</a>.</p></div>
+<div class="card amber"><p class="card-title">Nhập bằng giọng nói</p><p>Bạn cần một API key của ElevenLabs có quyền Speech to Text, đặt trong <code>ELEVENLABS_API_KEY</code>. Xem <a class="xref" href="#ch13">Chương 13</a>.</p></div>
 </div>
 
 <h2>Năm phút đầu tiên</h2>
-<p>Cách tốt nhất để hiểu NyX là thực hiện một vòng công việc thực tế nhỏ trong đó. Chọn một dự án mà bạn biết và làm theo các bước dưới đây. Mỗi nội dung đó sẽ được giải thích ở một trong bốn chương tiếp theo.</p>
+<p>Cách tốt nhất để hiểu NyX là làm việc thật trong đó. Hãy chọn một dự án quen thuộc và bắt đầu.</p>
 
 <div class="example"><p class="example-title">Hãy thử</p>
 <ol class="steps">
-<li><b>Đi tới dự án của bạn.</b> Nhập <code>cd</code> và đường dẫn đến thư mục của nó. Tab này lấy tên của thư mục và nếu đó là kho Git, nhánh sẽ xuất hiện trên thanh trạng thái.</li>
-<li><b>Tìm tệp.</b> Nhấn <kbd>⌘</kbd><kbd>P</kbd>, nhập một vài chữ cái trong tên tệp và nhấn <kbd>↩</kbd>. Tệp sẽ mở trong trình chỉnh sửa của NyX, trong một tab mới. Tab đó nằm trong một nhóm riêng, ở bên phải terminal của bạn.</li>
-<li><b>Đóng lại.</b> Nhấn <kbd>⌘</kbd><kbd>W</kbd>. Nếu bạn thay đổi điều gì đó, người biên tập sẽ hỏi phải làm gì với nó. Sau đó, bạn quay lại terminal của mình.</li>
-<li><b>Nhường chỗ cho lớp vỏ thứ hai.</b> Nhấn <kbd>⌘</kbd><kbd>D</kbd>. Tab chia làm hai và shell mới bắt đầu trong cùng một thư mục. Bắt đầu làm việc gì đó dài trong một nửa và tiếp tục làm việc ở nửa còn lại.</li>
-<li><b>Rời đi và quay lại.</b> Nhấn <kbd>⌘</kbd><kbd>Q</kbd>, sau đó mở lại NyX. Cửa sổ, tab, cả hai khung và thư mục của chúng đã quay trở lại.</li>
+<li><b>Vào dự án của bạn.</b> Gõ <code>cd</code> kèm đường dẫn thư mục. Tab đổi tên theo thư mục, và nếu đó là một repository Git thì tên nhánh hiện trên thanh trạng thái.</li>
+<li><b>Tìm một tệp.</b> Nhấn <kbd>⌘</kbd><kbd>P</kbd>, gõ vài chữ cái trong tên tệp rồi nhấn <kbd>↩</kbd>. Tệp mở ra trong trình soạn thảo của NyX, ở một tab mới. Tab này nằm trong một nhóm riêng, bên phải terminal của bạn.</li>
+<li><b>Đóng tệp lại.</b> Nhấn <kbd>⌘</kbd><kbd>W</kbd>. Nếu bạn đã sửa gì đó, trình soạn thảo hỏi bạn muốn làm gì với phần sửa. Sau đó bạn trở về terminal.</li>
+<li><b>Dành chỗ cho shell thứ hai.</b> Nhấn <kbd>⌘</kbd><kbd>D</kbd>. Tab chia làm đôi, và shell mới bắt đầu ở cùng thư mục. Hãy chạy một việc tốn thời gian ở nửa này và tiếp tục làm việc ở nửa kia.</li>
+<li><b>Thoát rồi quay lại.</b> Nhấn <kbd>⌘</kbd><kbd>Q</kbd>, sau đó mở lại NyX. Cửa sổ, tab, cả hai khung và thư mục của chúng đều trở lại.</li>
 </ol></div>
 
-<p>Đó là nhịp điệu của NyX: một nơi dành cho dự án, những điều mới mẻ mở ra bên cạnh hoặc đằng sau những gì bạn đang làm và không có gì phải sắp xếp lại vào sáng hôm sau. Khi bạn tìm kiếm thứ gì đó không có trong chương này, hãy mở menu, nút có ba dòng ở cuối bên phải của thanh tiêu đề. Đặt con trỏ lên bất kỳ nút nào khác trong nửa giây và một mẹo nhỏ sẽ cho biết chức năng của nút đó.</p>
+<p>Mọi thứ khác đều có trong menu, tức nút ba gạch ngang ở đầu bên phải thanh tiêu đề. Để con trỏ chuột trên một nút trong nửa giây, bạn sẽ thấy một dòng gợi ý nhỏ cho biết nút đó làm gì.</p>
 
-<p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <code>scripts/bundle.sh</code></p>
+<p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a></p>
 </section>

@@ -1,69 +1,67 @@
 <section class="chapter">
 <h1>开始使用</h1>
-<p class="lede">您可以使用一个命令在自己的 Mac 上构建 NyX。本章将带您从一个空文件夹到一个可以在其中工作的窗口，并度过最初的五分钟。</p>
+<p class="lede">只需一条命令，就能在自己的 Mac 上构建 NyX。本章带你从一个空文件夹开始，直到打开可以工作的窗口，并陪你度过最初的五分钟。</p>
 
 <div class="glance"><p class="glance-title">本章内容</p>
-<ul><li>您的 Mac 需要什么</li><li>安装 NyX 并打开它</li><li>两个设置命令及其更改</li><li>您的前五分钟</li></ul></div>
+<ul><li>你的 Mac 需要具备什么</li><li>安装并打开 NyX</li><li>两条设置命令，以及它们会改动什么</li><li>最初的五分钟</li></ul></div>
 
-<h2>你需要什么</h2>
-<p>NyX 需要 macOS 13 或更高版本。它以源代码、程序员编写的文本形式提供，然后您的 Mac 将该文本转换为应用程序。有两个工具可以完成这项工作。第一个是 Apple 的命令行工具，您可以通过在任何终端中输入 <code>xcode-select --install</code> 来获得它。第二个是 Rust 工具链，是编写 NyX 语言的编译器。</p>
-<p>您需要这些工具来构建 NyX，并且当您想要构建更新版本时也需要这些工具。完成的应用程序不使用它们。</p>
+<h2>准备工作</h2>
+<p>NyX 需要 macOS 13 或更高版本。它以源代码的形式提供，也就是程序员写下的文本，由你的 Mac 把它变成应用。这项工作要用到两个工具。第一个是 Apple 的命令行工具，在任意终端中输入 <code>xcode-select --install</code> 即可获得。第二个是 Rust 工具链，也就是 NyX 所用编程语言的编译器。</p>
+<p>构建 NyX 时需要这些工具，以后构建新版本时也会再次用到。构建好的应用本身并不依赖它们。</p>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>获取源代码</b>Git 将其复制到名为 NyX 的文件夹中。</li>
-<li><span class="step">2</span><b>构建并安装</b>一个脚本即可创建应用程序并将其放入应用程序中。</li>
-<li><span class="step">3</span><b>为命令命名</b>单词 <code>nyx</code> 在每个 shell 中都适用。</li>
-<li><span class="step">4</span><b>告诉您的代理</b>状态栏上的 Claude Code 和 Codex 报告。</li>
+<li><span class="step">1</span><b>获取源代码</b>Git 把它复制到名为 NyX 的文件夹。</li>
+<li><span class="step">2</span><b>构建并安装</b>一个脚本生成应用，并放入“应用程序”。</li>
+<li><span class="step">3</span><b>启用命令</b>在任何 shell 中都能使用 <code>nyx</code>。</li>
+<li><span class="step">4</span><b>告知智能体</b>Claude Code 和 Codex 向状态栏报告信息。</li>
 </ol></div>
-<figcaption>完整安装的方法。第二步完成后NyX就可以使用了；最后两项是可选的。</figcaption></figure>
+<figcaption>完整安装的过程。完成第二步，NyX 就可以使用了；后两步可以按需选做。</figcaption></figure>
 
 <h2>安装并打开 NyX</h2>
-<p>打开您现在使用的终端并输入以下三行。第一个将源代码复制到您的 Mac，第二个进入其文件夹，第三个构建应用程序。</p>
+<p>在你现在的终端中输入下面三行。第一行把源代码复制到 Mac，第二行进入它的文件夹，第三行构建应用。</p>
 <pre>git clone https://github.com/nguyenthuan155632/NyX.git
 cd NyX
-scripts/bundle.sh --install    <span class="c"># builds NyX.app and copies it to /Applications</span></pre>
-<p>当脚本结束时，<span class="ui">NyX</span> 将位于您的“应用程序”文件夹中。保留带有源的文件夹：相同的脚本，在较新的源上再次运行，将应用程序替换为较新的版本。</p>
+scripts/bundle.sh --install    <span class="c"># 构建 NyX.app，并复制到 /Applications</span></pre>
+<p>脚本运行结束后，<span class="ui">NyX</span> 就在“应用程序”文件夹中了。请保留源代码所在的文件夹：以后源代码有了更新，再运行同一个脚本，就会用新版本替换旧的应用。</p>
 
-<aside class="note"><p class="callout-title">注意</p><p>该应用程序是临时签名的，未经公证。简单来说：它带有在您自己的 Mac 上制作的签名，并且 Apple 尚未对其进行检查。这对于您自己构建的应用程序来说很常见。</p></aside>
+<aside class="note"><p class="callout-title">注意</p><p>这个应用采用临时（ad hoc）签名，没有经过公证。简单地说，它的签名是在你自己的 Mac 上生成的，Apple 没有检查过它。自己构建的应用通常都是这样。</p></aside>
 
-<p>在打开任何应用程序时打开 NyX。您会看到一个带有一个选项卡的窗口，其中有一个运行 <span class="term">shell</span> 的终端，该程序读取您的命令。 NyX 采用您的帐户使用的 shell 以及您自己的设置，因此您的提示符、快捷方式和命令历史记录都是您所知道的。没有欢迎屏幕，也没有任何可填写的内容。</p>
+<p>像打开其他应用一样打开 NyX。你会看到一个窗口，其中有一个标签页，里面的终端正运行着你的 <span class="term">shell</span>，也就是读取命令的程序。NyX 使用你账户的 shell 和原有的设置，所以提示符和命令历史都是你熟悉的。</p>
 
-<h2>两个设置命令</h2>
-<p>该应用程序也是一个命令。使用它，您可以在 NyX 中打开文件夹、编辑文件或从任何 shell 显示预览。为此，shell 必须找到单词 <code>nyx</code>，它会在名为 <span class="term">PATH</span> 的文件夹列表中查找该单词。第一个设置命令在 <code>~/.local/bin</code> 中放置一个链接。第一次，您通过其完整地址来调用它：</p>
-<pre>/Applications/NyX.app/Contents/MacOS/nyx setup path   <span class="c"># once</span>
-nyx ~/work/project                                    <span class="c"># from now on: open a folder in NyX</span></pre>
-<p>如果 <code>~/.local/bin</code> 不在您的 shell 搜索列表中，则该命令会如此说明。</p>
+<h2>两条设置命令</h2>
+<p>NyX 既是应用，也是一条命令。有了它，你可以在任何 shell 中用 NyX 打开文件夹、编辑文件或显示预览。为此，shell 要能找到 <code>nyx</code> 这个词，而它只在一组特定的文件夹中寻找，这组文件夹称为 <span class="term">PATH</span>。第一条设置命令会在其中一个文件夹 <code>~/.local/bin</code> 里放一个指向 NyX 的链接。只有这一次，你需要用完整路径来调用它；如果你的 shell 不会搜索那个文件夹，它也会告诉你：</p>
+<pre>/Applications/NyX.app/Contents/MacOS/nyx setup path   <span class="c"># 只需一次</span>
+nyx ~/work/project                                    <span class="c"># 从此以后：在 NyX 中打开文件夹</span></pre>
+<p>第二条命令 <code>nyx setup</code> 是为 Claude Code 或 Codex 的用户准备的。它让这两个程序向 NyX 报告信息，这样状态栏就能显示模型、费用和用量限额。NyX 会在 <code>~/.config/nyx/scripts</code> 中安装三个小脚本，并在这两个程序的设置中添加几行内容。你的 Mac 上没有的那个程序会被跳过；如果缺少脚本要用到的小工具 <code>jq</code>，它也会提醒你。<a class="xref" href="#ch14">第 14 章</a> 会展示设置后的效果。</p>
 
-<p>第二个命令 <code>nyx setup</code> 适合使用 Claude Code 或 Codex 的人。它教他们向 NyX 报告，以便状态栏可以显示模型、对话的内存有多满、成本和限制。 NyX 在 <code>~/.config/nyx/scripts</code> 中安装了三个小脚本，并在两个程序的设置中添加了几行。如果其中之一不在您的 Mac 上，则会跳过它。这些脚本使用一个名为 <code>jq</code> 的小工具，NyX 会告诉您它是否丢失。 <a class="xref" href="#ch14">第 14 章</a>展示了您所得到的内容。</p>
+<blockquote class="principle"><p>可以放心地重复运行设置：已经就位的内容会保持原样。</p><footer>NyX 文档，<cite>Status bar</cite></footer></blockquote>
 
-<blockquote class="principle"><p>安装程序可以安全地再次运行：已经存在的内容将保持原样。</p><footer>NyX 文档，<cite>Status bar</cite></footer></blockquote>
+<p>你可以先看清楚再决定。<code>nyx setup --dry-run</code> 只列出将要做的改动，不会真的修改；<code>nyx setup --remove</code> 则会把添加的内容全部撤除。NyX 在修改文件之前，会在旁边留一份副本，文件名中带有日期。如果你已有自己的状态行，它会保留下来，除非你要求替换。</p>
 
-<p>你可以先看看再做决定。 <code>nyx setup --dry-run</code> 打印将要更改的内容，但不会更改任何内容，而 <code>nyx setup --remove</code> 则将所有内容取回。在 NyX 更改文件之前，它会在文件旁边放置一个副本，名称中包含日期。您自己的 Claude Code 状态行将被保留，除非您告诉安装程序替换它。</p>
+<aside class="tip"><p class="callout-title">提示</p><p>如果你使用 zsh，请再运行一次 <code>nyx setup zsh</code>。它不包含在单独的 <code>nyx setup</code> 中，因为它会在你的 <code>~/.zshrc</code> 里添加几行内容。有了这几行，NyX 就知道每条命令从哪里开始、到哪里结束，<a class="xref" href="#ch04">第 4 章</a> 会介绍由此带来的便利。</p></aside>
 
-<aside class="tip"><p class="callout-title">提示</p><p>如果您的 shell 是 zsh，还可以运行 <code>nyx setup zsh</code>。它不是普通 <code>nyx setup</code> 的一部分，因为它为您的 <code>~/.zshrc</code> 添加了几行。有了它们，NyX 就知道每个命令的开始和结束位置，<a class="xref" href="#ch04">第 4 章</a>充分利用了这一点。</p></aside>
-
-<h3>可选附加功能</h3>
-<p>三个功能使用了 NyX 没有带来的东西。没有它，该功能就不存在，其余所有功能都按描述的那样工作。</p>
+<h3>可选的附加组件</h3>
+<p>有三项功能还需要别的东西。如果没有，缺少的也只是那一项功能。</p>
 <div class="cards">
-<div class="card mint"><p class="card-title">拉取请求</p><p>Git 面板使用 GitHub 自己的命令 <code>gh</code> 读取它们。安装并登录。请参阅<a class="xref" href="#ch07">第 7 章</a>。</p></div>
-<div class="card violet"><p class="card-title">Chrome 页面</p><p>网页无需它即可正常工作。对于 Chrome 中的页面，您需要 Google Chrome、Chromium 或 Edge。请参阅<a class="xref" href="#ch09">第 9 章</a>。</p></div>
-<div class="card amber"><p class="card-title">语音输入</p><p>您需要 ElevenLabs 提供的具有语音转文本权限的密钥（位于 <code>ELEVENLABS_API_KEY</code>）。请参阅<a class="xref" href="#ch13">第 13 章</a>。</p></div>
+<div class="card mint"><p class="card-title">拉取请求</p><p>Git 面板通过 GitHub 自己的命令 <code>gh</code> 读取拉取请求。请安装它并登录。参见<a class="xref" href="#ch07">第 7 章</a>。</p></div>
+<div class="card violet"><p class="card-title">Chrome 网页</p><p>不装 Chrome 也能浏览网页。要用 Chrome 显示网页，则需要 Google Chrome、Chromium 或 Edge。参见<a class="xref" href="#ch09">第 9 章</a>。</p></div>
+<div class="card amber"><p class="card-title">语音输入</p><p>需要一个具有 Speech to Text（语音转文字）权限的 ElevenLabs 密钥，放在 <code>ELEVENLABS_API_KEY</code> 中。参见<a class="xref" href="#ch13">第 13 章</a>。</p></div>
 </div>
 
-<h2>您的前五分钟</h2>
-<p>了解 NyX 的最佳方法是在其中进行一小轮实际工作。选择一个您了解的项目，然后按照以下步骤操作。接下来的四章之一将解释其中的每一章。</p>
+<h2>最初的五分钟</h2>
+<p>要了解 NyX，最好的办法是用它做一件真实的工作。选一个你熟悉的项目，开始吧。</p>
 
-<div class="example"><p class="example-title">尝试一下</p>
+<div class="example"><p class="example-title">动手试试</p>
 <ol class="steps">
-<li><b>转到您的项目。</b>键入 <code>cd</code> 及其文件夹的路径。该选项卡采用文件夹的名称，如果它是 Git 存储库，则分支将显示在状态栏中。</li>
-<li><b>查找文件。</b>按 <kbd>⌘</kbd><kbd>P</kbd>，输入文件名的几个字母，然后按 <kbd>↩</kbd>。该文件将在 NyX 编辑器的新选项卡中打开。该选项卡位于终端右侧的一组单独的选项卡中。</li>
-<li><b>再次关闭它。</b>按 <kbd>⌘</kbd><kbd>W</kbd>。如果您更改了某些内容，编辑会询问如何处理它。然后您就回到了终端。</li>
-<li><b>为第二个外壳腾出空间。</b>按 <kbd>⌘</kbd><kbd>D</kbd>。该选项卡一分为二，新的 shell 在同一文件夹中启动。从一半开始做一些长的事情，然后继续在另一半工作。</li>
-<li><b>离开并返回。</b>按 <kbd>⌘</kbd><kbd>Q</kbd>，然后再次打开 NyX。窗口、选项卡、两个窗格及其文件夹都回来了。</li>
+<li><b>转到你的项目。</b>输入 <code>cd</code> 和项目文件夹的路径。标签页会改用这个文件夹的名称；如果它是 Git 仓库，状态栏中还会出现分支名。</li>
+<li><b>查找文件。</b>按 <kbd>⌘</kbd><kbd>P</kbd>，输入文件名中的几个字母，再按 <kbd>↩</kbd>。文件会在 NyX 的编辑器中打开，位于一个新标签页里。这个标签页自成一组，排在终端的右边。</li>
+<li><b>关闭文件。</b>按 <kbd>⌘</kbd><kbd>W</kbd>。如果你做了改动，编辑器会问你如何处理。之后你就回到了终端。</li>
+<li><b>再开一个 shell。</b>按 <kbd>⌘</kbd><kbd>D</kbd>。标签页一分为二，新的 shell 从同一个文件夹开始。你可以在一边运行耗时的任务，在另一边继续工作。</li>
+<li><b>退出，再回来。</b>按 <kbd>⌘</kbd><kbd>Q</kbd>，然后重新打开 NyX。窗口、标签页、两个窗格和文件夹都回来了。</li>
 </ol></div>
 
-<p>这就是 NyX 的节奏：一个项目的地方，新的事情在你正在做的事情旁边或后面开始，第二天早上没有什么可以再安排的。当您查找本章未包含的内容时，请打开菜单，即标题栏右端的三行按钮。将指针放在任何其他按钮上半秒钟，就会有一个小提示说明其作用。</p>
+<p>其他功能都可以在菜单中找到，也就是标题栏最右端有三条横线的按钮。把指针停在任意按钮上半秒，就会出现一条简短的提示，说明它的用途。</p>
 
-<p class="sources"><b>来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>、<code>scripts/bundle.sh</code></p>
+<p class="sources"><b>资料来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a></p>
 </section>

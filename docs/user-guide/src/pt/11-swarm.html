@@ -1,71 +1,74 @@
 <section class="chapter">
-<h1>Enxame de navegadores</h1>
-<p class="lede">Um agente pode ter diversas páginas web testadas ao mesmo tempo, cada uma por um ajudante com uma página própria. Este capítulo explica como NyX os mantém separados, permite que eles se revezem e mostra o que cada um está fazendo.</p>
+<h1>Browser Swarm</h1>
+<p class="lede">Um só agente pode testar várias páginas da web ao mesmo tempo. Este capítulo explica como o NyX as mantém separadas, organiza a vez de cada uma e mostra a você o que cada uma está fazendo.</p>
 
 <div class="glance"><p class="glance-title">Neste capítulo</p>
-<ul><li>Corridas, sessões e ajudantes</li><li>Por que duas páginas podem ser conectadas como duas pessoas</li><li>Quem vai primeiro quando há muitas</li><li>Observar, intervir e parar</li><li>O que é mantido em uma corrida, o que ela economiza e quanto custa</li></ul></div>
+<ul><li>Rodadas, sessões e auxiliares</li><li>Por que duas páginas podem ter duas pessoas conectadas</li><li>Como as páginas se revezam, e como acompanhar e intervir</li><li>O que fica de uma rodada, o que ela economiza e o que custa</li></ul></div>
 
 <h2>Uma página para cada teste</h2>
-<p>No <a class="xref" href="#ch10">Capítulo 10</a> um agente dirige uma página. Isso é suficiente para uma tarefa. Quando você pede para testar o login, a pesquisa e o pagamento, ele tem que fazer um após o outro. Com um enxame, eles podem ser feitos lado a lado.</p>
-<p>O trabalho é dividido assim. Seu agente faz o plano. Ele inicia uma <span class="term">execução</span>, que possui um nome e uma aba própria, e faz uma <span class="term">sessão</span> para cada teste. Uma sessão é uma tarefa com uma página. O agente então inicia <span class="term">ajudantes</span>, que são agentes menores, e dá a cada um deles uma sessão. Nenhum ajudante pode clicar na página de outro, pois cada um possui apenas o nome secreto de sua própria sessão.</p>
-<p>NyX não contrata ajudantes e não faz planos. Ele dá a cada sessão sua página, retém o que é demais de uma vez e mantém o que os ajudantes relatam.</p>
-
+<p>No <a class="xref" href="#ch10">Capítulo 10</a>, um agente controla uma página. Isso basta para uma tarefa. Quando você lhe pede que teste o login, a pesquisa e o pagamento, ele tem de fazer uma coisa depois da outra. Com um swarm (“enxame”), ele pode fazê-las lado a lado.</p>
+<p>O trabalho se divide assim. O seu agente faz o plano. Ele inicia uma <span class="term">rodada</span> (run), que tem um nome e uma aba próprios, e cria uma <span class="term">sessão</span> para cada teste. Uma sessão é uma tarefa com uma página. O agente então inicia <span class="term">auxiliares</span>, agentes dele próprio também chamados de subagentes, e dá a cada um uma sessão. Nenhum auxiliar pode clicar na página de outro, porque cada um só tem o nome secreto da própria sessão.</p>
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>Planejar</b>O agente diz o que testar e o que deve ser verdade no final.</li>
-<li><span class="step">2</span><b>Sessões</b>Cada teste recebe uma sessão e cada sessão um auxiliar.</li>
-<li><span class="step">3</span><b>Testes</b>Os ajudantes conduzem suas páginas, algumas de uma vez, outras por sua vez.</li>
-<li><span class="step">4</span><b>Resultados</b>NyX mantém o que era esperado e o que foi encontrado.</li>
+<li><span class="step">1</span><b>Plano</b>O agente diz o que testar e o que deve valer no fim.</li>
+<li><span class="step">2</span><b>Sessões</b>Cada teste recebe uma sessão, e cada sessão, um auxiliar.</li>
+<li><span class="step">3</span><b>Testes</b>Os auxiliares controlam as páginas, alguns ao mesmo tempo, outros na sua vez.</li>
+<li><span class="step">4</span><b>Resultados</b>O NyX guarda o que era esperado e o que foi encontrado.</li>
 </ol></div>
-<figcaption>O caminho da corrida. O plano e os ajudantes pertencem ao agente. As páginas, as curvas e os resultados pertencem à NyX.</figcaption></figure>
+<figcaption>O percurso de uma rodada. O plano e os auxiliares são do agente: o NyX não inicia nenhum. O NyX dá a cada sessão a sua página, segura o que seria demais ao mesmo tempo e guarda o que é relatado.</figcaption></figure>
 
-<p>Você não digita nada disso. Peça ao seu agente, com suas próprias palavras, para testar várias coisas em paralelo. Ele aprende como com a habilidade mencionada no <a class="xref" href="#ch10">Capítulo 10</a>. As páginas abrem na aba da execução, atrás da aba em que você está, e suas chaves permanecem onde estão.</p>
+<p>Você não digita nada disso. Peça ao seu agente que teste várias coisas em paralelo; ele aprende como fazê-lo com a skill do <a class="xref" href="#ch10">Capítulo 10</a>. As páginas se abrem atrás da aba em que você está, e o teclado continua onde estava.</p>
 
 <h2>Logins que não se misturam</h2>
-<p>Duas guias de um navegador comum compartilham seus cookies, portanto ambas fazem login como a mesma pessoa. As sessões não compartilham nada. Cada um começa conectado em lugar nenhum, sem nenhum de seus logins, e o que ele faz login em nenhuma outra página vê. Tudo isso é mantido na memória, nunca no disco, e desaparece quando a sessão é encerrada. Se o plano assim o desejar, as sessões de uma execução poderão compartilhar um login.</p>
+<p>Duas abas de um navegador comum compartilham os cookies, por isso as duas ficam conectadas como a mesma pessoa. As sessões não compartilham nada. Cada uma começa sem login em nenhum site, sem nenhum dos seus, e nenhuma outra página vê o login que ela faz. Tudo isso fica na memória, nunca em disco, e some quando a sessão é fechada.</p>
+<p>O que o NyX separa é o que está no navegador. Ele não pode dividir o que um site tem no servidor. Duas sessões conectadas como o mesmo usuário têm lá um só carrinho, e um teste que exclui um pedido o exclui para as duas. Por isso, cada teste que altera algo precisa de uma conta própria.</p>
 
-<figure class="shot"><img src="screenshots/swarm-inspect.png" alt=""><figcaption>Duas sessões de uma corrida, lado a lado na aba da corrida. Observe o canto superior direito de cada página: a mesma loja tem Ada conectada à esquerda e Grace à direita.</figcaption></figure>
+<div class="cards">
+<div class="card mint"><p class="card-title">Próprio de cada sessão</p><p>A página, os cookies e logins e tudo o que um site guarda no navegador.</p></div>
+<div class="card violet"><p class="card-title">Compartilhado, se o plano disser</p><p>Um login para as sessões de uma rodada que o pedirem. Ele dura até a rodada ser fechada.</p></div>
+<div class="card amber"><p class="card-title">Igual para todas</p><p>O que está no servidor do site: contas, carrinhos, pedidos e configurações.</p></div>
+</div>
 
-<p>O que o NyX separa é o que está no navegador. O que um site tem em seu servidor é igual para todos. Duas sessões conectadas como o mesmo usuário têm um carrinho, e um teste que exclui um pedido exclui ambos. Portanto, dê a cada teste um relato próprio de onde ele muda alguma coisa.</p>
+<figure class="shot"><img src="screenshots/swarm-inspect.png" alt=""><figcaption>Duas sessões de uma rodada, lado a lado na aba da rodada. Observe o canto superior direito de cada página: a mesma loja tem Ada conectada à esquerda e Grace à direita.</figcaption></figure>
 
-<h2>Revezar-se</h2>
-<p>Uma execução tem quatro páginas em funcionamento ao mesmo tempo, a menos que o agente solicite outro número, e oito no máximo. Oito também é o limite para todas as execuções do NyX juntas. As outras sessões aguardam na fila. Quando uma página é gratuita, quem perguntou primeiro vai em seguida. Um teste também pode esperar por outro: o “pagamento” começa assim que o “login” for aprovado. Se o “login” falhar, o “pagamento” não será tentado e será marcado como bloqueado.</p>
-<p>Qualquer fim de uma tarefa abre espaço imediatamente. Cada tarefa também tem um limite de tempo, dez minutos se nada mais for dito, então um ajudante que está preso não pode manter o lugar para sempre.</p>
-<p>Atrás da sua guia, as páginas funcionam como se você as tivesse visto. No WebKit as questões do <a class="xref" href="#ch10">Capítulo 10</a> permanecem: um formulário ou uma senha em qualquer uma das páginas aguarda sua resposta, e as demais continuam enquanto isso. As sessões são no WebKit, a menos que o Chrome tenha sido solicitado. No Chrome nada é solicitado.</p>
+<h2>Cada uma na sua vez</h2>
+<p>Uma rodada tem quatro páginas em atividade ao mesmo tempo, a menos que o agente peça outro número, e no máximo oito. Oito também é o limite de todas as rodadas do NyX juntas. As outras sessões esperam na fila. Quando uma página fica livre, a primeira que pediu é a próxima. Um teste também pode esperar por outro: “pagar” começa quando “iniciar sessão” tiver passado. Se “iniciar sessão” falhar, “pagar” não é tentado e fica marcado como bloqueado.</p>
+<p>Quando uma tarefa termina, seja como for, a vaga é liberada na hora. Cada tarefa também tem um limite de tempo, dez minutos se nada mais for dito, de modo que um auxiliar travado não ocupa uma vaga para sempre.</p>
+<p>Atrás da sua aba, as páginas funcionam como se você as visse. No WebKit, as perguntas do <a class="xref" href="#ch10">Capítulo 10</a> permanecem: um formulário ou uma senha em qualquer uma das páginas espera pela sua resposta, e as outras continuam enquanto isso. As sessões usam o WebKit, a menos que o Chrome tenha sido pedido. No Chrome, nada é perguntado.</p>
 
-<h2>Assistindo e intervindo</h2>
-<p>Enquanto uma execução está aberta, a barra de título possui um chip <span class="ui">Swarm</span>. Ele conta os ajudantes por cor: <span class="dot amber"></span>laranja espera por você, <span class="dot mint"></span>mint está em execução, <span class="dot"></span>cinza espera por uma vez, <span class="dot red"></span>vermelho falhou. Clique nele para abrir a lista. Nada mais o abre.</p>
+<h2>Acompanhar e intervir</h2>
+<p>Enquanto uma rodada está aberta, a barra de título tem um chip <span class="ui">Swarm</span>. Ele conta os auxiliares por cor: <span class="dot amber"></span>laranja espera por você, <span class="dot mint"></span>verde-menta está em execução, <span class="dot"></span>cinza espera a vez, <span class="dot red"></span>vermelho falhou. Clique nele para abrir a lista. Nada mais a abre.</p>
 
 <figure class="shot"><div class="shot-wrap"><img src="screenshots/swarm.png" alt="">
-<span class="pin" style="left:85.2%;top:9.5%">1</span><span class="pin" style="left:42%;top:9.5%">2</span><span class="pin" style="left:69%;top:22.2%">3</span><span class="pin" style="left:69%;top:26.8%">4</span><span class="pin" style="left:87.5%;top:43.2%">5</span></div>
-<ol class="legend"><li><b>O chip Swarm.</b> Dois estão em execução e dois esperam. Em uma barra de título estreita, ele mostra um pequeno robô no lugar de seu nome.</li><li><b>A guia da corrida.</b> Diz quem dirige ou quem precisa de você.</li><li><b>A linha escolhida.</b> O que o ajudante relatou por último, seu mecanismo, suas verificações e seu tempo.</li><li><b>Uma tarefa na fila.</b> Ainda não tem página, e a linha diz o porquê.</li><li><b>Os botões.</b> Eles agem sobre na linha escolhida ou em sua execução.</li></ol>
-<figcaption>A lista de trabalhadores do navegador em um terminal. Quatro testes de uma execução, dois de cada vez.</figcaption></figure>
+<span class="pin" style="left:85.7%;top:9.5%">1</span><span class="pin" style="left:48%;top:9.5%">2</span><span class="pin" style="left:69%;top:22.2%">3</span><span class="pin" style="left:69%;top:36.3%">4</span><span class="pin" style="left:87.5%;top:43.2%">5</span></div>
+<ol class="legend"><li><b>O chip Swarm.</b> Dois estão em execução e dois esperam. Quando falta espaço, um pequeno robô substitui o nome.</li><li><b>A aba da rodada.</b> Diz quem está no controle ou quem precisa de você.</li><li><b>A linha escolhida.</b> O último relato do auxiliar, o motor, as verificações e o tempo.</li><li><b>Uma tarefa na fila.</b> Ela ainda não tem página, e a linha diz por quê.</li><li><b>Os botões.</b> Agem na linha escolhida ou na rodada dela.</li></ol>
+<figcaption>A lista de workers do navegador sobre um terminal. Quatro testes de uma rodada, dois de cada vez.</figcaption></figure>
 
-<p><span class="ui">Inspect</span> mostra a página da linha escolhida. Está ao vivo e seu ajudante continua enquanto você olha. <span class="ui">Take over</span> oferece essa página e nenhuma outra. Seu ajudante é instruído a esperar e <span class="ui">Hand back</span> o deixa continuar. <span class="ui">Pause queue</span> permite que as páginas em funcionamento terminem e não inicie novas, o que é útil ao reiniciar um servidor.</p>
-<p><span class="ui">Cancel task</span> encerra um teste. <span class="ui">Stop run</span> encerra todos eles: todas as páginas da execução são fechadas e seus logins acompanham. Ele pergunta primeiro enquanto as tarefas ainda estão em andamento. Uma página que você assumiu permanece e é sua.</p>
+<p><span class="ui">Inspect</span> (inspecionar) mostra a página da linha escolhida. Ela está ao vivo, e o auxiliar continua enquanto você olha. <span class="ui">Take over</span> dá a você o controle dessa página e de nenhuma outra. O auxiliar é avisado de que deve esperar, e <span class="ui">Hand back</span> o deixa continuar. <span class="ui">Pause queue</span> (pausar a fila) deixa as páginas em atividade terminarem e não inicia novas, o que é útil enquanto você reinicia um servidor.</p>
+<p><span class="ui">Cancel task</span> (cancelar a tarefa) encerra um teste. <span class="ui">Stop run</span> (parar a rodada) encerra todos: cada página da rodada se fecha, e os logins dela vão junto. O NyX pergunta a você antes, se ainda houver tarefas em andamento. Uma página cujo controle você assumiu permanece e é sua.</p>
 
-<aside class="important"><p class="callout-title">O que não pode ser desfeito</p><p>Nem você nem o agente podem cancelar um clique ou pedido que chegou à página. Se um teste foi interrompido no meio de um, o resultado diz o que foi e se foi enviado.</p></aside>
+<aside class="important"><p class="callout-title">O que não pode ser desfeito</p><p>Nem você nem o agente podem desfazer um clique ou um pedido que chegou à página. Se um teste foi interrompido no meio de um, o resultado diz qual era e se tinha sido enviado.</p></aside>
 
-<blockquote class="principle"><p>NyX nunca envia um comando uma segunda vez sozinho.</p><footer>Documentação do NyX, <cite>Browser Swarm</cite></footer></blockquote>
+<blockquote class="principle"><p>O NyX nunca envia um comando uma segunda vez por conta própria.</p><footer>Documentação do NyX, <cite>Browser Swarm</cite></footer></blockquote>
 
-<h2>O que resta de uma corrida</h2>
-<p>Um ajudante não decide sozinho se seu teste correu bem. No início de cada teste são dadas as coisas que devem ser verdadeiras no final. O ajudante relata para cada um o que era esperado e o que encontrou. Um teste foi aprovado somente quando cada um deles foi relatado e mantido. Se faltar um, o teste está incompleto e isso nunca conta como aprovação. A página de um teste aprovado fecha imediatamente. A página de uma falha permanece para você ver até que a execução seja encerrada.</p>
-<p>Os resultados ainda podem ser lidos quando as páginas desaparecem, pelo mesmo terminal e até que o NyX seja encerrado. O agente também pode salvá-los em um arquivo. Os valores dados a um teste como senha ou token ficam ocultos neles. As fotos tiradas por um ajudante ficam em uma pasta que só você pode ler e são removidas após uma semana.</p>
-<p>Uma falha não precisa terminar aí. Seu agente pode entregar os resultados ao painel do Git, onde cada verificação que falhou se torna uma <span class="term">descoberta</span>: o que era esperado, o que foi encontrado, as etapas e, posteriormente, as linhas de código de onde pode vir. Após um reparo, o mesmo teste é executado novamente na nova compilação. Somente se passar por lá a descoberta conta como verificada. O <a class="xref" href="#ch08">Capítulo 8</a> explica as descobertas e o que acontece com elas.</p>
+<h2>O que resta de uma rodada</h2>
+<p>Um auxiliar não decide sozinho que o teste dele deu certo. No início, cada teste recebe a lista do que deve valer no fim. Para cada item, o auxiliar relata o que era esperado e o que encontrou. Um teste só passa quando todos os itens foram relatados e se confirmam. Se falta um, o teste está incompleto, e isso nunca conta como aprovado. A página de um teste aprovado se fecha na hora. As dos que falharam, as quatro últimas de uma rodada, ficam para você examinar até a rodada ser fechada.</p>
+<p>Os resultados ainda podem ser lidos quando as páginas já se foram, pelo mesmo terminal e até o NyX ser encerrado. O agente também pode salvá-los em um arquivo. Os valores dados a um teste como senha ou token ficam ocultos neles. As imagens que um auxiliar capturou ficam em uma pasta que só você pode ler e são removidas depois de uma semana.</p>
+<p>Uma falha não precisa terminar aí. O seu agente pode entregar os resultados ao painel Git, onde cada verificação que falhou vira um <span class="term">achado</span>: o que era esperado, o que foi encontrado, os passos e, mais tarde, as linhas de código de onde ele talvez venha. Depois de uma correção, o mesmo teste é executado de novo no novo build. Só se ele passar ali o achado conta como verificado. O <a class="xref" href="#ch08">Capítulo 8</a> explica os achados e o que acontece com eles.</p>
 
-<h2>O que economiza e quanto custa</h2>
-<p>O NyX foi medido com dezesseis pequenos testes de uma loja no mesmo Mac, reproduzidos por scripts e sem nenhum modelo, em um Apple M4 Pro. A loja esperou 300 ms antes de cada resposta.</p>
+<h2>O que economiza e o que custa</h2>
+<p>O NyX foi medido com dezesseis pequenos testes de uma loja no mesmo Mac, executados por scripts e sem nenhum modelo, em um Apple M4 Pro. A loja esperava 300 ms antes de cada resposta.</p>
 
-<table><thead><tr><th>Páginas de uma só vez</th><th>WebKit, hora</th><th>WebKit, memória</th><th>Chrome, hora</th><th>Chrome, memória</th></tr></thead><tbody>
-<tr><td>1</td><td>41,6 s</td><td>482 MB</td><td>41,3 s</td><td>1313 MB</td></tr>
-<tr><td>4</td><td>11,3 s</td><td>633 MB</td><td>12,3 s</td><td>1812 MB</td></tr>
+<table><thead><tr><th>Páginas ao mesmo tempo</th><th>WebKit, tempo</th><th>WebKit, memória</th><th>Chrome, tempo</th><th>Chrome, memória</th></tr></thead><tbody>
+<tr><td>1</td><td>41,6 s</td><td>482 MB</td><td>41,3 s</td><td>1.313 MB</td></tr>
+<tr><td>4</td><td>11,3 s</td><td>633 MB</td><td>12,3 s</td><td>1.812 MB</td></tr>
 <tr><td>8</td><td>7,7 s</td><td>819 MB</td><td>8,9 s</td><td>2.405 MB</td></tr>
 </tbody></table>
 
-<p>Todas as corridas foram iguais, por mais que tenham ocorrido ao mesmo tempo. No WebKit os testes estabelecem o limite: só o mais longo leva 4,5 dos 7,7 segundos. O Chrome é limitado por si só, porque um processo possui as janelas, as teclas e o mouse de todas as suas páginas. É por isso que as sessões estão no WebKit por padrão e quatro de uma vez é o número normal.</p>
-<p>Com verdadeiros ajudantes, a maior parte do tempo pertence ao modelo que lê e decide. Oito desses testes levaram Claude Code 319 segundos com um ajudante de cada vez e 97 segundos com quatro. A documentação fornece uma corrida de cada e diz que parte do ganho foi resultado do acaso: se os ajudantes tivessem sido igualmente rápidos nas duas vezes, seria cerca de duas vezes mais rápido. O modelo é pago em ambos os casos e a NyX não acrescenta nada a isso.</p>
+<p>Todas as rodadas encontraram o mesmo, não importa quantas páginas funcionassem ao mesmo tempo. No WebKit, são os testes que definem o limite: o mais longo leva sozinho 4,5 dos 7,7 segundos. O Chrome é limitado por si mesmo, porque um só processo cuida das janelas, das teclas e do mouse de todas as páginas. Oito ao mesmo tempo são mais rápidas do que quatro, mas o ganho é menor, e precisam de mais memória. Por isso, quatro é o número habitual.</p>
+<p>Com auxiliares de verdade, a maior parte do tempo é do modelo, que lê e decide. Oito desses testes levaram 319 segundos no Claude Code com um auxiliar por vez e 97 segundos com quatro. Foi uma única medição de cada, e na segunda os auxiliares foram mais rápidos por si mesmos. Se tivessem levado o mesmo tempo nas duas, o ganho seria de cerca de duas vezes. O custo foi quase o mesmo, US$ 0,39 e US$ 0,37.</p>
 
-<aside class="tip"><p class="callout-title">Dica</p><p>Se o servidor que você testa estiver lento ou funcionar em uma solicitação por vez, peça ao seu agente para executar um ou dois testes de uma vez.</p></aside>
+<p>Se o servidor que você testa é lento, ou trabalha em uma requisição por vez, diga ao seu agente para executar só um ou dois testes ao mesmo tempo.</p>
 
 <p class="sources"><b>Fontes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm-benchmark.md"><code>docs/browser-swarm-benchmark.md</code></a></p>
 </section>

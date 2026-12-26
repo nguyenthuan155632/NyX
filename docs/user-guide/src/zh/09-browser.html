@@ -1,73 +1,74 @@
 <section class="chapter">
-<h1>网络浏览器</h1>
-<p class="lede">NyX 在自己的窗口、选项卡或终端旁边显示网页。本章解释了页面如何到达那里、NyX 记住它的内容以及页面必须首先询问您什么。</p>
+<h1>网页浏览器</h1>
+<p class="lede">NyX 可以在自己的窗口中显示网页，放在标签页里，或者放在终端旁边。本章说明网页如何打开，NyX 会记住什么，以及网页要做哪些事必须先问你。</p>
 
 <div class="glance"><p class="glance-title">本章内容</p>
-<ul><li>单独标签页中或终端旁边的页面</li><li>您在地址行中输入的字词会发生什么变化</li><li>一天到晚保留的内容以及私人标签页忘记的内容</li><li>下载、屏蔽广告以及有关相机和位置的问题</li><li>改为在 Chrome 中显示页面</li></ul></div>
+<ul><li>独占标签页的网页，或终端旁边的网页</li><li>你在地址栏中输入的内容会怎样处理</li><li>哪些内容会长期保留，无痕标签页又会忘记什么</li><li>下载、广告拦截，以及有关摄像头和位置的询问</li><li>改用 Chrome 显示网页</li></ul></div>
 
-<h2>页面是一个窗格</h2>
-<p>在终端中工作通常需要旁边有一个网页：图书馆的手册或您正在构建的网站。在 NyX 中，该页面不存在于另一个应用程序中。它显示在 <span class="term">web 窗格</span> 中，该窗格是窗口的一部分，其中包含一个页面，而另一个窗格则包含一个 shell。 （窗格和选项卡在<a class="xref" href="#ch03">第 3 章</a>中进行了解释。）您可以像在任何浏览器中一样浏览它：阅读、点击链接、填写表格并返回。</p>
-<p>NyX 本身不绘制页面。它提供了 <span class="term">WebKit</span> 的地址，WebKit 是 macOS 的浏览器引擎，Safari 也使用它。引擎是浏览器的一部分，它将网站发送的内容转换为您看到的页面。</p>
-<p>一个页面可以位于两个地方。 <kbd>⌘</kbd><kbd>L</kbd> 在自己的选项卡中打开它，其中有一个空地址行可供您输入。标题栏中的 <span class="ui">Web</span> 芯片将其打开到您正在使用的窗格的右侧，在同一选项卡中。再次点击芯片，页面就消失了；再次单击它，页面就会回到原来的位置，大小相同。隐藏页面不是关闭页面。当您看不到它时，它会继续运行。</p>
+<h2>网页也是窗格</h2>
+<p>在终端里工作时，旁边常常需要一个网页：某个库的手册，或者你正在开发的网站。NyX 把它显示在<span class="term">网页窗格</span>中，也就是窗口中用来放网页的一块区域，正如其他窗格用来放 shell 一样。（窗格和标签页的介绍见<a class="xref" href="#ch03">第 3 章</a>。）浏览方式与普通浏览器相同：阅读、打开链接、填写表单、返回上一页。</p>
+<p>网页不是由 NyX 自己绘制的。它把地址交给 <span class="term">WebKit</span>，这是 macOS 自带的浏览器引擎，Safari 用的也是它。引擎是浏览器的一部分，负责把网站发来的内容变成你看到的页面。</p>
+<p>网页可以放在两个地方。按 <kbd>⌘</kbd><kbd>L</kbd>，网页会在自己的标签页中打开，地址栏是空的，等你输入。点按标题栏中的胶囊按钮 <span class="ui">Web</span>，网页则会在同一标签页中打开，位于当前窗格的右边。再点按一次，网页就会收起；再点按一次，它又回到原处，大小不变。隐藏网页不等于关闭网页，看不见的时候它仍在运行。</p>
 
 <figure class="diagram-fig"><div class="mock">
 <div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span><span class="mock-chip on">Web</span></div>
-<div class="mock-body"><div class="mock-pane"><span class="lbl">终端</span><span class="prompt">❯</span> npm run dev<br><span class="dim">您的服务器在此处运行</span></div>
-<div class="mock-pane mint"><span class="lbl">网页</span><span class="mock-chip">localhost:3000</span><br><br><span class="dim">您正在构建的网站</span></div></div>
-<div class="mock-status"><span>main</span><span class="dim">2 个窗格</span><span class="mock-grow"></span></div>
-</div><figcaption>终端旁边的页面共享其选项卡。 Web 芯片隐藏页面并将其空间给终端，然后将其带回来。</figcaption></figure>
+<div class="mock-body"><div class="mock-pane"><span class="lbl">终端</span><span class="prompt">❯</span> npm run dev<br><span class="dim">你的服务器在这里持续运行</span></div>
+<div class="mock-pane mint"><span class="lbl">网页</span><span class="mock-chip">localhost:3000</span><br><br><span class="dim">你正在开发的网站，实时显示</span></div></div>
+<div class="mock-status"><span>main</span><span class="dim">2 panes</span><span class="mock-grow"></span></div>
+</div><figcaption>终端旁边的网页与终端同在一个标签页中。Web 按钮可以隐藏网页，把空间让给终端，之后再把网页带回来。</figcaption></figure>
 
 <figure class="shot"><div class="shot-wrap"><img src="screenshots/browser.png" alt="">
 <span class="pin" style="left:50%;top:13.8%">1</span><span class="pin" style="left:82.4%;top:13.8%">2</span><span class="pin" style="left:50%;top:18.7%">3</span><span class="pin" style="left:10.8%;top:52%">4</span><span class="pin" style="left:62%;top:78.9%">5</span><span class="pin" style="left:50%;top:84.5%">6</span></div>
-<ol class="legend"><li><b>地址行。</b>后退、前进和重新加载，绘制页面的引擎和地址。</li><li><b>屏蔽和星标。</b>此处是否屏蔽广告，以及该页面是否为书签。之后出现一个更大的窗格，即您的默认浏览器，然后关闭。</li><li><b>谁在驾驶。</b>仅当程序使用该页面时，此栏才会出现。</li><li><b>页面。</b>由 WebKit 绘制。</li><li><b>最后的步骤。</b>也仅在程序使用过的页面上。</li><li><b>状态线。</b>页面是否正在加载，以及谁在驾驶它。</li></ol>
-<figcaption>页面遍布整个窗口。编码特工打开了它，该人接管了它，这就是酒吧和台阶在那里的原因。您自己打开的页面两者都没有。 <a class="xref" href="#ch10">第 10 章</a> 对此进行了解释。</figcaption></figure>
+<ol class="legend"><li><b>地址栏。</b>后退、前进、重新载入，绘制网页的引擎，以及网址。</li><li><b>盾牌和星标。</b>此网站是否拦截广告，网页是否已加入书签。后面依次是放大窗格、用默认浏览器打开和关闭。</li><li><b>谁在操控。</b>只有程序使用过这个网页时，才会出现这一栏。</li><li><b>网页。</b>由 WebKit 绘制。</li><li><b>最近的步骤。</b>同样只出现在程序使用过的网页上。</li><li><b>状态行。</b>网页是否正在载入，以及由谁操控。</li></ol>
+<figcaption>铺满整个窗口的网页。它由编程智能体打开，后来由人接管，所以有操控信息栏和步骤列表。你自己打开的网页两者都没有，详见<a class="xref" href="#ch10">第 10 章</a>。</figcaption></figure>
 
-<h2>从地址到页面</h2>
-<p>地址行接受多个地址。完整地址或站点名称（例如 <code>docs.rs/wgpu</code>）将打开该站点。 <code>localhost:3000</code> 打开在您自己的 Mac 的该端口上运行的服务器。其他任何内容都会被视为要查找的单词，NyX 使用它们打开网络搜索。当您键入时，书签和历史记录中的匹配页面会显示在该行下方，因此您访问过的页面仅在几个字母之外。</p>
-<p>地址前面有一个小标志，说明您所连接的内容。锁定意味着该页面通过使用您的 Mac 信任的证书的安全连接进行。服务器意味着页面来自这台Mac。地球仪代表任何其他东西。站点的名称以粗体显示，当行变短时，该名称的末尾会保留，因为末尾表明了它是谁的站点。当网站无法证明其身份时，NyX 不会打开它，该页面上的唯一按钮是 <span class="ui">Go back</span>。</p>
-<p>程序在终端中打印的链接也可以打开：按住 <kbd>⌘</kbd> 并单击一个。首先，这样的链接会转到您的默认浏览器。如果您希望在 NyX 中使用它，请在配置文件中的 <code>[browser]</code> 下写入 <code>links = "nyx"</code>（<a class="xref" href="#ch15">第 15 章</a>）。</p>
+<h2>从地址到网页</h2>
+<p>地址栏接受的不只是网址。输入完整的网址，或 <code>docs.rs/wgpu</code> 这样的网站名称，就会打开那个网站。<code>localhost:3000</code> 会打开你这台 Mac 上在该端口运行的服务器。其他内容都当作要查找的词，NyX 会用它们打开一次网页搜索。输入时，书签和历史记录中匹配的网页会显示在地址栏下方。</p>
+<p>网址前面的小图标说明你连接的是什么。锁表示网页通过安全连接传来，并且带有你的 Mac 信任的证书。服务器图标表示网页来自这台 Mac。地球图标代表其他情况。网站名称以粗体显示；地址栏变窄时，保留的是名称的末尾，因为末尾才说明这是谁的网站。如果网站无法证明自己的身份，NyX 不会打开它，页面上只有一个按钮 <span class="ui">Go back</span>（返回）。</p>
+<p>程序在终端中输出的链接也能打开：按住 <kbd>⌘</kbd> 点按即可。起初，这样的链接会在你的默认浏览器中打开。如果希望在 NyX 中打开，请把 <code>links = "nyx"</code> 写在配置文件的 <code>[browser]</code> 标题之下（<a class="xref" href="#ch15">第 15 章</a>）。</p>
 
-<h2>NyX 为您保留的内容</h2>
-<p>网站通过其 <span class="term">cookie</span>（它在浏览器中留下的小注释）来识别您。 NyX 会保留它们，因此您在下次启动时仍处于登录状态。它们是 NyX 自己的，不是从您的其他浏览器获取的，因此您可以在此处再次登录每个站点。当 NyX 退出时，站点仅持续“直到浏览器关闭”的登录结束。许多网站都有一个框，例如“让我保持登录状态”。</p>
-<p>NyX 还会记录您去过的地方。历史记录每天列出最近 20,000 个页面，并标记代理打开的页面。单击地址行中的星号可使页面成为书签，第二次单击可将其再次删除。这两个列表都是 Mac 上只有您的用户可以读取的文件。历史记录中的 <span class="ui">Clear…</span> 询问您要删除的内容：历史记录、cookie 或存储的页面副本。</p>
-<p>重新启动后，您的页面会再次加载到原来的位置，包括其前后的页面以及滚动的距离。</p>
-<p>如果您不需要这些，请从标题栏的菜单中打开<span class="term">私人选项卡</span>。它开始在任何地方签名，并且 NyX 没有记录任何内容。</p>
-
-<div class="cards">
-<div class="card mint"><p class="card-title">普通页面</p><p>您的登录信息将保留。该页面在历史记录中，重启后又回来了。</p></div>
-<div class="card violet"><p class="card-title">私人选项卡</p><p>当最后一个私人选项卡关闭时，其 cookie 就会消失。它不存在历史记录中，并且重启后也不会返回。</p></div>
-<div class="card amber"><p class="card-title">同时保留</p><p>您添加的书签和您下载的文件，因为您要求它们。</p></div>
-</div>
-
-<blockquote><p>私有选项卡不会对网站本身或您的网络隐藏任何内容。</p><footer>NyX 文档，<cite>Browser</cite></footer></blockquote>
-
-<h2>查找文本并保存文件</h2>
-<p><kbd>⌘</kbd><kbd>F</kbd> 在地址行下打开一个搜索字段。 NyX 在您键入时标记匹配项，尽可能地对匹配项进行计数，然后将您从一个匹配项带到下一个匹配项。关闭该字段会删除标记并将您留在原来的位置。</p>
-<p>您下载的文件会直接进入您的“下载”文件夹。页面下方的条带显示文件的距离，并在文件到达后提供 <span class="ui">Show in Finder</span>。您可以同时关闭该选项卡，下载将继续。退出 NyX 会停止它并删除已到达的部分。</p>
-
-<blockquote class="principle"><p>如果它的名字在那里，它会得到一个数字，如<code>report (2).pdf</code>；没有任何内容被覆盖。</p><footer>NyX 文档，<cite>Browser</cite></footer></blockquote>
-
-<p>NyX 还监视文件的开始方式。一个页面可能会发送一个文件，而无需您点击。系统会询问您另一页，因此页面无法单独填充您的文件夹。</p>
-
-<div class="example"><p class="example-title">尝试一下：工作旁边的手册</p>
-<ol class="steps"><li>单击终端窗格，然后单击标题栏中的 <span class="ui">Web</span> 芯片。右侧将打开一个空白页面。</li><li>输入 <code>docs.rs/wgpu</code> 并按 Return 键。</li><li>按 <kbd>⌘</kbd><kbd>F</kbd> 并输入您要查找的单词。</li><li>点击星号。下次，该地址的几个字母将为您提供此页面。</li><li>再次单击“<span class="ui">Web</span>”。终端有整个选项卡，手册就在它后面。</li></ol></div>
-
-<h2>页面本身不能做什么</h2>
-<p>许多网站从其他计算机（称为主机）加载广告和跟踪。 NyX 认识其中大约 600 个主机，并且不会向他们询问任何信息。这只会停止请求。空白区域可能会保留在广告所在的位置，并且网站自行提供的广告仍然会显示。如果某个网站无法运行，请单击盾牌。页面再次加载而不会阻塞，NyX 会记住该网站的这一点。</p>
-<p>当页面需要您的相机、麦克风或您的位置时，它必须等待。页面上出现一个问题，您给出三个答案之一。 NyX 本身第一次使用其中一个时，macOS 也会询问。</p>
+<h2>NyX 为你保留什么</h2>
+<p>网站通过 <span class="term">Cookie</span> 认出你，这是它留在浏览器中的小段记录。NyX 会保留 Cookie，所以下次启动时你仍处于登录状态。这些 Cookie 只属于 NyX，不会从其他浏览器取来，因此每个网站都需要在这里重新登录一次。有些网站的登录只打算持续到“浏览器关闭为止”，这样的登录会在 NyX 退出时结束。许多网站为此提供了“保持登录状态”之类的选项。</p>
+<p>NyX 还会记下你去过哪里。历史记录按日期列出最近的 20,000 个网页，并标出由智能体打开的那些。点按地址栏中的星标，可以把网页加入书签，再点按一次则移除。这两份列表都是你 Mac 上的文件，只有你的用户能够读取。历史记录中的 <span class="ui">Clear…</span> 会问你要清除什么：历史记录、Cookie（清除后所有网站都会退出登录），还是网页的缓存副本。</p>
+<p>重新启动后，网页会在原来的位置重新载入，前进和后退的页面以及滚动位置也会一并恢复。</p>
+<p>如果这些都不想要，请从标题栏的菜单中打开<span class="term">无痕标签页</span>。它一开始没有登录任何网站，NyX 也不会记下任何内容。</p>
 
 <div class="cards">
-<div class="card red"><p class="card-title">不允许</p><p>页面被拒绝，在转到另一个页面之前无法再次询问。没有存储任何内容。</p></div>
-<div class="card amber"><p class="card-title">允许一次</p><p>允许此一次请求。下一个又问了。</p></div>
-<div class="card mint"><p class="card-title">始终允许此网站</p><p>NyX 会记住该网站及其要求的内容，即使在重新启动后也是如此。</p></div>
+<div class="card mint"><p class="card-title">普通网页</p><p>登录状态会保留。网页进入历史记录，重新启动后会恢复。</p></div>
+<div class="card violet"><p class="card-title">无痕标签页</p><p>最后一个无痕标签页关闭时，Cookie 随之清除。它不进入历史记录，重新启动后也不会恢复。</p></div>
+<div class="card amber"><p class="card-title">两种情况都会保留</p><p>你添加的书签和下载的文件，因为这是你要求的。</p></div>
 </div>
-<aside class="privacy"><p class="callout-title">隐私</p><p>回答“始终”对于稍后打开同一网站的客服人员也很重要。私人标签每次都会询问，并且没有“总是”。要求向您发送通知的页面毫无疑问地被拒绝。</p></aside>
 
-<h2>改为在 Chrome 中显示页面</h2>
-<p>某些网站需要 Google Chrome。如果您的 Mac 上安装了 Chrome、Chromium 或 Edge，NyX 可以使用它来绘制页面。单击地址行中的名称 <span class="ui">WebKit</span>，然后选择其中的其他引擎。 NyX 启动自己的 Chrome，没有窗口，并在窗格中显示其图片。地址从头开始重新加载，因此您在页面中输入的内容消失了。</p>
-<p>此 Chrome 有自己的配置文件。它不知道您的 WebKit 页面的任何登录信息，也不知道您每天使用的 Chrome 的任何登录信息。它还缺少一些东西：没有打印，没有私人选项卡，并且重新启动后返回的页面没有其历史记录。在登录任何内容之前，请阅读<a class="xref" href="#ch10">第 10 章</a>中有关 Chrome 的部分。其他规则适用于其中的代理，并且其 cookie 的保护不太好。</p>
+<blockquote><p>对于网站本身和你的网络，无痕标签页不会隐藏任何内容。</p><footer>NyX 文档，<cite>Browser</cite></footer></blockquote>
 
-<aside class="note"><p class="callout-title">很高兴知道</p><p>NyX 不会保存密码，也不会为您填写任何密码。关闭页面不会询问您在其中输入的文本。</p></aside>
+<h2>查找文本和保存文件</h2>
+<p>按 <kbd>⌘</kbd><kbd>F</kbd> 会在地址栏下方打开搜索框。NyX 会随着你的输入标出匹配项，在可能的情况下给出数量，并带你逐个查看。关闭搜索框后，标记随之消失。</p>
+<p>下载的文件会直接进入“下载”文件夹。网页下方有一栏显示进度，文件下载完成后会出现 <span class="ui">Show in Finder</span>（在访达中显示）。下载期间可以关闭标签页，下载会继续进行。退出 NyX 则会停止下载，并删除已经收到的部分。</p>
 
-<p class="sources"><b>来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+<blockquote class="principle"><p>如果那里已有同名文件，新文件会加上编号，例如 <code>report (2).pdf</code>；任何文件都不会被覆盖。</p><footer>NyX 文档，<cite>Browser</cite></footer></blockquote>
+
+<p>NyX 也会留意下载是如何开始的。网页可以在你没有点按的情况下发来一个文件。再要发下一个，就会先问你，这样网页就无法自行塞满你的文件夹。</p>
+
+<div class="example"><p class="example-title">动手试试：把手册放在工作旁边</p>
+<ol class="steps"><li>点按一个终端窗格，再点按标题栏中的 <span class="ui">Web</span>。右边会打开一个空白网页。</li><li>输入 <code>docs.rs/wgpu</code>，然后按回车键。</li><li>按 <kbd>⌘</kbd><kbd>F</kbd>，输入你要找的词。</li><li>点按星标。下次只需输入网址中的几个字母，就会提示这个网页。</li><li>再次点按 <span class="ui">Web</span>。终端重新占满标签页，手册则在后面等着。</li></ol></div>
+
+<h2>网页不能自行做的事</h2>
+<p>许多网站会从其他计算机（称为主机）载入广告和跟踪内容。NyX 认识其中约 600 台主机，不会向它们请求任何内容。这样做只是阻止请求：原本放广告的地方可能会留下空白，网站自己提供的广告也仍会显示。如果某个网站无法正常使用，请点按盾牌。网页会在不拦截的情况下重新载入，NyX 也会为这个网站记住这一选择。</p>
+<p>当网页想使用你的摄像头、麦克风或位置信息时，它必须等待。网页上方会出现询问，你可以从三种答复中选择一种。NyX 自己首次使用其中某一项时，macOS 也会询问。</p>
+
+<div class="cards">
+<div class="card red"><p class="card-title">Don't allow（不允许）</p><p>拒绝网页的请求。在它转到另一个页面之前，不能再次请求。不会存储任何内容。</p></div>
+<div class="card amber"><p class="card-title">Allow once（允许一次）</p><p>只允许这一次请求。下一次还会再问。</p></div>
+<div class="card mint"><p class="card-title">Always allow this site（始终允许此网站）</p><p>NyX 会针对该网站和它请求的内容记住这一答复，重新启动后仍然有效。</p></div>
+</div>
+
+<aside class="privacy"><p class="callout-title">隐私</p><p>如果你选择了“始终”，以后智能体打开同一网站时也同样有效。无痕标签页每次都会询问，并且没有“始终”这个选项。网页如果请求向你发送通知，会直接被拒绝，不再询问。</p></aside>
+
+<h2>改用 Chrome 显示网页</h2>
+<p>有些网站要求使用 Google Chrome。如果你的 Mac 上装有 Chrome、Chromium 或 Edge，NyX 可以用它来绘制网页。点按地址栏中的 <span class="ui">WebKit</span>，在那里选择另一个引擎。NyX 会启动一个专用的 Chrome，它没有自己的窗口，画面显示在窗格中。网址会从头重新载入，所以你在网页中输入过的内容会消失。</p>
+<p>这个 Chrome 使用单独的个人资料。它不知道你在 WebKit 网页中的任何登录，也不知道你日常使用的 Chrome 中的登录。它还缺少一些功能：不能打印，没有无痕标签页，关闭网页会中断下载，重新启动后网页恢复时没有前进和后退记录。在这里登录任何网站之前，请先阅读<a class="xref" href="#ch10">第 10 章</a> 中有关 Chrome 的部分。在这种网页中，智能体不会受到任何询问的约束，它的 Cookie 也没有用你的钥匙串加密。</p>
+
+<aside class="note"><p class="callout-title">须知</p><p>NyX 不保存密码，也不会替你填写密码。关闭网页时，即使你已在其中输入文字，也不会询问。</p></aside>
+
+<p class="sources"><b>资料来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
 </section>

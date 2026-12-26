@@ -1,72 +1,73 @@
 <section class="chapter">
 <h1>Die Statusleiste</h1>
-<p class="lede">Die Leiste am unteren Rand des Fensters zeigt Ihnen, wo Sie sich befinden, was gerade ausgeführt wird und wie der letzte Befehl endete. In diesem Kapitel wird erklärt, woher die einzelnen Teile kommen und wie Ihre Programmieragenten und Ihre eigenen Skripte sie ergänzen können.</p>
+<p class="lede">Die Leiste am unteren Rand des Fensters sagt Ihnen, wo Sie sind, was läuft und wie der letzte Befehl ausging. Dieses Kapitel erklärt, woher jede Angabe kommt und wie Ihre Coding-Agenten und Ihre eigenen Skripte etwas hinzufügen können.</p>
 
 <div class="glance"><p class="glance-title">In diesem Kapitel</p>
-<ul><li>Was die Leiste anzeigt und was sie auslässt</li><li>Claude Code und Codex in der Leiste und was <code>nyx setup</code> ändert</li><li>Ein eigenes Stück hinzufügen</li><li>Eine Eingabeaufforderung in den gleichen Farben</li></ul></div>
+<ul><li>Was die Leiste zeigt und was sie weglässt</li><li>Claude Code und Codex in der Leiste, und was <code>nyx setup</code> ändert</li><li>Eine eigene Angabe hinzufügen</li><li>Ein Prompt in denselben Farben</li></ul></div>
 
 <h2>Die Leiste lesen</h2>
-<p>In der Leiste geht es um einen Bereich: den Bereich, in dem sich Ihre Schlüssel befinden. Wechseln Sie in einen anderen Bereich und die Leiste ändert sich mit Ihnen. Es zeigt ein Stück nur dann, wenn es etwas zu sagen gibt. In einem Ordner ohne Git gibt es keinen Zweig, und während nichts läuft, gibt es kein Programm. NyX lässt eine Lücke aus und füllt diese nicht mit einem Bindestrich oder einer Null auf.</p>
+<p>Die Leiste beschreibt immer einen Bereich: den aktiven. Wechseln Sie in einen anderen Bereich, wechselt die Leiste mit. Sie zeigt eine Angabe nur, wenn es etwas zu sagen gibt. In einem Ordner ohne Git steht kein Branch, und solange nichts läuft, steht kein Programm da. Für einen fehlenden Wert gibt es keinen Platzhalter.</p>
 
 <figure class="diagram-fig"><div class="mock">
-<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Fokussierter Bereich</span><span class="prompt">❯</span> claude<br><span class="dim">Die Leiste unten handelt von diesem Bereich.</span></div>
-<div class="mock-pane"><span class="lbl">Ein weiterer Bereich</span><span class="prompt">❯</span> <span class="dim">Klicken Sie hier, und die Leiste handelt von diesem.</span></div></div>
-<div class="mock-status"><span class="dim">NyX</span><span class="mock-chip on">main ±3</span><span><span class="dot amber"></span>claude</span><span>2 panes</span><span>Opus · ctx 8%</span><span class="mock-grow"></span><span class="dim">77×42</span><span class="dim">1,51 ms</span><span>Sprache EN</span></div>
-</div><figcaption>Ein Schema der Bar. Von links: der Zweig mit drei geänderten Dateien, das laufende Programm, die Anzahl der Fenster und was Claude Code meldet. Am rechten Ende befinden sich die Anzeigen und die Sprachtaste.</figcaption></figure>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Aktiver Bereich</span><span class="prompt">❯</span> claude<br><span class="dim">Die Leiste unten beschreibt diesen Bereich.</span></div>
+<div class="mock-pane"><span class="lbl">Ein anderer Bereich</span><span class="prompt">❯</span> <span class="dim">Klicken Sie hier, und die Leiste beschreibt diesen.</span></div></div>
+<div class="mock-status"><span class="dim">NyX</span><span class="prompt">main ±3</span><span><span class="dot amber"></span>claude</span><span>2 panes</span><span>Opus · ctx 8%</span><span class="mock-grow"></span><span class="dim">77×42</span><span class="dim">1.51 ms</span><span>Voice EN</span></div>
+</div><figcaption>Die Leiste, schematisch dargestellt. Von links: der Branch mit drei geänderten Dateien, das laufende Programm, die Anzahl der Bereiche und die Angaben von Claude Code. Am rechten Ende stehen die Messwerte und die Schaltfläche für die Spracheingabe.</figcaption></figure>
 
-<p>Die Teile kommen von drei Orten und stehen in dieser Reihenfolge:</p>
+<p>Die Angaben haben drei Quellen: NyX selbst, die Programme in dem Bereich und, am rechten Ende, einige Messwerte.</p>
 <div class="cards">
-<div class="card mint"><p class="card-title">Was NyX sieht</p><p>Der Git-Zweig, die Anzahl der geänderten Dateien, das laufende Programm, wie der letzte Befehl endete und wie lange er gedauert hat und wie viele Bereiche es gibt.</p></div>
-<div class="card violet"><p class="card-title">Welche Programme melden</p><p>Segmente, die Claude Code, Codex oder ein Skript von Ihnen für diesen Bereich festgelegt hat.</p></div>
-<div class="card grey"><p class="card-title">Am rechten Ende</p><p>Die Größe des Bereichs in Spalten und Zeilen, die Zeit, die NyX für einen Frame benötigte, und die Sprache der Spracheingabe.</p></div>
+<div class="card mint"><p class="card-title">Was NyX sieht</p><p>Den Git-Branch, die Zahl der geänderten Dateien, das laufende Programm, den Ausgang und die Dauer des letzten Befehls und die Anzahl der Bereiche.</p></div>
+<div class="card violet"><p class="card-title">Was Programme melden</p><p>Segmente, die Claude Code, Codex oder ein Skript von Ihnen für diesen Bereich gesetzt hat.</p></div>
+<div class="card grey"><p class="card-title">Am rechten Ende</p><p>Die Größe des Bereichs in Spalten und Zeilen, die Zeit, die NyX für ein Bild brauchte, und die Sprache der Spracheingabe.</p></div>
 </div>
 
-<p>NyX schaut sich den Zweig und das Programm an, wenn der Bereich etwas druckt, und zwar höchstens einmal pro Sekunde. Wenn im Bereich nichts passiert, funktioniert die Leiste auch nicht.</p>
-<p>Das Ergebnis des letzten Befehls, z. B. <span class="ui">✓ 1.2s</span> oder <span class="ui">✗ 127 · 3m 05s</span>, benötigt ein wenig Hilfe von Ihrer Shell, da nur die Shell weiß, wo ein Befehl beginnt und endet. Der Befehl <code>nyx setup zsh</code> fügt das zu Ihrem <code>~/.zshrc</code> hinzu. Außerdem bleibt Ihre Eingabeaufforderung vollständig, wenn ein Bereich seine Breite ändert.</p>
-<p>Die Schaltfläche ganz rechts, zum Beispiel <span class="ui">Voice EN</span>, zeigt die Sprache an, die die Spracheingabe erwartet, und ein Klick darauf wählt eine andere aus. Während die Stimme eingeschaltet ist, zeigt die Leiste auch an, dass NyX zuhört und was es bisher gehört hat. <a class="xref" href="#ch13">Kapitel 13</a> erklärt die Stimme.</p>
-<aside class="note"><p class="callout-title">Hinweis</p><p>Um geänderte Dateien zu zählen, muss NyX Git ausführen, und es kann ein Repository eingerichtet werden, damit dieses ein eigenes Programm startet. In einem solchen Repository zeigt NyX nur den Zweig an, sodass ein Ordner, den Sie lediglich eingeben, nichts auf Ihrem Mac ausführen kann.</p></aside>
+<p>NyX sieht nach Branch und Programm, wenn der Bereich etwas ausgibt, und höchstens einmal pro Sekunde. Geschieht im Bereich nichts, arbeitet auch die Leiste nicht.</p>
+<p>Für das Ergebnis des letzten Befehls, zum Beispiel <span class="ui">✓ 1.2s</span> oder <span class="ui">✗ 127 · 3m 05s</span>, braucht NyX die Hilfe Ihrer Shell. Sie muss markieren, wo ein Befehl beginnt und endet. Der Befehl <code>nyx setup zsh</code> trägt das in Ihre <code>~/.zshrc</code> ein. Außerdem bleibt Ihr Prompt dadurch heil, wenn sich die Breite eines Bereichs ändert.</p>
+<p>Die Schaltfläche ganz rechts, zum Beispiel <span class="ui">Voice EN</span>, zeigt, welche Sprache die Spracheingabe erwartet, und ein Klick darauf wählt eine andere. Solange die Spracheingabe eingeschaltet ist, zeigt die Leiste auch, dass NyX zuhört und was es bisher verstanden hat. <a class="xref" href="#ch13">Kapitel 13</a> erklärt die Spracheingabe.</p>
 
-<h3>Anzeigen und ein schmales Fenster</h3>
-<p>Wenn ein Programm einen Prozentsatz meldet, zeichnet NyX ihn als Maß: einen Namen, einen kleinen Balken, der sich füllt, und den Wert. Ab 75 % wird die Anzeige orange, sodass Sie eine Grenze bemerken, bevor Sie sie erreichen.</p>
-<p>In einem schmalen Fenster gibt der Balken stufenweise nach. Die Messgeräte verlieren zunächst ihre Balken und behalten ihre Zahlen. Dann werden lange Texte geschnitten. Am Ende bleiben der Zweig, die Namen der Segmente und deren Prozentsätze übrig.</p>
+<aside class="note"><p class="callout-title">Hinweis</p><p>Um geänderte Dateien zu zählen, muss NyX Git ausführen, und ein Repository kann so eingerichtet sein, dass dabei ein eigenes Programm startet. In einem solchen Repository zeigt NyX nur den Branch. So kann ein Ordner, den Sie nur betreten, auf Ihrem Mac nichts ausführen.</p></aside>
 
-<h2>Claude Code und Codex in der Bar</h2>
-<p>Kodierungsagenten haben Grenzen, die man bei der Arbeit leicht vergisst: wie ausführlich das Gespräch ist, was die Sitzung gekostet hat, wie viel von Ihrem Taschengeld verwendet wird. NyX kann diese neben Ihrer Filiale anzeigen. Es braucht einmal einen Befehl:</p>
-<pre>nyx setup              <span class="c"># Claude Code and Codex in the status bar</span>
-nyx setup --dry-run    <span class="c"># only show what would change</span>
-nyx setup --remove     <span class="c"># undo it</span></pre>
-<p>Für Claude Code umfasst das Segment das Modell, die Verwendung seines Kontexts, die Kosten der Sitzung und für Abonnenten, wie viel vom 5-Stunden- und 7-Tage-Limit genutzt wird. Für Codex gibt es das Modell, den Kontext und die Grenzen. Das Segment wird entfernt, wenn die Sitzung endet.</p>
+<h3>Balkenanzeigen und schmale Fenster</h3>
+<p>Meldet ein Programm einen Prozentwert, zeichnet NyX ihn als Balkenanzeige: ein Name, ein kleiner Balken, der sich füllt, und der Wert. Ab 75&nbsp;% wird sie orange, damit Sie ein Limit bemerken, bevor Sie es erreichen.</p>
+<p>In einem schmalen Fenster schrumpft die Leiste schrittweise. Zuerst verlieren die Anzeigen ihre Balken und behalten ihre Zahlen. Dann werden lange Texte gekürzt. Am Ende bleiben der Branch, die Namen der Segmente und ihre Prozentwerte.</p>
+
+<h2>Claude Code und Codex in der Leiste</h2>
+<p>Während ein Coding-Agent arbeitet, möchten Sie vielleicht wissen, wie voll sein Kontext ist, was die Sitzung gekostet hat und wie viel von Ihrem Limit verbraucht ist. NyX kann das neben Ihrem Branch anzeigen. Ein Befehl richtet es ein:</p>
+<pre>nyx setup              <span class="c"># Claude Code und Codex in der Statusleiste</span>
+nyx setup --dry-run    <span class="c"># nur zeigen, was sich ändern würde</span>
+nyx setup --remove     <span class="c"># rückgängig machen</span></pre>
+<p>Bei Claude Code zeigt das Segment das Modell, die Auslastung des Kontexts, die Kosten der Sitzung und, für Abonnenten, wie viel vom 5-Stunden- und vom 7-Tage-Limit verbraucht ist. Bei Codex zeigt es das Modell, den Kontext und die Limits. Endet die Sitzung, wird das Segment entfernt.</p>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>Der Agent</b>Claude Code oder Codex kennt sein Modell, seinen Kontext und seine Grenzen.</li>
-<li><span class="step">2</span><b>Ein kleines Skript</b>Der Agent führt es aus. Es greift die Zahlen auf.</li>
-<li><span class="step">3</span><b>NyX</b>Das Skript übergibt sie für diesen Bereich an die App.</li>
-<li><span class="step">4</span><b>Die Leiste</b>Zeigt sie an, während dieser Bereich die Tasten enthält.</li>
+<li><span class="step">1</span><b>Der Agent</b>Claude Code oder Codex kennt sein Modell, seinen Kontext und seine Limits.</li>
+<li><span class="step">2</span><b>Ein kleines Skript</b>Der Agent führt es aus. Es sucht die Zahlen heraus.</li>
+<li><span class="step">3</span><b>NyX</b>Das Skript übergibt sie der App für diesen Bereich.</li>
+<li><span class="step">4</span><b>Die Leiste</b>Zeigt sie, solange dieser Bereich aktiv ist.</li>
 </ol></div>
-<figcaption>Wie eine Figur von einem Agenten in die Bar gelangt. NyX verlangt vom Agenten nichts; Der Agent meldet sich selbst.</figcaption></figure>
+<figcaption>Wie eine Zahl vom Agenten in die Leiste gelangt. Jede Meldung geht vom Agenten aus; NyX zeigt nur, was es erhält.</figcaption></figure>
 
-<p>Die Skripte sind Teil von NyX. <code>nyx setup</code> platziert sie in <code>~/.config/nyx/scripts</code> und fügt ein paar Einträge zu den Einstellungen von Claude Code und Codex hinzu, damit diese sie ausführen. Ansonsten wird in diesen Dateien nichts geändert. Bevor es in eine Datei schreibt, legt das Setup eine Kopie der alten Datei daneben. Wenn Sie in Claude Code bereits eine eigene Statuszeile haben, wird diese beibehalten, sofern Sie nichts anderes angeben. Ein Agent, den Sie nicht haben, wird übersprungen.</p>
-<blockquote class="principle"><p>Setup kann sicher erneut ausgeführt werden: Was bereits vorhanden ist, bleibt unverändert.</p><footer>NyX-Dokumentation, <cite>Status bar</cite></footer></blockquote>
-<p>Führen Sie es erneut aus, nachdem Sie NyX aktualisiert haben, damit auch die Skripte auf dem neuesten Stand sind.</p>
-<aside class="tip"><p class="callout-title">Wenn nichts erscheint</p><p>Die Skripte benötigen das Programm <code>jq</code>; Das Setup warnt Sie, wenn es fehlt. Codex führt sie nur aus, wenn die Hooks-Funktion aktiviert ist, was <code>codex features list</code> zeigt.</p></aside>
+<p>Die Skripte gehören zu NyX. <code>nyx setup</code> legt sie in <code>~/.config/nyx/scripts</code> ab und fügt den Einstellungen von Claude Code und Codex einige Einträge hinzu, damit die beiden sie ausführen. Sonst wird in diesen Dateien nichts geändert. Bevor die Einrichtung in eine Datei schreibt, legt sie eine Kopie der alten daneben. Haben Sie in Claude Code bereits eine eigene Statuszeile, bleibt sie erhalten, sofern Sie nichts anderes angeben. Ein Agent, den Sie nicht haben, wird übersprungen.</p>
+<blockquote class="principle"><p>Die Einrichtung lässt sich gefahrlos wiederholen: Was bereits vorhanden ist, bleibt, wie es ist.</p><footer>NyX-Dokumentation, <cite>Status bar</cite></footer></blockquote>
+<p>Wiederholen Sie sie nach jeder Aktualisierung von NyX, damit auch die Skripte auf dem neuesten Stand sind.</p>
+<aside class="tip"><p class="callout-title">Wenn nichts erscheint</p><p>Die Skripte brauchen das Programm <code>jq</code>; die Einrichtung warnt Sie, wenn es fehlt. Codex führt sie nur aus, wenn seine Hooks-Funktion eingeschaltet ist. Ob sie es ist, zeigt <code>codex features list</code>.</p></aside>
 
 <h2>Ein eigenes Segment</h2>
-<p>Jedes Skript kann einen kurzen Text in die Leiste einfügen. Dies ist nützlich für etwas, das eine Weile dauert und das Sie nicht weiter beobachten möchten, beispielsweise einen Build. Geben Sie dem Segment einen Namen und einen Text. Der Name allein verdeutlicht es schon wieder.</p>
-<pre>nyx segment build 'build · tests 40%'   <span class="c"># show it</span>
-nyx segment build                       <span class="c"># take it away</span></pre>
-<p>Ein Segment gehört zu dem Bereich, in dem es festgelegt wurde. Sie sehen es, während dieser Bereich Ihre Schlüssel enthält, und es ist verschwunden, wenn der Bereich geschlossen wird. Wenn Ihre Shell mit <code>nyx setup zsh</code> eingerichtet ist, wird ein Segment, das während der Ausführung eines Befehls festgelegt wird, auch dann gelöscht, wenn dieser Befehl endet, sodass alte Neuigkeiten nicht zurückbleiben. Ein Prozentsatz im Text, geschrieben als <code>tests 40%</code> nach <code>·</code>, wird zu einem Maß. Außerhalb von NyX führt der Befehl nichts aus, sodass ein Skript, das ihn verwendet, überall funktioniert.</p>
+<p>Jedes Skript kann einen kurzen Text in die Leiste setzen. Ein langer Build kann zum Beispiel melden, wie weit er ist, während Sie etwas anderes lesen. Geben Sie dem Segment einen Namen und einen Text. Der Name allein entfernt es wieder.</p>
+<pre>nyx segment build 'build · tests 40%'   <span class="c"># anzeigen</span>
+nyx segment build                       <span class="c"># wieder entfernen</span></pre>
+<p>Ein Segment gehört zu dem Bereich, in dem es gesetzt wurde. Sie sehen es, solange dieser Bereich aktiv ist, und es verschwindet, wenn er sich schließt. Ist Ihre Shell mit <code>nyx setup zsh</code> eingerichtet, verschwindet ein Segment, das während eines Befehls gesetzt wurde, auch mit dem Ende dieses Befehls; so bleibt keine veraltete Meldung stehen. Der Teil <code>tests 40%</code> wird zu einer Balkenanzeige, wie jeder Teil mit einem Prozentwert. Außerhalb von NyX tut der Befehl nichts. Ein Skript, das ihn verwendet, funktioniert deshalb überall.</p>
 
-<h2>Eine Eingabeaufforderung zum Abgleichen</h2>
-<p>Die <span class="term">Eingabeaufforderung</span> ist die Zeile, in der Sie etwas eingeben. Es sieht vielleicht wie ein Teil von NyX aus, ist es aber nicht:</p>
-<blockquote><p>NyX zeichnet die Eingabeaufforderung Ihrer Shell nicht, sondern die Shell.</p><footer>NyX-Dokumentation, <cite>Prompt</cite></footer></blockquote>
-<p>Wenn Sie eine in den Farben der Statusleiste wünschen, enthält NyX eine Konfiguration für <b>Starship</b>, ein kostenloses Programm, das Eingabeaufforderungen für jede Shell zeichnet.</p>
+<h2>Ein passender Prompt</h2>
+<p>Der <span class="term">Prompt</span> ist die Zeile, in der Sie tippen. Er sieht vielleicht aus wie ein Teil von NyX, ist es aber nicht:</p>
+<blockquote><p>NyX zeichnet den Prompt Ihrer Shell nicht: Das tut die Shell.</p><footer>NyX-Dokumentation, <cite>Prompt</cite></footer></blockquote>
+<p>Möchten Sie einen in den Farben der Statusleiste, bringt NyX eine Konfiguration für <b>Starship</b> mit, ein Programm, das den Prompt für Ihre Shell zeichnet.</p>
 
 <figure class="diagram-fig"><div class="mock">
-<div class="mock-body"><div class="mock-pane"><span class="mock-chip">NyX</span> <span class="mock-chip on">…/shop</span> <span class="mock-chip">main</span> <span class="mock-chip">✘ 1</span><br><br><span class="prompt">❯</span> Frachttest</div></div>
-</div><figcaption>Ein Schema der passenden Eingabeaufforderung. Die erste Zeile enthält den Ordner, den Zweig und, nach einem fehlgeschlagenen Befehl, seinen Exit-Code; die Zeit steht am rechten Rand. Sie geben in die zweite Zeile ein.</figcaption></figure>
+<div class="mock-body"><div class="mock-pane"><span class="prompt">❯</span> cat notes.txt<br><span class="dim">cat: notes.txt: No such file or directory</span><br><br><span class="mock-chip">NyX</span> <span class="mock-chip on">…/shop</span> <span class="mock-chip">main</span> <span class="mock-chip">✘ 1</span><br><br><span class="prompt">❯</span></div></div>
+</div><figcaption>Der passende Prompt, schematisch dargestellt. In der ersten Zeile stehen der Ordner, der Branch und, nach einem fehlgeschlagenen Befehl, dessen Exit-Code; die Uhrzeit steht am rechten Rand. Sie tippen in der zweiten Zeile.</figcaption></figure>
 
-<p>Es braucht zwei Dinge: Starship selbst und eine <span class="term">Nerd-Schriftart</span>, eine Schriftart mit zusätzlichen Symbolen, die als Schriftart von NyX festgelegt ist. Dann kopieren Sie eine Datei an ihren Platz und starten Starship von Ihrer Shell aus. Die Seite <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/prompt.md"><code>docs/prompt.md</code></a> gibt die genauen Zeilen an und zeigt auch, wie man diese Eingabeaufforderung nur in NyX verwendet und eine andere an anderer Stelle behält.</p>
+<p>Sie brauchen dafür zweierlei: Starship selbst und einen <span class="term">Nerd Font</span>, eine Schrift mit zusätzlichen Symbolen, die Sie als Schrift von NyX einstellen. Dann kopieren Sie eine Datei an ihren Platz und starten Starship aus Ihrer Shell. Die Seite <code>docs/prompt.md</code> nennt die genauen Zeilen und zeigt auch, wie Sie diesen Prompt nur in NyX verwenden und anderswo einen anderen behalten.</p>
 
 <p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/prompt.md"><code>docs/prompt.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a></p>
 </section>

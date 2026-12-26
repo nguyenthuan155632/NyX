@@ -1,78 +1,79 @@
 <section class="chapter">
 <h1>Escritura por voz</h1>
-<p class="lede">Mantén presionada una tecla, di lo que quieras, suéltala: tus palabras se escriben cuando se te indique. Este capítulo explica cómo lo hacen, por qué NyX nunca los envía y cuánto escucha y cuesta el servicio de voz.</p>
+<p class="lede">Mantén pulsada una tecla, di lo que quieres y suéltala: tus palabras se escriben en el prompt. Este capítulo explica qué camino siguen, por qué NyX nunca las envía por ti, y qué oye y cuánto cuesta el servicio de voz.</p>
 
 <div class="glance"><p class="glance-title">En este capítulo</p>
-<ul><li>Qué sucede entre tu voz y el mensaje</li><li>Mantener presionada una tecla o mantener las manos libres</li><li>Adónde van y dónde no van las palabras</li><li>Las pocas palabras que actúan en lugar de escribirse</li><li>El idioma, la clave que necesitas y lo que sale de tu Mac</li></ul></div>
+<ul><li>Qué ocurre entre tu voz y el prompt</li><li>Mantener pulsada una tecla o tener las manos libres</li><li>Adónde van las palabras y adónde no</li><li>Las pocas palabras que actúan en lugar de escribirse</li><li>El idioma, la clave que necesitas y lo que sale de tu Mac</li></ul></div>
 
-<h2>De tu voz al mensaje</h2>
-<p>La escritura por voz es otra forma de completar la línea que de otro modo escribirías. Funciona en un símbolo del shell y en programas que se ejecutan en la terminal, como Claude Code y Codex, donde una solicitud suele ser una frase larga. Las palabras llegan al terminal como lo haría una pasta, por lo que el programa no necesita saber nada sobre voz.</p>
-<p>NyX no convierte la voz en texto. Mientras la voz está activada, el sonido de tu micrófono pasa a un servicio de Internet, ElevenLabs, y el texto regresa. NyX escribe ese texto por usted. Debido a que el servicio comprende mejor una oración cuanto más se dice, puede cambiar de opinión acerca de una palabra. NyX luego borra esa palabra y escribe la mejor. Esto continúa hasta que sueltas la llave.</p>
+<h2>De tu voz al prompt</h2>
+<p>La escritura por voz es otra forma de rellenar la línea que, de otro modo, teclearías. Funciona en el prompt de un shell y en los programas que se ejecutan en la terminal, como Claude Code y Codex, donde una petición suele ser una frase larga. Las palabras llegan ahí como si las hubieras pegado.</p>
+<p>NyX no convierte la voz en texto por sí mismo. Mientras la voz está activada, el sonido de tu micrófono va a un servicio de internet, ElevenLabs, y vuelve en forma de texto. NyX escribe ese texto mientras todavía hablas. Puede que, un momento después, el servicio entienda una palabra de otra manera. Entonces NyX la borra y escribe la nueva, hasta que termina ese fragmento.</p>
 
 <figure class="diagram-fig"><div class="diagram">
 <ol class="flow">
-<li><span class="step">1</span><b>Tú hablas</b>El micrófono está abierto solo mientras la voz está activada.</li>
-<li><span class="step">2</span><b>El sonido se convierte en texto</b>ElevenLabs escucha el sonido y envía palabras.</li>
-<li><span class="step">3</span><b>Tipos NyX</b>Las palabras aparecen en el mensaje y aún pueden cambiar.</li>
-<li><span class="step">4</span><b>Envías</b>Lee la línea, luego di "enviar" o presiona Intro.</li>
+<li><span class="step">1</span><b>Tú hablas</b>El micrófono solo está abierto mientras la voz está activada.</li>
+<li><span class="step">2</span><b>El sonido se hace texto</b>ElevenLabs oye el sonido y devuelve palabras.</li>
+<li><span class="step">3</span><b>NyX escribe</b>Las palabras aparecen en el prompt y todavía pueden cambiar.</li>
+<li><span class="step">4</span><b>Tú envías</b>Lee la línea y di «send» o pulsa Retorno.</li>
 </ol></div>
-<figcaption>La forma de una oración hablada. El último paso siempre es tuyo.</figcaption></figure>
+<figcaption>El camino de una frase hablada. El último paso siempre es tuyo.</figcaption></figure>
 
-<p>La barra de estado al pie de la ventana le indica qué está haciendo la voz. <span class="ui">Voice…</span> significa que está comenzando, o que las últimas palabras aún están en camino. <span class="ui">● Listening</span> significa que te escucha. Cuando la voz se detiene por sí sola, el motivo permanece ahí durante seis segundos, como que falta una clave o no hay conexión.</p>
+<p>La barra de estado, al pie de la ventana, te dice qué está haciendo la voz. <span class="ui">Voice…</span> significa que se está iniciando o que las últimas palabras aún están en camino. <span class="ui">● Listening</span> (escuchando) significa que te oye. Cuando la voz se detiene por sí sola, el motivo aparece ahí durante seis segundos, por ejemplo que falta la clave o que no hay conexión.</p>
 
 <figure class="diagram-fig"><div class="mock">
 <div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span></div>
-<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Código Claude</span><span class="dim">¿Qué te gustaría hacer?</span><br><br><span class="prompt">❯</span> add a test for the empty cart and run it</div>
-<div class="mock-pane"><span class="lbl">Shell</span><span class="prompt">❯</span><br><span class="dim">Este panel no tiene las claves, por lo que no obtiene nada.</span></div></div>
-<div class="mock-status"><span>main</span><span class="prompt">● Listening</span><span class="mock-grow"></span><span>Voz EN</span></div>
-</div><figcaption>Un dibujo de la ventana mientras hablas. Las palabras aparecen en el panel que tiene las claves. La barra de estado muestra que NyX está escuchando y, en su extremo derecho, el idioma que espera.</figcaption></figure>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Claude Code</span><span class="dim">un agente, listo para una petición</span><br><br><span class="prompt">❯</span> add a test for the empty cart and run it</div>
+<div class="mock-pane"><span class="lbl">Shell</span><span class="prompt">❯</span><br><span class="dim">Este panel no está activo, así que no recibe nada.</span></div></div>
+<div class="mock-status"><span>main</span><span class="prompt">● Listening</span><span class="mock-grow"></span><span>Voice EN</span></div>
+</div><figcaption>Un dibujo de la ventana mientras hablas, en este caso en inglés. Las palabras aparecen en el panel activo. La barra de estado muestra que NyX está escuchando y, en su extremo derecho, el idioma que espera.</figcaption></figure>
 
-<h2>Dos formas de hablar</h2>
+<h2>Dos maneras de hablar</h2>
+<p>Tú decides cuándo empieza la voz y cuándo termina un fragmento. Hay dos maneras de hacerlo.</p>
 <div class="cards">
-<div class="card mint"><p class="card-title">Mantenga presionado para hablar</p><p>Mantenga presionado <kbd>Fn</kbd> (la tecla 🌐), hable y suéltese. Dejar ir termina la pieza.</p><p>Para una orden o una solicitud.</p></div>
-<div class="card violet"><p class="card-title">Manos libres</p><p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> activa y desactiva la voz. Una breve pausa en su discurso finaliza cada pieza.</p><p>Para hablar más.</p></div>
+<div class="card mint"><p class="card-title">Mantener pulsado</p><p>Mantén pulsada solo la tecla <kbd>Fn</kbd> (la tecla 🌐), habla y suéltala. Al soltarla termina el fragmento.</p><p>Si entretanto la ventana de NyX pierde el foco del teclado, cuenta como soltarla.</p></div>
+<div class="card violet"><p class="card-title">Manos libres</p><p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> activa la voz y, más tarde, la desactiva. Una breve pausa al hablar termina cada fragmento.</p><p>La duración de esa pausa se puede ajustar en el archivo de configuración.</p></div>
 </div>
-<p>La voz comienza una vez que <kbd>Fn</kbd> ha estado solo durante un cuarto de segundo. Espere <span class="ui">● Listening</span> antes de su primera palabra. Si presionas otra tecla junto con <kbd>Fn</kbd>, como una flecha, hace lo que siempre hizo y no se escribe nada por voz.</p>
-<p>Después de soltarte, las últimas palabras tardan un momento en llegar. No es necesario esperarlos. Mantenga presionada la tecla nuevamente y la voz escuchará de inmediato. Las piezas se escriben en el orden en que las dijiste.</p>
-<aside class="tip"><p class="callout-title">Consejo</p><p>macOS tiene una acción propia para la tecla 🌐, como cambiar la fuente de entrada, y NyX no puede retenerla. Abra Configuración del sistema, elija Teclado y configure "Presione la tecla 🌐 para" en "No hacer nada". En un teclado sin esta tecla, utiliza voz manos libres.</p></aside>
+<p>La voz se inicia cuando <kbd>Fn</kbd> lleva pulsada, ella sola, un cuarto de segundo. Espera a ver <span class="ui">● Listening</span> antes de decir la primera palabra. Si pulsas otra tecla junto con <kbd>Fn</kbd>, por ejemplo una flecha, hace lo que ha hecho siempre y no se escribe nada por voz.</p>
+<p>Después de soltar la tecla, las últimas palabras tardan un momento en llegar. No hace falta que las esperes. Mantenla pulsada de nuevo y la voz escuchará al instante. Los fragmentos se escriben en el orden en que los has dicho.</p>
+<aside class="tip"><p class="callout-title">Consejo</p><p>macOS tiene una acción propia para la tecla 🌐, como cambiar el teclado de entrada, y NyX no puede impedirla. Abre Ajustes del Sistema, elige Teclado y, en la opción que decide qué hace la tecla 🌐 al pulsarla, selecciona «No hacer nada» (en inglés, «Do Nothing»). Si tu teclado no tiene esta tecla, usa la voz en modo manos libres.</p></aside>
 
 <h2>Adónde van las palabras</h2>
-<p>Tus palabras van a lo que tenga las llaves cuando llegan, no al lugar donde activaste la voz. Si haces clic en otro panel mientras hablas, las siguientes palabras se escriben allí.</p>
+<p>Tus palabras van a lo que tenga el foco del teclado cuando llegan, no al lugar donde activaste la voz. Si haces clic en otro panel mientras hablas, las siguientes palabras se escriben allí.</p>
 
 <div class="cards">
-<div class="card mint"><p class="card-title">Un terminal</p><p>Escrito en el indicador o en el programa que se ejecuta allí, con un espacio después de cada pieza.</p></div>
-<div class="card violet"><p class="card-title">Un campo de NyX</p><p>Añadido a su texto: el buscador de archivos, una búsqueda, el nombre de una pestaña. El borrador de Pilot también requiere palabras (<a class="xref" href="#ch12">Capítulo 12</a>).</p></div>
-<div class="card grey"><p class="card-title">En ninguna parte</p><p>Una página web, una vista previa o una lista no aceptan palabras habladas, ni tampoco ninguna otra aplicación. Se eliminan y la barra de estado lo indica.</p></div>
+<div class="card mint"><p class="card-title">Una terminal</p><p>Se escriben en el prompt, o en el programa que se ejecuta ahí, con un espacio después de cada fragmento.</p></div>
+<div class="card violet"><p class="card-title">Un campo de NyX</p><p>Se añaden a su texto: el buscador de archivos, una búsqueda, el nombre de una pestaña. El borrador de Pilot también las acepta (<a class="xref" href="#ch12">capítulo 12</a>).</p></div>
+<div class="card grey"><p class="card-title">Ningún sitio</p><p>Una página web, una vista previa o una lista no aceptan palabras habladas, y otra app tampoco. Se descartan, y la barra de estado lo dice.</p></div>
 </div>
 
 <h2>Palabras que actúan</h2>
-<p>Algunas palabras hacen algo en lugar de escribirse. NyX los toma como comandos solo cuando los dices solo: al presionar una tecla o con una pausa antes y después. Dentro de una oración más larga hay palabras como cualquier otra, por lo que "enviar el informe a Ada" se escribe tal como lo dijiste.</p>
+<p>Unas pocas palabras hacen algo en lugar de escribirse. NyX solo las toma como comandos cuando las dices solas: en una misma pulsación de la tecla, o con una pausa antes y otra después. Dentro de una frase más larga son palabras como las demás, así que «send the report to Ada» (envía el informe a Ada) se escribe tal como lo has dicho.</p>
 
-<table><thead><tr><th>Dicho solo</th><th>Qué pasa</th></tr></thead><tbody>
-<tr><td>“enviar”, o “gửi” en vietnamita</td><td>Se presiona Intro y la línea va al shell o al agente</td></tr>
-<tr><td>“clear”, o “xoá”</td><td>La línea se borra y puedes empezar de nuevo</td></tr>
-<tr><td>“deja de escuchar” o “tắt mic”</td><td>La voz está apagada</td></tr>
+<table><thead><tr><th>Dicho solo</th><th>Qué ocurre</th></tr></thead><tbody>
+<tr><td>«send» (en inglés, «enviar»), o «gửi» en vietnamita</td><td>Se pulsa Retorno, y la línea va al shell o al agente</td></tr>
+<tr><td>«clear» (borrar), o «xoá»</td><td>Se borra la línea, y puedes empezar de nuevo</td></tr>
+<tr><td>«stop listening» (dejar de escuchar), o «tắt mic»</td><td>Se desactiva la voz</td></tr>
 </tbody></table>
 
-<p>Un comando en un shell puede eliminar un archivo y una solicitud a un agente puede iniciar una hora de trabajo. Un servicio que escucha que usted puede escuchar mal una palabra. Así una frase nunca se envía porque ha finalizado.</p>
+<p>Un servicio que te oye puede entender mal una palabra, y un comando que ya se ha ejecutado no se puede retirar. Por eso NyX escribe la frase y después espera, por larga que sea la pausa.</p>
 
-<blockquote class="principle"><p>La voz nunca presiona Retorno por sí sola: lee lo que escribió, luego di “enviar” o presiona ↩.</p><footer>Documentación de NyX, <cite>Voice typing</cite></footer></blockquote>
+<blockquote class="principle"><p>La voz nunca pulsa Retorno por sí sola.</p><footer>Documentación de NyX, <cite>Voice typing</cite></footer></blockquote>
 
-<p>“Enviar” y “borrar” pertenecen al panel donde los indicó. Si otro panel tiene las claves cuando llega la palabra, o si tomó más de cinco segundos, NyX descarta el comando y se lo indica en la barra de estado.</p>
+<p>«Send» y «clear» pertenecen al panel al que se los has dicho. Si cuando llega la palabra hay otro panel activo, o si ha tardado más de cinco segundos, NyX descarta el comando y te lo dice en la barra de estado.</p>
 
 <div class="example"><p class="example-title">Pruébalo</p>
-<ol class="steps"><li>Haga clic en un panel de terminal para que tenga las claves.</li><li>Mantenga presionado <kbd>Fn</kbd> y espere <span class="ui">● Listening</span>. La primera vez, macOS pide el micrófono y eso finaliza la espera. Permítelo y luego mantén presionado <kbd>Fn</kbd> nuevamente.</li><li>Di algunas palabras, como “estado de git”, y suéltalo.</li><li>Lee la línea. Si es incorrecto, mantenga presionado <kbd>Fn</kbd> y diga "borrar".</li><li>Si es correcto, mantenga presionado <kbd>Fn</kbd> y diga "enviar".</li></ol></div>
+<ol class="steps"><li>Haz clic en un panel de terminal para que sea el panel activo.</li><li>Mantén pulsada <kbd>Fn</kbd> y espera a ver <span class="ui">● Listening</span>. La primera vez, macOS pide permiso para el micrófono, y eso interrumpe la pulsación. Acéptalo y mantén pulsada <kbd>Fn</kbd> de nuevo.</li><li>Di unas palabras, por ejemplo «git status», y suelta la tecla.</li><li>Lee la línea. Si no es correcta, mantén pulsada <kbd>Fn</kbd> y di «clear».</li><li>Si es correcta, mantén pulsada <kbd>Fn</kbd> y di «send».</li></ol></div>
 
-<h2>El idioma que hablas</h2>
-<p>El botón en el extremo derecho de la barra de estado, como <span class="ui">Voice EN</span>, muestra el idioma que espera la voz. Haz clic en él para elegir otro. Con <span class="ui">Auto</span> el servicio descubre el idioma a partir de lo que dices. De lo contrario, nombre uno de diez: Tiếng Việt, English, 日本語, 中文, 한국어, Français, Deutsch, Español, Português o Русский. Ponerle nombre ayuda con frases cortas, donde hay poco por donde pasar. NyX recuerda tu elección.</p>
+<h2>El idioma en el que hablas</h2>
+<p>El botón del extremo derecho de la barra de estado, por ejemplo <span class="ui">Voice EN</span>, muestra el idioma que espera la voz. Haz clic en él para elegir otro. Con <span class="ui">Auto</span>, el servicio deduce el idioma de lo que dices. Si no, indicas uno de diez: Tiếng Việt, English, 日本語, 中文, 한국어, Français, Deutsch, Español, Português o Русский. Indicarlo ayuda con las frases cortas, que dan pocas pistas. NyX recuerda tu elección.</p>
 
 <h2>La clave, el coste y tu privacidad</h2>
-<p>Usas ElevenLabs con una cuenta propia y NyX necesita su clave. La clave debe tener el permiso llamado Speech to Text. Ponlo en el archivo de inicio de tu shell:</p>
+<p>ElevenLabs se usa con una cuenta tuya, y NyX necesita su clave. La clave debe tener el permiso llamado Speech to Text (voz a texto). Ponla en el archivo de inicio de tu shell:</p>
 <pre>export ELEVENLABS_API_KEY="..."</pre>
-<p>NyX le solicita esta clave a su shell la primera vez que activa la voz, por lo que puede tomar un momento. No está escrito en el archivo de configuración de NyX ni en un registro.</p>
-<p>ElevenLabs factura por segundo y el silencio también cuenta. Un micrófono olvidado seguirá costándote dinero. Por esta razón, la voz siempre está apagada cuando se inicia NyX y se apaga sola después de 60 segundos sin palabras. También necesita una conexión de red: sin ella no se puede escribir por voz.</p>
+<p>NyX pide esta clave a tu shell la primera vez que activas la voz, así que puede tardar un momento. NyX no escribe la clave en ningún archivo ni en ningún registro.</p>
+<p>ElevenLabs cobra por segundos, y el silencio también cuenta. Un micrófono olvidado te seguiría costando dinero. Por eso la voz se desactiva sola después de 60 segundos sin palabras. Además, siempre está desactivada cuando se abre NyX. La voz necesita una conexión de red: sin ella no hay escritura por voz.</p>
 
-<aside class="privacy"><p class="callout-title">Qué sale de tu Mac</p><p>Mientras la voz está activada, el sonido de tu micrófono va a ElevenLabs y a ningún otro lugar. Mientras está apagado, NyX no escucha. NyX no guarda ningún registro de lo que usted dijo. Lo que se escribe en un shell queda en el historial de ese shell una vez que lo ejecuta, como ocurre con cualquier cosa que escriba.</p></aside>
+<aside class="privacy"><p class="callout-title">Lo que sale de tu Mac</p><p>Mientras la voz está activada, el sonido de tu micrófono va a ElevenLabs y a ningún otro sitio. Mientras está desactivada, NyX no escucha. NyX no guarda ningún registro de lo que has dicho. Lo que se escribe en un shell queda en el historial de ese shell cuando lo ejecutas, como todo lo que tecleas.</p></aside>
 
 <p class="sources"><b>Fuentes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
 </section>
