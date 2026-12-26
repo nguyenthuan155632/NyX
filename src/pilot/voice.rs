@@ -43,7 +43,7 @@ pub(super) struct Dictation {
 }
 
 /// A session, and what it is saying.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct Said {
     id: u64,
     mode: Mode,

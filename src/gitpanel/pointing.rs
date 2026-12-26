@@ -85,7 +85,7 @@ pub struct At {
 }
 
 /// The diff a screen shows, and where, in pixels of the window.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Shown {
     /// The repository it is in.
     pub root: PathBuf,

@@ -28,13 +28,20 @@ pub struct Found {
 
 /// Text of a terminal that was picked. The mark follows it (see
 /// `nyx_vt::marks`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Anchor {
     pub pane: u64,
     mark: MarkId,
     /// The text it was put on, without blanks and what was concealed: other
     /// text in its place is not the target.
     seen: String,
+}
+
+/// Not the text: that is in no log.
+impl std::fmt::Debug for Anchor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Anchor(pane {}, {} bytes)", self.pane, self.seen.len())
+    }
 }
 
 /// Where a target is now: the cells it is on, `Away` when it is scrolled out

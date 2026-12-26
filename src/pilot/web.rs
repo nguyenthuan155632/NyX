@@ -42,7 +42,7 @@ const STYLES: usize = 12;
 const PAST: usize = 16;
 
 /// Something in a page that was picked.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Anchor {
     pub pane: u64,
     /// Which of the documents of that pane it is in, as NyX counts them, and
@@ -59,6 +59,13 @@ pub struct Anchor {
     origin: String,
     /// How it looks: for telling it from another one.
     pub styles: Vec<(String, String)>,
+}
+
+/// Neither what it is nor of which site: that is in no log.
+impl std::fmt::Debug for Anchor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Anchor(pane {}, {} styles)", self.pane, self.styles.len())
+    }
 }
 
 /// What is asked of the page for a pick.

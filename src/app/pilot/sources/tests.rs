@@ -214,6 +214,9 @@ fn an_unsaved_line_of_the_editor_is_shared_as_the_editor_has_it() {
     let mut pilot = Pilot::new();
     assert_eq!(desk.click(&mut pilot, 0, 10, 1), Picked::At(Slot::A));
     assert_eq!((desk.label(&mut pilot, Slot::A).as_str(), excerpt(&pilot, Slot::A)), ("src/login.rs:1", "use session;"));
+    // A log has neither the text nor the file.
+    let target = pilot.target(Slot::A).unwrap();
+    assert_eq!(format!("{target:?} {:?}", target.source), format!("Target(editor, 12 bytes) Editor(Anchor(pane {}, lines (0, 0)))", desk.ids[0]));
     // Typed, and not saved: another line.
     desk.keys(0, "\x1b[B\x1b[B// lỗi ".as_bytes(), |view| view.unsaved);
     wait(|| text(desk.pane(0)).contains("// lỗi fn login()"));

@@ -11,7 +11,8 @@ use crate::gitpanel::textarea::TextArea;
 use crate::pilot::AgentKind;
 use crate::ui::statusbar::agent_color;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Share {
     pub slot: Slot,
     pub text: String,
@@ -25,7 +26,8 @@ pub struct Share {
 
 /// What stays over the panes until it is closed. The native views are away
 /// while it is there (see `Win::all_covered`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Panel {
     /// All that goes to the agent `to`.
     Review {

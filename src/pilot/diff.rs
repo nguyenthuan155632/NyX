@@ -29,7 +29,7 @@ const LONG: usize = 5_000;
 
 /// Lines of a diff that were picked. They are the same while a diff of the
 /// same has them all: with their numbers, their signs and their text.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Anchor {
     root: PathBuf,
     of: Of,
@@ -41,7 +41,14 @@ pub struct Anchor {
     gone: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// How many lines and no more: neither they nor the file are in a log.
+impl std::fmt::Debug for Anchor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Anchor({} lines)", self.lines.len())
+    }
+}
+
+#[derive(Clone, PartialEq)]
 struct Line {
     side: Side,
     number: u32,
@@ -50,7 +57,6 @@ struct Line {
 }
 
 /// What is under the pointer.
-#[derive(Debug)]
 pub struct Found {
     shown: Rc<Shown>,
     pub anchor: Anchor,

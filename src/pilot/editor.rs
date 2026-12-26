@@ -25,7 +25,7 @@ const TOLD: Duration = Duration::from_millis(20);
 
 /// Lines of an editor that were picked. The editor follows them, and says
 /// where they are, until one of them is changed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Anchor {
     pub pane: u64,
     /// The editor, as it names itself, and its process.
@@ -46,6 +46,13 @@ pub struct Anchor {
     unsaved: bool,
     /// It was seen to be gone, and does not come back.
     gone: bool,
+}
+
+/// Not of which file: that is in no log.
+impl std::fmt::Debug for Anchor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Anchor(pane {}, lines {:?})", self.pane, self.lines)
+    }
 }
 
 /// A process, for telling it from a later one with its number.

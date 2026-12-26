@@ -86,6 +86,13 @@ impl Bench {
     }
 }
 
+/// All that a target has of the page, word for word.
+fn all_of(target: &Target) -> String {
+    let Target { label, excerpt, source, line: _, alone: None, picked: None } = target else { panic!("it was changed") };
+    let Source::Web(Anchor { pane: _, document: _, doc, pin: _, driver: _, what, origin, styles }) = source else { panic!() };
+    format!("{label} {} {doc} {what:?} {origin} {styles:?}", excerpt.text)
+}
+
 fn shared(targets: &[Target]) -> String {
     compose("", Slot::ALL.into_iter().zip(targets)).text().into()
 }
@@ -152,10 +159,17 @@ fn what_a_field_holds_is_in_no_part_of_a_target() {
         // The script says no text then. If it did, it would go no further.
         said["text"] = json!("hunter2");
         let mut target = bench.took(said);
-        assert!(!format!("{target:?}").contains("hunter2"));
+        assert!(!all_of(&target).contains("hunter2"));
         target.rewrite("hunter2");
         assert_eq!(shared(&[target]), format!("Target A · web · textbox “Password” · https://app.example\n[not shared: {says}]"));
     }
+}
+
+#[test]
+fn a_log_of_an_element_has_no_word_of_it() {
+    let target = Bench::new().took(button(1, "Sign in"));
+    assert!(["Sign in", "button", "app.example", "padding"].iter().all(|word| all_of(&target).contains(word)));
+    assert_eq!(format!("{target:?} {:?}", target.source), "Target(web, 7 bytes) Web(Anchor(pane 7, 3 styles))");
 }
 
 #[test]
@@ -166,7 +180,7 @@ fn of_a_private_page_only_that_it_is_one_is_shared() {
     bench.pilot = Pilot::new();
     // Whatever comes from there.
     let target = bench.took(button(1, "My secret"));
-    let all = format!("{target:?}");
+    let all = all_of(&target);
     for word in ["secret", "app.example", "button", "padding"] {
         assert!(!all.contains(word), "{word}: {all}");
     }

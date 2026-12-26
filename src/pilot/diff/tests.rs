@@ -75,6 +75,14 @@ fn is(shown: &Rc<Shown>, target: &Target) -> Look<usize> {
 }
 
 #[test]
+fn a_log_of_lines_has_no_word_of_them() {
+    let target = target(&shown(EDIT, Of::Unstaged, &[]), 3);
+    let size = target.excerpt.text.len();
+    assert!(target.excerpt.text.contains("let four") && target.label.contains("login.rs"));
+    assert_eq!(format!("{target:?} {:?}", target.source), format!("Target(git diff, {size} bytes) Diff(Anchor(1 lines))"));
+}
+
+#[test]
 fn a_line_is_called_by_its_side_and_its_number_there() {
     let s = shown(EDIT, Of::Unstaged, &[]);
     let labels: Vec<String> = [0, 3, 5, 7, 8, 11].map(|row| target(&s, row).label).into();

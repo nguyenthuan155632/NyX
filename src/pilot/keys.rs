@@ -17,7 +17,7 @@ pub enum Keys {
 }
 
 /// A change of the instruction.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Edit {
     Insert(String),
     Left,
@@ -28,6 +28,23 @@ pub enum Edit {
     Delete,
     DeleteToStart,
     SelectAll,
+}
+
+/// Not what is typed: that is in no log.
+impl std::fmt::Debug for Edit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Edit::Insert(text) => return write!(f, "Insert({} bytes)", text.len()),
+            Edit::Left => "Left",
+            Edit::Right => "Right",
+            Edit::Home => "Home",
+            Edit::End => "End",
+            Edit::Backspace => "Backspace",
+            Edit::Delete => "Delete",
+            Edit::DeleteToStart => "DeleteToStart",
+            Edit::SelectAll => "SelectAll",
+        })
+    }
 }
 
 /// What a key does while the instruction has the keys.

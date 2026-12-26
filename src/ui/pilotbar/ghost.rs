@@ -11,7 +11,8 @@ use crate::pilot::AgentKind;
 use crate::ui::statusbar::agent_color;
 
 /// What an agent says at a target that is in view.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Ghost {
     pub slot: Slot,
     pub kind: AgentKind,

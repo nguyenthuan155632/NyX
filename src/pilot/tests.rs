@@ -448,3 +448,23 @@ fn without_pilot_the_mouse_goes_where_it_went() {
         assert_eq!(press(false, Hit::None, None, code, &mut captured), Press::Nowhere);
     }
 }
+
+/// All that is picked, typed and said: how much it is, and not a word of it.
+#[test]
+fn a_log_has_no_word_of_what_is_shared() {
+    let mut term = term(40, 4, 100, "first\r\nthe secret\r\nlast\r\n");
+    let mut pilot = Pilot::new();
+    assert_eq!(pilot.pick(PANE, &mut term, at(1, 0)), Picked::At(Slot::A));
+    let line = pilot.target(Slot::A).unwrap().clone();
+    assert_eq!(format!("{line:?} {:?} {:?}", line.source, line.excerpt), "Target(terminal, 10 bytes) Terminal(Anchor(pane 7, 9 bytes)) Excerpt(10 bytes)");
+    // Nor of what it was before, with the lines around it or changed.
+    let mut wide = line.clone();
+    assert!(turn_around(&mut term, &mut wide) && wide.alone.is_some());
+    let mut changed = line.clone();
+    changed.rewrite("no secret");
+    assert!(changed.picked.is_some());
+    let edit = KeyUse::Edit(Edit::Insert("secret".into()));
+    let words = reply::Words::parse("the secret is here").unwrap();
+    let all = format!("{wide:?} {changed:?} {:?} {edit:?} {words:?}", Picked::Asks(Some(Box::new(line))));
+    assert_eq!(all, "Target(terminal, 21 bytes) Target(terminal, 9 bytes) Asks(Some(Target(terminal, 10 bytes))) Edit(Insert(6 bytes)) Words(18 bytes)");
+}

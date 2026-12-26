@@ -21,7 +21,9 @@ use super::*;
 use crate::pilot::{Mic, Slot};
 
 /// What Pilot shows in a window.
-#[derive(Clone, Debug, Default, PartialEq)]
+// It holds what is typed and picked: the app cannot print it, nor its parts.
+#[derive(Clone, Default, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct PilotView {
     /// The instruction, with what is heard so far of what is being said.
     pub draft: TabEdit,
@@ -54,7 +56,8 @@ pub struct PilotView {
     pub told: Told,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Chip {
     pub label: String,
     /// Lines of its text.

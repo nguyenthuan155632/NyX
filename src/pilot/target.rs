@@ -32,7 +32,7 @@ impl Slot {
 
 /// Exactly what would be shared of a target (see `payload::quoted` for the
 /// most there can be of it).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Excerpt {
     pub text: String,
     /// There was more than is taken of one target.
@@ -41,6 +41,13 @@ pub struct Excerpt {
     pub unseen: usize,
     /// Nothing of it is shared, and `text` is empty.
     pub withheld: Option<Withheld>,
+}
+
+/// How much it is and no more: what was picked is in no log.
+impl std::fmt::Debug for Excerpt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Excerpt({} bytes)", self.text.len())
+    }
 }
 
 /// Why a source gives no text of what was picked. A source decides it before
@@ -171,7 +178,7 @@ const EMPTY: &str = "text removed";
 
 /// Something pinned. The excerpt is as it was when it was picked, whatever
 /// becomes of the text in the pane, until the person changes it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Target {
     /// Its first words, or where it is (see `Source::has_name`).
     pub label: String,
@@ -183,6 +190,13 @@ pub struct Target {
     pub(super) alone: Option<(Excerpt, Source)>,
     /// The person changed what is shared: what it was before, and its label.
     pub(super) picked: Option<(Excerpt, String)>,
+}
+
+/// Not what it is called either: that is its text, or a name from there.
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Target({}, {} bytes)", self.source.kind(), self.excerpt.text.len())
+    }
 }
 
 impl Target {

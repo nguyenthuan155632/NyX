@@ -71,8 +71,15 @@ impl std::fmt::Debug for Ref {
 }
 
 /// What an agent says at a target: one line of text that shows as it is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Words(String);
+
+/// Not what it says: that is about what was shared, and in no log.
+impl std::fmt::Debug for Words {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Words({} bytes)", self.0.len())
+    }
+}
 
 impl Words {
     pub fn parse(text: &str) -> Result<Self, String> {
