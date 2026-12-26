@@ -197,6 +197,7 @@ impl Finding {
         }
         version(json, "the finding")?;
         let finding: Finding = serde_json::from_slice(json).map_err(|e| format!("the finding is not valid: {e}"))?;
+        // Written again it is never longer, so what is taken here is there too.
         finding.check()?;
         Ok(finding)
     }
@@ -222,7 +223,13 @@ impl Finding {
         if self.locations.len() > MAX_LOCATIONS {
             return Err(format!("the finding has {} locations; at most {MAX_LOCATIONS} are taken", self.locations.len()));
         }
-        self.locations.iter().enumerate().try_for_each(|(i, l)| l.check(&format!("locations[{i}]")))
+        self.locations.iter().enumerate().try_for_each(|(i, l)| l.check(&format!("locations[{i}]")))?;
+        // Each part can be within its bounds and all of them too much.
+        let size = serde_json::to_vec(self).map_err(|e| e.to_string())?.len();
+        if size > MAX_DOCUMENT {
+            return Err(format!("the finding has {size} bytes; at most {MAX_DOCUMENT} are taken"));
+        }
+        Ok(())
     }
 
     /// What is expected instead, when that is said.
@@ -299,11 +306,12 @@ pub(crate) mod tests {
 
     #[test]
     fn each_mistake_is_named() {
-        let cases: [(&str, serde_json::Value, &str); 20] = [
+        let cases: [(&str, serde_json::Value, &str); 21] = [
             ("/version", 2.into(), "has version 2; this NyX reads version 1"),
             ("/version", serde_json::Value::Null, "has no version"),
             ("/id", "two words".into(), "id has to be"),
             ("/id", "".into(), "id has to be"),
+            ("/id", "--json".into(), "id \"--json\" starts with a dash"),
             ("/severity", "urgent".into(), "unknown variant `urgent`"),
             ("/category", "style".into(), "unknown variant `style`"),
             ("/confidence", 0.9.into(), "the finding is not valid"),
@@ -340,5 +348,16 @@ pub(crate) mod tests {
             v["locations"] = vec![one; MAX_LOCATIONS + 1].into();
         });
         assert!(many.unwrap_err().contains("11 locations"));
+    }
+
+    /// Also when it is no document that was read, but parts that each are fine.
+    #[test]
+    fn all_of_a_finding_is_no_longer_than_a_document() {
+        let mut f = with(|_| {}).unwrap();
+        (f.evidence, f.impact) = ("e".repeat(MAX_EVIDENCE), "i".repeat(MAX_TEXT));
+        f.check().unwrap();
+        (f.expected, f.actual) = (Some("\"".repeat(MAX_TEXT)), Some("a".repeat(MAX_TEXT)));
+        let err = f.check().unwrap_err();
+        assert!(err.contains("the finding has 3") && err.contains("at most 32768 are taken"), "{err}");
     }
 }

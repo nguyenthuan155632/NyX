@@ -5,6 +5,7 @@
 
 use std::time::Instant;
 
+use nyx_review::Caller;
 use nyx_review::wire::Message;
 
 use super::*;
@@ -17,7 +18,10 @@ impl App {
         if instance::too_late(asked, Instant::now()) {
             return Err(instance::BUSY.into());
         }
-        let done = self.reviews.handle(message.pane, message.request);
+        // `NYX_PANE` is only what the sender says: a review of a pane that is
+        // not here would be nobody's.
+        let caller = Caller { pane: message.pane, there: self.panes.contains_key(&message.pane.pane) };
+        let done = self.reviews.handle(caller, message.request);
         if let Some(change) = &done.change {
             self.reviews_changed(change);
         }

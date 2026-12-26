@@ -36,6 +36,11 @@ pub struct Item {
     pub moved: Vec<Moved>,
     #[serde(default, skip_serializing_if = "Standing::is_default")]
     pub standing: Standing,
+    /// What the person said of it, acknowledged or assigned, when a reviewer
+    /// has said something since. That is their word still: it is what the
+    /// finding goes back to when a reviewer opens it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<Standing>,
     /// None as long as nobody checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification: Option<Verification>,
@@ -47,7 +52,7 @@ pub struct Item {
 
 impl Item {
     pub fn new(finding: Finding, bindings: Vec<Binding>, by: usize) -> Item {
-        Item { finding, bindings, by, moved: Vec::new(), standing: Standing::default(), verification: None, apart: false }
+        Item { finding, bindings, by, moved: Vec::new(), standing: Standing::default(), person: None, verification: None, apart: false }
     }
 
     pub fn id(&self) -> FindingId {
@@ -62,8 +67,10 @@ impl Item {
         self.standing.status
     }
 
-    /// Nothing is left to do about it. One that is said to be resolved is not
-    /// when somebody looked again and it still happens.
+    /// Nothing is left to do about it: it is dismissed, or resolved. One that
+    /// is said to be resolved is not when somebody looked again and it still
+    /// happens. This is the one place that says so: what counts the findings
+    /// that need the person, what dims them and what asks for a repair ask it.
     pub fn is_settled(&self) -> bool {
         let failed = self.verification.as_ref().is_some_and(|v| !v.passed);
         self.status().is_settled() && !(self.status() == Status::Resolved && failed)
@@ -92,13 +99,34 @@ impl Item {
     /// finding stays; what somebody checked, and where its lines went, was
     /// of the one before.
     pub(crate) fn update(&mut self, newer: Item) {
-        *self = Item { standing: std::mem::take(&mut self.standing), apart: self.apart, ..newer };
+        *self = Item { standing: std::mem::take(&mut self.standing), person: self.person.take(), apart: self.apart, ..newer };
     }
 
-    /// It is `standing` now.
+    /// It is `standing` now: the person says so, and whatever they said before
+    /// is no more.
     pub(crate) fn stand(&mut self, standing: Standing) {
         self.verification.take_if(|v| !standing::holds(v, standing.status));
-        self.standing = standing;
+        (self.standing, self.person) = (standing, None);
+    }
+
+    /// A reviewer says that it is `standing` now. The person's word that it is
+    /// an issue, or whose it is, stays under that.
+    pub(crate) fn stand_for_now(&mut self, standing: Standing) {
+        self.verification.take_if(|v| !standing::holds(v, standing.status));
+        let was = std::mem::replace(&mut self.standing, standing);
+        if was.by == Some(By::Person) && was.status != Status::Open {
+            self.person = Some(was);
+        }
+        if self.status() == Status::Open
+            && let Some(word) = self.person.take()
+        {
+            self.standing = word;
+        }
+    }
+
+    /// How many bytes its reviewer sent, with the text of its locations.
+    pub(crate) fn size(&self) -> usize {
+        serde_json::to_vec(&(&self.finding, &self.bindings)).map_or(usize::MAX, |json| json.len())
     }
 
     /// Take `to` for the place of location `i`; its own place takes back what
@@ -138,6 +166,14 @@ impl Item {
             return Err("it is of a reviewer that is not among those of the review".into());
         }
         self.standing.check()?;
+        if let Some(word) = &self.person {
+            word.check()?;
+            let is_word = word.by == Some(By::Person) && matches!(word.status, Status::Acknowledged | Status::Assigned);
+            let is_under = matches!(self.standing.by, Some(By::Reviewer(_))) && matches!(self.status(), Status::Assigned | Status::Resolved);
+            if !is_word || !is_under {
+                return Err("what the person said of it before is nothing that a reviewer goes on from".into());
+            }
+        }
         standing::check_note(self.verification.as_ref().and_then(|v| v.note.as_deref()))?;
         let mut again = Item { moved: Vec::new(), ..self.clone() };
         for m in &self.moved {

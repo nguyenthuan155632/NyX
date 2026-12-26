@@ -13,10 +13,13 @@ mod status;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use nyx_git::Repo;
-use nyx_review::{Change, FindingId, Place, Resolution, Reviews, Service, Side, Status, source};
+use nyx_review::wire::{self, Request};
+use nyx_review::{Change, Comparison, FindingId, NewReview, Origin, Pane, Place, Resolution, Reviews, Service, Side, Snapshot, Status, source};
 use serde_json::{Value, json};
 
 /// A repository with a branch, and a NyX that listens beside it.
@@ -25,6 +28,8 @@ struct World {
     /// Every change the service told of, in order.
     changes: Arc<Mutex<Vec<Change>>>,
     service: Arc<Mutex<Service>>,
+    /// Refuse a finding of a file once there are so many.
+    full: Arc<AtomicUsize>,
     _server: instance::Server,
     _lock: instance::Lock,
 }
@@ -37,12 +42,18 @@ impl World {
         std::fs::create_dir_all(top.join("work/src")).unwrap();
         let lock = instance::lock(&top.join("state")).unwrap().unwrap();
         let (service, changes) = (Arc::new(Mutex::new(Service::default())), Arc::new(Mutex::new(Vec::new())));
-        let (s, c) = (Arc::clone(&service), Arc::clone(&changes));
+        let full = Arc::new(AtomicUsize::new(usize::MAX));
+        let (s, c, most) = (Arc::clone(&service), Arc::clone(&changes), Arc::clone(&full));
         // As `main` answers: a pane of another app is none of this one's.
         let server = lock
             .serve(move |request| match request {
                 instance::Request::Review(m) if m.pane.pid != std::process::id() => Ok(String::new()),
+                // And as the app does: what waited too long is not done.
+                instance::Request::Review(m) if instance::too_late(instance::asked(m.sent, Instant::now(), instance::uptime()), Instant::now()) => Err(instance::BUSY.into()),
                 instance::Request::Review(m) => {
+                    if matches!(&m.request, Request::Import { .. }) && s.lock().unwrap().reviews().last().is_some_and(|r| r.items.len() >= most.load(Ordering::Relaxed)) {
+                        return Err("there is no more room".into());
+                    }
                     let done = s.lock().unwrap().handle(m.pane, m.request);
                     c.lock().unwrap().extend(done.change);
                     done.answer
@@ -50,10 +61,10 @@ impl World {
                 other => Err(format!("{other:?} is no review")),
             })
             .unwrap();
-        let w = World { top, changes, service, _server: server, _lock: lock };
+        let w = World { top, changes, service, full, _server: server, _lock: lock };
         w.git(&["init", "--quiet"]);
         w.git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
-        for (key, value) in [("user.name", "Review Test"), ("user.email", "review@example.invalid"), ("commit.gpgsign", "false"), ("core.hooksPath", "/nonexistent")] {
+        for (key, value) in [("user.name", "Review Test"), ("user.email", "review@example.invalid"), ("commit.gpgsign", "false"), ("core.hooksPath", "/nonexistent"), ("diff.context", "3"), ("diff.interHunkContext", "0")] {
             w.git(&["config", key, value]);
         }
         w.commit("src/checkout.ts", &lines(80, &[]));
@@ -115,6 +126,10 @@ impl World {
             .current_dir(self.work().join("src"))
             .env("NYX_PANE", format!("{pid}:{pane}"))
             .env("NYX_SOCKET", instance::socket_path(&self.top.join("state")))
+            // How git is set up on this Mac is nothing to a test: with another
+            // `diff.context`, a diff shows other lines.
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             // A stand-in for gh is found before any other (`fake_gh`).
             .env("PATH", format!("{}:{}", self.top.join("bin").display(), std::env::var("PATH").unwrap_or_default()))
             .stdin(Stdio::piped())
@@ -231,6 +246,96 @@ fn a_message_said_twice_out_of_order_or_by_another_changes_nothing() {
     assert_eq!(refused(&w.run(&["list", "r_7"], "")).0, 4);
     let titles: Vec<String> = w.reviews()[0].items.iter().map(|i| i.finding.title.clone()).collect();
     assert_eq!(titles, ["B"]);
+}
+
+/// A client that was told, or found, that NyX did not answer says so with exit
+/// status 3, and an agent tries again: what it asked first must not be done
+/// after all.
+#[test]
+fn a_message_that_waited_too_long_is_not_carried_out() {
+    let _spawning = nyx_pty::spawn_lock();
+    let w = World::new("late");
+    let pane = Pane { pid: std::process::id(), pane: 1 };
+    let new = NewReview { root: "/work".into(), title: "Late".into(), agent: None, comparison: Comparison::Working, snapshot: Snapshot::default(), origin: Origin::Agent };
+    let send = |sent: Duration| instance::ask(&instance::socket_path(&w.top.join("state")), &wire::encode(pane, sent, &Request::Start { new: new.clone() }).unwrap());
+    // It was in line for as long as a client waits.
+    assert_eq!(send(instance::uptime() - Duration::from_secs(3)).unwrap_err().to_string(), instance::BUSY);
+    assert!(w.reviews().is_empty() && w.changes.lock().unwrap().is_empty());
+    assert_eq!(send(instance::uptime()).unwrap(), "{\"review\":\"r_1\"}");
+    // The command says when it sent something: another that takes the messages
+    // sees it.
+    let lock = instance::lock(&w.top.join("other")).unwrap().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s = Arc::clone(&seen);
+    let _server = lock
+        .serve(move |request| {
+            let instance::Request::Review(m) = request else { panic!() };
+            s.lock().unwrap().push(m.sent);
+            Err("no".into())
+        })
+        .unwrap();
+    let before = instance::uptime();
+    let out = Command::new(env!("CARGO_BIN_EXE_nyx")).args(["review", "finish", "r_1"]).env("NYX_PANE", "1:1").env("NYX_SOCKET", instance::socket_path(&w.top.join("other"))).output().unwrap();
+    assert_eq!(refused(&out), (4, "nyx review: no".into()));
+    let sent = seen.lock().unwrap()[0].unwrap();
+    assert!(sent + Duration::from_millis(1) >= before && sent <= instance::uptime(), "{before:?} {sent:?}");
+}
+
+/// Exit status 2 says that nothing was sent, and 4 that nothing changed, also
+/// of a review with many parts.
+#[test]
+fn an_import_is_there_as_a_whole_or_not_at_all() {
+    let _spawning = nyx_pty::spawn_lock();
+    let w = World::new("import");
+    w.says(&["start", "--agent", "lead"], "");
+    w.says(&["contributor", "r_1", "--name", "perf"], "");
+    for id in ["a", "b", "c"] {
+        w.says(&["add", "r_1", "--json", "-"], &finding(id, 1, json!([{"kind": "file", "path": "src/order.ts", "start": 1, "end": 1}])).to_string());
+    }
+    let text = w.says(&["export", "r_1"], "");
+    let changes = w.changes.lock().unwrap().len();
+
+    // The last finding is within all bounds, but with its lines and their
+    // files it is more than one message holds.
+    let mut long: Value = serde_json::from_str(&text).unwrap();
+    let path = |i: usize| format!("{i}{}", "p".repeat(1000));
+    let last = &mut long["findings"][2];
+    last["finding"]["evidence"] = json!("e".repeat(16 << 10));
+    last["finding"]["locations"] = (0..10).map(|i| diff_at(&path(i), "new", 1, 2)).collect();
+    last["bindings"] = (0..10).map(|i| json!({"state": "bound", "old_path": path(i), "new_path": path(i), "text": "x".repeat(2000), "digest": "0".repeat(16)})).collect();
+    let (status, why) = refused(&w.run(&["import", "-"], &long.to_string()));
+    assert!(status == 2 && why.contains("findings[2]: with the text of its locations"), "{why}");
+    assert_eq!((w.reviews().len(), w.changes.lock().unwrap().len()), (1, changes), "nothing was sent");
+
+    w.full.store(2, Ordering::Relaxed);
+    assert_eq!(refused(&w.run(&["import", "-"], &text)), (4, "nyx review: there is no more room; nothing of the review is kept".into()));
+    assert_eq!(w.reviews().len(), 1);
+    w.full.store(3, Ordering::Relaxed);
+    assert_eq!(w.says(&["import", "-"], &text), "r_3");
+    assert_eq!(w.reviews()[1].items, w.reviews()[0].items);
+}
+
+/// An id is one of whoever asks: by the token, as for the other commands, or
+/// by name.
+#[test]
+fn a_contributor_asks_for_the_repair_of_its_own_findings() {
+    let _spawning = nyx_pty::spawn_lock();
+    let w = World::new("request");
+    w.says(&["start"], "");
+    let token = w.says(&["contributor", "r_1", "--name", "perf"], "");
+    let mut theirs = finding("same", 1, json!([]));
+    theirs["title"] = json!("Of the contributor");
+    w.says(&["add", "r_1", "--json", "-"], &finding("same", 1, json!([])).to_string());
+    w.says(&["add", "r_1", "--as", &token, "--json", "-"], &theirs.to_string());
+    let title = |args: &[&str]| w.says(&[&["request", "r_1"], args].concat(), "").lines().find_map(|l| l.strip_prefix("## 1. ").map(String::from)).unwrap();
+    assert_eq!(title(&["same"]), "Title of same");
+    assert_eq!((title(&["same", "--as", &token]), title(&["perf/same"])), ("Of the contributor".into(), "Of the contributor".into()));
+    let (status, why) = refused(&w.run(&["request", "r_1", "same", "--as", "c_0"], ""));
+    assert!(status == 4 && why.contains("no contributor of r_1 has this token"), "{why}");
+    // No name and no id that a command would take for an option.
+    assert_eq!(refused(&w.run(&["add", "r_1", "--json", "-"], &finding("--json", 1, json!([])).to_string())).0, 2);
+    assert_eq!(refused(&w.run(&["contributor", "r_1", "--name=-x"], "")).0, 2);
+    assert_eq!(refused(&w.run(&["start", "--agent=-x"], "")).0, 2);
 }
 
 #[test]

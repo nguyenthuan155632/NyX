@@ -195,10 +195,118 @@ fn who_says_what_of_a_finding() {
     assert!(stand(&mut s, &me, "mine", Status::Assigned, Some("Kim")).is_err());
     s.say(&id, &mine, Status::Acknowledged, None).unwrap();
     assert!(stand(&mut s, &me, "mine", Status::Open, None).is_err());
-    stand(&mut s, &me, "mine", Status::Resolved, None).unwrap();
-    stand(&mut s, &me, "mine", Status::Open, None).unwrap();
     assert!(s.say(&id, &[mine[0].clone(), FindingId::new(4, "mine")], Status::Resolved, None).is_err());
-    assert_eq!(standing(&s, 0).status, Status::Open, "all of them or none");
+    assert_eq!(standing(&s, 0).status, Status::Acknowledged, "all of them or none");
+}
+
+/// An agent may go on with what the person took for an issue, or gave to
+/// somebody, but whatever it says first, it cannot open that again: in every
+/// order of what agents can say.
+#[test]
+fn what_the_person_said_is_there_again_when_an_agent_opens_it() {
+    let words = [(Status::Acknowledged, None), (Status::Assigned, Some("Kim".to_string()))];
+    let says = [(Status::Resolved, None), (Status::Assigned, Some("bot".to_string())), (Status::Open, None)];
+    for (status, to) in words {
+        for first in 0..9 {
+            for rest in 0..9 {
+                let mut s = Store::default();
+                let id = s.start(ME, new()).unwrap();
+                let (f, b) = finding("a", 1, "A");
+                s.publish(ME, &id, f, b).unwrap();
+                let a = [FindingId::new(0, "a")];
+                s.say(&id, &a, status, to.clone()).unwrap();
+                let word = Standing { status, to: to.clone(), by: Some(By::Person), note: None };
+                for say in [first / 3, first % 3, rest / 3, rest % 3] {
+                    let was = s.get(&id).unwrap().items[0].standing.clone();
+                    let (status, to) = says[say].clone();
+                    let done = s.stand(ME, &id, "a", (status, to, Some("why".into())));
+                    let now = &s.get(&id).unwrap().items[0];
+                    match status {
+                        Status::Open if was == word => assert!(matches!(done, Err(Refusal::Said { .. }))),
+                        Status::Open => assert_eq!((done.is_ok(), &now.standing), (true, &word)),
+                        _ => assert_eq!((done.is_ok(), now.status(), now.person.as_ref()), (true, status, Some(&word))),
+                    }
+                    now.check(1).unwrap();
+                }
+            }
+        }
+    }
+    let mut s = Store::default();
+    let id = s.start(ME, new()).unwrap();
+    let (f, b) = finding("a", 1, "A");
+    s.publish(ME, &id, f, b).unwrap();
+    let a = [FindingId::new(0, "a")];
+    let now = |s: &Store| s.get(&id).unwrap().items[0].clone();
+    s.say(&id, &a, Status::Acknowledged, None).unwrap();
+    s.stand(ME, &id, "a", (Status::Resolved, None, None)).unwrap();
+    s.verify(ME, &id, "a", (true, None)).unwrap();
+    // It is still so for the text that its reviewer sends next.
+    let (f, b) = finding("a", 2, "B");
+    s.publish(ME, &id, f, b).unwrap();
+    s.verify(ME, &id, "a", (true, None)).unwrap();
+    s.stand(ME, &id, "a", (Status::Open, None, None)).unwrap();
+    assert_eq!((now(&s).status(), now(&s).verification.clone()), (Status::Acknowledged, None), "that it passed was of what is open again");
+    // What the person says after counts, and only that.
+    s.stand(ME, &id, "a", (Status::Resolved, None, None)).unwrap();
+    s.say(&id, &a, Status::Open, None).unwrap();
+    s.stand(ME, &id, "a", (Status::Resolved, None, None)).unwrap();
+    s.stand(ME, &id, "a", (Status::Open, None, None)).unwrap();
+    assert_eq!((now(&s).status(), now(&s).person.clone()), (Status::Open, None));
+}
+
+/// Of a file it is taken only as it can have come to be.
+#[test]
+fn a_word_of_the_person_that_nobody_can_have_said_is_refused() {
+    let (f, b) = finding("a", 1, "A");
+    let said = |status, by| Standing { status, to: (status == Status::Assigned).then(|| "Kim".into()), by: Some(by), note: None };
+    let check = |person: Standing, standing: Standing| Item { person: Some(person), standing, ..Item::new(f.clone(), b.clone(), 0) }.check(1);
+    let me = By::Reviewer(0);
+    assert_eq!(check(said(Status::Acknowledged, By::Person), said(Status::Resolved, me)), Ok(()));
+    assert_eq!(check(said(Status::Assigned, By::Person), said(Status::Assigned, me)), Ok(()));
+    for (person, standing) in [
+        (said(Status::Acknowledged, me), said(Status::Resolved, me)),
+        (said(Status::Dismissed, By::Person), said(Status::Resolved, me)),
+        (said(Status::Acknowledged, By::Person), said(Status::Open, me)),
+        (said(Status::Acknowledged, By::Person), said(Status::Resolved, By::Person)),
+    ] {
+        assert!(check(person.clone(), standing.clone()).unwrap_err().contains("nothing that a reviewer goes on from"), "{person:?} under {standing:?}");
+    }
+}
+
+/// Five hundred findings can each be within bounds and all of them too much.
+#[test]
+fn all_findings_of_a_review_have_a_bound() {
+    let mut s = Store::default();
+    let id = s.start(ME, new()).unwrap();
+    let big = |n: usize, sequence, bytes: usize| {
+        let (mut f, b) = finding(&format!("f{n}"), sequence, "F");
+        f.evidence = "e".repeat(bytes);
+        (f, b)
+    };
+    (0..MAX_FINDINGS).for_each(|n| assert_eq!(add(&mut s, ME, &id, big(n, 1, 15 << 10)), Ok(Published::Added)));
+    let held = |s: &Store| s.get(&id).unwrap().items.iter().map(|i| i.size()).sum::<usize>();
+    assert!(held(&s) < MAX_HELD);
+    // Each may grow, but only until there is too much; one that shrinks makes
+    // room again.
+    let refused = (0..MAX_FINDINGS).find(|&n| add(&mut s, ME, &id, big(n, 2, 16 << 10)) == Err(Refusal::TooMuch(id.clone()))).unwrap();
+    assert!(refused > 0 && held(&s) <= MAX_HELD && held(&s) > MAX_HELD - (2 << 10));
+    assert_eq!(s.get(&id).unwrap().items[refused].finding.sequence, 1, "it is as it was");
+    add(&mut s, ME, &id, big(0, 3, 10)).unwrap();
+    add(&mut s, ME, &id, big(refused, 2, 16 << 10)).unwrap();
+    assert!(Refusal::TooMuch(id).to_string().contains("more than 8 MB"));
+}
+
+#[test]
+fn a_review_begins_only_in_a_pane_that_is_there() {
+    let mut s = crate::Service::default();
+    let gone = crate::Caller { pane: ME, there: false };
+    let done = s.handle(gone, crate::wire::Request::Start { new: new() });
+    assert_eq!((done.answer.unwrap_err().as_str(), done.change, s.is_empty()), ("this NyX has no pane 7:1; a review begins in the pane it is started in", None, true));
+    // What an agent began goes on when its pane is closed, as in tmux.
+    s.handle(ME, crate::wire::Request::Start { new: new() }).answer.unwrap();
+    let (finding, bindings) = finding("a", 1, "A");
+    let review = ReviewId::parse("r_1").unwrap();
+    s.handle(gone, crate::wire::Request::Add { review, token: None, finding, bindings }).answer.unwrap();
 }
 
 #[test]

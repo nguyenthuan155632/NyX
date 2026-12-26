@@ -129,7 +129,8 @@ An agent says the same through the command, but not all of it:
 
 Whether a finding is an issue at all is for you to say. What you dismissed or
 resolved an agent cannot change, nor can it open again what you acknowledged or
-assigned. When an agent changes the text of a finding, its status stays and its
+assigned: it may go on with that and say that it is resolved, but when it opens it
+after that, it is what you said again. When an agent changes the text of a finding, its status stays and its
 check goes, since what was checked was another text.
 
 ## Several reviewers
@@ -184,12 +185,20 @@ A finding is tied to the text of its lines, not only to their numbers. As long a
 the review's comparison still has that text at that place, the lines are marked.
 When it has not, because you repaired it, or committed something above it, the
 finding is **stale**: nothing is marked in its place, since it would be the wrong
-lines, and the page shows the lines as they were when they were found.
+lines, and the page shows the lines as they were when they were found. The same goes
+for a line that is there twice when the lines beside it have changed: which of the
+two is at its number now, nothing tells.
+
+A review of a branch stays one of that branch. When you check out another one, its
+diff is still the one of the reviewed branch, and so are the lines marked in it. The
+files on disk are not, so a place in a file says that the branch is not checked out.
+A review against a branch or a tag follows that when it goes on; one against a
+commit, such as `HEAD~1`, keeps that commit.
 
 When the same text is at exactly one other place of the file, the page offers
 that ("The same text is only at lines 47–51 now."), and `u` takes it. NyX does
 not follow lines by itself. A place that never was there, such as a line beyond
-the end of the file, is **unavailable**, with the reason.
+the end of the file, or that is not UTF-8 text, is **unavailable**, with the reason.
 
 The editor looks at the text it has, with what you have not saved yet. When the
 lines say something else there, they are not marked and the page says so; the
@@ -206,7 +215,8 @@ and what happened, the suggestion, and when it is done: what has to be true, and
 the commands to mark it resolved and to say how that was checked.
 
 It has at most 32 KB. Long parts are cut, and what is cut or left out is said,
-with the command that has all of it. NyX only copies: it starts no agent and
+with the command that has all of it; of long lines, NyX itself keeps only the first
+2 KB. What the reviewers wrote is quoted, or said to be theirs. NyX only copies: it starts no agent and
 types nothing into a terminal. An agent can also ask for it itself, with
 `nyx review request r_1`.
 
@@ -226,7 +236,7 @@ To keep a review, `nyx review export r_1 review.json` writes it to a file with a
 findings, reviewers, statuses and checks, and `nyx review import review.json`
 shows it again as a new review. The file has code of yours in it, and no path of
 your Mac and no token. An imported review shows its lines only where the
-repository still has them.
+repository still has them, and only when the text in the file is that of the lines.
 
 ---
 

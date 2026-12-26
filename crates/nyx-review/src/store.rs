@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::anchor::Binding;
 use crate::finding::{Finding, Location};
 use crate::item::Item;
-use crate::limits::{self, MAX_CONTRIBUTORS, MAX_FINDINGS, MAX_PATH, MAX_REVIEWS, MAX_TITLE};
+use crate::limits::{self, MAX_CONTRIBUTORS, MAX_FINDINGS, MAX_HELD, MAX_PATH, MAX_REVIEWS, MAX_TITLE};
 use crate::origin::Origin;
 use crate::review::{Comparison, Pane, Review, ReviewId, Snapshot, State};
 use crate::reviewer::{self, By, FindingId, Reviewer, Sender, Token};
@@ -79,6 +79,10 @@ pub enum Refusal {
     OutOfOrder { finding: String, have: u64, got: u64 },
     /// It has [`MAX_FINDINGS`].
     Full(ReviewId),
+    /// Its findings would have more than [`MAX_HELD`] bytes.
+    TooMuch(ReviewId),
+    /// No review begins in a pane that NyX does not have.
+    NoPane(Pane),
     /// The finding is of another reviewer than the contributor that asks.
     NotTheirs(String),
     /// Only the person says this of a finding.
@@ -101,6 +105,8 @@ impl fmt::Display for Refusal {
             }
             Refusal::OutOfOrder { finding, have, got } => write!(f, "{finding} is at sequence {have} already; {got} is out of order"),
             Refusal::Full(id) => write!(f, "{id} has {MAX_FINDINGS} findings, which is the most there can be"),
+            Refusal::TooMuch(id) => write!(f, "the findings of {id} would have more than {} MB, which is the most there can be; start another review", MAX_HELD >> 20),
+            Refusal::NoPane(pane) => write!(f, "this NyX has no pane {pane}; a review begins in the pane it is started in"),
             Refusal::NotTheirs(finding) => write!(f, "{finding} is of another reviewer; a contributor changes only its own findings"),
             Refusal::PersonOnly(status) => write!(f, "only the person says that a finding is {}, in the Git panel", status.name()),
             Refusal::Said { finding, status } => write!(f, "the person said that {finding} is {}, and only they take that back", status.name()),
@@ -118,6 +124,8 @@ struct Kept {
     pane: Pane,
     /// Of the others, in their order. Nothing else has them.
     tokens: Vec<Token>,
+    /// The bytes of its findings ([`Item::size`]).
+    held: usize,
 }
 
 impl Kept {
@@ -198,7 +206,7 @@ impl Store {
             state: State::Open,
             items: Vec::new(),
         });
-        self.reviews.push(Kept { review, pane, tokens: Vec::new() });
+        self.reviews.push(Kept { review, pane, tokens: Vec::new(), held: 0 });
         Ok(id)
     }
 
@@ -277,14 +285,15 @@ impl Store {
         standing.check().map_err(Refusal::Invalid)?;
         let item = &kept.review.items[at];
         // The person's word stays. That they took it for an issue, or gave it
-        // to somebody, is no reason not to go on with it.
+        // to somebody, is no reason not to go on with it, and it is still so
+        // when whoever went on opens it again.
         let was = item.status();
         let persons = item.standing.by == Some(By::Person) && (was.is_settled() || status == Status::Open);
         if was != Status::Open && (was == Status::Dismissed || persons) {
             return Err(Refusal::Said { finding: kept.review.reference(item), status: was });
         }
         let which = item.id();
-        Arc::make_mut(&mut kept.items()[at]).stand(standing);
+        Arc::make_mut(&mut kept.items()[at]).stand_for_now(standing);
         Ok(which)
     }
 
@@ -336,6 +345,13 @@ impl Store {
         self.kept(id)?.change(which, |item| item.apart = apart)
     }
 
+    /// Which reviewer of `id` `from` is, for what it calls a finding: also
+    /// from another pane, where one without a token reads as the first.
+    pub(crate) fn reads(&self, from: &Sender, id: &ReviewId) -> Result<usize, Refusal> {
+        let kept = self.reviews.iter().find(|k| k.review.id == *id).ok_or_else(|| Refusal::NoReview(id.clone()))?;
+        if from.token.is_some() { kept.who(from) } else { Ok(0) }
+    }
+
     pub fn get(&self, id: &ReviewId) -> Result<&Arc<Review>, Refusal> {
         self.reviews.iter().map(|k| &k.review).find(|r| r.id == *id).ok_or_else(|| Refusal::NoReview(id.clone()))
     }
@@ -360,10 +376,16 @@ impl Kept {
     fn put(&mut self, item: Item) -> Result<(FindingId, Published), Refusal> {
         item.check(self.review.reviewers.len()).map_err(Refusal::Invalid)?;
         let id = item.id();
-        let Some(at) = self.review.items.iter().position(|i| i.is(&id)) else {
+        let at = self.review.items.iter().position(|i| i.is(&id));
+        // Without the one whose place it takes.
+        let held = self.held - at.map_or(0, |at| self.review.items[at].size()) + item.size();
+        let fits = if held > MAX_HELD { Err(Refusal::TooMuch(self.review.id.clone())) } else { Ok(()) };
+        let Some(at) = at else {
             if self.review.items.len() >= MAX_FINDINGS {
                 return Err(Refusal::Full(self.review.id.clone()));
             }
+            fits?;
+            self.held = held;
             self.items().push(Arc::new(item));
             return Ok((id, Published::Added));
         };
@@ -376,6 +398,8 @@ impl Kept {
         if got <= have {
             return Err(Refusal::OutOfOrder { finding: id.id, have, got });
         }
+        fits?;
+        self.held = held;
         Arc::make_mut(&mut self.items()[at]).update(item);
         Ok((id, Published::Updated))
     }

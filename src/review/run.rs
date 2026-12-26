@@ -7,7 +7,7 @@ use std::path::Path;
 use nyx_git::Repo;
 use nyx_git::github::PrEnds;
 use nyx_review::document::Document;
-use nyx_review::limits::{MAX_DOCUMENT, MAX_REVIEW};
+use nyx_review::limits::{self, MAX_DOCUMENT, MAX_REVIEW, MAX_TITLE};
 use nyx_review::repair::{self, Pick};
 use nyx_review::source::What;
 use nyx_review::wire::{Added, Dismissed, Finished, Joined, Request, Said, Started};
@@ -29,7 +29,7 @@ pub fn run(command: Command, env: impl Fn(&str) -> Option<OsString>) -> i32 {
         Command::List { review, json } => list(&env, &review, json),
         Command::Status { review, finding, token, standing } => status(&env, review, finding, token, standing),
         Command::Verify { review, finding, token, passed, note } => verify(&env, review, finding, token, (passed, note)),
-        Command::Request { review, findings } => request(&env, &review, &findings),
+        Command::Request { review, findings, token } => request(&env, &review, &findings, token),
         Command::Finish { review } => finish(&env, review),
         Command::Dismiss { review } => dismiss(&env, review),
         Command::Export { review, to } => export(&env, &review, to.as_deref()),
@@ -91,7 +91,7 @@ fn start(env: impl Fn(&str) -> Option<OsString>, what: Compare, title: Option<St
     if let (Comparison::Branch { base }, true) = (&comparison, snapshot.head == snapshot.merge_base) {
         warn(&format!("HEAD has no commit that {base} has not, so there is nothing to review; without --base it is the working tree"));
     }
-    let title = title.unwrap_or_else(|| format!("Review of {}", comparison.label(&snapshot)).chars().take(100).collect());
+    let title = title.unwrap_or_else(|| untitled(&comparison.label(&snapshot)));
     let new = NewReview { root: source::root(&repo).map_err(failed)?, title, agent, comparison, snapshot, origin: Origin::Agent };
     // Said here, it is the command that is wrong, not NyX that refuses.
     new.check().map_err(invalid)?;
@@ -102,6 +102,11 @@ fn start(env: impl Fn(&str) -> Option<OsString>, what: Compare, title: Option<St
     let mut said = serde_json::to_value(&new).map_err(failed)?;
     said["review"] = json!(review);
     Ok(said.to_string())
+}
+
+/// The title of a review of `what` that was given none.
+fn untitled(what: &str) -> String {
+    limits::cut(&format!("Review of {what}"), MAX_TITLE).into()
 }
 
 fn contributor(env: impl Fn(&str) -> Option<OsString>, review: ReviewId, (name, role): (String, Option<String>), json: bool) -> Outcome<String> {
@@ -156,7 +161,7 @@ fn pull_now(repo: &Repo, comparison: &Comparison) -> Option<PrEnds> {
 }
 
 fn list(env: impl Fn(&str) -> Option<OsString>, review: &ReviewId, json: bool) -> Outcome<String> {
-    let review = Client::new(env)?.read(review)?;
+    let (review, _) = Client::new(env)?.read(review, None)?;
     let places = places(&review);
     if json { listed::json(&review, &places).map_err(failed) } else { Ok(listed::lines(&review, &places)) }
 }
@@ -175,9 +180,10 @@ fn verify(env: impl Fn(&str) -> Option<OsString>, review: ReviewId, finding: Str
 }
 
 /// The request to repair `findings`, or all there is something to do about.
-fn request(env: impl Fn(&str) -> Option<OsString>, review: &ReviewId, findings: &[String]) -> Outcome<String> {
-    let review = Client::new(env)?.read(review)?;
-    let mut which = findings.iter().map(|name| review.named(name, 0)).collect::<Result<Vec<_>, _>>().map_err(|why| (Status::Refused, why))?;
+/// An id without a name is one of whoever has `token`.
+fn request(env: impl Fn(&str) -> Option<OsString>, review: &ReviewId, findings: &[String], token: Option<Token>) -> Outcome<String> {
+    let (review, you) = Client::new(env)?.read(review, token.as_ref())?;
+    let mut which = findings.iter().map(|name| review.named(name, you)).collect::<Result<Vec<_>, _>>().map_err(|why| (Status::Refused, why))?;
     if findings.is_empty() {
         which = repair::to_do(&review);
         if which.is_empty() {
@@ -201,7 +207,7 @@ fn dismiss(env: impl Fn(&str) -> Option<OsString>, review: ReviewId) -> Outcome<
 }
 
 fn export(env: impl Fn(&str) -> Option<OsString>, review: &ReviewId, to: Option<&Path>) -> Outcome<String> {
-    let review = Client::new(env)?.read(review)?;
+    let (review, _) = Client::new(env)?.read(review, None)?;
     let findings = review.items.iter().map(|item| Item::clone(item)).collect();
     let text = serde_json::to_string_pretty(&Document::new(review.header(), findings)).map_err(failed)?;
     let Some(path) = to else { return Ok(text) };
@@ -212,23 +218,54 @@ fn export(env: impl Fn(&str) -> Option<OsString>, review: &ReviewId, to: Option<
 }
 
 /// A review from a file is started, added to and finished like any other, so
-/// that NyX has one way in, and no review is too long for a request. Nobody
-/// gets the tokens of its contributors: they are not here.
+/// that NyX has one way in, and no review is too long for a request. All of it
+/// is looked at before any of it is sent, and when NyX does not take a part
+/// after all, the rest goes too.
 fn import(env: impl Fn(&str) -> Option<OsString>, from: &Input) -> Outcome<String> {
     let document = Document::parse(&read(from, MAX_REVIEW)?).map_err(invalid)?;
     let client = Client::new(env)?;
     let new = document.review(&source::root(&here()?).map_err(failed)?);
+    new.check().map_err(invalid)?;
+    // The longest id there can be: which one it gets is not known yet.
+    let any = ReviewId::parse(&format!("r_{}", u64::MAX)).map_err(failed)?;
+    for (i, item) in document.findings.iter().enumerate() {
+        client.fits(&Request::Import { review: any.clone(), item: item.clone().into() }).map_err(|(status, why)| (status, format!("findings[{i}]: {why}")))?;
+    }
     let Started { review } = client.ask(&Request::Start { new })?;
+    fill(&client, &review, document).map_err(|(status, why)| match client.ask::<Dismissed>(&Request::Dismiss { review: review.clone() }) {
+        Ok(_) => (status, format!("{why}; nothing of the review is kept")),
+        Err(_) => (status, format!("{why}; {review} has only a part of it")),
+    })?;
+    Ok(review.to_string())
+}
+
+/// Give `review` all that `document` has. Nobody gets the tokens of its
+/// contributors: they are not here.
+fn fill(client: &Client, review: &ReviewId, document: Document) -> Outcome<()> {
     for Reviewer { name, role } in document.reviewers.into_iter().skip(1) {
         let _: Joined = client.ask(&Request::Contributor { review: review.clone(), name: name.unwrap_or_default(), role })?;
     }
-    for (i, item) in document.findings.into_iter().enumerate() {
-        let _: Added = client
-            .ask(&Request::Import { review: review.clone(), item })
-            .map_err(|(status, why)| (status, format!("{review} has only the first {i} findings: {why}")))?;
+    for item in document.findings {
+        let _: Added = client.ask(&Request::Import { review: review.clone(), item: item.into() })?;
     }
     if document.state == State::Finished {
         let _: Finished = client.ask(&Request::Finish { review: review.clone() })?;
     }
-    Ok(review.to_string())
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nyx_review::Snapshot;
+
+    /// A branch can have a long name, in any script.
+    #[test]
+    fn a_title_nobody_gave_is_one_that_nyx_takes() {
+        for what in ["main against v1".to_string(), "x".repeat(400), "語".repeat(300), format!("a{}", "é".repeat(300))] {
+            let new = NewReview { root: "/work".into(), title: untitled(&what), agent: None, comparison: Comparison::Working, snapshot: Snapshot::default(), origin: Origin::Agent };
+            new.check().unwrap();
+            assert!(new.title.len() > MAX_TITLE - 3 || new.title == format!("Review of {what}"), "{}", new.title);
+        }
+    }
 }

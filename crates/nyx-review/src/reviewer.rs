@@ -54,6 +54,9 @@ impl Reviewer {
 pub(crate) fn check_name(name: Option<&str>) -> Result<(), String> {
     let Some(name) = name else { return Ok(()) };
     limits::line("agent", name, MAX_AGENT)?;
+    if name.starts_with('-') {
+        return Err(format!("agent {name:?} starts with a dash, as an option does"));
+    }
     if name.trim() != name {
         return Err("agent starts or ends with a space".into());
     }
@@ -169,7 +172,7 @@ mod tests {
 
     #[test]
     fn a_name_is_one_line_and_not_the_persons() {
-        for (name, why) in [("", "empty"), ("a\nb", "one line"), ("Person", "stands for the person"), (" a", "a space")] {
+        for (name, why) in [("", "empty"), ("a\nb", "one line"), ("Person", "stands for the person"), (" a", "a space"), ("-x", "starts with a dash")] {
             assert!(check_name(Some(name)).unwrap_err().contains(why), "{name:?}");
         }
         let (a, b) = (Reviewer { name: Some("Perf".into()), role: None }, Reviewer { name: Some("perf".into()), role: Some("speed".into()) });

@@ -45,6 +45,6 @@ pub use item::{Item, Moved};
 pub use origin::{Origin, Source, Target};
 pub use review::{Comparison, Header, Pane, Review, ReviewId, Snapshot, State};
 pub use reviewer::{By, FindingId, PERSON, Reviewer, Sender, Token};
-pub use service::{Change, Handled, Service};
+pub use service::{Caller, Change, Handled, Service};
 pub use standing::{Standing, Status, Verification};
 pub use store::{NewReview, Published, Refusal, Reviews, Store};

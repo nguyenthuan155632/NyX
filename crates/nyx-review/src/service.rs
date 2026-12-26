@@ -33,6 +33,22 @@ pub enum Change {
     Dismissed(ReviewId),
 }
 
+/// Whom a message is from, as far as NyX knows its panes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caller {
+    pub pane: Pane,
+    /// NyX has this pane now. An agent whose pane is closed can go on with its
+    /// review, as one in tmux does, but none begins there.
+    pub there: bool,
+}
+
+/// A pane that is there.
+impl From<Pane> for Caller {
+    fn from(pane: Pane) -> Caller {
+        Caller { pane, there: true }
+    }
+}
+
 /// What came of a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Handled {
@@ -49,9 +65,9 @@ pub struct Service {
 }
 
 impl Service {
-    /// Do what `request` from `pane` asks.
-    pub fn handle(&mut self, pane: Pane, request: Request) -> Handled {
-        match self.run(pane, request) {
+    /// Do what `request` from `caller` asks.
+    pub fn handle(&mut self, caller: impl Into<Caller>, request: Request) -> Handled {
+        match self.run(caller.into(), request) {
             Ok((answer, change)) => Handled { answer: Ok(answer), change },
             Err(refusal) => Handled { answer: Err(refusal.to_string()), change: None },
         }
@@ -96,8 +112,9 @@ impl Service {
         self.store.set_apart(review, findings, apart).map(|()| Change::Said(review.clone())).map_err(|e| e.to_string())
     }
 
-    fn run(&mut self, pane: Pane, request: Request) -> Result<(String, Option<Change>), Refusal> {
+    fn run(&mut self, Caller { pane, there }: Caller, request: Request) -> Result<(String, Option<Change>), Refusal> {
         Ok(match request {
+            Request::Start { .. } if !there => return Err(Refusal::NoPane(pane)),
             Request::Start { new } => {
                 let review = self.store.start(pane, new)?;
                 (json(&Started { review: review.clone() })?, Some(Change::Started(review)))
@@ -113,7 +130,7 @@ impl Service {
             }
             Request::Import { review, item } => {
                 let first = self.store.get(&review)?.items.is_empty();
-                published(self.store.import(pane, &review, item)?, review, first)?
+                published(self.store.import(pane, &review, *item)?, review, first)?
             }
             Request::Status { review, token, finding, status, to, note } => {
                 let id = self.store.stand(Sender { pane, token }, &review, &finding, (status, to, note))?;
@@ -123,7 +140,7 @@ impl Service {
                 let id = self.store.verify(Sender { pane, token }, &review, &finding, (passed, note))?;
                 (self.said(&review, &id)?, Some(Change::Said(review)))
             }
-            Request::Read { review, from } => (self.page(&review, from)?, None),
+            Request::Read { review, token, from } => (self.page(&review, &Sender { pane, token }, from)?, None),
             Request::Finish { review } => {
                 let findings = self.store.finish(pane, &review)?;
                 (json(&Finished { findings })?, Some(Change::Finished(review)))
@@ -142,9 +159,10 @@ impl Service {
         json(&Said { finding: review.reference(item), status: item.status(), verification: standing::verified(item.verification.as_ref()).into() })
     }
 
-    /// The findings of `review` from number `from` on: at least one, and as
-    /// many as fit.
-    fn page(&self, review: &ReviewId, from: usize) -> Result<String, Refusal> {
+    /// The findings of `review` from number `from` on, for `who`: at least
+    /// one, and as many as fit.
+    fn page(&self, review: &ReviewId, who: &Sender, from: usize) -> Result<String, Refusal> {
+        let you = self.store.reads(who, review)?;
         let review = self.store.get(review)?;
         let mut findings = Vec::new();
         let mut size = 0;
@@ -156,7 +174,7 @@ impl Service {
             findings.push(Item::clone(item));
         }
         let next = Some(from.saturating_add(findings.len())).filter(|&n| n < review.items.len());
-        json(&Page { review: review.header(), findings, next })
+        json(&Page { review: review.header(), you, findings, next })
     }
 }
 
@@ -199,7 +217,7 @@ mod tests {
         assert_eq!(finished, Handled { answer: Ok("{\"findings\":2}".into()), change: Some(Change::Finished(review.clone())) });
         let gone = s.handle(ME, Request::Dismiss { review: review.clone() });
         assert_eq!(gone, Handled { answer: Ok("{\"review\":\"r_1\"}".into()), change: Some(Change::Dismissed(review.clone())) });
-        assert!(s.handle(ME, Request::Read { review: review.clone(), from: 0 }).answer.unwrap_err().contains("no review r_1"));
+        assert!(s.handle(ME, Request::Read { review: review.clone(), token: None, from: 0 }).answer.unwrap_err().contains("no review r_1"));
         assert_eq!(s.dismiss(&review), None);
     }
 
@@ -220,7 +238,7 @@ mod tests {
         assert_eq!(said, Handled { answer: Ok(r#"{"finding":"perf/a","status":"resolved","verification":"unverified"}"#.into()), change: Some(Change::Said(review.clone())) });
         let said = s.handle(ME, Request::Verify { review: review.clone(), token: None, finding: "a".into(), passed: true, note: None });
         assert_eq!(said.answer.unwrap(), r#"{"finding":"perf/a","status":"resolved","verification":"verified"}"#);
-        for request in [Request::Describe { review: review.clone() }, Request::Read { review: review.clone(), from: 0 }, Request::Finish { review }] {
+        for request in [Request::Describe { review: review.clone() }, Request::Read { review: review.clone(), token: None, from: 0 }, Request::Finish { review }] {
             assert!(!s.handle(ME, request).answer.unwrap().contains(token.as_str()));
         }
         assert!(!format!("{s:?}").contains(token.as_str()));
@@ -238,7 +256,7 @@ mod tests {
         }
         let (mut from, mut ids, mut pages) = (Some(0), Vec::new(), 0);
         while let Some(at) = from {
-            let text = s.handle(ME, Request::Read { review: review.clone(), from: at }).answer.unwrap();
+            let text = s.handle(ME, Request::Read { review: review.clone(), token: None, from: at }).answer.unwrap();
             assert!(text.len() < 512 * 1024);
             let page: Page = wire::answer(&text).unwrap();
             ids.extend(page.findings.into_iter().map(|item| item.finding.id));
@@ -246,7 +264,7 @@ mod tests {
         }
         assert_eq!(ids, (0..40).map(|i| format!("f{i}")).collect::<Vec<_>>());
         assert!(pages > 1);
-        let past: Page = wire::answer(&s.handle(ME, Request::Read { review, from: usize::MAX }).answer.unwrap()).unwrap();
+        let past: Page = wire::answer(&s.handle(ME, Request::Read { review, token: None, from: usize::MAX }).answer.unwrap()).unwrap();
         assert_eq!((past.findings.len(), past.next), (0, None));
     }
 }

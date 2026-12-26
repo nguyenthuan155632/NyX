@@ -133,7 +133,9 @@ r_2
 
 REVIEW is the id that `start` prints, such as `r_1`. FINDING is the id of a
 finding of yours, or `NAME/ID` for one of the contributor NAME, as `list` prints
-it. An option's value is the next word, or follows a `=`.
+it. Yours are those of the parent, or with `--as TOKEN` those of that contributor;
+an id that only one reviewer has is that one in any case. An option's value is the
+next word, or follows a `=`.
 
 ### start
 
@@ -145,17 +147,23 @@ Begins a review and prints its id. What is reviewed:
 |---|---|
 | none | the working tree with HEAD, with files Git does not track yet |
 | `--staged` | what is staged with HEAD |
-| `--base REF` | HEAD with where it left REF, such as `main`; not what is not committed |
+| `--base REF` | the branch you are on with where it left REF, such as `main`; not what is not committed |
 | `--commit REV` | that commit with its parent |
 | `--pr NUMBER` | a pull request of this repository's GitHub, as it is there now. Its commits have to be fetched already; `gh` says which ones they are |
 
+A review with `--base` goes on with both: with the branch, also while another one is
+checked out, and with REF when that is a branch or a tag. Any other REF, such as
+`HEAD~1`, is the commit it was when the review began. What is gone by now is what
+it was then.
+
 `--title` is what the card says (one line, at most 200 bytes; without it "Review
 of" and what is compared). `--agent` is the name shown with each finding (at most
-60 bytes; not `person`). `--json` prints an object with `review`, `root`, `title`,
+60 bytes; not `person`, and no dash first). `--json` prints an object with `review`, `root`, `title`,
 `agent`, `comparison`, `snapshot` and `origin` instead of the id.
 
 The pane that starts a review is its parent: only from there it is finished,
-dismissed and given contributors.
+dismissed and given contributors. It has to be there: `start` is refused in a shell
+that outlived its pane, as one in tmux can.
 
 ### contributor
 
@@ -163,7 +171,7 @@ dismissed and given contributors.
 
 Lets another reviewer in and prints its token (`--json`: `review`, `name` and
 `token`). NAME is unlike that of any other reviewer of the review, also but for
-small and capital letters, and has at most 60 bytes; TEXT says what it looks for,
+small and capital letters, starts with no dash and has at most 60 bytes; TEXT says what it looks for,
 in at most 200. A review has at most 16 contributors, and takes none once it is
 finished.
 
@@ -193,8 +201,10 @@ Prints the review and then a line for each finding, from any pane. Columns are
 split by tabs. Of the review: id, title, `open` or `finished`, what is compared,
 how many findings. Of a finding: FINDING, severity, status, verification, where
 its lines are, its first place in the diff (or `-`), title. Where the lines are is
-`resolved` (they are there), `stale` (they say something else now) or
-`unavailable` (they never were there).
+`resolved` (they are there), `stale` (they say something else now, or could be
+another place with the same text) or `unavailable` (they never were there, or cannot
+be looked up, as those of a file while another branch than the reviewed one is
+checked out).
 
 `--json` has all fields of each finding, and beside them:
 
@@ -221,7 +231,10 @@ A contributor says it of its own findings, the parent of any.
 
 `acknowledged` and `dismissed` are refused: only the person says so. Refused is
 also to change what the person dismissed or resolved, or to open what they
-acknowledged or assigned.
+acknowledged or assigned. You may go on with what they acknowledged or assigned, and
+say who is at it or that it is resolved; that does not undo their word. `open` after
+that makes it what they said again, and the answer says so
+(`ID is acknowledged, unverified`).
 
 `resolved` takes away a check that failed before, and `open` one that passed.
 
@@ -235,13 +248,14 @@ check counts.
 
 ### request
 
-`nyx review request REVIEW [FINDING...]`
+`nyx review request REVIEW [FINDING...] [--as TOKEN]`
 
 Prints a request to repair these findings, as Markdown: what each says, its lines
 as they were reviewed, and when it is done. Without FINDING it is about all that
 are neither resolved nor dismissed, and those whose check failed after they were
 resolved; when there are none, it prints nothing and a
-warning. It has at most 32 KB, and says what it left out.
+warning. It has at most 32 KB, and says what it left out, with the command that
+prints that. `--as` only says whose a FINDING without a name is.
 
 ### finish, dismiss
 
@@ -259,7 +273,8 @@ may not be there yet, or to standard output.
 `nyx review import FILE|-` shows such a review of the repository you are in, as a
 new one that is yours, and prints its id. It has at most 16 MB. All findings keep
 their reviewer, status and check. The contributors have no token there: the
-parent says what is to be said of their findings.
+parent says what is to be said of their findings. All of the file is checked before
+any of it is sent, and when NyX refuses a part of it, nothing is kept.
 
 ## A finding
 
@@ -269,7 +284,7 @@ of its list.
 | Field | Type | |
 |---|---|---|
 | `version` | number | 1 |
-| `id` | text | your own name for it: 1 to 80 letters, digits, and `. _ : -` |
+| `id` | text | your own name for it: 1 to 80 letters, digits, and `. _ : -`, no dash first |
 | `sequence` | number | counts up with each change of the finding, from any number |
 | `severity` | text | `critical`, `high`, `medium` or `low`: how bad it is when it happens |
 | `category` | text | `correctness`, `performance`, `reliability`, `maintainability`, or `improvement` when nothing is wrong but it could be better |
@@ -278,7 +293,7 @@ of its list.
 | `impact` | text | what comes of it, at most 4 KB |
 | `evidence` | text | what you saw that shows it, at most 16 KB |
 | `reproduce` | list of text | may be left out; at most 20 steps of 500 bytes |
-| `expected`, `actual`, `suggestion` | text | may be left out; at most 4 KB each |
+| `expected`, `actual`, `suggestion` | text | may be left out, or empty, which is the same; at most 4 KB each |
 | `locations` | list | may be left out; at most 10 |
 
 A location is one of
@@ -297,10 +312,12 @@ other control character.
 The panel opens a finding at its first `diff` location. One that is not there does
 not stop the finding: it is published without that place, and a warning on standard
 error says why. Mend it by sending the finding again with a higher `sequence`.
+Lines that are not UTF-8 text are `unavailable` too: whether they changed could not
+be told.
 
-A finding has at most 32 KB (32768 bytes) as JSON, and a review 500 findings. NyX
-keeps the last 20 reviews; for one more, the oldest finished one goes, or else the
-oldest.
+A finding has at most 32 KB (32768 bytes) as JSON. A review has at most 500
+findings, and 8 MB of them with the text of their lines. NyX keeps the last 20
+reviews; for one more, the oldest finished one goes, or else the oldest.
 
 ## Exit status
 
@@ -310,10 +327,10 @@ and start with `nyx review:`.
 | Status | |
 |---|---|
 | 0 | done, perhaps with a warning |
-| 1 | Git or a file could not be read or written |
+| 1 | Git or a file could not be read or written, or `gh` could not say what a pull request is |
 | 2 | the command or the JSON is not valid. Nothing was sent; the message says what to mend |
-| 3 | not in a pane of a running NyX, or it did not answer |
-| 4 | NyX refused, and nothing changed: no such review or finding, a review of another pane, a finished one, a token it does not know, a finding of somebody else, a status that is the person's, a sequence out of order, a name that is taken, or too many findings or contributors |
+| 3 | not in a pane of a running NyX, or it did not answer in time. Then it does not act on the message later either, so the command can be run again |
+| 4 | NyX refused, and nothing changed: no such review or finding, a pane that is gone, a review of another pane, a finished one, a token it does not know, a finding of somebody else, a status that is the person's, a sequence out of order, a name that is taken, or too much: findings, their bytes or contributors |
 
 ## Between the command and NyX
 
@@ -321,8 +338,13 @@ This is for whoever changes either; use the command for everything else. The two
 are of one build, and the format may change with any version.
 
 A message goes to NyX's socket (`NYX_SOCKET`), as every other `nyx` command does:
-the line `nyx 1 review PID:PANE`, which is what `NYX_PANE` says, then a JSON
-object, at most 64 KB together. Its `op` says what it asks:
+the line `nyx 1 review PID:PANE sent=MS`, then a JSON object, at most 64 KB
+together. `PID:PANE` is what `NYX_PANE` says. MS is when the message was sent, in
+milliseconds since the Mac started (not counting sleep), the clock that `nyx web`
+has too. The command waits 3 seconds for an answer; a message that NyX comes to
+later than about 2 seconds after it was sent is answered with "NyX is busy" and not
+acted on, so what a command says has failed was not done. The object's `op` says
+what it asks:
 
 | `op` | Other fields | Answer |
 |---|---|---|
@@ -333,13 +355,17 @@ object, at most 64 KB together. Its `op` says what it asks:
 | `import` | `review`, `item` | the same |
 | `status` | `review`, `as`, `finding`, `status`, `to`, `note` | `finding`, `status`, `verification` |
 | `verify` | `review`, `as`, `finding`, `passed`, `note` | the same |
-| `read` | `review`, `from` | `review`, `findings`, `next`: a page of findings, and where the next one starts |
+| `read` | `review`, `as`, `from` | `review`, `you`, `findings`, `next`: a page of findings, and where the next one starts; `you` is which of the reviewers asked |
 | `finish` | `review` | `findings`: how many |
 | `dismiss` | `review` | `review` |
 
 The command reads Git, not NyX: `bindings` has for each location the text of its
-lines and a digest of it, or why there are none. NyX checks everything once more
-that the command has checked, and takes no field it does not know. The pane in a
+lines (at most 2 KB; of a longer first line its beginning and `…`) and a digest of
+all of it, or why there are none. `before` and `after` are digests of the line on
+each side, when the diff or the file has one: with the same text twice, they tell
+which one it is. They may be left out, and the text is refused when the digest is
+not of it. NyX checks everything once more that the command has checked, and takes
+no field it does not know. The pane in a
 message tells reviewers apart; it is no lock, since every program of yours can
 reach the socket.
 

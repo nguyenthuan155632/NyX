@@ -7,7 +7,11 @@
 //! may say of its own findings, and the one who started the review of all,
 //! that somebody has it, that it is resolved, or neither again, and what a
 //! check came to. Whether a finding is one at all is the person's to say, so
-//! only they acknowledge or dismiss it, and what they dismissed stays so.
+//! only they acknowledge or dismiss it, and what they dismissed or resolved
+//! stays so. What they acknowledged or assigned a reviewer may go on with, but
+//! not undo: opened again, it is what the person said ([`Item::person`]).
+//!
+//! [`Item::person`]: crate::Item::person
 
 use serde::{Deserialize, Serialize};
 

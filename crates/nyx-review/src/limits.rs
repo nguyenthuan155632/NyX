@@ -13,6 +13,9 @@ pub const MAX_DOCUMENT: usize = 32 * 1024;
 pub const MAX_MESSAGE: usize = 64 * 1024;
 /// Most bytes of a whole review in a file (`nyx review import`).
 pub const MAX_REVIEW: usize = 16 * 1024 * 1024;
+/// Most bytes of the findings of one review, with the text of their locations:
+/// what NyX keeps of it. As a file it is longer, and still within the above.
+pub const MAX_HELD: usize = 8 * 1024 * 1024;
 
 /// Most findings of one review.
 pub const MAX_FINDINGS: usize = 500;
@@ -82,8 +85,12 @@ pub(crate) fn line(name: &str, value: &str, max: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// The id of a finding: letters, digits and `. _ : -`.
+/// The id of a finding: letters, digits and `. _ : -`, but no dash first: a
+/// command would take that for an option.
 pub(crate) fn id(id: &str) -> Result<(), String> {
+    if id.starts_with('-') {
+        return Err(format!("id {id:?} starts with a dash, as an option does"));
+    }
     if id.is_empty() || id.len() > MAX_ID || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b)) {
         return Err(format!("id has to be 1 to {MAX_ID} letters, digits, dots, colons, dashes or underscores"));
     }

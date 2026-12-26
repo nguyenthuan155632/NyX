@@ -22,8 +22,9 @@ then write your findings in your answer.
    nyx review start --base main --title "Checkout" --agent YOUR-NAME   # prints r_1
    ```
 
-   `--base REF` is what a branch changed since it left REF. Nothing at all is the
-   working tree, `--staged` what is staged, `--commit REV` one commit, `--pr NUMBER`
+   `--base REF` is what this branch changed since it left REF, a branch or a tag that
+   is followed, or a commit such as `HEAD~1` that stays. Nothing at all is the working
+   tree, `--staged` what is staged, `--commit REV` one commit, `--pr NUMBER`
    a pull request whose commits are fetched.
 2. Read that same diff, and the code around it. Look for what is wrong or could be
    better; run what you can to be sure.
@@ -106,15 +107,17 @@ nyx review verify r_1 duplicate-submit --result passed --note "Two clicks, one P
 Say `verify` only after you looked again, and with `--result failed` when it still
 happens. A finding of a contributor is `NAME/ID`, as `nyx review list r_1` prints it.
 Only the person dismisses or acknowledges one; do not work around what they decided.
+One that they acknowledged or assigned can be resolved, and when you `open` it again,
+it is what they said.
 
 ## Exit status
 
 | | |
 |---|---|
 | 0 | done; read the warnings |
-| 1 | Git or a file could not be read |
+| 1 | Git or a file could not be read, or `gh` could not say what the pull request is |
 | 2 | the command or the JSON is wrong: mend what it says and send it again |
-| 3 | no NyX here: write your findings in your answer |
+| 3 | no NyX here: write your findings in your answer. When it says that NyX is busy, nothing was done: run the command again |
 | 4 | refused, with the reason: a review of another pane, one that is finished, a finding of somebody else, a lower sequence |
 
 Nothing of this goes to GitHub. To comment on a pull request there is another matter;

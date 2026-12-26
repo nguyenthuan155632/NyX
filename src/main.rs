@@ -844,13 +844,14 @@ fn main() {
                         instance::Request::Web(web) if web.pid != pid => return Ok(String::new()),
                         instance::Request::Web(web) => {
                             let (reply, answer) = mpsc::sync_channel(1);
-                            let asked = web.asked(Instant::now(), instance::uptime());
+                            let asked = instance::asked(web.timing.sent, Instant::now(), instance::uptime());
                             (UserEvent::Web(web, reply, asked), Some(answer))
                         }
                         instance::Request::Review(message) if message.pane.pid != pid => return Ok(String::new()),
                         instance::Request::Review(message) => {
                             let (reply, answer) = mpsc::sync_channel(1);
-                            (UserEvent::Review(message, reply, Instant::now()), Some(answer))
+                            let asked = instance::asked(message.sent, Instant::now(), instance::uptime());
+                            (UserEvent::Review(message, reply, asked), Some(answer))
                         }
                     };
                     proxy

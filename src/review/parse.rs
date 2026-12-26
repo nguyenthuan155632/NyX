@@ -34,7 +34,7 @@ pub enum Command {
     Status { review: ReviewId, finding: String, token: Option<Token>, standing: Standing },
     Verify { review: ReviewId, finding: String, token: Option<Token>, passed: bool, note: Option<String> },
     /// Without findings: all there is something to do about.
-    Request { review: ReviewId, findings: Vec<String> },
+    Request { review: ReviewId, findings: Vec<String>, token: Option<Token> },
     Finish { review: ReviewId },
     Dismiss { review: ReviewId },
     /// Without a file: to standard output.
@@ -48,7 +48,7 @@ const ADD: &str = "usage: nyx review add REVIEW [--as TOKEN] --json -|FILE";
 const LIST: &str = "usage: nyx review list REVIEW [--json]";
 const STATUS: &str = "usage: nyx review status REVIEW FINDING open|assigned|resolved [--to NAME] [--note TEXT] [--as TOKEN]";
 const VERIFY: &str = "usage: nyx review verify REVIEW FINDING --result passed|failed [--note TEXT] [--as TOKEN]";
-const REQUEST: &str = "usage: nyx review request REVIEW [FINDING...]";
+const REQUEST: &str = "usage: nyx review request REVIEW [FINDING...] [--as TOKEN]";
 const FINISH: &str = "usage: nyx review finish REVIEW";
 const DISMISS: &str = "usage: nyx review dismiss REVIEW";
 const EXPORT: &str = "usage: nyx review export REVIEW [FILE]";
@@ -100,9 +100,11 @@ pub fn parse(args: &[&OsString]) -> Result<Command, String> {
             Ok(Command::Verify { review: id(review)?, finding: text(finding)?, token, passed, note })
         }
         Some("request") => {
-            let w = Words::new(rest, &[], &[], REQUEST)?;
-            let (review, findings) = w.plain.split_first().ok_or(REQUEST)?;
-            Ok(Command::Request { review: id(review)?, findings: findings.iter().map(|f| text(f)).collect::<Result<_, _>>()? })
+            let mut w = Words::new(rest, &["--as"], &[], REQUEST)?;
+            let token = w.token()?;
+            let words = w.any()?;
+            let (review, findings) = words.split_first().ok_or(REQUEST)?;
+            Ok(Command::Request { review: id(review)?, findings: findings.iter().map(|f| text(f)).collect::<Result<_, _>>()?, token })
         }
         Some("finish") => {
             let [review] = Words::new(rest, &[], &[], FINISH)?.plain()?;
@@ -208,13 +210,18 @@ impl<'a> Words<'a> {
         Ok(self.text("--as")?.map(|t| Token::given(&t)))
     }
 
-    /// The words that are no options, when there are `N`, and no option was
-    /// said twice.
-    fn plain<const N: usize>(self) -> Result<[&'a OsStr; N], String> {
+    /// The words that are no options, when no option was said twice.
+    fn any(self) -> Result<Vec<&'a OsStr>, String> {
         if let Some((name, _)) = self.options.first() {
             return Err(format!("{name} is there twice\n{}", self.usage));
         }
-        self.plain.try_into().map_err(|_| self.usage.into())
+        Ok(self.plain)
+    }
+
+    /// The same, when there are `N`.
+    fn plain<const N: usize>(self) -> Result<[&'a OsStr; N], String> {
+        let usage = self.usage;
+        self.any()?.try_into().map_err(|_| usage.into())
     }
 }
 
@@ -285,8 +292,9 @@ mod tests {
             ("status r_42 a dismissed", Command::Status { review: review.clone(), finding: "a".into(), token: None, standing: stands(Status::Dismissed, None, None) }),
             ("verify r_42 a --result passed", Command::Verify { review: review.clone(), finding: "a".into(), token: None, passed: true, note: None }),
             ("verify r_42 a --result=failed --note no", Command::Verify { review: review.clone(), finding: "a".into(), token: None, passed: false, note: Some("no".into()) }),
-            ("request r_42", Command::Request { review: review.clone(), findings: Vec::new() }),
-            ("request r_42 a perf/b", Command::Request { review: review.clone(), findings: vec!["a".into(), "perf/b".into()] }),
+            ("request r_42", Command::Request { review: review.clone(), findings: Vec::new(), token: None }),
+            ("request r_42 a perf/b", Command::Request { review: review.clone(), findings: vec!["a".into(), "perf/b".into()], token: None }),
+            ("request r_42 a --as c_1", Command::Request { review: review.clone(), findings: vec!["a".into()], token: Some(Token::given("c_1")) }),
             ("list r_42", Command::List { review: review.clone(), json: false }),
             ("list --json r_42", Command::List { review: review.clone(), json: true }),
             ("finish r_42", Command::Finish { review: review.clone() }),
@@ -327,6 +335,7 @@ mod tests {
             ("verify r_42 a --result yes", "--result is passed or failed, not \"yes\""),
             ("verify r_42 --result passed", "usage: nyx review verify"),
             ("request", "usage: nyx review request"),
+            ("request r_42 --as c_1 --as c_2", "--as is there twice"),
             ("list", "usage: nyx review list"),
             ("finish r_", "is not a review"),
             ("import", "usage: nyx review import"),

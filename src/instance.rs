@@ -53,9 +53,11 @@
 //!   client sent it by the system's uptime clock (see `uptime`), and
 //!   `timeout=<seconds>`, how long it waits for the reply: a command is not
 //!   carried out once its client stopped waiting for this answer.
-//! - `nyx 1 review <pane>` and a newline, then a JSON object: a message of
-//!   `nyx review`, which `nyx_review::wire` describes with its answers. An
-//!   app the pane does not belong to answers as for `web`.
+//! - `nyx 1 review <pane> sent=<ms>` and a newline, then a JSON object: a
+//!   message of `nyx review`, which `nyx_review::wire` describes with its
+//!   answers. An app the pane does not belong to answers as for `web`, and
+//!   `sent` is the same as there: a message is not acted on once its client
+//!   was told that NyX is busy, or gave up on the answer.
 //!
 //! The app answers `tabs` and `tab` once the event loop has done the work,
 //! or with `error NyX is busy` when it has not within `ANSWER_WAIT`.
@@ -98,6 +100,8 @@ pub const MAX_SEGMENT_TEXT: usize = 1024;
 const MAX_PANE_REF: usize = 32;
 /// How long either side waits for the other to write.
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
+// So `too_late` is also true of a client that gave up by itself.
+const _: () = assert!(ANSWER_WAIT.as_millis() < IO_TIMEOUT.as_millis());
 /// How long a client waits for an app that holds the lock but is not
 /// listening yet (it is starting up).
 const STARTING_WAIT: Duration = Duration::from_secs(5);
@@ -162,13 +166,14 @@ impl Web {
         matches!(&self.args[..], [word, _] if word == "result")
     }
 
-    /// When it was sent, for `too_late`. `now` and `uptime` are the same
-    /// moment, when the app took it from the socket: it may have waited
-    /// there for its turn.
-    pub fn asked(&self, now: Instant, uptime: Duration) -> Instant {
-        let waited = self.timing.sent.map_or(Duration::ZERO, |sent| uptime.saturating_sub(sent));
-        now.checked_sub(waited).unwrap_or(now)
-    }
+}
+
+/// When a request that says it was `sent` then was asked, for `too_late`.
+/// `now` and `uptime` are the same moment, when the app took it from the
+/// socket: it may have waited there for its turn.
+pub fn asked(sent: Option<Duration>, now: Instant, uptime: Duration) -> Instant {
+    let waited = sent.map_or(Duration::ZERO, |sent| uptime.saturating_sub(sent));
+    now.checked_sub(waited).unwrap_or(now)
 }
 
 /// The tab a `tab` request makes its window's active tab.
@@ -1159,11 +1164,10 @@ mod tests {
     #[test]
     fn a_command_that_waited_in_line_is_as_old_as_it_was_sent() {
         let (now, up) = (Instant::now(), uptime());
-        let web = |sent| Web { pid: 1, pane: 2, args: vec!["click".into()], timing: Timing { sent, timeout: None } };
-        let waited = |sent| now.duration_since(web(sent).asked(now, up));
+        let waited = |sent| now.duration_since(asked(sent, now, up));
         assert_eq!(waited(None), Duration::ZERO);
         assert_eq!(waited(Some(up - ANSWER_WAIT)), ANSWER_WAIT);
-        assert!(too_late(web(Some(up - ANSWER_WAIT)).asked(now, up), now));
+        assert!(too_late(asked(Some(up - ANSWER_WAIT), now, up), now));
         // A clock that makes no sense counts for nothing.
         assert_eq!(waited(Some(up + ANSWER_WAIT)), Duration::ZERO);
         assert!(uptime() >= up);

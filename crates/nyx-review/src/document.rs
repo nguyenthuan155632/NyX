@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::finding::{self, VERSION};
 use crate::item::Item;
-use crate::limits::{MAX_CONTRIBUTORS, MAX_FINDINGS, MAX_REVIEW};
+use crate::limits::{MAX_CONTRIBUTORS, MAX_FINDINGS, MAX_HELD, MAX_REVIEW};
 use crate::origin::Origin;
 use crate::review::{Comparison, Header, Snapshot, State};
 use crate::reviewer::Reviewer;
@@ -68,6 +68,10 @@ impl Document {
             if doc.findings[..i].iter().any(|other| other.is(&item.id())) {
                 return Err(format!("findings[{i}]: {} is there twice", item.finding.id));
             }
+        }
+        let held: usize = doc.findings.iter().map(Item::size).sum();
+        if held > MAX_HELD {
+            return Err(format!("the findings have {held} bytes; at most {MAX_HELD} are taken"));
         }
         Ok(doc)
     }
