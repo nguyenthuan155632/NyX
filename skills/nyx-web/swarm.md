@@ -23,8 +23,8 @@ come first is `--after`.
 
 ```sh
 nyx web swarm start --name shop --suite shop-v1 --json
-nyx web session create --swarm RUN --name login --goal "Sign in, and see whose account it is" --data url=http://localhost:3000/login --data user=ada --data password=… --assert "account=The page names the user who signed in"
-nyx web session create --swarm RUN --name orders --after login --goal "…" --data url=… --assert "count=…"
+nyx web session create --swarm RUN --name login --engine webkit --goal "Sign in, and see whose account it is" --data url=http://localhost:3000/login --data user=ada --data password=… --assert "account=The page names the user who signed in"
+nyx web session create --swarm RUN --name orders --engine webkit --after login --goal "…" --data url=… --assert "count=…"
 ```
 
 | Option of `session create` | What it says |
@@ -35,14 +35,18 @@ nyx web session create --swarm RUN --name orders --after login --goal "…" --da
 | `--after NAME` | That task has to pass first, else this one is `blocked` |
 | `--viewport 390x844` | The size of the page |
 | `--deadline SECONDS` | From its first page on. Default 600 |
-| `--engine webkit` or `chrome` | See `nyx web swarm engines`. In WebKit the person is asked about each form and password, in Chrome about nothing |
+| `--engine webkit` | Always, unless the person asked for Chrome for this run: then `--engine chrome`. In WebKit the person is asked about each form and password, in Chrome about nothing |
 | `--shared-auth` | One login for all sessions of the run that have it |
 
 `--jobs` of `swarm start` is how many run at once: 4 without it, up to 8, and 8 in all runs
 together. Take fewer for a server that is slow or takes one request at a time. Take
 fewer on a machine that is short of memory too: a page in Chrome takes about 150 MB, and
-one in WebKit much less. So leave `--engine` out (WebKit) unless the test needs Chrome: a
-page that only works there, or forms and passwords that nobody is to be asked about. A reply that begins with `blocked` is no
+one in WebKit much less. **Pages
+of a run are in WebKit: give every `session create` the option `--engine webkit`.** Without
+it a session takes the engine that the person's settings name for a single page, which may
+be Chrome. That is unlike a single page of `nyx web`. Use `--engine chrome` only when the
+person asked for Chrome for this run in their own words: never by your own judgment, not
+for speed, and not to be asked less. When a page cannot work in WebKit, say so and ask. A reply that begins with `blocked` is no
 session to hand out: say why, or make it with another `--engine`.
 
 **3. Give each to a subagent, all in one go.** Start as many as there are sessions,
