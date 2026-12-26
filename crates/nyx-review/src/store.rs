@@ -8,7 +8,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::anchor::Binding;
-use crate::finding::Finding;
+use crate::finding::{Finding, Location};
 use crate::limits::{self, MAX_FINDINGS, MAX_PATH, MAX_REVIEWS, MAX_TITLE};
 use crate::origin::Origin;
 use crate::review::{self, Comparison, Item, Pane, Publisher, Review, ReviewId, Snapshot, State};
@@ -74,7 +74,7 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Refusal::NoReview(id) => write!(f, "there is no review {id}; NyX keeps the last {MAX_REVIEWS} until it quits"),
-            Refusal::NotYours(id) => write!(f, "{id} was started in another pane; only that one can add to it or finish it"),
+            Refusal::NotYours(id) => write!(f, "{id} was started in another pane; only that one can add to it, finish it or dismiss it"),
             Refusal::Finished(id) => write!(f, "{id} is finished; start another review to add to"),
             Refusal::OutOfOrder { finding, have, got } if have == got => {
                 write!(f, "{finding} has other content with sequence {got} already; send a change with a higher one")
@@ -124,7 +124,7 @@ impl Store {
     /// `id`, or put it in the place of the one with its id.
     pub fn publish(&mut self, pane: Pane, id: &ReviewId, finding: Finding, bindings: Vec<Binding>) -> Result<Published, Refusal> {
         let (review, by) = self.open(pane, id)?;
-        let item = Item { finding, bindings, by };
+        let item = Item::new(finding, bindings, by);
         item.check().map_err(Refusal::Invalid)?;
         // Two publishers may give two findings the same id.
         let Some(at) = review.items.iter().position(|i| i.by == by && i.finding.id == item.finding.id) else {
@@ -151,6 +151,32 @@ impl Store {
         let (review, _) = self.open(pane, id)?;
         Arc::make_mut(review).state = State::Finished;
         Ok(review.items.len())
+    }
+
+    /// Forget review `id`, which `pane` started, finished or not: its
+    /// findings, and the text of the code they are tied to.
+    pub fn dismiss(&mut self, pane: Pane, id: &ReviewId) -> Result<(), Refusal> {
+        self.get(id)?.publisher(pane).ok_or_else(|| Refusal::NotYours(id.clone()))?;
+        self.forget(id);
+        Ok(())
+    }
+
+    /// Forget review `id`, as the person said; whether it was there.
+    pub fn forget(&mut self, id: &ReviewId) -> bool {
+        let before = self.reviews.len();
+        self.reviews.retain(|r| r.id != *id);
+        self.reviews.len() < before
+    }
+
+    /// Location `i` of `finding` is at `to` now, as the person said. A review
+    /// that is finished is still theirs to read, so this goes there too.
+    pub fn rebind(&mut self, id: &ReviewId, finding: &str, i: usize, to: Location) -> Result<(), Refusal> {
+        let review = self.reviews.iter_mut().find(|r| r.id == *id).ok_or_else(|| Refusal::NoReview(id.clone()))?;
+        let at = review.items.iter().position(|item| item.finding.id == finding).ok_or_else(|| Refusal::Invalid(format!("{id} has no finding {finding}")))?;
+        let mut item = Item::clone(&review.items[at]);
+        item.rebind(i, to).map_err(Refusal::Invalid)?;
+        Arc::make_mut(review).items[at] = Arc::new(item);
+        Ok(())
     }
 
     pub fn get(&self, id: &ReviewId) -> Result<&Arc<Review>, Refusal> {
@@ -180,6 +206,8 @@ impl Store {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::anchor::Anchor;
+    use crate::finding::Side;
     use crate::finding::tests::CHECKOUT;
 
     pub(crate) const ME: Pane = Pane { pid: 7, pane: 1 };
@@ -261,6 +289,61 @@ pub(crate) mod tests {
         f.locations[0] = crate::Location::File { path: "../x".into(), start: 1, end: 1 };
         assert!(add(&mut s, ME, &id, (f, b)).unwrap_err().to_string().contains(".."));
         assert!(s.get(&id).unwrap().items.is_empty());
+    }
+
+    /// A finding with one location of a diff and one of a file, both bound.
+    fn placed() -> (Finding, Vec<Binding>) {
+        let mut f = finding("a", 1, "A").0;
+        f.locations = vec![crate::Location::Diff { path: "a.rs".into(), side: Side::New, start: 3, end: 4 }, crate::Location::File { path: "b.rs".into(), start: 1, end: 1 }];
+        let paths = (Some("a.rs".into()), Some("a.rs".into()));
+        (f, vec![Binding::Bound(Anchor::new(paths, &["one", "two"])), Binding::Unavailable { reason: "no such file".into() }])
+    }
+
+    #[test]
+    fn a_new_place_is_the_persons_and_the_agents_stays() {
+        let mut s = Store::default();
+        let id = s.start(ME, new()).unwrap();
+        let (f, b) = placed();
+        s.publish(ME, &id, f.clone(), b.clone()).unwrap();
+        s.finish(ME, &id).unwrap();
+        let at = |start, end| crate::Location::Diff { path: "a.rs".into(), side: Side::New, start, end };
+        s.rebind(&id, "a", 0, at(7, 8)).unwrap();
+        s.rebind(&id, "a", 0, at(9, 10)).unwrap();
+        let item = Arc::clone(&s.get(&id).unwrap().items[0]);
+        assert_eq!((item.location(0), &item.finding, &item.bindings, item.moved.len()), (Some(&at(9, 10)), &f, &b, 1));
+        assert_eq!(item.primary().unwrap().0, &at(9, 10));
+        assert_eq!(s.get(&id).unwrap().target(&item, 0).unwrap().start, 9);
+        // The same lines in the file, where the diff does not show them.
+        s.rebind(&id, "a", 0, crate::Location::File { path: "a.rs".into(), start: 9, end: 10 }).unwrap();
+        for (i, to, why) in [
+            (0, at(7, 9), "not one of the same lines"),
+            (0, crate::Location::Diff { path: "a.rs".into(), side: Side::Old, start: 3, end: 4 }, "not one of the same lines"),
+            (0, crate::Location::File { path: "../a.rs".into(), start: 3, end: 4 }, ".."),
+            (1, crate::Location::File { path: "b.rs".into(), start: 2, end: 2 }, "never had lines"),
+            (2, at(1, 2), "no such location"),
+        ] {
+            let err = s.rebind(&id, "a", i, to).unwrap_err().to_string();
+            assert!(err.contains(why), "{err}");
+        }
+        assert!(s.rebind(&id, "b", 0, at(7, 8)).is_err());
+        // Its own place takes it back.
+        s.rebind(&id, "a", 0, at(3, 4)).unwrap();
+        assert!(s.get(&id).unwrap().items[0].moved.is_empty());
+    }
+
+    #[test]
+    fn a_dismissed_review_is_gone_with_all_it_held() {
+        let mut s = Store::default();
+        let (a, b) = (s.start(ME, new()).unwrap(), s.start(OTHER, new()).unwrap());
+        s.finish(ME, &a).unwrap();
+        assert_eq!(s.dismiss(OTHER, &a), Err(Refusal::NotYours(a.clone())));
+        let held = Arc::downgrade(s.get(&a).unwrap());
+        assert_eq!(s.dismiss(ME, &a), Ok(()), "also one that is finished");
+        assert!(held.upgrade().is_none());
+        assert_eq!(s.dismiss(ME, &a), Err(Refusal::NoReview(a.clone())));
+        assert!(s.forget(&b) && !s.forget(&b), "the person may dismiss any");
+        assert!(s.is_empty());
+        assert_eq!(s.start(ME, new()).unwrap().to_string(), "r_3", "an id is never used again");
     }
 
     #[test]

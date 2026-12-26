@@ -3,9 +3,10 @@
 
 use serde::Serialize;
 
+use crate::finding::Location;
 use crate::review::{Pane, ReviewId};
 use crate::store::{Published, Refusal, Reviews, Store};
-use crate::wire::{Added, Entry, Finished, Page, Request, Started};
+use crate::wire::{Added, Dismissed, Elsewhere, Entry, Finished, Page, Request, Started};
 
 /// Most bytes of findings in one answer; a client reads at most 1 MiB.
 const PAGE: usize = 256 * 1024;
@@ -18,6 +19,10 @@ pub enum Change {
     /// one of its review.
     Published { review: ReviewId, finding: String, first: bool },
     Finished(ReviewId),
+    /// The person said where the lines of a finding are now.
+    Moved { review: ReviewId, finding: String },
+    /// It is gone, with everything in it.
+    Dismissed(ReviewId),
 }
 
 /// What came of a message.
@@ -54,6 +59,18 @@ impl Service {
         self.store.reviews()
     }
 
+    /// What the person does with a review, of whichever pane it is. No message
+    /// can ask for it.
+    pub fn dismiss(&mut self, review: &ReviewId) -> Option<Change> {
+        self.store.forget(review).then(|| Change::Dismissed(review.clone()))
+    }
+
+    /// The person took `to` for the place of location `i` of `finding`.
+    pub fn rebind(&mut self, review: &ReviewId, finding: &str, i: usize, to: Location) -> Result<Change, String> {
+        self.store.rebind(review, finding, i, to).map_err(|e| e.to_string())?;
+        Ok(Change::Moved { review: review.clone(), finding: finding.into() })
+    }
+
     fn run(&mut self, pane: Pane, request: Request) -> Result<(String, Option<Change>), Refusal> {
         Ok(match request {
             Request::Start { new } => {
@@ -73,6 +90,10 @@ impl Service {
                 let findings = self.store.finish(pane, &review)?;
                 (json(&Finished { findings })?, Some(Change::Finished(review)))
             }
+            Request::Dismiss { review } => {
+                self.store.dismiss(pane, &review)?;
+                (json(&Dismissed { review: review.clone() })?, Some(Change::Dismissed(review)))
+            }
         })
     }
 
@@ -80,7 +101,7 @@ impl Service {
     /// many as fit.
     fn page(&self, review: &ReviewId, from: usize) -> Result<String, Refusal> {
         let review = self.store.get(review)?;
-        let mut findings = Vec::new();
+        let (mut findings, mut moved) = (Vec::new(), Vec::new());
         let mut size = 0;
         for item in review.items.iter().skip(from) {
             let entry = Entry { finding: item.finding.clone(), bindings: item.bindings.clone() };
@@ -88,10 +109,11 @@ impl Service {
             if size > PAGE && !findings.is_empty() {
                 break;
             }
+            moved.extend(item.moved.iter().map(|m| Elsewhere { finding: from + findings.len(), place: m.clone() }));
             findings.push(entry);
         }
         let next = Some(from.saturating_add(findings.len())).filter(|&n| n < review.items.len());
-        json(&Page { review: review.header(), findings, next })
+        json(&Page { review: review.header(), findings, moved, next })
     }
 }
 
@@ -125,7 +147,11 @@ mod tests {
         let header: crate::Header = wire::answer(&s.handle(ME, Request::Describe { review: review.clone() }).answer.unwrap()).unwrap();
         assert_eq!((header.title.as_str(), header.agent.as_deref(), header.findings), ("Checkout review", Some("reviewer"), 2));
         let finished = s.handle(ME, Request::Finish { review: review.clone() });
-        assert_eq!(finished, Handled { answer: Ok("{\"findings\":2}".into()), change: Some(Change::Finished(review)) });
+        assert_eq!(finished, Handled { answer: Ok("{\"findings\":2}".into()), change: Some(Change::Finished(review.clone())) });
+        let gone = s.handle(ME, Request::Dismiss { review: review.clone() });
+        assert_eq!(gone, Handled { answer: Ok("{\"review\":\"r_1\"}".into()), change: Some(Change::Dismissed(review.clone())) });
+        assert!(s.handle(ME, Request::Read { review: review.clone(), from: 0 }).answer.unwrap_err().contains("no review r_1"));
+        assert_eq!(s.dismiss(&review), None);
     }
 
     #[test]

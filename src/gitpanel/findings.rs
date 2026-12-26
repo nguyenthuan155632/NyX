@@ -129,7 +129,7 @@ impl Findings {
         self.asked = ask.clone();
         let read = move |repo: &nyx_git::Repo| -> Result<Answer, nyx_git::Error> {
             let check = |r: Arc<Review>| {
-                let checked = source::check(repo, &r.comparison, &r.snapshot, &r.items);
+                let checked = source::check(repo, &r.comparison, &r.snapshot, None, &r.items);
                 (r, checked)
             };
             Ok(ask.into_iter().map(check).collect())

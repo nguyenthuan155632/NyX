@@ -7,7 +7,7 @@ use std::sync::Arc;
 use nyx_git::Diff;
 use serde::{Deserialize, Serialize};
 
-use crate::anchor::{Binding, Resolution};
+use crate::anchor::{Anchor, Binding, Resolution};
 use crate::finding::{Finding, Location};
 use crate::limits::{self, MAX_AGENT, MAX_PATH, MAX_TITLE};
 use crate::origin::{Origin, Target};
@@ -104,20 +104,22 @@ pub enum Comparison {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
-    /// The branch, unless HEAD was detached.
+    /// The branch, unless HEAD was detached; of a pull request, its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
-    /// The commit of HEAD; none before the first one.
+    /// The commit of HEAD, none before the first one; of a pull request, the
+    /// last one pushed to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
     /// The commit the base's name stood for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
-    /// The commit the diff of a branch starts from.
+    /// The commit the diff of a branch, a commit or a pull request starts
+    /// from; none for a commit without a parent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_base: Option<String>,
-    /// Of the working tree's diff, which has no commit: its
-    /// [`fingerprint`](crate::anchor::fingerprint).
+    /// Of the diff of the working tree or of what is staged, which has no
+    /// commit: its [`fingerprint`](crate::anchor::fingerprint).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
 }
@@ -153,13 +155,19 @@ impl Comparison {
                 Ok(())
             }
             Comparison::Commit { commit } => sha("comparison.commit", &Some(commit.clone())),
-            Comparison::Working | Comparison::Staged | Comparison::PullRequest { .. } => Ok(()),
+            Comparison::PullRequest { number } => {
+                if !(1..=u64::from(u32::MAX)).contains(number) || at.head.is_none() || at.base.is_none() || at.merge_base.is_none() {
+                    return Err("a review of a pull request needs its number, its commits and the one it starts from".into());
+                }
+                Ok(())
+            }
+            Comparison::Working | Comparison::Staged => Ok(()),
         }
     }
 }
 
 /// The first digits of a commit, as git shows it.
-fn short(sha: &str) -> &str {
+pub(crate) fn short(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
 }
 
@@ -172,6 +180,33 @@ pub enum State {
     Finished,
 }
 
+/// What the person made of a finding. Only ever changed by them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Status {
+    /// Nothing yet.
+    #[default]
+    Open,
+}
+
+impl Status {
+    /// As the filter of the findings knows it: `is:open`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Status::Open => "open",
+        }
+    }
+}
+
+/// A location whose lines went elsewhere, as the person said. What the agent
+/// said, and the text it is tied to, stay as they are beside it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Moved {
+    /// An index in `Finding::locations`.
+    pub location: usize,
+    pub to: Location,
+}
+
 /// A finding in a review.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
@@ -180,18 +215,59 @@ pub struct Item {
     pub bindings: Vec<Binding>,
     /// Whose it is: an index in `Review::publishers`.
     pub by: usize,
+    /// The locations the person gave another place, once for each at most.
+    pub moved: Vec<Moved>,
+    pub status: Status,
 }
 
 impl Item {
+    pub fn new(finding: Finding, bindings: Vec<Binding>, by: usize) -> Item {
+        Item { finding, bindings, by, moved: Vec::new(), status: Status::default() }
+    }
+
+    /// Location `i`: where the person said it is, or else the agent.
+    pub fn location(&self, i: usize) -> Option<&Location> {
+        self.moved.iter().find(|m| m.location == i).map(|m| &m.to).or_else(|| self.finding.locations.get(i))
+    }
+
+    /// The lines of location `i` as they were in what was reviewed, when they
+    /// were there.
+    pub fn anchor(&self, i: usize) -> Option<&Anchor> {
+        match self.bindings.get(i)? {
+            Binding::Bound(anchor) => Some(anchor),
+            Binding::Unavailable { .. } => None,
+        }
+    }
+
     /// The location that stands for the finding, with its binding.
     pub fn primary(&self) -> Option<(&Location, &Binding)> {
-        self.finding.primary().and_then(|i| Some((self.finding.locations.get(i)?, self.bindings.get(i)?)))
+        self.finding.primary().and_then(|i| Some((self.location(i)?, self.bindings.get(i)?)))
+    }
+
+    /// Take `to` for the place of location `i`; its own place takes back what
+    /// was said before. The text it is tied to stays, so only a place with as
+    /// many lines will do, on the same side, and of a file: lines that the
+    /// diff does not show any more are still in one.
+    pub(crate) fn rebind(&mut self, i: usize, to: Location) -> Result<(), String> {
+        let from = self.finding.locations.get(i).ok_or("the finding has no such location")?;
+        self.anchor(i).ok_or("the location never had lines to look for")?;
+        to.check("the new place")?;
+        let lines = |l: &Location| l.range().1 - l.range().0;
+        if lines(&to) != lines(from) || to.side().is_some_and(|side| from.side() != Some(side)) {
+            return Err("the new place is not one of the same lines".into());
+        }
+        let own = to == *from;
+        self.moved.retain(|m| m.location != i);
+        if !own {
+            self.moved.push(Moved { location: i, to });
+        }
+        Ok(())
     }
 
     /// Where its location `i` is in `diff` now. `None` when there is no such
     /// location, or it is one of a file.
     pub fn in_diff(&self, i: usize, diff: &Diff) -> Option<Resolution> {
-        let (location, binding) = (self.finding.locations.get(i)?, self.bindings.get(i)?);
+        let (location, binding) = (self.location(i)?, self.bindings.get(i)?);
         location.side()?;
         Some(match binding {
             Binding::Bound(anchor) => anchor.in_diff(location, diff),
@@ -246,7 +322,7 @@ impl Review {
 
     /// The target that location `i` of `item` is once it was found.
     pub fn target(&self, item: &Item, i: usize) -> Option<Target> {
-        let location = item.finding.locations.get(i)?;
+        let location = item.location(i)?;
         let (start, end) = location.range();
         Some(Target { review: self.id.clone(), finding: item.finding.id.clone(), path: location.path().into(), side: location.side(), start, end })
     }

@@ -8,7 +8,7 @@ use std::fmt;
 use std::ops::Range;
 use std::path::Path;
 
-use nyx_git::{Diff, DiffLine};
+use nyx_git::{Diff, DiffLine, FileDiff};
 use serde::{Deserialize, Serialize};
 
 use crate::finding::{Location, Side};
@@ -106,7 +106,7 @@ pub enum Missing {
 impl fmt::Display for Missing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Missing::File => "the diff has no such file on that side",
+            Missing::File => "the diff has no such file",
             Missing::Lines => "the diff does not show all of these lines in one piece",
             Missing::Cut => "the diff is too large to show it",
         })
@@ -121,12 +121,26 @@ fn number(line: &DiffLine, side: Side) -> Option<u32> {
     }
 }
 
+/// The path of `file` on `side`; `None` when there is no file on it.
+pub fn path_on(file: &FileDiff, side: Side) -> Option<&str> {
+    let path = if side == Side::Old { &file.old_path } else { &file.new_path };
+    path.as_deref().and_then(Path::to_str)
+}
+
+/// Which file of `diff` is `path` on `side`. A renamed file goes by either
+/// name: it is one file, and the side says which of its two texts is meant.
+/// One that has the name on that very side goes first, as another file may
+/// have the old name by now.
+pub fn file_of(diff: &Diff, path: &str, side: Side) -> Option<usize> {
+    let named = |side: Side| diff.files.iter().position(|f| path_on(f, side) == Some(path));
+    named(side).or_else(|| named(side.other()).filter(|&i| path_on(&diff.files[i], side).is_some()))
+}
+
 /// Lines `start` to `end` of `side` of the file `path` in `diff`, with their
 /// texts. All of them have to be in one hunk.
 pub fn find<'d>(diff: &'d Diff, path: &str, side: Side, (start, end): (u32, u32)) -> Result<(DiffPlace, Vec<&'d str>), Missing> {
-    let on_side = |f: &nyx_git::FileDiff| if side == Side::Old { f.old_path.clone() } else { f.new_path.clone() };
     let gone = |cut: bool, otherwise: Missing| if cut { Missing::Cut } else { otherwise };
-    let file = diff.files.iter().position(|f| on_side(f).as_deref() == Some(Path::new(path))).ok_or_else(|| gone(diff.truncated, Missing::File))?;
+    let file = file_of(diff, path, side).ok_or_else(|| gone(diff.truncated, Missing::File))?;
     for (h, hunk) in diff.files[file].hunks.iter().enumerate() {
         let of = |i: usize| number(&hunk.lines[i], side).filter(|n| (start..=end).contains(n)).map(|_| i);
         let at: Vec<usize> = (0..hunk.lines.len()).filter_map(of).collect();
@@ -170,6 +184,11 @@ impl Anchor {
         Anchor { old_path: paths.0, new_path: paths.1, text, digest: digest(lines) }
     }
 
+    /// The name the file had on `side` of what was reviewed.
+    pub fn path_on(&self, side: Side) -> Option<&str> {
+        if side == Side::Old { self.old_path.as_deref() } else { self.new_path.as_deref() }
+    }
+
     /// Whether `lines` say what this was made from.
     pub fn matches(&self, lines: &[&str]) -> bool {
         digest(lines) == self.digest
@@ -180,13 +199,15 @@ impl Anchor {
         for path in [&self.old_path, &self.new_path].into_iter().flatten() {
             limits::path("anchor.path", path)?;
         }
-        let of_side = match location.side() {
-            Some(Side::Old) => self.old_path.as_deref(),
-            Some(Side::New) => self.new_path.as_deref(),
-            None if self.old_path.is_none() && self.new_path.is_none() => Some(location.path()),
-            None => None,
+        // The file has to be on the side, by whichever name it is called.
+        let (old, new) = (self.old_path.as_deref(), self.new_path.as_deref());
+        let named = old == Some(location.path()) || new == Some(location.path());
+        let fits = match location.side() {
+            Some(Side::Old) => old.is_some() && named,
+            Some(Side::New) => new.is_some() && named,
+            None => old.is_none() && new.is_none(),
         };
-        if of_side != Some(location.path()) {
+        if !fits {
             return Err(format!("the anchor is not of {}", location.path()));
         }
         limits::text("anchor.text", &self.text, MAX_ANCHOR, false)?;
@@ -222,7 +243,16 @@ impl Anchor {
 
 /// `line` with nothing in it that would drive a terminal; code can hold such.
 fn printable(line: &str) -> String {
-    line.trim_end_matches('\r').chars().map(|c| if c.is_control() && c != '\t' { '\u{fffd}' } else { c }).collect()
+    shown(line).collect()
+}
+
+fn shown(line: &str) -> impl Iterator<Item = char> {
+    line.trim_end_matches('\r').chars().map(|c| if c.is_control() && c != '\t' { '\u{fffd}' } else { c })
+}
+
+/// Whether `line` is kept as `text` in an anchor.
+pub(crate) fn kept_as(line: &str, text: &str) -> bool {
+    shown(line).eq(text.chars())
 }
 
 /// A number that stands for `lines`, in hexadecimal: 64-bit FNV-1a over them,
@@ -348,11 +378,26 @@ rename to src/new.rs
         let (a, b) = (at("src/pay.rs", Side::New, 11, 11), at("src/pay.rs", Side::Old, 41, 41));
         assert_eq!(bind(&d, &a).digest, bind(&d, &b).digest);
         assert_eq!((place(bind(&d, &a).in_diff(&a, &d)).hunk, place(bind(&d, &b).in_diff(&b, &d)).hunk), (0, 1));
-        // A renamed file has a path on each side.
-        assert_eq!(find(&d, "src/new.rs", Side::New, (1, 1)).unwrap().0.file, 1);
-        assert_eq!(find(&d, "src/new.rs", Side::Old, (1, 1)).unwrap_err(), Missing::File);
-        let l = at("src/old.rs", Side::Old, 1, 2);
-        assert_eq!(bind(&d, &l).new_path.as_deref(), Some("src/new.rs"));
+    }
+
+    #[test]
+    fn a_renamed_file_goes_by_either_name_and_the_side_says_which_text() {
+        let d = diff(DIFF);
+        for path in ["src/old.rs", "src/new.rs"] {
+            for (side, text) in [(Side::Old, "a"), (Side::New, "b")] {
+                let l = at(path, side, 1, 1);
+                let anchor = bind(&d, &l);
+                assert_eq!((anchor.text.as_str(), anchor.path_on(Side::Old), anchor.path_on(Side::New)), (text, Some("src/old.rs"), Some("src/new.rs")));
+                assert_eq!(place(anchor.in_diff(&l, &d)).file, 1);
+            }
+        }
+        // Another file that has the old name by now is that file.
+        let again = format!("{DIFF}diff --git a/src/old.rs b/src/old.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/old.rs\n@@ -0,0 +1 @@\n+other\n");
+        let d = diff(&again);
+        assert_eq!((file_of(&d, "src/old.rs", Side::New), file_of(&d, "src/old.rs", Side::Old)), (Some(2), Some(1)));
+        // A file that was only added has no lines on the old side.
+        let added = diff(&again[again.find("diff --git a/src/old.rs b/src/old.rs").unwrap()..]);
+        assert_eq!(find(&added, "src/old.rs", Side::Old, (1, 1)).unwrap_err(), Missing::File);
     }
 
     #[test]
@@ -422,7 +467,7 @@ rename to src/new.rs
             change(&mut a);
             a.check(&l).unwrap_err()
         };
-        assert!(bad(&|a| a.new_path = Some("src/other.rs".into())).contains("not of src/pay.rs"));
+        assert!(bad(&|a| (a.old_path, a.new_path) = (Some("src/a.rs".into()), Some("src/b.rs".into()))).contains("not of src/pay.rs"));
         assert!(bad(&|a| a.new_path = None).contains("not of src/pay.rs"));
         assert!(bad(&|a| a.old_path = Some("/etc/passwd".into())).contains("absolute"));
         assert!(bad(&|a| a.text = "one\ntwo".into()).contains("more lines"));

@@ -4,13 +4,21 @@
 pub const HELP: &str = r#"Show the findings of a code review in NyX's Git panel, as you find them
 
 Usage:
-  nyx review start [--base REF] [--title TEXT] [--agent NAME] [--json]
+  nyx review start [--base REF | --staged | --commit REV | --pr NUMBER]
+                   [--title TEXT] [--agent NAME] [--json]
                              begin a review of the repository you are in, and
-                             print its id, such as r_1. With --base: HEAD
-                             against where it left REF, such as main, without
-                             what is not committed. Else: the working tree
-                             against HEAD, with files git does not track yet.
-                             NAME is shown with each finding
+                             print its id, such as r_1. NAME is shown with
+                             each finding. What is reviewed:
+                             (nothing)     the working tree against HEAD, with
+                                           files git does not track yet
+                             --staged      only what is staged, against HEAD
+                             --base REF    HEAD against where it left REF, such
+                                           as main; not what is not committed
+                             --commit REV  that commit against its parent
+                             --pr NUMBER   a pull request of this repository's
+                                           GitHub, as it is there now. Its
+                                           commits have to be fetched already;
+                                           gh says which ones they are
   nyx review add REVIEW --json -|FILE
                              publish one finding, read from standard input or
                              FILE. Do so as soon as you have it: the person
@@ -21,6 +29,8 @@ Usage:
                              still there: resolved, stale (they say something
                              else now) or unavailable (they never were there)
   nyx review finish REVIEW   say that nothing more comes
+  nyx review dismiss REVIEW  forget a review of yours, finished or not, with
+                             all its findings; the person can do so too
   nyx review export REVIEW [FILE]
                              write the whole review as JSON to FILE, which
                              may not be there yet, or to standard output
@@ -63,13 +73,17 @@ A finding:
   locations   at most 10. Paths start at the top folder of the repository.
               kind diff: lines of one side of the review's diff, new for added
               and unchanged lines, old for removed ones; all of them within
-              one hunk. kind file: lines of a file, changed or not. Show opens
-              the first one of kind diff
+              one hunk. A renamed file goes by either of its names. kind file:
+              lines of a file, changed or not. Show opens the first one of kind
+              diff; the person steps through the others
 
   reproduce, expected, actual, locations and suggestion may be left out. Any
   other field is an error. A finding has at most 32 KB (32768 bytes), a review
   500 findings, and a file to import 16 MB. NyX keeps the last 20 reviews until
-  it quits, in memory only, and sends nothing to GitHub.
+  it quits, in memory only, and sends nothing to GitHub, also of a review of a
+  pull request. It keeps what you send and the text of the lines a finding is
+  about, at most 2 KB for each location, and nothing else of the terminal, of
+  web pages, or of files outside of the repository.
 
   A location that is not there does not stop a finding: it is published without
   that place, and a warning on standard error says why. Mend it by sending the

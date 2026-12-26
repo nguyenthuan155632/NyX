@@ -67,6 +67,34 @@ impl World {
         self.top.join("work")
     }
 
+    /// Puts a gh in the way that answers `answer` to everything, and keeps
+    /// what it was asked. Nothing reaches GitHub.
+    fn fake_gh(&self, answer: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = self.top.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("answer"), answer).unwrap();
+        let script = format!("#!/bin/sh\nprintf '%s ' \"$@\" >> '{0}/asked'\ncat >> '{0}/asked'\necho >> '{0}/asked'\ncat '{0}/answer'\n", bin.display());
+        std::fs::write(bin.join("gh"), script).unwrap();
+        std::fs::set_permissions(bin.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Where the locations of the first finding of `review` are, as the
+    /// command lists them.
+    fn states(&self, review: &str) -> Vec<String> {
+        let listed: Value = serde_json::from_str(&self.says(&["list", review, "--json"], "")).unwrap();
+        listed["findings"][0]["locations"].as_array().unwrap().iter().map(|l| l["state"].as_str().unwrap().to_string()).collect()
+    }
+
+    /// What git has of the repository that a review must leave as it is: the
+    /// index, the refs, HEAD and the files.
+    fn untouched(&self) -> Vec<Vec<u8>> {
+        let git = self.work().join(".git");
+        let refs = Command::new("git").arg("-C").arg(self.work()).args(["for-each-ref"]).output().unwrap().stdout;
+        let read = |path: PathBuf| std::fs::read(path).unwrap_or_default();
+        vec![read(git.join("index")), read(git.join("HEAD")), refs, read(self.work().join("src/checkout.ts")), read(git.join("FETCH_HEAD"))]
+    }
+
     fn git(&self, args: &[&str]) {
         let out = Command::new("git").arg("-C").arg(self.work()).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
@@ -87,6 +115,8 @@ impl World {
             .current_dir(self.work().join("src"))
             .env("NYX_PANE", format!("{pid}:{pane}"))
             .env("NYX_SOCKET", instance::socket_path(&self.top.join("state")))
+            // A stand-in for gh is found before any other (`fake_gh`).
+            .env("PATH", format!("{}:{}", self.top.join("bin").display(), std::env::var("PATH").unwrap_or_default()))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -162,7 +192,7 @@ fn an_agent_publishes_two_findings_and_the_second_one_leads_to_its_lines() {
     // it is, and look the finding up in it.
     let review = Arc::clone(&w.reviews()[0]);
     assert_eq!((review.state, review.title.as_str(), review.agent(&review.items[1])), (nyx_review::State::Open, "Checkout review", Some("tester")));
-    let checked = source::check(&Repo::open(&review.root).unwrap(), &review.comparison, &review.snapshot, &review.items).unwrap();
+    let checked = source::check(&Repo::open(&review.root).unwrap(), &review.comparison, &review.snapshot, None, &review.items).unwrap();
     let Resolution::Resolved(Place::Diff(place)) = &checked.places[1][review.items[1].finding.primary().unwrap()] else { panic!("{:?}", checked.places) };
     let hunk = &checked.diff.files[place.file].hunks[place.hunk];
     assert_eq!((place.hunk, place.side), (1, Side::New));
@@ -190,7 +220,7 @@ fn a_message_said_twice_out_of_order_or_by_another_changes_nothing() {
     assert_eq!(refused(&add(1, "A")), (4, "nyx review: a is at sequence 3 already; 1 is out of order".into()));
     assert_eq!(refused(&add(3, "C")).0, 4);
     let other = w.run_in((std::process::id(), 2), &["add", "r_1", "--json", "-"], &finding("b", 1, json!([])).to_string());
-    assert_eq!(refused(&other), (4, "nyx review: r_1 was started in another pane; only that one can add to it or finish it".into()));
+    assert_eq!(refused(&other), (4, "nyx review: r_1 was started in another pane; only that one can add to it, finish it or dismiss it".into()));
     // The pane of a NyX that is gone, and no pane at all.
     let gone = w.run_in((1, 1), &["finish", "r_1"], "");
     assert_eq!(refused(&gone), (3, "nyx review: the NyX this shell was started in is no longer running".into()));
@@ -268,4 +298,120 @@ fn a_changed_branch_leaves_a_finding_stale_and_a_review_survives_a_file() {
     let want = "r_1\tReview of feat against main\tfinished\tfeat against main\t1\na\thigh\tstale\tsrc/checkout.ts:60-61\tTitle of a";
     assert_eq!(text, want);
     assert!(Path::new(&reviews[0].root).ends_with("work"));
+}
+
+fn diff_at(path: &str, side: &str, start: u32, end: u32) -> Value {
+    json!({"kind": "diff", "path": path, "side": side, "start": start, "end": end})
+}
+
+#[test]
+fn what_is_staged_and_one_commit_are_each_reviewed_alone() {
+    let _spawning = nyx_pty::spawn_lock();
+    let w = World::new("compare");
+    // Line 12 staged, line 40 not.
+    std::fs::write(w.work().join("src/checkout.ts"), lines(80, &[(12, "staged();"), (60, "submit();"), (61, "submit();")])).unwrap();
+    w.git(&["add", "--all"]);
+    std::fs::write(w.work().join("src/checkout.ts"), lines(80, &[(12, "staged();"), (40, "later();"), (60, "submit();"), (61, "submit();")])).unwrap();
+    let before = w.untouched();
+    let started: Value = serde_json::from_str(&w.says(&["start", "--staged", "--json"], "")).unwrap();
+    assert_eq!((&started["comparison"], &started["title"]), (&json!({"kind": "staged"}), &json!("Review of staged changes")));
+    let here = finding("a", 1, json!([diff_at("src/checkout.ts", "new", 12, 12), diff_at("src/checkout.ts", "old", 12, 12), diff_at("src/checkout.ts", "new", 40, 40)]));
+    let out = w.run(&["add", "r_1", "--json", "-"], &here.to_string());
+    assert!(err(&out).contains("src/checkout.ts:40 is unavailable: the diff does not show all of these lines in one piece; it shows 9-15"), "{}", err(&out));
+    assert_eq!(w.states("r_1"), ["resolved", "resolved", "unavailable"]);
+
+    // The working tree has both.
+    w.says(&["start"], "");
+    assert_eq!(w.says(&["add", "r_2", "--json", "-"], &here.to_string()), "added a");
+    assert_eq!(w.states("r_2"), ["resolved", "resolved", "resolved"]);
+
+    // A commit, by any name git has for it, against its parent.
+    let started: Value = serde_json::from_str(&w.says(&["start", "--commit", "HEAD", "--json"], "")).unwrap();
+    assert_eq!(started["comparison"]["kind"], "commit");
+    assert_eq!(started["comparison"]["commit"], started["snapshot"]["head"]);
+    let twice = finding("b", 1, json!([diff_at("src/checkout.ts", "new", 60, 60), diff_at("src/checkout.ts", "old", 60, 60)]));
+    assert_eq!(w.says(&["add", "r_3", "--json", "-"], &twice.to_string()), "added b");
+    assert_eq!(w.untouched(), before, "a review only reads");
+
+    w.git(&["reset", "-q", "--hard", "main"]);
+    assert_eq!(w.states("r_1"), ["stale", "stale", "unavailable"]);
+    assert_eq!(w.states("r_3"), ["resolved", "resolved"], "a commit is what it is, wherever HEAD goes");
+    assert_eq!(refused(&w.run(&["start", "--commit", "nowhere"], "")).0, 1);
+    assert_eq!(refused(&w.run(&["start", "--staged", "--pr", "4"], "")).0, 2);
+}
+
+#[test]
+fn a_pull_request_is_reviewed_here_and_nothing_is_sent_to_github() {
+    let _spawning = nyx_pty::spawn_lock();
+    let w = World::new("pull");
+    w.git(&["remote", "add", "origin", "https://github.com/acme/shop.git"]);
+    let sha = |rev: &str| Repo::open(w.work()).unwrap().resolve(rev).unwrap();
+    let answer = |head: &str| json!({"data": {"repository": {"pullRequest": {"baseRefName": "main", "baseRefOid": sha("main"), "headRefName": "feat", "headRefOid": head}}}}).to_string();
+    w.fake_gh(&answer(&sha("feat")));
+    // Whatever is checked out.
+    w.git(&["switch", "-q", "main"]);
+    let before = w.untouched();
+    let started: Value = serde_json::from_str(&w.says(&["start", "--pr", "418", "--json"], "")).unwrap();
+    assert_eq!((&started["comparison"], &started["title"]), (&json!({"kind": "pull-request", "number": 418}), &json!("Review of #418")));
+    assert_eq!((&started["snapshot"]["branch"], &started["snapshot"]["head"]), (&json!("feat"), &json!(sha("feat"))));
+    let at = json!([diff_at("src/checkout.ts", "new", 60, 61), diff_at("src/checkout.ts", "old", 12, 12)]);
+    assert_eq!(w.says(&["add", "r_1", "--json", "-"], &finding("a", 1, at).to_string()), "added a");
+    assert_eq!(w.states("r_1"), ["resolved", "resolved"]);
+    assert_eq!(w.untouched(), before);
+
+    // Pushed to since: until that is fetched nobody knows, and it says so.
+    w.fake_gh(&answer(&"a".repeat(40)));
+    let out = w.run(&["list", "r_1", "--json"], "");
+    assert!(err(&out).contains("commit aaaaaaa of #418 is not in this repository; get it first, as with git fetch origin pull/418/head"), "{}", err(&out));
+    let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(listed["findings"][0]["locations"][0]["state"], "unavailable");
+    assert_eq!(refused(&w.run(&["start", "--pr", "418"], "")).0, 1);
+    w.git(&["switch", "-q", "feat"]);
+    w.commit("src/checkout.ts", &format!("first();\n{}", lines(80, &[(12, "price();"), (60, "submit();"), (61, "submit();")])));
+    w.fake_gh(&answer(&sha("feat")));
+    assert_eq!(w.states("r_1"), ["stale", "resolved"]);
+
+    // GitHub cannot be asked: it is said, and what it was is looked at.
+    w.fake_gh("{\"errors\":[{\"message\":\"Something went wrong\"}]}");
+    let out = w.run(&["list", "r_1", "--json"], "");
+    assert!(err(&out).contains("cannot look up #418") && err(&out).contains("as it was when the review began"), "{}", err(&out));
+    let (status, why) = refused(&w.run(&["start", "--pr", "418"], ""));
+    assert!(status == 1 && why.contains("cannot look up #418"), "{why}");
+
+    // Every one of those was a question: no write, and nothing but queries.
+    let asked = std::fs::read_to_string(w.top.join("bin/asked")).unwrap();
+    assert!(asked.lines().count() >= 6);
+    for line in asked.lines() {
+        assert!(line.starts_with("api graphql --hostname github.com --input - {\"query\":\"query(") && !line.contains("mutation"), "{line}");
+    }
+}
+
+#[test]
+fn a_renamed_file_and_a_removed_line_are_found_by_either_name() {
+    let _spawning = nyx_pty::spawn_lock();
+    let w = World::new("renamed");
+    w.git(&["mv", "src/order.ts", "src/orders.ts"]);
+    w.commit("src/orders.ts", &lines(30, &[(20, "twenty();")]).replace("line 5;\n", ""));
+    w.says(&["start", "--base", "main"], "");
+    let at = json!([diff_at("src/orders.ts", "old", 5, 5), diff_at("src/order.ts", "new", 19, 19), diff_at("src/order.ts", "old", 20, 20)]);
+    assert_eq!(w.says(&["add", "r_1", "--json", "-"], &finding("a", 1, at).to_string()), "added a");
+    let item = Arc::clone(&w.reviews()[0].items[0]);
+    let texts: Vec<&str> = (0..3).map(|i| item.anchor(i).unwrap().text.as_str()).collect();
+    assert_eq!(texts, ["line 5;", "twenty();", "line 20;"]);
+    assert_eq!(w.states("r_1"), ["resolved"; 3]);
+}
+
+#[test]
+fn a_review_is_dismissed_by_its_own_pane_and_leaves_nothing() {
+    let _spawning = nyx_pty::spawn_lock();
+    let w = World::new("dismiss");
+    w.says(&["start"], "");
+    w.says(&["add", "r_1", "--json", "-"], &finding("a", 1, json!([{"kind": "file", "path": "src/order.ts", "start": 1, "end": 2}])).to_string());
+    w.says(&["finish", "r_1"], "");
+    assert_eq!(refused(&w.run_in((std::process::id(), 2), &["dismiss", "r_1"], "")).0, 4);
+    assert_eq!(w.says(&["dismiss", "r_1"], ""), "dismissed r_1");
+    assert!(w.reviews().is_empty());
+    let id = nyx_review::ReviewId::parse("r_1").unwrap();
+    assert_eq!(w.changes.lock().unwrap().last(), Some(&Change::Dismissed(id)));
+    assert_eq!(refused(&w.run(&["list", "r_1"], "")), (4, "nyx review: there is no review r_1; NyX keeps the last 20 until it quits".into()));
 }

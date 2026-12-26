@@ -50,7 +50,7 @@ impl World {
     /// `nyx review start --base main`.
     pub(crate) fn start(&mut self, title: &str) -> (ReviewId, Change) {
         let repo = Repo::open(&self.work).unwrap();
-        let (comparison, snapshot) = source::begin(&repo, Some("main")).unwrap();
+        let (comparison, snapshot) = source::begin(&repo, &source::What::Base("main".into())).unwrap();
         let new = NewReview { root: source::root(&repo).unwrap(), title: title.into(), agent: Some("tester".into()), comparison, snapshot, origin: Origin::Agent };
         match self.service.handle(AGENT, Request::Start { new }).change {
             Some(Change::Started(id)) => (id.clone(), Change::Started(id)),

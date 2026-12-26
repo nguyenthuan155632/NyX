@@ -9,16 +9,20 @@
 //! [`source::check`] where it is now, and gets that place or none: a location
 //! whose text is gone is [`Stale`](Resolution::Stale), never the nearest thing.
 //!
-//! These reviews are NyX's own. Nothing here knows GitHub: they are no review
-//! of a pull request, no comment, and no file marked as viewed.
+//! These reviews are NyX's own, also one of a pull request: which commits that
+//! compares is all that is asked of GitHub ([`source::pull`]), and nothing is
+//! ever written there, no review, no comment, and no file marked as viewed.
 
 pub mod anchor;
 pub mod document;
 mod finding;
+pub mod filter;
 pub mod limits;
+mod moved;
 pub mod origin;
 mod review;
 mod service;
+mod sides;
 pub mod source;
 mod store;
 pub mod wire;
@@ -26,6 +30,6 @@ pub mod wire;
 pub use anchor::{Anchor, Binding, DiffPlace, Place, Resolution};
 pub use finding::{Category, Confidence, Finding, Location, Severity, Side, VERSION};
 pub use origin::{Origin, Source, Target};
-pub use review::{Comparison, Header, Item, Pane, Publisher, Review, ReviewId, Snapshot, State};
+pub use review::{Comparison, Header, Item, Moved, Pane, Publisher, Review, ReviewId, Snapshot, State, Status};
 pub use service::{Change, Handled, Service};
 pub use store::{NewReview, Published, Refusal, Reviews, Store};

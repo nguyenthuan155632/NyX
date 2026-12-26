@@ -3,9 +3,11 @@
 //!
 //! A message is the line `nyx 1 review <pane>`, with the pane's `NYX_PANE`,
 //! then a JSON object whose `op` says what it is: a [`Request`]. The answer is
-//! JSON too ([`Started`], [`Header`], [`Added`], [`Page`], [`Finished`]), or
-//! why it was refused. A pane is what a message says it is from: that keeps
-//! two agents from mixing up their reviews, not a hostile program out.
+//! JSON too ([`Started`], [`Header`], [`Added`], [`Page`], [`Finished`],
+//! [`Dismissed`]), or why it was refused. A pane is what a message says it is
+//! from: that keeps two agents from mixing up their reviews, not a hostile
+//! program out. What only the person does, such as saying where moved lines
+//! are now, has no message.
 
 use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
@@ -13,7 +15,7 @@ use serde::de::DeserializeOwned;
 use crate::anchor::Binding;
 use crate::finding::Finding;
 use crate::limits::{MAX_DOCUMENT, MAX_MESSAGE};
-use crate::review::{Header, Pane, ReviewId};
+use crate::review::{Header, Moved, Pane, ReviewId};
 use crate::store::{NewReview, Published};
 
 /// How a message starts.
@@ -41,6 +43,8 @@ pub enum Request {
     Read { review: ReviewId, from: usize },
     /// Answered with [`Finished`].
     Finish { review: ReviewId },
+    /// Forget it and all that is in it. Answered with [`Dismissed`].
+    Dismiss { review: ReviewId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,13 +69,30 @@ pub struct Entry {
 pub struct Page {
     pub review: Header,
     pub findings: Vec<Entry>,
+    /// Where the person said some of their locations are now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moved: Vec<Elsewhere>,
     /// Where the next page starts; none after the last one.
     pub next: Option<usize>,
+}
+
+/// A location of finding number `finding` of the whole review that is
+/// elsewhere now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Elsewhere {
+    pub finding: usize,
+    #[serde(flatten)]
+    pub place: Moved,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finished {
     pub findings: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dismissed {
+    pub review: ReviewId,
 }
 
 /// The message with `request` from `pane`. An error when it is longer than
@@ -115,7 +136,8 @@ mod tests {
             Request::Describe { review: review.clone() },
             Request::Add { review: review.clone(), finding: f, bindings },
             Request::Read { review: review.clone(), from: 20 },
-            Request::Finish { review },
+            Request::Finish { review: review.clone() },
+            Request::Dismiss { review },
         ];
         for request in requests {
             let bytes = encode(ME, &request).unwrap();

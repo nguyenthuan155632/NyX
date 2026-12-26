@@ -7,15 +7,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use nyx_git::Repo;
+use nyx_git::github::PrEnds;
 use nyx_review::document::Document;
 use nyx_review::limits::{MAX_DOCUMENT, MAX_REVIEW};
-use nyx_review::wire::{self, Added, Entry, Finished, Page, Request, Started};
+use nyx_review::source::What;
+use nyx_review::wire::{self, Added, Dismissed, Entry, Finished, Page, Request, Started};
 use nyx_review::{Comparison, Finding, Header, Item, NewReview, Origin, Pane, Published, Resolution, ReviewId, State, source};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::HELP;
-use super::parse::{Command, Input};
+use super::parse::{Command, Compare, Input};
 use crate::instance;
 
 /// Why a command did not do what it says. Its number is the exit status.
@@ -46,10 +48,11 @@ fn invalid(why: impl ToString) -> (Status, String) {
 pub fn run(command: Command, env: impl Fn(&str) -> Option<OsString>) -> i32 {
     let done = match command {
         Command::Help => Ok(HELP.trim_end().to_string()),
-        Command::Start { base, title, agent, json } => start(&env, base.as_deref(), title, agent, json),
+        Command::Start { what, title, agent, json } => start(&env, what, title, agent, json),
         Command::Add { review, from } => add(&env, review, &from),
         Command::List { review, json } => list(&env, review, json),
         Command::Finish { review } => finish(&env, review),
+        Command::Dismiss { review } => dismiss(&env, review),
         Command::Export { review, to } => export(&env, review, to.as_deref()),
         Command::Import { from } => import(&env, &from),
     };
@@ -107,16 +110,16 @@ impl Client {
     }
 
     /// All of a review, page after page.
-    fn read(&self, review: &ReviewId) -> Outcome<(Header, Vec<Entry>)> {
-        let mut findings = Vec::new();
-        loop {
-            let page: Page = self.ask(&Request::Read { review: review.clone(), from: findings.len() })?;
-            let more = page.next.is_some() && !page.findings.is_empty();
-            findings.extend(page.findings);
-            if !more {
-                return Ok((page.review, findings));
-            }
+    fn read(&self, review: &ReviewId) -> Outcome<Page> {
+        let mut all: Page = self.ask(&Request::Read { review: review.clone(), from: 0 })?;
+        while let Some(from) = all.next {
+            let page: Page = self.ask(&Request::Read { review: review.clone(), from })?;
+            // Never the same page again, whatever is answered.
+            all.next = page.next.filter(|&next| next > from);
+            all.findings.extend(page.findings);
+            all.moved.extend(page.moved);
         }
+        Ok(all)
     }
 }
 
@@ -142,10 +145,17 @@ fn read(from: &Input, max: usize) -> Outcome<Vec<u8>> {
     Ok(bytes)
 }
 
-fn start(env: impl Fn(&str) -> Option<OsString>, base: Option<&str>, title: Option<String>, agent: Option<String>, json: bool) -> Outcome<String> {
+fn start(env: impl Fn(&str) -> Option<OsString>, what: Compare, title: Option<String>, agent: Option<String>, json: bool) -> Outcome<String> {
     let client = Client::new(env)?;
     let repo = here()?;
-    let (comparison, snapshot) = source::begin(&repo, base).map_err(failed)?;
+    let what = match what {
+        Compare::Working => What::Working,
+        Compare::Staged => What::Staged,
+        Compare::Base(name) => What::Base(name),
+        Compare::Commit(name) => What::Commit(name),
+        Compare::Pull(number) => What::Pull(number, source::pull(&repo, number).map_err(failed)?),
+    };
+    let (comparison, snapshot) = source::begin(&repo, &what).map_err(failed)?;
     if let (Comparison::Branch { base }, true) = (&comparison, snapshot.head == snapshot.merge_base) {
         warn(&format!("HEAD has no commit that {base} has not, so there is nothing to review; without --base it is the working tree"));
     }
@@ -183,9 +193,16 @@ fn add(env: impl Fn(&str) -> Option<OsString>, review: ReviewId, from: &Input) -
 }
 
 fn list(env: impl Fn(&str) -> Option<OsString>, review: ReviewId, json: bool) -> Outcome<String> {
-    let (about, findings) = Client::new(env)?.read(&review)?;
-    let items: Vec<Arc<Item>> = findings.into_iter().map(|e| Arc::new(Item { finding: e.finding, bindings: e.bindings, by: 0 })).collect();
-    let checked = Repo::open(&about.root).map_err(|e| e.to_string()).and_then(|repo| source::check(&repo, &about.comparison, &about.snapshot, &items));
+    let Page { review: about, findings, moved, .. } = Client::new(env)?.read(&review)?;
+    let mut items: Vec<Item> = findings.into_iter().map(|e| Item::new(e.finding, e.bindings, 0)).collect();
+    for m in moved {
+        items.get_mut(m.finding).into_iter().for_each(|item| item.moved.push(m.place.clone()));
+    }
+    let items: Vec<Arc<Item>> = items.into_iter().map(Arc::new).collect();
+    let checked = Repo::open(&about.root).map_err(|e| e.to_string()).and_then(|repo| {
+        let pull = pull_now(&repo, &about.comparison);
+        source::check(&repo, &about.comparison, &about.snapshot, pull.as_ref(), &items)
+    });
     let places = match checked {
         Ok(checked) => checked.places,
         // They can be read all the same.
@@ -197,12 +214,20 @@ fn list(env: impl Fn(&str) -> Option<OsString>, review: ReviewId, json: bool) ->
     if json { listed_json(&about, &items, &places) } else { Ok(listed(&about, &items, &places)) }
 }
 
+/// The commits a pull request compares by now. When GitHub does not say, the
+/// findings are looked for in what it was, and that is told.
+fn pull_now(repo: &Repo, comparison: &Comparison) -> Option<PrEnds> {
+    let Comparison::PullRequest { number } = comparison else { return None };
+    let ends = u32::try_from(*number).map_err(|e| e.to_string()).and_then(|n| source::pull(repo, n));
+    ends.inspect_err(|why| warn(&format!("{why}; the findings are looked for in it as it was when the review began"))).ok()
+}
+
 fn listed(about: &Header, items: &[Arc<Item>], places: &[Vec<Resolution>]) -> String {
     let state = if about.state == State::Open { "open" } else { "finished" };
     let mut lines = vec![format!("{}\t{}\t{state}\t{}\t{}", about.review, about.title, about.comparison.label(&about.snapshot), about.findings)];
     for (item, places) in items.iter().zip(places) {
         let f = &item.finding;
-        let (at, place) = match f.primary().and_then(|i| Some((f.locations.get(i)?, places.get(i)?))) {
+        let (at, place) = match f.primary().and_then(|i| Some((item.location(i)?, places.get(i)?))) {
             Some((location, place)) => (location.label(), place.name()),
             None => ("-".into(), "-"),
         };
@@ -220,8 +245,12 @@ fn listed_json(about: &Header, items: &[Arc<Item>], places: &[Vec<Resolution>]) 
     let mut findings = Vec::new();
     for (item, places) in items.iter().zip(places) {
         let mut finding = serde_json::to_value(&item.finding).map_err(failed)?;
-        for (location, place) in finding.get_mut("locations").and_then(Value::as_array_mut).into_iter().flatten().zip(places) {
+        for (i, (location, place)) in finding.get_mut("locations").and_then(Value::as_array_mut).into_iter().flatten().zip(places).enumerate() {
             location["state"] = json!(place.name());
+            // Where the person said its lines are now.
+            if let Some(moved) = item.moved.iter().find(|m| m.location == i) {
+                location["moved"] = json!(moved.to);
+            }
             if let Resolution::Unavailable(why) = place {
                 location["reason"] = json!(why);
             }
@@ -238,8 +267,13 @@ fn finish(env: impl Fn(&str) -> Option<OsString>, review: ReviewId) -> Outcome<S
     Ok(format!("finished {review} with {findings} finding{}", if findings == 1 { "" } else { "s" }))
 }
 
+fn dismiss(env: impl Fn(&str) -> Option<OsString>, review: ReviewId) -> Outcome<String> {
+    let Dismissed { review } = Client::new(env)?.ask(&Request::Dismiss { review })?;
+    Ok(format!("dismissed {review}"))
+}
+
 fn export(env: impl Fn(&str) -> Option<OsString>, review: ReviewId, to: Option<&Path>) -> Outcome<String> {
-    let (about, findings) = Client::new(env)?.read(&review)?;
+    let Page { review: about, findings, .. } = Client::new(env)?.read(&review)?;
     let text = serde_json::to_string_pretty(&Document::new(about, findings)).map_err(failed)?;
     let Some(path) = to else { return Ok(text) };
     // Never over a file that is there: nothing says it is an older export.

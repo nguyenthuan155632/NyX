@@ -42,6 +42,31 @@ pub enum Confidence {
     Possible,
 }
 
+impl Severity {
+    /// As a document has it: `high`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Severity::Critical => "critical",
+            Severity::High => "high",
+            Severity::Medium => "medium",
+            Severity::Low => "low",
+        }
+    }
+}
+
+impl Category {
+    /// As a document has it: `performance`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Category::Correctness => "correctness",
+            Category::Performance => "performance",
+            Category::Reliability => "reliability",
+            Category::Maintainability => "maintainability",
+            Category::Improvement => "improvement",
+        }
+    }
+}
+
 /// A side of a diff.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -50,6 +75,12 @@ pub enum Side {
     Old,
     /// After the change: added lines, and those that stayed.
     New,
+}
+
+impl Side {
+    pub fn other(self) -> Side {
+        if self == Side::Old { Side::New } else { Side::Old }
+    }
 }
 
 /// Where a finding points, as the agent says it.
@@ -92,7 +123,7 @@ impl Location {
         }
     }
 
-    fn check(&self, name: &str) -> Result<(), String> {
+    pub(crate) fn check(&self, name: &str) -> Result<(), String> {
         limits::path(&format!("{name}.path"), self.path())?;
         let (start, end) = self.range();
         if start == 0 {

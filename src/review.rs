@@ -4,8 +4,9 @@
 //! and its event loop never waits for git. The app's side is
 //! `app::reviews`, and what is shown of it `gitpanel::findings`.
 //!
-//! These reviews are of the person's own machine. A review of a pull request
-//! on GitHub is `gitpanel::review`; the two share nothing.
+//! These reviews are of the person's own machine, also one of a pull request
+//! (`--pr`): what it compares is all that GitHub is asked. A review that is
+//! sent to GitHub is `gitpanel::review`; the two share nothing.
 
 mod help;
 mod parse;

@@ -1,7 +1,9 @@
 //! A whole review as a file: `nyx review export` writes it and `nyx review
 //! import` reads it. It has what was found and what each location was tied to,
 //! but no path of the machine it was made on: a review belongs to the
-//! repository it is imported in, and shows only what it still finds there.
+//! repository it is imported in, and shows only what it still finds there. What
+//! the person made of it here, such as a new place for lines that moved, is not
+//! in it either.
 
 use serde::{Deserialize, Serialize};
 
@@ -60,7 +62,7 @@ impl Document {
         }
         doc.review("/").check()?;
         for (i, entry) in doc.findings.iter().enumerate() {
-            let item = Item { finding: entry.finding.clone(), bindings: entry.bindings.clone(), by: 0 };
+            let item = Item::new(entry.finding.clone(), entry.bindings.clone(), 0);
             item.check().map_err(|e| format!("findings[{i}]: {e}"))?;
             if doc.findings[..i].iter().any(|e| e.finding.id == entry.finding.id) {
                 return Err(format!("findings[{i}]: {} is there twice", entry.finding.id));
