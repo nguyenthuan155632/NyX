@@ -78,6 +78,64 @@ fn only_nyx_own_editor_is_written_to() {
     }
 }
 
+/// NyX's own editor is known by what the pane was opened on, or by the program
+/// in front, for a moment and as long as that is the same one.
+#[test]
+fn an_editor_is_taken_for_nyx_own_only_while_it_is_known_to_be() {
+    use super::super::close::known_own;
+    use super::super::pane::TRUST_FOR;
+    let now = Instant::now();
+    let found = |own| Some(crate::Trust { own, pgrp: Some(7), at: now });
+    assert_eq!(known_own(Some(startup::Editor::Builtin), None, None, now), Some(true));
+    assert_eq!(known_own(Some(startup::Editor::External), None, Some(7), now), None, "then it is looked up");
+    assert_eq!([known_own(None, found(true), Some(7), now), known_own(None, found(false), Some(7), now)], [Some(true), Some(false)]);
+    assert_eq!([known_own(None, found(true), Some(8), now), known_own(None, found(true), None, now), known_own(None, found(true), Some(7), now + TRUST_FOR)], [None; 3]);
+}
+
+/// The lines go to an editor that can mark them, and to any other where they
+/// are.
+#[test]
+fn an_editor_is_asked_for_the_lines_it_can_mark() {
+    let to = |lines| Edit { at: at(1, "a"), root: "/work".into(), path: "a.ts".into(), line: 41, lines };
+    assert_eq!([show_of(&to(Some(LINES))), show_of(&to(None))], [Show::Lines(LINES), Show::At(41, 1)]);
+    let opened = |editor| opens_at(&to(Some(LINES)), editor);
+    let (own, other) = (opened(startup::Editor::Builtin), opened(startup::Editor::External));
+    assert_eq!([(own.line, own.reviewed), (other.line, other.reviewed)], [(41, Some(LINES)), (41, None)]);
+}
+
+/// Two windows with the same review: the mark of an editor goes when the panel
+/// that read last says that its lines are gone, and not for what the other
+/// read before.
+#[test]
+fn a_mark_goes_only_for_what_was_just_read() {
+    use crate::gitpanel::branches::tests::commit;
+    use crate::gitpanel::findings::tests::World;
+    let mut w = World::new("two-windows");
+    let (review, _) = w.start("Checkout");
+    w.add(&review, "a", (200, 201));
+    let file = w.work.join("src/checkout.ts");
+    let was = std::fs::read_to_string(&file).unwrap();
+    let place = At { review, finding: FindingId::new(0, "a"), location: 0 };
+    let mut f = Following::default();
+    f.asked(1, place, Some(LINES));
+    // One window reads while the lines are elsewhere, the other once they are
+    // back.
+    commit(&w.work, "src/checkout.ts", &format!("first();\n{was}"), "Above");
+    let mut before = w.panel(1440.0);
+    commit(&w.work, "src/checkout.ts", &was, "Back");
+    let after = w.panel(1440.0);
+    assert!(f.take(|at| after.lost(at)).is_empty() && f.shown.len() == 1);
+    // That one is told that the files are others: it knows nothing until it
+    // has read them.
+    before.refresh();
+    before.run_jobs();
+    assert!(f.take(|at| before.lost(at)).is_empty());
+    commit(&w.work, "src/checkout.ts", &format!("first();\n{was}"), "Above again");
+    before.refresh();
+    before.run_jobs();
+    assert_eq!(f.take(|at| before.lost(at)), [1]);
+}
+
 /// The digest of a review's lines and that of an editor's are the same.
 #[test]
 fn the_editor_and_the_review_agree_on_what_lines_are_the_same() {

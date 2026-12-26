@@ -112,6 +112,18 @@ impl Following {
     }
 }
 
+/// What to ask an editor that has the file open already: the lines, if they
+/// can be marked, or else only where they are.
+fn show_of(to: &Edit) -> Show {
+    to.lines.map_or(Show::At(to.line, 1), Show::Lines)
+}
+
+/// How another editor opens the file. Only NyX's own can mark lines, and
+/// knows the option that says which.
+fn opens_at(to: &Edit, editor: startup::Editor) -> startup::At {
+    startup::At { line: to.line as usize, col: None, reviewed: to.lines.filter(|_| editor != startup::Editor::External) }
+}
+
 /// Ask the editor in `pane` to `show` something. False, and nothing is
 /// written, unless NyX's own editor (`own`) runs there and has asked for keys
 /// no other program takes.
@@ -154,6 +166,12 @@ impl App {
         let reviews = self.reviews.reviews();
         let over = self.following.keep(|id| reviews.iter().any(|r| r.id == *id), change);
         self.unmark(over);
+        if matches!(change, Change::Started(_)) {
+            // With the first review, the title bars begin to tell of them.
+            for wid in self.windows.keys().copied().collect::<Vec<_>>() {
+                self.sync_sidebar(wid);
+            }
+        }
         for win in self.windows.values_mut() {
             win.git.show_reviews(&reviews, Some(change));
             win.window.request_redraw();
@@ -186,8 +204,7 @@ impl App {
         if was.preview {
             self.toggle_preview(was.pane);
         }
-        let show = to.lines.map_or(Show::At(to.line, 1), Show::Lines);
-        if self.tell_editor(was.pane, &show) {
+        if self.tell_editor(was.pane, &show_of(&to)) {
             self.following.asked(was.pane, to.at, to.lines);
             self.tell_panels();
         } else {
@@ -198,9 +215,8 @@ impl App {
     /// `follow_finding` to a file that no editor in the window has open.
     fn open_finding(&mut self, wid: WindowId, from: From, to: Edit) {
         let editor = startup::editor(&self.config);
-        let external = editor == startup::Editor::External;
-        let lines = to.lines.filter(|_| !external);
-        let at = startup::At { line: to.line as usize, col: None, reviewed: lines };
+        let at = opens_at(&to, editor);
+        let lines = at.reviewed;
         let before = self.focused_pane(wid);
         if let Err(err) = self.add_tab_at(wid, Some(to.root), Some((&to.path, editor)), Some(at)) {
             eprintln!("nyx: cannot open tab: {err}");
@@ -210,7 +226,7 @@ impl App {
         if let Some(id) = self.focused_pane(wid).filter(|&id| Some(id) != before) {
             self.following.asked(id, to.at, lines);
         }
-        if external {
+        if editor == startup::Editor::External {
             self.say_in_git(wid, "Not marked:", "only NyX's own editor marks lines, and [finder] editor names another.");
         }
         self.tell_panels();
@@ -241,12 +257,22 @@ impl App {
             self.select_tab(wid, index);
             self.focus_pane(wid, id);
         }
-        self.git_takes_keys(wid);
-        if let Some(win) = self.windows.get_mut(&wid) {
-            win.git.return_to(&from.spot);
+        // The panel is with that pane's repository first: following it after
+        // would take the page away again.
+        self.sync_sidebar(wid);
+        let (there, open) = self.windows.get(&wid).map_or((false, false), |w| (w.git.has(&from.spot), w.git.open));
+        if there {
+            if !open {
+                self.toggle_git(wid);
+            }
+            self.git_takes_keys(wid);
+            if let Some(win) = self.windows.get_mut(&wid) {
+                win.git.return_to(&from.spot);
+            }
+        } else {
+            self.say_in_git(wid, "Not shown:", &format!("the finding is in {}, and this pane is not.", from.spot.place()));
         }
         self.tell_panels();
-        self.sync_sidebar(wid);
         self.relayout(wid);
         self.mark_session();
         self.update_ime_area(wid);
@@ -278,10 +304,14 @@ impl App {
         self.tell_panels();
     }
 
-    /// A panel read where the findings are: lines that are not there any more
-    /// are not marked in an editor either.
-    pub(super) fn unmark_lost(&mut self) {
-        let lost = self.following.take(|at| self.windows.values().any(|w| w.git.lost(at)));
+    /// The panel of `wid` read something: lines that it knows not to be there
+    /// any more are not marked in an editor either. Only that one is asked, as
+    /// another can have read the same place before it was as it is now.
+    pub(super) fn unmark_lost(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        let lost = self.following.take(|at| win.git.lost(at));
         self.unmark(lost);
     }
 
@@ -304,10 +334,15 @@ impl App {
         }
     }
 
+    /// Say it over the panel of `wid`, or in the status bar when that is
+    /// closed, as it is by itself in a narrow window once an editor shows.
     fn say_in_git(&mut self, wid: WindowId, strong: &str, text: &str) {
-        if let Some(win) = self.windows.get_mut(&wid) {
-            win.git.notify(strong, text);
-            win.window.request_redraw();
+        match self.windows.get_mut(&wid).filter(|w| w.git.open) {
+            Some(win) => {
+                win.git.notify(strong, text);
+                win.window.request_redraw();
+            }
+            None => self.say(format!("{strong} {text}")),
         }
     }
 }

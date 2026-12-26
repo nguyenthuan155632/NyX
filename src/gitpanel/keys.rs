@@ -15,7 +15,7 @@ impl Panel {
     pub fn key(&mut self, key: &Key, m: Mods) -> Outcome {
         // Esc over a notice only puts it away: the keys stay in the panel
         // (it does not also go back a page, or give them to the terminal).
-        let noticed = *key == Key::Escape && self.dialog.is_none() && self.sheet.is_none() && self.notice_shown();
+        let noticed = *key == Key::Escape && self.dialog.is_none() && self.sheet.is_none() && !self.notice_mild && self.notice_shown();
         self.dismiss();
         if noticed && !self.notice_shown() {
             self.focused = true;
@@ -126,6 +126,10 @@ impl Panel {
         if moving && (!list || self.screens[i].menu_open(&self.stacks[i].top().page)) {
             let reply = self.with_screen(|s, page, row, ctx| s.key(page, row, key, m, ctx));
             return self.apply(reply);
+        }
+        // What the panel does on a letter leaves no menu open under it.
+        if plain && ["/", "?", "f", "g"].iter().any(|c| key.is(c)) && self.screens[i].menu_open(&self.stacks[i].top().page) {
+            self.screens[i].close_menu();
         }
         match key {
             // A menu or a picker of the page closes before the page.

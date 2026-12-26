@@ -285,6 +285,7 @@ fn findings_that_arrive_leave_the_selection_and_the_scroll() {
         super::super::tops(&heights(&v.screen))[l.first + i] - row.top
     };
     let before = place(&p, "Finding a15");
+    let scrolled = top_of(&p);
     // A newer review is above it all: what is in view stays there.
     let (second, change) = w.start("Second");
     w.tell(&mut p, &change);
@@ -295,6 +296,20 @@ fn findings_that_arrive_leave_the_selection_and_the_scroll() {
     p.focused = true;
     p.key(&ch("k"), NONE);
     assert_eq!(selected(&p).as_deref(), Some("Finding a1"), "the selection was still on the third");
+    assert!(top_of(&p) != scrolled);
+    // The same at the very top of the list, for who has a row selected there.
+    p.key(&ch("g"), NONE);
+    p.key(&ch("g"), NONE);
+    p.scroll(-1e6);
+    assert_eq!((selected(&p).as_deref(), top_of(&p)), (Some("Finding b0"), 0.0));
+    let before = place(&p, "Finding b0");
+    let (_, change) = w.start("Third");
+    w.tell(&mut p, &change);
+    assert!(top_of(&p) > 0.0);
+    assert_eq!((selected(&p).as_deref(), place(&p, "Finding b0")), (Some("Finding b0"), before));
+    for _ in 0..3 {
+        p.key(&ch("j"), NONE);
+    }
 
     // Over a finding that is open, scrolled on by hand.
     p.key(&Key::Enter, NONE);
@@ -343,11 +358,65 @@ fn the_first_finding_is_told_of_and_takes_nothing() {
     let change = w.add(&review, "submit", (200, 201));
     w.tell(&mut p, &change);
     assert!(p.view(1.0).screen.notice.is_none(), "only the first");
+
+    // It takes no key: Esc does what it does without it. And it is not put
+    // over what the person is being told.
+    let (review, _) = w.start("Later");
+    let change = w.add(&review, "later", (12, 12));
+    p.focused = true;
+    p.notify("Not opened:", "why.");
+    w.tell(&mut p, &change);
+    assert_eq!(p.view(1.0).screen.notice.map(|n| n.text).as_deref(), Some("why."));
+    assert_eq!((p.key(&Key::Escape, NONE), p.focused), (Outcome::Handled, true), "that one it puts away");
+    let (review, _) = w.start("Last");
+    let change = w.add(&review, "last", (12, 12));
+    w.tell(&mut p, &change);
+    assert_eq!(p.view(1.0).screen.notice.map(|n| n.text).as_deref(), Some("Finding last"));
+    assert_eq!((p.key(&Key::Escape, NONE), p.view(1.0).screen.notice), (Outcome::ToPanes, None));
+    let n = p.findings();
+    assert_eq!(n, Some(4));
+
     // Another repository has none of them.
     p.follow(Some(&w.top), None);
     assert_eq!(p.findings(), None);
     p.follow(Some(&w.work.join("src")), None);
+    assert_eq!(p.findings(), n);
+}
+
+/// The title bar tells of the focused pane's repository, also while the panel
+/// is hidden. That is all that follows: what the panel shows of another
+/// repository, and what is being written there, is there when it opens again.
+#[test]
+fn a_hidden_panel_only_tells_of_the_reviews_near() {
+    let mut w = World::new("near");
+    let (review, _) = w.start("Checkout");
+    w.add(&review, "price", (12, 12));
+    let mut p = w.panel(1440.0);
+    p.key(&ch("/"), NONE);
+    p.paste("price");
+    p.key(&Key::Escape, NONE);
+    p.key(&Key::Enter, NONE);
+    p.run_jobs();
+    let view = page(&p);
+    p.toggle();
+    p.come_near(Some(&w.top));
+    assert_eq!(p.findings(), None);
+    let change = w.add(&review, "submit", (200, 201));
+    p.show_reviews(&w.service.reviews(), Some(&change));
+    assert_eq!(p.findings(), None);
+    assert!(p.manual.waiting().is_empty(), "nothing is read for it");
+    p.come_near(Some(&w.work.join("src")));
     assert_eq!(p.findings(), Some(2));
+    p.come_near(None);
+    assert_eq!(p.findings(), Some(2), "a pane that is nowhere is still beside it");
+    p.come_near(Some(&w.top));
+    p.toggle();
+    p.follow(Some(&w.work), None);
+    p.run_jobs();
+    assert_eq!((page(&p), p.filters[Section::Review.index()].text.as_str(), p.findings()), (view, "price", Some(2)));
+    // Shown, it goes where the pane goes.
+    p.follow(Some(&w.top), None);
+    assert_eq!((p.findings(), p.filters[Section::Review.index()].text.as_str()), (None, ""));
 }
 
 /// The words of a page are laid out once for what they are, not for each key

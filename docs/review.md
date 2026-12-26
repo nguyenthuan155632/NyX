@@ -30,13 +30,17 @@ to GitHub is [something else](git.md#reviewing), and the two share nothing.
 
 Review is the fifth section of the Git panel: `g` then `r`, or the last icon of
 the rail. As long as the repository has a review, the title bar has a chip,
-"Review 4", with the number of findings that are still open; a click on it goes
-to the section. When the panel shows another section and the first finding of a
-review comes in, a line says so.
+"Review 4", with the number of findings that are left: those that still need you,
+so all but the dismissed and the resolved ones. One that is acknowledged or
+assigned counts, and so does a resolved one whose check failed. A click on the chip
+goes to the section. When the panel shows another section and the first finding of a
+review comes in, a line says so; it takes no key, and does not come over another
+line that you are reading.
 
 Each review is a card, the newest first: its title, whether its agent is still
 at it (open) or done (finished), what is compared ("feat against main"), how
-many findings there are and how many of them are open, and who reviews. Under
+many findings there are and how many of them are left, and who reviews. A newer
+review goes above the others without moving what you see: scroll up for it. Under
 that are the findings in the order they came. A row has
 
 - an icon and a word for how bad it is: Critical, High, Medium or Low;
@@ -55,7 +59,9 @@ next and the previous finding without a way back to the list.
 `o` opens the place in NyX's [editor](editor.md#lines-of-a-review), with its lines
 marked there too. When the file is open in a tab already, that one is used. ⌘[
 brings you back to where you were: the tab, the finding and how far it was
-scrolled.
+scrolled. In the editor the cursor goes back to its line and column too; text that
+was selected there is not selected again. When the pane you came from is closed and
+you are in another repository, NyX says where the finding is instead of showing it.
 
 ## Keys
 
@@ -71,7 +77,7 @@ In the list and over a finding:
 | `x` | Dismissed (again: open) |
 | `y` | Verified (again: not checked) |
 | `c` | Copy a [request to repair it](#a-request-to-repair) |
-| ⇧X | Dismiss the whole review (asks first, ⌘⌫) |
+| ⇧X | Remove the whole review (asks first, ⌘⌫) |
 | `r` | Read the diff again |
 
 In the list:
@@ -110,7 +116,8 @@ A finding is **open** until somebody says otherwise. You can make it
   agent, and is only written down; nobody is told;
 - **resolved**: it is repaired;
 - **dismissed**: nothing is to be done about it. Dismissed findings stay in the
-  list, dim, so that you can change your mind.
+  list, dim, so that you can change your mind. (To have a whole review gone, remove
+  it: ⇧X.)
 
 Whether anybody **checked** is a fact of its own: a finding is unverified,
 verified, or its check failed. An agent that repaired something says resolved;
@@ -130,8 +137,8 @@ An agent says the same through the command, but not all of it:
 Whether a finding is an issue at all is for you to say. What you dismissed or
 resolved an agent cannot change, nor can it open again what you acknowledged or
 assigned: it may go on with that and say that it is resolved, but when it opens it
-after that, it is what you said again. When an agent changes the text of a finding, its status stays and its
-check goes, since what was checked was another text.
+after that, it is what you said again. When an agent changes the text of a finding,
+its status stays and its check goes, since what was checked was another text.
 
 ## Several reviewers
 
@@ -177,7 +184,9 @@ too, but `c` copies only the one shown.
 The start of a word is enough, as in `is:res`. All that is said has to hold, but
 of one key said twice only one: `sev:high sev:critical` shows both.
 A row of several reviewers shows when any of them is asked for. Rows that the
-filter hides stay selected, and are not meant by any key until they show.
+filter hides stay selected, and are not meant by any key until they show. When a
+key makes a finding leave the list, as `x` does under `is:open`, the next one is
+selected.
 
 ## When the code changes
 
@@ -216,16 +225,17 @@ the commands to mark it resolved and to say how that was checked.
 
 It has at most 32 KB. Long parts are cut, and what is cut or left out is said,
 with the command that has all of it; of long lines, NyX itself keeps only the first
-2 KB. What the reviewers wrote is quoted, or said to be theirs. NyX only copies: it starts no agent and
-types nothing into a terminal. An agent can also ask for it itself, with
-`nyx review request r_1`.
+2 KB. What the reviewers wrote is quoted, or said to be theirs. NyX only copies: it
+starts no agent and types nothing into a terminal. An agent can also ask for it
+itself, with `nyx review request r_1`.
 
 ## What is kept
 
 Reviews are kept in memory, the last 20, until NyX quits. Nothing of them is on
 disk, and nothing goes to GitHub or to anybody else; for a review of a pull
-request (`--pr`), GitHub is only asked which commits it compares. ⇧X, or
-`nyx review dismiss`, forgets a review at once.
+request (`--pr`), GitHub is only asked which commits it compares, and what is known
+of them shows meanwhile. ⇧X, or the command `nyx review dismiss`, removes a review
+at once.
 
 What is kept is what the agents sent, the text of the lines a finding is about (at
 most 2 KB for each place), and what was said of it since. NyX adds nothing of

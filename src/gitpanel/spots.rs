@@ -10,11 +10,20 @@ use super::*;
 /// See the module.
 #[derive(Clone, Debug)]
 pub struct Spot {
+    /// The repository, by its top folder with no link in the path.
+    root: Option<PathBuf>,
     expanded: bool,
     section: Section,
     page: Page,
     list: ListState,
     seen: Option<Seen>,
+}
+
+impl Spot {
+    /// The repository, by the name of its folder.
+    pub fn place(&self) -> String {
+        self.root.as_ref().and_then(|r| r.file_name()).map_or_else(|| "another repository".into(), |n| n.to_string_lossy().into_owned())
+    }
 }
 
 impl Panel {
@@ -25,15 +34,26 @@ impl Panel {
         let c = ctx(&self.env, self.filter_of(i, &frame.page), self.narrow(), &frame.list, self.body_size());
         // A page that takes the whole window widens the panel by itself.
         let expanded = self.full_restore.unwrap_or(self.expanded);
-        Spot { expanded, section: self.section, page: frame.page.clone(), list: frame.list.clone(), seen: self.screens[i].seen(&frame.page, &c) }
+        let root = self.env.repo.root.as_ref().and_then(|r| r.canonicalize().ok());
+        Spot { root, expanded, section: self.section, page: frame.page.clone(), list: frame.list.clone(), seen: self.screens[i].seen(&frame.page, &c) }
     }
 
-    /// Back to `spot`, with the keys. The panel opens for it.
+    /// The focused pane is in the repository of `spot`, so the panel can go
+    /// back there. In another one its page would be of something else.
+    pub fn has(&self, spot: &Spot) -> bool {
+        self.near.root == spot.root
+    }
+
+    /// Back to `spot`, with the keys. The panel opens for it, and nothing
+    /// that was opened over the page since stays there. It has to follow the
+    /// repository of `spot` by now: with another one, all pages go.
     pub fn return_to(&mut self, spot: &Spot) {
         if !self.open {
             self.toggle();
         }
         self.focused = true;
+        (self.dialog, self.sheet) = (None, None);
+        self.close_menus();
         self.expanded = spot.expanded;
         self.full_restore = None;
         self.go(spot.section);
@@ -80,8 +100,12 @@ impl Panel {
         new
     }
 
-    /// The panel knows that the lines of `at` are not there any more.
+    /// The panel knows that the lines of `at` are not there any more. One
+    /// that is hidden reads nothing, so what it knows can be long over.
     pub fn lost(&self, at: &At) -> bool {
+        if !self.open {
+            return false;
+        }
         let i = Section::Review.index();
         let frame = self.stacks[i].top();
         let c = ctx(&self.env, self.filter_of(i, &frame.page), self.narrow(), &frame.list, self.body_size());

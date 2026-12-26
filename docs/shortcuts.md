@@ -152,7 +152,7 @@ In [Review](review.md#keys), what your agents found:
 | `c` | Copy a request to repair it |
 | `u` | Use the lines offered for those that moved |
 | `d` / `e` | Unified or split / all of its words or the diff |
-| ⇧X | Dismiss the whole review (asks first) |
+| ⇧X | Remove the whole review (asks first) |
 
 ## In the sidebar
 

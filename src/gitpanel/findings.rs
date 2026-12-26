@@ -154,7 +154,8 @@ impl Findings {
     }
 
     /// Ask before the review of row `row`, or of the page shown, goes; the
-    /// newest one when neither says which.
+    /// newest one when neither says which. For the person it is removed, as
+    /// "dismissed" is what they say of a finding, which stays.
     fn ask_dismiss(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Reply {
         let review = match page {
             Page::Detail(id) => find(id, ctx).map(|(r, _)| r),
@@ -171,9 +172,9 @@ impl Findings {
             1 => "Its finding goes with it, and the lines kept of it.".to_string(),
             n => format!("Its {n} findings go with it, and the lines kept of them."),
         };
-        let title = vec![Span::plain("Dismiss "), Span::plain(&format!("“{}”", review.title)), Span::plain("?")];
+        let title = vec![Span::plain("Remove the review "), Span::plain(&format!("“{}”", review.title)), Span::plain("?")];
         let text = vec![Span::plain(&lost), Span::plain(" No file and nothing on GitHub changes.")];
-        Reply::Confirm(Dialog::new(DISMISS, title, text, "Dismiss", Confirm::CmdBackspace))
+        Reply::Confirm(Dialog::new(DISMISS, title, text, "Remove review", Confirm::CmdBackspace))
     }
 }
 
@@ -412,7 +413,7 @@ impl Screen for Findings {
             k(&["y"], "Verified  (again: not checked)"),
             k(&["/"], "Filter: words, agent:name file:src/ cat:perf sev:high conf:likely"),
             k(&["/"], "…and is:open is:resolved is:unverified is:stale, and the others"),
-            k(&["⇧X"], "Dismiss the whole review"),
+            k(&["⇧X"], "Remove the whole review  (asks first)"),
             k(&["r"], "Read the diff again"),
         ]
     }

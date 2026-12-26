@@ -248,8 +248,10 @@ pub struct UiState<'a> {
     pub sidebar: Option<&'a SidebarView>,
     /// The Git panel on the right, when shown.
     pub git: Option<&'a GitView>,
-    /// How many findings the reviews of the focused pane's repository have;
-    /// `None` with no review, and no chip.
+    /// How many findings are left in the reviews of the focused pane's
+    /// repository: neither dismissed nor resolved, or resolved with a check
+    /// that failed (`nyx_review::Review::left`). `None` with no review, and no
+    /// chip.
     pub review: Option<usize>,
     /// Element under the mouse, for hover highlights.
     pub hover: Hit,

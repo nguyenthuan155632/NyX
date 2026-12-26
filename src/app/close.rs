@@ -22,6 +22,17 @@ impl CloseTarget {
     }
 }
 
+/// Whether the editor of a pane is NyX's own, as far as that is known without
+/// looking: it was opened on `editor`, or the same `trust` was found a moment
+/// ago. It is looked up again when the foreground group `pgrp` changes, and
+/// after a while: a shell without job control keeps one group throughout.
+pub(super) fn known_own(editor: Option<startup::Editor>, trust: Option<Trust>, pgrp: Option<u32>, now: Instant) -> Option<bool> {
+    if editor == Some(startup::Editor::Builtin) {
+        return Some(true);
+    }
+    trust.filter(|t| t.pgrp == pgrp && now.duration_since(t.at) < TRUST_FOR).map(|t| t.own)
+}
+
 impl App {
     /// What runs in these panes, one entry per busy pane: the name of its
     /// program when known. Each terminal is asked now: the job the status
@@ -114,18 +125,10 @@ impl App {
         let Some(pane) = self.panes.get_mut(&id) else {
             return false;
         };
-        if pane.editor == Some(startup::Editor::Builtin) {
-            return true;
-        }
-        // Looked up again when the foreground group changes, and after a
-        // while: a shell without job control keeps one group throughout.
         let pgrp = pane.pty.foreground_pgrp();
         let now = Instant::now();
-        if let Some(t) = pane.own_editor
-            && t.pgrp == pgrp
-            && now.duration_since(t.at) < TRUST_FOR
-        {
-            return t.own;
+        if let Some(own) = known_own(pane.editor, pane.own_editor, pgrp, now) {
+            return own;
         }
         let own = own_exe().is_some_and(|own| runs_own_exe(&pane.pty.foreground_members(), own));
         pane.own_editor = Some(Trust { own, pgrp, at: now });

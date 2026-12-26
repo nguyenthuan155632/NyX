@@ -10,24 +10,9 @@ impl Panel {
         if let Some(dir) = dir
             && self.env.repo.dir.as_deref() != Some(dir)
         {
-            // Only a repository is remembered: a directory that is not
-            // one is looked at again each time, as `git init` or `git
-            // clone` in the shell can make it one.
-            let root = match self.roots.get(dir) {
-                Some(root) => Some(root.clone()),
-                None => {
-                    let root = root_of(dir);
-                    if let Some(root) = &root {
-                        if self.roots.len() > 256 {
-                            self.roots.clear();
-                        }
-                        self.roots.insert(dir.to_path_buf(), root.clone());
-                    }
-                    root
-                }
-            };
+            self.env.repo.root = self.root_at(dir);
             self.env.repo.dir = Some(dir.to_path_buf());
-            self.env.repo.root = root;
+            self.look_near(Some(dir));
             // Jobs work in the repository, or where one can be started.
             let place = self.env.repo.root.clone().or_else(|| self.env.repo.dir.clone());
             if self.hub.set_place(place) {
@@ -53,6 +38,22 @@ impl Panel {
             }
         }
         self.env.repo.branch = branch.map(str::to_string);
+        self.come_near(dir);
+    }
+
+    /// The repository `dir` is in. Only a repository is remembered: a
+    /// directory that is not one is looked at again each time, as `git init`
+    /// or `git clone` in the shell can make it one.
+    pub(super) fn root_at(&mut self, dir: &Path) -> Option<PathBuf> {
+        if let Some(root) = self.roots.get(dir) {
+            return Some(root.clone());
+        }
+        let root = root_of(dir)?;
+        if self.roots.len() > 256 {
+            self.roots.clear();
+        }
+        self.roots.insert(dir.to_path_buf(), root.clone());
+        Some(root)
     }
 
     /// Read the status again, if the panel shows: the window came back,
@@ -407,8 +408,7 @@ impl Panel {
         // The app's notice goes by itself after a while.
         let mut gone = self.notice_until.is_some_and(|at| at <= now);
         if gone {
-            self.notice = None;
-            self.notice_until = None;
+            self.drop_notice();
         }
         // So do the screens' (a refusal of a key): whether the window has
         // the focus or not, as nothing is read for them.

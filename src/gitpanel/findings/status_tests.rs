@@ -15,7 +15,8 @@ use super::*;
 use crate::ui::Hit;
 use crate::ui::git::bar::BarKind;
 use crate::ui::git::popover::PopRow;
-use crate::ui::git::{Body, Tone};
+use crate::ui::git::finding::Line;
+use crate::ui::git::{Body, RowView, Tone};
 
 /// A finding of whoever has `token`, or of who started the review, about line
 /// `line` of the new checkout.
@@ -131,7 +132,8 @@ fn two_reviewers_of_one_issue_are_one_row_until_taken_apart() {
 }
 
 /// A key says it and the same key takes it back. It is said of all that are
-/// one row. The number in the title bar is of what is open.
+/// one row. The number in the title bar is of what is left: also what is
+/// acknowledged or assigned, and what is said to be resolved and still happens.
 #[test]
 fn a_key_says_what_became_of_a_finding() {
     let (mut w, _) = reviewed("keys");
@@ -142,8 +144,9 @@ fn a_key_says_what_became_of_a_finding() {
     press(&mut w, &mut p, "x");
     assert_eq!((standing(&w), p.findings()), (vec![Status::Open; 3], Some(3)));
     press(&mut w, &mut p, "a");
-    assert_eq!(pills(&p)[0], ["Acknowledged"]);
+    assert_eq!((pills(&p)[0].clone(), p.findings()), (vec!["Acknowledged".to_string()], Some(3)));
     press(&mut w, &mut p, "v");
+    assert_eq!(p.findings(), Some(1));
     press(&mut w, &mut p, "y");
     assert_eq!(pills(&p)[0], ["Resolved", "Verified"], "two facts");
     press(&mut w, &mut p, "y");
@@ -225,6 +228,12 @@ fn the_menu_has_every_status() {
     let out = p.press(hit, Instant::now());
     done(&mut w, &mut p, out);
     assert_eq!(pills(&p)[1], ["Resolved", "Check failed"]);
+    let head = |p: &Panel| {
+        let Body::Window(l) = p.view(1.0).screen.body else { panic!() };
+        let head = |r: RowView| if let RowView::InCard { row, .. } = r && let RowView::Finding(Line::Head(h)) = *row { Some(h.sub) } else { None };
+        l.rows.into_iter().find_map(head).unwrap()
+    };
+    assert!(p.findings() == Some(3) && !head(&p).contains("left") && !rows(&p)[1].settled, "all of them are: {}", head(&p));
     p.key(&ch("s"), NONE);
     p.press(Hit::Git, Instant::now());
     assert_eq!(menu(&p), None);
@@ -234,6 +243,7 @@ fn the_menu_has_every_status() {
     p.key(&ch("s"), NONE);
     press(&mut w, &mut p, "x");
     assert_eq!((menu(&p), pills(&p)[1].clone()), (None, vec!["Dismissed".to_string(), "Check failed".into()]));
+    assert!(p.findings() == Some(2) && head(&p).contains("3 findings · 2 left"), "{}", head(&p));
     // On a page with two reviewers it can take them apart too, and it goes
     // with the page.
     p.key(&ch("k"), NONE);
@@ -251,6 +261,60 @@ fn the_menu_has_every_status() {
     assert_eq!((menu(&p), p.findings()), (None, None));
     assert_eq!(p.key(&ch("s"), NONE), Outcome::Handled);
     assert_eq!(menu(&p), None, "there is nothing to say anything of");
+}
+
+/// What is found while the menu is open can add an entry to it: ↩, and a
+/// click, still do what they were on.
+#[test]
+fn the_menu_stays_on_its_entry_when_another_comes() {
+    let mut w = World::new("menu-entry");
+    let (review, _) = w.start("Checkout");
+    let perf = w.join(&review, "perf");
+    found(&mut w, &review, None, ("submit", 200), TWICE);
+    let mut p = w.panel(1440.0);
+    let on = |p: &Panel| {
+        let rows = p.view(1.0).screen.popover.unwrap().rows;
+        let row = |r: PopRow| if let PopRow::Item { label, selected, hit, .. } = r { (label, selected, hit) } else { panic!() };
+        rows.into_iter().map(row).filter(|r| r.1).map(|r| (r.0, r.2)).collect::<Vec<_>>()
+    };
+    p.key(&Key::Enter, NONE);
+    p.run_jobs();
+    p.key(&ch("s"), NONE);
+    p.key(&Key::End, NONE);
+    let before = on(&p);
+    assert_eq!((before.len(), before[0].0.as_str()), (1, "Copy repair request"));
+    let entries = |p: &Panel| p.view(1.0).screen.popover.unwrap().rows.len();
+    let n = entries(&p);
+    found(&mut w, &review, Some(&perf), ("submit", 201), DROPPED);
+    p.show_reviews(&w.service.reviews(), None);
+    assert_eq!((entries(&p), on(&p)), (n + 1, before.clone()));
+    assert!(matches!(p.key(&Key::Enter, NONE), Outcome::Copy(_)));
+    p.key(&ch("s"), NONE);
+    assert!(matches!(p.press(before[0].1, Instant::now()), Outcome::Copy(_)));
+}
+
+/// What the panel does on a letter of its own does not leave the menu open:
+/// the next key would be the menu's, under a filter or the shortcuts.
+#[test]
+fn no_key_passes_by_an_open_menu() {
+    let (w, _) = reviewed("menu-keys");
+    let mut p = w.panel(1440.0);
+    let menu = |p: &Panel| p.view(1.0).screen.popover.is_some();
+    for key in ["/", "?", "f", "g"] {
+        p.key(&ch("s"), NONE);
+        assert!(menu(&p));
+        p.key(&ch(key), NONE);
+        assert!(!menu(&p), "{key} left it open");
+        // And it did what it does.
+        let did = match key {
+            "/" => p.field().is_some(),
+            "?" => p.sheet.is_some(),
+            "g" => p.pending,
+            _ => true,
+        };
+        assert!(did, "{key}");
+        p.key(&Key::Escape, NONE);
+    }
 }
 
 /// Rows are picked with space, each key is then about all of them, and what is
@@ -285,6 +349,26 @@ fn several_findings_are_picked_and_their_repair_asked_for() {
     assert_eq!(headings(&copied(p.key(&ch("c"), NONE))), ["## 1. The price is of last year"]);
     filter(&mut p, "");
     assert_eq!(bar(&p).as_deref(), Some("2 selected"));
+    // Nor is anything made of its mark by a key that is about others.
+    filter(&mut p, "price");
+    press(&mut w, &mut p, "a");
+    assert_eq!((bar(&p), pills(&p)), (None, vec![vec!["Acknowledged".to_string()]]));
+    filter(&mut p, "");
+    assert_eq!((bar(&p).as_deref(), rows(&p).iter().map(|r| r.marked).collect::<Vec<_>>()), (Some("1 selected"), vec![false, false, true]));
+    p.key(&ch("g"), NONE);
+    p.key(&ch("g"), NONE);
+    p.key(&ch("j"), NONE);
+    press(&mut w, &mut p, "a");
+    assert_eq!((bar(&p), pills(&p)), (None, vec![vec![], vec!["Acknowledged".to_string()], vec!["Acknowledged".into()]]), "the one picked, not the one selected");
+    p.key(&ch(" "), NONE);
+    press(&mut w, &mut p, "a");
+    p.key(&ch("j"), NONE);
+    press(&mut w, &mut p, "a");
+    assert!(pills(&p).iter().all(Vec::is_empty));
+    p.key(&ch("k"), NONE);
+    p.key(&ch(" "), NONE);
+    p.key(&ch("j"), NONE);
+    p.key(&ch(" "), NONE);
     // Space again, and Esc for all of them, before it leaves the list.
     p.key(&ch(" "), NONE);
     assert_eq!(bar(&p).as_deref(), Some("1 selected"));
@@ -326,11 +410,55 @@ fn a_filter_asks_for_a_status() {
         let shown = if matches!(p.view(1.0).screen.body, Body::Window(_)) { titles(&p) } else { Vec::new() };
         assert_eq!(shown, want, "{line}");
     }
-    // What is settled leaves the list of what is open, and the next one is
-    // selected.
+    // What is settled leaves the list of what is open, and the last one
+    // leaves nothing.
     filter(&mut p, "is:open");
     press(&mut w, &mut p, "x");
     assert!(matches!(p.view(1.0).screen.body, Body::Notice(n) if n.title == "No finding like that"));
+}
+
+/// The row that a key leaves with is not selected any more; another is, which
+/// the next key is about. From the last, the first and one between, and when
+/// it goes with its review.
+#[test]
+fn the_next_finding_is_selected_when_one_leaves_the_list() {
+    let mut w = World::new("leaves");
+    let (review, _) = w.start("Checkout");
+    for (id, line) in [("one", 12), ("two", 100), ("three", 200), ("four", 201)] {
+        w.add(&review, id, (line, line));
+    }
+    let mut p = w.panel(1440.0);
+    filter(&mut p, "is:open");
+    p.key(&ch("G"), NONE);
+    assert_eq!(selected(&p).as_deref(), Some("Finding four"));
+    press(&mut w, &mut p, "x");
+    assert_eq!((selected(&p).as_deref(), titles(&p).len()), (Some("Finding three"), 3));
+    p.key(&ch("k"), NONE);
+    press(&mut w, &mut p, "v");
+    assert_eq!(selected(&p).as_deref(), Some("Finding three"), "the one after it");
+    press(&mut w, &mut p, "x");
+    assert_eq!(selected(&p).as_deref(), Some("Finding one"));
+    assert_eq!(standing(&w), [Status::Open, Status::Resolved, Status::Dismissed, Status::Dismissed]);
+    press(&mut w, &mut p, "x");
+    assert_eq!((standing(&w)[0], p.key(&ch("x"), NONE)), (Status::Dismissed, Outcome::Handled), "there is none left");
+
+    // A whole review, by the key and as when it is too old.
+    filter(&mut p, "");
+    let (newer, change) = w.start("Newer");
+    w.tell(&mut p, &change);
+    for id in ["five", "six"] {
+        let change = w.add(&newer, id, (12, 12));
+        w.tell(&mut p, &change);
+    }
+    p.key(&ch("g"), NONE);
+    p.key(&ch("g"), NONE);
+    p.key(&ch("j"), NONE);
+    assert_eq!(selected(&p).as_deref(), Some("Finding six"));
+    let change = w.service.dismiss(&newer).unwrap();
+    p.show_reviews(&w.service.reviews(), Some(&change));
+    assert_eq!((selected(&p).as_deref(), standing(&w)[1]), (Some("Finding two"), Status::Resolved));
+    press(&mut w, &mut p, "x");
+    assert_eq!(standing(&w)[1], Status::Dismissed, "what shows as selected is what the key is about");
 }
 
 /// Five hundred findings of five reviewers, many of them together and with a

@@ -299,6 +299,7 @@ pub struct Panel {
     env: Env,
     /// The reviews of every repository, as the app has them.
     reviews: nyx_review::Reviews,
+    near: arrivals::Near,
     hub: Hub,
     /// When the header's "fetched … ago" next says something else.
     tick_at: Option<Instant>,
@@ -328,6 +329,9 @@ pub struct Panel {
     /// the rest; it goes at the next key or click, or after `NOTICE_FOR`.
     notice: Option<(String, String)>,
     notice_until: Option<Instant>,
+    /// Nothing the person did brought the notice (`mention`): Esc is not for
+    /// it, but does what it would without.
+    notice_mild: bool,
     /// The status kept on disk was asked for, in this repository.
     status_kept: bool,
     /// The status last saved to disk, so an unchanged one is not written
@@ -396,6 +400,7 @@ impl Panel {
             repeating: false,
             env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default(), shift: false, wheel: None, reviews: Vec::new(), here: false, in_editor: Vec::new() },
             reviews: nyx_review::Reviews::default(),
+            near: arrivals::Near::default(),
             hub,
             tick_at: None,
             #[cfg(test)]
@@ -411,6 +416,7 @@ impl Panel {
             changed: false,
             notice: None,
             notice_until: None,
+            notice_mild: false,
             status_kept: false,
             status_saved: None,
         }
@@ -557,6 +563,23 @@ impl Panel {
     pub fn notify(&mut self, strong: &str, text: &str) {
         self.notice = Some((strong.into(), text.into()));
         self.notice_until = Some(Instant::now() + NOTICE_FOR);
+        self.notice_mild = false;
+    }
+
+    /// The same of something that came by itself, which the person may not
+    /// even look at: not over a notice that is being read, and no key is
+    /// needed to put it away.
+    pub(super) fn mention(&mut self, strong: &str, text: &str) {
+        if !self.notice_shown() {
+            self.notify(strong, text);
+            self.notice_mild = true;
+        }
+    }
+
+    fn drop_notice(&mut self) {
+        self.notice = None;
+        self.notice_until = None;
+        self.notice_mild = false;
     }
 
     /// A notice shows over the page: the panel's own or the screen's.
@@ -566,8 +589,7 @@ impl Panel {
 
     /// A key or a click: the notices of the panel and of the screen shown go.
     fn dismiss(&mut self) {
-        self.notice = None;
-        self.notice_until = None;
+        self.drop_notice();
         let i = self.section.index();
         self.screens[i].dismiss();
     }

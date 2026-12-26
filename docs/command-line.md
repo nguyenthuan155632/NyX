@@ -101,7 +101,7 @@ nyx review request r_1                        # print a request to repair what i
 nyx review finish r_1                         # nothing more comes
 nyx review export r_1 review.json             # keep all of it as a file
 nyx review import review.json                 # show it again
-nyx review dismiss r_1                        # forget it
+nyx review dismiss r_1                        # remove the review; no finding is "dismissed" by it
 ```
 
 [The command for agents](review-agents.md) has every option, what a finding looks

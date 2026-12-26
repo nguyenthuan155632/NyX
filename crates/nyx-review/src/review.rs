@@ -204,6 +204,12 @@ impl Review {
         self.items.iter().find(|i| i.is(id))
     }
 
+    /// How many of its findings still need the person: all that are not
+    /// settled ([`Item::is_settled`]), so also those that somebody is at.
+    pub fn left(&self) -> usize {
+        self.items.iter().filter(|i| !i.is_settled()).count()
+    }
+
     /// The name of who found `item`; `None` when it has none.
     pub fn agent(&self, item: &Item) -> Option<&str> {
         self.reviewers.get(item.by).and_then(|r| r.name.as_deref())

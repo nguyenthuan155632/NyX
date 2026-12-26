@@ -57,7 +57,7 @@ Usage:
                              when each is done
   nyx review finish REVIEW   say that nothing more comes. How findings stand
                              can still be said
-  nyx review dismiss REVIEW  forget a review of yours, finished or not, with
+  nyx review dismiss REVIEW  remove a review of yours, finished or not, with
                              all its findings; the person can do so too
   nyx review export REVIEW [FILE]
                              write the whole review as JSON to FILE, which

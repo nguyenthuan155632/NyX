@@ -8,6 +8,8 @@
 //! for all findings that are together there: they are one issue, whoever's
 //! words are read. Who thinks otherwise takes one out first.
 
+use std::collections::HashSet;
+
 use nyx_review::repair::{self, Pick};
 use nyx_review::{Change, FindingId, Service, Status};
 
@@ -18,7 +20,8 @@ use crate::ui::git::popover::{PopRow, Popover};
 use crate::ui::git::{ActionView, ButtonKind, Hint, Icon, Tone};
 
 const ASSIGN: &str = "finding_assign";
-/// The first entry of the menu, as the item of a click on it.
+/// The entries of the menu from here on, each as the item of a click on it
+/// ([`Entry::ALL`]).
 const ENTRY: u32 = 0x5247_0000;
 
 /// What the person says of some findings.
@@ -55,13 +58,33 @@ enum Entry {
     Copy,
 }
 
+impl Entry {
+    const ALL: [Entry; 10] = [
+        Entry::Status(Status::Open),
+        Entry::Status(Status::Acknowledged),
+        Entry::Status(Status::Assigned),
+        Entry::Status(Status::Resolved),
+        Entry::Status(Status::Dismissed),
+        Entry::Checked(true),
+        Entry::Checked(false),
+        Entry::Apart(true),
+        Entry::Apart(false),
+        Entry::Copy,
+    ];
+
+    fn hit(self) -> Hit {
+        Hit::GitItem(ENTRY + Entry::ALL.iter().position(|e| *e == self).unwrap_or(0) as u32)
+    }
+}
+
 /// The findings a dialog is about, and what the menu and the marks are.
 #[derive(Default)]
 pub(super) struct Making {
-    /// The menu is open, on this entry.
-    menu: Option<usize>,
+    /// The menu is open, on this entry. Others come and go with what is
+    /// found meanwhile, and it stays the one that ↩ is for.
+    menu: Option<Entry>,
     /// The rows picked, by the id of one of their findings.
-    marks: Vec<String>,
+    marks: HashSet<String>,
     /// Whom the dialog asks about.
     assigning: Vec<(ReviewId, Vec<FindingId>)>,
 }
@@ -113,10 +136,17 @@ impl Findings {
 
     /// The rows that are marked and show, from the top.
     pub(super) fn marked(&self, ctx: &Ctx) -> Vec<usize> {
-        let mut rows: Vec<usize> = self.making.marks.iter().filter_map(|id| self.row(id, ctx)).collect();
-        rows.sort_unstable();
-        rows.dedup();
-        rows
+        self.rows_with(&self.making.marks, ctx)
+    }
+
+    /// Nothing is picked of the findings `of` any more: something was said of
+    /// them. What else is picked stays, as a filter may hide it now.
+    fn unmark(&mut self, of: &[(ReviewId, Vec<FindingId>)]) {
+        for (review, ids) in of {
+            for id in ids {
+                self.making.marks.remove(&format!("{review}/{id}"));
+            }
+        }
     }
 
     /// Space: row `row` is picked, or not any more.
@@ -128,7 +158,7 @@ impl Findings {
             let marks = std::mem::take(&mut self.making.marks);
             self.making.marks = marks.into_iter().filter(|m| self.row(m, ctx) != Some(row)).collect();
         } else {
-            self.making.marks.push(id);
+            self.making.marks.insert(id);
         }
         // With the bar there, there is less room for the list.
         Reply::Select(row)
@@ -152,14 +182,17 @@ impl Findings {
             return self.ask_assign(of);
         }
         let all = of.iter().all(|(r, i)| r.items[*i].status() == status);
-        self.making.marks.clear();
-        ask(by_review(of), Say::Status { status: if all { Status::Open } else { status }, to: None })
+        self.said(by_review(of), Say::Status { status: if all { Status::Open } else { status }, to: None })
     }
 
     fn say_checked(&mut self, of: &Meant, passed: bool) -> Reply {
         let all = of.iter().all(|(r, i)| r.items[*i].verification.as_ref().is_some_and(|v| v.passed == passed));
-        self.making.marks.clear();
-        ask(by_review(of), Say::Checked(if all { None } else { Some(passed) }))
+        self.said(by_review(of), Say::Checked(if all { None } else { Some(passed) }))
+    }
+
+    fn said(&mut self, of: Vec<(ReviewId, Vec<FindingId>)>, say: Say) -> Reply {
+        self.unmark(&of);
+        ask(of, say)
     }
 
     fn ask_assign(&mut self, of: &Meant) -> Reply {
@@ -183,8 +216,7 @@ impl Findings {
         if to.is_empty() {
             return Some(Reply::Handled);
         }
-        self.making.marks.clear();
-        Some(ask(of, Say::Status { status: Status::Assigned, to: Some(to) }))
+        Some(self.said(of, Say::Status { status: Status::Assigned, to: Some(to) }))
     }
 
     /// `b`: the finding of page `id` is an issue of its own, or may be shown
@@ -274,7 +306,7 @@ impl Findings {
     pub(super) fn toggle_menu(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Reply {
         let of = self.meant(page, row, ctx);
         if !self.shut_menu() && !of.is_empty() {
-            self.making.menu = self.entries(page, &of, ctx).iter().position(|(_, now)| *now).or(Some(0));
+            self.making.menu = self.entries(page, &of, ctx).iter().find(|(_, now)| *now).map(|(entry, _)| *entry).or(Some(Entry::Status(Status::Open)));
         }
         Reply::Handled
     }
@@ -282,8 +314,9 @@ impl Findings {
     /// A key while the menu is open: `None` for one that is not its own,
     /// which closes it and then does what it does.
     pub(super) fn menu_key(&mut self, page: &Page, row: Option<usize>, key: &Key, m: Mods, ctx: &Ctx) -> Option<Reply> {
-        let at = self.making.menu?;
-        let n = self.entries(page, &self.meant(page, row, ctx), ctx).len();
+        let on = self.making.menu?;
+        let entries = self.entries(page, &self.meant(page, row, ctx), ctx);
+        let (n, at) = (entries.len(), entries.iter().position(|(entry, _)| *entry == on).unwrap_or(0));
         let to = match key {
             Key::Down => at + 1,
             Key::Up => at + n - 1,
@@ -305,36 +338,37 @@ impl Findings {
             },
             _ => return None,
         };
-        self.making.menu = Some(to % n);
+        self.making.menu = Some(entries[to % n].0);
         Some(Reply::Handled)
     }
 
     /// ↩ in the menu, when it is open.
     pub(super) fn menu_enter(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Option<Reply> {
-        let at = self.making.menu?;
-        Some(self.choose_entry(page, row, at, ctx))
+        let on = self.making.menu?;
+        Some(self.choose_entry(page, row, on, ctx))
     }
 
     /// A click on item `code`, if it is one of the menu.
     pub(super) fn menu_item(&mut self, page: &Page, code: u32, ctx: &Ctx) -> Option<Reply> {
-        let at = self.entry_of(code)?;
-        Some(self.choose_entry(page, ctx.selected, at, ctx))
+        let entry = self.entry_of(code)?;
+        Some(self.choose_entry(page, ctx.selected, entry, ctx))
     }
 
-    fn entry_of(&self, code: u32) -> Option<usize> {
-        code.checked_sub(ENTRY).filter(|&k| k < 16 && self.has_menu()).map(|k| k as usize)
+    fn entry_of(&self, code: u32) -> Option<Entry> {
+        let k = code.checked_sub(ENTRY).filter(|_| self.has_menu())?;
+        Entry::ALL.get(k as usize).copied()
     }
 
     pub(super) fn menu_has(&self, hit: &Hit) -> bool {
         matches!(*hit, Hit::GitItem(code) if self.entry_of(code).is_some()) || *hit == Hit::GitAction(ACT_STATUS)
     }
 
-    /// Do what entry `at` says. That a status is so already is said by its
+    /// Do what `chosen` says, if it is still there. That a status is so already is said by its
     /// tick, so choosing it again changes nothing, as in any menu; a check
     /// is taken back.
-    fn choose_entry(&mut self, page: &Page, row: Option<usize>, at: usize, ctx: &Ctx) -> Reply {
+    fn choose_entry(&mut self, page: &Page, row: Option<usize>, chosen: Entry, ctx: &Ctx) -> Reply {
         let of = self.meant(page, row, ctx);
-        let entry = self.entries(page, &of, ctx).get(at).copied();
+        let entry = self.entries(page, &of, ctx).into_iter().find(|(entry, _)| *entry == chosen);
         self.shut_menu();
         match (entry, page) {
             (Some((Entry::Status(status), now)), _) if !now || status == Status::Assigned => self.say_status(&of, status),
@@ -347,9 +381,9 @@ impl Findings {
 
     /// The menu, under what it is about.
     pub(super) fn menu_view(&self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Option<Popover> {
-        let at = self.making.menu?;
+        let on = self.making.menu?;
         let entries = self.entries(page, &self.meant(page, row, ctx), ctx);
-        let rows = entries.into_iter().enumerate().map(|(k, (entry, current))| {
+        let rows = entries.into_iter().map(|(entry, current)| {
             let (label, key) = match entry {
                 Entry::Status(Status::Assigned) => ("Assigned…", "t"),
                 Entry::Status(Status::Acknowledged) => ("Acknowledged", "a"),
@@ -362,8 +396,8 @@ impl Findings {
                 Entry::Apart(false) => ("May be a duplicate", "b"),
                 Entry::Copy => ("Copy repair request", "c"),
             };
-            let keys = Some(if k == at { "↩" } else { key }).filter(|k| !k.is_empty()).map(String::from);
-            PopRow::Item { label: label.into(), keys, note: None, selected: k == at, off: false, danger: false, current, hit: Hit::GitItem(ENTRY + k as u32) }
+            let keys = Some(if entry == on { "↩" } else { key }).filter(|k| !k.is_empty()).map(String::from);
+            PopRow::Item { label: label.into(), keys, note: None, selected: entry == on, off: false, danger: false, current, hit: entry.hit() }
         });
         let anchor = match row {
             Some(row) if *page == Page::List && self.marked(ctx).is_empty() => Hit::GitRow(row),

@@ -188,10 +188,12 @@ impl App {
             win.sidebar.follow(cwd.as_deref());
             win.sidebar.set_git(files.as_ref(), git_cwd.as_deref());
         }
-        // The Git panel follows the same pane, to its repository; hidden, for
-        // the reviews of it that the title bar tells of.
-        if win.git.open || !self.reviews.is_empty() {
+        // The Git panel follows the same pane, to its repository. A hidden one
+        // stays as it is, and only learns which reviews the title bar tells of.
+        if win.git.open {
             win.git.follow(cwd.as_deref(), branch.as_deref());
+        } else if !self.reviews.is_empty() {
+            win.git.come_near(cwd.as_deref());
         }
         // Another root is shown: the field named an entry of the last one.
         if win.sidebar.field_lost() && drop_field(win) {

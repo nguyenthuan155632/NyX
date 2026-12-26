@@ -262,7 +262,8 @@ prints that. `--as` only says whose a FINDING without a name is.
 `nyx review finish REVIEW` says that nothing more comes. Findings and
 contributors are refused after that, `status` and `verify` are not.
 
-`nyx review dismiss REVIEW` forgets a review with everything in it, finished or
+`nyx review dismiss REVIEW` removes a review with everything in it (it is not the
+status `dismissed`, which is of a finding and the person's to say), finished or
 not.
 
 ### export, import

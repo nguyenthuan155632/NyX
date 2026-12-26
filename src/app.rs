@@ -133,7 +133,7 @@ impl ApplicationHandler<UserEvent> for App {
                 {
                     win.window.request_redraw();
                     let changed = win.git.take_changed();
-                    self.unmark_lost();
+                    self.unmark_lost(wid);
                     // The panel switched, made or checked out a branch,
                     // committed or pulled: the branch chips and titles of
                     // the panes in that repository are read again now,

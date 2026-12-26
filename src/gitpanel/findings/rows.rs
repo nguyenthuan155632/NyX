@@ -5,6 +5,7 @@
 //! and the reviews with none left. Which rows there are is worked out once for
 //! what they come from, and only the rows near the view are made.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use nyx_review::filter::{self, Filter};
@@ -112,14 +113,15 @@ fn made(items: &[&Item]) -> Vec<(String, Tone)> {
     pills
 }
 
-/// "feat against main · 3 of 12 findings · 9 open · tester".
+/// "feat against main · 3 of 12 findings · 9 left · tester": those left are
+/// what the chip in the title bar counts.
 fn sub(review: &Review, shown: usize) -> String {
     let n = review.items.len();
     let of = if shown < n { format!("{shown} of ") } else { String::new() };
     let mut s = format!("{} · {of}{}", review.comparison.label(&review.snapshot), status::findings(n));
-    let open = review.items.iter().filter(|i| i.status() == Status::Open).count();
-    if open < n {
-        s.push_str(&format!(" · {open} open"));
+    let left = review.left();
+    if left < n {
+        s.push_str(&format!(" · {left} left"));
     }
     match review.reviewers.as_slice() {
         [one] => s.extend(one.name.iter().map(|name| format!(" · {name}"))),
@@ -244,6 +246,20 @@ impl Findings {
         self.rows(ctx).iter().position(|row| matches!(row, Row::Head(h, _) if *h == r))
     }
 
+    /// The rows with a finding of `ids` in them, from the top.
+    pub(super) fn rows_with(&self, ids: &HashSet<String>, ctx: &Ctx) -> Vec<usize> {
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let rows = self.rows(ctx);
+        let has = |(k, row): (usize, &Row)| {
+            let Row::Finding(r, i) = *row else { return None };
+            let review = &ctx.reviews[r];
+            self.together(review, i, ctx).into_iter().any(|m| ids.contains(&id_of(review, &review.items[m]))).then_some(k)
+        };
+        rows.iter().enumerate().filter_map(has).collect()
+    }
+
     /// The finding `by` after row `row`, or the first one.
     pub(super) fn finding_after<'a>(&self, row: Option<usize>, by: isize, ctx: &Ctx<'a>) -> Option<(usize, &'a Arc<Review>, usize)> {
         let rows = self.rows(ctx);
@@ -338,7 +354,7 @@ impl Findings {
                     State::Open => ("open".to_string(), Tone::Mint),
                     State::Finished => ("finished".to_string(), Tone::Dim),
                 };
-                let button = HeadButton { button: button("Dismiss", ButtonKind::Ghost, "⇧X"), code: code(&review.id) };
+                let button = HeadButton { button: button("Remove review", ButtonKind::Ghost, ""), code: code(&review.id) };
                 (Line::Head(Head { title: review.title.clone(), state, sub: sub(review, shown), button: Some(button) }), CardPart::Top)
             }
             Row::None(r) => {

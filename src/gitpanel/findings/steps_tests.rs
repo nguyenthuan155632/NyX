@@ -15,7 +15,8 @@ use super::super::worker::{DIFF, Done};
 use super::super::{Outcome, Panel, Section};
 use super::tests::*;
 use super::*;
-use crate::ui::git::Body;
+use crate::ui::git::finding::Line;
+use crate::ui::git::{Body, RowView};
 use crate::ui::git::diff::DiffRowKind;
 use crate::ui::git::review::{Column, Half};
 
@@ -219,6 +220,22 @@ fn lines_that_moved_are_offered_and_used_only_when_asked() {
     p.refresh();
     p.run_jobs();
     assert!(p.lost(&here), "an editor has to take its mark away too");
+    // Only one that shows knows that: what a hidden one read is long over.
+    p.toggle();
+    assert!(!p.lost(&here));
+    p.toggle();
+    p.run_jobs();
+    assert!(p.lost(&here));
+    // Nor is it known once the files may be others, until they were read.
+    p.refresh();
+    for d in p.manual.run_all() {
+        if let Some(d) = p.hub.receive(d) {
+            p.deliver(d);
+        }
+    }
+    assert!(!p.lost(&here) && !p.manual.waiting().is_empty());
+    p.run_jobs();
+    assert!(p.lost(&here));
     assert_eq!(page(&p).under, None);
     let said = words(&p);
     assert!(said.contains("src/checkout.ts:12 Stale") && said.contains("The same text is only at line 14 now.") && said.contains("price();"), "{said}");
@@ -332,7 +349,12 @@ fn a_dismissed_review_is_gone_from_the_panel() {
     let change = w.service.dismiss(&second).unwrap();
     w.tell(&mut p, &change);
     assert_eq!(rows(&p).iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Finding a"], "back on the list");
-    // From the title of a review, which the pointer finds.
+    // From the title of a review, which the pointer finds. The button is of
+    // that review and the key of the one selected in, so it names none; and
+    // it is not called what the person says of a finding.
+    let Body::Window(l) = p.view(1.0).screen.body else { panic!() };
+    let head = l.rows.into_iter().find_map(|r| if let RowView::InCard { row, .. } = r && let RowView::Finding(Line::Head(h)) = *row { h.button } else { None });
+    assert_eq!(head.map(|b| (b.button.label, b.button.keys)), Some(("Remove review".to_string(), None)));
     assert_eq!(p.click_item(rows::code(&first)), Outcome::Handled);
     assert_eq!(p.key(&Key::Backspace, cmd), Outcome::Review(Ask::Dismiss(first.clone())));
     let change = w.service.dismiss(&first).unwrap();
@@ -480,6 +502,24 @@ fn a_spot_is_come_back_to_as_it_was() {
     p.return_to(&spot);
     p.run_jobs();
     assert!(p.open && p.focused && p.section() == Section::Review);
+    assert_eq!(page(&p), view);
+    // With another repository shown there is no such page, until the panel is
+    // back with this one.
+    p.follow(Some(&w.top), None);
+    assert!(!p.has(&spot) && spot.place() == w.work.file_name().unwrap().to_str().unwrap());
+    p.follow(Some(&w.work), None);
+    assert!(p.has(&spot));
+    p.return_to(&spot);
+    p.run_jobs();
+    assert_eq!(page(&p), view);
+    // What was opened over the page is not over it when it is back.
+    p.key(&ch("X"), NONE);
+    p.return_to(&spot);
+    assert!(p.view(1.0).dialog.is_none());
+    p.key(&ch("?"), NONE);
+    p.return_to(&spot);
+    p.run_jobs();
+    assert!(p.sheet.is_none());
     assert_eq!(page(&p), view);
     p.key(&Key::Escape, NONE);
     assert_eq!(selected(&p).as_deref(), Some("Finding f30"));
