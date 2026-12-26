@@ -6,7 +6,7 @@ use nyx_edit::Editor;
 use nyx_edit::doc::Doc;
 use nyx_edit::input::{Decoder, Event};
 use nyx_edit::reviewed::digest;
-use nyx_review::anchor;
+use nyx_review::{FindingId, anchor};
 
 use super::super::workspace_tests::pane_on;
 use super::*;
@@ -19,7 +19,7 @@ fn review(n: u32) -> ReviewId {
 }
 
 fn at(n: u32, finding: &str) -> At {
-    At { review: review(n), finding: finding.into(), location: 0 }
+    At { review: review(n), finding: FindingId::new(0, finding), location: 0 }
 }
 
 fn from(window: WindowId, pane: u64, n: u32) -> From {
@@ -128,7 +128,7 @@ fn nothing_is_kept_of_what_is_over() {
         f.asked(pane, at(n, finding), Some(LINES));
         f.leave(from(WindowId::dummy(), pane, n));
     }
-    let named = |n, finding: &str| (review(n), finding.to_string());
+    let named = |n, finding: &str| (review(n), FindingId::new(0, finding));
     let (review_1, finding) = named(1, "b");
     assert_eq!(f.keep(|_| true, &Change::Moved { review: review_1, finding }), [2]);
     let (review_2, finding) = named(2, "a");

@@ -77,7 +77,7 @@ impl World {
         let first = Arc::clone(&self.service.reviews()[0].items[0]);
         for i in 1..n {
             let finding = Finding { id: format!("f{i}"), title: format!("Finding f{i}"), ..first.finding.clone() };
-            let done = self.service.handle(AGENT, Request::Add { review: review.clone(), finding, bindings: first.bindings.clone() });
+            let done = self.service.handle(AGENT, Request::Add { review: review.clone(), token: None, finding, bindings: first.bindings.clone() });
             assert!(done.change.is_some(), "{:?}", done.answer);
         }
     }
@@ -93,7 +93,7 @@ impl World {
         let reviews = self.service.reviews();
         let of = reviews.iter().find(|r| r.id == *review).unwrap();
         let bound = source::bind(&Repo::open(&self.work).unwrap(), &of.comparison, &of.snapshot, &finding).unwrap();
-        let done = self.service.handle(AGENT, Request::Add { review: review.clone(), finding, bindings: bound.bindings });
+        let done = self.service.handle(AGENT, Request::Add { review: review.clone(), token: None, finding, bindings: bound.bindings });
         done.change.unwrap_or_else(|| panic!("{:?}", done.answer))
     }
 

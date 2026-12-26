@@ -262,7 +262,7 @@ fn review_controls_take_their_clicks() {
             let (x, y) = centre(rect_of(&l, show).unwrap_or_else(|| panic!("{what}: no Show")));
             assert_eq!(l.hit(x, y), show, "{what}");
             p.press(show, Instant::now());
-            assert_eq!(p.stacks[Section::Review.index()].top().page, Page::Detail(format!("{review}/submit")), "{what}");
+            assert_eq!(p.stacks[Section::Review.index()].top().page, Page::Detail(format!("{review}/0/submit")), "{what}");
             p.run_jobs();
             p
         };

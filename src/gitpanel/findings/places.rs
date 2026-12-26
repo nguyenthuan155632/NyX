@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use nyx_edit::reviewed::Reviewed;
 use nyx_review::anchor::path_on;
-use nyx_review::{Location, Side};
+use nyx_review::{FindingId, Location, Side};
 
 use super::*;
 
@@ -14,7 +14,7 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct At {
     pub review: ReviewId,
-    pub finding: String,
+    pub finding: FindingId,
     /// An index in `Finding::locations`.
     pub location: usize,
 }
@@ -109,7 +109,7 @@ impl Findings {
         let Some(offer) = self.showing(item).and_then(|k| self.offer(review, i, k)) else {
             return Reply::Handled;
         };
-        let at = At { review: review.id.clone(), finding: item.finding.id.clone(), location: offer.location };
+        let at = At { review: review.id.clone(), finding: item.id(), location: offer.location };
         Reply::Command(Command::Review(Ask::Move(at, offer.to.clone())))
     }
 
@@ -150,7 +150,7 @@ impl Findings {
         // Lines that are known not to be there are not looked for either.
         let there = !matches!(self.place(review, i, k), Some(Resolution::Stale | Resolution::Unavailable(_)));
         let digest = anchor.filter(|_| there && location.side() != Some(Side::Old)).and_then(|a| u64::from_str_radix(&a.digest, 16).ok());
-        let at = At { review: review.id.clone(), finding: item.finding.id.clone(), location: k };
+        let at = At { review: review.id.clone(), finding: item.id(), location: k };
         Some(Edit { at, root: PathBuf::from(&review.root), path, line, lines: digest.map(|digest| Reviewed { start, end, digest }) })
     }
 }

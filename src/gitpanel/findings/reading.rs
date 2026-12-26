@@ -212,7 +212,7 @@ impl Findings {
         let Some(review) = ctx.reviews.iter().find(|r| r.id == at.review) else {
             return false;
         };
-        let i = review.items.iter().position(|i| i.finding.id == at.finding);
+        let i = review.items.iter().position(|i| i.is(&at.finding));
         let place = i.and_then(|i| self.place(review, i, at.location));
         matches!(place, Some(Resolution::Stale | Resolution::Unavailable(_)))
     }

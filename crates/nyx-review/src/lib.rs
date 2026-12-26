@@ -9,27 +9,41 @@
 //! [`source::check`] where it is now, and gets that place or none: a location
 //! whose text is gone is [`Stale`](Resolution::Stale), never the nearest thing.
 //!
+//! A review may have several [`Reviewer`]s. What each found stays theirs;
+//! those that are probably one issue are only shown together ([`alike`]), and
+//! what is made of a finding is kept beside it ([`standing`]). [`repair`]
+//! writes the text that asks for the code to be mended.
+//!
 //! These reviews are NyX's own, also one of a pull request: which commits that
 //! compares is all that is asked of GitHub ([`source::pull`]), and nothing is
 //! ever written there, no review, no comment, and no file marked as viewed.
 
+pub mod alike;
 pub mod anchor;
 pub mod document;
 mod finding;
 pub mod filter;
+mod item;
 pub mod limits;
 mod moved;
 pub mod origin;
+pub mod repair;
 mod review;
+mod reviewer;
 mod service;
 mod sides;
 pub mod source;
+pub mod standing;
 mod store;
 pub mod wire;
 
+pub use alike::Groups;
 pub use anchor::{Anchor, Binding, DiffPlace, Place, Resolution};
 pub use finding::{Category, Confidence, Finding, Location, Severity, Side, VERSION};
+pub use item::{Item, Moved};
 pub use origin::{Origin, Source, Target};
-pub use review::{Comparison, Header, Item, Moved, Pane, Publisher, Review, ReviewId, Snapshot, State, Status};
+pub use review::{Comparison, Header, Pane, Review, ReviewId, Snapshot, State};
+pub use reviewer::{By, FindingId, PERSON, Reviewer, Sender, Token};
 pub use service::{Change, Handled, Service};
+pub use standing::{Standing, Status, Verification};
 pub use store::{NewReview, Published, Refusal, Reviews, Store};

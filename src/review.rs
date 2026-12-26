@@ -8,7 +8,9 @@
 //! (`--pr`): what it compares is all that GitHub is asked. A review that is
 //! sent to GitHub is `gitpanel::review`; the two share nothing.
 
+mod client;
 mod help;
+mod listed;
 mod parse;
 mod run;
 

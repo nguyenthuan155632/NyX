@@ -168,7 +168,7 @@ fn each_place_opens_in_the_editor_at_its_lines() {
     assert_eq!(marks(&p), [(Column::Full, Some(5), "line 5;".to_string())]);
     let to = edit_asked(press(&mut p, "o"));
     assert_eq!((to.root.as_path(), to.path.as_str(), to.line, to.lines), (root.as_path(), "src/orders.ts", 5, None), "the line that took its place");
-    assert_eq!(to.at, At { review: review.clone(), finding: "a".into(), location: 0 });
+    assert_eq!(to.at, At { review: review.clone(), finding: FindingId::new(0, "a"), location: 0 });
 
     p.click_action(ACT_PLACE + 1);
     assert_eq!(marks(&p), [(Column::Full, Some(19), "twenty();".to_string())]);
@@ -191,7 +191,7 @@ fn the_page_tells_what_the_editor_said() {
     let (review, _) = w.start("Checkout");
     w.publish(&review, ("a", 1, "Why."), json!([at("src/checkout.ts", "new", 12, 12), at("src/checkout.ts", "new", 200, 200)]));
     let mut p = opened(&w);
-    let of = |location, same| InEditor { at: At { review: review.clone(), finding: "a".into(), location }, same };
+    let of = |location, same| InEditor { at: At { review: review.clone(), finding: FindingId::new(0, "a"), location }, same };
     p.show_in_editor(&[of(0, true)]);
     assert!(words(&p).contains("Marked in the editor: it has the lines as reviewed."));
     p.show_in_editor(&[of(0, false)]);
@@ -210,7 +210,7 @@ fn lines_that_moved_are_offered_and_used_only_when_asked() {
     w.add(&review, "price", (12, 12));
     w.add(&review, "submit", (200, 200));
     let mut p = opened(&w);
-    let here = At { review: review.clone(), finding: "price".into(), location: 0 };
+    let here = At { review: review.clone(), finding: FindingId::new(0, "price"), location: 0 };
     assert!(!p.lost(&here));
     let was = std::fs::read_to_string(w.work.join("src/checkout.ts")).unwrap();
     commit(&w.work, "src/checkout.ts", &format!("first();\nsecond();\n{was}"), "Above");
@@ -335,7 +335,7 @@ fn a_dismissed_review_is_gone_from_the_panel() {
     let change = w.service.dismiss(&first).unwrap();
     w.tell(&mut p, &change);
     assert!(matches!(p.view(1.0).screen.body, Body::Notice(n) if n.title == "No reviews yet"));
-    assert!(!p.lost(&At { review: first, finding: "a".into(), location: 0 }));
+    assert!(!p.lost(&At { review: first, finding: FindingId::new(0, "a"), location: 0 }));
 }
 
 /// What is staged, what is not, a commit, and a pull request, each against

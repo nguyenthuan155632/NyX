@@ -3,19 +3,23 @@
 //!
 //! A message is the line `nyx 1 review <pane>`, with the pane's `NYX_PANE`,
 //! then a JSON object whose `op` says what it is: a [`Request`]. The answer is
-//! JSON too ([`Started`], [`Header`], [`Added`], [`Page`], [`Finished`],
-//! [`Dismissed`]), or why it was refused. A pane is what a message says it is
-//! from: that keeps two agents from mixing up their reviews, not a hostile
-//! program out. What only the person does, such as saying where moved lines
-//! are now, has no message.
+//! JSON too ([`Started`], [`Header`], [`Joined`], [`Added`], [`Said`],
+//! [`Page`], [`Finished`], [`Dismissed`]), or why it was refused. A pane is
+//! what a message says it is from: that keeps two agents from mixing up their
+//! reviews, not a hostile program out. A contributor is told by its token
+//! instead, from whichever pane. What only the person does, such as saying
+//! where moved lines are now or that a finding is none, has no message.
 
 use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 
 use crate::anchor::Binding;
 use crate::finding::Finding;
+use crate::item::Item;
 use crate::limits::{MAX_DOCUMENT, MAX_MESSAGE};
-use crate::review::{Header, Moved, Pane, ReviewId};
+use crate::review::{Header, Pane, ReviewId};
+use crate::reviewer::Token;
+use crate::standing::Status;
 use crate::store::{NewReview, Published};
 
 /// How a message starts.
@@ -36,8 +40,48 @@ pub enum Request {
     /// What the review is, to bind locations as it says. Answered with
     /// [`Header`].
     Describe { review: ReviewId },
-    /// Answered with [`Added`].
-    Add { review: ReviewId, finding: Finding, bindings: Vec<Binding> },
+    /// Let another reviewer in. Answered with [`Joined`].
+    Contributor {
+        review: ReviewId,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+    },
+    /// Answered with [`Added`]. `token` is a contributor's.
+    Add {
+        review: ReviewId,
+        #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
+        token: Option<Token>,
+        finding: Finding,
+        bindings: Vec<Binding>,
+    },
+    /// A finding of a file, with all that was said of it. Only for a review
+    /// that is imported. Answered with [`Added`].
+    Import { review: ReviewId, item: Item },
+    /// Say how a finding stands. Answered with [`Said`].
+    Status {
+        review: ReviewId,
+        #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
+        token: Option<Token>,
+        /// Its id, or `NAME/ID` for one of the contributor `NAME`.
+        finding: String,
+        status: Status,
+        /// Whom it is assigned to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// Say what came of looking at a finding again. Answered with [`Said`].
+    Verify {
+        review: ReviewId,
+        #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
+        token: Option<Token>,
+        finding: String,
+        passed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
     /// Its findings from number `from` on, as many as fit an answer. Answered
     /// with [`Page`].
     Read { review: ReviewId, from: usize },
@@ -57,32 +101,30 @@ pub struct Added {
     pub result: Published,
 }
 
-/// A finding with what became of its locations.
+/// The answer that has a token: the only one, and only once.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Entry {
-    pub finding: Finding,
-    pub bindings: Vec<Binding>,
+pub struct Joined {
+    pub review: ReviewId,
+    pub name: String,
+    pub token: Token,
+}
+
+/// How a finding stands after somebody said so.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+    /// As [`Review::reference`](crate::Review::reference) has it.
+    pub finding: String,
+    pub status: Status,
+    /// `unverified`, `verified` or `failed`.
+    pub verification: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page {
     pub review: Header,
-    pub findings: Vec<Entry>,
-    /// Where the person said some of their locations are now.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub moved: Vec<Elsewhere>,
+    pub findings: Vec<Item>,
     /// Where the next page starts; none after the last one.
     pub next: Option<usize>,
-}
-
-/// A location of finding number `finding` of the whole review that is
-/// elsewhere now.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Elsewhere {
-    pub finding: usize,
-    #[serde(flatten)]
-    pub place: Moved,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,7 +176,12 @@ mod tests {
         let requests = [
             Request::Start { new: new() },
             Request::Describe { review: review.clone() },
-            Request::Add { review: review.clone(), finding: f, bindings },
+            Request::Contributor { review: review.clone(), name: "perf".into(), role: Some("speed".into()) },
+            Request::Add { review: review.clone(), token: None, finding: f.clone(), bindings: bindings.clone() },
+            Request::Add { review: review.clone(), token: Some(Token::given("c_1")), finding: f.clone(), bindings: bindings.clone() },
+            Request::Import { review: review.clone(), item: Item::new(f, bindings, 1) },
+            Request::Status { review: review.clone(), token: None, finding: "perf/a".into(), status: Status::Assigned, to: Some("Kim".into()), note: None },
+            Request::Verify { review: review.clone(), token: Some(Token::given("c_1")), finding: "a".into(), passed: false, note: Some("still".into()) },
             Request::Read { review: review.clone(), from: 20 },
             Request::Finish { review: review.clone() },
             Request::Dismiss { review },
@@ -147,6 +194,13 @@ mod tests {
     }
 
     #[test]
+    fn a_token_goes_as_the_command_has_it() {
+        let request = Request::Verify { review: ReviewId::parse("r_1").unwrap(), token: Some(Token::given("c_1")), finding: "a".into(), passed: true, note: None };
+        assert_eq!(serde_json::to_string(&request).unwrap(), r#"{"op":"verify","review":"r_1","as":"c_1","finding":"a","passed":true}"#);
+        assert!(!format!("{request:?}").contains("c_1"));
+    }
+
+    #[test]
     fn anything_else_is_refused() {
         for (bytes, want) in [
             (&b"nyx 1 review 7:1"[..], "no request line"),
@@ -155,6 +209,7 @@ mod tests {
             (b"nyx 1 review -7:1\n{}", "bad pane"),
             (b"nyx 1 review 7:1\n", "bad review request"),
             (b"nyx 1 review 7:1\n{\"op\":\"drop\",\"review\":\"r_1\"}", "unknown variant `drop`"),
+            (b"nyx 1 review 7:1\n{\"op\":\"status\",\"review\":\"r_1\",\"finding\":\"a\",\"status\":\"closed\"}", "unknown variant `closed`"),
             (b"nyx 1 review 7:1\n{\"op\":\"finish\",\"review\":\"1\"}", "is not a review"),
             (b"nyx 1 review 7:1\n{\"op\":\"finish\",\"review\":\"r_1\",\"force\":true}", "unknown field `force`"),
         ] {
@@ -163,7 +218,7 @@ mod tests {
         }
         let (mut f, bindings) = finding("a", 1, "A");
         f.evidence = "\"".repeat(MAX_MESSAGE / 2);
-        let err = encode(ME, &Request::Add { review: ReviewId::parse("r_1").unwrap(), finding: f, bindings }).unwrap_err();
+        let err = encode(ME, &Request::Add { review: ReviewId::parse("r_1").unwrap(), token: None, finding: f, bindings }).unwrap_err();
         assert!(err.contains("at most 65536 are taken, and at most 32768"), "{err}");
     }
 }

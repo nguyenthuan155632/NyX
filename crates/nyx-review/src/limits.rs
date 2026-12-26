@@ -25,6 +25,12 @@ pub const MAX_ID: usize = 80;
 pub const MAX_TITLE: usize = 200;
 /// Longest name of an agent.
 pub const MAX_AGENT: usize = 60;
+/// Most contributors of one review, beside who started it.
+pub const MAX_CONTRIBUTORS: usize = 16;
+/// Longest text on what a contributor looks for.
+pub const MAX_ROLE: usize = 200;
+/// Longest note with a status or a check.
+pub const MAX_NOTE: usize = 500;
 /// Longest impact, expected and actual outcome, and suggestion.
 pub const MAX_TEXT: usize = 4 * 1024;
 /// Longest evidence.
@@ -41,6 +47,8 @@ pub const MAX_RANGE: u32 = 2000;
 /// Longest text kept of a location's lines, as JSON writes it. The rest is
 /// only known by the digest of all of it.
 pub const MAX_ANCHOR: usize = 2 * 1024;
+/// Most bytes of a request to repair findings.
+pub const MAX_REQUEST: usize = 32 * 1024;
 /// Most bytes read of a file that a location is in.
 pub const MAX_FILE: usize = 8 * 1024 * 1024;
 

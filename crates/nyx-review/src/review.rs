@@ -4,13 +4,13 @@
 use std::fmt;
 use std::sync::Arc;
 
-use nyx_git::Diff;
 use serde::{Deserialize, Serialize};
 
-use crate::anchor::{Anchor, Binding, Resolution};
-use crate::finding::{Finding, Location};
-use crate::limits::{self, MAX_AGENT, MAX_PATH, MAX_TITLE};
-use crate::origin::{Origin, Target};
+use crate::anchor::Resolution;
+use crate::item::Item;
+use crate::limits::{self, MAX_PATH};
+use crate::origin::{self, Origin, Target};
+use crate::reviewer::{By, FindingId, PERSON, Reviewer, UNNAMED};
 
 /// The id of a review, such as `r_1`: a new one for each review as long as
 /// NyX runs.
@@ -71,17 +71,6 @@ impl fmt::Display for Pane {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}", self.pid, self.pane)
     }
-}
-
-/// Who publishes: the name shown with what they found, and what a message has
-/// to come with to be theirs. A review has a list of them, of which the first
-/// one started it, and each finding says whose it is. For now only a pane is
-/// asked for, so a review has one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Publisher {
-    pub pane: Pane,
-    /// `--agent` of `nyx review start`.
-    pub agent: Option<String>,
 }
 
 /// What a review looks at.
@@ -180,115 +169,9 @@ pub enum State {
     Finished,
 }
 
-/// What the person made of a finding. Only ever changed by them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Status {
-    /// Nothing yet.
-    #[default]
-    Open,
-}
-
-impl Status {
-    /// As the filter of the findings knows it: `is:open`.
-    pub fn name(self) -> &'static str {
-        match self {
-            Status::Open => "open",
-        }
-    }
-}
-
-/// A location whose lines went elsewhere, as the person said. What the agent
-/// said, and the text it is tied to, stay as they are beside it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Moved {
-    /// An index in `Finding::locations`.
-    pub location: usize,
-    pub to: Location,
-}
-
-/// A finding in a review.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Item {
-    pub finding: Finding,
-    /// What became of each of its locations, in their order.
-    pub bindings: Vec<Binding>,
-    /// Whose it is: an index in `Review::publishers`.
-    pub by: usize,
-    /// The locations the person gave another place, once for each at most.
-    pub moved: Vec<Moved>,
-    pub status: Status,
-}
-
-impl Item {
-    pub fn new(finding: Finding, bindings: Vec<Binding>, by: usize) -> Item {
-        Item { finding, bindings, by, moved: Vec::new(), status: Status::default() }
-    }
-
-    /// Location `i`: where the person said it is, or else the agent.
-    pub fn location(&self, i: usize) -> Option<&Location> {
-        self.moved.iter().find(|m| m.location == i).map(|m| &m.to).or_else(|| self.finding.locations.get(i))
-    }
-
-    /// The lines of location `i` as they were in what was reviewed, when they
-    /// were there.
-    pub fn anchor(&self, i: usize) -> Option<&Anchor> {
-        match self.bindings.get(i)? {
-            Binding::Bound(anchor) => Some(anchor),
-            Binding::Unavailable { .. } => None,
-        }
-    }
-
-    /// The location that stands for the finding, with its binding.
-    pub fn primary(&self) -> Option<(&Location, &Binding)> {
-        self.finding.primary().and_then(|i| Some((self.location(i)?, self.bindings.get(i)?)))
-    }
-
-    /// Take `to` for the place of location `i`; its own place takes back what
-    /// was said before. The text it is tied to stays, so only a place with as
-    /// many lines will do, on the same side, and of a file: lines that the
-    /// diff does not show any more are still in one.
-    pub(crate) fn rebind(&mut self, i: usize, to: Location) -> Result<(), String> {
-        let from = self.finding.locations.get(i).ok_or("the finding has no such location")?;
-        self.anchor(i).ok_or("the location never had lines to look for")?;
-        to.check("the new place")?;
-        let lines = |l: &Location| l.range().1 - l.range().0;
-        if lines(&to) != lines(from) || to.side().is_some_and(|side| from.side() != Some(side)) {
-            return Err("the new place is not one of the same lines".into());
-        }
-        let own = to == *from;
-        self.moved.retain(|m| m.location != i);
-        if !own {
-            self.moved.push(Moved { location: i, to });
-        }
-        Ok(())
-    }
-
-    /// Where its location `i` is in `diff` now. `None` when there is no such
-    /// location, or it is one of a file.
-    pub fn in_diff(&self, i: usize, diff: &Diff) -> Option<Resolution> {
-        let (location, binding) = (self.location(i)?, self.bindings.get(i)?);
-        location.side()?;
-        Some(match binding {
-            Binding::Bound(anchor) => anchor.in_diff(location, diff),
-            Binding::Unavailable { reason } => Resolution::Unavailable(reason.clone()),
-        })
-    }
-
-    pub(crate) fn check(&self) -> Result<(), String> {
-        self.finding.check()?;
-        if self.bindings.len() != self.finding.locations.len() {
-            return Err("not every location has a binding".into());
-        }
-        self.finding.locations.iter().zip(&self.bindings).try_for_each(|(location, binding)| match binding {
-            Binding::Bound(anchor) => anchor.check(location),
-            Binding::Unavailable { reason } => limits::line("reason", reason, MAX_TITLE),
-        })
-    }
-}
-
 /// A review as NyX keeps it. Findings are shared, so that whoever shows them
-/// can hold a review while the next one comes in.
+/// can hold a review while the next one comes in. Who may add to it is not in
+/// here: that is the store's alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Review {
     pub id: ReviewId,
@@ -298,33 +181,78 @@ pub struct Review {
     pub comparison: Comparison,
     pub snapshot: Snapshot,
     pub origin: Origin,
-    /// Never empty: the first one started the review.
-    pub publishers: Vec<Publisher>,
+    /// Never empty: the first one started the review. None ever goes.
+    pub reviewers: Vec<Reviewer>,
     pub state: State,
     /// In the order they first came.
     pub items: Vec<Arc<Item>>,
 }
 
 impl Review {
-    /// Which publisher a message from `pane` is of.
-    pub fn publisher(&self, pane: Pane) -> Option<usize> {
-        self.publishers.iter().position(|p| p.pane == pane)
+    /// The review that `header` is of, with `items`.
+    pub fn new(header: Header, items: Vec<Item>) -> Review {
+        let Header { review: id, root, title, reviewers, comparison, snapshot, origin, state, .. } = header;
+        Review { id, root, title, comparison, snapshot, origin, reviewers, state, items: items.into_iter().map(Arc::new).collect() }
     }
 
-    pub fn item(&self, finding: &str) -> Option<&Arc<Item>> {
-        self.items.iter().find(|i| i.finding.id == finding)
+    pub fn item(&self, id: &FindingId) -> Option<&Arc<Item>> {
+        self.items.iter().find(|i| i.is(id))
     }
 
-    /// The name of who found `item`.
+    /// The name of who found `item`; `None` when it has none.
     pub fn agent(&self, item: &Item) -> Option<&str> {
-        self.publishers.get(item.by).and_then(|p| p.agent.as_deref())
+        self.reviewers.get(item.by).and_then(|r| r.name.as_deref())
     }
 
-    /// The target that location `i` of `item` is once it was found.
-    pub fn target(&self, item: &Item, i: usize) -> Option<Target> {
+    /// Who said something, by name; the person is [`PERSON`].
+    pub fn name(&self, by: By) -> &str {
+        match by {
+            By::Person => PERSON,
+            By::Reviewer(i) => self.reviewers.get(i).map_or(UNNAMED, Reviewer::name),
+        }
+    }
+
+    /// What a command calls `item`: its id, and before it, for one of a
+    /// contributor, the name of that and a slash.
+    pub fn reference(&self, item: &Item) -> String {
+        if item.by == 0 { item.finding.id.clone() } else { format!("{}/{}", self.name(By::Reviewer(item.by)), item.finding.id) }
+    }
+
+    /// The finding that reviewer `who` calls `text`: `NAME/ID`, or an id,
+    /// which is their own when they have one of that id, else the only one.
+    /// An index in `items`.
+    pub fn named(&self, text: &str, who: usize) -> Result<usize, String> {
+        // An id has no slash in it, a name may.
+        let (name, id) = text.rsplit_once('/').map_or((None, text), |(name, id)| (Some(name), id));
+        let of = |by: usize| name.is_none_or(|n| self.name(By::Reviewer(by)).eq_ignore_ascii_case(n));
+        let all: Vec<usize> = (0..self.items.len()).filter(|&i| self.items[i].finding.id == id && of(self.items[i].by)).collect();
+        match all.as_slice() {
+            [] => Err(format!("{} has no finding {text}", self.id)),
+            [one] => Ok(*one),
+            several => several.iter().copied().find(|&i| self.items[i].by == who).ok_or_else(|| {
+                let names: Vec<String> = several.iter().map(|&i| self.reference(&self.items[i])).collect();
+                format!("several reviewers have a finding {text}: say which, as in {}", names.join(" or "))
+            }),
+        }
+    }
+
+    /// Location `i` of `item`, which was found to be at `now`, for whoever
+    /// points at it.
+    pub fn target(&self, item: &Item, i: usize, now: &Resolution) -> Option<Target> {
         let location = item.location(i)?;
         let (start, end) = location.range();
-        Some(Target { review: self.id.clone(), finding: item.finding.id.clone(), path: location.path().into(), side: location.side(), start, end })
+        Some(Target {
+            review: self.id.clone(),
+            finding: item.id(),
+            reviewer: self.name(By::Reviewer(item.by)).into(),
+            root: self.root.clone(),
+            path: location.path().into(),
+            side: location.side(),
+            start,
+            end,
+            now: now.clone(),
+            says: origin::says(&item.finding),
+        })
     }
 
     /// All but the findings.
@@ -333,7 +261,7 @@ impl Review {
             review: self.id.clone(),
             root: self.root.clone(),
             title: self.title.clone(),
-            agent: self.publishers.first().and_then(|p| p.agent.clone()),
+            reviewers: self.reviewers.clone(),
             comparison: self.comparison.clone(),
             snapshot: self.snapshot.clone(),
             origin: self.origin.clone(),
@@ -349,17 +277,12 @@ pub struct Header {
     pub review: ReviewId,
     pub root: String,
     pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
+    /// Who found what is in it; the first one started it.
+    pub reviewers: Vec<Reviewer>,
     pub comparison: Comparison,
     pub snapshot: Snapshot,
     pub origin: Origin,
     pub state: State,
     /// How many it has.
     pub findings: usize,
-}
-
-/// The name of an agent, as `--agent` gives it.
-pub(crate) fn check_agent(agent: Option<&str>) -> Result<(), String> {
-    agent.map_or(Ok(()), |a| limits::line("agent", a, MAX_AGENT))
 }

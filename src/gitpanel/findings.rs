@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use nyx_review::{Item, Place, Resolution, Review, ReviewId, Target};
+use nyx_review::{FindingId, Item, Location, Place, Resolution, Review, ReviewId};
 
 use super::dialog::Confirm;
 use super::diffpane::DiffPane;
@@ -61,7 +61,7 @@ struct Open {
     pane: DiffPane,
     /// What `pane` has marked: another place is revealed, the same one
     /// stays where it was scrolled to.
-    target: Option<Target>,
+    target: Option<(usize, Location)>,
     /// The words take the whole page, and the keys that scroll.
     words: bool,
     /// The words, scrolled this far, in points.
@@ -90,15 +90,15 @@ pub struct Findings {
 
 /// The id of a finding, of its row and its page.
 fn id_of(review: &Review, item: &Item) -> String {
-    format!("{}/{}", review.id, item.finding.id)
+    format!("{}/{}", review.id, item.id())
 }
 
 /// The finding `id` is of, where it is now.
 fn find<'a>(id: &str, ctx: &Ctx<'a>) -> Option<(&'a Arc<Review>, usize)> {
-    // The id of a review has no "/", that of a finding may.
     let (review, finding) = id.split_once('/')?;
-    let review = ctx.reviews.iter().find(|r| r.id.to_string() == review)?;
-    Some((review, review.items.iter().position(|i| i.finding.id == finding)?))
+    let (review, finding) = (ReviewId::parse(review).ok()?, FindingId::parse(finding)?);
+    let review = ctx.reviews.iter().find(|r| r.id == review)?;
+    Some((review, review.items.iter().position(|i| i.is(&finding))?))
 }
 
 impl Findings {
@@ -128,7 +128,7 @@ impl Findings {
         let Some(diff) = self.reads.get(&review.id).and_then(|r| r.diff.clone()) else {
             return;
         };
-        let target = review.target(&review.items[i], k);
+        let target = review.items[i].location(k).map(|l| (k, l.clone()));
         let room = self.split(review, i, ctx).diff;
         let reveal = self.open.target != target;
         self.open.target = target;

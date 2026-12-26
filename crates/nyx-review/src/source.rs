@@ -11,9 +11,10 @@ use nyx_git::{Diff, Repo};
 
 use crate::anchor::{self, Anchor, Binding, Missing, Resolution, fingerprint};
 use crate::finding::{Finding, Location, Side};
+use crate::item::Item;
 use crate::limits::MAX_FILE;
 use crate::moved;
-use crate::review::{Comparison, Item, Snapshot};
+use crate::review::{Comparison, Snapshot};
 use crate::sides::Sides;
 pub use crate::sides::{What, begin, pull};
 

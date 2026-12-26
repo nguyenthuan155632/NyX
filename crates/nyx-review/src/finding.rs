@@ -33,7 +33,7 @@ pub enum Category {
 }
 
 /// How sure the reviewer is that it is one, whatever its severity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Confidence {
     /// It was made to happen.
@@ -63,6 +63,17 @@ impl Category {
             Category::Reliability => "reliability",
             Category::Maintainability => "maintainability",
             Category::Improvement => "improvement",
+        }
+    }
+}
+
+impl Confidence {
+    /// As a document has it: `likely`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Confidence::Reproduced => "reproduced",
+            Confidence::Likely => "likely",
+            Confidence::Possible => "possible",
         }
     }
 }

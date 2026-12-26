@@ -276,7 +276,7 @@ impl Findings {
             }
             _ => {}
         }
-        let of = |e: &&InEditor| e.at.location == k && e.at.review == review.id && e.at.finding == item.finding.id;
+        let of = |e: &&InEditor| e.at.location == k && e.at.review == review.id && item.is(&e.at.finding);
         match ctx.in_editor.iter().find(of) {
             Some(InEditor { same: true, .. }) => v.note(Icon::Check, Tone::Mint, "Marked in the editor: it has the lines as reviewed.", None),
             Some(_) => v.note(Icon::Warning, Tone::Amber, "Not marked in the editor: the lines are different there.", None),

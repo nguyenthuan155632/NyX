@@ -19,16 +19,39 @@ Usage:
                                            GitHub, as it is there now. Its
                                            commits have to be fetched already;
                                            gh says which ones they are
-  nyx review add REVIEW --json -|FILE
+  nyx review add REVIEW [--as TOKEN] --json -|FILE
                              publish one finding, read from standard input or
                              FILE. Do so as soon as you have it: the person
                              sees it at once, and nothing they do is
                              interrupted
+  nyx review contributor REVIEW --name NAME [--role TEXT] [--json]
+                             let another reviewer add to a review of yours,
+                             and print the token that is theirs. They give it
+                             with --as, in any pane; it is not told again
   nyx review list REVIEW [--json]
-                             the findings, and whether each one's lines are
-                             still there: resolved, stale (they say something
-                             else now) or unavailable (they never were there)
-  nyx review finish REVIEW   say that nothing more comes
+                             the findings: FINDING (as the commands below take
+                             it), severity, status, whether it was checked,
+                             whether its lines are still there, where they
+                             are, title. Lines are resolved, stale (they say
+                             something else now) or unavailable (they never
+                             were there). --json has all of each finding, and
+                             which ones are probably the same issue
+  nyx review status REVIEW FINDING open|assigned|resolved
+                    [--to NAME] [--note TEXT] [--as TOKEN]
+                             say how a finding stands, resolved once it is
+                             repaired. assigned needs --to, who works on it.
+                             Only the person says acknowledged or dismissed,
+                             and only they take back what they said
+  nyx review verify REVIEW FINDING --result passed|failed
+                    [--note TEXT] [--as TOKEN]
+                             say that you checked a finding again, and how in
+                             the note. That is apart from its status
+  nyx review request REVIEW [FINDING...]
+                             print a request to repair these findings, or all
+                             that are neither resolved nor dismissed, with the
+                             lines they are about and when each is done
+  nyx review finish REVIEW   say that nothing more comes. How findings stand
+                             can still be said
   nyx review dismiss REVIEW  forget a review of yours, finished or not, with
                              all its findings; the person can do so too
   nyx review export REVIEW [FILE]
@@ -79,11 +102,17 @@ A finding:
 
   reproduce, expected, actual, locations and suggestion may be left out. Any
   other field is an error. A finding has at most 32 KB (32768 bytes), a review
-  500 findings, and a file to import 16 MB. NyX keeps the last 20 reviews until
-  it quits, in memory only, and sends nothing to GitHub, also of a review of a
+  500 findings and 16 contributors, and a file to import 16 MB. A name has at
+  most 60 bytes, a role 200, a note 500. NyX keeps the last 20 reviews until it
+  quits, in memory only, and sends nothing to GitHub, also of a review of a
   pull request. It keeps what you send and the text of the lines a finding is
   about, at most 2 KB for each location, and nothing else of the terminal, of
   web pages, or of files outside of the repository.
+
+  Each reviewer has its own ids and sequences: the same id by two of them is
+  two findings. FINDING is the id of one of yours, or NAME/ID of the
+  contributor NAME. A contributor says something of its own findings only, who
+  started the review of all of them.
 
   A location that is not there does not stop a finding: it is published without
   that place, and a warning on standard error says why. Mend it by sending the
@@ -94,6 +123,7 @@ Exit status:
   1  Git or a file could not be read or written
   2  the command or the JSON is not valid; nothing was sent
   3  not in a pane of a running NyX, or it did not answer
-  4  NyX refused: no such review, one of another pane, a finished one, or a
-     sequence out of order
+  4  NyX refused: no such review or finding, a review of another pane, a
+     finished one, a token it does not know, a finding of somebody else, a
+     status that is the person's, or a sequence out of order
 "#;

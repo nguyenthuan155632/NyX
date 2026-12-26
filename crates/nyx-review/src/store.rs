@@ -1,6 +1,13 @@
-//! The reviews NyX has, in memory only. A finding is added by whoever started
-//! its review, once for each id, and only forwards: the same message again
+//! The reviews NyX has, in memory only, and who may change them. A finding is
+//! added by whoever started its review or by a contributor that one let in,
+//! once for each reviewer and id, and only forwards: the same message again
 //! changes nothing, and one from before the last is refused.
+//!
+//! What was made of a finding since, its [`Standing`] and its
+//! [`Verification`], is said by its reviewer, by the one who started the
+//! review, or by the person ([`standing`](crate::standing) has who says
+//! what). None of it goes when the reviewer sends the finding again, but for
+//! what was checked, and none of it changes what the reviewer wrote.
 
 use std::fmt;
 use std::sync::Arc;
@@ -9,9 +16,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::anchor::Binding;
 use crate::finding::{Finding, Location};
-use crate::limits::{self, MAX_FINDINGS, MAX_PATH, MAX_REVIEWS, MAX_TITLE};
+use crate::item::Item;
+use crate::limits::{self, MAX_CONTRIBUTORS, MAX_FINDINGS, MAX_PATH, MAX_REVIEWS, MAX_TITLE};
 use crate::origin::Origin;
-use crate::review::{self, Comparison, Item, Pane, Publisher, Review, ReviewId, Snapshot, State};
+use crate::review::{Comparison, Pane, Review, ReviewId, Snapshot, State};
+use crate::reviewer::{self, By, FindingId, Reviewer, Sender, Token};
+use crate::standing::{Standing, Status, Verification};
 
 /// All reviews, oldest first, as they are at one moment. Cheap to clone.
 pub type Reviews = Arc<[Arc<Review>]>;
@@ -39,7 +49,8 @@ impl NewReview {
             return Err("root is not an absolute path".into());
         }
         limits::line("title", &self.title, MAX_TITLE)?;
-        review::check_agent(self.agent.as_deref())?;
+        reviewer::check_name(self.agent.as_deref())?;
+        self.origin.check()?;
         self.comparison.check(&self.snapshot)
     }
 }
@@ -59,13 +70,21 @@ pub enum Published {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     NoReview(ReviewId),
-    /// Another pane started it.
+    /// Another pane started it, and no token came with the message.
     NotYours(ReviewId),
+    /// The token is of no contributor of it.
+    NoContributor(ReviewId),
     Finished(ReviewId),
     /// An older sequence than the one there, or the same with other content.
     OutOfOrder { finding: String, have: u64, got: u64 },
     /// It has [`MAX_FINDINGS`].
     Full(ReviewId),
+    /// The finding is of another reviewer than the contributor that asks.
+    NotTheirs(String),
+    /// Only the person says this of a finding.
+    PersonOnly(Status),
+    /// The person said this of the finding, and it is theirs to take back.
+    Said { finding: String, status: Status },
     /// Something in it is out of bounds.
     Invalid(String),
 }
@@ -74,22 +93,84 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Refusal::NoReview(id) => write!(f, "there is no review {id}; NyX keeps the last {MAX_REVIEWS} until it quits"),
-            Refusal::NotYours(id) => write!(f, "{id} was started in another pane; only that one can add to it, finish it or dismiss it"),
+            Refusal::NotYours(id) => write!(f, "{id} was started in another pane; only that one can add to it, finish it or dismiss it, and a contributor with its token (--as)"),
+            Refusal::NoContributor(id) => write!(f, "no contributor of {id} has this token; the pane that started {id} gets one with nyx review contributor"),
             Refusal::Finished(id) => write!(f, "{id} is finished; start another review to add to"),
             Refusal::OutOfOrder { finding, have, got } if have == got => {
                 write!(f, "{finding} has other content with sequence {got} already; send a change with a higher one")
             }
             Refusal::OutOfOrder { finding, have, got } => write!(f, "{finding} is at sequence {have} already; {got} is out of order"),
             Refusal::Full(id) => write!(f, "{id} has {MAX_FINDINGS} findings, which is the most there can be"),
+            Refusal::NotTheirs(finding) => write!(f, "{finding} is of another reviewer; a contributor changes only its own findings"),
+            Refusal::PersonOnly(status) => write!(f, "only the person says that a finding is {}, in the Git panel", status.name()),
+            Refusal::Said { finding, status } => write!(f, "the person said that {finding} is {}, and only they take that back", status.name()),
             Refusal::Invalid(why) => f.write_str(why),
         }
+    }
+}
+
+/// A review, and what a message has to come with to be of one of its
+/// reviewers.
+#[derive(Debug)]
+struct Kept {
+    review: Arc<Review>,
+    /// Of the first one.
+    pane: Pane,
+    /// Of the others, in their order. Nothing else has them.
+    tokens: Vec<Token>,
+}
+
+impl Kept {
+    /// Which reviewer `from` is.
+    fn who(&self, from: &Sender) -> Result<usize, Refusal> {
+        match &from.token {
+            Some(token) => self.tokens.iter().position(|t| t == token).map(|i| i + 1).ok_or_else(|| Refusal::NoContributor(self.review.id.clone())),
+            None if from.pane == self.pane => Ok(0),
+            None => Err(Refusal::NotYours(self.review.id.clone())),
+        }
+    }
+
+    /// The same, for what is only done while the review is open.
+    fn open(&self, from: &Sender) -> Result<usize, Refusal> {
+        let who = self.who(from)?;
+        if self.review.state == State::Finished { Err(Refusal::Finished(self.review.id.clone())) } else { Ok(who) }
+    }
+
+    /// The same, for what only the one who started it does.
+    fn started(&self, from: &Sender) -> Result<(), Refusal> {
+        if self.who(from)? == 0 { Ok(()) } else { Err(Refusal::NotYours(self.review.id.clone())) }
+    }
+
+    fn items(&mut self) -> &mut Vec<Arc<Item>> {
+        &mut Arc::make_mut(&mut self.review).items
+    }
+
+    /// The finding that `from` calls `finding` and may say something of, and
+    /// who `from` is.
+    fn theirs(&self, from: &Sender, finding: &str) -> Result<(usize, By), Refusal> {
+        let who = self.who(from)?;
+        let at = self.review.named(finding, who).map_err(Refusal::Invalid)?;
+        if who != 0 && self.review.items[at].by != who {
+            return Err(Refusal::NotTheirs(self.review.reference(&self.review.items[at])));
+        }
+        Ok((at, By::Reviewer(who)))
+    }
+
+    /// Change the findings `which`, all of them or, when there is one that
+    /// is not there, none.
+    fn change(&mut self, which: &[FindingId], change: impl Fn(&mut Item)) -> Result<(), Refusal> {
+        let at = |id: &FindingId| self.review.items.iter().position(|item| item.is(id)).ok_or_else(|| Refusal::Invalid(format!("{} has no finding {}", self.review.id, id.id)));
+        let all = which.iter().map(at).collect::<Result<Vec<usize>, _>>()?;
+        let items = self.items();
+        all.into_iter().for_each(|i| change(Arc::make_mut(&mut items[i])));
+        Ok(())
     }
 }
 
 /// See the module.
 #[derive(Debug, Default)]
 pub struct Store {
-    reviews: Vec<Arc<Review>>,
+    reviews: Vec<Kept>,
     /// How many were started.
     started: u64,
 }
@@ -101,86 +182,162 @@ impl Store {
     pub fn start(&mut self, pane: Pane, new: NewReview) -> Result<ReviewId, Refusal> {
         new.check().map_err(Refusal::Invalid)?;
         if self.reviews.len() >= MAX_REVIEWS {
-            let old = self.reviews.iter().position(|r| r.state == State::Finished).unwrap_or(0);
+            let old = self.reviews.iter().position(|k| k.review.state == State::Finished).unwrap_or(0);
             self.reviews.remove(old);
         }
         self.started += 1;
         let id = ReviewId::new(self.started);
-        self.reviews.push(Arc::new(Review {
+        let review = Arc::new(Review {
             id: id.clone(),
             root: new.root,
             title: new.title,
             comparison: new.comparison,
             snapshot: new.snapshot,
             origin: new.origin,
-            publishers: vec![Publisher { pane, agent: new.agent }],
+            reviewers: vec![Reviewer { name: new.agent, role: None }],
             state: State::Open,
             items: Vec::new(),
-        }));
+        });
+        self.reviews.push(Kept { review, pane, tokens: Vec::new() });
         Ok(id)
     }
 
+    /// Let another reviewer in, and give the token it publishes with. Only
+    /// who started the review does that, while it is open.
+    pub fn contributor(&mut self, from: impl Into<Sender>, id: &ReviewId, new: Reviewer) -> Result<Token, Refusal> {
+        let kept = self.kept(id)?;
+        let from = from.into();
+        kept.started(&from)?;
+        kept.open(&from)?;
+        if new.name.is_none() {
+            return Err(Refusal::Invalid("a contributor needs a name".into()));
+        }
+        new.check().map_err(Refusal::Invalid)?;
+        if kept.review.reviewers.iter().any(|r| r.is_like(&new)) {
+            return Err(Refusal::Invalid(format!("{id} has a reviewer called {} already", new.name())));
+        }
+        if kept.tokens.len() >= MAX_CONTRIBUTORS {
+            return Err(Refusal::Invalid(format!("{id} has {MAX_CONTRIBUTORS} contributors, which is the most there can be")));
+        }
+        let token = Token::fresh().map_err(Refusal::Invalid)?;
+        kept.tokens.push(token.clone());
+        Arc::make_mut(&mut kept.review).reviewers.push(new);
+        Ok(token)
+    }
+
     /// Add `finding`, whose locations are bound as `bindings` says, to review
-    /// `id`, or put it in the place of the one with its id.
-    pub fn publish(&mut self, pane: Pane, id: &ReviewId, finding: Finding, bindings: Vec<Binding>) -> Result<Published, Refusal> {
-        let (review, by) = self.open(pane, id)?;
-        let item = Item::new(finding, bindings, by);
-        item.check().map_err(Refusal::Invalid)?;
-        // Two publishers may give two findings the same id.
-        let Some(at) = review.items.iter().position(|i| i.by == by && i.finding.id == item.finding.id) else {
-            if review.items.len() >= MAX_FINDINGS {
-                return Err(Refusal::Full(id.clone()));
-            }
-            Arc::make_mut(review).items.push(Arc::new(item));
-            return Ok(Published::Added);
-        };
-        let (have, got) = (review.items[at].finding.sequence, item.finding.sequence);
-        // Said twice, it is bound as it was the first time.
-        if have == got && review.items[at].finding == item.finding {
-            return Ok(Published::Unchanged);
-        }
-        if got <= have {
-            return Err(Refusal::OutOfOrder { finding: item.finding.id, have, got });
-        }
-        Arc::make_mut(review).items[at] = Arc::new(item);
-        Ok(Published::Updated)
+    /// `id`, or put it in the place of the one its reviewer gave this id.
+    pub fn publish(&mut self, from: impl Into<Sender>, id: &ReviewId, finding: Finding, bindings: Vec<Binding>) -> Result<(FindingId, Published), Refusal> {
+        let kept = self.kept(id)?;
+        let by = kept.open(&from.into())?;
+        kept.put(Item::new(finding, bindings, by))
     }
 
-    /// Close review `id` to more findings; how many it has.
-    pub fn finish(&mut self, pane: Pane, id: &ReviewId) -> Result<usize, Refusal> {
-        let (review, _) = self.open(pane, id)?;
-        Arc::make_mut(review).state = State::Finished;
-        Ok(review.items.len())
+    /// Add `item` as it was in another review, with what was said of it.
+    /// Only to one that is imported, as nobody is asked whether they said so.
+    pub fn import(&mut self, from: impl Into<Sender>, id: &ReviewId, item: Item) -> Result<(FindingId, Published), Refusal> {
+        let kept = self.kept(id)?;
+        let from = from.into();
+        kept.started(&from)?;
+        kept.open(&from)?;
+        if kept.review.origin != Origin::Import {
+            return Err(Refusal::Invalid(format!("{id} is not imported; its findings are added one by one")));
+        }
+        kept.put(item)
     }
 
-    /// Forget review `id`, which `pane` started, finished or not: its
+    /// Close review `id` to more findings and contributors; how many
+    /// findings it has.
+    pub fn finish(&mut self, from: impl Into<Sender>, id: &ReviewId) -> Result<usize, Refusal> {
+        let kept = self.kept(id)?;
+        let from = from.into();
+        kept.started(&from)?;
+        kept.open(&from)?;
+        Arc::make_mut(&mut kept.review).state = State::Finished;
+        Ok(kept.review.items.len())
+    }
+
+    /// Forget review `id`, which `from` started, finished or not: its
     /// findings, and the text of the code they are tied to.
-    pub fn dismiss(&mut self, pane: Pane, id: &ReviewId) -> Result<(), Refusal> {
-        self.get(id)?.publisher(pane).ok_or_else(|| Refusal::NotYours(id.clone()))?;
+    pub fn dismiss(&mut self, from: impl Into<Sender>, id: &ReviewId) -> Result<(), Refusal> {
+        self.kept(id)?.started(&from.into())?;
         self.forget(id);
         Ok(())
     }
 
-    /// Forget review `id`, as the person said; whether it was there.
+    /// The reviewer `from` says that the finding it calls `finding` is
+    /// `status`, also in a review that is finished: most is made good after.
+    pub fn stand(&mut self, from: impl Into<Sender>, id: &ReviewId, finding: &str, (status, to, note): (Status, Option<String>, Option<String>)) -> Result<FindingId, Refusal> {
+        let kept = self.kept(id)?;
+        let (at, by) = kept.theirs(&from.into(), finding)?;
+        if status.is_the_persons() {
+            return Err(Refusal::PersonOnly(status));
+        }
+        let standing = Standing { status, to, by: Some(by), note };
+        standing.check().map_err(Refusal::Invalid)?;
+        let item = &kept.review.items[at];
+        // The person's word stays. That they took it for an issue, or gave it
+        // to somebody, is no reason not to go on with it.
+        let was = item.status();
+        let persons = item.standing.by == Some(By::Person) && (was.is_settled() || status == Status::Open);
+        if was != Status::Open && (was == Status::Dismissed || persons) {
+            return Err(Refusal::Said { finding: kept.review.reference(item), status: was });
+        }
+        let which = item.id();
+        Arc::make_mut(&mut kept.items()[at]).stand(standing);
+        Ok(which)
+    }
+
+    /// The reviewer `from` looked again at the finding it calls `finding`.
+    pub fn verify(&mut self, from: impl Into<Sender>, id: &ReviewId, finding: &str, (passed, note): (bool, Option<String>)) -> Result<FindingId, Refusal> {
+        let kept = self.kept(id)?;
+        let (at, by) = kept.theirs(&from.into(), finding)?;
+        crate::standing::check_note(note.as_deref()).map_err(Refusal::Invalid)?;
+        let which = kept.review.items[at].id();
+        Arc::make_mut(&mut kept.items()[at]).verification = Some(Verification { passed, by, note });
+        Ok(which)
+    }
+
+    // What the person does. A review that is finished is still theirs to
+    // read, so all of it goes there too.
+
+    /// Forget review `id`; whether it was there.
     pub fn forget(&mut self, id: &ReviewId) -> bool {
         let before = self.reviews.len();
-        self.reviews.retain(|r| r.id != *id);
+        self.reviews.retain(|k| k.review.id != *id);
         self.reviews.len() < before
     }
 
-    /// Location `i` of `finding` is at `to` now, as the person said. A review
-    /// that is finished is still theirs to read, so this goes there too.
-    pub fn rebind(&mut self, id: &ReviewId, finding: &str, i: usize, to: Location) -> Result<(), Refusal> {
-        let review = self.reviews.iter_mut().find(|r| r.id == *id).ok_or_else(|| Refusal::NoReview(id.clone()))?;
-        let at = review.items.iter().position(|item| item.finding.id == finding).ok_or_else(|| Refusal::Invalid(format!("{id} has no finding {finding}")))?;
-        let mut item = Item::clone(&review.items[at]);
+    /// Location `i` of `finding` is at `to` now.
+    pub fn rebind(&mut self, id: &ReviewId, finding: &FindingId, i: usize, to: Location) -> Result<(), Refusal> {
+        let kept = self.kept(id)?;
+        let mut item = Item::clone(kept.review.item(finding).ok_or_else(|| Refusal::Invalid(format!("{id} has no finding {}", finding.id)))?);
         item.rebind(i, to).map_err(Refusal::Invalid)?;
-        Arc::make_mut(review).items[at] = Arc::new(item);
-        Ok(())
+        kept.change(std::slice::from_ref(finding), |was| was.clone_from(&item))
+    }
+
+    /// The findings `which` are `status`; `to` whom, when they are assigned.
+    pub fn say(&mut self, id: &ReviewId, which: &[FindingId], status: Status, to: Option<String>) -> Result<(), Refusal> {
+        let standing = Standing { status, to, by: Some(By::Person), note: None };
+        standing.check().map_err(Refusal::Invalid)?;
+        self.kept(id)?.change(which, |item| item.stand(standing.clone()))
+    }
+
+    /// They looked again at the findings `which`: whether that passed, or
+    /// that they did not after all.
+    pub fn checked(&mut self, id: &ReviewId, which: &[FindingId], passed: Option<bool>) -> Result<(), Refusal> {
+        let said = passed.map(|passed| Verification { passed, by: By::Person, note: None });
+        self.kept(id)?.change(which, |item| item.verification.clone_from(&said))
+    }
+
+    /// The findings `which` are issues of their own, or may be like others
+    /// again.
+    pub fn set_apart(&mut self, id: &ReviewId, which: &[FindingId], apart: bool) -> Result<(), Refusal> {
+        self.kept(id)?.change(which, |item| item.apart = apart)
     }
 
     pub fn get(&self, id: &ReviewId) -> Result<&Arc<Review>, Refusal> {
-        self.reviews.iter().find(|r| r.id == *id).ok_or_else(|| Refusal::NoReview(id.clone()))
+        self.reviews.iter().map(|k| &k.review).find(|r| r.id == *id).ok_or_else(|| Refusal::NoReview(id.clone()))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -189,182 +346,40 @@ impl Store {
 
     /// All of them.
     pub fn reviews(&self) -> Reviews {
-        self.reviews.iter().cloned().collect()
+        self.reviews.iter().map(|k| Arc::clone(&k.review)).collect()
     }
 
-    /// Review `id`, to which `pane` may add, and which publisher it is.
-    fn open(&mut self, pane: Pane, id: &ReviewId) -> Result<(&mut Arc<Review>, usize), Refusal> {
-        let review = self.reviews.iter_mut().find(|r| r.id == *id).ok_or_else(|| Refusal::NoReview(id.clone()))?;
-        let by = review.publisher(pane).ok_or_else(|| Refusal::NotYours(id.clone()))?;
-        if review.state == State::Finished {
-            return Err(Refusal::Finished(id.clone()));
+    fn kept(&mut self, id: &ReviewId) -> Result<&mut Kept, Refusal> {
+        self.reviews.iter_mut().find(|k| k.review.id == *id).ok_or_else(|| Refusal::NoReview(id.clone()))
+    }
+}
+
+impl Kept {
+    /// Add `item`, or put it in the place of the one with its reviewer and
+    /// id.
+    fn put(&mut self, item: Item) -> Result<(FindingId, Published), Refusal> {
+        item.check(self.review.reviewers.len()).map_err(Refusal::Invalid)?;
+        let id = item.id();
+        let Some(at) = self.review.items.iter().position(|i| i.is(&id)) else {
+            if self.review.items.len() >= MAX_FINDINGS {
+                return Err(Refusal::Full(self.review.id.clone()));
+            }
+            self.items().push(Arc::new(item));
+            return Ok((id, Published::Added));
+        };
+        let was = &self.review.items[at].finding;
+        let (have, got) = (was.sequence, item.finding.sequence);
+        // Said twice, it is bound as it was the first time.
+        if have == got && *was == item.finding {
+            return Ok((id, Published::Unchanged));
         }
-        Ok((review, by))
+        if got <= have {
+            return Err(Refusal::OutOfOrder { finding: id.id, have, got });
+        }
+        Arc::make_mut(&mut self.items()[at]).update(item);
+        Ok((id, Published::Updated))
     }
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    use crate::anchor::Anchor;
-    use crate::finding::Side;
-    use crate::finding::tests::CHECKOUT;
-
-    pub(crate) const ME: Pane = Pane { pid: 7, pane: 1 };
-    const OTHER: Pane = Pane { pid: 7, pane: 2 };
-
-    pub(crate) fn new() -> NewReview {
-        NewReview {
-            root: "/work/shop".into(),
-            title: "Checkout review".into(),
-            agent: Some("reviewer".into()),
-            comparison: Comparison::Working,
-            snapshot: Snapshot::default(),
-            origin: Origin::Agent,
-        }
-    }
-
-    /// The finding of the documentation as `id` at `sequence`, with no place.
-    pub(crate) fn finding(id: &str, sequence: u64, title: &str) -> (Finding, Vec<Binding>) {
-        let f = Finding { id: id.into(), sequence, title: title.into(), ..Finding::parse(CHECKOUT.as_bytes()).unwrap() };
-        let bindings = f.locations.iter().map(|_| Binding::Unavailable { reason: "no such file".into() }).collect();
-        (f, bindings)
-    }
-
-    fn add(s: &mut Store, pane: Pane, id: &ReviewId, (f, b): (Finding, Vec<Binding>)) -> Result<Published, Refusal> {
-        s.publish(pane, id, f, b)
-    }
-
-    #[test]
-    fn a_finding_is_there_once_and_only_goes_forwards() {
-        let mut s = Store::default();
-        let id = s.start(ME, new()).unwrap();
-        assert_eq!(id.to_string(), "r_1");
-        assert_eq!(add(&mut s, ME, &id, finding("a", 2, "First")), Ok(Published::Added));
-        assert_eq!(add(&mut s, ME, &id, finding("b", 1, "Second")), Ok(Published::Added));
-        assert_eq!(add(&mut s, ME, &id, finding("a", 2, "First")), Ok(Published::Unchanged));
-        let shown = s.reviews();
-        assert_eq!(add(&mut s, ME, &id, finding("a", 3, "Better")), Ok(Published::Updated));
-        for (got, title) in [(2, "First"), (1, "Older"), (3, "Other words")] {
-            assert_eq!(add(&mut s, ME, &id, finding("a", got, title)), Err(Refusal::OutOfOrder { finding: "a".into(), have: 3, got }), "{title}");
-        }
-        let titles = |r: &Review| r.items.iter().map(|i| i.finding.title.clone()).collect::<Vec<_>>();
-        assert_eq!(titles(s.get(&id).unwrap()), ["Better", "Second"], "in the order they first came");
-        assert_eq!(titles(&shown[0]), ["First", "Second"], "who holds the reviews keeps what it has");
-    }
-
-    #[test]
-    fn only_who_started_a_review_adds_to_it_and_only_until_it_is_finished() {
-        let mut s = Store::default();
-        let id = s.start(ME, new()).unwrap();
-        for pane in [OTHER, Pane { pid: 8, ..ME }] {
-            assert_eq!(add(&mut s, pane, &id, finding("a", 1, "A")), Err(Refusal::NotYours(id.clone())));
-            assert_eq!(s.finish(pane, &id), Err(Refusal::NotYours(id.clone())));
-        }
-        add(&mut s, ME, &id, finding("a", 1, "A")).unwrap();
-        assert_eq!(s.finish(ME, &id), Ok(1));
-        assert_eq!(add(&mut s, ME, &id, finding("a", 2, "A")), Err(Refusal::Finished(id.clone())));
-        assert_eq!(s.finish(ME, &id), Err(Refusal::Finished(id.clone())));
-        assert_eq!(s.get(&id).unwrap().items.len(), 1, "it can still be read");
-        let none = ReviewId::parse("r_9").unwrap();
-        assert_eq!(add(&mut s, ME, &none, finding("a", 1, "A")), Err(Refusal::NoReview(none)));
-    }
-
-    #[test]
-    fn what_comes_in_is_checked_again() {
-        let mut s = Store::default();
-        let mut start = |change: &dyn Fn(&mut NewReview)| {
-            let mut n = new();
-            change(&mut n);
-            s.start(ME, n).unwrap_err().to_string()
-        };
-        assert!(start(&|n| n.root = "work".into()).contains("absolute"));
-        assert!(start(&|n| n.title = "\u{1b}]0;x".into()).contains("control character"));
-        assert!(start(&|n| n.agent = Some("a\nb".into())).contains("one line"));
-        assert!(start(&|n| n.comparison = Comparison::Branch { base: "main".into() }).contains("needs its base"));
-        assert!(start(&|n| n.snapshot.head = Some("--output=x".into())).contains("not a commit"));
-        let id = s.start(ME, new()).unwrap();
-        let (mut f, b) = finding("a", 1, "A");
-        assert!(add(&mut s, ME, &id, (f.clone(), Vec::new())).unwrap_err().to_string().contains("binding"));
-        f.locations[0] = crate::Location::File { path: "../x".into(), start: 1, end: 1 };
-        assert!(add(&mut s, ME, &id, (f, b)).unwrap_err().to_string().contains(".."));
-        assert!(s.get(&id).unwrap().items.is_empty());
-    }
-
-    /// A finding with one location of a diff and one of a file, both bound.
-    fn placed() -> (Finding, Vec<Binding>) {
-        let mut f = finding("a", 1, "A").0;
-        f.locations = vec![crate::Location::Diff { path: "a.rs".into(), side: Side::New, start: 3, end: 4 }, crate::Location::File { path: "b.rs".into(), start: 1, end: 1 }];
-        let paths = (Some("a.rs".into()), Some("a.rs".into()));
-        (f, vec![Binding::Bound(Anchor::new(paths, &["one", "two"])), Binding::Unavailable { reason: "no such file".into() }])
-    }
-
-    #[test]
-    fn a_new_place_is_the_persons_and_the_agents_stays() {
-        let mut s = Store::default();
-        let id = s.start(ME, new()).unwrap();
-        let (f, b) = placed();
-        s.publish(ME, &id, f.clone(), b.clone()).unwrap();
-        s.finish(ME, &id).unwrap();
-        let at = |start, end| crate::Location::Diff { path: "a.rs".into(), side: Side::New, start, end };
-        s.rebind(&id, "a", 0, at(7, 8)).unwrap();
-        s.rebind(&id, "a", 0, at(9, 10)).unwrap();
-        let item = Arc::clone(&s.get(&id).unwrap().items[0]);
-        assert_eq!((item.location(0), &item.finding, &item.bindings, item.moved.len()), (Some(&at(9, 10)), &f, &b, 1));
-        assert_eq!(item.primary().unwrap().0, &at(9, 10));
-        assert_eq!(s.get(&id).unwrap().target(&item, 0).unwrap().start, 9);
-        // The same lines in the file, where the diff does not show them.
-        s.rebind(&id, "a", 0, crate::Location::File { path: "a.rs".into(), start: 9, end: 10 }).unwrap();
-        for (i, to, why) in [
-            (0, at(7, 9), "not one of the same lines"),
-            (0, crate::Location::Diff { path: "a.rs".into(), side: Side::Old, start: 3, end: 4 }, "not one of the same lines"),
-            (0, crate::Location::File { path: "../a.rs".into(), start: 3, end: 4 }, ".."),
-            (1, crate::Location::File { path: "b.rs".into(), start: 2, end: 2 }, "never had lines"),
-            (2, at(1, 2), "no such location"),
-        ] {
-            let err = s.rebind(&id, "a", i, to).unwrap_err().to_string();
-            assert!(err.contains(why), "{err}");
-        }
-        assert!(s.rebind(&id, "b", 0, at(7, 8)).is_err());
-        // Its own place takes it back.
-        s.rebind(&id, "a", 0, at(3, 4)).unwrap();
-        assert!(s.get(&id).unwrap().items[0].moved.is_empty());
-    }
-
-    #[test]
-    fn a_dismissed_review_is_gone_with_all_it_held() {
-        let mut s = Store::default();
-        let (a, b) = (s.start(ME, new()).unwrap(), s.start(OTHER, new()).unwrap());
-        s.finish(ME, &a).unwrap();
-        assert_eq!(s.dismiss(OTHER, &a), Err(Refusal::NotYours(a.clone())));
-        let held = Arc::downgrade(s.get(&a).unwrap());
-        assert_eq!(s.dismiss(ME, &a), Ok(()), "also one that is finished");
-        assert!(held.upgrade().is_none());
-        assert_eq!(s.dismiss(ME, &a), Err(Refusal::NoReview(a.clone())));
-        assert!(s.forget(&b) && !s.forget(&b), "the person may dismiss any");
-        assert!(s.is_empty());
-        assert_eq!(s.start(ME, new()).unwrap().to_string(), "r_3", "an id is never used again");
-    }
-
-    #[test]
-    fn there_are_only_so_many() {
-        let mut s = Store::default();
-        let first = s.start(ME, new()).unwrap();
-        let second = s.start(ME, new()).unwrap();
-        s.finish(ME, &second).unwrap();
-        for _ in 2..MAX_REVIEWS {
-            s.start(ME, new()).unwrap();
-        }
-        s.start(ME, new()).unwrap();
-        assert!(s.get(&first).is_ok(), "one that is open stays");
-        assert_eq!(s.get(&second), Err(Refusal::NoReview(second)));
-        let last = s.start(ME, new()).unwrap();
-        assert_eq!(s.get(&first), Err(Refusal::NoReview(first)), "unless all are");
-        assert_eq!((s.reviews().len(), last.to_string()), (MAX_REVIEWS, "r_22".into()), "an id is never used again");
-        for i in 0..MAX_FINDINGS {
-            add(&mut s, ME, &last, finding(&format!("f{i}"), 1, "F")).unwrap();
-        }
-        assert_eq!(add(&mut s, ME, &last, finding("more", 1, "F")), Err(Refusal::Full(last.clone())));
-        assert_eq!(add(&mut s, ME, &last, finding("f0", 2, "G")), Ok(Published::Updated), "those there can still change");
-    }
-}
+pub(crate) mod tests;

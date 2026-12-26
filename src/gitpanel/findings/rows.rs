@@ -95,7 +95,7 @@ fn sub(review: &Review, shown: usize) -> String {
     let n = review.items.len();
     let of = if shown < n { format!("{shown} of ") } else { String::new() };
     let mut s = format!("{} · {of}{n} finding{}", review.comparison.label(&review.snapshot), if n == 1 { "" } else { "s" });
-    if let Some(agent) = review.publishers.first().and_then(|p| p.agent.as_deref()) {
+    if let Some(agent) = review.reviewers.first().and_then(|r| r.name.as_deref()) {
         s.push_str(&format!(" · {agent}"));
     }
     if review.origin == Origin::Import {

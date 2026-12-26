@@ -180,7 +180,7 @@ fn pictures_of_going_about(gpu: &mut Gpu, advances: &[f32]) {
     for (same, name) in [(true, "review-editor"), (false, "review-editor-other")] {
         let lines = if same { lines } else { Reviewed { digest: 7, ..lines } };
         editor.show(Show::Lines(lines));
-        p.show_in_editor(&[InEditor { at: At { review: review.clone(), finding: "submit".into(), location: 0 }, same }]);
+        p.show_in_editor(&[InEditor { at: At { review: review.clone(), finding: nyx_review::FindingId::new(0, "submit"), location: 0 }, same }]);
         picture_beside(gpu, name, &p, size, Hit::None, Some(&mut editor));
     }
 

@@ -16,7 +16,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 
 use nyx_git::Repo;
-use nyx_review::{Change, Place, Resolution, Reviews, Service, Side, source};
+use nyx_review::{Change, FindingId, Place, Resolution, Reviews, Service, Side, Status, source};
 use serde_json::{Value, json};
 
 /// A repository with a branch, and a NyX that listens beside it.
@@ -201,7 +201,7 @@ fn an_agent_publishes_two_findings_and_the_second_one_leads_to_its_lines() {
 
     assert_eq!(w.says(&["finish", "r_1"], ""), "finished r_1 with 2 findings");
     let id = nyx_review::ReviewId::parse("r_1").unwrap();
-    let published = |finding: &str, first| Change::Published { review: id.clone(), finding: finding.into(), first };
+    let published = |finding: &str, first| Change::Published { review: id.clone(), finding: FindingId::new(0, finding), first };
     assert_eq!(*w.changes.lock().unwrap(), [Change::Started(id.clone()), published("price", true), published("double-submit", false), Change::Finished(id.clone())]);
 }
 
@@ -220,7 +220,7 @@ fn a_message_said_twice_out_of_order_or_by_another_changes_nothing() {
     assert_eq!(refused(&add(1, "A")), (4, "nyx review: a is at sequence 3 already; 1 is out of order".into()));
     assert_eq!(refused(&add(3, "C")).0, 4);
     let other = w.run_in((std::process::id(), 2), &["add", "r_1", "--json", "-"], &finding("b", 1, json!([])).to_string());
-    assert_eq!(refused(&other), (4, "nyx review: r_1 was started in another pane; only that one can add to it, finish it or dismiss it".into()));
+    assert_eq!(refused(&other), (4, "nyx review: r_1 was started in another pane; only that one can add to it, finish it or dismiss it, and a contributor with its token (--as)".into()));
     // The pane of a NyX that is gone, and no pane at all.
     let gone = w.run_in((1, 1), &["finish", "r_1"], "");
     assert_eq!(refused(&gone), (3, "nyx review: the NyX this shell was started in is no longer running".into()));
@@ -295,7 +295,7 @@ fn a_changed_branch_leaves_a_finding_stale_and_a_review_survives_a_file() {
     w.commit("src/checkout.ts", &format!("first();\nsecond();\n{text}"));
     assert_eq!(states("r_2").1, ["stale", "resolved", "unavailable"]);
     let text = w.says(&["list", "r_1"], "");
-    let want = "r_1\tReview of feat against main\tfinished\tfeat against main\t1\na\thigh\tstale\tsrc/checkout.ts:60-61\tTitle of a";
+    let want = "r_1\tReview of feat against main\tfinished\tfeat against main\t1\na\thigh\topen\tunverified\tstale\tsrc/checkout.ts:60-61\tTitle of a";
     assert_eq!(text, want);
     assert!(Path::new(&reviews[0].root).ends_with("work"));
 }
@@ -414,4 +414,133 @@ fn a_review_is_dismissed_by_its_own_pane_and_leaves_nothing() {
     let id = nyx_review::ReviewId::parse("r_1").unwrap();
     assert_eq!(w.changes.lock().unwrap().last(), Some(&Change::Dismissed(id)));
     assert_eq!(refused(&w.run(&["list", "r_1"], "")), (4, "nyx review: there is no review r_1; NyX keeps the last 20 until it quits".into()));
+}
+
+/// Several reviewers of one branch, as the documentation has it: a parent that
+/// starts the review and lets two others in, findings that come one by one,
+/// two that contradict each other about the same lines, places in a renamed
+/// file and on a line that is gone, a working tree that goes on changing, what
+/// is said of the findings after, the request to repair two of them, and all
+/// of it once more from a file.
+#[test]
+fn two_contributors_review_a_branch_from_start_to_repair() {
+    let _spawning = nyx_pty::spawn_lock();
+    let w = World::new("whole");
+    w.git(&["mv", "src/order.ts", "src/orders.ts"]);
+    w.commit("src/orders.ts", &lines(30, &[(20, "twenty();")]).replace("line 5;\n", ""));
+    assert_eq!(w.says(&["start", "--base", "main", "--title", "Checkout", "--agent", "lead"], ""), "r_1");
+    let join = |name: &str, role: &str| {
+        let said: Value = serde_json::from_str(&w.says(&["contributor", "r_1", "--name", name, "--role", role, "--json"], "")).unwrap();
+        assert_eq!((&said["review"], &said["name"]), (&json!("r_1"), &json!(name)));
+        said["token"].as_str().unwrap().to_string()
+    };
+    let (safety, perf) = (join("safety", "correctness"), join("perf", "speed"));
+    assert_ne!(safety, perf);
+    // Each from a pane of its own, and by the same id.
+    let (me, one, two) = ((std::process::id(), 1), (std::process::id(), 2), (std::process::id(), 3));
+    let add = |pane, token: &str, finding: &Value| {
+        let out = w.run_in(pane, &["add", "r_1", "--as", token, "--json", "-"], &finding.to_string());
+        assert_eq!((out.status.code(), err(&out)), (Some(0), String::new()));
+        w.reviews()[0].items.len()
+    };
+    let mut high = finding("submit", 1, json!([diff_at("src/checkout.ts", "new", 60, 61)]));
+    (high["title"], high["impact"]) = (json!("Submitting twice creates two orders"), json!("A second click creates a second order."));
+    assert_eq!(add(one, &safety, &high), 1, "there before anybody else has found anything");
+    let mut low = finding("submit", 1, json!([diff_at("src/checkout.ts", "new", 61, 61)]));
+    (low["title"], low["impact"], low["severity"], low["confidence"]) = (json!("A second submit creates no second order"), json!("The server drops a duplicate order; only a request is lost."), json!("low"), json!("possible"));
+    assert_eq!(add(two, &perf, &low), 2);
+    let renamed = finding("renamed", 1, json!([diff_at("src/order.ts", "new", 19, 19)]));
+    assert_eq!(add(two, &perf, &renamed), 3);
+    let own = finding("gone", 1, json!([diff_at("src/orders.ts", "old", 5, 5), {"kind": "file", "path": "src/checkout.ts", "start": 70, "end": 70}]));
+    assert_eq!(w.says(&["add", "r_1", "--json", "-"], &own.to_string()), "added gone");
+
+    let listed = |review: &str| -> Value { serde_json::from_str(&w.says(&["list", review, "--json"], "")).unwrap() };
+    let all = listed("r_1");
+    let of = |all: &Value, field: &str| all["findings"].as_array().unwrap().iter().map(|f| f[field].clone()).collect::<Vec<_>>();
+    assert_eq!(of(&all, "ref"), ["safety/submit", "perf/submit", "perf/renamed", "gone"]);
+    assert_eq!(of(&all, "duplicates"), [json!(["perf/submit"]), json!(["safety/submit"]), json!([]), json!([])], "shown together");
+    assert_eq!((of(&all, "reviewer")[1].clone(), of(&all, "impact")[1].clone()), (json!("perf"), low["impact"].clone()), "and each in its own words");
+    assert_eq!((of(&all, "severity"), of(&all, "status")), (vec![json!("high"), json!("low"), json!("high"), json!("high")], vec![json!("open"); 4]));
+    let states = |review: &str| listed(review)["findings"].as_array().unwrap().iter().map(|f| f["locations"][0]["state"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(states("r_1"), ["resolved"; 4], "in a renamed file by its old name, and on a line that is gone, too");
+    let text = all.to_string() + &w.says(&["list", "r_1"], "") + &w.says(&["export", "r_1"], "");
+    assert!(!text.contains(&safety) && !text.contains(&perf), "no token is ever told again");
+    assert_eq!(all["reviewers"], json!([{"name": "lead"}, {"name": "safety", "role": "correctness"}, {"name": "perf", "role": "speed"}]));
+
+    // The branch goes on: only the finding whose lines changed is stale.
+    w.commit("src/checkout.ts", &lines(80, &[(12, "price();"), (60, "submit();"), (61, "submitOnce();")]));
+    assert_eq!(states("r_1"), ["stale", "stale", "resolved", "resolved"]);
+    w.git(&["reset", "-q", "--hard", "HEAD~1"]);
+    // Not committed, it changes the one place that is of a file, and no line of
+    // the branch.
+    std::fs::write(w.work().join("src/checkout.ts"), lines(80, &[(12, "price();"), (60, "other();"), (61, "submit();"), (70, "working();")])).unwrap();
+    assert_eq!(states("r_1"), ["resolved"; 4]);
+    assert_eq!(listed("r_1")["findings"][3]["locations"][1]["state"], "stale");
+    w.git(&["checkout", "-q", "."]);
+    assert_eq!(listed("r_1")["findings"][3]["locations"][1]["state"], "resolved");
+
+    // Who may say what of them.
+    let no = |pane, args: &[&str]| refused(&w.run_in(pane, args, ""));
+    assert!(no(one, &["add", "r_1", "--as", "c_00", "--json", "/dev/null"]).0 == 2, "what is not valid is not even asked");
+    let unknown = refused(&w.run_in(me, &["add", "r_1", "--as", "c_00", "--json", "-"], &high.to_string()));
+    assert_eq!(unknown, (4, "nyx review: no contributor of r_1 has this token; the pane that started r_1 gets one with nyx review contributor".into()));
+    assert_eq!(no(two, &["status", "r_1", "safety/submit", "resolved", "--as", &perf]), (4, "nyx review: safety/submit is of another reviewer; a contributor changes only its own findings".into()));
+    assert_eq!(no(one, &["contributor", "r_1", "--name", "more", "--role", "x"]).0, 4);
+    assert_eq!(no(me, &["contributor", "r_1", "--name", "PERF"]).0, 4);
+    assert_eq!(no(me, &["contributor", "r_1", "--name", "person"]).0, 2);
+    for word in ["dismissed", "acknowledged"] {
+        assert_eq!(no(me, &["status", "r_1", "gone", word]), (4, format!("nyx review: only the person says that a finding is {word}, in the Git panel")));
+    }
+    assert_eq!(no(me, &["status", "r_1", "submit", "resolved"]), (4, "nyx review: several reviewers have a finding submit: say which, as in safety/submit or perf/submit".into()));
+    assert_eq!(no(me, &["status", "r_1", "gone", "assigned"]).0, 2, "to whom?");
+
+    assert_eq!(w.says(&["finish", "r_1"], ""), "finished r_1 with 4 findings");
+    let late = refused(&w.run_in(one, &["add", "r_1", "--as", &safety, "--json", "-"], &finding("late", 1, json!([])).to_string()));
+    assert_eq!(late, (4, "nyx review: r_1 is finished; start another review to add to".into()));
+
+    // The request for the two that contradict each other.
+    let request = w.says(&["request", "r_1", "safety/submit", "perf/submit"], "");
+    for want in [
+        "# Repair 2 findings", "## 1. Submitting twice creates two orders", "- Severity: high\n- Confidence: reproduced\n- Category: correctness\n- Probably the same issue as finding 2",
+        "## 2. A second submit creates no second order", "by perf", "- Confidence: possible", "`src/checkout.ts:60-61`\n\n```\nsubmit();\nsubmit();\n```", "> Two POST requests.", "Acceptance criteria:",
+        "nyx review status r_1 safety/submit resolved --note", "nyx review verify r_1 perf/submit --result passed --note",
+    ] {
+        assert!(request.contains(want), "no {want:?} in\n{request}");
+    }
+    assert!(!request.contains("Title of gone"));
+
+    // What the commands of the request do, also now that it is finished.
+    assert_eq!(w.says(&["status", "r_1", "safety/submit", "resolved", "--note", "The button waits"], ""), "safety/submit is resolved, unverified");
+    let out = w.run_in(one, &["verify", "r_1", "submit", "--result", "passed", "--note", "One request now", "--as", &safety], "");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "safety/submit is resolved, verified\n");
+    assert_eq!(w.says(&["verify", "r_1", "perf/renamed", "--result", "failed"], ""), "perf/renamed is open, failed");
+    assert_eq!(w.says(&["status", "r_1", "gone", "assigned", "--to", "Kim"], ""), "gone is assigned, unverified");
+    // And what only the person does, in the panel.
+    let id = nyx_review::ReviewId::parse("r_1").unwrap();
+    w.service.lock().unwrap().say(&id, &[FindingId::new(2, "submit")], Status::Dismissed, None).unwrap();
+    w.service.lock().unwrap().set_apart(&id, &[FindingId::new(2, "submit")], true).unwrap();
+    assert_eq!(no(two, &["status", "r_1", "submit", "open", "--as", &perf]), (4, "nyx review: the person said that perf/submit is dismissed, and only they take that back".into()));
+    let text = w.says(&["list", "r_1"], "");
+    let rows: Vec<&str> = text.lines().skip(1).collect();
+    assert_eq!(rows, [
+        "safety/submit\thigh\tresolved\tverified\tresolved\tsrc/checkout.ts:60-61\tSubmitting twice creates two orders",
+        "perf/submit\tlow\tdismissed\tunverified\tresolved\tsrc/checkout.ts:61\tA second submit creates no second order",
+        "perf/renamed\thigh\topen\tfailed\tresolved\tsrc/order.ts:19\tTitle of renamed",
+        "gone\thigh\tassigned\tunverified\tresolved\tsrc/orders.ts:5\tTitle of gone",
+    ]);
+    let left = w.says(&["request", "r_1"], "");
+    assert!(left.starts_with("# Repair 2 findings\n") && left.contains("Title of renamed") && left.contains("Checked by lead after a repair, and it still happens"), "{left}");
+
+    // Once more from a file, in another pane: the same but for its id.
+    let file = w.top.join("review.json");
+    w.says(&["export", "r_1", file.to_str().unwrap()], "");
+    let imported = w.run_in(one, &["import", file.to_str().unwrap()], "");
+    assert_eq!((String::from_utf8_lossy(&imported.stdout).trim_end(), err(&imported)), ("r_2", String::new()));
+    let reviews = w.reviews();
+    assert_eq!((&reviews[1].items, &reviews[1].reviewers, reviews[1].state), (&reviews[0].items, &reviews[0].reviewers, reviews[0].state));
+    let (first, second) = (listed("r_1"), listed("r_2"));
+    assert_eq!((&second["findings"], &second["origin"]), (&first["findings"], &json!("import")));
+    assert_eq!(first["findings"][0]["verification_by"], "safety");
+    assert_eq!((&first["findings"][1]["status_by"], &first["findings"][1]["duplicates"]), (&json!("person"), &json!([])));
+    assert_eq!(no(two, &["status", "r_2", "submit", "resolved", "--as", &perf]).0, 4, "a token is of one review");
 }

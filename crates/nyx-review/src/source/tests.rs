@@ -72,7 +72,7 @@ fn bound(repo: &Repo, (comparison, at): &(Comparison, Snapshot), locations: Vec<
     finding.check().unwrap();
     let Bound { bindings, warnings } = bind(repo, comparison, at, &finding).unwrap();
     let item = Item::new(finding, bindings, 0);
-    item.check().unwrap();
+    item.check(1).unwrap();
     (Arc::new(item), warnings)
 }
 

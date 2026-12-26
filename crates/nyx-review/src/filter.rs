@@ -5,10 +5,13 @@
 //! read at every letter.
 
 use crate::anchor::Resolution;
-use crate::review::{Item, Review};
+use crate::item::Item;
+use crate::review::Review;
+use crate::reviewer::By;
+use crate::standing;
 
 /// The keys, as the person is told of them.
-pub const KEYS: &str = "agent: file: cat: sev: is:open is:stale";
+pub const KEYS: &str = "agent: file: cat: sev: conf: is:open is:stale";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Key {
@@ -18,7 +21,9 @@ enum Key {
     File,
     Category,
     Severity,
-    /// `open`, `stale`, `unavailable` or `here`.
+    Confidence,
+    /// Its status, whether it was checked, or where it is: `open`,
+    /// `unverified`, `stale`.
     Is,
 }
 
@@ -62,18 +67,19 @@ impl Filter {
     /// Whether `item` of `review` is asked for. `place` is where its first
     /// location is, as far as that is known.
     pub fn takes(&self, review: &Review, item: &Item, place: Option<&Resolution>) -> bool {
-        let agent = review.agent(item).unwrap_or_default().to_lowercase();
+        let agent = review.name(By::Reviewer(item.by)).to_lowercase();
         let holds = |(key, value): &(Key, String)| match key {
             Key::Agent => agent.contains(value),
             Key::File => in_path(item, value),
             Key::Category => item.finding.category.name().starts_with(value.as_str()),
             Key::Severity => item.finding.severity.name().starts_with(value.as_str()),
+            Key::Confidence => item.finding.confidence.name().starts_with(value.as_str()),
             Key::Is => is(item, place, value),
         };
         let all_keys = self.terms.iter().all(|(key, _)| self.terms.iter().filter(|(k, _)| k == key).any(holds));
         all_keys && (self.words.is_empty() || {
             let f = &item.finding;
-            let said = format!("{} {} {} {agent}", f.title, f.severity.name(), f.category.name()).to_lowercase();
+            let said = format!("{} {} {} {} {agent}", f.title, f.severity.name(), f.category.name(), f.confidence.name()).to_lowercase();
             self.words.iter().all(|w| said.contains(w) || in_path(item, w))
         })
     }
@@ -85,6 +91,7 @@ fn key_of(word: &str) -> Option<Key> {
         "file" | "path" => Key::File,
         "cat" | "category" => Key::Category,
         "sev" | "severity" => Key::Severity,
+        "conf" | "confidence" => Key::Confidence,
         "is" => Key::Is,
         _ => return None,
     })
@@ -100,7 +107,7 @@ fn is(item: &Item, place: Option<&Resolution>, value: &str) -> bool {
         Some(place) => place.name(),
         None => "",
     };
-    [item.status.name(), place].iter().any(|name| name.starts_with(value))
+    [item.status().name(), standing::verified(item.verification.as_ref()), place].iter().any(|name| name.starts_with(value))
 }
 
 #[cfg(test)]
@@ -108,7 +115,7 @@ mod tests {
     use super::*;
     use crate::anchor::Place;
     use crate::store::tests::{ME, finding, new};
-    use crate::{Category, Severity, Store};
+    use crate::{Category, FindingId, Severity, Status, Store};
 
     #[test]
     fn what_is_typed_is_what_is_shown() {
@@ -143,6 +150,10 @@ mod tests {
             ("is:stale", "slow"),
             ("is:here", "submit"),
             ("is:closed", ""),
+            ("is:unverified", "submit slow"),
+            ("is:verified", ""),
+            ("conf:repro", "submit slow"),
+            ("conf:possible", ""),
             ("high", "submit"),
             ("a::b", ""),
         ] {
@@ -151,5 +162,26 @@ mod tests {
         assert!(Filter::parse(" agent: ").is_empty() && !Filter::parse("x").is_empty());
         let asks = |line: &str| Filter::parse(line).asks_where();
         assert!(asks("is:stale") && asks("x is:un") && !asks("is:open") && !asks("stale is:"));
+    }
+
+    #[test]
+    fn what_was_made_of_a_finding_is_asked_for_by_its_name() {
+        let mut s = Store::default();
+        let id = s.start(ME, new()).unwrap();
+        let one = [FindingId::new(0, "a")];
+        let (f, b) = finding("a", 1, "A");
+        s.publish(ME, &id, f, b).unwrap();
+        for status in Status::ALL {
+            s.say(&id, &one, status, (status == Status::Assigned).then(|| "me".into())).unwrap();
+            let review = s.get(&id).unwrap();
+            let is: Vec<Status> = Status::ALL.into_iter().filter(|s| Filter::parse(&format!("is:{}", s.name())).takes(review, &review.items[0], None)).collect();
+            assert_eq!(is, [status]);
+        }
+        for (passed, want) in [(None, "unverified"), (Some(true), "verified"), (Some(false), "failed")] {
+            s.checked(&id, &one, passed).unwrap();
+            let review = s.get(&id).unwrap();
+            let is: Vec<&str> = ["unverified", "verified", "failed"].into_iter().filter(|w| Filter::parse(&format!("is:{w}")).takes(review, &review.items[0], None)).collect();
+            assert_eq!(is, [want]);
+        }
     }
 }
