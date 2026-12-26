@@ -8,7 +8,9 @@
 //! attempt in which that failed; the later ones are attempts beside it. Two
 //! that failed in the same words are two. One that was blocked, or too slow, or
 //! ended early is no finding: it says nothing of what was tested, and the
-//! report of the review counts it apart. Which code is to blame no run knows,
+//! report of the review counts it apart. So it does with one that failed only
+//! because a report of a failure was not taken: which assertion that was of is
+//! not kept, so there is nothing that could be seen to hold later. Which code is to blame no run knows,
 //! so a finding comes with no place in it.
 
 use serde::Deserialize;
@@ -292,7 +294,9 @@ fn fits(text: &str, max: usize) -> String {
     if text.len() <= max { text } else { format!("{}…", limits::cut(&text, max - '…'.len_utf8())) }
 }
 
-fn one_line(text: &str) -> String {
+/// `text` on one line, with one space where there were several: how the name of
+/// a build is kept.
+pub(crate) fn one_line(text: &str) -> String {
     fits(&text.split_whitespace().collect::<Vec<_>>().join(" "), MAX_TEXT)
 }
 

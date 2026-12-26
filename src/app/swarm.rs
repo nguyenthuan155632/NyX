@@ -49,21 +49,23 @@ impl App {
         let report = swarm::report::parse(&web.args);
         let Some(handle) = &web.session else {
             let word = web.args.first().filter(|word| report.is_some() || web.args.len() == 1 && *word == "cancel")?;
-            return Some(format!("error  {word} needs a session: nyx web --session HANDLE {word}"));
+            return Some(swarm::report::error(&web.args, format!("{word} needs a session: nyx web --session HANDLE {word}")));
         };
         let session = self.swarm.session(handle, web.pane).map_err(String::from);
         let reply = session.and_then(|session| match report {
             Some(report) => {
-                let (report, json) = report?;
-                self.agent_in(web.pane)?;
-                match report {
-                    Report::Shot => self.report_shot(web, session, json),
-                    report => Ok(self.report(session, &report, now).unwrap_or_else(Reply::error).print(json)),
-                }
+                let said = report.and_then(|(report, json)| {
+                    self.agent_in(web.pane)?;
+                    match report {
+                        Report::Shot => self.report_shot(web, session, json),
+                        report => Ok(self.report(session, &report, now).unwrap_or_else(Reply::error).print(json)),
+                    }
+                });
+                said.inspect_err(|why| self.swarm.not_done(session, &web.args, why))
             }
             None => self.session_request(web, session, now),
         });
-        Some(reply.unwrap_or_else(|why| format!("error  {why}")))
+        Some(reply.unwrap_or_else(|why| swarm::report::error(&web.args, why)))
     }
 
     /// The same for the page of `session`, whose handle was good.
@@ -96,13 +98,11 @@ impl App {
                     return Err("no page yet: run nyx web --session HANDLE open URL first".into());
                 };
                 can_open(url, engine).map_err(webview::chrome::without_elsewhere)?;
-                if self.swarm.asks(session, now) != Gate::Goes {
+                if self.teardown().asks(session, now) != Gate::Goes {
                     let ticket = self.tickets.hold(from, now);
                     let until = now + timeout.unwrap_or_else(|| self.swarm.time_of(session));
                     let queued = Queued { ticket, terminal: web.pane, name, command: command.and(more), timeout, until };
-                    if let Some(before) = self.line.hold(session, queued) {
-                        self.tickets.reply(before.ticket, "cancelled  before it was sent to the page: the session sent another one after it".into(), now);
-                    }
+                    self.line.hold(session, queued);
                     return Ok(self.tickets.first(ticket));
                 }
                 self.open_session_page(&member, web.pane, &name).ok_or("NyX could not open a web pane")?
@@ -111,6 +111,14 @@ impl App {
         let command = command.and(more);
         self.swarm.drove(session, drove(&command));
         Ok(self.run_command(page, from, &name, command, timeout))
+    }
+
+    /// `web` came too late to be carried out, and its sender was told so. A failure
+    /// that it reports is not forgotten all the same.
+    pub(super) fn swarm_too_late(&mut self, web: &instance::Web) {
+        if let Some(session) = web.session.as_ref().and_then(|handle| self.swarm.session(handle, web.pane).ok()) {
+            self.swarm.not_done(session, &web.args, instance::BUSY);
+        }
     }
 
     /// The `open` that `queued` for `session` has its slot now.

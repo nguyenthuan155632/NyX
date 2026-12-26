@@ -18,6 +18,15 @@ pub(in crate::app) struct Turn {
 }
 
 impl<V, B> Teardown<'_, V, B> {
+    /// Whether `session` goes on now with the `open` that it sent. One that it sent
+    /// before and that waits yet does so no longer: the last one counts.
+    pub(in crate::app) fn asks(&mut self, session: SessionId, now: Instant) -> Gate {
+        if let Some(before) = self.line.take(session) {
+            self.tickets.reply(before.ticket, "cancelled  before it was sent to the page: the session sent another one after it".into(), now);
+        }
+        self.swarm.asks(session, now)
+    }
+
     /// The attempt of `session` ends as `outcome`: what it waited for is
     /// answered, with whether it had reached the page. How many commands that
     /// were, and what its page asks of its view. `None` when it had ended.
@@ -106,8 +115,8 @@ impl<V, B> Teardown<'_, V, B> {
             self.swarm.no_more_tasks(run, now);
             self.swarm.out_of_time(run);
         }
-        for (session, why) in self.swarm.overdue(now) {
-            turn.left.extend(self.end_attempt(session, (Outcome::TimedOut, Some(why)), now).and_then(|(_, left)| left));
+        for (session, outcome, why) in self.swarm.overdue(now) {
+            turn.left.extend(self.end_attempt(session, (outcome, Some(why)), now).and_then(|(_, left)| left));
         }
         for (session, queued) in self.line.take_those(|session, _| self.swarm.live(session).is_err()) {
             let why = self.swarm.live(session).err().map(|why| why.to_string()).unwrap_or_default();

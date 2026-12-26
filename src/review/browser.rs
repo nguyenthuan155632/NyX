@@ -59,11 +59,17 @@ pub fn import(env: impl Fn(&str) -> Option<OsString>, from: &Input, to: Option<R
 }
 
 fn fill(client: &Client, review: &ReviewId, results: &mut Results) -> Outcome<()> {
-    let (mut fresh, mut undone) = (0, Vec::new());
-    // First, as a finding of a run is one that an attempt shows.
-    for attempt in results.attempts.iter().cloned() {
+    let (mut fresh, mut undone, mut unsaid) = (0, Vec::new(), Vec::new());
+    // First, as a finding of a run is one that an attempt shows. The newest of
+    // them goes first: what came of a test by now is known before what came of
+    // it earlier could open a finding again.
+    for attempt in results.attempts.iter().rev().cloned() {
+        let lost = attempt.failed_unsaid().then(|| format!("{} ({})", attempt.task, attempt.why.as_deref().unwrap_or("it does not say why").split_whitespace().collect::<Vec<_>>().join(" ")));
         let tried: Tried = client.ask(&Request::Attempt { review: review.clone(), attempt: attempt.into() })?;
-        fresh += usize::from(tried.result == Published::Added);
+        if tried.result == Published::Added {
+            fresh += 1;
+            unsaid.extend(lost);
+        }
         undone.extend(tried.undone);
     }
     let (have, _) = client.read(review, None)?;
@@ -80,13 +86,34 @@ fn fill(client: &Client, review: &ReviewId, results: &mut Results) -> Outcome<()
     let several = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
     let names = |all: &[String]| if all.is_empty() { String::new() } else { format!(": {}", all.join(", ")) };
     note(&format!("{}, {fresh} of them new; {}{}", several(results.attempts.len(), "attempt"), several(found.len(), "new finding"), names(&found)));
-    if !undone.is_empty() {
-        note(&format!("failed again, and open again{}", names(&undone)));
+    if !unsaid.is_empty() {
+        unsaid.reverse();
+        note(&format!("{} failed and made no finding, as the report of what failed was not taken; look at it and try it again{}", several(unsaid.len(), "attempt"), names(&unsaid)));
+    }
+    for status in nyx_review::Status::ALL {
+        let is_so = |name: &&String| have.items.iter().any(|item| item.status() == status && have.reference(item) == **name);
+        let so: Vec<String> = undone.iter().filter(is_so).cloned().collect();
+        if !so.is_empty() {
+            note(&format!("failed again, and {}{}", again(status), names(&so)));
+        }
     }
     if results.going > 0 {
         note(&format!("{} not over yet and left out: import the results again once the run is done", several(results.going, "attempt")));
     }
     Ok(())
+}
+
+/// How a finding stands that failed again and is `status` now. What the person
+/// said stays, or is so again.
+fn again(status: nyx_review::Status) -> &'static str {
+    use nyx_review::Status::*;
+    match status {
+        Open => "open again",
+        Acknowledged => "acknowledged, as the person said",
+        Assigned => "assigned, as before",
+        Resolved => "still said to be resolved, which only the person takes back",
+        Dismissed => "dismissed, as the person said",
+    }
 }
 
 /// The code at `at` is what somebody takes for the place of `finding`, and
@@ -108,7 +135,7 @@ pub fn locate(env: impl Fn(&str) -> Option<OsString>, review: &ReviewId, name: &
     if let Some(cause) = cause {
         let cause = format!("{CAUSE}{cause}");
         match &mut finding.suggestion {
-            Some(has) if has.contains(&cause) => {}
+            Some(has) if has_paragraph(has, &cause) => {}
             Some(has) => *has = format!("{has}\n\n{cause}"),
             none => *none = Some(cause),
         }
@@ -124,6 +151,11 @@ pub fn locate(env: impl Fn(&str) -> Option<OsString>, review: &ReviewId, name: &
         note(&format!("what was checked of {name} was of the finding before: check it again"));
     }
     Ok(format!("updated {name}"))
+}
+
+/// Whether `text` has all of `paragraph`, and not only as a part of another.
+fn has_paragraph(text: &str, paragraph: &str) -> bool {
+    format!("\n\n{text}\n\n").contains(&format!("\n\n{paragraph}\n\n"))
 }
 
 /// The lines at `at`, when they are those that `review` is of.

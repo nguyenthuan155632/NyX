@@ -53,7 +53,8 @@ Usage:
   nyx review verify REVIEW FINDING --build BUILD [--as TOKEN]
                              the same of what a run of browser tests found, by
                              its attempts alone: verified when the assertion
-                             that failed was tried again on BUILD and holds.
+                             that failed was tried again on BUILD and holds,
+                             and never failed there or on a later build.
                              Refused, with the reason, when they do not say
   nyx review locate REVIEW FINDING PATH:LINE[-LINE] [--cause TEXT]
                     [--as TOKEN]

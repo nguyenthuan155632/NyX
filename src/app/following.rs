@@ -29,11 +29,24 @@ struct From {
     editor: Option<Was>,
 }
 
-#[derive(Clone, Copy)]
 struct Was {
     pane: u64,
+    /// The file it had open.
+    file: Option<PathBuf>,
     caret: Option<(usize, usize)>,
     preview: bool,
+}
+
+impl Was {
+    fn new(pane: &Pane) -> Was {
+        Was { pane: pane.id, file: pane.editor_file().map(Path::to_path_buf), caret: pane.edit_pos, preview: pane.preview.is_some() }
+    }
+
+    /// Whether the editor in `pane` has that file still. In another one the
+    /// place says nothing.
+    fn is_in(&self, pane: &Pane) -> bool {
+        self.file.is_some() && pane.editor_file() == self.file.as_deref()
+    }
 }
 
 /// The lines an editor was asked to show.
@@ -230,14 +243,15 @@ impl App {
         let Some(pane) = self.focused(wid) else {
             return;
         };
-        let was = Was { pane: pane.id, caret: pane.edit_pos, preview: pane.preview.is_some() };
+        let was = Was::new(pane);
+        let (id, preview) = (was.pane, was.preview);
         from.editor = Some(was);
         self.following.leave(from);
-        if was.preview {
-            self.toggle_preview(was.pane);
+        if preview {
+            self.toggle_preview(id);
         }
-        if self.tell_editor(was.pane, &show_of(&to)) {
-            self.following.asked(was.pane, to.at, to.lines);
+        if self.tell_editor(id, &show_of(&to)) {
+            self.following.asked(id, to.at, to.lines);
             self.tell_panels();
         } else {
             self.say_in_git(wid, &format!("Line {}:", to.line), "the file is open in an editor that NyX cannot ask to go there, or to mark it.");
@@ -272,7 +286,7 @@ impl App {
         let Some(from) = (!on_page).then(|| self.following.back(wid)).flatten() else {
             return false;
         };
-        if let Some(was) = from.editor {
+        if let Some(was) = from.editor.filter(|was| self.panes.get(&was.pane).is_some_and(|pane| was.is_in(pane))) {
             // The caret goes back too, and with it the mark.
             if let Some((line, col)) = was.caret
                 && self.tell_editor(was.pane, &Show::At(line as u32, col as u32))

@@ -180,6 +180,7 @@ impl ApplicationHandler<UserEvent> for App {
                 let answer = if web.is_result() || !instance::too_late(asked, Instant::now()) {
                     Ok(self.web_request(&web))
                 } else {
+                    self.swarm_too_late(&web);
                     Err(instance::BUSY.to_string())
                 };
                 let _ = reply.try_send(answer);

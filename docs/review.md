@@ -75,8 +75,8 @@ editor only.
 `o` opens the place in NyX's [editor](editor.md#lines-of-a-review), with its lines
 marked there too. When the file is open in a tab already, that one is used. ⌘[
 brings you back to where you were: the tab, the finding and how far it was
-scrolled. In the editor the cursor goes back to its line and column too; text that
-was selected there is not selected again. When the pane you came from is closed and
+scrolled. In the editor the cursor goes back to its line and column too, unless another
+file is open there by now; text that was selected there is not selected again. When the pane you came from is closed and
 you are in another repository, NyX says where the finding is instead of showing it.
 
 ## Keys
@@ -218,6 +218,7 @@ two is at its number now, nothing tells.
 A review of a branch stays one of that branch. When you check out another one, its
 diff is still the one of the reviewed branch, and so are the lines marked in it. The
 files on disk are not, so a place in a file says that the branch is not checked out.
+The same goes for a pull request, unless its last commit is checked out by another name.
 A review against a branch or a tag follows that when it goes on; one against a
 commit, such as `HEAD~1`, keeps that commit.
 
@@ -269,8 +270,10 @@ is named with it is said to be a guess.
 
 It stays readable when the page is long gone. Whether it is repaired is told by a later
 attempt of the same test on a new build, and the note of the check says which one. When it
-fails again after that, it is open again. `y` still says that you checked it yourself; the
-report then calls it unproven, as no attempt shows it.
+fails again after that, on a build that was not known to fail, it is open again. If you said
+that it is resolved, it stays so, and the check says that it failed. `y` still says that you
+checked it yourself; the report then calls it unproven, as no attempt shows it. What ran
+before you looked does not take that back, only what ran after.
 
 ## What is kept
 

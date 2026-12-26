@@ -255,8 +255,18 @@ The same for what a run of browser tests found, by the attempts the review has a
 word. It is verified when the assertion that failed was tried again on BUILD and
 holds, and failed when it does not. When the attempts say neither, it is refused with the
 reason (exit status 4) and nothing is changed: it was not tried again, or on another build,
-with another engine, seed or size, it was stopped, or the server said that it serves another
-build. [What counts](browser-swarm.md#from-a-failure-to-a-repair) has all of it.
+with another engine, seed or size, it did not end as `passed`, or the server said that it
+serves another build. It is refused too when
+
+- it holds on BUILD now and failed there before: give the build that has the repair a name of
+  its own,
+- it holds on BUILD and failed again after that, on a build that came later, or
+- it failed on BUILD, and a later attempt, or a look of the person's own after that, says that
+  it is gone.
+
+Of an assertion without words for what has to be so, what is expected has to be the same.
+Spaces in BUILD count as they do in results: several are one, and those around it are none.
+[What counts](browser-swarm.md#from-a-failure-to-a-repair) has all of it.
 
 ### locate
 
@@ -266,8 +276,8 @@ Adds a place in a file to a finding of yours that has none, or not that one, and
 you think so. The cause goes to its suggestion after "Suspected cause, which nobody has
 proved". Lines that are not there are refused, and so are any when another commit is
 checked out than the one a review of the working tree began at (exit status 2). It prints
-`updated ID` or `unchanged ID`. A check that was there goes, as with any
-change of a finding.
+`updated ID` or `unchanged ID`. Another cause is added below the one that is there. A check
+that was there goes, as with any change of a finding.
 
 ### changes
 
@@ -276,9 +286,16 @@ change of a finding.
 Prints what was changed in the repository since the review began, committed or not: a line
 that says since when, then one for each change, split by tabs. The first column is
 `lines` (in or beside those of the finding), `file` (elsewhere in one of its files) or
-`elsewhere`. When it cannot tell what belongs to the finding, as when that has no
-place in the code, a line that begins with `unsure` says why. It never says that a change
-is the repair.
+`elsewhere`. When it cannot tell what belongs to the finding, a line that begins with
+`unsure` says why: the finding has no place in the code, or its lines are not at their
+numbers in the commit the review began at, as when the file had changes that were not
+committed. Then its changes are `file` and never `lines`. It never says that a change is the
+repair.
+
+It is refused (exit status 1) while another branch than the reviewed one is checked out,
+unless that one goes on from the commit the review began at: what it does not have would
+read as taken away. When the commits of the branch were written anew, a line with `unsure`
+says so.
 
 ### request
 
@@ -325,12 +342,25 @@ else a new one of the working tree. Each assertion that failed is a finding
 that. An attempt that is there already is `unchanged`; the same attempt with another
 content is refused. `--json FILE|-` is taken for `FILE|-` too.
 
+An attempt that `failed` with no assertion that does makes no finding: NyX did not take the
+report of what failed, and nothing could be seen to hold later. It is named on standard error
+with the reason, and the report counts it apart. Look at it and try the scenario again.
+
+A finding that was resolved or verified and fails again in a new attempt is named on
+standard error, with how it stands now: open again, or as the person said, whose word stays.
+What fails on a build on which it was known to fail before it was gone opens nothing, and
+neither does an attempt on a server that said it serves another build, one after which a
+later attempt holds, or one that ended before the person looked for themselves.
+
 ### report
 
 `nyx review report REVIEW [--baseline FILE] [--json]`
 
 Prints what came of the browser tests in a review: scenarios and attempts, assertions,
-findings, how long it took, and what is still to be looked at. `--json` has the same with
+findings, how long it took, and what is still to be looked at: what is not known, the
+findings that are not seen to be gone, and the scenarios that failed last, unless the person
+dismissed what failed in them. A scenario that failed without a finding is counted apart
+(`failed_without_finding`) and says why. `--json` has the same with
 every attempt, its build and what the server said it serves. FILE has the results of a run
 of the same scenarios one after the other; with it, the report says how much sooner this run
 was, or why the two do not compare.
@@ -415,7 +445,7 @@ what it asks:
 | `status` | `review`, `as`, `finding`, `status`, `to`, `note` | `finding`, `status`, `verification` |
 | `verify` | `review`, `as`, `finding`, `passed`, `note` | the same |
 | `kept` | `root`, `suite`, `run` | `review`: which open one of this pane has that suite or run, or `null` |
-| `attempt` | `review`, `attempt` | `result`, and `undone`: the findings that it opened again |
+| `attempt` | `review`, `attempt` | `result`, and `undone`: the findings that were taken for gone and failed again in it |
 | `attempts` | `review`, `from` | `attempts`, `next`: a page of them |
 | `prove` | `review`, `as`, `finding`, `build` | as `verify` |
 | `read` | `review`, `as`, `from` | `review`, `you`, `findings`, `next`: a page of findings, and where the next one starts; `you` is which of the reviewers asked |

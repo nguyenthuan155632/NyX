@@ -11,6 +11,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +25,7 @@ use crate::proof::{self, Proof};
 use crate::review::{Comparison, Pane, Review, ReviewId, Snapshot, State};
 use crate::reviewer::{self, By, FindingId, Reviewer, Sender, Token};
 use crate::standing::{Standing, Status, Verification};
+use crate::swarm;
 
 /// All reviews, oldest first, as they are at one moment. Cheap to clone.
 pub type Reviews = Arc<[Arc<Review>]>;
@@ -118,6 +120,11 @@ impl fmt::Display for Refusal {
             Refusal::Invalid(why) => f.write_str(why),
         }
     }
+}
+
+/// The time as attempts have it, in ms since 1970.
+fn now() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64)
 }
 
 /// A review, and what a message has to come with to be of one of its
@@ -249,7 +256,7 @@ impl Store {
 
     /// Add `item` as it was in another review, with what was said of it.
     /// Only to one that is imported, as nobody is asked whether they said so.
-    pub fn import(&mut self, from: impl Into<Sender>, id: &ReviewId, item: Item) -> Result<(FindingId, Published), Refusal> {
+    pub fn import(&mut self, from: impl Into<Sender>, id: &ReviewId, mut item: Item) -> Result<(FindingId, Published), Refusal> {
         let kept = self.kept(id)?;
         let from = from.into();
         kept.started(&from)?;
@@ -258,6 +265,10 @@ impl Store {
             return Err(Refusal::Invalid(format!("{id} is not imported; its findings are added one by one")));
         }
         item.check_proof(kept.review.attempts.iter().map(|a| &**a)).map_err(Refusal::Invalid)?;
+        // Nobody looked in a time to come, and nothing would count against it.
+        if let Some(at) = item.verification.as_mut().and_then(|v| v.at.as_mut()) {
+            *at = now().min(*at);
+        }
         kept.put(item)
     }
 
@@ -310,7 +321,7 @@ impl Store {
         let (at, by) = kept.theirs(&from.into(), finding)?;
         crate::standing::check_note(note.as_deref()).map_err(Refusal::Invalid)?;
         let which = kept.review.items[at].id();
-        Arc::make_mut(&mut kept.items()[at]).verification = Some(Verification { passed, by, note, attempt: None });
+        Arc::make_mut(&mut kept.items()[at]).verification = Some(Verification { passed, by, note, attempt: None, at: None });
         Ok(which)
     }
 
@@ -349,17 +360,23 @@ impl Store {
     /// Whether what was tried shows that the finding `from` calls `finding` is
     /// gone on `build`. When it does not say, nothing changes.
     pub fn prove(&mut self, from: impl Into<Sender>, id: &ReviewId, finding: &str, build: &str) -> Result<FindingId, Refusal> {
+        // As the name of a build is taken from results.
+        let build = &swarm::one_line(build);
         let kept = self.kept(id)?;
         let (at, by) = kept.theirs(&from.into(), finding)?;
         let review = Arc::clone(&kept.review);
         let item = &review.items[at];
         let name = || review.reference(item);
-        let assertion = review.check_of(item).map(|c| c.assertion).unwrap_or_default();
+        let check = review.check_of(item);
+        let assertion = check.as_ref().map(|c| c.assertion).unwrap_or_default();
+        // Asked about a build from before the repair.
+        let is_old = |a: &Attempt| item.is_taken_for_gone() && check.as_ref().is_some_and(|c| !c.undoes(a, item.verification.as_ref()));
         let mut now = Item::clone(item);
         match review.proof(item, build) {
             None => return Err(Refusal::Unproven { finding: name(), why: "it is not of a run of browser tests that this review has; say what your check came to with --result".into() }),
             Some(Proof::Incomplete(why)) => return Err(Refusal::Unproven { finding: name(), why }),
-            Some(Proof::Passed(a)) => now.verification = Some(Verification { passed: true, by, note: Some(proof::note(a, assertion)), attempt: Some(a.id()) }),
+            Some(Proof::Passed(a)) => now.verification = Some(Verification { passed: true, by, note: Some(proof::note(a, assertion)), attempt: Some(a.id()), at: None }),
+            Some(Proof::Failed(a)) if is_old(a) => return Err(Refusal::Unproven { finding: name(), why: format!("it failed on {build}, in {}, and that is older than what says that it is gone", a.id()) }),
             Some(Proof::Failed(a)) => now.fails_again(by, proof::note(a, assertion), a.id()),
         }
         kept.items()[at] = Arc::new(now);
@@ -401,8 +418,10 @@ impl Store {
     /// They looked again at the findings `which`: whether that passed, or
     /// that they did not after all.
     pub fn checked(&mut self, id: &ReviewId, which: &[FindingId], passed: Option<bool>) -> Result<(), Refusal> {
-        let said = passed.map(|passed| Verification { passed, by: By::Person, note: None, attempt: None });
-        self.kept(id)?.change(which, |item| item.verification.clone_from(&said))
+        let kept = self.kept(id)?;
+        let review = Arc::clone(&kept.review);
+        let at = |item: &Item| review.check_of(item).map(|_| now());
+        kept.change(which, |item| item.verification = passed.map(|passed| Verification { passed, by: By::Person, note: None, attempt: None, at: at(item) }))
     }
 
     /// The findings `which` are issues of their own, or may be like others
@@ -443,15 +462,14 @@ impl Kept {
         let review = Arc::clone(&self.review);
         let mut undone = Vec::new();
         for (at, item) in review.items.iter().enumerate() {
-            let passed = item.verification.as_ref().filter(|v| v.passed);
-            if item.status() == Status::Dismissed || (passed.is_none() && item.status() != Status::Resolved) {
-                continue;
-            }
-            let Some(check) = review.check_of(item) else { continue };
-            let since = passed.and_then(|v| v.attempt.as_ref()).and_then(|id| review.attempts.iter().find(|a| a.is(id)));
-            if proof::undoes(&check, attempt, since.map(|a| &**a)) {
+            let v = item.verification.as_ref();
+            let Some(check) = review.check_of(item).filter(|check| item.is_taken_for_gone() && check.undoes(attempt, v)) else { continue };
+            if item.status() != Status::Dismissed {
                 Arc::make_mut(&mut self.items()[at]).fails_again(By::Reviewer(0), proof::note(attempt, check.assertion), attempt.id());
                 undone.push(item.id());
+            } else if v.is_some_and(|v| v.attempt.is_some() && !check.bears(v)) {
+                // What it was checked by shows nothing any more.
+                Arc::make_mut(&mut self.items()[at]).verification = None;
             }
         }
         undone

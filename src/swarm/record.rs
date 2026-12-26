@@ -1,6 +1,7 @@
 //! What an attempt at a task reported, and what that makes of it. Nothing that
 //! is not there is ever taken for good.
 
+use std::cmp::Reverse;
 use std::path::PathBuf;
 
 use super::handle;
@@ -24,8 +25,14 @@ pub const PICTURES: u64 = 20 * 1024 * 1024;
 /// that what a task found is still taken when they are many.
 const NOTES: usize = 350 * 1024;
 const ALL: usize = 600 * 1024;
-/// Most characters of why an attempt ended.
+/// What stands around a text in a result: the name of its field and more.
+const AROUND: usize = 20;
+/// Most characters of why an attempt ended, and most bytes of it once its run
+/// keeps no more text.
 const WHY: usize = 1000;
+const SHORT: usize = 80;
+/// What a failure is said to be of when that was left empty.
+const NOTHING: &str = "(nothing)";
 /// What stands for a secret.
 pub const HIDDEN: &str = "•••";
 /// A secret shorter than this could be part of any word.
@@ -112,6 +119,13 @@ pub struct Record {
     /// What its server said that it serves, once for each answer.
     served: Vec<String>,
     pub viewport: Option<Size>,
+    /// Why a report of a failure was not taken, when one was not: nothing else
+    /// has what it found.
+    lost: Option<String>,
+    /// The assertions of which a report was not taken that did not say whether it
+    /// holds, until one is: by name, or by what was expected where that is no
+    /// name. `None` for one that has neither, which nothing settles.
+    unsure: Vec<Option<String>>,
 }
 
 /// How much text a run keeps.
@@ -123,7 +137,7 @@ impl Kept {
     /// found.
     pub fn takes(&mut self, texts: &[&str], notes: bool) -> Result<(), String> {
         // As JSON has them, a line break takes two.
-        let size: usize = texts.iter().map(|text| serde_json::to_string(text).map_or(text.len(), |json| json.len())).sum();
+        let size: usize = texts.iter().map(|text| AROUND + serde_json::to_string(text).map_or(text.len(), |json| json.len())).sum();
         let most = if notes { NOTES } else { ALL };
         if self.0 + size > most {
             return Err(format!("this run has kept {} KB of text, and no more goes: what was reported before is all there", most / 1024));
@@ -136,11 +150,16 @@ impl Kept {
 /// `text` without what is not to be in a result: the secrets of `scenario`, the
 /// secret of a handle, and what is no text.
 pub fn clean(text: &str, scenario: &Scenario) -> String {
-    let mut text: String = text.trim().chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
-    for secret in scenario.secrets().filter(|s| s.chars().count() >= TELLING) {
-        text = text.replace(secret, HIDDEN);
+    let text: String = text.trim().chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
+    // Handles first: a secret can be a word of one, and it would be none then.
+    let mut text = handle::hide(&text, HIDDEN);
+    let mut secrets: Vec<String> = scenario.secrets().map(|s| handle::hide(s.trim(), HIDDEN)).filter(|s| s.chars().count() >= TELLING).collect();
+    // One can begin with another, and what is left of it would stay.
+    secrets.sort_by_key(|s| Reverse(s.len()));
+    for secret in &secrets {
+        text = text.replace(secret.as_str(), HIDDEN);
     }
-    handle::hide(&text, HIDDEN)
+    text
 }
 
 /// Why an attempt ended, no longer than that takes.
@@ -150,7 +169,22 @@ pub fn reason(why: &str, scenario: &Scenario) -> String {
     end.map_or_else(|| why.clone(), |end| format!("{}…", &why[..end]))
 }
 
-/// The same, if it is not too long.
+/// The beginning of `text`, where there is room for no more.
+pub fn short(text: &str) -> String {
+    if text.len() <= SHORT { text.into() } else { format!("{}…", &text[..text.floor_char_boundary(SHORT)]) }
+}
+
+/// A text of an assertion, cut where it is too long. One of a failure is never
+/// refused for what it is.
+fn told(what: &str, text: String, fails: bool) -> Result<String, String> {
+    if text.is_empty() {
+        return if fails { Ok(NOTHING.into()) } else { Err(format!("{what} is empty")) };
+    }
+    let end = text.char_indices().nth(FOUND).map(|(at, _)| at);
+    Ok(end.map_or_else(|| text.clone(), |end| format!("{}… (cut, it had {} characters)", &text[..end], text.chars().count())))
+}
+
+/// `text` as it is kept, if it is not too long.
 fn fits(what: &str, text: &str, most: usize, scenario: &Scenario) -> Result<String, String> {
     let text = clean(text, scenario);
     match text.chars().count() {
@@ -184,10 +218,24 @@ impl Record {
 
     /// `verdict`: whether it holds. Without one both have to be the same: whether
     /// two wordings mean the same is not guessed, as nothing that failed is taken
-    /// back. One that was reported otherwise before stays too.
+    /// back. One that was reported otherwise before stays too. That one was not
+    /// taken is remembered when it may have been a failure (see `outcome`).
     pub fn assertion(&mut self, id: &str, (expected, actual): (&str, &str), verdict: Option<bool>, viewport: Option<Size>, scenario: &Scenario, kept: &mut Kept) -> Result<Took, String> {
-        let (expected, actual) = (fits("what was expected", expected, FOUND, scenario)?, fits("what was found", actual, FOUND, scenario)?);
-        let passed = verdict.or((expected == actual).then_some(true)).ok_or("the two texts differ, and nothing was noted: say it again with --pass if it holds all the same, or with --fail")?;
+        // As they were sent: cut, or without their secrets, two can look the same.
+        let same = expected.trim() == actual.trim() && !clean(actual, scenario).is_empty();
+        let verdict = verdict.or(same.then_some(true));
+        let took = self.keeps(id, (clean(expected, scenario), clean(actual, scenario)), verdict, viewport, scenario, kept);
+        match &took {
+            Ok(_) => self.unsure.retain(|known| known.as_deref().is_none_or(|known| known != id && known != expected.trim())),
+            Err(why) => self.not_taken(Some(id), verdict, why),
+        }
+        took
+    }
+
+    fn keeps(&mut self, id: &str, (expected, actual): (String, String), verdict: Option<bool>, viewport: Option<Size>, scenario: &Scenario, kept: &mut Kept) -> Result<Took, String> {
+        let fails = verdict == Some(false);
+        let (expected, actual) = (told("what was expected", expected, fails)?, told("what was found", actual, fails)?);
+        let passed = verdict.ok_or("the two texts differ, and nothing was noted: say it again with --pass if it holds all the same, or with --fail")?;
         if self.assertions.iter().any(|a| a.id == id && a.passed == passed && a.expected == expected && a.actual == actual) {
             return Ok(Took::Again);
         }
@@ -195,13 +243,30 @@ impl Record {
             return Err(format!("{MOST_REPORTED} assertions are kept, and no more go"));
         }
         let says = scenario.asserts.iter().find(|(known, _)| known == id).map(|(_, says)| says.as_str());
-        // A result has them up to three times: in the list of assertions, as what
-        // tells most, and as why it failed.
-        kept.takes(&[&expected, &actual, &expected, &actual, &expected, &actual, says.unwrap_or_default()], false)?;
+        // A result has them up to twice: in the list of assertions, and as what
+        // tells most. Why it failed is counted once it ends.
+        kept.takes(&[id, &expected, &actual, id, &expected, &actual, says.unwrap_or_default()], false)?;
         let declared = says.is_some();
         self.viewport = viewport.or(self.viewport);
         self.assertions.push(Assertion { id: id.into(), expected, actual, passed, declared, viewport });
         Ok(Took::New)
+    }
+
+    /// A report was not taken, for `why`. `of`: the name of the assertion, or what
+    /// was expected where that is no name. `verdict`: whether it was to hold. One
+    /// that was needs nothing: it is missing, or was not asked for.
+    pub fn not_taken(&mut self, of: Option<&str>, verdict: Option<bool>, why: &str) {
+        let of = of.filter(|of| of.len() <= FOUND);
+        match verdict {
+            Some(true) => {}
+            Some(false) => _ = self.lost.get_or_insert_with(|| format!("{}: a report that it failed was not taken: {why}", of.unwrap_or("an assertion"))),
+            None => {
+                let of = of.filter(|_| self.unsure.len() < MOST_ASSERTS).map(String::from);
+                if !self.unsure.contains(&of) {
+                    self.unsure.push(of);
+                }
+            }
+        }
     }
 
     pub fn text(&mut self, text: &str, scenario: &Scenario, kept: &mut Kept) -> Result<Took, String> {
@@ -276,9 +341,9 @@ impl Record {
     }
 
     /// The assertion that says most of the outcome: the first that failed, else
-    /// the first.
+    /// the first. None when what failed is not there: one that holds is not why.
     pub fn telling(&self) -> Option<&Assertion> {
-        self.assertions.iter().find(|a| !a.passed).or(self.assertions.first())
+        self.assertions.iter().find(|a| !a.passed).or(self.assertions.first().filter(|_| self.lost.is_none()))
     }
 
     /// The names of those that were to be reported and are not.
@@ -292,8 +357,15 @@ impl Record {
         if let Some(failed) = self.assertions.iter().find(|a| !a.passed) {
             return (Outcome::Failed, Some(format!("{}: expected {}, found {}", failed.id, failed.expected, failed.actual)));
         }
+        if self.lost.is_some() {
+            return (Outcome::Failed, self.lost.clone());
+        }
         if blocked.is_some() {
             return (Outcome::Blocked, blocked);
+        }
+        if let Some(unsure) = self.unsure.first() {
+            let of = unsure.as_deref().unwrap_or("an assertion");
+            return (Outcome::Incomplete, Some(format!("{of}: a report was not taken that did not say whether it holds")));
         }
         let missing: Vec<&str> = self.missing(scenario).collect();
         if !missing.is_empty() {

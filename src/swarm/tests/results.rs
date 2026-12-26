@@ -167,6 +167,28 @@ fn no_result_has_a_secret_or_a_handle() {
     assert_eq!((data["user"].as_str(), data["pin"].as_str(), data["shipping"].as_str()), (Some("ada"), Some("•••"), Some("express")));
 }
 
+#[test]
+fn nothing_is_left_of_a_secret_that_has_another_in_it() {
+    let mut swarm = Bench::new();
+    let (run, run_handle) = swarm.starts(Plan::default());
+    // One is a part of the next, one has a space too many, and one is the name of
+    // the task.
+    let data = words(&[("password", "hunter"), ("token", "hunter2-long"), ("pass", " swordfish "), ("secret", "login")]);
+    let (member, handle) = swarm.make(run, "login", (WEBKIT, Scenario { data, ..Scenario::default() }), Ok(())).unwrap();
+    let secrets = [&handle, &run_handle].map(|h| h.rsplit_once('-').unwrap().1.to_string());
+    for text in ["hunter2-long, hunter", "typed swordfish", &format!("\u{1b}[0m{handle}done"), &format!("x{run_handle}y")] {
+        swarm.takes(member.session, &Report::Step(text.into()), None).unwrap();
+    }
+    let (_, json) = both(&swarm.results(run, swarm.now));
+    assert_eq!(json[0]["steps"], serde_json::json!(["•••, •••", "typed •••", "[0ms_•••-•••done", "xrun_1-•••y"]));
+    assert_eq!(json[0]["data"]["pass"].as_str(), Some("•••"));
+    let all = json.to_string();
+    assert!(secrets.iter().all(|s| !all.contains(s)) && !all.contains("swordfish") && !all.contains("2-long"), "{all}");
+    // Two secrets are not the same for both being hidden.
+    let same = |expected: &str, actual: &str| Report::Assert { id: "in".into(), expected: expected.into(), actual: actual.into(), holds: None };
+    assert!(swarm.takes(member.session, &same("hunter", "swordfish"), None).unwrap_err().starts_with("the two texts differ"));
+}
+
 /// It is all its helper has.
 #[test]
 fn a_brief_says_all_of_one_task_and_nothing_of_the_others() {

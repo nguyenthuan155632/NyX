@@ -51,7 +51,13 @@ impl<'a> Scenario<'a> {
         self.attempts[self.attempts.len() - 1]
     }
 
-    /// Why nothing is known of it.
+    /// Whether it failed last and no assertion says so, so that no finding has
+    /// it.
+    fn failed_unsaid(&self) -> bool {
+        self.stands == Stands::Failed && self.last().failed_unsaid()
+    }
+
+    /// Why nothing is known of it, or what failed when nothing else says that.
     fn why(&self) -> Option<String> {
         let last = self.last();
         if let Some((build, served)) = last.elsewhere() {
@@ -59,7 +65,7 @@ impl<'a> Scenario<'a> {
         }
         let cut = last.cut.as_ref().map(|c| format!("; cut off at {} (sent: {})", c.command, c.sent)).unwrap_or_default();
         let missing = if last.missing.is_empty() { String::new() } else { format!("; not reported: {}", last.missing.join(", ")) };
-        (self.stands == Stands::Incomplete).then(|| format!("{}{}{cut}{missing}", last.outcome.name(), last.why.as_deref().map(|w| format!(": {w}")).unwrap_or_default()))
+        (self.stands == Stands::Incomplete || self.failed_unsaid()).then(|| format!("{}{}{cut}{missing}", last.outcome.name(), last.why.as_deref().map(|w| format!(": {w}")).unwrap_or_default()))
     }
 }
 
@@ -153,6 +159,11 @@ impl<'a> Report<'a> {
         self.scenarios.iter().filter(|s| s.stands == stands).count()
     }
 
+    /// How many of those that failed no finding tells of.
+    fn unsaid(&self) -> usize {
+        self.scenarios.iter().filter(|s| s.failed_unsaid()).count()
+    }
+
     fn outcomes(&self) -> impl Iterator<Item = (Outcome, usize)> {
         let count = |o| self.scenarios.iter().flat_map(|s| &s.attempts).filter(|a| a.outcome == o).count();
         Outcome::ALL.into_iter().map(move |o| (o, count(o)))
@@ -193,6 +204,23 @@ impl<'a> Report<'a> {
         })
     }
 
+    /// What is still to be looked at: the scenarios of which nothing is known,
+    /// those that failed, and the findings that are not seen to be gone. A
+    /// scenario whose failures are all findings that are named here, or that
+    /// the person dismissed, is not named beside them.
+    fn left(&self) -> Vec<&'a str> {
+        let findings: Vec<_> = self.findings().collect();
+        let open = |fix: Fix| matches!(fix, Fix::Unresolved | Fix::Unproven);
+        let told = |task: &str, assertion: &str| findings.iter().any(|(_, fix, check)| (open(*fix) || *fix == Fix::Dismissed) && check.as_ref().is_some_and(|c| c.task == task && c.assertion == assertion));
+        let is_left = |s: &&Scenario| {
+            let last = s.last();
+            let failed: Vec<&str> = last.asserted.iter().filter(|a| !a.passed).map(|a| a.id.as_str()).collect();
+            s.stands == Stands::Incomplete || (s.stands == Stands::Failed && (s.failed_unsaid() || !failed.iter().all(|id| told(&last.task, id))))
+        };
+        let scenarios = self.scenarios.iter().filter(is_left).map(|s| s.last().task.as_str());
+        scenarios.chain(findings.iter().filter(|(_, fix, _)| open(*fix)).map(|(item, ..)| item.finding.id.as_str())).collect()
+    }
+
     /// The attempts in which what `check` is of failed.
     fn seen(&self, check: &Check) -> Vec<&'a Attempt> {
         self.review.tried().into_iter().filter(|a| a.task == check.task && a.verdict(check.assertion) == Some(false)).collect()
@@ -219,8 +247,8 @@ impl<'a> Report<'a> {
             json!({
                 "ref": self.review.reference(item), "title": item.finding.title, "state": fix.name(), "status": item.status().name(),
                 "verification": standing::verified(v), "verified_by": v.and_then(|v| v.attempt.as_ref()), "verification_note": v.and_then(|v| v.note.as_ref()),
-                "assertion_id": check.map(|c| c.assertion), "first": check.map(|c| id(c.first)),
-                "seen_in": check.map(|c| self.seen(&c).into_iter().map(id).collect::<Vec<_>>()),
+                "assertion_id": check.as_ref().map(|c| c.assertion), "first": check.as_ref().map(|c| id(c.first)),
+                "seen_in": check.as_ref().map(|c| self.seen(c).into_iter().map(id).collect::<Vec<_>>()),
             })
         };
         let (held, failed, missing) = self.coverage();
@@ -232,7 +260,7 @@ impl<'a> Report<'a> {
             "version": VERSION,
             "review": self.review.id,
             "suite": self.scenarios.first().and_then(|s| s.last().suite.as_ref()),
-            "scenarios": { "total": self.scenarios.len(), "passed": self.count(Stands::Passed), "failed": self.count(Stands::Failed), "incomplete": self.count(Stands::Incomplete) },
+            "scenarios": { "total": self.scenarios.len(), "passed": self.count(Stands::Passed), "failed": self.count(Stands::Failed), "incomplete": self.count(Stands::Incomplete), "failed_without_finding": self.unsaid() },
             "attempts": { "total": self.attempts, "outcomes": outcomes },
             "assertions": { "total": held + failed + missing, "passed": held, "failed": failed, "missing": missing },
             "findings": { "total": findings.len(), "verified": of(Fix::Verified), "unproven": of(Fix::Unproven), "unresolved": of(Fix::Unresolved), "dismissed": of(Fix::Dismissed) },
@@ -260,6 +288,9 @@ impl<'a> Report<'a> {
         let _ = writeln!(t, "{}: {}", several(self.attempts, "attempt"), told(&outcomes));
         let (held, failed, missing) = self.coverage();
         let _ = writeln!(t, "{} to report: {}", several(held + failed + missing, "assertion"), told(&[("hold", held), ("do not", failed), ("not reported", missing)]));
+        if self.unsaid() > 0 {
+            let _ = writeln!(t, "{} failed without a finding: the report of what failed was not taken", several(self.unsaid(), "scenario"));
+        }
         let (going, work) = self.time();
         let _ = writeln!(t, "{} with a test going, {} of tests in all", seconds(going), seconds(work));
         match &self.speedup {
@@ -280,8 +311,7 @@ impl<'a> Report<'a> {
                 let _ = write!(t, "\tfirst in {}", check.first.id());
             }
         }
-        let left = self.scenarios.iter().filter(|s| s.stands == Stands::Incomplete).map(|s| s.last().task.as_str());
-        let left: Vec<&str> = left.chain(self.findings().filter(|(_, fix, _)| matches!(fix, Fix::Unresolved | Fix::Unproven)).map(|(item, ..)| item.finding.id.as_str())).collect();
+        let left = self.left();
         let _ = write!(t, "\n\n{}", if left.is_empty() { "nothing is left to look at".into() } else { format!("still to look at: {}", left.join(", ")) });
         t
     }
@@ -470,6 +500,41 @@ mod tests {
         assert!(not(&|b| b.iter_mut().for_each(|a| a.run = "run_1.3f9ab2c4d5e6".into())).contains("no other run"));
         assert_eq!(not(&|b| b.clear()), "the baseline has no attempt");
         assert!(Report::new(review, None).json()["speedup"].is_null());
+    }
+
+    /// A report of a failure that NyX did not take: there is no assertion to
+    /// make a finding of, and it is no pass.
+    #[test]
+    fn a_failure_that_no_finding_has_is_counted_apart() {
+        let (mut store, id) = started();
+        let mut rows: Vec<Value> = serde_json::from_str(FIRST).unwrap();
+        let why = "single-order: a report that it failed was not taken: no more go";
+        (rows[2]["why"], rows[2]["assertions"][0]["passed"]) = (why.into(), true.into());
+        assert_eq!(import(&mut store, &id, &Value::from(rows).to_string()), 0);
+        let report = Report::new(store.get(&id).unwrap(), None);
+        assert_eq!(counts(&report), [4, 4, 2, 1, 1]);
+        let (text, json) = (report.text(), report.json());
+        assert!(text.contains("\n1 scenario failed without a finding: the report of what failed was not taken\n"), "{text}");
+        assert!(text.contains(&format!("\nscenario\tcheckout\tfailed\twebkit\tshop-1\t1 attempt\tfailed: {why}\n")), "{text}");
+        assert!(text.ends_with("still to look at: checkout, search"), "{text}");
+        assert_eq!((&json["scenarios"]["failed_without_finding"], &json["each_scenario"][2]["why"]), (&json!(1), &json!(format!("failed: {why}"))));
+    }
+
+    /// The build it was found on fails still when it is tried after the repair:
+    /// the finding is gone, and the scenario stands as failed.
+    #[test]
+    fn a_scenario_that_failed_last_is_left_to_look_at() {
+        let (mut store, id) = started();
+        import(&mut store, &id, SECOND);
+        store.prove(ME, &id, "checkout.single-order", "shop-2").unwrap();
+        let mut last = store.get(&id).unwrap().tried().into_iter().find(|a| a.task == "checkout").unwrap().clone();
+        (last.attempt, last.started, last.ended) = (3, Some(700_000), Some(710_000));
+        assert_eq!(store.attempt(ME, &id, last).unwrap().1, []);
+        let told = |store: &Store| Report::new(store.get(&id).unwrap(), None).text();
+        assert!(told(&store).contains("\nscenario\tcheckout\tfailed") && told(&store).contains("\nfinding\tcheckout.single-order\tverified"), "{}", told(&store));
+        assert!(told(&store).ends_with("\n\nstill to look at: checkout, search"), "{}", told(&store));
+        store.say(&id, &[crate::FindingId::new(0, "checkout.single-order")], Status::Dismissed, None).unwrap();
+        assert!(told(&store).ends_with("\n\nstill to look at: search"), "{}", told(&store));
     }
 
     #[test]

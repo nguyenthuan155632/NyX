@@ -416,6 +416,33 @@ fn a_branch_that_is_not_checked_out_is_still_the_one_reviewed() {
     assert_eq!(names(&places(&repo, &review, &item)), ["resolved", "unavailable", "resolved"]);
 }
 
+/// The same of a pull request: it is here when its branch is checked out, or
+/// its last commit, by whatever name.
+#[test]
+fn a_pull_request_that_is_not_checked_out_says_nothing_of_the_files() {
+    let w = Work::new("pull-away");
+    w.commit("a.rs", &text(40, &[]));
+    w.git(&["switch", "-q", "-c", "feat"]);
+    w.commit("a.rs", &text(40, &[(10, "ten")]));
+    let ends = PrEnds { base: "main".into(), base_sha: w.git(&["rev-parse", "main"]), head: "feat".into(), head_sha: w.git(&["rev-parse", "feat"]) };
+    let repo = w.repo();
+    let review = begin(&repo, &What::Pull(418, ends.clone())).unwrap();
+    let (item, _) = bound(&repo, &review, vec![diff("a.rs", Side::New, 10, 10), file("a.rs", 10, 10), file("a.rs", 20, 20)]);
+    let now = |ends: Option<&PrEnds>| check(&repo, &review.0, &review.1, ends, std::slice::from_ref(&item)).unwrap();
+    assert_eq!(names(&now(None).places[0]), ["resolved"; 3]);
+    w.git(&["switch", "-q", "main"]);
+    for ends in [None, Some(&ends)] {
+        let now = now(ends);
+        assert_eq!((names(&now.places[0]), &now.places[0][1]), (vec!["resolved", "unavailable", "resolved"], &Resolution::Unavailable("feat is not checked out".into())));
+        assert_eq!(now.offers, []);
+    }
+    w.git(&["switch", "-q", "--detach", "feat"]);
+    assert_eq!(names(&now(None).places[0]), ["resolved"; 3]);
+    w.git(&["switch", "-q", "-c", "look"]);
+    w.commit("a.rs", &text(40, &[(10, "10")]));
+    assert_eq!(names(&now(None).places[0]), ["resolved", "stale", "resolved"], "it was changed here");
+}
+
 /// The old name of a renamed file belongs to another file by now.
 #[test]
 fn a_renamed_file_is_not_taken_for_a_new_one_with_its_old_name() {

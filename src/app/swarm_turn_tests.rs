@@ -31,13 +31,13 @@ impl Suite {
     /// ticket.
     pub(super) fn opens(&mut self, session: SessionId, waits: u64) -> u64 {
         let now = self.held.now;
-        if self.held.swarm.asks(session, now) == Gate::Goes {
+        if self.held.teardown().asks(session, now) == Gate::Goes {
             let page = self.held.session_page(self.held.swarm.live(session).unwrap());
             return self.held.command(page, Command::Open(URL.into()));
         }
         let ticket = self.held.holds(session);
         let queued = Queued { ticket, terminal: 0, name: "claude".into(), command: Command::Open(URL.into()), timeout: None, until: now + Duration::from_secs(waits) };
-        assert!(self.held.line.hold(session, queued).is_none());
+        self.held.line.hold(session, queued);
         ticket
     }
 
@@ -124,6 +124,44 @@ fn a_wait_that_is_over_did_nothing_and_the_task_keeps_its_place() {
     suite.ends(a, Outcome::Passed);
     assert_eq!(suite.turn(0), [b]);
     assert_eq!((suite.said(again), suite.said(last)), (format!("pending {again}"), format!("queued {last}")));
+}
+
+/// The one it sent before is over then, also when the slot came in between.
+#[test]
+fn the_last_open_of_a_task_is_the_one_that_counts() {
+    let mut suite = Suite::new();
+    let [a, b, c] = ["a", "b", "c"].map(|name| suite.adds(name, &[]));
+    suite.opens(a, 5000);
+    let after_it = "cancelled  before it was sent to the page: the session sent another one after it";
+    let (first, second) = (suite.opens(b, 60), suite.opens(b, 60));
+    assert_eq!((suite.said(first), suite.said(second)), (after_it.into(), format!("queued {second}")));
+    // The slot is free, and `turn` has not given it away yet.
+    suite.ends(a, Outcome::Passed);
+    let third = suite.opens(b, 60);
+    assert_eq!((suite.said(second), suite.said(third)), (after_it.into(), format!("pending {third}")));
+    assert!(!suite.held.line.has(b) && suite.held.line.due().is_none());
+    assert!(suite.turn(0).is_empty());
+    let page = suite.held.swarm.page(b).unwrap();
+    assert_eq!(suite.held.tickets.waiting(page), 1);
+    suite.ends(b, Outcome::Passed);
+    suite.opens(c, 60);
+    assert!(suite.held.swarm.page(c).is_some());
+}
+
+/// Its run took too long for it to have a turn: that is no failure of its own.
+#[test]
+fn what_waits_when_the_time_of_its_run_ends_is_blocked() {
+    let mut suite = Suite::new();
+    let [a, b] = ["a", "b"].map(|name| suite.adds(name, &[]));
+    suite.opens(a, 5000);
+    let waits = suite.opens(b, 5000);
+    // `a` is over by then as well.
+    suite.held.now += Duration::from_secs(3600);
+    suite.turn(0);
+    let state = |suite: &Suite, session| suite.held.swarm.live(session).unwrap_err().to_string();
+    assert_eq!(state(&suite, a), "session closed: s_a has ended as timed-out (the 3600 s of its run are over)");
+    assert_eq!(state(&suite, b), "session blocked: s_b takes no commands, as the 3600 s of its run are over, and its turn had not come");
+    assert!(suite.said(waits).starts_with("cancelled  before it was sent to the page"));
 }
 
 /// Its shell was stopped, or its client is gone.

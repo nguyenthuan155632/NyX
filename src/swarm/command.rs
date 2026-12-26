@@ -147,7 +147,7 @@ impl<'a> Words<'a> {
     }
 
     /// The same for one that can be there several times.
-    fn options(&mut self, option: &str) -> Result<Vec<String>, String> {
+    pub(super) fn options(&mut self, option: &str) -> Result<Vec<String>, String> {
         let joined = format!("{option}=");
         let mut values = Vec::new();
         while let Some(at) = self.rest.iter().position(|w| w == option || w.starts_with(&joined)) {

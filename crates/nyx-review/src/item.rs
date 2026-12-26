@@ -8,6 +8,7 @@ use crate::anchor::{Anchor, Binding};
 use crate::attempt::{Attempt, AttemptId};
 use crate::finding::{Finding, Location};
 use crate::limits::{self, MAX_TITLE};
+use crate::proof::Check;
 use crate::reviewer::{By, FindingId};
 use crate::standing::{self, Standing, Status, Verification};
 
@@ -131,16 +132,21 @@ impl Item {
         if self.status() == Status::Resolved && self.standing.by != Some(By::Person) {
             self.stand_for_now(Standing { by: Some(by), ..Standing::default() });
         }
-        self.verification = Some(Verification { passed: false, by, note: Some(note), attempt: Some(attempt) });
+        self.verification = Some(Verification { passed: false, by, note: Some(note), attempt: Some(attempt), at: None });
+    }
+
+    /// Whether somebody takes it for gone: it was checked, or said to be
+    /// resolved.
+    pub(crate) fn is_taken_for_gone(&self) -> bool {
+        self.verification.as_ref().is_some_and(|v| v.passed) || self.status() == Status::Resolved
     }
 
     /// Whether the attempt that is said to have checked it is among
-    /// `attempts`, and found that.
-    pub(crate) fn check_proof<'a>(&self, attempts: impl IntoIterator<Item = &'a Attempt>) -> Result<(), String> {
+    /// `attempts`, and shows that: as it would have to be for the check to have
+    /// come to be ([`Check::bears`]).
+    pub(crate) fn check_proof<'a>(&'a self, attempts: impl IntoIterator<Item = &'a Attempt>) -> Result<(), String> {
         let Some((v, id)) = self.verification.as_ref().and_then(|v| Some((v, v.attempt.as_ref()?))) else { return Ok(()) };
-        let assertion = self.finding.id.split_once('.').map(|(_, assertion)| assertion).unwrap_or_default();
-        let found = attempts.into_iter().find(|a| a.is(id)).and_then(|a| a.verdict(assertion));
-        if found == Some(v.passed) { Ok(()) } else { Err(format!("{id} does not show what is said to be checked by it")) }
+        if Check::of(self, attempts).is_some_and(|check| check.bears(v)) { Ok(()) } else { Err(format!("{id} does not show what is said to be checked by it")) }
     }
 
     /// How many bytes its reviewer sent, with the text of its locations.
@@ -194,6 +200,9 @@ impl Item {
             }
         }
         standing::check_note(self.verification.as_ref().and_then(|v| v.note.as_deref()))?;
+        if self.verification.as_ref().is_some_and(|v| v.at.is_some() && (v.by != By::Person || v.attempt.is_some())) {
+            return Err("only a look of the person's own has a time".into());
+        }
         let mut again = Item { moved: Vec::new(), ..self.clone() };
         for m in &self.moved {
             again.rebind(m.location, m.to.clone())?;

@@ -129,23 +129,27 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 /// `text` with the secret of each handle in it replaced by `mark`: what it names
-/// can still be read, and used by nobody.
+/// can still be read, and used by nobody. A handle is one also with other letters
+/// right before or after it.
 pub fn hide(text: &str, mark: &str) -> String {
-    let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find(word) {
-        let end = rest[start..].find(|c| !word(c)).map_or(rest.len(), |n| start + n);
-        let (before, found) = (&rest[..start], &rest[start..end]);
-        out.push_str(before);
-        let handle = SessionHandle::parse(found).is_some() || RunHandle::parse(found).is_some();
-        match found.rsplit_once('-').filter(|_| handle) {
-            Some((name, _)) => out.extend([name, "-", mark]),
-            None => out.push_str(found),
+    let mut told = 0;
+    for (at, _) in text.match_indices('-') {
+        let end = at + 1 + 2 * BYTES;
+        if text.get(at + 1..end).is_some_and(|secret| Token::parse(secret).is_some()) && ends_with_a_name(&text[..at]) {
+            out.extend([&text[told..=at], mark]);
+            told = end;
         }
-        rest = &rest[end..];
     }
-    out + rest
+    out + &text[told..]
+}
+
+/// Whether the end of `text` is what a handle has before its secret.
+fn ends_with_a_name(text: &str) -> bool {
+    let number = text.trim_end_matches(|c: char| c.is_ascii_digit());
+    let run = number.len() < text.len() && number.ends_with("run_");
+    let mut starts = text.rmatch_indices("s_").map(|(at, start)| at + start.len()).take_while(|name| text.len() - name <= MAX_NAME);
+    run || starts.any(|name| valid_name(&text[name..]))
 }
 
 #[cfg(test)]
@@ -157,9 +161,24 @@ mod tests {
         let session = SessionHandle { name: "log-in".into(), token: token(7) }.told();
         let run = RunHandle { number: 3, token: token(8) }.told();
         assert_eq!(hide(&format!("ran nyx web --session {session} read, in ({run})."), "•••"), "ran nyx web --session s_log-in-••• read, in (run_3-•••).");
-        for plain in ["", "é", "nothing-here", "s_login", "run_7", "a5a5a5a5a5a5a5a5a5a5a507", "日本 s_ -"] {
+        for plain in ["", "é", "nothing-here", "s_login", "run_7", "a5a5a5a5a5a5a5a5a5a5a507", "日本 s_ -", "run_-a5a5a5a5a5a5a5a5a5a5a507", "x-a5a5a5a5a5a5a5a5a5a5a507", "s_a-a5a5a5a5a5a5a5a5a5a5a5é"] {
             assert_eq!(hide(plain, "•••"), plain);
         }
+    }
+
+    /// As a stripped colour or a missing space leaves them.
+    #[test]
+    fn a_handle_is_found_with_other_letters_at_its_ends() {
+        let session = SessionHandle { name: "log-in".into(), token: token(7) }.told();
+        let run = RunHandle { number: 12, token: token(8) }.told();
+        for (before, after) in [("[0m", ""), ("as_", ""), ("", "done"), ("", "00ff"), ("日本", "é"), ("x-", "-x"), ("s_", "_1"), ("nyx", "[0m")] {
+            assert_eq!(hide(&format!("{before}{session}{after}"), "•••"), format!("{before}s_log-in-•••{after}"));
+            assert_eq!(hide(&format!("{before}{run}{after}"), "•••"), format!("{before}run_12-•••{after}"));
+        }
+        assert_eq!(hide(&format!("{session}{run}{session}"), "•••"), "s_log-in-•••run_12-•••s_log-in-•••");
+        // The name of a task can look like a secret itself.
+        let odd = SessionHandle { name: "a-a5a5a5a5a5a5a5a5a5a5a507".into(), token: token(9) }.told();
+        assert!(!hide(&odd, "•••").contains("a509"), "{}", hide(&odd, "•••"));
     }
 
     fn token(last: u8) -> Token {

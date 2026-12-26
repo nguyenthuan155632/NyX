@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use super::command::Words;
+use super::command::{Words, wants_json};
 use super::handle::{MAX_NAME, valid_name};
 use super::record::{Drove, Kept, Outcome, Size, Took};
 use super::{Member, Refused, Reply, Session, SessionId, State, Swarm, scenario};
@@ -50,8 +50,10 @@ fn report(verb: &str, rest: &[String]) -> Result<(Report, bool), String> {
     let report = match verb {
         "step" => Report::Step(words.text("what was done, in quotes")?),
         "assert" => {
-            let expected = words.needs("--expected", "what is to be there")?;
-            let actual = words.needs("--actual", "what is there")?;
+            // Either may be empty here: what fails is taken all the same.
+            let mut given = |option: &str, what: &str| words.option(option)?.ok_or_else(|| format!("{of} needs {option} and {what}"));
+            let expected = given("--expected", "what is to be there")?;
+            let actual = given("--actual", "what is there")?;
             let holds = match (words.flag("--pass")?, words.flag("--fail")?) {
                 (true, true) => return Err("--pass and --fail do not go together".into()),
                 (true, _) => Some(true),
@@ -76,7 +78,43 @@ fn report(verb: &str, rest: &[String]) -> Result<(Report, bool), String> {
     Ok((report, json))
 }
 
+/// The answer to `args` when nothing was done, for `why`. Only what is said here
+/// can be JSON: a page answers in text.
+pub fn error(args: &[String], why: impl ToString) -> String {
+    let here = args.first().is_some_and(|word| word == "brief" || word == "report");
+    Reply::error(why).print(here && wants_json(args))
+}
+
+/// What `args` say of an assertion, whatever else is wrong with them: which one, by
+/// its name or by what was expected, and whether it holds. `None` when they are no
+/// report of one.
+fn unread(args: &[String]) -> Option<(Option<String>, Option<bool>)> {
+    let rest = args.strip_prefix(&["report".to_string()])?;
+    let mut words = Words::new("report", rest);
+    let mut text = |option: &str| words.options(option).ok().and_then(|mut all| all.pop()).filter(|text| !text.trim().is_empty());
+    let (expected, actual) = (text("--expected"), text("--actual"));
+    let mut said = |flag: &str| words.flag(flag) != Ok(false);
+    let verdict = match (said("--pass"), said("--fail")) {
+        (false, false) => expected.as_ref().zip(actual.as_ref()).filter(|(a, b)| a.trim() == b.trim()).map(|_| true),
+        (pass, fail) => (pass != fail).then_some(pass),
+    };
+    let asserts = words.text("a verb").is_ok_and(|verb| verb == "assert");
+    let name = words.text("a name").ok().filter(|name| asserts && valid_name(name));
+    (asserts || verdict == Some(false)).then(|| (name.or(expected.map(|text| text.trim().into())), verdict))
+}
+
 impl Swarm {
+    /// Nothing was done for `args`, which the helper of `session` sent, for `why`.
+    /// If they reported a failure, or perhaps one, that is not forgotten.
+    pub fn not_done(&mut self, session: SessionId, args: &[String], why: &str) {
+        if self.too_late(session).is_none()
+            && let Some((of, verdict)) = unread(args)
+            && let Some(session) = self.session_mut(session)
+        {
+            session.record.not_taken(of.as_deref(), verdict, why);
+        }
+    }
+
     /// Why the helper of `session` can report nothing more. What it says is late,
     /// or said twice, and changes nothing.
     pub fn too_late(&self, session: SessionId) -> Option<Reply> {
@@ -129,7 +167,7 @@ impl Swarm {
     }
 
     /// `session`, and how much text its run keeps.
-    fn with_kept(&mut self, session: SessionId) -> Option<(&mut Session, &mut Kept)> {
+    pub(super) fn with_kept(&mut self, session: SessionId) -> Option<(&mut Session, &mut Kept)> {
         self.changes += 1;
         let mut runs = self.runs.values_mut();
         runs.find_map(|run| run.tasks.iter_mut().flat_map(|t| &mut t.attempts).find(|s| s.id == session).map(|s| (s, &mut run.kept)))
@@ -203,12 +241,79 @@ mod tests {
             (&["report", "assert", "a", "--expected", "1", "--actual", "1", "--pass", "--fail"], "--pass and --fail do not go together"),
             (&["report", "evidence"], "report evidence takes --text TEXT"),
             (&["report", "evidence", "--shot", "--text", "a"], "report evidence takes --text TEXT"),
+            (&["report", "assert", "a", "--expected", "1", "--actual", "--fail"], "--actual needs a word"),
             (&["report", "finish", "--passed"], "report finish has no option \"--passed\""),
             (&["report", "finish", "--blocked"], "--blocked needs a word"),
             (&["brief", "all"], "brief has a word too many"),
         ] {
             let said = read(words).unwrap().unwrap_err();
             assert!(said.starts_with(why), "{words:?}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_text_can_be_empty_so_that_a_failure_is_taken() {
+        let found = |actual: &str, holds| Report::Assert { id: "a".into(), expected: "1".into(), actual: actual.into(), holds };
+        assert_eq!(read(&["report", "assert", "a", "--expected", "1", "--actual", "", "--fail"]), Some(Ok((found("", Some(false)), false))));
+        assert_eq!(read(&["report", "assert", "a", "--expected=1", "--actual=", "--pass"]), Some(Ok((found("", Some(true)), false))));
+    }
+
+    #[test]
+    fn a_report_that_went_wrong_still_says_whether_it_was_of_a_failure() {
+        let is = |words: &[&str]| unread(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        let of = |name: &str, verdict| Some((Some(name.to_string()), verdict));
+        for (words, said) in [
+            (&["report", "assert", "a", "--expected", "1", "--actual", "--fail"][..], of("a", Some(false))),
+            (&["report", "assert", "a", "--fail"], of("a", Some(false))),
+            (&["report", "assert", "a", "--actual=2", "--fail", "--fail", "--expected", "1", "--expected", "1"], of("a", Some(false))),
+            (&["report", "assert", "One order", "--expected", "1 order", "--actual", "2", "--fail"], of("1 order", Some(false))),
+            (&["report", "--fail", "assert", "a", "--now"], of("a", Some(false))),
+            (&["report", "finish", "--fail"], Some((None, Some(false)))),
+            (&["report", "assert", "a", "--expected", "1", "--actual", "2", "--now"], of("a", None)),
+            (&["report", "assert", "a", "--expected", "1", "--actual", "1", "--now"], of("a", Some(true))),
+            (&["report", "assert", "a", "--expected", "1", "--actual", "1", "--fail", "--now"], of("a", Some(false))),
+            (&["report", "assert", "a", "--pass"], of("a", Some(true))),
+            (&["report", "assert", "a", "--pass", "--fail"], of("a", None)),
+            (&["report", "assert", "a"], of("a", None)),
+            (&["report", "assert"], Some((None, None))),
+            // What a text says is no flag.
+            (&["report", "step", "it was no --fail"], None),
+            (&["report", "finish", "--passed"], None),
+            (&["report", "evidence", "--shot"], None),
+            (&["report"], None),
+            (&["brief", "--fail"], None),
+            (&["click", "e1", "--fail"], None),
+            (&[], None),
+        ] {
+            assert_eq!(is(words), said, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn what_a_page_did_not_do_is_an_error_in_json_and_stays_as_it_is_in_text() {
+        for (said, why) in [("error  the page has gone", "the page has gone"), ("cancelled  the task has ended", "cancelled  the task has ended")] {
+            let reply = Reply::not_done(said.into());
+            assert_eq!((reply.print(false), &reply.json), (said.to_string(), &serde_json::json!({ "ok": false, "error": why })));
+        }
+    }
+
+    #[test]
+    fn an_error_of_a_report_is_json_when_that_was_asked_for() {
+        let said = |words: &[&str]| error(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>(), Refused::UnknownSession);
+        let json = r#"{"error":"unknown session: none has this handle","ok":false}"#;
+        for (words, expected) in [
+            (&["brief", "--json"][..], json),
+            (&["report", "assert", "--json"], json),
+            (&["report", "--json", "nothing"], json),
+            (&["brief"], "error  unknown session: none has this handle"),
+            (&["type", "e4", "--json"], "error  unknown session: none has this handle"),
+        ] {
+            let told = said(words);
+            if expected == json {
+                assert_eq!(serde_json::from_str::<serde_json::Value>(&told).unwrap(), serde_json::from_str::<serde_json::Value>(json).unwrap(), "{words:?}");
+            } else {
+                assert_eq!(told, expected, "{words:?}");
+            }
         }
     }
 }

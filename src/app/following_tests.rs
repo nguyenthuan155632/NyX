@@ -136,6 +136,23 @@ fn a_mark_goes_only_for_what_was_just_read() {
     assert_eq!(f.take(|at| before.lost(at)), [1]);
 }
 
+/// The caret goes back only in the file it was in: another one can be open in
+/// the same editor by now, and its lines are others.
+#[test]
+fn a_place_is_gone_back_to_only_in_its_own_file() {
+    let mut pane = pane_showing("printf '$ '; exec cat", "$");
+    assert!(!Was::new(&pane).is_in(&pane), "no editor runs there");
+    (pane.editing, pane.edit_file, pane.edit_pos) = (true, Some("/work/a.ts".into()), Some((7, 3)));
+    let was = Was::new(&pane);
+    assert_eq!((was.pane, was.caret, was.preview, was.is_in(&pane)), (pane.id, Some((7, 3)), false, true));
+    pane.edit_file = Some("/work/b.ts".into());
+    assert!(!was.is_in(&pane));
+    pane.edit_file = Some("/work/a.ts".into());
+    assert!(was.is_in(&pane), "back again");
+    pane.editing = false;
+    assert!(!was.is_in(&pane), "it was closed");
+}
+
 /// The digest of a review's lines and that of an editor's are the same.
 #[test]
 fn the_editor_and_the_review_agree_on_what_lines_are_the_same() {

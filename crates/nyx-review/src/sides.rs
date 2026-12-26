@@ -45,8 +45,9 @@ enum At {
 pub(crate) struct Sides {
     old: At,
     new: At,
-    /// The branch that is compared, when another one is checked out: then the
-    /// files as they are are not those of the review.
+    /// The branch that is compared, also that of a pull request, when another
+    /// one is checked out: then the files as they are are not those of the
+    /// review.
     pub away: Option<String>,
 }
 
@@ -103,6 +104,12 @@ fn followed(repo: &Repo, name: &str, commit: &str, branch: Option<&str>) -> Resu
     Ok(if same { known.into() } else { full })
 }
 
+/// Whether the commit that is checked out is `commit`, or comes after it.
+pub(crate) fn has(repo: &Repo, commit: &str) -> bool {
+    let Ok((Some(head), commit)) = repo.head_commit().and_then(|head| Ok((head, repo.resolve(commit)?))) else { return false };
+    head == commit || repo.merge_base(&head, &commit).is_ok_and(|base| base == Some(commit))
+}
+
 /// The commit the diff of pull request `number` starts from. Nothing is
 /// fetched for it: a commit that is not here is named, and how to get it.
 fn pull_base(repo: &Repo, number: u32, ends: &PrEnds) -> Result<String, String> {
@@ -138,7 +145,8 @@ impl Sides {
     /// As they are now. A branch is the one the review began on, whatever is
     /// checked out; when it is gone, it is what it was when the review began,
     /// and so is a base whose name is gone. A pull request is what `pull` says
-    /// it is by now, or without it what it was.
+    /// it is by now, or without it what it was. It is checked out when its
+    /// branch is, or its last commit, whatever the branch is called here.
     pub fn now(repo: &Repo, comparison: &Comparison, at: &Snapshot, pull: Option<&PrEnds>) -> Result<Sides, String> {
         let head = || repo.head_commit().map_err(text);
         match comparison {
@@ -158,13 +166,18 @@ impl Sides {
                 let from = from.ok_or_else(|| format!("there is no {base} any more"))?;
                 Ok(Sides { away, ..Sides::of(At::Commit(from), At::Commit(head)) })
             }
-            Comparison::PullRequest { number } => match pull {
-                Some(ends) if at.head.as_ref() != Some(&ends.head_sha) || at.base.as_ref() != Some(&ends.base_sha) => {
-                    let from = pull_base(repo, u32::try_from(*number).unwrap_or(0), ends)?;
-                    Ok(Sides::of(At::Commit(from), At::Commit(ends.head_sha.clone())))
-                }
-                _ => Sides::then(comparison, at),
-            },
+            Comparison::PullRequest { number } => {
+                let (sides, branch, commit) = match pull {
+                    Some(ends) if at.head.as_ref() != Some(&ends.head_sha) || at.base.as_ref() != Some(&ends.base_sha) => {
+                        let from = pull_base(repo, u32::try_from(*number).unwrap_or(0), ends)?;
+                        (Sides::of(At::Commit(from), At::Commit(ends.head_sha.clone())), Some(&ends.head), Some(&ends.head_sha))
+                    }
+                    _ => (Sides::then(comparison, at)?, at.branch.as_ref(), at.head.as_ref()),
+                };
+                let here = (branch.is_some() && repo.head_branch().map_err(text)?.as_ref() == branch) || commit.is_some_and(|sha| has(repo, sha));
+                let away = (!here).then(|| branch.cloned().unwrap_or_else(|| format!("#{number}")));
+                Ok(Sides { away, ..sides })
+            }
         }
     }
 

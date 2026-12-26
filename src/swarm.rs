@@ -26,7 +26,7 @@ mod scenario;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::time::{Instant, SystemTime};
 
@@ -54,7 +54,7 @@ pub const MOST_AT_ONCE: usize = 8;
 /// Most pages of a run that stay to be looked at once their task has failed.
 pub const MOST_LEFT: usize = 4;
 /// Closed runs that are still known, for their results, and so that a handle of
-/// one is told what became of it. The oldest are forgotten first.
+/// one is told what became of it. Those that closed first are forgotten first.
 const REMEMBERED: usize = 32;
 
 /// A run, by its number, which no other run of this NyX gets.
@@ -103,6 +103,8 @@ pub struct Swarm {
     last_run: u64,
     last_session: u64,
     runs: BTreeMap<RunId, Run>,
+    /// Those that are closed, in the order they closed in.
+    closed: VecDeque<RunId>,
     /// Counts what may have changed something (see `changes`).
     changes: u64,
 }
@@ -268,8 +270,13 @@ impl Swarm {
         if let Some(circle) = scenario::circle(name, &scenario.after, others) {
             return Err(format!("these tasks would wait for each other for ever: {circle}"));
         }
-        let texts = record::shown(&scenario.data).flat_map(|(key, value)| [key, value]).chain(scenario.asserts.iter().map(|(_, text)| text.as_str()));
-        r.kept.takes(&texts.collect::<Vec<_>>(), false)?;
+        // All that each of its results repeats.
+        let mut texts = vec![name];
+        texts.extend(r.plan.suite.as_deref().into_iter().chain(scenario.build.as_deref().or(r.plan.build.as_deref())));
+        texts.extend(record::shown(&scenario.data).flat_map(|(key, value)| [key, value]));
+        texts.extend(scenario.asserts.iter().flat_map(|(id, text)| [id.as_str(), text]));
+        texts.extend(scenario.after.iter().map(String::as_str));
+        r.kept.takes(&texts, false)?;
         let token = Token::fresh()?;
         self.last_session += 1;
         r.made += 1;
@@ -426,9 +433,10 @@ impl Swarm {
     }
 
     fn forget_old(&mut self) {
-        let closed: Vec<RunId> = self.runs.iter().filter(|(_, r)| !r.open).map(|(&id, _)| id).collect();
-        for id in &closed[..closed.len().saturating_sub(REMEMBERED)] {
-            self.runs.remove(id);
+        while self.closed.len() > REMEMBERED
+            && let Some(oldest) = self.closed.pop_front()
+        {
+            self.runs.remove(&oldest);
         }
     }
 }

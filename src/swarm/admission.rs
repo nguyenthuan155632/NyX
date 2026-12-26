@@ -230,17 +230,19 @@ impl Swarm {
         self.find(session).map_or(TASK_TIME, |(_, run, task, at)| task.attempts[at].scenario.time.unwrap_or(TASK_TIME).min(run.plan.time))
     }
 
-    /// The attempts whose time is over, and why. They are to end as `TimedOut`.
-    pub fn overdue(&self, now: Instant) -> Vec<(SessionId, String)> {
+    /// The attempts whose time is over, as what they are to end, and why. One that
+    /// had no slot yet did not take too long: it is `Blocked`.
+    pub fn overdue(&self, now: Instant) -> Vec<(SessionId, Outcome, String)> {
         let mut late = Vec::new();
         for run in self.runs.values().filter(|r| r.open) {
             let over = now >= run.began + run.plan.time;
             for (_, session) in run.last() {
                 let time = self.time_of(session.id);
+                let of_run = || format!("the {} s of its run are over", run.plan.time.as_secs());
                 match session.state {
-                    State::Over(_) => {}
-                    _ if over => late.push((session.id, format!("the {} s of its run are over", run.plan.time.as_secs()))),
-                    State::Running(since) if now >= since + time => late.push((session.id, format!("its {} s are over", time.as_secs()))),
+                    State::Waiting { .. } if over => late.push((session.id, Outcome::Blocked, format!("{}, and its turn had not come", of_run()))),
+                    State::Running(_) if over => late.push((session.id, Outcome::TimedOut, of_run())),
+                    State::Running(since) if now >= since + time => late.push((session.id, Outcome::TimedOut, format!("its {} s are over", time.as_secs()))),
                     _ => {}
                 }
             }

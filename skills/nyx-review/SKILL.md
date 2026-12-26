@@ -1,6 +1,6 @@
 ---
 name: nyx-review
-description: Show the findings of a code review in NyX's Git panel with the `nyx review` command - publish each one as you find it, tied to its lines, let several reviewers add to one review, and say what became of it after a repair. Use when running inside NyX (the NYX_PANE environment variable is set) and the person asks for a review - of a branch, the working tree, a commit or a pull request - "what needs improvement", or to repair findings of such a review, instead of only writing the findings in the terminal.
+description: Show the findings of a code review in NyX's Git panel with the `nyx review` command - publish each one as you find it, tied to its lines, let several reviewers add to one review, and say what became of it after a repair. Use when running inside NyX (the NYX_PANE environment variable is set) and the person asks for a review - of a branch, the working tree, a commit or a pull request - "what needs improvement", or to repair findings of such a review, instead of only writing the findings in the terminal. Use it also when browser tests of `nyx web swarm` failed and the failures are to be followed until they are repaired: `nyx review import --from swarm` makes a finding of each, and `verify --build` says whether a repair holds.
 ---
 
 # Reviewing code in NyX
@@ -123,6 +123,10 @@ called `TASK.ASSERTION`, and is of a page, not of a line:
 - Check a repair with `nyx review verify r_1 checkout.single-order --build BUILD`, after the
   scenario was tried again on that build and its results were imported again. It goes by the
   attempts. Status 4 means that they do not show it: say that, and do not verify by word.
+  Give each repair a build name of its own: one that failed under a name proves nothing by
+  holding under it later.
+- An attempt can fail without a finding, when NyX did not take the report of what failed. The
+  import says so: read why, and have the scenario tried again. It is no pass.
 - `nyx review report r_1` says what passed, failed, never ran and is repaired. Finish the review
   after that, not before: a finished one takes no more attempts.
 

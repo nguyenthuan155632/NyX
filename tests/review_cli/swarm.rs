@@ -92,7 +92,8 @@ fn a_failure_goes_from_a_run_to_a_repair_that_was_seen_to_hold() {
     assert!(w.says(&["report", "r_1"], "").ends_with("still to look at: search"));
     // What failed first is as it was.
     let review = Arc::clone(&w.reviews()[0]);
-    assert!(review.items[0].finding.evidence.contains("found order_count = 2") && review.attempts[2].outcome == nyx_review::Outcome::Failed);
+    let first = review.tried().into_iter().find(|a| a.task == "checkout").unwrap();
+    assert!(review.items[0].finding.evidence.contains("found order_count = 2") && (first.attempt, first.outcome) == (1, nyx_review::Outcome::Failed));
 
     // In a file, and from there in a NyX that never ran it.
     let file = w.top.join("review.json");
@@ -165,6 +166,93 @@ fn a_repair_that_does_not_hold_and_one_that_was_not_served_are_told() {
     // An attempt never changes.
     let (status, why) = refused(&w.run(&["import", "--from", "swarm", "-"], &third("shop-3", false)));
     assert!(status == 4 && why.contains("already, and it was another: an attempt never changes"), "{why}");
+}
+
+/// `SECOND` with other attempts at checkout in the place of its second one:
+/// their number, their build, and whether it holds.
+fn tried(attempts: &[(u32, &str, bool)]) -> String {
+    let mut all: Vec<Value> = serde_json::from_str(SECOND).unwrap();
+    let one = all.remove(3);
+    all.extend(attempts.iter().map(|&(n, build, holds)| {
+        let mut a = one.clone();
+        (a["attempt"], a["build"], a["served"], a["started_ms"], a["ended_ms"]) = (n.into(), build.into(), build.into(), (600_000 * n).into(), (600_000 * n + 5000).into());
+        if !holds {
+            (a["outcome"], a["assertions"][0]["passed"], a["assertions"][0]["actual"]) = ("failed".into(), false.into(), "order_count = 2".into());
+        }
+        a
+    }));
+    Value::from(all).to_string()
+}
+
+/// A repair that did not work and the one that did come in one file.
+#[test]
+fn several_attempts_at_once_are_taken_as_the_last_one_has_it() {
+    let _spawning = nyx_pty::spawn_lock();
+    let w = world("swarm-several");
+    import(&w, FIRST);
+    w.says(&["status", "r_1", ID, "resolved"], "");
+    assert_eq!(import(&w, &tried(&[(2, "shop-2", false), (3, "shop  3 ", true)])).1, "nyx review: 6 attempts, 2 of them new; 0 new findings");
+    // The name of the build as it was given, and not as it is kept.
+    assert_eq!(w.says(&["verify", "r_1", ID, "--build", " shop  3"], ""), format!("{ID} is resolved, verified"));
+    let (status, why) = refused(&w.run(&["verify", "r_1", ID, "--build", "shop-2"], ""));
+    assert!(status == 4 && why.contains("it failed on shop-2, in attempt 2 at checkout in ") && why.ends_with("and that is older than what says that it is gone"), "{status}: {why}");
+}
+
+/// NyX did not take the report of a failure: that is told, and neither a pass
+/// nor the proof of a repair.
+#[test]
+fn a_failure_that_was_not_taken_is_told_and_proves_nothing() {
+    let _spawning = nyx_pty::spawn_lock();
+    let w = world("swarm-lost");
+    let why = "single-order: a report that it failed was not taken: no more go";
+    let lost = |results: &str, at: usize| {
+        let mut all: Vec<Value> = serde_json::from_str(results).unwrap();
+        (all[at]["outcome"], all[at]["why"], all[at]["assertions"][0]["passed"]) = ("failed".into(), why.into(), true.into());
+        Value::from(all).to_string()
+    };
+    let told = format!("nyx review: 1 attempt failed and made no finding, as the report of what failed was not taken; look at it and try it again: checkout ({why})");
+    assert_eq!(import(&w, &lost(FIRST, 2)), ("r_1".into(), format!("nyx review: 4 attempts, 4 of them new; 0 new findings\n{told}")));
+    assert_eq!(import(&w, &lost(FIRST, 2)).1, "nyx review: 4 attempts, 0 of them new; 0 new findings");
+    assert!(w.says(&["report", "r_1"], "").ends_with("still to look at: checkout, search"));
+    w.says(&["finish", "r_1"], "");
+
+    assert_eq!(import(&w, FIRST).0, "r_2");
+    assert_eq!(import(&w, &lost(SECOND, 3)).1, format!("nyx review: 5 attempts, 1 of them new; 0 new findings\n{told}"));
+    let (status, said) = refused(&w.run(&["verify", "r_2", ID, "--build", "shop-2"], ""));
+    assert!(status == 4 && said.ends_with(&format!("and that proves nothing, as the attempt ended as failed: {why}")), "{status}: {said}");
+}
+
+/// It is said how a finding stands that fails again, and that is not always
+/// open: what the person said stays.
+#[test]
+fn what_failed_again_is_said_to_be_as_it_is() {
+    let _spawning = nyx_pty::spawn_lock();
+    let w = world("swarm-again");
+    let (id, it) = (nyx_review::ReviewId::parse("r_1").unwrap(), [FindingId::new(0, ID)]);
+    let say = |status, to: Option<&str>| drop(w.service.lock().unwrap().say(&id, &it, status, to.map(Into::into)).unwrap());
+    let last = |n, build| import(&w, &tried(&[(n, build, false)])).1.lines().nth(1).unwrap_or_default().to_string();
+    import(&w, FIRST);
+    say(Status::Resolved, None);
+    assert_eq!(last(2, "shop-2"), format!("nyx review: failed again, and still said to be resolved, which only the person takes back: {ID}"));
+    say(Status::Assigned, Some("Kim"));
+    w.says(&["status", "r_1", ID, "resolved"], "");
+    assert_eq!(last(3, "shop-3"), format!("nyx review: failed again, and assigned, as before: {ID}"));
+    say(Status::Open, None);
+    w.says(&["status", "r_1", ID, "resolved"], "");
+    assert_eq!(last(4, "shop-4"), format!("nyx review: failed again, and open again: {ID}"));
+}
+
+#[test]
+fn a_cause_that_is_a_part_of_another_is_one_of_its_own() {
+    let _spawning = nyx_pty::spawn_lock();
+    let w = world("swarm-cause");
+    import(&w, FIRST);
+    let locate = |cause: &str| w.says(&["locate", "r_1", ID, &handler(), "--cause", cause], "");
+    for (cause, word) in [("nothing stops a second click", "updated"), ("nothing stops a second", "updated"), ("nothing stops a second click", "unchanged"), ("nothing stops a second", "unchanged")] {
+        assert_eq!(locate(cause), format!("{word} {ID}"), "{cause}");
+    }
+    let said = w.reviews()[0].items[0].finding.suggestion.clone().unwrap();
+    assert_eq!(said, "Suspected cause, which nobody has proved: nothing stops a second click\n\nSuspected cause, which nobody has proved: nothing stops a second");
 }
 
 #[test]
