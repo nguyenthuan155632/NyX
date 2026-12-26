@@ -216,6 +216,7 @@ impl App {
                     git.set_mono(mono);
                     git.set_ui_advance(ui_advance);
                     git.set_ui_advances(ui_advances.clone());
+                    git.show_reviews(&self.reviews.reviews(), None);
                     gitpanel::Watched::new(git)
                 },
                 sidebar: sidebar::Sidebar::new({
@@ -281,7 +282,7 @@ impl App {
         let editor = if kind == Some(preview::Kind::Image) { startup::Editor::View } else { startup::editor(&self.config) };
         let show = kind == Some(preview::Kind::Image)
             || kind.is_some() && at.is_none() && (preview || self.config.preview.open == config::PreviewOpen::Preview);
-        self.add_tab_at(wid, root, Some((file, editor)), at)?;
+        self.add_tab_at(wid, root, Some((file, editor)), at.map(startup::At::from))?;
         if show && let Some(id) = self.focused_pane(wid) {
             self.start_preview(id);
         }
@@ -295,7 +296,7 @@ impl App {
         wid: WindowId,
         cwd: Option<PathBuf>,
         edit: Option<(&str, startup::Editor)>,
-        at: Option<(usize, Option<usize>)>,
+        at: Option<startup::At>,
     ) -> Result<(), Box<dyn Error>> {
         let before = self.focused_pane(wid);
         let Some(win) = self.windows.get(&wid) else {
@@ -396,7 +397,7 @@ impl App {
         rect: Rect,
         cwd: Option<PathBuf>,
         edit: Option<(&str, startup::Editor)>,
-        at: Option<(usize, Option<usize>)>,
+        at: Option<startup::At>,
     ) -> Result<Pane, Box<dyn Error>> {
         let grid = grid_of(metrics, rect);
         let editor = edit.filter(|_| cwd.is_some()).map(|(_, editor)| editor);

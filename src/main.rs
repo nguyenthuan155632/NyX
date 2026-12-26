@@ -31,6 +31,7 @@ mod preview;
 mod previewing;
 mod recent;
 mod render;
+mod review;
 mod scene;
 mod search;
 mod session;
@@ -143,6 +144,8 @@ enum UserEvent {
     /// `nyx web` was run in one of this app's panes: send the reply back.
     /// `.2`: when it was asked (see `instance::too_late`).
     Web(instance::Web, mpsc::SyncSender<instance::Answer>, Instant),
+    /// `nyx review` was run in one of this app's panes, in the same way.
+    Review(Box<nyx_review::wire::Message>, mpsc::SyncSender<instance::Answer>, Instant),
     /// `nyx pilot` was run in one of this app's panes: the same.
     Pilot(instance::pilot::Ask, mpsc::SyncSender<instance::Answer>, Instant),
     /// What was picked for question `.1` of the draft in this window.
@@ -382,6 +385,8 @@ struct ChromeKey {
     /// The Git panel, while it shows (`git_key`): its view is built only
     /// when the layout is.
     git: Option<GitKey>,
+    /// The findings of the reviews of its repository, when it has any.
+    review: Option<usize>,
     hover: Hit,
     tab_scroll: usize,
     reveal_active: bool,
@@ -577,6 +582,10 @@ struct App {
     browsing: browsing::Shared,
     /// The commands of `nyx web` and the replies to them.
     tickets: webpanes::Tickets,
+    /// What agents found while they reviewed (see `app::reviews`).
+    reviews: nyx_review::Service,
+    /// The findings of them that were followed into an editor.
+    following: app::following::Following,
     /// What is remembered of web pages between runs.
     stores: webstores::WebStores,
     /// The downloads of all pages.
@@ -689,13 +698,14 @@ fn main() {
         Ok(cli::Cli::Segment { key, text }) => {
             std::process::exit(cli::segment(&key, &text, |name| std::env::var_os(name)))
         }
-        Ok(cli::Cli::Edit { path, line, col, wrap }) => std::process::exit(cli::edit(path, line, col, wrap)),
+        Ok(cli::Cli::Edit { path, line, col, wrap, reviewed }) => std::process::exit(cli::edit(path, line, col, wrap, reviewed)),
         Ok(cli::Cli::Preview(file)) => std::process::exit(cli::preview(&file)),
         Ok(cli::Cli::View(file)) => std::process::exit(cli::view(file)),
         Ok(cli::Cli::WebPane) => std::process::exit(cli::web_pane()),
         Ok(cli::Cli::Tabs) => std::process::exit(cli::tabs(None)),
         Ok(cli::Cli::SelectTab(select)) => std::process::exit(cli::tabs(Some(select))),
         Ok(cli::Cli::Web { words, timeout }) => std::process::exit(cli::web(words, timeout, |name| std::env::var_os(name))),
+        Ok(cli::Cli::Review(command)) => std::process::exit(review::run(command, |name| std::env::var_os(name))),
         Ok(cli::Cli::Pilot(order)) => std::process::exit(cli::pilot::run(&order, |name| std::env::var_os(name))),
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
             Ok(env) => setup::run(&args, &env, &mut std::io::stdout()),
@@ -814,6 +824,8 @@ fn main() {
         browsers: HashMap::new(),
         browsing,
         tickets: Default::default(),
+        reviews: Default::default(),
+        following: Default::default(),
         stores: stores.join().unwrap_or_default(),
         downloads: Default::default(),
         ads_asked: false,
@@ -863,6 +875,12 @@ fn main() {
                             let (reply, answer) = mpsc::sync_channel(1);
                             let asked = web.timing.asked(Instant::now(), instance::uptime());
                             (UserEvent::Web(web, reply, asked), Some(answer))
+                        }
+                        instance::Request::Review(message) if message.pane.pid != pid => return Ok(String::new()),
+                        instance::Request::Review(message) => {
+                            let (reply, answer) = mpsc::sync_channel(1);
+                            let asked = instance::asked(message.sent, Instant::now(), instance::uptime());
+                            (UserEvent::Review(message, reply, asked), Some(answer))
                         }
                         instance::Request::Pilot(ask) => {
                             let (reply, answer) = mpsc::sync_channel(1);

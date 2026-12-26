@@ -1,8 +1,9 @@
 //! The Git panel (⇧⌘G): a panel docked on the right of the window, under
 //! the title bar and above the status bar, for the repository of the
 //! focused pane. A rail on its left picks the section (Overview, Pull
-//! requests, Commits, Branches); the rest shows that section's list, or an
-//! item opened from it, one at a time (↩ pushes, Esc goes back).
+//! requests, Commits, Branches, Review); the rest shows that section's
+//! list, or an item opened from it, one at a time (↩ pushes, Esc goes
+//! back).
 //!
 //! This module holds the panel's state and decides where every key goes;
 //! `ui::git` draws it from the `GitView` made here. What a section shows
@@ -19,6 +20,7 @@
 //! with files changed, after anything the panel did, and on `r`. Nothing
 //! runs while it is hidden.
 
+mod arrivals;
 pub mod branches;
 #[cfg(test)]
 mod click_tests;
@@ -28,6 +30,7 @@ pub mod commits;
 pub mod create;
 pub mod dialog;
 pub mod diffpane;
+pub mod findings;
 pub mod github;
 mod input;
 pub mod list;
@@ -46,6 +49,7 @@ pub mod review;
 pub mod rich;
 pub mod screen;
 pub mod shared;
+mod spots;
 pub mod textarea;
 pub mod touch;
 pub mod worker;
@@ -61,6 +65,7 @@ use input::Input;
 pub use layout::*;
 pub use list::{ListState, Page, ROW_GAP, Stack, tops};
 pub use screen::{BANNER, Command, Ctx, Repo, Reply, Screen};
+pub use spots::Spot;
 use shared::{Loaded, Shared};
 use worker::{Done, Hub, Job, To};
 
@@ -82,10 +87,12 @@ pub enum Section {
     PullRequests,
     Commits,
     Branches,
+    /// What agents found (`nyx review`).
+    Review,
 }
 
 impl Section {
-    pub const ALL: [Section; 4] = [Section::Overview, Section::PullRequests, Section::Commits, Section::Branches];
+    pub const ALL: [Section; 5] = [Section::Overview, Section::PullRequests, Section::Commits, Section::Branches, Section::Review];
 
     pub fn index(self) -> usize {
         self as usize
@@ -98,6 +105,7 @@ impl Section {
             Section::PullRequests => "p",
             Section::Commits => "c",
             Section::Branches => "b",
+            Section::Review => "r",
         }
     }
 
@@ -111,6 +119,7 @@ impl Section {
             Section::PullRequests => "Pull requests",
             Section::Commits => "Commits",
             Section::Branches => "Branches",
+            Section::Review => "Review",
         }
     }
 
@@ -120,6 +129,7 @@ impl Section {
             Section::PullRequests => Icon::PullRequest,
             Section::Commits => Icon::Commit,
             Section::Branches => Icon::Branch,
+            Section::Review => Icon::Search,
         }
     }
 }
@@ -176,6 +186,8 @@ pub enum Outcome {
     /// Type this at the focused pane's prompt without running it; the
     /// keys go back to the panes.
     TypeAtPrompt(String),
+    /// Do this about a review of an agent's (`app::following`).
+    Review(findings::Ask),
 }
 
 /// What the screens are given besides their own state.
@@ -193,6 +205,12 @@ struct Env {
     /// The pointer's distance from the panel's right edge while the wheel
     /// turns.
     wheel: Option<f32>,
+    /// The reviews of the repository, the newest first (`arrivals`).
+    reviews: Vec<Arc<nyx_review::Review>>,
+    /// The screen called shows: the panel is open, on its section.
+    here: bool,
+    /// What the editors said of findings (`spots`).
+    in_editor: Vec<findings::InEditor>,
 }
 
 /// The `Ctx` of a screen call, from the panel's parts.
@@ -212,6 +230,9 @@ fn ctx<'a>(env: &'a Env, filter: &'a str, narrow: bool, list: &ListState, size: 
         github: &env.github,
         shift: env.shift,
         wheel: env.wheel,
+        reviews: &env.reviews,
+        here: env.here,
+        in_editor: &env.in_editor,
     }
 }
 
@@ -256,9 +277,9 @@ pub struct Panel {
     /// The panel has the keys, not the panes.
     pub focused: bool,
     section: Section,
-    stacks: [Stack; 4],
+    stacks: [Stack; 5],
     screens: Vec<Box<dyn Screen>>,
-    filters: [Input; 4],
+    filters: [Input; 5],
     /// The filter of the page shown when the page has its own
     /// (`Screen::own_filter`); emptied when another page shows.
     page_filter: Input,
@@ -277,6 +298,9 @@ pub struct Panel {
     /// it confirms nothing.
     repeating: bool,
     env: Env,
+    /// The reviews of every repository, as the app has them.
+    reviews: nyx_review::Reviews,
+    near: arrivals::Near,
     hub: Hub,
     /// When the header's "fetched … ago" next says something else.
     tick_at: Option<Instant>,
@@ -306,6 +330,9 @@ pub struct Panel {
     /// the rest; it goes at the next key or click, or after `NOTICE_FOR`.
     notice: Option<(String, String)>,
     notice_until: Option<Instant>,
+    /// Nothing the person did brought the notice (`mention`): Esc is not for
+    /// it, but does what it would without.
+    notice_mild: bool,
     /// The status kept on disk was asked for, in this repository.
     status_kept: bool,
     /// The status last saved to disk, so an unchanged one is not written
@@ -353,6 +380,7 @@ impl Panel {
                 Section::Branches => Box::new(branches::Branches::default()) as Box<dyn Screen>,
                 Section::Commits => Box::new(commits::Commits::default()) as Box<dyn Screen>,
                 Section::PullRequests => Box::new(pulls::Pulls::default()) as Box<dyn Screen>,
+                Section::Review => Box::new(findings::Findings::default()) as Box<dyn Screen>,
             })
             .collect();
         Panel {
@@ -371,7 +399,9 @@ impl Panel {
             dialog: None,
             dialog_section: Section::Overview,
             repeating: false,
-            env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default(), shift: false, wheel: None },
+            env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default(), shift: false, wheel: None, reviews: Vec::new(), here: false, in_editor: Vec::new() },
+            reviews: nyx_review::Reviews::default(),
+            near: arrivals::Near::default(),
             hub,
             tick_at: None,
             #[cfg(test)]
@@ -387,6 +417,7 @@ impl Panel {
             changed: false,
             notice: None,
             notice_until: None,
+            notice_mild: false,
             status_kept: false,
             status_saved: None,
         }
@@ -533,6 +564,23 @@ impl Panel {
     pub fn notify(&mut self, strong: &str, text: &str) {
         self.notice = Some((strong.into(), text.into()));
         self.notice_until = Some(Instant::now() + NOTICE_FOR);
+        self.notice_mild = false;
+    }
+
+    /// The same of something that came by itself, which the person may not
+    /// even look at: not over a notice that is being read, and no key is
+    /// needed to put it away.
+    pub(super) fn mention(&mut self, strong: &str, text: &str) {
+        if !self.notice_shown() {
+            self.notify(strong, text);
+            self.notice_mild = true;
+        }
+    }
+
+    fn drop_notice(&mut self) {
+        self.notice = None;
+        self.notice_until = None;
+        self.notice_mild = false;
     }
 
     /// A notice shows over the page: the panel's own or the screen's.
@@ -542,8 +590,7 @@ impl Panel {
 
     /// A key or a click: the notices of the panel and of the screen shown go.
     fn dismiss(&mut self) {
-        self.notice = None;
-        self.notice_until = None;
+        self.drop_notice();
         let i = self.section.index();
         self.screens[i].dismiss();
     }
@@ -636,6 +683,18 @@ impl Watched {
             self.panel.follow(dir, branch);
             self.rev = self.rev.wrapping_add(1);
         }
+    }
+
+    /// `Panel::show_reviews`: a change when they are of this repository.
+    pub fn show_reviews(&mut self, all: &nyx_review::Reviews, change: Option<&nyx_review::Change>) {
+        let any = self.panel.show_reviews(all, change);
+        self.touch_if(any);
+    }
+
+    /// `Panel::show_in_editor`: a change when it is anything else.
+    pub fn show_in_editor(&mut self, all: &[findings::InEditor]) {
+        let any = self.panel.show_in_editor(all);
+        self.touch_if(any);
     }
 
     /// `Panel::poll`: a change when answers came.

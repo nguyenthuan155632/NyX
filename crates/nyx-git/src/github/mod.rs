@@ -30,6 +30,7 @@
 mod actions;
 mod cache;
 mod detail;
+mod ends;
 mod errors;
 mod files;
 mod list;
@@ -55,6 +56,7 @@ pub use detail::{
     ActionsRun, AutoMerge, Check, CommentMeta, Label, MergeBox, MergeMessage, MergeMethodOption, MergeState, Mergeable, PrComment, PrCommit, PullRequestDetail, Reaction,
     ReactionContent, Review, ReviewState, ReviewThread, Reviewer, TabCounts, ThreadComment, TimelineItem, merge_box,
 };
+pub use ends::PrEnds;
 pub use files::{FileViewed, PrFile, PrFiles, split_path};
 pub use list::{
     Attention, AttentionReason, BranchPr, CheckState, ChecksSummary, Person, PrCounts, PrFilter, PrPage, PrSort, PrState, PullRequest, ReviewSummary, Watch, attention, filter_prs,

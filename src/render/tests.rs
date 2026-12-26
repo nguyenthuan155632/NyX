@@ -3,6 +3,7 @@ use super::*;
 use crate::scene::Rect;
 use crate::terminal::{PaneTerm, SharedTerm};
 
+mod pictures;
 mod pilot;
 mod text;
 
@@ -595,6 +596,7 @@ fn pictures_of_the_menu() {
             reveal_active: true,
             recent: Default::default(),
             web: Some(true),
+            review: None,
             popup: None,
             tip: None,
             pilot: None,

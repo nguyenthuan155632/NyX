@@ -1262,7 +1262,9 @@ pub(in crate::ui) fn dialog(ui: &mut Ui, out: &mut Vec<Prim>, panel: Rect, d: &D
     let x = r.x + 16.0 * s;
     let inner = w - 32.0 * s;
     let mut y = r.y + 16.0 * s;
-    icon(out, Icon::Warning, x, y, 18.0 * s, DANGER);
+    // A question for a name warns of nothing.
+    let (sign, color) = if d.field.as_ref().is_some_and(|f| f.rows == 1) { (Icon::Pencil, TEXT_2) } else { (Icon::Warning, DANGER) };
+    icon(out, sign, x, y, 18.0 * s, color);
     let lines = title.len().max(1) as f32;
     draw_flow(out, title, x + 28.0 * s, y + 9.5 * s, 14.0 * s, 19.0 * s, false);
     y += (lines * 19.0 * s).max(18.0 * s);

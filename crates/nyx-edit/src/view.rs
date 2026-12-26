@@ -30,6 +30,10 @@ const YELLOW: Rgb = rgb(0xF0C674);
 const NUMBER: Rgb = rgb(0x5E6475);
 /// Find matches other than the current one.
 const MATCH: Rgb = rgb(0x4A3F22);
+/// Lines a review is about: their rows, and the bar left of their numbers,
+/// as the Git panel marks them in a diff.
+const MARKED: Rgb = rgb(0x322E26);
+const MARK_BAR: &str = "▎";
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 struct Pen {
@@ -556,6 +560,8 @@ struct Line {
     selected: std::ops::Range<usize>,
     newline_selected: bool,
     matches: Vec<std::ops::Range<usize>>,
+    /// One of the lines a review is about.
+    marked: bool,
 }
 
 impl Line {
@@ -605,7 +611,8 @@ impl Line {
             }
             _ => Vec::new(),
         };
-        Line { line, len, text, base, base_col, layout, spans, selected, newline_selected, matches }
+        let marked = ed.marked().is_some_and(|lines| lines.contains(&line));
+        Line { line, len, text, base, base_col, layout, spans, selected, newline_selected, matches, marked }
     }
 }
 
@@ -653,14 +660,20 @@ fn text_row(ed: &Editor, l: &Line, r: usize) -> String {
     if ed.width <= gutter {
         return row.finish(None);
     }
+    // What is behind the text of the row.
+    let ground = l.marked.then_some(MARKED);
+    let blank = Pen { bg: ground, ..Pen::default() };
+    let bar = |row: &mut Row| if l.marked { row.put(Pen { bg: ground, ..Pen::fg(YELLOW) }, MARK_BAR, 1) } else { row.spaces(blank, 1) };
     if r == 0 {
         let current = l.line == ed.cursor_line();
         let number = format!("{:>w$}", l.line + 1, w = gutter - 3);
-        row.spaces(Pen::default(), 1);
-        row.put(Pen::fg(if current { BAR_TEXT } else { NUMBER }), &number, number.len());
-        row.spaces(Pen::default(), 2);
+        bar(&mut row);
+        let ink = if l.marked { YELLOW } else if current { BAR_TEXT } else { NUMBER };
+        row.put(Pen { bg: ground, ..Pen::fg(ink) }, &number, number.len());
+        row.spaces(blank, 2);
     } else {
-        row.spaces(Pen::default(), gutter);
+        bar(&mut row);
+        row.spaces(blank, gutter - 1);
     }
     let range = l.layout.range(r, l.len);
     let last = r + 1 == l.layout.rows();
@@ -670,7 +683,7 @@ fn text_row(ed: &Editor, l: &Line, r: usize) -> String {
     let selection = ed.opts.selection;
     let text_cols = ed.text_cols();
     let indent = l.layout.indent_of(r);
-    row.spaces(Pen::default(), indent);
+    row.spaces(blank, indent);
     // The part of the row in the text read: all of it when wrapping.
     let from = range.start.max(l.base);
     let to = range.end.min(l.base + l.text.len()).max(from);
@@ -686,7 +699,7 @@ fn text_row(ed: &Editor, l: &Line, r: usize) -> String {
             span_at += 1;
         }
         let style = spans.get(span_at).filter(|sp| sp.start <= i).map_or(Style::default(), |sp| sp.style);
-        let mut pen = Pen { fg: style.fg, bg: None, bold: style.bold, italic: style.italic };
+        let mut pen = Pen { fg: style.fg, bg: ground, bold: style.bold, italic: style.italic };
         if l.selected.contains(&i) {
             pen.bg = Some(selection);
         } else if l.matches.iter().any(|m| m.contains(&i)) {
@@ -715,7 +728,7 @@ fn text_row(ed: &Editor, l: &Line, r: usize) -> String {
     if last && l.newline_selected && col >= left && col < left + text_cols {
         row.spaces(Pen { bg: Some(selection), ..Pen::default() }, 1);
     }
-    row.finish(None)
+    row.finish(l.marked.then_some(blank))
 }
 
 #[cfg(test)]

@@ -80,8 +80,8 @@ each prompt.
 ## In the Git panel
 
 While the [Git panel](git.md#keys) has the keys, single letters move and
-switch sections, and none reach the pane: `g` then `o`, `p`, `c` or `b`
-goes to Overview, Pull requests, Commits or Branches; `j` / `k` move; `g g`
+switch sections, and none reach the pane: `g` then `o`, `p`, `c`, `b` or `r`
+goes to Overview, Pull requests, Commits, Branches or Review; `j` / `k` move; `g g`
 and ⇧G go to the first and last row; ↩ opens; Esc goes back, then gives the
 keys to the pane (an expanded panel narrows, and one lying over the panes
 of a narrow window closes, so the pane is in sight); `/` filters; `?` lists
@@ -135,6 +135,25 @@ In a [review](git.md#reviewing), which spreads the panel over the window:
 | Esc | Close the review |
 
 A plain ↩ never submits or discards a review.
+
+In [Review](review.md#keys), what your agents found:
+
+| Keys | Action |
+|---|---|
+| `n` / `p` | Next / previous finding |
+| ↩ | Show the finding; over one: open its lines in the editor (also `o`) |
+| ⌘[ | From NyX's editor, back to the finding its lines were opened from |
+| `]` / `[` | Next / previous place of a finding |
+| ← / → | What the previous / next reviewer says of it |
+| `b` | Not the same issue as the other reviewer's, or maybe it is |
+| `s` | A menu of everything that can be said of a finding |
+| `a` / `t` / `v` / `x` | Acknowledged / assigned / resolved / dismissed (again: open) |
+| `y` | Verified (again: not checked) |
+| Space | Select the row, or not; the keys are then about all selected |
+| `c` | Copy a request to repair it |
+| `u` | Use the lines offered for those that moved |
+| `d` / `e` | Unified or split / all of its words or the diff |
+| ⇧X | Remove the whole review (asks first) |
 
 ## In the sidebar
 
@@ -211,6 +230,8 @@ hide them for. In a narrower window the words go first and the keys stay. Then t
 chips go where the tabs leave no room for them, Pilot first, then Web, then Git,
 then ⇧⌘H:
 they never make a tab narrower or fold a group. ⌘P stays as long as the buttons.
+While the repository has a [review](review.md) by your agents, a **Review** chip is left
+of the others; where there is no room for both, the last of them goes for it.
 The menu button is the last of all to go.
 
 Closing the active tab moves to the next tab of its group, or the one

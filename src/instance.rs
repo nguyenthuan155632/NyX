@@ -53,6 +53,11 @@
 //!   client sent it by the system's uptime clock (see `uptime`), and
 //!   `timeout=<seconds>`, how long it waits for the reply: a command is not
 //!   carried out once its client stopped waiting for this answer.
+//! - `nyx 1 review <pane> sent=<ms>` and a newline, then a JSON object: a
+//!   message of `nyx review`, which `nyx_review::wire` describes with its
+//!   answers. An app the pane does not belong to answers as for `web`, and
+//!   `sent` is the same as there: a message is not acted on once its client
+//!   was told that NyX is busy, or gave up on the answer.
 //! - `nyx 1 pilot <pane>` and a newline, then a JSON array of strings: the
 //!   words after `nyx pilot`, `["point","p_…","label"]` or
 //!   `["clear","p_…"]`, from an agent that was given the reference. `<pane>`
@@ -96,6 +101,8 @@ pub const BUSY: &str = "NyX is busy";
 /// Longest request accepted; a path is far shorter, and so is most text
 /// typed into a page.
 const MAX_REQUEST: usize = 64 * 1024;
+// What `nyx review` takes for the longest message is one.
+const _: () = assert!(nyx_review::limits::MAX_MESSAGE <= MAX_REQUEST);
 /// Most bytes of segment text kept; the status bar shows far fewer
 /// (`status::MAX_TEXT` characters).
 pub const MAX_SEGMENT_TEXT: usize = 1024;
@@ -103,6 +110,8 @@ pub const MAX_SEGMENT_TEXT: usize = 1024;
 const MAX_PANE_REF: usize = 32;
 /// How long either side waits for the other to write.
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
+// So `too_late` is also true of a client that gave up by itself.
+const _: () = assert!(ANSWER_WAIT.as_millis() < IO_TIMEOUT.as_millis());
 /// How long a client waits for an app that holds the lock but is not
 /// listening yet (it is starting up).
 const STARTING_WAIT: Duration = Duration::from_secs(5);
@@ -178,6 +187,11 @@ impl Timing {
     }
 }
 
+/// `Timing::asked` for a request that only says when it was `sent`.
+pub fn asked(sent: Option<Duration>, now: Instant, uptime: Duration) -> Instant {
+    Timing { sent, timeout: None }.asked(now, uptime)
+}
+
 /// The tab a `tab` request makes its window's active tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectTab {
@@ -196,6 +210,7 @@ pub enum Request {
     Tabs,
     SelectTab(SelectTab),
     Web(Web),
+    Review(Box<nyx_review::wire::Message>),
     Pilot(pilot::Ask),
 }
 
@@ -372,6 +387,9 @@ fn decode_web(bytes: &[u8]) -> Result<Web, String> {
 pub fn decode_request(bytes: &[u8]) -> Result<Request, String> {
     if bytes.starts_with(WEB_HEADER.as_bytes()) {
         return decode_web(bytes).map(Request::Web);
+    }
+    if bytes.starts_with(nyx_review::wire::HEADER.as_bytes()) {
+        return nyx_review::wire::decode(bytes).map(Box::new).map(Request::Review);
     }
     if bytes.starts_with(pilot::HEADER.as_bytes()) {
         return pilot::decode(bytes).map(Request::Pilot);
@@ -713,7 +731,8 @@ fn exchange(mut stream: UnixStream, request: &[u8]) -> io::Result<String> {
 }
 
 /// Ask the app listening on `socket` for `request` (an encoded `tabs`,
-/// `tab`, `web` or `pilot` request) and return its answer. Never starts an app.
+/// `tab`, `web`, `review` or `pilot` request) and return its answer. Never
+/// starts an app.
 pub fn ask(socket: &Path, request: &[u8]) -> io::Result<String> {
     let stream = UnixStream::connect(socket)
         .map_err(|err| io::Error::new(err.kind(), format!("NyX is not running ({err})")))?;

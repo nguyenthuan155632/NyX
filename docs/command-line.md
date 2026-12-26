@@ -10,6 +10,7 @@ nyx --tab src          # as a tab in the front window instead
 nyx edit FILE[:LINE]   # edit a file in this terminal
 nyx preview FILE       # show a file as a preview in a new tab
 nyx web open URL       # open a web page beside this terminal
+nyx review start       # show the findings of a code review in the Git panel
 ```
 
 Run as `/Applications/NyX.app/Contents/MacOS/nyx setup path` the first time.
@@ -27,6 +28,10 @@ same with the place given apart, and takes FILE as it is, even when its
 name ends in `:12`. `--wrap` or `--no-wrap` before FILE (with or without
 `+LINE`) wraps long lines or not, over `[editor] wrap` in the
 [config](configuration.md).
+
+`--reviewed FIRST-LAST:DIGEST` before FILE starts at those lines and marks them
+when their text has that digest: so the Git panel opens
+[a finding](editor.md#lines-of-a-review).
 
 `nyx preview FILE` opens a Markdown, image, HTML or CSV file as a
 [preview](preview.md) in a new tab of the front window, and returns at once
@@ -77,6 +82,30 @@ does not bring the window to the front. A tab's place can change between
 `nyx tab --id ID` selects by the id from the sixth field instead, which
 stays with its tab until the tab closes and is never reused while NyX runs.
 Neither command starts NyX; with no app running they fail.
+
+## Reviews
+
+`nyx review` shows what a program found in your code in the
+[Git panel](review.md), over the lines it is about. It is for coding agents, in a
+pane of NyX:
+
+```sh
+nyx review start --base main --agent lead     # begin a review of this branch; prints r_1
+nyx review add r_1 --json finding.json        # show a finding (- for standard input)
+nyx review contributor r_1 --name speed       # let another reviewer in; prints its token
+nyx review add r_1 --as TOKEN --json -        # show a finding of that one
+nyx review list r_1                           # the findings, and where their lines are
+nyx review status r_1 slow-list resolved      # say how one stands
+nyx review verify r_1 slow-list --result passed --note "2 s, was 9 s"   # and what a check came to
+nyx review request r_1                        # print a request to repair what is left
+nyx review finish r_1                         # nothing more comes
+nyx review export r_1 review.json             # keep all of it as a file
+nyx review import review.json                 # show it again
+nyx review dismiss r_1                        # remove the review; no finding is "dismissed" by it
+```
+
+[The command for agents](review-agents.md) has every option, what a finding looks
+like, the exit status and an example from start to end.
 
 ## Web pages
 

@@ -55,6 +55,7 @@ pub(super) fn layout_under(p: &Panel, hover: Hit, pilot: Option<&PilotView>) -> 
         reveal_active: true,
         recent: Default::default(),
         web: Some(false),
+        review: None,
         popup: None,
         tip: None,
         pilot,
@@ -245,6 +246,106 @@ fn commits_and_branches_controls_take_their_clicks() {
         audit(&format!("Branches at {width} pt"), &|| on_disk(&work, window, Section::Branches), &[]);
     }
     let _ = std::fs::remove_dir_all(top);
+}
+
+/// The Review section: Show, under the pointer, opens its own row and not
+/// the one selected; the page's buttons act.
+#[test]
+fn review_controls_take_their_clicks() {
+    use super::findings::{ACT_SHOW, tests::World};
+    let mut w = World::new("clicks");
+    let (review, _) = w.start("Checkout");
+    w.add(&review, "price", (12, 12));
+    w.add_with(&review, "submit", (200, 201), 1, &"It was sent twice.\n\n".repeat(40));
+    w.add(&review, "last", (201, 201));
+    for (window, width) in WINDOWS {
+        let what = format!("Review at {width} pt");
+        assert_reachable(&layout(&w.panel(window)), &what);
+        let opened = || {
+            let mut p = w.panel(window);
+            let row = p.view(SCALE).selected.expect("the first finding") + 1;
+            let l = layout_with(&p, Hit::GitRow(row));
+            let show = Hit::GitRowAction(row, ACT_SHOW);
+            let (x, y) = centre(rect_of(&l, show).unwrap_or_else(|| panic!("{what}: no Show")));
+            assert_eq!(l.hit(x, y), show, "{what}");
+            p.press(show, Instant::now());
+            assert_eq!(p.stacks[Section::Review.index()].top().page, Page::Detail(format!("{review}/0/submit")), "{what}");
+            p.run_jobs();
+            p
+        };
+        let seen = audit(&format!("a finding at {width} pt"), &opened, &[]);
+        for b in ["Review", "Whole text", "Open in editor"] {
+            assert!(seen.iter().any(|s| s.contains(b)), "{what}: no {b} in {seen:?}");
+        }
+        let mut p = opened();
+        click_named(&mut p, "Whole text");
+        click_named(&mut p, "Show diff");
+        click_named(&mut p, "Review");
+        assert_eq!(p.stacks[Section::Review.index()].top().page, Page::List, "{what}");
+    }
+}
+
+/// Where two reviewers found the same: the other one's row on the page, the
+/// menu of statuses there and in the list, and the bar of the rows marked.
+#[test]
+fn what_is_said_of_findings_takes_its_clicks() {
+    use super::findings::{ACT_COPY, ACT_REVIEWER, ACT_STATUS, tests::World};
+    let mut w = World::new("status-clicks");
+    let (review, _) = w.start("Checkout");
+    w.add(&review, "submit", (200, 201));
+    w.add(&review, "price", (12, 12));
+    let perf = w.join(&review, "perf");
+    let mut json = serde_json::to_value(&w.service.reviews()[0].items[0].finding).unwrap();
+    json["severity"] = "low".into();
+    w.found(&review, Some(&perf), &json);
+    for (window, width) in WINDOWS {
+        let what = format!("Review at {width} pt");
+        let marked = || {
+            let mut p = w.panel(window);
+            for key in [" ", "j", " "] {
+                p.key(&Key::Char(key.into()), Mods::default());
+            }
+            p
+        };
+        assert_reachable(&layout(&marked()), &what);
+        let copied = marked().press(Hit::GitAction(ACT_COPY), Instant::now());
+        assert!(matches!(copied, Outcome::Copy(text) if text.starts_with("# Repair 3 findings")), "{what}");
+        for from_bar in [true, false] {
+            let mut p = marked();
+            if from_bar {
+                click(&mut p, Hit::GitAction(ACT_STATUS));
+            } else {
+                p.key(&Key::Escape, Mods::default());
+                p.key(&Key::Char("s".into()), Mods::default());
+            }
+            menu_takes_clicks(&p, &what);
+        }
+        let page = || {
+            let mut p = w.panel(window);
+            p.key(&Key::Enter, Mods::default());
+            p.run_jobs();
+            p
+        };
+        audit(&format!("a finding of two at {width} pt"), &page, &[]);
+        let mut p = page();
+        click(&mut p, Hit::GitAction(ACT_REVIEWER + 1));
+        assert_eq!(p.stacks[Section::Review.index()].top().page, Page::Detail(format!("{review}/1/submit")), "{what}");
+        click(&mut p, Hit::GitAction(ACT_STATUS));
+        menu_takes_clicks(&p, &what);
+    }
+}
+
+/// Each entry of the menu open in `p` is where a click on it lands, and in
+/// the window.
+fn menu_takes_clicks(p: &Panel, what: &str) {
+    let l = layout(p);
+    let entries: Vec<_> = l.hits.iter().filter(|(_, h)| matches!(h, Hit::GitItem(_))).collect();
+    let menu: Vec<_> = p.view(SCALE).screen.popover.expect("a menu").rows;
+    for row in &menu {
+        let super::super::ui::git::popover::PopRow::Item { hit, label, .. } = row else { continue };
+        let (r, _) = entries.iter().find(|(_, h)| h == hit).unwrap_or_else(|| panic!("{what}: {label} is not drawn"));
+        assert_eq!(l.hit(centre(*r).0, centre(*r).1), *hit, "{what}: {label}");
+    }
 }
 
 /// The rail, `?`, the expand button and the fields, on every section.

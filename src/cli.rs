@@ -30,7 +30,8 @@ NyX, a GPU terminal for macOS
 Usage:
   nyx [--window | --tab] [DIR]   open DIR (default: the current directory)
   nyx setup [TARGET...] [OPTIONS]
-  nyx edit [--wrap | --no-wrap] [+LINE[:COL]] [--] FILE[:LINE[:COL]]
+  nyx edit [--wrap | --no-wrap] [--reviewed LINES] [+LINE[:COL]] [--]
+           FILE[:LINE[:COL]]
   nyx preview FILE
   nyx segment KEY [TEXT]
   nyx tabs
@@ -48,7 +49,9 @@ Commands:
   edit     edit FILE in this terminal with NyX's editor, at LINE when
            given; a FILE that does not exist is made on the first save;
            --wrap / --no-wrap wrap long lines or not (default: prose
-           wraps, code does not)
+           wraps, code does not);
+           --reviewed FIRST-LAST:DIGEST starts at these lines, marked if
+           they still say what a review found in them
   preview  show FILE (Markdown, an image, HTML or CSV) as a preview in a
            new tab of the running app's front window, starting NyX if it
            is not running
@@ -63,6 +66,8 @@ Commands:
            window to the front
   web      open, read and act on a web page beside this terminal, from a
            program running in it (nyx web help)
+  review   show the findings of a code review in the Git panel, from an
+           agent running in a pane (nyx review help)
   pilot    show the person which of the things they shared with NyX Pilot
            an agent talks about, from that agent (nyx pilot help)
 
@@ -224,8 +229,10 @@ pub enum Cli {
     /// Ask the running app, or a new one, to open a directory.
     Open { dir: Option<PathBuf>, tab: bool },
     Setup(setup::Args),
-    /// Edit a file in this terminal; `wrap` from `--wrap` / `--no-wrap`.
-    Edit { path: PathBuf, line: Option<usize>, col: Option<usize>, wrap: Option<bool> },
+    /// Edit a file in this terminal; `wrap` from `--wrap` / `--no-wrap`,
+    /// `reviewed` the lines to start at and mark if they are what was
+    /// reviewed.
+    Edit { path: PathBuf, line: Option<usize>, col: Option<usize>, wrap: Option<bool>, reviewed: Option<nyx_edit::reviewed::Reviewed> },
     /// Show a file's preview in the running app (or a new one).
     Preview(PathBuf),
     /// Internal: hold the pane of an image NyX shows as a preview.
@@ -241,6 +248,8 @@ pub enum Cli {
     /// Drive the web page beside this terminal: the words after `nyx web`,
     /// and how long to wait for the reply when `--timeout` says so.
     Web { words: Vec<String>, timeout: Option<Duration> },
+    /// Publish and read reviews of the code: see `review`.
+    Review(crate::review::Command),
     /// Point at a target that Pilot gave an agent.
     Pilot(instance::pilot::Order),
     Help(&'static str),
@@ -324,6 +333,9 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     if first.as_os_str() == "web" {
         return parse_web(&args[1..]);
     }
+    if first.as_os_str() == "review" {
+        return crate::review::parse(&args[1..]).map(Cli::Review);
+    }
     if first.as_os_str() == "pilot" {
         return pilot::parse(&args[1..]);
     }
@@ -371,12 +383,13 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     Ok(Cli::Open { dir, tab })
 }
 
-const EDIT_USAGE: &str = "usage: nyx edit [--wrap | --no-wrap] [+LINE[:COLUMN]] [--] FILE[:LINE[:COLUMN]]";
+const EDIT_USAGE: &str =
+    "usage: nyx edit [--wrap | --no-wrap] [--reviewed FIRST-LAST:DIGEST] [+LINE[:COLUMN]] [--] FILE[:LINE[:COLUMN]]";
 
 /// `nyx edit [--wrap | --no-wrap] [+LINE[:COLUMN]] [--] FILE[:LINE[:COLUMN]][:]`,
 /// the flags and the position in any order before the file. A file whose
 /// name really ends in `:12` (`exists` says so) keeps it, and so does any
-/// name after `+LINE`, as NyX opens files. A `+` before the file that is
+/// name after `+LINE` or `--reviewed LINES`, as NyX opens files. A `+` before the file that is
 /// not a position is an error: `--` or `./` before a name that starts
 /// with `+`.
 fn parse_edit(args: &[&OsString], exists: impl Fn(&Path) -> bool) -> Result<Cli, String> {
@@ -384,8 +397,18 @@ fn parse_edit(args: &[&OsString], exists: impl Fn(&Path) -> bool) -> Result<Cli,
     let mut args = args;
     let mut wrap = None;
     let mut at = None;
+    let mut reviewed = None;
     while let [first, rest @ ..] = args {
+        let mut rest = rest;
         match first.to_str() {
+            Some("--reviewed") => {
+                let [lines, after @ ..] = rest else { return Err(EDIT_USAGE.into()) };
+                let Some(lines) = lines.to_str().and_then(nyx_edit::reviewed::Reviewed::parse) else {
+                    return Err(format!("bad lines {}\n{EDIT_USAGE}", lines.to_string_lossy()));
+                };
+                reviewed = Some(lines);
+                rest = after;
+            }
             Some("--wrap") => wrap = Some(true),
             Some("--no-wrap") => wrap = Some(false),
             // `+LINE` or `+LINE:COLUMN`, as vi takes it.
@@ -404,8 +427,8 @@ fn parse_edit(args: &[&OsString], exists: impl Fn(&Path) -> bool) -> Result<Cli,
         }
         args = rest;
     }
-    let edit = |path: PathBuf, line, col| Cli::Edit { path, line, col, wrap };
-    if let Some((line, col)) = at {
+    let edit = |path: PathBuf, line, col| Cli::Edit { path, line, col, wrap, reviewed };
+    if at.is_some() || reviewed.is_some() {
         let file = match args {
             [file] if file.to_str().is_some_and(|f| f.starts_with('-') && f != "-") => {
                 return Err(format!("unknown option {}\n{EDIT_USAGE}", file.to_string_lossy()));
@@ -417,7 +440,7 @@ fn parse_edit(args: &[&OsString], exists: impl Fn(&Path) -> bool) -> Result<Cli,
         if file.is_empty() {
             return Err(EDIT_USAGE.into());
         }
-        return Ok(edit(PathBuf::from(file), Some(line), col));
+        return Ok(edit(PathBuf::from(file), at.map(|(line, _)| line), at.and_then(|(_, col)| col)));
     }
     let file = match args {
         [file] if file.as_os_str() == "-h" || file.as_os_str() == "--help" => return Ok(Cli::Help(HELP)),
@@ -461,12 +484,12 @@ fn parse_edit(args: &[&OsString], exists: impl Fn(&Path) -> bool) -> Result<Cli,
 /// `nyx edit`: the editor on this terminal, with the colours and the wrap
 /// setting of the config (`wrap`, from the command line, goes first).
 /// Returns the exit status.
-pub fn edit(path: PathBuf, line: Option<usize>, col: Option<usize>, wrap: Option<bool>) -> i32 {
+pub fn edit(path: PathBuf, line: Option<usize>, col: Option<usize>, wrap: Option<bool>, reviewed: Option<nyx_edit::reviewed::Reviewed>) -> i32 {
     let config = crate::config::load_quiet();
     let theme = config.colors.theme();
     let wrap = wrap.or(config.editor.wrap.on());
     let opts = nyx_edit::Options { selection: theme.selection, wrap, ..Default::default() };
-    nyx_edit::run(nyx_edit::tty::Args { path, line, col, opts })
+    nyx_edit::run(nyx_edit::tty::Args { path, line, col, reviewed, opts })
 }
 
 /// `nyx view FILE`: what the pane of an image shows under its preview,
@@ -1135,7 +1158,7 @@ mod tests {
             parse_edit(&refs, exists)
         };
         let none = &|_: &Path| false;
-        let e = |p: &str, line: Option<usize>, col: Option<usize>| Ok(Cli::Edit { path: p.into(), line, col, wrap: None });
+        let e = |p: &str, line: Option<usize>, col: Option<usize>| Ok(Cli::Edit { path: p.into(), line, col, wrap: None, reviewed: None });
         assert_eq!(edit(&["a.rs"], none), e("a.rs", None, None));
         assert_eq!(edit(&["a.rs:12"], none), e("a.rs", Some(12), None));
         assert_eq!(edit(&["src/a.rs:12:5"], none), e("src/a.rs", Some(12), Some(5)));
@@ -1174,13 +1197,13 @@ mod tests {
         assert_eq!(parse(&args(&["edit", "--", "x.txt"]), FINDER), e("x.txt", None, None));
         assert_eq!(parse(&args(&["edit", "x.txt:3"]), SHELL), e("x.txt", Some(3), None));
         // Wrapping, before the file.
-        let w = |p: &str, wrap| Ok(Cli::Edit { path: p.into(), line: Some(2), col: None, wrap });
+        let w = |p: &str, wrap| Ok(Cli::Edit { path: p.into(), line: Some(2), col: None, wrap, reviewed: None });
         assert_eq!(edit(&["--wrap", "a.md:2"], none), w("a.md", Some(true)));
         assert_eq!(edit(&["--no-wrap", "--", "a.md:2"], none), w("a.md", Some(false)));
         assert_eq!(edit(&["--wrap", "--no-wrap", "a.md:2"], none), w("a.md", Some(false)));
         assert!(edit(&["--wrap"], none).is_err());
         // With a position given apart, in any order before the file.
-        let wa = |p: &str, wrap| Ok(Cli::Edit { path: p.into(), line: Some(3), col: Some(4), wrap });
+        let wa = |p: &str, wrap| Ok(Cli::Edit { path: p.into(), line: Some(3), col: Some(4), wrap, reviewed: None });
         assert_eq!(edit(&["--wrap", "+3:4", "a.md"], none), wa("a.md", Some(true)));
         assert_eq!(edit(&["+3:4", "--no-wrap", "--", "a.md:2"], none), wa("a.md:2", Some(false)));
         assert_eq!(edit(&["+3:4", "--", "--wrap"], none), wa("--wrap", None));
@@ -1196,7 +1219,7 @@ mod tests {
             let refs: Vec<&OsString> = a.iter().collect();
             parse_edit(&refs, |_: &Path| false)
         };
-        let e = |p: &str, line: Option<usize>, col: Option<usize>| Ok(Cli::Edit { path: p.into(), line, col, wrap: None });
+        let e = |p: &str, line: Option<usize>, col: Option<usize>| Ok(Cli::Edit { path: p.into(), line, col, wrap: None, reviewed: None });
         assert_eq!(edit(&["+12", "a.rs"]), e("a.rs", Some(12), None));
         assert_eq!(edit(&["+12:5", "--", "a.rs"]), e("a.rs", Some(12), Some(5)));
         // The name is taken as it is: no position read from it.
@@ -1206,6 +1229,14 @@ mod tests {
             assert!(edit(bad).is_err(), "{bad:?}");
         }
         assert_eq!(parse(&args(&["edit", "+3:4", "--", "x.txt"]), SHELL), e("x.txt", Some(3), Some(4)));
+        // The lines of a review: the name is taken as it is here too.
+        let lines = nyx_edit::reviewed::Reviewed { start: 41, end: 45, digest: 0xab };
+        let given = |p: &str, line| Ok(Cli::Edit { path: p.into(), line, col: None, wrap: None, reviewed: Some(lines) });
+        assert_eq!(edit(&["--reviewed", &lines.to_string(), "--", "a.rs:7"]), given("a.rs:7", None));
+        assert_eq!(edit(&["--reviewed", &lines.to_string(), "+3", "a.rs"]), given("a.rs", Some(3)));
+        for bad in [&["--reviewed"][..], &["--reviewed", "a.rs"], &["--reviewed", "41-45", "a.rs"], &["--reviewed", &lines.to_string()]] {
+            assert!(edit(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

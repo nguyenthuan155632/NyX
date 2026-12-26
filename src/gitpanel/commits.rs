@@ -1351,6 +1351,9 @@ mod tests {
             github: &e.github,
             shift: false,
             wheel: None,
+            reviews: &[],
+            here: true,
+            in_editor: &[],
         }
     }
 

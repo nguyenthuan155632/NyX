@@ -80,7 +80,7 @@
 <p>A click on that line, or <kbd>f</kbd> in any section outside a text field, fetches in the background.</p>
 
 <h3>Rail</h3>
-<p>The rail on the left has the four sections, each with its keys. The one shown is mint. Outside a repository all four are dim. <kbd>?</kbd> at the bottom opens the list of keys.</p>
+<p>The rail on the left has the five sections, each with its keys. The one shown is mint. Outside a repository all are dim. The fifth, Review (<kbd>g</kbd> <kbd>r</kbd>), shows what coding agents found and published with <code>nyx review</code>; <code>docs/review.md</code> describes it. <kbd>?</kbd> at the bottom opens the list of keys.</p>
 
 <h3>Footer</h3>
 <p>The footer names the keys that work where you are. Hints that do not fit are left out.</p>
@@ -605,6 +605,7 @@
 <li>What is shared says where it is, as <code>git diff · src/login.rs · new 41-43 · unstaged</code>: the path from the root of the repository (<code>old → new</code> of a file with a new name), the side and the numbers it has there, and which diff it is, which is also <code>staged</code>, <code>untracked</code>, <code>commit abc1234</code> or <code>PR #418</code>. A line that did not change is <code>new</code>, or <code>old</code> in the left half of a split diff.</li>
 <li>The line comes with its hunk's <code>@@</code> line and three lines on either side, with their <code>+</code> and <code>-</code>; it is said when the hunk has more. Of a range of more than 40 lines or 5,000 characters the lines around the pointer are shared, and the numbers are of those.</li>
 <li>Only lines can be pointed at. A header, a thread, a file without a diff and a line of a conflict that git gives no number are not picked.</li>
+<li>The lines under a finding in Review are not picked either: a click there does what it always does. Open them in the editor with <kbd>o</kbd> to point at them.</li>
 </ul>
 <h3>When the diff is read again</h3>
 <p>The line around a target goes with it as the diff scrolls, and hides while another file or page shows or the panel is closed. When the diff is read again it is the same target only if that diff still has all of its lines, with their numbers, signs and text. Else it is gone and the agent cannot point at it any more, as after a stage, a commit, a checkout or a line put in above it: it is never moved to what is there now.</p>

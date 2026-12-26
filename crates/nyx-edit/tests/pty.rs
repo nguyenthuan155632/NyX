@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use nyx_edit::reviewed::{Reviewed, Show, digest};
 use nyx_edit::tty::{self, Args};
 
 struct Pty {
@@ -75,7 +76,7 @@ fn edits_saves_and_quits_on_a_pty() {
     std::fs::write(&path, "fn main() {\n    let s = \"日本\";\n}\n").unwrap();
 
     let (master, slave) = open(60, 12);
-    let args = Args { path: path.clone(), line: Some(2), col: Some(5), opts: Default::default() };
+    let args = Args { path: path.clone(), line: Some(2), col: Some(5), reviewed: None, opts: Default::default() };
     let editor = thread::spawn(move || tty::run_on(slave, slave, args, false));
     let mut pty = Pty { master, term: nyx_vt::Terminal::new(60, 12, nyx_vt::Config::default()) };
     // A title from before the editor, put back when it leaves.
@@ -129,6 +130,41 @@ fn edits_saves_and_quits_on_a_pty() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The lines of a review, asked for at the start and then through the
+/// terminal: marked where they say what was reviewed, and only there.
+#[test]
+fn shows_the_lines_of_a_review_on_a_pty() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("nyx-edit-pty-review-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path: PathBuf = dir.join("notes.txt");
+    const TEXT: &str = "one\ntwo\nthree\ntwo\n";
+    std::fs::write(&path, TEXT).unwrap();
+    let asked = |line, text: &str| Reviewed { start: line, end: line, digest: digest([text]) };
+    let marked = |p: &Pty| (1..11).filter(|y| p.term.viewport_row(*y).cells()[0].ch == '▎').collect::<Vec<_>>();
+
+    let (master, slave) = open(60, 12);
+    let args = Args { path: path.clone(), line: None, col: None, reviewed: Some(asked(4, "two")), opts: Default::default() };
+    let editor = thread::spawn(move || tty::run_on(slave, slave, args, false));
+    let mut pty = Pty { master, term: nyx_vt::Terminal::new(60, 12, nyx_vt::Config::default()) };
+    pty.until("the mark at the start", |p| p.has("As reviewed"));
+    assert_eq!(marked(&pty), [4], "not the same text on line 2");
+    pty.send(Show::Lines(asked(2, "two")).sequence().as_bytes());
+    pty.until("the other line", |p| marked(p) == [2]);
+    pty.send(Show::Lines(asked(3, "two")).sequence().as_bytes());
+    pty.until("the mismatch", |p| p.has("Not what was reviewed"));
+    assert_eq!(marked(&pty), [0_usize; 0]);
+    pty.send(b"\x1b[119;9u");
+    assert_eq!(editor.join().unwrap(), 0, "nothing to save");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), TEXT);
+    unsafe {
+        libc::close(master);
+        libc::close(slave);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// The file rewritten on disk while the editor runs: the screen follows,
 /// then, with unsaved changes, a notice and the question on Cmd+S.
 #[test]
@@ -141,7 +177,7 @@ fn follows_the_file_on_disk() {
     std::fs::write(&path, "first version\n").unwrap();
 
     let (master, slave) = open(60, 12);
-    let args = Args { path: path.clone(), line: None, col: None, opts: Default::default() };
+    let args = Args { path: path.clone(), line: None, col: None, reviewed: None, opts: Default::default() };
     let editor = thread::spawn(move || tty::run_on(slave, slave, args, false));
     let mut pty = Pty { master, term: nyx_vt::Terminal::new(60, 12, nyx_vt::Config::default()) };
     pty.until("the first paint", |p| p.has("first version"));

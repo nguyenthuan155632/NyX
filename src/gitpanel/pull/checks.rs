@@ -208,7 +208,7 @@ impl Pull {
                 }
                 let last = lines.len().saturating_sub(1);
                 for (i, line) in lines.iter().enumerate() {
-                    let kind = PullKind::Code { number: String::new(), text: line.clone(), kind: Kind::Context, lit: false, first: i == 0, last: i == last };
+                    let kind = PullKind::Code { number: String::new(), numbered: true, text: line.clone(), kind: Kind::Context, lit: false, first: i == 0, last: i == last };
                     st.push(PullRow { height: 18.0, card: Some(CardPart::Middle), kind, ..PullRow::default() });
                 }
             }

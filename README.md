@@ -185,6 +185,20 @@ How these were measured, and how to run them yourself:
   each is ahead and behind. ⇧⌘\ spreads the panel over the whole window.
   See [docs/git.md](docs/git.md).
 
+**Reviews by your coding agents**
+- Ask an agent in a terminal to "review this branch and show me what needs
+  improvement". What it finds shows in the Git panel as it goes on, each
+  finding over its lines in the diff, with the evidence, how bad it is and how
+  sure the agent is.
+- `n` and `p` go from one to the next, `o` opens the lines in the editor and
+  ⌘[ goes back. When the code has changed since, a finding says that it is
+  stale instead of pointing at the wrong lines.
+- Several agents can review together. What two of them found is one row, with
+  what each says of it.
+- Acknowledge, assign, resolve or dismiss each with one key, and copy a request
+  to repair the ones you picked. It all stays on this Mac, in memory. See
+  [docs/review.md](docs/review.md).
+
 <p align="center">
   <img src="docs/screenshots/git.png" width="820" alt="The Git panel beside a terminal: the branch and how far it is from its upstream, the commits with their graph, and the diff of the chosen commit">
 </p>
@@ -233,7 +247,7 @@ How these were measured, and how to run them yourself:
   prompt, in a Chrome profile of NyX's own that is never your browser's.
   Read [what that means](docs/browser.md#chrome-pages) before you sign in
   there.
-- Two [skills](skills/README.md) teach Claude Code, Codex and Cursor the
+- [Skills](skills/README.md) teach Claude Code, Codex and Cursor the
   command, and how to keep a guide to a site as they drive it. See
   [docs/command-line.md](docs/command-line.md#web-pages).
 
@@ -328,6 +342,7 @@ ElevenLabs key with the Speech to Text permission.
 | [Command history](docs/history.md) | ⇧⌘H: your shell's past commands, newest first, put back at the prompt |
 | [Sidebar](docs/sidebar.md) | ⌘B: the project's file tree, its mouse and keys |
 | [Git panel](docs/git.md) | ⇧⌘G: the working tree, commits, branches and pull requests in a side panel |
+| [Reviews by your agents](docs/review.md) | `g r` in the Git panel: what agents found, over its lines, and what becomes of it; [the command](docs/review-agents.md) they use |
 | [Editor](docs/editor.md) | `nyx edit`: the built-in editor, its keys and languages |
 | [Preview](docs/preview.md) | ⌘⇧V: Markdown, images, HTML and CSV, their keys, and what a preview may do |
 | [Browser](docs/browser.md) | ⌘L: web pages in a pane, with history, bookmarks and downloads, and what a program that drives one must ask you first |
@@ -338,7 +353,7 @@ ElevenLabs key with the Speech to Text permission.
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |
 | [Prompt](docs/prompt.md) | A Starship prompt in the status bar's colours, and how to set it up |
 | [Command line](docs/command-line.md) | `nyx DIR`, `--tab`, how one app serves every shell, listing and switching tabs, and all of `nyx web` |
-| [Skills](skills/README.md) | Instructions that teach a coding agent to drive a web page with `nyx web`, and to keep a guide to a site |
+| [Skills](skills/README.md) | Instructions that teach a coding agent to drive a web page with `nyx web`, to keep a guide to a site, and to show a review with `nyx review` |
 | [Performance](docs/performance.md) | The full benchmarks and how to reproduce them |
 | [How NyX is built](docs/architecture.md) | The engine, the renderer, and how to work on the code |
 

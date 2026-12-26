@@ -35,7 +35,7 @@ fn the_editor() {
     let Some(path) = std::env::var_os("EDITS") else {
         return;
     };
-    let args = nyx_edit::tty::Args { path: path.into(), line: None, col: None, opts: Default::default() };
+    let args = nyx_edit::tty::Args { path: path.into(), line: None, col: None, reviewed: None, opts: Default::default() };
     let Some(heard) = std::env::var_os("EDITS_HEARD") else {
         std::process::exit(nyx_edit::tty::run(args));
     };

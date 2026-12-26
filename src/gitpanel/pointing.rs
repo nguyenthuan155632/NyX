@@ -6,7 +6,8 @@
 //! Three screens show diffs, and each says what its own is of
 //! (`Screen::diff`): a file of the Overview, the commit of Commits, and the
 //! review of a pull request. A page with a dialog, a menu or a sheet over it
-//! has no diff to point at.
+//! has no diff to point at, and the page of a finding (`findings`) says of
+//! none: a click there does what it does without Pilot.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};

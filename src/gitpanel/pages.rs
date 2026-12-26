@@ -55,6 +55,16 @@ impl Panel {
         }
     }
 
+    /// The page under the one shown, if there is one: a list reads what it
+    /// missed meanwhile, as when it moves.
+    pub(super) fn go_back(&mut self, section: Section) -> bool {
+        let any = self.stacks[section.index()].pop();
+        if any {
+            self.with_section(section, |s, page, row, ctx| s.moved(page, row, ctx));
+        }
+        any
+    }
+
     pub(super) fn on_list(&mut self, dir: isize, f: impl FnOnce(&mut ListState, &[f32], f32)) {
         let view = self.screen_view();
         let (h, room, stops) = (heights(&view), list_height(self.window.1, &view), stops(&view));
@@ -73,6 +83,7 @@ impl Panel {
     /// the jobs it asks for are submitted after.
     pub(super) fn with_section<R>(&mut self, section: Section, f: impl FnOnce(&mut dyn Screen, &Page, Option<usize>, &Ctx) -> R) -> R {
         let (narrow, size) = (self.narrow(), self.body_size());
+        self.env.here = self.open && section == self.section;
         let i = section.index();
         let frame = self.stacks[i].top();
         let r = {
@@ -103,6 +114,10 @@ impl Panel {
                     self.field = Some(Field::Filter);
                 }
             }
+            Reply::Turn(page) => {
+                self.stacks[section.index()].top_mut().page = page;
+                self.list_follows_page(section);
+            }
             Reply::Confirm(d) => {
                 self.leave_field();
                 self.dialog = Some(d);
@@ -120,13 +135,24 @@ impl Panel {
             Reply::Command(Command::OpenUrl(url)) => return Outcome::OpenUrl(url),
             // A SHA or a link, some read from GitHub: one line.
             Reply::Command(Command::Copy(text)) => return Outcome::Copy(one_line(&text)),
+            Reply::Command(Command::CopyLines(text, what)) => {
+                self.notify("Copied:", &what);
+                return Outcome::Copy(text.chars().filter(|&c| !c.is_control() || c == '\n' || c == '\t').collect());
+            }
             Reply::Command(Command::TypeAtPrompt(text)) => {
                 self.blur();
                 return Outcome::TypeAtPrompt(one_line(&text));
             }
             Reply::Command(Command::Back) => {
                 self.screens[section.index()].close_menu();
-                self.stacks[section.index()].pop();
+                self.go_back(section);
+            }
+            Reply::Command(Command::Review(ask)) => {
+                // The page of a review that goes has nothing to show.
+                if matches!(ask, findings::Ask::Dismiss(_)) {
+                    while self.stacks[section.index()].pop() {}
+                }
+                return Outcome::Review(ask);
             }
             Reply::Command(Command::Show(to, page)) => {
                 self.go(to);
@@ -238,6 +264,7 @@ impl Panel {
                     k(&["g", "p"], "Pull requests"),
                     k(&["g", "c"], "Commits"),
                     k(&["g", "b"], "Branches"),
+                    k(&["g", "r"], "Review: what agents found"),
                     k(&["?"], "This sheet"),
                     k(&["Esc"], "Back, then keys to the terminal"),
                 ],

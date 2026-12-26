@@ -29,6 +29,7 @@ fn state<'a>(w: f32, status: &'a StatusInfo, pilot: Option<&'a PilotView>, hover
         reveal_active: true,
         recent: Default::default(),
         web: Some(false),
+        review: None,
         popup: None,
         tip: None,
         pilot,

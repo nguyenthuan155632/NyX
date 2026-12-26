@@ -3,7 +3,8 @@
 //! Tab moves through the controls; the action never runs on a plain
 //! Return, only on its modifier shortcut (⌘⌫, ⌥⌘P, ⌘↩, ⇧⌘↩, ⌥↩) or a
 //! click. A dialog can hold a multi-line field (a review's summary): Return
-//! there is a new line.
+//! there is a new line. One that only asks for a name has a field of one
+//! line, starts in it and takes Return for yes.
 
 use super::textarea::{Edit, TextArea};
 use super::{Key, Mods};
@@ -23,6 +24,8 @@ pub enum Confirm {
     ShiftCmdEnter,
     /// ⌥↩, for a review that only comments.
     AltEnter,
+    /// ↩, for a name that was asked for: it can be given again.
+    Enter,
 }
 
 impl Confirm {
@@ -33,6 +36,7 @@ impl Confirm {
             Confirm::CmdEnter => "⌘↩",
             Confirm::ShiftCmdEnter => "⇧⌘↩",
             Confirm::AltEnter => "⌥↩",
+            Confirm::Enter => "↩",
         }
     }
 
@@ -44,6 +48,7 @@ impl Confirm {
             Confirm::CmdEnter => *key == Key::Enter && only(true, false),
             Confirm::ShiftCmdEnter => *key == Key::Enter && m == Mods { cmd: true, shift: true, alt: false, ctrl: false },
             Confirm::AltEnter => *key == Key::Enter && only(false, true),
+            Confirm::Enter => *key == Key::Enter && only(false, false),
         }
     }
 }
@@ -110,6 +115,18 @@ impl Dialog {
         self.field = Some(Box::new((TextArea::default(), placeholder.into())));
         self.focus = self.index(Control::Cancel);
         self
+    }
+
+    /// A dialog that asks for a name.
+    pub fn name(tag: &str, title: Vec<Span>, text: Vec<Span>, confirm: &str) -> Self {
+        let mut d = Dialog::new(tag, title, text, confirm, Confirm::Enter).with_field("Name").primary();
+        d.focus = d.index(Control::Field);
+        d
+    }
+
+    /// Lines of its field.
+    fn rows(&self) -> usize {
+        if self.shortcut == Confirm::Enter { 1 } else { FIELD_ROWS }
     }
 
     /// The action is drawn as the primary button rather than a danger one.
@@ -206,7 +223,8 @@ impl Dialog {
     }
 
     pub fn key(&mut self, key: &Key, m: Mods) -> Reply {
-        if self.shortcut.matches(key, m) {
+        // Return on Cancel is for Cancel.
+        if self.shortcut.matches(key, m) && (self.shortcut != Confirm::Enter || self.focused() != Control::Cancel) {
             return self.confirmed();
         }
         let n = self.controls().len();
@@ -256,10 +274,10 @@ impl Dialog {
             radios: self.radios.clone(),
             radio: self.radio,
             field: self.field.as_deref().map(|(a, placeholder)| FieldView {
-                area: a.view(FIELD_ROWS),
+                area: a.view(self.rows()),
                 placeholder: placeholder.clone(),
                 focused: self.editing(),
-                rows: FIELD_ROWS,
+                rows: self.rows(),
                 ..FieldView::default()
             }),
             cancel: ButtonView { label: "Cancel".into(), kind: ButtonKind::Default, icon: None, keys: Some("Esc".into()), disabled: false },

@@ -7,6 +7,7 @@
 //! an agent or the clipboard only when the person says so (see `steps`).
 
 mod asked;
+mod clean;
 pub mod destination;
 pub mod diff;
 pub mod editor;
@@ -23,6 +24,7 @@ pub mod terminal;
 mod unseen;
 mod voice;
 pub mod web;
+pub mod words;
 #[cfg(test)]
 mod tests;
 

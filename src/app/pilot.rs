@@ -25,7 +25,7 @@ impl App {
         self.lend_keys(wid, lends(action));
     }
 
-    fn lend_keys(&mut self, wid: WindowId, to: Lends) {
+    pub(super) fn lend_keys(&mut self, wid: WindowId, to: Lends) {
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
@@ -478,7 +478,7 @@ fn win_has(win: Option<&Win>, taker: held::Taker) -> bool {
 pub(super) fn click_lends(hit: Hit) -> Lends {
     match hit {
         hit if on_git(hit) => Lends::Beside,
-        Hit::Find | Hit::Sidebar | Hit::SidebarRow(_) | Hit::GitButton => Lends::Beside,
+        Hit::Find | Hit::Sidebar | Hit::SidebarRow(_) | Hit::GitButton | Hit::ReviewButton => Lends::Beside,
         Hit::WebAddress(_) | Hit::WebExtra(..) | Hit::NewWebTab => Lends::Pane,
         _ => Lends::Nothing,
     }

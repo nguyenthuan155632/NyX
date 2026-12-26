@@ -64,7 +64,7 @@ CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 cargo test -p nyx-git</code></pre>
 
 <h2>The Cargo workspace</h2>
 <p class="src">Source: <code>Cargo.toml</code></p>
-<p>The root package <code>nyx</code> is the app. The seven crates are workspace members. <code>crates/nyx-vt/fuzz</code> and <code>vendor</code> are excluded: the first is built on its own with <code>cargo-fuzz</code>, the second holds patched dependencies.</p>
+<p>The root package <code>nyx</code> is the app. The eight crates are workspace members. <code>crates/nyx-vt/fuzz</code> and <code>vendor</code> are excluded: the first is built on its own with <code>cargo-fuzz</code>, the second holds patched dependencies.</p>
 <p>There are no Cargo features to choose: every build has everything.</p>
 
 <h3>Targets of the root package</h3>

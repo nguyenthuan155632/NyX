@@ -36,6 +36,7 @@ mod preview;
 mod previewing;
 mod recent;
 mod render;
+mod review;
 mod scene;
 mod search;
 mod session;

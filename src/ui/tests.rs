@@ -87,6 +87,7 @@ fn state<'a>(w: f32, h: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) -> UiS
         reveal_active: true,
         recent: Default::default(),
         web: Some(false),
+        review: None,
         popup: None,
         tip: None,
         pilot: None,
