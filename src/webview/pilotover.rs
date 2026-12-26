@@ -424,3 +424,38 @@ fn view_class() -> Option<&'static AnyClass> {
         Some(builder.register())
     })
 }
+
+#[cfg(test)]
+impl Over {
+    pub fn native(&self) -> &AnyObject {
+        &self.view
+    }
+
+    /// What it shows with two pixels a point, as wide and high as `size` says:
+    /// red, green, blue and alpha, with the colours taken times the alpha.
+    pub fn picture(&self, size: (f64, f64)) -> (usize, usize, Vec<u8>) {
+        let (width, height) = ((size.0 * 2.0) as isize, (size.1 * 2.0) as isize);
+        // SAFETY: AppKit's messages with the types it declares; the bitmap has
+        // its bytes as long as it lives, `bytesPerRow` for each row.
+        unsafe {
+            let map: Retained<AnyObject> = msg_send_id![
+                msg_send_id![class!(NSBitmapImageRep), alloc],
+                initWithBitmapDataPlanes: std::ptr::null_mut::<*mut u8>(),
+                pixelsWide: width,
+                pixelsHigh: height,
+                bitsPerSample: 8isize,
+                samplesPerPixel: 4isize,
+                hasAlpha: Bool::YES,
+                isPlanar: Bool::NO,
+                colorSpaceName: &*nsstring("NSCalibratedRGBColorSpace"),
+                bytesPerRow: width * 4,
+                bitsPerPixel: 32isize
+            ];
+            let _: () = msg_send![&map, setSize: Size { w: size.0, h: size.1 }];
+            let bounds: Frame = msg_send![&self.view, bounds];
+            let _: () = msg_send![&self.view, cacheDisplayInRect: bounds, toBitmapImageRep: &*map];
+            let bytes: *const u8 = msg_send![&map, bitmapData];
+            (width as usize, height as usize, std::slice::from_raw_parts(bytes, (width * height * 4) as usize).to_vec())
+        }
+    }
+}

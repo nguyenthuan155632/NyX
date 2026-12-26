@@ -33,6 +33,8 @@ pub use payload::Payload;
 pub use routing::{Press, motion, press};
 pub use steps::{Next, TextUse};
 pub use target::{Look, Place, Slot, Source, Target};
+#[cfg(test)]
+pub use target::{Excerpt, Withheld};
 pub use voice::{Heard, Mic};
 
 use crate::tabs::Rename;

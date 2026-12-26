@@ -39,6 +39,12 @@ pub(crate) fn built(w: f32, v: &PilotView, hover: Hit) -> Layout {
     build(&state(w, &StatusInfo::default(), Some(v), hover), &mut FakeMeasure)
 }
 
+/// What is drawn over the pages, with `scale` pixels a point.
+pub(crate) fn on_pages(v: &PilotView, scale: f32) -> Vec<(u64, Vec<Prim>)> {
+    let mut m = FakeMeasure;
+    over_pages(&mut Ui { s: scale, hair: 1.0, hover: Hit::None, m: &mut m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None }, v)
+}
+
 fn rect_of(l: &Layout, hit: Hit) -> Option<Rect> {
     l.hits.iter().find(|(_, h)| *h == hit).map(|(r, _)| *r)
 }

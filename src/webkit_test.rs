@@ -85,6 +85,7 @@ mod real {
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     use objc2::encode::{Encode, Encoding};
@@ -96,6 +97,7 @@ mod real {
     use crate::webview::browser::{self, Browser, Dialog, Event};
     use crate::webview::compare::{self, Both};
     use crate::webview::framecosts::{self, Costs};
+    use crate::webview::pilotshown;
     use crate::webview::pointshown;
     use crate::webview::testsite::{self, Drives, Folder, Server};
     use crate::webview::{Frame, nsstring};
@@ -120,10 +122,16 @@ mod real {
         dialogs: Vec<(u64, String)>,
         /// What the comparison asked of the page past NyX's rules.
         own: Option<Result<Vec<u8>, String>>,
+        /// What came for Pilot.
+        pilot: Vec<Event>,
     }
 
     /// The tag of that.
     const OWN: u64 = 9_999_999;
+
+    /// The window says that it has the keys, too: only then is a page told
+    /// where the mouse moves.
+    static KEY: AtomicBool = AtomicBool::new(false);
 
     /// A window that says it shows, though it never does: a page that is hidden
     /// stops its animations, and those are to be seen through.
@@ -137,11 +145,15 @@ mod real {
         extern "C" fn seen(_: &AnyObject, _: Sel) -> usize {
             1 << 1
         }
+        extern "C" fn key(_: &AnyObject, _: Sel) -> Bool {
+            Bool::new(KEY.load(Ordering::Relaxed))
+        }
         let mut class = ClassBuilder::new("NyXTestWindow", class!(NSWindow)).expect("one class");
         // SAFETY: the types of the two getters, as AppKit declares them.
         unsafe {
             class.add_method(sel!(isVisible), yes as extern "C" fn(_, _) -> _);
             class.add_method(sel!(occlusionState), seen as extern "C" fn(_, _) -> _);
+            class.add_method(sel!(isKeyWindow), key as extern "C" fn(_, _) -> _);
         }
         class.register()
     }
@@ -178,6 +190,7 @@ mod real {
                 asks: false,
                 dialogs: Vec::new(),
                 own: None,
+                pilot: Vec::new(),
             };
             rig.size(1000.0, 700.0);
             rig
@@ -247,6 +260,8 @@ mod real {
                 Event::Failed { url, failure, .. } => self.page.failed(url, failure, now),
                 Event::Evaluated { tag: OWN, result, .. } => return self.own = Some(result.map(String::into_bytes)),
                 Event::Shot { tag: OWN, taken, .. } => return self.own = Some(taken.and_then(|taken| taken.file()).map(Arc::unwrap_or_clone).ok_or("no picture".into())),
+                Event::PilotMoved { .. } | Event::PilotPressed { .. } | Event::PilotSees { .. } => return self.pilot.push(event),
+                Event::Evaluated { tag, .. } if tag >= pilotshown::TAG => return self.pilot.push(event),
                 Event::Evaluated { tag, result, .. } => {
                     self.page.fetches(self.browser.fetching());
                     self.page.evaluated(tag, result, now)
@@ -458,6 +473,41 @@ mod real {
         }
     }
 
+    impl pilotshown::Picks for Rig {
+        fn stage(&mut self) -> pilotshown::Stage {
+            // SAFETY: as in `presses`.
+            unsafe {
+                let around: Retained<AnyObject> = msg_send_id![&self.content, superview];
+                let page: Retained<AnyObject> = msg_send_id![&msg_send_id![&around, subviews] as &Retained<AnyObject>, lastObject];
+                KEY.store(true, Ordering::Relaxed);
+                let center: Retained<AnyObject> = msg_send_id![class!(NSNotificationCenter), defaultCenter];
+                let _: () = msg_send![&center, postNotificationName: &*nsstring("NSWindowDidBecomeKeyNotification"), object: &*self._window];
+                let _: bool = msg_send![&self._window, makeFirstResponder: &*page];
+                pilotshown::Stage { page, around, content: self.content.clone(), window: msg_send![&self._window, windowNumber] }
+            }
+        }
+
+        fn ask(&mut self, tag: u64, script: &str) {
+            self.browser.eval(tag, script, false);
+        }
+
+        fn document(&self) -> u64 {
+            self.page.document()
+        }
+
+        fn told(&mut self) -> Vec<Event> {
+            std::mem::take(&mut self.pilot)
+        }
+
+        fn mouse_away(&mut self, on: bool) {
+            self.browser.mouse_away(on);
+        }
+
+        fn zoom(&mut self, to: f64) {
+            self.browser.set_zoom(to);
+        }
+    }
+
     impl Both for Rig {
         fn pids(&self) -> compare::Pids {
             compare::Pids::These(engine_pids(self))
@@ -536,6 +586,7 @@ mod real {
             if wanted(name) {
                 let began = Instant::now();
                 test(&mut Rig::new());
+                KEY.store(false, Ordering::Relaxed);
                 println!("{name}: good, {:?}", began.elapsed());
                 ran += 1;
             }
@@ -556,6 +607,12 @@ mod real {
             });
         }
         for (name, test) in pointshown::SCENARIOS {
+            run(name, &|rig| {
+                rig.asks = true;
+                test(rig);
+            });
+        }
+        for (name, test) in pilotshown::SCENARIOS {
             run(name, &|rig| {
                 rig.asks = true;
                 test(rig);

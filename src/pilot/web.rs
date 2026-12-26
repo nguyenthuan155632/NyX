@@ -140,6 +140,16 @@ impl Sees {
         self.aim = at;
     }
 
+    #[cfg(test)]
+    pub fn known(&self) -> Option<Seen> {
+        self.now.clone()
+    }
+
+    #[cfg(test)]
+    pub fn aimed(&self) -> Option<(f32, f32)> {
+        self.aim
+    }
+
     /// What to run in the page at `now`. `wanted`: what is pinned there and
     /// pointed at; `None` while a pick is asked for, which may not be known
     /// yet.
