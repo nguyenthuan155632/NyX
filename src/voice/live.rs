@@ -16,6 +16,16 @@ pub struct Live {
     pub typed: String,
 }
 
+impl Live {
+    /// What was typed in `pane` a moment ago was dropped, as a draft before it was
+    /// taken back: none of this is there to delete, and all of it is to be typed.
+    pub fn dropped_in(&mut self, pane: u64) {
+        if self.pane == pane {
+            self.typed.clear();
+        }
+    }
+}
+
 /// What to send a line that ends with `from`, typed before, for it to end
 /// with `to`: a Delete for each character that is no longer so, then the new
 /// end. Nothing when they are the same.

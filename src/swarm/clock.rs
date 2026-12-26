@@ -14,10 +14,10 @@ pub struct Clock {
 }
 
 impl Clock {
-    /// The time in ms since 1970. It is never before what was said last, also when
-    /// somebody set the clock back: what comes later is not told to be earlier.
+    /// The time in ms since 1970. It is always after what was said last, also within
+    /// one ms or when somebody set the clock back: what comes later is told to be later.
     pub fn now(&mut self) -> u64 {
-        self.last = self.last.max(self.read());
+        self.last = self.read().max(self.last + 1);
         self.last
     }
 
@@ -27,5 +27,21 @@ impl Clock {
             return set;
         }
         SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_comes_later_is_told_to_be_later() {
+        let mut clock = Clock { set: Some(1000), ..Clock::default() };
+        assert_eq!([clock.now(), clock.now()], [1000, 1001]);
+        // Somebody sets it back, and it comes to where it was again.
+        clock.set = Some(5);
+        assert_eq!([clock.now(), clock.now()], [1002, 1003]);
+        clock.set = Some(2000);
+        assert_eq!(clock.now(), 2000);
     }
 }

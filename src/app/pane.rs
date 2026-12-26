@@ -233,9 +233,11 @@ impl Pane {
         }
     }
 
+    /// Tells the program whether it has the keys. Nobody typed that: it stays when
+    /// a draft before it is taken back.
     pub(super) fn focus_report(&self, focused: bool) {
         if self.mode().contains(TermMode::FOCUS_IN_OUT) {
-            self.write(if focused {
+            let _ = self.pty.writer().write(if focused {
                 &b"\x1b[I"[..]
             } else {
                 &b"\x1b[O"[..]

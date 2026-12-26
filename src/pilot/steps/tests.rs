@@ -6,6 +6,8 @@ use winit::event::Ime;
 
 use super::super::{AgentKind, Picked, Source, terminal};
 use super::*;
+use crate::gitpanel::findings::Repairs;
+use crate::pilot::Request;
 use crate::pilot::destination::Job;
 use crate::popup::{Does, Row};
 
@@ -403,6 +405,42 @@ fn a_part_that_is_in_the_prompt_already_is_said() {
     d.pilot.uncover();
     assert_eq!(d.enter(LATER), Next::Review);
     assert!(!d.pilot.reviewed().unwrap().is_there_in_part());
+}
+
+/// The draft is made again without the person, as when a finding it asks to repair
+/// or the place of a target is another now. The part is in the prompt still.
+#[test]
+fn a_part_is_said_also_of_a_draft_that_is_made_again() {
+    let about = |text: &str| Request::new("One", text).about(Repairs { findings: Vec::new(), several: false });
+    let mut d = Draft::new(&[dest(1), dest(2)]);
+    d.pilot.choose(dest(1).agent);
+    d.pilot.ask_for(about("# Repair 1 finding"));
+    assert_eq!(d.enter(LATER), Next::Review);
+    let comes_back = |d: &mut Draft, part| {
+        d.now += LATER;
+        let way = Way::new(|| Some(Err(Refused::Busy))).leaving(move || part);
+        assert_eq!(d.pilot.next(d.now, true, |_, _| Ok(way)), Next::Refused(Refused::Busy));
+    };
+    let says = |d: &Draft| d.pilot.reviewed().map(|r| (r.refused(), r.is_there_in_part()));
+    comes_back(&mut d, true);
+    assert!(d.pilot.make_again("One", "# Repair 1 finding, moved"));
+    assert_eq!(says(&d), None, "it is to be shown again");
+    assert_eq!((d.enter(LATER), says(&d)), (Next::Review, Some((Some(Refused::Busy), true))));
+    assert!(d.pilot.reviewed().unwrap().text().text().contains("finding, moved"));
+    // The next try is refused with nothing read, and then a target is elsewhere.
+    comes_back(&mut d, false);
+    d.pilot.follow(|t| t.rename("was elsewhere".into()));
+    assert_eq!((d.enter(LATER), says(&d)), (Next::Review, Some((Some(Refused::Busy), true))));
+    // Or it is while the draft is on its way.
+    let came = sent(&mut d);
+    d.pilot.follow(|t| t.rename("is back".into()));
+    came.set(Some(Err(Refused::Busy)));
+    assert_eq!(d.pilot.went(d.now, |_, why| why), Some(Next::Refused(Refused::Busy)));
+    assert_eq!((d.enter(LATER), says(&d)), (Next::Review, Some((Some(Refused::Busy), true))));
+    // Another agent has nothing of it.
+    assert!(d.pilot.make_again("One", "# Repair 1 finding, again"));
+    d.pilot.choose(dest(2).agent);
+    assert_eq!((d.enter(LATER), says(&d)), (Next::Review, Some((None, false))));
 }
 
 #[test]

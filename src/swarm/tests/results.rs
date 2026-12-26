@@ -23,13 +23,13 @@ fn an_attempt_has_the_time_of_the_day_also_when_the_mac_slept() {
     swarm.passes_time(2);
     swarm.sleeps(60);
     swarm.ends(slept, Outcome::Failed);
-    // Somebody sets the clock back: nothing is over before it began.
+    // Somebody sets the clock back: what ends later is told to end later.
     swarm.clock.set = Some(5);
     swarm.ends(never, Outcome::Cancelled);
     let (_, json) = both(&swarm.results(run, swarm.now));
     let began = json[0]["run_began_ms"].as_u64().unwrap();
     let since = |row: usize| ["started_at_ms", "ended_at_ms"].map(|key| json[row][key].as_u64().map(|at| at - began));
-    assert_eq!((since(0), since(1)), ([Some(3_601_000), Some(3_663_000)], [None, Some(3_663_000)]));
+    assert_eq!((since(0), since(1)), ([Some(3_601_000), Some(3_663_000)], [None, Some(3_663_001)]));
     assert_eq!((json[0]["started_ms"].as_u64(), json[0]["ended_ms"].as_u64(), json[0]["elapsed_ms"].as_u64()), (Some(1000), Some(3000), Some(2000)));
 }
 

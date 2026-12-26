@@ -131,6 +131,7 @@ impl App {
     }
 
     pub(super) fn voice_event(&mut self, id: u64, event: nyx_voice::Event) {
+        self.pilots_went();
         let Some(mut event) = self.heard_by_draft(id, event) else {
             return;
         };

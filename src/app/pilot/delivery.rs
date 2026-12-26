@@ -5,6 +5,7 @@
 use super::*;
 use crate::pilot::destination::{Held, Place, has_editor, labelled, recheck};
 use crate::pilot::{Agent, Dest, Next, Part, Payload, Refused, Request, TextUse, To, Way, marking::Marking, payload};
+use crate::voice::live::Live;
 use nyx_pty::Fate;
 use ui::pilotbar::{Button, Goes, Panel};
 
@@ -130,8 +131,8 @@ impl App {
             return;
         };
         let did = match &mut win.pilot {
-            Some(pilot) => went_in(pilot, &self.panes, Instant::now()),
-            none => came_apart(none, &mut win.pilot_apart, &self.panes, Instant::now()).and_then(|came| came.map_err(|why| self.say(why)).ok()),
+            Some(pilot) => went_in(pilot, &self.panes, Instant::now(), &mut self.voice_live),
+            none => came_apart(none, &mut win.pilot_apart, &self.panes, Instant::now(), &mut self.voice_live).and_then(|came| came.map_err(|why| self.say(why)).ok()),
         };
         let Some(did) = did else {
             return;
@@ -140,6 +141,14 @@ impl App {
             self.pilot_given(wid);
         }
         self.redraw(wid);
+    }
+
+    /// The same for each draft that is on its way, before words are typed: a draft
+    /// that came back took those before with it.
+    pub(in crate::app) fn pilots_went(&mut self) {
+        let goes = |w: &Win| w.pilot.iter().chain(&w.pilot_apart).any(Pilot::goes);
+        let wids: Vec<WindowId> = self.windows.iter().filter(|(_, w)| goes(w)).map(|(&wid, _)| wid).collect();
+        wids.into_iter().for_each(|wid| self.pilot_went(wid));
     }
 
     /// The draft of `wid` is with an agent.
@@ -382,21 +391,26 @@ pub(in crate::app) fn next_in(pilot: &mut Pilot, on: Surfaces, now: Instant, sho
 }
 
 /// What became of the draft of `pilot` that was on its way, once that is
-/// known.
-pub(in crate::app) fn went_in(pilot: &mut Pilot, panes: &HashMap<u64, Pane>, now: Instant) -> Option<Next> {
-    pilot.went(now, |to, why| match panes.get(&to.agent.pane).filter(|p| !p.ended) {
+/// known. `live`, what is typed of the words being said, goes with one that was
+/// taken back, as all that was typed after it.
+pub(in crate::app) fn went_in(pilot: &mut Pilot, panes: &HashMap<u64, Pane>, now: Instant, live: &mut Option<Live>) -> Option<Next> {
+    let did = pilot.went(now, |to, why| match panes.get(&to.agent.pane).filter(|p| !p.ended) {
         None => Refused::Closed,
         // It was taken back as the agent left: how it did is seen now.
         Some(pane) => recheck(&pane.pty, to.agent.job).err().filter(|now| !matches!(now, Refused::Busy | Refused::Starting)).unwrap_or(why),
-    })
+    });
+    if let (Some(Next::Refused(_)), Some(review), Some(live)) = (did, pilot.reviewed(), live) {
+        live.dropped_in(review.to().agent.pane);
+    }
+    did
 }
 
 /// The same for the draft `apart`, whose Pilot was closed meanwhile. One that is
 /// with the agent is in `pilot` again; one that is not stays where it is, for when
 /// Pilot opens the next time, and what to say of it comes back.
-pub(in crate::app) fn came_apart(pilot: &mut Option<Pilot>, apart: &mut Option<Pilot>, panes: &HashMap<u64, Pane>, now: Instant) -> Option<Result<Next, String>> {
+pub(in crate::app) fn came_apart(pilot: &mut Option<Pilot>, apart: &mut Option<Pilot>, panes: &HashMap<u64, Pane>, now: Instant, live: &mut Option<Live>) -> Option<Result<Next, String>> {
     let draft = apart.as_mut()?;
-    let did = went_in(draft, panes, now)?;
+    let did = went_in(draft, panes, now, live)?;
     if let (Next::Refused(why), Some(review)) = (did, draft.reviewed()) {
         let part = if review.is_there_in_part() { ", and a part of the draft is in its prompt already" } else { "" };
         return Some(Err(format!("Not inserted: {} {}{part}. ⇧⌘P has the draft", review.to().label, why.says())));

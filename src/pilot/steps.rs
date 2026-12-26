@@ -77,6 +77,11 @@ impl Review {
         self.part && self.refused.is_some_and(Refused::may_pass)
     }
 
+    /// Who has that part, and why not all of it.
+    fn left(&self) -> Option<(Agent, Refused)> {
+        self.refused.filter(|_| self.is_there_in_part()).map(|why| (self.to.agent, why))
+    }
+
     pub fn goes(&self) -> bool {
         self.way.is_some()
     }
@@ -205,13 +210,18 @@ impl Pilot {
         if self.picks() && !self.goes() {
             self.step = Step::Write;
         }
+        self.left = None;
         self.voice.wait_no_more();
     }
 
     /// What was picked a while ago came: that is not what was shown either, but it
-    /// ends nothing the person is at since, and a Return may wait for just that.
+    /// ends nothing the person is at since, and a Return may wait for just that. A
+    /// part that is in a prompt already is there still, and the next review says so.
     pub(super) fn joined(&mut self) {
-        if matches!(&self.step, Step::Review(review) if !review.goes()) {
+        if let Step::Review(review) = &self.step
+            && !review.goes()
+        {
+            self.left = review.left();
             self.step = Step::Write;
         }
     }
@@ -271,7 +281,10 @@ impl Pilot {
     pub(super) fn moved(&mut self) {
         match &mut self.step {
             Step::Review(review) if review.goes() => review.moved = true,
-            Step::Review(_) => self.written(),
+            Step::Review(_) => {
+                self.joined();
+                self.voice.wait_no_more();
+            }
             _ => {}
         }
     }
@@ -291,7 +304,11 @@ impl Pilot {
         // New ones each time it is shown: what was shown before is not sent.
         let refs = Slot::ALL.map(|slot| self.target(slot).map(|_| Ref::fresh()));
         let text = self.composed(&refs);
-        self.step = Step::Review(Review { text, refs, to, since: now, refused: None, part: false, way: None, moved: false, top: 0, px: 0.0 });
+        // What came back and is made again has left no less in the prompt.
+        self.joined();
+        let refused = self.left.take().filter(|(agent, _)| *agent == to.agent).map(|(_, why)| why);
+        let part = refused.is_some();
+        self.step = Step::Review(Review { text, refs, to, since: now, refused, part, way: None, moved: false, top: 0, px: 0.0 });
         Next::Review
     }
 

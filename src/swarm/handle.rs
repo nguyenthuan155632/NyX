@@ -136,9 +136,11 @@ pub fn hide(text: &str, mark: &str) -> String {
 }
 
 /// Whether `name`, such as the one of a build, has a handle in it. One does not
-/// begin in the middle of a word there: `docs_site-` and a commit is none.
+/// begin in the middle of a word there: `docs_site-` and a commit is none. A sign as
+/// an address has it, such as `%3D`, is no letter of a word.
 pub fn is_in(name: &str) -> bool {
-    hide_those(name, "", |before| !before.ends_with(|c: char| c.is_ascii_alphanumeric())) != name
+    let sign = |before: &str| matches!(before.as_bytes(), [.., b'%', a, b] if a.is_ascii_hexdigit() && b.is_ascii_hexdigit());
+    hide_those(name, "", |before| sign(before) || !before.ends_with(|c: char| c.is_ascii_alphanumeric())) != name
 }
 
 /// See `hide`. `begins`: whether a handle can begin after that.
@@ -195,10 +197,14 @@ mod tests {
     #[test]
     fn a_name_has_a_handle_only_where_a_word_begins() {
         let commit = "a5a5a5a5a5a5a5a5a5a5a507a5a5a5a5a5a5a5a5";
-        for name in [format!("docs_site-{commit}"), format!("prerun_7-{commit}"), format!("shop-{commit}"), "s_login".into()] {
+        for name in [format!("docs_site-{commit}"), format!("prerun_7-{commit}"), format!("3ds_site-{commit}"), format!("50%docs_site-{commit}"), format!("shop-{commit}"), "s_login".into()] {
             assert!(!is_in(&name), "{name}");
         }
         for name in [format!("s_site-{commit}"), format!("run_7-{commit}"), format!("of s_site-{commit}"), format!("docs-s_site-{commit}"), format!("docs_s_site-{commit}"), format!("日本run_7-{commit}")] {
+            assert!(is_in(&name), "{name}");
+        }
+        // As an address has the sign before it.
+        for name in [format!("shop%3Ds_login-{commit}"), format!("shop%3ds_login-{commit}"), format!("x%20run_7-{commit}")] {
             assert!(is_in(&name), "{name}");
         }
     }

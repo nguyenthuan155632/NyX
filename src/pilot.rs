@@ -73,6 +73,9 @@ pub struct Pilot {
     /// The agent the draft is for: the person chose it, or was shown it with
     /// the text.
     chosen: Option<Dest>,
+    /// The agent that has a part of the draft in its prompt, and why not all of it,
+    /// when the review that said so is over without the person ending it.
+    left: Option<(Agent, Refused)>,
     /// What is being said into the instruction.
     voice: voice::Dictation,
 }
@@ -110,6 +113,7 @@ impl Pilot {
             look: None,
             looks: 0,
             chosen: None,
+            left: None,
             voice: voice::Dictation::default(),
         }
     }

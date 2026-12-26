@@ -152,12 +152,17 @@ impl Desk {
 
     /// What becomes of the draft that is on its way.
     fn went(&self, pilot: &mut Pilot) -> Next {
+        self.went_with(pilot, &mut None)
+    }
+
+    /// The same while words are being said.
+    fn went_with(&self, pilot: &mut Pilot, live: &mut Option<Live>) -> Next {
         let mut did = None;
         let by = Instant::now() + Duration::from_secs(10);
         while did.is_none() {
             assert!(pilot.goes() && Instant::now() < by, "nobody knows what became of it");
             std::thread::sleep(Duration::from_millis(1));
-            did = went_in(pilot, &self.panes, self.now);
+            did = went_in(pilot, &self.panes, self.now, live);
         }
         did.unwrap()
     }
@@ -612,6 +617,54 @@ fn a_return_that_was_typed_after_a_draft_goes_with_what_is_taken_back() {
     desk.end(0);
 }
 
+/// An agent in the first shell that reads a part of a draft and then nothing until
+/// there is a file `go`: from then on all goes to `b`. It says `says` first. The draft
+/// is on its way, and the part was read.
+fn stalled(desk: &mut Desk, says: &str) -> Pilot {
+    let agent = "dd bs=1 count=300 of=a 2>/dev/null; until [ -e go ]; do sleep 0.01; done; cat > b";
+    std::fs::write(desk.dir.join("agent"), agent).unwrap();
+    desk.run(0, &format!("stty raw -echo; printf '{says}{MARKED}'; (exec -a claude /bin/bash ./agent)"));
+    wait(|| agent_in(desk.pane(0)).is_some() && desk.pane(0).mode().contains(TermMode::BRACKETED_PASTE));
+    let mut pilot = long(desk);
+    assert_eq!(desk.goes(&mut pilot, LATER), Next::Goes);
+    wait(|| std::fs::read(desk.dir.join("a")).is_ok_and(|a| a.len() == 300));
+    pilot
+}
+
+/// Words are typed while they are said, and go with a draft before them that is taken
+/// back. What is heard next deletes nothing for them: that would be of what was in the
+/// prompt before.
+#[test]
+fn words_that_went_with_a_draft_are_typed_whole_again() {
+    let mut desk = Desk::new("said", 1);
+    let mut pilot = stalled(&mut desk, "");
+    let mut live = Some(Live { id: 1, pane: desk.ids[0], typed: String::new() });
+    // As `App::retype` does.
+    let hears = |desk: &Desk, live: &mut Option<Live>, text: &str| {
+        let live = live.as_mut().unwrap();
+        desk.pane(0).write(crate::voice::live::retyped(&live.typed, text));
+        live.typed = text.into();
+    };
+    hears(&desk, &mut live, "hello word");
+    assert_eq!(desk.went_with(&mut pilot, &mut live), Next::Refused(Refused::Busy));
+    hears(&desk, &mut live, "hello world");
+    std::fs::write(desk.dir.join("go"), "").unwrap();
+    assert_eq!(desk.told(0, "b"), format!("{}hello world", input::PASTE_END));
+    desk.end(0);
+}
+
+/// Nobody typed that the pane has the keys: the agent is told all the same.
+#[test]
+fn an_agent_is_told_of_the_keys_also_when_a_draft_is_taken_back() {
+    let mut desk = Desk::new("keys", 1);
+    let mut pilot = stalled(&mut desk, "\\033[?1004h");
+    desk.pane(0).focus_report(true);
+    assert_eq!(desk.went(&mut pilot), Next::Refused(Refused::Busy));
+    std::fs::write(desk.dir.join("go"), "").unwrap();
+    assert_eq!(desk.told(0, "b"), format!("{}\u{1b}[I", input::PASTE_END));
+    desk.end(0);
+}
+
 #[test]
 fn an_agent_that_prints_all_the_time_gets_it() {
     let mut desk = Desk::new("prints", 1);
@@ -651,10 +704,10 @@ fn a_pane_that_closes_meanwhile_keeps_the_draft() {
     desk.now += LATER;
     assert_eq!(next_in(&mut pilot, desk.on(), desk.now, true, move || told.send(()).unwrap()), Next::Goes);
     let Some(Panel::Review { goes: true, .. }) = panel(&pilot) else { panic!("it says so") };
-    assert_eq!(went_in(&mut pilot, &desk.panes, desk.now), None);
+    assert_eq!(went_in(&mut pilot, &desk.panes, desk.now, &mut None), None);
     desk.panes.clear();
     came.recv_timeout(LATER).unwrap();
-    assert_eq!(went_in(&mut pilot, &desk.panes, desk.now), Some(Next::Refused(Refused::Closed)));
+    assert_eq!(went_in(&mut pilot, &desk.panes, desk.now, &mut None), Some(Next::Refused(Refused::Closed)));
     keeps(&pilot, &text, Refused::Closed);
 }
 
@@ -662,7 +715,7 @@ fn a_pane_that_closes_meanwhile_keeps_the_draft() {
 fn apart(desk: &Desk, open: &mut Option<Pilot>, closed: &mut Option<Pilot>) -> Result<Next, String> {
     let by = Instant::now() + Duration::from_secs(10);
     loop {
-        if let Some(came) = came_apart(open, closed, &desk.panes, desk.now) {
+        if let Some(came) = came_apart(open, closed, &desk.panes, desk.now, &mut None) {
             return came;
         }
         assert!(open.is_none() && closed.is_some() && Instant::now() < by, "nobody knows what became of it");
@@ -700,7 +753,7 @@ fn a_draft_that_was_closed_and_did_not_arrive_is_kept_and_said() {
     assert_eq!(apart(&desk, &mut open, &mut closed), Err("Not inserted: Claude · p0 is not reading what is typed. ⇧⌘P has the draft".into()));
     // It is as it was, and says so once.
     keeps(closed.as_ref().unwrap(), &text, Refused::Busy);
-    assert!(open.is_none() && came_apart(&mut open, &mut closed, &desk.panes, desk.now).is_none());
+    assert!(open.is_none() && came_apart(&mut open, &mut closed, &desk.panes, desk.now, &mut None).is_none());
     desk.end(0);
 }
 
