@@ -190,6 +190,12 @@ pub fn is_zombie(pid: libc::pid_t) -> bool {
     bsd_info(pid).is_none_or(|info| info.pbi_status == libc::SZOMB)
 }
 
+/// When process `pid` started, in seconds and microseconds. With its number
+/// this tells it from a later one that was given the same number.
+pub fn process_started(pid: libc::pid_t) -> Option<(u64, u64)> {
+    bsd_info(pid).map(|info| (info.pbi_start_tvsec, info.pbi_start_tvusec))
+}
+
 fn bsd_info(pid: libc::pid_t) -> Option<libc::proc_bsdinfo> {
     let mut info = MaybeUninit::<libc::proc_bsdinfo>::zeroed();
     let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
@@ -235,6 +241,19 @@ mod tests {
         let _ = child.wait();
         assert_eq!(got, Some(vec!["/bin/sleep".to_string(), "30".into(), long]));
         assert!(process_args(-1).is_none());
+    }
+
+    #[test]
+    fn processes_differ_in_when_they_started() {
+        let own = std::process::id() as libc::pid_t;
+        let started = process_started(own).expect("own start");
+        assert_eq!(process_started(own), Some(started));
+        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let later = process_started(child.id() as libc::pid_t);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(later.is_some_and(|later| later > started), "{later:?} {started:?}");
+        assert_eq!(process_started(-1), None);
     }
 
     #[test]

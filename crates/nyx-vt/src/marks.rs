@@ -241,6 +241,12 @@ impl Terminal {
         crate::selection::range_text(self, range)
     }
 
+    /// The same, with `concealed` in the place of each run of text that is
+    /// concealed (SGR 8): what the screen does not show is not told.
+    pub fn range_text_shown(&self, range: &SelectionRange, concealed: &str) -> String {
+        crate::selection::range_text_with(self, range, Some(concealed))
+    }
+
     fn has_text(&self, range: &SelectionRange) -> bool {
         (range.start.line..=range.end.line).any(|line| {
             self.row(line).is_some_and(|row| {

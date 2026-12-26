@@ -171,3 +171,18 @@ fn a_block_keeps_its_columns_until_the_width_changes() {
     t.resize(30, 4);
     assert_eq!(t.mark_place(id), MarkPlace::Gone);
 }
+
+#[test]
+fn concealed_text_is_only_said_to_be_there() {
+    let mut t = term(12, 6);
+    feed(&mut t, "key: \x1b[8mhunter two\x1b[28m end\r\n");
+    let line = t.logical_line(0).unwrap();
+    // As one run, across its blank and the soft wrap.
+    assert_eq!(t.range_text(&line), "key: hunter two end");
+    assert_eq!(t.range_text_shown(&line, "[hidden]"), "key: [hidden] end");
+    assert_eq!(t.range_text_shown(&line, ""), "key:  end");
+    // What is seen between two makes them two, and blanks alone hide nothing.
+    feed(&mut t, "\x1b[8ma\x1b[28m-\x1b[8m错b\x1b[28m\r\n\x1b[8m   \x1b[28mx");
+    let shown = |line| t.range_text_shown(&t.logical_line(line).unwrap(), "*");
+    assert_eq!((shown(2), shown(3)), ("*-*".into(), "   x".into()));
+}
