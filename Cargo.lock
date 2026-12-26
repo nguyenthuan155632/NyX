@@ -1420,6 +1420,7 @@ dependencies = [
  "nyx-git",
  "nyx-images",
  "nyx-pty",
+ "nyx-review",
  "nyx-sight",
  "nyx-voice",
  "nyx-vt",
@@ -1479,6 +1480,15 @@ name = "nyx-pty"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "nyx-review"
+version = "0.1.0"
+dependencies = [
+ "nyx-git",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

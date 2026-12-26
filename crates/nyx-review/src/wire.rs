@@ -1,0 +1,147 @@
+//! What `nyx review` and NyX say to each other, over the socket every `nyx`
+//! command uses.
+//!
+//! A message is the line `nyx 1 review <pane>`, with the pane's `NYX_PANE`,
+//! then a JSON object whose `op` says what it is: a [`Request`]. The answer is
+//! JSON too ([`Started`], [`Header`], [`Added`], [`Page`], [`Finished`]), or
+//! why it was refused. A pane is what a message says it is from: that keeps
+//! two agents from mixing up their reviews, not a hostile program out.
+
+use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+
+use crate::anchor::Binding;
+use crate::finding::Finding;
+use crate::limits::{MAX_DOCUMENT, MAX_MESSAGE};
+use crate::review::{Header, Pane, ReviewId};
+use crate::store::{NewReview, Published};
+
+/// How a message starts.
+pub const HEADER: &str = "nyx 1 review ";
+
+/// A request, and the pane it is from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    pub pane: Pane,
+    pub request: Request,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Request {
+    /// Answered with [`Started`].
+    Start { new: NewReview },
+    /// What the review is, to bind locations as it says. Answered with
+    /// [`Header`].
+    Describe { review: ReviewId },
+    /// Answered with [`Added`].
+    Add { review: ReviewId, finding: Finding, bindings: Vec<Binding> },
+    /// Its findings from number `from` on, as many as fit an answer. Answered
+    /// with [`Page`].
+    Read { review: ReviewId, from: usize },
+    /// Answered with [`Finished`].
+    Finish { review: ReviewId },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Started {
+    pub review: ReviewId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Added {
+    pub result: Published,
+}
+
+/// A finding with what became of its locations.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    pub finding: Finding,
+    pub bindings: Vec<Binding>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Page {
+    pub review: Header,
+    pub findings: Vec<Entry>,
+    /// Where the next page starts; none after the last one.
+    pub next: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finished {
+    pub findings: usize,
+}
+
+/// The message with `request` from `pane`. An error when it is longer than
+/// NyX takes.
+pub fn encode(pane: Pane, request: &Request) -> Result<Vec<u8>, String> {
+    let mut out = format!("{HEADER}{pane}\n").into_bytes();
+    serde_json::to_writer(&mut out, request).map_err(|e| e.to_string())?;
+    if out.len() > MAX_MESSAGE {
+        return Err(format!(
+            "with the text of its locations the finding has {} bytes to send; at most {MAX_MESSAGE} are taken, and at most {MAX_DOCUMENT} of the finding itself",
+            out.len()
+        ));
+    }
+    Ok(out)
+}
+
+/// The message in `bytes`, header included.
+pub fn decode(bytes: &[u8]) -> Result<Message, String> {
+    let newline = bytes.iter().position(|&b| b == b'\n').ok_or("no request line")?;
+    let pane = bytes.get(HEADER.len()..newline).and_then(|b| std::str::from_utf8(b).ok()).and_then(Pane::parse).ok_or("bad pane")?;
+    let request = serde_json::from_slice(&bytes[newline + 1..]).map_err(|e| format!("bad review request: {e}"))?;
+    Ok(Message { pane, request })
+}
+
+/// The answer in `text`.
+pub fn answer<T: DeserializeOwned>(text: &str) -> Result<T, String> {
+    serde_json::from_str(text).map_err(|e| format!("NyX answered something else: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::tests::{ME, finding, new};
+
+    #[test]
+    fn messages_are_read_as_they_were_written() {
+        let review = ReviewId::parse("r_3").unwrap();
+        let (f, bindings) = finding("a", 1, "Zwölf \"quoted\"\\");
+        let requests = [
+            Request::Start { new: new() },
+            Request::Describe { review: review.clone() },
+            Request::Add { review: review.clone(), finding: f, bindings },
+            Request::Read { review: review.clone(), from: 20 },
+            Request::Finish { review },
+        ];
+        for request in requests {
+            let bytes = encode(ME, &request).unwrap();
+            assert!(bytes.starts_with(b"nyx 1 review 7:1\n{\"op\":\""));
+            assert_eq!(decode(&bytes), Ok(Message { pane: ME, request }));
+        }
+    }
+
+    #[test]
+    fn anything_else_is_refused() {
+        for (bytes, want) in [
+            (&b"nyx 1 review 7:1"[..], "no request line"),
+            (b"nyx 1 review 7\n{}", "bad pane"),
+            (b"nyx 1 review 7:1 x\n{}", "bad pane"),
+            (b"nyx 1 review -7:1\n{}", "bad pane"),
+            (b"nyx 1 review 7:1\n", "bad review request"),
+            (b"nyx 1 review 7:1\n{\"op\":\"drop\",\"review\":\"r_1\"}", "unknown variant `drop`"),
+            (b"nyx 1 review 7:1\n{\"op\":\"finish\",\"review\":\"1\"}", "is not a review"),
+            (b"nyx 1 review 7:1\n{\"op\":\"finish\",\"review\":\"r_1\",\"force\":true}", "unknown field `force`"),
+        ] {
+            let err = decode(bytes).unwrap_err();
+            assert!(err.contains(want), "{:?}: {err}", String::from_utf8_lossy(bytes));
+        }
+        let (mut f, bindings) = finding("a", 1, "A");
+        f.evidence = "\"".repeat(MAX_MESSAGE / 2);
+        let err = encode(ME, &Request::Add { review: ReviewId::parse("r_1").unwrap(), finding: f, bindings }).unwrap_err();
+        assert!(err.contains("at most 65536 are taken, and at most 32768"), "{err}");
+    }
+}
