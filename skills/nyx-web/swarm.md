@@ -22,7 +22,7 @@ come first is `--after`.
 **2. Start the run, and make a session for each scenario.** One command in each call:
 
 ```sh
-nyx web swarm start --name shop --jobs 2 --suite shop-v1 --json
+nyx web swarm start --name shop --suite shop-v1 --json
 nyx web session create --swarm RUN --name login --goal "Sign in, and see whose account it is" --data url=http://localhost:3000/login --data user=ada --data password=… --assert "account=The page names the user who signed in"
 nyx web session create --swarm RUN --name orders --after login --goal "…" --data url=… --assert "count=…"
 ```
@@ -38,7 +38,8 @@ nyx web session create --swarm RUN --name orders --after login --goal "…" --da
 | `--engine webkit` or `chrome` | See `nyx web swarm engines`. In WebKit the person is asked about each form and password, in Chrome about nothing |
 | `--shared-auth` | One login for all sessions of the run that have it |
 
-`--jobs` is how many run at once, up to 8, and 8 in all runs together. A reply that begins with `blocked` is no
+`--jobs` of `swarm start` is how many run at once: 4 without it, up to 8, and 8 in all runs
+together. Take fewer for a server that is slow or takes one request at a time. A reply that begins with `blocked` is no
 session to hand out: say why, or make it with another `--engine`.
 
 **3. Give each to a subagent, all in one go.** Start as many as there are sessions,
@@ -133,6 +134,11 @@ one order when Place order is clicked twice. Tell me the outcome of each." \
 
 Codex starts subagents when it is asked to, or when a skill says so: this one does. Spawn
 one for each session, all before you wait for any, then wait for all of them.
+
+It has only so many at once: 3, unless `agents.max_concurrent_threads_per_session` in its
+configuration says otherwise. When it refuses one with `agent thread limit reached`, nothing is wrong. Wait
+until one has ended, close it if you can, and spawn the next, until each session has had its
+subagent. Do not end your turn before that, and do not do a scenario yourself instead.
 
 Its sandbox keeps commands from NyX's socket: `nyx web` then says `NyX cannot be reached
 from here`, or Codex that it was denied. Ask the person to allow it. Do not look for

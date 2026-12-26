@@ -1,8 +1,8 @@
 # swarmshop
 
 A small shop to test browser helpers with: `scripts/swarm-check.sh`,
-`scripts/swarm-agents.sh` and the examples of the skill use it. It needs
-Python 3 and nothing else, and answers this machine only.
+`scripts/swarm-agents.sh`, `scripts/swarm-bench.sh` and the examples of the skill use it.
+It needs Python 3 and nothing else, and answers this machine only.
 
 ```sh
 python3 tools/swarmshop/server.py                 # prints its address

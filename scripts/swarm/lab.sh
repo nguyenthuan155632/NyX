@@ -74,7 +74,10 @@ finish() {
     # Only what was started here.
     for other in $others; do kill "$other" 2>/dev/null || true; done
     [ -z "$app" ] || kill "$app" 2>/dev/null || true
-    [ -z "$app" ] || wait "$app" 2>/dev/null || true
+    ended=0
+    [ -z "$app" ] || wait "$app" 2>/dev/null || ended=$?
+    # 143 is what the line above does to it.
+    [ -z "$app" ] || [ "$ended" -eq 143 ] || echo "NyX $app had ended before, with $ended"
     rm -rf "$HOME/Library/WebKit/$id" "$HOME/Library/Caches/$id" "$HOME/Library/HTTPStorages/$id"
     rm -rf "$caches$id" "$caches"com.apple.WebKit.*"+$id" "$temps$id" "$temps"com.apple.WebKit.*"+$id"
     rm -f "$HOME/Library/Preferences/$id.plist"

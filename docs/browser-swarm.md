@@ -22,7 +22,7 @@ Code and Codex do it is in [the skill](../skills/nyx-web/swarm.md).
 ## An example
 
 ```sh
-nyx web swarm start --name shop --jobs 2 --suite orders-v1        # prints RUN
+nyx web swarm start --name shop --suite orders-v1        # prints RUN
 nyx web session create --swarm RUN --name login --goal "Sign in" \
     --data url=localhost:3000/login --data user=ada --assert "account=It says who is signed in"
 nyx web session create --swarm RUN --name checkout --after login --assert "single-order=Two clicks make one order"
@@ -185,8 +185,9 @@ nothing about the others. So the helper needs the handle, and no more.
 
 ## What goes on when
 
-At most `--jobs` tasks of a run have a page at once: 2 without it, and 8 at most. A
-task waits for its turn with its first `open`:
+At most `--jobs` tasks of a run have a page at once: 4 without it, and 8 at most
+([why four](browser-swarm-benchmark.md#four-at-a-time)). A task waits for its turn with its
+first `open`:
 
 - It gets one as soon as there is room and all it comes `--after` have passed. Of
   several that wait, the first that asked goes first.
@@ -432,9 +433,11 @@ can read the memory or the environment of the others can read their handles.
   of downloads, and what you set for a site is not changed by it.
 - It has one page. A link that asks for a new window opens in place of the page.
   "Open Link in New Tab" does not open there.
-- Behind another tab it works as if you saw it: timers and frames run at full speed,
-  also while another window covers NyX. It is as large as the whole tab then. In
-  front, the sessions of the run share the tab.
+- Behind another tab it works as if you saw it, also while another window covers NyX:
+  timers run at full speed, and what moves is drawn some 60 times a second, on a faster
+  screen too. It is as large as the whole tab then. In front, the sessions of the run
+  share the tab.
+- A field that gets the focus there does not take the keys from where you type.
 
 ### The size of the page
 
@@ -549,7 +552,8 @@ These places took it that a terminal has one page:
 home of its own, with [a shop](../tools/swarmshop/README.md) made for it. Its helpers are shells
 and saved flows. `scripts/swarm-check.sh DIR hands` presses the buttons of the list, which takes a
 debug build. `scripts/swarm-agents.sh DIR claude` or `codex` has an agent do it with
-subagents of its own, by the skill. That one is paid for.
+subagents of its own, by the skill. That one is paid for. `scripts/swarm-bench.sh DIR`
+measures what several at once save: [Browser Swarm, measured](browser-swarm-benchmark.md).
 
 ---
 

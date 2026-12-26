@@ -337,6 +337,7 @@ ElevenLabs key with the Speech to Text permission.
 | [Preview](docs/preview.md) | ⌘⇧V: Markdown, images, HTML and CSV, their keys, and what a preview may do |
 | [Browser](docs/browser.md) | ⌘L: web pages in a pane, with history, bookmarks and downloads, and what a program that drives one must ask you first |
 | [Browser Swarm](docs/browser-swarm.md) | Several pages driven at once from one terminal, a session for each |
+| [Browser Swarm, measured](docs/browser-swarm-benchmark.md) | How much sooner tests are done with 2, 4 and 8 pages at once, what limits it and what it costs |
 | [Driving a page](docs/browser-benchmark.md) | What `nyx web` saves an agent beside whole screenshots, measured, and where it does not |
 | [Voice typing](docs/voice.md) | Hold Fn, speak, let go (or ⇧⌘M): the spoken commands, the language button, the key it needs |
 | [Pilot](docs/pilot.md) | ⇧⌘P: point at text, lines or parts of a page, ask Claude Code or Codex about them, and what is shared |
