@@ -746,6 +746,41 @@ changes. The selection stays on its branch, follows a rename, and moves to
 the next branch when one is deleted. In Branches `r` renames: the list
 keeps up by itself, and `f` brings what the remote has.
 
+## Pointing at lines of a diff
+
+With NyX Pilot open (⇧⌘P), a click on a line of a diff points at it: in a
+file of the Overview (staged, unstaged or untracked), in the commit of
+Commits and in the review of a pull request. In a review it is all of the
+range you chose with ⇧J or a ⇧-click when the pointer is in that. Picking
+never acts: git is not run, and nothing is staged, opened, folded or selected.
+
+- While Pilot points, a click anywhere in the diff is only for that, also on
+  the buttons in it: Stage in the file's header, Viewed, Comment and what is
+  in a review's threads. Their keys work once the panel has the keys. The
+  wheel still scrolls, and the lists, the buttons around the diff, dialogs
+  and menus work as ever.
+- What is shared says where it is, as
+  `git diff · src/login.rs · new 41-43 · unstaged`: the path from the root of
+  the repository (`old → new` of a file with a new name), the side and the
+  numbers it has there, and which diff it is, which is also `staged`,
+  `untracked`, `commit abc1234` or `PR #418`. A line that did not change is
+  `new`, or `old` in the left half of a split diff.
+- The line comes with its hunk's `@@` line and three lines on either side,
+  with their `+` and `-`; it is said when the hunk has more. Of a range of
+  more than 40 lines or 5,000 characters the lines around the pointer are
+  shared, and the numbers are of those.
+- Only lines can be pointed at. A header, a thread, a file without a diff and
+  a line of a conflict that git gives no number are not picked.
+
+The line around a target goes with it as the diff scrolls, and hides while
+another file or page shows or the panel is closed. When the diff is read
+again it is the same target only if that diff still has all of its lines,
+with their numbers, signs and text. Else it is gone and the agent cannot
+point at it any more, as after a stage, a commit, a checkout or a line put
+in above it: it is never moved to what is there now. While the diff does not
+show, a file that is no longer in the status ends its targets at once;
+another change to it is seen when the diff shows again.
+
 ## Keys
 
 Showing the panel gives it the keys; a click in it does too. Esc at its top
