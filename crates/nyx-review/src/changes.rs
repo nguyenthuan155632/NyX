@@ -4,9 +4,14 @@
 //! mends what nobody knows from a diff. So what cannot be told is said, and a
 //! change that has nothing to do with the finding is never shown as its own.
 //!
-//! What it is compared with is the commit the review began at. Whether a
+//! What it is compared with is the commit the review began at, and its lines
+//! are counted as that commit has them. Lines that were changed by the time
+//! the finding came in have other numbers, so a change is only told to be in
+//! the lines of a finding when the commit has these very lines. Whether a
 //! server serves any of it is another question, which only the server answers
 //! ([`proof`](crate::proof)).
+
+use std::path::Path;
 
 use nyx_git::{Diff, DiffLimits, FileDiff, LineKind, Repo};
 use serde_json::{Value, json};
@@ -14,7 +19,11 @@ use serde_json::{Value, json};
 use crate::anchor::{self, fingerprint};
 use crate::finding::Side;
 use crate::item::Item;
+use crate::limits::MAX_FILE;
+use crate::lines::Lines;
+use crate::moved;
 use crate::review::{Comparison, Review, short};
+use crate::sides;
 
 /// How near to a finding a change is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -69,8 +78,15 @@ pub fn since(repo: &Repo, review: &Review, item: &Item) -> Result<Changes, Strin
     if repo.resolve(since).is_err() {
         return Err(format!("the commit the review began at, {}, is not in this repository", short(since)));
     }
-    let diff = repo.diff_since(since, DiffLimits::default()).map_err(|e| e.to_string())?;
     let mut unsure = Vec::new();
+    if !sides::has(repo, since) {
+        // What another branch has not got would read as taken away since.
+        if let Some(branch) = at.branch.as_ref().filter(|own| repo.head_branch().ok().flatten().as_ref() != Some(own)) {
+            return Err(format!("{branch} is not checked out, and what is does not come after {}, where the review began: what changed since cannot be told from it", short(since)));
+        }
+        unsure.push(format!("what is checked out does not come after {}, where the review began: its commits may have been written anew, and what they do not have reads as taken away", short(since)));
+    }
+    let diff = repo.diff_since(since, DiffLimits::default()).map_err(|e| e.to_string())?;
     if matches!(review.comparison, Comparison::Working | Comparison::Staged) && at.fingerprint.as_ref().is_some_and(|f| *f != fingerprint(&Diff::default())) {
         unsure.push(format!("there were changes since {} already when the review began, and they are among these", short(since)));
     }
@@ -84,30 +100,54 @@ pub fn since(repo: &Repo, review: &Review, item: &Item) -> Result<Changes, Strin
     } else if (0..item.finding.locations.len()).all(|i| item.anchor(i).is_none()) {
         unsure.push("the lines of the finding were not there when it came in".into());
     }
+    let mine = mine(repo, since, item, &diff);
+    let lost = mine.iter().filter(|m| m.at.is_none());
+    unsure.extend(lost.clone().map(|m| format!("{} is not in {} as the finding has it, as when the file was changed before the finding came in: nothing says which of its changes are in these lines", m.label, short(since))));
     if diff.truncated {
         unsure.push("there is more than is read of a diff, and the rest is not here".into());
     }
-    let mut all: Vec<Changed> = diff.files.iter().flat_map(|f| of_file(f, item)).collect();
+    let mut all: Vec<Changed> = diff.files.iter().flat_map(|f| of_file(f, &mine)).collect();
     all.sort_by_key(|c| c.near);
-    if !all.is_empty() && !item.finding.locations.is_empty() && !all.iter().any(|c| c.near == Near::Lines) {
+    if !all.is_empty() && !item.finding.locations.is_empty() && lost.count() == 0 && !all.iter().any(|c| c.near == Near::Lines) {
         unsure.push("none of these is in the lines of the finding: a repair can be elsewhere, and what is elsewhere can be something else".into());
     }
     Ok(Changes { since: since.into(), all, unsure })
 }
 
-/// What changed in `file`: each place, when `item` has lines in it, else all
+/// A location of the finding, as the commit has it from which is counted.
+struct Mine<'a> {
+    label: String,
+    path: &'a str,
+    /// The file it is in there, and its lines; `None` when the commit has not
+    /// the lines that the finding is about at these numbers.
+    at: Option<(String, (u32, u32))>,
+}
+
+/// The locations of `item` that have lines. Those that a diff had removed when
+/// the review began are in no file since.
+fn mine<'a>(repo: &Repo, since: &str, item: &'a Item, diff: &Diff) -> Vec<Mine<'a>> {
+    let one = |i: usize| {
+        let (anchor, location) = (item.anchor(i)?, item.finding.locations.get(i).filter(|l| l.side() != Some(Side::Old))?);
+        let (path, range) = (location.path(), location.range());
+        let renamed = || diff.files.iter().find(|f| anchor::path_on(f, Side::New) == Some(path)).and_then(|f| anchor::path_on(f, Side::Old));
+        let there = |path: &str| {
+            let content = repo.file_at(since, Path::new(path), MAX_FILE).ok().flatten()?;
+            let lines = Lines::new(String::from_utf8_lossy(&content).into_owned());
+            let same = lines.range(range).is_some_and(|found| anchor.matches(&found));
+            let is_it = same && (!anchor.moved_from(lines.beside(range)) || moved::only(anchor, range.1 - range.0 + 1, &lines) == Some(range));
+            is_it.then(|| (path.to_string(), range))
+        };
+        Some(Mine { label: location.label(), path, at: there(path).or_else(|| there(renamed()?)) })
+    };
+    (0..item.finding.locations.len()).filter_map(one).collect()
+}
+
+/// What changed in `file`: each place, when one of `mine` is in it, else all
 /// of it as one.
-fn of_file(file: &FileDiff, item: &Item) -> Vec<Changed> {
+fn of_file(file: &FileDiff, mine: &[Mine]) -> Vec<Changed> {
     let (old, new) = (anchor::path_on(file, Side::Old), anchor::path_on(file, Side::New));
     let path = new.or(old).unwrap_or_default().to_string();
-    // Lines are counted as they were when the review began, which is the old
-    // side here. Those that a diff had removed by then are on neither.
-    let mine: Vec<(u32, u32)> = (0..item.finding.locations.len())
-        .filter(|&i| item.anchor(i).is_some())
-        .filter_map(|i| item.finding.locations.get(i))
-        .filter(|l| [old, new].contains(&Some(l.path())) && l.side() != Some(Side::Old))
-        .map(|l| l.range())
-        .collect();
+    let mine: Vec<&Mine> = mine.iter().filter(|m| [old, new].contains(&Some(m.path))).collect();
     let places = places(file);
     let all = Changed { near: Near::Elsewhere, path: path.clone(), lines: None, added: places.iter().map(|p| p.added).sum(), removed: places.iter().map(|p| p.removed).sum() };
     if mine.is_empty() {
@@ -116,7 +156,8 @@ fn of_file(file: &FileDiff, item: &Item) -> Vec<Changed> {
     if places.is_empty() {
         return vec![Changed { near: Near::File, ..all }];
     }
-    let near = |p: &Edit| mine.iter().any(|&(start, end)| p.from <= end + 1 && p.to + 1 >= start);
+    // The commit is the old side here.
+    let near = |p: &Edit| mine.iter().filter_map(|m| m.at.as_ref()).any(|(path, (start, end))| old == Some(path) && p.from <= end + 1 && p.to + 1 >= *start);
     places.iter().map(|p| Changed { near: if near(p) { Near::Lines } else { Near::File }, path: path.clone(), lines: p.now, added: p.added, removed: p.removed }).collect()
 }
 
@@ -236,6 +277,58 @@ mod tests {
             w.write("shop.py", &text(60, &[(at, &format!("line {at}\nnew"))]));
             assert!(told(&w, &r).starts_with(&format!("{near}\tshop.py:{}\t+1 -0", at + 1)), "{at}: {}", told(&w, &r));
         }
+    }
+
+    /// The lines of a finding are counted as the files were when it came in, and
+    /// a change as the commit has them.
+    #[test]
+    fn no_change_is_told_to_be_in_lines_that_the_commit_has_elsewhere() {
+        let w = Work::new("changes-dirty");
+        w.commit("shop.py", &text(60, &[]));
+        w.commit("other.py", &text(30, &[]));
+        // Ten lines more at the top, not committed: line 30 is its line 20.
+        let above = "new\n".repeat(10);
+        w.write("shop.py", &format!("{above}{}", text(60, &[])));
+        let r = review(&w, vec![file("shop.py", 30, 32), file("other.py", 5, 5)]);
+        let at = w.git(&["rev-parse", "--short=7", "HEAD"]);
+        // A change in line 30 of the commit is none in these lines.
+        w.write("shop.py", &format!("{above}{}", text(60, &[(30, "x")])));
+        w.write("other.py", &text(30, &[(5, "y")]));
+        let said = told(&w, &r);
+        assert!(said.starts_with("lines\tother.py:5\t+1 -1\nfile\tshop.py:1-10\t+10 -0\nfile\tshop.py:40\t+1 -1\nunsure\t"), "{said}");
+        assert!(said.contains(&format!("\nunsure\tshop.py:30-32 is not in {at} as the finding has it, as when the file was changed before the finding came in")), "{said}");
+        assert!(!said.contains("other.py:5 is not in"), "{said}");
+        // Neither is one in a file that the commit has not got.
+        w.write("notes.md", "a\nb\n");
+        let r = review(&w, vec![file("notes.md", 1, 1)]);
+        w.write("notes.md", "c\nb\n");
+        let said = told(&w, &r);
+        assert!(said.contains("file\tnotes.md:1-2\t+2 -0") && said.contains("unsure\tnotes.md:1 is not in") && !said.contains("none of these is in"), "{said}");
+    }
+
+    /// With another branch checked out, all that the reviewed one has would read
+    /// as taken away since.
+    #[test]
+    fn a_branch_that_is_not_checked_out_has_no_changes_to_tell() {
+        let w = Work::new("changes-away");
+        w.commit("shop.py", &text(60, &[]));
+        w.git(&["switch", "-q", "-c", "feat"]);
+        w.commit("shop.py", &text(60, &[(21, "pay();")]));
+        let r = review(&w, vec![file("shop.py", 20, 22)]);
+        let at = w.git(&["rev-parse", "--short=7", "HEAD"]);
+        w.git(&["switch", "-q", "main"]);
+        let why = since(&w.repo(), &r, &r.items[0]).unwrap_err();
+        assert_eq!(why, format!("feat is not checked out, and what is does not come after {at}, where the review began: what changed since cannot be told from it"));
+        // One that goes on from it will do.
+        w.git(&["switch", "-q", "-c", "fix", "feat"]);
+        w.commit("shop.py", &text(60, &[(21, "pay(once);")]));
+        assert_eq!(told(&w, &r), "lines\tshop.py:21\t+1 -1");
+        // The branch itself, its commit written anew.
+        w.git(&["switch", "-q", "feat"]);
+        w.write("shop.py", &text(60, &[(21, "pay(once);")]));
+        w.git(&["commit", "-q", "-a", "--amend", "-m", "Pay once"]);
+        let said = told(&w, &r);
+        assert!(said.starts_with(&format!("lines\tshop.py:21\t+1 -1\nunsure\twhat is checked out does not come after {at}")), "{said}");
     }
 
     #[test]

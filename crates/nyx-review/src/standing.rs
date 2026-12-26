@@ -110,6 +110,11 @@ pub struct Verification {
     /// The attempt of the review that shows it; `None` when it is only said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<AttemptId>,
+    /// When the person looked for themselves, in ms since 1970. Only of what a
+    /// run found, whose attempts have a time too: what ran before that says
+    /// nothing against it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
 }
 
 impl Verification {

@@ -541,6 +541,144 @@ mod tried {
         assert_eq!(stands(&s, &id).0, Status::Assigned);
     }
 
+    fn came(s: &mut Store, id: &ReviewId, a: Attempt) -> usize {
+        s.attempt(ME, id, a).unwrap().1.len()
+    }
+
+    /// The results of several attempts come at once, the newest one first.
+    #[test]
+    fn a_repair_is_not_undone_by_what_was_mended_since() {
+        let (mut s, id) = failed();
+        s.stand(ME, &id, ID, (Status::Resolved, None, None)).unwrap();
+        assert_eq!((came(&mut s, &id, order(3, "shop-3", true)), came(&mut s, &id, order(2, "shop-2", false))), (0, 0));
+        assert_eq!(stands(&s, &id), (Status::Resolved, "unverified", true));
+        s.prove(ME, &id, ID, "shop-3").unwrap();
+        // After that shop-2 fails still, which was known, and what ran on
+        // another build than it was to says nothing.
+        let elsewhere = Attempt { served: Some("shop-9".into()), ..order(5, "shop-4", false) };
+        assert_eq!((came(&mut s, &id, order(4, "shop-2", false)), came(&mut s, &id, elsewhere)), (0, 0));
+        assert_eq!(stands(&s, &id), (Status::Resolved, "verified", true));
+        assert_eq!((came(&mut s, &id, order(6, "shop-4", false)), stands(&s, &id)), (1, (Status::Open, "failed", false)));
+
+        // That it holds is no answer when it did not stop, nor on a build on
+        // which it fails, nor in another engine.
+        for (n, answer) in [Attempt { outcome: Outcome::TimedOut, ..order(3, "shop-3", true) }, Attempt { outcome: Outcome::Failed, ..order(3, "shop-3", true) }, order(3, "shop-2", true), order(3, "shop-1", true), Attempt { engine: "chrome".into(), ..order(3, "shop-3", true) }].into_iter().enumerate() {
+            let (mut s, id) = failed();
+            s.stand(ME, &id, ID, (Status::Resolved, None, None)).unwrap();
+            assert_eq!((came(&mut s, &id, answer), came(&mut s, &id, order(2, "shop-2", false))), (0, 1), "{n}");
+        }
+    }
+
+    /// To ask about a build from before the repair takes nothing back.
+    #[test]
+    fn a_build_from_before_the_repair_is_no_news() {
+        let old = "checkout.single-order is not checked by this: it failed on shop-2, in attempt 2 at checkout in run_1.ab, and that is older than what says that it is gone";
+        let (mut s, id) = failed();
+        s.attempt(ME, &id, order(2, "shop-2", false)).unwrap();
+        s.checked(&id, &[FindingId::new(0, ID)], Some(true)).unwrap();
+        assert_eq!(s.prove(ME, &id, ID, "shop-2").unwrap_err().to_string(), old, "the person looked after that");
+        s.checked(&id, &[FindingId::new(0, ID)], None).unwrap();
+        s.attempt(ME, &id, order(3, "shop-3", true)).unwrap();
+        s.prove(ME, &id, ID, "shop-3").unwrap();
+        assert_eq!(s.prove(ME, &id, ID, "shop-2").unwrap_err().to_string(), old);
+        assert_eq!(stands(&s, &id), (Status::Open, "verified", false));
+        // While nobody takes it for gone it is what the attempts say.
+        let (mut s, id) = failed();
+        s.attempt(ME, &id, order(2, "shop-2", false)).unwrap();
+        s.prove(ME, &id, ID, "shop-2").unwrap();
+        assert_eq!(stands(&s, &id), (Status::Open, "failed", false));
+    }
+
+    /// Of the two that failed the last one is what the check names.
+    #[test]
+    fn an_older_failure_does_not_take_the_place_of_a_later_one() {
+        let (mut s, id) = failed();
+        s.say(&id, &[FindingId::new(0, ID)], Status::Resolved, None).unwrap();
+        assert_eq!((came(&mut s, &id, order(3, "shop-3", false)), came(&mut s, &id, order(2, "shop-2", false))), (1, 0));
+        assert_eq!(s.get(&id).unwrap().items[0].verification.as_ref().unwrap().attempt.as_ref().unwrap().attempt, 3);
+    }
+
+    /// What ran before the person looked says nothing against what they saw.
+    #[test]
+    fn what_the_person_saw_is_undone_only_by_what_ran_after() {
+        let (mut s, id) = failed();
+        let it = [FindingId::new(0, ID)];
+        let before = now();
+        s.checked(&id, &it, Some(true)).unwrap();
+        let at = s.get(&id).unwrap().items[0].verification.as_ref().unwrap().at.unwrap();
+        assert!((before..=now()).contains(&at));
+        let on = |n, build, began| Attempt { began, ..order(n, build, false) };
+        // These ended before they looked, and what failed then fails still.
+        assert_eq!((came(&mut s, &id, order(2, "shop-2", false)), came(&mut s, &id, on(3, "shop-2", at + 60_000))), (0, 0));
+        assert_eq!(stands(&s, &id), (Status::Open, "verified", false));
+        assert_eq!((came(&mut s, &id, on(4, "shop-3", at + 60_000)), stands(&s, &id)), (1, (Status::Open, "failed", false)));
+        // Of what no run found there is no time to keep, and an older NyX reads it.
+        s.publish(ME, &id, finding("b", 1, "B").0, finding("b", 1, "").1).unwrap();
+        s.checked(&id, &[FindingId::new(0, "b")], Some(true)).unwrap();
+        assert_eq!(s.get(&id).unwrap().items[1].verification.as_ref().unwrap().at, None);
+    }
+
+    /// Two runs whose results come in the wrong order: the build of the repair
+    /// had failed before it held.
+    #[test]
+    fn a_check_goes_when_its_own_build_turns_out_to_fail() {
+        for dismissed in [false, true] {
+            let (mut s, id) = failed();
+            s.attempt(ME, &id, order(3, "shop-2", true)).unwrap();
+            s.prove(ME, &id, ID, "shop-2").unwrap();
+            if dismissed {
+                s.say(&id, &[FindingId::new(0, ID)], Status::Dismissed, None).unwrap();
+            }
+            assert_eq!(came(&mut s, &id, order(2, "shop-2", false)), usize::from(!dismissed));
+            let left = if dismissed { (Status::Dismissed, "unverified", true) } else { (Status::Open, "failed", false) };
+            assert_eq!(stands(&s, &id), left);
+        }
+        // Also when that was before all that was known of it.
+        let (mut s, id) = failed();
+        s.attempt(ME, &id, order(3, "shop-2", true)).unwrap();
+        s.prove(ME, &id, ID, "shop-2").unwrap();
+        assert_eq!(came(&mut s, &id, Attempt { began: 1, started: Some(0), ended: Some(5), ..order(2, "shop-2", false) }), 1);
+        assert_eq!(stands(&s, &id), (Status::Open, "failed", false));
+    }
+
+    /// Whatever comes in, in whichever order, and whatever is asked in between:
+    /// what a check names shows it, so that every review can be read from its
+    /// file.
+    #[test]
+    fn a_check_is_always_one_that_its_attempt_shows() {
+        let builds = ["shop-1", "shop-2", "shop-3"];
+        let one = |n: u32, what: usize| {
+            let a = order(n, builds[what % 3], what % 6 < 3);
+            if what < 6 { a } else { Attempt { engine: "chrome".into(), ..a } }
+        };
+        let mut seen = [0; 3];
+        for what in 0..12 * 12 * 12 {
+            let all = [one(2, what % 12), one(3, what / 12 % 12), one(4, what / 144)];
+            for turn in [[0, 1, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]] {
+                let (mut s, id) = failed();
+                for i in turn {
+                    s.attempt(ME, &id, all[i].clone()).unwrap();
+                    for build in builds {
+                        let _ = s.prove(ME, &id, ID, build);
+                    }
+                    let review = s.get(&id).unwrap();
+                    let item = &review.items[0];
+                    item.check_proof(review.attempts.iter().map(|a| &**a)).unwrap();
+                    seen[item.verification.as_ref().map_or(0, |v| 1 + usize::from(v.passed))] += 1;
+                }
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 100), "{seen:?}");
+    }
+
+    #[test]
+    fn the_name_of_a_build_is_read_as_results_have_it() {
+        let (mut s, id) = failed();
+        s.attempt(ME, &id, order(2, "shop 2", true)).unwrap();
+        s.prove(ME, &id, ID, " shop  2\n").unwrap();
+        assert_eq!(stands(&s, &id).1, "verified");
+    }
+
     #[test]
     fn a_file_has_what_was_tried_and_no_check_that_nothing_shows() {
         let (mut s, id) = failed();
@@ -557,6 +695,14 @@ mod tried {
         for (change, why) in [
             (&(|v: &mut serde_json::Value| _ = v["attempts"].as_array_mut().unwrap().pop()) as &dyn Fn(&mut serde_json::Value), "findings[0]: attempt 2 at checkout in run_1.ab does not show"),
             (&|v| v["attempts"][1]["asserted"][0]["passed"] = false.into(), "does not show what is said to be checked"),
+            (&|v| v["attempts"][1]["task"] = "login".into(), "attempt 2 at checkout in run_1.ab does not show"),
+            (&|v| (v["attempts"][1]["task"], v["findings"][0]["verification"]["attempt"]["task"]) = ("login".into(), "login".into()), "attempt 2 at login in run_1.ab does not show"),
+            (&|v| v["attempts"][1]["outcome"] = "timed-out".into(), "does not show"),
+            (&|v| v["attempts"][1]["outcome"] = "failed".into(), "does not show"),
+            (&|v| v["attempts"][1]["served"] = "shop-1".into(), "does not show"),
+            (&|v| v["attempts"][1]["build"] = "shop-1".into(), "does not show"),
+            (&|v| v["attempts"][1]["build"] = serde_json::Value::Null, "does not show"),
+            (&|v| v["findings"][0]["verification"]["at"] = 5.into(), "only a look of the person's own has a time"),
             (&|v| v["attempts"][1]["attempt"] = 1.into(), "attempts[1]: attempt 1 at checkout in run_1.ab is there twice"),
             (&|v| v["attempts"][1]["suite"] = "x".into(), "attempts[1] is of another suite"),
             (&|v| v["attempts"][0]["handle"] = "x".into(), "unknown field `handle`"),
@@ -572,5 +718,10 @@ mod tried {
             s.attempt(ME, &to, a).unwrap();
         }
         assert_eq!(s.import(ME, &to, doc.findings[0].clone()).map(|(_, p)| p), Ok(Published::Added));
+        // Nobody looked in a time to come.
+        let mut seen = Item { finding: Finding { sequence: 2, ..doc.findings[0].finding.clone() }, ..doc.findings[0].clone() };
+        seen.verification = Some(Verification { passed: true, by: By::Person, note: None, attempt: None, at: Some(u64::MAX) });
+        s.import(ME, &to, Item { finding: Finding { id: "checkout.total".into(), ..seen.finding.clone() }, ..seen }).unwrap();
+        assert!(s.get(&to).unwrap().items[1].verification.as_ref().unwrap().at.unwrap() <= now());
     }
 }

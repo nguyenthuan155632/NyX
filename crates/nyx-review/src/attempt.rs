@@ -19,6 +19,10 @@ use crate::limits::{self, MAX_DOCUMENT, MAX_ID, MAX_TEXT};
 const MAX_NAME: usize = 32;
 /// Most assertions one attempt reports, and is still to report.
 const MAX_ASSERTED: usize = 100;
+/// Stands for the rest of a text that was too long.
+const CUT: char = '…';
+/// The least that is left of one, but for what a character would be cut in.
+const SHORTEST: usize = 16;
 
 /// How an attempt ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,11 +56,6 @@ impl Outcome {
     pub fn parse(word: &str) -> Option<Outcome> {
         Outcome::ALL.into_iter().find(|o| o.name() == word)
     }
-
-    /// It went to its end. Of any other nothing that holds is taken for sure.
-    pub fn is_whole(self) -> bool {
-        matches!(self, Outcome::Passed | Outcome::Failed)
-    }
 }
 
 /// Which attempt: the same in every NyX, and in a file.
@@ -87,6 +86,24 @@ pub struct Asserted {
     pub expected: String,
     pub actual: String,
     pub passed: bool,
+}
+
+impl Asserted {
+    /// Whether `later` asserts what this does: in the same words, or, when it
+    /// has none, with the same outcome expected. A text that was cut to fit is
+    /// the same as far as it goes.
+    pub fn is_same(&self, later: &Asserted) -> bool {
+        match &self.says {
+            Some(says) => later.says.as_deref().is_some_and(|other| same(says, other)),
+            None => same(&self.expected, &later.expected),
+        }
+    }
+}
+
+/// Whether `a` and `b` are one text, of which one or both may have been cut.
+fn same(a: &str, b: &str) -> bool {
+    let begins = |cut: &str, other: &str| cut.strip_suffix(CUT).is_some_and(|start| start.len() + 3 >= SHORTEST && other.starts_with(start));
+    a == b || begins(a, b) || begins(b, a)
 }
 
 /// The command an attempt was cut off at.
@@ -162,6 +179,12 @@ impl Attempt {
         self.build.as_deref().zip(self.served.as_deref()).filter(|(build, served)| build != served)
     }
 
+    /// Whether it failed and none of its assertions says so: the report of what
+    /// failed was not taken, and only `why` tells of it.
+    pub fn failed_unsaid(&self) -> bool {
+        self.outcome == Outcome::Failed && self.asserted.iter().all(|a| a.passed)
+    }
+
     /// Whether `assertion` holds; `None` when it was not reported. One that
     /// failed once is not taken back by the same attempt.
     pub fn verdict(&self, assertion: &str) -> Option<bool> {
@@ -191,10 +214,17 @@ impl Attempt {
         }
     }
 
-    /// Which came first. Within a run the number says so, and that is right
-    /// also when a clock was set.
+    /// Which came first: the one that had its page first, or ended when it
+    /// never had one, on one clock for all runs. A run can go on after a later
+    /// one began, so when they began says nothing. What is left the number
+    /// says.
     pub fn order(&self) -> (u64, &str, u32) {
-        (self.began, &self.run, self.attempt)
+        (self.began.saturating_add(self.started.or(self.ended).unwrap_or(0)), &self.run, self.attempt)
+    }
+
+    /// When it was over, in ms since 1970, as far as it says.
+    pub(crate) fn over(&self) -> u64 {
+        self.began.saturating_add(self.ended.or(self.started).unwrap_or(0))
     }
 
     /// How many bytes it takes.
@@ -203,21 +233,23 @@ impl Attempt {
     }
 
     /// The same, its texts cut until it is no longer than a document may be.
+    /// What an assertion means goes last: by that it is known again.
     pub(crate) fn fitted(mut self) -> Attempt {
-        let mut most = MAX_TEXT;
-        while self.size() > MAX_DOCUMENT && most > 16 {
-            most /= 2;
-            let short = |text: &mut String| {
-                if text.len() > most {
-                    *text = format!("{}…", limits::cut(text, most));
+        for meaning in [false, true] {
+            let mut most = MAX_TEXT;
+            while self.size() > MAX_DOCUMENT && most > SHORTEST {
+                most /= 2;
+                let short = |text: &mut String| {
+                    if text.len() > most {
+                        *text = format!("{}{CUT}", limits::cut(text, most));
+                    }
+                };
+                if meaning {
+                    self.asserted.iter_mut().filter_map(|a| a.says.as_mut()).for_each(short);
+                } else {
+                    self.asserted.iter_mut().flat_map(|a| [&mut a.expected, &mut a.actual]).chain(&mut self.why).for_each(short);
                 }
-            };
-            for a in &mut self.asserted {
-                short(&mut a.expected);
-                short(&mut a.actual);
-                a.says.iter_mut().for_each(short);
             }
-            self.why.iter_mut().for_each(short);
         }
         self
     }
@@ -343,6 +375,50 @@ pub(crate) mod tests {
         let a = attempt(("run_1.ab", 5), "checkout", 1, "shop-1", Outcome::Failed, &[("a", true), ("b", false), ("b", true)]);
         assert_eq!((a.verdict("a"), a.verdict("b"), a.verdict("c")), (Some(true), Some(false), None));
         assert_eq!(a.of("b").map(|b| b.passed), Some(false));
+    }
+
+    /// A run goes on after a later one began, and its last attempt is the last.
+    #[test]
+    fn the_order_is_the_one_of_the_attempts_and_not_of_their_runs() {
+        let at = |run, n, started, ended| Attempt { started, ended, ..attempt(run, "checkout", n, "shop-1", Outcome::Failed, &[("a", false)]) };
+        let (old, new) = (("run_1.ab", 1000), ("run_1.cd", 5000));
+        let all = [at(old, 1, Some(0), Some(900)), at(new, 1, Some(10), Some(500)), at(old, 2, Some(9000), Some(9500)), at(new, 2, None, Some(7000)), at(new, 3, Some(7000), Some(8000))];
+        let mut sorted: Vec<&Attempt> = all.iter().rev().collect();
+        sorted.sort_by_key(|a| a.order());
+        assert_eq!(sorted.iter().map(|a| (a.began, a.attempt)).collect::<Vec<_>>(), [(1000, 1), (5000, 1), (1000, 2), (5000, 2), (5000, 3)]);
+        assert_eq!((at(old, 1, None, None).over(), at(old, 1, Some(3), None).over(), at((old.0, u64::MAX), 1, Some(3), Some(4)).order().0), (1000, 1003, u64::MAX));
+    }
+
+    #[test]
+    fn an_assertion_is_the_same_by_its_words_or_by_what_is_expected() {
+        let one = |says: Option<&str>, expected: &str| Asserted { id: "a".into(), says: says.map(Into::into), expected: expected.into(), actual: String::new(), passed: true };
+        let words = "Two clicks on the button make one order";
+        assert!(one(Some(words), "1").is_same(&one(Some(words), "one")));
+        assert!(!one(Some(words), "1").is_same(&one(Some("Something easier"), "1")) && !one(Some(words), "1").is_same(&one(None, "1")));
+        assert!(one(None, "1").is_same(&one(None, "1")) && !one(None, "1").is_same(&one(None, "2")));
+        // One that was cut, and only by what is left of it.
+        assert!(one(Some("Two clicks on th…"), "1").is_same(&one(Some(words), "1")) && one(Some(words), "1").is_same(&one(Some("Two clicks on the button…"), "1")));
+        assert!(!one(Some("Two clicks on a …"), "1").is_same(&one(Some(words), "1")) && !one(Some(words), "1").is_same(&one(Some("…"), "1")), "that is no text that was cut");
+    }
+
+    /// What it means is what it is known by when it is tried again.
+    #[test]
+    fn what_an_assertion_means_is_cut_last() {
+        let ids: Vec<String> = (0..64).map(|i| format!("a{i}")).collect();
+        let asserted: Vec<(&str, bool)> = ids.iter().map(|id| (id.as_str(), false)).collect();
+        let long = |says: usize, actual: usize| {
+            let mut a = attempt(("run_1.ab", 5), "checkout", 1, "shop-1", Outcome::Failed, &asserted);
+            a.asserted.iter_mut().for_each(|a| (a.says, a.actual) = (Some("s".repeat(says)), "x".repeat(actual)));
+            let was = a.clone();
+            assert!(was.check().is_err());
+            let a = a.fitted();
+            a.check().unwrap();
+            assert!(was.asserted.iter().zip(&a.asserted).all(|(was, is)| was.is_same(is)));
+            a
+        };
+        let a = long(200, 1000);
+        assert!(a.asserted[0].actual.ends_with('…') && a.asserted[0].says.as_ref().is_some_and(|s| s.len() == 200));
+        assert!(long(2000, 1000).asserted[0].says.as_ref().is_some_and(|s| s.ends_with('…')));
     }
 
     #[test]
