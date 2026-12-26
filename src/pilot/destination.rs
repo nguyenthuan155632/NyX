@@ -8,6 +8,8 @@
 
 use nyx_pty::Pty;
 
+use crate::editors;
+
 /// The agents that take a draft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AgentKind {
@@ -159,10 +161,6 @@ pub fn is_under(shell: u32, pid: i32) -> bool {
     std::iter::successors(Some(pid), |&p| nyx_pty::process_parent(p).filter(|&p| p > 1)).take(64).any(|p| p == shell)
 }
 
-/// Programs that an agent opens for a person to write or read in, in its own
-/// process group: they have the keys then.
-const EDITORS: [&str; 12] = ["vi", "vim", "nvim", "view", "emacs", "nano", "pico", "hx", "helix", "micro", "less", "more"];
-
 /// Whether `job` still has the terminal of `pty`, and would be the one to
 /// read what is written there now.
 pub fn recheck(pty: &Pty, job: Job) -> Result<(), Refused> {
@@ -174,7 +172,9 @@ pub fn recheck(pty: &Pty, job: Job) -> Result<(), Refused> {
         None if pty.shell_in_foreground() || pty.foreground_pgrp() == u32::try_from(job.group).ok() => return Err(Refused::Ended),
         None => return Err(Refused::Replaced),
     }
-    let editor = |pid: i32| nyx_pty::process_name(pid).is_some_and(|name| EDITORS.contains(&name.as_str()));
+    // What an agent opens for a person to write or read in, in its own process
+    // group, has the keys then.
+    let editor = |pid: i32| editors::is_one(nyx_pty::process_name(pid).as_deref(), nyx_pty::process_path(pid).as_deref(), &nyx_pty::process_args(pid).unwrap_or_default());
     if nyx_pty::group_pids(job.group).into_iter().any(editor) {
         return Err(Refused::Editor);
     }

@@ -153,7 +153,7 @@ your windows.
   for any other program. It has no references then, as nobody could use them.
 
 Right before it is inserted NyX looks again. When the agent ended, another program
-runs there now, it has an editor open, or it would take pasted lines for typed ones,
+runs there now, it has an editor or a pager open, or it would take pasted lines for typed ones,
 nothing is written, the review says why, and the draft is kept.
 
 It goes on looking until the agent has read all of it, which takes a moment, and
@@ -234,6 +234,10 @@ take it out.
 - A page of another site inside a page, a canvas, a PDF and a part that a page keeps
   closed to scripts cannot be looked into. The preview of a file cannot be pointed at.
 - While a click picks, the buttons inside a diff do nothing.
+- An editor or a pager that the agent opened is known by its name: `vim`, `emacsclient`,
+  `kak`, `less` and some fifty others, also as `nvim-0.10` or `vim.basic`. One of another
+  name, or one inside tmux or a script, is not known, and could get the draft. Look at
+  the pane first when the agent has something else open.
 - A shell can be faster than NyX in the instant its agent ends. It can then get the
   beginning of one line of the draft, never a whole one, so it runs nothing of it: look
   at its command line before you press Return there.

@@ -344,7 +344,8 @@ micro and kak (`+LINE`: these count columns in screen cells or bytes, so the
 column is left out), Helix, Zed, Sublime Text (`FILE:LINE:COL`, the column
 in characters) and VS Code, VSCodium, Cursor, Windsurf (`--goto
 FILE:LINE:COL`, the column in UTF-16 units, as they count it; the line
-alone when NyX cannot read that line); other editors get the file alone. A file name
+alone when NyX cannot read that line), also under a name with a version such as
+`nvim-0.10`; other editors get the file alone. A file name
 that starts with `-` or `+` is given as `./NAME`, so it is not read as an
 option or a command.
 

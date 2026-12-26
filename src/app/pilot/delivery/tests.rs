@@ -51,7 +51,9 @@ impl Desk {
             let mut command = nyx_pty::Command::new("/bin/sh");
             // Nothing of the person's shell, and nothing of a NyX around.
             command.args(["-i"]).cwd(&desk.dir).env("HOME", &desk.dir).env("PS1", "$ ").env("HISTFILE", "/dev/null");
-            for name in ["ENV", "NYX_PANE", "NYX_SOCKET"] {
+            // With one test at a time a test binary says its name first, and
+            // some stand-ins are one.
+            for name in ["ENV", "NYX_PANE", "NYX_SOCKET", "RUST_TEST_THREADS"] {
                 command.env_remove(name);
             }
             let mut pane = pane_on(ids.fresh(), Pty::spawn(&command, WindowSize::new(80, 24), Default::default()).unwrap(), &tx);
@@ -362,6 +364,33 @@ fn an_editor_the_agent_opened_gets_nothing() {
     assert!(std::process::Command::new("/bin/kill").args(group.iter().map(i32::to_string)).status().unwrap().success());
     wait(|| desk.pane(0).pty.shell_in_foreground());
     assert_eq!(std::fs::read_to_string(desk.dir.join("b")).unwrap(), "");
+}
+
+#[test]
+fn an_editor_of_any_name_gets_nothing() {
+    let mut desk = Desk::new("editors", 1);
+    let sleep = |name: &str| std::os::unix::fs::symlink("/bin/sleep", desk.dir.join(name)).unwrap();
+    ["emacsclient", "kak", "vim.basic", "nvim-0.10", "most", "pager"].into_iter().for_each(sleep);
+    std::fs::write(desk.dir.join("code"), "#!/bin/sh\n/bin/sleep $1; :\n").unwrap();
+    // What it is called by the system, by its command line or by its script.
+    for (i, (line, opened)) in [("./emacsclient 600", true), ("./kak 600", true), ("./vim.basic 600", true), ("./nvim-0.10 600", true), ("(exec -a -joe ./pager 600)", true), ("/bin/sh ./code 600", true), ("./most 600", true), ("./pager 600", false)].into_iter().enumerate() {
+        let file = format!("got{i}");
+        desk.run(0, &format!("stty raw -echo; printf '{MARKED}'; bin/claude > {file} | {line}"));
+        wait(|| agent_in(desk.pane(0)).is_some() && desk.pane(0).mode().contains(TermMode::BRACKETED_PASTE));
+        let group = desk.pane(0).pty.foreground_pgrp().unwrap() as i32;
+        let sleeps = |p: &i32| nyx_pty::process_args(*p).is_some_and(|args| args.last().is_some_and(|a| a == "600"));
+        wait(|| nyx_pty::group_pids(group).iter().any(sleeps));
+        let mut pilot = shown(&mut desk);
+        if opened {
+            refuses(&mut desk, &mut pilot, Refused::Editor);
+        } else {
+            assert_eq!(desk.enter(&mut pilot, LATER), Next::Given, "{line}");
+        }
+        assert!(std::process::Command::new("/bin/kill").args(["--", &format!("-{group}")]).status().unwrap().success());
+        wait(|| desk.pane(0).pty.shell_in_foreground());
+        assert_eq!(std::fs::read_to_string(desk.dir.join(file)).unwrap().is_empty(), opened, "{line}");
+        desk.pane(0).term.lock().term.advance(b"\x1b[?2004l");
+    }
 }
 
 #[test]
