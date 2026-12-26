@@ -1,9 +1,10 @@
 //! Two states of the repository compared as a whole: a branch against the
-//! commit it left its base at, or everything in the working tree against
-//! HEAD, with the content of single files on either side. The rule here: what
-//! is compared is named by full commit ids the caller got from
+//! commit it left its base at, or what is staged or everything in the working
+//! tree against HEAD, with the content of single files on either side. The
+//! rule here: what is compared is named by full commit ids the caller got from
 //! [`Repo::resolve`], [`Repo::head_commit`] and [`Repo::merge_base`], so a
-//! branch that moves meanwhile cannot change what is read.
+//! branch that moves meanwhile cannot change what is read. Nothing here writes,
+//! not even the index.
 
 use std::io::Read;
 use std::path::{Component, Path};
@@ -44,11 +45,23 @@ impl Repo {
         self.read().args(["merge-base", a, b]).output()?.line_if_any()
     }
 
+    /// The first parent of commit `sha`; `None` for one that has none.
+    pub fn parent(&self, sha: &str) -> Result<Option<String>> {
+        check_rev(sha)?;
+        self.read().args(["rev-parse", "--verify", "--quiet", &format!("{sha}^1^{{commit}}")]).output()?.line_if_any()
+    }
+
     /// What changed from commit `from` to commit `to`, over all files.
     pub fn range_diff(&self, from: &str, to: &str, limits: DiffLimits) -> Result<Diff> {
         check_rev(from)?;
         check_rev(to)?;
         self.whole_diff(&[from, to], limits)
+    }
+
+    /// What is staged, against HEAD. Before the first commit all of it is
+    /// added.
+    pub fn staged_diff(&self, limits: DiffLimits) -> Result<Diff> {
+        self.whole_diff(&["--cached"], limits)
     }
 
     /// Everything that differs from HEAD: staged and unstaged changes as one
@@ -92,13 +105,37 @@ impl Repo {
         let head = entry.split(|&b| b == b'\t').next().unwrap_or_default();
         let mut fields = head.split(|&b| b == b' ').skip(1);
         let (Some(b"blob"), Some(id)) = (fields.next(), fields.next()) else { return Ok(None) };
-        let id = String::from_utf8_lossy(id).into_owned();
-        let out = self.read_at_most(max).args(["cat-file", "blob", &id]).output()?;
+        self.blob(&String::from_utf8_lossy(id), path, max).map(Some)
+    }
+
+    /// The content of `path` (from the top folder) as it is staged; `None`
+    /// when git does not track it, or it is in conflict. An error when it has
+    /// more than `max` bytes.
+    pub fn staged_file(&self, path: &Path, max: usize) -> Result<Option<Vec<u8>>> {
+        let list = self.read().args(["--literal-pathspecs", "ls-files", "--stage", "-z", "--"]).arg(path).run()?;
+        // `<mode> <id> <stage>\t<path>`: a submodule has mode 160000.
+        for entry in records(&list)? {
+            let mut halves = entry.splitn(2, |&b| b == b'\t');
+            let (Some(head), Some(name)) = (halves.next(), halves.next()) else { continue };
+            let fields: Vec<&[u8]> = head.split(|&b| b == b' ').collect();
+            if let [mode, id, b"0"] = fields[..]
+                && mode != b"160000"
+                && bytes_to_path(name) == path
+            {
+                return self.blob(&String::from_utf8_lossy(id), path, max).map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    /// The content with the id `id`, which is of the file `path`.
+    fn blob(&self, id: &str, path: &Path, max: usize) -> Result<Vec<u8>> {
+        let out = self.read_at_most(max).args(["cat-file", "blob", id]).output()?;
         if out.truncated {
             return Err(too_long(path, max));
         }
         out.ok()?;
-        Ok(Some(out.stdout))
+        Ok(out.stdout)
     }
 
     /// The content of `path` (from the top folder) in the working tree;
@@ -122,7 +159,8 @@ impl Repo {
         Ok(Some(content))
     }
 
-    /// `git diff` between `sides` (one: against the working tree).
+    /// `git diff` between `sides` (one: against the working tree, or for
+    /// `--cached` what is staged against HEAD).
     fn whole_diff(&self, sides: &[&str], limits: DiffLimits) -> Result<Diff> {
         let out = self.read_at_most(limits.max_bytes).arg("diff").args(DIFF_OPTIONS).args(sides).arg("--").output()?;
         out.ok()?;

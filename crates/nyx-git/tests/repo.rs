@@ -1005,3 +1005,42 @@ fn the_working_tree_is_compared_with_head_as_a_whole() {
     write(&empty, "u.txt", "u\n");
     assert_eq!(summary(&repo.working_diff(DiffLimits::default()).unwrap()), [('A', "s.txt".into(), 1, 0), ('A', "u.txt".into(), 1, 0)]);
 }
+
+#[test]
+fn what_is_staged_is_compared_with_head_and_read_from_the_index() {
+    if apart() {
+        return;
+    }
+    let t = Temp::new("compare-staged");
+    let (work, repo) = repo_with_commit(&t, "work");
+    git(&work, &["mv", "a.txt", "b.txt"]);
+    write(&work, "b.txt", "one\n2\nthree\n");
+    write(&work, "[n].txt", "staged\n");
+    git(&work, &["add", "--all"]);
+    // Changed again, and a file git does not track: neither is in it.
+    write(&work, "b.txt", "one\n2\n3\n");
+    write(&work, "[n].txt", "later\n");
+    write(&work, "n.txt", "other\n");
+    let before = std::fs::read(work.join(".git/index")).unwrap();
+    let diff = repo.staged_diff(DiffLimits::default()).unwrap();
+    assert_eq!(summary(&diff), [('A', "[n].txt".into(), 1, 0), ('R', "b.txt".into(), 1, 1)]);
+    let read = |path: &str| repo.staged_file(&p(path), 100).unwrap().map(|b| String::from_utf8(b).unwrap());
+    assert_eq!((read("b.txt").as_deref(), read("[n].txt").as_deref()), (Some("one\n2\nthree\n"), Some("staged\n")));
+    assert_eq!((read("a.txt"), read("n.txt"), read("*.txt"), read(".")), (None, None, None, None), "a path is no pattern");
+    assert!(repo.staged_file(&p("b.txt"), 5).unwrap_err().to_string().contains("b.txt has more than"));
+    assert_eq!(std::fs::read(work.join(".git/index")).unwrap(), before, "the index is only read");
+
+    let first = git(&work, &["rev-parse", "HEAD"]);
+    assert_eq!(repo.parent(&first).unwrap(), None);
+    let second = commit_file(&work, "c.txt", "c\n", "Second", T0 + 10);
+    assert_eq!(repo.parent(&second).unwrap(), Some(first));
+
+    // Before the first commit everything staged is added.
+    let empty = t.path("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    git(&empty, &["init", "-q"]);
+    write(&empty, "s.txt", "s\n");
+    git(&empty, &["add", "s.txt"]);
+    write(&empty, "u.txt", "u\n");
+    assert_eq!(summary(&Repo::open(&empty).unwrap().staged_diff(DiffLimits::default()).unwrap()), [('A', "s.txt".into(), 1, 0)]);
+}
