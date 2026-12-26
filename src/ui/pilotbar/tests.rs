@@ -1,0 +1,231 @@
+//! The strip and the outlines of Pilot, laid out without a window.
+
+use super::*;
+use crate::scene::FakeMeasure;
+
+fn state<'a>(w: f32, status: &'a StatusInfo, pilot: Option<&'a PilotView>, hover: Hit) -> UiState<'a> {
+    UiState {
+        width: w,
+        height: 900.0,
+        scale: 1.0,
+        window_focused: true,
+        tabs: &[],
+        status,
+        panes: &[],
+        finder: None,
+        history: None,
+        glass: None,
+        find: None,
+        watermark: false,
+        sidebar: None,
+        git: None,
+        hover,
+        tab_scroll: 0,
+        reveal_active: true,
+        recent: Default::default(),
+        web: Some(false),
+        popup: None,
+        tip: None,
+        pilot,
+    }
+}
+
+fn built(w: f32, v: &PilotView, hover: Hit) -> Layout {
+    build(&state(w, &StatusInfo::default(), Some(v), hover), &mut FakeMeasure)
+}
+
+fn rect_of(l: &Layout, hit: Hit) -> Option<Rect> {
+    l.hits.iter().find(|(_, h)| *h == hit).map(|(r, _)| *r)
+}
+
+fn texts(prims: &[Prim]) -> Vec<&str> {
+    prims.iter().filter_map(|p| if let Prim::Label(l) = p { Some(l.text.as_str()) } else { None }).collect()
+}
+
+fn says(l: &Layout, text: &str) -> bool {
+    texts(&l.under).contains(&text)
+}
+
+fn chip_of(label: &str) -> Option<Chip> {
+    Some(Chip { label: label.into(), lines: 1, around: Some(false), gone: false })
+}
+
+fn both() -> PilotView {
+    PilotView { keys: true, chips: [chip_of("test_login … failed"), chip_of("fn login()")], ..PilotView::default() }
+}
+
+fn center(r: Rect) -> (f32, f32) {
+    (r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+
+#[test]
+fn the_pilot_strip_has_the_place_of_the_status_bar_and_no_pane_under_it() {
+    let status = StatusInfo::default();
+    let plain = build(&state(1200.0, &status, None, Hit::None), &mut FakeMeasure);
+    assert_eq!(rect_of(&plain, Hit::Pilot), None);
+    let l = built(1200.0, &both(), Hit::None);
+    let (bar, content) = (rect_of(&l, Hit::Pilot).unwrap(), content_rect(1200.0, 900.0, 1.0));
+    assert!(bar.y >= content.y + content.h && bar.y + bar.h <= 900.0, "{bar:?} {content:?}");
+    for (r, hit) in &l.hits {
+        if matches!(hit, Hit::PilotField | Hit::PilotChip(_) | Hit::PilotAround(_) | Hit::PilotRemove(_) | Hit::PilotCancel) {
+            assert!(r.x >= bar.x && r.x + r.w <= bar.x + bar.w && r.y >= bar.y && r.y + r.h <= bar.y + bar.h, "{hit:?} {r:?}");
+        }
+    }
+}
+
+#[test]
+fn each_pilot_control_is_where_it_is_drawn() {
+    let l = built(1200.0, &both(), Hit::None);
+    for hit in Slot::ALL.into_iter().flat_map(|s| [Hit::PilotAround(s), Hit::PilotRemove(s)]).chain([Hit::PilotField, Hit::PilotCancel]) {
+        let (x, y) = center(rect_of(&l, hit).unwrap_or_else(|| panic!("no {hit:?}")));
+        assert_eq!(l.hit(x, y), hit);
+    }
+    // The words of a chip are the chip itself.
+    let a = rect_of(&l, Hit::PilotChip(Slot::A)).unwrap();
+    assert_eq!(l.hit(a.x + 5.0, a.y + a.h / 2.0), Hit::PilotChip(Slot::A));
+    assert!(rect_of(&l, Hit::PilotChip(Slot::B)).unwrap().x > a.x + a.w);
+    assert!(says(&l, "test_login … failed") && says(&l, "fn login()"));
+}
+
+#[test]
+fn a_removed_pilot_target_leaves_the_other_with_its_letter() {
+    let v = PilotView { chips: [None, chip_of("fn login()")], keys: true, ..PilotView::default() };
+    let l = built(1200.0, &v, Hit::None);
+    assert_eq!(rect_of(&l, Hit::PilotChip(Slot::A)), None);
+    assert!(rect_of(&l, Hit::PilotChip(Slot::B)).is_some());
+    assert!(says(&l, "A") && says(&l, "B") && says(&l, "Click some text"));
+}
+
+#[test]
+fn while_a_third_pick_waits_the_pilot_chips_are_the_answer() {
+    let waits = Some(outline_of(None, 40.0, 300.0));
+    let l = built(1200.0, &PilotView { asks: true, waits, ..both() }, Hit::None);
+    assert!(says(&l, "Replace which?"));
+    // It is outlined, and has no letter.
+    let orange = |p: &Prim| matches!(p, Prim::Quad(q) if q.fill[..3] == ORANGE[..3]);
+    assert!(l.over.iter().any(orange) && texts(&l.over).is_empty());
+    for slot in Slot::ALL {
+        assert_eq!(rect_of(&l, Hit::PilotRemove(slot)), None);
+        let r = rect_of(&l, Hit::PilotChip(slot)).unwrap();
+        // All of it, to its end.
+        assert_eq!(l.hit(r.x + r.w - 2.0, r.y + r.h / 2.0), Hit::PilotChip(slot));
+    }
+}
+
+#[test]
+fn the_pilot_strip_keeps_its_pieces_apart_at_any_width() {
+    let mut v = both();
+    v.chips[0] = Some(Chip { label: "a long label of a test … that failed".into(), lines: 7, around: Some(true), gone: true });
+    for w in 60..1600 {
+        let l = built(w as f32, &v, Hit::None);
+        let bar = rect_of(&l, Hit::Pilot).unwrap();
+        let mut pieces: Vec<Rect> =
+            l.hits.iter().filter(|(_, h)| matches!(h, Hit::PilotField | Hit::PilotChip(_) | Hit::PilotCancel)).map(|(r, _)| *r).collect();
+        pieces.sort_by(|a, b| a.x.total_cmp(&b.x));
+        for pair in pieces.windows(2) {
+            assert!(pair[0].x + pair[0].w <= pair[1].x + 0.01, "{w}: {pair:?}");
+        }
+        assert!(pieces.iter().all(|r| r.w > 0.0 && r.x >= bar.x && r.x + r.w <= bar.x + bar.w), "{w}: {pieces:?}");
+        // Closing it and writing in it go last.
+        if w >= 240 {
+            assert!(rect_of(&l, Hit::PilotCancel).is_some() && rect_of(&l, Hit::PilotField).is_some(), "{w}");
+        }
+        if w >= 420 {
+            assert!(Slot::ALL.iter().all(|s| rect_of(&l, Hit::PilotChip(*s)).is_some()), "{w}");
+        }
+    }
+}
+
+#[test]
+fn the_pilot_field_has_a_caret_only_with_the_keys() {
+    let draft = TabEdit { text: "sửa lỗi".into(), caret: "sửa".len(), ..TabEdit::default() };
+    let mut v = PilotView { draft, keys: true, ..PilotView::default() };
+    let l = built(1200.0, &v, Hit::None);
+    let (field, caret) = (rect_of(&l, Hit::PilotField).unwrap(), l.caret.expect("a caret"));
+    assert!(caret.x > field.x && caret.x < field.x + field.w && caret.y >= field.y, "{caret:?} {field:?}");
+    v.keys = false;
+    let l = built(1200.0, &v, Hit::None);
+    assert_eq!(l.caret, None);
+    assert!(says(&l, "sửa lỗi"));
+    v.draft = TabEdit::default();
+    assert!(says(&built(1200.0, &v, Hit::None), "⇧⌘P to type here"));
+}
+
+#[test]
+fn the_pilot_strip_says_what_the_status_bar_would() {
+    let status = StatusInfo { says: Some("No microphone".into()), ..StatusInfo::default() };
+    let v = both();
+    let l = build(&state(1200.0, &status, Some(&v), Hit::None), &mut FakeMeasure);
+    assert!(says(&l, "No microphone"));
+    assert!(rect_of(&l, Hit::PilotField).is_some() && rect_of(&l, Hit::PilotCancel).is_some());
+}
+
+// ----- over the panes -------------------------------------------------------
+
+const PANE: Rect = Rect { x: 0.0, y: 46.0, w: 1200.0, h: 700.0 };
+
+fn outline_of(slot: Option<Slot>, x: f32, w: f32) -> Outline {
+    Outline { slot, rows: vec![Rect::new(x, 200.0, w, 20.0), Rect::new(0.0, 220.0, 90.0, 20.0)], pane: PANE }
+}
+
+#[test]
+fn pilot_outlines_take_no_clicks_and_say_their_letter() {
+    let v = PilotView { outlines: vec![outline_of(Some(Slot::B), 40.0, 300.0)], over: Some(outline_of(None, 40.0, 300.0)), ..both() };
+    let l = built(1200.0, &v, Hit::None);
+    assert_eq!(l.hit(100.0, 210.0), Hit::None);
+    assert_eq!(texts(&l.over), ["B"]);
+    // The letter is beside the text, not on it.
+    let (letter, rows) = (texts_at(&l.over, "B"), &v.outlines[0].rows);
+    assert!(rows.iter().all(|r| !r.contains(letter.0, letter.1)), "{letter:?}");
+}
+
+fn texts_at(prims: &[Prim], text: &str) -> (f32, f32) {
+    prims.iter().find_map(|p| if let Prim::Label(l) = p { (l.text == text).then_some((l.x, l.y)) } else { None }).unwrap()
+}
+
+#[test]
+fn a_pilot_letter_stays_in_its_pane_and_off_its_text() {
+    for (x, w) in [(0.0, 100.0), (40.0, 1160.0), (0.0, 1200.0), (1190.0, 10.0)] {
+        for top in [46.0, 300.0] {
+            let row = Rect::new(x, top, w, 20.0);
+            let frame = around(&[row], 4.0, 1.0).unwrap();
+            let tag = tag_place(frame, PANE, 1.0);
+            assert!(tag.x >= PANE.x && tag.x + tag.w <= PANE.x + PANE.w && tag.y >= PANE.y, "{tag:?}");
+            assert!(!overlaps(&tag, &row), "{tag:?} {row:?}");
+        }
+    }
+}
+
+#[test]
+fn a_pilot_letter_does_not_show_through_a_palette() {
+    let v = PilotView { outlines: vec![outline_of(Some(Slot::A), 40.0, 300.0)], ..both() };
+    let status = StatusInfo::default();
+    let st = UiState { glass: Some(&GlassView { fill: 0.5, blur: 0.5 }), ..state(1200.0, &status, Some(&v), Hit::None) };
+    assert!(!texts(&build(&st, &mut FakeMeasure).over).contains(&"A"));
+}
+
+#[test]
+fn the_pilot_shows_exactly_what_would_be_shared() {
+    let text = format!("FAILED here\n  left: 1\n{}", "x".repeat(300));
+    let share = Share { slot: Slot::A, text: text.clone(), cut: false, around: Some(false), views: Vec::new() };
+    let mut v = PilotView { share: Some(share), ..both() };
+    let l = built(1200.0, &v, Hit::PilotChip(Slot::A));
+    let shown = texts(&l.over);
+    assert!(shown[0].starts_with("A · shared exactly like this"), "{shown:?}");
+    // Every character of it, a long line in several rows.
+    assert_eq!(shown[1..].concat(), text.replace('\n', ""));
+    assert!(shown.len() > 5);
+    // A page would hide it: it keeps off it, over the other pane.
+    let half = |x: f32| PaneChrome { rect: Rect::new(x, 46.0, 600.0, 802.0), focused: false, chip: None, web: None };
+    let (panes, status) = ([half(0.0), half(600.0)], StatusInfo::default());
+    let mut head = |views: Vec<Rect>| {
+        v.share.as_mut().unwrap().views = views;
+        let st = UiState { panes: &panes, ..state(1200.0, &status, Some(&v), Hit::PilotChip(Slot::A)) };
+        let l = build(&st, &mut FakeMeasure);
+        l.over.iter().find_map(|p| if let Prim::Label(l) = p { l.text.starts_with("A · ").then_some(l.x) } else { None })
+    };
+    assert!(head(Vec::new()).unwrap() < 500.0);
+    assert!(head(vec![Rect::new(0.0, 46.0, 500.0, 802.0)]).unwrap() > 500.0);
+    // Where a page is everywhere it is not shown at all.
+    assert_eq!(head(vec![Rect::new(0.0, 46.0, 1200.0, 802.0)]), None);
+}

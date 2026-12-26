@@ -51,6 +51,7 @@ fn layout_with(p: &Panel, hover: Hit) -> Layout {
         web: Some(false),
         popup: None,
         tip: None,
+        pilot: None,
     };
     build(&st, &mut Fake)
 }

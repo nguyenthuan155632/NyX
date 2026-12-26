@@ -97,6 +97,7 @@ pub const TABLE: &[Command] = &[
     command(Action::ToggleSidebar, "Show sidebar", "⌘B", Group::View),
     command(Action::FocusSidebar, "Keys to the sidebar", "⇧⌘E", Group::View),
     command(Action::TogglePreview, "Show preview", "⇧⌘V", Group::View),
+    command(Action::TogglePilot, "Point and ask with Pilot", "⇧⌘P", Group::View),
     command(Action::ToggleVoice, "Turn voice typing on", "⇧⌘M", Group::View),
     command(Action::ClearScrollback, "Clear scrollback", "⇧⌘K", Group::View),
     command(Action::FontBigger, "Larger terminal text", "⌘=", Group::View),
@@ -153,6 +154,8 @@ pub struct Now {
     pub fullscreen: bool,
     /// Voice typing is on.
     pub voice: bool,
+    /// Pilot is open.
+    pub pilot: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -191,6 +194,7 @@ impl Now {
             Action::TogglePreview if self.preview == Some(true) => "Show source",
             Action::ToggleFullscreen if self.fullscreen => "Leave full screen",
             Action::ToggleVoice if self.voice => "Turn voice typing off",
+            Action::TogglePilot if self.pilot => "Close Pilot",
             _ => command.name,
         })
     }
@@ -255,6 +259,8 @@ fn tip_of(hit: Hit) -> Option<Tip> {
         Hit::WebClose(_) => Says("Close this page"),
         Hit::WebEngine(_) => Says("Show this page in WebKit or Chrome"),
         Hit::VoiceLanguage => Says("Voice language"),
+        Hit::PilotRemove(_) => Says("Take this out"),
+        Hit::PilotCancel => Says("Cancel: Esc"),
         Hit::WebExtra(_, webextras::Hit::Star) => Does(Action::Bookmark),
         Hit::WebExtra(_, webextras::Hit::Bigger) => Does(Action::Bigger),
         Hit::WebExtra(_, webextras::Hit::Shield) => Says("Block ads here, or let them through"),

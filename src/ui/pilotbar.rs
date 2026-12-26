@@ -1,0 +1,401 @@
+//! NyX Pilot's strip, and what it draws over the panes. The strip has the
+//! place of the status bar: no pane is under it, so it never covers what is
+//! pointed at, and the panes keep their size.
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::statusbar::bar_rect;
+use super::titlebar::close_icon;
+use super::voicebar::voice_mark;
+use super::*;
+use crate::pilot::Slot;
+
+/// What Pilot shows in a window.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PilotView {
+    /// The instruction.
+    pub draft: TabEdit,
+    /// What is typed goes there.
+    pub keys: bool,
+    /// The targets A and B.
+    pub chips: [Option<Chip>; 2],
+    /// A third pick waits: a click on a chip says which target it replaces.
+    pub asks: bool,
+    /// The targets that are in view.
+    pub outlines: Vec<Outline>,
+    /// The pick that waits, while it is in view.
+    pub waits: Option<Outline>,
+    /// What a click would pick now.
+    pub over: Option<Outline>,
+    /// The target whose text is shown as it would be shared: the one whose
+    /// chip is under the pointer.
+    pub share: Option<Share>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Chip {
+    pub label: String,
+    /// Lines of its text.
+    pub lines: usize,
+    /// Whether the lines around it are shared too; `None` when that cannot
+    /// be chosen.
+    pub around: Option<bool>,
+    /// Its text is no longer in the pane.
+    pub gone: bool,
+}
+
+/// Text in a pane that is pointed at, in pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outline {
+    /// The target it is, `None` for what has no letter yet.
+    pub slot: Option<Slot>,
+    /// The text, a rect a row.
+    pub rows: Vec<Rect>,
+    /// The pane it is in.
+    pub pane: Rect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Share {
+    pub slot: Slot,
+    pub text: String,
+    /// It is part of a longer text.
+    pub cut: bool,
+    /// See `Chip::around`.
+    pub around: Option<bool>,
+    /// The native views it keeps off: they would hide it.
+    pub views: Vec<Rect>,
+}
+
+/// Height of the chips and the field in the bar.
+const PIECE_H: f32 = 26.0;
+/// Between the pieces of the strip.
+const GAP: f32 = 8.0;
+/// The field's share of the strip, and the least of it.
+const FIELD: f32 = 0.42;
+const FIELD_LEAST: f32 = 110.0;
+/// Widest a chip's words get.
+const LABEL_W: f32 = 250.0;
+/// Below this a chip has no words, only its letter.
+const LABEL_LEAST: f32 = 40.0;
+/// A small button in a chip.
+const BUTTON: f32 = 20.0;
+/// The panel that shows what is shared.
+const SHARE_W: f32 = 680.0;
+const SHARE_PAD: f32 = 12.0;
+const SHARE_LINE: f32 = 17.0;
+const SHARE_SIZE: f32 = 12.0;
+
+fn color(slot: Slot) -> Rgba {
+    match slot {
+        Slot::A => BLUE,
+        Slot::B => VIOLET,
+    }
+}
+
+fn faint(c: Rgba, alpha: f32) -> Rgba {
+    [c[0], c[1], c[2], alpha]
+}
+
+/// Draws the strip. Gives the caret of its field, which the fields drawn
+/// after it do not take.
+pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &PilotView) -> Option<Rect> {
+    let s = ui.s;
+    let bar = bar_rect(st, s);
+    framed(&mut ui.under, bar, 10.0 * s, BAR_FILL, if v.asks { faint(ORANGE, 0.6) } else { mint(0.45) }, ui.hair);
+    ui.hits.push((bar, Hit::Pilot));
+    let cy = bar.y + bar.h / 2.0;
+    let (mut x, mut end) = (bar.x + 14.0 * s, bar.x + bar.w - 8.0 * s);
+
+    // From the right. What delivers the draft goes here, before Cancel.
+    let cancel = Rect::new(end - PIECE_H * s, cy - PIECE_H * s / 2.0, PIECE_H * s, PIECE_H * s);
+    if cancel.x > x {
+        button(ui, cancel, Hit::PilotCancel);
+        close_icon(&mut ui.under, cancel, s, if ui.hover == Hit::PilotCancel { BRIGHT } else { BAR_MUTED });
+        end = cancel.x - GAP * s;
+    }
+
+    let room = (end - x).max(0.0);
+    let field_w = (FIELD * room).max(FIELD_LEAST * s).min(room);
+    let left = x + room - field_w - GAP * s;
+    // What the status bar must never hide, it says here.
+    if st.status.voice.as_ref().is_some_and(|voice| voice.listening) {
+        x += word(ui, voice_mark(true).0, (x, cy), RED, left - x);
+    }
+    match &st.status.says {
+        Some(says) => x += word(ui, says, (x, cy), BAR_TEXT, left - x),
+        None => {
+            x += word(ui, if v.asks { "Replace which?" } else { "Pilot" }, (x, cy), if v.asks { ORANGE } else { BAR_MINT }, left - x);
+            let free = v.chips.iter().position(Option::is_none);
+            for slot in Slot::ALL {
+                let rest = Slot::ALL.len() - slot.index();
+                let most = ((left - x) / rest as f32 - GAP * s).max(0.0);
+                x += match &v.chips[slot.index()] {
+                    Some(c) => chip(ui, slot, c, v.asks, (x, cy), most),
+                    None => vacant(ui, slot, free == Some(slot.index()), (x, cy), most),
+                };
+            }
+        }
+    }
+    let field = Rect::new(x, cy - PIECE_H * s / 2.0, end - x, PIECE_H * s);
+    draft(ui, v, field)
+}
+
+fn button(ui: &mut Ui, r: Rect, hit: Hit) {
+    if ui.hover == hit {
+        quad(&mut ui.under, r, 6.0 * ui.s, BAR_RULE);
+    }
+    ui.hits.push((r, hit));
+}
+
+/// A word of the bar, and the room it took with the gap after it: none when
+/// it has none.
+fn word(ui: &mut Ui, text: &str, (x, cy): (f32, f32), ink: Rgba, most: f32) -> f32 {
+    let (s, size) = (ui.s, STATUS_SIZE * ui.s);
+    let text = ellipsize(ui, text, Font::UiMedium, size, most);
+    let w = ui.width(&text, Font::UiMedium, size);
+    if w > most {
+        return 0.0;
+    }
+    label(&mut ui.under, x, cy, text, (Font::UiMedium, size, ink), Some(w + s));
+    w + GAP * s
+}
+
+/// The field of the instruction. Without the keys it is only its text: a
+/// caret says where letters go.
+fn draft(ui: &mut Ui, v: &PilotView, r: Rect) -> Option<Rect> {
+    let s = ui.s;
+    if r.w < 24.0 * s {
+        return None;
+    }
+    let hint = if v.keys { "Ask about it…" } else { "⇧⌘P to type here" };
+    let words = (Font::Ui, 13.0 * s, DIM);
+    let mut caret = None;
+    if v.keys {
+        let count = ui.hits.len();
+        let before = ui.caret.take();
+        tab_field(ui, &v.draft, r, 13.0 * s);
+        caret = std::mem::replace(&mut ui.caret, before);
+        ui.hits.truncate(count);
+    } else {
+        framed(&mut ui.under, r, 6.0 * s, rgb(0x0B0F19, 0.35), BAR_RULE, ui.hair);
+    }
+    let (says, style) = match (v.draft.text.is_empty(), v.keys) {
+        (true, _) => (hint, words),
+        (false, false) => (v.draft.text.as_str(), (Font::UiMedium, 13.0 * s, BAR_TEXT)),
+        (false, true) => ("", words),
+    };
+    if !says.is_empty() {
+        let (x, most) = (r.x + 9.0 * s, r.w - 18.0 * s);
+        let says = ellipsize(ui, says, style.0, style.1, most);
+        label(&mut ui.under, x, r.y + r.h / 2.0, says, style, Some(most));
+    }
+    ui.hits.push((r, Hit::PilotField));
+    caret
+}
+
+/// A slot that is free; the `next` one to be taken says how.
+fn vacant(ui: &mut Ui, slot: Slot, next: bool, (x, cy): (f32, f32), most: f32) -> f32 {
+    let (s, size) = (ui.s, 12.0 * ui.s);
+    let least = 26.0 * s;
+    if most < least {
+        return 0.0;
+    }
+    let says = if next { "Click some text" } else { "+" };
+    let words = ui.width(says, Font::Ui, size);
+    let room = least + words + 8.0 * s;
+    let w = if room <= most { room } else { least };
+    let r = Rect::new(x, cy - PIECE_H * s / 2.0, w, PIECE_H * s);
+    framed(&mut ui.under, r, 7.0 * s, NONE, BAR_RULE, ui.hair);
+    label(&mut ui.under, x + 8.0 * s, cy, slot.letter(), (Font::UiBold, size, faint(color(slot), 0.7)), None);
+    if w > least {
+        label(&mut ui.under, x + 24.0 * s, cy, says, (Font::Ui, size, BAR_MUTED), Some(words + s));
+    }
+    w + GAP * s
+}
+
+/// A target: its letter, what it is, and what can be done with it. While a
+/// third pick waits, all of it is a button that has it replaced.
+fn chip(ui: &mut Ui, slot: Slot, c: &Chip, asks: bool, (x, cy): (f32, f32), most: f32) -> f32 {
+    let (s, size) = (ui.s, 12.0 * ui.s);
+    let (letter, pad) = (24.0 * s, 8.0 * s);
+    let buttons = if asks { 0.0 } else { BUTTON * s * (1.0 + c.around.is_some() as u8 as f32) };
+    let note = match (c.gone, c.lines) {
+        (true, _) => "gone".to_string(),
+        (_, n) if n > 1 => format!("{n} lines"),
+        _ => String::new(),
+    };
+    let note_w = if note.is_empty() { 0.0 } else { ui.width(&note, Font::Ui, 11.0 * s) + pad };
+    let bare = letter + buttons + 4.0 * s;
+    if most < letter {
+        return 0.0;
+    }
+    // The words give way first, then the note, then the buttons.
+    let words = ui.width(&c.label, Font::UiMedium, size).min(LABEL_W * s);
+    let (words, note_w, buttons) = match most - bare {
+        rest if rest >= note_w + pad + words.min(LABEL_LEAST * s) => (words.min(rest - note_w - pad), note_w, buttons),
+        rest if rest >= pad + LABEL_LEAST * s => (words.min(rest - pad), 0.0, buttons),
+        rest if rest >= 0.0 => (0.0, 0.0, buttons),
+        _ => (0.0, 0.0, 0.0),
+    };
+    let after = if words > 0.0 { words + pad } else { 0.0 };
+    let w = (letter + after + note_w + buttons + if buttons > 0.0 { 4.0 * s } else { 0.0 }).min(most);
+    let r = Rect::new(x, cy - PIECE_H * s / 2.0, w, PIECE_H * s);
+    let over = matches!(ui.hover, Hit::PilotChip(h) if h == slot);
+    let tint = if asks { ORANGE } else { color(slot) };
+    framed(&mut ui.under, r, 7.0 * s, faint(tint, if over { 0.26 } else { 0.14 }), faint(tint, if over { 0.9 } else { 0.5 }), ui.hair);
+    ui.hits.push((r, Hit::PilotChip(slot)));
+    label(&mut ui.under, x + 8.0 * s, cy, slot.letter(), (Font::UiBold, size, tint), None);
+    let mut at = x + letter;
+    if words > 0.0 {
+        let text = ellipsize(ui, &c.label, Font::UiMedium, size, words);
+        label(&mut ui.under, at, cy, text, (Font::UiMedium, size, if c.gone { BAR_MUTED } else { BAR_TEXT }), Some(words + s));
+        at += after;
+    }
+    if note_w > 0.0 {
+        label(&mut ui.under, at, cy, note, (Font::Ui, 11.0 * s, if c.gone { RED } else { BAR_MUTED }), Some(note_w));
+        at += note_w;
+    }
+    if buttons > 0.0 {
+        let square = |x: f32| Rect::new(x, cy - BUTTON * s / 2.0, BUTTON * s, BUTTON * s);
+        if let Some(on) = c.around {
+            let (b, hit) = (square(at), Hit::PilotAround(slot));
+            button(ui, b, hit);
+            let ink = if on { MINT } else if ui.hover == hit { BRIGHT } else { BAR_MUTED };
+            let tw = ui.width("±", Font::UiMedium, 14.0 * s);
+            label(&mut ui.under, b.x + (b.w - tw) / 2.0, cy, "±", (Font::UiMedium, 14.0 * s, ink), None);
+            at += BUTTON * s;
+        }
+        let (b, hit) = (square(at), Hit::PilotRemove(slot));
+        button(ui, b, hit);
+        close_icon(&mut ui.under, b, s, if ui.hover == hit { BRIGHT } else { BAR_MUTED });
+    }
+    w + GAP * s
+}
+
+/// Draws what is pointed at. It takes no clicks: they pick. The letters are
+/// left out where `clear` refuses them, as what is drawn there later would
+/// have them show through.
+pub(super) fn outlines(ui: &mut Ui, v: &PilotView, clear: &dyn Fn(Rect) -> bool) {
+    let candidate = (white(0.07), white(0.5), ui.hair);
+    let pinned = |c: Rgba| (faint(c, 0.16), faint(c, 0.95), 1.5 * ui.s);
+    let picked = v.outlines.iter().map(|o| (o, o.slot.map_or(candidate, |slot| pinned(color(slot)))));
+    let all: Vec<_> = v.over.iter().map(|o| (o, candidate)).chain(v.waits.iter().map(|o| (o, pinned(ORANGE)))).chain(picked).collect();
+    for (o, look) in all {
+        outline(ui, o, look, clear);
+    }
+}
+
+/// Draws one, in its fill, its border and the width of that.
+fn outline(ui: &mut Ui, o: &Outline, (fill, border, width): (Rgba, Rgba, f32), clear: &dyn Fn(Rect) -> bool) {
+    let s = ui.s;
+    let Some(frame) = around(&o.rows, 4.0 * s, 1.0 * s) else {
+        return;
+    };
+    for row in &o.rows {
+        quad(&mut ui.over, *row, 2.0 * s, fill);
+    }
+    framed(&mut ui.over, frame, 4.0 * s, NONE, border, width);
+    let Some(slot) = o.slot else {
+        return;
+    };
+    let tag = tag_place(frame, o.pane, s);
+    if clear(tag) {
+        let size = 10.5 * s;
+        let tw = ui.width(slot.letter(), Font::UiBold, size);
+        quad(&mut ui.over, tag, 4.0 * s, color(slot));
+        label(&mut ui.over, tag.x + (tag.w - tw) / 2.0, tag.y + tag.h / 2.0, slot.letter(), (Font::UiBold, size, BAR_INK), None);
+    }
+}
+
+/// The least rect with all of `rows` in it, and as much more on each side.
+fn around(rows: &[Rect], dx: f32, dy: f32) -> Option<Rect> {
+    let all = rows.iter().copied().reduce(|a, b| {
+        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+        Rect::new(x, y, (a.x + a.w).max(b.x + b.w) - x, (a.y + a.h).max(b.y + b.h) - y)
+    })?;
+    Some(Rect::new(all.x - dx, all.y - dy, all.w + 2.0 * dx, all.h + 2.0 * dy))
+}
+
+/// Where the letter of a target goes: after its first row, else over its
+/// end, else under it; in its pane, and never on its text.
+fn tag_place(frame: Rect, pane: Rect, s: f32) -> Rect {
+    let (w, h) = (16.0 * s, 15.0 * s);
+    let right = frame.x + frame.w;
+    if right + 4.0 * s + w <= pane.x + pane.w {
+        return Rect::new(right + 4.0 * s, frame.y.max(pane.y), w, h);
+    }
+    let x = (right - w).min(pane.x + pane.w - w);
+    let y = if frame.y - h >= pane.y { frame.y - h } else { frame.y + frame.h };
+    Rect::new(x, y, w, h)
+}
+
+/// Draws the text of a target as it would be shared, over its chip; where.
+pub(super) fn share(ui: &mut Ui, st: &UiState, v: &PilotView) -> Option<Rect> {
+    let sh = v.share.as_ref()?;
+    let s = ui.s;
+    let chip = ui.hits.iter().rev().find(|(_, hit)| *hit == Hit::PilotChip(sh.slot))?.0;
+    let area = content_rect(st.width, st.height, s);
+    let (pad, line, size) = (SHARE_PAD * s, SHARE_LINE * s, SHARE_SIZE * s);
+    let w = (SHARE_W * s).min(area.w - 2.0 * pad);
+    let most = ((area.h - 3.0 * pad - line) / line) as usize;
+    if w <= 2.0 * pad || most < 2 {
+        return None;
+    }
+    let mut rows = wrapped(ui, &sh.text, size, w - 2.0 * pad, most);
+    if rows.len() > most {
+        // One more than fits: the last row says so.
+        rows.truncate(most - 1);
+        rows.push("… and more, which does not fit here".into());
+    }
+    let h = 2.0 * pad + line * (rows.len() + 1) as f32;
+    let y = chip.y - 10.0 * s - h;
+    // Over its chip, or over a pane where no page would hide it.
+    let place = |x: f32| Rect::new(x.min(st.width - pad - w).max(pad), y, w, h);
+    let starts = std::iter::once(chip.x).chain(st.panes.iter().map(|p| p.rect.x + pad)).chain(st.panes.iter().map(|p| p.rect.x + p.rect.w - w));
+    let r = starts.map(place).find(|r| !sh.views.iter().any(|view| overlaps(view, r)))?;
+    framed(&mut ui.over, r, 10.0 * s, rgb(0x141823, 0.98), faint(color(sh.slot), 0.6), ui.hair);
+    let cut = if sh.cut { ", part of a longer text" } else { "" };
+    let around = match sh.around {
+        Some(false) => " · ± adds the lines around it",
+        Some(true) => " · ± leaves only its line",
+        None => "",
+    };
+    let head = format!("{} · shared exactly like this{cut}{around}", sh.slot.letter());
+    let mut cy = r.y + pad + line / 2.0;
+    let head = ellipsize(ui, &head, Font::UiMedium, 11.5 * s, w - 2.0 * pad);
+    label(&mut ui.over, r.x + pad, cy, head, (Font::UiMedium, 11.5 * s, color(sh.slot)), Some(w - 2.0 * pad));
+    for row in rows {
+        cy += line;
+        label(&mut ui.over, r.x + pad, cy, row, (Font::Mono, size, TEXT), Some(w - 2.0 * pad));
+    }
+    Some(r)
+}
+
+/// `text` in rows no wider than `max`, one more than `most` at most: nothing
+/// of a long line is left out, as it is shared too.
+fn wrapped(ui: &mut Ui, text: &str, size: f32, max: f32, most: usize) -> Vec<String> {
+    /// More characters than any row has.
+    const ROW: usize = 512;
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let mut rest = line;
+        loop {
+            if rows.len() > most {
+                return rows;
+            }
+            let ends: Vec<usize> = rest.grapheme_indices(true).take(ROW).map(|(i, g)| i + g.len()).collect();
+            let fit = ends.partition_point(|&end| ui.width(&rest[..end], Font::Mono, size) <= max).max(1);
+            let end = ends.get(fit - 1).copied().unwrap_or(0);
+            rows.push(rest[..end].to_string());
+            rest = &rest[end..];
+            if rest.is_empty() {
+                break;
+            }
+        }
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests;

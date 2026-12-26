@@ -205,6 +205,7 @@ impl App {
                 history: None,
                 glass_open: false,
                 find: None,
+                pilot: None,
                 popup: None,
                 tips: Default::default(),
                 git: {

@@ -89,6 +89,7 @@ fn state<'a>(w: f32, h: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) -> UiS
         web: Some(false),
         popup: None,
         tip: None,
+        pilot: None,
     }
 }
 

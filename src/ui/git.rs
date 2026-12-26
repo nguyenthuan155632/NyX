@@ -1199,6 +1199,7 @@ mod tests {
             web: Some(false),
             popup: None,
             tip: None,
+            pilot: None,
         }
     }
 

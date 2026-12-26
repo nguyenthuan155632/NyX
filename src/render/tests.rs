@@ -3,6 +3,7 @@ use super::*;
 use crate::scene::Rect;
 use crate::terminal::{PaneTerm, SharedTerm};
 
+mod pilot;
 mod text;
 
 impl Surface {
@@ -595,6 +596,7 @@ fn pictures_of_the_menu() {
             web: Some(true),
             popup: None,
             tip: None,
+            pilot: None,
         };
         let plain = ui::build(&st, &mut gpu);
         let button = |hit| plain.hits.iter().find(|(_, h)| *h == hit).map(|(r, _)| *r).unwrap_or_else(|| panic!("{name}: no {hit:?}"));

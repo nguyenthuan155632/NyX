@@ -17,6 +17,7 @@ on the status bar's language button, for half a second and a small tip says what
 | Keys | Action |
 |---|---|
 | ⌘P | Find a file and open it in a new tab ([finder](finder.md)) |
+| ⇧⌘P | Open Pilot: click text in a terminal to point at it (A, then B) and write what to ask about it. Nothing is sent; Esc closes it |
 | ⌘B | Show or hide the [sidebar](sidebar.md) |
 | ⌘⇧E | Keys to the sidebar and back (arrows, ↩, letters; Esc returns them) |
 | Right-click in the sidebar | The file or folder's menu ([sidebar](sidebar.md#right-click)) |

@@ -104,6 +104,8 @@ pub enum Action {
     /// Turn voice typing on or off. Holding Fn talks too (see
     /// `voice::hold`).
     ToggleVoice,
+    /// Open Pilot, to point at things and ask about them, or close it.
+    TogglePilot,
 }
 
 impl Action {
@@ -161,6 +163,7 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         ("g", true) => Action::ToggleGit,
         ("\\" | "|", true) => Action::ExpandGit,
         ("p", false) => Action::ToggleFinder,
+        ("p", true) => Action::TogglePilot,
         ("f", true) => Action::SearchFiles,
         ("h", true) => Action::ToggleHistory,
         ("k", true) => Action::ClearScrollback,
@@ -240,6 +243,7 @@ mod tests {
     fn shortcuts() {
         let shortcut = |key, shift| shortcut(key, shift, false);
         assert_eq!(shortcut("p", false), Some(Action::ToggleFinder));
+        assert_eq!(shortcut("P", true), Some(Action::TogglePilot));
         // ⌘K is no command: the Git panel has no command field.
         assert_eq!(shortcut("k", false), None);
         assert_eq!(shortcut("K", true), Some(Action::ClearScrollback));

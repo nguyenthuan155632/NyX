@@ -42,7 +42,9 @@ impl App {
             (Hit::SidebarEdge, _, _) => CursorIcon::ColResize,
             (Hit::None, Some(d), _) if d.split == Split::Right => CursorIcon::ColResize,
             (Hit::None, Some(_), _) => CursorIcon::RowResize,
-            (Hit::None, None, Some(_)) | (Hit::Rename | Hit::SidebarField | Hit::WebAddress(_), _, _) => CursorIcon::Text,
+            // A click picks what is there.
+            (Hit::None, None, Some(_)) if win.pilot.is_some() => CursorIcon::Crosshair,
+            (Hit::None, None, Some(_)) | (Hit::Rename | Hit::SidebarField | Hit::PilotField | Hit::WebAddress(_), _, _) => CursorIcon::Text,
             (Hit::WebExtra(_, ui::webextras::Hit::FindField | ui::webextras::Hit::ListFilter | ui::webextras::Hit::DialogField), _, _) => CursorIcon::Text,
             (Hit::GitLink(_), _, _) => CursorIcon::Pointer,
             _ => CursorIcon::Default,
@@ -52,15 +54,11 @@ impl App {
             set_icon(win, icon);
         }
         self.update_link_hover(wid);
+        self.pilot_hover(wid);
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
-        let target = match win.captured.pane {
-            Some(id) => Some(id),
-            None if hit == Hit::None => over_pane,
-            None => None,
-        };
-        if let Some(id) = target {
+        if let Some(id) = crate::pilot::motion(win.pilot.is_some(), hit, over_pane, win.captured.pane) {
             self.pane_motion(wid, id);
         }
     }
@@ -76,6 +74,7 @@ impl App {
             && win.cursor_in
             && win.drag.is_none()
             && win.captured.pane.is_none()
+            && win.pilot.is_none()
             && win.hit(x, y) == Hit::None
         {
             win.pane_at(x, y)
@@ -285,11 +284,12 @@ impl App {
             return;
         };
         let target = if pressed {
-            if win.hit(x, y) != Hit::None {
-                return;
+            let (hit, under) = (win.hit(x, y), win.pane_at(x, y));
+            match crate::pilot::press(win.pilot.is_some(), hit, under, code, &mut win.captured) {
+                crate::pilot::Press::Nowhere => return,
+                crate::pilot::Press::Pick(id) => return self.pilot_pick(wid, id),
+                crate::pilot::Press::Pane(id) => Some(id),
             }
-            let under = win.pane_at(x, y);
-            win.captured.press(code, under)
         } else {
             // A release goes only to the pane its press went to: a press the
             // tabs, finder, popover, search field or a divider took has its
@@ -345,6 +345,14 @@ impl App {
             win.window.request_redraw();
             return true;
         }
+        // Pilot's strip, and what is picked, leave the keys of all else as
+        // they are.
+        if let Some(taken) = self.pilot_click(wid, hit, (x, y)) {
+            return taken;
+        }
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return true;
+        };
         // A click anywhere else gives the keys back to the pane.
         // The menu says who has them, and may give them back itself.
         if win.sidebar.focused && !matches!(hit, Hit::MenuButton | Hit::VoiceLanguage | Hit::Sidebar | Hit::SidebarRow(_) | Hit::SidebarEdge | Hit::SidebarField) {
@@ -468,6 +476,7 @@ impl App {
             Hit::GitButton => self.toggle_git(wid),
             Hit::WebButton => self.run(event_loop, wid, Action::ToggleWebPanes),
             Hit::MenuButton | Hit::VoiceLanguage | Hit::WebEngine(_) => self.open_popup(wid, hit),
+            Hit::Pilot | Hit::PilotField | Hit::PilotChip(_) | Hit::PilotAround(_) | Hit::PilotRemove(_) | Hit::PilotCancel => {}
             Hit::Finder | Hit::History | Hit::Glass | Hit::Find | Hit::Rename | Hit::SidebarField | Hit::SidebarNote | Hit::Menu | Hit::MenuItem(_) => {}
             Hit::Git
             | Hit::GitSection(_)

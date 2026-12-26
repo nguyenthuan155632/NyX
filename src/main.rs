@@ -23,6 +23,7 @@ mod instance;
 mod pagescript;
 mod panes;
 mod paths;
+mod pilot;
 mod popup;
 mod preview;
 mod previewing;
@@ -375,6 +376,8 @@ struct ChromeKey {
     tip: Option<(Hit, String, &'static str)>,
     /// The native views it keeps off: they would hide it.
     tip_clear: Vec<Rect>,
+    /// Pilot: what is written, what is pinned and where that is now.
+    pilot: Option<ui::pilotbar::PilotView>,
 }
 
 /// What a web pane's chrome depends on: the pane, its changes (`Web::rev`),
@@ -444,6 +447,8 @@ struct Win {
     /// The open search field (⌘F) and its matches. Keys go to it while it
     /// is open and the finder is not.
     find: Option<find::FindState>,
+    /// The draft of Pilot (⇧⌘P), while it is open (see `app::pilot`).
+    pilot: Option<pilot::Pilot>,
     /// The file tree on the left (⌘B).
     sidebar: sidebar::Sidebar,
     /// The open menu of the title bar, or of a page's address row.

@@ -14,6 +14,8 @@ pub enum Taker {
     History,
     /// The glass controls, which take only Esc.
     Glass,
+    /// The instruction of Pilot.
+    Pilot,
     Git,
     Tree,
     Find,
@@ -62,6 +64,7 @@ mod tests {
             Taker::Finder,
             Taker::History,
             Taker::Glass,
+            Taker::Pilot,
             Taker::Git,
             Taker::Tree,
             Taker::Find,

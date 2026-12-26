@@ -160,6 +160,9 @@ impl Win {
         if self.sidebar.edit.is_some() || self.finder.is_some() || self.history.is_some() {
             return true;
         }
+        if self.pilot_keys() {
+            return true;
+        }
         if self.git_keys() {
             return self.git.editing();
         }
@@ -195,15 +198,34 @@ impl Win {
             Taker::History
         } else if self.glass_open && escape {
             Taker::Glass
+        } else if self.pilot_keys() {
+            Taker::Pilot
         } else if self.git_keys() {
             Taker::Git
         } else if self.sidebar_keys() {
             Taker::Tree
-        } else if self.find.as_ref().is_some_and(|find| self.tabs.get(self.active).is_some_and(|t| t.focus == find.pane)) {
+        } else if self.find_keys() {
             Taker::Find
         } else {
             Taker::Below
         }
+    }
+
+    /// The search field is on the focused pane, so it has the keys.
+    fn find_keys(&self) -> bool {
+        self.find.as_ref().is_some_and(|find| self.tabs.get(self.active).is_some_and(|t| t.focus == find.pane))
+    }
+
+    /// The search field, the sidebar or the Git panel has the keys, or would
+    /// have them without Pilot.
+    pub(super) fn beside_keys(&self) -> bool {
+        self.git_keys() || self.sidebar_keys() || self.find_keys()
+    }
+
+    /// Pilot is open and its instruction has the keys, of what lies under
+    /// the palettes and menus.
+    pub(super) fn pilot_keys(&self) -> bool {
+        self.pilot.as_ref().is_some_and(|p| p.has_keys(self.beside_keys()))
     }
 
     /// A menu is open: the sidebar's, or one of the title bar or a page's
@@ -241,6 +263,7 @@ impl Win {
             || self.finder.is_some()
             || self.history.is_some()
             || self.find.is_some()
+            || self.pilot_keys()
             || self.git_keys()
             || self.sidebar_keys()
     }

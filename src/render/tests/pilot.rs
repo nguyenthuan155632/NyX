@@ -1,0 +1,109 @@
+//! Pictures of Pilot, to be looked at.
+
+use super::*;
+use crate::pilot::{Pilot, Slot, terminal};
+use crate::ui::pilotbar::{Chip, Outline, PilotView, Share};
+use crate::ui::{self, Hit};
+
+const LOG: &str = "$ cargo test\r\n   Compiling nyx\r\n\x1b[31merror[E0308]\x1b[0m: mismatched types in tests/login.rs, expected `Session` \
+    but the function gives back `Option<Session>` at line 42, column 9\r\n  left: 1\r\n  right: 2\r\n\r\nlỗi: không tìm thấy tệp 错误 🚨\r\n\
+    test test_login ... FAILED\r\n";
+
+/// Draws the strip, the outlines and what is shared into the folder
+/// `NYX_PICTURES`, as PPM files.
+#[test]
+#[ignore = "draws pictures; run with NYX_PICTURES=folder and --ignored"]
+fn pictures_of_pilot() {
+    let dir = std::path::PathBuf::from(std::env::var_os("NYX_PICTURES").expect("NYX_PICTURES"));
+    let mut gpu = headless_gpu();
+    let theme = crate::config::Colors::default().theme();
+    for (name, w, s, picks, typed, hover) in [
+        ("pilot-empty", 1200.0, 2.0, 0, "", Hit::None),
+        ("pilot-one", 1200.0, 2.0, 1, "sửa lỗi này", Hit::None),
+        ("pilot-both", 1200.0, 2.0, 2, "why does this fail after the change?", Hit::PilotCancel),
+        ("pilot-third", 1200.0, 1.0, 3, "compare them", Hit::PilotChip(Slot::A)),
+        ("pilot-shared", 1200.0, 2.0, 2, "", Hit::PilotChip(Slot::A)),
+        ("pilot-narrow", 420.0, 2.0, 2, "why?", Hit::None),
+    ] {
+        let (pw, ph) = (w * s, 420.0 * s);
+        let metrics = CellMetrics::new(&mut gpu, "Menlo", 14.0, s.into());
+        let area = ui::content_rect(pw, ph, s);
+        let rect = Rect::new(area.x + 12.0 * s, area.y + 8.0 * s, area.w - 24.0 * s, area.h - 16.0 * s);
+        let (cols, lines) = ((rect.w / metrics.cell_w) as usize, (rect.h / metrics.cell_h) as usize);
+        let (_pty, term) = pane_term(cols, lines, &theme, LOG);
+        let mut pilot = Pilot::new();
+        pilot.edit(crate::pilot::Edit::Insert(typed.into()));
+        let mut view = PilotView { keys: true, draft: pilot.draft().view(), ..PilotView::default() };
+        {
+            let mut guard = term.lock();
+            let row = |term: &nyx_vt::Terminal, has: &str| (0..lines as i32).find(|l| term.logical_line(*l).is_some_and(|r| term.range_text(&r).contains(has))).unwrap();
+            for has in ["E0308", "lỗi", "FAILED"].iter().take(picks) {
+                let at = nyx_vt::Point::new(row(&guard.term, has), 0);
+                pilot.pick(1, &mut guard.term, at);
+            }
+            let outline = |slot, spans: Vec<terminal::Span>| Outline {
+                slot,
+                rows: spans
+                    .iter()
+                    .map(|c| Rect::new(rect.x + c.from as f32 * metrics.cell_w, rect.y + c.row as f32 * metrics.cell_h, (c.to + 1 - c.from) as f32 * metrics.cell_w, metrics.cell_h))
+                    .collect(),
+                pane: area,
+            };
+            for (slot, target) in pilot.targets() {
+                let crate::pilot::Source::Terminal(anchor) = &target.source;
+                if let terminal::Look::Shown(spans) = terminal::look(&guard.term, anchor) {
+                    view.outlines.push(outline(Some(slot), spans));
+                }
+                view.chips[slot.index()] = Some(Chip { label: target.label.clone(), lines: target.excerpt.lines(), around: target.around(), gone: false });
+            }
+            if let Some(crate::pilot::Source::Terminal(anchor)) = pilot.third().map(|t| &t.source)
+                && let terminal::Look::Shown(spans) = terminal::look(&guard.term, anchor)
+            {
+                view.waits = Some(outline(None, spans));
+            }
+            let found = terminal::find(&guard.term, nyx_vt::Point::new(row(&guard.term, "Compiling"), 0)).unwrap();
+            view.over = Some(outline(None, terminal::shown(&guard.term, &found)));
+        }
+        view.asks = pilot.third().is_some();
+        if let (Hit::PilotChip(slot), false) = (hover, view.asks) {
+            let excerpt = &pilot.target(slot).unwrap().excerpt;
+            view.share = Some(Share { slot, text: excerpt.text.clone(), cut: excerpt.cut, around: Some(false), views: Vec::new() });
+        }
+        let (status, tabs) = (ui::StatusInfo::default(), [ui::TabInfo { title: "~/workspaces/nyx".into(), active: true, ..Default::default() }]);
+        let panes = [ui::PaneChrome { rect: area, focused: true, chip: None, web: None }];
+        let layout = ui::build(
+            &ui::UiState {
+                width: pw,
+                height: ph,
+                scale: s,
+                window_focused: true,
+                tabs: &tabs,
+                status: &status,
+                panes: &panes,
+                finder: None,
+                history: None,
+                glass: None,
+                find: None,
+                watermark: false,
+                sidebar: None,
+                git: None,
+                hover,
+                tab_scroll: 0,
+                reveal_active: true,
+                recent: Default::default(),
+                web: Some(false),
+                popup: None,
+                tip: None,
+                pilot: Some(&view),
+            },
+            &mut gpu,
+        );
+        let mut scene = scene(&theme, metrics, &term, (rect, area), "");
+        scene.clear[3] = 1.0;
+        (scene.under, scene.over) = (&layout.under, &layout.over);
+        let px = Surface::offscreen(&gpu, pw as u32, ph as u32).pixels(&mut gpu, &scene);
+        let mut out = format!("P6 {} {} 255\n", px.w, px.h).into_bytes();
+        out.extend(px.px.iter().flat_map(|p| [p[0], p[1], p[2]]));
+        std::fs::write(dir.join(format!("{name}.ppm")), out).expect("the picture is written");
+    }
+}

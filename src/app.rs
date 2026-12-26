@@ -10,6 +10,9 @@ mod native;
 mod opening;
 mod palettes;
 mod pane;
+mod pilot;
+#[cfg(test)]
+mod pilot_tests;
 mod pointer;
 mod previews;
 mod ptyevents;
@@ -331,6 +334,7 @@ impl ApplicationHandler<UserEvent> for App {
                     win.window.request_redraw();
                 }
                 self.update_link_hover(wid);
+                self.pilot_hover(wid);
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 self.mouse_input(event_loop, wid, state, button)

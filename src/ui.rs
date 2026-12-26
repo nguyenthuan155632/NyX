@@ -11,6 +11,7 @@ pub mod git;
 mod menu;
 mod overlays;
 mod palette;
+pub mod pilotbar;
 mod sidebar;
 mod statusbar;
 mod tabbar;
@@ -266,6 +267,8 @@ pub struct UiState<'a> {
     pub popup: Option<&'a crate::popup::Popup>,
     /// The tip of the button the pointer rests on.
     pub tip: Option<&'a TipView>,
+    /// Pilot, while it is open: its strip is drawn in place of the status bar.
+    pub pilot: Option<&'a pilotbar::PilotView>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -344,6 +347,18 @@ pub enum Hit {
     MenuButton,
     /// The language of voice typing, in the status bar: opens its menu.
     VoiceLanguage,
+    /// Anywhere on Pilot's strip that is not a control.
+    Pilot,
+    /// The field of its instruction.
+    PilotField,
+    /// A target: while a pick waits for a slot, it gets this one.
+    PilotChip(crate::pilot::Slot),
+    /// Shares the lines around a target too, or the line alone.
+    PilotAround(crate::pilot::Slot),
+    /// Takes a target out.
+    PilotRemove(crate::pilot::Slot),
+    /// As Esc: drops the pick that waits, else closes Pilot.
+    PilotCancel,
     /// Anywhere on the Git panel that is not a control.
     Git,
     /// A section of the panel's rail.
@@ -572,7 +587,13 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     };
     let tab_scroll = title_bar(&mut ui, state);
     let watermark = state.watermark.then(|| watermark(state, s)).flatten();
-    status_bar(&mut ui, state);
+    let pilot_caret = match state.pilot {
+        Some(pilot) => pilotbar::draw(&mut ui, state, pilot),
+        None => {
+            status_bar(&mut ui, state);
+            None
+        }
+    };
     // Labels are drawn after every quad of their layer: what the menu
     // covers of the other things over the panes is left out, so their
     // text does not show through it.
@@ -581,6 +602,10 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     let git_over = state.git.filter(|g| g.mode != git::Mode::Docked).map(|g| git::rect(state, g));
     let clear = |r: Rect| covered.is_none_or(|m| !overlaps(&m, &r)) && git_over.is_none_or(|g| !overlaps(&g, &r));
     pane_chrome(&mut ui, state, &clear);
+    if let Some(pilot) = state.pilot {
+        let palette = state.finder.is_some() || state.history.is_some() || state.glass.is_some();
+        pilotbar::outlines(&mut ui, pilot, &|r| !palette && clear(r));
+    }
     if let Some(v) = state.sidebar {
         sidebar::draw(&mut ui, state, v);
     }
@@ -610,6 +635,10 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         drop_covered_labels(&mut ui, git_from, git_to, &tops);
     }
     let to = ui.over.len();
+    if let Some(r) = state.pilot.and_then(|pilot| pilotbar::share(&mut ui, state, pilot)) {
+        drop_covered_labels(&mut ui, 0, to, &[r]);
+    }
+    let to = ui.over.len();
     if let Some(r) = state.tip.and_then(|tip| menu::draw_tip(&mut ui, state, tip)) {
         drop_covered_labels(&mut ui, 0, to, &[r]);
     }
@@ -621,7 +650,7 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         fill_track,
         blur_track,
         tab_scroll,
-        caret: ui.caret,
+        caret: pilot_caret.or(ui.caret),
     }
 }
 

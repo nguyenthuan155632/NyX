@@ -1,0 +1,106 @@
+//! What the keys do while Pilot is open, and who has them.
+
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+use crate::actions::Action;
+
+/// Who has the keys while Pilot is open. It takes them as it opens, and
+/// again with a pick, a click on its field or ⇧⌘P.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keys {
+    /// The instruction.
+    Held,
+    /// The search field, the sidebar or the Git panel, until it lets go.
+    Beside,
+    /// The focused pane, and whatever else is under Pilot.
+    Pane,
+}
+
+/// A change of the instruction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Edit {
+    Insert(String),
+    Left,
+    Right,
+    Home,
+    End,
+    Backspace,
+    Delete,
+    DeleteToStart,
+    SelectAll,
+}
+
+/// What a key does while the instruction has the keys.
+#[derive(Clone, Debug, PartialEq)]
+pub enum KeyUse {
+    Edit(Edit),
+    /// The clipboard goes into the instruction.
+    Paste,
+    /// What is selected of the instruction goes to the clipboard.
+    Copy,
+    /// The pick that waits is dropped, else the whole draft.
+    Cancel,
+    /// A shortcut of NyX's, which does what it does anywhere.
+    Run(Action),
+    Nothing,
+}
+
+/// What `key` does, with the shortcut `action` it is while ⌘ is held and the
+/// `text` it types. Nothing goes on to the pane underneath.
+pub fn key_use(key: &Key, mods: ModifiersState, action: Option<Action>, text: Option<&str>) -> KeyUse {
+    if mods.super_key() {
+        return match (key, action) {
+            (Key::Named(NamedKey::ArrowLeft), _) => KeyUse::Edit(Edit::Home),
+            (Key::Named(NamedKey::ArrowRight), _) => KeyUse::Edit(Edit::End),
+            (Key::Named(NamedKey::Backspace), _) => KeyUse::Edit(Edit::DeleteToStart),
+            (_, Some(Action::Paste)) => KeyUse::Paste,
+            (_, Some(Action::Copy)) => KeyUse::Copy,
+            (_, Some(Action::SelectAll)) => KeyUse::Edit(Edit::SelectAll),
+            (_, Some(action)) => KeyUse::Run(action),
+            (_, None) => KeyUse::Nothing,
+        };
+    }
+    let ctrl = mods.control_key();
+    let edit = match key {
+        Key::Named(NamedKey::Escape) => return KeyUse::Cancel,
+        // There is nowhere to send it yet, and Return never sends.
+        Key::Named(NamedKey::Enter | NamedKey::Tab) => return KeyUse::Nothing,
+        Key::Named(NamedKey::ArrowLeft) => Edit::Left,
+        Key::Named(NamedKey::ArrowRight) => Edit::Right,
+        Key::Named(NamedKey::Home) => Edit::Home,
+        Key::Named(NamedKey::End) => Edit::End,
+        Key::Named(NamedKey::Backspace) => Edit::Backspace,
+        Key::Named(NamedKey::Delete) => Edit::Delete,
+        Key::Character(c) if ctrl && c.eq_ignore_ascii_case("a") => Edit::Home,
+        Key::Character(c) if ctrl && c.eq_ignore_ascii_case("e") => Edit::End,
+        Key::Character(c) if ctrl && c.eq_ignore_ascii_case("u") => Edit::DeleteToStart,
+        _ => match text.filter(|t| !ctrl && t.chars().any(|c| !c.is_control())) {
+            Some(text) => Edit::Insert(text.into()),
+            None => return KeyUse::Nothing,
+        },
+    };
+    KeyUse::Edit(edit)
+}
+
+/// What an action does with the keys Pilot has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lends {
+    Nothing,
+    /// A panel beside the panes gets them, when it shows after it.
+    Beside,
+    /// A pane gets them, or a field in it.
+    Pane,
+}
+
+/// Whether `action` is there to give the keys to something: typing then goes
+/// there and not into the instruction. What only shows something, or goes to
+/// a tab to point at things in, leaves them to Pilot.
+pub fn lends(action: Action) -> Lends {
+    use Action::*;
+    match action {
+        ToggleGit | ExpandGit | FocusSidebar => Lends::Beside,
+        NewTab | SplitRight | SplitDown | Focus(_) | Find | FindNext | FindPrev | WebPage | ToggleWebPanes | WebHistory | Bookmarks | Downloads | PrivateTab
+        | ChromePage | WaitingPage => Lends::Pane,
+        _ => Lends::Nothing,
+    }
+}

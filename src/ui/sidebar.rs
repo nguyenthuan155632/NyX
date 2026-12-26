@@ -471,6 +471,7 @@ mod tests {
             web: Some(false),
             popup: None,
             tip: None,
+            pilot: None,
         }
     }
 
@@ -980,7 +981,7 @@ mod tests {
                         let st = UiState {
                             width: w as f32 * scale, height: 600.0 * scale, scale, window_focused: true, tabs: &tabs, status: &status,
                             panes: &[], finder: None, history: None, glass: None, find: None, watermark: true, sidebar: None, git: None, hover: Hit::None,
-                            tab_scroll: 0, reveal_active: true, recent: Default::default(), web: Some(false), popup: None, tip: None,
+                            tab_scroll: 0, reveal_active: true, recent: Default::default(), web: Some(false), popup: None, tip: None, pilot: None,
                         };
                         let l = build(&st, &mut Fake);
                         let bar: Vec<&(Rect, Hit)> = l.hits.iter().filter(|(r, h)| *h != Hit::TitleBar && r.y + r.h <= 38.0 * scale + 0.5 && !matches!(h, Hit::Tab(_) | Hit::TabClose(_))).collect();
