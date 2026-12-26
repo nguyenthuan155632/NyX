@@ -137,6 +137,14 @@ impl App {
                 Ok(change) => self.reviews_changed(&change),
                 Err(why) => self.say_in_git(wid, "Not moved:", &format!("{why}.")),
             },
+            Ask::Say(of, say) => {
+                for (review, findings) in of {
+                    match say.tell(&mut self.reviews, &review, &findings) {
+                        Ok(change) => self.reviews_changed(&change),
+                        Err(why) => self.say_in_git(wid, "Not changed:", &format!("{why}.")),
+                    }
+                }
+            }
         }
     }
 

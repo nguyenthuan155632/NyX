@@ -6,7 +6,7 @@
 use super::diff::{self, DiffView};
 use super::pr::{self, PullRow, PullView};
 use super::widgets::{
-    self, BORDER, ButtonSize, DIM_RAISED, DIM_SELECTED, TEXT, TEXT_2, icon, pill, pill_width, quad, text, text_cut, tone,
+    self, BORDER, ButtonSize, DIM_RAISED, DIM_SELECTED, MINT, SURFACE_1, TEXT, TEXT_2, icon, pill, pill_width, quad, text, text_cut, tone,
 };
 use super::{ButtonView, Icon, RowButton, Tone};
 use crate::scene::{Font, Prim, Rect};
@@ -23,6 +23,10 @@ pub const SPLIT_GAP: f32 = 16.0;
 const PAD: f32 = 10.0;
 /// Widest a reviewer's name gets on a row.
 const AGENT_W: f32 = 118.0;
+/// Most reviewers of one finding whose letters show, and from one to the
+/// next.
+const FACES: usize = 3;
+const FACE_STEP: f32 = 18.0;
 
 /// A line of the Review list, inside its review's card.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,7 +71,8 @@ pub struct HeadButton {
 }
 
 /// A finding: how bad it is and its title; under them where it is, who
-/// found it and how sure they are.
+/// found it and how sure they are. Several reviewers who found the same are
+/// one row.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
     pub icon: Icon,
@@ -77,9 +82,15 @@ pub struct Row {
     pub severity: String,
     /// "src/checkout.ts:41-45"; its file name is kept when it is cut.
     pub place: String,
-    /// The lines are not what they were ("Stale"), or are not there.
-    pub state: Option<(String, Tone)>,
-    pub agent: String,
+    /// What there is to know of it, if anything: that its lines are not what
+    /// they were ("Stale"), its status, whether it was checked.
+    pub state: Vec<(String, Tone)>,
+    /// Nothing is left to do about it: it steps back.
+    pub settled: bool,
+    /// The person picked it, with others.
+    pub marked: bool,
+    /// Who found it; most have one.
+    pub agents: Vec<String>,
     /// "reproduced".
     pub confidence: String,
     /// Shown under the pointer.
@@ -144,7 +155,14 @@ fn finding(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, selected: bool,
     let x = r.x + PAD * s;
     let mut right = r.x + r.w - PAD * s;
     let (cy1, cy2) = (r.y + r.h / 2.0 - 10.0 * s, r.y + r.h / 2.0 + 10.0 * s);
-    icon(out, row.icon, x, cy1 - 8.0 * s, 16.0 * s, tone(row.tone));
+    let severity = if row.settled { dim } else { tone(row.tone) };
+    if row.marked {
+        // In the place of the icon, so nothing moves.
+        quad(out, Rect::new(x, cy1 - 8.0 * s, 16.0 * s, 16.0 * s), 8.0 * s, MINT);
+        icon(out, Icon::Check, x + 2.5 * s, cy1 - 5.5 * s, 11.0 * s, SURFACE_1);
+    } else {
+        icon(out, row.icon, x, cy1 - 8.0 * s, 16.0 * s, severity);
+    }
     let tx = x + 24.0 * s;
     // The button takes the right side of both lines.
     let mut button = None;
@@ -158,18 +176,19 @@ fn finding(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, selected: bool,
         }
     }
     let mut end = right;
-    if let Some((word, t)) = &row.state {
+    for (word, t) in row.state.iter().rev() {
         let w = pill_width(ui, word);
         if end - w > tx + 60.0 * s {
             pill(ui, out, end - w, cy1, word, *t);
-            end -= w + 8.0 * s;
+            end -= w + 6.0 * s;
         }
     }
-    text_cut(ui, out, tx, cy1, &row.title, (Font::UiMedium, 13.0 * s, TEXT), end - tx);
+    let title = if row.settled { dim } else { TEXT };
+    text_cut(ui, out, tx, cy1, &row.title, (Font::UiMedium, 13.0 * s, title), end - 2.0 * s - tx);
     // The second line: how sure, then who, from the right; the place has
     // the room between, down to its file name, before they give way.
     let size = 12.0 * s;
-    let mut at = tx + text_cut(ui, out, tx, cy2, &row.severity, (Font::UiMedium, size, tone(row.tone)), right - tx) + 10.0 * s;
+    let mut at = tx + text_cut(ui, out, tx, cy2, &row.severity, (Font::UiMedium, size, severity), right - tx) + 10.0 * s;
     let file = row.place.rsplit('/').next().unwrap_or_default();
     let least = ui.width(file, Font::Mono, size).min(160.0 * s) + 12.0 * s;
     let mut end = right;
@@ -178,11 +197,19 @@ fn finding(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, selected: bool,
         text(out, end - w, cy2, row.confidence.clone(), (Font::Ui, size, dim), None);
         end -= w + 12.0 * s;
     }
-    let name = ui.width(&row.agent, Font::Ui, size).min(AGENT_W * s);
-    if !row.agent.is_empty() && end - name - 22.0 * s - at > least {
-        let ax = end - name - 22.0 * s;
-        widgets::avatar(ui, out, ax, cy2, &row.agent);
-        text_cut(ui, out, ax + 22.0 * s, cy2, &row.agent, (Font::Ui, size, TEXT_2), name + 0.5);
+    let who = match row.agents.as_slice() {
+        [one] => one.clone(),
+        all => format!("{} reviewers", all.len()),
+    };
+    let faces = row.agents.iter().take(FACES);
+    let name = ui.width(&who, Font::Ui, size).min(AGENT_W * s);
+    let wide = (22.0 + FACE_STEP * faces.len().saturating_sub(1) as f32) * s;
+    if !row.agents.is_empty() && end - name - wide - at > least {
+        let ax = end - name - wide;
+        for (k, agent) in faces.enumerate() {
+            widgets::avatar(ui, out, ax + FACE_STEP * s * k as f32, cy2, agent);
+        }
+        text_cut(ui, out, ax + wide, cy2, &who, (Font::Ui, size, TEXT_2), name + 0.5);
         end = ax - 12.0 * s;
     }
     at = at.min(end);
@@ -239,8 +266,8 @@ mod tests {
             title: "A second click submits the same order twice".into(),
             severity: "High".into(),
             place: "packages/checkout/src/components/checkout.ts:41-45".into(),
-            state: Some(("Stale".into(), Tone::Amber)),
-            agent: "tester".into(),
+            state: vec![("Stale".into(), Tone::Amber), ("Assigned to Kim".into(), Tone::Purple), ("Check failed".into(), Tone::Danger)],
+            agents: vec!["tester".into()],
             confidence: "reproduced".into(),
             button: Some(RowButton { button: ButtonView { label: "Show".into(), keys: Some("↩".into()), ..ButtonView::default() }, action: 7 }),
             ..Row::default()
@@ -293,15 +320,19 @@ mod tests {
     #[test]
     fn the_parts_of_a_row_keep_apart() {
         for w in [260.0, 340.0, 420.0, 540.0, 900.0] {
-            for hover in [false, true] {
+            for (hover, agents) in [(false, 1), (true, 1), (false, 2), (true, 5)] {
                 let mut m = Fake;
                 let (mut ui, mut out) = (ui(&mut m, Hit::None), Vec::new());
                 let r = Rect::new(10.0, 0.0, w * 2.0, ROW_H * 2.0);
-                let button = finding(&mut ui, &mut out, r, &row(), false, hover);
+                let row = Row { agents: vec!["tester".into(); agents], marked: hover, settled: agents > 1, ..row() };
+                let button = finding(&mut ui, &mut out, r, &row, false, hover);
                 assert_eq!(button.is_some(), hover, "{w}");
                 let texts = texts(&mut ui, &out, r);
                 let end = if w > 400.0 { "checkout.ts:41-45" } else { ":41-45" };
                 assert!(texts.iter().any(|t| t.3.ends_with(end)), "{w}: {texts:?}");
+                if w > 800.0 && agents > 1 {
+                    assert!(texts.iter().any(|t| t.3 == format!("{agents} reviewers")), "{texts:?}");
+                }
             }
         }
     }

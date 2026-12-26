@@ -320,11 +320,11 @@ fn a_dismissed_review_is_gone_from_the_panel() {
     w.add(&second, "b", (200, 200));
     let mut p = opened(&w);
     let cmd = Mods { cmd: true, ..NONE };
-    p.key(&ch("x"), NONE);
+    p.key(&ch("X"), NONE);
     assert!(p.view(1.0).dialog.is_some());
     p.key(&Key::Escape, NONE);
     assert!(p.view(1.0).dialog.is_none() && title(&p) == "Finding b");
-    p.key(&ch("x"), NONE);
+    p.key(&ch("X"), NONE);
     assert_eq!(p.key(&Key::Backspace, cmd), Outcome::Review(Ask::Dismiss(second.clone())));
     let change = w.service.dismiss(&second).unwrap();
     w.tell(&mut p, &change);
@@ -372,7 +372,7 @@ fn each_comparison_shows_its_own_lines() {
     p.run_jobs();
     p.key(&Key::Escape, NONE);
     p.run_jobs();
-    let states: Vec<_> = rows(&p).into_iter().map(|r| r.state.map(|s| s.0)).collect();
+    let states: Vec<_> = rows(&p).into_iter().map(|r| r.state.into_iter().next().map(|s| s.0)).collect();
     assert_eq!(states, [Some("Stale".into()), Some("Stale".into()), None]);
 }
 

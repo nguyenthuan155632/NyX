@@ -1,11 +1,11 @@
 //! The reviews agents publish, as they come to the panel: those of the
 //! repository it shows, for the screens (`Ctx::reviews`), and how many
-//! findings they have, for the chip in the title bar. One that comes in the
+//! findings are open, for the chip in the title bar. One that comes in the
 //! background changes what the Review list holds and nothing else: not the
 //! keys, the section or the page shown, nor which finding is selected, and
 //! a list scrolled to some rows goes on showing those.
 
-use nyx_review::{Change, Review, Reviews};
+use nyx_review::{Change, Review, Reviews, Status};
 
 use super::*;
 
@@ -38,9 +38,11 @@ impl Panel {
         true
     }
 
-    /// The findings of this repository's reviews; `None` with no review.
+    /// The findings of this repository's reviews that nobody said anything of
+    /// yet; `None` with no review.
     pub fn findings(&self) -> Option<usize> {
-        (!self.env.reviews.is_empty()).then(|| self.env.reviews.iter().map(|r| r.items.len()).sum())
+        let open = |r: &Arc<Review>| r.items.iter().filter(|i| i.status() == Status::Open).count();
+        (!self.env.reviews.is_empty()).then(|| self.env.reviews.iter().map(open).sum())
     }
 
     /// The reviews of the repository shown, the newest first.

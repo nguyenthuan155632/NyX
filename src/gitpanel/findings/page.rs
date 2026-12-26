@@ -3,12 +3,15 @@
 //! were, or are in a file and not in the diff, there is no diff, as any lines
 //! of it would be the wrong ones: the page says so and has them as they were
 //! when they were found.
+//!
+//! Where several reviewers found the same, all of them are on it: the one
+//! whose words and lines show, and under those what each of the others says.
 
-use nyx_review::{Binding, Category, Side};
+use nyx_review::{Binding, By, Side, standing};
 
 use super::super::markdown::{self, ParaKind};
 use super::super::{BANNER_H, FILTER_H, GAP, screen};
-use super::rows::{confidence, severity, state};
+use super::rows::{severity, state};
 use super::*;
 use crate::ui::git::diff::{self, Kind, LINE_H};
 use crate::ui::git::finding::{FindingView, SPLIT_GAP, Under};
@@ -143,23 +146,35 @@ impl Rows {
         self.text(text, width, mono);
     }
 
+    /// What the reviewer of `item` says of it, but for its title.
+    fn says(&mut self, item: &Item, width: f32, mono: f32) {
+        let f = &item.finding;
+        self.text(&f.impact, width, mono);
+        self.part("Evidence", Some(&f.evidence), width, mono);
+        let steps = f.reproduce.iter().enumerate().map(|(k, s)| format!("{}. {}", k + 1, s.replace('\n', " "))).collect::<Vec<_>>().join("\n");
+        self.part("To reproduce", Some(&steps), width, mono);
+        self.part("Expected", f.expected.as_deref(), width, mono);
+        self.part("Actual", f.actual.as_deref(), width, mono);
+        self.part("Suggestion", f.suggestion.as_deref(), width, mono);
+    }
+
     fn note(&mut self, icon: Icon, tone: Tone, text: &str, button: Option<ActionView>) {
         self.push(26.0, 0.0, PullKind::Note { icon, tone, text: text.into(), button });
     }
 }
 
-fn button(label: &str, kind: ButtonKind, keys: &str) -> ButtonView {
+pub(super) fn button(label: &str, kind: ButtonKind, keys: &str) -> ButtonView {
     ButtonView { label: label.into(), kind, icon: None, keys: Some(keys.into()), disabled: false }
 }
 
-fn category(c: Category) -> &'static str {
-    match c {
-        Category::Correctness => "correctness",
-        Category::Performance => "performance",
-        Category::Reliability => "reliability",
-        Category::Maintainability => "maintainability",
-        Category::Improvement => "improvement",
-    }
+/// Who found `item`, how bad they say it is and how sure they are of it.
+fn reviewer(review: &Review, item: &Item) -> PullKind {
+    let f = &item.finding;
+    let (icon, tone, word) = severity(f.severity);
+    let chip = ChipView { text: word.into(), tone, icon: Some(icon), style: ChipStyle::Pill, ..ChipView::default() };
+    let agent = review.agent(item).unwrap_or("Agent");
+    let text = vec![Span::plain(&format!("{agent} · {} · {}", f.category.name(), f.confidence.name())).tone(Tone::Text2)];
+    PullKind::State { chip, avatar: agent.into(), text }
 }
 
 /// Location `k` of `item` on a line of its own: the path, its lines, what
@@ -186,21 +201,22 @@ fn range(start: u32, end: u32) -> String {
 
 impl Findings {
     /// The words of finding `i`, over a diff or alone.
-    fn words(&self, review: &Review, i: usize, ctx: &Ctx) -> Rows {
+    fn words(&self, review: &Arc<Review>, i: usize, ctx: &Ctx) -> Rows {
         let (width, mono) = (ctx.width, ctx.mono);
         let item = &review.items[i];
         let f = &item.finding;
+        let all = self.together(review, i, ctx);
         let mut v = Rows::default();
         for text in markdown::wrap_plain(&f.title, 18.0, width * 0.96) {
             v.push(24.0, 0.0, PullKind::Title { text, number: None });
         }
         v.space(6.0);
-        let (icon, tone, word) = severity(f.severity);
-        let chip = ChipView { text: word.into(), tone, icon: Some(icon), style: ChipStyle::Pill, ..ChipView::default() };
-        let agent = review.agent(item).unwrap_or("Agent");
-        let text = vec![Span::plain(&format!("{agent} · {} · {}", category(f.category), confidence(f.confidence))).tone(Tone::Text2)];
-        v.push(22.0, 0.0, PullKind::State { chip, avatar: agent.into(), text });
+        for (k, &m) in all.iter().enumerate() {
+            let hit = if all.len() > 1 { u8::try_from(k).ok().and_then(|k| ACT_REVIEWER.checked_add(k)) } else { None };
+            v.row(PullRow { height: if hit.is_some() { 26.0 } else { 22.0 }, hit, selected: hit.is_some() && m == i, kind: reviewer(review, &review.items[m]), ..PullRow::default() });
+        }
         v.space(4.0);
+        self.how_it_stands(&mut v, review, item, width);
         let shown = self.showing(item);
         self.list_places(&mut v, review, i, shown);
         v.space(4.0);
@@ -212,13 +228,7 @@ impl Findings {
                 v.space(6.0);
             }
         }
-        v.text(&f.impact, width, mono);
-        v.part("Evidence", Some(&f.evidence), width, mono);
-        let steps = f.reproduce.iter().enumerate().map(|(k, s)| format!("{}. {}", k + 1, s.replace('\n', " "))).collect::<Vec<_>>().join("\n");
-        v.part("To reproduce", Some(&steps), width, mono);
-        v.part("Expected", f.expected.as_deref(), width, mono);
-        v.part("Actual", f.actual.as_deref(), width, mono);
-        v.part("Suggestion", f.suggestion.as_deref(), width, mono);
+        v.says(item, width, mono);
         if let Some(k) = shown
             && let (Some(from), Some(anchor)) = (f.locations.get(k), item.anchor(k))
             && !self.there(review, i, k)
@@ -230,7 +240,43 @@ impl Findings {
             let numbers = from.range().0..;
             v.code(numbers.zip(anchor.text.lines()).map(|(n, t)| (n.to_string(), t.to_string())).collect(), width, mono);
         }
+        for other in all.iter().filter(|&&m| m != i).map(|&m| &review.items[m]) {
+            v.space(12.0);
+            let place = other.primary().map(|(l, _)| l.label()).unwrap_or_default();
+            v.push(26.0, 0.0, PullKind::Heading { title: format!("{} says", review.name(By::Reviewer(other.by))), note: place });
+            for spans in markdown::wrap(&[Span::plain(&other.finding.title)], TEXT, width, mono) {
+                v.push(LINE, 0.0, PullKind::Text { spans, size: TEXT, bold: true });
+            }
+            v.space(4.0);
+            v.says(other, width, mono);
+        }
         v
+    }
+
+    /// The status of `item` and whether it was checked, who said so, and
+    /// where to change it.
+    fn how_it_stands(&self, v: &mut Rows, review: &Review, item: &Item, width: f32) {
+        let who = |by: By| if by == By::Person { "you".to_string() } else { review.name(by).to_string() };
+        let (mut icon, mut tone, word) = status::status(item.status());
+        let to = item.standing.to.as_ref().map(|to| format!(" to {to}")).unwrap_or_default();
+        let by = item.standing.by.map(|by| format!(" by {}", who(by))).unwrap_or_default();
+        let checked = match &item.verification {
+            None => "not checked".to_string(),
+            Some(check) if check.passed => format!("verified by {}", who(check.by)),
+            Some(check) => {
+                (icon, tone) = (Icon::Warning, Tone::Danger);
+                format!("{} the check of {}", standing::verified(Some(check)), who(check.by))
+            }
+        };
+        let button = ActionView { button: button("Status", ButtonKind::Ghost, "s"), action: ACT_STATUS };
+        v.note(icon, tone, &format!("{word}{to}{by} · {checked}"), Some(button));
+        let notes = [&item.standing.note, &item.verification.as_ref().and_then(|c| c.note.clone())].into_iter().flatten().cloned().collect::<Vec<_>>();
+        for note in notes {
+            for text in markdown::wrap_plain(&format!("“{note}”"), 12.5, width - 22.0) {
+                v.push(18.0, 22.0, PullKind::Text { spans: vec![Span::plain(&text).tone(Tone::Text2)], size: 12.5, bold: false });
+            }
+        }
+        v.space(4.0);
     }
 
     /// The places finding `i` is about, the one `shown` selected when there
@@ -293,7 +339,7 @@ impl Findings {
     }
 
     /// Finding `i` of `review` laid out in the page.
-    pub(super) fn split(&self, review: &Review, i: usize, ctx: &Ctx) -> Split {
+    pub(super) fn split(&self, review: &Arc<Review>, i: usize, ctx: &Ctx) -> Split {
         let banner = if self.error(review).is_some() { BANNER_H + GAP } else { 0.0 };
         let room = (ctx.room - FILTER_H - GAP - banner).max(0.0);
         let Rows { rows, y: total } = self.words(review, i, ctx);
@@ -312,6 +358,10 @@ impl Findings {
         let item = &review.items[i];
         let count = self.count(id, ctx).unwrap_or_else(|| "finding".into());
         let mut footer = vec![Hint::new(&["n", "p"], &count)];
+        let together = self.together(review, i, ctx);
+        if together.len() > 1 {
+            footer.push(Hint::new(&["←", "→"], "reviewer"));
+        }
         if item.finding.locations.len() > 1 {
             footer.push(Hint::new(&["]", "["], "place"));
         }
@@ -329,7 +379,10 @@ impl Findings {
         if self.showing(item).is_some() {
             tools.push(ActionView { button: button("Open in editor", ButtonKind::Default, "o"), action: ACT_EDIT });
         }
-        footer.extend([Hint::new(&["x"], "dismiss review"), Hint::new(&["?"], "shortcuts"), Hint::new(&["Esc"], "back")]);
+        footer.extend([Hint::new(&["s"], "status"), Hint::new(&["c"], "copy request"), Hint::new(&["?"], "shortcuts"), Hint::new(&["Esc"], "back")]);
+        if self.has_menu() {
+            footer = Findings::menu_hints();
+        }
         let banner = self.error(review).map(|why| BannerView {
             strong: "Could not read the diff.".into(),
             text: why.into(),
@@ -341,7 +394,8 @@ impl Findings {
         let words = split.rows.into_iter().map(|(y, r)| (y - top, r)).filter(|(y, r)| y + r.height > 0.0 && *y < room).collect();
         let read = self.showing(item).is_some_and(|k| self.place(review, i, k).is_some()) && self.reads.get(&review.id).is_some_and(|r| r.diff.is_some());
         let under = over.then(|| if read { Under::Diff(self.open.pane.view(ctx.width, split.diff, ctx.mono)) } else { Under::Reading });
-        ScreenView { body: Body::Finding(Box::new(FindingView { words, room, under })), banner, back, tools, footer, ..ScreenView::default() }
+        let popover = self.menu_view(&Page::Detail(id.into()), None, ctx);
+        ScreenView { body: Body::Finding(Box::new(FindingView { words, room, under })), banner, back, tools, footer, popover, ..ScreenView::default() }
     }
 
     /// `e`: the words over the whole page, or the diff under them again.

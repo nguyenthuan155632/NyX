@@ -127,7 +127,7 @@ impl Chip {
         Chip::of(ui, next, (word, keys(action).into()), hit, lit)
     }
 
-    /// The one of the reviews: how many findings they have, for its keys.
+    /// The one of the reviews: how many findings are open, for its keys.
     fn review(ui: &mut Ui, next: Rect, found: usize, lit: bool) -> Chip {
         let count = if found == 0 { String::new() } else { found.to_string() };
         Chip::of(ui, next, ("Review", count.into()), Hit::ReviewButton, Some(lit))

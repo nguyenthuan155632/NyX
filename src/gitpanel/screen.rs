@@ -127,6 +127,8 @@ pub enum Command {
     OpenUrl(String),
     /// Put text on the clipboard (a link).
     Copy(String),
+    /// The same for a text of many lines, and tell what it was.
+    CopyLines(String, String),
     /// Type a command at the focused pane's prompt without running it
     /// (`gh auth login`); the keys go back to the panes.
     TypeAtPrompt(String),

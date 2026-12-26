@@ -45,6 +45,12 @@ struct Looked {
     checked: Result<Checked, String>,
 }
 
+/// Whether `a` and `b` are at the same place, whatever else was made of them
+/// since: what was read of the one is as true of the other.
+fn same_place(a: &Arc<Item>, b: &Arc<Item>) -> bool {
+    Arc::ptr_eq(a, b) || (a.finding == b.finding && a.bindings == b.bindings && a.moved == b.moved)
+}
+
 /// The pull request `review` is of.
 fn pull_of(review: &Review) -> Option<u64> {
     if let Comparison::PullRequest { number } = review.comparison { Some(number) } else { None }
@@ -54,7 +60,7 @@ impl Findings {
     /// Where the locations of finding `i` of `review` are. `None` when that
     /// is not known: not read yet, not since the finding changed, or it
     /// could not be read.
-    fn places(&self, review: &Review, i: usize) -> Option<&[Resolution]> {
+    pub(super) fn places(&self, review: &Review, i: usize) -> Option<&[Resolution]> {
         let read = self.current(review, i)?;
         read.places.as_ref().ok()?.get(i).map(Vec::as_slice)
     }
@@ -62,7 +68,7 @@ impl Findings {
     /// What was read of `review`, if finding `i` was then what it is now.
     fn current(&self, review: &Review, i: usize) -> Option<&Read> {
         let read = self.reads.get(&review.id)?;
-        read.of.items.get(i).zip(review.items.get(i)).is_some_and(|(a, b)| Arc::ptr_eq(a, b)).then_some(read)
+        read.of.items.get(i).zip(review.items.get(i)).is_some_and(|(a, b)| same_place(a, b)).then_some(read)
     }
 
     /// Where location `k` of finding `i` is.
@@ -90,6 +96,20 @@ impl Findings {
         match page {
             Page::Detail(id) => find(id, ctx).map(|(r, _)| r).into_iter().collect(),
             Page::List => self.in_view(ctx),
+        }
+    }
+
+    /// A status or a check moves no line: a review of which only that changed
+    /// is not read again for it.
+    pub(super) fn carry(&mut self, ctx: &Ctx) {
+        for review in ctx.reviews {
+            if let Some(read) = self.reads.get_mut(&review.id)
+                && !Arc::ptr_eq(&read.of, review)
+                && read.of.items.len() == review.items.len()
+                && read.of.items.iter().zip(&review.items).all(|(a, b)| same_place(a, b))
+            {
+                read.of = Arc::clone(review);
+            }
         }
     }
 
@@ -204,6 +224,7 @@ impl Findings {
             r.diff.take_if(|_| opened != Some(id));
         }
         self.reads.retain(|id, _| ctx.reviews.iter().any(|r| r.id == *id));
+        self.carry(ctx);
         self.answers += 1;
     }
 

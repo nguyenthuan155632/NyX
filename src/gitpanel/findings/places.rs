@@ -28,6 +28,8 @@ pub enum Ask {
     Dismiss(ReviewId),
     /// The lines of this place are at the other one now.
     Move(At, Location),
+    /// What the person makes of findings, each of its review.
+    Say(Vec<(ReviewId, Vec<FindingId>)>, Say),
 }
 
 /// A place to show in the editor.
@@ -79,6 +81,26 @@ impl Findings {
         let k = find(id, ctx).and_then(|(r, i)| self.showing(&r.items[i]));
         if let Some(k) = k.and_then(|k| k.checked_add_signed(by)) {
             self.go_to_place(id, k, ctx);
+        }
+    }
+
+    /// The finding `by` after the one of page `id`, of those that are
+    /// together: what another reviewer says of it.
+    pub(super) fn next_reviewer(&mut self, id: &str, by: isize, ctx: &Ctx) -> Reply {
+        let Some((review, i)) = find(id, ctx) else {
+            return Reply::Handled;
+        };
+        let all = self.together(review, i, ctx);
+        let to = all.iter().position(|&m| m == i).and_then(|at| at.checked_add_signed(by));
+        to.map_or(Reply::Handled, |to| self.go_to_reviewer(id, to, ctx))
+    }
+
+    /// Number `k` of those that are together with the finding of page `id`.
+    pub(super) fn go_to_reviewer(&mut self, id: &str, k: usize, ctx: &Ctx) -> Reply {
+        let to = find(id, ctx).and_then(|(review, i)| Some((review, *self.together(review, i, ctx).get(k)?, i)));
+        match to {
+            Some((review, to, i)) if to != i => Reply::Turn(self.show(review, to, ctx)),
+            _ => Reply::Handled,
         }
     }
 

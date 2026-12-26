@@ -13,6 +13,9 @@ mod page;
 mod places;
 mod reading;
 mod rows;
+mod status;
+#[cfg(test)]
+mod status_tests;
 #[cfg(test)]
 mod steps_tests;
 #[cfg(test)]
@@ -33,11 +36,13 @@ use super::worker::Done;
 use super::{BANNER, Dialog, Key, Mods};
 use crate::ui::git::{ScreenView, Span};
 pub use places::{Ask, At, Edit, InEditor};
+pub use status::Say;
 use reading::{Ends, Read};
 
 /// The notice's button (`git init`), a finding's Show, and on its page the
-/// way back, the whole of its words, both sides of the diff, the editor, the
-/// lines offered for those that moved, and dismissing the review.
+/// way back, the whole of its words, both sides of the diff, the editor and
+/// the lines offered for those that moved. For the rows marked, or the page:
+/// the request to repair them, the menu of statuses, and no marks.
 pub const ACT_NOTICE: u8 = 0;
 pub const ACT_SHOW: u8 = 1;
 pub const ACT_BACK: u8 = 2;
@@ -45,8 +50,12 @@ pub const ACT_WORDS: u8 = 3;
 pub const ACT_SPLIT: u8 = 4;
 pub const ACT_EDIT: u8 = 5;
 pub const ACT_USE: u8 = 6;
-/// And from here on, each of its places.
+pub const ACT_COPY: u8 = 7;
+pub const ACT_STATUS: u8 = 8;
+pub const ACT_CLEAR: u8 = 9;
+/// And from here on, each of its places, and each of its reviewers.
 pub const ACT_PLACE: u8 = 32;
+pub const ACT_REVIEWER: u8 = 64;
 
 const DISMISS: &str = "review_dismiss";
 
@@ -84,6 +93,7 @@ pub struct Findings {
     split: bool,
     rows: RefCell<Option<rows::Kept>>,
     chosen: rows::Chosen,
+    making: status::Making,
     /// The review the dialog asks about.
     dismissing: Option<ReviewId>,
 }
@@ -104,7 +114,9 @@ fn find<'a>(id: &str, ctx: &Ctx<'a>) -> Option<(&'a Arc<Review>, usize)> {
 impl Findings {
     /// Show the page of finding `i` of `review`, from its start.
     fn show(&mut self, review: &Review, i: usize, ctx: &Ctx) -> Page {
+        self.shut_menu();
         let id = id_of(review, &review.items[i]);
+        self.follow(&id);
         let page = Page::Detail(id.clone());
         self.open = Open { id, ..Open::default() };
         self.open.pane.split = self.split;
@@ -175,7 +187,10 @@ impl Screen for Findings {
         Some(self.show(review, i, ctx))
     }
 
-    fn enter(&mut self, page: &Page, _row: Option<usize>, ctx: &Ctx) -> Reply {
+    fn enter(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Reply {
+        if let Some(reply) = self.menu_enter(page, row, ctx) {
+            return reply;
+        }
         match page {
             Page::Detail(id) => self.edit(id, ctx),
             Page::List => Reply::Ignored,
@@ -192,6 +207,9 @@ impl Screen for Findings {
         if m.cmd {
             return Reply::Ignored;
         }
+        if let Some(reply) = self.menu_key(page, row, key, m, ctx) {
+            return reply;
+        }
         let letter = match key {
             Key::Char(c) if !m.ctrl && !m.alt => c.as_str(),
             _ => "",
@@ -202,7 +220,7 @@ impl Screen for Findings {
                 self.again(page, ctx);
                 return Reply::Command(Command::Retry);
             }
-            (_, "x") => return self.ask_dismiss(page, row, ctx),
+            (_, "X") => return self.ask_dismiss(page, row, ctx),
             (_, "n") => return self.next(page, row, 1, ctx),
             (_, "p") => return self.next(page, row, -1, ctx),
             (Page::Detail(id), "]") => self.next_place(id, 1, ctx),
@@ -211,8 +229,15 @@ impl Screen for Findings {
             (Page::Detail(id), "o") => return self.edit(id, ctx),
             (Page::Detail(id), "u") => return self.take_offer(id, ctx),
             (Page::Detail(id), "e") => self.turn(id, ctx),
-            (Page::Detail(id), _) => self.page_key(id, key, m, ctx),
-            (Page::List, _) => {}
+            (Page::Detail(id), "l") => return self.next_reviewer(id, 1, ctx),
+            (Page::Detail(id), "h") => return self.next_reviewer(id, -1, ctx),
+            (Page::Detail(id), _) if *key == Key::Right => return self.next_reviewer(id, 1, ctx),
+            (Page::Detail(id), _) if *key == Key::Left => return self.next_reviewer(id, -1, ctx),
+            _ => match (self.making_key(page, row, letter, ctx), page) {
+                (Some(reply), _) => return reply,
+                (None, Page::Detail(id)) => self.page_key(id, key, m, ctx),
+                (None, Page::List) => {}
+            },
         }
         Reply::Handled
     }
@@ -232,21 +257,49 @@ impl Screen for Findings {
             (Page::Detail(_), ACT_SPLIT) => self.turn_split(),
             (Page::Detail(id), ACT_EDIT) => return self.edit(id, ctx),
             (Page::Detail(id), ACT_USE) => return self.take_offer(id, ctx),
+            (_, ACT_COPY) => return self.copy_clicked(page, ctx),
+            (_, ACT_STATUS) => return self.toggle_menu(page, ctx.selected, ctx),
+            (Page::List, ACT_CLEAR) => {
+                self.let_go(page);
+            }
+            (Page::Detail(id), k @ ACT_REVIEWER..) => return self.go_to_reviewer(id, usize::from(k - ACT_REVIEWER), ctx),
             (Page::Detail(id), k @ ACT_PLACE..) => self.go_to_place(id, usize::from(k - ACT_PLACE), ctx),
             _ => return Reply::Ignored,
         }
         Reply::Handled
     }
 
-    /// The button of a review's title.
-    fn item(&mut self, _page: &Page, code: u32, ctx: &Ctx) -> Reply {
+    /// An entry of the menu, or the button of a review's title.
+    fn item(&mut self, page: &Page, code: u32, ctx: &Ctx) -> Reply {
+        if let Some(reply) = self.menu_item(page, code, ctx) {
+            return reply;
+        }
         match ctx.reviews.iter().find(|r| rows::code(&r.id) == code) {
             Some(review) => self.dismiss(review),
             None => Reply::Ignored,
         }
     }
 
-    fn confirmed(&mut self, tag: &str, _check: bool, _radio: usize, _text: &str, _ctx: &Ctx) -> Reply {
+    fn escape(&mut self, page: &Page) -> bool {
+        self.let_go(page)
+    }
+
+    fn menu_open(&self, _page: &Page) -> bool {
+        self.has_menu()
+    }
+
+    fn menu_owns(&self, _page: &Page, hit: &crate::ui::Hit) -> bool {
+        self.menu_has(hit)
+    }
+
+    fn close_menu(&mut self) {
+        self.shut_menu();
+    }
+
+    fn confirmed(&mut self, tag: &str, _check: bool, _radio: usize, text: &str, _ctx: &Ctx) -> Reply {
+        if let Some(reply) = self.assigned(tag, text) {
+            return reply;
+        }
         match self.dismissing.take().filter(|_| tag == DISMISS) {
             Some(review) => Reply::Command(Command::Review(Ask::Dismiss(review))),
             None => Reply::Handled,
@@ -284,6 +337,8 @@ impl Screen for Findings {
             self.open = Open::default();
         }
         self.reads.retain(|id, _| ctx.reviews.iter().any(|r| r.id == *id));
+        self.keep_making(page, row, ctx);
+        self.carry(ctx);
         self.look(page, ctx);
     }
 
@@ -344,9 +399,17 @@ impl Screen for Findings {
         vec![
             k(&["↩"], "Show the finding, its lines marked in the diff"),
             k(&["n", "p"], "Next / previous finding, also over a finding"),
-            k(&["/"], "Filter: words, agent:name file:src/ cat:perf sev:high"),
-            k(&["/"], "…and is:open is:here is:stale is:unavailable"),
-            k(&["x"], "Dismiss the review"),
+            k(&["Space"], "Select, or not: a key is then about all selected"),
+            k(&["c"], "Copy the request to repair it"),
+            k(&["s"], "All that can be said of it, in a menu"),
+            k(&["a"], "Acknowledged  (again: open)"),
+            k(&["t"], "Assigned to somebody"),
+            k(&["v"], "Resolved  (again: open)"),
+            k(&["x"], "Dismissed  (again: open)"),
+            k(&["y"], "Verified  (again: not checked)"),
+            k(&["/"], "Filter: words, agent:name file:src/ cat:perf sev:high conf:likely"),
+            k(&["/"], "…and is:open is:resolved is:unverified is:stale, and the others"),
+            k(&["⇧X"], "Dismiss the whole review"),
             k(&["r"], "Read the diff again"),
         ]
     }
@@ -354,6 +417,8 @@ impl Screen for Findings {
     fn more_shortcuts(&self) -> Vec<(String, super::screen::Shortcuts)> {
         let k = |keys: &[&str], what: &str| (keys.iter().map(|k| k.to_string()).collect(), what.to_string());
         let rows = vec![
+            k(&["←", "→"], "What the other reviewers say  (or h l)"),
+            k(&["b"], "Not the same issue as theirs, or maybe it is"),
             k(&["]", "["], "Next / previous place it is about"),
             k(&["o"], "Open the place in the editor  (or ↩)"),
             k(&["⌘["], "Back here from the editor"),

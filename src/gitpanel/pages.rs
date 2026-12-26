@@ -135,6 +135,10 @@ impl Panel {
             Reply::Command(Command::OpenUrl(url)) => return Outcome::OpenUrl(url),
             // A SHA or a link, some read from GitHub: one line.
             Reply::Command(Command::Copy(text)) => return Outcome::Copy(one_line(&text)),
+            Reply::Command(Command::CopyLines(text, what)) => {
+                self.notify("Copied:", &what);
+                return Outcome::Copy(text.chars().filter(|&c| !c.is_control() || c == '\n' || c == '\t').collect());
+            }
             Reply::Command(Command::TypeAtPrompt(text)) => {
                 self.blur();
                 return Outcome::TypeAtPrompt(one_line(&text));

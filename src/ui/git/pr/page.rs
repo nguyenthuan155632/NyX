@@ -205,10 +205,10 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow, boxed: boo
     if let Some(h) = hit {
         ui.hits.push((r, h));
     }
-    // A group of checks, a check and a place of a finding select as rows:
-    // what starts them (the ▸ / ▾, the icon) keeps clear of the selection's
-    // bar.
-    let c = if !boxed && hit.is_some() && matches!(row.kind, PullKind::Heading { .. } | PullKind::Check { .. } | PullKind::Place { .. }) {
+    // A group of checks, a check, and a place or a reviewer of a finding
+    // select as rows: what starts them (the ▸ / ▾, the icon) keeps clear of
+    // the selection's bar.
+    let c = if !boxed && hit.is_some() && matches!(row.kind, PullKind::Heading { .. } | PullKind::Check { .. } | PullKind::Place { .. } | PullKind::State { .. }) {
         let inset = (widgets::SELECTION_BAR + 6.0) * s;
         Rect::new(r.x + inset, r.y, (r.w - inset).max(0.0), r.h)
     } else {

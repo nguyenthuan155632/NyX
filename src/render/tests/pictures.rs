@@ -110,6 +110,7 @@ fn pictures_of_the_reviews() {
         picture(&mut gpu, &format!("review-words-{tag}"), &p, size, Hit::None);
     }
     pictures_of_going_about(&mut gpu, &advances);
+    pictures_of_several_reviewers(&mut gpu, &advances);
     let file = w.work.join("src/checkout.ts");
     let moved = std::fs::read_to_string(&file).unwrap().replace("line 100;\n", "line 100;\nnew();\n");
     crate::gitpanel::branches::tests::commit(&w.work, "src/checkout.ts", &moved, "Move");
@@ -189,6 +190,123 @@ fn pictures_of_going_about(gpu: &mut Gpu, advances: &[f32]) {
     let mut p = panel(&w, size);
     press(&mut p, "↩");
     picture(gpu, "review-moved", &p, size, Hit::None);
-    press(&mut p, "x");
+    press(&mut p, "X");
     picture(gpu, "review-dismiss", &p, size, Hit::None);
+}
+
+const CHECKOUT: &str = "import { api } from './api';
+import { total } from './order';
+
+export function Checkout({ cart }) {
+  const [error, setError] = useState(null);
+
+  async function submit() {
+    setError(null);
+    try {
+      const order = await api.post('/orders', cart);
+      navigate(`/orders/${order.id}`);
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  return (
+    <form>
+      <Summary lines={cart.lines} total={total(cart)} />
+      {error && <Alert>{error}</Alert>}
+      <Button onClick={submit}>Place order</Button>
+    </form>
+  );
+}
+";
+
+/// Two reviewers of one branch, who found the same and say otherwise of it:
+/// the list with statuses, rows marked and its menu, the page of the two, its
+/// menu, and the dialog that asks for a name.
+fn pictures_of_several_reviewers(gpu: &mut Gpu, advances: &[f32]) {
+    use crate::gitpanel::branches::tests::{commit, git};
+    use nyx_review::{FindingId, Status};
+    use serde_json::{Value, json};
+    let mut w = World::new("pictures-several");
+    git(&w.work, &["switch", "-q", "main"]);
+    std::fs::create_dir_all(w.work.join("src/pages")).unwrap();
+    commit(&w.work, "src/pages/checkout.tsx", &CHECKOUT.replace("    setError(null);\n", "    if (busy.current) return;\n    busy.current = true;\n"), "Checkout page");
+    commit(&w.work, "src/pages/order.ts", "export function total(cart) {\n  return cart.total;\n}\n", "Order total");
+    git(&w.work, &["switch", "-q", "-c", "checkout-errors"]);
+    commit(&w.work, "src/pages/checkout.tsx", CHECKOUT, "Say what went wrong");
+    commit(&w.work, "src/pages/order.ts", "export function total(cart) {\n  return cart.lines.reduce((sum, l) => sum + l.price * l.count, 0);\n}\n", "Add the lines up");
+    let (review, _) = w.start("Checkout says what went wrong");
+    let (safety, perf) = (w.join(&review, "safety"), w.join(&review, "performance"));
+    let finding = |id: &str, how: [&str; 3], title: &str, impact: &str, evidence: &str, at: Value| {
+        json!({"version": 1, "id": id, "sequence": 1, "severity": how[0], "category": how[1], "confidence": how[2], "title": title, "impact": impact, "evidence": evidence, "locations": [at],
+            "suggestion": "Keep a flag while the request is out, as before.", "reproduce": ["Fill the cart", "Click Place order twice"], "expected": "One order", "actual": "Two orders"})
+    };
+    let at = |path: &str, start: u32, end: u32| json!({"kind": "diff", "path": path, "side": "new", "start": start, "end": end});
+    let file = |path: &str, start: u32, end: u32| json!({"kind": "file", "path": path, "start": start, "end": end});
+    let page = "src/pages/checkout.tsx";
+    w.found(&review, Some(&safety), &finding("submit", ["high", "correctness", "reproduced"], "Two clicks on Place order create two orders", "Whoever clicks twice pays for two orders.", "Nothing stops the second click while the first request is out:\n\n```\nPOST /orders 201\nPOST /orders 201\n```", at(page, 7, 11)));
+    w.found(&review, Some(&perf), &finding("order", ["low", "correctness", "possible"], "A second click on Place order sends a request for nothing", "The server drops the second order of a cart, so only the request is lost.", "`orders.create` has a unique index on the cart. I did not run it.", at(page, 10, 10)));
+    w.found(&review, None, &finding("total", ["medium", "correctness", "likely"], "The total leaves out the discount", "The page asks for more than the server charges.", "`cart.total` had it.", at("src/pages/order.ts", 2, 2)));
+    w.found(&review, Some(&perf), &finding("reduce", ["low", "performance", "likely"], "The total is added up on every key press", "Typing in a large cart lags.", "The page renders for each change of a field.", at("src/pages/order.ts", 2, 2)));
+    w.found(&review, Some(&safety), &finding("message", ["medium", "reliability", "reproduced"], "The person sees the text of a network error", "\"Failed to fetch\" says nothing to them.", "Shown as it comes.", file(page, 13, 13)));
+    w.found(&review, None, &finding("form", ["low", "improvement", "likely"], "Return in a field reloads the page", "The form has no handler of its own.", "The button is no submit button.", file(page, 18, 22)));
+    let id = |by, id: &str| FindingId::new(by, id);
+    let press = |p: &mut Panel, key: &str| {
+        let key = match key {
+            "↩" => Key::Enter,
+            "Esc" => Key::Escape,
+            c => Key::Char(c.into()),
+        };
+        p.key(&key, Mods::default());
+        p.run_jobs();
+    };
+    for (size, tag) in [((1440.0, 900.0), "wide"), ((1100.0, 700.0), "narrow")] {
+        let panel = |w: &World| {
+            let mut p = w.panel(size.0);
+            p.set_window(size.0, size.1);
+            p.set_ui_advances(advances.to_vec());
+            p
+        };
+        let shot = |gpu: &mut Gpu, name: &str, p: &Panel| picture(gpu, &format!("{name}-{tag}"), p, size, Hit::None);
+        let mut p = panel(&w);
+        if tag == "wide" {
+            shot(gpu, "review-group", &p);
+            press(&mut p, "↩");
+            shot(gpu, "review-competing-diff", &p);
+            w.service.say(&review, &[id(2, "reduce")], Status::Dismissed, None).unwrap();
+            w.service.say(&review, &[id(1, "message")], Status::Assigned, Some("Kim".into())).unwrap();
+            w.service.say(&review, &[id(0, "total")], Status::Resolved, None).unwrap();
+            w.service.checked(&review, &[id(0, "total")], Some(true)).unwrap();
+            w.service.say(&review, &[id(0, "form")], Status::Resolved, None).unwrap();
+            w.service.checked(&review, &[id(0, "form")], Some(false)).unwrap();
+            p = panel(&w);
+        }
+        shot(gpu, "review-statuses", &p);
+        press(&mut p, "j");
+        press(&mut p, "s");
+        press(&mut p, "j");
+        shot(gpu, "review-status-menu", &p);
+        press(&mut p, "Esc");
+        for key in [" ", "j", "j", " "] {
+            press(&mut p, key);
+        }
+        shot(gpu, "review-marked", &p);
+        press(&mut p, "c");
+        shot(gpu, "review-copied", &p);
+        press(&mut p, "Esc");
+        press(&mut p, "g");
+        press(&mut p, "g");
+        press(&mut p, "↩");
+        shot(gpu, "review-two", &p);
+        press(&mut p, "s");
+        shot(gpu, "review-two-menu", &p);
+        press(&mut p, "Esc");
+        press(&mut p, "e");
+        shot(gpu, "review-competing", &p);
+        press(&mut p, "t");
+        shot(gpu, "review-assign", &p);
+        press(&mut p, "Esc");
+        press(&mut p, "n");
+        shot(gpu, "review-resolved", &p);
+    }
 }

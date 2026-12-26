@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use nyx_git::Repo;
-use nyx_review::wire::Request;
-use nyx_review::{Change, Finding, NewReview, Origin, Pane, Service, source};
+use nyx_review::wire::{self, Joined, Request};
+use nyx_review::{Change, Finding, NewReview, Origin, Pane, Service, Token, source};
 
 use super::super::branches::tests::{commit, git, real_repo};
 use super::super::{Mode, NARROW_WIDTH, Outcome, Panel, Section, WIDTH, heights};
@@ -89,11 +89,22 @@ impl World {
             "title": format!("Finding {id}"), "impact": "One checkout creates `two` orders.", "evidence": evidence,
             "locations": locations,
         });
+        self.found(review, None, &json)
+    }
+
+    /// `nyx review contributor`: let `name` in.
+    pub(crate) fn join(&mut self, review: &ReviewId, name: &str) -> Token {
+        let done = self.service.handle(AGENT, Request::Contributor { review: review.clone(), name: name.into(), role: None });
+        wire::answer::<Joined>(&done.answer.unwrap()).unwrap().token
+    }
+
+    /// Finding `json` of whoever has `token`, or of who started the review.
+    pub(crate) fn found(&mut self, review: &ReviewId, token: Option<&Token>, json: &serde_json::Value) -> Change {
         let finding = Finding::parse(json.to_string().as_bytes()).unwrap();
         let reviews = self.service.reviews();
         let of = reviews.iter().find(|r| r.id == *review).unwrap();
         let bound = source::bind(&Repo::open(&self.work).unwrap(), &of.comparison, &of.snapshot, &finding).unwrap();
-        let done = self.service.handle(AGENT, Request::Add { review: review.clone(), token: None, finding, bindings: bound.bindings });
+        let done = self.service.handle(AGENT, Request::Add { review: review.clone(), token: token.cloned(), finding, bindings: bound.bindings });
         done.change.unwrap_or_else(|| panic!("{:?}", done.answer))
     }
 
@@ -169,6 +180,7 @@ pub(super) fn words(p: &Panel) -> String {
     let text = |k: &PullKind| match k {
         PullKind::Title { text, .. } | PullKind::Note { text, .. } | PullKind::Code { text, .. } => text.clone(),
         PullKind::Heading { title, .. } => title.clone(),
+        PullKind::State { chip, text, .. } => format!("{} {}", chip.text, text.iter().map(|s| s.text.as_str()).collect::<String>()),
         PullKind::Text { spans, .. } => spans.iter().map(|s| s.text.as_str()).collect(),
         PullKind::Place { path, line, chips, .. } => format!("{path}{line} {}", chips.iter().map(|c| c.text.as_str()).collect::<String>()),
         _ => String::new(),
@@ -191,7 +203,7 @@ fn show_reveals_the_lines_and_marks_them() {
     for (window, width) in [(1440.0, WIDTH), (1100.0, NARROW_WIDTH)] {
         for button in [false, true] {
             let mut p = w.panel(window);
-            assert_eq!(rows(&p).iter().map(|r| (r.title.as_str(), r.place.as_str(), r.state.is_some())).collect::<Vec<_>>(), [
+            assert_eq!(rows(&p).iter().map(|r| (r.title.as_str(), r.place.as_str(), !r.state.is_empty())).collect::<Vec<_>>(), [
                 ("Finding price", "src/checkout.ts:12", false),
                 ("Finding submit", "src/checkout.ts:200-201", false)
             ]);
@@ -333,7 +345,7 @@ fn lines_that_changed_are_stale_and_nothing_is_marked() {
         assert!(text.contains(want), "no {want:?} in {text}");
     }
     p.key(&Key::Escape, NONE);
-    let states: Vec<_> = rows(&p).into_iter().map(|r| r.state.map(|s| s.0)).collect();
+    let states: Vec<_> = rows(&p).into_iter().map(|r| r.state.into_iter().next().map(|s| s.0)).collect();
     assert_eq!(states, [None, Some("Stale".into())]);
     // The two at the end are only two of the same: still not the ones.
     commit(&w.work, "src/checkout.ts", &was, "Back");
@@ -378,7 +390,7 @@ fn long_words_take_the_page_when_asked() {
     let hint = |p: &Panel| p.view(1.0).footer.iter().map(|h| h.word.clone()).collect::<Vec<_>>();
     let tools = |p: &Panel| p.view(1.0).screen.tools.iter().map(|t| t.button.label.clone()).collect::<Vec<_>>();
     assert_eq!(tools(&p), ["Split", "Whole text", "Open in editor"]);
-    assert_eq!(hint(&p), ["1 of 2", "dismiss review", "shortcuts", "back"]);
+    assert_eq!(hint(&p), ["1 of 2", "status", "copy request", "shortcuts", "back"]);
     p.key(&ch("e"), NONE);
     assert_eq!((page(&p).under, tools(&p)), (None, vec!["Show diff".to_string(), "Open in editor".into()]));
     p.key(&ch("G"), NONE);

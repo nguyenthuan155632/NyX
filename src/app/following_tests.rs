@@ -129,6 +129,7 @@ fn nothing_is_kept_of_what_is_over() {
         f.leave(from(WindowId::dummy(), pane, n));
     }
     let named = |n, finding: &str| (review(n), FindingId::new(0, finding));
+    assert!(f.keep(|_| true, &Change::Said(review(1))).is_empty(), "a status moves no line");
     let (review_1, finding) = named(1, "b");
     assert_eq!(f.keep(|_| true, &Change::Moved { review: review_1, finding }), [2]);
     let (review_2, finding) = named(2, "a");
