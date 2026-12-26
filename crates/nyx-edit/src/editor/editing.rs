@@ -17,6 +17,9 @@ impl Editor {
         let at = rope.char_to_byte(range.start) - rope.line_to_byte(line);
         let old = removed.matches('\n').count() + 1;
         let new = text.matches('\n').count() + 1;
+        if let Some(mark) = &mut self.mark {
+            mark.edited(&range, text, at == 0);
+        }
         rope.remove(range.clone());
         rope.insert(range.start, text);
         self.hl.edited(line, old, new);

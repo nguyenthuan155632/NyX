@@ -19,6 +19,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use glyphon::fontdb::{Database, FaceInfo, Source};
 use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
+use nyx_edit::reviewed::Reviewed;
 
 use crate::config::Config;
 use crate::render::{Gpu, GpuCore};
@@ -80,6 +81,22 @@ fn builtin_editor_exe(remembered: Option<&Path>, current: Option<&Path>) -> Path
         .map_or_else(|| "nyx".into(), Path::to_path_buf)
 }
 
+/// Where an editor starts in its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct At {
+    pub line: usize,
+    pub col: Option<usize>,
+    /// The lines of a review that NyX's own editor marks if they are what
+    /// was reviewed.
+    pub reviewed: Option<Reviewed>,
+}
+
+impl From<(usize, Option<usize>)> for At {
+    fn from((line, col): (usize, Option<usize>)) -> At {
+        At { line, col, reviewed: None }
+    }
+}
+
 /// The command for pane `pane` of a tab that edits `file` (a path relative
 /// to `root`, where the editor starts), at line and column `at` when given.
 ///
@@ -95,7 +112,7 @@ pub fn edit_command(
     editor: Editor,
     root: PathBuf,
     file: &str,
-    at: Option<(usize, Option<usize>)>,
+    at: Option<At>,
     reach: &Reach,
     pane: u64,
 ) -> nyx_pty::Command {
@@ -105,7 +122,10 @@ pub fn edit_command(
             let exe = builtin_editor_exe(reach.exe.as_deref(), std::env::current_exe().ok().as_deref());
             let mut cmd = nyx_pty::Command::new(exe);
             cmd.arg("edit");
-            if let Some(at) = at_arg(at) {
+            if let Some(lines) = at.and_then(|at| at.reviewed) {
+                cmd.args(["--reviewed", &lines.to_string()]);
+            }
+            if let Some(at) = at_arg(at.map(|at| (at.line, at.col))) {
                 cmd.arg(at);
             }
             cmd.args(["--", file]);
@@ -113,7 +133,7 @@ pub fn edit_command(
         }
         Some(editor) => {
             let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/zsh".into());
-            let at = match at {
+            let at = match at.map(|at| (at.line, at.col)) {
                 Some((line, Some(col))) if counts_utf16(editor) => Some((line, utf16_column(&root.join(file), line, col))),
                 at => at,
             };
@@ -1020,9 +1040,9 @@ mod tests {
             let cmd = edit_command(&cfg, editor(&cfg), dir.clone(), "a.txt", at, &reach, 1);
             cmd.get_args().iter().map(|a| a.to_str().unwrap().to_string()).collect::<Vec<_>>()
         };
-        assert!(args(Some((2, Some(5)))).ends_with(&["--goto".into(), "a.txt:2:6".into()]));
+        assert!(args(Some((2, Some(5)).into())).ends_with(&["--goto".into(), "a.txt:2:6".into()]));
         // A line it cannot read: the line alone.
-        assert!(args(Some((9, Some(5)))).ends_with(&["--goto".into(), "a.txt:9".into()]));
+        assert!(args(Some((9, Some(5)).into())).ends_with(&["--goto".into(), "a.txt:9".into()]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1031,7 +1051,7 @@ mod tests {
         let cfg = Config::default();
         let reach = Reach { socket: None, exe: Some("/Applications/NyX.app/Contents/MacOS/nyx".into()) };
         for name in HOSTILE.into_iter().chain(["-rf.txt", "--", "-", "a.rs:12", "+3"]) {
-            let cmd = edit_command(&cfg, editor(&cfg), "/tmp/root".into(), name, Some((7, Some(2))), &reach, 1);
+            let cmd = edit_command(&cfg, editor(&cfg), "/tmp/root".into(), name, Some((7, Some(2)).into()), &reach, 1);
             let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_str().unwrap()).collect();
             assert_eq!(args, ["edit", "+7:2", "--", name]);
         }
@@ -1060,10 +1080,19 @@ mod tests {
         let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args[args.len() - 2..], ["echo configured", "a.txt"]);
         // A pane restored from NyX's own editor gets it back.
-        let cmd = edit_command(&cfg, Editor::Builtin, "/tmp".into(), "a.txt", Some((3, Some(2))), &Reach::default(), 1);
+        let cmd = edit_command(&cfg, Editor::Builtin, "/tmp".into(), "a.txt", Some((3, Some(2)).into()), &Reach::default(), 1);
         assert_eq!(cmd.get_program(), std::env::current_exe().ok().as_deref().map(Path::as_os_str));
         let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args, ["edit", "+3:2", "--", "a.txt"]);
+        // The lines of a review are for that one alone.
+        let lines = Reviewed { start: 3, end: 5, digest: 0xab };
+        let at = Some(At { line: 3, col: None, reviewed: Some(lines) });
+        let args = |editor| {
+            let cmd = edit_command(&cfg, editor, "/tmp".into(), "a.txt", at, &Reach::default(), 1);
+            cmd.get_args().iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(args(Editor::Builtin), ["edit", "--reviewed", "3-5:00000000000000ab", "+3", "--", "a.txt"]);
+        assert!(!args(Editor::External).iter().any(|a| a.contains("reviewed")));
     }
 
     #[test]
@@ -1073,9 +1102,9 @@ mod tests {
         };
         let cfg = Config::default();
         let reach = Reach::default();
-        let cmd = edit_command(&cfg, editor(&cfg), "/tmp".into(), "$(x) a.rs", Some((12, Some(5))), &reach, 1);
+        let cmd = edit_command(&cfg, editor(&cfg), "/tmp".into(), "$(x) a.rs", Some((12, Some(5)).into()), &reach, 1);
         assert_eq!(args(cmd), ["edit", "+12:5", "--", "$(x) a.rs"]);
-        let cmd = edit_command(&cfg, editor(&cfg), "/tmp".into(), "-a.rs", Some((3, None)), &reach, 1);
+        let cmd = edit_command(&cfg, editor(&cfg), "/tmp".into(), "-a.rs", Some((3, None).into()), &reach, 1);
         assert_eq!(args(cmd), ["edit", "+3", "--", "-a.rs"]);
         // Other editors: the way each takes a position, if known.
         let e = |editor: &str, at| editor_args(editor, "a b.rs", at);

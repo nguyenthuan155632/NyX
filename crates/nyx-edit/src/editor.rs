@@ -14,6 +14,7 @@ use crate::doc::{Disk, Doc, Indent, LineEnding, OpenError, Stamp};
 use crate::highlight::Highlighter;
 use crate::input::{Code, Event, Key, Mods, Mouse, MouseKind};
 use crate::lang::{self, Language};
+use crate::reviewed::Mark;
 use crate::text::{self, Class, Marks};
 use crate::wrap::{self, Layout};
 
@@ -22,6 +23,7 @@ mod files;
 mod find;
 mod mouse;
 mod moving;
+mod reviewed;
 
 use editing::BLANK;
 pub use find::fold;
@@ -286,6 +288,8 @@ pub struct Editor {
     /// The change on disk could not be read in: looked at again only once
     /// the file changes again.
     reload_failed: bool,
+    /// The lines of a review the app asked for.
+    mark: Option<Mark>,
 }
 
 impl Editor {
@@ -326,6 +330,7 @@ impl Editor {
             drag: None,
             disk_note: None,
             reload_failed: false,
+            mark: None,
         }
     }
 
@@ -618,6 +623,7 @@ impl Editor {
             Event::Mouse(mouse) => self.mouse(mouse, now),
             Event::Focus(true) => self.check_disk(),
             Event::Focus(false) => {}
+            Event::Show(show) => self.show(show),
         }
     }
 
@@ -660,6 +666,7 @@ impl Editor {
                     self.sel = Sel::at(self.sel.head);
                 }
                 self.goal = None;
+                self.mark = None;
             }
             // Option+Z, as NyX sends it with Option as Alt.
             (Code::Char('z' | 'Z'), Mods::ALT) => {
@@ -700,5 +707,7 @@ impl Editor {
     }
 }
 
+#[cfg(test)]
+mod reviewed_tests;
 #[cfg(test)]
 mod tests;

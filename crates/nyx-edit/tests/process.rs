@@ -20,7 +20,7 @@ fn child_editor() {
     let Some(path) = std::env::var_os(CHILD) else {
         return;
     };
-    let args = nyx_edit::tty::Args { path: path.into(), line: None, col: None, opts: Default::default() };
+    let args = nyx_edit::tty::Args { path: path.into(), line: None, col: None, reviewed: None, opts: Default::default() };
     std::process::exit(nyx_edit::tty::run(args));
 }
 

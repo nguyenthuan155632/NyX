@@ -13,6 +13,7 @@ use crate::editor::{Editor, OSC52_LIMIT, Options, Tone};
 use crate::highlight;
 use crate::input::Decoder;
 use crate::recover;
+use crate::reviewed::{self, Reviewed, Said, Show};
 use crate::view::Screen;
 
 /// What `nyx edit` was asked to open.
@@ -22,6 +23,8 @@ pub struct Args {
     /// Line (and column) to start at, from 1.
     pub line: Option<usize>,
     pub col: Option<usize>,
+    /// Lines to start at and mark, if they are what was reviewed.
+    pub reviewed: Option<Reviewed>,
     pub opts: Options,
 }
 
@@ -35,7 +38,7 @@ pub struct Args {
 /// and cleared before leaving it (leaving clears it in NyX anyway). The
 /// `ASKING` variable is cleared last, once the mode is gone.
 const ENTER: &str = "\x1b[22;2t\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?1004h\x1b[?5522h\x1b[5 q";
-const LEAVE: &str = "\x1b[?5522l\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0 q\x1b[?25h\x1b[?1049l\x1b]1337;SetUserVar=nyx_edit_asking=\x07\x1b]1337;SetUserVar=nyx_edit_modified=\x07\x1b]1337;SetUserVar=nyx_edit_file=\x07\x1b[23;2t";
+const LEAVE: &str = "\x1b[?5522l\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0 q\x1b[?25h\x1b[?1049l\x1b]1337;SetUserVar=nyx_edit_asking=\x07\x1b]1337;SetUserVar=nyx_edit_modified=\x07\x1b]1337;SetUserVar=nyx_edit_reviewed=\x07\x1b]1337;SetUserVar=nyx_edit_file=\x07\x1b[23;2t";
 
 /// The user variable (OSC 1337 SetUserVar) set while the editor asks
 /// whether to save before closing, and cleared when it stops asking
@@ -152,6 +155,9 @@ pub fn run_on(input: RawFd, output: RawFd, args: Args, signals: bool) -> i32 {
     if let Some(line) = args.line {
         ed.go_to(line, args.col);
     }
+    if let Some(lines) = args.reviewed {
+        ed.show(Show::Lines(lines));
+    }
     let _ = write_all(output, ENTER.as_bytes());
     {
         use std::os::unix::ffi::OsStrExt;
@@ -195,6 +201,8 @@ fn event_loop(
     let mut asking = false;
     // NyX starts from not modified.
     let mut modified = false;
+    // What was last told of the lines of a review.
+    let mut said: Option<Said> = None;
     // The cursor as last reported, and when it last moved.
     let mut reported = (0, 0);
     let mut moved = started;
@@ -223,6 +231,11 @@ fn event_loop(
         if let Some(var) = modified_var(modified, ed.modified()) {
             out.extend_from_slice(var.as_bytes());
             modified = !modified;
+        }
+        if said != ed.said() {
+            said = ed.said();
+            let said = said.map(|s| s.to_string()).unwrap_or_default();
+            out.extend_from_slice(user_var(reviewed::VAR, said.as_bytes()).as_bytes());
         }
         // Quitting after the question leaves it set: the pane closes.
         if !ed.quit && asking != ed.asking() {
