@@ -210,7 +210,8 @@ first `open`:
 | Tasks that wait besides | `--queue`, 32 without it and up to 128 |
 | Time of a task | `--deadline` of `session create`. Then it is `timed-out` |
 | Time of a run | `--deadline` of `swarm start`, 3600 seconds without it. Then what still goes on is `timed-out`, and what waits is `blocked` |
-| Reports of an attempt | 100 steps, 64 assertions, 20 pieces of evidence, 20 MB of pictures; all texts of a run together 600 KB. One more is an error, and what is there stays |
+| Reports of an attempt | 100 steps, 64 assertions, 20 pieces of evidence, 20 MB of pictures. One more is an error, and what is there stays |
+| Texts of a run | 600 KB together: what is reported, what each task is given, and why it ended. After that it takes no more reports and no more tasks |
 
 ## Reports
 
@@ -227,6 +228,14 @@ texts are the same: NyX does not guess whether two wordings mean the same, and a
 second report of the same assertion does not take back the first: what failed once has
 failed. `--shot` keeps a picture of the page beside the [results](#results).
 
+Both texts take up to 1000 characters. What is longer is cut there, and the end of the text
+says so. With `--fail` they may be empty: the results then have `(nothing)`.
+
+When NyX cannot take a report of an assertion, because it is wrong or there is no room, the
+answer is an error. A script that does not look at it still gets no pass: with `--fail` the
+task has `failed`, and `why` says that the report was not taken. When the report did not say
+whether the assertion holds, the task is `incomplete` until the same one is reported again.
+
 `report build` says which build the server says it serves, as a page or an address of it
 has it. The `--build` of a run or a retry is only what was meant to be tested; a server that
 was not started again still serves the one before.
@@ -240,10 +249,10 @@ was not started again still serves the one before.
 | `paused` | You took its page over |
 | `awaiting-input` | It asks you something |
 | `passed` | Each assertion of the task was reported, there is at least one, and all that were reported hold |
-| `failed` | One does not hold |
-| `blocked` | Its helper could not go on, a task before it did not pass, or its engine cannot be used |
+| `failed` | One does not hold, or a report with `--fail` could not be taken |
+| `blocked` | Its helper could not go on, a task before it did not pass, its engine cannot be used, or the time of the run ended before its turn |
 | `timed-out`, `cancelled` | It was stopped |
-| `incomplete` | It ended with something not reported. Never a pass |
+| `incomplete` | It ended with something not reported, or not known. Never a pass |
 
 After that the page takes no command, and a report is answered with `unchanged  …` and
 changes nothing.
@@ -256,7 +265,7 @@ takes no place of the others. **Keep page** in the [list](#the-list-of-workers) 
 
 `nyx web swarm results RUN --json`, or `--out FILE`, gives an array with an object for
 each attempt, those before a retry too. It is there also once the run is closed, from the
-same terminal, for the last 32 closed runs and until NyX quits. `null` is what was not
+same terminal, for the 32 runs that closed last and until NyX quits. `null` is what was not
 said, and times are in milliseconds since the run started.
 
 | Key | What it is |
@@ -269,7 +278,7 @@ said, and times are in milliseconds since the run started.
 | `outcome`, `why` | As above |
 | `suite`, `seed`, `build` | As given to `swarm start`, the build as given to `swarm retry` when that had one |
 | `served` | What `report build` said. Two builds are `shop-1, then shop-2` |
-| `assertion_id`, `expected`, `actual` | Of the first that failed, else of the last |
+| `assertion_id`, `expected`, `actual` | Of the first that failed, else of the first. `null` when what failed could not be taken |
 | `assertions`, `missing` | All that were reported, with `says`, `passed`, `declared` and their `viewport`, and the names of those that were not |
 | `steps`, `evidence` | As reported. A picture is `{"kind": "picture", "file": …}` |
 | `interrupted` | The command the attempt was cut off in, see [below](#trying-again) |
@@ -277,7 +286,7 @@ said, and times are in milliseconds since the run started.
 | `commands`, `asked_ms`, `started_ms`, `ended_ms`, `elapsed_ms` | How many commands went to the page, when its helper first wanted it, when it had its turn and when it ended, and how long that took |
 
 No handle is in it, nor the number of a pane. The value of `--data` whose key looks like a
-secret, such as `password`, `access-code` or `token`, is `•••`, also where a report has it. A
+secret, such as `password`, `pass`, `access-code` or `token`, is `•••`, also where a report has it. A
 picture shows what the page showed. The pictures are in NyX's folder for its state, in
 `swarm/`, which only you can read, and are removed after a week.
 

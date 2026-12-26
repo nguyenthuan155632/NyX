@@ -32,6 +32,9 @@ const AGENT: &str = "agent";
 const KEPT: Duration = Duration::from_secs(10);
 /// How long a command nobody asks about any more is waited for.
 const UNASKED: Duration = Duration::from_secs(5);
+/// How much later than it is due `Tickets::sweep` may come. NyX stood still when
+/// it is more, and nobody could ask meanwhile.
+const LATE: Duration = Duration::from_millis(100);
 /// How often a page on screen is looked at while it loads.
 const LOADING: Duration = Duration::from_millis(100);
 /// And how often otherwise, for the titles and addresses that change with
@@ -165,9 +168,13 @@ impl Tickets {
 
     /// Drops what is due: old replies, and commands nobody asks about any
     /// more. Those are given back, each with its web pane if it has one, for the
-    /// page or the line to forget too.
+    /// page or the line to forget too. After NyX stood still nothing is dropped:
+    /// the time of each begins anew, for who is still there to ask again.
     pub fn sweep(&mut self, now: Instant) -> Vec<(Option<u64>, u64)> {
         let mut gone = Vec::new();
+        if self.due().is_some_and(|due| now > due + LATE) {
+            self.open.values_mut().for_each(|t| t.begins_anew(now));
+        }
         self.open.retain(|&ticket, t| {
             if t.due() > now {
                 return true;
@@ -189,6 +196,13 @@ impl Tickets {
 impl Ticket {
     fn due(&self) -> Instant {
         self.reply.as_ref().map_or(self.asked + UNASKED, |r| r.until)
+    }
+
+    fn begins_anew(&mut self, now: Instant) {
+        self.asked = now;
+        if let Some(reply) = self.reply.as_mut().filter(|r| !r.given) {
+            reply.until = now + KEPT;
+        }
     }
 }
 
@@ -773,6 +787,27 @@ mod tests {
         assert_eq!(t.ask(&a.to_string(), ME, now + secs(6)), "error  no such ticket");
         assert_eq!(t.sweep(now + secs(8)), [(Some(8), b)]);
         assert_eq!(t.due(), None);
+    }
+
+    /// As behind a question of NyX's own: nobody could ask while that was open.
+    #[test]
+    fn a_command_outlives_a_time_in_which_nyx_stood_still() {
+        let (mut t, now) = (Tickets::default(), Instant::now());
+        let [waits, gone, given, unheard] = [3; 4].map(|page| t.open(page, ME, now));
+        for ticket in [given, unheard] {
+            t.reply(ticket, "ok".into(), now);
+        }
+        t.ask(&given.to_string(), ME, now);
+        let back = now + secs(60);
+        assert_eq!(t.sweep(back), []);
+        // Who has its reply needs it no more.
+        assert_eq!(t.ask(&given.to_string(), ME, back), "error  no such ticket");
+        assert_eq!(t.ask(&waits.to_string(), ME, back + secs(1)), format!("pending {waits}"));
+        assert_eq!(t.ask(&unheard.to_string(), ME, back + secs(1)), "ok");
+        // Who does not ask now is gone, and that is seen on time.
+        assert_eq!(t.due(), Some(back + secs(5)));
+        assert_eq!(t.sweep(back + secs(5)), [(Some(3), gone)]);
+        assert!(t.waits(waits));
     }
 
     /// The task it is for has no slot yet.

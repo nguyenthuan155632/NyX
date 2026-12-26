@@ -265,6 +265,27 @@ fn old_closed_runs_are_forgotten_and_open_ones_never() {
 }
 
 #[test]
+fn a_run_is_remembered_from_when_it_closed_and_not_from_when_it_began() {
+    let mut swarm = Bench::new();
+    let now = swarm.now;
+    let (long, handle) = swarm.starts(Plan::default());
+    let others: Vec<String> = (0..REMEMBERED)
+        .map(|_| {
+            let (id, other) = swarm.starts(Plan::default());
+            swarm.close_run(id, now);
+            other
+        })
+        .collect();
+    swarm.close_run(long, now);
+    // Again: that is no other time.
+    swarm.close_run(long, now);
+    swarm.starts(Plan::default());
+    assert_eq!(swarm.run(&handle, TERMINAL), Ok(long), "it closed last");
+    assert_eq!(swarm.run(&others[0], TERMINAL), Err(Refused::UnknownRun));
+    assert!(others[1..].iter().all(|other| swarm.run(other, TERMINAL).is_ok()));
+}
+
+#[test]
 fn only_what_makes_a_handle_prints_it() {
     let mut swarm = Bench::new();
     let (a, handle) = swarm.starts(Plan::default());

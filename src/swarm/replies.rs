@@ -57,6 +57,13 @@ impl Reply {
         Reply { text: format!("error  {why}"), json: json!({ "ok": false, "error": why }) }
     }
 
+    /// What a page `said` when it did not do what it was asked to: as it is, and in
+    /// JSON as any other error.
+    pub fn not_done(said: String) -> Reply {
+        let json = json!({ "ok": false, "error": said.strip_prefix("error  ").unwrap_or(&said) });
+        Reply { text: said, json }
+    }
+
     /// The only one that has the `handle` of `run`.
     pub fn started(run: RunId, handle: &str, name: &str, plan: &Plan) -> Reply {
         let json = json!({

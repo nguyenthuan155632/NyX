@@ -1,7 +1,9 @@
 //! What becomes of an attempt. What is missing is never taken for good, and
 //! what is over stays as it is.
 
+use super::super::handle::MAX_NAME;
 use super::super::record::MOST_EVIDENCE;
+use super::super::scenario::{MOST_AFTER, MOST_ASSERTS};
 use super::*;
 use crate::browsing::{Cut, Sent};
 
@@ -182,7 +184,6 @@ fn what_an_attempt_keeps_is_bounded_and_the_error_says_so() {
     assert!(swarm.takes_it(session, Report::Text("more".into())).starts_with("error  20 pieces of evidence"));
     assert_eq!(swarm.takes_it(session, Report::Step("x".repeat(301))), "error  the step has 301 characters, and takes up to 300");
     assert_eq!(swarm.takes_it(session, Report::Step(" \n".into())), "error  the step is empty");
-    assert!(swarm.takes_it(session, found("order", "1", &"x".repeat(1001))).starts_with("error  what was found has 1001"));
     for n in 0..100 {
         swarm.takes_it(session, Report::Step(format!("step {n}")));
     }
@@ -200,6 +201,89 @@ fn what_an_attempt_keeps_is_bounded_and_the_error_says_so() {
     assert_eq!(swarm.told(run)[1]["evidence"].as_array().unwrap().len(), 2);
 }
 
+/// `report assert ID --expected … --actual …`, with `--pass` or `--fail`.
+fn says(id: &str, expected: &str, actual: &str, holds: Option<bool>) -> Report {
+    Report::Assert { id: id.into(), expected: expected.into(), actual: actual.into(), holds }
+}
+
+#[test]
+fn a_failure_is_taken_whatever_its_texts_are() {
+    let (mut swarm, run, session) = task(&["order"]);
+    assert_eq!(swarm.takes_it(session, says("order", "1", " ", Some(true))), "error  what was found is empty");
+    assert_eq!(swarm.takes_it(session, says("order", "", "", None)), "error  what was expected is empty");
+    assert!(swarm.takes_it(session, says("order", "1 order", "", Some(false))).starts_with("ok  order failed"));
+    assert!(swarm.takes_it(session, says("page", &"é".repeat(1000), &"é".repeat(1234), Some(false))).starts_with("ok  page failed"));
+    assert_eq!(swarm.finishes(session, None), (Outcome::Failed, "order: expected 1 order, found (nothing)".into()));
+    let told = &swarm.told(run)[0]["assertions"][1];
+    assert_eq!(told["expected"].as_str().unwrap(), "é".repeat(1000), "no longer than it may be");
+    assert_eq!(told["actual"].as_str().unwrap(), format!("{}… (cut, it had 1234 characters)", "é".repeat(1000)));
+    // What is the same at its beginning is not the same.
+    let (mut swarm, _, session) = task(&["order"]);
+    let long = |end: &str| format!("{}{end}", "x".repeat(1000));
+    assert!(swarm.takes_it(session, says("order", &long("a"), &long("b"), None)).starts_with("error  the two texts differ"));
+    assert!(swarm.takes_it(session, says("order", &long("a"), &long("a"), None)).starts_with("ok  order passed"));
+}
+
+/// A helper may not look at the answer: what it has to say is not lost with it.
+#[test]
+fn a_failure_that_was_not_taken_is_no_pass() {
+    // There is room for no more assertions, or no more texts.
+    for full_of_text in [false, true] {
+        let (mut swarm, run, session) = task(&["order"]);
+        swarm.takes_it(session, found("order", "1", "1"));
+        for n in 0.. {
+            let text = if full_of_text { format!("{n}{}", "x".repeat(900)) } else { n.to_string() };
+            // Another task fills what a run may keep.
+            let of = if full_of_text { swarm.adds(run, &format!("t{n}")).0 } else { session };
+            if (0..50).any(|m| swarm.takes_it(of, found(&format!("a{m}"), &text, &text)).starts_with("error")) {
+                break;
+            }
+        }
+        assert_eq!(swarm.outcome(session, None).unwrap().0, Outcome::Passed);
+        let said = swarm.takes_it(session, found("total", &"x".repeat(1000), &"y".repeat(1000)));
+        let why = said.strip_prefix("error  ").unwrap().to_string();
+        assert!(why.starts_with(if full_of_text { "this run has kept 600 KB" } else { "64 assertions are kept" }), "{why}");
+        assert_eq!(swarm.closed_early(session).0, Outcome::Failed);
+        let (outcome, told) = swarm.finishes(session, None);
+        assert_eq!((outcome, told.starts_with("total: a report that it failed was not taken: ")), (Outcome::Failed, true), "{told}");
+        let told = &swarm.told(run)[0];
+        assert!(told["assertion_id"].is_null() && told["actual"].is_null(), "one that holds is not why: {told}");
+    }
+}
+
+#[test]
+fn what_could_not_be_read_or_came_too_late_counts_as_far_as_it_is_known() {
+    let refuse = |swarm: &mut Bench, session, line: &[&str]| {
+        let args: Vec<String> = line.iter().map(|w| w.to_string()).collect();
+        swarm.not_done(session, &args, "it was not taken");
+    };
+    // A failure stays one.
+    let (mut swarm, _, session) = task(&["order"]);
+    swarm.takes_it(session, found("order", "1", "1"));
+    refuse(&mut swarm, session, &["report", "assert", "order", "--expected", "1", "--actual", "--fail"]);
+    swarm.takes_it(session, found("order", "1", "1"));
+    assert_eq!(swarm.finishes(session, None), (Outcome::Failed, "order: a report that it failed was not taken: it was not taken".into()));
+    // Nothing is added to what is over.
+    refuse(&mut swarm, session, &["report", "assert", "total", "--fail"]);
+    assert_eq!(swarm.found(session).unwrap().state.why(), Some("order: a report that it failed was not taken: it was not taken"));
+
+    // Nobody knows what it was, until it is said again.
+    let (mut swarm, _, session) = task(&["order"]);
+    swarm.takes_it(session, found("order", "1", "1"));
+    for (id, retried) in [("order", "order"), ("One order", "one-order")] {
+        refuse(&mut swarm, session, &["report", "assert", id, "--expected", "an order", "--actual", "order 7"]);
+        let (outcome, why) = swarm.outcome(session, None).unwrap();
+        assert_eq!((outcome, why.unwrap().ends_with(": a report was not taken that did not say whether it holds")), (Outcome::Incomplete, true));
+        assert!(swarm.takes_it(session, says(retried, "an order", "order 7", Some(true))).starts_with("ok"));
+        assert_eq!(swarm.outcome(session, None).unwrap().0, Outcome::Passed, "{id}");
+    }
+    refuse(&mut swarm, session, &["report", "assert", "order", "--expected", "1", "--actual", "1"]);
+    refuse(&mut swarm, session, &["report", "step", "Look"]);
+    assert_eq!(swarm.outcome(session, None).unwrap().0, Outcome::Passed);
+    refuse(&mut swarm, session, &["report", "assert"]);
+    assert_eq!(swarm.finishes(session, None).0, Outcome::Incomplete);
+}
+
 /// What a client reads of one reply is bounded too: more would come cut off.
 #[test]
 fn the_results_of_a_run_that_kept_all_it_can_still_fit_in_a_reply() {
@@ -207,7 +291,9 @@ fn the_results_of_a_run_that_kept_all_it_can_still_fit_in_a_reply() {
     let (run, _) = swarm.starts(Plan { queue: MOST_QUEUE, ..Plan::default() });
     let mut full = 0;
     for n in 0..MOST_MADE {
-        let session = swarm.adds(run, &format!("a-task-with-a-long-name-{}", n % 100)).0;
+        let name = format!("a-task-with-a-long-name-{}", n % 100);
+        // Once it is full it takes no more tasks either.
+        let Ok((Member { session, .. }, _)) = swarm.make(run, &name, (WEBKIT, Scenario::default()), Ok(())) else { break };
         // Line breaks and quotes take twice their room.
         for (id, text) in [("one", "\"\n".repeat(400)), ("two", "\\".repeat(900))] {
             let said = swarm.takes_it(session, found(id, &format!("{n}{text}x"), &format!("{text}{n}x")));
@@ -218,6 +304,36 @@ fn the_results_of_a_run_that_kept_all_it_can_still_fit_in_a_reply() {
     assert!(full > 0, "it did not get that far");
     let size = swarm.results(run, swarm.now).print(true).len();
     assert!(size < 1024 * 1024, "{size}");
+}
+
+/// Nor is it all in what was reported: each task has names, and ends for a reason.
+#[test]
+fn what_stands_around_the_reports_of_a_run_fits_in_a_reply_too() {
+    let long = |n: usize, what: &str| format!("{what}-{n}-{}", "x".repeat(MAX_NAME))[..MAX_NAME].to_string();
+    for many_small in [false, true] {
+        let mut swarm = Bench::new();
+        let label = "é".repeat(80);
+        let (run, _) = swarm.starts(Plan { queue: MOST_QUEUE, suite: Some(label.clone()), build: Some(label.clone()), ..Plan::default() });
+        let mut made = 0;
+        for n in 0..MOST_MADE {
+            let asserts = (0..MOST_ASSERTS).map(|m| (long(m, "assert"), String::new())).collect();
+            let after = (0..MOST_AFTER).map(|m| long(m, "after")).collect();
+            let scenario = if many_small { Scenario::default() } else { Scenario { asserts, after, ..Scenario::default() } };
+            let Ok((member, _)) = swarm.make(run, &long(n, "task"), (WEBKIT, scenario), Ok(())) else { break };
+            made += 1;
+            for m in 0..if many_small { 64 } else { 0 } {
+                swarm.takes_it(member.session, found(&format!("a{m}"), "1", "1"));
+            }
+            let (now, cut) = (swarm.now, Cut { command: "\"".repeat(9000), sent: Sent::Unsure, what: "\\".repeat(9000) });
+            swarm.end(member.session, Outcome::Cancelled, Some("\"".repeat(2000)), Some(cut), now);
+        }
+        assert!(made > 30, "{made}");
+        let size = swarm.results(run, swarm.now).print(true).len();
+        assert!(size < 1024 * 1024, "{size}");
+        // Why it ended is there all the same.
+        let told = swarm.told(run);
+        assert!(told.as_array().unwrap().iter().all(|t| t["why"].as_str().unwrap().len() >= 80 && t["interrupted"]["what"].as_str().unwrap().len() >= 80));
+    }
 }
 
 #[test]

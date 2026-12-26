@@ -22,15 +22,21 @@ impl Swarm {
     }
 
     pub(super) fn set_over(&mut self, session: SessionId, outcome: Outcome, why: Option<String>, cut: Option<Cut>, now: Instant) -> bool {
-        let Some(session) = self.session_mut(session) else { return false };
+        let Some((session, kept)) = self.with_kept(session) else { return false };
         let from = match session.state {
             State::Over(_) => return false,
             State::Running(since) => Some(since),
             State::Waiting { .. } => None,
         };
-        let why = why.map(|why| record::reason(&why, &session.scenario));
-        let clean = |text: &str| record::clean(text, &session.scenario);
-        session.record.cut = cut.map(|cut| Cut { command: clean(&cut.command), what: clean(&cut.what), sent: cut.sent });
+        // Why it ended is kept in any case, and is only shorter when the run has no
+        // room left.
+        let mut keep = |text: &str| {
+            let text = record::reason(text, &session.scenario);
+            if kept.takes(&[&text], false).is_ok() { text } else { record::short(&text) }
+        };
+        let why = why.map(|why| keep(&why));
+        let cut = cut.map(|cut| Cut { command: keep(&cut.command), what: keep(&cut.what), sent: cut.sent });
+        session.record.cut = cut;
         session.state = State::Over(End { outcome, why, from, at: now });
         true
     }
@@ -47,8 +53,11 @@ impl Swarm {
             self.end(session, Outcome::Cancelled, Some("its run was closed".into()), None, now);
         }
         self.changes += 1;
-        if let Some(run) = self.runs.get_mut(&run) {
-            (run.open, run.paused) = (false, None);
+        if let Some(it) = self.runs.get_mut(&run) {
+            if it.open {
+                self.closed.push_back(run);
+            }
+            (it.open, it.paused) = (false, None);
         }
     }
 

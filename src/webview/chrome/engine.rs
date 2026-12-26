@@ -17,7 +17,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
-use nyx_sight::cdp::{Event, Subscription};
+use nyx_sight::cdp::{Connection, Event, Subscription};
 use nyx_sight::{Browser, Error, LaunchOptions, Page, Viewport, find_browser};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -517,8 +517,9 @@ pub struct Engine {
     over: Arc<AtomicBool>,
     /// How many of ours end just now. They still have the profile.
     ending: Arc<AtomicUsize>,
-    /// Why Chrome made no context the last time, if it is why.
-    no_contexts: Arc<Mutex<Option<String>>>,
+    /// Why Chrome made no context the last time, if it is why, and which Chrome
+    /// that was: it says nothing of the next one.
+    no_contexts: Arc<Mutex<Option<(Connection, String)>>>,
     made: Instant,
     /// Started in the place of the Chrome that is installed.
     #[cfg(test)]
@@ -590,7 +591,7 @@ impl Engine {
         let made = running.context();
         // Not when Chrome went meanwhile: that says nothing of the next one.
         *lock(&self.no_contexts) = match &made {
-            Err(e @ (Error::Protocol { .. } | Error::Bad(_))) => Some(format!("this Chrome keeps no page apart from the others: {e}")),
+            Err(e @ (Error::Protocol { .. } | Error::Bad(_))) => Some((running.connection().clone(), format!("this Chrome keeps no page apart from the others: {e}"))),
             _ => None,
         };
         let id = made.map_err(|e| format!("Chrome keeps no page apart from the others: {e}"))?;
@@ -599,9 +600,12 @@ impl Engine {
     }
 
     /// Whether pages can be kept apart, or why not. It is taken for so until
-    /// Chrome says otherwise.
+    /// Chrome says otherwise, and again once that Chrome is gone.
     pub fn keeps_apart(&self) -> Result<(), String> {
-        lock(&self.no_contexts).clone().map_or(Ok(()), Err)
+        match &*lock(&self.no_contexts) {
+            Some((chrome, why)) if !chrome.is_closed() => Err(why.clone()),
+            _ => Ok(()),
+        }
     }
 
     /// Closes a page nobody is there for.
@@ -789,6 +793,22 @@ mod tests {
         let link = folder.0.join("link");
         std::os::unix::fs::symlink(&dir, &link).unwrap();
         assert!(Held::take(&link).is_err());
+    }
+
+    #[test]
+    fn what_one_chrome_cannot_do_says_nothing_of_the_next() {
+        let engine = Engine::new(PathBuf::from("nowhere"));
+        let ((_theirs, writer), (reader, chrome)) = (std::io::pipe().unwrap(), std::io::pipe().unwrap());
+        let connection = Connection::new(reader, writer, || true).unwrap();
+        *lock(&engine.no_contexts) = Some((connection.clone(), "it cannot".into()));
+        assert_eq!(engine.keeps_apart(), Err("it cannot".into()));
+        // It ends.
+        drop(chrome);
+        let by = Instant::now() + Duration::from_secs(5);
+        while !connection.is_closed() && Instant::now() < by {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(engine.keeps_apart(), Ok(()));
     }
 
     #[test]

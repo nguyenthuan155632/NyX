@@ -44,6 +44,8 @@ sees() {
 # claims HANDLE ID EXPECTED: that the page has the text EXPECTED.
 claims() {
     seen=$(sees "$1" "$3") so=--fail
+    # A page that is empty is something to report too.
+    seen=${seen:-an empty page}
     [ "$seen" != "$3" ] || so=--pass
     on "$1" report assert "$2" --expected "$3" --actual "$seen" $so >/dev/null
 }
@@ -103,6 +105,7 @@ checkout() {
     step "$1" "Clicked Place order twice before the first reply"
     on "$1" open "$(given "$1" url)orders" >/dev/null
     count=$(on "$1" read | sed -n 's/.*\(order_count = [0-9]*\).*/\1/p')
+    count=${count:-no order_count on the page}
     on "$1" report evidence --text "$count" >/dev/null
     so=--fail
     [ "$count" != "order_count = 1" ] || so=--pass

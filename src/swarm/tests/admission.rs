@@ -135,7 +135,7 @@ fn the_time_of_a_paused_run_goes_on() {
     assert!(swarm.asks(a) && !swarm.asks(b));
     swarm.pause(run, Pauser::Person, true).unwrap();
     swarm.passes_time(TASK_TIME.as_secs());
-    assert_eq!(swarm.overdue(swarm.now).into_iter().map(|(late, _)| late).collect::<Vec<_>>(), [a]);
+    assert_eq!(swarm.overdue(swarm.now).into_iter().map(|(late, ..)| late).collect::<Vec<_>>(), [a]);
 }
 
 /// Eight tasks of a run go on, each with its page.
@@ -194,9 +194,9 @@ fn every_way_a_task_ends_gives_its_slot_to_the_next() {
         }),
         ("its time is over", |swarm, _, _| {
             swarm.passes_time(TASK_TIME.as_secs());
-            for (late, why) in swarm.overdue(swarm.now) {
+            for (late, outcome, why) in swarm.overdue(swarm.now) {
                 let now = swarm.now;
-                assert!(swarm.end(late, Outcome::TimedOut, Some(why), None, now));
+                assert!(outcome == Outcome::TimedOut && swarm.end(late, outcome, Some(why), None, now));
             }
         }),
         ("it ends twice", |swarm, _, a| assert!(swarm.ends(a, Outcome::Passed) && !swarm.ends(a, Outcome::Failed))),
@@ -336,13 +336,17 @@ fn the_time_of_a_task_counts_from_its_slot_and_never_goes_past_its_run() {
     assert!(swarm.overdue(swarm.now).is_empty());
     assert_eq!(swarm.due(), Some(start + Duration::from_secs(10)));
     swarm.passes_time(1);
-    assert_eq!(swarm.overdue(swarm.now), [(a, "its 10 s are over".to_string())]);
+    assert_eq!(swarm.overdue(swarm.now), [(a, Outcome::TimedOut, "its 10 s are over".to_string())]);
     swarm.ends(a, Outcome::TimedOut);
     assert_eq!(swarm.admits(), [b]);
     assert!(swarm.overdue(swarm.now).is_empty(), "b waited all that time, and has its own");
     swarm.ends(b, Outcome::Passed);
 
-    // The run ends for those that wait as well.
+    // The run ends for those that wait as well. They did not take too long: they
+    // were never tried.
+    let d = timed(&mut swarm, "d", 500);
+    assert!(swarm.asks(c) && !swarm.asks(d));
     swarm.passes_time(90);
-    assert_eq!(swarm.overdue(swarm.now), [(c, "the 100 s of its run are over".to_string())]);
+    let of_run = "the 100 s of its run are over";
+    assert_eq!(swarm.overdue(swarm.now), [(c, Outcome::TimedOut, of_run.to_string()), (d, Outcome::Blocked, format!("{of_run}, and its turn had not come"))]);
 }

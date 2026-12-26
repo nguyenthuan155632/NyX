@@ -64,6 +64,7 @@ Your session is HANDLE. Use no other, and give it to nobody.
    nyx web --session HANDLE report assert ID --expected "TEXT" --actual "what the page says" --pass
    or --fail in place of --pass, when it is not so. Say what you see, also when it is
    wrong: finding a mistake is a good result. It cannot be taken back, so look first.
+   When the answer begins with `error`, put that right and send it again.
 6. nyx web --session HANDLE report finish
    or, when you cannot go on: report finish --blocked "why".
 
@@ -89,10 +90,10 @@ nyx web swarm results RUN --out results.json
 | Outcome | Means |
 | --- | --- |
 | `passed` | Each assertion was reported, and is so |
-| `failed` | One is not so: `expected` and `actual` say what. Its page stays open to look at |
-| `blocked` | It could not be tried. `why` says what was in the way |
+| `failed` | One is not so: `expected` and `actual` say what. They are `null` when NyX could not take the report of it: `why` says so. Its page stays open to look at |
+| `blocked` | It could not be tried, or the time of the run ended before its turn. `why` says what was in the way |
 | `timed-out`, `cancelled` | It was stopped |
-| `incomplete` | The helper left without reporting all of it. This is no pass |
+| `incomplete` | The helper left without reporting all of it, or an error it was answered was left as it was. This is no pass |
 
 `nyx web swarm pause RUN` begins no more tasks, for example while the server restarts; those
 that have a page go on. `nyx web swarm resume RUN` begins them again. When it says that the

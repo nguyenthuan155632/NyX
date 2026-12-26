@@ -21,10 +21,10 @@ pub(crate) struct Queued {
 pub(crate) struct Line(HashMap<SessionId, Queued>);
 
 impl Line {
-    /// `queued` waits for `session` from now on. Gives back the one before it,
-    /// which does not any more.
-    pub(crate) fn hold(&mut self, session: SessionId, queued: Queued) -> Option<Queued> {
-        self.0.insert(session, queued)
+    /// `queued` waits for `session` from now on. The one before it was taken out by
+    /// `Teardown::asks`.
+    pub(crate) fn hold(&mut self, session: SessionId, queued: Queued) {
+        self.0.insert(session, queued);
     }
 
     pub(crate) fn take(&mut self, session: SessionId) -> Option<Queued> {

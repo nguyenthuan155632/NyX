@@ -78,7 +78,7 @@ impl Scenario {
 pub fn secret(key: &str) -> bool {
     let key: String = key.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
     // Short ones are one only as the whole name: `shipping` has a pin in it.
-    ["pin", "otp", "pwd"].contains(&key.as_str())
+    ["pin", "otp", "pwd", "pass"].contains(&key.as_str())
         || ["password", "passwd", "passcode", "passphrase", "accesscode", "token", "secret", "credential", "apikey", "accesskey", "privatekey", "cookie"].iter().any(|word| key.contains(word))
 }
 

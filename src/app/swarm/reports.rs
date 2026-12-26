@@ -80,7 +80,7 @@ impl App {
             _ if said.starts_with("ok") => Err("the picture could not be written".into()),
             _ => {
                 let _ = std::fs::remove_file(&shot.file);
-                return said;
+                return Reply::not_done(said).print(shot.json);
             }
         };
         let reply = kept.map(|member| Reply::pictured(&member, &shot.file)).unwrap_or_else(|why| {
