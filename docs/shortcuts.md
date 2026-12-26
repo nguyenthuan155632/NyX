@@ -17,7 +17,7 @@ on the status bar's language button, for half a second and a small tip says what
 | Keys | Action |
 |---|---|
 | ⌘P | Find a file and open it in a new tab ([finder](finder.md)) |
-| ⇧⌘P | Open Pilot: click text in a terminal, a line in NyX's [editor](editor.md#pointing-at-lines) or one of a diff in the [Git panel](git.md#pointing-at-lines-of-a-diff) to point at it (A, then B) and write what to ask Claude Code or Codex about it. ↩ shows all that is shared, and ↩ again puts it in the prompt of that agent, where you send it. Esc goes back, then closes it |
+| ⇧⌘P | Open Pilot: click text in a terminal, a line in NyX's [editor](editor.md#pointing-at-lines), one of a diff in the [Git panel](git.md#pointing-at-lines-of-a-diff) or an element of a [page](browser.md#pointing-at-elements) to point at it (A, then B) and write what to ask Claude Code or Codex about it. ↩ shows all that is shared, and ↩ again puts it in the prompt of that agent, where you send it. Esc goes back, then closes it |
 | ⌘B | Show or hide the [sidebar](sidebar.md) |
 | ⌘⇧E | Keys to the sidebar and back (arrows, ↩, letters; Esc returns them) |
 | Right-click in the sidebar | The file or folder's menu ([sidebar](sidebar.md#right-click)) |

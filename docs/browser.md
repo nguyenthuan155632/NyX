@@ -622,6 +622,55 @@ goes on.
 **Hand back** (⇧⌘.) gives the page back. The agent is told which fields you
 edited; the bar shows what it will be told before you do.
 
+## Pointing at elements
+
+With NyX Pilot open (⇧⌘P), the element under the pointer in a page is
+outlined, and a click points at it. The page gets nothing of that, in either
+engine: no press, no release, no click, no menu, no focus and no pointer over
+it. A link, a button that sends a form or a check box does nothing. The wheel
+still scrolls. Once the draft is with an agent, or Pilot is closed, the page
+has the mouse again.
+
+What is shared says what it is, what it is called and the site it is from, as
+`web · button “Sign in” · https://app.example`, and then the words that show in
+it, 1,000 characters at most.
+
+- Of the address only the scheme, the host and the port are shared, never
+  the path or what comes after it. A page inside the page has its own.
+- With two elements pinned, each also has its size, padding, border, corner
+  radius, colours and font size and weight as they were when you picked it, to
+  tell them apart. For one alone they are left out.
+- What is in a field is never shared, and is not even asked of the page: a
+  field has its name only. For a password, a field that is hidden and text the
+  page draws as dots, the request says that it is not shared.
+- Of a private page only that you pointed at a part of it is shared: no role,
+  no name, no text and no site. The outline and the agent's mark still show
+  where it is.
+- No picture is taken, and nothing else of the page is read out: not its
+  source, other tabs, cookies or what the site keeps.
+
+A page of another site inside the page, a canvas, a PDF, a picture opened by
+itself and a part that the page closes to scripts cannot be looked into. Pilot
+says so and picks nothing. Text you selected in the page before can be pointed
+at instead, with a click on it. It is not there for a selection inside such a
+part. The preview of a local file is not a page of the browser and cannot be
+pointed at.
+
+The outline goes where the element goes, and hides while that is scrolled out
+of view, covered or in a tab that does not show. When the element leaves the
+page, or the page is loaded again, left, gone back to or shown in the other
+engine, the target is gone: another element that looks the same is never taken
+for it.
+
+An agent that got the request can put its mark on that element with
+[`nyx pilot point`](command-line.md#pilot), and that is all it can do with it: the
+page is not scrolled, read or clicked, and it gets no permission for `nyx web`. It
+need not be the agent that drives the page, and the page stays with who has it.
+Targets and marks stay as you take over and hand back. They are drawn by NyX over
+the page and are not in it: `nyx web` does not read them, has them in no
+screenshot and takes them for no change. The marks of `nyx web point` are other
+ones, and work as before.
+
 ## Chrome pages
 
 A web page can also be shown by Google Chrome (or Chromium, or Edge) that is
