@@ -39,6 +39,11 @@ pub(crate) fn built(w: f32, v: &PilotView, hover: Hit) -> Layout {
     build(&state(w, &StatusInfo::default(), Some(v), hover), &mut FakeMeasure)
 }
 
+/// The same with the text as `measure` has it, and also without Pilot.
+pub(crate) fn built_by(w: f32, v: Option<&PilotView>, measure: &mut dyn Measure) -> Layout {
+    build(&state(w, &StatusInfo::default(), v, Hit::None), measure)
+}
+
 /// What is drawn over the pages, with `scale` pixels a point.
 pub(crate) fn on_pages(v: &PilotView, scale: f32) -> Vec<(u64, Vec<Prim>)> {
     let mut m = FakeMeasure;

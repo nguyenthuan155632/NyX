@@ -503,6 +503,7 @@ fn the_pointer_moves_from_target_to_target_and_then_rests() {
     assert_eq!(point(&desk, &a, true), 0, "less motion was asked for");
 }
 
+mod costs;
 mod hunks;
 mod pages;
 mod pairs;
