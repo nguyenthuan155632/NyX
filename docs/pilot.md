@@ -161,15 +161,16 @@ your windows.
   for any other program. It has no references then, as nobody could use them.
 
 Right before it is inserted NyX looks again. When the agent ended, another program
-runs there now, it has an editor or a pager open, it has not read yet what was typed
-there before, or it would take pasted lines for typed ones, nothing is written, the
-review says why, and the draft is kept.
+runs there now, it has an editor or a pager open, it is just starting a program that
+could be one, it has not read yet what was typed there before, or it would take pasted
+lines for typed ones, nothing is written, the review says why, and the draft is kept.
+What is starting can be told a moment later: press ↩ again.
 
 It goes on looking until the agent has read all of it, which takes a moment, and
 nothing of the draft can be changed meanwhile. When the agent ends in the middle, or
-turns pasted text off as it leaves, or reads nothing for two seconds, NyX takes back
-what was not read: the shell behind it does not get the rest as commands. The review
-says why, and the draft is kept.
+turns pasted text off as it leaves, or an editor opens there, or nothing is read for two
+seconds, NyX takes back what was not read: the shell behind it does not get the rest as
+commands. The review says why, and the draft is kept.
 
 ## How the agent points back
 

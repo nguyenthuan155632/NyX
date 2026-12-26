@@ -3,7 +3,7 @@
 //! `crate::pilot::steps`; only `deliver` writes to a pane.
 
 use super::*;
-use crate::pilot::destination::{Held, Place, labelled, recheck};
+use crate::pilot::destination::{Held, Place, has_editor, labelled, recheck};
 use crate::pilot::{Agent, Dest, Next, Payload, Refused, TextUse, To, Way, marking::Marking, payload};
 use nyx_pty::Fate;
 use ui::pilotbar::{Button, Goes, Panel};
@@ -353,7 +353,7 @@ pub(in crate::app) fn went_in(pilot: &mut Pilot, panes: &HashMap<u64, Pane>, now
     pilot.went(now, |to, why| match panes.get(&to.agent.pane).filter(|p| !p.ended) {
         None => Refused::Closed,
         // It was taken back as the agent left: how it did is seen now.
-        Some(pane) => recheck(&pane.pty, to.agent.job).err().filter(|now| *now != Refused::Busy).unwrap_or(why),
+        Some(pane) => recheck(&pane.pty, to.agent.job).err().filter(|now| !matches!(now, Refused::Busy | Refused::Starting)).unwrap_or(why),
     })
 }
 
@@ -361,8 +361,9 @@ pub(in crate::app) fn went_in(pilot: &mut Pilot, panes: &HashMap<u64, Pane>, now
 /// pasted text, with no Return in it or after it. Nothing is written when
 /// `to` does not have the terminal of `pane` any more, or did not ask to be
 /// told pasted text from typed. It goes a line at a time and to that process
-/// alone (`nyx_pty::Pty::write_to`): what it leaves unread as it ends, or as it
-/// says that it takes no more, does not go to its shell.
+/// alone (`nyx_pty::Pty::write_to`): what it leaves unread as it ends, as it
+/// says that it takes no more or as an editor opens, does not go to its shell
+/// or to that.
 pub(in crate::app) fn deliver(pane: Option<&Pane>, to: Agent, text: &Payload, told: impl FnOnce() + Send + 'static) -> Result<Way, Refused> {
     let pane = pane.filter(|p| p.id == to.pane && !p.ended && p.web.is_none()).ok_or(Refused::Closed)?;
     // Held until it is written: what the program asked for does not change
@@ -377,9 +378,9 @@ pub(in crate::app) fn deliver(pane: Option<&Pane>, to: Agent, text: &Payload, to
         return Err(Refused::Unmarked);
     }
     // The screen has what was read of its output by now. The rest may say
-    // that it takes no more.
+    // that it takes no more, or be of an editor: that draws before it reads.
     let mut marking = Marking::default();
-    let takes = move |printed: &[u8]| marking.stays(printed);
+    let takes = move |printed: &[u8]| marking.stays(printed) && !has_editor(to.job);
     let sent = pane.pty.write_to(to.job.reader(), input::paste(text.text(), TermMode::BRACKETED_PASTE), takes, told).map_err(|why| match why {
         nyx_pty::WriteError::Closed => Refused::Closed,
         nyx_pty::WriteError::Full => Refused::Busy,

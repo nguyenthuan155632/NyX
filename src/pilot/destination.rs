@@ -6,6 +6,8 @@
 //! time ago. A choice is bound to the pane and to the process that runs in
 //! it, and both are looked at again as the text goes in (`recheck`).
 
+use std::time::Duration;
+
 use nyx_pty::Pty;
 
 use crate::editors;
@@ -81,6 +83,9 @@ pub enum Refused {
     Replaced,
     /// An editor or a pager it opened has the terminal.
     Editor,
+    /// It is starting something, and what that is cannot be told yet: it could
+    /// be an editor.
+    Starting,
     /// It did not ask for pasted text to be marked as such: a line break in
     /// it would be a Return.
     Unmarked,
@@ -97,6 +102,7 @@ impl Refused {
             Refused::Ended => "has ended",
             Refused::Replaced => "has ended, and something else runs there",
             Refused::Editor => "has an editor open",
+            Refused::Starting => "is starting another program",
             Refused::Unmarked => "does not take pasted text safely now",
             Refused::Busy => "is not reading what is typed",
         }
@@ -104,7 +110,7 @@ impl Refused {
 
     /// Another try can go well.
     pub fn may_pass(self) -> bool {
-        matches!(self, Refused::Editor | Refused::Unmarked | Refused::Busy)
+        matches!(self, Refused::Editor | Refused::Starting | Refused::Unmarked | Refused::Busy)
     }
 }
 
@@ -185,8 +191,53 @@ pub fn is_under(shell: u32, pid: i32) -> bool {
     std::iter::successors(Some(pid), |&p| nyx_pty::process_parent(p).filter(|&p| p > 1)).take(64).any(|p| p == shell)
 }
 
+/// What an agent has started in its own process group, which gets the keys as
+/// well: an editor, for a person to write or read in, has them then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Beside {
+    /// Nothing that is known to take them.
+    Nothing,
+    Editor,
+    /// Something that cannot be told yet.
+    Starting,
+}
+
+/// How long a copy of the agent, or of a shell, may be about to become another
+/// program. It is one within a millisecond, unless the machine is busy; one that
+/// stays a copy is taken for what it is after that.
+const SOON: Duration = Duration::from_millis(250);
+
+/// How often what is starting is looked at again, a millisecond apart: that is
+/// over in less, most of the time.
+const LOOKS: usize = 5;
+
+fn is_editor(pid: i32, args: Option<&[String]>) -> bool {
+    editors::is_one(nyx_pty::process_name(pid).as_deref(), nyx_pty::process_path(pid).as_deref(), args.unwrap_or_default())
+}
+
+fn beside(group: i32, soon: Duration) -> Beside {
+    let pids = nyx_pty::group_pids(group);
+    let mut starting = false;
+    for &pid in &pids {
+        let args = nyx_pty::process_args(pid);
+        if is_editor(pid, args.as_deref()) {
+            return Beside::Editor;
+        }
+        // Or it became another program while it was looked at.
+        starting |= nyx_pty::is_starting(pid, soon) || nyx_pty::process_args(pid) != args;
+    }
+    // One that came meanwhile was not looked at.
+    if starting || nyx_pty::group_pids(group).iter().any(|pid| !pids.contains(pid)) { Beside::Starting } else { Beside::Nothing }
+}
+
+/// Whether an editor that the agent `job` opened has the terminal by now, for
+/// a draft that is on its way. What is still starting is looked at the next time.
+pub fn has_editor(job: Job) -> bool {
+    nyx_pty::group_pids(job.group).into_iter().any(|pid| is_editor(pid, nyx_pty::process_args(pid).as_deref()))
+}
+
 /// Whether `job` still has the terminal of `pty`, and would be the one to
-/// read what is written there now.
+/// read what is written there now. What cannot be told is a no.
 pub fn recheck(pty: &Pty, job: Job) -> Result<(), Refused> {
     match job_in(pty) {
         Some(now) if now == job => {}
@@ -196,11 +247,15 @@ pub fn recheck(pty: &Pty, job: Job) -> Result<(), Refused> {
         None if pty.shell_in_foreground() || pty.foreground_pgrp() == u32::try_from(job.group).ok() => return Err(Refused::Ended),
         None => return Err(Refused::Replaced),
     }
-    // What an agent opens for a person to write or read in, in its own process
-    // group, has the keys then.
-    let editor = |pid: i32| editors::is_one(nyx_pty::process_name(pid).as_deref(), nyx_pty::process_path(pid).as_deref(), &nyx_pty::process_args(pid).unwrap_or_default());
-    if nyx_pty::group_pids(job.group).into_iter().any(editor) {
-        return Err(Refused::Editor);
+    let mut looks = 1;
+    loop {
+        match beside(job.group, SOON) {
+            Beside::Nothing => break,
+            Beside::Editor => return Err(Refused::Editor),
+            Beside::Starting if looks == LOOKS => return Err(Refused::Starting),
+            Beside::Starting => std::thread::sleep(Duration::from_millis(1)),
+        }
+        looks += 1;
     }
     if pty.writer().pending() > 0 {
         return Err(Refused::Busy);

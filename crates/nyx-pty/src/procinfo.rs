@@ -5,6 +5,7 @@ use std::ffi::{CStr, OsStr};
 use std::mem::{MaybeUninit, size_of};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Short name of process `pid` (`proc_name`, at most 32 bytes).
 pub fn process_name(pid: libc::pid_t) -> Option<String> {
@@ -203,6 +204,26 @@ pub(crate) fn runs(pid: libc::pid_t, started: (u64, u64)) -> bool {
     })
 }
 
+/// The process has run a program since it was forked (`PROC_FLAG_EXEC`).
+const RAN: u32 = 0x4000;
+
+/// Whether what process `pid` is called says nothing yet of what it will be:
+/// it was forked less than `soon` ago and is still a copy of the one that did
+/// it, or the system is loading a program for it. Then its name and its path
+/// are those of before, and its arguments cannot be read, for some 0.2 ms.
+/// False for one that has ended, and for another user's, whose arguments can
+/// never be read.
+pub fn is_starting(pid: libc::pid_t, soon: Duration) -> bool {
+    let Some(info) = bsd_info(pid).filter(|info| info.pbi_status != libc::SZOMB) else {
+        return false;
+    };
+    let began = Duration::new(info.pbi_start_tvsec, info.pbi_start_tvusec as u32 * 1000);
+    // A clock that was set back makes it start later than now: soon, too.
+    let is_new = || SystemTime::now().duration_since(UNIX_EPOCH).is_ok_and(|now| now.saturating_sub(began) < soon);
+    // It may have ended before its arguments were asked for.
+    info.pbi_flags & RAN == 0 && is_new() || process_args(pid).is_none() && !is_zombie(pid)
+}
+
 /// The process that `pid` is a child of; 1 (launchd) once that has ended.
 pub fn process_parent(pid: libc::pid_t) -> Option<libc::pid_t> {
     bsd_info(pid).map(|info| info.pbi_ppid as libc::pid_t)
@@ -266,6 +287,55 @@ mod tests {
         let _ = child.wait();
         assert!(later.is_some_and(|later| later > started), "{later:?} {started:?}");
         assert_eq!(process_started(-1), None);
+    }
+
+    #[test]
+    fn a_process_is_starting_until_it_is_what_it_was_started_as() {
+        use std::io::{Read, Write};
+        use std::os::unix::process::CommandExt;
+        const HOUR: Duration = Duration::from_secs(3600);
+        let own = std::process::id() as libc::pid_t;
+        assert!(!is_starting(own, HOUR) && !is_starting(-1, HOUR) && !is_starting(1, HOUR));
+        for round in 0..20 {
+            let (mut says, told) = std::io::pipe().unwrap();
+            let (go, mut lets) = std::io::pipe().unwrap();
+            let mut command = std::process::Command::new("/bin/sh");
+            command.arg0("editor").args(["-c", "sleep 30; :"]);
+            // It says its number and stays a copy of this process until it is
+            // told to go on, or is ended: nobody does once the test failed.
+            // SAFETY: alarm, getpid, write and read may be called after a fork.
+            unsafe {
+                command.pre_exec(move || {
+                    libc::alarm(30);
+                    (&told).write_all(&libc::getpid().to_ne_bytes())?;
+                    (&go).read_exact(&mut [0])
+                });
+            }
+            let started = std::thread::spawn(move || command.spawn().unwrap());
+            let mut pid = [0; 4];
+            says.read_exact(&mut pid).unwrap();
+            let pid = i32::from_ne_bytes(pid);
+            assert!(is_starting(pid, HOUR), "round {round}: it is a copy");
+            assert!(!is_starting(pid, Duration::ZERO), "round {round}: for so long that it is to stay one");
+            lets.write_all(&[0]).unwrap();
+            // Whenever it is looked at, it is known or seen to be starting. And
+            // `/bin/sh` loads the shell that it stands for.
+            let known = || process_args(pid).is_some_and(|args| args[0] == "editor");
+            let stands = || process_path(pid) == Some("/bin/sh".into());
+            let by = std::time::Instant::now() + Duration::from_secs(20);
+            loop {
+                assert!(std::time::Instant::now() < by, "round {round}: it never was");
+                let (before, starting) = (known(), is_starting(pid, HOUR));
+                assert!(before || starting || known(), "round {round}");
+                if before && !starting && !stands() {
+                    break;
+                }
+            }
+            let mut child = started.join().unwrap();
+            let _ = child.kill();
+            let _ = child.wait();
+            assert!(!is_starting(pid, HOUR), "round {round}: it is gone");
+        }
     }
 
     #[test]

@@ -45,7 +45,7 @@ pub use command::{Command, Login};
 pub use guarded::{Fate, Reader, Sent};
 pub use lock::{TermGuard, TermLock};
 pub use procinfo::{
-    child_pids, group_name, group_pids, is_zombie, process_args, process_cwd, process_name, process_parent,
+    child_pids, group_name, group_pids, is_starting, is_zombie, process_args, process_cwd, process_name, process_parent,
     process_path, process_started, terminal_pgrp,
 };
 pub use pty::{Event, Options, Pty, Sink, WindowSize, WriteError, Writer};

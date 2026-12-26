@@ -89,3 +89,53 @@ fn agents_that_would_be_called_the_same_are_told_apart() {
         ["Claude · api", "Codex · api", "Claude · web · tab 2", "Claude · web · window 1, tab 3, pane 1", "Claude · web · window 1, tab 3, pane 2", "Claude"]
     );
 }
+
+/// Ended with the test, however that ends.
+struct Child(std::process::Child);
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// An editor on its way there is a copy of who opens it first, and then has the
+/// name of before and no arguments: neither is taken for nothing.
+#[test]
+fn what_an_agent_is_starting_is_not_taken_for_nothing() {
+    use std::io::{Read, Write};
+    use std::os::unix::process::CommandExt;
+    const HOUR: Duration = Duration::from_secs(3600);
+    let sleep = |name: &str, group: i32| {
+        let mut command = std::process::Command::new("/bin/sleep");
+        command.arg0(name).arg("60").process_group(group);
+        command
+    };
+    let agent = Child(sleep("claude", 0).spawn().unwrap());
+    let group = agent.0.id() as i32;
+    for _ in 0..20 {
+        assert_eq!(beside(group, HOUR), Beside::Nothing);
+        let (mut says, told) = std::io::pipe().unwrap();
+        let (go, mut lets) = std::io::pipe().unwrap();
+        let mut editor = sleep("vim", group);
+        // It is ended when nobody lets it go on, as the test failed.
+        // SAFETY: alarm, write and read may be called after a fork.
+        unsafe {
+            editor.pre_exec(move || {
+                libc::alarm(30);
+                (&told).write_all(&[0])?;
+                (&go).read_exact(&mut [0])
+            });
+        }
+        let opened = std::thread::spawn(move || Child(editor.spawn().unwrap()));
+        says.read_exact(&mut [0]).unwrap();
+        assert_eq!(beside(group, HOUR), Beside::Starting);
+        assert_eq!(beside(group, Duration::ZERO), Beside::Nothing, "one that stays a copy is no editor");
+        lets.write_all(&[0]).unwrap();
+        while beside(group, HOUR) != Beside::Editor {
+            assert_ne!(beside(group, HOUR), Beside::Nothing);
+        }
+        drop(opened.join().unwrap());
+    }
+}

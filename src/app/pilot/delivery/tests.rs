@@ -124,12 +124,24 @@ impl Desk {
         pilot
     }
 
-    /// Return, so long after the last one.
+    /// Return, so long after the last one, and what came of it.
     pub(in crate::app) fn enter(&mut self, pilot: &mut Pilot, after: Duration) -> Next {
-        self.now += after;
-        pilot.agents_are(self.agents(), self.now);
-        let did = next_in(pilot, self.on(), self.now, true, || ());
+        let did = self.goes(pilot, after);
         if did == Next::Goes { self.went(pilot) } else { did }
+    }
+
+    /// Return; and again, as a person would, while something is starting there.
+    fn goes(&mut self, pilot: &mut Pilot, after: Duration) -> Next {
+        let by = Instant::now() + Duration::from_secs(10);
+        loop {
+            self.now += after;
+            pilot.agents_are(self.agents(), self.now);
+            let did = next_in(pilot, self.on(), self.now, true, || ());
+            if did != Next::Refused(Refused::Starting) {
+                return did;
+            }
+            assert!(Instant::now() < by, "it starts for ever");
+        }
     }
 
     /// What becomes of the draft that is on its way.
@@ -429,7 +441,7 @@ fn an_editor_of_any_name_gets_nothing() {
         wait(|| nyx_pty::group_pids(group).iter().any(sleeps));
         let mut pilot = shown(&mut desk);
         if opened {
-            refuses(&mut desk, &mut pilot, Refused::Editor);
+            assert_eq!(desk.enter(&mut pilot, LATER), Next::Refused(Refused::Editor), "{line}");
         } else {
             assert_eq!(desk.enter(&mut pilot, LATER), Next::Given, "{line}");
         }
@@ -438,6 +450,29 @@ fn an_editor_of_any_name_gets_nothing() {
         assert_eq!(std::fs::read_to_string(desk.dir.join(file)).unwrap().is_empty(), opened, "{line}");
         desk.pane(0).term.lock().term.advance(b"\x1b[?2004l");
     }
+}
+
+/// It was not there yet when Return was pressed. It draws, and reads what is
+/// typed a moment later.
+#[test]
+fn an_editor_that_opens_meanwhile_gets_nothing() {
+    let mut desk = Desk::new("opens", 1);
+    std::fs::write(desk.dir.join("opener"), "read x < go; exec /bin/sh ./vim.basic\n").unwrap();
+    std::fs::write(desk.dir.join("vim.basic"), "printf opened; sleep 0.3; echo > reads; /bin/cat /dev/tty > got; :\n").unwrap();
+    assert!(std::process::Command::new("/usr/bin/mkfifo").arg(desk.dir.join("go")).status().unwrap().success());
+    desk.run(0, &format!("stty raw -echo; printf '{MARKED}'; deaf/claude 600 | /bin/sh ./opener"));
+    wait(|| agent_in(desk.pane(0)).is_some() && desk.pane(0).mode().contains(TermMode::BRACKETED_PASTE));
+    let group = desk.pane(0).pty.foreground_pgrp().unwrap() as i32;
+    wait(|| nyx_pty::group_pids(group).iter().any(|p| nyx_pty::process_args(*p).is_some_and(|args| args.last().is_some_and(|a| a == "./opener"))));
+    let mut pilot = shown(&mut desk);
+    assert_eq!(desk.goes(&mut pilot, LATER), Next::Goes);
+    std::fs::write(desk.dir.join("go"), "now\n").unwrap();
+    assert_eq!(desk.went(&mut pilot), Next::Refused(Refused::Editor));
+    assert_eq!(pilot.payload().text(), "why?");
+    // Nor does it find it there once it reads.
+    wait(|| desk.dir.join("reads").exists() && desk.dir.join("got").exists());
+    assert_eq!(desk.told(0, "got"), "");
+    assert!(std::process::Command::new("/bin/kill").args(["--", &format!("-{group}")]).status().unwrap().success());
 }
 
 #[test]

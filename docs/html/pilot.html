@@ -146,10 +146,11 @@ To highlight B while explaining, run nyx pilot point p_8w3n5r0z6bjf2csy "short l
 <ul>
 <li>the agent ended, or another program runs there now;</li>
 <li>it has an editor or a pager open;</li>
+<li>it is just starting a program that could be one, which can be told a moment later: press <kbd>↩</kbd> again;</li>
 <li>it has not read yet what was typed there before;</li>
 <li>it would take pasted lines for typed ones.</li>
 </ul>
-<p>NyX goes on looking until the agent has read all of it, which takes a moment. Nothing of the draft can be changed meanwhile. When the agent ends in the middle, turns pasted text off as it leaves, or reads nothing for two seconds, NyX takes back what was not read. So the shell behind it does not get the rest as commands. The review says why, and the draft is kept.</p>
+<p>NyX goes on looking until the agent has read all of it, which takes a moment. Nothing of the draft can be changed meanwhile. When the agent ends in the middle, turns pasted text off as it leaves, an editor opens there, or nothing is read for two seconds, NyX takes back what was not read. So the shell behind it does not get the rest as commands. The review says why, and the draft is kept.</p>
 
 <h2>How the agent points back</h2>
 <p class="src">Source: <code>src/cli/pilot.rs</code>, <code>src/pilot/reply.rs</code>, <code>src/app/pilot/pointing.rs</code>, <code>src/ui/pilotbar/ghost.rs</code></p>

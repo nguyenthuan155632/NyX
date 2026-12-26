@@ -178,7 +178,7 @@ fn one_that_was_shown_is_not_swapped_for_another() {
 
 #[test]
 fn what_is_refused_is_kept_and_can_go_later() {
-    for why in [Refused::Closed, Refused::Ended, Refused::Replaced, Refused::Editor, Refused::Unmarked, Refused::Busy] {
+    for why in [Refused::Closed, Refused::Ended, Refused::Replaced, Refused::Editor, Refused::Starting, Refused::Unmarked, Refused::Busy] {
         let mut d = Draft::new(&[dest(1)]);
         let text = d.pilot.payload();
         d.enter(LATER);
