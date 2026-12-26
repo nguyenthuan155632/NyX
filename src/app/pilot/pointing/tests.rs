@@ -274,10 +274,49 @@ fn an_agent_that_floods_changes_no_more_than_can_be_read() {
         let (did, shows) = answer(&mut pilots, &desk, &ask(&desk, 0, &["point", a.as_str(), &format!("label {n}")]));
         assert!(did.is_ok() || did == Err(TOO_OFTEN));
         drawn += usize::from(shows.is_some());
-        // Taking it away in between gives it no more.
+        // Taking it away in between is a question too.
         drawn += usize::from(answer(&mut pilots, &desk, &ask(&desk, 0, &["clear", a.as_str()])).1.is_some());
     }
-    assert_eq!(drawn, 16, "8 marks that came and went");
+    assert_eq!(drawn, 8, "4 marks that came and went");
+}
+
+/// Whatever is asked counts, before anything is looked at, and says nothing of
+/// a reference: neither to a program in the pane nor to one elsewhere.
+#[test]
+fn every_question_of_a_pane_counts_and_a_stranger_is_told_nothing() {
+    let mut desk = desk("counts", 2);
+    desk.start(0, "claude", "a", MARKED);
+    let (pilot, [a, b]) = request(&mut desk, 0);
+    let mut pilots = [pilot];
+    let (a, b, wrong) = (a.as_str(), b.as_str(), Ref::fresh());
+    let wrong = wrong.as_str();
+    // One that runs in the other pane, by whichever name it goes. It uses up
+    // nothing of the agent's.
+    let shell = desk.pane(1).pty.live_shell_pid().unwrap() as i32;
+    for words in [&["point", a, "label"][..], &["clear", b], &["point", wrong, "label"]] {
+        for pane in 0..2 {
+            let ask = Ask { from: Some(shell), ..ask(&desk, pane, words) };
+            assert!((0..50).all(|_| answer(&mut pilots, &desk, &ask) == REFUSED), "{pane} {words:?}");
+        }
+    }
+    // The agent: a mark, the same again, one that goes, none that goes, and
+    // references that are none.
+    let all = [&["point", a, "label"][..], &["point", a, "label"], &["clear", a], &["clear", b], &["point", wrong, "label"], &["clear", wrong], &["clear", wrong], &["point", b, "label"]];
+    let did: Vec<Answered> = all.iter().map(|words| answer(&mut pilots, &desk, &ask(&desk, 0, words))).collect();
+    let done = |shows: bool| (Ok(()), shows.then_some(0));
+    assert_eq!(did, [done(true), done(false), done(true), done(false), REFUSED, REFUSED, REFUSED, done(true)]);
+    // Now it is too often, for what is true and for what is not. The line A is
+    // of is gone by now, and nobody looked: that is seen the next time.
+    desk.pane(1).term.lock().term.advance(b"\x1b[H\x1b[2J\x1b[3J");
+    for words in all {
+        assert_eq!(answer(&mut pilots, &desk, &ask(&desk, 0, words)), (Err(TOO_OFTEN), None), "{words:?}");
+    }
+    assert!(Slot::ALL.iter().all(|slot| pilots[0].reply().unwrap().has(*slot)));
+    desk.now += Duration::from_secs(1);
+    assert_eq!(answer(&mut pilots, &desk, &ask(&desk, 0, all[0])), (Err(UNKNOWN), Some(0)));
+    assert!(!pilots[0].reply().unwrap().has(Slot::A));
+    // A guess is no faster after it.
+    assert_eq!(answer(&mut pilots, &desk, &ask(&desk, 0, &["clear", wrong])), (Err(TOO_OFTEN), None));
 }
 
 // ----- how long it counts ------------------------------------------------------------

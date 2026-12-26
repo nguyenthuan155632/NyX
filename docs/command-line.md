@@ -970,8 +970,8 @@ meanwhile. Clicks, the focus and the keys go on as if it were not there.
 - One also ends when its target is gone: its text is no longer in the terminal, its
   line was edited or the editor closed, the diff no longer has that line as it was, or
   the element left the page or the page was loaded again. The other one still counts.
-- An agent can point 8 times in a row, and then once a second. The same words for
-  the target it points at already count for nothing.
+- An agent can ask 8 times in a row, and then once a second. Everything it asks
+  counts: also a `clear`, the same words once more, and a reference that is not known.
 
 It ends with 0 and prints `ok`, or says on standard error what is wrong:
 

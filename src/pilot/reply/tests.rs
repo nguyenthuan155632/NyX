@@ -189,8 +189,8 @@ fn an_agent_that_points_all_the_time_is_told_to_wait() {
     let mut point = |n: u32, at: Instant| reply.point(Slot::A, words(&format!("label {n}")), at, true);
     assert!((0..IN_A_ROW).all(|n| point(n, now) == Ok(true)));
     assert_eq!(point(99, now + SOON), Err(TooOften));
-    // Said again it is no change, and costs nothing.
-    assert!((0..50).all(|_| point(IN_A_ROW - 1, now + SOON) == Ok(false)));
+    // Said again it is no change, and it is a question all the same.
+    assert_eq!(point(IN_A_ROW - 1, now + SOON), Err(TooOften));
     assert_eq!((point(100, now + AGAIN), point(101, now + AGAIN + SOON)), (Ok(true), Err(TooOften)));
     // However long it was quiet, no more than at first.
     let later = now + Duration::from_secs(600);

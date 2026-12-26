@@ -83,31 +83,34 @@ impl App {
     }
 }
 
-/// Does what `ask` says to the one of `pilots` that its reference is of; each
-/// comes with what it points into. What to answer, and which of them looks
-/// different now.
+/// Does what `ask` says to the one of `pilots` that is with the agent of the
+/// pane it names; each comes with what it points into. What to answer, and
+/// which of them looks different now.
 ///
-/// Nothing in the question is taken for granted but the reference: the pane it
-/// names has to be the one that was given it, and the process that sent it has
-/// to run there.
+/// Nothing in the question is taken for granted: the process that sent it has
+/// to run in that pane, and is told no more than that the reference is not
+/// known otherwise. One that does is counted before anything else is looked at,
+/// with a reference that counts or without: too many are refused alike.
 pub(in crate::app) fn answer_in<'a, K>(
     mut pilots: impl Iterator<Item = (K, &'a mut Pilot, Surfaces<'a>)>,
     ask: &Ask,
     now: Instant,
     still: bool,
 ) -> (Result<(), &'static str>, Option<K>) {
-    let known = pilots.find_map(|(key, pilot, on)| {
-        let slot = pilot.reply()?.slot(&ask.order.reference, now)?;
-        Some((key, pilot, on, slot))
-    });
-    let Some((key, pilot, on, slot)) = known else {
+    let Some((key, pilot, on)) = pilots.find(|(_, pilot, _)| pilot.given().is_some_and(|to| to.agent.pane == ask.pane)) else {
         return (Err(UNKNOWN), None);
     };
-    let owner = pilot.given().map(|to| to.agent.pane);
-    let from = owner.and_then(|id| on.panes.get(&id)).zip(ask.from).is_some_and(|(pane, pid)| is_in(&pane.pty, pid));
-    if owner != Some(ask.pane) || !from {
+    // A few short system calls, and all that a stranger can have done.
+    let from = on.panes.get(&ask.pane).zip(ask.from).is_some_and(|(pane, pid)| is_in(&pane.pty, pid));
+    let Some(reply) = pilot.reply_mut().filter(|_| from) else {
         return (Err(UNKNOWN), None);
+    };
+    if let Err(TooOften) = reply.spend(now) {
+        return (Err(TOO_OFTEN), None);
     }
+    let Some(slot) = reply.slot(&ask.order.reference, now) else {
+        return (Err(UNKNOWN), None);
+    };
     if left_in(pilot, on.panes) || lose_in(pilot, on, now).contains(&Some(slot)) {
         return (Err(UNKNOWN), Some(key));
     }
@@ -115,10 +118,7 @@ pub(in crate::app) fn answer_in<'a, K>(
         return (Err(UNKNOWN), None);
     };
     let news = match &ask.order.does {
-        Does::Point(words) => match reply.point(slot, words.clone(), now, still) {
-            Ok(news) => news,
-            Err(TooOften) => return (Err(TOO_OFTEN), None),
-        },
+        Does::Point(words) => reply.mark(slot, words.clone(), now, still),
         Does::Clear => reply.clear(slot),
     };
     (Ok(()), news.then_some(key))

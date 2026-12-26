@@ -9,7 +9,8 @@
 //! No reference counts any more once the person closes Pilot or begins
 //! another request, once the agent has ended, or `COUNTS` after it was given.
 //! One whose text is gone from its pane does not either. The marks go with
-//! them, but for the last case of all: what the agent said stays to be read.
+//! them, but not after those 30 minutes: what the agent said by then stays to be
+//! read.
 
 use std::time::{Duration, Instant};
 
@@ -25,8 +26,9 @@ pub const MOST_WORDS: usize = crate::status::MAX_TEXT;
 /// drawn meanwhile.
 const GLIDE: Duration = Duration::from_millis(220);
 const FRAME: Duration = Duration::from_millis(8);
-/// An agent can point so many times in a row, and once more after each
-/// `AGAIN`: a mark that never rests is none.
+/// An agent can ask so many times in a row, and once more after each `AGAIN`,
+/// whatever it asks: a mark that never rests is none, and each question costs
+/// a look at the agent and at what it points at.
 const IN_A_ROW: u32 = 8;
 const AGAIN: Duration = Duration::from_secs(1);
 /// How long after its terminal printed something an agent is looked for:
@@ -120,7 +122,7 @@ pub struct Reply {
     /// The one it pointed at last has the pointer.
     at: Option<Slot>,
     glide: Option<Glide>,
-    /// How many times it can point now, and since when that is counted.
+    /// How many times it can ask now, and since when that is counted.
     spare: (u32, Instant),
     /// When the agent is to be looked for.
     look: Option<Instant>,
@@ -128,7 +130,7 @@ pub struct Reply {
     left: bool,
 }
 
-/// The agent points more often than anyone could read.
+/// The agent asks more often than anyone could read.
 #[derive(Debug, PartialEq, Eq)]
 pub struct TooOften;
 
@@ -150,18 +152,25 @@ impl Reply {
 
     /// The agent points at the target in `slot`. With `still` the pointer is
     /// there at once. Whether anything looks different now.
-    pub fn point(&mut self, slot: Slot, words: Words, now: Instant, still: bool) -> Result<bool, TooOften> {
+    pub fn mark(&mut self, slot: Slot, words: Words, now: Instant, still: bool) -> bool {
         if self.at == Some(slot) && self.marks[slot.index()].as_ref() == Some(&words) {
-            return Ok(false);
+            return false;
         }
-        self.spend(now)?;
         self.marks[slot.index()] = Some(words);
         let from = self.at.replace(slot).filter(|from| *from != slot && !still);
         self.glide = from.map(|from| Glide { from, since: now, next: now });
-        Ok(true)
+        true
     }
 
-    fn spend(&mut self, now: Instant) -> Result<(), TooOften> {
+    /// The same for a question of the agent, which counts.
+    #[cfg(test)]
+    pub fn point(&mut self, slot: Slot, words: Words, now: Instant, still: bool) -> Result<bool, TooOften> {
+        self.spend(now)?;
+        Ok(self.mark(slot, words, now, still))
+    }
+
+    /// The agent asks something, whatever it is.
+    pub fn spend(&mut self, now: Instant) -> Result<(), TooOften> {
         let (spare, since) = &mut self.spare;
         let more = (now.saturating_duration_since(*since).as_secs() / AGAIN.as_secs()).min(IN_A_ROW.into()) as u32;
         if more > 0 {
