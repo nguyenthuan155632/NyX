@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pilot - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Pilot</h1>
+<p class="lead">Point at something in a pane, say what you want to know or have done about it, and give both to the Claude Code or Codex that runs in one of your terminals. This page covers pointing, writing and dictating, exactly what is shared, how it gets to an agent, how the agent points back, and the limits.</p>
+
+<p>What you point at can be text in a terminal, lines in NyX's <a href="editor.html#pointing-at-lines">editor</a>, lines of a diff in the <a href="git.html#pointing-at-lines-of-a-diff">Git panel</a>, or an element of a <a href="browser.html#pointing-at-elements">web page</a>. You read all that goes before it goes, and you press <kbd>↩</kbd> in the agent's own prompt. The agent can then point back at the same places as it explains.</p>
+
+<h2>In short</h2>
+<table>
+<tr><th>To</th><th>Do</th></tr>
+<tr><td>Open Pilot, and close it</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>, or the <strong>Pilot</strong> chip in the title bar</td></tr>
+<tr><td>Point at something</td><td>Click it. The first is A, the second is B</td></tr>
+<tr><td>Say what you want</td><td>Type, hold <kbd>Fn</kbd> and speak, or <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> for hands-free voice</td></tr>
+<tr><td>See all that is shared</td><td><kbd>↩</kbd>, or <strong>Insert…</strong></td></tr>
+<tr><td>Put it in the agent's prompt</td><td><kbd>↩</kbd> again, or <strong>Insert ↩</strong></td></tr>
+<tr><td>Copy it for another program</td><td><strong>Copy</strong></td></tr>
+<tr><td>Go back one step, at last close Pilot</td><td><kbd>Esc</kbd></td></tr>
+</table>
+<p>All keys are in <a href="shortcuts.html#in-pilot">Shortcuts and menus</a>.</p>
+
+<h2>Try it</h2>
+<p>Two minutes, with a made-up test. Start <code>claude</code> or <code>codex</code> in one pane, split (<kbd>⌘</kbd><kbd>D</kbd>), and paste this in the other:</p>
+<pre><code>printf '%s\n' 'running 2 tests' 'test one_day_later ... FAILED' '' 'one_day_later: expected 1 Feb, got 32 Jan' '' '1 passed; 1 failed'</code></pre>
+<ol>
+<li>Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>. Pilot's strip takes the place of the status bar.</li>
+<li>Click the line <code>one_day_later: expected 1 Feb, got 32 Jan</code> in the output. It gets an outline and is called A.</li>
+<li>Type <code>Why does this test fail?</code> and press <kbd>↩</kbd>. All that goes is shown:
+<pre><code>Why does this test fail?
+
+Target A · terminal · one_day_later: expected … got 32 Jan
+&gt; one_day_later: expected 1 Feb, got 32 Jan
+To highlight A while explaining, run nyx pilot point p_4k9v0c2m7x1qhd3t "short label"</code></pre>
+The letters after <code>p_</code> are other ones each time.</li>
+<li>Press <kbd>↩</kbd> again. The text is in the agent's prompt, and nothing is sent yet. Go to that pane and press <kbd>↩</kbd> there.</li>
+</ol>
+<p>If the agent does what the last line says, it runs something like this:</p>
+<pre><code>nyx pilot point p_4k9v0c2m7x1qhd3t "January has 31 days"</code></pre>
+<p>The line then gets an outline in the agent's colour, with its name and those words. The × in the strip puts all of it away.</p>
+
+<h2>Opening it</h2>
+<p class="src">Source: <code>src/app/pilot.rs</code>, <code>src/pilot/keys.rs</code>, <code>src/pilot/routing.rs</code>, <code>src/ui/pilotbar.rs</code>, <code>src/ui/titlebar.rs</code></p>
+<p>There are three ways, and each opens Pilot in the window:</p>
+<ul>
+<li><kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>. It is NyX's everywhere, also in a web page, unless that has the <a href="browser.html#the-whole-screen">whole screen</a>.</li>
+<li>The <strong>Pilot</strong> chip in the title bar, left of those of the web pages, the Git panel, the history and the finder. Rest the pointer on it to see its name and keys. In a narrow window it is the first chip to go: the keys and the menu are always there.</li>
+<li><strong>Point and ask with Pilot</strong> in the menu of commands. While Pilot is open the command is <strong>Close Pilot</strong>.</li>
+</ul>
+<p>The strip has the text field, and what you type goes there. The finder, the history, a menu and the glass controls close, as the panes are what you point at.</p>
+<p>An app in a page that has a use of its own for <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>, as some editors do for their list of commands, does not get it. Use that app's menu or its other keys.</p>
+<h3>While it is open</h3>
+<ul>
+<li>A click in a pane picks what is under the pointer, which has an outline, and does nothing else. The program there, the editor, git and the page are told nothing of it.</li>
+<li>The wheel scrolls as ever. You can change tabs and pin something in each.</li>
+<li>A click in the sidebar or the Git panel gives that the keys. <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> or a click in the strip's field takes them back.</li>
+</ul>
+<h3>Closing it</h3>
+<p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> closes Pilot when its field has the keys, and <kbd>Esc</kbd> does when there is nothing else to go back from. The draft is gone then. Once a draft is with an agent, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> begins another one.</p>
+<p>The chip in the title bar is lit while Pilot is open in the window, and a click on it then always closes it.</p>
+
+<h2>Pointing</h2>
+<p class="src">Source: <code>src/pilot.rs</code>, <code>src/pilot/target.rs</code>, <code>src/app/pilot/sources.rs</code></p>
+<p>The first thing you click is A, the second is B. In the strip each has a chip with its letter and what it is called.</p>
+<ul>
+<li>A third asks <code>Replace which?</code>: click A or B to put it in that place, or press <kbd>Esc</kbd> to drop it.</li>
+<li>The × on a chip takes that one out. The other keeps its letter.</li>
+<li>A chip under the pointer shows what is shared of it, word for word.</li>
+<li>A click on a chip opens that text, for you to take out or change what you like. <kbd>Esc</kbd> or <kbd>⌘</kbd><kbd>↩</kbd> closes it, and <strong>As picked</strong> brings the text back. The outline stays where it was.</li>
+</ul>
+<h3>What a click takes</h3>
+<table>
+<tr><th>Click on</th><th>What is taken</th><th>What it is called</th></tr>
+<tr><td>Text in a terminal</td><td>The selection when the pointer is in it, else the line, whole when it wraps</td><td>Its first and last words</td></tr>
+<tr><td><a href="editor.html#pointing-at-lines">NyX's editor</a></td><td>The selection when the pointer is in it, else the line, saved or not</td><td class="wrap"><code>src/login.rs:41-43 · unsaved</code></td></tr>
+<tr><td><a href="git.html#pointing-at-lines-of-a-diff">A diff in the Git panel</a></td><td>The line, or the range you chose in a review, with the lines around it</td><td class="wrap"><code>src/login.rs · new 41-43 · unstaged</code></td></tr>
+<tr><td><a href="browser.html#pointing-at-elements">A web page</a></td><td>The element, or text you selected before when you click that</td><td class="wrap"><code>button “Sign in” · https://app.example</code></td></tr>
+</table>
+<p>The ± on the chip of a line in a terminal adds the lines around it, two before and four after, and takes them off again.</p>
+<h3>When it moves or goes</h3>
+<p>What you picked is shared as it was then. The outline follows it as things scroll and move, and is hidden while it is out of view.</p>
+<p>When it is really gone (the line was edited, the diff changed, the page was loaded again, or it uses the element for something else now) the chip says <code>gone</code>. The text can still be shared. Nothing else is ever taken for it.</p>
+
+<h2>Saying what you want</h2>
+<p class="src">Source: <code>src/pilot/voice.rs</code>, <code>src/app/pilot/voice.rs</code></p>
+<p>Type it, or <a href="voice.html#in-nyx-pilot">say it</a>: hold <kbd>Fn</kbd>, or turn hands-free voice on with <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>. With nothing pinned yet, holding <kbd>Fn</kbd> also picks what is under the pointer, so you can point, hold <kbd>Fn</kbd> and ask.</p>
+<p>The instruction is one line of at most 2,000 characters. Line breaks you paste become spaces.</p>
+<p>You need not write anything: a target alone can go too, and so can words alone.</p>
+
+<h2>What is shared</h2>
+<p class="src">Source: <code>src/pilot/payload.rs</code>, <code>src/pilot/steps.rs</code></p>
+<p><kbd>↩</kbd>, or <strong>Insert…</strong>, shows the whole text over the panes, exactly as the agent will get it. Nothing goes that is not in it:</p>
+<pre><code>Make A look like B, and keep what it does.
+
+Target A · web · button “Save draft” · https://app.example
+&gt; Save draft
+Computed styles:
+&gt; size: 160px × 40px
+&gt; padding: 4px 8px
+&gt; border: 1px solid rgb(200, 0, 0)
+&gt; border-radius: 4px
+&gt; color: rgb(0, 0, 0)
+&gt; background: rgb(255, 255, 255)
+&gt; font-size: 14px
+&gt; font-weight: 400
+To highlight A while explaining, run nyx pilot point p_4k9v0c2m7x1qhd3t "short label"
+
+Target B · web · button “Publish” · https://app.example
+&gt; Publish
+Computed styles:
+&gt; size: 180px × 44px
+&gt; padding: 8px 16px
+&gt; border: none
+&gt; border-radius: 12px
+&gt; color: rgb(255, 255, 255)
+&gt; background: rgb(20, 90, 200)
+&gt; font-size: 16px
+&gt; font-weight: 700
+To highlight B while explaining, run nyx pilot point p_8w3n5r0z6bjf2csy "short label"</code></pre>
+<p>First comes what you wrote. Then each target has:</p>
+<ul>
+<li>its letter, the kind of place, and what it is called;</li>
+<li>its text, after <code>&gt; </code>;</li>
+<li>its styles, only when both targets are elements of a page, to tell them apart;</li>
+<li>how the agent can <a href="#how-the-agent-points-back">point at it</a>.</li>
+</ul>
+<p><kbd>↑</kbd> <kbd>↓</kbd> and <kbd>PageUp</kbd> <kbd>PageDown</kbd> scroll it. <kbd>Esc</kbd> goes back to the draft. After any change you see it again before it goes.</p>
+
+<h2>Giving it to an agent</h2>
+<p class="src">Source: <code>src/pilot/destination.rs</code>, <code>src/app/pilot/delivery.rs</code>, <code>crates/nyx-pty/src/guarded.rs</code></p>
+<p>The strip says which agent it is for: <code>→ Claude · api</code>, after the tab's name or the folder it works in. NyX finds the <code>claude</code> and <code>codex</code> that run in the panes of all your windows.</p>
+<ul>
+<li>An agent whose own output you point at is taken, or the one that drives the page. Otherwise the only one that runs is, and with several of them you are asked. A click on the name chooses another.</li>
+<li><kbd>↩</kbd> or <strong>Insert ↩</strong> in the review puts the text in that agent's prompt as one paste, whichever pane has the focus.</li>
+<li><strong>Copy</strong>, or <kbd>⌘</kbd><kbd>C</kbd> in the review, puts it on the clipboard as plain text instead, for any other program. It has no references then, as nobody could use them.</li>
+</ul>
+<div class="note"><p>NyX never presses Return in the agent's prompt. You send it there yourself, and can still change it before.</p></div>
+<h3>When it is not inserted</h3>
+<p>Right before it is inserted NyX looks again. Nothing is written, the review says why and the draft is kept when:</p>
+<ul>
+<li>the agent ended, or another program runs there now;</li>
+<li>it has an editor or a pager open;</li>
+<li>it has not read yet what was typed there before;</li>
+<li>it would take pasted lines for typed ones.</li>
+</ul>
+<p>NyX goes on looking until the agent has read all of it, which takes a moment. Nothing of the draft can be changed meanwhile. When the agent ends in the middle, turns pasted text off as it leaves, or reads nothing for two seconds, NyX takes back what was not read. So the shell behind it does not get the rest as commands. The review says why, and the draft is kept.</p>
+
+<h2>How the agent points back</h2>
+<p class="src">Source: <code>src/cli/pilot.rs</code>, <code>src/pilot/reply.rs</code>, <code>src/app/pilot/pointing.rs</code>, <code>src/ui/pilotbar/ghost.rs</code></p>
+<p>Under each target the text names a reference and a command. The agent that got it can run:</p>
+<pre><code>nyx pilot point p_4k9v0c2m7x1qhd3t "The request was unauthorized"
+nyx pilot clear p_4k9v0c2m7x1qhd3t</code></pre>
+<p>The first puts an outline around that target in the agent's colour, with its pointer, its name and the words beside it. The second takes it away. They are only drawn: your clicks and keys go through as if they were not there. With <em>Reduce motion</em> on in macOS the pointer does not glide from one to the other.</p>
+<h3>What a reference permits</h3>
+<table>
+<tr><th>It lets the agent</th><th>It does not let the agent</th></tr>
+<tr><td>Put one line of at most 80 characters on that one target</td><td>Read anything, not even the text of the target</td></tr>
+<tr><td>Change that line</td><td>Type, click, scroll, open or run anything, or move the focus</td></tr>
+<tr><td>Take it away</td><td>Do any of <a href="web-automation.html"><code>nyx web</code></a>, which asks you as before</td></tr>
+</table>
+<p>It works for nobody else. NyX asks the system which process sent the command, and only one that runs in the pane that got the request is answered.</p>
+<h3>When it ends</h3>
+<ul>
+<li>When you close Pilot, or begin another request.</li>
+<li>When the agent ends or its pane closes, or another request goes to it.</li>
+<li>When its target is gone.</li>
+<li>30 minutes after it was given. Marks that are there by then stay to be read until you close Pilot. In all the other cases they go.</li>
+</ul>
+<p>The command, its answers and its limits are in <a href="command-line.html#nyx-pilot-point-back-at-a-target">Command line</a>.</p>
+
+<h2>What stays private</h2>
+<ul>
+<li><strong>Nothing goes by itself.</strong> Pointing sends nothing. The text goes to the agent you see named, when you insert it, or to the clipboard when you copy it. From there it is the agent's, which sends it where it sends your prompts.</li>
+<li><strong>In memory only.</strong> Drafts, targets and marks are not saved with the session and not written to a log. They are gone when you close Pilot or quit.</li>
+<li><strong>No pictures</strong> are taken of anything.</li>
+<li><strong>Only sound goes to the speech service</strong> when you dictate: not the draft, and nothing you pinned.</li>
+</ul>
+<h3>What is never shared</h3>
+<table>
+<tr><th>What</th><th>What the text has instead</th></tr>
+<tr><td>What is in a field of a page</td><td>The field's name only</td></tr>
+<tr><td>A password, a value that is hidden or drawn as dots</td><td class="wrap"><code>[not shared: a password field]</code> and the like</td></tr>
+<tr><td>A private page</td><td>Only that you pointed at a part of it</td></tr>
+<tr><td>The rest of a page's address</td><td>Only the site is named</td></tr>
+<tr><td>Text that a terminal was told to conceal</td><td><code>[hidden]</code></td></tr>
+<tr><td>Characters that show nothing</td><td class="wrap"><code>[left out: 53 characters that show nothing]</code></td></tr>
+</table>
+<p>The last row is about what you cannot see. Text can have characters between its letters that show nothing, and a page can write whole sentences to an agent with them. They are taken out, and the text says so. Those that a script or an emoji is written with stay where they do that, such as in Persian, in Hindi and in 👩‍💻.</p>
+<h3>How much at most</h3>
+<table>
+<tr><th>Of</th><th>At most</th></tr>
+<tr><td>One target</td><td>6,000 characters and 60 lines</td></tr>
+<tr><td>A terminal</td><td>40 rows</td></tr>
+<tr><td>An element of a page</td><td>Its first 1,000 characters</td></tr>
+<tr><td>A range of a diff</td><td>40 lines or 5,000 characters</td></tr>
+</table>
+<p>What was left out is said: <code>[part of a longer text]</code>, or how many more characters there are.</p>
+<div class="warn"><p>What you point at can still have a secret in it that NyX knows nothing of, such as a token in a log. The review is there for you to see it, and a click on the chip to take it out.</p></div>
+
+<h2>Limits</h2>
+<h3>What you can point at</h3>
+<ul>
+<li>An editor that was open before NyX was updated does not say which lines it shows: close the file and open it again. The same goes for <code>nyx edit</code> on another machine, over ssh.</li>
+<li>In other editors and programs that draw the whole screen you point at rows as they are on it, not at lines of a file.</li>
+<li>A page of another site inside a page, a canvas, a PDF and a part that a page keeps closed to scripts cannot be looked into. The <a href="preview.html">preview</a> of a file cannot be pointed at.</li>
+<li>While a click picks, the buttons inside a diff do nothing.</li>
+</ul>
+<h3>Agents</h3>
+<ul>
+<li>NyX sees an agent only as the program that runs in the pane itself: one inside tmux or over ssh is not found. <strong>Copy</strong> works for these.</li>
+<li>An agent that runs commands apart from its terminal (detached, or by a service), or in a sandbox that does not let it open a Unix socket, cannot point back.</li>
+<li>Whether an agent points back is up to it. NyX only tells it how.</li>
+<li>An editor or a pager that the agent opened is known by its name: <code>vim</code>, <code>emacsclient</code>, <code>kak</code>, <code>less</code> and some sixty others, also as <code>nvim-0.10</code> or <code>vim.basic</code>. One of another name, or one inside tmux or a script, is not known, and could get the draft. Look at the pane first when the agent has something else open.</li>
+<li>A shell can be faster than NyX in the instant its agent ends. It can then get the beginning of one line of the draft, never a whole one, so it runs nothing of it. Look at its command line before you press <kbd>↩</kbd> there.</li>
+<li>NyX's own tests go this whole way with real terminals, pages and repositories, but with a stand-in for the agent and without a window. How Claude Code and Codex themselves take the text is not part of them.</li>
+</ul>
+
+<h2>Related pages</h2>
+<ul>
+<li><a href="shortcuts.html#in-pilot">Shortcuts and menus</a>: every key while Pilot is open.</li>
+<li><a href="voice.html#in-nyx-pilot">Voice typing</a>: saying what you want.</li>
+<li><a href="command-line.html#nyx-pilot-point-back-at-a-target">Command line</a>: <code>nyx pilot</code>, for the agent.</li>
+<li><a href="web-automation.html">Pages an agent drives</a>: <code>nyx web</code>, which is another thing.</li>
+<li><a href="architecture.html#pilot">Architecture</a>: how Pilot is built.</li>
+</ul>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

@@ -22,6 +22,7 @@ nyx segment KEY [TEXT]
 nyx tabs
 nyx tab WINDOW INDEX | --id ID
 nyx web COMMAND [ARGS...] [--timeout SECONDS]
+nyx pilot point REFERENCE LABEL | clear REFERENCE
 nyx --help | --version</code></pre>
 <table>
 <tr><th>Command</th><th>What it does</th><th>Needs the running app</th></tr>
@@ -33,6 +34,7 @@ nyx --help | --version</code></pre>
 <tr><td><code>nyx tabs</code></td><td>Lists the tabs of the app</td><td>Yes</td></tr>
 <tr><td><code>nyx tab</code></td><td>Selects a tab</td><td>Yes</td></tr>
 <tr><td><code>nyx web</code></td><td>Drives the web page beside this terminal</td><td>Yes, in a NyX pane</td></tr>
+<tr><td><code>nyx pilot</code></td><td>Shows the person which of the things they shared an agent talks about</td><td>Yes, in a NyX pane</td></tr>
 </table>
 
 <h3>Put nyx on your PATH</h3>
@@ -197,6 +199,39 @@ nyx setup --remove           # undo everything</code></pre>
 <h3>How a reply is waited for</h3>
 <p>The command sends its words to the app. When the reply is not ready, the app answers <code>pending</code> and a ticket. The command then asks again with the ticket: every 5 milliseconds at first, up to every 50 later, and every 100 after 10 seconds. The app never holds a connection open for a slow page. File names of <code>shot</code> and <code>click --file</code> are made absolute first, because the app does not run in your directory.</p>
 
+<h2>nyx pilot: point back at a target</h2>
+<p class="src">Source: <code>src/cli/pilot.rs</code>, <code>src/instance/pilot.rs</code>, <code>src/pilot/reply.rs</code></p>
+<p>The agent that got a request from <a href="pilot.html">Pilot</a> can show you which of the things you shared it talks about: text in a terminal, lines in NyX's editor, lines of a diff in the Git panel or an element of a web page. Under each target the request names a reference and says how to use it.</p>
+<pre><code>nyx pilot point p_4k9v0c2m7x1qhd3t "The function gives back an option"
+nyx pilot clear p_4k9v0c2m7x1qhd3t      # take that mark away again
+nyx pilot help</code></pre>
+<p>The target then has an outline in the agent's colour, with its pointer, its name and the words in quotes beside it. The outline goes where the target goes, and is hidden while that is out of view: nothing scrolls to it, and pointing there works meanwhile. Clicks, the focus and the keys go on as if it were not there.</p>
+<ul>
+<li>The label is one line of at most 80 characters. Another <code>point</code> for the same target takes the place of the one before; <code>clear</code> takes away that mark only.</li>
+<li>The answer is <code>ok</code> or an error, and nothing else: the command reads nothing, presses nothing and moves no focus.</li>
+<li>A reference counts only for the request it came with, and only for a program that runs in the terminal pane that got it. <code>NYX_PANE</code> only finds the way: NyX asks the system which process sent the command.</li>
+<li>References begin to count when the request is put in the agent's prompt. What <strong>Copy</strong> gives has none.</li>
+<li>An agent can ask 8 times in a row, and then once a second. Everything it asks counts: also a <code>clear</code>, the same words once more, and a reference that is not known.</li>
+</ul>
+<h3>When a reference ends</h3>
+<ul>
+<li>When you close Pilot (×) or begin another request.</li>
+<li>When the agent ends, its pane closes or it gets another request.</li>
+<li>After 30 minutes. The marks go in the other cases too, but here they stay until you close Pilot.</li>
+<li>When its target is gone: its text is no longer in the terminal, its line was edited or the editor closed, the diff no longer has that line as it was, or the element left the page or the page was loaded again. The other reference still counts.</li>
+</ul>
+<h3>What it says</h3>
+<p>It ends with 0 and prints <code>ok</code>, or says on standard error what is wrong, after <code>nyx pilot:</code>.</p>
+<table>
+<tr><th>Status</th><th>It says</th><th>Why</th></tr>
+<tr><td>1</td><td><code>this reference is not known here, or it has ended</code></td><td>It is unknown, over, or was given to another pane: which of them is not told</td></tr>
+<tr><td>1</td><td class="wrap"><code>too many labels in a row: nobody can read them; try again in a second</code></td><td>See above</td></tr>
+<tr><td>1</td><td><code>NyX is busy</code></td><td>It did not answer in time: try again</td></tr>
+<tr><td>1</td><td><code>run it in a NyX pane</code></td><td><code>NYX_PANE</code> or <code>NYX_SOCKET</code> is not set</td></tr>
+<tr><td>1</td><td><code>NyX is not running (…)</code></td><td>Nothing listens there, or a sandbox does not let the command open the socket</td></tr>
+<tr><td>2</td><td>What is wrong, and the usage</td><td>No such command, no reference or label, a label that is empty, longer than 80 characters or of more than one line</td></tr>
+</table>
+
 <h2>Internal forms</h2>
 <p class="src">Source: <code>src/cli.rs</code>, <code>src/instance.rs</code></p>
 <p>NyX runs these itself. They are not in the help and may change.</p>
@@ -215,7 +250,7 @@ nyx setup --remove           # undo everything</code></pre>
 <li>If no app runs, the command starts one: through Launch Services for the bundled app, or as a process of its own session for a binary outside the bundle.</li>
 <li>If an app is just starting, the command waits up to 5 seconds for it.</li>
 </ol>
-<p><code>segment</code> and <code>web</code> use the socket in <code>$NYX_SOCKET</code> and name their pane with <code>$NYX_PANE</code>. <code>tabs</code> and <code>tab</code> use the socket in the data folder.</p>
+<p><code>segment</code>, <code>web</code> and <code>pilot</code> use the socket in <code>$NYX_SOCKET</code> and name their pane with <code>$NYX_PANE</code>. <code>tabs</code> and <code>tab</code> use the socket in the data folder.</p>
 <p>A second bundled app hands its request to the first and ends. A development build started while the app is open runs on its own, but does not restore or save the session.</p>
 <h3>The requests</h3>
 <p>A request is one connection: a line, sometimes followed by data. The app answers and closes.</p>
@@ -227,6 +262,7 @@ nyx setup --remove           # undo everything</code></pre>
 <tr><td><code>nyx 1 tabs</code></td><td>nothing</td></tr>
 <tr><td><code>nyx 1 tab &lt;window&gt; &lt;index&gt;</code>, <code>tab id &lt;id&gt;</code></td><td>nothing</td></tr>
 <tr><td><code>nyx 1 web &lt;pane&gt; [sent=…] [timeout=…]</code></td><td>The words, as a JSON array of strings</td></tr>
+<tr><td><code>nyx 1 pilot &lt;pane&gt; [sent=…]</code></td><td>The words after <code>nyx pilot</code>, as a JSON array of strings. The answer is <code>ok</code> and nothing more</td></tr>
 </table>
 <table>
 <tr><th>Limit</th><th>Value</th></tr>
@@ -235,6 +271,7 @@ nyx setup --remove           # undo everything</code></pre>
 <tr><td>Wait for the app's answer</td><td>2 s, then <code>NyX is busy</code></td></tr>
 <tr><td>Reading and writing the socket</td><td>3 s</td></tr>
 </table>
+<p>A <code>pilot</code> request has to be sent by a process in that pane, which keeps its end open until the answer comes.</p>
 <p>A request that was answered with <code>NyX is busy</code> is not carried out later. <a href="sessions.html">Sessions and closing</a> describes the lock and the protocol in full.</p>
 </main>
 <script src="nav.js"></script>

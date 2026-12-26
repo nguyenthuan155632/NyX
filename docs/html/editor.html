@@ -148,6 +148,19 @@
 <h3>Go to a line</h3>
 <p>Press <kbd>⌘</kbd><kbd>L</kbd> or <kbd>⌃</kbd><kbd>G</kbd>, type <code>LINE</code> or <code>LINE:COLUMN</code>, and press <kbd>↩</kbd>.</p>
 
+<h2>Pointing at lines</h2>
+<p class="src">Source: <code>src/pilot/editor.rs</code>, <code>crates/nyx-edit/src/pointing.rs</code></p>
+<p>With <a href="pilot.html">Pilot</a> open (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>), a click in the editor points at the line under the pointer, or at the selection when the pointer is in it. The editor is told nothing of that click: the cursor, the selection and the text stay as they are.</p>
+<ul>
+<li>What is shared is the text as the editor has it, saved or not. A line that wraps is one line, one that is scrolled sideways is whole, and tabs are tabs.</li>
+<li>Above it is said where it is, as <code>src/login.rs:41-43 · unsaved</code>: the path from the root of the repository the pane is in, or, for a file elsewhere, from your home directory (<code>~/…</code>) or in full.</li>
+<li>Of a selection of more than 60 lines or 6,000 characters the lines around the pointer are shared, and the numbers are of those.</li>
+<li>The outline follows the lines as you scroll, and is hidden while they are out of view.</li>
+<li>An edit above them moves them, and the numbers with them. What was being shown before it goes to an agent is then shown again.</li>
+<li>Once one of the lines is changed, or the editor closes, the target is gone: it says where it was, and an agent can point at it no more. Undoing the change does not bring it back, so point at the lines again.</li>
+</ul>
+<p>An editor that was started before NyX had this does not say which lines it shows, and nothing can be pointed at in it: close the file and open it again. How the editor tells NyX is in <a href="editor-internals.html#user-variables">Editor engine</a>.</p>
+
 <h2>Long lines</h2>
 <p class="src">Source: <code>crates/nyx-edit/src/wrap.rs</code></p>
 <p>Prose wraps: Markdown, reStructuredText, plain text and files of an unknown language. A long line goes on over as many rows as it needs. It breaks after a space; a word longer than a row breaks between two characters. The rows after the first start under the line's indentation, and only the first has a line number.</p>
@@ -222,7 +235,7 @@ wrap = "auto"        # prose wraps, code does not; or "on", "off"</code></pre>
 <pre><code>[finder]
 editor = "nvim"          # or "zed --wait", "code --wait", "hx"</code></pre>
 <p>NyX runs the command through your shell as an interactive login shell, so your <code>PATH</code> applies. It does not use <code>VISUAL</code> or <code>EDITOR</code>. When the command is not found, the tab says so and closes on <kbd>↩</kbd>. <code>nyx edit</code> itself is not affected.</p>
-<p>A file with a line opens there in these editors. Others get the file alone.</p>
+<p>A file with a line opens there in these editors, also under a name with a version such as <code>nvim-0.10</code>. Others get the file alone.</p>
 <table>
 <tr><th>Editors</th><th>Given as</th></tr>
 <tr><td>vi, vim, nvim, mvim, gvim, mg, joe, jed, pico, nano, ne, emacs, emacsclient, micro, kak</td><td><code>+LINE</code>, without the column</td></tr>

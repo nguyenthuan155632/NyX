@@ -54,6 +54,7 @@ nyx ~/work/project                                    # open a directory from an
 <tr><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>L</kbd></td><td>A web page beside the terminal</td><td><a href="browser.html">Browser</a></td></tr>
 <tr><td><kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>V</kbd></td><td>Switch a file between source and preview</td><td><a href="preview.html">Preview</a></td></tr>
 <tr><td><kbd>Fn</kbd> held</td><td>Talk; the words are typed</td><td><a href="voice.html">Voice typing</a></td></tr>
+<tr><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>P</kbd></td><td>Point at something, and ask Claude Code or Codex about it</td><td><a href="pilot.html">Pilot</a></td></tr>
 <tr><td><kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>O</kbd></td><td>Glass: how much of the desktop shows through</td><td><a href="windows-tabs-panes.html">Windows, tabs and panes</a></td></tr>
 </table>
 <p>All of them: <a href="shortcuts.html">Shortcuts and menus</a>.</p>
@@ -137,6 +138,10 @@ nyx ~/work/project                                    # open a directory from an
 <p>The status bar shows the git branch, the running program, how the last command ended, and segments that your tools and scripts set, with percentages drawn as gauges. See <a href="status-bar.html">Status bar</a>.</p>
 <p>Hold <kbd>Fn</kbd>, speak and let go, and the words are typed at the prompt. This uses ElevenLabs with your own key. See <a href="voice.html">Voice typing</a>.</p>
 
+<h3>Point at it and ask</h3>
+<p><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>P</kbd>, or <strong>Pilot</strong> in the title bar, opens Pilot. Click a line in a terminal, in the editor or in a diff, or an element of a web page, and a second one if you need two. Then type or say what you want, such as "make A look like B".</p>
+<p>You see all that is shared before it goes. Return puts it in the prompt of the Claude Code or Codex you chose, and you send it there yourself. The agent can point back with <code>nyx pilot point</code>: a mark in its colour, with a few words, on the very thing it talks about, and nothing more than that. See <a href="pilot.html">Pilot</a>.</p>
+
 <h2>Speed</h2>
 <p>Measured on an Apple M4 Pro against Ghostty 1.3.1, in windows of the same size:</p>
 <table>
@@ -171,6 +176,7 @@ nyx ~/work/project                                    # open a directory from an
 <a class="card" href="browser.html"><strong>Browser</strong><span>Web pages in tabs and panes, bookmarks, downloads and privacy.</span></a>
 <a class="card" href="web-automation.html"><strong>Pages an agent drives</strong><span><code>nyx web</code>: reading, clicking, typing, flows, and what must be asked first.</span></a>
 <a class="card" href="voice.html"><strong>Voice typing</strong><span>Hold Fn to talk, or hands-free; commands, languages and the key.</span></a>
+<a class="card" href="pilot.html"><strong>Pilot</strong><span>Point at text, lines or parts of a page, ask an agent about them, and what is shared.</span></a>
 </div>
 
 <h2>Reference</h2>

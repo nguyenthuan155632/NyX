@@ -155,6 +155,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings  # as CI runs it<
 <tr><td class="wrap"><code>cargo test --release --bin nyx finder_speed -- --ignored --nocapture</code></td><td>Times the finder on 500,000 made-up paths</td></tr>
 <tr><td class="wrap"><code>cargo test --release search_speed -- --ignored --nocapture</code></td><td>Times text search in <code>NYX_SEARCH_DIRS</code> for <code>NYX_SEARCH_QUERY</code></td></tr>
 <tr><td class="wrap"><code>cargo test --release page_find_growth -- --ignored --nocapture</code></td><td>Times <code>nyx web read --find</code> on pages of three sizes, and fails when the time grows much faster than the page</td></tr>
+<tr><td class="wrap"><code>cargo test --release --bin nyx pilot_pointer_speed -- --ignored --nocapture</code></td><td>Times what <a href="pilot.html">Pilot</a> adds to a move of the pointer and to a frame</td></tr>
 <tr><td class="wrap"><code>cargo test --release save_speed -- --ignored --nocapture</code></td><td>Times saving the web history and the session, in a temporary folder: a little over a minute</td></tr>
 <tr><td class="wrap"><code>cargo test --release sidebar_layout_cost -- --ignored --nocapture</code></td><td>Times the layout with and without a sidebar</td></tr>
 <tr><td class="wrap"><code>NYX_FULL_SWEEP=1 cargo test trays_hold_at_every_width -- --ignored</code></td><td>Lays out the tab bar at every width: a few minutes</td></tr>
@@ -280,6 +281,8 @@ NYX_COMPARE_RUNS=1 scripts/compare-web.sh DIR   # a quick look</code></pre>
 <tr><th>File</th><th>What it is</th></tr>
 <tr><td><code>assets/NyX.icns</code>, <code>NyX.iconset</code>, <code>icon-1024.png</code></td><td>The app icon, made by <code>make-icon.swift</code></td></tr>
 <tr><td><code>assets/page.js</code></td><td>The script NyX runs in web pages to read and drive them; compiled in by <code>src/pagescript.rs</code>. See <a href="browser-internals.html">Browser internals</a>.</td></tr>
+<tr><td><code>assets/pilot.js</code></td><td>The script that tells <a href="pilot.html">Pilot</a> what is under the pointer in a web page; compiled in by <code>src/pagescript.rs</code> too.</td></tr>
+<tr><td><code>assets/follow.js</code></td><td>Tells <code>pilot.js</code> when something in the page may have moved, so that a page at rest is not looked at; compiled in with it.</td></tr>
 <tr><td><code>assets/adblock-hosts.txt</code></td><td>Hosts of advertising and tracking, one per line; subdomains are blocked with them. Compiled in by <code>src/adblock.rs</code>. The head of the file says what is left out on purpose, such as CDNs, sign-in and captchas.</td></tr>
 <tr><td><code>assets/starship.toml</code></td><td>A Starship prompt in the status bar's colours. See <a href="history.html">History and the prompt</a>.</td></tr>
 </table>

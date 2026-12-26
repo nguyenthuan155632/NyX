@@ -240,6 +240,7 @@ panes = [
 <tr><td><code>nyx 1 tab WINDOW INDEX</code></td><td>Select a tab by its place</td><td>none</td></tr>
 <tr><td><code>nyx 1 tab id ID</code></td><td>Select a tab by its id</td><td>none</td></tr>
 <tr><td><code>nyx 1 web PANE [sent=MS] [timeout=S]</code>, newline, JSON array of words</td><td>A <a href="web-automation.html"><code>nyx web</code></a> command</td><td>The reply, or <code>pending TICKET</code></td></tr>
+<tr><td><code>nyx 1 pilot PANE [sent=MS]</code>, newline, JSON array of words</td><td>A <a href="command-line.html#nyx-pilot-point-back-at-a-target"><code>nyx pilot</code></a> command. It has to be sent by a process in that pane, which keeps its end open until the answer comes</td><td>none</td></tr>
 </table>
 <p>The answer is <code>ok</code>, a newline and the body, or <code>error</code> and a reason.</p>
 <ul>

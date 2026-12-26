@@ -39,6 +39,7 @@
 <table>
 <tr><th>Keys</th><th>Action</th></tr>
 <tr><td><kbd>⌘</kbd><kbd>P</kbd></td><td>Find a file and open it (<a href="finder.html">Finder</a>)</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd></td><td>Open <a href="pilot.html">Pilot</a>: click something in a pane to point at it, and write what to ask Claude Code or Codex about it. Again closes it. See <a href="#in-pilot">In Pilot</a>.</td></tr>
 <tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd></td><td>Search the text of the files under the current directory</td></tr>
 <tr><td><kbd>⌘</kbd><kbd>F</kbd></td><td>Search the focused pane: its scrollback, or its web page</td></tr>
 <tr><td><kbd>⌘</kbd><kbd>G</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd></td><td>Next match, previous match, while a search is open</td></tr>
@@ -129,6 +130,7 @@
 <tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd></td><td>The page over its whole tab, and back</td></tr>
 <tr><td><kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>−</kbd>, <kbd>⌘</kbd><kbd>0</kbd></td><td>Zoom in, out, back to 100%</td></tr>
 </table>
+<p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> opens <a href="pilot.html">Pilot</a> from a page as well. An app in a page that uses it, as some editors do for their list of commands, does not get it.</p>
 <h3>While a prompt is open</h3>
 <table>
 <tr><th>Keys</th><th>Action</th></tr>
@@ -169,6 +171,33 @@
 <tr><td><kbd>⌘</kbd> or <kbd>⌥</kbd> with the arrows, <kbd>⌫</kbd> and <kbd>⌦</kbd></td><td>Move and delete</td></tr>
 </table>
 <p>While a field over the editor has the keys (the search field, the finder, the history, a tab's name) or the sidebar does, only <kbd>⌘</kbd><kbd>S</kbd>, <kbd>⌘</kbd><kbd>W</kbd>, <kbd>⌘</kbd><kbd>F</kbd> and <kbd>⌘</kbd><kbd>G</kbd> close it and go on to the editor. <kbd>⌘</kbd><kbd>C</kbd>, <kbd>⌘</kbd><kbd>X</kbd> and <kbd>⌘</kbd><kbd>Z</kbd> never act on the document behind a field.</p>
+
+<h2>In Pilot</h2>
+<p class="src">Source: <code>src/pilot/keys.rs</code>, <code>src/app/pilot.rs</code></p>
+<p>While <a href="pilot.html">Pilot</a> is open and its field has the keys, nothing typed reaches the pane under it.</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>↩</kbd>, <kbd>⌘</kbd><kbd>↩</kbd></td><td>Show all that is shared; once it shows, put it in the agent's prompt. While you speak it waits for the last words first.</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>The first of these that there is: drop what is being said; close what lies over the panes (all that is shared, or the text of a target); drop the third pick that waits; close Pilot</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd></td><td>Close Pilot. When something else has the keys: take them back. When the draft is with an agent: begin another</td></tr>
+<tr><td><kbd>Fn</kbd> held alone</td><td><a href="voice.html#in-nyx-pilot">Speak</a> into the draft. With nothing pinned yet, point at what is under the pointer first</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd></td><td>Voice for the draft on or off, hands-free</td></tr>
+<tr><td><kbd>↑</kbd>, <kbd>↓</kbd></td><td>Scroll what is shown of the draft by a line</td></tr>
+<tr><td><kbd>PageUp</kbd>, <kbd>PageDown</kbd></td><td>Scroll it by 12 lines</td></tr>
+<tr><td><kbd>←</kbd>, <kbd>→</kbd></td><td>Move in the field</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>←</kbd>, <kbd>Home</kbd>, <kbd>⌃</kbd><kbd>A</kbd></td><td>Start of the field</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>→</kbd>, <kbd>End</kbd>, <kbd>⌃</kbd><kbd>E</kbd></td><td>End of the field</td></tr>
+<tr><td><kbd>⌫</kbd>, <kbd>⌦</kbd></td><td>Delete before, after the caret</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd>, <kbd>⌃</kbd><kbd>U</kbd></td><td>Delete to the start</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>A</kbd>, <kbd>⌘</kbd><kbd>V</kbd></td><td>Select all of the field, paste into it as one line</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>C</kbd></td><td>Copy what is selected in the field; all of the text, while it shows</td></tr>
+</table>
+<p><kbd>↩</kbd> pressed again within half a second does nothing. So a double press inserts nothing unread, and sends nothing.</p>
+<p><kbd>Tab</kbd> and <kbd>⇧</kbd><kbd>↩</kbd> do nothing. The other shortcuts work as usual: one that opens a pane, a search or a page gives that the keys. In NyX's editor <kbd>⌘</kbd><kbd>S</kbd>, <kbd>⌘</kbd><kbd>W</kbd>, <kbd>⌘</kbd><kbd>F</kbd> and <kbd>⌘</kbd><kbd>G</kbd> go on to the editor.</p>
+<h3>In the text of a target</h3>
+<p>A click on A or B opens its text. There <kbd>↩</kbd> makes a new line. The arrows, <kbd>⌘</kbd> with them, <kbd>⌫</kbd>, <kbd>⌥</kbd><kbd>⌫</kbd> and <kbd>⌘</kbd><kbd>⌫</kbd> do what they do in any text, and <kbd>⌘</kbd><kbd>A</kbd> and <kbd>⌘</kbd><kbd>V</kbd> select and paste. <kbd>Esc</kbd> or <kbd>⌘</kbd><kbd>↩</kbd> closes it.</p>
+<h3>Once the draft is with an agent</h3>
+<p>The keys are the pane's again, and <kbd>Esc</kbd> with them. The × in the strip puts the marks away.</p>
 
 <h2>The sidebar</h2>
 <p class="src">Source: <code>src/sidebar.rs</code>, <code>src/sidebar_menu.rs</code>, <code>src/app/sidepanels.rs</code></p>
@@ -326,6 +355,7 @@
 <tr><td>View</td><td>Show sidebar / Hide sidebar</td><td><kbd>⌘</kbd><kbd>B</kbd></td></tr>
 <tr><td>View</td><td>Keys to the sidebar / Keys back to the pane</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>E</kbd></td></tr>
 <tr><td>View</td><td>Show preview / Show source</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd></td></tr>
+<tr><td>View</td><td>Point and ask with Pilot / Close Pilot</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd></td></tr>
 <tr><td>View</td><td>Turn voice typing on / off</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd></td></tr>
 <tr><td>View</td><td>Clear scrollback</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>K</kbd></td></tr>
 <tr><td>View</td><td>Larger terminal text</td><td><kbd>⌘</kbd><kbd>=</kbd></td></tr>
@@ -349,6 +379,7 @@
 <ul>
 <li><strong>Engine</strong>, on the engine button of a web pane: shows the page in WebKit or in Chrome. It loads again, with other logins. Private pages show in WebKit only.</li>
 <li><strong>Voice language</strong>, on the language button of the <a href="status-bar.html">status bar</a>: Auto (detect) and ten languages.</li>
+<li><strong>Agents</strong>, on the agent's name in the strip of <a href="pilot.html">Pilot</a>: which Claude Code or Codex the draft is for.</li>
 <li><strong>Files</strong>, a right click in the <a href="sidebar.html">sidebar</a>.</li>
 </ul>
 <h3>The menu bar of macOS</h3>
@@ -359,11 +390,12 @@
 <p class="src">Source: <code>src/app/keyboard.rs</code> (<code>App::key</code>), <code>src/actions.rs</code> (<code>cmd_action</code>, <code>char_action</code>)</p>
 <p>A key press goes to the first of these that takes it:</p>
 <ol>
-<li>The keys for a driven page (<kbd>⌘</kbd><kbd>.</kbd> and its variants) and voice (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>)</li>
+<li>The keys for a driven page (<kbd>⌘</kbd><kbd>.</kbd> and its variants), voice (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>) and Pilot (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>)</li>
 <li>The name field of a tab</li>
 <li>An open menu, then the menu of the sidebar, then the name field of the sidebar</li>
 <li>The finder, then the history</li>
 <li>The glass controls, for <kbd>Esc</kbd></li>
+<li>The field of Pilot, when it has the keys</li>
 <li>The Git panel, then the sidebar, when they have the keys</li>
 <li>The search field of a pane</li>
 <li>A preview or a web page in the focused pane</li>
