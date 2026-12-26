@@ -99,6 +99,23 @@ text (⌘W closes the editor from them).
 In other terminals, which keep ⌘ for themselves, ⌃S saves, ⌃Q or ⌃W closes,
 ⌃F finds, ⌃G goes to a line and ⌃Z / ⌃Y undo and redo.
 
+## Lines of a review
+
+When you open the lines of a [finding](review.md) from the Git panel (`o`), the
+editor goes to them and marks them: an amber bar beside their numbers and a tint
+behind the text. The mark is drawn over the text and is no part of it: it changes
+neither the file nor what undo does. It moves with its lines when you add some above
+them, and goes when you edit one of them, or with Esc. ⌘[ goes back to the finding.
+
+Lines are only marked when they say what they said when they were reviewed. When
+they say something else, in the file or in what you have not saved yet, the editor
+goes there, marks nothing and says so, and the panel does too.
+
+`nyx edit --reviewed 41-45:00ab12cd34ef5678 -- FILE` does the same from a command
+line: the first and the last line, and the digest of their text in 16 hex digits
+(64-bit FNV-1a over each line and a new line). It is how NyX starts the editor; there
+is little reason to write it by hand.
+
 ## The file changed on disk
 
 The editor looks at the file about once a second (one `stat`), when its
@@ -376,7 +393,14 @@ takes it only from its own editor, as with the file and the cursor.
 An editor set as `[finder] editor` never shows that dot.
 
 `nyx edit +LINE[:COL] -- FILE` opens a file at a place, the way NyX starts
-it.
+it, and `--reviewed FIRST-LAST:DIGEST` at the lines of a review.
+
+To an editor that runs already, NyX writes `CSI > 5522 ; … z` to its terminal, only
+when that is NyX's own editor and in the editor mode: `1 ; FIRST ; LAST ; HIGH ; LOW`
+shows lines of a review with the two halves of their digest, `2 ; LINE ; COL` goes to
+a place, and `0` takes the mark away. The editor answers in the user variable
+`nyx_edit_reviewed`: the lines, and `same` or `changed`. Any other program drops the
+sequence.
 
 The editor turns on focus reports (mode 1004) to look at the file on disk
 when its pane gets the focus back.

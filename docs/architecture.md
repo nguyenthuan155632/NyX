@@ -19,7 +19,9 @@ test makes one: the commands test the parts its methods are made of.
 | Save the web history | `Writer` in [`src/webstores/writer.rs`](../src/webstores/writer.rs); the list is `History` in [`src/webhistory.rs`](../src/webhistory.rs) | [`src/app/webbeside.rs`](../src/app/webbeside.rs) changes the list and calls `WebStores::visited`. `WebStores::save` gives a copy to `Writer`, whose thread writes it | Clearing (`WebStores::clear_history`) waits for that thread, or an older copy would bring pages back, and tells the person when the pages are still on disk | `cargo test --locked -p nyx --bin nyx webstores::writer` |
 | Git status in the status line | `git::worker` in [`src/git.rs`](../src/git.rs) | `App::git_result` in [`src/app/ptyevents.rs`](../src/app/ptyevents.rs) puts what it found in `Pane::git` | What git printed counts as a whole or not at all (`run` in [`src/git/run.rs`](../src/git/run.rs), `status_records`) | `cargo test --locked -p nyx --bin nyx -- git::tests git::run --skip ui::` |
 | Git status in the Git panel | `Repo::status` in [`crates/nyx-git/src/status.rs`](../crates/nyx-git/src/status.rs) | `Shared::loaded` in [`src/gitpanel/shared.rs`](../src/gitpanel/shared.rs) takes what `status_job` read | A status that is cut off or late is an error, and the last one stays on screen. `records` in [`crates/nyx-git/src/run.rs`](../crates/nyx-git/src/run.rs) tells whether it is whole | `cargo test --locked -p nyx-git status` |
-| Publish a review finding | `App::review_request` in [`src/app/reviews.rs`](../src/app/reviews.rs); the command is [`src/review.rs`](../src/review.rs) | Only `Service` in [`crates/nyx-review/src/service.rs`](../crates/nyx-review/src/service.rs) changes the reviews: `handle` for a message, `dismiss` and `rebind` for the person. `App::reviews_changed` gives a copy to `Panel::show_reviews` in [`src/gitpanel/arrivals.rs`](../src/gitpanel/arrivals.rs) after each change | A finding that comes in moves no focus, selection or scrolling. Lines are marked only where the text is what it was when the finding was tied to it, else the finding is stale. Nothing of it goes to GitHub | `cargo test --locked -p nyx-review`, `cargo test --locked -p nyx --test review_cli` and `cargo test --locked -p nyx --bin nyx findings` |
+| Publish a review finding | `App::review_request` in [`src/app/reviews.rs`](../src/app/reviews.rs); the command is [`src/review.rs`](../src/review.rs) | Only `Service` in [`crates/nyx-review/src/service.rs`](../crates/nyx-review/src/service.rs) changes the reviews: `handle` for a message, `dismiss`, `rebind`, `say`, `checked` and `set_apart` for the person. `App::reviews_changed` gives a copy to `Panel::show_reviews` in [`src/gitpanel/arrivals.rs`](../src/gitpanel/arrivals.rs) after each change | A finding that comes in moves no focus, selection or scrolling. Lines are marked only where the text is what it was when the finding was tied to it, else the finding is stale. Nothing of it goes to GitHub | `cargo test --locked -p nyx-review`, `cargo test --locked -p nyx --test review_cli` and `cargo test --locked -p nyx --bin nyx findings` |
+| Say what becomes of a finding | `Store::stand` and `verify` in [`crates/nyx-review/src/store.rs`](../crates/nyx-review/src/store.rs) for a reviewer, `say` and `checked` for the person; the keys and the menu are [`src/gitpanel/findings/status.rs`](../src/gitpanel/findings/status.rs) | The panel only asks (`Ask::Say`); `App::review_ask` in [`src/app/following.rs`](../src/app/following.rs) has `Service` do it | A contributor is told by its token, which no answer but the first has, and no file. Only the person acknowledges or dismisses, and no reviewer takes back what they said. A check is apart from the status. A status reads no diff again (`Findings::carry`) | `cargo test --locked -p nyx-review store`, `cargo test --locked -p nyx --test review_cli` and `cargo test --locked -p nyx --bin nyx findings` |
+| Show findings that are the same together | `Groups` in [`crates/nyx-review/src/alike.rs`](../crates/nyx-review/src/alike.rs) | `Findings::rows` in [`src/gitpanel/findings/rows.rs`](../src/gitpanel/findings/rows.rs) keeps the groups of each review until it changes | It is a fixed rule over what the reviewers said. Nothing is merged: each finding keeps its reviewer and status, and the person can take one out (`Item::apart`) | `cargo test --locked -p nyx-review alike` and `cargo test --locked -p nyx --bin nyx findings` |
 | Find the lines of a finding again | `check` in [`crates/nyx-review/src/source.rs`](../crates/nyx-review/src/source.rs), with what is compared from [`crates/nyx-review/src/sides.rs`](../crates/nyx-review/src/sides.rs) | `Findings::take_answer` in [`src/gitpanel/findings/reading.rs`](../src/gitpanel/findings/reading.rs) takes what a job read | It only reads, also of GitHub. Lines that are elsewhere now are offered (`moved.rs`), never followed: the person moves a finding | `cargo test --locked -p nyx-review`, `cargo test --locked -p nyx --test review_cli` and `cargo test --locked -p nyx --bin nyx findings` |
 | Follow a finding into the editor, and go back | `App::follow_finding` in [`src/app/following.rs`](../src/app/following.rs); the lines it asks for are a `Show` of [`crates/nyx-edit/src/reviewed.rs`](../crates/nyx-edit/src/reviewed.rs) | `Following` keeps where the person was and what each editor was asked. Only the editor decides whether its text has the lines (`Editor::show`), and says so in a user variable | `tell` writes to no pane but NyX's own editor. The mark is no edit: it changes neither the text nor what undo does. What the panel knows to be lost is marked nowhere (`App::unmark_lost`) | `cargo test --locked -p nyx --bin nyx following` and `cargo test --locked -p nyx-edit reviewed` |
 
@@ -40,7 +42,7 @@ Some of this is still shared:
 ## The parts
 
 NyX is its own code from top to bottom. The workspace is the app, `nyx` in
-`src/`, and seven crates in `crates/`, which are the first seven parts below.
+`src/`, and eight crates in `crates/`, which are the first eight parts below.
 The engine has no dependencies and no `unsafe`. There is no plugin system, no
 scripting language and no settings UI to maintain.
 
@@ -68,6 +70,10 @@ scripting language and no settings UI to maintain.
 - **Chromium.** `crates/nyx-sight` starts a Chromium browser for the pages that
   WebKit does not draw, drives it over pipes and reports what changed in a page.
 - **Voice.** `crates/nyx-voice` turns speech into text while it is spoken.
+- **Reviews.** `crates/nyx-review` keeps what coding agents found in the code:
+  who may say what, where the lines of a finding are now, which findings are
+  probably the same, and the text of a request to repair them. It draws nothing,
+  and only reads, through `nyx-git`.
 - **Renderer.** `src/render.rs` draws with wgpu on Metal: an instanced
   rounded-rectangle pipeline for the chrome and a glyph atlas for text, with
   rows cached by content so an unchanged line costs nothing.
@@ -75,6 +81,28 @@ scripting language and no settings UI to maintain.
   labels and hit regions, which keeps it easy to test.
 - **Startup.** `src/startup.rs` spawns the shell first and loads fonts and the
   GPU device in parallel.
+
+### What may build on reviews
+
+`crates/nyx-review/src/origin.rs` has two interfaces for other parts of NyX.
+Nobody is at their other end yet.
+
+- **Findings from elsewhere, such as a failed run in a browser.** Whoever has some
+  implements `Source`: the name shown as the reviewer, a line that says what they
+  are of ("browser run 12"), and the findings, with what shows them (the step, the
+  end of a log) as text in `evidence`, at most 16 KB. It publishes them as an agent
+  does: a review started with `Origin::Run` and that line, or a contributor's token
+  for one there is; `source::bind` to tie each to the code; then `Service::handle`.
+  The panel needs nothing for it: it shows the origin on the card. All limits and
+  checks hold.
+- **Pointing at a finding and speaking of it.** `Review::target` gives a `Target`
+  for a location of a finding: the ids of the review and the finding, the reviewer,
+  the top folder of the repository, the path, the side of the diff, the lines,
+  whether they are there now, and a sentence or two to say. Whoever takes it has to
+  look at `now` first: unless it is `Resolution::Resolved`, something else is at
+  that place, and nothing may be pointed at. A `Target` is a copy and changes
+  nothing. What the person then wants done goes through `Service`, like a key in the
+  panel.
 
 ## Development
 

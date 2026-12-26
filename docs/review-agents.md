@@ -1,0 +1,348 @@
+# The command for agents
+
+`nyx review` publishes the findings of a code review into the Git panel of the
+NyX it runs in. [Reviews by your agents](review.md) says what the person sees of
+them. This page has everything the command takes and answers;
+`nyx review help` has the same in short.
+
+It works in a terminal pane of NyX, where the variable `NYX_PANE` is set, and
+anywhere below the top folder of the repository that is reviewed. It only reads
+Git, and changes neither files nor the index nor a branch.
+
+## An example
+
+An agent that reviews a branch, with a second one that looks for what is slow.
+First the review, of what the branch changed since it left `main`:
+
+```sh
+review=$(nyx review start --base main --title "Checkout" --agent lead)
+echo "$review"
+```
+
+```text
+r_1
+```
+
+Then each finding as soon as there is one. The person sees it from here on:
+
+```sh
+nyx review add "$review" --json - <<'JSON'
+{
+  "version": 1,
+  "id": "duplicate-submit",
+  "sequence": 1,
+  "severity": "high",
+  "category": "correctness",
+  "confidence": "reproduced",
+  "title": "A second click submits the same order twice",
+  "impact": "One checkout creates two orders.",
+  "evidence": "The fixture recorded two POST requests before the first reply.",
+  "reproduce": ["Delay the first response", "Click Place order twice"],
+  "expected": "One order",
+  "actual": "Two orders",
+  "locations": [
+    {"kind": "diff", "path": "src/checkout.ts", "side": "new", "start": 41, "end": 45},
+    {"kind": "file", "path": "src/order.ts", "start": 18, "end": 21}
+  ],
+  "suggestion": "Prevent a second submission while the first is pending."
+}
+JSON
+nyx review add "$review" --json - <<'JSON'
+{
+  "version": 1,
+  "id": "lost-error",
+  "sequence": 1,
+  "severity": "medium",
+  "category": "reliability",
+  "confidence": "likely",
+  "title": "The error of a refused payment is not shown",
+  "impact": "The person waits for an order that never comes.",
+  "evidence": "Nothing reads the reply when its status is not 200.",
+  "locations": [
+    {"kind": "diff", "path": "src/checkout.ts", "side": "new", "start": 44, "end": 44}
+  ]
+}
+JSON
+```
+
+```text
+added duplicate-submit
+added lost-error
+```
+
+The second reviewer gets a token. With it, it publishes from whichever pane it
+runs in. It may use an id that somebody else has too:
+
+```sh
+token=$(nyx review contributor "$review" --name speed --role "What is slow")
+nyx review add "$review" --as "$token" --json - <<'JSON'
+{
+  "version": 1,
+  "id": "duplicate-submit",
+  "sequence": 1,
+  "severity": "low",
+  "category": "correctness",
+  "confidence": "possible",
+  "title": "A second click sends the order a second time",
+  "impact": "The server drops the same order when it comes twice, so one request is lost.",
+  "evidence": "The orders table has a unique index on the cart.",
+  "locations": [
+    {"kind": "diff", "path": "src/checkout.ts", "side": "new", "start": 42, "end": 42}
+  ]
+}
+JSON
+```
+
+```text
+added duplicate-submit
+```
+
+What there is by now, and that no more comes:
+
+```sh
+nyx review list "$review"
+nyx review finish "$review"
+```
+
+```text
+r_1	Checkout	open	feat against main	3
+duplicate-submit	high	open	unverified	resolved	src/checkout.ts:41-45	A second click submits the same order twice
+lost-error	medium	open	unverified	resolved	src/checkout.ts:44	The error of a refused payment is not shown
+speed/duplicate-submit	low	open	unverified	resolved	src/checkout.ts:42	A second click sends the order a second time
+finished r_1 with 3 findings
+```
+
+Once one is repaired and checked, say so, also when the review is finished. What
+is left can be asked for as a request, and the review kept as a file:
+
+```sh
+nyx review status "$review" duplicate-submit resolved --note "The button waits for the reply"
+nyx review verify "$review" duplicate-submit --result passed --note "Two clicks, one POST"
+nyx review request "$review" lost-error > request.md
+nyx review export "$review" review.json
+nyx review import review.json
+```
+
+```text
+duplicate-submit is resolved, unverified
+duplicate-submit is resolved, verified
+r_2
+```
+
+## Commands
+
+REVIEW is the id that `start` prints, such as `r_1`. FINDING is the id of a
+finding of yours, or `NAME/ID` for one of the contributor NAME, as `list` prints
+it. An option's value is the next word, or follows a `=`.
+
+### start
+
+`nyx review start [--base REF | --staged | --commit REV | --pr NUMBER] [--title TEXT] [--agent NAME] [--json]`
+
+Begins a review and prints its id. What is reviewed:
+
+| Option | Compares |
+|---|---|
+| none | the working tree with HEAD, with files Git does not track yet |
+| `--staged` | what is staged with HEAD |
+| `--base REF` | HEAD with where it left REF, such as `main`; not what is not committed |
+| `--commit REV` | that commit with its parent |
+| `--pr NUMBER` | a pull request of this repository's GitHub, as it is there now. Its commits have to be fetched already; `gh` says which ones they are |
+
+`--title` is what the card says (one line, at most 200 bytes; without it "Review
+of" and what is compared). `--agent` is the name shown with each finding (at most
+60 bytes; not `person`). `--json` prints an object with `review`, `root`, `title`,
+`agent`, `comparison`, `snapshot` and `origin` instead of the id.
+
+The pane that starts a review is its parent: only from there it is finished,
+dismissed and given contributors.
+
+### contributor
+
+`nyx review contributor REVIEW --name NAME [--role TEXT] [--json]`
+
+Lets another reviewer in and prints its token (`--json`: `review`, `name` and
+`token`). NAME is unlike that of any other reviewer of the review, also but for
+small and capital letters, and has at most 60 bytes; TEXT says what it looks for,
+in at most 200. A review has at most 16 contributors, and takes none once it is
+finished.
+
+The token is told here and nowhere else: no list and no export has it, NyX keeps
+it in memory only, and it is good for this one review. Whoever has it is that
+contributor, from any pane of this NyX, so give it to nobody else, and do not
+write it to a file of the repository.
+
+### add
+
+`nyx review add REVIEW [--as TOKEN] --json -|FILE`
+
+Publishes one finding, [as below](#a-finding), from standard input (`-`) or a file,
+and prints `added ID`, `updated ID` or `unchanged ID`. The parent leaves out
+`--as`.
+
+Ids and sequences are each reviewer's own. The same id with a higher `sequence`
+takes the place of the finding: its status stays, its check goes. The same
+finding again is `unchanged`, so a command that may have failed can be run again.
+A lower sequence, or the same one with another content, is refused.
+
+### list
+
+`nyx review list REVIEW [--json]`
+
+Prints the review and then a line for each finding, from any pane. Columns are
+split by tabs. Of the review: id, title, `open` or `finished`, what is compared,
+how many findings. Of a finding: FINDING, severity, status, verification, where
+its lines are, its first place in the diff (or `-`), title. Where the lines are is
+`resolved` (they are there), `stale` (they say something else now) or
+`unavailable` (they never were there).
+
+`--json` has all fields of each finding, and beside them:
+
+| Field | |
+|---|---|
+| `ref` | what the other commands take for it |
+| `reviewer` | the name of who found it |
+| `status` | `open`, `acknowledged`, `assigned`, `resolved` or `dismissed` |
+| `assigned_to`, `status_by`, `status_note` | when there is any; `status_by` is a reviewer or `person` |
+| `verification` | `unverified`, `verified` or `failed` |
+| `verification_by`, `verification_note` | when there is any |
+| `duplicates` | the `ref` of each finding that is shown together with it, by [this rule](review.md#several-reviewers) |
+
+Each location has its `state` too, a `reason` when it is unavailable, and `moved`,
+the place the person says it is at by now.
+
+### status
+
+`nyx review status REVIEW FINDING open|assigned|resolved [--to NAME] [--note TEXT] [--as TOKEN]`
+
+Says how a finding stands, and prints that. `assigned` needs `--to`, who works on
+it (at most 60 bytes), and no other status takes it. A note has at most 500 bytes.
+A contributor says it of its own findings, the parent of any.
+
+`acknowledged` and `dismissed` are refused: only the person says so. Refused is
+also to change what the person dismissed or resolved, or to open what they
+acknowledged or assigned.
+
+`resolved` takes away a check that failed before, and `open` one that passed.
+
+### verify
+
+`nyx review verify REVIEW FINDING --result passed|failed [--note TEXT] [--as TOKEN]`
+
+Says that you looked again and what came of it; the note says how. It changes
+nothing about the status: after a check that failed, say `open` too. The last
+check counts.
+
+### request
+
+`nyx review request REVIEW [FINDING...]`
+
+Prints a request to repair these findings, as Markdown: what each says, its lines
+as they were reviewed, and when it is done. Without FINDING it is about all that
+are neither resolved nor dismissed, and those whose check failed after they were
+resolved; when there are none, it prints nothing and a
+warning. It has at most 32 KB, and says what it left out.
+
+### finish, dismiss
+
+`nyx review finish REVIEW` says that nothing more comes. Findings and
+contributors are refused after that, `status` and `verify` are not.
+
+`nyx review dismiss REVIEW` forgets a review with everything in it, finished or
+not.
+
+### export, import
+
+`nyx review export REVIEW [FILE]` writes the whole review as JSON to FILE, which
+may not be there yet, or to standard output.
+
+`nyx review import FILE|-` shows such a review of the repository you are in, as a
+new one that is yours, and prints its id. It has at most 16 MB. All findings keep
+their reviewer, status and check. The contributors have no token there: the
+parent says what is to be said of their findings.
+
+## A finding
+
+One JSON object. Any field not listed here is an error, and so is a value outside
+of its list.
+
+| Field | Type | |
+|---|---|---|
+| `version` | number | 1 |
+| `id` | text | your own name for it: 1 to 80 letters, digits, and `. _ : -` |
+| `sequence` | number | counts up with each change of the finding, from any number |
+| `severity` | text | `critical`, `high`, `medium` or `low`: how bad it is when it happens |
+| `category` | text | `correctness`, `performance`, `reliability`, `maintainability`, or `improvement` when nothing is wrong but it could be better |
+| `confidence` | text | `reproduced` (you made it happen), `likely` or `possible`: how sure you are, whatever the severity |
+| `title` | text | one line, at most 200 bytes |
+| `impact` | text | what comes of it, at most 4 KB |
+| `evidence` | text | what you saw that shows it, at most 16 KB |
+| `reproduce` | list of text | may be left out; at most 20 steps of 500 bytes |
+| `expected`, `actual`, `suggestion` | text | may be left out; at most 4 KB each |
+| `locations` | list | may be left out; at most 10 |
+
+A location is one of
+
+| Field | `diff` | `file` |
+|---|---|---|
+| `kind` | `"diff"`: lines of the review's diff | `"file"`: lines of a file, changed or not |
+| `path` | from the top folder of the repository, at most 1024 bytes; a renamed file goes by either of its names | the same |
+| `side` | `"new"` for added and unchanged lines, `"old"` for removed ones | not there |
+| `start`, `end` | the first and the last line, from 1; at most 2000 lines, all within one hunk | the same, anywhere in the file |
+
+A path may not be absolute nor have `..` in it. Texts are shown as Markdown: code
+in backticks, blocks of code and lists. A text may have new lines and tabs, but no
+other control character.
+
+The panel opens a finding at its first `diff` location. One that is not there does
+not stop the finding: it is published without that place, and a warning on standard
+error says why. Mend it by sending the finding again with a higher `sequence`.
+
+A finding has at most 32 KB (32768 bytes) as JSON, and a review 500 findings. NyX
+keeps the last 20 reviews; for one more, the oldest finished one goes, or else the
+oldest.
+
+## Exit status
+
+What was done is on standard output. Errors and warnings are on standard error,
+and start with `nyx review:`.
+
+| Status | |
+|---|---|
+| 0 | done, perhaps with a warning |
+| 1 | Git or a file could not be read or written |
+| 2 | the command or the JSON is not valid. Nothing was sent; the message says what to mend |
+| 3 | not in a pane of a running NyX, or it did not answer |
+| 4 | NyX refused, and nothing changed: no such review or finding, a review of another pane, a finished one, a token it does not know, a finding of somebody else, a status that is the person's, a sequence out of order, a name that is taken, or too many findings or contributors |
+
+## Between the command and NyX
+
+This is for whoever changes either; use the command for everything else. The two
+are of one build, and the format may change with any version.
+
+A message goes to NyX's socket (`NYX_SOCKET`), as every other `nyx` command does:
+the line `nyx 1 review PID:PANE`, which is what `NYX_PANE` says, then a JSON
+object, at most 64 KB together. Its `op` says what it asks:
+
+| `op` | Other fields | Answer |
+|---|---|---|
+| `start` | `new`: `root`, `title`, `agent`, `comparison`, `snapshot`, `origin` | `review` |
+| `describe` | `review` | the review without its findings |
+| `contributor` | `review`, `name`, `role` | `review`, `name`, `token` |
+| `add` | `review`, `as`, `finding`, `bindings` | `result`: `added`, `updated` or `unchanged` |
+| `import` | `review`, `item` | the same |
+| `status` | `review`, `as`, `finding`, `status`, `to`, `note` | `finding`, `status`, `verification` |
+| `verify` | `review`, `as`, `finding`, `passed`, `note` | the same |
+| `read` | `review`, `from` | `review`, `findings`, `next`: a page of findings, and where the next one starts |
+| `finish` | `review` | `findings`: how many |
+| `dismiss` | `review` | `review` |
+
+The command reads Git, not NyX: `bindings` has for each location the text of its
+lines and a digest of it, or why there are none. NyX checks everything once more
+that the command has checked, and takes no field it does not know. The pane in a
+message tells reviewers apart; it is no lock, since every program of yours can
+reach the socket.
+
+---
+
+[Back to the README](../README.md)

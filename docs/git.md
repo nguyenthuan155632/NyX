@@ -21,8 +21,8 @@ shows. Focus a pane in another project and the panel follows. Its section,
 and whether it is expanded over the panes, come back with the window when
 NyX opens again.
 
-The rail on the left has the four sections: Overview, Pull requests,
-Commits and Branches, each with the keys that go to it. The section shown
+The rail on the left has the five sections: Overview, Pull requests,
+Commits, Branches and [Review](#review), each with the keys that go to it. The section shown
 is mint. `?` at the bottom lists the panel's keys.
 
 Under the branch, the header says how far it is from its upstream: "↑2
@@ -746,6 +746,16 @@ changes. The selection stays on its branch, follows a rename, and moves to
 the next branch when one is deleted. In Branches `r` renames: the list
 keeps up by itself, and `f` brings what the remote has.
 
+## Review
+
+What coding agents found in the repository, published with `nyx review`: a card
+for each review, with its findings, each over its lines in the diff. It is not
+the review of a pull request on GitHub, which is [above](#reviewing), and nothing
+of it goes there. `↩` shows a finding, `n` / `p` go to the next and the previous
+one, `o` opens its lines in the editor, `s` has what can be said of it, Space
+selects several, and `c` copies a request to repair them. [Reviews by your
+agents](review.md) has all of it.
+
 ## Keys
 
 Showing the panel gives it the keys; a click in it does too. Esc at its top
@@ -900,7 +910,9 @@ options. The action itself runs only with its keys, or a click on it: ⌘⌫
 for a delete (a branch, a comment) or discarding a pending review, ⌥⌘P
 for a force push, ⌘↩ for a merge, an approval, a re-run of checks or a pull
 request's change of state (close, reopen, draft, ready), ⇧⌘↩ to request changes and ⌥↩ for a review that
-comments. A plain ↩ on the action does nothing. A review's question has a
+comments. A plain ↩ on the action does nothing. Only the question whom a
+[finding](review.md#what-becomes-of-a-finding) is assigned to starts in its field
+and takes ↩, since that can be changed at any time. A review's question has a
 field for its summary: Tab goes to it, and Return there is a new line.
 
 Holding a key down does not confirm: the keys that open a question are

@@ -17,6 +17,7 @@
 <tr><th>Skill</th><th>What it teaches</th><th>Needs</th></tr>
 <tr><td><code>nyx-web</code></td><td>Driving the web page beside the terminal with <code>nyx web</code></td><td>A NyX pane</td></tr>
 <tr><td><code>nyx-web-learn</code></td><td>Keeping a guide to a site in the site's own repository, with scripts for the slow steps, and correcting it after every run</td><td>A NyX pane, <code>nyx-web</code>, Chrome</td></tr>
+<tr><td><code>nyx-review</code></td><td>Showing the findings of a code review in the Git panel with <code>nyx review</code>, and saying what became of them</td><td>A NyX pane, Git</td></tr>
 </table>
 <p>A skill is a folder with a <code>SKILL.md</code>: plain Markdown with a short header that says when to use it. Beside it are files for what is seldom needed. An agent reads those only when it comes to that, which keeps its context short.</p>
 <p>The skills are text. They give an agent no rights: what it may do in a page is decided by NyX. See <a href="web-automation.html">Pages an agent drives</a> for the commands and the prompts.</p>
@@ -29,7 +30,8 @@
 <p>It reads skills from <code>~/.claude/skills</code> (for you) or <code>.claude/skills</code> (for one project).</p>
 <pre><code>mkdir -p ~/.claude/skills
 ln -s "$PWD/skills/nyx-web" ~/.claude/skills/nyx-web
-ln -s "$PWD/skills/nyx-web-learn" ~/.claude/skills/nyx-web-learn</code></pre>
+ln -s "$PWD/skills/nyx-web-learn" ~/.claude/skills/nyx-web-learn
+ln -s "$PWD/skills/nyx-review" ~/.claude/skills/nyx-review</code></pre>
 
 <h3>Codex and Cursor</h3>
 <p>They read the same kind of folder.</p>

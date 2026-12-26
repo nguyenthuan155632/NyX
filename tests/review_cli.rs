@@ -493,6 +493,7 @@ fn two_contributors_review_a_branch_from_start_to_repair() {
     }
     assert_eq!(no(me, &["status", "r_1", "submit", "resolved"]), (4, "nyx review: several reviewers have a finding submit: say which, as in safety/submit or perf/submit".into()));
     assert_eq!(no(me, &["status", "r_1", "gone", "assigned"]).0, 2, "to whom?");
+    assert_eq!((no(me, &["status", "r_1", "none", "resolved"]).0, no(me, &["request", "r_1", "none"]).0), (4, 4));
 
     assert_eq!(w.says(&["finish", "r_1"], ""), "finished r_1 with 4 findings");
     let late = refused(&w.run_in(one, &["add", "r_1", "--as", &safety, "--json", "-"], &finding("late", 1, json!([])).to_string()));
@@ -543,4 +544,49 @@ fn two_contributors_review_a_branch_from_start_to_repair() {
     assert_eq!(first["findings"][0]["verification_by"], "safety");
     assert_eq!((&first["findings"][1]["status_by"], &first["findings"][1]["duplicates"]), (&json!("person"), &json!([])));
     assert_eq!(no(two, &["status", "r_2", "submit", "resolved", "--as", &perf]).0, 4, "a token is of one review");
+}
+
+/// The example of the documentation, word for word: a shell runs what it says
+/// to run, and prints what it says is printed.
+#[test]
+fn the_documentations_example_does_what_it_says() {
+    let _spawning = nyx_pty::spawn_lock();
+    let w = World::new("docs");
+    w.commit("src/checkout.ts", &lines(80, &[(41, "submit() {"), (42, "send();"), (43, "wait();"), (44, "done();"), (45, "}")]));
+    let page = include_str!("../docs/review-agents.md");
+    let example = page.split("\n## ").find(|part| part.starts_with("An example\n")).unwrap();
+    let blocks = |kind: &str| -> String { example.split("```").skip(1).step_by(2).filter_map(|b| b.strip_prefix(kind)?.strip_prefix('\n')).collect() };
+    let (script, printed) = (blocks("sh"), blocks("text"));
+    for command in ["start", "add", "contributor", "list", "finish", "status", "verify", "request", "export", "import"] {
+        assert!(script.contains(&format!("nyx review {command} ")), "{command}");
+    }
+    let nyx = Path::new(env!("CARGO_BIN_EXE_nyx")).parent().unwrap();
+    let out = Command::new("/bin/sh")
+        .args(["-eu", "-c", &script])
+        .current_dir(w.work())
+        .env("NYX_PANE", format!("{}:1", std::process::id()))
+        .env("NYX_SOCKET", instance::socket_path(&w.top.join("state")))
+        .env("PATH", format!("{}:{}", nyx.display(), std::env::var("PATH").unwrap_or_default()))
+        .output()
+        .unwrap();
+    assert_eq!((out.status.code(), err(&out)), (Some(0), String::new()));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), printed);
+    let request = std::fs::read_to_string(w.work().join("request.md")).unwrap();
+    assert!(request.starts_with("# Repair 1 finding\n") && request.contains("done();"), "{request}");
+    let reviews = w.reviews();
+    assert_eq!((reviews.len(), &reviews[0].items), (2, &reviews[1].items));
+    assert_eq!(nyx_review::Groups::new(&reviews[0]).of(0), [0, 2], "and the two that are alike are together");
+}
+
+/// Agents copy the finding they are shown, so each one that is shown is valid.
+#[test]
+fn every_finding_that_agents_are_shown_is_valid() {
+    let _spawning = nyx_pty::spawn_lock();
+    let help = Command::new(env!("CARGO_BIN_EXE_nyx")).args(["review", "help"]).output().unwrap();
+    for (name, text) in [("help", String::from_utf8(help.stdout).unwrap()), ("skill", include_str!("../skills/nyx-review/SKILL.md").into())] {
+        let from = text.find("{\n").unwrap();
+        let mut found = serde_json::Deserializer::from_str(&text[from..]).into_iter::<Value>();
+        let finding = nyx_review::Finding::parse(found.next().unwrap().unwrap().to_string().as_bytes());
+        assert!(finding.as_ref().is_ok_and(|f| f.locations.len() == 2 && f.suggestion.is_some()), "{name}: {finding:?}");
+    }
 }
