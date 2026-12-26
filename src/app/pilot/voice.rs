@@ -114,12 +114,10 @@ impl App {
         let Some(win) = self.windows.get(&wid) else {
             return;
         };
-        let (at, metrics, pos) = (self.pilot_pane(win), win.metrics, win.pos());
-        if let Some((id, area)) = at
-            && let Some(pilot) = self.windows.get_mut(&wid).and_then(|w| w.pilot.as_mut())
-            && let Some(pane) = self.panes.get(&id)
-        {
-            lock_in(pilot, pane, area, metrics, pos);
+        let (place, pos) = (self.pilot_place(win), win.pos());
+        let at = self.windows.get_mut(&wid).and_then(|w| w.pointing(&self.panes)).zip(place);
+        if let Some(picked) = at.and_then(|((pilot, on), place)| lock_in(pilot, on, place, pos)) {
+            self.after_pick(wid, picked);
         }
     }
 }
@@ -236,14 +234,14 @@ pub(in crate::app) fn heard_in<'a, K>(mut drafts: impl Iterator<Item = (K, &'a m
     drafts.find_map(|(key, pilot)| Some((key, pilot.hear(id, event.clone(), now)?))).ok_or(event)
 }
 
-/// Pins what is at `pos` in `pane`, which `area` shows, if a click there would
-/// and nothing is pinned yet.
-pub(in crate::app) fn lock_in(pilot: &mut Pilot, pane: &Pane, area: Rect, metrics: CellMetrics, pos: (f32, f32)) -> Option<Picked> {
+/// Pins what is at `pos` in `place`, if a click there would and nothing is
+/// pinned yet.
+pub(in crate::app) fn lock_in(pilot: &mut Pilot, on: Surfaces, place: Place, pos: (f32, f32)) -> Option<Picked> {
     if pilot.targets().next().is_some() {
         return None;
     }
-    over_in(pilot, pane, area, metrics, pos)?;
-    Some(pick_in(pilot, pane, metrics, pos))
+    sources::over(pilot, on, place, pos)?;
+    Some(sources::pick(pilot, on, place, pos))
 }
 
 #[cfg(test)]

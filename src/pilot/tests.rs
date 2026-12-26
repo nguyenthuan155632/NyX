@@ -69,7 +69,7 @@ fn a_wrapped_error_line_is_taken_whole_from_any_of_its_rows() {
         assert_eq!(pilot.pick(PANE, &mut term, at(row, 3)), Picked::At(Slot::A));
         let target = pilot.target(Slot::A).unwrap();
         assert_eq!((target.excerpt.text.as_str(), target.excerpt.cut, target.excerpt.lines()), (line, false, 1));
-        assert_eq!(target.pane(), PANE);
+        assert_eq!(target.place(), Place::Pane(PANE));
         // The label keeps what failed and where.
         assert!(target.label.starts_with("error[E0308]:") && target.label.ends_with("line 42"), "{}", target.label);
         assert!(target.label.chars().count() <= 40, "{}", target.label);

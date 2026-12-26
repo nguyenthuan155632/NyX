@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use nyx_vt::{Flags, MarkId, MarkPlace, Point, SelectionRange, Terminal};
 
-use super::target::{Excerpt, Source, Stand, Target, label};
+use super::target::{self, Excerpt, Source, Target, label};
 
 /// Most rows taken of a selection or a line, around the pointer.
 const MAX_ROWS: i32 = 40;
@@ -37,16 +37,10 @@ pub struct Anchor {
     seen: String,
 }
 
-/// Where a target is now.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Look {
-    /// In view, on these cells.
-    Shown(Vec<Span>),
-    /// Scrolled out of view, or on the screen that is not in use.
-    Away,
-    /// Other text is in its place, or it is gone from the scrollback.
-    Gone,
-}
+/// Where a target is now: the cells it is on, `Away` when it is scrolled out
+/// of view or on the screen that is not in use, and `Gone` when other text is
+/// in its place or it is gone from the scrollback.
+pub type Look = target::Look<Vec<Span>>;
 
 /// Cells of a row of the view, both ends included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,11 +110,8 @@ fn letters(text: &str) -> String {
 pub fn is_on(term: &Terminal, pane: u64, target: &Target, found: &Found) -> bool {
     let on = |source: &Source| {
         let Source::Terminal(anchor) = source;
-        anchor.pane == pane
-            && place(term, anchor).is_some_and(|r| {
-                let near = |range: &SelectionRange| spans(term, range, true);
-                near(&r) == near(&found.range)
-            })
+        let near = |range: &SelectionRange| spans(term, range, true);
+        anchor.pane == pane && place(term, anchor).is_some_and(|r| near(&r) == near(&found.range))
     };
     on(&target.source) || target.alone.as_ref().is_some_and(|(_, source)| on(source))
 }
@@ -133,7 +124,17 @@ fn place(term: &Terminal, anchor: &Anchor) -> Option<SelectionRange> {
     }
 }
 
-/// Where the text of `anchor` is now.
+/// Where the text of `anchor` is at `now`. A program in the middle of a
+/// synchronized update may have taken it away only to write it again: the
+/// pane shows its last frame until then.
+pub fn look_at(term: &Terminal, anchor: &Anchor, now: Instant) -> Look {
+    if term.sync_deadline().is_some_and(|at| at > now) {
+        return Look::Changing;
+    }
+    look(term, anchor)
+}
+
+/// Where the text of `anchor` is in what was written so far.
 pub fn look(term: &Terminal, anchor: &Anchor) -> Look {
     if term.mark_place(anchor.mark) == MarkPlace::OtherScreen {
         return Look::Away;
@@ -144,17 +145,6 @@ pub fn look(term: &Terminal, anchor: &Anchor) -> Look {
             spans => Look::Shown(spans),
         },
         None => Look::Gone,
-    }
-}
-
-/// Whether the text of `anchor` is still there. A program in the middle of a
-/// synchronized update may have taken it away only to write it again: the
-/// pane shows its last frame until then.
-pub fn stands(term: &Terminal, anchor: &Anchor, now: Instant) -> Stand {
-    match look(term, anchor) {
-        _ if term.sync_deadline().is_some_and(|at| at > now) => Stand::Changing,
-        Look::Gone => Stand::Gone,
-        Look::Shown(_) | Look::Away => Stand::Here,
     }
 }
 

@@ -289,7 +289,7 @@ impl App {
             let (hit, under) = (win.hit(x, y), win.pane_at(x, y));
             match crate::pilot::press(win.picks(), hit, under, code, &mut win.captured) {
                 crate::pilot::Press::Nowhere => return,
-                crate::pilot::Press::Pick(id) => return self.pilot_pick(wid, id),
+                crate::pilot::Press::Pick(id) => return self.pilot_pick(wid, crate::pilot::Place::Pane(id)),
                 crate::pilot::Press::Pane(id) => Some(id),
             }
         } else {

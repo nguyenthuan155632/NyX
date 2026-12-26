@@ -16,8 +16,8 @@ impl App {
     /// Does what `nyx pilot` asks. The answer is that it is done, or why not,
     /// and tells nothing else.
     pub(in crate::app) fn pilot_request(&mut self, ask: &Ask) -> instance::Answer {
-        let pilots = self.windows.iter_mut().filter_map(|(&wid, win)| Some((wid, win.pilot.as_mut()?)));
-        let (answer, shows) = answer_in(pilots, &self.panes, ask, Instant::now(), less_motion());
+        let pilots = self.windows.iter_mut().filter_map(|(&wid, win)| win.pointing(&self.panes).map(|(pilot, on)| (wid, pilot, on)));
+        let (answer, shows) = answer_in(pilots, ask, Instant::now(), less_motion());
         if let Some(wid) = shows {
             self.redraw(wid);
         }
@@ -63,11 +63,11 @@ impl App {
         }
     }
 
-    /// Before the marks of `wid` are drawn: what is gone from its pane is
+    /// Before the marks of `wid` are drawn: what is gone from its source is
     /// pointed at no more.
     pub(in crate::app) fn see_marks(&mut self, wid: WindowId) {
-        if let Some(pilot) = self.windows.get_mut(&wid).and_then(|w| w.pilot.as_mut()) {
-            lose_in(pilot, &self.panes, Instant::now());
+        if let Some((pilot, on)) = self.windows.get_mut(&wid).and_then(|w| w.pointing(&self.panes)) {
+            lose_in(pilot, on, Instant::now());
         }
     }
 
@@ -81,32 +81,32 @@ impl App {
     }
 }
 
-/// Does what `ask` says to the one of `pilots` that its reference is of. What
-/// to answer, and which of them looks different now.
+/// Does what `ask` says to the one of `pilots` that its reference is of; each
+/// comes with what it points into. What to answer, and which of them looks
+/// different now.
 ///
 /// Nothing in the question is taken for granted but the reference: the pane it
 /// names has to be the one that was given it, and the process that sent it has
 /// to run there.
 pub(in crate::app) fn answer_in<'a, K>(
-    mut pilots: impl Iterator<Item = (K, &'a mut Pilot)>,
-    panes: &HashMap<u64, Pane>,
+    mut pilots: impl Iterator<Item = (K, &'a mut Pilot, Surfaces<'a>)>,
     ask: &Ask,
     now: Instant,
     still: bool,
 ) -> (Result<(), &'static str>, Option<K>) {
-    let known = pilots.find_map(|(key, pilot)| {
+    let known = pilots.find_map(|(key, pilot, on)| {
         let slot = pilot.reply()?.slot(&ask.order.reference, now)?;
-        Some((key, pilot, slot))
+        Some((key, pilot, on, slot))
     });
-    let Some((key, pilot, slot)) = known else {
+    let Some((key, pilot, on, slot)) = known else {
         return (Err(UNKNOWN), None);
     };
     let owner = pilot.given().map(|to| to.agent.pane);
-    let from = owner.and_then(|id| panes.get(&id)).zip(ask.from).is_some_and(|(pane, pid)| is_in(&pane.pty, pid));
+    let from = owner.and_then(|id| on.panes.get(&id)).zip(ask.from).is_some_and(|(pane, pid)| is_in(&pane.pty, pid));
     if owner != Some(ask.pane) || !from {
         return (Err(UNKNOWN), None);
     }
-    if left_in(pilot, panes) || lose_in(pilot, panes, now).contains(&Some(slot)) {
+    if left_in(pilot, on.panes) || lose_in(pilot, on, now).contains(&Some(slot)) {
         return (Err(UNKNOWN), Some(key));
     }
     let Some(reply) = pilot.reply_mut() else {
@@ -133,11 +133,11 @@ pub(in crate::app) fn left_in(pilot: &mut Pilot, panes: &HashMap<u64, Pane>) -> 
     over && pilot.reply_mut().is_some_and(|reply| reply.leave())
 }
 
-/// Ends the references of `pilot` whose text is gone: which those are.
-pub(in crate::app) fn lose_in(pilot: &mut Pilot, panes: &HashMap<u64, Pane>, now: Instant) -> [Option<Slot>; 2] {
+/// Ends the references of `pilot` whose target is gone: which those are.
+pub(in crate::app) fn lose_in(pilot: &mut Pilot, on: Surfaces, now: Instant) -> [Option<Slot>; 2] {
     let gone = Slot::ALL.map(|slot| {
         let target = pilot.target(slot).filter(|_| pilot.reply().is_some_and(|reply| reply.has(slot)))?;
-        (stands_in(panes.get(&target.pane()), target, now) == Stand::Gone).then_some(slot)
+        (sources::look(on, target, now) == Look::Gone).then_some(slot)
     });
     if let Some(reply) = pilot.reply_mut() {
         gone.into_iter().flatten().for_each(|slot| reply.lose(slot));

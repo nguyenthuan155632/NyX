@@ -41,6 +41,13 @@ fn desk(name: &str, shells: usize) -> Desk {
     desk
 }
 
+impl Desk {
+    /// The shells as what a request points into.
+    fn on(&self) -> Surfaces<'_> {
+        Surfaces { panes: &self.panes, rects: &[], metrics: M }
+    }
+}
+
 fn print(desk: &Desk, n: usize, text: &str) {
     desk.pane(n).term.lock().term.advance(text.as_bytes());
 }
@@ -73,14 +80,14 @@ type Answered = (Result<(), &'static str>, Option<usize>);
 const REFUSED: Answered = (Err(UNKNOWN), None);
 
 fn answer(pilots: &mut [Pilot], desk: &Desk, ask: &Ask) -> Answered {
-    answer_in(pilots.iter_mut().enumerate(), &desk.panes, ask, desk.now, true)
+    answer_in(pilots.iter_mut().enumerate().map(|(n, pilot)| (n, pilot, desk.on())), ask, desk.now, true)
 }
 
 /// What the window shows of `pilot`, as `App::pilot_view` puts it together.
 fn view(pilot: &Pilot, desk: &Desk, before: Option<&PilotView>) -> PilotView {
     let rects: Vec<(u64, Rect)> = desk.ids.iter().enumerate().map(|(n, id)| (*id, area(n))).collect();
     let mut view = PilotView { goes: delivery::goes(pilot), ..PilotView::default() };
-    place_targets(&mut view, pilot, &desk.panes, &rects, M, before, desk.now);
+    place_targets(&mut view, pilot, Surfaces { rects: &rects, ..desk.on() }, before, desk.now);
     show(&mut view, pilot, desk.now);
     view
 }
@@ -531,7 +538,7 @@ fn a_mark_follows_its_text_and_is_hidden_out_of_view() {
     term(&|t| t.scroll_display(nyx_vt::Scroll::Bottom));
     print(&desk, 1, "\x1b[?1049h\x1b[Htest_login failed\r\nfn login()");
     assert!(at(&pilots[0]).is_empty());
-    assert_eq!(lose_in(&mut pilots[0], &desk.panes, desk.now), [None, None]);
+    assert_eq!(lose_in(&mut pilots[0], desk.on(), desk.now), [None, None]);
     print(&desk, 1, "\x1b[?1049l");
     term(&|t| t.scroll_display(nyx_vt::Scroll::Top));
     assert_eq!(at(&pilots[0]), start);
@@ -550,7 +557,7 @@ fn a_target_that_is_gone_is_pointed_at_no_more() {
     assert_eq!(answer(&mut pilots, &desk, &ask(&desk, 0, &["point", b.as_str(), "still here"])), (Ok(()), Some(0)));
     let (source, late) = (desk.ids[1], ask(&desk, 0, &["point", b.as_str(), "late"]));
     let pane = desk.panes.remove(&source);
-    assert_eq!(lose_in(&mut pilots[0], &desk.panes, desk.now), [None, Some(Slot::B)]);
+    assert_eq!(lose_in(&mut pilots[0], desk.on(), desk.now), [None, Some(Slot::B)]);
     assert!(view(&pilots[0], &desk, None).ghosts.is_empty());
     assert_eq!(answer(&mut pilots, &desk, &late), REFUSED);
     drop(pane);
@@ -563,11 +570,11 @@ fn a_screen_that_is_half_drawn_loses_no_mark() {
     desk.now = Instant::now();
     print(&desk, 1, "\x1b[?2026h\x1b[2;1H\x1b[K");
     // The window keeps what it showed, as the pane does.
-    assert_eq!(lose_in(&mut pilots[0], &desk.panes, desk.now), [None, None]);
+    assert_eq!(lose_in(&mut pilots[0], desk.on(), desk.now), [None, None]);
     assert_eq!(view(&pilots[0], &desk, Some(&before)).ghosts, before.ghosts);
     assert_eq!(answer(&mut pilots, &desk, &ask(&desk, 0, &["point", a.as_str(), "still"])), (Ok(()), Some(0)));
     print(&desk, 1, "test_login failed\x1b[?2026l");
-    assert_eq!(lose_in(&mut pilots[0], &desk.panes, desk.now), [None, None]);
+    assert_eq!(lose_in(&mut pilots[0], desk.on(), desk.now), [None, None]);
     assert_eq!(said(&view(&pilots[0], &desk, None)), [(Slot::A, "still"), (Slot::B, "the function")]);
 }
 
@@ -579,7 +586,7 @@ fn the_pointer_moves_from_target_to_target_and_then_rests() {
     let mut pilots = [pilot];
     let mut point = |desk: &Desk, reference: &Ref, still| {
         let ask = ask(desk, 0, &["point", reference.as_str(), "here"]);
-        assert_eq!(answer_in(pilots.iter_mut().enumerate(), &desk.panes, &ask, desk.now, still), (Ok(()), Some(0)));
+        assert_eq!(answer_in(pilots.iter_mut().enumerate().map(|(n, pilot)| (n, pilot, desk.on())), &ask, desk.now, still), (Ok(()), Some(0)));
         let mut frames = 0;
         let mut now = desk.now;
         // As the event loop does: it comes back when it is told to.

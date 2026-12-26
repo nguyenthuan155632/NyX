@@ -1,14 +1,17 @@
 //! Pilot in a window: opening and closing it, the keys and presses it gets,
 //! and where what it points at is now. The rules are in `crate::pilot`, and
-//! `ui::pilotbar` draws it. How a draft gets to an agent is in `delivery`,
-//! how that agent points back in `pointing`, and what is said in `voice`.
+//! `ui::pilotbar` draws it. What it can point at is in `sources`, how a draft
+//! gets to an agent in `delivery`, how that agent points back in `pointing`,
+//! and what is said in `voice`.
 
 pub(super) mod delivery;
 pub(super) mod pointing;
+pub(super) mod sources;
 pub(super) mod voice;
 
 use super::*;
-use crate::pilot::{Edit, Heard, KeyUse, Keys, Lends, Picked, Pilot, Slot, Source, Stand, Target, key_use, lends, terminal};
+use crate::pilot::{Edit, Heard, KeyUse, Keys, Lends, Look, Picked, Pilot, Place, Slot, Source, Target, key_use, lends, terminal};
+use sources::Surfaces;
 use ui::pilotbar::{Chip, Outline, PilotView, Share};
 
 /// ⇧⌘P, and what it gives the keys to.
@@ -101,9 +104,7 @@ impl App {
         let Some(pilot) = self.windows.get_mut(&wid).and_then(|w| w.pilot.take()) else {
             return;
         };
-        for target in pilot.into_targets() {
-            self.forget_target(&target);
-        }
+        pilot.into_targets().for_each(|target| self.forget_target(wid, &target));
         // Nobody hears what is being said to it.
         self.sync_voice();
         self.redraw(wid);
@@ -123,9 +124,9 @@ impl App {
         }
     }
 
-    fn forget_target(&self, target: &Target) {
-        if let Some(pane) = self.panes.get(&target.pane()) {
-            terminal::forget(&mut pane.term.lock().term, target);
+    fn forget_target(&self, wid: WindowId, target: &Target) {
+        if let Some(win) = self.windows.get(&wid) {
+            sources::forget(win.surfaces(&self.panes), target);
         }
     }
 }
@@ -195,7 +196,7 @@ impl App {
         }
         match self.pilot(wid).and_then(Pilot::back) {
             Some(third) => {
-                self.forget_target(&third);
+                self.forget_target(wid, &third);
                 self.redraw(wid);
             }
             None => self.close_pilot(wid),
@@ -251,7 +252,7 @@ impl App {
             }
             Hit::PilotChip(slot) if self.pilot(wid)?.third().is_some() => {
                 let old = self.pilot(wid)?.replace(slot);
-                old.iter().for_each(|t| self.forget_target(t));
+                old.iter().for_each(|t| self.forget_target(wid, t));
             }
             Hit::PilotChip(slot) => {
                 self.settle_pilot(wid);
@@ -261,7 +262,7 @@ impl App {
             Hit::PilotLine(at) => self.pilot(wid)?.put_caret(at),
             Hit::PilotRemove(slot) => {
                 let old = self.pilot(wid)?.remove(slot);
-                old.iter().for_each(|t| self.forget_target(t));
+                old.iter().for_each(|t| self.forget_target(wid, t));
             }
             Hit::PilotAround(slot) => self.turn_around(wid, slot),
             Hit::PilotTalk => self.press_talk(wid),
@@ -299,30 +300,36 @@ impl App {
         let Some(target) = self.windows.get_mut(&wid).and_then(|w| w.pilot.as_mut()).and_then(|p| p.target_mut(slot)) else {
             return;
         };
-        if let Some(pane) = self.panes.get(&target.pane()) {
+        if let Some(pane) = target.place().pane().and_then(|id| self.panes.get(&id)) {
             terminal::turn_around(&mut pane.term.lock().term, target);
         }
     }
 
-    /// A press on pane `id` picks what is under the pointer. The focus stays
+    /// A press on `place` picks what is under the pointer. The focus stays
     /// where it is: a program is told of a change of it.
-    pub(super) fn pilot_pick(&mut self, wid: WindowId, id: u64) {
+    pub(super) fn pilot_pick(&mut self, wid: WindowId, place: Place) {
         let had = win_has(self.windows.get(&wid), held::Taker::Pilot);
-        let (Some(win), Some(pane)) = (self.windows.get_mut(&wid), self.panes.get(&id)) else {
+        let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
         let pos = win.pos();
-        let Some(pilot) = win.pilot.as_mut() else {
+        let Some((pilot, on)) = win.pointing(&self.panes) else {
             return;
         };
-        if let Picked::Asks(Some(old)) = pick_in(pilot, pane, win.metrics, pos) {
-            self.forget_target(&old);
-        }
+        let picked = sources::pick(pilot, on, place, pos);
+        self.after_pick(wid, picked);
         if !had {
             let focus = self.focused_pane(wid);
             self.end_composition(wid, focus);
         }
         self.redraw(wid);
+    }
+
+    /// What a pick leaves to do.
+    fn after_pick(&mut self, wid: WindowId, picked: Picked) {
+        if let Picked::Asks(Some(old)) = picked {
+            self.forget_target(wid, &old);
+        }
     }
 
     /// The pointer moved, or left: what a click would pick is outlined.
@@ -341,19 +348,18 @@ impl App {
 impl App {
     /// What a click would pick in `win` now.
     fn pilot_over(&self, win: &Win) -> Option<Outline> {
-        let (id, area) = self.pilot_pane(win)?;
-        over_in(win.pilot.as_ref()?, self.panes.get(&id)?, area, win.metrics, win.pos())
+        sources::over(win.pilot.as_ref()?, win.surfaces(&self.panes), self.pilot_place(win)?, win.pos())
     }
 
-    /// The pane a click in `win` would pick in now, and where it is.
-    fn pilot_pane(&self, win: &Win) -> Option<(u64, Rect)> {
+    /// What a click in `win` would pick in now.
+    fn pilot_place(&self, win: &Win) -> Option<Place> {
         win.pilot.as_ref().filter(|p| p.picks())?;
         let (x, y) = win.pos();
         let covered = win.menu_open() || win.finder.is_some() || win.history.is_some() || win.glass_open;
         if !win.cursor_in || covered || win.drag.is_some() || win.captured.pane.is_some() || win.hit(x, y) != Hit::None || win.divider_at(x, y).is_some() {
             return None;
         }
-        win.rects.iter().find(|(_, r)| r.contains(x, y)).copied()
+        win.rects.iter().find(|(_, r)| r.contains(x, y)).map(|(id, _)| Place::Pane(*id))
     }
 
     /// What the strip of `win` shows, with what is pointed at where it is
@@ -361,13 +367,14 @@ impl App {
     pub(super) fn pilot_view(&self, win: &Win) -> Option<PilotView> {
         let pilot = win.pilot.as_ref()?;
         let before = win.chrome.as_ref().and_then(|(key, _)| key.pilot.as_ref());
-        let now = Instant::now();
+        let (on, now) = (win.surfaces(&self.panes), Instant::now());
+        let waits = |third| if let Look::Shown(outline) = sources::look(on, third, now) { Some(outline) } else { None };
         let mut view = PilotView {
             draft: pilot.view(),
             mic: pilot.mic(),
             keys: win.taker(false) == held::Taker::Pilot && pilot.changing().is_none(),
             asks: pilot.third().is_some(),
-            waits: pilot.third().and_then(|third| Some(Outline { slot: None, ..self.outline_of(win, third, Slot::A).1? })),
+            waits: pilot.third().and_then(waits),
             over: self.pilot_over(win),
             share: win.shares_of().and_then(|slot| Some(delivery::share(slot, pilot.target(slot)?))),
             panel: delivery::panel(pilot),
@@ -375,15 +382,9 @@ impl App {
             full: pilot.targets().next().is_some() || !pilot.view().text.trim().is_empty(),
             ..PilotView::default()
         };
-        place_targets(&mut view, pilot, &self.panes, &win.rects, win.metrics, before, now);
+        place_targets(&mut view, pilot, on, before, now);
         pointing::show(&mut view, pilot, now);
         Some(view)
-    }
-
-    /// `look_in` for a target that is in any pane, shown in `win` or not.
-    fn outline_of(&self, win: &Win, target: &Target, slot: Slot) -> (bool, Option<Outline>) {
-        let area = win.rects.iter().find(|(id, _)| *id == target.pane()).map(|(_, r)| *r);
-        look_in(self.panes.get(&target.pane()), target, slot, area, win.metrics)
     }
 }
 
@@ -417,89 +418,25 @@ pub(super) fn click_lends(hit: Hit) -> Lends {
     }
 }
 
-/// Whether the text of the terminal in `pane` is what the pane shows.
-fn shows_text(pane: &Pane) -> bool {
-    pane.web.is_none() && pane.preview.is_none()
-}
-
-/// The cell of `term`, which `pane` shows, at `pos` in pixels. As
-/// `Pane::grid_point`, but with the terminal held from here to the pick: no
-/// output comes between them and moves the lines.
-fn point_in(pane: &Pane, term: &nyx_vt::Terminal, metrics: CellMetrics, (x, y): (f32, f32)) -> Point {
-    let (col, row, _) = pane.mouse_cell(metrics, x, y);
-    let (col, row) = (col.min(term.cols().saturating_sub(1)), row.min(term.lines().saturating_sub(1)));
-    Point::new(row as i32 - term.display_offset() as i32, col)
-}
-
-/// Picks what is at `pos` in `pane`.
-pub(super) fn pick_in(pilot: &mut Pilot, pane: &Pane, metrics: CellMetrics, pos: (f32, f32)) -> Picked {
-    if !shows_text(pane) {
-        return Picked::Nothing;
-    }
-    let mut guard = pane.term.lock();
-    let at = point_in(pane, &guard.term, metrics, pos);
-    pilot.pick(pane.id, &mut guard.term, at)
-}
-
-/// What a click at `pos` in `pane` would pick, unless it is picked already.
-pub(super) fn over_in(pilot: &Pilot, pane: &Pane, area: Rect, metrics: CellMetrics, pos: (f32, f32)) -> Option<Outline> {
-    if !shows_text(pane) {
-        return None;
-    }
-    let guard = pane.term.lock();
-    let at = point_in(pane, &guard.term, metrics, pos);
-    let found = terminal::find(&guard.term, at)?;
-    if pilot.targets().map(|(_, t)| t).chain(pilot.third()).any(|t| terminal::is_on(&guard.term, pane.id, t, &found)) {
-        return None;
-    }
-    outline(pane, area, metrics, &terminal::shown(&guard.term, &found), None)
-}
-
 /// Puts the targets of `pilot` in `view` where they are now: their chips, and
-/// the outlines of those that show in one of `rects`. `before` is what was
-/// shown last.
-pub(super) fn place_targets(view: &mut PilotView, pilot: &Pilot, panes: &HashMap<u64, Pane>, rects: &[(u64, Rect)], metrics: CellMetrics, before: Option<&PilotView>, now: Instant) {
+/// the outlines of those that show. `before` is what was shown last.
+pub(super) fn place_targets(view: &mut PilotView, pilot: &Pilot, on: Surfaces, before: Option<&PilotView>, now: Instant) {
     for (slot, target) in pilot.targets() {
-        let pane = panes.get(&target.pane());
-        let area = rects.iter().find(|(id, _)| *id == target.pane()).map(|(_, r)| *r);
-        let last = before.filter(|_| stands_in(pane, target, now) == Stand::Changing).and_then(|v| {
-            // Its pane keeps its last frame, and what is drawn on it stays too.
-            let chip = v.chips[slot.index()].as_ref().filter(|c| c.label == target.label)?;
-            Some((chip.gone, v.outlines.iter().find(|o| o.slot == Some(slot) && Some(o.pane) == area).cloned()))
-        });
-        let (gone, outline) = last.unwrap_or_else(|| look_in(pane, target, slot, area, metrics));
+        let (gone, outline) = match sources::look(on, target, now) {
+            Look::Shown(outline) => (false, Some(Outline { slot: Some(slot), ..outline })),
+            Look::Away => (false, None),
+            Look::Gone => (true, None),
+            // What it is in keeps its last frame, and what is drawn on that
+            // stays too.
+            Look::Changing => before.and_then(|v| last_place(v, slot, target)).unwrap_or_default(),
+        };
         view.outlines.extend(outline);
         view.chips[slot.index()] = Some(Chip { label: target.label.clone(), lines: target.excerpt.lines(), around: target.around(), gone });
     }
 }
 
-/// What has become of `target` in `pane`. Each kind of source has its own way
-/// to tell, as it has to say where it is (`look_in`).
-pub(super) fn stands_in(pane: Option<&Pane>, target: &Target, now: Instant) -> Stand {
-    let Some(pane) = pane else {
-        return Stand::Gone;
-    };
-    let Source::Terminal(anchor) = &target.source;
-    terminal::stands(&pane.term.lock().term, anchor, now)
-}
-
-/// Whether `target` is gone from `pane`, and its outline while it is in
-/// view; `area` is where the pane shows, when it does.
-pub(super) fn look_in(pane: Option<&Pane>, target: &Target, slot: Slot, area: Option<Rect>, metrics: CellMetrics) -> (bool, Option<Outline>) {
-    let Some(pane) = pane else {
-        return (true, None);
-    };
-    let Source::Terminal(anchor) = &target.source;
-    match terminal::look(&pane.term.lock().term, anchor) {
-        terminal::Look::Shown(spans) => (false, area.filter(|_| shows_text(pane)).and_then(|area| outline(pane, area, metrics, &spans, Some(slot)))),
-        terminal::Look::Away => (false, None),
-        terminal::Look::Gone => (true, None),
-    }
-}
-
-fn outline(pane: &Pane, area: Rect, m: CellMetrics, spans: &[terminal::Span], slot: Option<Slot>) -> Option<Outline> {
-    let cells = |s: &terminal::Span| {
-        Rect::new(pane.rect.x + s.from as f32 * m.cell_w, pane.rect.y + s.row as f32 * m.cell_h, (s.to + 1 - s.from) as f32 * m.cell_w, m.cell_h)
-    };
-    (!spans.is_empty()).then(|| Outline { slot, rows: spans.iter().map(cells).collect(), pane: area })
+/// Whether `target` was gone from `view`, and its outline there.
+fn last_place(view: &PilotView, slot: Slot, target: &Target) -> Option<(bool, Option<Outline>)> {
+    let chip = view.chips[slot.index()].as_ref().filter(|c| c.label == target.label)?;
+    Some((chip.gone, view.outlines.iter().find(|o| o.slot == Some(slot)).cloned()))
 }

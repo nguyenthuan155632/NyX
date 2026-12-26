@@ -109,7 +109,7 @@ impl Pilot {
 
     /// Where the draft goes.
     pub fn to(&self) -> To<'_> {
-        destination::to(&self.live, self.chosen.as_ref(), self.targets().map(|(_, t)| t.origin()))
+        destination::to(&self.live, self.chosen.as_ref(), self.targets().filter_map(|(_, t)| t.origin()))
     }
 
     /// The menu to choose one from.

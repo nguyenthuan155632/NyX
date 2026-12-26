@@ -1,4 +1,4 @@
-//! What is pointed at, whatever kind of pane it is in.
+//! What is pointed at, whatever it is in.
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -75,9 +75,11 @@ impl Excerpt {
     }
 }
 
-/// Where a target is, for finding it again. Each kind of pane has its own,
-/// with an adapter that finds what is under the pointer, takes it and looks
-/// where it is now (see `terminal`).
+/// What a target is of, and what its adapter needs to find it again. Each
+/// kind has an adapter that says what is under the pointer, takes it, looks
+/// where it is now and lets go of it: the rules of one are in a module beside
+/// this one (see `terminal`), and `app::pilot::sources` gives it what it looks
+/// at.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
     Terminal(Anchor),
@@ -90,13 +92,37 @@ impl Source {
             Source::Terminal(_) => "terminal",
         }
     }
+
+    pub fn place(&self) -> Place {
+        match self {
+            Source::Terminal(anchor) => Place::Pane(anchor.pane),
+        }
+    }
 }
 
-/// What has become of a target, as the adapter of its source tells.
+/// What part of NyX the pointer is over, or a target is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stand {
-    /// It is what it was, in view or not.
-    Here,
+pub enum Place {
+    Pane(u64),
+}
+
+impl Place {
+    /// The pane it is, or is in. What it is about is gone with that.
+    pub fn pane(self) -> Option<u64> {
+        match self {
+            Place::Pane(id) => Some(id),
+        }
+    }
+}
+
+/// Where a target is now, as the adapter of its source tells: in cells or in
+/// pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Look<T> {
+    /// In view, here.
+    Shown(T),
+    /// It is what it was, and out of view.
+    Away,
     /// It is being drawn anew, and nobody sees it half done: it is as it was
     /// until that is over.
     Changing,
@@ -124,15 +150,14 @@ pub struct Target {
 }
 
 impl Target {
-    pub fn pane(&self) -> u64 {
-        let Source::Terminal(anchor) = &self.source;
-        anchor.pane
+    pub fn place(&self) -> Place {
+        self.source.place()
     }
 
     /// The terminal pane whose program it is from, when that is an agent.
     /// A page is from the one that drives it.
-    pub fn origin(&self) -> u64 {
-        self.pane()
+    pub fn origin(&self) -> Option<u64> {
+        self.place().pane()
     }
 
     /// Whether the lines around it are shared too; `None` when that is no

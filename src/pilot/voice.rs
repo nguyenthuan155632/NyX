@@ -216,7 +216,7 @@ impl Pilot {
         let gone = self.voice.about.iter().any(|id| !lives(*id));
         self.voice.about.clear();
         if self.talks() {
-            let about = self.targets().map(|(_, t)| t.pane()).chain(focus).filter(|id| lives(*id));
+            let about = self.targets().filter_map(|(_, t)| t.place().pane()).chain(focus).filter(|id| lives(*id));
             self.voice.about = about.collect();
         }
         gone

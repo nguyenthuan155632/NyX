@@ -1,6 +1,6 @@
 //! NyX Pilot: point at something in a pane, and say what about it. This is
 //! what Pilot holds and the rules it keeps, without a window, a GPU or an
-//! agent: `app::pilot` gives it keys, presses and terminals, and
+//! agent: `app::pilot` gives it keys, presses and what it points into, and
 //! `ui::pilotbar` draws it.
 //!
 //! What it holds is in memory only: it is never saved or logged, and goes to
@@ -27,7 +27,7 @@ pub use keys::{Edit, KeyUse, Keys, Lends, key_use, lends};
 pub use payload::Payload;
 pub use routing::{Press, motion, press};
 pub use steps::{Next, TextUse};
-pub use target::{Slot, Source, Stand, Target};
+pub use target::{Look, Place, Slot, Source, Target};
 pub use voice::{Heard, Mic};
 
 use crate::tabs::Rename;
@@ -100,6 +100,11 @@ impl Pilot {
     /// What is pinned, A first.
     pub fn targets(&self) -> impl Iterator<Item = (Slot, &Target)> {
         Slot::ALL.into_iter().filter_map(|slot| Some((slot, self.target(slot)?)))
+    }
+
+    /// All it points at, with the pick that waits for a slot.
+    pub fn pointed(&self) -> impl Iterator<Item = &Target> {
+        self.pins.iter().flatten().chain(&self.third)
     }
 
     /// The pick that waits for a slot.

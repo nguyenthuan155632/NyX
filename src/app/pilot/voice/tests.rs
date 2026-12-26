@@ -5,7 +5,7 @@
 //! them, and with the rest what `app::voice` does.
 
 use super::*;
-use crate::app::pilot_tests::{M, Two, area, cell, text, wait};
+use crate::app::pilot_tests::{Two, cell, text, wait};
 use crate::pilot::destination::Job;
 use crate::pilot::{Agent, AgentKind, Dest, Mic, Next};
 use crate::voice::live::{Live, retyped};
@@ -73,7 +73,7 @@ impl Room {
     }
 
     fn here(&self) -> Here {
-        let pane = (self.front == Some('A') && self.draft_here().is_none()).then(|| self.two.panes[0].id);
+        let pane = (self.front == Some('A') && self.draft_here().is_none()).then(|| self.two.pane(0).id);
         Here { now: self.now, pane }
     }
 
@@ -82,7 +82,7 @@ impl Room {
         if here.is_some() {
             self.live = None;
         }
-        let (gone, focus) = (&self.gone, self.two.panes[0].id);
+        let (gone, focus) = (&self.gone, self.two.pane(0).id);
         let drafts = self.drafts.iter_mut().filter_map(|(key, pilot)| Some((*key, pilot.as_mut()?, (*key == 'A').then_some(focus))));
         let does = turn_in(drafts, here, &mut self.voice, self.mic.is_some(), |id| !gone.contains(&id), self.now);
         does.into_iter().for_each(|what| self.does(what));
@@ -115,9 +115,8 @@ impl Room {
         let what = match self.draft_here() {
             Some(key) => {
                 let id = self.voice.number();
-                let pane = &self.two.panes[0];
                 let pilot = self.drafts.iter_mut().find(|(k, _)| *k == key).and_then(|(_, p)| p.as_mut()).unwrap();
-                lock_in(pilot, pane, area(0), M, pos);
+                lock_in(pilot, self.two.on(), self.two.place(0), pos);
                 pilot.listen(id, Mode::Held)
             }
             None => self.voice.hold(),
@@ -189,7 +188,7 @@ impl Room {
                         Spoken::Clear => b"\x15".to_vec(),
                         Spoken::Nothing | Spoken::Off => Vec::new(),
                     };
-                    self.two.by_id(pane).write(bytes);
+                    self.two.panes[&pane].write(bytes);
                 }
                 (Outcome::Say(says), _) => self.says.push(says),
                 _ => {}
@@ -202,7 +201,7 @@ impl Room {
 
     fn retype(&mut self, to: &str) {
         if let Some(live) = &mut self.live {
-            self.two.by_id(live.pane).write(retyped(&live.typed, to));
+            self.two.panes[&live.pane].write(retyped(&live.typed, to));
             live.typed = to.into();
         }
     }
@@ -293,9 +292,9 @@ fn what_is_pointed_at_is_locked_as_voice_starts_in_pilot() {
     assert_eq!(labels(&mut room), a);
     // Also when that is B alone.
     let (two, pilot) = (&room.two, room.drafts[0].1.as_mut().unwrap());
-    pick_in(pilot, &two.panes[1], M, cell(1, 2, 1));
+    sources::pick(pilot, two.on(), two.place(1), cell(1, 2, 1));
     pilot.remove(Slot::A);
-    assert_eq!(lock_in(pilot, &two.panes[0], area(0), M, cell(0, 2, 0)), None);
+    assert_eq!(lock_in(pilot, two.on(), two.place(0), cell(0, 2, 0)), None);
     assert_eq!(labels(&mut room), [(Slot::B, "ready".to_string())]);
     assert_eq!(room.draft('A'), "Why does this fail?");
     assert_eq!(room.told(), ["", ""]);
@@ -307,7 +306,7 @@ fn voice_that_is_on_hands_free_goes_over_to_pilot() {
     let old = room.toggle().unwrap();
     room.hear(old, Event::Listening);
     room.partial(old, "git sta");
-    wait(|| !text(&room.two.panes[0]).is_empty());
+    wait(|| !text(&room.two.pane(0)).is_empty());
     room.toggle_pilot('A');
     // It is on for the draft now, and the pane keeps what it was typed.
     let new = room.mic.expect("it still listens");
@@ -421,12 +420,12 @@ fn a_pane_that_closes_under_pilot_ends_what_is_being_said() {
         let mut room = Room::open(&format!("pane-{n}"));
         let (two, pilot) = (&room.two, room.drafts[0].1.as_mut().unwrap());
         // It points at the second pane, and the first one has the focus.
-        pick_in(pilot, &two.panes[1], M, cell(1, 2, 0));
+        sources::pick(pilot, two.on(), two.place(1), cell(1, 2, 0));
         let id = room.toggle().unwrap();
         room.partial(id, "why");
         room.sync();
         assert_eq!(room.mic, Some(id));
-        room.gone.push(room.two.panes[n].id);
+        room.gone.push(room.two.pane(n).id);
         room.sync();
         assert_eq!((room.mic, room.log.last()), (None, Some(&(id, "finishes"))));
         room.done(id, "Why?");
