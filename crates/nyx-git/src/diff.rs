@@ -679,7 +679,8 @@ impl Repo {
         Ok(diff)
     }
 
-    fn untracked_diff(&self, path: &Path, limits: DiffLimits) -> Result<Diff> {
+    /// The diff of a file git does not track: every line added.
+    pub(crate) fn untracked_diff(&self, path: &Path, limits: DiffLimits) -> Result<Diff> {
         use std::os::unix::fs::PermissionsExt;
         let full = self.root().join(path);
         let meta = std::fs::symlink_metadata(&full).map_err(|e| crate::Error::Other(format!("Could not read {}: {e}", path.display())))?;

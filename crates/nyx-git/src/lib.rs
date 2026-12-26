@@ -30,6 +30,7 @@
 //! the GitHub CLI (`gh`) the user is signed in with.
 
 mod branch;
+mod compare;
 mod diff;
 mod error;
 pub mod github;

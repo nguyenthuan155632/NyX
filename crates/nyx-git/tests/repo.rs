@@ -918,3 +918,90 @@ fn push_targets_and_local_upstreams() {
     assert!(repo.remote_only_commits("unseen").unwrap().is_empty());
     assert!(matches!(repo.push_branch("unseen", PushMode::ForceWithLease), Err(Error::Rejected(_))));
 }
+
+/// What `diff` says of each file: its status letter, path and line counts.
+fn summary(diff: &nyx_git::Diff) -> Vec<(char, String, u32, u32)> {
+    diff.files.iter().map(|f| (f.status.letter(), f.path().unwrap().display().to_string(), f.added, f.removed)).collect()
+}
+
+#[test]
+fn a_branch_is_compared_with_where_it_left_its_base() {
+    if apart() {
+        return;
+    }
+    let t = Temp::new("compare-branch");
+    let (work, repo) = repo_with_commit(&t, "work");
+    let left = git(&work, &["rev-parse", "HEAD"]);
+    git(&work, &["switch", "-q", "-c", "feat"]);
+    git(&work, &["mv", "a.txt", "b.txt"]);
+    let head = commit_file(&work, "src/new.txt", "x\ny\n", "Feat", T0 + 10);
+    git(&work, &["switch", "-q", "main"]);
+    let main = commit_file(&work, "main.txt", "m\n", "Main goes on", T0 + 20);
+    git(&work, &["switch", "-q", "feat"]);
+
+    assert_eq!((repo.head_branch().unwrap().as_deref(), repo.head_commit().unwrap()), (Some("feat"), Some(head.clone())));
+    let base = repo.merge_base("main", "HEAD").unwrap();
+    assert_eq!(base.as_ref(), Some(&left));
+    let diff = repo.range_diff(&left, &head, DiffLimits::default()).unwrap();
+    // The rename is one, and what main did since is not in it.
+    assert_eq!(summary(&diff), [('R', "b.txt".into(), 0, 0), ('A', "src/new.txt".into(), 2, 0)]);
+    assert!(!diff.truncated);
+
+    let at = |rev: &str, path: &str| repo.file_at(rev, &p(path), 100).unwrap().map(|b| String::from_utf8(b).unwrap());
+    assert_eq!(at(&head, "src/new.txt").as_deref(), Some("x\ny\n"));
+    assert_eq!(at(&left, "a.txt").as_deref(), Some("one\ntwo\nthree\n"));
+    assert_eq!((at(&left, "src/new.txt"), at(&head, "a.txt")), (None, None));
+    assert_eq!(at(&head, "src"), None, "a folder is no file");
+    assert_eq!(at(&head, "src/*"), None, "a path is no pattern");
+    assert!(repo.file_at(&head, &p("b.txt"), 5).unwrap_err().to_string().contains("b.txt has more than"));
+
+    // Histories with nothing in common, and what is not a revision.
+    git(&work, &["switch", "-q", "--orphan", "other"]);
+    commit_file(&work, "o.txt", "o\n", "Other", T0 + 30);
+    assert_eq!(repo.merge_base(&main, "other").unwrap(), None);
+    assert!(repo.merge_base("nowhere", "other").is_err());
+    assert!(matches!(repo.range_diff("--output=x", &head, DiffLimits::default()), Err(Error::InvalidName(_))));
+}
+
+#[test]
+fn the_working_tree_is_compared_with_head_as_a_whole() {
+    if apart() {
+        return;
+    }
+    let t = Temp::new("compare-working");
+    let (work, repo) = repo_with_commit(&t, "work");
+    commit_file(&work, "gone.txt", "g\n", "Second", T0 + 10);
+    write(&work, ".gitignore", "ignored\n");
+    git(&work, &["add", ".gitignore"]);
+    // Staged, then changed again: one diff of both.
+    write(&work, "a.txt", "one\n2\nthree\n");
+    git(&work, &["add", "a.txt"]);
+    write(&work, "a.txt", "one\n2\nthree\nfour\n");
+    std::fs::remove_file(work.join("gone.txt")).unwrap();
+    write(&work, "ignored", "no\n");
+    write(&work, "new dir/n.txt", "n1\nn2\n");
+    let diff = repo.working_diff(DiffLimits::default()).unwrap();
+    assert_eq!(summary(&diff), [('A', ".gitignore".into(), 1, 0), ('M', "a.txt".into(), 2, 1), ('D', "gone.txt".into(), 0, 1), ('A', "new dir/n.txt".into(), 2, 0)]);
+    // The limit counts over the untracked files too.
+    let cut = repo.working_diff(DiffLimits { max_lines: 8, ..DiffLimits::default() }).unwrap();
+    assert!(cut.truncated);
+
+    let read = |path: &str| repo.working_file(&p(path), 100).unwrap();
+    assert_eq!(read("new dir/n.txt").as_deref(), Some(&b"n1\nn2\n"[..]));
+    assert_eq!((read("gone.txt"), read("new dir")), (None, None));
+    std::fs::write(t.path("outside"), "secret").unwrap();
+    std::os::unix::fs::symlink(t.path("outside"), work.join("link")).unwrap();
+    assert_eq!((read("link"), read("../outside"), read(t.path("outside").to_str().unwrap())), (None, None, None));
+    assert!(repo.working_file(&p("new dir/n.txt"), 3).is_err());
+
+    // Before the first commit everything is added.
+    let empty = t.path("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    git(&empty, &["init", "-q"]);
+    let repo = Repo::open(&empty).unwrap();
+    assert_eq!(repo.head_commit().unwrap(), None);
+    write(&empty, "s.txt", "s\n");
+    git(&empty, &["add", "s.txt"]);
+    write(&empty, "u.txt", "u\n");
+    assert_eq!(summary(&repo.working_diff(DiffLimits::default()).unwrap()), [('A', "s.txt".into(), 1, 0), ('A', "u.txt".into(), 1, 0)]);
+}
