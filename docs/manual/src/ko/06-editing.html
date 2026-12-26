@@ -1,0 +1,77 @@
+<section class="chapter">
+<h1>파일 편집과 미리보기</h1>
+<p class="lede">NyX는 텍스트를 자체 편집기로 열고, 문서와 표, 이미지는 본래 보여야 할 모습으로 보여 줍니다. 이 장에서는 편집기와 미리보기가 파일을 어떻게 안전하게 다루는지 설명합니다.</p>
+
+<div class="glance"><p class="glance-title">이 장의 내용</p>
+<ul><li>어떤 편집기인가</li><li>저장과 실행 취소, 긴 줄 처리</li><li>다른 프로그램이 파일을 바꾸면 일어나는 일</li><li>미리보기, 그리고 미리보기가 할 수 없는 일</li></ul></div>
+
+<h2>패널 안의 편집기</h2>
+<p>편집기를 직접 실행할 일은 거의 없습니다. 파일 찾기나 사이드바에서 파일을 고르거나 터미널에서 파일 이름을 클릭하면 별도의 탭에서 파일이 열립니다. 셸에서 <code>nyx edit</code> 뒤에 파일 이름을 입력해도 됩니다. 이때는 편집기가 바로 그 패널에서 열리고, 닫으면 셸로 돌아옵니다. 없는 파일이라면 처음 저장할 때 만들어집니다.</p>
+<p>터미널 편집기를 써 본 적이 있다면 명령부터 익혀야 한다고 생각할지도 모릅니다. 이 편집기에는 따로 익힐 것이 없습니다.</p>
+
+<blockquote><p>텍스트 편집기(TextEdit)처럼 평범한 편집기입니다. 모드가 없고, Mac에서 늘 쓰던 키가 통하며, 많이 쓰는 언어의 구문 강조를 지원합니다.</p><footer>NyX 문서, <cite>Editor</cite></footer></blockquote>
+
+<p>쓰고 싶은 곳을 클릭하고 바로 입력하면 됩니다. <kbd>⌘</kbd><kbd>S</kbd>는 저장, <kbd>⌘</kbd><kbd>Z</kbd>는 실행 취소, <kbd>⌘</kbd><kbd>F</kbd>는 파일 안에서 찾기, <kbd>⌘</kbd><kbd>W</kbd>는 닫기입니다. <span class="term">구문 강조</span>란 프로그래밍 언어의 단어를 예약어, 숫자, 주석 같은 종류에 따라 다른 색으로 보여 주는 것입니다. 파일의 내용은 바뀌지 않습니다.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/editor.png" alt="">
+<span class="pin" style="left:76.6%;top:9.8%">1</span><span class="pin" style="left:17%;top:49%">2</span><span class="pin" style="left:84%;top:16%">3</span><span class="pin" style="left:85%;top:52%">4</span><span class="pin" style="left:54%;top:75.5%">5</span></div>
+<ol class="legend">
+<li><b>파일 탭.</b> 터미널 두 개의 오른쪽에 파일 세 개가 열려 있습니다.</li>
+<li><b>사이드바.</b> 프로젝트의 파일입니다. 노란색은 바뀐 파일, 초록색은 새 파일입니다.</li>
+<li><b>맨 윗줄.</b> 파일 이름과 폴더, 언어입니다.</li>
+<li><b>텍스트.</b> 왼쪽에 줄 번호가 있습니다.</li>
+<li><b>맨 아랫줄.</b> 커서 위치, 파일의 기록 형식, 그리고 “Saved”(저장됨) 같은 메시지가 나옵니다.</li>
+</ol>
+<figcaption>사이드바와 함께 편집기에 열린 소스 파일입니다. 편집기는 터미널과 같은 글꼴과 글래스 배경을 씁니다.</figcaption></figure>
+
+<h2>저장, 실행 취소, 긴 줄</h2>
+<p>저장하지 않은 변경 사항이 있는 동안에는 편집기의 맨 윗줄과 탭에 점이 나타납니다. 실행 취소는 한 단계씩 되돌아가며, 한 번에 이어서 입력한 내용이 한 단계입니다. 저장하지 않은 변경 사항이 있는 파일을 닫으면 편집기가 저장할지, 버릴지, 계속 작업할지 묻습니다.</p>
+<p>파일이 가장 위험한 순간은 저장할 때입니다. 프로그램이 파일을 덮어쓰다가 중간에 멈추면 파일이 반만 남습니다. NyX는 다른 방법을 씁니다.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>확인하기</b>그사이 다른 프로그램이 파일을 바꿨나요? 그렇다면 편집기가 먼저 묻습니다.</li>
+<li><span class="step">2</span><b>옆에 쓰기</b>새 텍스트를 기존 파일 옆의 새 파일에 씁니다.</li>
+<li><span class="step">3</span><b>바꾸기</b>다 쓰고 나면 새 파일이 기존 파일의 자리와 이름을 이어받습니다.</li>
+</ol></div>
+<figcaption>파일이 저장되는 과정입니다. 마지막 단계까지 기존 파일은 그대로이므로, 도중에 문제가 생겨도 반쪽짜리 파일이 남지 않습니다. 다른 사용자가 소유한 파일 등 일부 파일은 그 자리에 바로 씁니다.</figcaption></figure>
+
+<p>편집기는 사용자가 바꾸지 않은 것도 건드리지 않습니다. Mac과 Windows가 서로 다르게 쓰는 줄 끝 표시는 원래대로 유지되고, 파일의 권한과 Finder 태그도 그대로입니다. 새 줄의 들여쓰기는 그 파일이 이미 쓰고 있는 방식을 따릅니다.</p>
+<p>긴 줄은 내용에 따라 다르게 보여 줍니다. 편지나 메모, Markdown 문서에서는 너무 긴 줄을 단어 사이에서 나누어 다음 줄로 넘깁니다. 코드에서는 줄의 모양에 의미가 있으므로 나누지 않고, 커서를 따라 화면이 옆으로 움직입니다. <kbd>⌥</kbd><kbd>Z</kbd>를 누르면 지금 파일의 표시 방식을 바꿀 수 있습니다.</p>
+
+<h2>다른 프로그램이 파일을 바꿀 때</h2>
+<p>파일에 쓰는 것은 이 편집기만이 아닙니다. 코딩 에이전트가 파일을 고치고, 다른 브랜치로 옮기면 Git이 파일을 바꾸고, 포매터가 코드를 정돈합니다. NyX는 열려 있는 파일을 1초에 한 번쯤 확인합니다. 그다음에 하는 일은 사용자가 무엇을 했는지에 달려 있습니다.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">바꾼 내용이 없을 때</p><p>새 버전을 바로 읽어 들이고, 커서는 제자리에 있습니다. 맨 아랫줄에 “Reloaded”(다시 읽음)가 나옵니다. 실행 취소를 하면 이전 내용이 돌아옵니다.</p></div>
+<div class="card amber"><p class="card-title">저장하지 않은 내용이 있을 때</p><p>그 내용을 그대로 둡니다. 맨 아랫줄에 “File changed on disk”(디스크의 파일이 바뀜)가 나옵니다. 저장할 때 파일을 덮어쓸지, 다시 읽을지 선택합니다.</p></div>
+<div class="card grey"><p class="card-title">파일이 삭제되었을 때</p><p>텍스트는 열린 채로 남고 저장하지 않은 것으로 표시됩니다. 저장하면 파일이 다시 생깁니다.</p></div>
+</div>
+
+<p>그래서 에이전트가 작업 중인 파일을 열어 두고 텍스트가 바뀌는 모습을 지켜볼 수 있습니다. 직접 무언가를 입력하면 NyX는 더 이상 텍스트를 바꾸지 않으며, 어느 한쪽 버전을 택하기 전에 먼저 묻습니다.</p>
+
+<aside class="note"><p class="callout-title">참고</p><p>NyX에 오류가 생기는 등의 이유로 저장하지 않은 변경 사항이 있는 채로 편집기가 끝나면, 편집기는 그 내용을 파일 옆의 복구 사본에 씁니다. 사본의 이름은 <code>.nyx-recover</code>로 끝납니다. 다음에 그 파일을 열면 맨 아랫줄이 사본의 위치를 알려 줍니다. 필요한 내용을 옮긴 다음 사본은 직접 지우세요. 편집기를 강제로 종료한 경우에만 사본을 남길 시간이 없습니다.</p></aside>
+
+<h2>미리보기</h2>
+<p>쓸 때의 모습과 읽을 때의 모습이 다른 파일이 있습니다. Markdown 파일은 작은 기호로 가득하고, CSV로 저장한 표는 쉼표투성이입니다. <span class="term">미리보기</span>는 같은 파일을 같은 패널에서 독자가 볼 모습으로 보여 줍니다. NyX는 Markdown 문서, CSV 표, HTML 웹 페이지, 이미지를 미리 볼 수 있습니다.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/preview-markdown.png" alt=""></div><div><img src="screenshots/preview-csv.png" alt=""></div></div><figcaption>제목과 표가 있는 Markdown 문서, 그리고 줄 번호가 붙은 CSV 파일입니다. 긴 표에서는 행을 스크롤해도 머리글이 계속 보입니다. 오른쪽 위의 <span class="ui">Source</span> 칩을 클릭하면 텍스트로 돌아갑니다.</figcaption></figure>
+
+<p>Markdown, HTML, CSV 파일은 먼저 편집기에서 열립니다. <kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd>를 누르거나 패널 오른쪽 위의 <span class="ui">Preview</span> 칩을 클릭하면 미리보기로 바뀌고, 같은 키를 다시 누르면 편집기로 돌아옵니다. 이미지에는 편집할 텍스트가 없으므로 처음부터 미리보기로 열립니다. 이때 실제 크기보다 크게 보여 주지 않으며, 이름과 크기가 아래에 나옵니다. 쓰는 일보다 읽는 일이 많다면 다른 종류의 파일도 미리보기로 열리도록 설정할 수 있습니다.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/preview-html.png" alt=""></div><div><img src="screenshots/preview-image.png" alt=""></div></div><figcaption>브라우저에서 보는 것과 같은 모습의 HTML 보고서, 그리고 패널 크기에 맞춘 이미지입니다. 이미지를 클릭하면 맞춘 크기와 실제 크기가 번갈아 나옵니다.</figcaption></figure>
+
+<p>미리보기는 파일을 따라갑니다. 사용자나 에이전트가 파일을 저장하면 1초 안에 새 내용이 나타나고, 스크롤해 둔 위치는 그대로입니다. 미리보기가 보이는 동안 키 입력은 미리보기로 들어갑니다. 스크롤하고, 확대하고, 내용을 복사할 수 있지만 실수로 파일을 바꾸는 일은 없습니다.</p>
+
+<h2>미리보기가 할 수 있는 일</h2>
+<p>파일은 여러 곳에서 옵니다. 동료가 보낸 파일도 있고, 내려받은 파일도 있고, 시험 삼아 받아 본 프로젝트도 있습니다. 웹 페이지처럼 표시되는 문서는 웹 페이지처럼 행동하려 들 수 있고, 열리는 순간 외부에 연결을 시도할 수도 있습니다. NyX는 이를 허용하지 않습니다.</p>
+
+<blockquote class="principle"><p>이 Mac에 있는 파일만 읽으며, 그중에서도 해당 파일이 있는 폴더와 그 하위 폴더의 파일만 읽습니다.</p><footer>NyX 문서, <cite>Preview</cite></footer></blockquote>
+
+<p>인터넷에서는 아무것도 불러오지 않습니다. 문서가 가리키는 이미지도 마찬가지입니다. README의 이미지가 미리보기에 나오지 않는다면, 이미지가 폴더가 아니라 서버에 있기 때문입니다. Markdown, CSV, 이미지의 미리보기는 어떤 프로그램도 실행하지 않습니다. HTML 파일은 스크립트가 없으면 빈 화면이 되는 보고서가 많기 때문에 파일에 든 스크립트를 실행합니다. 하지만 그 스크립트는 갇혀 있어서 창을 열거나 다운로드를 시작할 수 없고, 카메라, 마이크, 위치를 요청할 수도 없습니다.</p>
+<p>직접 클릭한 링크는 열립니다. 웹 주소는 브라우저에서 열리고, Markdown 문서에서 같은 폴더의 다른 파일로 가는 링크는 그 파일을 NyX에서 엽니다. 클릭하지 않았는데 페이지가 스스로 링크를 따라가려고 하면 아무 데도 가지 못합니다.</p>
+
+<aside class="privacy"><p class="callout-title">개인정보</p><p>미리보기를 열어도 그 사실은 아무에게도 알려지지 않습니다. 믿을 수 있는 HTML 파일이고 인터넷에서 이미지와 스크립트를 불러오게 하고 싶다면, 설정에 한 줄을 써서 HTML 파일에 한해 허용할 수 있습니다. <a class="xref" href="#ch15">15장</a></p></aside>
+
+<p class="sources"><b>출처</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/preview.md"><code>docs/preview.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
+</section>

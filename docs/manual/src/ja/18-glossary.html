@@ -1,0 +1,67 @@
+<section class="chapter">
+<h1>用語集</h1>
+<p class="lede">このガイドで独自の意味を持つ言葉を、英語表記のアルファベット順に説明します。</p>
+
+<p>一般的な言葉でも、NyX では決まった意味で使うものがあります。「セッション」や「プロンプト」のように、複数の意味を持つ言葉もあります。その場合は、見分け方も説明します。詳しい説明がほかの章にある言葉には、末尾にその章の番号を付けています。</p>
+
+<h2>A〜F</h2>
+<dl class="glossary">
+<dt>バッチ（Batch）</dt><dd>エージェントがひとつのコマンドで送る、Web ページでの一連の操作です。順番に実行され、それぞれに、単独で送った操作と同じ規則が適用されます。</dd>
+<dt>チップ（Chip）</dt><dd>タイトルバーの <span class="ui">Pilot</span> のような、文字の付いた小さなボタンです。機能を開くためのもので、その機能が表示されているあいだは点灯します。</dd>
+<dt>Chrome のページ（Chrome page）</dt><dd>WebKit の代わりに、Google Chrome、Chromium、Edge のいずれかを使って表示する Web ページです。エージェントの操作を止める確認は、一切表示されません。<a class="xref" href="#ch09">第 9 章</a></dd>
+<dt>コーディングエージェント（Coding agent）</dt><dd>Claude Code や Codex のように、ターミナルの中で動き、ふつうの言葉で依頼を受けて、コードに取り組むプログラムです。NyX には含まれておらず、お使いのものと組み合わせて使います。</dd>
+<dt>設定ファイル（Config file）</dt><dd>変更した設定が入っているテキストファイル <code>~/.config/nyx/config.toml</code> です。<a class="xref" href="#ch15">第 15 章</a></dd>
+<dt>操作（Driving）</dt><dd>Web ページを動かす側になることです。操作するのは、あなたかエージェントのどちらか一方です。どちらであるかはペインの枠の色でわかります。あなたならミント色、エージェントなら紫、エージェントがあなたの返事を待っているときはオレンジ色です。</dd>
+<dt>ファインダー（Finder）</dt><dd>ファイル名の一部からファイルを探したり、ファイルの中の文字を探したりするために、ペインの上に開く一覧です。NyX の機能で、macOS の Finder とは別のものです。<a class="xref" href="#ch05">第 5 章</a></dd>
+<dt>指摘（Finding）</dt><dd>コーディングエージェントがコードのレビューで気づいた、ひとつの問題です。対象の行と結び付いていて、問題の深刻さと、エージェントの確信の度合いを示します。<a class="xref" href="#ch08">第 8 章</a></dd>
+<dt>フロー（Flow）</dt><dd>名前を付けて保存した、Web ページでの一連の操作です。ひとつのコマンドで、もう一度実行できます。</dd>
+<dt>フォーカス（Focus）</dt><dd>フォーカスのあるペインが、キー入力を受け取ります。入力した文字は、そのペインに入ります。ペインをクリックすると、フォーカスが移ります。</dd>
+</dl>
+
+<h2>G〜P</h2>
+<dl class="glossary">
+<dt>ゲージ（Gauge）</dt><dd>利用上限の使用率など、パーセントの値を示すステータスバーの小さな目盛りです。75% からオレンジ色になります。</dd>
+<dt>Git パネル（Git panel）</dt><dd>ウインドウの右側に開くパネルです。作業中のペインのリポジトリについて、変更されたファイル、コミット、ブランチ、プルリクエスト、レビューを表示します。<a class="xref" href="#ch07">第 7 章</a></dd>
+<dt>ガラス背景（Glass）</dt><dd>後ろが透けて見える、ウインドウの背景です。Fill は背景の濃さ、Blur は後ろに見えるもののぼかし具合を表します。</dd>
+<dt>戻す（Hand back）</dt><dd>引き継いだ Web ページの操作を、エージェントに戻すことです。あなたが変更した入力欄が、エージェントに伝えられます。</dd>
+<dt>ハンズフリー（Hands-free）</dt><dd>キーを押し続けなくてもオンのままになる、音声入力の方法です。間を置くと、話のひと区切りになります。<a class="xref" href="#ch13">第 13 章</a></dd>
+<dt>ペイン（Pane）</dt><dd>タブの中の区画で、ターミナル、ファイル、Web ページのいずれかが入ります。分割するまでは、ひとつのタブにひとつだけです。<a class="xref" href="#ch03">第 3 章</a></dd>
+<dt>Pilot</dt><dd>ペインの中のものを指し示し、頼みたいことを書くか話すかして、両方をコーディングエージェントのプロンプトに入れる機能です。<a class="xref" href="#ch12">第 12 章</a></dd>
+<dt>プレビュー（Preview）</dt><dd>ファイルを本来の見た目で表示したものです。Markdown ファイルはページとして、CSV ファイルは表として、画像は画像として表示されます。<a class="xref" href="#ch06">第 6 章</a></dd>
+<dt>プライベートタブ（Private tab）</dt><dd>NyX が何も記録しない Web ページです。ログインは、最後のプライベートタブを閉じると消えます。</dd>
+<dt>プロンプト（Prompt）</dt><dd>シェルやコーディングエージェントが、入力を待っている場所です。許可するかどうかを選ぶボタンとともに NyX が表示する問いかけも、英語では prompt と呼びますが、このガイドでは「確認」としています。</dd>
+<dt>プルリクエスト（Pull request）</dt><dd>あるブランチを別のブランチにマージするように、GitHub 上で提案することです。話し合いやレビューの場所も用意されます。</dd>
+</dl>
+
+<h2>R〜S</h2>
+<dl class="glossary">
+<dt>参照名（Reference）</dt><dd>ボタンを表す <code>e14</code> のような、Web ページの中のひとつのものに付く短い名前です。エージェントは、これを使って何をクリックするかを示します。Pilot が付ける参照名は、指し示すためだけに使われます。<a class="xref" href="#ch10">第 10 章</a></dd>
+<dt>レビュアー（Reviewer）</dt><dd>レビューに指摘を加えるエージェントです。プルリクエストでは、変更を見るように依頼された人を指します。</dd>
+<dt>ラン（Run）</dt><dd>ターミナルがスウォームとしてまとめて開始した、一群のブラウザテストです。名前、タブ、同時に行う作業の上限を持ちます。</dd>
+<dt>スクロールバック（Scrollback）</dt><dd>ターミナルの上に流れて見えなくなったあとも、保存されている行です。別の数を設定しなければ、10,000 行が保存されます。<a class="xref" href="#ch04">第 4 章</a></dd>
+<dt>セグメント（Segment）</dt><dd>エージェントのモデルや費用など、プログラムが内容を入れる、ステータスバーの一部分です。<a class="xref" href="#ch14">第 14 章</a></dd>
+<dt>セッション（Session）</dt><dd>タブについては、ターミナルの入ったタブのことです。アプリについては、NyX が保存するウインドウ、タブ、分割のことです。スウォームについては、専用のページを持つひとつの作業のことです。</dd>
+<dt>セッションの復元（Session restore）</dt><dd>NyX の起動時に、ウインドウ、タブ、分割、フォルダを元に戻す機能です。各ターミナルでは、新しいシェルが始まります。</dd>
+<dt>シールド（Shield）</dt><dd>アドレス欄にあるボタンです。そのサイトで広告をブロックしているかどうかを示し、クリックするとオンとオフが切り替わります。</dd>
+<dt>サイドバー（Sidebar）</dt><dd>ウインドウの左側に表示される、プロジェクトのファイルの一覧です。<a class="xref" href="#ch05">第 5 章</a></dd>
+<dt>スキル（Skill）</dt><dd>NyX のコマンドの使い方など、コーディングエージェントに何かを教えるための手順を書いたフォルダです。</dd>
+<dt>分割（Split）</dt><dd>ペインを、左右または上下の 2 つに分けることです。分けた結果を指すこともあります。</dd>
+<dt>音声コマンド（Spoken command）</dt><dd>単独で言うと操作として働く、いくつかの言葉です。たとえば「send」と言うと、Return キーが押されます。長い文の中では、ほかの言葉と同じように入力されます。</dd>
+<dt>古い指摘（Stale）</dt><dd>レビューのあとで、対象の行の内容が変わった指摘です。間違った行に目印を付けないように、NyX はどの行にも目印を付けません。</dd>
+<dt>ステータスバー（Status bar）</dt><dd>ウインドウの下端のバーです。作業中のペインについて、ブランチ、プログラム、直前のコマンドの結果などを示します。<a class="xref" href="#ch14">第 14 章</a></dd>
+<dt>スウォーム（Swarm）</dt><dd>ひとつのターミナルから同時に操作される、複数の Web ページです。それぞれを専用のヘルパーが操作します。<a class="xref" href="#ch11">第 11 章</a></dd>
+</dl>
+
+<h2>T〜Z</h2>
+<dl class="glossary">
+<dt>タブグループ（Tab group）</dt><dd>タイトルバーでタブを分けておく、3 つのまとまりのひとつです。ターミナルのセッション、ファイル、Web ページに分かれます。</dd>
+<dt>引き継ぐ（Take over）</dt><dd>エージェントが操作している Web ページの操作を、自分に移すことです。エージェントはただちに止まり、操作を戻すまで何もできません。</dd>
+<dt>ターゲット（Target）</dt><dd>Pilot で指し示したものです。最初のものを A、2 番目のものを B と呼びます。</dd>
+<dt>アップストリーム（Upstream）</dt><dd>手元のブランチと比べる相手となる、リモートのブランチです。Git パネルは、手元のブランチがコミットいくつ分進んでいるか、または遅れているかを示します。</dd>
+<dt>WebKit</dt><dd>Web ページを表示する macOS の機能で、Safari のエンジンでもあります。Chrome を選ばないかぎり、NyX は Web ページの表示に WebKit を使います。</dd>
+<dt>ワーカー（Worker）</dt><dd><span class="ui">Swarm</span> チップの一覧に表示される、スウォームのひとつのセッションです。いま何をしているかも表示されます。</dd>
+<dt>ワーキングツリー（Working tree）</dt><dd>ディスク上にある、いまの状態のリポジトリのファイルです。まだコミットしていない変更も含みます。</dd>
+</dl>
+
+<p class="sources"><b>出典</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<code>skills/README.md</code></p>
+</section>

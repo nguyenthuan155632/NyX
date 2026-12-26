@@ -1,0 +1,84 @@
+<section class="chapter">
+<h1>Pilot</h1>
+<p class="lede">Point at something on the screen, say what you want to know or have done about it, and give both to your coding agent. This chapter explains what is taken when you point, what you see before it goes, and how the agent can point back.</p>
+
+<div class="glance"><p class="glance-title">In this chapter</p>
+<ul><li>Pointing at one thing, or at two</li><li>Reading everything that is shared before it goes</li><li>Which agent gets it, and why you send it yourself</li><li>How the agent answers with a mark on the screen</li></ul></div>
+
+<h2>The idea</h2>
+<p>To a person beside you, you would point: “this line here, why does it fail?” To a coding agent in a terminal you have to copy the text, say where it came from, and describe the rest in words. Pilot does that part for you.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>You point</b>A click picks a thing and gives it a letter.</li>
+<li><span class="step">2</span><b>You ask</b>Type your request in the strip, or say it.</li>
+<li><span class="step">3</span><b>You check</b>NyX shows the whole text that would go.</li>
+<li><span class="step">4</span><b>You send</b>It lands in the agent’s prompt. You press Return there.</li>
+</ol></div>
+<figcaption>The path of a request. Nothing leaves Pilot before the third step, and the agent does not begin before the fourth.</figcaption></figure>
+
+<p>Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>, or click <span class="ui">Pilot</span> in the title bar. A strip takes the place of the status bar. From now on a click in a pane picks what is under the pointer, and does nothing else. You can point at a button on a web page, and it is not pressed.</p>
+
+<h2>Pointing at A and B</h2>
+<p>The first thing you click is called <b>A</b>, the second <b>B</b>. Each gets an outline where it is and a chip in the strip with its letter. The letters are there for your sentence. You can write “Make A look like B”, and the agent knows exactly which is which. One target is often enough, and you can also send words without any.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/pilot.png" alt="">
+<span class="pin" style="left:38.6%;top:18.4%">1</span><span class="pin" style="left:29.6%;top:28.7%">2</span><span class="pin" style="left:24.5%;top:84%">3</span><span class="pin" style="left:55.7%;top:84%">4</span><span class="pin" style="left:79.3%;top:84%">5</span><span class="pin" style="left:88.5%;top:84%">6</span></div>
+<ol class="legend"><li><b>Target A.</b> Seven lines of the terminal.</li><li><b>Target B.</b> One of those lines, on its own.</li><li><b>Chips.</b> What each target is called. Click one to read or change its text.</li><li><b>Your request.</b> It names both letters.</li><li><b>The agent.</b> Where the request will go.</li><li><b>Insert.</b> Shows all of it before it goes.</li></ol>
+<figcaption>Pilot with two targets in a terminal. The strip at the bottom is the whole of Pilot: what you picked, what you ask, and who is asked.</figcaption></figure>
+
+<p>You can point at four kinds of things, and mix them. A may be an error in a terminal and B the line of code you suspect.</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">Terminal</p><p>The line you click, or the text you had selected.</p></div>
+<div class="card violet"><p class="card-title">Editor</p><p>The line or the selection in NyX’s editor, even if it is not saved.</p></div>
+<div class="card amber"><p class="card-title">Diff</p><p>A changed line in the Git panel, with the lines around it.</p></div>
+<div class="card grey"><p class="card-title">Web page</p><p>A button, a field, a paragraph: the element under the pointer.</p></div>
+</div>
+<p>What you picked is remembered as it was at that moment. Its outline follows it when the pane scrolls. If the thing itself disappears, because the line was edited or the page was loaded again, the chip says <span class="ui">gone</span>. You can still share its text, but NyX never puts something else in its place.</p>
+<p>A third kind of content can join the draft. When you ask for a repair in a review (see <a class="xref" href="#ch08">Chapter 8</a>), the request appears as a chip named <span class="ui">Fix</span>, before A and B.</p>
+<p>You can speak your request instead of typing it. While Pilot’s field has the keys, your words go into the draft and nowhere else; <a class="xref" href="#ch13">Chapter 13</a> explains voice.</p>
+
+<h2>What is shared</h2>
+<p>When you press Return, or click <span class="ui">Insert…</span>, NyX does not send anything. It shows you the text, whole, over the panes. The agent gets exactly this text and nothing beside it. For one line of a failed test it looks like this:</p>
+<pre>Why does this test fail?
+
+<span class="o">Target A · terminal · one_day_later: expected … got 32 Jan</span>
+&gt; one_day_later: expected 1 Feb, got 32 Jan
+<span class="c">To highlight A while explaining, run nyx pilot point p_4k9v0c2m7x1qhd3t "short label"</span></pre>
+<p>First comes your request. Then comes each target: its letter, the kind of place, what it is called, and its text. The last line tells the agent how to point back, which is explained below. When both targets are parts of a web page, their size, colours and spacing are added, so that the agent can tell how they differ.</p>
+<p>If the text has something that should not go, return to the draft and click the chip. You can cut or change what is shared, and after any change you see the whole text again.</p>
+<p>Some things are left out from the start. What you typed into a field of a web page is not shared, nor a password, nor anything of a private page except that you pointed at it. The text says so in that place, for example <code>[not shared: a password field]</code>. Text that a page has folded away, or that has no size, is left out too, and so are characters that show nothing. Long texts are cut, and the cut is marked.</p>
+<aside class="important"><p class="callout-title">Important</p><p>NyX cannot recognise every secret. A key printed in a log is only text to it. Read what is shown before you insert it.</p></aside>
+<aside class="privacy"><p class="callout-title">Privacy</p><p>Pointing sends nothing. Drafts, targets and marks are kept in memory only: they are not saved with your session and not written to a log, and they are gone when you close Pilot. No pictures are taken. Once you have sent a request, it belongs to the agent, which sends it where it sends all your prompts.</p></aside>
+
+<h2>Where it goes</h2>
+<p>NyX looks for Claude Code and Codex in the panes of all your windows. If only one is running, your request goes to that one. If you pointed at an agent’s own output, that agent is chosen. Otherwise NyX asks you. The strip shows the name, and a click on it chooses another.</p>
+<p>Insert the text, and it appears in the agent’s prompt as if you had pasted it. There it waits.</p>
+<blockquote class="principle"><p>NyX never presses Return there: you send it, in the agent’s own prompt, where you can still change it.</p><footer>NyX documentation, <cite>Pilot</cite></footer></blockquote>
+<p>Right before it inserts, NyX looks at that pane once more. If the agent has ended, or an editor is open there now, nothing is written, you are told why, and your draft is kept. This matters because a text meant for an agent could be read as commands by a shell.</p>
+<p>For any other program, use <span class="ui">Copy</span> and paste the text where you like. This is also the way to an agent inside tmux or on another machine, which NyX cannot find.</p>
+
+<h2>How the agent points back</h2>
+<p>An explanation is easier to follow when you see what it is about. Each target you share has a <span class="term">reference</span>, the code that begins with <code>p_</code>. With it the agent can put a mark on that target: an outline in its own colour, with its name and a few words.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">tests</span><span class="mock-grow"></span><span class="mock-chip on">Pilot</span></div>
+<div class="mock-body"><div class="mock-pane"><span class="lbl">Your terminal</span><span class="dim">running 2 tests<br>test one_day_later ... FAILED</span><br><br><span class="mock-chip on">one_day_later: expected 1 Feb, got 32 Jan</span><br><br><span class="dot amber"></span>Claude: “January has 31 days”<br><br><span class="dim">1 passed; 1 failed</span></div>
+<div class="mock-pane"><span class="lbl">Claude Code</span><span class="prompt">❯</span> Why does this test fail?<br><br><span class="dim">The test adds one day to 31 January, and the code only counts the day up. I have marked the line.</span></div></div>
+</div><figcaption>A schematic of an answer. The agent explains in its own pane and marks the line you asked about in yours.</figcaption></figure>
+
+<p>A reference is a narrow permission. The agent can place one short line of text on that one target, change it, and take it away. It cannot read anything with it, click, type, scroll, or open a file. The marks are only drawn, so your own clicks go through them. Nobody else can use the reference: NyX answers only a program that runs in the pane that got your request.</p>
+<p>References end when you close Pilot, when you begin another request, when the agent ends, or when the target is gone. In any case they end after 30 minutes. Whether an agent points back is up to the agent; NyX only tells it how.</p>
+
+<h2>A first request</h2>
+<div class="example"><p class="example-title">Try it</p>
+<ol class="steps">
+<li>Start <code>claude</code> or <code>codex</code> in one pane. In a second pane, run any command that prints an error.</li>
+<li>Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> and click the line with the error. It is now A.</li>
+<li>Type “Why does this fail?” and press Return. Read what is shown.</li>
+<li>Press Return again. The text is in the agent’s prompt.</li>
+<li>Click the agent’s pane and press Return there. Now it is sent.</li>
+</ol></div>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

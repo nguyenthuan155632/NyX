@@ -1,0 +1,74 @@
+<section class="chapter">
+<h1>Browser Swarm</h1>
+<p class="lede">一个智能体可以同时测试多个网页。本章说明 NyX 如何让它们互不干扰、轮流进行，并让你看到每一个正在做什么。</p>
+
+<div class="glance"><p class="glance-title">本章内容</p>
+<ul><li>一轮测试、会话和助手</li><li>为什么两个网页可以用两个人的身份登录</li><li>排队、观察和介入</li><li>测试之后会保留什么，能节省多少，又要付出什么</li></ul></div>
+
+<h2>每项测试一个网页</h2>
+<p>在<a class="xref" href="#ch10">第 10 章</a> 中，一个智能体操控一个网页，做一项任务时这就够了。如果你让它测试登录、搜索和付款，它只能一项接一项地做。有了 Browser Swarm（浏览器蜂群），这些测试就可以同时进行。</p>
+<p>分工是这样的。你的智能体负责制定计划。它开始<span class="term">一轮测试</span>（run），这轮测试有自己的名称和标签页；再为每项测试建立一个<span class="term">会话</span>。一个会话就是一项任务加一个网页。然后，智能体启动<span class="term">助手</span>，也就是它自己的智能体，又称子智能体，并把会话逐个分给它们。任何助手都不能在别的助手的网页中点按，因为每个助手只知道自己那个会话的秘密名称。</p>
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>计划</b>智能体说明要测试什么，以及最后必须成立的条件。</li>
+<li><span class="step">2</span><b>会话</b>每项测试有一个会话，每个会话有一个助手。</li>
+<li><span class="step">3</span><b>测试</b>助手操控各自的网页，有的同时进行，有的排队等候。</li>
+<li><span class="step">4</span><b>结果</b>NyX 记录预期结果和实际结果。</li>
+</ol></div>
+<figcaption>一轮测试的过程。计划和助手都由智能体负责，NyX 不会启动任何助手。NyX 为每个会话提供网页，在同时进行的数量过多时让一部分等待，并保存报告的结果。</figcaption></figure>
+
+<p>这些都不需要你输入。只要让智能体并行测试几件事，它就会从<a class="xref" href="#ch10">第 10 章</a> 介绍的技能中学到怎么做。网页会在你当前标签页的后面打开，键盘焦点保持不变。</p>
+
+<h2>互不混淆的登录</h2>
+<p>在普通浏览器中，两个标签页共用 Cookie，所以登录的是同一个人。会话之间则什么都不共用。每个会话开始时没有登录任何网站，也没有你的任何登录身份；它登录了什么，其他网页也看不到。所有这些都只保存在内存中，从不写入磁盘，会话关闭后就会消失。</p>
+<p>NyX 分隔的是浏览器里的内容，无法分隔网站服务器上的内容。两个会话如果以同一用户登录，在服务器上用的就是同一个购物车；某项测试删除了订单，对两个会话来说都是删除。因此，凡是会改动数据的测试，都需要使用各自的账户。</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">每个会话各自独有</p><p>网页、Cookie 和登录，以及网站存储在浏览器中的所有内容。</p></div>
+<div class="card violet"><p class="card-title">计划要求时可以共用</p><p>同一轮测试中，提出要求的会话可以共用一次登录，直到这轮测试关闭。</p></div>
+<div class="card amber"><p class="card-title">对所有会话都相同</p><p>网站服务器上的内容：账户、购物车、订单和设置。</p></div>
+</div>
+
+<figure class="shot"><img src="screenshots/swarm-inspect.png" alt=""><figcaption>同一轮测试的两个会话，并排显示在这轮测试的标签页中。请看每个网页的右上角：同一个商店，左边登录的是 Ada，右边登录的是 Grace。</figcaption></figure>
+
+<h2>轮流进行</h2>
+<p>一轮测试默认同时操控四个网页，智能体可以要求其他数量，但最多八个。八个也是 NyX 中所有测试合计的上限。其余会话排队等候，有网页空出来时，最先提出请求的先进行。一项测试也可以等待另一项：“登录”通过之后，“付款”才开始。如果“登录”失败，就不会尝试“付款”，而是把它标为受阻。</p>
+<p>任务无论以何种方式结束，都会立即腾出位置。每项任务也有时间限制，没有另外说明时为十分钟，所以卡住的助手不会永远占着位置。</p>
+<p>在你的标签页后面，网页照样运行，就像你正看着它们一样。在 WebKit 中，<a class="xref" href="#ch10">第 10 章</a> 介绍的询问依然有效：任何一个网页中的表单或密码都会等待你的答复，其他网页则继续进行。除非要求使用 Chrome，会话都在 WebKit 中运行。在 Chrome 中，什么都不会询问。</p>
+
+<h2>观察与介入</h2>
+<p>有一轮测试处于打开状态时，标题栏中会出现胶囊按钮 <span class="ui">Swarm</span>。它用颜色统计助手的数量：<span class="dot amber"></span>橙色表示在等你，<span class="dot mint"></span>薄荷绿表示正在运行，<span class="dot"></span>灰色表示在排队，<span class="dot red"></span>红色表示失败。点按它会打开列表。除此之外，列表不会自行打开。</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/swarm.png" alt="">
+<span class="pin" style="left:85.7%;top:9.5%">1</span><span class="pin" style="left:48%;top:9.5%">2</span><span class="pin" style="left:69%;top:22.2%">3</span><span class="pin" style="left:69%;top:36.3%">4</span><span class="pin" style="left:87.5%;top:43.2%">5</span></div>
+<ol class="legend"><li><b>Swarm 按钮。</b>两个正在运行，两个在等候。空间不足时，用一个小机器人图标代替名称。</li><li><b>这轮测试的标签页。</b>说明由谁操控，或是否需要你处理。</li><li><b>选中的一行。</b>助手最近的报告、使用的引擎、各项检查和用时。</li><li><b>排队中的任务。</b>它还没有网页，这一行会说明原因。</li><li><b>按钮。</b>作用于选中的一行，或它所属的那轮测试。</li></ol>
+<figcaption>浮现在终端之上的浏览器工作单元列表。同一轮中有四项测试，每次进行两项。</figcaption></figure>
+
+<p><span class="ui">Inspect</span>（查看）显示选中那一行的网页。画面是实时的，你观看时助手会继续工作。<span class="ui">Take over</span>（接管）只把那一个网页交给你。它的助手会收到等待的通知，点按 <span class="ui">Hand back</span>（交还）后再继续。<span class="ui">Pause queue</span>（暂停队列）让正在进行的网页做完，但不再开始新的，适合在你重新启动服务器时使用。</p>
+<p><span class="ui">Cancel task</span>（取消任务）结束一项测试。<span class="ui">Stop run</span>（停止这轮测试）结束全部测试：这轮测试的所有网页都会关闭，登录身份也随之消失。如果还有任务在进行，它会先问你。你已经接管的网页会保留下来，归你使用。</p>
+
+<aside class="important"><p class="callout-title">哪些事无法撤销</p><p>已经送达网页的点按或订单，你和智能体都无法收回。如果测试在操作中途被打断，结果中会写明是哪个操作，以及它是否已经发出。</p></aside>
+
+<blockquote class="principle"><p>NyX 从不自行重复发送命令。</p><footer>NyX 文档，<cite>Browser Swarm</cite></footer></blockquote>
+
+<h2>测试之后留下什么</h2>
+<p>测试是否成功，不由助手单方面决定。开始时，每项测试都会得到一份清单，列出最后必须成立的条件。助手要逐条报告预期是什么、实际发现了什么。只有每一条都有报告并且成立，测试才算通过。缺少任何一条，测试就是不完整的，而不完整绝不算通过。通过的测试，网页会立即关闭。失败的测试，每轮保留最近四个网页供你查看，直到这轮测试关闭。</p>
+<p>网页关闭后，仍可以在同一个终端中读取结果，直到 NyX 退出。智能体也可以把结果保存为文件。作为密码或令牌交给测试的值，在结果中会隐藏起来。助手截取的图片存放在只有你能读取的文件夹中，一周后会删除。</p>
+<p>失败并不意味着到此为止。智能体可以把结果交给 Git 面板，每一项未通过的检查都会成为一条<span class="term">发现项</span>：预期是什么，实际发现了什么，经过了哪些步骤，之后还可以补上可能引起问题的代码行。修复之后，同一项测试会在新的构建版本上再次运行。只有在那里通过了，发现项才算已验证。<a class="xref" href="#ch08">第 8 章</a> 介绍发现项以及它们的后续处理。</p>
+
+<h2>能节省多少，要付出什么</h2>
+<p>我们用十六项小测试测量了 NyX：测试对象是同一台 Mac 上的一个商店网站，由脚本执行，不使用任何模型，机器搭载 Apple M4 Pro。商店网站每次答复之前会等待 300 毫秒。</p>
+
+<table><thead><tr><th>同时进行的网页</th><th>WebKit 用时</th><th>WebKit 内存</th><th>Chrome 用时</th><th>Chrome 内存</th></tr></thead><tbody>
+<tr><td>1</td><td>41.6 秒</td><td>482 MB</td><td>41.3 秒</td><td>1313 MB</td></tr>
+<tr><td>4</td><td>11.3 秒</td><td>633 MB</td><td>12.3 秒</td><td>1812 MB</td></tr>
+<tr><td>8</td><td>7.7 秒</td><td>819 MB</td><td>8.9 秒</td><td>2405 MB</td></tr>
+</tbody></table>
+
+<p>无论同时进行多少个，每次得到的结果都相同。在 WebKit 中，限制来自测试本身：7.7 秒中，最长的一项就占了 4.5 秒。Chrome 则受自身限制，因为所有网页的窗口、按键和鼠标都由一个进程处理。同时进行八个比四个快，但提升有限，占用的内存也更多，所以默认数量是四个。</p>
+<p>使用真正的助手时，大部分时间花在模型的阅读和判断上。其中八项测试交给 Claude Code，每次一个助手时用了 319 秒，每次四个助手时用了 97 秒。两种情况各只运行了一次，而且第二次助手本身也更快。如果两次中助手的速度相同，大约能快一倍。费用几乎一样，分别为 0.39 美元和 0.37 美元。</p>
+
+<p>如果你要测试的服务器很慢，或者一次只能处理一个请求，请让智能体每次只运行一两项测试。</p>
+
+<p class="sources"><b>资料来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm-benchmark.md"><code>docs/browser-swarm-benchmark.md</code></a></p>
+</section>

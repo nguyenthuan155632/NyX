@@ -1,0 +1,76 @@
+<section class="chapter">
+<h1>Cửa sổ, tab và khung</h1>
+<p class="lede">Tab tách riêng các việc khác nhau, còn khung đặt các phần của cùng một việc cạnh nhau. Chương này giải thích NyX sắp xếp chúng ra sao, chữ bạn gõ đi vào đâu, và vì sao ngày mai mọi thứ vẫn còn nguyên.</p>
+
+<div class="glance"><p class="glance-title">Trong chương này</p>
+<ul><li>Ba nhóm tab</li><li>Chia một tab, và khung đang nhận phím</li><li>Những gì trở lại sau khi khởi động lại</li><li>NyX giúp bạn tránh đóng nhầm như thế nào</li><li>Nền kính</li></ul></div>
+
+<h2>Ba nhóm tab</h2>
+<p>Ở phần lớn các chương trình, tab đứng theo thứ tự bạn mở chúng, nên chẳng mấy chốc terminal, tệp và trang web lẫn vào nhau. NyX sắp xếp giúp bạn. Thanh tiêu đề có ba nhóm, mỗi nhóm nằm trong một ô viền riêng gọi là <span class="term">khay</span> (tray), và tab mới luôn vào cuối nhóm của nó.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-chip"><span class="dot amber"></span>api</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip"><span class="dim">TS</span> cart.ts</span><span class="mock-chip"><span class="dim">MD</span> README.md</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip">Shop, checkout</span><span class="dim">+</span><span class="mock-grow"></span></div>
+<div class="mock-body" style="min-height:18mm"><div class="mock-pane"><span class="lbl">Phiên</span><span class="dim">Các terminal. Dấu + mở một terminal mới.</span></div>
+<div class="mock-pane"><span class="lbl">Tệp</span><span class="dim">Các tệp bạn mở trong trình soạn thảo. Dấu + mở trình tìm tệp.</span></div>
+<div class="mock-pane"><span class="lbl">Trang web</span><span class="dim">Các trang có tab riêng. Dấu + mở một trang trống.</span></div></div>
+</div><figcaption>Hình vẽ thanh tiêu đề. Chấm màu bạc hà cho biết lệnh cuối cùng trong tab chạy tốt, chấm màu cam cho biết lệnh đó thất bại.</figcaption></figure>
+
+<p>Tab chứa terminal được gọi là một <span class="term">phiên</span> (session). Chấm của nó có màu bạc hà và chuyển sang cam khi lệnh cuối cùng thất bại, nên dù đang ở tab khác bạn vẫn biết bài test không đạt. Muốn vậy, shell phải đánh dấu các lệnh của nó, như <a class="xref" href="#ch04">Chương 4</a> giải thích. Tab chứa tệp cho biết loại tệp, và có chấm xám khi tệp còn thay đổi chưa lưu. Khay dành cho tệp và khay dành cho trang web chỉ xuất hiện khi bên trong có tab.</p>
+<p>Khi cửa sổ trở nên quá hẹp để chứa hết các tab, những nhóm bạn không dùng sẽ thu lại thành một chip nhỏ gồm biểu tượng, con số và tên. Không có gì bị đóng: bấm vào chip là bạn trở về tab dùng gần nhất trong nhóm đó.</p>
+
+<h3>Tên đi theo công việc</h3>
+<p>Bạn không phải đặt tên cho tab. Một phiên mang tên thư mục mà nó đang ở, và đổi theo khi bạn chuyển thư mục. Tab tệp mang tên tệp, còn trang web mang tiêu đề của trang. Khi một chương trình như vim hoặc một kết nối ssh tự đặt tiêu đề, tab sẽ hiển thị tiêu đề đó.</p>
+<p>Nếu bạn mở nhiều terminal trong cùng một thư mục, đặt tên riêng sẽ dễ phân biệt hơn. Bấm đúp vào tab, gõ một cái tên như <code>server</code>, rồi nhấn <kbd>↩</kbd>. Tên này được giữ nguyên, kể cả sau khi khởi động lại, cho đến khi bạn xoá trống ô đó.</p>
+
+<h2>Khung, và khung đang nhận phím</h2>
+<p>Lúc đầu mỗi tab chỉ có một khung chiếm toàn bộ diện tích. Nhấn <kbd>⌘</kbd><kbd>D</kbd>, hoặc nút hình vuông chia đôi trên thanh tiêu đề, khung sẽ được chia thành hai phần cạnh nhau. Với <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd>, khung mới nằm bên dưới. Mỗi nửa lại chia tiếp được, bao nhiêu lần tuỳ bạn, và bạn có thể kéo đường ranh giữa hai khung. Khung mới, cũng như tab mới, bắt đầu ở thư mục của khung bạn vừa rời đi.</p>
+<p>Nhiều khung có thể cùng hiển thị, nhưng bàn phím chỉ phục vụ được một khung. Sách này gọi đó là <em>khung đang nhận phím</em>. Bấm vào khung nào thì khung đó nhận phím. NyX cho bạn nhận ra khung này theo hai cách: các khung còn lại bị làm mờ, và con trỏ của chúng chỉ là đường viền thay vì một khối đặc.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-grow"></span><span class="mock-chip">Files</span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Đang nhận phím</span><span class="prompt">❯</span> git status<br><span class="dim">On branch checkout</span></div>
+<div class="mock-col"><div class="mock-pane"><span class="lbl">Tự chạy tiếp</span><span class="dim">npm run dev<br>Ready on port 3000</span></div>
+<div class="mock-pane"><span class="lbl">Tự chạy tiếp</span><span class="dim">npm test -- --watch<br>12 passed</span></div></div></div>
+<div class="mock-status"><span>checkout</span><span class="dim">3 panes</span><span class="mock-grow"></span></div>
+</div><figcaption>Một công việc trong ba khung. Đường viền quanh khung bên trái được thêm vào hình để đánh dấu; trong NyX, các khung bên phải sẽ bị làm mờ.</figcaption></figure>
+
+<p>Khung này không chỉ quyết định chữ bạn gõ đi đâu. Thanh trạng thái nói về nó. Trình tìm tệp tìm trong thư mục của nó, thanh bên hiển thị dự án của nó, và bảng Git hiển thị repository của nó. Nếu một trong những phần này hiện ra dự án mà bạn không ngờ tới, trước hết hãy xem khung nào đang nhận phím.</p>
+<p>Chia khung và mở tab giải quyết hai nhu cầu khác nhau. Hãy chia tab khi bạn muốn nhìn hai thứ cùng lúc, chẳng hạn một máy chủ và các yêu cầu bạn gửi đến nó. Hãy mở tab mới khi bạn chuyển sang việc khác.</p>
+
+<h2>Những gì trở lại sau khi khởi động lại</h2>
+<p>NyX nhớ trạng thái lúc bạn rời đi. Ngay sau mỗi thay đổi, và thêm một lần khi bạn thoát, NyX ghi lại những cửa sổ nào đang mở, chúng nằm ở đâu và chứa gì. Lần sau bạn mở NyX, toàn bộ cách sắp xếp ấy trở lại. Tính năng này được bật sẵn, và một dòng trong tệp cấu hình sẽ tắt nó.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Trở lại như cũ</p><p>Cửa sổ với kích thước và vị trí, tab với tên của chúng, và các khung đã chia.</p><p>Tệp trong trình soạn thảo của NyX, đúng dòng bạn đang ở. Bản xem trước, và trang web cùng vị trí cuộn.</p></div>
+<div class="card amber"><p class="card-title">Bắt đầu lại từ đầu</p><p>Mỗi terminal có một shell mới, trong thư mục của shell cũ.</p><p>Nếu thư mục đó không còn, bạn sẽ ở thư mục nhà (home).</p></div>
+<div class="card grey"><p class="card-title">Không trở lại</p><p>Các chương trình đang chạy.</p><p>Trang web riêng tư, vì chúng không để lại gì.</p></div>
+</div>
+
+<p>Có một cách để bắt đầu với màn hình trống: tự tay đóng hết các cửa sổ. NyX hiểu rằng phiên làm việc đã kết thúc, và lần mở sau chỉ có một cửa sổ mới. Bản ghi này nằm trong thư mục Library của bạn, trong một tệp mà chỉ tài khoản của bạn đọc được.</p>
+
+<h2>Đóng mà không mất việc đang làm</h2>
+<p>NyX đóng từ phần nhỏ đến phần lớn. <kbd>⌘</kbd><kbd>W</kbd> đóng khung đang nhận phím. Nếu đó là khung duy nhất thì tab cũng đóng theo, và khi tab cuối cùng đóng thì cửa sổ đóng. <kbd>⌘</kbd><kbd>Q</kbd> thoát NyX. Một shell đang chờ ở dấu nhắc lệnh không có gì để mất nên đóng ngay. Với mọi trường hợp khác, NyX hỏi trước.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Bạn thoát</b>Hoặc đóng một khung, một tab hay một cửa sổ.</li>
+<li><span class="step">2</span><b>Chương trình</b>Nếu có chương trình đang chạy, NyX nêu tên và hỏi.</li>
+<li><span class="step">3</span><b>Tệp chưa lưu</b>Từng trình soạn thảo hiện lên và hỏi phải làm gì.</li>
+<li><span class="step">4</span><b>NyX đóng</b>Chỉ khi mọi câu hỏi đã được trả lời.</li>
+</ol></div>
+<figcaption>Những gì diễn ra từ lúc bạn muốn thoát đến khi NyX đóng. Huỷ ở bước nào cũng được, và mọi thứ vẫn mở.</figcaption></figure>
+
+<p>Câu hỏi cho biết bạn có thể mất gì, ví dụ “claude is running in this pane.” (claude đang chạy trong khung này). Nếu có nhiều chương trình, NyX đếm và nêu tên vài chương trình đầu. Trình soạn thảo có thay đổi chưa lưu cho bạn chọn lưu, bỏ hoặc huỷ, và chỉ cần một lần huỷ là toàn bộ việc đóng dừng lại.</p>
+
+<h2>Nền kính</h2>
+<p>Cửa sổ để màn hình nền phía sau lộ ra một chút, được làm dịu để không cản trở chữ. Nhiều hay ít là tuỳ sở thích, nên bạn chỉnh bằng mắt. Nhấn <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd>, hoặc nút hình tròn tô nửa trên thanh tiêu đề, và hai thanh trượt sẽ mở ra trên cửa sổ.</p>
+
+<figure class="shot"><img src="screenshots/glass.png" alt=""><figcaption>Phần điều chỉnh nền kính, mở trên một khung. Kéo thanh trượt đến đâu kết quả hiện ngay đến đó, nên bạn xem được hiệu quả phía sau chính nội dung của mình.</figcaption></figure>
+
+<p><span class="ui">Fill</span> là độ đặc của nền: kéo hết về bên phải thì không còn gì lộ ra. <span class="ui">Blur</span> là độ nhoè của hình ảnh phía sau. Thay đổi có hiệu lực ngay với mọi cửa sổ, và NyX tự ghi chúng vào tệp cấu hình. Hình NyX mờ ở giữa cửa sổ cũng thuộc về nền. Nút có chữ N trên thanh tiêu đề dùng để ẩn và hiện hình này.</p>
+
+<blockquote><p>Bạn không cần phải học thuộc những thứ này.</p><footer>Tài liệu NyX, <cite>Shortcuts</cite></footer></blockquote>
+<p>Đó là câu mở đầu danh sách tất cả các phím. Tab mới, chia khung, đặt tên, chỉnh nền kính: tất cả đều có trong menu ở đầu bên phải thanh tiêu đề, kèm phím tương ứng.</p>
+
+<p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

@@ -1,0 +1,67 @@
+<section class="chapter">
+<h1>ターミナルでの作業</h1>
+<p class="lede">ターミナルは、下へ下へと書き足されていく長いページのようなものです。この章では、そのページをさかのぼって目的の場所を見つける方法、そこにあるものを再び利用する方法、そしてプロンプトで長い文章を書く方法を説明します。</p>
+
+<div class="glance"><p class="glance-title">この章の内容</p>
+<ul><li>過去の出力の表示と検索</li><li>プロンプトからプロンプトへの移動</li><li>クリックできるリンクとファイル名</li><li>過去のコマンドの再利用</li><li>エージェントへの長い文章と、さまざまな言語の入力</li></ul></div>
+
+<h2>過去の出力を見る</h2>
+<p>ターミナルがいっぱいになると、行は上に流れて見えなくなりますが、消えてしまうわけではありません。NyX は、ターミナルごとに最新の 10,000 行を保存しています。これを <span class="term">スクロールバック</span> と呼びます。ふつうの書類と同じように、トラックパッドやマウスホイールでさかのぼれます。保存する行数は、設定で増やすことも減らすこともできます。</p>
+<p>1、2 画面分ならスクロールで十分です。1 万行の中からひとつの単語を探すときは、<kbd>⌘</kbd><kbd>F</kbd> を押します。ペインの右上に小さな入力欄が開きます。文字を入力すると、画面に見えている部分とスクロールバックの両方で、一致する場所すべてに色が付き、そのうち現在の位置がより明るく表示されます。検索は、いちばん新しい行から上に向かって進みます。ターミナルで探すものは、たいてい少し前に出力されたものだからです。大文字と小文字は区別しません。長い行が途中で折り返されていても、単語を見つけられます。</p>
+
+<h3>プロンプトからプロンプトへ</h3>
+<p>単語ではなく、場所を探したいこともよくあります。たとえば、直前のコマンドの出力はどこから始まっているのか、といった場合です。シェルがプロンプトに目印を付けていれば、NyX がその場所まで移動します。<kbd>⌘</kbd><kbd>↑</kbd> を押すと前のプロンプトが、<kbd>⌘</kbd><kbd>↓</kbd> を押すと次のプロンプトが、ペインのいちばん上に来ます。400 行に及ぶテストの出力も、1 回の操作で飛び越えられます。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane"><span class="prompt">❯</span> git pull<br><span class="dim">Updating 3f1c2ab..9d07e14<br>14 files changed</span><br><br><span class="prompt">❯</span> npm test<br><span class="dim">… 400 行の出力 …<br>12 passed, 1 failed</span><br><br><span class="prompt">❯</span></div>
+<div class="mock-pane"><span class="lbl">2 つ上のプロンプト</span><span class="dim">プルと、それによる変更</span><br><br><br><span class="lbl">1 つ上のプロンプト</span><span class="dim">テストの始まり。ペインのいちばん上に来ます</span><br><br><br><span class="lbl">現在の位置</span></div></div>
+</div><figcaption>プロンプトは、しおりの役目をします。あいだの出力がどれほど長くても、飛び越えて移動できます。</figcaption></figure>
+
+<p>目印とは、プロンプトを表示するときと、コマンドが始まるとき、終わるときに、シェルが送る目に見えない合図のことです。はじめからこの合図を送るシェルもあります。zsh では、<code>nyx setup zsh</code> を一度実行すれば、以後ずっと送られるようになります。設定しておく価値は十分にあります。ステータスバーに直前のコマンドの結果と所要時間が表示されるのも、過去の出力にある名前をクリックしたときに正しいファイルが見つかるのも、この目印のおかげです。</p>
+
+<h2>リンクとファイル名</h2>
+<p>プログラムの出力には、開きたくなるものが 2 種類あります。Web アドレスとファイル名です。<kbd>⌘</kbd> を押したまま、文字の上にポインターを動かしてください。開けるものには下線が付き、クリックすると開きます。<kbd>⌘</kbd> を押していないときは何も変わらないので、いつもどおりマウスで文字を選択できます。</p>
+
+<div class="cards">
+<div class="card violet"><p class="card-title">Web アドレス、メールアドレス</p><p>お使いのブラウザやメールアプリで開きます。Web のリンクを NyX のページで開くように設定することもできます。</p></div>
+<div class="card mint"><p class="card-title">ファイル</p><p>NyX のエディタで、新しいタブに開きます。行や桁が書かれていれば、その位置に移動します。</p></div>
+<div class="card amber"><p class="card-title">フォルダ</p><p>新しいタブが開き、そのフォルダでシェルが始まります。</p></div>
+</div>
+
+<p>この 2 つのうち、特に役立つのはファイル名です。コンパイラが見つけた誤り、コードの検索結果、変更の一覧などには、どれもファイル名が出てきて、多くの場合は行番号も付いています。次のメッセージで下線の部分をクリックすると、ファイルの 83 行目が開き、カーソルが 12 桁目に置かれます。</p>
+<pre>$ cargo build
+error[E0425]: cannot find value `nam` in this scope
+  --> <span class="o"><u>src/tabs.rs:83:12</u></span></pre>
+<p>NyX は、推測で下線を付けることはありません。下線が付くのは、その名前のファイルやフォルダが実際にあるときだけです。NyX は、コマンドを実行したフォルダを起点に探します。そのため、あとで別のフォルダに移っていても、シェルが前述の目印を送っていれば、クリックしたファイルを正しく見つけられます。ファイルがすでにタブで開いているときは、二重に開かずに、そのタブに移動します。</p>
+
+<aside class="note"><p class="callout-title">補足</p><p><code>ssh</code> などで別のコンピューターに接続しているときや、コンテナの中で作業しているときは、ファイル名はリンクになりません。それらのファイルはお使いの Mac にはなく、Mac に同じ名前のファイルがあっても、別のものだからです。Web アドレスは、この場合も開けます。</p></aside>
+
+<h2>過去のコマンド</h2>
+<p>シェルは実行したコマンドを記録していますが、一度にひとつずつしか見せてくれません。NyX は、それを一覧で表示します。<kbd>⇧</kbd><kbd>⌘</kbd><kbd>H</kbd> を押すか、タイトルバーの <span class="ui">History</span> をクリックすると、過去のコマンドが新しいものから順に、ペインの上に開きます。20 回実行したコマンドも、最後に実行した位置に 1 回だけ表示されます。</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/history.png" alt="">
+<span class="pin" style="left:62%;top:27%">1</span><span class="pin" style="left:57%;top:35.8%">2</span><span class="pin" style="left:76.5%;top:42.7%">3</span><span class="pin" style="left:60%;top:77.3%">4</span></div>
+<ol class="legend">
+<li><b>検索。</b>コマンドの一部を入力します。順序は問いません。</li>
+<li><b>選択中のコマンド。</b>Return キーでプロンプトに入ります。どの行も、クリックすれば同じように入ります。</li>
+<li><b>経過時間。</b>シェルが時刻を記録している場合に、どのくらい前に実行したかを示します。</li>
+<li><b>読み込み元。</b>一覧のもとになった履歴ファイルと、その中のコマンドの数です。</li>
+</ol>
+<figcaption>ターミナルの上に開いたコマンド履歴です。コマンドを選ぶと一覧は閉じ、ターミナルは元の状態に戻ります。</figcaption></figure>
+
+<p>一覧を絞り込むには、覚えている言葉を入力します。フォルダをサーバーにコピーしたコマンドなら、<code>server rsync</code> で十分です。それぞれの単語がどこかに含まれていればよく、順序は関係ありません。大切なのはその先です。NyX は、コマンドをプロンプトに入れるところまでしか行いません。</p>
+
+<blockquote class="principle"><p>Return キーを押すと、選択したコマンドが、フォーカスのあるペインのプロンプトに入ります。実行はされないので、内容を直してから、ご自身で Return キーを押せます。</p><footer>NyX ドキュメント、<cite>Command history</cite></footer></blockquote>
+
+<p>一覧は、開くたびに zsh、bash、fish の履歴ファイルから読み込まれます。NyX が独自の記録を持つことはありません。1 分前のコマンドが見つからないときは、シェルがまだファイルに書き込んでいません。終了するときにしか書き込まないシェルもありますが、シェルの設定で変えられます。</p>
+
+<h2>プロンプトで文章を書く</h2>
+<p>行の中を移動するキーは、Mac のほかのテキスト欄と同じです。<kbd>⌥</kbd> と矢印キーで単語ごとに、<kbd>⌘</kbd> と矢印キーで行の端まで移動します。ターミナルのために、別の操作を覚える必要はありません。</p>
+<p>シェルは 1 行ずつ受け取り、<kbd>↩</kbd> を押すとその行が送られます。コーディングエージェントには、いくつかの文、箇条書き、例など、もっと長い内容を書きたいことがよくあります。Claude Code やそれに似たツールでは、<kbd>⇧</kbd><kbd>↩</kbd> を押すと、書いた内容を送らずに改行できます。通常のシェルでは、このキーは Return キーと同じ働きをします。</p>
+<p>文章は、自分の言語で書けます。日本語、中国語、ベトナム語などの文字を何回かのキー操作で組み立てる macOS の入力メソッドは、ターミナルでも、NyX の検索欄でも使えます。これらの言語の文字は適切な幅で表示され、絵文字はカラーで表示されます。キーで打つよりも話すほうがよければ、<a class="xref" href="#ch13">第 13 章</a> を参照してください。</p>
+
+<h3>文字のあいだに表示される画像</h3>
+<p>グラフや写真の縮小表示など、ターミナルの中に画像を描けるプログラムもあります。NyX は、その画像を文字のあいだの正しい位置に表示し、前後の行と一緒にスクロールします。設定は必要ありません。ただし、プログラムが、画像を送る 2 つの一般的な方式のどちらかを使っている必要があります。この 2 つの方式は、それぞれを最初に採用したターミナルの名前をとって、kitty、iTerm2 と呼ばれています。Mac にある画像ファイルを見るだけなら、このようなプログラムは要りません。<a class="xref" href="#ch06">第 6 章</a> で説明するように、NyX で直接開けます。</p>
+
+<p class="sources"><b>出典</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/history.md"><code>docs/history.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

@@ -1,0 +1,79 @@
+<section class="chapter">
+<h1>语音输入</h1>
+<p class="lede">按住一个键，说出你想写的内容，然后松开：你的话就会输入到提示符处。本章说明语音经过怎样的路径，为什么 NyX 从不替你发送，以及语音服务会听到什么、如何收费。</p>
+
+<div class="glance"><p class="glance-title">本章内容</p>
+<ul><li>从你开口到文字出现，中间发生了什么</li><li>按住按键说话，或者免提</li><li>文字会到哪里，不会到哪里</li><li>少数几个会执行操作、而不会被输入的词</li><li>语言、所需的密钥，以及哪些内容会离开你的 Mac</li></ul></div>
+
+<h2>从语音到提示符</h2>
+<p>语音输入是填写那一行文字的另一种方式，用说话代替打字。它可以用在 shell 提示符处，也可以用在 Claude Code 和 Codex 这类在终端中运行的程序里，在那里，一个请求往往是一长句话。文字到达时，就像你粘贴进去的一样。</p>
+<p>NyX 自己并不把语音转换成文字。语音功能开启时，麦克风的声音会发送给互联网上的服务 ElevenLabs，再由它传回文字。你还在说话，NyX 就已经开始输入这些文字。片刻之后，服务可能会对某个词有不同的判断，这时 NyX 会删掉它，换成新的词，直到这段话结束。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>你说话</b>只有语音开启时，麦克风才会打开。</li>
+<li><span class="step">2</span><b>声音变成文字</b>ElevenLabs 听到声音，并传回文字。</li>
+<li><span class="step">3</span><b>NyX 输入</b>文字出现在提示符处，仍可能变化。</li>
+<li><span class="step">4</span><b>你发送</b>读一遍这一行，然后说“send”，或按回车键。</li>
+</ol></div>
+<figcaption>一句话经过的路径。最后一步始终由你来做。</figcaption></figure>
+
+<p>窗口底部的状态栏会显示语音功能的状态。<span class="ui">Voice…</span> 表示正在启动，或者最后几个词还在路上。<span class="ui">● Listening</span>（正在聆听）表示它能听到你说话。如果语音功能自行停止，原因会在那里显示六秒，例如缺少密钥或没有网络连接。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Claude Code</span><span class="dim">智能体，正在等待请求</span><br><br><span class="prompt">❯</span> add a test for the empty cart and run it</div>
+<div class="mock-pane"><span class="lbl">Shell</span><span class="prompt">❯</span><br><span class="dim">这不是当前窗格，所以不会收到任何文字。</span></div></div>
+<div class="mock-status"><span>main</span><span class="prompt">● Listening</span><span class="mock-grow"></span><span>Voice EN</span></div>
+</div><figcaption>你说话时的窗口示意图。文字出现在当前窗格中。状态栏显示 NyX 正在聆听，右端则显示它预期听到的语言。</figcaption></figure>
+
+<h2>两种说话方式</h2>
+<p>语音何时开始，一段话何时结束，都由你决定。有两种方式可以选择。</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">按住说话</p><p>单独按住 <kbd>Fn</kbd>（🌐 键），说话，然后松开。松开即表示这段话结束。</p><p>如果其间 NyX 的窗口失去键盘焦点，也视为松开。</p></div>
+<div class="card violet"><p class="card-title">免提</p><p>按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> 开启语音，之后再按一次关闭。说话时稍作停顿，一段话就结束了。</p><p>停顿需要多长，可以在配置文件中设置。</p></div>
+</div>
+<p>单独按住 <kbd>Fn</kbd> 四分之一秒后，语音就会启动。请等到 <span class="ui">● Listening</span> 出现，再开始说第一个词。如果你把别的键与 <kbd>Fn</kbd> 一起按下，例如方向键，它会照常起作用，不会触发语音输入。</p>
+<p>松开之后，最后几个词要稍等片刻才会出现。你不必等它们，再次按住按键，语音会立即开始聆听。各段话会按照你说的顺序输入。</p>
+<aside class="tip"><p class="callout-title">提示</p><p>macOS 自己也为 🌐 键设置了功能，例如切换输入法，NyX 无法阻止它。请打开“系统设置”，选择“键盘”，把“Press 🌐 key to”（按下 🌐 键时）设为“Do Nothing”（不执行任何操作）。如果键盘上没有这个键，请使用免提语音。</p></aside>
+
+<h2>文字会到哪里</h2>
+<p>文字到达时，键盘焦点在哪里，就输入到哪里，而不是你开启语音时所在的位置。如果你在说话时点按了另一个窗格，后面的文字就会输入到那里。</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">终端</p><p>输入到提示符处，或输入到正在那里运行的程序中，每段话后面加一个空格。</p></div>
+<div class="card violet"><p class="card-title">NyX 的输入框</p><p>添加到已有文字之后：文件查找器、搜索框、标签页名称。Pilot 的草稿也可以接收（<a class="xref" href="#ch12">第 12 章</a>）。</p></div>
+<div class="card grey"><p class="card-title">不会输入</p><p>网页、预览和列表不接收语音文字，其他应用也不接收。这些文字会被丢弃，状态栏会加以说明。</p></div>
+</div>
+
+<h2>会执行操作的词</h2>
+<p>有几个词会执行操作，而不会被输入。只有当你单独说出它们时，NyX 才把它们当作指令：在一次按住按键期间只说这个词，或者在它前后都停顿一下。放在较长的句子里，它们就和其他词一样，所以“send the report to Ada”会按你说的原样输入。</p>
+
+<table><thead><tr><th>单独说出</th><th>会发生什么</th></tr></thead><tbody>
+<tr><td>“send”，或越南语的“gửi”（发送）</td><td>按下回车键，这一行随即发送给 shell 或智能体</td></tr>
+<tr><td>“clear”，或“xoá”（清除）</td><td>清空这一行，你可以重新开始</td></tr>
+<tr><td>“stop listening”，或“tắt mic”（停止聆听）</td><td>关闭语音</td></tr>
+</tbody></table>
+
+<p>语音服务可能会听错词，而命令一旦执行就无法收回。所以，NyX 输入一句话之后就会等待，无论停顿多久。</p>
+
+<blockquote class="principle"><p>语音功能从不自行按下回车键。</p><footer>NyX 文档，<cite>Voice typing</cite></footer></blockquote>
+
+<p>“send”和“clear”只对你说话时所在的窗格有效。如果指令到达时，当前窗格已经换成另一个，或者用时超过五秒，NyX 就会放弃这条指令，并在状态栏中告诉你。</p>
+
+<div class="example"><p class="example-title">动手试试</p>
+<ol class="steps"><li>点按一个终端窗格，让它成为当前窗格。</li><li>按住 <kbd>Fn</kbd>，等待 <span class="ui">● Listening</span> 出现。第一次使用时，macOS 会询问能否使用麦克风，这次按住也就此中断。请选择允许，然后再次按住 <kbd>Fn</kbd>。</li><li>说几个词，例如“git status”，然后松开。</li><li>读一读这一行。如果不对，按住 <kbd>Fn</kbd> 说“clear”。</li><li>如果正确，按住 <kbd>Fn</kbd> 说“send”。</li></ol></div>
+
+<h2>你说的语言</h2>
+<p>状态栏最右端的按钮，例如 <span class="ui">Voice EN</span>，显示语音功能预期的语言。点按它可以另选一种。选择 <span class="ui">Auto</span>（自动）时，语音服务会根据你说的内容判断语言。你也可以从十种语言中指定一种：Tiếng Việt、English、日本語、中文、한국어、Français、Deutsch、Español、Português 或 Русский。话很短时可供判断的内容不多，指定语言会有帮助。NyX 会记住你的选择。</p>
+
+<h2>密钥、费用和隐私</h2>
+<p>你用自己的账户使用 ElevenLabs，NyX 则需要该账户的密钥。这个密钥必须具有名为 Speech to Text（语音转文字）的权限。请把它写入 shell 的启动文件：</p>
+<pre>export ELEVENLABS_API_KEY="..."</pre>
+<p>你第一次开启语音时，NyX 会向你的 shell 索取这个密钥，所以可能要稍等片刻。NyX 既不会把密钥写入文件，也不会写入日志。</p>
+<p>ElevenLabs 按秒计费，没有说话的时间也计算在内。如果忘了关麦克风，就会一直产生费用。因此，60 秒没有听到说话，语音就会自动关闭。NyX 启动时，语音也总是关闭的。语音需要网络连接：没有网络，就无法使用语音输入。</p>
+
+<aside class="privacy"><p class="callout-title">哪些内容会离开本机</p><p>语音开启时，麦克风的声音会发送给 ElevenLabs，不会发往其他任何地方。语音关闭时，NyX 不会聆听。NyX 不保留你说过的话。输入到 shell 中的内容，运行之后会进入该 shell 的历史记录，与你用键盘输入的一样。</p></aside>
+
+<p class="sources"><b>资料来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
+</section>

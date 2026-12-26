@@ -1,0 +1,73 @@
+<section class="chapter">
+<h1>状态栏</h1>
+<p class="lede">窗口底部的状态栏告诉你当前在哪里，正在运行什么，以及上一条命令的结果如何。本章说明每一项信息来自哪里，以及编程智能体和你自己的脚本如何在其中添加内容。</p>
+
+<div class="glance"><p class="glance-title">本章内容</p>
+<ul><li>状态栏显示什么，不显示什么</li><li>状态栏中的 Claude Code 和 Codex，以及 <code>nyx setup</code> 会改动什么</li><li>添加你自己的内容</li><li>颜色一致的提示符</li></ul></div>
+
+<h2>读懂状态栏</h2>
+<p>状态栏只与一个窗格有关，那就是当前窗格。你转到另一个窗格，状态栏也随之改变。有内容可说时，它才会显示相应的项目。文件夹没有使用 Git，就不会显示分支；没有程序在运行，就不会显示程序。缺少某个值时，也不会用别的内容填补空位。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">当前窗格</span><span class="prompt">❯</span> claude<br><span class="dim">下面的状态栏显示的是这个窗格。</span></div>
+<div class="mock-pane"><span class="lbl">另一个窗格</span><span class="prompt">❯</span> <span class="dim">点按这里，状态栏就会改为显示它。</span></div></div>
+<div class="mock-status"><span class="dim">NyX</span><span class="prompt">main ±3</span><span><span class="dot amber"></span>claude</span><span>2 panes</span><span>Opus · ctx 8%</span><span class="mock-grow"></span><span class="dim">77×42</span><span class="dim">1.51 ms</span><span>Voice EN</span></div>
+</div><figcaption>状态栏示意图。从左到右依次是：有三个文件改动的分支、正在运行的程序、窗格数量，以及 Claude Code 报告的信息。右端是几项读数和语音按钮。</figcaption></figure>
+
+<p>这些信息有三个来源：NyX 本身、窗格中的程序，以及右端的几项读数。</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">NyX 看到的</p><p>Git 分支、改动文件的数量、正在运行的程序、上一条命令的结果和用时，以及窗格的数量。</p></div>
+<div class="card violet"><p class="card-title">程序报告的</p><p>Claude Code、Codex 或你自己的脚本为这个窗格设置的区段。</p></div>
+<div class="card grey"><p class="card-title">右端的读数</p><p>窗格的尺寸（列数和行数）、NyX 绘制一帧所用的时间，以及语音输入的语言。</p></div>
+</div>
+
+<p>窗格有新输出时，NyX 才会查看分支和程序，而且每秒最多一次。窗格中没有动静时，状态栏也不做任何工作。</p>
+<p>要显示上一条命令的结果，例如 <span class="ui">✓ 1.2s</span> 或 <span class="ui">✗ 127 · 3m 05s</span>，需要 shell 的配合：它必须标出命令从哪里开始、到哪里结束。命令 <code>nyx setup zsh</code> 会把这项功能添加到你的 <code>~/.zshrc</code> 中。它还能在窗格宽度改变时，让提示符保持完整。</p>
+<p>最右端的按钮，例如 <span class="ui">Voice EN</span>，显示语音输入预期的语言，点按它可以另选一种。语音开启时，状态栏还会显示 NyX 正在聆听，以及到目前为止听到的内容。<a class="xref" href="#ch13">第 13 章</a> 介绍语音功能。</p>
+
+<aside class="note"><p class="callout-title">注意</p><p>为了统计改动的文件，NyX 需要运行 Git，而仓库可以设置成在这时启动它自己指定的程序。遇到这样的仓库，NyX 只显示分支，所以仅仅进入一个文件夹，不会让它在你的 Mac 上运行任何东西。</p></aside>
+
+<h3>百分比条与窄窗口</h3>
+<p>当程序报告一个百分比时，NyX 会把它画成百分比条：一个名称、一段逐渐填满的小横条，以及数值。从 75% 起，百分比条变成橙色，让你在达到上限之前就能注意到。</p>
+<p>窗口较窄时，状态栏会逐步精简。首先，百分比条去掉横条，只保留数字；然后，较长的文字会被截短；最后剩下的是分支、各区段的名称和百分比。</p>
+
+<h2>状态栏中的 Claude Code 和 Codex</h2>
+<p>编程智能体工作时，你可能想知道它的上下文用了多少，这次会话花了多少钱，限额用掉了多少。NyX 可以把这些信息显示在分支旁边，只需一条命令即可设置：</p>
+<pre>nyx setup              <span class="c"># 在状态栏中显示 Claude Code 和 Codex</span>
+nyx setup --dry-run    <span class="c"># 只显示将会改动什么</span>
+nyx setup --remove     <span class="c"># 撤销设置</span></pre>
+<p>Claude Code 的区段包括模型、上下文用量、会话费用；对于订阅用户，还包括 5 小时限额和 7 天限额的使用比例。Codex 的区段包括模型、上下文和限额。会话结束时，区段随之移除。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>智能体</b>Claude Code 或 Codex 知道自己的模型、上下文和限额。</li>
+<li><span class="step">2</span><b>小脚本</b>由智能体运行，从中挑出需要的数字。</li>
+<li><span class="step">3</span><b>NyX</b>脚本把这个窗格的数字交给应用。</li>
+<li><span class="step">4</span><b>状态栏</b>当该窗格是当前窗格时显示。</li>
+</ol></div>
+<figcaption>一个数字如何从智能体到达状态栏。每次报告都由智能体发起，NyX 只显示它收到的内容。</figcaption></figure>
+
+<p>这些脚本是 NyX 的一部分。<code>nyx setup</code> 把它们放在 <code>~/.config/nyx/scripts</code> 中，并在 Claude Code 和 Codex 的设置里添加几项，让两者运行这些脚本。那些文件中的其他内容都不会改动。写入文件之前，设置命令会在旁边留一份旧文件的副本。如果你在 Claude Code 中已有自己的状态行，除非你另有要求，否则会保留。你没有安装的智能体会被跳过。</p>
+<blockquote class="principle"><p>可以放心地重复运行设置：已经就位的内容会保持原样。</p><footer>NyX 文档，<cite>Status bar</cite></footer></blockquote>
+<p>更新 NyX 之后，请再运行一次，让脚本也保持最新。</p>
+<aside class="tip"><p class="callout-title">如果什么都没有显示</p><p>这些脚本需要程序 <code>jq</code>；如果缺少它，设置命令会提醒你。Codex 只有在开启 hooks 功能时才会运行这些脚本，可以用 <code>codex features list</code> 查看。</p></aside>
+
+<h2>你自己的区段</h2>
+<p>任何脚本都可以在状态栏中放一小段文字。例如，在耗时较长的构建过程中，你去读别的东西时，它可以告诉你进行到哪里了。给区段一个名称和一段文字即可；只写名称，则会清除它。</p>
+<pre>nyx segment build 'build · tests 40%'   <span class="c"># 显示</span>
+nyx segment build                       <span class="c"># 移除</span></pre>
+<p>区段属于设置它的那个窗格。当该窗格是当前窗格时，你才会看到它；窗格关闭后，它也随之消失。如果你的 shell 已用 <code>nyx setup zsh</code> 设置过，那么命令运行期间设置的区段，在命令结束时也会消失，不会留下过时的信息。其中 <code>tests 40%</code> 这一部分会变成百分比条，凡是带有百分比的部分都是如此。在 NyX 之外，这条命令什么都不做，所以使用它的脚本在任何地方都能正常运行。</p>
+
+<h2>与之相配的提示符</h2>
+<p><span class="term">提示符</span>就是你输入内容的那一行。它看起来像是 NyX 的一部分，其实不是：</p>
+<blockquote><p>shell 的提示符不是由 NyX 绘制的，而是由 shell 自己绘制的。</p><footer>NyX 文档，<cite>Prompt</cite></footer></blockquote>
+<p>如果你想要一个与状态栏颜色一致的提示符，NyX 附带了一份 <b>Starship</b> 配置。Starship 是为 shell 绘制提示符的程序。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane"><span class="prompt">❯</span> cat notes.txt<br><span class="dim">cat: notes.txt: No such file or directory</span><br><br><span class="mock-chip">NyX</span> <span class="mock-chip on">…/shop</span> <span class="mock-chip">main</span> <span class="mock-chip">✘ 1</span><br><br><span class="prompt">❯</span></div></div>
+</div><figcaption>相配的提示符示意图。第一行显示文件夹和分支，命令失败后还会显示退出码；时间位于右侧边缘。你在第二行输入。</figcaption></figure>
+
+<p>它需要两样东西：一是 Starship 本身，二是一款 <span class="term">Nerd Font</span>，也就是带有额外符号的字体，并设为 NyX 使用的字体。然后把一个文件复制到指定位置，再从 shell 中启动 Starship。<code>docs/prompt.md</code> 页面给出了具体的内容，还说明了如何只在 NyX 中使用这个提示符，而在其他地方保留另一个。</p>
+
+<p class="sources"><b>资料来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/prompt.md"><code>docs/prompt.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a></p>
+</section>

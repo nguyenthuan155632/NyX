@@ -1,0 +1,84 @@
+<section class="chapter">
+<h1>Pilot</h1>
+<p class="lede">画面上のものを指し示し、それについて知りたいことや頼みたいことを伝え、両方をまとめてコーディングエージェントに渡す機能です。この章では、指し示したときに取り込まれるもの、渡す前に確認できること、そしてエージェントのほうから指し示す方法を説明します。</p>
+
+<div class="glance"><p class="glance-title">この章の内容</p>
+<ul><li>ひとつ、またはふたつのものを指し示す</li><li>渡す前に、共有される内容をすべて読む</li><li>どのエージェントに渡るか、なぜ自分で送信するのか</li><li>エージェントが画面に目印を付けて答えるしくみ</li></ul></div>
+
+<h2>Pilot の考え方</h2>
+<p>隣にいる人が相手なら、「ここの行、どうして失敗するの？」と指をさして尋ねるでしょう。ターミナルの中のコーディングエージェントが相手だと、文字をコピーし、それがどこにあったのかを伝え、残りを言葉で説明しなければなりません。Pilot は、その部分をあなたに代わって行います。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>指し示す</b>クリックしたものが選ばれ、A や B の名前が付きます。</li>
+<li><span class="step">2</span><b>頼む</b>帯に依頼を入力するか、声で伝えます。</li>
+<li><span class="step">3</span><b>確かめる</b>渡される文章の全体を、NyX が表示します。</li>
+<li><span class="step">4</span><b>送る</b>プロンプトに入った文章を、Return キーで送ります。</li>
+</ol></div>
+<figcaption>依頼がたどる道筋です。手順 3 より前に Pilot の外へ出るものはなく、手順 4 より前にエージェントが作業を始めることもありません。</figcaption></figure>
+
+<p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> を押すか、タイトルバーの <span class="ui">Pilot</span> をクリックします。ステータスバーの場所に、Pilot の帯が現れます。このあとは、ペインをクリックするとポインターの下にあるものが選ばれるだけで、ほかには何も起こりません。Web ページのボタンを指し示しても、ボタンは押されません。</p>
+
+<h2>A と B を指し示す</h2>
+<p>最初にクリックしたものは <b>A</b>、2 番目は <b>B</b> になります。それぞれ、その場所が枠で囲まれ、帯には A や B と書かれたチップが表示されます。この A や B は、文の中で使うためのものです。「A を B と同じ見た目にして」と書けば、どちらがどちらなのか、エージェントに正確に伝わります。ターゲットはひとつで足りることも多く、ターゲットなしで言葉だけを送ることもできます。</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/pilot.png" alt="">
+<span class="pin" style="left:38.6%;top:18.4%">1</span><span class="pin" style="left:29.6%;top:28.7%">2</span><span class="pin" style="left:24.5%;top:84%">3</span><span class="pin" style="left:55.7%;top:84%">4</span><span class="pin" style="left:79.3%;top:84%">5</span><span class="pin" style="left:88.5%;top:84%">6</span></div>
+<ol class="legend"><li><b>ターゲット A。</b>ターミナルの 7 行です。</li><li><b>ターゲット B。</b>そのうちの 1 行だけを選んでいます。</li><li><b>チップ。</b>それぞれのターゲットの名前です。クリックすると、内容を読んだり変えたりできます。</li><li><b>依頼。</b>A と B の両方を使って書かれています。</li><li><b>エージェント。</b>依頼の送り先です。</li><li><b>Insert。</b>渡す前に、すべての内容を表示します。</li></ol>
+<figcaption>ターミナルの中に 2 つのターゲットがある Pilot です。下の帯が Pilot のすべてで、選んだもの、頼むこと、頼む相手が並んでいます。</figcaption></figure>
+
+<p>指し示せるものは 4 種類あり、組み合わせることもできます。たとえば、A をターミナルのエラー、B を原因と思われるコードの行にできます。</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">ターミナル</p><p>クリックした行、または選択していた文字。</p></div>
+<div class="card violet"><p class="card-title">エディタ</p><p>NyX のエディタの行、または選択範囲。保存していなくてもかまいません。</p></div>
+<div class="card amber"><p class="card-title">差分</p><p>Git パネルに表示された変更の行と、その前後の行。</p></div>
+<div class="card grey"><p class="card-title">Web ページ</p><p>ボタン、入力欄、段落など、ポインターの下にある要素。</p></div>
+</div>
+<p>選んだものは、そのときの内容のまま記憶されます。ペインをスクロールすると、枠も一緒に動きます。行が編集されたり、ページが読み込み直されたりして、元のものがなくなると、チップに <span class="ui">gone</span>（なくなりました）と表示されます。その場合も文字は共有できますが、NyX が別のものを代わりに入れることはありません。</p>
+<p>下書きには、もう 1 種類の内容を加えられます。レビューで修正を頼むと（<a class="xref" href="#ch08">第 8 章</a> を参照）、その依頼が <span class="ui">Fix</span> というチップになり、A と B の前に表示されます。</p>
+<p>依頼は、キーで打つ代わりに声で伝えることもできます。Pilot の入力欄がキー入力を受け取っているあいだ、話した言葉は下書きにだけ入ります。音声入力については、<a class="xref" href="#ch13">第 13 章</a> で説明します。</p>
+
+<h2>共有される内容</h2>
+<p>Return キーを押すか <span class="ui">Insert…</span> をクリックしても、NyX はまだ何も送りません。渡される文章の全体を、ペインの上に表示します。エージェントが受け取るのはこの文章だけで、ほかには何も渡りません。失敗したテストの 1 行を指し示した場合は、次のようになります。</p>
+<pre>Why does this test fail?
+
+<span class="o">Target A · terminal · one_day_later: expected … got 32 Jan</span>
+&gt; one_day_later: expected 1 Feb, got 32 Jan
+<span class="c">To highlight A while explaining, run nyx pilot point p_4k9v0c2m7x1qhd3t "short label"</span></pre>
+<p>はじめに、あなたの依頼（この例では「このテストはなぜ失敗するのか」）があります。続いて、ターゲットごとに、A や B の記号、場所の種類、名前、内容が並びます。最後の行は、エージェントのほうから指し示す方法を伝えるもので、あとで説明します。どちらのターゲットも Web ページの一部であるときは、大きさ、色、間隔も加わるので、エージェントは 2 つの違いを判断できます。</p>
+<p>渡したくないものが含まれているときは、下書きに戻って、チップをクリックしてください。共有する内容を削ったり直したりできます。変更したあとは、もう一度、文章の全体が表示されます。</p>
+<p>はじめから除かれるものもあります。Web ページの入力欄に打ち込んだ文字とパスワードは共有されません。プライベートなページについても、指し示したという事実のほかは何も共有されません。該当する場所には、<code>[not shared: a password field]</code>（共有されません：パスワード欄）のように示されます。ページで折りたたまれている文字、大きさのない文字、目に見えない文字も除かれます。長い文章は途中で切られ、切った場所がわかるようになっています。</p>
+<aside class="important"><p class="callout-title">重要</p><p>NyX は、秘密の情報をすべて見分けられるわけではありません。ログに出力された API キーも、NyX にとってはただの文字です。挿入する前に、表示された内容を必ず読んでください。</p></aside>
+<aside class="privacy"><p class="callout-title">プライバシー</p><p>指し示しただけでは、何も送信されません。下書き、ターゲット、目印はメモリにだけ置かれます。セッションと一緒に保存されることも、ログに書かれることもなく、Pilot を閉じると消えます。画像を撮ることもありません。送信したあとの依頼はエージェントのものになり、あなたのほかのプロンプトと同じ送り先に送られます。</p></aside>
+
+<h2>依頼の送り先</h2>
+<p>NyX は、すべてのウインドウのペインから、Claude Code と Codex を探します。動いているのがひとつだけなら、依頼はそこに送られます。エージェント自身の出力を指し示したときは、そのエージェントが選ばれます。それ以外の場合は、NyX が尋ねます。帯には送り先の名前が表示されていて、クリックすると別のエージェントを選べます。</p>
+<p>文章を挿入すると、貼り付けたときと同じように、エージェントのプロンプトに入ります。そこで、あなたの操作を待ちます。</p>
+<blockquote class="principle"><p>NyX が、そこで Return キーを押すことは決してありません。送信するのはあなたです。エージェントのプロンプトの中なので、送る前に書き換えることもできます。</p><footer>NyX ドキュメント、<cite>Pilot</cite></footer></blockquote>
+<p>挿入する直前に、NyX は送り先のペインをもう一度確かめます。エージェントが終了していたり、そこでエディタが開いていたりしたときは、何も書き込まず、その理由を示します。下書きはそのまま残ります。こうして確かめるのは、エージェントにあてた文章を、シェルがコマンドとして実行してしまうおそれがあるからです。</p>
+<p>ほかのプログラムに渡したいときは、<span class="ui">Copy</span> でコピーし、好きな場所に貼り付けてください。tmux の中や別のコンピューターで動いているエージェントは NyX からは見つけられないので、その場合もこの方法を使います。</p>
+
+<h2>エージェントが指し示すしくみ</h2>
+<p>説明は、何についての話なのかが目に見えると、わかりやすくなります。共有したターゲットには、それぞれ <span class="term">参照名</span> が付きます。<code>p_</code> で始まる符号です。エージェントはこれを使って、そのターゲットに目印を付けられます。目印は、エージェント固有の色の枠に、エージェントの名前と短い言葉が付いたものです。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">tests</span><span class="mock-grow"></span><span class="mock-chip on">Pilot</span></div>
+<div class="mock-body"><div class="mock-pane"><span class="lbl">あなたのターミナル</span><span class="dim">running 2 tests<br>test one_day_later ... FAILED</span><br><br><span class="mock-chip on">one_day_later: expected 1 Feb, got 32 Jan</span><br><br><span class="dot amber"></span>Claude：「1 月は 31 日まで」<br><br><span class="dim">1 passed; 1 failed</span></div>
+<div class="mock-pane"><span class="lbl">Claude Code</span><span class="prompt">❯</span> このテストはなぜ失敗するのですか？<br><br><span class="dim">このテストは 1 月 31 日に 1 日を足しますが、コードは日の数字を増やすだけです。該当する行に目印を付けました。</span></div></div>
+</div><figcaption>回答の様子を表した模式図です。エージェントは自分のペインで説明し、あなたが質問した行には、あなたのペインの中で目印を付けます。</figcaption></figure>
+
+<p>参照名でできることは、ごく限られています。エージェントにできるのは、そのターゲットに短い 1 行の言葉を付けること、それを変えること、消すことだけです。参照名を使って何かを読むことも、クリック、入力、スクロールをすることも、ファイルを開くこともできません。目印は描かれているだけなので、あなたのクリックは目印を通り抜けます。ほかの誰かが参照名を使うこともできません。NyX が応答するのは、依頼を受け取ったペインで動いているプログラムだけです。</p>
+<p>参照名は、Pilot を閉じたとき、次の依頼を始めたとき、エージェントが終了したとき、ターゲットがなくなったときに無効になります。そうでなくても、30 分たつと無効になります。目印を付けるかどうかを決めるのはエージェントです。NyX は、その方法を伝えるだけです。</p>
+
+<h2>はじめての依頼</h2>
+<div class="example"><p class="example-title">使ってみる</p>
+<ol class="steps">
+<li>ひとつのペインで <code>claude</code> または <code>codex</code> を起動します。もうひとつのペインで、エラーが出るコマンドを何か実行します。</li>
+<li><kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> を押し、エラーの行をクリックします。これが A になります。</li>
+<li>「なぜ失敗するのですか？」と入力し、Return キーを押します。表示された内容を読みます。</li>
+<li>もう一度 Return キーを押します。文章がエージェントのプロンプトに入ります。</li>
+<li>エージェントのペインをクリックし、そこで Return キーを押します。ここで依頼が送信されます。</li>
+</ol></div>
+
+<p class="sources"><b>出典</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

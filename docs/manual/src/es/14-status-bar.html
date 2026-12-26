@@ -1,0 +1,73 @@
+<section class="chapter">
+<h1>La barra de estado</h1>
+<p class="lede">La barra de la parte inferior de la ventana te dice dónde estás, qué se está ejecutando y cómo terminó el último comando. Este capítulo explica de dónde viene cada elemento y cómo pueden añadir los suyos tus agentes de programación y tus propios scripts.</p>
+
+<div class="glance"><p class="glance-title">En este capítulo</p>
+<ul><li>Qué muestra la barra y qué omite</li><li>Claude Code y Codex en la barra, y qué cambia <code>nyx setup</code></li><li>Añadir un elemento propio</li><li>Un prompt con los mismos colores</li></ul></div>
+
+<h2>Leer la barra</h2>
+<p>La barra habla de un solo panel: el panel activo. Pasa a otro panel y la barra cambia contigo. Solo muestra un elemento cuando hay algo que decir. En una carpeta sin Git no hay rama, y mientras no se ejecuta nada no hay programa. Si falta un valor, no se muestra nada en su lugar.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Panel activo</span><span class="prompt">❯</span> claude<br><span class="dim">La barra de abajo habla de este panel.</span></div>
+<div class="mock-pane"><span class="lbl">Otro panel</span><span class="prompt">❯</span> <span class="dim">Haz clic aquí y la barra hablará de este.</span></div></div>
+<div class="mock-status"><span class="dim">NyX</span><span class="prompt">main ±3</span><span><span class="dot amber"></span>claude</span><span>2 panes</span><span>Opus · ctx 8%</span><span class="mock-grow"></span><span class="dim">77×42</span><span class="dim">1.51 ms</span><span>Voice EN</span></div>
+</div><figcaption>Esquema de la barra. Desde la izquierda: la rama con tres archivos cambiados, el programa en ejecución, el número de paneles y lo que comunica Claude Code. En el extremo derecho están las lecturas y el botón de la voz.</figcaption></figure>
+
+<p>Los elementos vienen de tres sitios: del propio NyX, de los programas del panel y, en el extremo derecho, de unas pocas lecturas.</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">Lo que ve NyX</p><p>La rama de Git, el número de archivos cambiados, el programa en ejecución, cómo terminó el último comando y cuánto tardó, y cuántos paneles hay.</p></div>
+<div class="card violet"><p class="card-title">Lo que comunican los programas</p><p>Los segmentos que Claude Code, Codex o un script tuyo ha definido para este panel.</p></div>
+<div class="card grey"><p class="card-title">En el extremo derecho</p><p>El tamaño del panel en columnas y filas, el tiempo que NyX tardó en dibujar un fotograma y el idioma de la escritura por voz.</p></div>
+</div>
+
+<p>NyX consulta la rama y el programa cuando el panel muestra algo nuevo, y como mucho una vez por segundo. Si no ocurre nada en el panel, la barra tampoco trabaja.</p>
+<p>El resultado del último comando, como <span class="ui">✓ 1.2s</span> o <span class="ui">✗ 127 · 3m 05s</span>, necesita la ayuda de tu shell, que tiene que marcar dónde empieza y dónde termina un comando. El comando <code>nyx setup zsh</code> añade eso a tu <code>~/.zshrc</code>. Además, evita que tu prompt se rompa cuando un panel cambia de anchura.</p>
+<p>El botón del extremo derecho, por ejemplo <span class="ui">Voice EN</span>, muestra el idioma que espera la escritura por voz, y un clic en él permite elegir otro. Mientras la voz está activada, la barra muestra también que NyX está escuchando y lo que ha oído hasta el momento. El <a class="xref" href="#ch13">capítulo 13</a> explica la voz.</p>
+
+<aside class="note"><p class="callout-title">Nota</p><p>Para contar los archivos cambiados, NyX tiene que ejecutar Git, y un repositorio puede estar configurado de forma que eso inicie un programa suyo. En un repositorio así, NyX muestra solo la rama, de modo que una carpeta en la que te limitas a entrar no puede ejecutar nada en tu Mac.</p></aside>
+
+<h3>Medidores, y una ventana estrecha</h3>
+<p>Cuando un programa comunica un porcentaje, NyX lo dibuja como un medidor: un nombre, una pequeña barra que se llena y el valor. A partir del 75&nbsp;%, el medidor se vuelve naranja, para que veas venir un límite antes de alcanzarlo.</p>
+<p>En una ventana estrecha, la barra cede espacio por etapas. Primero, los medidores pierden su barra y conservan los números. Después se cortan los textos largos. Al final quedan la rama, los nombres de los segmentos y sus porcentajes.</p>
+
+<h2>Claude Code y Codex en la barra</h2>
+<p>Mientras trabaja un agente de programación, quizá quieras saber lo lleno que está su contexto, cuánto ha costado la sesión y qué parte de tu límite se ha usado. NyX puede mostrarlo junto a tu rama. Un comando lo configura:</p>
+<pre>nyx setup              <span class="c"># Claude Code y Codex en la barra de estado</span>
+nyx setup --dry-run    <span class="c"># solo muestra lo que cambiaría</span>
+nyx setup --remove     <span class="c"># lo deshace</span></pre>
+<p>Para Claude Code, el segmento contiene el modelo, el uso de su contexto, el coste de la sesión y, si tienes una suscripción, qué parte del límite de 5 horas y del de 7 días se ha usado. Para Codex contiene el modelo, el contexto y los límites. El segmento se retira cuando termina la sesión.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>El agente</b>Claude Code o Codex conoce su modelo, su contexto y sus límites.</li>
+<li><span class="step">2</span><b>Un script pequeño</b>El agente lo ejecuta, y él extrae las cifras.</li>
+<li><span class="step">3</span><b>NyX</b>El script entrega las cifras a la app para este panel.</li>
+<li><span class="step">4</span><b>La barra</b>Las muestra mientras ese panel está activo.</li>
+</ol></div>
+<figcaption>Cómo llega una cifra de un agente a la barra. El agente inicia cada comunicación; NyX solo muestra lo que recibe.</figcaption></figure>
+
+<p>Los scripts forman parte de NyX. <code>nyx setup</code> los coloca en <code>~/.config/nyx/scripts</code> y añade unas pocas entradas a la configuración de Claude Code y de Codex para que los ejecuten. No cambia nada más en esos archivos. Antes de escribir en un archivo, deja al lado una copia del antiguo. Si ya tienes una línea de estado propia en Claude Code, se conserva, salvo que indiques otra cosa. Un agente que no tengas se omite.</p>
+<blockquote class="principle"><p>La configuración se puede ejecutar de nuevo sin riesgo: lo que ya está en su sitio se deja como está.</p><footer>Documentación de NyX, <cite>Status bar</cite></footer></blockquote>
+<p>Ejecútalo otra vez después de actualizar NyX, para que los scripts también estén al día.</p>
+<aside class="tip"><p class="callout-title">Si no aparece nada</p><p>Los scripts necesitan el programa <code>jq</code>; la configuración te avisa si falta. Codex solo los ejecuta si tiene activada su función de hooks, lo que puedes ver con <code>codex features list</code>.</p></aside>
+
+<h2>Un segmento propio</h2>
+<p>Cualquier script puede poner un texto breve en la barra. Una compilación larga, por ejemplo, puede decir por dónde va mientras tú lees otra cosa. Da al segmento un nombre y un texto. Si das solo el nombre, el segmento se borra.</p>
+<pre>nyx segment build 'build · tests 40%'   <span class="c"># mostrarlo</span>
+nyx segment build                       <span class="c"># quitarlo</span></pre>
+<p>Un segmento pertenece al panel en el que se definió. Lo ves mientras ese panel está activo, y desaparece cuando el panel se cierra. Si has configurado tu shell con <code>nyx setup zsh</code>, un segmento definido mientras se ejecuta un comando también se va cuando ese comando termina, de modo que no quedan noticias viejas. La parte <code>tests 40%</code> se convierte en un medidor, como toda parte que lleva un porcentaje. Fuera de NyX, el comando no hace nada, así que un script que lo use funciona en cualquier sitio.</p>
+
+<h2>Un prompt a juego</h2>
+<p>El <span class="term">prompt</span> es la línea en la que escribes. Puede parecer parte de NyX, pero no lo es:</p>
+<blockquote><p>NyX no dibuja el prompt de tu shell: lo dibuja el shell.</p><footer>Documentación de NyX, <cite>Prompt</cite></footer></blockquote>
+<p>Si quieres uno con los colores de la barra de estado, NyX incluye una configuración para <b>Starship</b>, un programa que dibuja el prompt de tu shell.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane"><span class="prompt">❯</span> cat notes.txt<br><span class="dim">cat: notes.txt: No such file or directory</span><br><br><span class="mock-chip">NyX</span> <span class="mock-chip on">…/shop</span> <span class="mock-chip">main</span> <span class="mock-chip">✘ 1</span><br><br><span class="prompt">❯</span></div></div>
+</div><figcaption>Esquema del prompt a juego. La primera línea lleva la carpeta, la rama y, después de un comando que ha fallado, su código de salida; la hora está en el borde derecho. Tú escribes en la segunda línea.</figcaption></figure>
+
+<p>Necesita dos cosas: el propio Starship y una <span class="term">Nerd Font</span>, un tipo de letra con símbolos adicionales, elegida como tipo de letra de NyX. Después copias un archivo en su sitio e inicias Starship desde tu shell. La página <code>docs/prompt.md</code> da las líneas exactas, y también muestra cómo usar este prompt solo en NyX y mantener otro en los demás sitios.</p>
+
+<p class="sources"><b>Fuentes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/prompt.md"><code>docs/prompt.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a></p>
+</section>

@@ -1,0 +1,74 @@
+<section class="chapter">
+<h1>Browser Swarm</h1>
+<p class="lede">Un seul agent peut tester plusieurs pages web en même temps. Ce chapitre explique comment NyX les sépare, les fait passer chacune à son tour et vous montre ce que fait chacune.</p>
+
+<div class="glance"><p class="glance-title">Dans ce chapitre</p>
+<ul><li>Campagnes, sessions et auxiliaires</li><li>Pourquoi deux pages peuvent être connectées au nom de deux personnes</li><li>Passer à tour de rôle, observer et intervenir</li><li>Ce qui reste d’une campagne, ce qu’elle fait gagner et ce qu’elle coûte</li></ul></div>
+
+<h2>Une page pour chaque test</h2>
+<p>Au <a class="xref" href="#ch10">chapitre 10</a>, un agent pilote une seule page. Cela suffit pour une seule tâche. Si vous lui demandez de tester la connexion, la recherche et le paiement, il doit les faire l’un après l’autre. Avec un essaim (swarm), il peut les faire exécuter côte à côte.</p>
+<p>Le travail est réparti ainsi. Votre agent établit le plan. Il lance une <span class="term">campagne</span> (run), qui a un nom et son propre onglet, et crée une <span class="term">session</span> pour chaque test. Une session, c’est une tâche avec une page. L’agent démarre ensuite des <span class="term">auxiliaires</span>, des agents à lui que l’on appelle aussi sous-agents, et confie une session à chacun. Aucun auxiliaire ne peut cliquer dans la page d’un autre, car chacun ne détient que le nom secret de sa propre session.</p>
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Plan</b>L’agent dit quoi tester, et ce qui doit être vrai à la fin.</li>
+<li><span class="step">2</span><b>Sessions</b>Chaque test reçoit une session, et chaque session un auxiliaire.</li>
+<li><span class="step">3</span><b>Tests</b>Les auxiliaires pilotent leurs pages, certains ensemble, d’autres à leur tour.</li>
+<li><span class="step">4</span><b>Résultats</b>NyX garde ce qui était attendu et ce qui a été trouvé.</li>
+</ol></div>
+<figcaption>Le déroulement d’une campagne. Le plan et les auxiliaires relèvent de l’agent : NyX n’en démarre aucun. NyX donne sa page à chaque session, retient ce qui serait de trop au même moment, et garde ce qui est rapporté.</figcaption></figure>
+
+<p>Vous ne tapez rien de tout cela. Demandez à votre agent de tester plusieurs choses en parallèle ; il apprend comment faire grâce à la compétence décrite au <a class="xref" href="#ch10">chapitre 10</a>. Les pages s’ouvrent derrière l’onglet où vous êtes, et le volet actif ne change pas.</p>
+
+<h2>Des connexions qui ne se mélangent pas</h2>
+<p>Deux onglets d’un navigateur habituel partagent leurs cookies : tous deux sont donc connectés au nom de la même personne. Les sessions, elles, ne partagent rien. Au départ, chacune n’est connectée nulle part et n’a aucune de vos connexions ; celles qu’elle établit, aucune autre page ne les voit. Tout est gardé en mémoire, jamais sur le disque, et disparaît à la fermeture de la session.</p>
+<p>NyX sépare ce qui se trouve dans le navigateur. Il ne peut pas partager en deux ce qu’un site conserve sur son serveur. Deux sessions connectées au nom du même utilisateur y ont un seul panier, et un test qui supprime une commande la supprime pour les deux. Chaque test qui modifie quelque chose a donc besoin de son propre compte.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Propre à chaque session</p><p>Sa page, ses cookies et ses connexions, et tout ce qu’un site stocke dans le navigateur.</p></div>
+<div class="card violet"><p class="card-title">Partagé si le plan le prévoit</p><p>Une même connexion pour les sessions d’une campagne qui la demandent. Elle dure jusqu’à la fermeture de la campagne.</p></div>
+<div class="card amber"><p class="card-title">Commun à toutes</p><p>Ce qui se trouve sur le serveur du site : comptes, paniers, commandes et réglages.</p></div>
+</div>
+
+<figure class="shot"><img src="screenshots/swarm-inspect.png" alt=""><figcaption>Deux sessions d’une même campagne, côte à côte dans l’onglet de celle-ci. Regardez l’angle supérieur droit de chaque page : dans la même boutique, Ada est connectée à gauche et Grace à droite.</figcaption></figure>
+
+<h2>Chacun son tour</h2>
+<p>Une campagne fait travailler quatre pages à la fois, sauf si l’agent demande un autre nombre, et huit au maximum. Huit est aussi la limite pour toutes les campagnes de NyX réunies. Les autres sessions font la queue. Dès qu’une page se libère, c’est la première à l’avoir demandée qui passe. Un test peut aussi en attendre un autre : « payer » commence une fois que « se connecter » a réussi. Si « se connecter » échoue, « payer » n’est pas tenté et est marqué comme bloqué.</p>
+<p>Quelle que soit la façon dont une tâche se termine, elle libère aussitôt sa place. Chaque tâche a également une durée limitée, dix minutes sauf indication contraire : un auxiliaire bloqué ne peut donc pas occuper une place indéfiniment.</p>
+<p>Derrière votre onglet, les pages fonctionnent comme si vous les voyiez. Dans WebKit, les questions du <a class="xref" href="#ch10">chapitre 10</a> demeurent : un formulaire ou un mot de passe, dans n’importe quelle page, attend votre réponse, et les autres continuent pendant ce temps. Les sessions sont dans WebKit, sauf si Chrome a été demandé. Dans Chrome, rien n’est demandé.</p>
+
+<h2>Observer et intervenir</h2>
+<p>Tant qu’une campagne est ouverte, la barre de titre comporte une pastille <span class="ui">Swarm</span>. Elle compte les auxiliaires par couleur : <span class="dot amber"></span> orange, il vous attend ; <span class="dot mint"></span> vert menthe, il travaille ; <span class="dot"></span> gris, il attend son tour ; <span class="dot red"></span> rouge, il a échoué. Cliquez dessus pour ouvrir la liste. Rien d’autre ne l’ouvre.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/swarm.png" alt="">
+<span class="pin" style="left:85.7%;top:9.5%">1</span><span class="pin" style="left:48%;top:9.5%">2</span><span class="pin" style="left:69%;top:22.2%">3</span><span class="pin" style="left:69%;top:36.3%">4</span><span class="pin" style="left:87.5%;top:43.2%">5</span></div>
+<ol class="legend"><li><b>La pastille Swarm.</b> Deux travaillent et deux attendent. Quand la place manque, un petit robot remplace son nom.</li><li><b>L’onglet de la campagne.</b> Il dit qui pilote ou a besoin de vous.</li><li><b>La ligne choisie.</b> Le dernier message de l’auxiliaire, son moteur, ses vérifications et sa durée.</li><li><b>Une tâche en file d’attente.</b> Elle n’a pas encore de page, et la ligne dit pourquoi.</li><li><b>Les boutons.</b> Ils agissent sur la ligne choisie, ou sur sa campagne.</li></ol>
+<figcaption>La liste des workers du navigateur (browser workers) par-dessus un terminal. Quatre tests d’une même campagne, deux à la fois.</figcaption></figure>
+
+<p><span class="ui">Inspect</span> (inspecter) montre la page de la ligne choisie. Elle est en direct, et son auxiliaire continue pendant que vous regardez. <span class="ui">Take over</span> vous donne la main sur cette page et sur aucune autre. Son auxiliaire est prié d’attendre, et <span class="ui">Hand back</span> le laisse continuer. <span class="ui">Pause queue</span> (suspendre la file) laisse finir les pages en cours et n’en démarre pas de nouvelles, ce qui est utile pendant que vous redémarrez un serveur.</p>
+<p><span class="ui">Cancel task</span> (annuler la tâche) met fin à un seul test. <span class="ui">Stop run</span> (arrêter la campagne) met fin à tous : chaque page de la campagne se ferme, et ses connexions disparaissent avec elle. Une confirmation vous est demandée si des tâches sont encore en cours. Une page sur laquelle vous avez pris la main reste ouverte, et elle est à vous.</p>
+
+<aside class="important"><p class="callout-title">Ce qui ne peut pas être annulé</p><p>Ni vous ni l’agent ne pouvez revenir sur un clic ou une commande d’achat qui a atteint la page. Si un test a été interrompu en pleine action, son résultat dit laquelle c’était et si elle avait été envoyée.</p></aside>
+
+<blockquote class="principle"><p>NyX n’envoie jamais de lui-même une commande une seconde fois.</p><footer>Documentation de NyX, <cite>Browser Swarm</cite></footer></blockquote>
+
+<h2>Ce qui reste d’une campagne</h2>
+<p>Un auxiliaire ne décide pas seul que son test s’est bien passé. Au départ, chaque test reçoit la liste de ce qui doit être vrai à la fin. Pour chaque point, l’auxiliaire rapporte ce qui était attendu et ce qu’il a trouvé. Un test n’est réussi que si tous les points ont été rapportés et sont exacts. S’il en manque un, le test est incomplet, et cela ne compte jamais comme une réussite. La page d’un test réussi se ferme aussitôt. Celles des tests échoués, les quatre dernières d’une campagne, restent à votre disposition jusqu’à la fermeture de celle-ci.</p>
+<p>Les résultats restent lisibles une fois les pages disparues, depuis le même terminal et jusqu’à ce que vous quittiez NyX. L’agent peut aussi les enregistrer dans un fichier. Les valeurs données à un test comme mot de passe ou comme jeton y sont masquées. Les images prises par un auxiliaire se trouvent dans un dossier que vous seul pouvez lire, et sont supprimées au bout d’une semaine.</p>
+<p>Un échec n’est pas forcément la fin de l’histoire. Votre agent peut transmettre les résultats au panneau Git, où chaque vérification échouée devient un <span class="term">constat</span> : ce qui était attendu, ce qui a été trouvé, les étapes, et plus tard les lignes de code dont l’échec peut provenir. Après une correction, le même test est relancé sur la nouvelle version. Le constat ne compte comme vérifié que s’il y réussit. Le <a class="xref" href="#ch08">chapitre 8</a> explique les constats et ce qu’ils deviennent.</p>
+
+<h2>Ce qu’un essaim fait gagner, et ce qu’il coûte</h2>
+<p>NyX a été mesuré avec seize petits tests d’une boutique sur le même Mac, joués par des scripts et sans aucun modèle, sur un Apple M4 Pro. La boutique attendait 300 ms avant chaque réponse.</p>
+
+<table><thead><tr><th>Pages à la fois</th><th>WebKit, durée</th><th>WebKit, mémoire</th><th>Chrome, durée</th><th>Chrome, mémoire</th></tr></thead><tbody>
+<tr><td>1</td><td>41,6 s</td><td>482 Mo</td><td>41,3 s</td><td>1 313 Mo</td></tr>
+<tr><td>4</td><td>11,3 s</td><td>633 Mo</td><td>12,3 s</td><td>1 812 Mo</td></tr>
+<tr><td>8</td><td>7,7 s</td><td>819 Mo</td><td>8,9 s</td><td>2 405 Mo</td></tr>
+</tbody></table>
+
+<p>Toutes les campagnes ont trouvé la même chose, quel que soit le nombre de pages simultanées. Dans WebKit, ce sont les tests qui fixent la limite : le plus long prend à lui seul 4,5 des 7,7 secondes. Chrome est limité par lui-même, car un seul processus gère les fenêtres, les touches et la souris de toutes ses pages. Huit à la fois vont plus vite que quatre, mais le gain est moindre et la mémoire nécessaire plus grande. Quatre est donc le nombre habituel.</p>
+<p>Avec de vrais auxiliaires, l’essentiel du temps revient au modèle, qui lit et décide. Pour huit de ces tests, Claude Code a mis 319 secondes avec un auxiliaire à la fois et 97 secondes avec quatre. Il s’agit d’une seule campagne dans chaque cas, et dans la seconde, les auxiliaires ont été plus rapides par eux-mêmes. S’ils avaient mis le même temps dans les deux, l’ensemble irait environ deux fois plus vite. Le coût a été presque le même : 0,39 $ et 0,37 $.</p>
+
+<p>Si le serveur que vous testez est lent, ou ne traite qu’une requête à la fois, dites à votre agent de ne lancer qu’un ou deux tests en même temps.</p>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm-benchmark.md"><code>docs/browser-swarm-benchmark.md</code></a></p>
+</section>

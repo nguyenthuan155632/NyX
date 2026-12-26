@@ -1,0 +1,73 @@
+<section class="chapter">
+<h1>상태 표시줄</h1>
+<p class="lede">창 아래쪽의 상태 표시줄은 지금 어디에 있는지, 무엇이 실행 중인지, 마지막 명령이 어떻게 끝났는지 알려 줍니다. 이 장에서는 각 항목이 어디에서 오는지, 그리고 코딩 에이전트와 직접 만든 스크립트로 항목을 추가하는 방법을 설명합니다.</p>
+
+<div class="glance"><p class="glance-title">이 장의 내용</p>
+<ul><li>상태 표시줄에 나오는 것과 나오지 않는 것</li><li>상태 표시줄의 Claude Code와 Codex, 그리고 <code>nyx setup</code>이 바꾸는 것</li><li>직접 만든 항목 추가하기</li><li>같은 색으로 꾸민 프롬프트</li></ul></div>
+
+<h2>상태 표시줄 읽기</h2>
+<p>상태 표시줄은 한 패널, 곧 키 입력을 받는 패널의 상태를 보여 줍니다. 다른 패널로 옮기면 상태 표시줄도 함께 바뀝니다. 알려 줄 것이 있는 항목만 나옵니다. Git을 쓰지 않는 폴더에는 브랜치가 없고, 아무것도 실행하지 않을 때는 프로그램 이름이 없습니다. 값이 없으면 그 자리에 아무것도 나오지 않습니다.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">포커스가 있는 패널</span><span class="prompt">❯</span> claude<br><span class="dim">아래 상태 표시줄은 이 패널에 대한 것입니다.</span></div>
+<div class="mock-pane"><span class="lbl">다른 패널</span><span class="prompt">❯</span> <span class="dim">여기를 클릭하면 이 패널의 상태가 나옵니다.</span></div></div>
+<div class="mock-status"><span class="dim">NyX</span><span class="prompt">main ±3</span><span><span class="dot amber"></span>claude</span><span>2 panes</span><span>Opus · ctx 8%</span><span class="mock-grow"></span><span class="dim">77×42</span><span class="dim">1.51 ms</span><span>Voice EN</span></div>
+</div><figcaption>상태 표시줄을 간단히 그린 그림입니다. 왼쪽부터 바뀐 파일이 세 개인 브랜치, 실행 중인 프로그램, 패널 수, Claude Code가 보고한 내용입니다. 오른쪽 끝에는 측정값과 음성 입력 버튼이 있습니다.</figcaption></figure>
+
+<p>항목은 세 곳에서 옵니다. NyX 자체, 패널에서 실행 중인 프로그램, 그리고 오른쪽 끝에 있는 몇 가지 측정값입니다.</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">NyX가 확인한 것</p><p>Git 브랜치, 바뀐 파일 수, 실행 중인 프로그램, 마지막 명령의 결과와 걸린 시간, 패널 수.</p></div>
+<div class="card violet"><p class="card-title">프로그램이 보고한 것</p><p>Claude Code나 Codex, 직접 만든 스크립트가 이 패널에 설정한 세그먼트.</p></div>
+<div class="card grey"><p class="card-title">오른쪽 끝</p><p>열과 행으로 나타낸 패널 크기, NyX가 한 프레임을 그리는 데 걸린 시간, 음성 입력 언어.</p></div>
+</div>
+
+<p>NyX는 패널에 출력이 있을 때 브랜치와 프로그램을 확인하며, 많아도 1초에 한 번만 확인합니다. 패널에 아무 일이 없으면 상태 표시줄도 아무 일을 하지 않습니다.</p>
+<p><span class="ui">✓ 1.2s</span>나 <span class="ui">✗ 127 · 3m 05s</span> 같은 마지막 명령의 결과를 보려면 셸의 도움이 필요합니다. 명령이 어디서 시작되고 끝나는지 셸이 표시해 주어야 합니다. <code>nyx setup zsh</code> 명령이 이 설정을 <code>~/.zshrc</code>에 추가합니다. 패널의 너비가 바뀔 때 프롬프트가 깨지지 않게 하는 역할도 합니다.</p>
+<p>맨 오른쪽에 있는 <span class="ui">Voice EN</span> 같은 버튼은 음성 입력이 알아들을 언어를 보여 주며, 클릭하면 바꿀 수 있습니다. 음성 입력이 켜져 있는 동안에는 NyX가 듣고 있다는 표시와 지금까지 알아들은 내용도 나옵니다. 음성 입력은 <a class="xref" href="#ch13">13장</a>에서 설명합니다.</p>
+
+<aside class="note"><p class="callout-title">참고</p><p>바뀐 파일을 세려면 NyX가 Git을 실행해야 하는데, 저장소에 따라서는 이때 저장소가 지정한 프로그램이 실행되도록 설정되어 있을 수 있습니다. 그런 저장소에서는 NyX가 브랜치만 보여 줍니다. 따라서 폴더에 들어가기만 했는데 Mac에서 무언가가 실행되는 일은 없습니다.</p></aside>
+
+<h3>게이지와 좁은 창</h3>
+<p>프로그램이 백분율을 보고하면 NyX는 이를 게이지로 그립니다. 게이지는 이름, 채워지는 작은 막대, 값으로 이루어집니다. 75%부터는 주황색으로 바뀌므로 한도에 닿기 전에 알아차릴 수 있습니다.</p>
+<p>창이 좁아지면 상태 표시줄은 단계적으로 줄어듭니다. 먼저 게이지의 막대가 사라지고 숫자만 남습니다. 다음으로 긴 텍스트가 잘립니다. 끝까지 남는 것은 브랜치, 그리고 세그먼트의 이름과 백분율입니다.</p>
+
+<h2>상태 표시줄의 Claude Code와 Codex</h2>
+<p>코딩 에이전트가 일하는 동안에는 컨텍스트가 얼마나 찼는지, 세션 비용이 얼마인지, 사용 한도를 얼마나 썼는지 궁금할 수 있습니다. NyX는 이를 브랜치 옆에 보여 줄 수 있습니다. 명령 하나로 설정합니다.</p>
+<pre>nyx setup              <span class="c"># 상태 표시줄에 Claude Code와 Codex 표시</span>
+nyx setup --dry-run    <span class="c"># 바뀔 내용만 보기</span>
+nyx setup --remove     <span class="c"># 되돌리기</span></pre>
+<p>Claude Code의 세그먼트에는 모델, 컨텍스트 사용량, 세션 비용이 나오고, 구독자라면 5시간 한도와 7일 한도를 얼마나 썼는지도 나옵니다. Codex의 세그먼트에는 모델과 컨텍스트, 한도가 나옵니다. 세션이 끝나면 세그먼트도 사라집니다.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>에이전트</b>Claude Code나 Codex는 자신의 모델과 컨텍스트, 한도를 압니다.</li>
+<li><span class="step">2</span><b>작은 스크립트</b>에이전트가 실행하면 필요한 수치를 골라냅니다.</li>
+<li><span class="step">3</span><b>NyX</b>스크립트가 이 패널의 수치를 앱에 넘깁니다.</li>
+<li><span class="step">4</span><b>상태 표시줄</b>그 패널이 키 입력을 받는 동안 보여 줍니다.</li>
+</ol></div>
+<figcaption>에이전트의 수치가 상태 표시줄에 닿기까지의 과정입니다. 보고는 언제나 에이전트가 시작하며, NyX는 받은 것을 보여 줄 뿐입니다.</figcaption></figure>
+
+<p>이 스크립트들은 NyX에 들어 있습니다. <code>nyx setup</code>은 스크립트를 <code>~/.config/nyx/scripts</code>에 넣고, Claude Code와 Codex가 이를 실행하도록 두 프로그램의 설정에 몇 항목을 추가합니다. 그 파일의 다른 내용은 바꾸지 않습니다. 파일에 쓰기 전에는 기존 파일의 사본을 옆에 만들어 둡니다. Claude Code에 직접 만든 상태 줄이 이미 있다면 따로 지정하지 않는 한 그대로 둡니다. 설치되어 있지 않은 에이전트는 건너뜁니다.</p>
+<blockquote class="principle"><p>설정 명령은 다시 실행해도 안전합니다. 이미 갖추어진 것은 그대로 둡니다.</p><footer>NyX 문서, <cite>Status bar</cite></footer></blockquote>
+<p>NyX를 업데이트한 다음에는 이 명령을 다시 실행해 스크립트도 최신으로 맞추세요.</p>
+<aside class="tip"><p class="callout-title">아무것도 나오지 않는다면</p><p>스크립트에는 <code>jq</code> 프로그램이 필요하며, 없으면 설정 명령이 경고합니다. Codex는 훅(hooks) 기능이 켜져 있을 때만 스크립트를 실행합니다. 켜져 있는지는 <code>codex features list</code>로 확인할 수 있습니다.</p></aside>
+
+<h2>직접 만드는 세그먼트</h2>
+<p>어떤 스크립트든 상태 표시줄에 짧은 텍스트를 넣을 수 있습니다. 예를 들어 오래 걸리는 빌드를 실행해 두고 다른 글을 읽는 동안, 빌드의 진행 상황을 표시하게 할 수 있습니다. 세그먼트의 이름과 텍스트를 함께 지정하세요. 이름만 지정하면 세그먼트가 지워집니다.</p>
+<pre>nyx segment build 'build · tests 40%'   <span class="c"># 표시하기</span>
+nyx segment build                       <span class="c"># 지우기</span></pre>
+<p>세그먼트는 설정한 패널에 속합니다. 그 패널이 키 입력을 받는 동안 보이고, 패널을 닫으면 사라집니다. <code>nyx setup zsh</code>로 셸을 설정했다면 명령이 실행되는 동안 설정한 세그먼트는 그 명령이 끝날 때 함께 사라지므로, 지난 소식이 남아 있지 않습니다. <code>tests 40%</code> 부분은 게이지가 됩니다. 백분율이 들어 있는 부분은 모두 그렇습니다. NyX 밖에서는 이 명령이 아무 일도 하지 않으므로, 이 명령을 쓴 스크립트는 어디서나 그대로 작동합니다.</p>
+
+<h2>어울리는 프롬프트</h2>
+<p><span class="term">프롬프트</span>는 명령을 입력하는 줄입니다. NyX의 일부처럼 보일 수 있지만 그렇지 않습니다.</p>
+<blockquote><p>셸의 프롬프트는 NyX가 아니라 셸이 그립니다.</p><footer>NyX 문서, <cite>Prompt</cite></footer></blockquote>
+<p>상태 표시줄과 같은 색의 프롬프트를 원하는 사람을 위해 NyX에는 <b>Starship</b>용 설정이 들어 있습니다. Starship은 셸의 프롬프트를 그려 주는 프로그램입니다.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane"><span class="prompt">❯</span> cat notes.txt<br><span class="dim">cat: notes.txt: No such file or directory</span><br><br><span class="mock-chip">NyX</span> <span class="mock-chip on">…/shop</span> <span class="mock-chip">main</span> <span class="mock-chip">✘ 1</span><br><br><span class="prompt">❯</span></div></div>
+</div><figcaption>어울리는 프롬프트를 간단히 그린 그림입니다. 첫 줄에는 폴더와 브랜치가 있고, 명령이 실패한 뒤에는 종료 코드도 나옵니다. 시각은 오른쪽 가장자리에 있습니다. 입력은 둘째 줄에 합니다.</figcaption></figure>
+
+<p>필요한 것은 두 가지입니다. Starship, 그리고 기호가 추가된 글꼴인 <span class="term">Nerd Font</span>입니다. 이 글꼴을 NyX의 글꼴로 지정해야 합니다. 그런 다음 파일 하나를 제자리에 복사하고 셸에서 Starship을 시작하면 됩니다. 입력할 내용은 <code>docs/prompt.md</code> 문서에 그대로 나와 있으며, 이 프롬프트를 NyX에서만 쓰고 다른 곳에서는 다른 프롬프트를 쓰는 방법도 있습니다.</p>
+
+<p class="sources"><b>출처</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/prompt.md"><code>docs/prompt.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a></p>
+</section>

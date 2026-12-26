@@ -1,0 +1,67 @@
+<section class="chapter">
+<h1>Trabajar en la terminal</h1>
+<p class="lede">Una terminal es una página larga que se escribe desde abajo. Este capítulo muestra cómo te ayuda NyX a volver atrás en esa página, a reutilizar lo que contiene y a escribir textos más largos en el prompt.</p>
+
+<div class="glance"><p class="glance-title">En este capítulo</p>
+<ul><li>Volver atrás y buscar en lo que se ha mostrado</li><li>Ir de prompt en prompt</li><li>Enlaces y nombres de archivo en los que puedes hacer clic</li><li>Comandos anteriores, listos para usarse otra vez</li><li>Escribir a un agente, en cualquier idioma</li></ul></div>
+
+<h2>Volver atrás</h2>
+<p>Cuando una terminal se llena, sus líneas suben y dejan de verse, pero no se pierden. NyX conserva las últimas 10&nbsp;000 líneas de cada terminal, lo que se llama <span class="term">historial de desplazamiento</span>. Te mueves por él con el trackpad o con la rueda del ratón, como en cualquier documento. En los ajustes puedes pedir que se conserven más líneas o menos.</p>
+<p>Desplazarse va bien para la última página o las dos últimas. Para encontrar una palabra entre diez mil líneas, pulsa <kbd>⌘</kbd><kbd>F</kbd>. Se abre un pequeño campo en la esquina superior derecha del panel. Mientras escribes, NyX marca todos los lugares donde aparece el texto, tanto en pantalla como en el historial de desplazamiento, y muestra uno de ellos con más brillo: el actual. La búsqueda empieza en la línea más reciente y va hacia arriba, porque en una terminal lo que buscas suele haber ocurrido hace un momento. No distingue mayúsculas de minúsculas, y encuentra también las palabras que quedaron partidas al final de una línea larga.</p>
+
+<h3>De prompt en prompt</h3>
+<p>Muchas veces no buscas una palabra, sino un lugar: ¿dónde empezaba la salida del último comando? Si tu shell marca sus prompts, NyX puede llevarte hasta allí. <kbd>⌘</kbd><kbd>↑</kbd> coloca el prompt anterior en la parte superior del panel, y <kbd>⌘</kbd><kbd>↓</kbd>, el siguiente. Unas pruebas de cuatrocientas líneas se recorren en un solo paso.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane"><span class="prompt">❯</span> git pull<br><span class="dim">Updating 3f1c2ab..9d07e14<br>14 files changed</span><br><br><span class="prompt">❯</span> npm test<br><span class="dim">… 400 lines of output …<br>12 passed, 1 failed</span><br><br><span class="prompt">❯</span></div>
+<div class="mock-pane"><span class="lbl">Dos pasos arriba</span><span class="dim">El pull y lo que cambió</span><br><br><br><span class="lbl">Un paso arriba</span><span class="dim">El inicio de las pruebas, en la parte superior del panel</span><br><br><br><span class="lbl">Estás aquí</span></div></div>
+</div><figcaption>Cada prompt es un punto de referencia. Saltas por encima de la salida que hay entre ellos, por larga que sea.</figcaption></figure>
+
+<p>Las marcas son señales invisibles que el shell envía cuando muestra un prompt y cuando un comando empieza y termina. Algunos shells ya las envían. En zsh, <code>nyx setup zsh</code> las añade de una vez para siempre. Vale la pena tenerlas: esas mismas marcas informan a la barra de estado de cómo terminó el último comando y cuánto tardó, y ayudan a NyX a encontrar el archivo correcto cuando haces clic en un nombre de una salida antigua.</p>
+
+<h2>Enlaces y nombres de archivo</h2>
+<p>Los programas muestran dos clases de cosas que te gustaría abrir: direcciones web y nombres de archivo. Mantén pulsada <kbd>⌘</kbd> y mueve el puntero sobre el texto. Lo que se puede abrir aparece subrayado, y un clic lo abre. Sin <kbd>⌘</kbd> no cambia nada, de modo que puedes seleccionar texto con el ratón como siempre.</p>
+
+<div class="cards">
+<div class="card violet"><p class="card-title">Una dirección web o de correo</p><p>Se abre en tu navegador o en tu app de correo. Un ajuste envía los enlaces web a una página de NyX.</p></div>
+<div class="card mint"><p class="card-title">Un archivo</p><p>Se abre en el editor de NyX, en una pestaña nueva, en la línea y la columna que indique el texto.</p></div>
+<div class="card amber"><p class="card-title">Una carpeta</p><p>Se abre como pestaña nueva, con un shell que ya está en esa carpeta.</p></div>
+</div>
+
+<p>De los dos, los nombres de archivo son los más útiles. Un compilador que encuentra un error, una búsqueda en tu código, una lista de cambios: todos muestran nombres de archivo, a menudo seguidos de un número de línea. En el mensaje siguiente, un clic en la parte subrayada te lleva a la línea 83 del archivo, con el cursor en la columna 12.</p>
+<pre>$ cargo build
+error[E0425]: cannot find value `nam` in this scope
+  --> <span class="o"><u>src/tabs.rs:83:12</u></span></pre>
+<p>NyX no adivina. Solo subraya un nombre si existe de verdad un archivo o una carpeta que se llame así. Busca desde la carpeta en la que se ejecutó el comando, así que un clic encuentra el archivo aunque después hayas pasado a otra carpeta, siempre que tu shell envíe las marcas descritas más arriba. Si el archivo ya está abierto en una pestaña, NyX te lleva a ella en lugar de abrirlo dos veces.</p>
+
+<aside class="note"><p class="callout-title">Nota</p><p>Mientras estás conectado a otro equipo, por ejemplo con <code>ssh</code>, o trabajas dentro de un contenedor, los nombres de archivo no son enlaces. Esos archivos no están en tu Mac, y uno con el mismo nombre aquí sería el equivocado. Las direcciones web siguen funcionando.</p></aside>
+
+<h2>Comandos anteriores</h2>
+<p>Tu shell anota los comandos que ejecutas, pero te los muestra de uno en uno. NyX los muestra en una lista. Pulsa <kbd>⇧</kbd><kbd>⌘</kbd><kbd>H</kbd>, o haz clic en <span class="ui">History</span> en la barra de título, y tus comandos anteriores se abrirán sobre el panel, con el más reciente arriba. Un comando que has ejecutado veinte veces aparece una sola vez, en el lugar que le corresponde a la última.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/history.png" alt="">
+<span class="pin" style="left:62%;top:27%">1</span><span class="pin" style="left:57%;top:35.8%">2</span><span class="pin" style="left:76.5%;top:42.7%">3</span><span class="pin" style="left:60%;top:77.3%">4</span></div>
+<ol class="legend">
+<li><b>Búsqueda.</b> Escribe partes del comando, en cualquier orden.</li>
+<li><b>El comando elegido.</b> Retorno lo coloca en el prompt. Un clic hace lo mismo con cualquier fila.</li>
+<li><b>Antigüedad.</b> Cuánto hace que se ejecutó, si tu shell anota la hora.</li>
+<li><b>Origen.</b> El archivo de historial del que se ha leído la lista y cuántos comandos contiene.</li>
+</ol>
+<figcaption>El historial de comandos sobre una terminal. La lista se cierra cuando eliges, y la terminal queda como la dejaste.</figcaption></figure>
+
+<p>Para acortar la lista, escribe lo que recuerdes. Si buscas un comando que copió una carpeta a un servidor, basta con <code>server rsync</code>: cada palabra tiene que aparecer en alguna parte, y el orden no importa. Después viene lo importante. NyX coloca el comando en tu prompt y ahí se detiene.</p>
+
+<blockquote class="principle"><p>Retorno coloca el comando seleccionado en el prompt del panel activo sin ejecutarlo, para que puedas cambiarlo y pulsar Retorno tú mismo.</p><footer>Documentación de NyX, <cite>Command history</cite></footer></blockquote>
+
+<p>La lista se lee del archivo de historial de zsh, bash o fish cada vez que la abres; NyX no guarda ninguna lista propia. Si falta un comando de hace un minuto, es que tu shell aún no lo ha anotado. Algunos shells solo lo hacen cuando terminan, y eso se puede cambiar en su configuración.</p>
+
+<h2>Escribir en el prompt</h2>
+<p>Las teclas para moverte por una línea son las de cualquier campo de texto del Mac: con <kbd>⌥</kbd>, las flechas avanzan por palabras; con <kbd>⌘</kbd>, van a los extremos de la línea. No tienes que aprender otras para la terminal.</p>
+<p>Un shell recibe una línea cada vez, y <kbd>↩</kbd> la envía. A un agente de programación, en cambio, sueles querer escribirle más: unas frases, una lista, un ejemplo. En ese caso, <kbd>⇧</kbd><kbd>↩</kbd> empieza una línea nueva sin enviar lo que has escrito, en Claude Code y en herramientas parecidas. En un shell normal, esas mismas teclas hacen lo mismo que Retorno.</p>
+<p>Puedes escribir en tu propio idioma. Los métodos de entrada, las ayudas de macOS que forman caracteres vietnamitas, japoneses, chinos y otros a partir de varias pulsaciones, funcionan en las terminales y también en los campos de búsqueda de NyX. El texto en esos idiomas ocupa el espacio que necesita, y los emojis aparecen en color. Si prefieres hablar en lugar de escribir, consulta el <a class="xref" href="#ch13">capítulo 13</a>.</p>
+
+<h3>Imágenes entre las líneas</h3>
+<p>Algunos programas pueden dibujar una imagen en la terminal, por ejemplo un gráfico o la miniatura de una foto. NyX la muestra en su sitio, dentro del texto, y se desplaza con las líneas que la rodean. No hay que activar nada. El programa tiene que usar una de las dos formas habituales de enviar imágenes, que llevan el nombre de las terminales que las introdujeron: kitty e iTerm2. Para ver un archivo de imagen de tu Mac no necesitas un programa así: NyX lo abre por sí mismo, como explica el <a class="xref" href="#ch06">capítulo 6</a>.</p>
+
+<p class="sources"><b>Fuentes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/history.md"><code>docs/history.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

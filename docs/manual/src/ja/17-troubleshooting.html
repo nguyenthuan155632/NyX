@@ -1,0 +1,102 @@
+<section class="chapter">
+<h1>困ったときは</h1>
+<p class="lede">思いがけない動きには、たいてい簡単な理由があります。この章から当てはまる症状を探し、原因を読んで、「対処」に書かれていることを行ってください。</p>
+
+<div class="glance"><p class="glance-title">この章の内容</p>
+<ul><li>問題が表示される場所と、各機能に必要なもの</li><li>よくある 16 の症状（機能別）</li></ul></div>
+
+<h2>はじめに確かめるところ</h2>
+<p>NyX は、何かが起こると、その場所の近くで知らせます。数秒で消えることも多いので、まずそこを見てください。</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">ステータスバー</p><p>音声入力が止まった理由などが、6 秒間表示されます。</p></div>
+<div class="card amber"><p class="card-title">Web ページの下</p><p>ページが拒否された要求や、リンクが開かなかった理由です。</p></div>
+<div class="card violet"><p class="card-title">Git パネル</p><p>理由を示す帯です。多くの場合、<span class="ui">Retry</span>（再試行）が付いています。</p></div>
+<div class="card grey"><p class="card-title">最初のペイン</p><p>起動時に、使えなかった設定が表示されます。</p></div>
+</div>
+
+<p>次に、その機能に必要なものがそろっているかを確かめます。NyX の一部の機能は、外部のものに頼っています。</p>
+
+<table><thead><tr><th>機能</th><th>必要なもの</th><th>ないとき</th></tr></thead><tbody>
+<tr><td>プルリクエスト</td><td>GitHub のプログラム <code>gh</code> と、サインイン</td><td>インストールまたはサインインの方法が、セクションに表示されます。Git パネルのほかの部分は使えます</td></tr>
+<tr><td>Chrome のページ</td><td>この Mac に Google Chrome、Chromium、Edge のいずれか</td><td>ページは WebKit だけで開きます。Chrome を求めたエージェントには、そのことが伝えられます</td></tr>
+<tr><td>音声入力</td><td><b>Speech to Text</b> の権限を持つ ElevenLabs の API キーと、ネットワーク接続</td><td>音声入力は始まらず、ステータスバーに理由が表示されます</td></tr>
+<tr><td>ステータスバーのエージェント表示</td><td><code>nyx setup</code> を一度実行することと、<code>jq</code> というプログラム</td><td>NyX 自身の項目だけが表示されます</td></tr>
+</tbody></table>
+
+<h2>アプリ、設定、ステータスバー</h2>
+
+<h3>新しいバージョンをインストールしたのに、何も変わらない</h3>
+<p><b>原因：</b>実行中の NyX は、起動したときのバージョンのまま動き続けます。新しいバージョンに変わるのは、次に起動したときです。</p>
+<p><b>対処：</b><kbd>⌘</kbd><kbd>Q</kbd> で終了し、NyX を開き直してください。ウインドウとタブは元に戻ります。<code>nyx setup</code> を使っている場合は、もう一度実行してスクリプトも新しくしてください。NyX がマイクを使ってよいかどうかを、macOS がもう一度確認することがあります。</p>
+
+<h3>設定が反映されない</h3>
+<p><b>原因：</b>NyX は起動時に設定ファイルを読み込むので、そのあとの変更はまだ反映されていません。または、名前のつづりか値の種類が間違っていて、NyX が飛ばした可能性があります。</p>
+<p><b>対処：</b>NyX を起動し直し、最初のペインの先頭を見てください。飛ばされた設定があれば、理由とともに表示されています。表示の例は <a class="xref" href="#ch15">第 15 章</a> にあります。</p>
+
+<h3>シェルで <code>nyx</code> が見つからないと表示される</h3>
+<p><b>原因：</b>コマンドはアプリの中にあり、シェルはそこを探しません。</p>
+<p><b>対処：</b><code>/Applications/NyX.app/Contents/MacOS/nyx setup path</code> を一度実行してください。リンクを置いたフォルダが <code>PATH</code> にないという警告が出たときは、表示された行をシェルの起動ファイルに加え、新しいタブを開いてください。</p>
+
+<h3>直前のコマンドの結果がステータスバーに表示されない</h3>
+<p><b>原因：</b>シェルが出力するものは、NyX にとってはただの文字です。コマンドの始まりと終わりには、シェルが目印を付ける必要がありますが、そのように設定しないかぎり目印は付きません。</p>
+<p><b>対処：</b>zsh の場合は、<code>nyx setup zsh</code> を実行し、新しいタブを開いてください。この目印があると、プロンプトからプロンプトへ移動でき、コマンドを実行するたびに Git パネルも更新されます。</p>
+
+<h2>音声入力</h2>
+
+<h3><kbd>Fn</kbd> を放すと、絵文字のウインドウが開く、またはキーボードが切り替わる</h3>
+<p><b>原因：</b>macOS がこのキーに独自の動作を割り当てていて、NyX はそれを止められません。</p>
+<p><b>対処：</b>「システム設定」の「キーボード」を開き、地球のマークの付いたキー、つまり <kbd>Fn</kbd> を押したときの動作を「何もしない」にしてください。または、このキーを使わずに、ハンズフリーの <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> を使ってください。</p>
+
+<h3>はじめて <kbd>Fn</kbd> を押し続けたとき、何も入力されない</h3>
+<p><b>原因：</b>NyX がマイクを使ってよいかどうかを、macOS が確認しています。この確認がキーボードの入力を受け取るため、NyX にとってはキーを放したのと同じことになります。</p>
+<p><b>対処：</b>許可してから、もう一度 <kbd>Fn</kbd> を押し続けてください。許可しなかった場合は、「システム設定」の「プライバシーとセキュリティ」にある「マイク」で、NyX をオンにしてください。</p>
+
+<h3>ステータスバーに、API キーがないと表示される</h3>
+<p><b>原因：</b>音声入力には、<code>ELEVENLABS_API_KEY</code> という変数に入った ElevenLabs の API キーが必要です。NyX はログインシェルに問い合わせましたが、シェルにはこの変数がありませんでした。</p>
+<p><b>対処：</b>シェルの起動ファイルに <code>export</code> の行を書き（書き方は <a class="xref" href="#ch13">第 13 章</a> を参照）、音声入力をもう一度オンにしてください。API キーがあるのに拒否されるときは、Speech to Text の権限がないのかもしれません。</p>
+
+<h2>Git とファイル</h2>
+
+<h3>Git パネルにプルリクエストが表示されない</h3>
+<p><b>原因：</b>パネルは、<code>gh</code> を通じて GitHub を読み込みます。インストールされていない、サインインしていない、またはリポジトリに GitHub のリモートがない、のいずれかです。</p>
+<p><b>対処：</b>どれに当てはまるかは、セクションに表示されます。プログラムは <code>brew install gh</code> でインストールできます。サインインするには、ボタンを押してください。プロンプトに <code>gh auth login</code> と入力されるので、そこで Return キーを押します。そのあと、<span class="ui">Retry</span> を選んでください。</p>
+
+<h3>ブランチの横の数字が古い</h3>
+<p><b>原因：</b>どのくらい進んでいるか、遅れているかは、前回のフェッチの内容と比べて計算されます。パネルが自動的にフェッチすることはありません。GitHub で削除したブランチがまだあるように見えるのも、同じ理由です。</p>
+<p><b>対処：</b>ブランチの名前の下にある、前回のフェッチの時刻が書かれた行をクリックしてください。もう一度フェッチが行われます。</p>
+
+<h3>Git パネルが行の終わりを隠してしまう</h3>
+<p><b>原因：</b>ウインドウの幅が 1,000 ポイント未満だと、ペインの横にパネルを置く余裕がないので、パネルはペインの上に重なります。これは意図された動作です。</p>
+<p><b>対処：</b>ウインドウの幅を広げると、ペインがパネルの分だけ横に寄ります。使い終わったら、<kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> でパネルを隠すこともできます。</p>
+
+<h3>エディタに「File changed on disk」と表示される</h3>
+<p><b>原因：</b>保存していない変更があるあいだに、別のプログラムがファイルを書き換えました。ブランチを切り替えたときにも起こります。Git パネルは、切り替える前に、保存していないファイルがあることを警告しません。</p>
+<p><b>対処：</b>まだ何も失われていません。<kbd>⌘</kbd><kbd>S</kbd> を押すと、エディタが、自分の内容で上書きするか、ファイルを読み込み直して自分の変更を捨てるかを尋ねます。ブランチを切り替える前には、ファイルを保存してください。</p>
+
+<aside class="note"><p class="callout-title">補足</p><p>Git パネルでは、GitHub にできることのすべてはできません。プルリクエストのラベル、担当者、マイルストーンは変更できず、フォークから元のリポジトリへのプルリクエストも作れません。これらは GitHub のページで行ってください。こうした制限の一覧について、ドキュメントには次のように書かれています。「ここに挙げたもので、作業内容が失われたり、確認なしに GitHub で何かが行われたりすることはありません。」</p></aside>
+
+<h2>Web ページとエージェント</h2>
+
+<h3>サイトが動かない、または一部が空白のままになる</h3>
+<p><b>原因：</b>NyX は、広告や追跡に使われることが知られている約 600 のホストからは、何も読み込みません。サイトによっては、そのうちのひとつを必要とします。</p>
+<p><b>対処：</b>アドレス欄のシールドをクリックしてください。ブロックなしでページが読み込み直され、NyX はそのサイトの設定として記憶します。</p>
+
+<h3>再起動すると、サイトがもう一度サインインを求める</h3>
+<p><b>原因：</b>ブラウザを閉じるまでしかログインを保たないサイトがあり、NyX の終了は、ブラウザを閉じたことにあたります。</p>
+<p><b>対処：</b>サイトに「ログインしたままにする」のようなチェックボックスがあれば、オンにしてください。</p>
+
+<h3>選べる答えが <span class="ui">Don’t allow</span>（許可しない）しかない</h3>
+<p><b>原因：</b>エージェントが何かをしようとしていますが、ペインが小さすぎて、アドレスの全体、フォームのすべての項目、またはすべてのファイルを表示できません。NyX は、読めないものを許可させません。</p>
+<p><b>対処：</b>ペインを広げてください。ほかの答えが表示されます。</p>
+
+<h3>エージェントがサインインのページから先に進めない</h3>
+<p><b>原因：</b>誰もボタンを押していないのに、自動的にフォームを送信するページがあります。エージェントが操作しているあいだ、NyX はそのようなフォームを止め、エージェントに伝えます。</p>
+<p><b>対処：</b><kbd>⌘</kbd><kbd>.</kbd> で操作を引き継ぎ、自分でそのページを通過してから、<kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd> で操作を戻してください。</p>
+
+<h3>ブラウザのワーカーが順番待ち、またはブロックになっている</h3>
+<p><b>原因：</b><span class="ui">Queued</span>（順番待ち）は正常な状態です。ひとつのランが同時に動かすページは、エージェントが別の数を選ばなければ 4 つで、すべてのランを合わせても最大 8 つです。<span class="ui">Blocked</span>（ブロック）は、そのテストを実行できなかったことを示します。たとえば、先に行うテストが合格しなかったか、使うはずのブラウザエンジンが使えないかのどちらかです。</p>
+<p><b>対処：</b><span class="ui">Swarm</span> チップの一覧を開いてください。各ワーカーの 2 行目に理由が表示されます。<span class="ui">Needs you</span>（対応が必要です）と表示されているワーカーは、あなたの返事を待っています。そのあいだも、ほかのワーカーは作業を続けます。</p>
+
+<p class="sources"><b>出典</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

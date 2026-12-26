@@ -1,0 +1,77 @@
+<section class="chapter">
+<h1>Modifier et prévisualiser des fichiers</h1>
+<p class="lede">NyX ouvre le texte dans son propre éditeur, et montre les documents, les tableaux et les images tels qu’ils doivent être vus. Ce chapitre explique comment l’éditeur et les aperçus prennent soin de vos fichiers.</p>
+
+<div class="glance"><p class="glance-title">Dans ce chapitre</p>
+<ul><li>De quel genre d’éditeur il s’agit</li><li>L’enregistrement, l’annulation et les longues lignes</li><li>Ce qui se passe quand un autre programme modifie votre fichier</li><li>Les aperçus, et ce qui leur est interdit</li></ul></div>
+
+<h2>Un éditeur dans un volet</h2>
+<p>Vous lancez rarement l’éditeur vous-même. Vous choisissez un fichier dans la recherche ou la barre latérale, ou cliquez sur son nom dans un terminal, et il s’ouvre dans son propre onglet. Dans un shell, vous pouvez aussi taper <code>nyx edit</code> suivi du nom d’un fichier. L’éditeur s’ouvre alors dans ce même volet, et vous retrouvez le shell en le fermant. Si le fichier n’existe pas, il est créé au premier enregistrement.</p>
+<p>Si vous avez déjà utilisé un éditeur de terminal, vous vous attendez peut-être à devoir d’abord apprendre des commandes. Ici, il n’y a rien à apprendre :</p>
+
+<blockquote><p>C’est un éditeur simple, comme TextEdit : pas de modes, les touches habituelles du Mac et la coloration syntaxique des langages courants.</p><footer>Documentation de NyX, <cite>Editor</cite></footer></blockquote>
+
+<p>Vous cliquez là où vous voulez écrire, et vous écrivez. <kbd>⌘</kbd><kbd>S</kbd> enregistre, <kbd>⌘</kbd><kbd>Z</kbd> annule, <kbd>⌘</kbd><kbd>F</kbd> cherche dans le fichier et <kbd>⌘</kbd><kbd>W</kbd> le ferme. La <span class="term">coloration syntaxique</span> donne aux mots d’un langage de programmation une couleur selon leur nature : mot-clé, nombre ou commentaire. Elle ne change rien au fichier.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/editor.png" alt="">
+<span class="pin" style="left:76.6%;top:9.8%">1</span><span class="pin" style="left:17%;top:49%">2</span><span class="pin" style="left:84%;top:16%">3</span><span class="pin" style="left:85%;top:52%">4</span><span class="pin" style="left:54%;top:75.5%">5</span></div>
+<ol class="legend">
+<li><b>Onglets de fichiers.</b> Trois fichiers ouverts, à droite de deux terminaux.</li>
+<li><b>Barre latérale.</b> Le projet. En jaune ce qui a changé, en vert ce qui est nouveau.</li>
+<li><b>Ligne du haut.</b> Le fichier, son dossier et son langage.</li>
+<li><b>Texte.</b> Avec le numéro de chaque ligne à gauche.</li>
+<li><b>Ligne du bas.</b> La position du curseur, le format du fichier et des messages tels que « Saved » (enregistré).</li>
+</ol>
+<figcaption>Un fichier source dans l’éditeur, barre latérale ouverte. L’éditeur utilise la police et l’effet de verre de votre terminal.</figcaption></figure>
+
+<h2>Enregistrement, annulation et longues lignes</h2>
+<p>Tant qu’un fichier contient des modifications non enregistrées, un point figure dans la ligne du haut de l’éditeur et sur l’onglet. L’annulation remonte pas à pas, et ce que vous avez tapé d’une traite compte pour un seul pas. Quand vous fermez un fichier dont les modifications ne sont pas enregistrées, l’éditeur vous demande s’il doit les enregistrer, les abandonner ou vous laisser continuer.</p>
+<p>L’enregistrement est le moment où un fichier court le plus de risques. Si un programme écrit par-dessus un fichier et s’interrompt en chemin, il n’en reste que la moitié. NyX procède autrement.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Vérifier</b>Un autre programme a-t-il modifié le fichier entre-temps ? Alors l’éditeur demande d’abord.</li>
+<li><span class="step">2</span><b>Écrire à côté</b>Le nouveau texte va dans un nouveau fichier, à côté de l’ancien.</li>
+<li><span class="step">3</span><b>Échanger</b>Une fois complet, il prend la place et le nom de l’ancien fichier.</li>
+</ol></div>
+<figcaption>Comment un fichier est enregistré. Jusqu’à la dernière étape, l’ancienne version reste intacte : un plantage ne laisse donc jamais la moitié d’un fichier. Quelques fichiers, comme ceux qui appartiennent à un autre utilisateur, sont écrits directement sur place.</figcaption></figure>
+
+<p>L’éditeur ne touche pas non plus à ce que vous n’avez pas modifié. Le codage des fins de ligne, différent sur Mac et sous Windows, reste ce qu’il était, de même que les autorisations du fichier et ses tags du Finder. Les nouvelles lignes reprennent le style de retrait du fichier.</p>
+<p>Les longues lignes sont traitées selon leur nature. Dans une lettre, une note ou un document Markdown, une ligne trop longue se poursuit sur la rangée suivante, coupée entre deux mots. Dans du code, non : la forme des lignes y a un sens, et c’est l’affichage qui se déplace latéralement avec votre curseur. <kbd>⌥</kbd><kbd>Z</kbd> inverse ce choix pour le fichier où vous êtes.</p>
+
+<h2>Quand un autre programme modifie le fichier</h2>
+<p>Votre éditeur n’est pas seul à écrire dans vos fichiers. Un agent de code les modifie, Git les remplace quand vous changez de branche, et un outil de mise en forme les réorganise. NyX regarde le fichier ouvert environ une fois par seconde. Ce qu’il fait ensuite dépend de vous.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Vous n’avez rien modifié</p><p>La nouvelle version est lue aussitôt, et votre curseur garde sa place. La ligne du bas affiche « Reloaded » (rechargé). L’annulation rétablit ce qu’il y avait avant.</p></div>
+<div class="card amber"><p class="card-title">Vos modifications ne sont pas enregistrées</p><p>Elles restent intactes. La ligne du bas affiche « File changed on disk » (fichier modifié sur le disque). À l’enregistrement, vous choisissez : écraser le fichier, ou le relire.</p></div>
+<div class="card grey"><p class="card-title">Le fichier a été supprimé</p><p>Votre texte reste ouvert et compte comme non enregistré. Enregistrez-le, et le fichier existe de nouveau.</p></div>
+</div>
+
+<p>Vous pouvez donc ouvrir un fichier sur lequel travaille un agent, et voir le texte changer. Dès que vous tapez vous-même quelque chose, NyX cesse de remplacer le texte et vous interroge avant qu’une version ne l’emporte sur l’autre.</p>
+
+<aside class="note"><p class="callout-title">Note</p><p>Si l’éditeur s’arrête alors qu’il contient des modifications non enregistrées, par exemple parce que NyX a planté, il les écrit dans une copie de secours à côté du fichier, dont le nom se termine par <code>.nyx-recover</code>. À la prochaine ouverture du fichier, la ligne du bas vous indique où se trouve cette copie. Reprenez-y ce dont vous avez besoin, puis supprimez-la vous-même. Seul un éditeur arrêté de force n’en a pas le temps.</p></aside>
+
+<h2>Les aperçus</h2>
+<p>Certains fichiers s’écrivent sous une forme et se lisent sous une autre. Un fichier Markdown est rempli de petits signes, et un tableau enregistré en CSV est un champ de virgules. Un <span class="term">aperçu</span> montre le même fichier, dans le même volet, tel qu’un lecteur le verrait. NyX en propose pour les documents Markdown, les tableaux des fichiers CSV, les pages web en HTML et les images.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/preview-markdown.png" alt=""></div><div><img src="screenshots/preview-csv.png" alt=""></div></div><figcaption>Un document Markdown avec des titres et un tableau, et un fichier CSV aux lignes numérotées. Dans un long tableau, l’en-tête reste visible pendant que les lignes défilent. La pastille <span class="ui">Source</span>, en haut à droite, ramène au texte.</figcaption></figure>
+
+<p>Un fichier Markdown, HTML ou CSV s’ouvre d’abord dans l’éditeur. <kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd>, ou la pastille <span class="ui">Preview</span> en haut à droite du volet, l’affiche sous son autre forme, et les mêmes touches font l’inverse. Une image n’a pas de texte à modifier : elle s’ouvre donc en aperçu, sans dépasser sa taille réelle, avec son nom et ses dimensions en dessous. Si vous lisez plus que vous n’écrivez, un réglage en fait autant pour le reste.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/preview-html.png" alt=""></div><div><img src="screenshots/preview-image.png" alt=""></div></div><figcaption>Un rapport HTML, tel qu’un navigateur l’afficherait, et une image ajustée à son volet. Un clic sur une image fait alterner cette vue et sa taille réelle.</figcaption></figure>
+
+<p>Un aperçu suit son fichier. Quand vous ou un agent enregistrez le texte, l’aperçu montre la nouvelle version en moins d’une seconde et reste au même endroit. Tant qu’il est affiché, le clavier agit sur lui : vous pouvez le faire défiler, l’agrandir et y copier du texte, mais pas modifier le fichier par accident.</p>
+
+<h2>Ce qu’un aperçu peut faire</h2>
+<p>Les fichiers viennent de partout : d’un collègue, d’un téléchargement, d’un projet que vous ne faites qu’essayer. Un document affiché comme une page web pourrait vouloir se comporter comme telle, et contacter un serveur dès son ouverture. NyX ne le permet pas.</p>
+
+<blockquote class="principle"><p>Seuls des fichiers de ce Mac sont lus, et uniquement ceux du dossier du fichier et de ses sous-dossiers.</p><footer>Documentation de NyX, <cite>Preview</cite></footer></blockquote>
+
+<p>Rien n’est chargé depuis internet, pas même une image à laquelle le document fait référence. C’est pourquoi une image d’un README peut manquer dans l’aperçu : elle se trouve sur un serveur, et non dans le dossier. Les aperçus Markdown, CSV et d’images n’exécutent aucun programme. Un fichier HTML exécute ses propres scripts, sans quoi beaucoup de rapports resteraient vides, mais ils sont confinés : ils ne peuvent ni ouvrir de fenêtres, ni lancer de téléchargements, ni demander votre caméra, votre microphone ou votre position.</p>
+<p>Un lien sur lequel vous cliquez vous-même fonctionne. Une adresse web s’ouvre dans votre navigateur, et dans un document Markdown, un lien vers un autre fichier du même dossier ouvre ce fichier dans NyX. Une page qui tente de suivre un lien sans votre clic n’arrive nulle part.</p>
+
+<aside class="privacy"><p class="callout-title">Confidentialité</p><p>Quand vous ouvrez un aperçu, personne n’en est informé. Si vous faites confiance à vos fichiers HTML et souhaitez qu’ils chargent des images et des scripts depuis internet, une ligne dans les réglages l’autorise, pour les fichiers HTML uniquement. Voir le <a class="xref" href="#ch15">chapitre 15</a>.</p></aside>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/preview.md"><code>docs/preview.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
+</section>

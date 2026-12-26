@@ -1,0 +1,102 @@
+<section class="chapter">
+<h1>Wenn etwas nicht funktioniert</h1>
+<p class="lede">Für die meisten Überraschungen gibt es eine kurze Erklärung. Suchen Sie in diesem Kapitel, was Sie sehen, lesen Sie, warum es geschieht, und tun Sie, was am Ende des Eintrags steht.</p>
+
+<div class="glance"><p class="glance-title">In diesem Kapitel</p>
+<ul><li>Wo NyX sagt, was nicht stimmt, und was seine Funktionen brauchen</li><li>Sechzehn Fälle aus der Praxis, nach Funktionen geordnet</li></ul></div>
+
+<h2>Wo Sie zuerst nachsehen</h2>
+<p>NyX meldet dicht an der betreffenden Stelle, was geschehen ist, oft nur für wenige Sekunden. Sehen Sie dort zuerst nach.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Die Statusleiste</p><p>Warum die Spracheingabe endete und andere Neuigkeiten, sechs Sekunden lang.</p></div>
+<div class="card amber"><p class="card-title">Unter einer Webseite</p><p>Was der Seite verweigert wurde oder warum sich ein Link nicht öffnete.</p></div>
+<div class="card violet"><p class="card-title">Im Git-Panel</p><p>Ein Hinweisbalken mit dem Grund, oft mit <span class="ui">Retry</span> (Erneut versuchen).</p></div>
+<div class="card grey"><p class="card-title">Der erste Bereich</p><p>Beim Start von NyX: Einstellungen, die es nicht verwenden konnte.</p></div>
+</div>
+
+<p>Prüfen Sie dann, ob die Funktion alles hat, was sie braucht. Einige Teile von NyX sind auf etwas außerhalb angewiesen.</p>
+
+<table><thead><tr><th>Funktion</th><th>Was sie braucht</th><th>Wenn es fehlt</th></tr></thead><tbody>
+<tr><td>Pull Requests</td><td>Das Programm <code>gh</code> von GitHub, mit Ihrer Anmeldung</td><td>Der Abschnitt sagt, wie Sie es installieren oder sich anmelden. Der Rest des Git-Panels funktioniert</td></tr>
+<tr><td>Chrome-Seiten</td><td>Google Chrome, Chromium oder Edge auf diesem Mac</td><td>Seiten öffnen sich nur in WebKit. Ein Agent, der Chrome verlangt, erfährt es</td></tr>
+<tr><td>Spracheingabe</td><td>Einen API-Schlüssel von ElevenLabs mit der Berechtigung <b>Speech to Text</b> und eine Netzwerkverbindung</td><td>Die Spracheingabe startet nicht, und die Statusleiste sagt, warum</td></tr>
+<tr><td>Agenten in der Statusleiste</td><td><code>nyx setup</code>, einmal ausgeführt, und das Programm <code>jq</code></td><td>Die Leiste zeigt nur die eigenen Angaben von NyX</td></tr>
+</tbody></table>
+
+<h2>App, Einstellungen und Statusleiste</h2>
+
+<h3>Sie haben eine neue Version installiert, aber nichts hat sich geändert</h3>
+<p><b>Ursache.</b> Ein laufendes NyX bleibt die Version, als die es gestartet wurde. Die neue tritt erst beim nächsten Start an ihre Stelle.</p>
+<p><b>Abhilfe.</b> Beenden Sie NyX mit <kbd>⌘</kbd><kbd>Q</kbd> und öffnen Sie es erneut. Ihre Fenster und Tabs kommen wieder. Führen Sie danach noch einmal <code>nyx setup</code> aus, falls Sie es verwenden, um die Skripte zu aktualisieren. Möglicherweise fragt macOS erneut, ob NyX das Mikrofon verwenden darf.</p>
+
+<h3>Eine Einstellung hat keine Wirkung</h3>
+<p><b>Ursache.</b> NyX liest die Konfigurationsdatei beim Start; eine spätere Änderung kennt es noch nicht. Oder der Name ist falsch geschrieben oder der Wert von der falschen Art, und NyX hat ihn übersprungen.</p>
+<p><b>Abhilfe.</b> Starten Sie NyX neu und lesen Sie die ersten Zeilen im ersten Bereich. Wurde etwas übersprungen, steht es dort mit dem Grund. <a class="xref" href="#ch15">Kapitel 15</a> zeigt eine solche Meldung.</p>
+
+<h3>Die Shell sagt, dass sie <code>nyx</code> nicht kennt</h3>
+<p><b>Ursache.</b> Der Befehl liegt in der App, und dort sucht Ihre Shell nicht.</p>
+<p><b>Abhilfe.</b> Führen Sie einmal <code>/Applications/NyX.app/Contents/MacOS/nyx setup path</code> aus. Warnt der Befehl, dass der Ordner des Verweises nicht in Ihrem <code>PATH</code> steht, fügen Sie die angezeigte Zeile in die Startdatei Ihrer Shell ein und öffnen Sie einen neuen Tab.</p>
+
+<h3>Die Statusleiste sagt nie, wie der letzte Befehl ausging</h3>
+<p><b>Ursache.</b> Für NyX ist die Ausgabe einer Shell nur Text. Die Shell muss markieren, wo ein Befehl beginnt und endet, und das tut sie erst, wenn sie dafür eingerichtet ist.</p>
+<p><b>Abhilfe.</b> Führen Sie bei zsh <code>nyx setup zsh</code> aus und öffnen Sie einen neuen Tab. Dank derselben Markierungen springen Sie auch von Prompt zu Prompt, und das Git-Panel bleibt nach jedem Befehl aktuell.</p>
+
+<h2>Spracheingabe</h2>
+
+<h3>Beim Loslassen von <kbd>Fn</kbd> öffnet sich das Emoji-Fenster oder die Tastatur wechselt</h3>
+<p><b>Ursache.</b> macOS verbindet mit dieser Taste eine eigene Aktion, und NyX kann sie nicht verhindern.</p>
+<p><b>Abhilfe.</b> Öffnen Sie in den Systemeinstellungen „Tastatur“ und wählen Sie für das Drücken der Globustaste, also von <kbd>Fn</kbd>, die Option, bei der nichts geschieht (auf Englisch „Do Nothing“). Oder lassen Sie die Taste und verwenden Sie die freihändige Spracheingabe mit <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>.</p>
+
+<h3>Wenn Sie <kbd>Fn</kbd> zum ersten Mal halten, wird nichts getippt</h3>
+<p><b>Ursache.</b> macOS fragt, ob NyX das Mikrofon verwenden darf. Diese Frage übernimmt die Tastatur, und für NyX ist das dasselbe wie das Loslassen der Taste.</p>
+<p><b>Abhilfe.</b> Erlauben Sie den Zugriff und halten Sie dann <kbd>Fn</kbd> noch einmal gedrückt. Haben Sie abgelehnt, schalten Sie NyX in den Systemeinstellungen unter „Datenschutz &amp; Sicherheit“, „Mikrofon“ ein.</p>
+
+<h3>Die Statusleiste sagt, dass kein API-Schlüssel da ist</h3>
+<p><b>Ursache.</b> Die Spracheingabe braucht Ihren API-Schlüssel von ElevenLabs in der Variablen <code>ELEVENLABS_API_KEY</code>. NyX fragt Ihre Anmelde-Shell danach, und die hatte ihn nicht.</p>
+<p><b>Abhilfe.</b> Tragen Sie die Zeile mit <code>export</code> in die Startdatei Ihrer Shell ein, wie <a class="xref" href="#ch13">Kapitel 13</a> es beschreibt, und schalten Sie die Spracheingabe wieder ein. Einem vorhandenen, aber abgelehnten Schlüssel fehlt vielleicht die Berechtigung „Speech to Text“.</p>
+
+<h2>Git und Dateien</h2>
+
+<h3>Das Git-Panel zeigt keine Pull Requests</h3>
+<p><b>Ursache.</b> Das Panel liest GitHub über <code>gh</code>. Entweder ist es nicht installiert, oder Sie sind nicht angemeldet, oder das Repository hat kein Remote auf GitHub.</p>
+<p><b>Abhilfe.</b> Der Abschnitt sagt, was davon zutrifft. Installieren Sie das Programm mit <code>brew install gh</code>. Zum Anmelden klicken Sie auf die Schaltfläche: Sie schreibt <code>gh auth login</code> an Ihren Prompt, und dort drücken Sie die Eingabetaste. Wählen Sie dann <span class="ui">Retry</span>.</p>
+
+<h3>Die Zahlen neben dem Branch wirken veraltet</h3>
+<p><b>Ursache.</b> Wie weit Sie voraus oder zurück sind, wird an Ihrem letzten Fetch gemessen, und das Panel führt von sich aus keinen aus. Aus demselben Grund scheint ein auf GitHub gelöschter Branch noch zu bestehen.</p>
+<p><b>Abhilfe.</b> Klicken Sie auf die Zeile unter dem Namen des Branches, die sagt, wann der letzte Fetch war. Dieser Klick führt einen neuen aus.</p>
+
+<h3>Das Git-Panel verdeckt das Ende Ihrer Zeilen</h3>
+<p><b>Ursache.</b> In einem Fenster, das weniger als 1.000 Punkte breit ist, bleibt neben den Bereichen kein Platz, daher liegt das Panel über ihnen. Das ist so gewollt.</p>
+<p><b>Abhilfe.</b> Machen Sie das Fenster breiter, und die Bereiche rücken für das Panel zur Seite. Oder blenden Sie es mit <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> aus, wenn Sie fertig sind.</p>
+
+<h3>Der Editor sagt „File changed on disk“</h3>
+<p><b>Ursache.</b> Ein anderes Programm hat die Datei geschrieben, während Sie ungesicherte Änderungen hatten. Auch ein Wechsel des Branches bewirkt das, und das Git-Panel warnt Sie vor dem Wechsel nicht vor ungesicherten Dateien.</p>
+<p><b>Abhilfe.</b> Noch ist nichts verloren. Drücken Sie <kbd>⌘</kbd><kbd>S</kbd>, und der Editor fragt: Ihren Text behalten und die Datei überschreiben, oder die Datei neu einlesen und Ihre Änderungen verwerfen. Sichern Sie Ihre Dateien, bevor Sie den Branch wechseln.</p>
+
+<aside class="note"><p class="callout-title">Hinweis</p><p>Das Git-Panel kann nicht alles, was GitHub kann. Labels, zugewiesene Personen und den Meilenstein eines Pull Requests können Sie dort nicht ändern, und ein Pull Request von einem Fork an dessen Ursprung lässt sich nicht erstellen. Verwenden Sie dafür die Seite von GitHub. Über die Liste solcher Lücken sagt die Dokumentation: „Nichts, was hier steht, lässt Arbeit verloren gehen oder handelt auf GitHub, ohne zu fragen.“</p></aside>
+
+<h2>Webseiten und Agenten</h2>
+
+<h3>Eine Website funktioniert nicht, oder ein Teil davon bleibt leer</h3>
+<p><b>Ursache.</b> NyX lädt nichts von rund 600 Hosts, die für Werbung und Tracking bekannt sind. Manche Websites brauchen einen davon.</p>
+<p><b>Abhilfe.</b> Klicken Sie in der Adresszeile auf das Schild. Die Seite lädt ohne Blockierung neu, und NyX merkt sich das für diese Website.</p>
+
+<h3>Nach einem Neustart sollen Sie sich auf einer Website erneut anmelden</h3>
+<p><b>Ursache.</b> Manche Websites behalten eine Anmeldung nur, bis der Browser geschlossen wird, und das Beenden von NyX zählt dazu.</p>
+<p><b>Abhilfe.</b> Aktivieren Sie auf der Website „Angemeldet bleiben“, falls es ein solches Kästchen gibt.</p>
+
+<h3>Als einzige Antwort wird Ihnen <span class="ui">Don’t allow</span> angeboten</h3>
+<p><b>Ursache.</b> Ein Agent möchte etwas tun, und der Bereich ist zu klein, um alles davon zu zeigen: die ganze Adresse, jedes Feld des Formulars oder jede Datei. NyX lässt Sie nichts erlauben, was Sie nicht lesen können.</p>
+<p><b>Abhilfe.</b> Vergrößern Sie den Bereich. Dann erscheinen die anderen Antworten.</p>
+
+<h3>Ein Agent kommt an einer Anmeldeseite nicht vorbei</h3>
+<p><b>Ursache.</b> Manche dieser Seiten senden von sich aus ein Formular ab, ohne dass jemand auf eine Schaltfläche geklickt hat. Solange ein Agent steuert, hält NyX ein solches Formular an und sagt es dem Agenten.</p>
+<p><b>Abhilfe.</b> Übernehmen Sie die Seite mit <kbd>⌘</kbd><kbd>.</kbd>, erledigen Sie die Anmeldung selbst und geben Sie die Seite mit <kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd> zurück.</p>
+
+<h3>Ein Browser-Worker wartet oder ist blockiert</h3>
+<p><b>Ursache.</b> <span class="ui">Queued</span> (in der Warteschlange) ist normal: Ein Lauf steuert vier Seiten zugleich, sofern sein Agent keine andere Zahl gewählt hat, und alle Läufe zusammen höchstens acht. <span class="ui">Blocked</span> (blockiert) bedeutet, dass ein Test nicht ausgeführt werden konnte, zum Beispiel weil ein anderer, von dem er abhängt, nicht bestanden wurde oder weil seine Browser-Engine nicht verfügbar ist.</p>
+<p><b>Abhilfe.</b> Öffnen Sie die Liste unter dem Chip <span class="ui">Swarm</span>. Die zweite Zeile jedes Workers nennt den Grund. Steht dort <span class="ui">Needs you</span> (braucht Sie), wartet er auf eine Antwort von Ihnen, und die anderen machen so lange weiter.</p>
+
+<p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

@@ -1,0 +1,94 @@
+<section class="chapter">
+<h1>Les revues de vos agents de code</h1>
+<p class="lede">Un agent de code peut lire votre code et vous dire ce qui ne va pas. Ce chapitre explique comment ses constats arrivent dans le panneau Git, ce que chacun vous apprend, et comment un constat devient une correction, mais seulement quand vous le demandez.</p>
+
+<div class="glance"><p class="glance-title">Dans ce chapitre</p>
+<ul><li>Comment demander une revue, et où elle apparaît</li><li>Ce que contient un constat, et jusqu’où s’y fier</li><li>La vie d’un constat, de l’ouverture à la vérification</li><li>Comment demander une correction, et ce qui est conservé</li></ul></div>
+
+<h2>Comment naît une revue</h2>
+<p>Un <span class="term">agent de code</span> est un programme tel que Claude Code ou Codex, qui s’exécute dans un terminal et travaille sur votre code quand vous le lui demandez. Lorsque vous demandez une revue, NyX lui donne un endroit où répondre : le <a class="xref" href="#ch07">panneau Git</a>, où chaque remarque se place au-dessus des lignes qu’elle concerne.</p>
+<p>Vous la lancez par une phrase ordinaire à l’invite de l’agent, dans un terminal du dépôt. Celle-ci lui demande de passer la branche en revue et de montrer ce qui est à améliorer :</p>
+<div class="example"><p class="example-title">À vous d’essayer</p>
+<pre>Review this branch and show me what needs improvement.</pre>
+<ol class="steps"><li>Tapez cette phrase à l’invite de votre agent et laissez-le travailler.</li><li>Observez la barre de titre. Une pastille nommée <span class="ui">Review</span> apparaît, avec le nombre de constats qui attendent encore votre avis.</li><li>Cliquez sur la pastille. La revue s’ouvre dans le panneau Git, et elle s’étoffe pendant que l’agent continue.</li></ol></div>
+<p>Derrière tout cela se trouve une commande, <code>nyx review</code>. Ce n’est pas vous qui la tapez, mais l’agent. Elle ouvre une revue, indique ce qui est comparé à quoi, et publie chaque <span class="term">constat</span> dès qu’il est établi. La commande ne fait que lire Git. Elle ne modifie aucun fichier ni aucune branche.</p>
+<aside class="note"><p class="callout-title">Note</p><p>L’agent doit connaître cette commande. La compétence <code>nyx-review</code>, une page d’instructions fournie avec le code source de NyX, la lui enseigne. Sans elle, demandez à l’agent d’exécuter d’abord <code>nyx review help</code>.</p></aside>
+<p>Vous pouvez continuer à travailler pendant que les constats arrivent :</p>
+<blockquote class="principle"><p>Rien de ce que publie un agent ne change votre sélection, votre défilement ou le volet actif, et rien n’est corrigé avant que vous ne le demandiez.</p><footer>Documentation de NyX, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>Ce que vous dit un constat</h2>
+<p>Une revue est une carte avec un titre, ce qui a été comparé et, en dessous, ses constats, un par ligne. Ouvrez une ligne, et vous lisez les mots de l’agent avec le code en dessous, déjà au bon endroit et marqué.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/review.png" alt=""></div><div><img src="screenshots/review-finding.png" alt=""></div></div><figcaption>À gauche, une revue de cinq lignes : certaines sont réglées et estompées, une est attribuée à Kim, et une autre, déclarée résolue, n’a pas passé la vérification. À droite, la première ligne ouverte : qui le dit, la gravité, les preuves, et les lignes marquées en jaune sur le bord.</figcaption></figure>
+
+<p>La gravité d’un constat et le degré de certitude de l’agent sont deux choses différentes. NyX ne les confond pas.</p>
+<div class="cards">
+<div class="card amber"><p class="card-title">Sa gravité</p><p>Critical, High, Medium ou Low : critique, élevée, moyenne ou faible. C’est le dommage causé si le problème survient.</p></div>
+<div class="card violet"><p class="card-title">La certitude de l’agent</p><p>Reproduit (reproduced), probable (likely) ou possible. « Reproduit » signifie que l’agent a réussi à provoquer le problème.</p></div>
+<div class="card mint"><p class="card-title">Ses preuves</p><p>Ce que l’agent a observé. Souvent aussi les étapes, ce qui était attendu et une suggestion.</p></div>
+</div>
+<p>Un constat critique peut n’être qu’une supposition, et un constat mineur être prouvé. Lisez les preuves avant de croire le titre.</p>
+<p>Depuis un constat, vous pouvez ouvrir les lignes dans l’éditeur de NyX, où elles sont également marquées. <kbd>⌘</kbd><kbd>[</kbd> vous ramène au constat d’où vous venez.</p>
+
+<h3>Quand le code a changé</h3>
+<p>Un simple numéro de ligne désignerait vite le mauvais endroit. NyX rattache donc un constat au texte de ses lignes. Tant que ce texte est là, il est marqué. S’il n’y est plus, le constat est dit <span class="term">périmé</span> (stale) : rien n’est marqué, et la page montre les lignes telles qu’elles étaient au moment du constat. Si le même texte se trouve maintenant à un seul autre endroit du fichier, NyX propose cet endroit, et c’est vous qui décidez de l’accepter ou non.</p>
+
+<h3>Plusieurs relecteurs, une seule ligne</h3>
+<p>Un agent peut inviter d’autres agents à sa revue, chacun sous son propre nom : par exemple un qui cherche les erreurs et un autre qui cherche le code lent. Il arrive souvent que deux d’entre eux trouvent la même chose. Quand leurs constats sont de même nature, portent sur les mêmes lignes et partagent assez de mots, NyX les présente sur une seule ligne avec la mention « 2 reviewers » (2 relecteurs). Rien n’est fusionné. La page indique ce que dit chacun, avec la gravité et la certitude qu’il lui attribue. S’il s’agit finalement de deux problèmes différents, vous pouvez en retirer un de la ligne.</p>
+
+<h2>La vie d’un constat</h2>
+<p>Un constat reste ouvert jusqu’à ce que quelqu’un en décide autrement. Il porte deux informations : son <b>statut</b>, qui dit ce que l’on en fait, et le fait que quelqu’un l’ait ou non <b>vérifié</b>. Elles sont séparées, car « je l’ai corrigé » et « il a disparu » ne disent pas la même chose.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Ouvert</b>Un agent l’a publié. Personne ne s’est encore prononcé.</li>
+<li><span class="step">2</span><b>Reconnu ou attribué</b>Vous admettez le problème, ou notez qui s’en occupe.</li>
+<li><span class="step">3</span><b>Résolu</b>Quelqu’un dit qu’il est corrigé.</li>
+<li><span class="step">4</span><b>Vérifié</b>Quelqu’un a regardé de nouveau : il a disparu. Ou bien la vérification a échoué.</li>
+</ol></div>
+<figcaption>Le parcours habituel d’un constat. Vous pouvez sauter des étapes. À tout moment, vous pouvez aussi l’écarter : il n’y a rien à faire, et la ligne reste dans la liste, estompée, au cas où vous changeriez d’avis.</figcaption></figure>
+
+<p>Attribuer un constat consiste à noter un nom, celui d’une personne ou d’un agent. NyX n’en informe personne. Un constat déclaré résolu dont la vérification a échoué compte de nouveau parmi ceux qui attendent votre avis.</p>
+<p>Les agents peuvent eux aussi se prononcer, mais pas sur tout. Le tableau montre qui a son mot à dire.</p>
+<table><thead><tr><th>Ce qui est déclaré</th><th>Vous</th><th>L’agent qui a lancé la revue</th><th>Un autre relecteur</th></tr></thead><tbody>
+<tr><td>Ouvert (open), attribué (assigned), résolu (resolved)</td><td>Tout constat</td><td>Tous ceux de la revue</td><td>Les siens</td></tr>
+<tr><td>Reconnu (acknowledged), écarté (dismissed)</td><td>Tout constat</td><td>Non</td><td>Non</td></tr>
+<tr><td>Vérifié (verified), vérification échouée (check failed)</td><td>Tout constat</td><td>Tous ceux de la revue</td><td>Les siens</td></tr>
+</tbody></table>
+<p>Votre parole l’emporte aussi sur la leur. Un agent ne peut pas modifier ce que vous avez écarté ou déclaré résolu.</p>
+<blockquote><p>C’est à vous de dire si un constat est réellement un problème.</p><footer>Documentation de NyX, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>Demander une correction</h2>
+<p>Une fois choisis les constats qui comptent, vous pouvez les faire corriger par un agent. NyX rédige la demande pour vous. Elle dit ce qui ne va pas et où, avec les lignes telles qu’elles ont été examinées, les preuves, et ce qui doit être vrai une fois le travail terminé. Cliquez sur <span class="ui">Fix…</span> (corriger) à côté d’un constat, ou sélectionnez d’abord plusieurs lignes.</p>
+<p>La demande ne part pas encore vers l’agent. Elle va dans un brouillon de Pilot, la partie de NyX qui transmet des éléments aux agents (voir le <a class="xref" href="#ch12">chapitre 12</a>).</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Vous choisissez</b>Fix… place la demande dans un brouillon.</li>
+<li><span class="step">2</span><b>Vous la lisez</b>Modifiez-la, ou ajoutez-y une phrase.</li>
+<li><span class="step">3</span><b>Vous l’insérez</b>Elle arrive à l’invite de l’agent dont vous voyez le nom.</li>
+<li><span class="step">4</span><b>Vous y appuyez sur Retour</b>L’agent ne commence qu’à ce moment.</li>
+</ol></div>
+<figcaption>Le trajet d’une correction. Chaque étape vous appartient, et vous pouvez vous arrêter à n’importe laquelle.</figcaption></figure>
+
+<p>Envoyer une demande ne change rien au constat. Il reste ouvert jusqu’à ce que l’agent, ou vous-même, indiquiez ce qu’il est devenu. Si vous préférez coller la demande ailleurs, par exemple dans un ticket, vous pouvez la copier.</p>
+
+<h2>Échecs des tests de navigateur</h2>
+<p>Un constat peut aussi provenir d’une page web. Quand un agent teste votre application avec <a class="xref" href="#ch11">Browser Swarm</a>, chaque vérification échouée peut être versée dans une revue. Elle arrive avec les étapes, ce qui était attendu et ce qu’affichait la page, et reste lisible une fois la page fermée.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/review-swarm.png" alt="">
+<span class="pin" style="left:44.6%;top:42.4%">1</span><span class="pin" style="left:38%;top:50.8%">2</span><span class="pin" style="left:83%;top:24.8%">3</span><span class="pin" style="left:79.8%;top:29.6%">4</span><span class="pin" style="left:84%;top:46.7%">5</span></div>
+<ol class="legend"><li><b>Les lignes.</b> Marquées dans l’éditeur, telles qu’elles ont été examinées.</li><li><b>Qui le dit.</b> Le nom du relecteur et le titre du constat.</li><li><b>Gravité et certitude.</b> Moyenne, et reproduit par le test.</li><li><b>Où il en est.</b> Ouvert, et vérifié par personne.</li><li><b>Preuves.</b> Une seule commande client était attendue, le test en a trouvé deux.</li></ol>
+<figcaption>Un test de navigateur échoué, devenu un constat, avec à côté le code dont il vient peut-être.</figcaption></figure>
+
+<p>Une page web ne révèle pas quelle ligne de code est en cause. Un tel constat n’a donc aucune place dans le code tant qu’un agent ou une personne n’a pas lu le code pour en désigner une. Si une cause est indiquée avec lui, elle est présentée comme une supposition.</p>
+<p>Pour un constat de ce type, NyX peut vérifier lui-même la correction. L’agent relance le même test sur une nouvelle version de l’application et demande à NyX de vérifier. NyX ne croit pas l’agent sur parole : il cherche une tentative ultérieure du même test, sur la nouvelle version, qui a réussi. S’il n’y en a pas, il refuse et dit pourquoi.</p>
+
+<figure class="shot"><img src="screenshots/review-verified.png" alt=""><figcaption>Le même constat après la correction. Dans le terminal, la première vérification a été refusée parce que le test n’avait pas été relancé. Après sa réussite sur la nouvelle version, le constat est vérifié et nomme la tentative qui le prouve. Il est aussi périmé, puisque les lignes ont changé.</figcaption></figure>
+
+<h2>Ce qui est conservé</h2>
+<p>NyX garde les 20 dernières revues en mémoire jusqu’à ce que vous quittiez. Pour en conserver une plus longtemps, demandez à l’agent de l’exporter dans un fichier avec <code>nyx review export</code> ; ce fichier peut être affiché de nouveau plus tard. Il contient des extraits de votre code : prenez-en le même soin.</p>
+<aside class="privacy"><p class="callout-title">Confidentialité</p><p>Rien d’une revue n’est écrit de lui-même sur le disque, et rien n’en est envoyé à GitHub ni à qui que ce soit. Elle est distincte de la revue d’une pull request, que vous envoyez vous-même à GitHub. NyX ne recherche pas de secrets dans ce que publie un agent.</p></aside>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review-agents.md"><code>docs/review-agents.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

@@ -1,0 +1,67 @@
+<section class="chapter">
+<h1>术语表</h1>
+<p class="lede">本指南中有特定含义的用语，按英文名称的字母顺序排列。</p>
+
+<p>其中一些是常用词，但在 NyX 中有确切的含义。少数几个词，例如“会话”和“提示符”，含义不止一种，条目中会说明如何区分。如果某一章有完整的介绍，条目末尾会注明章号。</p>
+
+<h2>A 至 F</h2>
+<dl class="glossary">
+<dt>批次（Batch）</dt><dd>智能体在一条命令中发送的多个网页操作步骤。它们依次执行，每一步遵守的规则都与单独发送时相同。</dd>
+<dt>胶囊按钮（Chip）</dt><dd>带有文字的小按钮，例如标题栏中的 <span class="ui">Pilot</span>。它用来打开某项功能，该功能显示期间会亮起。</dd>
+<dt>Chrome 网页（Chrome page）</dt><dd>NyX 借助 Google Chrome、Chromium 或 Edge 显示的网页，而不是用 WebKit。在这种网页中，不会有任何询问拦下智能体。<a class="xref" href="#ch09">第 9 章</a></dd>
+<dt>编程智能体（Coding agent）</dt><dd>Claude Code 或 Codex 这类在终端中运行的程序，接受用日常语言提出的请求，并处理你的代码。NyX 本身不包含编程智能体，而是与你使用的那一个配合工作。</dd>
+<dt>配置文件（Config file）</dt><dd>文本文件 <code>~/.config/nyx/config.toml</code>，保存你改动过的设置。<a class="xref" href="#ch15">第 15 章</a></dd>
+<dt>操控（Driving）</dt><dd>在网页上进行操作。操控网页的要么是你，要么是智能体，窗格的边框颜色会标明是哪一方：薄荷绿是你，紫色是智能体，橙色表示它在等你。</dd>
+<dt>文件查找器（Finder）</dt><dd>浮现在窗格之上的列表，用文件名中的几个字母查找文件，或查找文件中的文本。它是 NyX 自带的功能，不是 macOS 的“访达”。<a class="xref" href="#ch05">第 5 章</a></dd>
+<dt>发现项（Finding）</dt><dd>编程智能体审查代码时注意到的一件事，与它所针对的代码行绑定。它会说明问题有多严重，以及智能体有多大把握。<a class="xref" href="#ch08">第 8 章</a></dd>
+<dt>流程（Flow）</dt><dd>取了名字保存起来的一组网页操作步骤，用一条命令就能再次执行。</dd>
+<dt>焦点（Focus）</dt><dd>拥有键盘焦点的窗格就是当前窗格，你输入的内容会到那里。点按某个窗格，焦点就会移到它上面。</dd>
+</dl>
+
+<h2>G 至 P</h2>
+<dl class="glossary">
+<dt>百分比条（Gauge）</dt><dd>状态栏中表示百分比的小横条，例如用量限额。从 75% 起变成橙色。</dd>
+<dt>Git 面板（Git panel）</dt><dd>窗口右侧的面板，显示当前窗格所属的仓库：改动的文件、提交、分支、拉取请求和审查。<a class="xref" href="#ch07">第 7 章</a></dd>
+<dt>毛玻璃（Glass）</dt><dd>窗口的半透明背景。填充（Fill）是它的不透明程度，模糊（Blur）是背后内容的柔化程度。</dd>
+<dt>交还（Hand back）</dt><dd>接管网页之后，再把它还给智能体。智能体会得知你改动了哪些输入框。</dd>
+<dt>免提（Hands-free）</dt><dd>不用按住任何键就能持续进行的语音输入。停顿一下，一段话就结束了。<a class="xref" href="#ch13">第 13 章</a></dd>
+<dt>窗格（Pane）</dt><dd>标签页的一部分，里面是终端、文件或网页。拆分之前，一个标签页只有一个窗格。<a class="xref" href="#ch03">第 3 章</a></dd>
+<dt>Pilot</dt><dd>一项功能：指向窗格中的某处，写下或说出你的要求，再把两者一起放到编程智能体的提示符处。<a class="xref" href="#ch12">第 12 章</a></dd>
+<dt>预览（Preview）</dt><dd>以应有的样貌显示文件：Markdown 文件显示为页面，CSV 文件显示为表格，图片显示为图片。<a class="xref" href="#ch06">第 6 章</a></dd>
+<dt>无痕标签页（Private tab）</dt><dd>NyX 不作任何记录的网页。最后一个无痕标签页关闭时，其中的登录随之消失。</dd>
+<dt>提示符（Prompt）</dt><dd>shell 或编程智能体等待你输入的位置。英文的 prompt 还可以指 NyX 在网页中向你提出的问题，附有允许或不允许的按钮；本指南把它称为“询问”。</dd>
+<dt>拉取请求（Pull request）</dt><dd>在 GitHub 上提出的建议，请求把一个分支合并到另一个分支，并提供讨论和审查的地方。</dd>
+</dl>
+
+<h2>R 至 S</h2>
+<dl class="glossary">
+<dt>引用（Reference）</dt><dd>网页上某个元素的简短名称，例如代表一个按钮的 <code>e14</code>，智能体用它来说明要点按什么。Pilot 也会给出引用，但只能用来指出位置。<a class="xref" href="#ch10">第 10 章</a></dd>
+<dt>审查者（Reviewer）</dt><dd>向审查中添加发现项的智能体。在拉取请求中，则指受邀查看改动的人。</dd>
+<dt>一轮测试（Run）</dt><dd>由一个终端以蜂群方式一起启动的浏览器测试，有自己的名称、标签页，以及同时进行的任务数量上限。</dd>
+<dt>回滚缓冲区（Scrollback）</dt><dd>已经滚动到终端顶部之外、但仍然保留的行。除非另外设置，NyX 保留 10,000 行。<a class="xref" href="#ch04">第 4 章</a></dd>
+<dt>区段（Segment）</dt><dd>状态栏中由程序填写的一部分，例如智能体的模型和费用。<a class="xref" href="#ch14">第 14 章</a></dd>
+<dt>会话（Session）</dt><dd>就标签页而言，指装有终端的标签页。就应用而言，指 NyX 保存的窗口、标签页和拆分布局。就蜂群而言，指一项拥有自己网页的任务。</dd>
+<dt>会话恢复（Session restore）</dt><dd>NyX 启动时，会恢复你的窗口、标签页、拆分布局和文件夹，并在每个终端中启动一个新的 shell。</dd>
+<dt>盾牌（Shield）</dt><dd>地址栏中的按钮，显示此网站是否拦截广告，并可以关闭或开启拦截。</dd>
+<dt>侧边栏（Sidebar）</dt><dd>窗口左侧的项目文件树。<a class="xref" href="#ch05">第 5 章</a></dd>
+<dt>技能（Skill）</dt><dd>存放文字说明的文件夹，教编程智能体学会某件事，例如 NyX 的命令。</dd>
+<dt>拆分（Split）</dt><dd>把一个窗格分成两个，左右并排或上下排列。这个词也指拆分后的布局。</dd>
+<dt>语音指令（Spoken command）</dt><dd>少数几个单独说出时会执行操作的词，例如“send”会按下回车键。放在较长的句子里，它们和其他词一样会被输入。</dd>
+<dt>过时（Stale）</dt><dd>用来形容这样的发现项：审查之后，相应代码行的文字已经改变。这时 NyX 宁可不标记任何行，也不标错行。</dd>
+<dt>状态栏（Status bar）</dt><dd>窗口底部的一栏，显示当前窗格的信息：分支、程序，以及上一条命令的结果。<a class="xref" href="#ch14">第 14 章</a></dd>
+<dt>蜂群（Swarm）</dt><dd>从一个终端同时操控多个网页，每个网页由各自的助手负责。<a class="xref" href="#ch11">第 11 章</a></dd>
+</dl>
+
+<h2>T 至 Z</h2>
+<dl class="glossary">
+<dt>标签页组（Tab group）</dt><dd>标题栏把标签页分成三组，这是其中之一：终端会话、文件和网页。</dd>
+<dt>接管（Take over）</dt><dd>从正在操控网页的智能体那里把网页拿过来。智能体会立即停下，直到你把网页交还给它。</dd>
+<dt>目标（Target）</dt><dd>你用 Pilot 指向的内容。第一个叫做 A，第二个叫做 B。</dd>
+<dt>上游分支（Upstream）</dt><dd>远程仓库上与你的分支作比较的那个分支。Git 面板会显示你领先和落后多少个提交。</dd>
+<dt>WebKit</dt><dd>macOS 中负责显示网页的部分，也是 Safari 的引擎。除非你选择 Chrome，NyX 都用它来显示网页。</dd>
+<dt>工作单元（Worker）</dt><dd>点按 <span class="ui">Swarm</span> 按钮打开的列表中的一个蜂群会话，并显示它正在做什么。</dd>
+<dt>工作区（Working tree）</dt><dd>仓库中的文件在磁盘上现在的样子，包括你还没有提交的改动。</dd>
+</dl>
+
+<p class="sources"><b>资料来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<code>skills/README.md</code></p>
+</section>

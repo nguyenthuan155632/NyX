@@ -1,0 +1,67 @@
+<section class="chapter">
+<h1>Primeros pasos</h1>
+<p class="lede">NyX se compila en tu propio Mac con un solo comando. Este capítulo te lleva desde una carpeta vacía hasta una ventana en la que puedes trabajar, y te acompaña en los cinco primeros minutos.</p>
+
+<div class="glance"><p class="glance-title">En este capítulo</p>
+<ul><li>Lo que necesita tu Mac</li><li>Instalar NyX y abrirlo</li><li>Los dos comandos de configuración y lo que cambian</li><li>Tus cinco primeros minutos</li></ul></div>
+
+<h2>Lo que necesitas</h2>
+<p>NyX necesita macOS 13 o posterior. Se entrega como código fuente, el texto que escribieron sus programadores, y tu Mac convierte ese texto en la app. De ese trabajo se encargan dos herramientas. La primera son las herramientas de línea de comandos de Apple, que obtienes al escribir <code>xcode-select --install</code> en cualquier terminal. La segunda es un conjunto de herramientas de Rust, el compilador del lenguaje en el que está escrito NyX.</p>
+<p>Las necesitas para compilar NyX, y de nuevo cuando quieras compilar una versión más reciente. La app terminada no las utiliza.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Obtén el código</b>Git lo copia en una carpeta llamada NyX.</li>
+<li><span class="step">2</span><b>Compila e instala</b>Un script crea la app y la pone en Aplicaciones.</li>
+<li><span class="step">3</span><b>Activa el comando</b>La palabra <code>nyx</code> funciona en cualquier shell.</li>
+<li><span class="step">4</span><b>Avisa a tus agentes</b>Claude Code y Codex informan a la barra de estado.</li>
+</ol></div>
+<figcaption>El camino hacia una instalación completa. NyX está listo para usarse después del segundo paso; los dos últimos son opcionales.</figcaption></figure>
+
+<h2>Instalar y abrir NyX</h2>
+<p>Abre la terminal que usas ahora y escribe las tres líneas siguientes. La primera copia el código fuente en tu Mac, la segunda entra en su carpeta y la tercera compila la app.</p>
+<pre>git clone https://github.com/nguyenthuan155632/NyX.git
+cd NyX
+scripts/bundle.sh --install    <span class="c"># compila NyX.app y la copia en /Applications</span></pre>
+<p>Cuando el script termina, <span class="ui">NyX</span> está en tu carpeta Aplicaciones. Conserva la carpeta del código fuente: el mismo script, ejecutado otra vez con un código más reciente, sustituye la app por la nueva versión.</p>
+
+<aside class="note"><p class="callout-title">Nota</p><p>La app tiene una firma ad hoc y no está certificada por Apple. Dicho de forma sencilla: lleva una firma creada en tu propio Mac, y Apple no la ha comprobado. Es lo normal en una app que compilas tú.</p></aside>
+
+<p>Abre NyX como cualquier otra app. Verás una ventana con una pestaña y, en ella, una terminal que ejecuta tu <span class="term">shell</span>, el programa que lee tus comandos. NyX usa el shell de tu cuenta, con la configuración que ya tenías, de modo que tu prompt y tu historial de comandos son los que conoces.</p>
+
+<h2>Los dos comandos de configuración</h2>
+<p>La app es también un comando. Con él puedes abrir una carpeta en NyX, editar un archivo o mostrar una vista previa desde cualquier shell. Para ello, el shell tiene que encontrar la palabra <code>nyx</code>, que busca en una lista de carpetas llamada <span class="term">PATH</span>. El primer comando de configuración coloca un enlace a NyX en una de esas carpetas, <code>~/.local/bin</code>. Esta única vez lo llamas por su ruta completa, y él te avisa si tu shell no busca en esa carpeta:</p>
+<pre>/Applications/NyX.app/Contents/MacOS/nyx setup path   <span class="c"># una sola vez</span>
+nyx ~/work/project                                    <span class="c"># desde ahora: abre una carpeta</span></pre>
+<p>El segundo comando, <code>nyx setup</code>, es para quien usa Claude Code o Codex. Les enseña a informar a NyX, para que la barra de estado pueda mostrar el modelo, el coste y los límites. NyX instala tres scripts pequeños en <code>~/.config/nyx/scripts</code> y añade unas líneas a la configuración de los dos programas. Si uno de ellos no está en tu Mac, lo omite, y te avisa si falta <code>jq</code>, una pequeña herramienta que usan los scripts. El <a class="xref" href="#ch14">capítulo 14</a> muestra lo que obtienes.</p>
+
+<blockquote class="principle"><p>La configuración se puede ejecutar de nuevo sin riesgo: lo que ya está en su sitio se deja como está.</p><footer>Documentación de NyX, <cite>Status bar</cite></footer></blockquote>
+
+<p>Puedes mirar antes de decidir. <code>nyx setup --dry-run</code> muestra lo que cambiaría y no cambia nada, y <code>nyx setup --remove</code> lo retira todo. Antes de modificar un archivo, NyX deja al lado una copia con la fecha en el nombre. Si ya tenías una línea de estado propia, se conserva, salvo que pidas que se sustituya.</p>
+
+<aside class="tip"><p class="callout-title">Consejo</p><p>Si tu shell es zsh, ejecuta también <code>nyx setup zsh</code>. No forma parte de <code>nyx setup</code> a secas, porque añade unas líneas a tu <code>~/.zshrc</code>. Gracias a ellas, NyX sabe dónde empieza y dónde termina cada comando, algo que el <a class="xref" href="#ch04">capítulo 4</a> aprovecha muy bien.</p></aside>
+
+<h3>Complementos opcionales</h3>
+<p>Tres funciones necesitan algo más. Si no lo tienes, solo falta esa función.</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">Pull requests</p><p>El panel de Git los lee con <code>gh</code>, el comando de GitHub. Instálalo e inicia sesión. Consulta el <a class="xref" href="#ch07">capítulo 7</a>.</p></div>
+<div class="card violet"><p class="card-title">Páginas en Chrome</p><p>La web funciona sin esto. Para ver páginas en Chrome necesitas Google Chrome, Chromium o Edge. Consulta el <a class="xref" href="#ch09">capítulo 9</a>.</p></div>
+<div class="card amber"><p class="card-title">Escritura por voz</p><p>Necesitas una clave de ElevenLabs con el permiso Speech to Text, en <code>ELEVENLABS_API_KEY</code>. Consulta el <a class="xref" href="#ch13">capítulo 13</a>.</p></div>
+</div>
+
+<h2>Tus cinco primeros minutos</h2>
+<p>La mejor forma de entender NyX es trabajar de verdad con él. Elige un proyecto que conozcas y empieza.</p>
+
+<div class="example"><p class="example-title">Pruébalo</p>
+<ol class="steps">
+<li><b>Ve a tu proyecto.</b> Escribe <code>cd</code> y la ruta de su carpeta. La pestaña toma el nombre de la carpeta y, si es un repositorio de Git, la rama aparece en la barra de estado.</li>
+<li><b>Busca un archivo.</b> Pulsa <kbd>⌘</kbd><kbd>P</kbd>, escribe unas letras del nombre de un archivo y pulsa <kbd>↩</kbd>. El archivo se abre en el editor de NyX, en una pestaña nueva. Esa pestaña está en un grupo propio, a la derecha de tu terminal.</li>
+<li><b>Ciérralo.</b> Pulsa <kbd>⌘</kbd><kbd>W</kbd>. Si has cambiado algo, el editor te pregunta qué hacer con ello. Después vuelves a tu terminal.</li>
+<li><b>Haz sitio para un segundo shell.</b> Pulsa <kbd>⌘</kbd><kbd>D</kbd>. La pestaña se divide en dos y el shell nuevo empieza en la misma carpeta. Inicia algo largo en una mitad y sigue trabajando en la otra.</li>
+<li><b>Sal y vuelve.</b> Pulsa <kbd>⌘</kbd><kbd>Q</kbd> y abre NyX de nuevo. La ventana, la pestaña, los dos paneles y su carpeta siguen ahí.</li>
+</ol></div>
+
+<p>Para todo lo demás está el menú, el botón de las tres líneas situado en el extremo derecho de la barra de título. Deja el puntero medio segundo sobre cualquier botón y un pequeño texto te dirá qué hace.</p>
+
+<p class="sources"><b>Fuentes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a></p>
+</section>

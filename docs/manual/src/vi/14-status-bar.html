@@ -1,0 +1,73 @@
+<section class="chapter">
+<h1>Thanh trạng thái</h1>
+<p class="lede">Thanh ở dưới cùng cửa sổ cho biết bạn đang ở đâu, cái gì đang chạy và lệnh vừa rồi kết thúc ra sao. Chương này giải thích từng phần đến từ đâu, và agent lập trình cùng script của riêng bạn có thể thêm gì vào đó.</p>
+
+<div class="glance"><p class="glance-title">Trong chương này</p>
+<ul><li>Thanh trạng thái hiển thị gì, và bỏ qua gì</li><li>Claude Code và Codex trên thanh trạng thái, và những gì <code>nyx setup</code> thay đổi</li><li>Thêm một phần của riêng bạn</li><li>Dấu nhắc lệnh cùng tông màu</li></ul></div>
+
+<h2>Đọc thanh trạng thái</h2>
+<p>Thanh trạng thái nói về một khung: khung đang nhận phím. Khi bạn sang khung khác, thanh cũng thay đổi theo. Mỗi phần chỉ hiện ra khi có điều gì để nói. Trong thư mục không có Git thì không có nhánh, và khi không có gì chạy thì không có chương trình. Giá trị nào thiếu thì để trống, không có gì thế chỗ.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Khung đang nhận phím</span><span class="prompt">❯</span> claude<br><span class="dim">Thanh bên dưới nói về khung này.</span></div>
+<div class="mock-pane"><span class="lbl">Khung khác</span><span class="prompt">❯</span> <span class="dim">Bấm vào đây, thanh sẽ nói về khung này.</span></div></div>
+<div class="mock-status"><span class="dim">NyX</span><span class="prompt">main ±3</span><span><span class="dot amber"></span>claude</span><span>2 panes</span><span>Opus · ctx 8%</span><span class="mock-grow"></span><span class="dim">77×42</span><span class="dim">1.51 ms</span><span>Voice EN</span></div>
+</div><figcaption>Hình vẽ phác thanh trạng thái. Từ trái sang: nhánh với ba tệp đã thay đổi, chương trình đang chạy, số khung, và thông tin do Claude Code báo về. Ở đầu bên phải là các số đo và nút giọng nói.</figcaption></figure>
+
+<p>Các phần đến từ ba nơi: từ chính NyX, từ các chương trình trong khung, và vài số đo ở đầu bên phải.</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">NyX tự thấy</p><p>Nhánh Git, số tệp đã thay đổi, chương trình đang chạy, lệnh vừa rồi kết thúc ra sao và mất bao lâu, và có bao nhiêu khung.</p></div>
+<div class="card violet"><p class="card-title">Chương trình báo về</p><p>Các segment mà Claude Code, Codex hoặc một script của bạn đã đặt cho khung này.</p></div>
+<div class="card grey"><p class="card-title">Ở đầu bên phải</p><p>Kích thước khung tính theo cột và hàng, thời gian NyX vẽ một khung hình, và ngôn ngữ nhập bằng giọng nói.</p></div>
+</div>
+
+<p>NyX xem lại nhánh và chương trình khi khung có in ra gì đó, và nhiều nhất mỗi giây một lần. Khi trong khung không có gì xảy ra, thanh trạng thái cũng không làm gì.</p>
+<p>Kết quả của lệnh vừa rồi, như <span class="ui">✓ 1.2s</span> hoặc <span class="ui">✗ 127 · 3m 05s</span>, cần shell hỗ trợ: shell phải đánh dấu chỗ một lệnh bắt đầu và kết thúc. Lệnh <code>nyx setup zsh</code> thêm phần đó vào <code>~/.zshrc</code> của bạn. Nó cũng giúp dấu nhắc lệnh không bị vỡ khi khung thay đổi bề rộng.</p>
+<p>Nút ở ngoài cùng bên phải, ví dụ <span class="ui">Voice EN</span>, cho biết ngôn ngữ mà tính năng nhập bằng giọng nói chờ nghe; bấm vào nút để chọn ngôn ngữ khác. Khi giọng nói đang bật, thanh trạng thái còn cho biết NyX đang nghe và đã nghe được gì. <a class="xref" href="#ch13">Chương 13</a> giải thích về giọng nói.</p>
+
+<aside class="note"><p class="callout-title">Lưu ý</p><p>Để đếm số tệp đã thay đổi, NyX phải chạy Git, mà một repository có thể được cài đặt để việc đó khởi động một chương trình khác. Với repository như vậy, NyX chỉ hiển thị nhánh, nên một thư mục bạn chỉ ghé vào sẽ không chạy được gì trên máy Mac của bạn.</p></aside>
+
+<h3>Thanh đo, và cửa sổ hẹp</h3>
+<p>Khi một chương trình báo về một tỉ lệ phần trăm, NyX vẽ nó thành thanh đo: một cái tên, một vạch nhỏ đầy dần và giá trị. Từ 75%, thanh đo chuyển sang màu cam, để bạn nhận ra hạn mức trước khi chạm đến.</p>
+<p>Trong cửa sổ hẹp, thanh trạng thái nhường chỗ theo từng bước. Trước tiên các thanh đo bỏ phần vạch và giữ lại con số. Sau đó các đoạn chữ dài bị cắt bớt. Cuối cùng chỉ còn nhánh, tên các segment và tỉ lệ phần trăm của chúng.</p>
+
+<h2>Claude Code và Codex trên thanh trạng thái</h2>
+<p>Khi agent lập trình làm việc, có thể bạn muốn biết ngữ cảnh của nó đã đầy đến đâu, phiên này đã tốn bao nhiêu, và bạn đã dùng hết bao nhiêu hạn mức. NyX có thể hiển thị những điều đó cạnh tên nhánh. Chỉ cần một lệnh để thiết lập:</p>
+<pre>nyx setup              <span class="c"># Claude Code và Codex trên thanh trạng thái</span>
+nyx setup --dry-run    <span class="c"># chỉ xem những gì sẽ thay đổi</span>
+nyx setup --remove     <span class="c"># gỡ bỏ</span></pre>
+<p>Với Claude Code, segment gồm mô hình, mức sử dụng ngữ cảnh, chi phí của phiên và, với người dùng trả phí theo gói, tỉ lệ đã dùng của hạn mức 5 giờ và 7 ngày. Với Codex, segment gồm mô hình, ngữ cảnh và các hạn mức. Segment được gỡ đi khi phiên kết thúc.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Agent</b>Claude Code hoặc Codex biết mô hình, ngữ cảnh và hạn mức của mình.</li>
+<li><span class="step">2</span><b>Script nhỏ</b>Agent chạy script này. Nó lọc ra các con số.</li>
+<li><span class="step">3</span><b>NyX</b>Script chuyển các con số cho ứng dụng, dành cho khung này.</li>
+<li><span class="step">4</span><b>Thanh trạng thái</b>Hiển thị chúng khi khung đó đang nhận phím.</li>
+</ol></div>
+<figcaption>Đường đi của một con số từ agent đến thanh trạng thái. Lần báo nào cũng do agent bắt đầu; NyX chỉ hiển thị những gì được đưa đến.</figcaption></figure>
+
+<p>Các script này là một phần của NyX. <code>nyx setup</code> đặt chúng vào <code>~/.config/nyx/scripts</code> và thêm vài mục vào phần cài đặt của Claude Code và Codex để hai chương trình đó chạy chúng. Ngoài ra không có gì khác trong các tệp ấy bị thay đổi. Trước khi ghi vào một tệp, lệnh thiết lập đặt một bản sao của tệp cũ bên cạnh. Nếu bạn đã có dòng trạng thái riêng trong Claude Code, dòng đó được giữ lại, trừ khi bạn yêu cầu khác. Agent nào bạn không có thì được bỏ qua.</p>
+<blockquote class="principle"><p>Chạy lại lệnh thiết lập là an toàn: những gì đã có sẵn được giữ nguyên.</p><footer>Tài liệu NyX, <cite>Status bar</cite></footer></blockquote>
+<p>Hãy chạy lại lệnh này sau khi cập nhật NyX, để các script cũng được cập nhật.</p>
+<aside class="tip"><p class="callout-title">Nếu không thấy gì hiện ra</p><p>Các script cần chương trình <code>jq</code>; lệnh thiết lập sẽ cảnh báo khi thiếu. Codex chỉ chạy các script khi tính năng hooks của nó được bật, bạn kiểm tra bằng <code>codex features list</code>.</p></aside>
+
+<h2>Segment của riêng bạn</h2>
+<p>Bất kỳ script nào cũng có thể đặt một đoạn chữ ngắn lên thanh trạng thái, gọi là segment. Chẳng hạn, một lần build kéo dài có thể cho biết đã đến đâu trong lúc bạn đọc thứ khác. Hãy cho segment một cái tên và một đoạn chữ. Nếu chỉ ghi tên, segment được xoá đi.</p>
+<pre>nyx segment build 'build · tests 40%'   <span class="c"># hiển thị</span>
+nyx segment build                       <span class="c"># gỡ xuống</span></pre>
+<p>Segment thuộc về khung nơi nó được đặt. Bạn thấy nó khi khung đó đang nhận phím, và nó mất khi khung đóng. Nếu shell của bạn đã được thiết lập bằng <code>nyx setup zsh</code>, segment được đặt trong khi một lệnh đang chạy cũng mất khi lệnh đó kết thúc, nên tin cũ không nằm lại. Phần <code>tests 40%</code> trở thành thanh đo, cũng như mọi phần có tỉ lệ phần trăm. Bên ngoài NyX, lệnh này không làm gì, nên script dùng nó chạy được ở mọi nơi.</p>
+
+<h2>Dấu nhắc lệnh đồng bộ</h2>
+<p><span class="term">Dấu nhắc lệnh</span> (prompt) là dòng nơi bạn gõ. Nó trông như một phần của NyX, nhưng không phải:</p>
+<blockquote><p>NyX không vẽ dấu nhắc lệnh của shell: chính shell làm việc đó.</p><footer>Tài liệu NyX, <cite>Prompt</cite></footer></blockquote>
+<p>Nếu bạn muốn có dấu nhắc lệnh cùng màu với thanh trạng thái, NyX kèm sẵn một tệp cấu hình cho <b>Starship</b>, chương trình vẽ dấu nhắc lệnh cho shell.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane"><span class="prompt">❯</span> cat notes.txt<br><span class="dim">cat: notes.txt: No such file or directory</span><br><br><span class="mock-chip">NyX</span> <span class="mock-chip on">…/shop</span> <span class="mock-chip">main</span> <span class="mock-chip">✘ 1</span><br><br><span class="prompt">❯</span></div></div>
+</div><figcaption>Hình vẽ phác dấu nhắc lệnh đồng bộ. Dòng đầu có thư mục, nhánh và, sau một lệnh thất bại, mã thoát của lệnh; giờ nằm ở mép phải. Bạn gõ ở dòng thứ hai.</figcaption></figure>
+
+<p>Cần có hai thứ: chính Starship, và một <span class="term">Nerd Font</span>, tức phông chữ có thêm các biểu tượng, được đặt làm phông chữ của NyX. Sau đó bạn chép một tệp vào đúng chỗ và khởi động Starship từ shell. Trang <code>docs/prompt.md</code> ghi chính xác các dòng cần dùng, và cũng cho biết cách chỉ dùng dấu nhắc lệnh này trong NyX còn ở nơi khác thì giữ dấu nhắc lệnh khác.</p>
+
+<p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/prompt.md"><code>docs/prompt.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a></p>
+</section>

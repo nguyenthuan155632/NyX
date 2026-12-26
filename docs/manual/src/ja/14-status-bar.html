@@ -1,0 +1,73 @@
+<section class="chapter">
+<h1>ステータスバー</h1>
+<p class="lede">ウインドウの下にあるバーは、いまどこにいるか、何が動いているか、直前のコマンドがどう終わったかを示します。この章では、それぞれの表示がどこから来るのか、そしてコーディングエージェントや自分のスクリプトから表示を加える方法を説明します。</p>
+
+<div class="glance"><p class="glance-title">この章の内容</p>
+<ul><li>バーに表示されるものと、表示されないもの</li><li>Claude Code と Codex の表示と、<code>nyx setup</code> が変更するもの</li><li>自分の表示を加える方法</li><li>同じ配色のプロンプト</li></ul></div>
+
+<h2>バーの見方</h2>
+<p>バーに表示されるのは、ひとつのペイン、つまりキー入力を受け取るペインの情報です。別のペインに移ると、バーの表示も変わります。それぞれの項目は、伝えることがあるときだけ表示されます。Git を使っていないフォルダではブランチは表示されず、何も動いていなければプログラムの名前も出ません。値がないとき、代わりに何かが表示されることもありません。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">フォーカスのあるペイン</span><span class="prompt">❯</span> claude<br><span class="dim">下のバーは、このペインの情報です。</span></div>
+<div class="mock-pane"><span class="lbl">別のペイン</span><span class="prompt">❯</span> <span class="dim">ここをクリックすると、バーはこのペインの情報に変わります。</span></div></div>
+<div class="mock-status"><span class="dim">NyX</span><span class="prompt">main ±3</span><span><span class="dot amber"></span>claude</span><span>2 panes</span><span>Opus · ctx 8%</span><span class="mock-grow"></span><span class="dim">77×42</span><span class="dim">1.51 ms</span><span>Voice EN</span></div>
+</div><figcaption>ステータスバーの模式図です。左から、ブランチと変更された 3 つのファイル、実行中のプログラム、ペインの数、Claude Code からの情報です。右端には、測定値と音声入力のボタンがあります。</figcaption></figure>
+
+<p>表示される項目には、3 つの出どころがあります。NyX 自身、ペインの中のプログラム、そして右端の測定値です。</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">NyX が調べたもの</p><p>Git のブランチ、変更されたファイルの数、実行中のプログラム、直前のコマンドの結果と所要時間、ペインの数。</p></div>
+<div class="card violet"><p class="card-title">プログラムが伝えたもの</p><p>Claude Code、Codex、または自分のスクリプトが、このペインに設定したセグメント。</p></div>
+<div class="card grey"><p class="card-title">右端の表示</p><p>ペインの大きさ（桁数と行数）、NyX が 1 フレームの描画にかけた時間、音声入力の言語。</p></div>
+</div>
+
+<p>NyX がブランチとプログラムを調べるのは、ペインに何か出力されたときで、多くても 1 秒に 1 回です。ペインに何も起こらなければ、バーも何の処理もしません。</p>
+<p>直前のコマンドの結果は、<span class="ui">✓ 1.2s</span> や <span class="ui">✗ 127 · 3m 05s</span> のように表示されます。この表示には、シェルの協力が必要です。コマンドの始まりと終わりに、シェルが目印を付けなければなりません。<code>nyx setup zsh</code> を実行すると、そのための設定が <code>~/.zshrc</code> に追加されます。ペインの幅が変わったときに、プロンプトが崩れるのも防げます。</p>
+<p>右端の <span class="ui">Voice EN</span> のようなボタンは、音声入力が想定している言語を示し、クリックすると別の言語を選べます。音声入力がオンのあいだは、NyX が聞いていることと、それまでに聞き取った言葉もバーに表示されます。音声入力については、<a class="xref" href="#ch13">第 13 章</a> で説明します。</p>
+
+<aside class="note"><p class="callout-title">補足</p><p>変更されたファイルを数えるには、Git を実行しなければなりません。リポジトリの設定によっては、それがきっかけで別のプログラムが起動することがあります。そのようなリポジトリでは、NyX はブランチだけを表示します。フォルダに入っただけで、Mac で何かが実行されることはありません。</p></aside>
+
+<h3>ゲージと、幅の狭いウインドウ</h3>
+<p>プログラムがパーセントの値を伝えると、NyX はそれをゲージで表示します。ゲージは、名前、伸びていく小さな棒、数値からなります。75% からはオレンジ色になるので、上限に達する前に気づけます。</p>
+<p>ウインドウの幅が狭くなると、バーの表示は段階的に減っていきます。まず、ゲージの棒が消えて数値だけになります。次に、長い文字が切り詰められます。最後まで残るのは、ブランチ、セグメントの名前、パーセントの値です。</p>
+
+<h2>Claude Code と Codex の表示</h2>
+<p>コーディングエージェントが作業しているあいだ、コンテキストがどのくらい埋まっているか、セッションにいくらかかったか、利用上限をどのくらい使ったかを知りたくなることがあります。NyX は、これらをブランチの横に表示できます。設定に必要なコマンドはひとつです。</p>
+<pre>nyx setup              <span class="c"># Claude Code と Codex の情報をステータスバーに表示する</span>
+nyx setup --dry-run    <span class="c"># 変更される内容を表示するだけ</span>
+nyx setup --remove     <span class="c"># 元に戻す</span></pre>
+<p>Claude Code のセグメントには、モデル、コンテキストの使用率、セッションの費用、そしてサブスクリプションを利用している場合は、5 時間と 7 日間の利用上限をどのくらい使ったかが表示されます。Codex のセグメントには、モデル、コンテキスト、利用上限が表示されます。セッションが終わると、セグメントは消えます。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>エージェント</b>Claude Code や Codex が、モデル、コンテキスト、利用上限の情報を持っています。</li>
+<li><span class="step">2</span><b>小さなスクリプト</b>エージェントが実行し、必要な数値を取り出します。</li>
+<li><span class="step">3</span><b>NyX</b>スクリプトから、このペインの情報として受け取ります。</li>
+<li><span class="step">4</span><b>バー</b>そのペインがキー入力を受け取るあいだ、表示します。</li>
+</ol></div>
+<figcaption>数値がエージェントからバーに届くまでの流れです。報告を始めるのは必ずエージェントで、NyX は受け取ったものを表示するだけです。</figcaption></figure>
+
+<p>スクリプトは NyX に含まれています。<code>nyx setup</code> は、スクリプトを <code>~/.config/nyx/scripts</code> に置き、Claude Code と Codex がそれを実行するように、それぞれの設定にいくつかの項目を追加します。設定ファイルのほかの部分は変わりません。ファイルに書き込む前には、元のファイルのコピーを同じ場所に作ります。Claude Code で自分のステータスラインを使っている場合は、別に指定しないかぎり、そのまま残ります。入っていないエージェントは飛ばします。</p>
+<blockquote class="principle"><p>セットアップは何度実行しても安全です。すでに設定されているものには手を加えません。</p><footer>NyX ドキュメント、<cite>Status bar</cite></footer></blockquote>
+<p>NyX を更新したあとは、もう一度実行してください。スクリプトも新しくなります。</p>
+<aside class="tip"><p class="callout-title">何も表示されないとき</p><p>スクリプトには <code>jq</code> というプログラムが必要です。ないときは、セットアップのときに警告が表示されます。Codex では、フック機能がオンになっていないとスクリプトが実行されません。<code>codex features list</code> で確かめられます。</p></aside>
+
+<h2>自分のセグメント</h2>
+<p>どのスクリプトからでも、短い文字をバーに表示できます。たとえば、長いビルドの進み具合を、ほかのものを読んでいるあいだに確かめられます。セグメントには、名前と表示する文字を指定します。名前だけを指定すると、セグメントが消えます。</p>
+<pre>nyx segment build 'build · tests 40%'   <span class="c"># 表示する</span>
+nyx segment build                       <span class="c"># 消す</span></pre>
+<p>セグメントは、設定したペインに属します。そのペインがキー入力を受け取っているあいだだけ表示され、ペインを閉じると消えます。シェルが <code>nyx setup zsh</code> で設定されていれば、コマンドの実行中に設定したセグメントは、そのコマンドが終わったときにも消えます。古い情報が残り続けることはありません。<code>tests 40%</code> の部分は、パーセントを含むほかの部分と同じように、ゲージで表示されます。NyX の外では、このコマンドは何もしません。そのため、これを使ったスクリプトは、どこでも問題なく動きます。</p>
+
+<h2>バーに合わせたプロンプト</h2>
+<p><span class="term">プロンプト</span> とは、コマンドを入力する行のことです。NyX の一部のように見えますが、そうではありません。</p>
+<blockquote><p>シェルのプロンプトを描いているのは、NyX ではなく、シェルです。</p><footer>NyX ドキュメント、<cite>Prompt</cite></footer></blockquote>
+<p>プロンプトをステータスバーと同じ配色にしたいときは、NyX に付属する <b>Starship</b> 用の設定を使えます。Starship は、シェルのプロンプトを描くプログラムです。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane"><span class="prompt">❯</span> cat notes.txt<br><span class="dim">cat: notes.txt: No such file or directory</span><br><br><span class="mock-chip">NyX</span> <span class="mock-chip on">…/shop</span> <span class="mock-chip">main</span> <span class="mock-chip">✘ 1</span><br><br><span class="prompt">❯</span></div></div>
+</div><figcaption>バーに合わせたプロンプトの模式図です。1 行目にはフォルダとブランチが、コマンドが失敗したあとには終了コードも表示され、右端には時刻が出ます。コマンドは 2 行目に入力します。</figcaption></figure>
+
+<p>必要なものは 2 つです。Starship 本体と、記号が多く入ったフォントである <span class="term">Nerd Font</span> で、後者は NyX のフォントに設定します。そのあと、ファイルをひとつコピーし、シェルから Starship を起動します。具体的な手順は <code>docs/prompt.md</code> に書かれています。このプロンプトを NyX だけで使い、ほかの場所では別のプロンプトを使い続ける方法も載っています。</p>
+
+<p class="sources"><b>出典</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/prompt.md"><code>docs/prompt.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a></p>
+</section>

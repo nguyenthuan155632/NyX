@@ -1,0 +1,13 @@
+{
+  "pdf_title": "NyX ユーザーガイド",
+  "running": "NyX ユーザーガイド",
+  "title": "ユーザーガイド",
+  "tagline": "macOS 用の高速ターミナルのしくみを説明します。ウインドウ、ファイル、Git、Web、音声入力、そしてコーディングエージェント。",
+  "edition": "初版　2026 年 12 月",
+  "for_version": "NyX 0.1（macOS 13 以降）対応",
+  "chapter": "章",
+  "contents": "目次",
+  "language_name": "日本語",
+  "also_in": "English · Tiếng Việt · 中文 · 한국어 · Français · Deutsch · Español · Português · Русский",
+  "figure": "図 {n}"
+}

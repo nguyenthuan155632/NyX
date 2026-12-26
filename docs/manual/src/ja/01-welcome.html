@@ -1,0 +1,65 @@
+<section class="chapter">
+<h1>NyX の紹介</h1>
+<p class="lede">NyX は、ファイル、Git リポジトリ、Web ページ、コーディングエージェントもひとつにまとめて扱える、Mac 用のターミナルです。この章では、ウインドウの各部と、その背後にある考え方を紹介します。</p>
+
+<div class="glance"><p class="glance-title">この章の内容</p>
+<ul><li>ひとつのウインドウに多くの機能がある理由</li><li>ウインドウの各部</li><li>NyX の速さと、NyX が向いている人</li></ul></div>
+
+<h2>仕事の流れをひとつのウインドウに</h2>
+<p>ターミナルは、コマンドを入力し、その結果を読むためのウインドウです。しかし、ターミナルの中だけで終わる仕事は多くありません。テストを実行し、失敗したファイルを開き、昨日からの変更を確かめ、ドキュメントを読み、戻ってもう一度テストを実行します。ふつうは、この一つ一つに別のアプリが必要で、どのプロジェクトで作業しているのかを、アプリごとに指定し直さなければなりません。</p>
+<p>NyX では、こうした作業がひとつのウインドウに収まります。中心にあるのは、あくまでターミナルです。そのまわりに、ファインダー、プロジェクトのファイル一覧、テキストエディタ、書類や画像のプレビュー、Git パネル、Web ブラウザがあります。ファインダー、ファイル一覧、Git パネルは、ターミナルを基準にして動きます。表示するのは、ターミナルでいま作業しているフォルダです。ターミナルで別のプロジェクトに移ると、これらの表示も一緒に切り替わります。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">shop</span><span class="mock-chip">cart.ts</span><span class="mock-grow"></span><span class="mock-chip">Web</span><span class="mock-chip">Git</span><span class="mock-chip">History</span><span class="mock-chip">Files</span></div>
+<div class="mock-body" style="min-height:20mm"><div class="mock-side"><span class="lbl">ファイル</span><span class="dim">docs/<br>src/<br>tests/</span></div>
+<div class="mock-pane mint"><span class="lbl">ターミナル</span><span class="prompt">❯</span> npm test<br><span class="dim">12 passed, 1 failed</span><br><span class="prompt">❯</span></div>
+<div class="mock-pane violet"><span class="lbl">Web ページ</span><span class="dim">制作中のショップサイト。サイトを動かしているターミナルの横に開いています</span></div></div>
+<div class="mock-status"><span>main ±2</span><span class="dim">2 panes</span><span class="mock-grow"></span><span class="dim">Voice Auto</span></div>
+</div><figcaption>NyX の考え方を 1 枚に表した図です。作業をするターミナルのまわりに、プロジェクトのファイル、ページ、ツールが集まります。</figcaption></figure>
+
+<p>NyX は、<span class="term">コーディングエージェント</span> と一緒に作業する人のためにも作られています。コーディングエージェントとは、Claude Code や Codex のように、ターミナルの中で動き、プロジェクトを読み、頼まれたとおりに変更を加えるプログラムのことです。NyX は、エージェントがいま何をしているかをステータスバーに表示します。エージェントには、あなたが見守ることのできる Web ページと、コードの中に見つけた問題を示す場所を用意します。画面上のものを指し示して質問したり、キーで打つ代わりに声で伝えたりすることもできます。NyX をターミナルとして使うだけなら、これらは必要ありません。あとから試してもかまいません。</p>
+
+<h2>ウインドウの各部</h2>
+<p>下の図は、2 つのターミナルを左右に並べたウインドウです。上のタイトルバー、中央のペイン、下のステータスバーという 3 つの部分は、いつも同じ場所にあります。</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/splits.png" alt="">
+<span class="pin" style="left:31.6%;top:11%">1</span><span class="pin" style="left:72%;top:11%">2</span><span class="pin" style="left:30%;top:66%">3</span><span class="pin" style="left:72%;top:66%">4</span><span class="pin" style="left:69.5%;top:81.5%">5</span></div>
+<ol class="legend">
+<li><b>タブ。</b>ひとつのタブが、ひとつの作業にあたります。このタブには、作業中のフォルダの名前が付いています。</li>
+<li><b>ボタン。</b>ファインダー、背景のマーク、新しい分割、ガラス背景の調整です。</li>
+<li><b>キー入力を受け取るペイン。</b>カーソルが塗りつぶされています。入力した文字はここに入ります。</li>
+<li><b>もうひとつのペイン。</b>同じタブにある 2 つ目のシェルです。カーソルは枠線だけで表示されます。</li>
+<li><b>ステータスバー。</b>Git のブランチ、ペインの数、Claude Code からの情報、そして右側にペインの大きさが表示されます。</li>
+</ol>
+<figcaption>2 つのペインを持つタブです。NyX はウインドウ全体を自分で描画するため、色、フォント、角の丸みがすみずみまで統一されています。</figcaption></figure>
+
+<p><span class="term">ペイン</span> とは、タブの中の区画のことで、ターミナル、ファイル、Web ページのいずれかが入ります。ひとつのタブに、ペインをいくつでも置くことができます。タブとペインの関係は、<a class="xref" href="#ch03">第 3 章</a> で説明します。</p>
+<p>お使いのタイトルバーには、この図よりも多くのものが並んでいるかもしれません。ウインドウの幅が広いときは、ボタンの横に <span class="ui">Web</span>、<span class="ui">Git</span>、<span class="ui">History</span>、<span class="ui">Files</span> のような文字の付いたチップが並び、それぞれを開くキーも表示されます。右端にある 3 本線のボタンはメニューです。NyX のコマンドがグループに分かれて並んでいて、クリックすると実行できます。</p>
+
+<h2>速さの理由</h2>
+<p>ターミナルでは、起動するときや、プログラムが大量の文字を出力するときなど、短い待ち時間が何度も生まれます。NyX は、この待ち時間をできるだけ短くするように作られています。ウインドウを作る前にシェルを起動し、最初の画面を描き終えてからウインドウを表示します。そのため、ウインドウが見えたときには、もうプロンプトが表示されています。</p>
+<p>次の数値は、Apple M4 Pro と macOS 26 の環境で、Mac 用の別のターミナルである Ghostty 1.3.1 と、同じ大きさのウインドウで測定したものです。比較の目安としてご覧ください。</p>
+
+<table>
+<thead><tr><th>測定項目</th><th>NyX</th><th>Ghostty</th></tr></thead>
+<tbody>
+<tr><td>起動から最初のプロンプトまで</td><td>19 ミリ秒</td><td>204 ミリ秒</td></tr>
+<tr><td>50 MB のプレーンテキストの出力</td><td>0.21 秒</td><td>0.47 秒</td></tr>
+<tr><td>30 MB のフルカラーテキストの出力</td><td>0.15 秒</td><td>0.44 秒</td></tr>
+<tr><td>新しいウインドウのメモリ使用量</td><td>100 MB</td><td>122 MB</td></tr>
+</tbody></table>
+
+<p>もうひとつの利点は、何もしていないときに現れます。プロンプトで入力を待っているターミナルには、新しく表示するものがありません。そのあいだ、NyX は表示を保つための処理を一切行いません。一日中開いたままにしておいても問題ありません。</p>
+
+<blockquote><p>ポーリングも、点滅も、バックグラウンド処理もありません。待機中の NyX の CPU 使用率は 0% です。</p><footer>NyX ドキュメント、<cite>README</cite></footer></blockquote>
+
+<h2>NyX が向いている人、NyX にないもの</h2>
+<p>NyX は、Mac のターミナルで一日の大半を過ごし、ファイルや変更内容、制作中のページをすぐ手の届くところに置いておきたい人に向いています。このガイドで説明する機能は、インストールすればすぐに使えます。ただし、別のプログラムやご自身の API キーが必要な機能もいくつかあります。それらは <a class="xref" href="#ch02">第 2 章</a> にまとめています。</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">NyX の特長</p><p>本格的なターミナルです。vim、tmux、htop なども問題なく動きます。</p><p>ファインダー、エディタ、Git パネル、ブラウザがひとつのアプリに入っています。</p><p>設定ファイルは短いものがひとつだけです。一度も使わずに済むこともあります。</p></div>
+<div class="card grey"><p class="card-title">NyX にないもの</p><p>Mac 専用です。Linux と Windows では動きません。</p><p>プラグインやスクリプト言語はありません。</p><p>これらが必要な場合は、現時点では別のターミナルをお勧めします。</p></div>
+</div>
+
+<p class="sources"><b>出典</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/performance.md"><code>docs/performance.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a></p>
+</section>

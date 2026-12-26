@@ -1,0 +1,72 @@
+<section class="chapter">
+<h1>Finding files and text</h1>
+<p class="lede">There are three ways to a file in NyX: by its name, by a word that stands in it, and by its place in the project. This chapter explains how each of them looks, and what it leaves out.</p>
+
+<div class="glance"><p class="glance-title">In this chapter</p>
+<ul><li>Which of the three ways to choose</li><li>How a few letters find a file</li><li>Searching the text of a whole project</li><li>The sidebar, and changing files in it</li></ul></div>
+
+<h2>Three ways to a file</h2>
+<p>If you know what a file is called, use the <span class="term">finder</span>. If you only know what it says, search the text. If you want to look around, or to make, rename or remove something, open the <span class="term">sidebar</span>. All three open a file in the same way: in a new tab among your files, or, if the file is open already, by taking you to its tab.</p>
+
+<table>
+<thead><tr><th></th><th>Finder</th><th>Text search</th><th>Sidebar</th></tr></thead>
+<tbody>
+<tr><td>You know</td><td>Part of the name or path</td><td>A word inside the file</td><td>Where it is</td></tr>
+<tr><td>It looks in</td><td>The folder your terminal is in, and everything below it</td><td>The same files as the finder</td><td>The whole Git repository, or the folder if there is none</td></tr>
+<tr><td>The file opens</td><td>At its beginning</td><td>At the line you chose</td><td>At its beginning</td></tr>
+</tbody></table>
+
+<p>The second row is worth a second look. The finder starts in the folder of the pane that has the keys. If you have gone deep into a project with <code>cd</code>, it lists only what is below that point, which is useful in a large project and surprising if you do not expect it. The foot of the finder always names the folder it searches.</p>
+
+<h3>What is left out</h3>
+<p>A project folder holds many files that nobody wrote by hand: downloaded libraries, results of a build, temporary copies. Developers list them in a file named <code>.gitignore</code>, so that Git passes over them. NyX reads the same lists and leaves those files out, in all three places. Files whose name begins with a dot, which the Finder of macOS hides, are shown, since a developer needs them. Only Git’s own folder, <code>.git</code>, never appears.</p>
+<p>If a file you expect does not turn up, look in <code>.gitignore</code> first.</p>
+
+<h2>The finder</h2>
+<p>Press <kbd>⌘</kbd><kbd>P</kbd>, or click <span class="ui">Files</span> in the title bar. A panel opens over your panes with a line to type in and a list below it. Before you type anything, the files you opened lately come first, with the last one at the top. So <kbd>⌘</kbd><kbd>P</kbd> followed by <kbd>↩</kbd> brings back the file you had a moment ago. In a very large project the list fills while NyX is still reading the folders; you can type meanwhile, and the best match stays chosen.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/finder.png" alt="">
+<span class="pin" style="left:37%;top:27.6%">1</span><span class="pin" style="left:67%;top:27.6%">2</span><span class="pin" style="left:77%;top:36.7%">3</span><span class="pin" style="left:45%;top:57.7%">4</span><span class="pin" style="left:74.5%;top:72%">5</span></div>
+<ol class="legend">
+<li><b>What you typed.</b> The list changes with every letter.</li>
+<li><b>Files or Text.</b> The same panel searches names or contents.</li>
+<li><b>The best match.</b> Return opens it.</li>
+<li><b>Letters found apart.</b> They count too, but rank lower.</li>
+<li><b>Count.</b> Files that match, out of all files listed.</li>
+</ol>
+<figcaption>The finder with one word typed. The letters that matched are coloured, so you can see why a file is listed.</figcaption></figure>
+
+<h3>How a few letters are enough</h3>
+<p>You do not have to type a name from its beginning, nor without gaps. The rule is short:</p>
+<blockquote><p>The letters you type must appear in the path in that order, not necessarily next to each other: <code>fmain</code> finds <code>src/finder/main.rs</code>.</p><footer>NyX documentation, <cite>File finder</cite></footer></blockquote>
+<p>Many files can fit such a loose rule, so what matters is their order in the list. NyX puts those first that a person would mean: letters at the start of a word count more than letters in the middle, letters that stand together more than scattered ones, and the name of the file more than the folders it is in. A file you opened lately wins over another that fits about as well. Capital and small letters are treated alike. Accented letters are not: <code>e</code> does not find <code>é</code>.</p>
+<p>In practice, type the first letters of two or three parts of the path, look at the top row, and press <kbd>↩</kbd>. If the top row is not it, one more letter usually settles the matter.</p>
+
+<h2>Searching the text</h2>
+<p>Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd>, or choose <span class="ui">Text</span> in the open finder. Now NyX looks inside the files. Each row of the list is one line in which your words were found, with its line number at the left and the name of the file below. <kbd>↩</kbd> opens the file at that very line.</p>
+
+<figure class="shot half"><img src="screenshots/search.png" alt=""><figcaption>Every place where <code>clean_name</code> is used, in one list. The foot says how many there are, and in how many files.</figcaption></figure>
+
+<p>The search begins as soon as you have typed two characters, and starts again with each further one. What you type is taken as plain text. Capital letters matter only if you use one: <code>error</code> also finds <code>Error</code>, but <code>Error</code> finds only itself. Three small switches beside the field make the search stricter or more general: exact capitals, whole words only, and patterns, which programmers call regular expressions.</p>
+<p>Files without text, such as pictures, are passed over, and so are those larger than 16&nbsp;MB. A search that finds too much stops at 5,000 lines and says so: then type a longer word.</p>
+
+<h2>The sidebar</h2>
+<p>Press <kbd>⌘</kbd><kbd>B</kbd>, or click the button to the left of your tabs. The files of the project appear along the left edge, and the panes move over to make room. A click opens a folder in the list, or a file in a new tab. Press the same keys again and the panes have their space back. The picture at the beginning of <a class="xref" href="#ch06">Chapter 6</a> shows the sidebar beside an open file.</p>
+<p>The list always belongs to the pane that has the keys. If that pane is in another project, the sidebar shows that project. When you come back, the first one is as you left it, with the same folders open.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-side"><span class="lbl">SHOP</span><span class="dim">docs</span><br><span class="dot amber"></span>src<br>&nbsp;&nbsp;&nbsp;<span class="dot amber"></span>cart.ts<br>&nbsp;&nbsp;&nbsp;<span class="dot mint"></span>coupon.ts<br><span class="dim">package.json</span></div>
+<div class="mock-pane mint"><span class="lbl">Has the keys, in the project shop</span><span class="prompt">❯</span> npm test</div>
+<div class="mock-pane"><span class="lbl">In the project blog</span><span class="prompt">❯</span> npm run build<br><br><span class="dim">Click here, and the sidebar shows blog.</span></div></div>
+</div><figcaption>The sidebar follows the pane. The dots in this drawing stand for the colours NyX gives the names: a changed file, and the folder it is in, turn yellow; a new file turns green.</figcaption></figure>
+
+<p>The colours come from Git and answer a common question without a command: what have I touched since my last commit? The list also stays up to date by itself. When a program makes or removes a file in an open folder, the change shows after about two seconds.</p>
+
+<h3>Making, renaming and removing</h3>
+<p>Click a file or folder with the right mouse button for a menu of what can be done with it. There you make a new file or folder, give one another name, copy its path, show it in the Finder of macOS, or open a terminal in a folder. A new name is typed directly in the list, and nothing happens until you press <kbd>↩</kbd>.</p>
+<p>NyX is careful here, because these are your real files. If the name you type is taken, NyX refuses and says why under the field: nothing is ever written over. <span class="ui">Move to Trash</span> asks before it acts, and the Return key alone does not confirm it, so a habit of the fingers cannot remove a folder. What you remove goes to the Trash of your Mac, and you can put it back from there.</p>
+
+<aside class="important"><p class="callout-title">Important</p><p>If you rename a file that is open in the editor, close its tab and open the file again. The open editor does not know the new name and goes on saving under the old one.</p></aside>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/finder.md"><code>docs/finder.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/sidebar.md"><code>docs/sidebar.md</code></a></p>
+</section>

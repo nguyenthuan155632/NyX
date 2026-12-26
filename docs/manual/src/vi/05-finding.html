@@ -1,0 +1,72 @@
+<section class="chapter">
+<h1>Tìm tệp và tìm nội dung</h1>
+<p class="lede">Trong NyX có ba con đường dẫn đến một tệp: theo tên, theo một từ nằm trong tệp, và theo vị trí của tệp trong dự án. Chương này giải thích mỗi cách tìm ra sao và bỏ qua những gì.</p>
+
+<div class="glance"><p class="glance-title">Trong chương này</p>
+<ul><li>Nên chọn cách nào trong ba cách</li><li>Vài chữ cái tìm ra một tệp như thế nào</li><li>Tìm nội dung trong cả dự án</li><li>Thanh bên, và cách thay đổi tệp trong đó</li></ul></div>
+
+<h2>Ba con đường đến một tệp</h2>
+<p>Nếu bạn biết tên tệp, hãy dùng <span class="term">trình tìm tệp</span> (finder). Nếu bạn chỉ biết trong tệp viết gì, hãy tìm theo nội dung. Nếu bạn muốn xem quanh, hoặc muốn tạo, đổi tên hay xoá một thứ gì đó, hãy mở <span class="term">thanh bên</span> (sidebar). Cả ba đều mở tệp theo cùng một cách: trong một tab mới thuộc nhóm tệp, hoặc nếu tệp đã mở thì đưa bạn đến tab của nó.</p>
+
+<table>
+<thead><tr><th></th><th>Trình tìm tệp</th><th>Tìm nội dung</th><th>Thanh bên</th></tr></thead>
+<tbody>
+<tr><td>Bạn biết</td><td>Một phần của tên hoặc đường dẫn</td><td>Một từ bên trong tệp</td><td>Tệp nằm ở đâu</td></tr>
+<tr><td>Phạm vi tìm</td><td>Thư mục mà terminal đang ở và mọi thứ bên dưới</td><td>Cùng các tệp như trình tìm tệp</td><td>Toàn bộ repository Git, hoặc thư mục nếu không có repository</td></tr>
+<tr><td>Tệp mở ra</td><td>Ở đầu tệp</td><td>Ở dòng bạn chọn</td><td>Ở đầu tệp</td></tr>
+</tbody></table>
+
+<p>Hàng thứ hai đáng để xem kỹ. Trình tìm tệp bắt đầu từ thư mục của khung đang nhận phím. Nếu bạn đã dùng <code>cd</code> đi sâu vào dự án, danh sách chỉ gồm những gì nằm dưới điểm đó. Điều này tiện khi dự án lớn, nhưng dễ gây bất ngờ nếu bạn không để ý. Dòng cuối của trình tìm tệp luôn ghi tên thư mục đang được tìm.</p>
+
+<h3>Những gì được bỏ qua</h3>
+<p>Thư mục dự án chứa nhiều tệp không do ai viết tay: thư viện tải về, kết quả build, bản sao tạm. Lập trình viên liệt kê chúng trong một tệp tên là <code>.gitignore</code> để Git bỏ qua. NyX đọc đúng các danh sách đó và bỏ những tệp ấy ra, ở cả ba nơi. Các tệp có tên bắt đầu bằng dấu chấm, vốn bị Finder của macOS ẩn đi, vẫn được hiển thị vì lập trình viên cần đến chúng. Chỉ có thư mục riêng của Git, <code>.git</code>, là không bao giờ xuất hiện.</p>
+<p>Nếu không thấy một tệp mà bạn nghĩ là phải có, trước tiên hãy xem trong <code>.gitignore</code>.</p>
+
+<h2>Trình tìm tệp</h2>
+<p>Nhấn <kbd>⌘</kbd><kbd>P</kbd>, hoặc bấm <span class="ui">Files</span> trên thanh tiêu đề. Một bảng mở ra trên các khung, gồm một dòng để gõ và danh sách bên dưới. Khi bạn chưa gõ gì, các tệp mở gần đây đứng đầu, tệp mới nhất ở trên cùng. Vì vậy, <kbd>⌘</kbd><kbd>P</kbd> rồi <kbd>↩</kbd> sẽ mở lại tệp bạn vừa xem lúc nãy. Với dự án rất lớn, danh sách đầy dần trong khi NyX còn đang đọc các thư mục; bạn cứ gõ, và kết quả khớp nhất luôn được chọn.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/finder.png" alt="">
+<span class="pin" style="left:37%;top:27.6%">1</span><span class="pin" style="left:67%;top:27.6%">2</span><span class="pin" style="left:77%;top:36.7%">3</span><span class="pin" style="left:45%;top:57.7%">4</span><span class="pin" style="left:74.5%;top:72%">5</span></div>
+<ol class="legend">
+<li><b>Nội dung bạn gõ.</b> Danh sách thay đổi theo từng chữ cái.</li>
+<li><b>Files hoặc Text.</b> Cùng một bảng để tìm theo tên hoặc theo nội dung.</li>
+<li><b>Kết quả khớp nhất.</b> Return mở tệp này.</li>
+<li><b>Các chữ cái nằm rời nhau.</b> Vẫn được tính, nhưng xếp thấp hơn.</li>
+<li><b>Số lượng.</b> Số tệp khớp trên tổng số tệp trong danh sách.</li>
+</ol>
+<figcaption>Trình tìm tệp với một từ đã gõ. Những chữ cái khớp được tô màu, nên bạn thấy được vì sao một tệp có mặt trong danh sách.</figcaption></figure>
+
+<h3>Vì sao chỉ cần vài chữ cái</h3>
+<p>Bạn không phải gõ tên từ đầu, cũng không phải gõ liền mạch. Quy tắc rất ngắn:</p>
+<blockquote><p>Các chữ cái bạn gõ phải xuất hiện trong đường dẫn theo đúng thứ tự đó, không nhất thiết liền nhau: <code>fmain</code> tìm ra <code>src/finder/main.rs</code>.</p><footer>Tài liệu NyX, <cite>File finder</cite></footer></blockquote>
+<p>Một quy tắc rộng như vậy có thể khớp với nhiều tệp, nên điều quan trọng là thứ tự trong danh sách. NyX đưa lên đầu những tệp mà con người có ý muốn tìm: chữ cái ở đầu từ được tính cao hơn chữ cái ở giữa từ, các chữ liền nhau cao hơn các chữ rải rác, và tên tệp cao hơn tên thư mục chứa nó. Khi hai tệp khớp ngang nhau, tệp mở gần đây đứng trước. Chữ hoa và chữ thường được coi như nhau. Chữ có dấu thì không: <code>e</code> không tìm ra <code>é</code>.</p>
+<p>Khi sử dụng, bạn gõ các chữ cái đầu của hai hoặc ba phần trong đường dẫn, nhìn hàng trên cùng rồi nhấn <kbd>↩</kbd>. Nếu hàng trên cùng chưa đúng, thường chỉ cần gõ thêm một chữ là đủ.</p>
+
+<h2>Tìm theo nội dung</h2>
+<p>Nhấn <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd>, hoặc chọn <span class="ui">Text</span> khi trình tìm tệp đang mở. Lúc này NyX tìm bên trong các tệp. Mỗi hàng trong danh sách là một dòng có chứa từ của bạn, với số dòng ở bên trái và tên tệp ở dưới. <kbd>↩</kbd> mở tệp ở đúng dòng đó.</p>
+
+<figure class="shot half"><img src="screenshots/search.png" alt=""><figcaption>Mọi chỗ dùng <code>clean_name</code> trong một danh sách. Dòng cuối cho biết có bao nhiêu chỗ và trong bao nhiêu tệp.</figcaption></figure>
+
+<p>Việc tìm bắt đầu ngay khi bạn gõ được hai ký tự, và bắt đầu lại sau mỗi ký tự tiếp theo. Nội dung bạn gõ được hiểu là văn bản thường. Chữ hoa chỉ có ý nghĩa khi bạn dùng đến: <code>error</code> tìm ra cả <code>Error</code>, nhưng <code>Error</code> chỉ tìm ra chính nó. Ba nút bật tắt nhỏ cạnh ô nhập giúp việc tìm chặt chẽ hoặc tổng quát hơn: phân biệt hoa thường, chỉ khớp nguyên từ, và tìm theo mẫu mà lập trình viên gọi là biểu thức chính quy.</p>
+<p>Các tệp không chứa văn bản, chẳng hạn hình ảnh, được bỏ qua, và các tệp lớn hơn 16&nbsp;MB cũng vậy. Nếu tìm ra quá nhiều, NyX dừng ở 5.000 dòng và báo cho bạn biết: khi đó hãy gõ một từ dài hơn.</p>
+
+<h2>Thanh bên</h2>
+<p>Nhấn <kbd>⌘</kbd><kbd>B</kbd>, hoặc bấm nút nằm bên trái các tab. Các tệp của dự án hiện ra dọc theo mép trái, và các khung dịch sang để nhường chỗ. Bấm vào thư mục thì thư mục mở ra trong danh sách, bấm vào tệp thì tệp mở ở tab mới. Nhấn lại các phím đó, các khung lấy lại chỗ của mình. Hình ở đầu <a class="xref" href="#ch06">Chương 6</a> cho thấy thanh bên cạnh một tệp đang mở.</p>
+<p>Danh sách luôn thuộc về khung đang nhận phím. Nếu khung đó ở trong dự án khác, thanh bên hiển thị dự án khác. Khi bạn quay lại, dự án đầu vẫn như lúc bạn rời đi, với đúng các thư mục đang mở.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-side"><span class="lbl">SHOP</span><span class="dim">docs</span><br><span class="dot amber"></span>src<br>&nbsp;&nbsp;&nbsp;<span class="dot amber"></span>cart.ts<br>&nbsp;&nbsp;&nbsp;<span class="dot mint"></span>coupon.ts<br><span class="dim">package.json</span></div>
+<div class="mock-pane mint"><span class="lbl">Đang nhận phím, ở dự án shop</span><span class="prompt">❯</span> npm test</div>
+<div class="mock-pane"><span class="lbl">Ở dự án blog</span><span class="prompt">❯</span> npm run build<br><br><span class="dim">Bấm vào đây, thanh bên sẽ hiển thị blog.</span></div></div>
+</div><figcaption>Thanh bên đi theo khung. Các chấm trong hình thay cho màu mà NyX tô lên tên: tệp đã sửa và thư mục chứa nó chuyển sang vàng, tệp mới chuyển sang xanh lá.</figcaption></figure>
+
+<p>Màu sắc lấy từ Git và trả lời một câu hỏi thường gặp mà không cần gõ lệnh: từ lần commit trước đến giờ mình đã động vào những gì? Danh sách cũng tự cập nhật. Khi một chương trình tạo hoặc xoá tệp trong một thư mục đang mở, thay đổi hiện ra sau khoảng hai giây.</p>
+
+<h3>Tạo, đổi tên và xoá</h3>
+<p>Bấm chuột phải vào một tệp hoặc thư mục để mở menu các thao tác. Ở đó bạn tạo tệp hoặc thư mục mới, đổi tên, chép đường dẫn, xem tệp trong Finder của macOS, hoặc mở terminal tại một thư mục. Tên mới được gõ ngay trong danh sách, và chưa có gì xảy ra cho đến khi bạn nhấn <kbd>↩</kbd>.</p>
+<p>NyX cẩn thận ở phần này, vì đây là các tệp thật của bạn. Nếu tên bạn gõ đã có, NyX từ chối và nêu lý do ngay dưới ô nhập: không tệp nào bị ghi đè. <span class="ui">Move to Trash</span> (chuyển vào Thùng rác) hỏi trước khi thực hiện, và chỉ nhấn Return thì chưa phải là xác nhận, nên một thói quen của ngón tay không thể xoá mất thư mục. Những gì bạn xoá sẽ vào Thùng rác của máy Mac, và bạn có thể lấy lại từ đó.</p>
+
+<aside class="important"><p class="callout-title">Quan trọng</p><p>Nếu bạn đổi tên một tệp đang mở trong trình soạn thảo, hãy đóng tab của tệp rồi mở lại. Trình soạn thảo đang mở không biết tên mới và vẫn tiếp tục lưu dưới tên cũ.</p></aside>
+
+<p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/finder.md"><code>docs/finder.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/sidebar.md"><code>docs/sidebar.md</code></a></p>
+</section>

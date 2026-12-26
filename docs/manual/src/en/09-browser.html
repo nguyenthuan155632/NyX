@@ -1,0 +1,74 @@
+<section class="chapter">
+<h1>The web browser</h1>
+<p class="lede">NyX shows web pages in its own window, in a tab or beside your terminal. This chapter explains how a page gets there, what NyX remembers of it, and what a page has to ask you first.</p>
+
+<div class="glance"><p class="glance-title">In this chapter</p>
+<ul><li>A page in a tab of its own, or next to the terminal</li><li>What happens to the words you type into the address row</li><li>What stays from one day to the next, and what a private tab forgets</li><li>Downloads, blocked ads, and questions about your camera and location</li><li>Showing a page in Chrome instead</li></ul></div>
+
+<h2>A page is a pane</h2>
+<p>Work in a terminal often needs a web page next to it: the manual of a library, or the site you are building. NyX shows that page in a <span class="term">web pane</span>, a part of the window that holds a page where another pane holds a shell. (Panes and tabs are explained in <a class="xref" href="#ch03">Chapter 3</a>.) You browse in it as in any browser: you read, follow links, fill in forms and go back.</p>
+<p>NyX does not draw the page itself. It gives the address to <span class="term">WebKit</span>, the browser engine that belongs to macOS and that Safari uses too. An engine is the part of a browser that turns what a site sends into the page you see.</p>
+<p>A page can stand in two places. <kbd>⌘</kbd><kbd>L</kbd> opens it in a tab of its own, with an empty address row ready for you to type in. The <span class="ui">Web</span> chip in the title bar opens it to the right of the pane you are working in, in the same tab. Click the chip again and the page is out of the way; click it once more and the page is back where it was, at the same size. A hidden page is not a closed page. It goes on running while you do not see it.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span><span class="mock-chip on">Web</span></div>
+<div class="mock-body"><div class="mock-pane"><span class="lbl">Terminal</span><span class="prompt">❯</span> npm run dev<br><span class="dim">your server goes on here</span></div>
+<div class="mock-pane mint"><span class="lbl">Web page</span><span class="mock-chip">localhost:3000</span><br><br><span class="dim">the site you are building, live</span></div></div>
+<div class="mock-status"><span>main</span><span class="dim">2 panes</span><span class="mock-grow"></span></div>
+</div><figcaption>A page beside a terminal shares its tab. The Web chip hides the page and gives its room to the terminal, then brings it back.</figcaption></figure>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/browser.png" alt="">
+<span class="pin" style="left:50%;top:13.8%">1</span><span class="pin" style="left:82.4%;top:13.8%">2</span><span class="pin" style="left:50%;top:18.7%">3</span><span class="pin" style="left:10.8%;top:52%">4</span><span class="pin" style="left:62%;top:78.9%">5</span><span class="pin" style="left:50%;top:84.5%">6</span></div>
+<ol class="legend"><li><b>Address row.</b> Back, forward and reload, the engine that draws the page, and the address.</li><li><b>Shield and star.</b> Whether ads are blocked here, and whether the page is a bookmark. After them come a bigger pane, your default browser, and close.</li><li><b>Who is driving.</b> This bar is there only when a program has used the page.</li><li><b>The page.</b> Drawn by WebKit.</li><li><b>The last steps.</b> Also only on a page that a program has used.</li><li><b>Status line.</b> Whether the page is loading, and who drives it.</li></ol>
+<figcaption>A page spread over the whole window. A coding agent had opened it and the person has taken it over, which is why the bar and the steps are there. A page you open yourself has neither. <a class="xref" href="#ch10">Chapter 10</a> explains them.</figcaption></figure>
+
+<h2>From an address to a page</h2>
+<p>The address row accepts more than addresses. A whole address, or the name of a site such as <code>docs.rs/wgpu</code>, opens that site. <code>localhost:3000</code> opens the server that runs at that port of your own Mac. Anything else is taken as words to look for, and NyX opens a web search with them. While you type, matching pages from your bookmarks and your history appear under the row.</p>
+<p>A small sign in front of the address says what you are connected to. A lock means that the page came over a secure connection with a certificate your Mac trusts. A server means that the page comes from this Mac. A globe stands for anything else. The name of the site is in bold, and when the row gets short, the end of that name stays, because the end says whose site it is. When a site cannot prove who it is, NyX does not open it, and the only button on that page is <span class="ui">Go back</span>.</p>
+<p>Links that a program prints in a terminal can be opened too: hold <kbd>⌘</kbd> and click one. At first such a link goes to your default browser. If you would rather have it in NyX, write <code>links = "nyx"</code> under <code>[browser]</code> in the config file (<a class="xref" href="#ch15">Chapter 15</a>).</p>
+
+<h2>What NyX keeps for you</h2>
+<p>A site recognises you by its <span class="term">cookies</span>, small notes it leaves in the browser. NyX keeps them, so you are still signed in the next time it starts. They are NyX’s own and are not taken from your other browsers, so you sign in to each site once more here. A login that a site means to last only “until the browser closes” ends when NyX quits. Many sites have a box such as “Keep me signed in” for that.</p>
+<p>NyX also writes down where you have been. The history lists the last 20,000 pages by day, and marks the ones an agent opened. A click on the star in the address row makes a page a bookmark, and a second click takes it out again. Both lists are files on your Mac that only your user can read. <span class="ui">Clear…</span> in the history asks what you want to remove: the history, the cookies, which signs you out everywhere, or the stored copies of pages.</p>
+<p>After a restart your pages load again where they were, with the pages behind and ahead of them and how far you had scrolled.</p>
+<p>When you want none of this, open a <span class="term">private tab</span> from the menu in the title bar. It begins signed in nowhere, and NyX writes down nothing of it.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">An ordinary page</p><p>Your logins stay. The page is in the history, and it is back after a restart.</p></div>
+<div class="card violet"><p class="card-title">A private tab</p><p>Its cookies are gone when the last private tab closes. It is in no history and does not come back after a restart.</p></div>
+<div class="card amber"><p class="card-title">Kept in either case</p><p>A bookmark you add and a file you download, because you asked for them.</p></div>
+</div>
+
+<blockquote><p>A private tab hides nothing from the sites themselves or from your network.</p><footer>NyX documentation, <cite>Browser</cite></footer></blockquote>
+
+<h2>Finding text and saving files</h2>
+<p><kbd>⌘</kbd><kbd>F</kbd> opens a search field under the address row. NyX marks the matches as you type, counts them where it can, and takes you from one to the next. Closing the field removes the marks.</p>
+<p>A file you download goes straight to your Downloads folder. A band under the page shows how far it is, and offers <span class="ui">Show in Finder</span> once the file is there. You may close the tab meanwhile, and the download goes on. Quitting NyX stops it and removes the part that had arrived.</p>
+
+<blockquote class="principle"><p>If its name is taken there, it gets a number, as in <code>report (2).pdf</code>; nothing is ever overwritten.</p><footer>NyX documentation, <cite>Browser</cite></footer></blockquote>
+
+<p>NyX also watches how files begin. A page may send one file without a click of yours. For another one you are asked, so that a page cannot fill your folder by itself.</p>
+
+<div class="example"><p class="example-title">Try it: a manual beside your work</p>
+<ol class="steps"><li>Click a terminal pane, then the <span class="ui">Web</span> chip in the title bar. An empty page opens on the right.</li><li>Type <code>docs.rs/wgpu</code> and press Return.</li><li>Press <kbd>⌘</kbd><kbd>F</kbd> and type a word you are looking for.</li><li>Click the star. The next time, a few letters of the address will offer you this page.</li><li>Click <span class="ui">Web</span> again. The terminal has the whole tab, and the manual waits behind it.</li></ol></div>
+
+<h2>What a page may not do by itself</h2>
+<p>Many sites load advertising and tracking from other computers, called hosts. NyX knows some 600 of these hosts and does not ask them for anything. This only stops requests. An empty space may stay where an ad would have been, and ads that a site serves itself still show. If a site does not work, click the shield. The page loads again without blocking, and NyX remembers that for this site.</p>
+<p>When a page wants your camera, your microphone or your location, it has to wait. A question appears over the page, and you give one of three answers. macOS asks as well, the first time NyX itself uses one of them.</p>
+
+<div class="cards">
+<div class="card red"><p class="card-title">Don’t allow</p><p>The page is refused, and cannot ask again until it goes to another page. Nothing is stored.</p></div>
+<div class="card amber"><p class="card-title">Allow once</p><p>This one request is allowed. The next one is asked about again.</p></div>
+<div class="card mint"><p class="card-title">Always allow this site</p><p>NyX remembers it for the site and for what it asked, also after a restart.</p></div>
+</div>
+
+<aside class="privacy"><p class="callout-title">Privacy</p><p>An answer of “always” also counts for an agent that opens the same site later. A private tab asks every time and has no “always”. A page that asks to send you notifications is refused without a question.</p></aside>
+
+<h2>Showing a page in Chrome instead</h2>
+<p>Some sites want Google Chrome. If Chrome, Chromium or Edge is installed on your Mac, NyX can use it to draw a page. Click the name <span class="ui">WebKit</span> in the address row and choose the other engine there. NyX starts a Chrome of its own, without a window, and shows its picture in the pane. The address loads again from the beginning, so what you had typed into the page is gone.</p>
+<p>This Chrome has a profile of its own. It knows none of the logins of your WebKit pages, and none of those of the Chrome you use every day. It also lacks some things: there is no printing and no private tab, closing a page stops its downloads, and after a restart a page comes back without its history. Before you sign in to anything there, read the part about Chrome in <a class="xref" href="#ch10">Chapter 10</a>. Agents are not held back there by any question, and its cookies are not encrypted with your keychain.</p>
+
+<aside class="note"><p class="callout-title">Good to know</p><p>NyX does not save passwords and fills none in for you. Closing a page does not ask about text you had typed into it.</p></aside>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

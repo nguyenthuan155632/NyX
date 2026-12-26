@@ -1,0 +1,77 @@
+<section class="chapter">
+<h1>Soạn thảo và xem trước tệp</h1>
+<p class="lede">NyX mở văn bản trong trình soạn thảo của riêng mình, và hiển thị tài liệu, bảng và hình ảnh đúng như cách chúng cần được xem. Chương này giải thích cả hai phần giữ gìn tệp của bạn ra sao.</p>
+
+<div class="glance"><p class="glance-title">Trong chương này</p>
+<ul><li>Đây là loại trình soạn thảo nào</li><li>Việc lưu, hoàn tác và xử lý dòng dài diễn ra thế nào</li><li>Điều gì xảy ra khi chương trình khác sửa tệp của bạn</li><li>Bản xem trước, và những gì nó không được phép làm</li></ul></div>
+
+<h2>Trình soạn thảo trong một khung</h2>
+<p>Hiếm khi bạn phải tự khởi động trình soạn thảo. Bạn chọn một tệp trong trình tìm tệp hoặc thanh bên, hay bấm vào tên tệp trong terminal, và tệp mở ra ở một tab riêng. Trong shell, bạn cũng có thể gõ <code>nyx edit</code> kèm tên tệp. Khi đó trình soạn thảo mở ngay trong khung ấy, và shell trở lại khi bạn đóng nó. Nếu tệp chưa có, nó được tạo ra lúc bạn lưu lần đầu.</p>
+<p>Nếu từng dùng một trình soạn thảo trong terminal, có thể bạn nghĩ rằng phải học lệnh trước. Ở đây không có gì phải học:</p>
+
+<blockquote><p>Đây là một trình soạn thảo đơn giản, giống TextEdit: không có chế độ, dùng các phím quen thuộc của máy Mac, và tô màu cú pháp cho các ngôn ngữ phổ biến.</p><footer>Tài liệu NyX, <cite>Editor</cite></footer></blockquote>
+
+<p>Bạn bấm vào chỗ muốn viết rồi viết. <kbd>⌘</kbd><kbd>S</kbd> để lưu, <kbd>⌘</kbd><kbd>Z</kbd> để hoàn tác, <kbd>⌘</kbd><kbd>F</kbd> để tìm trong tệp và <kbd>⌘</kbd><kbd>W</kbd> để đóng. <span class="term">Tô màu cú pháp</span> nghĩa là các từ của ngôn ngữ lập trình được tô màu theo vai trò của chúng, như từ khoá, con số hay chú thích. Việc này không thay đổi gì trong tệp.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/editor.png" alt="">
+<span class="pin" style="left:76.6%;top:9.8%">1</span><span class="pin" style="left:17%;top:49%">2</span><span class="pin" style="left:84%;top:16%">3</span><span class="pin" style="left:85%;top:52%">4</span><span class="pin" style="left:54%;top:75.5%">5</span></div>
+<ol class="legend">
+<li><b>Tab tệp.</b> Ba tệp đang mở, nằm bên phải hai terminal.</li>
+<li><b>Thanh bên.</b> Dự án. Màu vàng là đã sửa, màu xanh lá là mới.</li>
+<li><b>Dòng trên cùng.</b> Tên tệp, thư mục và ngôn ngữ của tệp.</li>
+<li><b>Phần văn bản.</b> Với số dòng ở bên trái.</li>
+<li><b>Dòng dưới cùng.</b> Vị trí con trỏ, cách tệp được ghi, và các thông báo như “Saved” (đã lưu).</li>
+</ol>
+<figcaption>Một tệp mã nguồn trong trình soạn thảo, với thanh bên đang mở. Trình soạn thảo dùng chung phông chữ và nền kính với terminal.</figcaption></figure>
+
+<h2>Lưu, hoàn tác và dòng dài</h2>
+<p>Khi tệp còn thay đổi chưa lưu, một dấu chấm hiện ở dòng trên cùng của trình soạn thảo và trên tab. Hoàn tác lùi lại từng bước, và phần bạn gõ liền một mạch được tính là một bước. Khi bạn đóng một tệp có thay đổi chưa lưu, trình soạn thảo hỏi bạn muốn lưu, bỏ thay đổi hay tiếp tục làm việc.</p>
+<p>Lúc lưu là lúc tệp dễ gặp rủi ro nhất. Nếu một chương trình ghi đè lên tệp mà bị dừng giữa chừng, bạn chỉ còn lại nửa tệp. NyX làm theo cách khác.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Kiểm tra</b>Từ lúc mở, có chương trình nào khác sửa tệp không? Nếu có, trình soạn thảo hỏi trước.</li>
+<li><span class="step">2</span><b>Ghi bên cạnh</b>Nội dung mới được ghi vào một tệp mới, đặt cạnh tệp cũ.</li>
+<li><span class="step">3</span><b>Thay thế</b>Khi đã ghi xong, tệp mới nhận chỗ và tên của tệp cũ.</li>
+</ol></div>
+<figcaption>Cách một tệp được lưu. Trước bước cuối, bản cũ vẫn nguyên vẹn, nên dù có sự cố cũng không bao giờ còn lại nửa tệp. Một số ít tệp, chẳng hạn tệp thuộc người dùng khác, được ghi trực tiếp tại chỗ.</figcaption></figure>
+
+<p>Trình soạn thảo cũng không động đến những gì bạn không sửa. Cách kết thúc dòng, vốn khác nhau giữa Mac và Windows, được giữ nguyên, và quyền truy cập của tệp cùng các thẻ Finder cũng vậy. Dòng mới được thụt lề theo đúng cách tệp đang dùng.</p>
+<p>Dòng dài được xử lý tuỳ theo loại nội dung. Trong một bức thư, một ghi chú hay tài liệu Markdown, dòng quá dài sẽ xuống hàng dưới, ngắt giữa hai từ. Trong mã thì không, vì ở đó hình dạng của dòng mang ý nghĩa; thay vào đó, phần nhìn thấy dịch ngang theo con trỏ. <kbd>⌥</kbd><kbd>Z</kbd> đổi cách này cho tệp bạn đang mở.</p>
+
+<h2>Khi chương trình khác sửa tệp</h2>
+<p>Không chỉ trình soạn thảo mới ghi vào tệp của bạn. Agent lập trình sửa chúng, Git thay chúng khi bạn sang nhánh khác, và công cụ định dạng sắp xếp lại chúng. NyX kiểm tra tệp đang mở khoảng mỗi giây một lần. Bước tiếp theo tuỳ vào việc bạn đã làm gì.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Bạn chưa sửa gì</p><p>Bản mới được đọc ngay, và con trỏ giữ nguyên vị trí. Dòng dưới cùng ghi “Reloaded” (đã nạp lại). Hoàn tác đưa nội dung trước đó trở lại.</p></div>
+<div class="card amber"><p class="card-title">Bạn có thay đổi chưa lưu</p><p>Chúng được để yên. Dòng dưới cùng ghi “File changed on disk” (tệp trên đĩa đã đổi). Khi lưu, bạn chọn: ghi đè lên tệp, hoặc đọc lại tệp.</p></div>
+<div class="card grey"><p class="card-title">Tệp đã bị xoá</p><p>Nội dung của bạn vẫn mở và được coi là chưa lưu. Hãy lưu lại, và tệp sẽ có trở lại.</p></div>
+</div>
+
+<p>Vì vậy, bạn có thể mở một tệp mà agent đang làm việc và nhìn nội dung thay đổi. Khi bạn tự gõ vào, NyX thôi thay nội dung và sẽ hỏi trước khi để một bản thắng bản kia.</p>
+
+<aside class="note"><p class="callout-title">Lưu ý</p><p>Nếu trình soạn thảo bị đóng khi còn thay đổi chưa lưu, chẳng hạn vì NyX gặp sự cố, nó ghi các thay đổi đó vào một bản khôi phục đặt cạnh tệp, có tên kết thúc bằng <code>.nyx-recover</code>. Lần sau bạn mở tệp, dòng dưới cùng cho biết bản khôi phục nằm ở đâu. Hãy lấy phần bạn cần rồi tự xoá bản đó. Chỉ khi trình soạn thảo bị buộc dừng thì nó mới không kịp làm việc này.</p></aside>
+
+<h2>Bản xem trước</h2>
+<p>Một số tệp được viết theo một dạng nhưng lại được đọc theo dạng khác. Tệp Markdown đầy những ký hiệu nhỏ, còn bảng lưu dưới dạng CSV thì chi chít dấu phẩy. <span class="term">Bản xem trước</span> (preview) hiển thị chính tệp đó, trong cùng khung, như người đọc sẽ thấy. NyX tạo bản xem trước cho tài liệu Markdown, bảng trong tệp CSV, trang web HTML và hình ảnh.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/preview-markdown.png" alt=""></div><div><img src="screenshots/preview-csv.png" alt=""></div></div><figcaption>Một tài liệu Markdown có tiêu đề và bảng, và một tệp CSV có đánh số hàng. Với bảng dài, hàng tiêu đề vẫn nằm yên khi các hàng khác cuộn. Chip <span class="ui">Source</span> ở góc trên bên phải đưa bạn về phần văn bản.</figcaption></figure>
+
+<p>Tệp Markdown, HTML hoặc CSV trước tiên mở trong trình soạn thảo. <kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd>, hoặc chip <span class="ui">Preview</span> ở góc trên bên phải của khung, lật tệp sang mặt kia, và cũng các phím đó lật trở lại. Hình ảnh không có văn bản để sửa nên mở ngay ở dạng xem trước, không phóng to quá kích thước thật, kèm tên và kích thước ở dưới. Nếu bạn đọc nhiều hơn viết, có một cài đặt để các loại tệp kia cũng mở ngay ở dạng xem trước.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/preview-html.png" alt=""></div><div><img src="screenshots/preview-image.png" alt=""></div></div><figcaption>Một báo cáo HTML, hiển thị như trong trình duyệt, và một hình ảnh thu vừa khung. Bấm vào hình để chuyển giữa cách xem này và kích thước thật.</figcaption></figure>
+
+<p>Bản xem trước đi theo tệp của nó. Khi bạn hoặc agent lưu nội dung, bản xem trước hiện bản mới trong vòng một giây và giữ nguyên chỗ bạn đã cuộn đến. Khi bản xem trước đang hiển thị, chính nó nhận phím: bạn có thể cuộn, phóng to và chép nội dung, nhưng không thể vô ý sửa tệp.</p>
+
+<h2>Bản xem trước được phép làm gì</h2>
+<p>Tệp đến từ khắp nơi: từ đồng nghiệp, từ mạng tải về, từ một dự án bạn chỉ mới dùng thử. Một tài liệu được hiển thị như trang web cũng có thể tìm cách hành xử như trang web, và liên lạc về nơi gửi khi bạn mở nó. NyX không cho phép điều đó.</p>
+
+<blockquote class="principle"><p>Chỉ các tệp trên máy Mac này được đọc, và chỉ những tệp trong thư mục của tệp đó và bên dưới.</p><footer>Tài liệu NyX, <cite>Preview</cite></footer></blockquote>
+
+<p>Không có gì được tải từ internet, kể cả hình ảnh mà tài liệu nhắc đến. Vì thế, một hình trong README có thể không hiện trong bản xem trước: hình đó nằm trên máy chủ chứ không nằm trong thư mục. Bản xem trước của Markdown, CSV và hình ảnh không chạy chương trình nào. Tệp HTML thì chạy các script của chính nó, vì thiếu chúng nhiều báo cáo sẽ trống trơn, nhưng các script này bị cô lập: chúng không thể mở cửa sổ, bắt đầu tải xuống, hay xin dùng camera, micrô hoặc vị trí của bạn.</p>
+<p>Liên kết do chính bạn bấm thì vẫn hoạt động. Địa chỉ web mở trong trình duyệt của bạn, còn liên kết trong tài liệu Markdown đến một tệp khác cùng thư mục thì mở tệp đó trong NyX. Trang nào tự ý đi theo liên kết khi bạn chưa bấm sẽ không đi được đâu.</p>
+
+<aside class="privacy"><p class="callout-title">Quyền riêng tư</p><p>Mở một bản xem trước không báo cho ai biết là bạn đã mở. Nếu bạn tin các tệp HTML của mình và muốn chúng tải hình ảnh và script từ internet, một dòng trong tệp cấu hình cho phép điều đó, chỉ riêng với tệp HTML. Xem <a class="xref" href="#ch15">Chương 15</a>.</p></aside>
+
+<p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/preview.md"><code>docs/preview.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
+</section>

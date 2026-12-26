@@ -1,0 +1,74 @@
+<section class="chapter">
+<h1>웹 브라우저</h1>
+<p class="lede">NyX는 웹 페이지를 자기 창 안에서, 별도의 탭이나 터미널 옆에 보여 줍니다. 이 장에서는 페이지를 여는 방법, NyX가 페이지에 대해 기억하는 것, 그리고 페이지가 먼저 허락을 받아야 하는 일을 설명합니다.</p>
+
+<div class="glance"><p class="glance-title">이 장의 내용</p>
+<ul><li>별도의 탭에 열기, 또는 터미널 옆에 열기</li><li>주소 표시줄에 입력한 내용이 처리되는 방식</li><li>다음 날에도 남는 것과 비공개 탭에서 사라지는 것</li><li>다운로드, 광고 차단, 카메라와 위치에 관한 질문</li><li>페이지를 Chrome으로 보기</li></ul></div>
+
+<h2>페이지도 하나의 패널</h2>
+<p>터미널에서 일하다 보면 웹 페이지를 옆에 두고 싶을 때가 많습니다. 라이브러리의 문서나 지금 만들고 있는 사이트가 그렇습니다. NyX는 그런 페이지를 <span class="term">웹 패널</span>에 보여 줍니다. 다른 패널이 셸을 담듯이 웹 패널은 페이지를 담습니다. (패널과 탭은 <a class="xref" href="#ch03">3장</a>에서 설명합니다.) 여느 브라우저와 똑같이 글을 읽고, 링크를 따라가고, 양식을 채우고, 뒤로 돌아갈 수 있습니다.</p>
+<p>페이지를 그리는 일은 NyX가 직접 하지 않습니다. NyX는 주소를 <span class="term">WebKit</span>에 넘깁니다. WebKit은 macOS에 들어 있는 브라우저 엔진으로, Safari도 이 엔진을 씁니다. 엔진이란 사이트가 보낸 데이터를 눈에 보이는 페이지로 바꾸는 부분입니다.</p>
+<p>페이지를 여는 자리는 두 곳입니다. <kbd>⌘</kbd><kbd>L</kbd>을 누르면 별도의 탭이 열리고, 비어 있는 주소 표시줄에 바로 입력할 수 있습니다. 제목 표시줄의 <span class="ui">Web</span> 칩을 클릭하면 같은 탭에서 지금 작업 중인 패널의 오른쪽에 열립니다. 칩을 다시 클릭하면 페이지가 물러나고, 한 번 더 클릭하면 같은 자리에 같은 크기로 돌아옵니다. 숨긴 페이지는 닫힌 것이 아닙니다. 보이지 않는 동안에도 계속 실행됩니다.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span><span class="mock-chip on">Web</span></div>
+<div class="mock-body"><div class="mock-pane"><span class="lbl">터미널</span><span class="prompt">❯</span> npm run dev<br><span class="dim">서버는 여기서 계속 실행됩니다</span></div>
+<div class="mock-pane mint"><span class="lbl">웹 페이지</span><span class="mock-chip">localhost:3000</span><br><br><span class="dim">지금 만들고 있는 사이트의 실제 화면</span></div></div>
+<div class="mock-status"><span>main</span><span class="dim">2 panes</span><span class="mock-grow"></span></div>
+</div><figcaption>터미널 옆에 연 페이지는 터미널과 같은 탭에 있습니다. Web 칩을 클릭하면 페이지가 숨고 터미널이 그 자리를 쓰며, 다시 클릭하면 돌아옵니다.</figcaption></figure>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/browser.png" alt="">
+<span class="pin" style="left:50%;top:13.8%">1</span><span class="pin" style="left:82.4%;top:13.8%">2</span><span class="pin" style="left:50%;top:18.7%">3</span><span class="pin" style="left:10.8%;top:52%">4</span><span class="pin" style="left:62%;top:78.9%">5</span><span class="pin" style="left:50%;top:84.5%">6</span></div>
+<ol class="legend"><li><b>주소 표시줄.</b> 뒤로, 앞으로, 새로 고침 버튼과 페이지를 그리는 엔진, 주소가 있습니다.</li><li><b>방패와 별.</b> 광고를 차단하고 있는지, 북마크한 페이지인지 보여 줍니다. 그 옆에는 패널 넓히기, 기본 브라우저로 열기, 닫기가 있습니다.</li><li><b>조작 표시줄.</b> 누가 조작하는지 보여 줍니다. 프로그램이 페이지를 사용한 적이 있을 때만 나타납니다.</li><li><b>페이지.</b> WebKit이 그립니다.</li><li><b>최근 단계.</b> 역시 프로그램이 사용한 페이지에만 나타납니다.</li><li><b>상태 줄.</b> 페이지를 불러오는 중인지, 누가 조작하는지 알려 줍니다.</li></ol>
+<figcaption>창 전체로 넓힌 페이지입니다. 코딩 에이전트가 열었던 페이지를 사용자가 넘겨받은 상태여서 조작 표시줄과 최근 단계가 보입니다. 직접 연 페이지에는 둘 다 없습니다. 자세한 내용은 <a class="xref" href="#ch10">10장</a>에 있습니다.</figcaption></figure>
+
+<h2>주소에서 페이지까지</h2>
+<p>주소 표시줄에는 주소가 아닌 것도 입력할 수 있습니다. 전체 주소나 <code>docs.rs/wgpu</code> 같은 사이트 이름을 입력하면 그 사이트가 열립니다. <code>localhost:3000</code>을 입력하면 이 Mac의 해당 포트에서 실행 중인 서버가 열립니다. 그 밖의 입력은 검색어로 보고 웹 검색 결과를 엽니다. 입력하는 동안 북마크와 방문 기록에서 일치하는 페이지가 주소 표시줄 아래에 나타납니다.</p>
+<p>주소 앞의 작은 기호는 무엇에 연결되어 있는지 알려 줍니다. 자물쇠는 Mac이 신뢰하는 인증서를 사용한 보안 연결로 페이지를 받았다는 뜻입니다. 서버 모양은 이 Mac에서 온 페이지라는 뜻이고, 지구본은 그 밖의 모든 경우입니다. 사이트 이름은 굵게 표시됩니다. 주소 표시줄이 좁아지면 이름의 끝부분을 남기는데, 누구의 사이트인지 끝부분을 보면 알 수 있기 때문입니다. 사이트가 자신이 누구인지 증명하지 못하면 NyX는 그 사이트를 열지 않으며, 이때 나오는 화면에는 <span class="ui">Go back</span>(뒤로 가기) 버튼만 있습니다.</p>
+<p>프로그램이 터미널에 출력한 링크도 열 수 있습니다. <kbd>⌘</kbd> 키를 누른 채 링크를 클릭하세요. 처음에는 기본 브라우저에서 열립니다. NyX에서 열고 싶다면 설정 파일에 <code>links = "nyx"</code>를 적으세요. 위치는 <code>[browser]</code> 아래입니다(<a class="xref" href="#ch15">15장</a>).</p>
+
+<h2>NyX가 보관하는 것</h2>
+<p>사이트는 <span class="term">쿠키</span>로 사용자를 알아봅니다. 쿠키는 사이트가 브라우저에 남겨 두는 작은 메모입니다. NyX는 쿠키를 보관하므로 다음에 시작할 때도 로그인되어 있습니다. 이 쿠키는 NyX가 따로 보관하는 것으로, 다른 브라우저에서 가져오지 않습니다. 따라서 사이트마다 한 번씩은 여기서 새로 로그인해야 합니다. “브라우저를 닫을 때까지”만 유지되는 로그인은 NyX를 종료하면 끝납니다. 이런 사이트에는 대개 “로그인 상태 유지” 같은 선택란이 있습니다.</p>
+<p>NyX는 방문한 페이지도 기록합니다. 방문 기록에는 최근 20,000개의 페이지가 날짜별로 나오고, 에이전트가 연 페이지에는 표시가 붙습니다. 주소 표시줄의 별을 클릭하면 페이지가 북마크에 추가되고, 다시 클릭하면 빠집니다. 두 목록 모두 이 Mac에 파일로 저장되며 사용자 본인만 읽을 수 있습니다. 방문 기록의 <span class="ui">Clear…</span>를 클릭하면 무엇을 지울지 묻습니다. 방문 기록, 쿠키, 저장된 페이지 사본 가운데 고를 수 있으며, 쿠키를 지우면 모든 사이트에서 로그아웃됩니다.</p>
+<p>NyX를 다시 시작하면 페이지가 원래 자리에 다시 열립니다. 앞뒤로 이동할 수 있는 페이지와 스크롤 위치도 그대로입니다.</p>
+<p>이런 기록을 남기고 싶지 않다면 제목 표시줄의 메뉴에서 <span class="term">비공개 탭</span>을 여세요. 어디에도 로그인되지 않은 상태로 시작하며, NyX는 아무것도 기록하지 않습니다.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">일반 페이지</p><p>로그인이 유지됩니다. 방문 기록에 남고, 다시 시작하면 돌아옵니다.</p></div>
+<div class="card violet"><p class="card-title">비공개 탭</p><p>마지막 비공개 탭을 닫으면 쿠키가 사라집니다. 방문 기록에 남지 않고, 다시 시작해도 돌아오지 않습니다.</p></div>
+<div class="card amber"><p class="card-title">어느 쪽이든 남는 것</p><p>추가한 북마크와 다운로드한 파일. 사용자가 직접 요청한 것이기 때문입니다.</p></div>
+</div>
+
+<blockquote><p>비공개 탭을 써도 사이트나 네트워크에는 아무것도 숨겨지지 않습니다.</p><footer>NyX 문서, <cite>Browser</cite></footer></blockquote>
+
+<h2>텍스트 찾기와 파일 저장하기</h2>
+<p><kbd>⌘</kbd><kbd>F</kbd>를 누르면 주소 표시줄 아래에 검색란이 열립니다. NyX는 입력하는 동안 일치하는 곳을 표시하고, 가능하면 개수도 세어 주며, 하나씩 옮겨 다닐 수 있게 합니다. 검색란을 닫으면 표시가 사라집니다.</p>
+<p>다운로드한 파일은 바로 다운로드 폴더로 들어갑니다. 페이지 아래의 띠에 진행 상황이 나오고, 다 받으면 <span class="ui">Show in Finder</span>(Finder에서 보기) 버튼이 나타납니다. 받는 도중에 탭을 닫아도 다운로드는 계속됩니다. NyX를 종료하면 다운로드가 중단되고, 그때까지 받은 부분은 지워집니다.</p>
+
+<blockquote class="principle"><p>같은 이름의 파일이 이미 있으면 <code>report (2).pdf</code>처럼 번호가 붙습니다. 어떤 파일도 덮어쓰지 않습니다.</p><footer>NyX 문서, <cite>Browser</cite></footer></blockquote>
+
+<p>NyX는 다운로드가 어떻게 시작되는지도 살핍니다. 클릭하지 않았는데 페이지가 스스로 보낼 수 있는 파일은 하나뿐입니다. 하나를 더 보내려고 하면 사용자에게 묻습니다. 그래서 페이지가 마음대로 폴더를 채울 수 없습니다.</p>
+
+<div class="example"><p class="example-title">따라 하기: 작업 옆에 문서 두기</p>
+<ol class="steps"><li>터미널 패널을 클릭한 다음 제목 표시줄의 <span class="ui">Web</span> 칩을 클릭하세요. 오른쪽에 빈 페이지가 열립니다.</li><li><code>docs.rs/wgpu</code>를 입력하고 Return을 누르세요.</li><li><kbd>⌘</kbd><kbd>F</kbd>를 누르고 찾을 단어를 입력하세요.</li><li>별을 클릭하세요. 다음부터는 주소의 글자 몇 개만 입력해도 이 페이지가 나옵니다.</li><li><span class="ui">Web</span>을 다시 클릭하세요. 터미널이 탭 전체를 차지하고, 문서는 뒤에서 기다립니다.</li></ol></div>
+
+<h2>페이지가 마음대로 할 수 없는 일</h2>
+<p>많은 사이트가 광고와 추적 코드를 호스트라고 부르는 다른 컴퓨터에서 불러옵니다. NyX는 이런 호스트를 600개 정도 알고 있으며, 그곳에는 아무것도 요청하지 않습니다. 막는 것은 요청뿐입니다. 광고가 있던 자리가 빈칸으로 남을 수 있고, 사이트가 직접 제공하는 광고는 그대로 나옵니다. 사이트가 제대로 작동하지 않으면 방패를 클릭하세요. 차단하지 않은 상태로 페이지를 다시 불러오며, NyX는 이 사이트에 대한 선택을 기억합니다.</p>
+<p>페이지가 카메라, 마이크, 위치를 쓰려고 하면 기다려야 합니다. 페이지 위에 질문이 나타나고, 세 가지 중 하나로 답하면 됩니다. NyX가 카메라나 마이크, 위치를 처음 쓸 때는 macOS도 따로 묻습니다.</p>
+
+<div class="cards">
+<div class="card red"><p class="card-title">Don’t allow(허용 안 함)</p><p>요청이 거절되고, 다른 페이지로 옮겨 가기 전에는 다시 물을 수 없습니다. 아무것도 저장되지 않습니다.</p></div>
+<div class="card amber"><p class="card-title">Allow once(한 번 허용)</p><p>이번 요청만 허용합니다. 다음 요청은 다시 묻습니다.</p></div>
+<div class="card mint"><p class="card-title">Always allow this site</p><p>항상 허용합니다. 이 사이트가 요청한 항목을 기억합니다. 다시 시작해도 유지됩니다.</p></div>
+</div>
+
+<aside class="privacy"><p class="callout-title">개인정보</p><p>“항상 허용”은 나중에 같은 사이트를 여는 에이전트에게도 적용됩니다. 비공개 탭에서는 매번 묻고 “항상 허용”이 없습니다. 알림을 보내겠다는 페이지의 요청은 묻지 않고 거절합니다.</p></aside>
+
+<h2>페이지를 Chrome으로 보기</h2>
+<p>Google Chrome에서만 제대로 보이는 사이트가 있습니다. Mac에 Chrome, Chromium, Edge 중 하나가 설치되어 있으면 NyX가 이를 이용해 페이지를 그릴 수 있습니다. 주소 표시줄에서 <span class="ui">WebKit</span>이라는 이름을 클릭하고 다른 엔진을 선택하세요. NyX가 창이 없는 전용 Chrome을 실행하고 그 화면을 패널에 보여 줍니다. 주소를 처음부터 다시 불러오므로 페이지에 입력해 둔 내용은 사라집니다.</p>
+<p>이 Chrome은 전용 프로필을 씁니다. WebKit 페이지의 로그인도, 평소에 쓰는 Chrome의 로그인도 알지 못합니다. 없는 기능도 있습니다. 인쇄와 비공개 탭을 쓸 수 없고, 페이지를 닫으면 다운로드가 중단되며, 다시 시작하면 페이지는 돌아오지만 앞뒤 기록은 없습니다. 여기서 어딘가에 로그인하기 전에 먼저 Chrome에 관한 설명을 읽으세요(<a class="xref" href="#ch10">10장</a>). 그곳에서는 에이전트가 어떤 질문에도 막히지 않으며, 쿠키가 키체인으로 암호화되지 않습니다.</p>
+
+<aside class="note"><p class="callout-title">알아 두기</p><p>NyX는 암호를 저장하지 않으며 대신 채워 주지도 않습니다. 페이지에 입력하던 글이 있어도 닫을 때 묻지 않습니다.</p></aside>
+
+<p class="sources"><b>출처</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

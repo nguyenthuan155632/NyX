@@ -1,0 +1,74 @@
+<section class="chapter">
+<h1>Der Webbrowser</h1>
+<p class="lede">NyX zeigt Webseiten in seinem eigenen Fenster, in einem Tab oder neben Ihrem Terminal. Dieses Kapitel erklärt, wie eine Seite dorthin kommt, was NyX sich davon merkt und wonach eine Seite Sie zuerst fragen muss.</p>
+
+<div class="glance"><p class="glance-title">In diesem Kapitel</p>
+<ul><li>Eine Seite in einem eigenen Tab oder neben dem Terminal</li><li>Was mit den Wörtern geschieht, die Sie in die Adresszeile tippen</li><li>Was von einem Tag zum nächsten bleibt und was ein privater Tab vergisst</li><li>Downloads, blockierte Werbung und Fragen nach Kamera und Standort</li><li>Eine Seite stattdessen in Chrome anzeigen</li></ul></div>
+
+<h2>Eine Seite ist ein Bereich</h2>
+<p>Zur Arbeit in einem Terminal gehört oft eine Webseite daneben: das Handbuch einer Bibliothek oder die Website, an der Sie bauen. NyX zeigt diese Seite in einem <span class="term">Webbereich</span>, einem Bereich, in dem statt einer Shell eine Webseite steht. (Bereiche und Tabs erklärt <a class="xref" href="#ch03">Kapitel 3</a>.) Sie surfen darin wie in jedem Browser: Sie lesen, folgen Links, füllen Formulare aus und gehen zurück.</p>
+<p>NyX zeichnet die Seite nicht selbst. Es übergibt die Adresse an <span class="term">WebKit</span>, die Browser-Engine, die zu macOS gehört und die auch Safari verwendet. Eine Engine ist der Teil eines Browsers, der aus dem, was eine Website sendet, die Seite macht, die Sie sehen.</p>
+<p>Eine Seite kann an zwei Orten stehen. <kbd>⌘</kbd><kbd>L</kbd> öffnet sie in einem eigenen Tab, mit einer leeren Adresszeile, in die Sie gleich tippen können. Der Chip <span class="ui">Web</span> in der Titelleiste öffnet sie rechts von dem Bereich, in dem Sie arbeiten, im selben Tab. Ein weiterer Klick auf den Chip räumt die Seite aus dem Weg, und noch einer holt sie zurück, an denselben Platz und in derselben Größe. Eine ausgeblendete Seite ist nicht geschlossen. Sie läuft weiter, während Sie sie nicht sehen.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span><span class="mock-chip on">Web</span></div>
+<div class="mock-body"><div class="mock-pane"><span class="lbl">Terminal</span><span class="prompt">❯</span> npm run dev<br><span class="dim">Ihr Server läuft hier weiter</span></div>
+<div class="mock-pane mint"><span class="lbl">Webseite</span><span class="mock-chip">localhost:3000</span><br><br><span class="dim">die Website, an der Sie bauen, live</span></div></div>
+<div class="mock-status"><span>main</span><span class="dim">2 panes</span><span class="mock-grow"></span></div>
+</div><figcaption>Eine Seite neben einem Terminal gehört zum selben Tab. Der Chip „Web“ blendet die Seite aus, überlässt ihren Platz dem Terminal und holt sie dann zurück.</figcaption></figure>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/browser.png" alt="">
+<span class="pin" style="left:50%;top:13.8%">1</span><span class="pin" style="left:82.4%;top:13.8%">2</span><span class="pin" style="left:50%;top:18.7%">3</span><span class="pin" style="left:10.8%;top:52%">4</span><span class="pin" style="left:62%;top:78.9%">5</span><span class="pin" style="left:50%;top:84.5%">6</span></div>
+<ol class="legend"><li><b>Adresszeile.</b> Zurück, vorwärts und neu laden, die Engine, die die Seite zeichnet, und die Adresse.</li><li><b>Schild und Stern.</b> Ob hier Werbung blockiert wird und ob die Seite ein Lesezeichen ist. Danach folgen ein größerer Bereich, Ihr Standardbrowser und Schließen.</li><li><b>Wer steuert.</b> Diese Leiste gibt es nur, wenn ein Programm die Seite benutzt hat.</li><li><b>Die Seite.</b> Gezeichnet von WebKit.</li><li><b>Die letzten Schritte.</b> Auch sie nur auf einer Seite, die ein Programm benutzt hat.</li><li><b>Statuszeile.</b> Ob die Seite noch lädt und wer sie steuert.</li></ol>
+<figcaption>Eine Seite über das ganze Fenster. Ein Coding-Agent hatte sie geöffnet und der Benutzer hat sie übernommen; deshalb sind die Leiste und die Schritte zu sehen. Eine Seite, die Sie selbst öffnen, hat beides nicht. <a class="xref" href="#ch10">Kapitel 10</a> erklärt sie.</figcaption></figure>
+
+<h2>Von der Adresse zur Seite</h2>
+<p>Die Adresszeile nimmt mehr an als Adressen. Eine vollständige Adresse oder der Name einer Website wie <code>docs.rs/wgpu</code> öffnet diese Website. <code>localhost:3000</code> öffnet den Server, der an diesem Port Ihres eigenen Mac läuft. Alles andere gilt als Suchbegriff, und NyX öffnet damit eine Websuche. Während Sie tippen, erscheinen unter der Zeile passende Seiten aus Ihren Lesezeichen und Ihrem Verlauf.</p>
+<p>Ein kleines Zeichen vor der Adresse sagt, womit Sie verbunden sind. Ein Schloss bedeutet, dass die Seite über eine sichere Verbindung kam, mit einem Zertifikat, dem Ihr Mac vertraut. Ein Server bedeutet, dass die Seite von diesem Mac stammt. Ein Globus steht für alles andere. Der Name der Website ist fett gesetzt, und wenn die Zeile zu kurz wird, bleibt das Ende dieses Namens stehen, denn das Ende verrät, wem die Website gehört. Kann eine Website nicht nachweisen, wer sie ist, öffnet NyX sie nicht, und die einzige Schaltfläche auf dieser Seite ist <span class="ui">Go back</span> (Zurück).</p>
+<p>Auch Links, die ein Programm in einem Terminal ausgibt, lassen sich öffnen: Halten Sie <kbd>⌘</kbd> gedrückt und klicken Sie darauf. Zunächst öffnet sich ein solcher Link in Ihrem Standardbrowser. Möchten Sie ihn lieber in NyX haben, schreiben Sie <code>links = "nyx"</code> unter <code>[browser]</code> in die Konfigurationsdatei (<a class="xref" href="#ch15">Kapitel 15</a>).</p>
+
+<h2>Was NyX für Sie aufbewahrt</h2>
+<p>Eine Website erkennt Sie an ihren <span class="term">Cookies</span>, kleinen Notizen, die sie im Browser hinterlässt. NyX bewahrt sie auf, deshalb sind Sie beim nächsten Start noch angemeldet. Es sind eigene Cookies von NyX, nicht die Ihrer anderen Browser; Sie melden sich hier also bei jeder Website noch einmal an. Eine Anmeldung, die nach dem Willen der Website nur gilt, „bis der Browser geschlossen wird“, endet, wenn NyX beendet wird. Viele Websites haben dafür ein Kästchen wie „Angemeldet bleiben“.</p>
+<p>NyX schreibt auch mit, wo Sie waren. Der Verlauf führt die letzten 20.000 Seiten nach Tagen auf und kennzeichnet die, die ein Agent geöffnet hat. Ein Klick auf den Stern in der Adresszeile macht eine Seite zum Lesezeichen, ein zweiter entfernt es wieder. Beide Listen sind Dateien auf Ihrem Mac, die nur Ihr Benutzer lesen kann. <span class="ui">Clear…</span> (Löschen) im Verlauf fragt, was Sie entfernen möchten: den Verlauf, die Cookies, wodurch Sie überall abgemeldet werden, oder die gespeicherten Kopien von Seiten.</p>
+<p>Nach einem Neustart laden Ihre Seiten wieder dort, wo sie waren, samt den Seiten davor und danach und der Stelle, bis zu der Sie gescrollt hatten.</p>
+<p>Möchten Sie nichts davon, öffnen Sie im Menü der Titelleiste einen <span class="term">privaten Tab</span>. Er ist anfangs nirgends angemeldet, und NyX hält nichts davon fest.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Eine gewöhnliche Seite</p><p>Ihre Anmeldungen bleiben. Die Seite steht im Verlauf und ist nach einem Neustart wieder da.</p></div>
+<div class="card violet"><p class="card-title">Ein privater Tab</p><p>Seine Cookies sind fort, wenn sich der letzte private Tab schließt. Er steht in keinem Verlauf und kommt nach einem Neustart nicht wieder.</p></div>
+<div class="card amber"><p class="card-title">In beiden Fällen bleibt</p><p>Ein Lesezeichen, das Sie setzen, und eine Datei, die Sie laden, denn darum haben Sie gebeten.</p></div>
+</div>
+
+<blockquote><p>Ein privater Tab verbirgt nichts vor den Websites selbst oder vor Ihrem Netzwerk.</p><footer>NyX-Dokumentation, <cite>Browser</cite></footer></blockquote>
+
+<h2>Text finden und Dateien laden</h2>
+<p><kbd>⌘</kbd><kbd>F</kbd> öffnet ein Suchfeld unter der Adresszeile. NyX markiert die Treffer, während Sie tippen, zählt sie, wo das möglich ist, und führt Sie von einem zum nächsten. Wenn Sie das Feld schließen, verschwinden die Markierungen.</p>
+<p>Eine Datei, die Sie laden, kommt direkt in Ihren Ordner „Downloads“. Ein Streifen unter der Seite zeigt den Fortschritt und bietet <span class="ui">Show in Finder</span> (Im Finder zeigen) an, sobald die Datei da ist. Sie können den Tab in der Zwischenzeit schließen, der Download läuft weiter. Wenn Sie NyX beenden, bricht er ab, und der bereits geladene Teil wird entfernt.</p>
+
+<blockquote class="principle"><p>Ist der Name dort schon vergeben, erhält die Datei eine Nummer, wie in <code>report (2).pdf</code>; überschrieben wird nie etwas.</p><footer>NyX-Dokumentation, <cite>Browser</cite></footer></blockquote>
+
+<p>NyX achtet auch darauf, wie ein Download beginnt. Eine einzige Datei darf eine Seite ohne Ihren Klick schicken. Bei jeder weiteren werden Sie gefragt, damit keine Seite von sich aus Ihren Ordner füllen kann.</p>
+
+<div class="example"><p class="example-title">Ausprobieren: ein Handbuch neben Ihrer Arbeit</p>
+<ol class="steps"><li>Klicken Sie in einen Terminalbereich und dann in der Titelleiste auf den Chip <span class="ui">Web</span>. Rechts öffnet sich eine leere Seite.</li><li>Tippen Sie <code>docs.rs/wgpu</code> ein und drücken Sie die Eingabetaste.</li><li>Drücken Sie <kbd>⌘</kbd><kbd>F</kbd> und tippen Sie ein Wort, das Sie suchen.</li><li>Klicken Sie auf den Stern. Beim nächsten Mal genügen einige Buchstaben der Adresse, und die Seite wird Ihnen angeboten.</li><li>Klicken Sie noch einmal auf <span class="ui">Web</span>. Das Terminal hat den ganzen Tab für sich, und das Handbuch wartet dahinter.</li></ol></div>
+
+<h2>Was eine Seite nicht von sich aus darf</h2>
+<p>Viele Websites laden Werbung und Tracking von anderen Computern, sogenannten Hosts. NyX kennt rund 600 davon und ruft von ihnen nichts ab. Mehr als diese Anfragen verhindert es nicht: Wo Werbung gewesen wäre, kann eine leere Fläche bleiben, und Werbung, die eine Website selbst ausliefert, wird weiterhin gezeigt. Funktioniert eine Website nicht, klicken Sie auf das Schild. Die Seite lädt dann ohne Blockierung neu, und NyX merkt sich das für diese Website.</p>
+<p>Möchte eine Seite Ihre Kamera, Ihr Mikrofon oder Ihren Standort verwenden, muss sie warten. Über der Seite erscheint eine Frage, und Sie geben eine von drei Antworten. Auch macOS fragt, wenn NyX selbst zum ersten Mal eines davon verwendet.</p>
+
+<div class="cards">
+<div class="card red"><p class="card-title">Don’t allow (Nicht erlauben)</p><p>Die Seite wird abgewiesen und kann erst wieder fragen, wenn sie zu einer anderen Seite wechselt. Gespeichert wird nichts.</p></div>
+<div class="card amber"><p class="card-title">Allow once (Einmal erlauben)</p><p>Diese eine Anfrage ist erlaubt. Bei der nächsten werden Sie wieder gefragt.</p></div>
+<div class="card mint"><p class="card-title">Always allow this site (Immer erlauben)</p><p>NyX merkt es sich für diese Website und das, wonach sie gefragt hat, auch über einen Neustart hinaus.</p></div>
+</div>
+
+<aside class="privacy"><p class="callout-title">Datenschutz</p><p>Die Antwort „immer“ gilt auch für einen Agenten, der dieselbe Website später öffnet. Ein privater Tab fragt jedes Mal und kennt kein „immer“. Möchte eine Seite Ihnen Mitteilungen senden, wird das ohne Frage abgelehnt.</p></aside>
+
+<h2>Eine Seite stattdessen in Chrome anzeigen</h2>
+<p>Manche Websites verlangen Google Chrome. Ist Chrome, Chromium oder Edge auf Ihrem Mac installiert, kann NyX eine Seite damit zeichnen. Klicken Sie in der Adresszeile auf den Namen <span class="ui">WebKit</span> und wählen Sie dort die andere Engine. NyX startet dann ein eigenes Chrome ohne Fenster und zeigt dessen Bild in dem Bereich. Die Adresse lädt von Anfang an neu; was Sie auf der Seite eingetippt hatten, ist also fort.</p>
+<p>Dieses Chrome hat ein eigenes Profil. Es kennt weder die Anmeldungen Ihrer WebKit-Seiten noch die des Chrome, das Sie täglich verwenden. Einiges fehlt ihm auch: Drucken und private Tabs gibt es nicht, mit einer Seite enden auch ihre Downloads, und nach einem Neustart kommt eine Seite ohne ihren Verlauf wieder. Bevor Sie sich dort irgendwo anmelden, lesen Sie den Abschnitt über Chrome in <a class="xref" href="#ch10">Kapitel 10</a>. Agenten hält dort keine Frage auf, und die Cookies sind nicht mit Ihrem Schlüsselbund verschlüsselt.</p>
+
+<aside class="note"><p class="callout-title">Gut zu wissen</p><p>NyX speichert keine Passwörter und füllt keine für Sie aus. Wenn Sie eine Seite schließen, fragt es nicht nach Text, den Sie dort eingetippt haben.</p></aside>
+
+<p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

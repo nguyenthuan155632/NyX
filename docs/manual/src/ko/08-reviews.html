@@ -1,0 +1,94 @@
+<section class="chapter">
+<h1>코딩 에이전트의 리뷰</h1>
+<p class="lede">코딩 에이전트는 코드를 읽고 무엇이 잘못되었는지 알려 줄 수 있습니다. 이 장에서는 에이전트의 지적 사항이 Git 패널에 어떻게 나타나고 무엇을 알려 주는지, 그리고 사용자가 요청할 때에만 수정으로 이어지는 과정을 설명합니다.</p>
+
+<div class="glance"><p class="glance-title">이 장의 내용</p>
+<ul><li>리뷰를 요청하는 방법과 결과가 나타나는 곳</li><li>지적 사항에 담긴 정보와 믿을 만한 정도</li><li>열림에서 검증됨까지, 지적 사항의 진행 과정</li><li>수정을 요청하는 방법과 보관되는 것</li></ul></div>
+
+<h2>리뷰가 만들어지는 과정</h2>
+<p><span class="term">코딩 에이전트</span>는 Claude Code나 Codex처럼 터미널에서 실행되며, 요청을 받아 코드 작업을 하는 프로그램입니다. 리뷰를 요청하면 에이전트는 NyX가 마련한 자리에서 답합니다. 그 자리는 Git 패널이며, 지적 하나하나가 해당하는 코드 줄 위에 표시됩니다(<a class="xref" href="#ch07">Git 패널</a>).</p>
+<p>리뷰는 저장소의 터미널에서 에이전트의 프롬프트에 평범한 문장을 입력해 시작합니다. 아래 예는 “이 브랜치를 리뷰하고 개선할 점을 보여 줘”라는 뜻이며, 한국어로 써도 됩니다.</p>
+<div class="example"><p class="example-title">따라 하기</p>
+<pre>Review this branch and show me what needs improvement.</pre>
+<ol class="steps"><li>이 문장을 에이전트에 입력하고 작업하게 두세요.</li><li>제목 표시줄을 보세요. <span class="ui">Review</span>라는 칩이 나타나고, 아직 확인이 필요한 지적 사항의 수가 함께 표시됩니다.</li><li>칩을 클릭하세요. Git 패널에 리뷰가 열리고, 에이전트가 작업을 계속하는 동안 내용이 늘어납니다.</li></ol></div>
+<p>이 과정에는 <code>nyx review</code>라는 명령이 쓰입니다. 사용자가 아니라 에이전트가 입력하는 명령입니다. 에이전트는 이 명령으로 리뷰를 시작하고, 무엇과 무엇을 비교하는지 밝히고, <span class="term">지적 사항</span>을 찾는 대로 하나씩 게시합니다. 명령은 Git을 읽기만 할 뿐, 파일이나 브랜치를 바꾸지 않습니다.</p>
+<aside class="note"><p class="callout-title">참고</p><p>에이전트가 이 명령을 알고 있어야 합니다. NyX 소스에 들어 있는 안내 문서인 <code>nyx-review</code> 스킬이 사용법을 가르쳐 줍니다. 스킬이 없다면 에이전트에게 먼저 <code>nyx review help</code>를 실행하라고 말하세요.</p></aside>
+<p>지적 사항이 들어오는 동안에도 하던 일을 계속할 수 있습니다.</p>
+<blockquote class="principle"><p>에이전트가 무엇을 게시하든 선택한 항목, 스크롤 위치, 키 입력을 받는 곳은 바뀌지 않으며, 요청하기 전에는 아무것도 수정되지 않습니다.</p><footer>NyX 문서, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>지적 사항이 알려 주는 것</h2>
+<p>리뷰는 카드 하나로 나타납니다. 카드에는 제목과 비교 대상이 있고, 그 아래에 지적 사항이 한 줄씩 나열됩니다. 줄을 열면 에이전트의 설명과 해당 코드가 함께 나오며, 코드는 알맞은 위치로 스크롤되어 표시되어 있습니다.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/review.png" alt=""></div><div><img src="screenshots/review-finding.png" alt=""></div></div><figcaption>왼쪽은 다섯 줄로 된 리뷰입니다. 처리가 끝난 것은 흐리게 보이고, 하나는 Kim에게 할당되었으며, 하나는 해결되었다고 했지만 확인에 실패했습니다. 오른쪽은 첫 줄을 연 모습입니다. 누가 지적했는지, 얼마나 심각한지, 근거는 무엇인지가 나오고, 해당 줄의 가장자리가 노란색으로 표시됩니다.</figcaption></figure>
+
+<p>지적 사항이 얼마나 심각한지와 에이전트가 얼마나 확신하는지는 서로 다른 문제입니다. NyX는 이 둘을 나누어 보여 줍니다.</p>
+<div class="cards">
+<div class="card amber"><p class="card-title">심각도</p><p>Critical(치명적), High(높음), Medium(보통), Low(낮음). 문제가 실제로 일어났을 때의 피해를 나타냅니다.</p></div>
+<div class="card violet"><p class="card-title">확신 정도</p><p>재현됨(reproduced), 가능성 높음(likely), 가능성 있음(possible). “재현됨”은 에이전트가 문제를 직접 일으켜 보았다는 뜻입니다.</p></div>
+<div class="card mint"><p class="card-title">근거</p><p>에이전트가 실제로 본 것입니다. 재현 단계와 기대한 결과, 제안이 함께 나올 때도 많습니다.</p></div>
+</div>
+<p>치명적이라는 지적이 추측일 수도 있고, 사소한 지적이 증명된 것일 수도 있습니다. 제목을 믿기 전에 근거를 읽으세요.</p>
+<p>지적 사항에서 해당 줄을 NyX 편집기로 열 수 있으며, 편집기에서도 그 줄이 표시됩니다. <kbd>⌘</kbd><kbd>[</kbd>를 누르면 보고 있던 지적 사항으로 돌아옵니다.</p>
+
+<h3>코드가 바뀌었을 때</h3>
+<p>줄 번호만으로는 금세 엉뚱한 곳을 가리키게 됩니다. 그래서 NyX는 지적 사항을 해당 줄의 텍스트와 연결합니다. 그 텍스트가 남아 있는 동안에는 그곳이 표시됩니다. 텍스트가 바뀌면 그 지적 사항은 <span class="term">오래됨(stale)</span> 상태가 됩니다. 이때는 어떤 줄도 표시하지 않고, 지적할 당시의 줄을 그대로 보여 줍니다. 같은 텍스트가 파일의 다른 곳에 꼭 한 군데 있으면 NyX가 그 위치를 제안하고, 받아들일지는 사용자가 결정합니다.</p>
+
+<h3>여러 리뷰어, 한 줄로 보기</h3>
+<p>에이전트는 다른 에이전트를 리뷰에 참여시킬 수 있습니다. 예를 들어 하나는 오류를 찾고 다른 하나는 느린 코드를 찾는 식이며, 저마다 자기 이름으로 참여합니다. 둘이 같은 문제를 찾는 경우도 많습니다. 지적 사항의 종류가 같고, 같은 줄을 가리키고, 겹치는 단어가 충분히 많으면 NyX는 이를 “2 reviewers”(리뷰어 2명)가 붙은 한 줄로 보여 줍니다. 내용을 합치는 것은 아닙니다. 줄을 열면 각자의 설명과 심각도, 확신 정도가 따로 나옵니다. 알고 보니 서로 다른 문제라면 하나를 그 줄에서 떼어 낼 수 있습니다.</p>
+
+<h2>지적 사항의 진행 과정</h2>
+<p>지적 사항은 누군가 달리 정하기 전까지 열린 상태입니다. 여기에는 두 가지 정보가 있습니다. 하나는 어떻게 처리되고 있는지를 나타내는 <b>상태</b>이고, 다른 하나는 누군가 결과를 <b>확인</b>했는지입니다. “고쳤다”와 “문제가 사라졌다”는 같은 말이 아니므로 둘을 구분합니다.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>열림</b>에이전트가 게시했고, 아직 아무도 판단하지 않았습니다.</li>
+<li><span class="step">2</span><b>인정 또는 할당</b>문제라고 인정하거나, 누가 처리하는지 적어 둡니다.</li>
+<li><span class="step">3</span><b>해결됨</b>누군가 고쳤다고 밝혔습니다.</li>
+<li><span class="step">4</span><b>검증됨</b>다시 확인하니 문제가 사라졌습니다. 확인에 실패할 수도 있습니다.</li>
+</ol></div>
+<figcaption>지적 사항이 보통 거치는 과정입니다. 단계를 건너뛰어도 됩니다. 언제든 기각할 수도 있습니다. 기각하면 더 할 일이 없는 것으로 처리되지만, 생각이 바뀔 때를 위해 목록에 흐리게 남습니다.</figcaption></figure>
+
+<p>할당은 사람이나 에이전트의 이름을 적어 두는 것입니다. NyX가 그 상대에게 알리지는 않습니다. 해결되었다고 했지만 확인에 실패한 지적 사항은 다시 사용자의 확인이 필요한 것으로 셉니다.</p>
+<p>에이전트도 상태를 보고할 수 있지만 모든 것을 정할 수는 없습니다. 누가 무엇을 정할 수 있는지는 다음 표와 같습니다.</p>
+<table><thead><tr><th>정하는 내용</th><th>사용자</th><th>리뷰를 시작한 에이전트</th><th>다른 리뷰어</th></tr></thead><tbody>
+<tr><td>열림(Open), 할당(Assigned), 해결됨(Resolved)</td><td>모든 지적 사항</td><td>리뷰 안의 모든 지적 사항</td><td>자신의 지적 사항</td></tr>
+<tr><td>인정(Acknowledged), 기각(Dismissed)</td><td>모든 지적 사항</td><td>불가</td><td>불가</td></tr>
+<tr><td>검증됨(Verified), 확인 실패(Check failed)</td><td>모든 지적 사항</td><td>리뷰 안의 모든 지적 사항</td><td>자신의 지적 사항</td></tr>
+</tbody></table>
+<p>사용자의 결정은 에이전트의 보고보다 앞섭니다. 사용자가 기각하거나 해결한 것은 에이전트가 바꿀 수 없습니다.</p>
+<blockquote><p>지적 사항이 정말 문제인지 아닌지는 사용자가 정합니다.</p><footer>NyX 문서, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>수정 요청하기</h2>
+<p>중요한 지적 사항을 골랐다면 에이전트에게 수정을 맡길 수 있습니다. 요청문은 NyX가 대신 작성합니다. 무엇이 어디서 잘못되었는지, 리뷰할 당시의 코드, 근거, 그리고 작업이 끝났을 때 충족해야 할 조건이 들어갑니다. 지적 사항 옆의 <span class="ui">Fix…</span>를 클릭하거나, 먼저 여러 줄을 선택한 다음 클릭하세요.</p>
+<p>요청은 아직 에이전트에게 가지 않습니다. 먼저 Pilot의 초안에 들어갑니다. Pilot은 에이전트에게 무언가를 건네는 일을 맡은 NyX의 기능입니다(<a class="xref" href="#ch12">12장</a>).</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>고르기</b>Fix…를 클릭하면 요청이 초안에 들어갑니다.</li>
+<li><span class="step">2</span><b>읽어 보기</b>고치거나 하고 싶은 말을 덧붙입니다.</li>
+<li><span class="step">3</span><b>넣기</b>이름이 표시된 에이전트의 프롬프트로 들어갑니다.</li>
+<li><span class="step">4</span><b>Return 누르기</b>프롬프트에서 직접 눌러야 에이전트가 시작합니다.</li>
+</ol></div>
+<figcaption>수정 요청이 거치는 과정입니다. 모든 단계를 사용자가 직접 진행하며, 어디서든 멈출 수 있습니다.</figcaption></figure>
+
+<p>요청을 보내도 지적 사항의 상태는 바뀌지 않습니다. 에이전트나 사용자가 결과를 밝힐 때까지 열린 채로 있습니다. 요청문을 이슈 같은 다른 곳에 붙여 넣고 싶다면 복사할 수도 있습니다.</p>
+
+<h2>브라우저 테스트에서 찾은 문제</h2>
+<p>지적 사항은 웹 페이지에서 나오기도 합니다. 에이전트가 Browser Swarm으로 앱을 테스트하면(<a class="xref" href="#ch11">11장</a>) 실패한 검사를 하나하나 리뷰로 가져올 수 있습니다. 여기에는 거친 단계와 기대한 결과, 페이지에 실제로 나온 내용이 담기며, 페이지가 닫힌 뒤에도 읽을 수 있습니다.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/review-swarm.png" alt="">
+<span class="pin" style="left:44.6%;top:42.4%">1</span><span class="pin" style="left:38%;top:50.8%">2</span><span class="pin" style="left:83%;top:24.8%">3</span><span class="pin" style="left:79.8%;top:29.6%">4</span><span class="pin" style="left:84%;top:46.7%">5</span></div>
+<ol class="legend"><li><b>해당 코드 줄.</b> 리뷰할 당시의 줄이 편집기에 표시되어 있습니다.</li><li><b>지적한 리뷰어.</b> 리뷰어의 이름과 지적 사항의 제목입니다.</li><li><b>심각도와 확신 정도.</b> 보통이며, 테스트로 재현되었습니다.</li><li><b>현재 상태.</b> 열려 있고, 아직 아무도 확인하지 않았습니다.</li><li><b>근거.</b> 주문이 하나여야 하는데 두 개가 있었습니다.</li></ol>
+<figcaption>실패한 브라우저 테스트에서 나온 지적 사항입니다. 원인일 수 있는 코드가 옆에 열려 있습니다.</figcaption></figure>
+
+<p>웹 페이지만 보고는 어느 코드 줄이 잘못인지 알 수 없습니다. 그래서 이런 지적 사항에는 에이전트나 사람이 코드를 읽고 위치를 지정하기 전까지 코드 위치가 없습니다. 함께 적힌 원인은 추측으로 표시됩니다.</p>
+<p>이런 지적 사항은 NyX가 수정 결과를 직접 확인할 수 있습니다. 에이전트가 앱의 새 빌드에서 같은 테스트를 다시 실행하고 NyX에 검증을 요청합니다. NyX는 에이전트의 말만 믿지 않고, 새 빌드에서 같은 테스트를 다시 시도해 통과한 기록이 있는지 찾습니다. 그런 기록이 없으면 검증을 거절하고 이유를 알려 줍니다.</p>
+
+<figure class="shot"><img src="screenshots/review-verified.png" alt=""><figcaption>수정한 뒤의 같은 지적 사항입니다. 터미널을 보면 첫 번째 확인은 테스트를 다시 실행하지 않아 거절되었습니다. 새 빌드에서 테스트가 통과한 뒤 지적 사항은 검증됨이 되었고, 이를 증명하는 테스트 시도가 적혀 있습니다. 코드 줄이 바뀌었으므로 오래됨 표시도 함께 있습니다.</figcaption></figure>
+
+<h2>보관되는 것</h2>
+<p>NyX는 최근 리뷰 20개를 종료할 때까지 메모리에 보관합니다. 더 오래 보관하려면 에이전트에게 <code>nyx review export</code>로 파일로 내보내 달라고 하세요. 나중에 그 파일을 다시 열어 볼 수 있습니다. 이 파일에는 코드가 들어 있으므로 코드와 똑같이 주의해서 다루세요.</p>
+<aside class="privacy"><p class="callout-title">개인정보</p><p>리뷰 내용은 저절로 디스크에 기록되지 않으며, GitHub나 다른 누구에게도 전송되지 않습니다. GitHub에 직접 제출하는 풀 리퀘스트 리뷰와는 별개입니다. 에이전트가 게시하는 내용에 비밀 정보가 있는지는 NyX가 검사하지 않습니다.</p></aside>
+
+<p class="sources"><b>출처</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review-agents.md"><code>docs/review-agents.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

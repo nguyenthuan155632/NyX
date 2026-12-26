@@ -1,0 +1,117 @@
+<section class="chapter">
+<h1>設定とコマンドライン</h1>
+<p class="lede">NyX の設定ファイルは短いものがひとつだけで、一度も必要にならないかもしれません。コマンドも <code>nyx</code> ひとつで、どのシェルからでもアプリに指示を出せます。この章では、この 2 つのしくみを説明します。</p>
+
+<div class="glance"><p class="glance-title">この章の内容</p>
+<ul><li>設定の場所と、NyX が読み込むタイミング</li><li>設定ファイルに誤りがあるとき</li><li>ひとつのアプリがすべてのシェルに応えるしくみ</li><li>シェルからフォルダやファイルを開く、スクリプトからタブを探す</li></ul></div>
+
+<h2>ひとつの設定ファイル</h2>
+<p>NyX は、何も設定しなくても動きます。変えたいことがあるときは、<code>~/.config/nyx/config.toml</code> というテキストファイルに書きます。名前が <code>.toml</code> で終わるのは、名前と値を並べるだけの簡潔な形式である TOML で書かれているからです。1 行にひとつの設定を書き、関連する設定の上には、角かっこで囲んだ見出しを置きます。</p>
+<p>どの設定も省略できます。ファイルには変えたいことだけを書き、残りについては NyX が標準の値を使います。ですから、ファイルは短いほどよく、空のファイルも誤りではありません。</p>
+
+<p>NyX は、起動するときにこのファイルを読み込みます。自分でファイルを書き換えたときは、NyX を終了して開き直すと反映されます。</p>
+<p>一部の設定は、ウインドウの中でも変えられます。ガラス背景のスライダー、背景の NyX のマークを隠すボタン、音声入力の言語のボタンなどです。これらを使うと、NyX が同じファイルに選んだ内容を書き込むので、次に起動したときも保たれます。書き換えるのはその値だけで、ファイルのほかの部分はそのまま残ります。</p>
+
+<p>次の例は、設定ファイルの全体です。フォントを大きくし、背景を濃くし、リンクを NyX のページで開き、音声入力を英語にしています。</p>
+
+<pre><span class="c"># ~/.config/nyx/config.toml</span>
+font_family = "JetBrains Mono"
+font_size = 14.0
+
+[glass]
+fill = 0.70          <span class="c"># 背景の濃さ（0.20 から 1.0）</span>
+
+[browser]
+links = "nyx"        <span class="c"># ターミナルのリンクを NyX のページで開く</span>
+
+[voice]
+language = "en"      <span class="c"># 話す言語</span></pre>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>書く</b>変えたいことを、ひとつにつき 1 行で書きます。</li>
+<li><span class="step">2</span><b>NyX が起動する</b>ファイルを読み、設定をひとつずつ確かめます。</li>
+<li><span class="step">3</span><b>正しい行を使う</b>理解できた設定は、すべてのウインドウに適用されます。</li>
+<li><span class="step">4</span><b>誤りを知らせる</b>飛ばした行は、最初のペインに表示されます。</li>
+</ol></div>
+<figcaption>設定がファイルからウインドウに届くまでの流れです。1 行に誤りがあっても、ほかの行には影響しません。</figcaption></figure>
+
+<h2>設定できること</h2>
+<p>設定は、いくつかの種類に分かれます。多くの人が変えるのは、最初の種類だけです。</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">見た目</p><p>フォントとその大きさ、色、文字のまわりの余白、ガラス背景（背景の濃さと、ウインドウの後ろのぼかし具合）。</p></div>
+<div class="card violet"><p class="card-title">シェルの始まり方</p><p>どのシェルを使うか、どの変数を追加するか、出力を何行残すか、前回のセッションを元に戻すか。</p></div>
+<div class="card amber"><p class="card-title">機能の動作</p><p>ファインダーが使うエディタ、リンクを開く場所、広告のブロック、エージェントのページで使うログイン、音声入力の言語。</p></div>
+</div>
+
+<p>このうち 2 つについて、もう少し説明します。<b>シェル</b> は、別のものを指定しなければ、お使いのログインシェルになります。NyX は、Homebrew のフォルダなど、一般的な場所からシェルを探します。Dock から開いたアプリには、シェルが自分で設定する検索パスが伝わらないからです。</p>
+<p><b>セッションの復元</b> は、最初からオンになっています。NyX は、変更があると間もなく、そして終了するときにもう一度、ウインドウの配置を保存します。保存されるのは、ウインドウの大きさと位置、タブと自分で付けた名前、分割、各ペインのフォルダです。次に起動すると、すべてが元に戻り、各ペインで新しいシェルが始まります。すべてのウインドウを自分で閉じたときは、セッションを終えたことになり、次の起動では新しいウインドウがひとつ開きます。</p>
+<p>選んだことのすべてが、設定ファイルに入るわけではありません。拡大率やカメラの使用許可など、個々の Web サイトについて決めたことは、設定ファイルとは別に保存されます。セッションも同じです。</p>
+
+<table><thead><tr><th>ファイル</th><th>書き込むのは</th><th>内容</th></tr></thead><tbody>
+<tr><td><code>~/.config/nyx/config.toml</code></td><td>あなたと、ウインドウの中の操作</td><td>設定</td></tr>
+<tr><td><code>session.toml</code></td><td>NyX</td><td>元に戻すウインドウ、タブ、分割、フォルダ</td></tr>
+<tr><td><code>site-permissions.json</code></td><td>NyX（あなたの答えにもとづく）</td><td>Web サイトごとの拡大率、広告のブロック、常に許可したもの</td></tr>
+</tbody></table>
+<p>下の 2 つは、NyX のデータフォルダ <code>~/Library/Application Support/Nyx</code> にあります。どのファイルにも入っていないものが、ひとつあります。音声入力の API キーです。API キーは、<a class="xref" href="#ch13">第 13 章</a> で説明したように、シェルの変数に置かれたままになります。</p>
+
+<h2>設定ファイルに誤りがあるとき</h2>
+<p>打ち間違いがひとつあるだけで、ほかの設定まで使えなくなるのは困ります。そのため NyX は、設定をひとつずつ確かめます。</p>
+
+<blockquote class="principle"><p>NyX の知らない設定や、種類の違う値は飛ばされ、ファイルの残りの部分は有効なままです。飛ばされたものは、NyX の起動時に最初のペインに表示されます。</p><footer>NyX ドキュメント、<cite>Configuration</cite></footer></blockquote>
+
+<p>たとえば、<code>font-size</code> と書いてしまったとします。正しい名前は <code>font_size</code> です。次に NyX を起動すると、最初のペインの先頭にメッセージが表示され、正しい名前の候補も示されます。</p>
+
+<pre><span class="o">nyx: some settings in ~/.config/nyx/config.toml were skipped:
+  - unknown setting `font-size` (did you mean `font_size`?); skipped</span></pre>
+
+<p>その行を直して NyX を起動し直すと、メッセージは消えます。ファイル全体に影響する誤りは、1 種類だけです。引用符が閉じていないなど、TOML として正しくない場合です。このとき NyX には、ひとつの設定がどこで終わり、次がどこから始まるのかがわかりません。すべてに標準の値を使い、問題が始まる行をメッセージで示します。</p>
+
+<h2>ひとつのアプリと、すべてのシェル</h2>
+<p>この章の後半では、<code>nyx</code> コマンドについて説明します。このコマンドはアプリと同じプログラムですが、シェルで入力すると別の働きをします。すでに動いている NyX に依頼を届けると、そこで役目を終えます。</p>
+<p>これがうまくいくのは、依頼先のアプリが必ずひとつだけだからです。2 つの NyX が並んで動いていたら、互いに相手のウインドウの記録を上書きしてしまいます。</p>
+
+<blockquote><p>同時に動く NyX はひとつだけなので、2 つの NyX が同じセッションを復元して上書きし合うことはありません。</p><footer>NyX ドキュメント、<cite>Command line</cite></footer></blockquote>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>コマンドを入力</b><code>nyx ~/work/api</code> と、どのシェルでも入力できます。</li>
+<li><span class="step">2</span><b>アプリを探す</b>NyX が動いていなければ起動し、先にセッションを元に戻します。</li>
+<li><span class="step">3</span><b>アプリが動く</b>そのフォルダのシェルが、新しいウインドウで開きます。</li>
+<li><span class="step">4</span><b>コマンドが終わる</b>すぐに終わり、シェルが再び使えるようになります。</li>
+</ol></div>
+<figcaption>シェルからフォルダを開く流れです。新しいウインドウはアプリのもので、コマンドを入力したシェルのものではありません。</figcaption></figure>
+
+<p>はじめて使う前に、コマンドの場所をシェルに教える必要があります。フルパスで 1 回実行すると、コマンドは自分へのリンクを <code>~/.local/bin</code> に作ります。そのあとは、短い名前だけで使えます。</p>
+
+<div class="example"><p class="example-title">使ってみる</p>
+<pre><span class="c"># 最初の 1 回だけ：短い名前で使えるようにする</span>
+/Applications/NyX.app/Contents/MacOS/nyx setup path
+
+<span class="c"># フォルダを新しいウインドウで開く</span>
+nyx ~/work/project
+
+<span class="c"># フォルダを、手前のウインドウのタブとして開く</span>
+nyx --tab ~/work/project</pre></div>
+
+<p>それでもシェルが <code>nyx</code> を見つけられないときは、<code>~/.local/bin</code> が検索パスに入っていません。セットアップのコマンドがそのことを知らせ、追加すべき行を表示します。</p>
+
+<h2>シェルからファイルやタブを扱う</h2>
+<p>マウスに手を伸ばさずに済むコマンドが、あと 2 つあります。<code>nyx edit notes.md</code> は、ほかのターミナルエディタと同じように、入力したターミナルの中で、NyX のエディタにファイルを開きます。<code>nyx edit src/main.rs:120</code> のように行番号を付けると、カーソルがその行に置かれます。<code>nyx preview report.csv</code> は、ファイルを本来の見た目で、新しいタブに表示します。どちらも <a class="xref" href="#ch06">第 6 章</a> で説明しています。</p>
+<p>スクリプトから、何が開いているかをアプリに尋ねることもできます。<code>nyx tabs</code> は、タブごとに 1 行ずつ出力します。<code>nyx tab</code> は、そのうちのひとつをアクティブにします。</p>
+
+<pre>nyx tabs
+<span class="o">4521    0    0    nyx        session    3
+4521    1    1    main.rs    file       12
+88      0    1    ~          session    7</span>
+
+nyx tab --id 12</pre>
+
+<p>各行は、左から順に、ウインドウの番号、その中でのタブの位置、アクティブなタブなら 1、タイトル、属するグループ、ID を表します。タブの位置は、前のタブを閉じたときなどに変わります。ID は、タブを閉じるまで変わりません。スクリプトでは ID を使ってください。</p>
+<p>この 2 つのコマンドは、調べることと切り替えることしか行いません。NyX が動いていないときに起動することはなく、タブを切り替えてもウインドウは手前に出ません。プライベートタブについては <span class="ui">Private</span> とだけ表示され、タイトルは決して出力されません。</p>
+
+<aside class="note"><p class="callout-title">補足</p><p>このコマンドには、別の章で説明している大きな機能が 2 つあります。<code>nyx web</code> は、コーディングエージェントが Web ページを操作するためのもので（<a class="xref" href="#ch10">第 10 章</a>）、<code>nyx review</code> は、エージェントがコードの中に見つけた問題を示すためのものです（<a class="xref" href="#ch08">第 8 章</a>）。</p></aside>
+
+<p class="sources"><b>出典</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a></p>
+</section>

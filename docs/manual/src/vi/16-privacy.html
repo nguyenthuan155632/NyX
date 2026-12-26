@@ -1,0 +1,90 @@
+<section class="chapter">
+<h1>Quyền riêng tư và an toàn</h1>
+<p class="lede">Phần lớn công việc của bạn đi qua terminal: mã, các lệnh, đôi khi cả mật khẩu. Chương này gom vào một chỗ những gì NyX giữ trên máy Mac, những gì rời khỏi máy và khi nào, và những gì NyX không bao giờ làm mà không hỏi bạn.</p>
+
+<div class="glance"><p class="glance-title">Trong chương này</p>
+<ul><li>Những gì ở lại, và những gì đi đâu</li><li>Những câu hỏi NyX đặt ra trước khi một việc xảy ra</li><li>Vì sao trang Chrome khác biệt</li><li>Bản xem trước được tải gì, và Pilot chia sẻ gì</li></ul></div>
+
+<h2>Những gì ở lại trên máy Mac</h2>
+<p>Phần lớn NyX hoạt động không cần mạng. Terminal, trình tìm tệp, trình soạn thảo, bản xem trước, lịch sử lệnh, cùng phần tệp, commit và nhánh trong bảng Git đều đọc những gì có trên đĩa của bạn.</p>
+<p>Những gì NyX cần nhớ được giữ trong thư mục dữ liệu, <code>~/Library/Application Support/Nyx</code>. Phiên đã lưu, lịch sử các trang web, dấu trang, danh sách tải xuống và những gì bạn cho phép từng website đều là các tệp mà chỉ người dùng của bạn mở được. Bảng Git giữ ở đó bản sao của những gì đọc được từ GitHub lần gần nhất, để lần sau danh sách hiện ra ngay; bản sao nào cũ hơn 30 ngày thì bị xoá.</p>
+<p>Có những thứ hoàn toàn không được ghi xuống. Những gì agent lập trình tìm thấy trong một bản review nằm trong bộ nhớ cho đến khi thoát NyX, trừ khi bạn xuất ra tệp. Bản nháp bạn viết trong Pilot cũng chỉ nằm trong bộ nhớ, và mất đi khi bạn đóng Pilot. Về các bản review, tài liệu viết:</p>
+
+<blockquote class="principle"><p>Những bản review này là của riêng bạn, trên máy Mac này.</p><footer>Tài liệu NyX, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>Những gì rời khỏi máy, và khi nào</h2>
+<p>Một vài tính năng cần đến máy tính của bên khác để làm việc. Mỗi tính năng có thời điểm riêng của nó, và ngoài thời điểm đó không có gì được gửi đi.</p>
+
+<table><thead><tr><th>Dữ liệu</th><th>Đi đâu</th><th>Khi nào</th></tr></thead><tbody>
+<tr><td>Âm thanh từ micrô</td><td>ElevenLabs, bằng API key của chính bạn</td><td>Khi giọng nói đang bật. Không gồm bản nháp trong Pilot và những gì bạn đã trỏ vào</td></tr>
+<tr><td>Pull request, và những gì bạn viết trên đó</td><td>GitHub, qua chương trình <code>gh</code></td><td>Khi bảng Git đang hiển thị, và khi bạn thao tác trong bảng. Bảng đang ẩn thì không hỏi gì</td></tr>
+<tr><td>Các commit của bạn</td><td>Remote của repository</td><td>Khi bạn push</td></tr>
+<tr><td>Địa chỉ bạn mở, và những gì bạn làm trên trang</td><td>Website đó</td><td>Khi bạn hoặc một agent dùng trang</td></tr>
+<tr><td>Những từ trong hàng địa chỉ mà không phải là địa chỉ</td><td>Công cụ tìm kiếm trong phần cài đặt, ban đầu là DuckDuckGo</td><td>Khi bạn nhấn Return</td></tr>
+<tr><td>Những gì bạn trỏ vào bằng Pilot</td><td>Dấu nhắc của agent bạn chọn</td><td>Khi bạn chèn, sau khi đã xem toàn bộ</td></tr>
+<tr><td>Yêu cầu đến các host quảng cáo và theo dõi đã biết</td><td>Không đi đâu</td><td>NyX không gửi các yêu cầu này, trừ khi bạn tắt tấm khiên</td></tr>
+</tbody></table>
+
+<p>Tính năng nhập bằng giọng nói gửi đi mọi thứ micrô nghe được, nên NyX đưa ra một lời hứa rất rõ ràng về nó:</p>
+
+<blockquote class="principle"><p>Khi giọng nói đang bật, âm thanh từ micrô được gửi đến ElevenLabs và không đi đâu khác. Khi đã tắt, NyX không nghe.</p><footer>Tài liệu NyX, <cite>Voice typing</cite></footer></blockquote>
+
+<p>Giọng nói luôn tắt khi NyX khởi động, và tự tắt sau một phút không có lời nào. NyX không ghi API key hay những gì bạn nói vào log hoặc tệp nào. Lệnh bạn nói rồi chạy sẽ nằm trong lịch sử của chính shell, như mọi lệnh khác.</p>
+<p>Với GitHub, NyX không giữ mật khẩu hay token nào của riêng mình. NyX hỏi qua <code>gh</code>, chương trình của GitHub mà chính bạn đã đăng nhập. Hình ảnh trong pull request không được tải về; bạn thấy phần mô tả của hình, và bấm vào thì hình mở ra.</p>
+
+<h2>Những gì NyX hỏi bạn trước</h2>
+<p>NyX hỏi trước một bước có thể làm mất công sức của bạn, và trước khi một agent hay một trang web làm điều gì đó nhân danh bạn. Câu hỏi nói rõ điều sắp xảy ra: chương trình nào còn đang chạy, trang sẽ đi đến địa chỉ nào, từng ô của một biểu mẫu.</p>
+
+<div class="cards">
+<div class="card grey"><p class="card-title">Khi bạn đóng</p><p>Khung, tab hoặc cửa sổ còn chương trình đang chạy, và khi thoát NyX. Câu hỏi nêu tên chương trình. Tệp có thay đổi chưa lưu thì hỏi bạn có lưu không.</p></div>
+<div class="card violet"><p class="card-title">Khi agent thao tác</p><p>Trên trang WebKit: mở website khác, gửi biểu mẫu, gõ vào ô mật khẩu, tải tệp xuống, đưa tệp cho trang.</p></div>
+</div>
+<div class="cards">
+<div class="card amber"><p class="card-title">Khi trang muốn điều gì</p><p>Camera, micrô, vị trí của bạn, hoặc tải thêm tệp mà bạn không bấm. Yêu cầu gửi thông báo luôn bị từ chối.</p></div>
+<div class="card red"><p class="card-title">Khi khó rút lại</p><p>Trong bảng Git: force push, xoá nhánh, merge, gửi review. Trong thanh bên: chuyển một tệp vào Thùng rác.</p></div>
+</div>
+
+<p>Các câu hỏi được thiết kế để thói quen không trả lời thay bạn. Trong bảng Git, <span class="ui">Cancel</span> (huỷ) được chọn sẵn, và chỉ nhấn Return thì không bao giờ merge hay xoá. Trên trang web, khi khung quá nhỏ để hiển thị hết những gì agent muốn gửi, câu trả lời duy nhất là <span class="ui">Don’t allow</span>, cho đến khi bạn mở khung to hơn.</p>
+
+<h3>Agent được làm gì mà không cần hỏi</h3>
+<p>Cũng nên biết mặt còn lại. NyX không hỏi khi agent mở website đầu tiên, cũng không hỏi khi agent mở trang do một máy chủ trên chính máy Mac của bạn cung cấp. NyX không bao giờ hỏi khi agent đọc trang, hay khi agent bấm mà không gây ra điều nào trong danh sách trên. Điều này quan trọng vì còn một điểm nữa:</p>
+
+<blockquote><p>Trang do agent mở dùng các đăng nhập của bạn.</p><footer>Tài liệu NyX, <cite>Browser</cite></footer></blockquote>
+
+<p>Trên website bạn đang đăng nhập, agent chính là bạn. Agent đọc được những gì bạn đọc được ở đó. Nếu bạn không muốn vậy, hãy đăng xuất khỏi website, hoặc cho agent đăng nhập riêng bằng <code>agent_profile = "separate"</code> trong phần cài đặt. Các trang của Browser Swarm không dùng loại nào trong hai loại này: mỗi phiên bắt đầu ở trạng thái chưa đăng nhập vào đâu, và đăng nhập của nó mất khi phiên đóng, trừ khi các phiên trong một lượt chạy được cho dùng chung một đăng nhập.</p>
+<p>Việc kiểm tra biểu mẫu cũng có giới hạn. NyX không gửi biểu mẫu đã thay đổi trong lúc bạn đang được hỏi, nhưng trang vẫn có thể đổi nội dung gửi đi vào phút cuối, và NyX không thấy được những gì script của trang âm thầm gửi. Quy tắc an toàn nhất là để agent làm việc trên những website mà sai sót chấp nhận được, và tiếp quản trang bằng <kbd>⌘</kbd><kbd>.</kbd> khi thấy có gì không ổn.</p>
+
+<h2>Trang Chrome và tab riêng tư</h2>
+<p>Mọi điều nói về agent ở trên đều đúng với trang do WebKit hiển thị, và NyX dùng WebKit trừ khi bạn chọn khác. Trang do Chrome hiển thị theo những quy tắc khác, và bạn nên biết chúng trước khi đăng nhập ở đó.</p>
+
+<table><thead><tr><th></th><th>Trang WebKit</th><th>Trang Chrome</th></tr></thead><tbody>
+<tr><td>Agent mở website, gửi biểu mẫu, gõ mật khẩu, tải xuống hoặc đưa tệp</td><td>Bạn được hỏi</td><td>Không hỏi; thanh phía trên trang có ghi rõ</td></tr>
+<tr><td>Camera, micrô, vị trí</td><td>Bạn được hỏi</td><td>Luôn bị từ chối, kể cả với bạn</td></tr>
+<tr><td>Agent dùng đăng nhập của ai</td><td>Của bạn, hoặc đăng nhập riêng nếu bạn đặt như vậy</td><td>Của hồ sơ Chrome riêng của NyX, không bao giờ của Chrome bạn dùng</td></tr>
+<tr><td>Tiếp quản và trao lại</td><td>Có</td><td>Có</td></tr>
+</tbody></table>
+
+<aside class="warning"><p class="callout-title">Cảnh báo</p><p>Cookie của trang Chrome không được mã hoá bằng keychain của bạn, và bất kỳ chương trình nào bạn chạy cũng đọc được. Tài liệu nói thẳng về điều này: “Đừng đăng nhập ở đó bằng những tài khoản có giá trị, như email hay ngân hàng của bạn.”</p></aside>
+
+<p><span class="term">Tab riêng tư</span> đáp ứng nhu cầu ngược lại: một trang không để lại dấu vết trong NyX. Tab đầu tiên bạn mở chưa đăng nhập vào đâu cả. Tab riêng tư không có trong lịch sử hay phiên đã lưu, và cookie của nó mất khi tab riêng tư cuối cùng đóng. Không agent nào mở được tab này. Tệp bạn tải về hoặc dấu trang bạn thêm ở đó được giữ lại, vì chính bạn yêu cầu. Và tab này chỉ riêng tư trên máy Mac của bạn: “Tab riêng tư không che giấu gì với chính các website hay với mạng của bạn.”</p>
+
+<h2>Bản xem trước và Pilot</h2>
+<p>Tệp bạn xem trước có thể đến từ người lạ, nên bản xem trước được tách khỏi mạng. Nó chỉ đọc các tệp trong thư mục của tệp đó và bên dưới. Bản xem trước của Markdown, CSV và hình ảnh không chạy script nào. Tệp HTML thì có chạy script của chính nó, nhưng chỉ bên trong trang: nó không thể mở cửa sổ, tải xuống hay xin dùng camera. Nếu bạn tin các tệp HTML của mình và muốn chúng tải nội dung từ mạng, có một cài đặt cho phép điều đó.</p>
+
+<blockquote class="principle"><p>Không có gì được tải từ internet: không hình ảnh, phông chữ, script, điểm ảnh theo dõi hay WebSocket nào.</p><footer>Tài liệu NyX, <cite>Preview</cite></footer></blockquote>
+
+<p>Pilot là tính năng chuyển nội dung cho agent lập trình, nên nó cho bạn xem mọi thứ trước. Việc trỏ không gửi đi gì cả. Trước khi có gì được gửi, NyX đặt toàn bộ nội dung lên trên các khung, đúng như agent sẽ nhận. Bạn đưa nội dung vào dấu nhắc của agent, và tự nhấn Return ở đó. Từ lúc ấy, nội dung thuộc về agent, và agent gửi nó đến nơi mà nó vẫn gửi các yêu cầu của bạn.</p>
+
+<aside class="privacy"><p class="callout-title">Quyền riêng tư</p><p>Pilot không bao giờ chia sẻ nội dung trong ô nhập của trang web, mật khẩu, hay nội dung của trang riêng tư. Nhưng Pilot không thể biết một dòng log có chứa thông tin bí mật, như một token. Hãy để ý điều đó khi đọc nội dung, và bỏ nó ra bằng cách bấm vào chip của mục tiêu.</p></aside>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Bạn trỏ</b>Chưa có gì được gửi. Bản nháp chỉ nằm trong bộ nhớ.</li>
+<li><span class="step">2</span><b>Bạn đọc toàn bộ</b>Nội dung hiện đầy đủ. Bạn có thể sửa hoặc quay lại.</li>
+<li><span class="step">3</span><b>Bạn chèn</b>Nội dung đã vào dấu nhắc của agent, chưa được gửi.</li>
+<li><span class="step">4</span><b>Bạn nhấn Return</b>Đến lúc này agent mới bắt đầu.</li>
+</ol></div>
+<figcaption>Ở mọi bước trước bước cuối, bạn đều có thể đổi ý: quay về bản nháp, hoặc xoá nội dung khỏi dấu nhắc của agent.</figcaption></figure>
+
+<p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/preview.md"><code>docs/preview.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/sidebar.md"><code>docs/sidebar.md</code></a></p>
+</section>

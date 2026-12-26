@@ -1,0 +1,13 @@
+{
+  "pdf_title": "Guía del usuario de NyX",
+  "running": "Guía del usuario de NyX",
+  "title": "Guía del usuario",
+  "tagline": "Cómo funciona la terminal rápida para macOS: su ventana, tus archivos, Git, la web, tu voz y tus agentes de programación.",
+  "edition": "Primera edición, diciembre de 2026",
+  "for_version": "Para NyX 0.1 en macOS 13 o posterior",
+  "chapter": "Capítulo",
+  "contents": "Contenido",
+  "language_name": "Español",
+  "also_in": "English · Tiếng Việt · 日本語 · 中文 · 한국어 · Français · Deutsch · Português · Русский",
+  "figure": "Figura {n}"
+}

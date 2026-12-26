@@ -1,0 +1,67 @@
+<section class="chapter">
+<h1>Glossário</h1>
+<p class="lede">As palavras que este guia usa em um sentido próprio, na ordem alfabética dos termos em inglês, indicados entre parênteses.</p>
+
+<p>Algumas dessas palavras são comuns, mas o NyX lhes dá um significado exato. Umas poucas, como “sessão” e “prompt”, têm mais de um sentido, e o verbete diz como distingui-los. Quando um capítulo explica o assunto por completo, o verbete termina com o número dele.</p>
+
+<h2>De A a F</h2>
+<dl class="glossary">
+<dt>Lote (batch)</dt><dd>Vários passos em uma página da web que um agente envia em um só comando. Eles são executados um após o outro, e cada um segue as mesmas regras de um passo enviado sozinho.</dd>
+<dt>Chip</dt><dd>Um pequeno botão com texto, como <span class="ui">Pilot</span> na barra de título. Ele abre um recurso e fica aceso enquanto esse recurso está à vista.</dd>
+<dt>Página no Chrome (Chrome page)</dt><dd>Uma página da web que o NyX mostra com a ajuda do Google Chrome, do Chromium ou do Edge em vez do WebKit. Ali, nenhuma pergunta detém os agentes. <a class="xref" href="#ch09">Capítulo 9</a></dd>
+<dt>Agente de programação (coding agent)</dt><dd>Um programa, como o Claude Code ou o Codex, que é executado em um terminal, recebe pedidos em linguagem comum e trabalha no seu código. O NyX não contém um; ele funciona com o que você usa.</dd>
+<dt>Arquivo de configuração (config file)</dt><dd>O arquivo de texto <code>~/.config/nyx/config.toml</code>, que contém as configurações que você alterou. <a class="xref" href="#ch15">Capítulo 15</a></dd>
+<dt>Estar no controle (driving)</dt><dd>Ser quem age em uma página da web. Ou você controla a página, ou um agente o faz, e o contorno do painel mostra quem: verde-menta para você, roxo para o agente, laranja enquanto ele espera por você.</dd>
+<dt>Localizador (finder)</dt><dd>A lista que se abre sobre os painéis para encontrar um arquivo por algumas letras do nome ou um texto dentro dos arquivos. É do próprio NyX, e não o Finder do macOS. <a class="xref" href="#ch05">Capítulo 5</a></dd>
+<dt>Achado (finding)</dt><dd>Algo que um agente de programação notou em uma revisão do seu código, vinculado às linhas de que trata. Informa a gravidade do problema e a certeza do agente. <a class="xref" href="#ch08">Capítulo 8</a></dd>
+<dt>Fluxo (flow)</dt><dd>Passos em uma página da web salvos com um nome, para que um só comando os repita.</dd>
+<dt>Foco (focus)</dt><dd>O painel em foco recebe o que você digita. Basta clicar em um painel para colocá-lo em foco.</dd>
+</dl>
+
+<h2>De G a P</h2>
+<dl class="glossary">
+<dt>Medidor (gauge)</dt><dd>Um pequeno mostrador na barra de status para uma porcentagem, como um limite de uso. Ele fica laranja a partir de 75%.</dd>
+<dt>Painel Git (Git panel)</dt><dd>A área à direita da janela que mostra o repositório do painel em que você está: arquivos alterados, commits, branches, pull requests e revisões. <a class="xref" href="#ch07">Capítulo 7</a></dd>
+<dt>Vidro (glass)</dt><dd>O fundo translúcido da janela. O preenchimento (fill) é quão sólido ele é; o desfoque (blur), quão suave parece o que está atrás.</dd>
+<dt>Devolver (hand back)</dt><dd>Entregar uma página da web outra vez ao agente depois de ter assumido o controle dela. O agente é informado dos campos que você alterou.</dd>
+<dt>Mãos livres (hands-free)</dt><dd>Digitação por voz que permanece ativada sem que nenhuma tecla seja segurada. Uma pausa encerra cada trecho. <a class="xref" href="#ch13">Capítulo 13</a></dd>
+<dt>Painel (pane)</dt><dd>Uma parte de uma aba, com um terminal, um arquivo ou uma página da web. Uma aba tem um só até que você a divida. <a class="xref" href="#ch03">Capítulo 3</a></dd>
+<dt>Pilot</dt><dd>O recurso com que você aponta para algo em um painel, escreve ou diz o que quer e coloca as duas coisas no prompt de um agente de programação. <a class="xref" href="#ch12">Capítulo 12</a></dd>
+<dt>Pré-visualização (preview)</dt><dd>Um arquivo mostrado como deve ser visto: um arquivo Markdown como página, um arquivo CSV como tabela, uma imagem como imagem. <a class="xref" href="#ch06">Capítulo 6</a></dd>
+<dt>Aba privada (private tab)</dt><dd>Uma página da web da qual o NyX não anota nada. Os logins dela somem quando a última aba privada se fecha.</dd>
+<dt>Prompt</dt><dd>O lugar em que um shell ou um agente de programação espera que você digite. Em inglês, a mesma palavra também designa a pergunta que o NyX faz sobre uma página da web, com botões para permitir algo ou não; este guia a chama de “pergunta”.</dd>
+<dt>Pull request</dt><dd>Uma proposta no GitHub para mesclar uma branch em outra, com um lugar para discuti-la e revisá-la.</dd>
+</dl>
+
+<h2>De R a S</h2>
+<dl class="glossary">
+<dt>Referência (reference)</dt><dd>Um nome curto para uma coisa em uma página da web, como <code>e14</code> para um botão, com o qual um agente diz em que clica. O Pilot também dá referências, só para apontar. <a class="xref" href="#ch10">Capítulo 10</a></dd>
+<dt>Revisor (reviewer)</dt><dd>Um agente que acrescenta achados a uma revisão. Em um pull request, alguém a quem se pede que examine as alterações.</dd>
+<dt>Rodada (run)</dt><dd>Os testes de navegador que um terminal iniciou juntos como um swarm, com um nome, uma aba e um limite de tarefas ao mesmo tempo.</dd>
+<dt>Histórico de rolagem (scrollback)</dt><dd>As linhas que já saíram pelo topo de um terminal e ainda são guardadas. O NyX guarda 10.000 delas, a menos que você defina outro número. <a class="xref" href="#ch04">Capítulo 4</a></dd>
+<dt>Segmento (segment)</dt><dd>Um item da barra de status que um programa preenche, como o modelo e o custo de um agente. <a class="xref" href="#ch14">Capítulo 14</a></dd>
+<dt>Sessão (session)</dt><dd>Nas abas: uma aba com um terminal. No aplicativo: as janelas, abas e divisões que o NyX salva. Em um swarm: uma tarefa com uma página própria.</dd>
+<dt>Restauração da sessão (session restore)</dt><dd>Ao ser aberto, o NyX traz de volta as suas janelas, abas, divisões e pastas, com um novo shell em cada terminal.</dd>
+<dt>Escudo (shield)</dt><dd>O botão da linha de endereço que diz se os anúncios estão bloqueados neste site e que desativa ou ativa o bloqueio.</dd>
+<dt>Barra lateral (sidebar)</dt><dd>A árvore dos arquivos do seu projeto, à esquerda da janela. <a class="xref" href="#ch05">Capítulo 5</a></dd>
+<dt>Skill</dt><dd>Uma pasta de instruções escritas que ensina algo a um agente de programação, como os comandos do NyX.</dd>
+<dt>Divisão (split)</dt><dd>Dividir um painel em dois, lado a lado ou um acima do outro. A palavra também designa o resultado.</dd>
+<dt>Comando falado (spoken command)</dt><dd>Uma das poucas palavras que agem quando você as diz sozinhas, como “send”, que pressiona Return. Em uma frase mais longa, são digitadas como quaisquer outras.</dd>
+<dt>Desatualizado (stale)</dt><dd>Diz-se de um achado quando o texto das linhas dele mudou desde a revisão. O NyX então não marca nenhuma linha, em vez de marcar as erradas.</dd>
+<dt>Barra de status (status bar)</dt><dd>A barra ao longo da parte inferior da janela. Ela informa sobre o painel em que você está: a branch, o programa, como o último comando terminou. <a class="xref" href="#ch14">Capítulo 14</a></dd>
+<dt>Swarm</dt><dd>Várias páginas da web controladas ao mesmo tempo a partir de um terminal, cada uma por um auxiliar próprio. <a class="xref" href="#ch11">Capítulo 11</a></dd>
+</dl>
+
+<h2>De T a Z</h2>
+<dl class="glossary">
+<dt>Grupo de abas (tab group)</dt><dd>Um dos três conjuntos em que a barra de título mantém as suas abas: sessões de terminal, arquivos e páginas da web.</dd>
+<dt>Assumir o controle (take over)</dt><dd>Tomar uma página da web do agente que a controla. O agente para na hora, até que você devolva a página.</dd>
+<dt>Alvo (target)</dt><dd>Algo que você apontou com o Pilot. O primeiro se chama A e o segundo, B.</dd>
+<dt>Upstream</dt><dd>A branch em um remoto com a qual uma branch sua é comparada. O painel Git diz quantos commits você está à frente e atrás dela.</dd>
+<dt>WebKit</dt><dd>A parte do macOS que mostra páginas da web, e o motor do Safari. O NyX o usa para páginas da web, a menos que você escolha o Chrome.</dd>
+<dt>Worker</dt><dd>Uma sessão de um swarm como você a vê na lista do chip <span class="ui">Swarm</span>, com o que ela está fazendo agora.</dd>
+<dt>Árvore de trabalho (working tree)</dt><dd>Os arquivos do seu repositório como estão agora no disco, com as alterações que ainda não entraram em um commit.</dd>
+</dl>
+
+<p class="sources"><b>Fontes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <code>skills/README.md</code></p>
+</section>

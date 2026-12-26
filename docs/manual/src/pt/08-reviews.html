@@ -1,0 +1,94 @@
+<section class="chapter">
+<h1>Revisões feitas pelos seus agentes de programação</h1>
+<p class="lede">Um agente de programação pode ler o seu código e dizer o que há de errado nele. Este capítulo explica como os achados dele chegam ao painel Git, o que cada um informa e como um achado vira uma correção, mas só quando você pede.</p>
+
+<div class="glance"><p class="glance-title">Neste capítulo</p>
+<ul><li>Como pedir uma revisão e onde ela aparece</li><li>O que um achado traz e até que ponto confiar nele</li><li>A vida de um achado, de aberto a verificado</li><li>Como pedir uma correção e o que fica guardado</li></ul></div>
+
+<h2>Como nasce uma revisão</h2>
+<p>Um <span class="term">agente de programação</span> é um programa, como o Claude Code ou o Codex, que é executado em um terminal e trabalha no seu código quando você pede. O NyX lhe dá um lugar para responder quando você pede uma revisão: o <a class="xref" href="#ch07">painel Git</a>, onde cada observação fica sobre as linhas de que trata.</p>
+<p>Você começa com uma frase comum no prompt do agente, em um terminal do repositório:</p>
+<div class="example"><p class="example-title">Experimente</p>
+<pre>Review this branch and show me what needs improvement.</pre>
+<ol class="steps"><li>Digite isto para o seu agente (“Revise esta branch e mostre o que precisa melhorar”) e deixe o agente trabalhar.</li><li>Observe a barra de título. Surge um chip chamado <span class="ui">Review</span>, com o número de achados que ainda precisam de você.</li><li>Clique no chip. A revisão se abre no painel Git e cresce enquanto o agente continua.</li></ol></div>
+<p>Por trás disso há um comando, <code>nyx review</code>. Não é você quem o digita, e sim o agente. Ele inicia uma revisão, diz o que é comparado com o quê e publica cada <span class="term">achado</span> assim que o tem. O comando apenas lê o Git. Não altera nenhum arquivo nem nenhuma branch.</p>
+<aside class="note"><p class="callout-title">Nota</p><p>O agente precisa conhecer esse comando. A skill <code>nyx-review</code>, uma página de instruções que vem com o código-fonte do NyX, o ensina. Sem a skill, diga ao agente para executar <code>nyx review help</code> primeiro.</p></aside>
+<p>Você pode continuar trabalhando enquanto os achados chegam:</p>
+<blockquote class="principle"><p>Nada do que um agente publica mexe na sua seleção, na sua rolagem ou no foco do teclado, e nada é corrigido antes que você peça.</p><footer>Documentação do NyX, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>O que um achado informa</h2>
+<p>Uma revisão é um cartão com um título, o que foi comparado e, abaixo, os achados, um por linha. Abra uma linha e você lê as palavras do agente com o código embaixo, já rolado até o lugar certo e marcado.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/review.png" alt=""></div><div><img src="screenshots/review-finding.png" alt=""></div></div><figcaption>À esquerda, uma revisão com cinco linhas: algumas já estão decididas e esmaecidas, uma foi atribuída a Kim, e outra foi dada como resolvida, mas falhou na verificação. À direita, a primeira linha aberta: quem fala, a gravidade, a evidência e as linhas marcadas em amarelo na borda.</figcaption></figure>
+
+<p>A gravidade de um achado e a certeza do agente são duas coisas diferentes. O NyX as mantém separadas.</p>
+<div class="cards">
+<div class="card amber"><p class="card-title">A gravidade</p><p>Crítica, alta, média ou baixa (Critical, High, Medium, Low). É o dano, caso aconteça.</p></div>
+<div class="card violet"><p class="card-title">A certeza do agente</p><p>Reproduzido, provável ou possível. “Reproduzido” (reproduced) significa que o agente fez o problema acontecer.</p></div>
+<div class="card mint"><p class="card-title">O que o demonstra</p><p>A evidência: o que o agente viu. Muitas vezes também os passos, o que era esperado e uma sugestão.</p></div>
+</div>
+<p>Um achado crítico pode ser um palpite, e um menor pode estar comprovado. Leia a evidência antes de acreditar no título.</p>
+<p>A partir de um achado, você pode abrir as linhas no editor do NyX, onde elas também aparecem marcadas. <kbd>⌘</kbd><kbd>[</kbd> leva você de volta ao achado de onde veio.</p>
+
+<h3>Quando o código mudou</h3>
+<p>Um número de linha sozinho logo apontaria para o lugar errado. Por isso, o NyX vincula um achado ao texto das linhas. Enquanto esse texto existir, ele é marcado. Quando não existe mais, o achado passa a ser <span class="term">desatualizado</span> (stale): nada é marcado, e a página mostra as linhas como eram quando o problema foi encontrado. Se o mesmo texto estiver agora em exatamente um outro lugar do arquivo, o NyX oferece esse lugar, e você decide se o aceita.</p>
+
+<h3>Vários revisores, uma linha</h3>
+<p>Um agente pode deixar outros participarem da revisão, cada um com um nome próprio: por exemplo, um que procura erros e outro que procura código lento. É comum dois deles encontrarem a mesma coisa. Quando os achados são do mesmo tipo, estão nas mesmas linhas e têm palavras suficientes em comum, o NyX os mostra em uma só linha com “2 reviewers” (2 revisores). Os achados continuam separados. A página lista o que cada um diz e que gravidade e que certeza cada um atribui. Se, no fim, forem dois problemas diferentes, você pode retirar um deles da linha.</p>
+
+<h2>A vida de um achado</h2>
+<p>Um achado fica aberto até que alguém diga o contrário. Ele traz duas informações: o <b>status</b>, que diz o que está sendo feito a respeito, e se alguém já o <b>verificou</b>. Elas são separadas porque “eu corrigi” e “o problema sumiu” não são a mesma afirmação.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Aberto</b>Um agente o publicou. Ninguém o avaliou.</li>
+<li><span class="step">2</span><b>Reconhecido ou atribuído</b>Você concorda que é um problema ou anota quem cuida dele.</li>
+<li><span class="step">3</span><b>Resolvido</b>Alguém diz que está corrigido.</li>
+<li><span class="step">4</span><b>Verificado</b>Alguém olhou de novo, e o problema sumiu. Ou a verificação falhou.</li>
+</ol></div>
+<figcaption>O percurso habitual de um achado. Você pode pular passos. A qualquer momento também pode descartá-lo: não há nada a fazer, e a linha continua na lista, esmaecida, caso você mude de ideia.</figcaption></figure>
+
+<p>Atribuir um achado é anotar um nome, de uma pessoa ou de um agente. O NyX não avisa ninguém. Um achado resolvido cuja verificação falhou volta a contar como um que precisa de você.</p>
+<p>Os agentes também podem informar isso, mas não tudo. A tabela mostra quem pode dizer o quê.</p>
+<table><thead><tr><th>O que se diz</th><th>Você</th><th>O agente que a iniciou</th><th>Outro revisor</th></tr></thead><tbody>
+<tr><td>Aberto, atribuído, resolvido</td><td>Qualquer achado</td><td>Qualquer um da revisão</td><td>Os próprios</td></tr>
+<tr><td>Reconhecido, descartado</td><td>Qualquer achado</td><td>Não</td><td>Não</td></tr>
+<tr><td>Verificado, verificação falhou</td><td>Qualquer achado</td><td>Qualquer um da revisão</td><td>Os próprios</td></tr>
+</tbody></table>
+<p>A sua palavra também está acima da deles. Um agente não pode mudar o que você descartou ou resolveu.</p>
+<blockquote><p>Se um achado é ou não um problema, quem diz é você.</p><footer>Documentação do NyX, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>Como pedir uma correção</h2>
+<p>Depois de escolher os achados que importam, você pode pedir a um agente que os corrija. O NyX escreve o pedido para você. O pedido diz o que está errado e onde, com as linhas como foram revisadas, a evidência e o resultado esperado ao fim do trabalho. Clique em <span class="ui">Fix…</span> (corrigir) ao lado de um achado, ou selecione várias linhas antes.</p>
+<p>O pedido ainda não vai para o agente. Ele vai para um rascunho no Pilot, a parte do NyX que entrega coisas aos agentes (consulte o <a class="xref" href="#ch12">Capítulo 12</a>).</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Você escolhe</b>Fix… coloca o pedido em um rascunho.</li>
+<li><span class="step">2</span><b>Você lê</b>Altere o texto ou acrescente uma linha sua.</li>
+<li><span class="step">3</span><b>Você insere</b>Ele chega ao prompt do agente indicado.</li>
+<li><span class="step">4</span><b>Você pressiona Return lá</b>Só então o agente começa.</li>
+</ol></div>
+<figcaption>O caminho de uma correção. Cada passo é seu, e você pode parar em qualquer um deles.</figcaption></figure>
+
+<p>Enviar um pedido não muda nada no achado. Ele continua aberto até que o agente, ou você, diga o que aconteceu. Se você prefere colar o pedido em outro lugar, como em uma issue, pode copiá-lo.</p>
+
+<h2>Falhas vindas de testes no navegador</h2>
+<p>Um achado também pode vir de uma página da web. Quando um agente testa o seu aplicativo com o <a class="xref" href="#ch11">Browser Swarm</a>, cada verificação que falhou pode ser levada para uma revisão. Ela chega com os passos, o que era esperado e o que a página dizia, e continua legível depois que a página é fechada.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/review-swarm.png" alt="">
+<span class="pin" style="left:44.6%;top:42.4%">1</span><span class="pin" style="left:38%;top:50.8%">2</span><span class="pin" style="left:83%;top:24.8%">3</span><span class="pin" style="left:79.8%;top:29.6%">4</span><span class="pin" style="left:84%;top:46.7%">5</span></div>
+<ol class="legend"><li><b>As linhas.</b> Marcadas no editor, como foram revisadas.</li><li><b>Quem diz.</b> O nome do revisor e o título do achado.</li><li><b>Gravidade e certeza.</b> Média, e reproduzida pelo teste.</li><li><b>Situação.</b> Aberto, e não verificado por ninguém.</li><li><b>Evidência.</b> Esperava-se um pedido e foram encontrados dois.</li></ol>
+<figcaption>Um teste de navegador que falhou, como achado, com o código de onde ele talvez venha aberto ao lado.</figcaption></figure>
+
+<p>Uma página da web não revela qual linha de código é a culpada. Um achado desses não tem lugar no código até que um agente ou uma pessoa leia o código e indique um. Uma causa indicada com ele é mostrada como palpite.</p>
+<p>Para um achado desses, o próprio NyX pode conferir a correção. O agente executa o mesmo teste de novo em um novo build do aplicativo e pede ao NyX que verifique. O NyX não se contenta com a palavra do agente: procura uma tentativa posterior do mesmo teste, no novo build, que tenha passado. Sem ela, recusa e diz por quê.</p>
+
+<figure class="shot"><img src="screenshots/review-verified.png" alt=""><figcaption>O mesmo achado depois da correção. No terminal, a primeira verificação foi recusada porque o teste não tinha sido executado de novo. Depois que ele passou no novo build, o achado está verificado e cita a tentativa que o demonstra. Também está desatualizado, já que as linhas mudaram.</figcaption></figure>
+
+<h2>O que fica guardado</h2>
+<p>O NyX mantém as últimas 20 revisões na memória até ser encerrado. Para guardar uma por mais tempo, peça ao agente que a exporte para um arquivo com <code>nyx review export</code>; o mesmo arquivo pode ser mostrado de novo mais tarde. O arquivo contém código seu, portanto trate-o como você trata o código.</p>
+<aside class="privacy"><p class="callout-title">Privacidade</p><p>Nada de uma revisão é gravado em disco por conta própria, e nada dela vai para o GitHub nem para qualquer outra pessoa. Ela é separada da revisão de um pull request, que você mesmo envia ao GitHub. O NyX não procura segredos no que um agente publica.</p></aside>
+
+<p class="sources"><b>Fontes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review-agents.md"><code>docs/review-agents.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

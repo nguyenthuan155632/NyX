@@ -1,0 +1,74 @@
+<section class="chapter">
+<h1>Le navigateur web</h1>
+<p class="lede">NyX affiche des pages web dans sa propre fenêtre, dans un onglet ou à côté de votre terminal. Ce chapitre explique comment une page y arrive, ce que NyX en retient, et ce qu’une page doit d’abord vous demander.</p>
+
+<div class="glance"><p class="glance-title">Dans ce chapitre</p>
+<ul><li>Une page dans son propre onglet, ou à côté du terminal</li><li>Ce que deviennent les mots tapés dans la barre d’adresse</li><li>Ce qui reste d’un jour à l’autre, et ce qu’oublie un onglet privé</li><li>Les téléchargements, les publicités bloquées et les questions sur votre caméra et votre position</li><li>Afficher une page dans Chrome</li></ul></div>
+
+<h2>Une page est un volet</h2>
+<p>Le travail dans un terminal demande souvent une page web à côté : le manuel d’une bibliothèque, ou le site que vous développez. NyX affiche cette page dans un <span class="term">volet web</span>, une partie de la fenêtre qui contient une page là où un autre volet contient un shell. (Les volets et les onglets sont expliqués au <a class="xref" href="#ch03">chapitre 3</a>.) Vous y naviguez comme dans n’importe quel navigateur : vous lisez, suivez des liens, remplissez des formulaires et revenez en arrière.</p>
+<p>NyX ne dessine pas la page lui-même. Il transmet l’adresse à <span class="term">WebKit</span>, le moteur de navigateur intégré à macOS, que Safari utilise aussi. Un moteur est la partie d’un navigateur qui transforme ce qu’envoie un site en la page que vous voyez.</p>
+<p>Une page peut se trouver à deux endroits. <kbd>⌘</kbd><kbd>L</kbd> l’ouvre dans son propre onglet, avec une barre d’adresse vide, prête à recevoir votre saisie. La pastille <span class="ui">Web</span> de la barre de titre l’ouvre à droite du volet où vous travaillez, dans le même onglet. Cliquez de nouveau sur la pastille, et la page s’efface ; cliquez encore une fois, et elle revient à sa place, à la même taille. Une page masquée n’est pas une page fermée : elle continue de fonctionner pendant que vous ne la voyez pas.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span><span class="mock-chip on">Web</span></div>
+<div class="mock-body"><div class="mock-pane"><span class="lbl">Terminal</span><span class="prompt">❯</span> npm run dev<br><span class="dim">votre serveur continue de tourner ici</span></div>
+<div class="mock-pane mint"><span class="lbl">Page web</span><span class="mock-chip">localhost:3000</span><br><br><span class="dim">le site que vous développez, en direct</span></div></div>
+<div class="mock-status"><span>main</span><span class="dim">2 panes</span><span class="mock-grow"></span></div>
+</div><figcaption>Une page à côté d’un terminal partage son onglet. La pastille Web masque la page et donne sa place au terminal, puis la fait revenir.</figcaption></figure>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/browser.png" alt="">
+<span class="pin" style="left:50%;top:13.8%">1</span><span class="pin" style="left:82.4%;top:13.8%">2</span><span class="pin" style="left:50%;top:18.7%">3</span><span class="pin" style="left:10.8%;top:52%">4</span><span class="pin" style="left:62%;top:78.9%">5</span><span class="pin" style="left:50%;top:84.5%">6</span></div>
+<ol class="legend"><li><b>Barre d’adresse.</b> Précédent, suivant et recharger, le moteur qui dessine la page, et l’adresse.</li><li><b>Bouclier et étoile.</b> Si les publicités sont bloquées ici, et si la page est dans vos signets. Viennent ensuite l’agrandissement du volet, votre navigateur par défaut et la fermeture.</li><li><b>Qui pilote.</b> Ce bandeau n’est présent que lorsqu’un programme a utilisé la page.</li><li><b>La page.</b> Dessinée par WebKit.</li><li><b>Les dernières actions.</b> Elles aussi, uniquement sur une page qu’un programme a utilisée.</li><li><b>Ligne d’état.</b> Si la page est en cours de chargement, et qui la pilote.</li></ol>
+<figcaption>Une page étendue à toute la fenêtre. Un agent de code l’avait ouverte, puis l’utilisateur a pris la main : c’est pourquoi le bandeau et les actions sont là. Une page que vous ouvrez vous-même n’a ni l’un ni les autres. Le <a class="xref" href="#ch10">chapitre 10</a> les explique.</figcaption></figure>
+
+<h2>D’une adresse à une page</h2>
+<p>La barre d’adresse accepte plus que des adresses. Une adresse complète, ou le nom d’un site tel que <code>docs.rs/wgpu</code>, ouvre ce site. <code>localhost:3000</code> ouvre le serveur qui tourne sur ce port de votre propre Mac. Tout le reste est considéré comme des mots à chercher, et NyX ouvre une recherche sur le web. Pendant que vous tapez, les pages correspondantes de vos signets et de votre historique apparaissent sous la barre.</p>
+<p>Un petit signe devant l’adresse indique à quoi vous êtes connecté. Un cadenas signifie que la page est arrivée par une connexion sécurisée, avec un certificat auquel votre Mac fait confiance. Un serveur signifie que la page vient de ce Mac. Un globe désigne tout le reste. Le nom du site est en gras et, quand la barre rétrécit, c’est la fin de ce nom qui reste visible, car c’est elle qui dit à qui appartient le site. Quand un site ne peut pas prouver son identité, NyX ne l’ouvre pas, et le seul bouton de la page affichée est <span class="ui">Go back</span> (revenir).</p>
+<p>Les liens qu’un programme affiche dans un terminal s’ouvrent également : maintenez <kbd>⌘</kbd> et cliquez sur l’un d’eux. D’origine, un tel lien s’ouvre dans votre navigateur par défaut. Si vous le préférez dans NyX, écrivez <code>links = "nyx"</code> sous <code>[browser]</code> dans le fichier de configuration (<a class="xref" href="#ch15">chapitre 15</a>).</p>
+
+<h2>Ce que NyX garde pour vous</h2>
+<p>Un site vous reconnaît à ses <span class="term">cookies</span>, de petites notes qu’il laisse dans le navigateur. NyX les conserve : vous êtes donc encore connecté au démarrage suivant. Ils sont propres à NyX et ne proviennent pas de vos autres navigateurs ; vous vous connectez donc une fois de plus, ici, à chaque site. Une connexion que le site ne veut garder que « jusqu’à la fermeture du navigateur » prend fin quand vous quittez NyX. Beaucoup de sites ont pour cela une case du type « Rester connecté ».</p>
+<p>NyX note aussi les pages que vous avez visitées. L’historique présente jour par jour les 20 000 dernières, et signale celles qu’un agent a ouvertes. Un clic sur l’étoile de la barre d’adresse ajoute la page à vos signets, un second clic l’en retire. Ces deux listes sont des fichiers de votre Mac que seul votre compte peut lire. <span class="ui">Clear…</span> (effacer), dans l’historique, vous demande ce que vous voulez supprimer : l’historique, les cookies, ce qui vous déconnecte partout, ou les copies de pages stockées.</p>
+<p>Après un redémarrage, vos pages se rechargent là où elles étaient, avec les pages précédentes et suivantes et la hauteur de défilement.</p>
+<p>Si vous ne voulez rien de tout cela, ouvrez un <span class="term">onglet privé</span> depuis le menu de la barre de titre. Au départ, il n’est connecté nulle part, et NyX n’en note rien.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Une page ordinaire</p><p>Vos connexions restent. La page figure dans l’historique, et elle revient après un redémarrage.</p></div>
+<div class="card violet"><p class="card-title">Un onglet privé</p><p>Ses cookies disparaissent à la fermeture du dernier onglet privé. Il ne figure dans aucun historique et ne revient pas après un redémarrage.</p></div>
+<div class="card amber"><p class="card-title">Conservé dans les deux cas</p><p>Un signet que vous ajoutez et un fichier que vous téléchargez, car vous les avez demandés.</p></div>
+</div>
+
+<blockquote><p>Un onglet privé ne cache rien aux sites eux-mêmes ni à votre réseau.</p><footer>Documentation de NyX, <cite>Browser</cite></footer></blockquote>
+
+<h2>Chercher du texte et télécharger des fichiers</h2>
+<p><kbd>⌘</kbd><kbd>F</kbd> ouvre un champ de recherche sous la barre d’adresse. NyX marque les résultats à mesure que vous tapez, les compte quand il le peut, et vous mène de l’un à l’autre. La fermeture du champ efface les marques.</p>
+<p>Un fichier que vous téléchargez va directement dans votre dossier Téléchargements. Un bandeau sous la page montre la progression, puis propose <span class="ui">Show in Finder</span> (afficher dans le Finder) une fois le fichier arrivé. Vous pouvez fermer l’onglet entre-temps, le téléchargement continue. Quitter NyX l’interrompt et supprime la partie déjà reçue.</p>
+
+<blockquote class="principle"><p>Si son nom y est déjà pris, il reçoit un numéro, comme dans <code>report (2).pdf</code> ; rien n’est jamais écrasé.</p><footer>Documentation de NyX, <cite>Browser</cite></footer></blockquote>
+
+<p>NyX surveille également la façon dont les téléchargements commencent. Une page peut envoyer un fichier sans clic de votre part. Pour en envoyer un autre, il lui faut votre accord : une page ne peut donc pas remplir votre dossier toute seule.</p>
+
+<div class="example"><p class="example-title">À vous d’essayer : un manuel à côté de votre travail</p>
+<ol class="steps"><li>Cliquez dans un volet de terminal, puis sur la pastille <span class="ui">Web</span> de la barre de titre. Une page vide s’ouvre à droite.</li><li>Tapez <code>docs.rs/wgpu</code> et appuyez sur Retour.</li><li>Appuyez sur <kbd>⌘</kbd><kbd>F</kbd> et tapez un mot que vous cherchez.</li><li>Cliquez sur l’étoile. La prochaine fois, quelques lettres de l’adresse suffiront pour que cette page vous soit proposée.</li><li>Cliquez de nouveau sur <span class="ui">Web</span>. Le terminal occupe tout l’onglet, et le manuel attend derrière lui.</li></ol></div>
+
+<h2>Ce qu’une page ne peut pas faire seule</h2>
+<p>De nombreux sites chargent des publicités et des traceurs depuis d’autres ordinateurs, appelés hôtes. NyX connaît quelque 600 de ces hôtes et ne leur demande rien. Seules les requêtes sont bloquées : un espace vide peut rester à la place d’une publicité, et celles que le site sert lui-même s’affichent toujours. Si un site ne fonctionne pas, cliquez sur le bouclier. La page se recharge sans blocage, et NyX s’en souvient pour ce site.</p>
+<p>Quand une page veut utiliser votre caméra, votre microphone ou votre position, elle doit attendre. Une question apparaît par-dessus la page, et vous avez le choix entre trois réponses. macOS pose aussi la question, la première fois que NyX lui-même utilise l’un d’eux.</p>
+
+<div class="cards">
+<div class="card red"><p class="card-title">Don’t allow (refuser)</p><p>L’accès est refusé, et la page ne peut plus le demander avant de passer à une autre. Rien n’est enregistré.</p></div>
+<div class="card amber"><p class="card-title">Allow once (une fois)</p><p>Cette demande est acceptée, et elle seule. La suivante vous sera de nouveau soumise.</p></div>
+<div class="card mint"><p class="card-title">Always allow this site (toujours)</p><p>NyX s’en souvient, pour ce site et pour ce qu’il a demandé, même après un redémarrage.</p></div>
+</div>
+
+<aside class="privacy"><p class="callout-title">Confidentialité</p><p>La réponse « toujours » vaut aussi pour un agent qui ouvrirait plus tard le même site. Un onglet privé demande à chaque fois et ne propose pas « toujours ». Une page qui demande à vous envoyer des notifications est refusée sans question.</p></aside>
+
+<h2>Afficher une page dans Chrome</h2>
+<p>Certains sites exigent Google Chrome. Si Chrome, Chromium ou Edge est installé sur votre Mac, NyX peut s’en servir pour dessiner une page. Cliquez sur le nom <span class="ui">WebKit</span> dans la barre d’adresse et choisissez-y l’autre moteur. NyX démarre son propre Chrome, sans fenêtre, et en affiche l’image dans le volet. L’adresse est rechargée depuis le début : ce que vous aviez tapé dans la page est donc perdu.</p>
+<p>Ce Chrome a son propre profil. Il ne connaît aucune des connexions de vos pages WebKit, ni aucune de celles du Chrome que vous utilisez tous les jours. Il lui manque aussi certaines choses : pas d’impression ni d’onglet privé, fermer une page interrompt ses téléchargements, et après un redémarrage une page revient sans son historique. Avant de vous connecter à quoi que ce soit, lisez la partie consacrée à Chrome au <a class="xref" href="#ch10">chapitre 10</a>. Les agents y agissent sans qu’aucune question vous soit posée, et ses cookies ne sont pas chiffrés avec votre trousseau.</p>
+
+<aside class="note"><p class="callout-title">Bon à savoir</p><p>NyX n’enregistre pas les mots de passe et n’en remplit aucun à votre place. Quand vous fermez une page, rien ne vous est demandé au sujet du texte que vous y aviez tapé.</p></aside>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

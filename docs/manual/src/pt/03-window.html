@@ -1,0 +1,76 @@
+<section class="chapter">
+<h1>A janela, as abas e os painéis</h1>
+<p class="lede">As abas separam trabalhos diferentes, e os painéis colocam lado a lado as partes de um mesmo trabalho. Este capítulo explica como o NyX os organiza, para onde vai o que você digita e por que tudo continua lá amanhã.</p>
+
+<div class="glance"><p class="glance-title">Neste capítulo</p>
+<ul><li>Três grupos de abas</li><li>Como dividir uma aba, e o que é o painel em foco</li><li>O que volta quando você reabre o NyX</li><li>Como o NyX evita que você feche algo por engano</li><li>O fundo de vidro</li></ul></div>
+
+<h2>Três grupos de abas</h2>
+<p>Na maioria dos programas, as abas ficam na ordem em que você as abriu, e logo terminais, arquivos e páginas da web se misturam. O NyX as organiza para você. A barra de título tem três grupos, cada um em uma moldura própria chamada <span class="term">bandeja</span>, e uma aba nova sempre vai para o fim do grupo a que pertence.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-chip"><span class="dot amber"></span>api</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip"><span class="dim">TS</span> cart.ts</span><span class="mock-chip"><span class="dim">MD</span> README.md</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip">Shop, checkout</span><span class="dim">+</span><span class="mock-grow"></span></div>
+<div class="mock-body" style="min-height:18mm"><div class="mock-pane"><span class="lbl">Sessões</span><span class="dim">Terminais. O + abre um novo.</span></div>
+<div class="mock-pane"><span class="lbl">Arquivos</span><span class="dim">Arquivos abertos no editor. O + abre o localizador.</span></div>
+<div class="mock-pane"><span class="lbl">Páginas da web</span><span class="dim">Páginas em uma aba própria. O + abre uma página vazia.</span></div></div>
+</div><figcaption>Um desenho da barra de título. O ponto verde-menta indica que o último comando da aba deu certo; o laranja, que ele falhou.</figcaption></figure>
+
+<p>Uma aba de terminal se chama <span class="term">sessão</span>. O ponto dela é verde-menta e fica laranja quando o último comando falhou, de modo que, mesmo em outra aba, você percebe que os testes não passaram. Para isso, o seu shell precisa marcar os comandos, como explica o <a class="xref" href="#ch04">Capítulo 4</a>. Uma aba de arquivo mostra o tipo do arquivo e um ponto cinza enquanto houver alterações não salvas. As bandejas de arquivos e de páginas da web só aparecem quando há algo nelas.</p>
+<p>Quando a janela fica estreita demais para todas as abas, os grupos que você não está usando se recolhem em um pequeno chip com um símbolo, um número e um nome. Nada é fechado: um clique no chip leva você de volta à última aba usada naquele grupo.</p>
+
+<h3>Nomes que acompanham o seu trabalho</h3>
+<p>Você não precisa dar nome às abas. Uma sessão recebe o nome da pasta em que está e acompanha você quando muda para outra. Uma aba de arquivo tem o nome do arquivo, e uma página da web, o título dela. Enquanto um programa como o vim ou uma conexão ssh define um título, a aba mostra esse título no lugar do nome.</p>
+<p>Se você mantém vários terminais na mesma pasta, um nome escolhido por você ajuda. Clique duas vezes na aba, digite um nome como <code>server</code> e pressione <kbd>↩</kbd>. O nome permanece, mesmo depois de reiniciar o NyX, até que você esvazie o campo.</p>
+
+<h2>Os painéis e o painel em foco</h2>
+<p>Uma aba começa com um só painel, que a ocupa por inteiro. Pressione <kbd>⌘</kbd><kbd>D</kbd>, ou clique no botão com o quadrado dividido na barra de título, e ela se divide em duas partes, lado a lado. Com <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd>, o novo painel fica embaixo. Cada metade pode ser dividida outra vez, quantas vezes você quiser, e você pode arrastar a linha entre dois painéis. Um painel novo, assim como uma aba nova, começa na pasta do painel de onde você veio.</p>
+<p>Vários painéis podem estar visíveis, mas o teclado só serve a um deles. Este guia o chama de <em>painel em foco</em>. Basta clicar em um painel para colocá-lo em foco. O NyX mostra de duas maneiras qual é: os outros painéis ficam esmaecidos, e o cursor deles é um contorno em vez de um bloco cheio.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-grow"></span><span class="mock-chip">Files</span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Em foco</span><span class="prompt">❯</span> git status<br><span class="dim">On branch checkout</span></div>
+<div class="mock-col"><div class="mock-pane"><span class="lbl">Continua sozinho</span><span class="dim">npm run dev<br>Ready on port 3000</span></div>
+<div class="mock-pane"><span class="lbl">Continua sozinho</span><span class="dim">npm test -- --watch<br>12 passed</span></div></div></div>
+<div class="mock-status"><span>checkout</span><span class="dim">3 panes</span><span class="mock-grow"></span></div>
+</div><figcaption>Uma tarefa em três painéis. A moldura em volta do painel da esquerda foi acrescentada aqui para destacá-lo; no NyX, os painéis da direita estariam esmaecidos.</figcaption></figure>
+
+<p>Esse painel decide mais do que o destino das letras. A barra de status se refere a ele. O localizador de arquivos procura na pasta dele, a barra lateral mostra o projeto dele, e o painel Git, o repositório dele. Se algum desses mostrar um projeto que você não esperava, verifique primeiro qual painel está em foco.</p>
+<p>Divisões e abas respondem a perguntas diferentes. Divida uma aba quando quiser ver duas coisas ao mesmo tempo, como um servidor e as requisições que você envia a ele. Abra uma nova aba quando for se dedicar a outro assunto.</p>
+
+<h2>O que volta quando você reabre o NyX</h2>
+<p>O NyX se lembra de como você o deixou. Pouco depois de cada mudança, e mais uma vez quando você encerra o aplicativo, ele registra quais janelas estão abertas, onde estão e o que há nelas. Na próxima vez que você o abrir, tudo estará no lugar outra vez. Isso já vem ativado, e uma linha nas configurações o desativa.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Volta como estava</p><p>Janelas com tamanho e posição, abas com os seus nomes, e as divisões.</p><p>Arquivos no editor do NyX, na linha em que você estava. Pré-visualizações e páginas da web, no ponto até onde você tinha rolado.</p></div>
+<div class="card amber"><p class="card-title">Começa do zero</p><p>Cada terminal recebe um novo shell, na pasta em que o anterior estava.</p><p>Se a pasta não existe mais, ele abre na sua pasta pessoal.</p></div>
+<div class="card grey"><p class="card-title">Não volta</p><p>Programas que estavam em execução.</p><p>Páginas da web privadas, que não deixam nada para trás.</p></div>
+</div>
+
+<p>Há uma maneira de começar com a mesa limpa: feche você mesmo todas as janelas. O NyX entende isso como o fim da sessão, e na próxima vez abre uma única janela nova. O registro fica na sua pasta Biblioteca, em um arquivo que só a sua conta de usuário pode ler.</p>
+
+<h2>Fechar sem perder trabalho</h2>
+<p>O fechamento vai do menor para o maior. <kbd>⌘</kbd><kbd>W</kbd> fecha o painel em foco. Se era o único, a aba vai junto e, com a última aba, a janela. <kbd>⌘</kbd><kbd>Q</kbd> encerra o NyX. Um shell parado no prompt não tem nada a perder e se fecha na hora. Em todos os outros casos, o NyX pergunta antes.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Você encerra</b>Ou fecha um painel, uma aba ou uma janela.</li>
+<li><span class="step">2</span><b>Programas</b>Se houver um em execução, o NyX diz qual é e pergunta.</li>
+<li><span class="step">3</span><b>Arquivos não salvos</b>Cada editor vem para a frente e pergunta o que fazer.</li>
+<li><span class="step">4</span><b>O NyX se fecha</b>Só quando todas as perguntas têm resposta.</li>
+</ol></div>
+<figcaption>O que acontece entre a sua vontade de sair e o fim. Cancele em qualquer passo, e tudo continua aberto.</figcaption></figure>
+
+<p>A pergunta diz o que está em jogo, por exemplo “claude is running in this pane.” (o claude está em execução neste painel). Quando há vários programas, ela informa quantos são e cita os primeiros. Um editor com alterações não salvas permite salvá-las, descartá-las ou cancelar, e um único cancelamento suspende todo o fechamento.</p>
+
+<h2>O fundo de vidro</h2>
+<p>A janela deixa transparecer um pouco da mesa do Mac, suavizada para não atrapalhar o texto. A medida é questão de gosto, por isso você a ajusta a olho. Pressione <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd>, ou clique no círculo meio cheio na barra de título, e dois controles deslizantes aparecem sobre a janela.</p>
+
+<figure class="shot"><img src="screenshots/glass.png" alt=""><figcaption>Os controles do vidro, abertos sobre um painel. Cada movimento de um controle aparece na hora, e você pode avaliar o resultado atrás do seu próprio texto.</figcaption></figure>
+
+<p><span class="ui">Fill</span> (preenchimento) define quão sólido é o fundo: na extremidade direita, nada transparece. <span class="ui">Blur</span> (desfoque) define quanto a imagem de trás é suavizada. As mudanças valem na hora para todas as janelas, e o NyX as grava no arquivo de configuração para você. A marca discreta do NyX no meio da janela também faz parte do fundo. O botão com um N na barra de título a esconde e a traz de volta.</p>
+
+<blockquote><p>Não é preciso saber isto de cor.</p><footer>Documentação do NyX, <cite>Shortcuts</cite></footer></blockquote>
+<p>Essa frase abre a lista de todas as teclas. Novas abas, divisões, nomes, controles do vidro: tudo está no menu, na extremidade direita da barra de título, com as teclas ao lado.</p>
+
+<p class="sources"><b>Fontes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

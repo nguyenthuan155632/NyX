@@ -1,0 +1,74 @@
+<section class="chapter">
+<h1>Browser Swarm</h1>
+<p class="lede">Ein Agent kann mehrere Webseiten gleichzeitig testen. Dieses Kapitel erklärt, wie NyX die Seiten auseinanderhält, sie sich abwechseln lässt und Ihnen zeigt, was jede gerade tut.</p>
+
+<div class="glance"><p class="glance-title">In diesem Kapitel</p>
+<ul><li>Läufe, Sitzungen und Helfer</li><li>Warum zwei Seiten als zwei Personen angemeldet sein können</li><li>Abwechseln, zusehen und eingreifen</li><li>Was von einem Lauf bleibt, was er spart und was er kostet</li></ul></div>
+
+<h2>Eine Seite für jeden Test</h2>
+<p>In <a class="xref" href="#ch10">Kapitel 10</a> steuert ein Agent eine Seite. Für eine Aufgabe genügt das. Wenn er aber das Anmelden, das Suchen und das Bezahlen testen soll, muss er eines nach dem anderen erledigen. Mit einem Swarm (Schwarm) kann er alles nebeneinander erledigen lassen.</p>
+<p>Die Arbeit ist so aufgeteilt: Ihr Agent macht den Plan. Er startet einen <span class="term">Lauf</span>, der einen Namen und einen eigenen Tab hat, und legt für jeden Test eine <span class="term">Sitzung</span> an. Eine Sitzung ist eine Aufgabe mit einer Seite. Dann startet der Agent <span class="term">Helfer</span>, eigene Agenten, die auch Subagenten heißen, und gibt jedem eine Sitzung. Kein Helfer kann in der Seite eines anderen klicken, denn jeder kennt nur den geheimen Namen seiner eigenen Sitzung.</p>
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Plan</b>Der Agent sagt, was zu testen ist und was am Ende stimmen muss.</li>
+<li><span class="step">2</span><b>Sitzungen</b>Jeder Test erhält eine Sitzung und jede Sitzung einen Helfer.</li>
+<li><span class="step">3</span><b>Tests</b>Die Helfer steuern ihre Seiten, einige zugleich, andere danach.</li>
+<li><span class="step">4</span><b>Ergebnisse</b>NyX hält fest, was erwartet und was gefunden wurde.</li>
+</ol></div>
+<figcaption>Der Weg eines Laufs. Plan und Helfer sind Sache des Agenten: NyX startet keine Helfer. NyX gibt jeder Sitzung ihre Seite, hält zurück, was auf einmal zu viel wäre, und bewahrt auf, was gemeldet wird.</figcaption></figure>
+
+<p>Nichts davon tippen Sie selbst. Bitten Sie Ihren Agenten, mehrere Dinge parallel zu testen; wie das geht, lernt er aus dem Skill in <a class="xref" href="#ch10">Kapitel 10</a>. Die Seiten öffnen sich hinter dem Tab, in dem Sie sind, und Ihre Tastatur bleibt, wo sie ist.</p>
+
+<h2>Anmeldungen, die sich nicht vermischen</h2>
+<p>Zwei Tabs eines gewöhnlichen Browsers teilen sich ihre Cookies, also sind beide als dieselbe Person angemeldet. Sitzungen teilen nichts. Jede ist anfangs nirgends angemeldet und hat keine Ihrer Anmeldungen, und wo sie sich anmeldet, sieht keine andere Seite. Das alles liegt im Arbeitsspeicher, nie auf der Festplatte, und ist fort, wenn sich die Sitzung schließt.</p>
+<p>NyX trennt, was im Browser liegt. Was eine Website auf ihrem Server hat, kann es nicht trennen. Zwei Sitzungen, die als derselbe Benutzer angemeldet sind, haben dort einen gemeinsamen Warenkorb, und ein Test, der eine Bestellung löscht, löscht sie für beide. Jeder Test, der etwas ändert, braucht deshalb ein eigenes Konto.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Jede Sitzung für sich</p><p>Ihre Seite, ihre Cookies und Anmeldungen und alles, was eine Website im Browser speichert.</p></div>
+<div class="card violet"><p class="card-title">Geteilt, wenn der Plan es sagt</p><p>Eine Anmeldung für die Sitzungen eines Laufs, die darum bitten. Sie gilt, bis sich der Lauf schließt.</p></div>
+<div class="card amber"><p class="card-title">Für alle gleich</p><p>Was auf dem Server der Website liegt: Konten, Warenkörbe, Bestellungen und Einstellungen.</p></div>
+</div>
+
+<figure class="shot"><img src="screenshots/swarm-inspect.png" alt=""><figcaption>Zwei Sitzungen eines Laufs nebeneinander im Tab des Laufs. Achten Sie auf die obere rechte Ecke jeder Seite: Im selben Shop ist links Ada angemeldet und rechts Grace.</figcaption></figure>
+
+<h2>Der Reihe nach</h2>
+<p>In einem Lauf arbeiten vier Seiten gleichzeitig, sofern der Agent keine andere Zahl verlangt, und höchstens acht. Acht ist auch die Grenze für alle Läufe von NyX zusammen. Die übrigen Sitzungen warten in der Schlange. Wird eine Seite frei, kommt die an die Reihe, die zuerst gefragt hat. Ein Test kann auch auf einen anderen warten: „Bezahlen“ beginnt, sobald „Anmelden“ bestanden ist. Schlägt „Anmelden“ fehl, wird „Bezahlen“ nicht versucht und als blockiert gekennzeichnet.</p>
+<p>Wie auch immer eine Aufgabe endet, ihr Platz wird sofort frei. Jede Aufgabe hat außerdem ein Zeitlimit, zehn Minuten, wenn nichts anderes gesagt wurde. Ein Helfer, der festhängt, kann einen Platz also nicht für immer belegen.</p>
+<p>Hinter Ihrem Tab arbeiten die Seiten so, als sähen Sie sie. In WebKit bleiben die Fragen aus <a class="xref" href="#ch10">Kapitel 10</a>: Ein Formular oder ein Passwort auf einer der Seiten wartet auf Ihre Antwort, und die anderen machen so lange weiter. Sitzungen laufen in WebKit, sofern nicht Chrome verlangt wurde. In Chrome wird nichts gefragt.</p>
+
+<h2>Zusehen und eingreifen</h2>
+<p>Solange ein Lauf geöffnet ist, zeigt die Titelleiste einen Chip <span class="ui">Swarm</span>. Er zählt die Helfer nach Farben: <span class="dot amber"></span>Orange wartet auf Sie, <span class="dot mint"></span>Mintgrün läuft, <span class="dot"></span>Grau wartet, bis es an der Reihe ist, <span class="dot red"></span>Rot ist fehlgeschlagen. Klicken Sie darauf, um die Liste zu öffnen. Von selbst öffnet sie sich nie.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/swarm.png" alt="">
+<span class="pin" style="left:85.7%;top:9.5%">1</span><span class="pin" style="left:48%;top:9.5%">2</span><span class="pin" style="left:69%;top:22.2%">3</span><span class="pin" style="left:69%;top:36.3%">4</span><span class="pin" style="left:87.5%;top:43.2%">5</span></div>
+<ol class="legend"><li><b>Der Chip „Swarm“.</b> Zwei laufen, zwei warten. Ist wenig Platz, steht ein kleiner Roboter anstelle des Namens.</li><li><b>Der Tab des Laufs.</b> Er sagt, wer steuert oder Sie braucht.</li><li><b>Die gewählte Zeile.</b> Was der Helfer zuletzt gemeldet hat, seine Engine, seine Prüfungen und seine Zeit.</li><li><b>Eine wartende Aufgabe.</b> Sie hat noch keine Seite, und die Zeile sagt, warum.</li><li><b>Die Schaltflächen.</b> Sie wirken auf die gewählte Zeile oder auf ihren Lauf.</li></ol>
+<figcaption>Die Liste der Browser-Worker über einem Terminal. Vier Tests eines Laufs, immer zwei zugleich.</figcaption></figure>
+
+<p><span class="ui">Inspect</span> (Ansehen) zeigt die Seite der gewählten Zeile. Sie ist live, und ihr Helfer macht weiter, während Sie zusehen. <span class="ui">Take over</span> gibt Ihnen diese Seite und keine andere. Ihr Helfer erfährt, dass er warten soll, und <span class="ui">Hand back</span> lässt ihn weitermachen. <span class="ui">Pause queue</span> (Warteschlange anhalten) lässt die arbeitenden Seiten fertig werden und startet keine neuen. Das ist nützlich, während Sie einen Server neu starten.</p>
+<p><span class="ui">Cancel task</span> (Aufgabe abbrechen) beendet einen Test. <span class="ui">Stop run</span> (Lauf stoppen) beendet alle: Jede Seite des Laufs schließt sich, und ihre Anmeldungen verschwinden mit ihr. Solange noch Aufgaben laufen, werden Sie zuerst gefragt. Eine Seite, die Sie übernommen haben, bleibt und gehört Ihnen.</p>
+
+<aside class="important"><p class="callout-title">Was sich nicht rückgängig machen lässt</p><p>Weder Sie noch der Agent können einen Klick oder eine Bestellung zurücknehmen, die die Seite erreicht hat. Wurde ein Test mitten in einem solchen Schritt abgebrochen, sagt sein Ergebnis, welcher es war und ob er schon abgeschickt war.</p></aside>
+
+<blockquote class="principle"><p>NyX sendet nie von sich aus einen Befehl ein zweites Mal.</p><footer>NyX-Dokumentation, <cite>Browser Swarm</cite></footer></blockquote>
+
+<h2>Was von einem Lauf bleibt</h2>
+<p>Ein Helfer entscheidet nicht allein, dass sein Test gelungen ist. Jeder Test erhält am Anfang die Bedingungen, die am Ende erfüllt sein müssen. Zu jeder davon meldet der Helfer, was erwartet wurde und was er gefunden hat. Bestanden ist ein Test erst, wenn jede Bedingung gemeldet wurde und erfüllt ist. Fehlt eine, ist der Test unvollständig, und das zählt nie als bestanden. Die Seite eines bestandenen Tests schließt sich sofort. Die Seiten fehlgeschlagener Tests, die letzten vier eines Laufs, bleiben zum Ansehen geöffnet, bis sich der Lauf schließt.</p>
+<p>Die Ergebnisse lassen sich auch dann noch lesen, wenn die Seiten fort sind, und zwar im selben Terminal und bis NyX beendet wird. Der Agent kann sie auch in eine Datei sichern. Werte, die ein Test als Passwort oder Token erhalten hat, sind darin verborgen. Bilder, die ein Helfer aufgenommen hat, liegen in einem Ordner, den nur Sie lesen können, und werden nach einer Woche entfernt.</p>
+<p>Mit einem Fehler muss es nicht zu Ende sein. Ihr Agent kann die Ergebnisse an das Git-Panel übergeben, wo jede fehlgeschlagene Prüfung zu einem <span class="term">Befund</span> wird: was erwartet und was gefunden wurde, die Schritte und später die Codezeilen, aus denen der Fehler stammen könnte. Nach einer Korrektur läuft derselbe Test mit dem neuen Build noch einmal. Erst wenn er dort besteht, gilt der Befund als verifiziert. <a class="xref" href="#ch08">Kapitel 8</a> erklärt Befunde und was aus ihnen wird.</p>
+
+<h2>Was ein Swarm spart und was er kostet</h2>
+<p>NyX wurde mit sechzehn kleinen Tests eines Shops auf demselben Mac gemessen, durchgespielt von Skripten und ohne Modell, auf einem Apple M4 Pro. Der Shop wartete vor jeder Antwort 300 ms.</p>
+
+<table><thead><tr><th>Seiten zugleich</th><th>WebKit, Zeit</th><th>WebKit, Speicher</th><th>Chrome, Zeit</th><th>Chrome, Speicher</th></tr></thead><tbody>
+<tr><td>1</td><td>41,6 s</td><td>482 MB</td><td>41,3 s</td><td>1.313 MB</td></tr>
+<tr><td>4</td><td>11,3 s</td><td>633 MB</td><td>12,3 s</td><td>1.812 MB</td></tr>
+<tr><td>8</td><td>7,7 s</td><td>819 MB</td><td>8,9 s</td><td>2.405 MB</td></tr>
+</tbody></table>
+
+<p>Alle Läufe kamen zum selben Ergebnis, unabhängig davon, wie viele Seiten zugleich arbeiteten. In WebKit setzen die Tests die Grenze: Der längste allein braucht 4,5 der 7,7 Sekunden. Chrome begrenzt sich selbst, weil ein einziger Prozess die Fenster, die Tastatur und die Maus aller seiner Seiten verwaltet. Acht zugleich sind schneller als vier, aber der Gewinn ist kleiner, und sie brauchen mehr Speicher. Deshalb ist vier die übliche Zahl.</p>
+<p>Mit echten Helfern entfällt die meiste Zeit auf das Modell, das liest und entscheidet. Für acht dieser Tests brauchte Claude Code 319 Sekunden mit einem Helfer nach dem anderen und 97 Sekunden mit vieren. Das war je ein Durchgang, und im zweiten waren die Helfer auch für sich genommen schneller. Hätten sie in beiden gleich lange gebraucht, wäre es etwa doppelt so schnell. Die Kosten waren mit 0,39&nbsp;$ und 0,37&nbsp;$ fast gleich.</p>
+
+<p>Ist der Server, den Sie testen, langsam oder bearbeitet er immer nur eine Anfrage, sagen Sie Ihrem Agenten, dass er nur einen oder zwei Tests zugleich laufen lassen soll.</p>
+
+<p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm-benchmark.md"><code>docs/browser-swarm-benchmark.md</code></a></p>
+</section>

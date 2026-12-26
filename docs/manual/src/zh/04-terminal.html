@@ -1,0 +1,67 @@
+<section class="chapter">
+<h1>在终端中工作</h1>
+<p class="lede">终端就像一张很长的纸，新的内容总是写在最下面。本章介绍 NyX 如何帮你在这张纸上往回查找、再次使用上面的内容，以及在提示符处写较长的文字。</p>
+
+<div class="glance"><p class="glance-title">本章内容</p>
+<ul><li>回看和搜索已经输出的内容</li><li>在提示符之间跳转</li><li>可以点按的链接和文件名</li><li>随时可以再次使用的历史命令</li><li>用任何语言给智能体写请求</li></ul></div>
+
+<h2>回看</h2>
+<p>终端写满之后，旧的行会向上移出视野，但并没有消失。NyX 为每个终端保留最近的 10,000 行，这部分称为<span class="term">回滚缓冲区</span>。和浏览文档一样，用触控板或鼠标滚轮就能在其中移动。你可以在设置中让它多保留或少保留一些。</p>
+<p>要看最近的一两页，滚动就够了。要在一万行中找一个词，请按 <kbd>⌘</kbd><kbd>F</kbd>，窗格右上角会出现一个小输入框。你一边输入，NyX 一边标出屏幕上和回滚缓冲区中所有匹配的地方，其中较亮的一处是当前匹配项。搜索从最新的一行开始向上进行，因为在终端里，你要找的内容通常刚刚出现过。搜索不区分大小写；即使长行被折成两行，跨行的词也能找到。</p>
+
+<h3>在提示符之间跳转</h3>
+<p>很多时候你要找的不是某个词，而是某个位置：上一条命令的输出从哪里开始？如果你的 shell 会标记提示符，NyX 就能带你过去。<kbd>⌘</kbd><kbd>↑</kbd> 把上一个提示符移到窗格顶部，<kbd>⌘</kbd><kbd>↓</kbd> 则移到下一个。四百行的测试输出，一步就能越过。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane"><span class="prompt">❯</span> git pull<br><span class="dim">Updating 3f1c2ab..9d07e14<br>14 files changed</span><br><br><span class="prompt">❯</span> npm test<br><span class="dim">… 400 行输出 …<br>12 passed, 1 failed</span><br><br><span class="prompt">❯</span></div>
+<div class="mock-pane"><span class="lbl">向上两步</span><span class="dim">git pull 命令，以及它带来的改动</span><br><br><br><span class="lbl">向上一步</span><span class="dim">测试开始的地方，位于窗格顶部</span><br><br><br><span class="lbl">你在这里</span></div></div>
+</div><figcaption>每个提示符都是一枚书签。无论中间的输出有多长，都可以一步越过。</figcaption></figure>
+
+<p>这些标记是不可见的信号，由 shell 在显示提示符、命令开始和命令结束时发出。有些 shell 本来就会发送；对于 zsh，运行一次 <code>nyx setup zsh</code> 即可一劳永逸。这很值得：同样的标记还让状态栏知道上一条命令的结果和用时，也让你在点按旧输出中的文件名时，NyX 能找到正确的文件。</p>
+
+<h2>链接和文件名</h2>
+<p>程序输出的内容中，有两种是你会想打开的：网址和文件名。按住 <kbd>⌘</kbd>，把指针移到文字上，可以打开的内容会出现下划线，点按即可打开。不按 <kbd>⌘</kbd> 时一切照旧，你可以像往常一样用鼠标选择文字。</p>
+
+<div class="cards">
+<div class="card violet"><p class="card-title">网址或邮件地址</p><p>在你的浏览器或邮件应用中打开。也可以在设置中改为用 NyX 打开网页链接。</p></div>
+<div class="card mint"><p class="card-title">文件</p><p>在 NyX 编辑器的新标签页中打开；如果文字中带有行号和列号，就直接定位到那里。</p></div>
+<div class="card amber"><p class="card-title">文件夹</p><p>打开一个新标签页，其中的 shell 已经位于该文件夹。</p></div>
+</div>
+
+<p>两者之中，文件名更有用。编译器报错、在代码中搜索、列出改动时，都会输出文件名，后面往往还跟着行号。在下面这条消息中，点按带下划线的部分，就会打开该文件的第 83 行，光标停在第 12 列。</p>
+<pre>$ cargo build
+error[E0425]: cannot find value `nam` in this scope
+  --> <span class="o"><u>src/tabs.rs:83:12</u></span></pre>
+<p>NyX 不会猜测。只有当这个名称的文件或文件夹确实存在时，它才会加上下划线。它以命令运行时所在的文件夹为起点，所以即使你后来转到了别的文件夹，点按仍能找到正确的文件，前提是你的 shell 会发送上文所说的标记。如果文件已经在某个标签页中打开，NyX 会带你去那个标签页，不会重复打开。</p>
+
+<aside class="note"><p class="callout-title">注意</p><p>当你连接到另一台计算机时，例如使用 <code>ssh</code>，或者在容器中工作时，文件名不会成为链接。那些文件不在你的 Mac 上，而这里同名的文件并不是你要的那个。网址仍然可以打开。</p></aside>
+
+<h2>历史命令</h2>
+<p>shell 会记下你运行过的命令，但一次只显示一条。NyX 则把它们显示成一个列表。按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>H</kbd>，或点按标题栏中的 <span class="ui">History</span>，历史命令就会浮现在窗格之上，最新的排在最前面。运行过二十次的命令只出现一次，位置以最近一次运行为准。</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/history.png" alt="">
+<span class="pin" style="left:62%;top:27%">1</span><span class="pin" style="left:57%;top:35.8%">2</span><span class="pin" style="left:76.5%;top:42.7%">3</span><span class="pin" style="left:60%;top:77.3%">4</span></div>
+<ol class="legend">
+<li><b>搜索。</b>输入命令中的几个部分，顺序不限。</li>
+<li><b>选中的命令。</b>按回车键把它放到提示符处。点按任意一行也有同样效果。</li>
+<li><b>时间。</b>命令是多久以前运行的，前提是你的 shell 会记录时间。</li>
+<li><b>来源。</b>列表读取自哪个历史文件，以及其中有多少条命令。</li>
+</ol>
+<figcaption>浮现在终端之上的命令历史。选定之后列表随即关闭，终端保持你离开时的样子。</figcaption></figure>
+
+<p>要缩小范围，输入你记得的部分即可。比如想找一条把文件夹复制到服务器的命令，输入 <code>server rsync</code> 就够了：每个词都要在命令中出现，但顺序无所谓。接下来是关键的一点：NyX 把命令放到你的提示符处，然后就停在那里。</p>
+
+<blockquote class="principle"><p>按回车键会把选中的命令放到焦点窗格的提示符处，但不会运行它，你可以修改，再自己按回车键。</p><footer>NyX 文档，<cite>Command history</cite></footer></blockquote>
+
+<p>每次打开列表时，NyX 都会读取 zsh、bash 或 fish 的历史文件，自己并不另存一份。如果一分钟前的命令不在其中，说明你的 shell 还没有把它写入文件。有些 shell 只在退出时才写入，可以在它们的设置中更改。</p>
+
+<h2>在提示符处书写</h2>
+<p>在一行中移动光标的按键，与 Mac 上所有文本框相同：按住 <kbd>⌥</kbd> 时，方向键按词移动；按住 <kbd>⌘</kbd> 时，移到行首或行尾。你不必为终端另学一套。</p>
+<p>shell 每次接收一行，按 <kbd>↩</kbd> 就会发送。但对编程智能体，你往往想多写一些：几句话、一个列表、一个例子。在 Claude Code 和类似的工具中，按 <kbd>⇧</kbd><kbd>↩</kbd> 会换行，而不会发送已经写好的内容。在普通的 shell 中，这组按键的作用与回车键相同。</p>
+<p>你可以用自己的语言书写。输入法，也就是 macOS 中把多次按键组合成中文、日文、越南文等文字的工具，在终端里可以使用，在 NyX 的搜索框里也可以使用。这些文字会占据应有的宽度，表情符号以彩色显示。如果你更愿意说而不是打字，请看<a class="xref" href="#ch13">第 13 章</a>。</p>
+
+<h3>行间的图片</h3>
+<p>有些程序可以把图片画进终端，例如图表或照片的缩略图。NyX 会把它显示在文字之间的相应位置，并随周围的行一起滚动。你不需要开启任何选项。程序须使用两种常见的图片传送方式之一，它们以率先采用的终端 kitty 和 iTerm2 命名。如果只是想看 Mac 上的图片文件，则不需要这样的程序：NyX 自己就能打开，详见<a class="xref" href="#ch06">第 6 章</a>。</p>
+
+<p class="sources"><b>资料来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/history.md"><code>docs/history.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

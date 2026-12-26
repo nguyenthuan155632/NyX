@@ -1,0 +1,90 @@
+<section class="chapter">
+<h1>Datenschutz und Sicherheit</h1>
+<p class="lede">Ein großer Teil Ihrer Arbeit läuft durch ein Terminal: Ihr Code, Ihre Befehle, hin und wieder ein Passwort. Dieses Kapitel fasst zusammen, was NyX auf Ihrem Mac aufbewahrt, was ihn wann verlässt und was NyX nie tut, ohne Sie zu fragen.</p>
+
+<div class="glance"><p class="glance-title">In diesem Kapitel</p>
+<ul><li>Was bleibt und was wohin geht</li><li>Was NyX fragt, bevor etwas geschieht</li><li>Warum eine Chrome-Seite anders ist</li><li>Was eine Vorschau laden darf und was Pilot teilt</li></ul></div>
+
+<h2>Was auf Ihrem Mac bleibt</h2>
+<p>Das meiste an NyX funktioniert ohne Netzwerk. Das Terminal, die Dateisuche, der Editor, Vorschauen, der Befehlsverlauf und die Ansicht Ihrer Dateien, Commits und Branches im Git-Panel lesen nur, was auf Ihrer Festplatte liegt.</p>
+<p>Was NyX sich merken muss, bewahrt es in seinem Datenordner auf, <code>~/Library/Application Support/Nyx</code>. Die gesicherte Sitzung, der Verlauf der Webseiten, Ihre Lesezeichen, die Liste der Downloads und das, was Sie jeder Website erlaubt haben, sind Dateien, die nur Ihr Benutzer öffnen kann. Das Git-Panel legt dort Kopien dessen ab, was es zuletzt von GitHub gelesen hat, damit eine Liste beim nächsten Mal sofort erscheint; eine Kopie, die älter als 30 Tage ist, wird entfernt.</p>
+<p>Manches wird überhaupt nicht aufgeschrieben. Was Ihre Coding-Agenten bei einem Review gefunden haben, bleibt im Arbeitsspeicher, bis NyX beendet wird, sofern Sie es nicht in eine Datei exportieren. Auch die Entwürfe, die Sie in Pilot schreiben, liegen nur im Arbeitsspeicher und sind fort, wenn Sie Pilot schließen. Die Dokumentation sagt über Reviews:</p>
+
+<blockquote class="principle"><p>Diese Reviews gehören Ihnen allein, auf diesem Mac.</p><footer>NyX-Dokumentation, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>Was Ihren Mac verlässt und wann</h2>
+<p>Einige Funktionen brauchen für ihre Arbeit den Computer eines anderen. Jede hat ihren eigenen Anlass, und außerhalb davon geht nichts dorthin.</p>
+
+<table><thead><tr><th>Was</th><th>Wohin es geht</th><th>Wann</th></tr></thead><tbody>
+<tr><td>Der Ton Ihres Mikrofons</td><td>An ElevenLabs, mit Ihrem eigenen API-Schlüssel</td><td>Solange die Spracheingabe eingeschaltet ist. Nicht der Entwurf in Pilot und nichts, worauf Sie gezeigt haben</td></tr>
+<tr><td>Pull Requests und was Sie dort schreiben</td><td>An GitHub, über das Programm <code>gh</code></td><td>Solange das Git-Panel zu sehen ist und wenn Sie darin handeln. Ein ausgeblendetes Panel fragt nichts ab</td></tr>
+<tr><td>Ihre Commits</td><td>An das Remote Ihres Repositorys</td><td>Wenn Sie pushen</td></tr>
+<tr><td>Die Adresse, die Sie öffnen, und was Sie auf der Seite tun</td><td>An diese Website</td><td>Während Sie oder ein Agent die Seite benutzen</td></tr>
+<tr><td>Wörter in der Adresszeile, die keine Adresse sind</td><td>An die Suchmaschine in Ihren Einstellungen, anfangs DuckDuckGo</td><td>Wenn Sie die Eingabetaste drücken</td></tr>
+<tr><td>Worauf Sie mit Pilot zeigen</td><td>In den Prompt des Agenten, den Sie gewählt haben</td><td>Wenn Sie es einfügen, nachdem Sie alles gesehen haben</td></tr>
+<tr><td>Anfragen an bekannte Werbe- und Tracking-Hosts</td><td>Nirgendwohin</td><td>NyX stellt sie nicht, es sei denn, Sie schalten das Schild aus</td></tr>
+</tbody></table>
+
+<p>Die Spracheingabe sendet alles, was das Mikrofon hört. NyX gibt dafür deshalb ein eng gefasstes Versprechen:</p>
+
+<blockquote class="principle"><p>Solange die Spracheingabe eingeschaltet ist, geht der Ton Ihres Mikrofons an ElevenLabs und nirgendwo sonst hin. Ist sie ausgeschaltet, hört NyX nicht zu.</p><footer>NyX-Dokumentation, <cite>Voice typing</cite></footer></blockquote>
+
+<p>Beim Start von NyX ist die Spracheingabe immer ausgeschaltet, und nach einer Minute ohne Worte schaltet sie sich selbst aus. NyX schreibt weder Ihren API-Schlüssel noch das, was Sie gesagt haben, in ein Protokoll oder eine Datei. Ein Befehl, den Sie gesprochen und dann ausgeführt haben, steht im Verlauf Ihrer Shell wie jeder andere Befehl.</p>
+<p>Für GitHub bewahrt NyX kein eigenes Passwort oder Token auf. Es fragt das GitHub-Programm <code>gh</code>, bei dem Sie sich selbst angemeldet haben. Bilder in einem Pull Request werden nicht geladen; Sie sehen ihre Beschreibung, und ein Klick öffnet sie.</p>
+
+<h2>Wonach NyX Sie zuerst fragt</h2>
+<p>NyX fragt vor einem Schritt, durch den Arbeit verloren ginge, und bevor ein Agent oder eine Seite etwas in Ihrem Namen tut. Die Frage sagt, was gleich geschehen wird: welches Programm noch läuft, zu welcher Adresse eine Seite gehen würde, was in jedem Feld eines Formulars steht.</p>
+
+<div class="cards">
+<div class="card grey"><p class="card-title">Wenn Sie schließen</p><p>Einen Bereich, einen Tab oder ein Fenster, in dem noch ein Programm läuft, oder NyX selbst. Die Frage nennt das Programm. Bei einer Datei mit ungesicherten Änderungen fragt der Editor, ob er sie sichern soll.</p></div>
+<div class="card violet"><p class="card-title">Wenn ein Agent handelt</p><p>Auf einer WebKit-Seite: eine andere Website öffnen, ein Formular absenden, in ein Passwortfeld tippen, eine Datei laden, der Seite eine Datei geben.</p></div>
+</div>
+<div class="cards">
+<div class="card amber"><p class="card-title">Wenn eine Seite etwas möchte</p><p>Ihre Kamera, Ihr Mikrofon, Ihren Standort oder einen weiteren Download, auf den Sie nicht geklickt haben. Die Bitte, Mitteilungen senden zu dürfen, wird immer abgelehnt.</p></div>
+<div class="card red"><p class="card-title">Wenn es schwer rückgängig zu machen ist</p><p>Im Git-Panel: ein Force-Push, das Löschen eines Branches, ein Merge, das Abschicken eines Reviews. In der Seitenleiste: eine Datei in den Papierkorb legen.</p></div>
+</div>
+
+<p>Die Fragen sind so gestaltet, dass keine Gewohnheit sie beantwortet. Im Git-Panel ist <span class="ui">Cancel</span> (Abbrechen) vorausgewählt, und die Eingabetaste allein mergt oder löscht nie etwas. Ist auf einer Webseite der Bereich zu klein, um alles zu zeigen, was ein Agent senden möchte, wird als einzige Antwort <span class="ui">Don’t allow</span> (Nicht erlauben) angeboten, bis Sie den Bereich vergrößern.</p>
+
+<h3>Was ein Agent ohne Frage tun darf</h3>
+<p>Es hilft, auch die andere Seite zu kennen. Beim Öffnen der ersten Website wird nicht gefragt, ebenso wenig bei einer Seite, die ein Server auf Ihrem eigenen Mac anzeigt. Auch das Lesen einer Seite löst nie eine Frage aus und ein Klick nur dann, wenn er etwas aus der Liste oben bewirkt. Das ist wegen einer zweiten Tatsache wichtig:</p>
+
+<blockquote><p>Eine Seite, die ein Agent öffnet, hat Ihre Anmeldungen.</p><footer>NyX-Dokumentation, <cite>Browser</cite></footer></blockquote>
+
+<p>Auf einer Website, bei der Sie angemeldet sind, handelt der Agent als Sie. Er kann dort lesen, was Sie lesen können. Möchten Sie das nicht, melden Sie sich von der Website ab, oder geben Sie Agenten mit <code>agent_profile = "separate"</code> in den Einstellungen eigene Anmeldungen. Die Seiten eines Browser Swarm haben weder das eine noch das andere: Jede Sitzung ist anfangs nirgends angemeldet, und wo sie sich anmeldet, ist fort, wenn sie sich schließt, es sei denn, Sitzungen eines Laufs wurden so angelegt, dass sie sich eine Anmeldung teilen.</p>
+<p>Auch die Prüfung eines Formulars hat eine Grenze. NyX sendet kein Formular ab, das sich geändert hat, während Sie gefragt wurden. Eine Seite kann aber im letzten Moment noch ändern, was sie sendet, und NyX sieht nicht, was das eigene Skript einer Seite im Hintergrund sendet. Am sichersten ist diese Regel: Lassen Sie Agenten auf Websites arbeiten, auf denen ein Fehler zu verschmerzen ist, und übernehmen Sie die Seite mit <kbd>⌘</kbd><kbd>.</kbd>, wenn etwas nicht richtig aussieht.</p>
+
+<h2>Chrome-Seiten und private Tabs</h2>
+<p>Alles, was oben über Agenten steht, gilt für Seiten, die WebKit darstellt, und WebKit verwendet NyX, sofern Sie nichts anderes wählen. Für eine Seite, die Chrome darstellt, gelten andere Regeln. Sie sollten sie kennen, bevor Sie sich dort anmelden.</p>
+
+<table><thead><tr><th></th><th>WebKit-Seite</th><th>Chrome-Seite</th></tr></thead><tbody>
+<tr><td>Ein Agent öffnet eine Website, sendet ein Formular ab, tippt ein Passwort, lädt oder übergibt eine Datei</td><td>Sie werden gefragt</td><td>Keine Frage; die Leiste über der Seite sagt es</td></tr>
+<tr><td>Kamera, Mikrofon, Standort</td><td>Sie werden gefragt</td><td>Immer verweigert, auch Ihnen</td></tr>
+<tr><td>Wessen Anmeldungen ein Agent hat</td><td>Ihre, oder eigene, wenn Sie das so einstellen</td><td>Die des Chrome-Profils von NyX, nie die Ihres Chrome</td></tr>
+<tr><td>Übernehmen und zurückgeben</td><td>Ja</td><td>Ja</td></tr>
+</tbody></table>
+
+<aside class="warning"><p class="callout-title">Warnung</p><p>Die Cookies von Chrome-Seiten sind nicht mit Ihrem Schlüsselbund verschlüsselt, und jedes Programm, das Sie ausführen, kann sie lesen. Die Dokumentation sagt es deutlich: „Melden Sie sich dort nicht mit wichtigen Konten an, etwa dem Ihrer E-Mail oder Ihrer Bank.“</p></aside>
+
+<p>Ein <span class="term">privater Tab</span> dient dem umgekehrten Zweck: einer Seite, die in NyX keine Spur hinterlässt. Der erste, den Sie öffnen, ist nirgends angemeldet. Ein privater Tab steht weder im Verlauf noch in der gesicherten Sitzung, und die Cookies sind fort, wenn sich der letzte schließt. Kein Agent öffnet einen. Eine Datei, die Sie dort laden, oder ein Lesezeichen, das Sie setzen, bleibt erhalten, weil Sie darum gebeten haben. Und privat ist er nur auf Ihrem Mac: „Ein privater Tab verbirgt nichts vor den Websites selbst oder vor Ihrem Netzwerk.“</p>
+
+<h2>Vorschauen und Pilot</h2>
+<p>Eine Datei, die Sie in der Vorschau ansehen, kann von einem Fremden stammen. Deshalb bleibt eine Vorschau vom Netzwerk getrennt. Sie liest nur Dateien im Ordner der Datei und darunter. Vorschauen von Markdown, CSV und Bildern führen keine Skripte aus. Eine HTML-Datei führt ihre eigenen aus, aber nur innerhalb der Seite: Sie kann keine Fenster öffnen, nichts herunterladen und nicht nach Ihrer Kamera fragen. Wenn Sie Ihren HTML-Dateien vertrauen und sie aus dem Netzwerk laden sollen, erlaubt das eine Einstellung.</p>
+
+<blockquote class="principle"><p>Aus dem Internet wird nichts geladen: kein Bild, keine Schrift, kein Skript, kein Zählpixel und kein WebSocket.</p><footer>NyX-Dokumentation, <cite>Preview</cite></footer></blockquote>
+
+<p>Pilot ist die Funktion, die einem Coding-Agenten etwas übergibt. Deshalb zeigt es Ihnen zuerst alles. Beim Zeigen wird nichts gesendet. Bevor etwas weitergegeben wird, legt NyX den ganzen Text über die Bereiche, genau so, wie der Agent ihn erhalten wird. Sie fügen ihn in den Prompt des Agenten ein, und dort drücken Sie selbst die Eingabetaste. Von da an gehört er dem Agenten, und der sendet ihn dorthin, wohin er Ihre Prompts sendet.</p>
+
+<aside class="privacy"><p class="callout-title">Datenschutz</p><p>Pilot teilt nie, was in einem Feld einer Webseite steht, kein Passwort und nicht den Inhalt einer privaten Seite. Dass eine Protokollzeile ein Geheimnis enthält, etwa ein Token, kann es nicht wissen. Achten Sie beim Lesen des Texts darauf und nehmen Sie es mit einem Klick auf den Chip des Ziels heraus.</p></aside>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Sie zeigen</b>Nichts wird gesendet. Der Entwurf liegt nur im Arbeitsspeicher.</li>
+<li><span class="step">2</span><b>Sie lesen alles</b>Der ganze Text ist zu sehen. Sie können ihn ändern oder zurückgehen.</li>
+<li><span class="step">3</span><b>Sie fügen ein</b>Er steht im Prompt des Agenten, ist aber noch nicht gesendet.</li>
+<li><span class="step">4</span><b>Sie drücken die Eingabetaste</b>Erst jetzt beginnt der Agent.</li>
+</ol></div>
+<figcaption>Vor dem letzten Schritt können Sie es sich jederzeit anders überlegen: Kehren Sie zum Entwurf zurück oder nehmen Sie den Text aus dem Prompt des Agenten.</figcaption></figure>
+
+<p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/preview.md"><code>docs/preview.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/sidebar.md"><code>docs/sidebar.md</code></a></p>
+</section>

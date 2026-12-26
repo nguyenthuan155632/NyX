@@ -1,0 +1,65 @@
+<section class="chapter">
+<h1>Conoce NyX</h1>
+<p class="lede">NyX es una terminal para el Mac que reúne además tus archivos, tu repositorio de Git, páginas web y tus agentes de programación. Este capítulo te presenta la ventana y la idea que hay detrás.</p>
+
+<div class="glance"><p class="glance-title">En este capítulo</p>
+<ul><li>Por qué una sola ventana contiene tantas cosas</li><li>Un recorrido por la ventana</li><li>Lo rápido que es NyX y para quién está pensado</li></ul></div>
+
+<h2>Una ventana para todo el trabajo</h2>
+<p>Una terminal es una ventana en la que escribes comandos y lees lo que responden. Pocas tareas se quedan ahí dentro. Ejecutas las pruebas, abres el archivo que ha fallado, miras qué ha cambiado desde ayer, lees una página de documentación y vuelves a ejecutar las pruebas. Normalmente, cada paso es una app distinta, y a cada una hay que decirle de nuevo en qué proyecto trabajas.</p>
+<p>NyX mantiene esos pasos en una sola ventana. La terminal sigue en el centro. A su alrededor hay un buscador de archivos, una lista de los archivos del proyecto, un editor de texto, vistas previas de documentos e imágenes, un panel de Git y un navegador web. El buscador, la lista y el panel de Git se guían por la terminal: muestran la carpeta en la que esta trabaja. Si pasas a otro proyecto, van contigo.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">shop</span><span class="mock-chip">cart.ts</span><span class="mock-grow"></span><span class="mock-chip">Web</span><span class="mock-chip">Git</span><span class="mock-chip">History</span><span class="mock-chip">Files</span></div>
+<div class="mock-body" style="min-height:20mm"><div class="mock-side"><span class="lbl">Tus archivos</span><span class="dim">docs/<br>src/<br>tests/</span></div>
+<div class="mock-pane mint"><span class="lbl">Tu terminal</span><span class="prompt">❯</span> npm test<br><span class="dim">12 passed, 1 failed</span><br><span class="prompt">❯</span></div>
+<div class="mock-pane violet"><span class="lbl">Una página web</span><span class="dim">La tienda que estás creando, abierta junto a la terminal que la ejecuta</span></div></div>
+<div class="mock-status"><span>main ±2</span><span class="dim">2 panes</span><span class="mock-grow"></span><span class="dim">Voice Auto</span></div>
+</div><figcaption>La idea de NyX en un dibujo: archivos, páginas y herramientas de un proyecto en torno a tu terminal.</figcaption></figure>
+
+<p>NyX está pensado también para quien trabaja con un <span class="term">agente de programación</span>. Es un programa como Claude Code o Codex, que se ejecuta en una terminal, lee tu proyecto y lo modifica cuando se lo pides. NyX muestra en su barra de estado lo que hace el agente. Le ofrece una página web que tú puedes observar y un lugar donde enseñarte lo que ha encontrado en tu código, y a ti te permite señalar algo y preguntarle por ello. También puedes hablarle en lugar de escribir. Nada de esto hace falta para usar NyX como terminal, así que puedes dejarlo para más adelante.</p>
+
+<h2>Un recorrido por la ventana</h2>
+<p>La imagen siguiente muestra una ventana con dos terminales, una al lado de la otra. Hay tres partes que siempre están en el mismo sitio: la barra de título arriba, los paneles en el centro y la barra de estado abajo.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/splits.png" alt="">
+<span class="pin" style="left:31.6%;top:11%">1</span><span class="pin" style="left:72%;top:11%">2</span><span class="pin" style="left:30%;top:66%">3</span><span class="pin" style="left:72%;top:66%">4</span><span class="pin" style="left:69.5%;top:81.5%">5</span></div>
+<ol class="legend">
+<li><b>Pestañas.</b> Cada pestaña es un trabajo. Esta lleva el nombre de la carpeta en la que está.</li>
+<li><b>Botones.</b> El buscador de archivos, la marca del fondo, una división nueva y los controles del cristal.</li>
+<li><b>El panel activo.</b> Su cursor está relleno. Lo que escribes va aquí.</li>
+<li><b>Otro panel.</b> Un segundo shell en la misma pestaña. Su cursor es solo un contorno.</li>
+<li><b>Barra de estado.</b> La rama de Git, el número de paneles, lo que comunica Claude Code y, a la derecha, el tamaño del panel.</li>
+</ol>
+<figcaption>Una pestaña con dos paneles. Toda la ventana comparte los mismos colores, tipos de letra y formas redondeadas, porque NyX la dibuja entera por sí mismo.</figcaption></figure>
+
+<p>Un <span class="term">panel</span> es una zona de una pestaña: una terminal, un archivo o una página web. Una pestaña puede contener un panel o muchos. El <a class="xref" href="#ch03">capítulo 3</a> explica cómo se combinan pestañas y paneles.</p>
+<p>Es posible que tu barra de título muestre más cosas que esta. En una ventana ancha, junto a los botones hay otros con texto, los chips, como <span class="ui">Web</span>, <span class="ui">Git</span>, <span class="ui">History</span> y <span class="ui">Files</span>, cada uno con las teclas que lo abren. El botón de las tres líneas, en el extremo derecho, es el menú: reúne por grupos los comandos de NyX, y un clic ejecuta el que elijas.</p>
+
+<h2>Por qué es rápido</h2>
+<p>Una terminal puede hacerte esperar en muchos momentos breves: al abrirse y cada vez que un programa escribe mucho texto. NyX se ha creado para acortarlos. Inicia tu shell antes incluso de que exista la ventana y dibuja la primera imagen antes de mostrarla. Cuando ves la ventana, el prompt, la línea donde escribes, ya está ahí.</p>
+<p>Las cifras siguientes se midieron en un Apple M4 Pro con macOS 26, en ventanas del mismo tamaño, junto a Ghostty 1.3.1, otra terminal para el Mac. Tómalas como una comparación.</p>
+
+<table>
+<thead><tr><th>Medición</th><th>NyX</th><th>Ghostty</th></tr></thead>
+<tbody>
+<tr><td>Del arranque al primer prompt</td><td>19 ms</td><td>204 ms</td></tr>
+<tr><td>Mostrar 50 MB de texto sin formato</td><td>0,21 s</td><td>0,47 s</td></tr>
+<tr><td>Mostrar 30 MB de texto a todo color</td><td>0,15 s</td><td>0,44 s</td></tr>
+<tr><td>Memoria de una ventana nueva</td><td>100 MB</td><td>122 MB</td></tr>
+</tbody></table>
+
+<p>El segundo ahorro llega cuando no haces nada. Una terminal que espera en su prompt no tiene nada nuevo que mostrar, y entonces NyX no trabaja para seguir mostrándola. Puedes dejarla abierta todo el día.</p>
+
+<blockquote><p>Sin sondeos, sin parpadeos, sin trabajo en segundo plano. En reposo, NyX usa un 0&nbsp;% de CPU.</p><footer>Documentación de NyX, <cite>README</cite></footer></blockquote>
+
+<h2>Para quién es y qué no es</h2>
+<p>NyX es para ti si pasas el día en una terminal del Mac y quieres tener a mano tus archivos, tus cambios y la página que estás creando. Lo que describe esta guía está disponible tras la instalación, salvo unas pocas funciones que necesitan otro programa o una clave propia; el <a class="xref" href="#ch02">capítulo 2</a> las enumera.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Lo que NyX es</p><p>Una terminal completa: vim, tmux, htop y los demás funcionan.</p><p>Una sola app con buscador, editor, panel de Git y navegador.</p><p>Un archivo de configuración corto, que quizá nunca necesites.</p></div>
+<div class="card grey"><p class="card-title">Lo que NyX no es</p><p>Es solo para el Mac, no para Linux ni Windows.</p><p>No tiene complementos ni un lenguaje de scripts.</p><p>Si necesitas algo de esto, hoy te conviene más otra terminal.</p></div>
+</div>
+
+<p class="sources"><b>Fuentes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/performance.md"><code>docs/performance.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a></p>
+</section>

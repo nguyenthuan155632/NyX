@@ -1,0 +1,67 @@
+<section class="chapter">
+<h1>Glossary</h1>
+<p class="lede">The words this guide uses in a sense of its own, in alphabetical order.</p>
+
+<p>Some of these words are common, but NyX means something exact by them. A few, such as “session” and “prompt”, have more than one meaning, and the entry says how to tell them apart. Where a chapter explains the matter in full, the entry ends with its number.</p>
+
+<h2>A to F</h2>
+<dl class="glossary">
+<dt>Batch</dt><dd>Several steps on a web page that an agent sends in one command. They run one after the other, and each is held to the same rules as a step sent alone.</dd>
+<dt>Chip</dt><dd>A small labelled button, such as <span class="ui">Pilot</span> in the title bar. It opens a feature and is lit while that feature shows.</dd>
+<dt>Chrome page</dt><dd>A web page that NyX shows with the help of Google Chrome, Chromium or Edge instead of WebKit. Agents are not stopped by any question there. <a class="xref" href="#ch09">Chapter 9</a></dd>
+<dt>Coding agent</dt><dd>A program such as Claude Code or Codex that runs in a terminal, takes requests in plain language and works on your code. NyX does not contain one; it works with the one you use.</dd>
+<dt>Config file</dt><dd>The text file <code>~/.config/nyx/config.toml</code>, which holds the settings you changed. <a class="xref" href="#ch15">Chapter 15</a></dd>
+<dt>Driving</dt><dd>Being the one who acts on a web page. Either you drive a page or an agent does, and the outline of the pane shows which: mint for you, purple for the agent, orange while it waits for you.</dd>
+<dt>Finder</dt><dd>The list that opens over the panes to find a file by a few letters of its name, or a text inside the files. It is NyX’s own, and not the Finder of macOS. <a class="xref" href="#ch05">Chapter 5</a></dd>
+<dt>Finding</dt><dd>One thing that a coding agent noticed in a review of your code, tied to the lines it is about. It says how bad the matter is and how sure the agent is. <a class="xref" href="#ch08">Chapter 8</a></dd>
+<dt>Flow</dt><dd>Steps on a web page that were saved under a name, so that one command does them again.</dd>
+<dt>Focus</dt><dd>The pane with the focus has the keys: what you type goes there. A click in a pane gives it the focus.</dd>
+</dl>
+
+<h2>G to P</h2>
+<dl class="glossary">
+<dt>Gauge</dt><dd>A small meter in the status bar for a percentage, such as a usage limit. It turns orange from 75%.</dd>
+<dt>Git panel</dt><dd>The panel on the right of the window that shows the repository of the pane you are in: changed files, commits, branches, pull requests and reviews. <a class="xref" href="#ch07">Chapter 7</a></dd>
+<dt>Glass</dt><dd>The translucent background of the window. Fill is how solid it is, blur how soft what lies behind looks.</dd>
+<dt>Hand back</dt><dd>To give a web page to the agent again after you took it over. The agent is told which fields you changed.</dd>
+<dt>Hands-free</dt><dd>Voice typing that stays on with no key held down. A pause ends each piece. <a class="xref" href="#ch13">Chapter 13</a></dd>
+<dt>Pane</dt><dd>A part of a tab, with a terminal, a file or a web page. A tab has one until you split it. <a class="xref" href="#ch03">Chapter 3</a></dd>
+<dt>Pilot</dt><dd>The feature with which you point at something in a pane, write or say what you want, and put both in the prompt of a coding agent. <a class="xref" href="#ch12">Chapter 12</a></dd>
+<dt>Preview</dt><dd>A file shown the way it is meant to be seen: a Markdown file as a page, a CSV file as a table, an image as an image. <a class="xref" href="#ch06">Chapter 6</a></dd>
+<dt>Private tab</dt><dd>A web page of which NyX writes nothing down. Its logins are gone when the last private tab closes.</dd>
+<dt>Prompt</dt><dd>The place where a shell or a coding agent waits for you to type. In the chapters about web pages it can also be a question that NyX asks you, with buttons to allow something or not.</dd>
+<dt>Pull request</dt><dd>A proposal on GitHub to merge one branch into another, with a place to discuss and review it.</dd>
+</dl>
+
+<h2>R to S</h2>
+<dl class="glossary">
+<dt>Reference</dt><dd>A short name for one thing on a web page, such as <code>e14</code> for a button, with which an agent says what it clicks. Pilot gives references too, for pointing only. <a class="xref" href="#ch10">Chapter 10</a></dd>
+<dt>Reviewer</dt><dd>An agent that adds findings to a review. In a pull request, someone who is asked to look at the changes.</dd>
+<dt>Run</dt><dd>The browser tests a terminal started together as a swarm, with a name, a tab and a limit of tasks at once.</dd>
+<dt>Scrollback</dt><dd>The lines that have scrolled off the top of a terminal and are still kept. NyX keeps 10,000 of them unless you set another number. <a class="xref" href="#ch04">Chapter 4</a></dd>
+<dt>Segment</dt><dd>A piece of the status bar that a program fills, such as an agent’s model and cost. <a class="xref" href="#ch14">Chapter 14</a></dd>
+<dt>Session</dt><dd>Of tabs: one with a terminal in it. Of the app: the windows, tabs and splits that NyX saves. Of a swarm: one task with a page of its own.</dd>
+<dt>Session restore</dt><dd>At its start NyX brings back your windows, tabs, splits and folders, with a new shell in each terminal.</dd>
+<dt>Shield</dt><dd>The button in the address row that says whether ads are blocked on this site, and turns that off or on.</dd>
+<dt>Sidebar</dt><dd>The tree of your project’s files on the left of the window. <a class="xref" href="#ch05">Chapter 5</a></dd>
+<dt>Skill</dt><dd>A folder of written instructions that teaches a coding agent something, such as the commands of NyX.</dd>
+<dt>Split</dt><dd>To divide a pane into two, side by side or one above the other. The word is also used for the result.</dd>
+<dt>Spoken command</dt><dd>One of a few words that act when you say them alone, such as “send”, which presses Return. In a longer sentence they are typed like any others.</dd>
+<dt>Stale</dt><dd>Said of a finding when the text of its lines has changed since the review. NyX then marks no lines rather than the wrong ones.</dd>
+<dt>Status bar</dt><dd>The bar along the bottom of the window. It tells you about the pane you are in: its branch, its program, how the last command ended. <a class="xref" href="#ch14">Chapter 14</a></dd>
+<dt>Swarm</dt><dd>Several web pages driven at the same time from one terminal, each by a helper of its own. <a class="xref" href="#ch11">Chapter 11</a></dd>
+</dl>
+
+<h2>T to Z</h2>
+<dl class="glossary">
+<dt>Tab group</dt><dd>One of the three sets in which the title bar keeps your tabs: terminal sessions, files and web pages.</dd>
+<dt>Take over</dt><dd>To take a web page from the agent that drives it. The agent stops at once, until you hand the page back.</dd>
+<dt>Target</dt><dd>Something you pointed at with Pilot. The first is called A and the second B.</dd>
+<dt>Upstream</dt><dd>The branch on a remote that a branch of yours is compared with. The Git panel says how many commits you are ahead of it and behind it.</dd>
+<dt>WebKit</dt><dd>The part of macOS that shows web pages, and the engine of Safari. NyX uses it for web pages unless you choose Chrome.</dd>
+<dt>Worker</dt><dd>One session of a swarm as you see it in the list under the <span class="ui">Swarm</span> chip, with what it is doing now.</dd>
+<dt>Working tree</dt><dd>The files of your repository as they are on disk now, with the changes you have not committed.</dd>
+</dl>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <code>skills/README.md</code></p>
+</section>

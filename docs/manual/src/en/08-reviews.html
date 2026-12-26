@@ -1,0 +1,94 @@
+<section class="chapter">
+<h1>Reviews by your coding agents</h1>
+<p class="lede">A coding agent can read your code and tell you what is wrong with it. This chapter explains how its findings reach the Git panel, what each one tells you, and how a finding becomes a repair, but only when you ask for it.</p>
+
+<div class="glance"><p class="glance-title">In this chapter</p>
+<ul><li>How to ask for a review, and where it appears</li><li>What a finding carries, and how far to trust it</li><li>The life of a finding, from open to verified</li><li>How you ask for a repair, and what is kept</li></ul></div>
+
+<h2>How a review comes to be</h2>
+<p>A <span class="term">coding agent</span> is a program such as Claude Code or Codex that runs in a terminal and works on your code when you ask it to. NyX gives it a place to answer when you ask for a review: the <a class="xref" href="#ch07">Git panel</a>, where every remark lies over the lines it is about.</p>
+<p>You start it with a plain sentence at the agent’s prompt, in a terminal of the repository:</p>
+<div class="example"><p class="example-title">Try it</p>
+<pre>Review this branch and show me what needs improvement.</pre>
+<ol class="steps"><li>Type this to your agent and let it work.</li><li>Watch the title bar. A chip named <span class="ui">Review</span> appears, with the number of findings that still need you.</li><li>Click the chip. The review opens in the Git panel, and it grows while the agent goes on.</li></ol></div>
+<p>Behind this is a command, <code>nyx review</code>. You do not type it; the agent does. It starts a review, says what is compared with what, and publishes each <span class="term">finding</span> as soon as it has one. The command only reads Git. It changes no file and no branch.</p>
+<aside class="note"><p class="callout-title">Note</p><p>The agent has to know this command. The skill <code>nyx-review</code>, a page of instructions that comes with NyX’s source, teaches it. Without the skill, tell the agent to run <code>nyx review help</code> first.</p></aside>
+<p>You can go on working while findings arrive:</p>
+<blockquote class="principle"><p>Nothing an agent publishes moves your selection, your scrolling or the keys, and nothing is repaired before you ask.</p><footer>NyX documentation, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>What a finding tells you</h2>
+<p>A review is a card with a title, what was compared, and its findings below, one row for each. Open a row, and you read the agent’s words with the code under them, scrolled to the right place and marked.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/review.png" alt=""></div><div><img src="screenshots/review-finding.png" alt=""></div></div><figcaption>At the left, one review with five rows: some are settled and dim, one is assigned to Kim, and one was called resolved but failed its check. At the right, the first row opened: who says it, how bad it is, the evidence, and the lines marked in yellow at the edge.</figcaption></figure>
+
+<p>How bad a finding is and how sure the agent is are two different things. NyX keeps them apart.</p>
+<div class="cards">
+<div class="card amber"><p class="card-title">How bad it is</p><p>Critical, High, Medium or Low. This is the harm if it happens.</p></div>
+<div class="card violet"><p class="card-title">How sure the agent is</p><p>Reproduced, likely or possible. “Reproduced” means that the agent made it happen.</p></div>
+<div class="card mint"><p class="card-title">What shows it</p><p>The evidence: what the agent saw. Often also the steps, what was expected, and a suggestion.</p></div>
+</div>
+<p>A critical finding can be a guess, and a small one can be proved. Read the evidence before you believe the title.</p>
+<p>From a finding you can open the lines in NyX’s editor, where they are marked too. <kbd>⌘</kbd><kbd>[</kbd> brings you back to the finding you came from.</p>
+
+<h3>When the code has changed</h3>
+<p>A line number alone would soon point at the wrong place. NyX therefore ties a finding to the text of its lines. As long as that text is still there, it is marked. When it is not, the finding is called <span class="term">stale</span>: nothing is marked, and the page shows the lines as they were when they were found. If the same text now stands at exactly one other place in the file, NyX offers that place, and you decide whether to take it.</p>
+
+<h3>Several reviewers, one row</h3>
+<p>An agent can let others join its review, each under a name of its own: for example one that looks for errors and one that looks for slow code. Two of them often find the same thing. When their findings are of the same kind, lie on the same lines and share enough words, NyX shows them as one row with “2 reviewers”. Nothing is merged. The page lists what each one says, and how bad and how sure each one finds it. If they are two different issues after all, you can take one out of the row.</p>
+
+<h2>The life of a finding</h2>
+<p>A finding is open until somebody says otherwise. It carries two facts: its <b>status</b>, which says what is being done about it, and whether anybody has <b>checked</b> it. They are separate because “I repaired it” and “it is gone” are not the same statement.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Open</b>An agent has published it. Nobody has judged it.</li>
+<li><span class="step">2</span><b>Acknowledged or assigned</b>You agree that it is an issue, or note who works on it.</li>
+<li><span class="step">3</span><b>Resolved</b>Somebody says that it is repaired.</li>
+<li><span class="step">4</span><b>Verified</b>Somebody looked again, and it is gone. Or the check failed.</li>
+</ol></div>
+<figcaption>The usual way of a finding. You may skip steps. At any point you can also dismiss it: nothing is to be done, and the row stays in the list, dim, in case you change your mind.</figcaption></figure>
+
+<p>To assign a finding writes down a name, a person’s or an agent’s. NyX tells nobody. A finding that is resolved but whose check failed counts again as one that needs you.</p>
+<p>Agents may report on this too, but not on everything. The table shows who has a say.</p>
+<table><thead><tr><th>What is said</th><th>You</th><th>The agent that started it</th><th>Another reviewer</th></tr></thead><tbody>
+<tr><td>Open, assigned, resolved</td><td>Any finding</td><td>Any in the review</td><td>Its own</td></tr>
+<tr><td>Acknowledged, dismissed</td><td>Any finding</td><td>No</td><td>No</td></tr>
+<tr><td>Verified, check failed</td><td>Any finding</td><td>Any in the review</td><td>Its own</td></tr>
+</tbody></table>
+<p>Your word also stands above theirs. An agent cannot change what you dismissed or resolved.</p>
+<blockquote><p>Whether a finding is an issue at all is for you to say.</p><footer>NyX documentation, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>Asking for a repair</h2>
+<p>When you have chosen the findings that matter, you can have an agent repair them. NyX writes the request for you. It says what is wrong and where, with the lines as they were reviewed, the evidence, and what must be true when the work is done. Click <span class="ui">Fix…</span> beside a finding, or select several rows first.</p>
+<p>The request does not go to the agent yet. It goes into a draft in Pilot, the part of NyX that hands things to agents (see <a class="xref" href="#ch12">Chapter 12</a>).</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>You choose</b>Fix… puts the request into a draft.</li>
+<li><span class="step">2</span><b>You read it</b>Change it, or add a line of your own.</li>
+<li><span class="step">3</span><b>You insert it</b>It lands in the prompt of the agent you see named.</li>
+<li><span class="step">4</span><b>You press Return there</b>Only then does the agent begin.</li>
+</ol></div>
+<figcaption>The path of a repair. Each step is yours, and you can stop at any of them.</figcaption></figure>
+
+<p>Sending a request changes nothing about the finding. It stays open until the agent, or you, say what became of it. If you would rather paste the request elsewhere, such as into an issue, you can copy it instead.</p>
+
+<h2>Failures from browser tests</h2>
+<p>A finding can also come from a web page. When an agent tests your app with <a class="xref" href="#ch11">Browser Swarm</a>, each check that failed can be brought into a review. It arrives with the steps, what was expected, and what the page said, and it stays readable after the page is closed.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/review-swarm.png" alt="">
+<span class="pin" style="left:44.6%;top:42.4%">1</span><span class="pin" style="left:38%;top:50.8%">2</span><span class="pin" style="left:83%;top:24.8%">3</span><span class="pin" style="left:79.8%;top:29.6%">4</span><span class="pin" style="left:84%;top:46.7%">5</span></div>
+<ol class="legend"><li><b>The lines.</b> Marked in the editor, as they were reviewed.</li><li><b>Who says so.</b> The reviewer’s name and the title of the finding.</li><li><b>How bad, how sure.</b> Medium, and reproduced by the test.</li><li><b>Where it stands.</b> Open, and not checked by anybody.</li><li><b>Evidence.</b> One order was expected and two were found.</li></ol>
+<figcaption>A failed browser test as a finding, with the code it may come from open beside it.</figcaption></figure>
+
+<p>A web page does not reveal which line of code is at fault. Such a finding has no place in the code until an agent or a person has read the code and names one. A cause that is named with it is shown as a guess.</p>
+<p>For such a finding, NyX can check the repair itself. The agent runs the same test again on a new build of the app and asks NyX to verify. NyX does not take the agent’s word: it looks for a later attempt of the same test, on the new build, that passed. Without one, it refuses and says why.</p>
+
+<figure class="shot"><img src="screenshots/review-verified.png" alt=""><figcaption>The same finding after the repair. In the terminal, the first check was refused because the test had not run again. After it passed on the new build, the finding is verified and names the attempt that shows it. It is also stale, since the lines have changed.</figcaption></figure>
+
+<h2>What is kept</h2>
+<p>NyX keeps the last 20 reviews in memory until you quit. To keep one longer, ask the agent to export it to a file with <code>nyx review export</code>; the same file can be shown again later. The file contains code of yours, so treat it as you treat the code.</p>
+<aside class="privacy"><p class="callout-title">Privacy</p><p>Nothing of a review is written to disk by itself, and nothing of it goes to GitHub or to anybody else. It is separate from the review of a pull request, which you submit to GitHub yourself. NyX does not look for secrets in what an agent publishes.</p></aside>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review-agents.md"><code>docs/review-agents.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

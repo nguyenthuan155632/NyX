@@ -1,0 +1,76 @@
+<section class="chapter">
+<h1>Fenster, Tabs und Bereiche</h1>
+<p class="lede">Tabs trennen verschiedene Aufgaben voneinander, Bereiche stellen die Teile einer Aufgabe nebeneinander. Dieses Kapitel erklärt, wie NyX beides ordnet, wohin Ihre Eingaben gehen und warum morgen alles noch da ist.</p>
+
+<div class="glance"><p class="glance-title">In diesem Kapitel</p>
+<ul><li>Drei Gruppen von Tabs</li><li>Einen Tab teilen, und welcher Bereich aktiv ist</li><li>Was nach einem Neustart wiederkommt</li><li>Wie NyX verhindert, dass Sie etwas versehentlich schließen</li><li>Der Glashintergrund</li></ul></div>
+
+<h2>Drei Gruppen von Tabs</h2>
+<p>In den meisten Programmen stehen Tabs in der Reihenfolge, in der Sie sie geöffnet haben, und bald liegen Terminals, Dateien und Webseiten durcheinander. NyX sortiert sie für Sie. Die Titelleiste hat drei Gruppen, jede in einem eigenen Rahmen, dem <span class="term">Fach</span>. Ein neuer Tab kommt immer ans Ende der Gruppe, zu der er gehört.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-chip"><span class="dot amber"></span>api</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip"><span class="dim">TS</span> cart.ts</span><span class="mock-chip"><span class="dim">MD</span> README.md</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip">Shop, Kasse</span><span class="dim">+</span><span class="mock-grow"></span></div>
+<div class="mock-body" style="min-height:18mm"><div class="mock-pane"><span class="lbl">Sitzungen</span><span class="dim">Terminals. Das + öffnet ein neues.</span></div>
+<div class="mock-pane"><span class="lbl">Dateien</span><span class="dim">Dateien, die Sie im Editor geöffnet haben. Das + öffnet die Dateisuche.</span></div>
+<div class="mock-pane"><span class="lbl">Webseiten</span><span class="dim">Seiten in einem eigenen Tab. Das + öffnet eine leere Seite.</span></div></div>
+</div><figcaption>Eine Zeichnung der Titelleiste. Der mintgrüne Punkt sagt, dass der letzte Befehl in diesem Tab erfolgreich war, der orangefarbene, dass er fehlgeschlagen ist.</figcaption></figure>
+
+<p>Ein Terminal-Tab heißt <span class="term">Sitzung</span>. Sein Punkt ist mintgrün und wird orange, wenn der letzte Befehl darin fehlgeschlagen ist. So sehen Sie auch von einem anderen Tab aus, dass die Tests nicht bestanden wurden. Dafür muss Ihre Shell ihre Befehle markieren, wie <a class="xref" href="#ch04">Kapitel 4</a> erklärt. Ein Datei-Tab zeigt den Typ der Datei und einen grauen Punkt, solange sie ungesicherte Änderungen enthält. Die Fächer für Dateien und Webseiten erscheinen nur, wenn etwas darin ist.</p>
+<p>Wird das Fenster zu schmal für alle Tabs, klappen die Gruppen, die Sie gerade nicht verwenden, zu einem kleinen Chip mit Symbol, Anzahl und Namen zusammen. Geschlossen wird dabei nichts: Ein Klick auf den Chip bringt Sie zu dem Tab zurück, den Sie in dieser Gruppe zuletzt verwendet haben.</p>
+
+<h3>Namen, die Ihrer Arbeit folgen</h3>
+<p>Sie müssen einen Tab nicht benennen. Eine Sitzung heißt wie der Ordner, in dem sie arbeitet, und ändert ihren Namen, wenn Sie den Ordner wechseln. Ein Datei-Tab trägt den Namen seiner Datei, eine Webseite ihren Titel. Solange ein Programm wie vim oder eine ssh-Verbindung einen Titel vorgibt, zeigt der Tab stattdessen diesen.</p>
+<p>Wenn Sie mehrere Terminals im selben Ordner geöffnet haben, hilft ein eigener Name. Doppelklicken Sie auf den Tab, tippen Sie einen Namen wie <code>server</code> und drücken Sie <kbd>↩</kbd>. Dieser Name bleibt, auch nach einem Neustart, bis Sie das Feld wieder leeren.</p>
+
+<h2>Bereiche, und welcher davon aktiv ist</h2>
+<p>Ein Tab beginnt mit einem Bereich, der ihn ganz ausfüllt. Drücken Sie <kbd>⌘</kbd><kbd>D</kbd> oder klicken Sie in der Titelleiste auf die Schaltfläche mit dem geteilten Quadrat, und er teilt sich in zwei nebeneinanderliegende Hälften. Mit <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd> kommt der neue Bereich stattdessen nach unten. Jede Hälfte können Sie wieder teilen, so oft Sie möchten, und die Linie zwischen zwei Bereichen lässt sich verschieben. Ein neuer Bereich startet, ebenso wie ein neuer Tab, im Ordner des Bereichs, aus dem Sie kommen.</p>
+<p>Sie können mehrere Bereiche zugleich sehen, aber Ihre Tastatur kann nur einen davon bedienen. Dieses Handbuch nennt ihn <em>den aktiven Bereich</em>. Ein Klick in einen Bereich macht ihn zum aktiven. Welcher es ist, erkennen Sie an zwei Dingen: Die anderen Bereiche sind abgedunkelt, und ihr Cursor ist ein Umriss statt eines gefüllten Blocks.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-grow"></span><span class="mock-chip">Files</span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Aktiver Bereich</span><span class="prompt">❯</span> git status<br><span class="dim">On branch checkout</span></div>
+<div class="mock-col"><div class="mock-pane"><span class="lbl">Läuft von selbst weiter</span><span class="dim">npm run dev<br>Ready on port 3000</span></div>
+<div class="mock-pane"><span class="lbl">Läuft von selbst weiter</span><span class="dim">npm test -- --watch<br>12 passed</span></div></div></div>
+<div class="mock-status"><span>checkout</span><span class="dim">3 panes</span><span class="mock-grow"></span></div>
+</div><figcaption>Eine Aufgabe in drei Bereichen. Der Rahmen um den linken Bereich dient nur in dieser Zeichnung als Kennzeichen; in NyX wären die Bereiche rechts abgedunkelt.</figcaption></figure>
+
+<p>Der aktive Bereich bestimmt mehr als nur, wohin Ihre Buchstaben gehen. Die Statusleiste beschreibt ihn. Die Dateisuche durchsucht seinen Ordner, die Seitenleiste zeigt sein Projekt und das Git-Panel sein Repository. Zeigt eines davon ein Projekt, das Sie nicht erwartet haben, prüfen Sie zuerst, welcher Bereich aktiv ist.</p>
+<p>Teilungen und Tabs lösen verschiedene Aufgaben. Teilen Sie einen Tab, wenn Sie zwei Dinge gleichzeitig sehen möchten, etwa einen Server und die Anfragen, die Sie ihm schicken. Öffnen Sie einen neuen Tab, wenn Sie sich etwas anderem zuwenden.</p>
+
+<h2>Was nach einem Neustart wiederkommt</h2>
+<p>NyX merkt sich, wie Sie es verlassen haben. Kurz nach jeder Änderung und noch einmal beim Beenden hält es fest, welche Fenster geöffnet sind, wo sie stehen und was sie enthalten. Beim nächsten Start ist die ganze Anordnung wieder da. Das ist von Anfang an eingeschaltet; eine Zeile in den Einstellungen schaltet es aus.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Kommt unverändert wieder</p><p>Fenster mit Größe und Position, Tabs mit ihren Namen, und Teilungen.</p><p>Dateien im Editor von NyX, an der Zeile, in der Sie waren. Vorschauen, und Webseiten an der Stelle, bis zu der Sie gescrollt hatten.</p></div>
+<div class="card amber"><p class="card-title">Beginnt von vorn</p><p>Jedes Terminal erhält eine neue Shell in dem Ordner, in dem die alte war.</p><p>Gibt es den Ordner nicht mehr, beginnt sie in Ihrem Benutzerordner.</p></div>
+<div class="card grey"><p class="card-title">Kommt nicht wieder</p><p>Programme, die gelaufen sind.</p><p>Private Webseiten, die nichts hinterlassen.</p></div>
+</div>
+
+<p>Wenn Sie ganz von vorn beginnen möchten, schließen Sie selbst alle Fenster. Für NyX ist die Sitzung damit beendet, und der nächste Start öffnet ein einzelnes neues Fenster. Die Aufzeichnung liegt in Ihrem Ordner „Library“, in einer Datei, die nur Ihr Benutzeraccount lesen kann.</p>
+
+<h2>Schließen, ohne Arbeit zu verlieren</h2>
+<p>Beim Schließen geht es vom Kleinen zum Großen. <kbd>⌘</kbd><kbd>W</kbd> schließt den aktiven Bereich. War es der einzige, schließt sich auch sein Tab, und mit dem letzten Tab das Fenster. <kbd>⌘</kbd><kbd>Q</kbd> beendet NyX. Eine Shell, die an ihrem Prompt wartet, hat nichts zu verlieren und schließt sich sofort. Bei allem anderen fragt NyX zuerst.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Sie beenden</b>Oder Sie schließen einen Bereich, einen Tab oder ein Fenster.</li>
+<li><span class="step">2</span><b>Programme</b>Läuft noch eines, nennt NyX es und fragt.</li>
+<li><span class="step">3</span><b>Offene Änderungen</b>Jeder Editor kommt nach vorn und fragt, was geschehen soll.</li>
+<li><span class="step">4</span><b>NyX schließt</b>Erst wenn alle Fragen beantwortet sind.</li>
+</ol></div>
+<figcaption>Was zwischen Ihrem Wunsch und dem Beenden geschieht. Wenn Sie an einer beliebigen Stelle abbrechen, bleibt alles geöffnet.</figcaption></figure>
+
+<p>Die Frage sagt Ihnen, was auf dem Spiel steht, zum Beispiel „claude is running in this pane.“ (claude läuft in diesem Bereich). Sind es mehrere Programme, nennt NyX ihre Zahl und die ersten Namen. Ein Editor mit ungesicherten Änderungen bietet an, sie zu sichern, sie zu verwerfen oder abzubrechen. Ein einziges Abbrechen hält den ganzen Vorgang an.</p>
+
+<h2>Der Glashintergrund</h2>
+<p>Das Fenster lässt ein wenig vom Schreibtisch durchscheinen, weichgezeichnet, damit es den Text nicht stört. Wie viel, ist Geschmackssache, deshalb stellen Sie es nach Augenmaß ein. Drücken Sie <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd> oder klicken Sie in der Titelleiste auf den halb gefüllten Kreis, und zwei Regler öffnen sich über dem Fenster.</p>
+
+<figure class="shot"><img src="screenshots/glass.png" alt=""><figcaption>Die Glasregler, geöffnet über einem Bereich. Jede Bewegung eines Reglers wirkt sofort, sodass Sie das Ergebnis hinter Ihrem eigenen Text beurteilen können.</figcaption></figure>
+
+<p><span class="ui">Fill</span> bestimmt, wie deckend der Hintergrund ist: Ganz rechts scheint nichts mehr durch. <span class="ui">Blur</span> bestimmt, wie stark das Bild dahinter weichgezeichnet wird. Änderungen gelten sofort für alle Fenster, und NyX trägt sie für Sie in seine Konfigurationsdatei ein. Auch das blasse NyX-Logo in der Mitte des Fensters gehört zum Hintergrund. Die Schaltfläche mit dem N in der Titelleiste blendet es aus und wieder ein.</p>
+
+<blockquote><p>Sie müssen nichts davon auswendig kennen.</p><footer>NyX-Dokumentation, <cite>Shortcuts</cite></footer></blockquote>
+<p>Mit diesem Satz beginnt die Liste aller Tasten. Neue Tabs, Teilungen, Namen, die Glasregler: Sie finden alles im Menü am rechten Ende der Titelleiste, mit den passenden Tasten daneben.</p>
+
+<p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

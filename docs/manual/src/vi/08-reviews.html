@@ -1,0 +1,94 @@
+<section class="chapter">
+<h1>Agent lập trình review mã của bạn</h1>
+<p class="lede">Agent lập trình có thể đọc mã của bạn và chỉ ra chỗ nào có vấn đề. Chương này giải thích các phát hiện của agent đến bảng Git bằng cách nào, mỗi phát hiện cho bạn biết gì, và một phát hiện trở thành một lần sửa ra sao, nhưng chỉ khi bạn yêu cầu.</p>
+
+<div class="glance"><p class="glance-title">Trong chương này</p>
+<ul><li>Cách yêu cầu một lần review, và nơi nó xuất hiện</li><li>Một phát hiện gồm những gì, và nên tin đến mức nào</li><li>Vòng đời của một phát hiện, từ lúc mở đến khi được xác minh</li><li>Cách yêu cầu sửa, và những gì được giữ lại</li></ul></div>
+
+<h2>Một lần review bắt đầu như thế nào</h2>
+<p><span class="term">Agent lập trình</span> là chương trình như Claude Code hay Codex, chạy trong terminal và làm việc trên mã của bạn khi bạn yêu cầu. NyX dành cho agent một chỗ để trả lời khi bạn nhờ review: đó là <a class="xref" href="#ch07">bảng Git</a>, nơi mỗi nhận xét nằm ngay trên những dòng mã mà nó nói đến.</p>
+<p>Bạn bắt đầu bằng một câu bình thường ở dấu nhắc của agent, trong một terminal thuộc repository đó:</p>
+<div class="example"><p class="example-title">Hãy thử</p>
+<pre>Review this branch and show me what needs improvement.</pre>
+<ol class="steps"><li>Gõ câu này cho agent (“Hãy review nhánh này và cho tôi biết chỗ nào cần cải thiện”) rồi để agent làm việc.</li><li>Nhìn lên thanh tiêu đề. Một chip tên là <span class="ui">Review</span> xuất hiện, kèm số phát hiện còn cần đến bạn.</li><li>Bấm vào chip. Bản review mở ra trong bảng Git và dài thêm trong khi agent tiếp tục làm việc.</li></ol></div>
+<p>Đằng sau việc này là một lệnh, <code>nyx review</code>. Bạn không phải gõ lệnh này; agent sẽ gõ. Lệnh mở một bản review, cho biết cái gì đang được so sánh với cái gì, và đăng từng <span class="term">phát hiện</span> (finding) ngay khi agent có. Lệnh này chỉ đọc Git. Nó không thay đổi tệp nào và nhánh nào.</p>
+<aside class="note"><p class="callout-title">Lưu ý</p><p>Agent phải biết đến lệnh này. Skill <code>nyx-review</code>, một trang hướng dẫn đi kèm mã nguồn của NyX, dạy cho agent cách dùng. Nếu không có skill, hãy bảo agent chạy <code>nyx review help</code> trước.</p></aside>
+<p>Bạn có thể tiếp tục làm việc trong lúc các phát hiện đang đến:</p>
+<blockquote class="principle"><p>Không có gì agent đăng lên làm thay đổi phần bạn đang chọn, vị trí cuộn hay khung đang nhận phím, và không có gì được sửa trước khi bạn yêu cầu.</p><footer>Tài liệu NyX, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>Một phát hiện cho bạn biết gì</h2>
+<p>Mỗi bản review là một thẻ có tiêu đề, cho biết những gì đã được so sánh, và bên dưới là các phát hiện, mỗi phát hiện một hàng. Mở một hàng, bạn đọc được lời của agent, bên dưới là đoạn mã đã được cuộn đến đúng chỗ và đánh dấu.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/review.png" alt=""></div><div><img src="screenshots/review-finding.png" alt=""></div></div><figcaption>Bên trái là một bản review có năm hàng: vài hàng đã xong và mờ đi, một hàng được giao cho Kim, và một hàng được báo là đã xử lý nhưng kiểm tra lại không đạt. Bên phải là hàng đầu tiên khi mở ra: ai nêu, nghiêm trọng đến đâu, bằng chứng, và những dòng mã được đánh dấu vàng ở mép.</figcaption></figure>
+
+<p>Mức độ nghiêm trọng của phát hiện và mức độ chắc chắn của agent là hai chuyện khác nhau. NyX tách riêng hai điều này.</p>
+<div class="cards">
+<div class="card amber"><p class="card-title">Nghiêm trọng đến đâu</p><p>Critical (rất nghiêm trọng), High (cao), Medium (trung bình) hoặc Low (thấp). Đây là mức thiệt hại nếu chuyện đó xảy ra.</p></div>
+<div class="card violet"><p class="card-title">Agent chắc chắn đến đâu</p><p>Đã tái hiện (reproduced), nhiều khả năng (likely) hoặc có thể (possible). “Đã tái hiện” nghĩa là agent đã làm cho lỗi xảy ra.</p></div>
+<div class="card mint"><p class="card-title">Dựa vào đâu</p><p>Bằng chứng: những gì agent đã thấy. Thường còn có các bước, kết quả mong đợi và một gợi ý.</p></div>
+</div>
+<p>Một phát hiện rất nghiêm trọng có thể chỉ là phỏng đoán, còn một phát hiện nhỏ lại có thể đã được chứng minh. Hãy đọc bằng chứng trước khi tin vào tiêu đề.</p>
+<p>Từ một phát hiện, bạn có thể mở các dòng mã trong trình soạn thảo của NyX, ở đó chúng cũng được đánh dấu. <kbd>⌘</kbd><kbd>[</kbd> đưa bạn trở lại phát hiện vừa xem.</p>
+
+<h3>Khi mã đã thay đổi</h3>
+<p>Nếu chỉ dựa vào số dòng, chẳng bao lâu phát hiện sẽ chỉ sai chỗ. Vì vậy NyX gắn phát hiện với nội dung của các dòng. Chừng nào nội dung đó còn, nó còn được đánh dấu. Khi nội dung không còn, phát hiện được gọi là <span class="term">stale</span> (đã cũ): không có dòng nào được đánh dấu, và trang hiển thị các dòng như lúc phát hiện được nêu ra. Nếu chính nội dung đó nay nằm ở đúng một chỗ khác trong tệp, NyX đề nghị chỗ ấy, và bạn quyết định có nhận hay không.</p>
+
+<h3>Nhiều reviewer, một hàng</h3>
+<p>Agent có thể cho các agent khác cùng tham gia bản review, mỗi agent mang một tên riêng: chẳng hạn một agent tìm lỗi và một agent tìm mã chạy chậm. Hai reviewer thường tìm ra cùng một điều. Khi các phát hiện của họ cùng loại, nằm trên cùng các dòng và có đủ nhiều từ giống nhau, NyX gộp chúng vào một hàng ghi “2 reviewers”. Nội dung thì không bị trộn lẫn. Trang liệt kê ý kiến của từng reviewer, kèm mức nghiêm trọng và mức chắc chắn mà mỗi bên đánh giá. Nếu rốt cuộc đó là hai vấn đề khác nhau, bạn có thể tách một phát hiện ra khỏi hàng.</p>
+
+<h2>Vòng đời của một phát hiện</h2>
+<p>Một phát hiện luôn ở trạng thái mở cho đến khi có người đổi trạng thái. Nó mang hai thông tin: <b>trạng thái</b>, cho biết người ta đang làm gì với nó, và việc đã có ai <b>kiểm tra</b> nó hay chưa. Hai thông tin này tách riêng, vì “tôi đã sửa rồi” và “lỗi không còn nữa” là hai lời khẳng định khác nhau.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Đang mở (Open)</b>Agent đã đăng lên. Chưa ai đánh giá.</li>
+<li><span class="step">2</span><b>Đã ghi nhận hoặc đã giao</b>Bạn đồng ý đó là vấn đề, hoặc ghi tên người đang xử lý.</li>
+<li><span class="step">3</span><b>Đã xử lý (Resolved)</b>Có người báo là đã sửa xong.</li>
+<li><span class="step">4</span><b>Đã xác minh (Verified)</b>Có người xem lại và lỗi không còn. Hoặc kiểm tra không đạt.</li>
+</ol></div>
+<figcaption>Đường đi thông thường của một phát hiện. Bạn có thể bỏ qua vài bước. Lúc nào bạn cũng có thể gạt nó đi (Dismissed): không cần làm gì nữa, và hàng đó vẫn nằm mờ trong danh sách phòng khi bạn đổi ý.</figcaption></figure>
+
+<p>Giao một phát hiện nghĩa là ghi tên một người hoặc một agent. NyX không báo cho ai cả. Phát hiện nào đã xử lý nhưng kiểm tra không đạt lại được tính là còn cần đến bạn.</p>
+<p>Agent cũng được cập nhật những thông tin này, nhưng không phải tất cả. Bảng sau cho biết ai được ghi những gì.</p>
+<table><thead><tr><th>Điều được nêu</th><th>Bạn</th><th>Agent mở bản review</th><th>Reviewer khác</th></tr></thead><tbody>
+<tr><td>Đang mở, đã giao, đã xử lý</td><td>Mọi phát hiện</td><td>Mọi phát hiện trong bản review</td><td>Phát hiện của mình</td></tr>
+<tr><td>Đã ghi nhận, đã gạt đi</td><td>Mọi phát hiện</td><td>Không</td><td>Không</td></tr>
+<tr><td>Đã xác minh, kiểm tra không đạt</td><td>Mọi phát hiện</td><td>Mọi phát hiện trong bản review</td><td>Phát hiện của mình</td></tr>
+</tbody></table>
+<p>Quyết định của bạn cũng được ưu tiên hơn agent. Agent không thể thay đổi những gì bạn đã gạt đi hoặc đã đánh dấu là xử lý xong.</p>
+<blockquote><p>Một phát hiện có thật sự là vấn đề hay không là do bạn quyết định.</p><footer>Tài liệu NyX, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>Yêu cầu sửa</h2>
+<p>Khi đã chọn những phát hiện đáng quan tâm, bạn có thể nhờ agent sửa. NyX viết yêu cầu giúp bạn. Yêu cầu nêu có gì sai và sai ở đâu, kèm các dòng mã đúng như lúc được review, bằng chứng, và điều gì phải đúng khi việc sửa hoàn tất. Bấm <span class="ui">Fix…</span> cạnh một phát hiện, hoặc chọn nhiều hàng trước rồi mới bấm.</p>
+<p>Yêu cầu chưa đến tay agent ngay. Nó được đưa vào một bản nháp trong Pilot, phần của NyX dùng để giao nội dung cho agent (xem <a class="xref" href="#ch12">Chương 12</a>).</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Bạn chọn</b>Fix… đưa yêu cầu vào bản nháp.</li>
+<li><span class="step">2</span><b>Bạn đọc</b>Sửa lại, hoặc thêm một dòng của mình.</li>
+<li><span class="step">3</span><b>Bạn chèn</b>Yêu cầu vào dấu nhắc của agent có tên hiện trên màn hình.</li>
+<li><span class="step">4</span><b>Bạn nhấn Return ở đó</b>Đến lúc này agent mới bắt đầu.</li>
+</ol></div>
+<figcaption>Đường đi của một lần sửa. Bước nào cũng do bạn thực hiện, và bạn có thể dừng ở bất kỳ bước nào.</figcaption></figure>
+
+<p>Gửi yêu cầu không làm phát hiện thay đổi gì. Nó vẫn mở cho đến khi agent, hoặc bạn, cho biết kết quả ra sao. Nếu bạn muốn dán yêu cầu vào nơi khác, chẳng hạn vào một issue, bạn có thể chép nội dung thay vì chèn.</p>
+
+<h2>Lỗi tìm thấy khi test trên trình duyệt</h2>
+<p>Một phát hiện cũng có thể đến từ trang web. Khi agent test ứng dụng của bạn bằng <a class="xref" href="#ch11">Browser Swarm</a>, mỗi điểm kiểm tra không đạt đều có thể đưa vào một bản review. Phát hiện này có kèm các bước, kết quả mong đợi và những gì trang đã hiển thị, và vẫn đọc được sau khi trang đã đóng.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/review-swarm.png" alt="">
+<span class="pin" style="left:44.6%;top:42.4%">1</span><span class="pin" style="left:38%;top:50.8%">2</span><span class="pin" style="left:83%;top:24.8%">3</span><span class="pin" style="left:79.8%;top:29.6%">4</span><span class="pin" style="left:84%;top:46.7%">5</span></div>
+<ol class="legend"><li><b>Các dòng mã.</b> Được đánh dấu trong trình soạn thảo, đúng như lúc review.</li><li><b>Ai nêu.</b> Tên reviewer và tiêu đề của phát hiện.</li><li><b>Mức nghiêm trọng, mức chắc chắn.</b> Trung bình, và đã được bài test tái hiện.</li><li><b>Tình trạng.</b> Đang mở, và chưa ai kiểm tra.</li><li><b>Bằng chứng.</b> Mong đợi một đơn hàng nhưng tìm thấy hai.</li></ol>
+<figcaption>Một bài test trên trình duyệt không đạt được trình bày thành phát hiện, bên cạnh là đoạn mã có thể đã gây ra lỗi.</figcaption></figure>
+
+<p>Trang web không cho biết dòng mã nào có lỗi. Vì vậy phát hiện loại này chưa gắn với chỗ nào trong mã, cho đến khi một agent hoặc một người đọc mã và chỉ ra. Nguyên nhân được nêu kèm sẽ hiển thị dưới dạng phỏng đoán.</p>
+<p>Với loại phát hiện này, NyX có thể tự kiểm tra việc sửa. Agent chạy lại đúng bài test đó trên một bản build mới của ứng dụng rồi yêu cầu NyX xác minh. NyX không chỉ nghe lời agent: nó tìm một lần chạy sau đó của cùng bài test, trên bản build mới, có kết quả đạt. Nếu không có, NyX từ chối và nêu lý do.</p>
+
+<figure class="shot"><img src="screenshots/review-verified.png" alt=""><figcaption>Cũng phát hiện đó sau khi sửa. Trong terminal, lần kiểm tra đầu bị từ chối vì bài test chưa được chạy lại. Sau khi bài test đạt trên bản build mới, phát hiện được xác minh và ghi rõ lần chạy làm bằng chứng. Nó cũng mang nhãn stale, vì các dòng mã đã thay đổi.</figcaption></figure>
+
+<h2>Những gì được giữ lại</h2>
+<p>NyX giữ 20 bản review gần nhất trong bộ nhớ cho đến khi bạn thoát. Để giữ lâu hơn, hãy nhờ agent xuất bản review ra tệp bằng <code>nyx review export</code>; sau này có thể hiển thị lại chính tệp đó. Tệp này chứa mã của bạn, nên hãy bảo quản nó như bảo quản mã.</p>
+<aside class="privacy"><p class="callout-title">Quyền riêng tư</p><p>Không phần nào của bản review tự được ghi xuống đĩa, và không phần nào được gửi lên GitHub hay cho bất kỳ ai. Nó tách biệt với review của một pull request, thứ mà bạn tự gửi lên GitHub. NyX không dò tìm thông tin bí mật trong những gì agent đăng lên.</p></aside>
+
+<p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review-agents.md"><code>docs/review-agents.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

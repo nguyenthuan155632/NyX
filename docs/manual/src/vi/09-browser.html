@@ -1,0 +1,74 @@
+<section class="chapter">
+<h1>Trình duyệt web</h1>
+<p class="lede">NyX hiển thị trang web ngay trong cửa sổ của mình, ở một tab hoặc cạnh terminal của bạn. Chương này giải thích một trang được mở bằng cách nào, NyX nhớ những gì về nó, và trang phải hỏi bạn điều gì trước.</p>
+
+<div class="glance"><p class="glance-title">Trong chương này</p>
+<ul><li>Trang nằm ở tab riêng, hoặc cạnh terminal</li><li>Điều gì xảy ra với những chữ bạn gõ vào hàng địa chỉ</li><li>Những gì còn lại từ ngày này sang ngày khác, và những gì tab riêng tư quên đi</li><li>Tải xuống, chặn quảng cáo, và các câu hỏi về camera, vị trí</li><li>Hiển thị trang bằng Chrome</li></ul></div>
+
+<h2>Mỗi trang là một khung</h2>
+<p>Làm việc trong terminal thường cần một trang web ở bên cạnh: tài liệu của một thư viện, hoặc trang web bạn đang xây dựng. NyX hiển thị trang đó trong một <span class="term">khung web</span>, tức một phần của cửa sổ chứa trang web, giống như khung khác chứa shell. (Khung và tab được giải thích trong <a class="xref" href="#ch03">Chương 3</a>.) Bạn duyệt web ở đây như trong mọi trình duyệt: đọc, đi theo liên kết, điền biểu mẫu và quay lại.</p>
+<p>NyX không tự vẽ trang. NyX chuyển địa chỉ cho <span class="term">WebKit</span>, engine trình duyệt có sẵn trong macOS mà Safari cũng dùng. Engine là phần của trình duyệt biến những gì website gửi đến thành trang bạn nhìn thấy.</p>
+<p>Trang có thể nằm ở hai nơi. <kbd>⌘</kbd><kbd>L</kbd> mở trang ở tab riêng, với hàng địa chỉ trống sẵn sàng để bạn gõ. Chip <span class="ui">Web</span> trên thanh tiêu đề mở trang ở bên phải khung bạn đang làm việc, trong cùng tab. Bấm chip lần nữa, trang lui đi; bấm thêm lần nữa, trang trở lại chỗ cũ với kích thước như trước. Trang bị ẩn không phải là trang đã đóng. Nó vẫn chạy tiếp khi bạn không nhìn thấy.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span><span class="mock-chip on">Web</span></div>
+<div class="mock-body"><div class="mock-pane"><span class="lbl">Terminal</span><span class="prompt">❯</span> npm run dev<br><span class="dim">máy chủ của bạn tiếp tục chạy ở đây</span></div>
+<div class="mock-pane mint"><span class="lbl">Trang web</span><span class="mock-chip">localhost:3000</span><br><br><span class="dim">trang bạn đang xây dựng, chạy trực tiếp</span></div></div>
+<div class="mock-status"><span>main</span><span class="dim">2 panes</span><span class="mock-grow"></span></div>
+</div><figcaption>Trang nằm cạnh terminal thì dùng chung tab với terminal. Chip Web ẩn trang đi để nhường chỗ cho terminal, rồi đưa trang trở lại.</figcaption></figure>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/browser.png" alt="">
+<span class="pin" style="left:50%;top:13.8%">1</span><span class="pin" style="left:82.4%;top:13.8%">2</span><span class="pin" style="left:50%;top:18.7%">3</span><span class="pin" style="left:10.8%;top:52%">4</span><span class="pin" style="left:62%;top:78.9%">5</span><span class="pin" style="left:50%;top:84.5%">6</span></div>
+<ol class="legend"><li><b>Hàng địa chỉ.</b> Quay lại, đi tới, tải lại, engine vẽ trang, và địa chỉ.</li><li><b>Tấm khiên và ngôi sao.</b> Quảng cáo có bị chặn ở đây không, và trang có nằm trong dấu trang không. Tiếp theo là phóng to khung, trình duyệt mặc định của bạn và nút đóng.</li><li><b>Ai đang điều khiển.</b> Thanh này chỉ có khi một chương trình đã dùng trang.</li><li><b>Trang web.</b> Do WebKit vẽ.</li><li><b>Các bước gần nhất.</b> Cũng chỉ có trên trang mà một chương trình đã dùng.</li><li><b>Dòng trạng thái.</b> Trang có đang tải không, và ai điều khiển nó.</li></ol>
+<figcaption>Một trang mở rộng ra toàn cửa sổ. Trang này do agent lập trình mở và người dùng đã tiếp quản, vì thế mới có thanh điều khiển và các bước. Trang do chính bạn mở không có hai phần này. <a class="xref" href="#ch10">Chương 10</a> giải thích chúng.</figcaption></figure>
+
+<h2>Từ địa chỉ đến trang</h2>
+<p>Hàng địa chỉ không chỉ nhận địa chỉ. Một địa chỉ đầy đủ, hoặc tên một website như <code>docs.rs/wgpu</code>, sẽ mở website đó. <code>localhost:3000</code> mở máy chủ đang chạy ở cổng đó trên chính máy Mac của bạn. Mọi nội dung khác được coi là từ cần tìm, và NyX mở trang tìm kiếm trên web với các từ đó. Trong khi bạn gõ, các trang khớp trong dấu trang và lịch sử hiện ra bên dưới hàng địa chỉ.</p>
+<p>Một biểu tượng nhỏ trước địa chỉ cho biết bạn đang kết nối với gì. Ổ khoá nghĩa là trang được tải qua kết nối bảo mật với chứng chỉ mà máy Mac của bạn tin cậy. Biểu tượng máy chủ nghĩa là trang đến từ chính máy này. Quả địa cầu dành cho mọi trường hợp khác. Tên website được in đậm, và khi hàng địa chỉ bị hẹp lại thì phần cuối của tên được giữ, vì phần cuối cho biết website là của ai. Khi một website không chứng minh được danh tính của mình, NyX không mở nó, và nút duy nhất trên trang đó là <span class="ui">Go back</span> (quay lại).</p>
+<p>Bạn cũng mở được các liên kết mà chương trình in ra trong terminal: giữ <kbd>⌘</kbd> rồi bấm vào liên kết. Ban đầu, liên kết như vậy mở trong trình duyệt mặc định. Nếu bạn muốn mở trong NyX, hãy viết <code>links = "nyx"</code> dưới mục <code>[browser]</code> trong tệp cấu hình (<a class="xref" href="#ch15">Chương 15</a>).</p>
+
+<h2>Những gì NyX giữ giúp bạn</h2>
+<p>Website nhận ra bạn nhờ <span class="term">cookie</span>, những mẩu ghi chú nhỏ mà nó để lại trong trình duyệt. NyX giữ chúng, nên lần sau mở lên bạn vẫn đang đăng nhập. Đây là cookie riêng của NyX, không lấy từ các trình duyệt khác, vì vậy ở đây bạn cần đăng nhập vào mỗi website thêm một lần. Nếu website chỉ định giữ đăng nhập “cho đến khi đóng trình duyệt”, đăng nhập đó kết thúc khi bạn thoát NyX. Nhiều website có ô kiểu “Keep me signed in” (duy trì đăng nhập) cho việc này.</p>
+<p>NyX cũng ghi lại những nơi bạn đã ghé qua. Lịch sử liệt kê 20.000 trang gần nhất theo ngày và đánh dấu những trang do agent mở. Bấm vào ngôi sao trên hàng địa chỉ để đưa trang vào dấu trang, bấm lần nữa để bỏ ra. Cả hai danh sách đều là tệp trên máy Mac mà chỉ người dùng của bạn đọc được. <span class="ui">Clear…</span> trong lịch sử hỏi bạn muốn xoá gì: lịch sử, cookie (khi đó bạn sẽ bị đăng xuất ở mọi nơi), hay các bản sao trang được lưu sẵn.</p>
+<p>Sau khi khởi động lại, các trang của bạn được tải lại ở đúng chỗ, kèm những trang phía trước, phía sau và vị trí cuộn.</p>
+<p>Khi không muốn giữ lại những thứ này, hãy mở một <span class="term">tab riêng tư</span> từ menu trên thanh tiêu đề. Tab này bắt đầu ở trạng thái chưa đăng nhập vào đâu cả, và NyX không ghi lại gì về nó.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Trang thông thường</p><p>Đăng nhập được giữ lại. Trang có trong lịch sử và trở lại sau khi khởi động lại.</p></div>
+<div class="card violet"><p class="card-title">Tab riêng tư</p><p>Cookie mất khi tab riêng tư cuối cùng đóng. Trang không có trong lịch sử và không trở lại sau khi khởi động lại.</p></div>
+<div class="card amber"><p class="card-title">Luôn được giữ lại</p><p>Dấu trang bạn thêm và tệp bạn tải về, vì chính bạn đã yêu cầu.</p></div>
+</div>
+
+<blockquote><p>Tab riêng tư không che giấu gì với chính các website hay với mạng của bạn.</p><footer>Tài liệu NyX, <cite>Browser</cite></footer></blockquote>
+
+<h2>Tìm chữ trên trang và lưu tệp</h2>
+<p><kbd>⌘</kbd><kbd>F</kbd> mở một ô tìm kiếm bên dưới hàng địa chỉ. NyX đánh dấu các kết quả trong khi bạn gõ, đếm chúng khi có thể, và đưa bạn từ kết quả này sang kết quả khác. Đóng ô tìm kiếm thì các dấu cũng mất.</p>
+<p>Tệp bạn tải xuống được đưa thẳng vào thư mục Downloads. Một dải bên dưới trang cho biết đã tải đến đâu, và khi tệp đã về thì có nút <span class="ui">Show in Finder</span> (hiện trong Finder). Trong lúc đó bạn có thể đóng tab, việc tải vẫn tiếp tục. Thoát NyX sẽ dừng việc tải và xoá phần đã nhận được.</p>
+
+<blockquote class="principle"><p>Nếu tên tệp đã có ở đó, tệp mới được thêm số, như <code>report (2).pdf</code>; không có gì bị ghi đè.</p><footer>Tài liệu NyX, <cite>Browser</cite></footer></blockquote>
+
+<p>NyX cũng để ý xem việc tải bắt đầu ra sao. Một trang được gửi một tệp mà không cần bạn bấm. Từ tệp tiếp theo, bạn sẽ được hỏi, để không trang nào tự ý chất đầy thư mục của bạn.</p>
+
+<div class="example"><p class="example-title">Hãy thử: đặt tài liệu cạnh công việc</p>
+<ol class="steps"><li>Bấm vào một khung terminal, rồi bấm chip <span class="ui">Web</span> trên thanh tiêu đề. Một trang trống mở ra bên phải.</li><li>Gõ <code>docs.rs/wgpu</code> và nhấn Return.</li><li>Nhấn <kbd>⌘</kbd><kbd>F</kbd> và gõ từ bạn đang tìm.</li><li>Bấm vào ngôi sao. Lần sau, chỉ cần vài chữ cái của địa chỉ là NyX gợi ý trang này.</li><li>Bấm <span class="ui">Web</span> lần nữa. Terminal chiếm trọn tab, còn trang tài liệu chờ ở phía sau.</li></ol></div>
+
+<h2>Những gì trang không được tự ý làm</h2>
+<p>Nhiều website tải quảng cáo và công cụ theo dõi từ những máy tính khác, gọi là host. NyX biết khoảng 600 host như vậy và không yêu cầu gì từ chúng. Cách này chỉ chặn các yêu cầu. Chỗ đáng lẽ có quảng cáo có thể còn khoảng trống, và quảng cáo do chính website cung cấp vẫn hiện ra. Nếu một website không hoạt động, hãy bấm vào tấm khiên. Trang được tải lại mà không chặn gì, và NyX nhớ lựa chọn này cho website đó.</p>
+<p>Khi trang muốn dùng camera, micrô hoặc vị trí của bạn, trang phải chờ. Một câu hỏi hiện ra trên trang, và bạn chọn một trong ba câu trả lời. macOS cũng hỏi, vào lần đầu tiên chính NyX dùng đến một trong những thứ này.</p>
+
+<div class="cards">
+<div class="card red"><p class="card-title">Don’t allow (không cho phép)</p><p>Trang bị từ chối, và không được hỏi lại cho đến khi chuyển sang trang khác. Không có gì được lưu.</p></div>
+<div class="card amber"><p class="card-title">Allow once (cho phép một lần)</p><p>Chỉ riêng lần này được phép. Lần sau trang sẽ hỏi lại.</p></div>
+<div class="card mint"><p class="card-title">Always allow this site (luôn cho phép)</p><p>NyX nhớ cho website này và cho đúng thứ được hỏi, kể cả sau khi khởi động lại.</p></div>
+</div>
+
+<aside class="privacy"><p class="callout-title">Quyền riêng tư</p><p>Câu trả lời “luôn cho phép” cũng có hiệu lực khi sau này một agent mở cùng website đó. Tab riêng tư lần nào cũng hỏi và không có lựa chọn “luôn cho phép”. Trang xin gửi thông báo cho bạn thì bị từ chối mà không hỏi.</p></aside>
+
+<h2>Hiển thị trang bằng Chrome</h2>
+<p>Một số website đòi hỏi Google Chrome. Nếu trên máy có Chrome, Chromium hoặc Edge, NyX có thể dùng nó để vẽ trang. Bấm vào tên <span class="ui">WebKit</span> trên hàng địa chỉ và chọn engine kia. NyX khởi động một Chrome riêng, không có cửa sổ, và hiển thị hình ảnh của nó trong khung. Địa chỉ được tải lại từ đầu, nên những gì bạn đã gõ vào trang sẽ mất.</p>
+<p>Chrome này có hồ sơ (profile) riêng. Nó không biết đăng nhập nào của các trang WebKit, cũng không biết đăng nhập nào của Chrome bạn dùng hằng ngày. Nó cũng thiếu vài thứ: không in được, không có tab riêng tư, đóng trang là dừng tải xuống, và sau khi khởi động lại thì trang trở lại mà không có lịch sử. Trước khi đăng nhập vào bất cứ đâu trong đó, hãy đọc phần nói về Chrome ở <a class="xref" href="#ch10">Chương 10</a>. Ở đó agent không bị câu hỏi nào giữ lại, và cookie không được mã hoá bằng keychain của bạn.</p>
+
+<aside class="note"><p class="callout-title">Nên biết</p><p>NyX không lưu mật khẩu và cũng không điền mật khẩu giúp bạn. Khi bạn đóng trang, NyX không hỏi về phần chữ bạn đã gõ vào đó.</p></aside>
+
+<p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

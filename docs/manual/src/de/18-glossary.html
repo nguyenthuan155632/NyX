@@ -1,0 +1,67 @@
+<section class="chapter">
+<h1>Glossar</h1>
+<p class="lede">Die Wörter, die dieses Handbuch in einem eigenen Sinn verwendet. Wo der englische Begriff anders lautet, steht er in Klammern. Die Liste ist nach den englischen Begriffen geordnet.</p>
+
+<p>Einige dieser Wörter sind geläufig, aber NyX meint damit etwas Bestimmtes. Manche, etwa „Sitzung“ und „Prompt“, haben mehr als eine Bedeutung, und der Eintrag sagt, wie Sie sie auseinanderhalten. Erklärt ein Kapitel die Sache ausführlich, steht seine Nummer am Ende des Eintrags.</p>
+
+<h2>A bis F</h2>
+<dl class="glossary">
+<dt>Stapel (batch)</dt><dd>Mehrere Schritte auf einer Webseite, die ein Agent in einem Befehl sendet. Sie laufen nacheinander ab, und für jeden gelten dieselben Regeln wie für einen einzeln gesendeten Schritt.</dd>
+<dt>Chip</dt><dd>Eine kleine beschriftete Schaltfläche, zum Beispiel <span class="ui">Pilot</span> in der Titelleiste. Sie öffnet eine Funktion und leuchtet, solange diese zu sehen ist.</dd>
+<dt>Chrome-Seite (Chrome page)</dt><dd>Eine Webseite, die NyX mithilfe von Google Chrome, Chromium oder Edge statt mit WebKit zeigt. Agenten hält dort keine Frage auf. <a class="xref" href="#ch09">Kapitel 9</a></dd>
+<dt>Coding-Agent</dt><dd>Ein Programm wie Claude Code oder Codex, das in einem Terminal läuft, Anfragen in Alltagssprache annimmt und an Ihrem Code arbeitet. NyX enthält keinen; es arbeitet mit dem, den Sie verwenden.</dd>
+<dt>Konfigurationsdatei (config file)</dt><dd>Die Textdatei <code>~/.config/nyx/config.toml</code> mit den Einstellungen, die Sie geändert haben. <a class="xref" href="#ch15">Kapitel 15</a></dd>
+<dt>Steuern (driving)</dt><dd>Auf einer Webseite derjenige sein, der handelt. Entweder steuern Sie eine Seite oder ein Agent. Der Rahmen des Bereichs zeigt, wer es ist: Mintgrün steht für Sie, Violett für den Agenten, und Orange heißt, dass er auf Sie wartet.</dd>
+<dt>Dateisuche (finder)</dt><dd>Die Liste, die sich über den Bereichen öffnet, um eine Datei anhand einiger Buchstaben ihres Namens oder einen Text in den Dateien zu finden. Sie gehört zu NyX und ist nicht der Finder von macOS. <a class="xref" href="#ch05">Kapitel 5</a></dd>
+<dt>Befund (finding)</dt><dd>Etwas, das einem Coding-Agenten bei einem Review Ihres Codes aufgefallen ist, verbunden mit den Zeilen, um die es geht. Er sagt, wie schwer die Sache wiegt und wie sicher der Agent ist. <a class="xref" href="#ch08">Kapitel 8</a></dd>
+<dt>Ablauf (flow)</dt><dd>Schritte auf einer Webseite, die unter einem Namen gespeichert wurden, sodass ein Befehl sie wiederholt.</dd>
+<dt>Fokus (focus)</dt><dd>Der Bereich mit dem Fokus ist der aktive Bereich: Was Sie tippen, geht dorthin. Ein Klick in einen Bereich gibt ihm den Fokus.</dd>
+</dl>
+
+<h2>G bis P</h2>
+<dl class="glossary">
+<dt>Balkenanzeige (gauge)</dt><dd>Ein kleiner Balken in der Statusleiste für einen Prozentwert, etwa ein Nutzungslimit. Ab 75&nbsp;% wird er orange.</dd>
+<dt>Git-Panel</dt><dd>Das Panel rechts im Fenster, das das Repository des aktiven Bereichs zeigt: geänderte Dateien, Commits, Branches, Pull Requests und Reviews. <a class="xref" href="#ch07">Kapitel 7</a></dd>
+<dt>Glas (glass)</dt><dd>Der durchscheinende Hintergrund des Fensters. „Fill“ sagt, wie deckend er ist, „Blur“, wie weich erscheint, was dahinter liegt.</dd>
+<dt>Zurückgeben (hand back)</dt><dd>Dem Agenten eine Webseite wieder überlassen, nachdem Sie sie übernommen hatten. Er erfährt, welche Felder Sie geändert haben.</dd>
+<dt>Freihändig (hands-free)</dt><dd>Spracheingabe, die eingeschaltet bleibt, ohne dass Sie eine Taste halten. Eine Pause beendet jeden Abschnitt. <a class="xref" href="#ch13">Kapitel 13</a></dd>
+<dt>Bereich (pane)</dt><dd>Ein Teil eines Tabs mit einem Terminal, einer Datei oder einer Webseite. Ein Tab hat einen einzigen, bis Sie ihn teilen. <a class="xref" href="#ch03">Kapitel 3</a></dd>
+<dt>Pilot</dt><dd>Die Funktion, mit der Sie in einem Bereich auf etwas zeigen, schreiben oder sagen, was Sie möchten, und beides in den Prompt eines Coding-Agenten einfügen. <a class="xref" href="#ch12">Kapitel 12</a></dd>
+<dt>Vorschau (preview)</dt><dd>Eine Datei, dargestellt, wie sie gedacht ist: eine Markdown-Datei als Seite, eine CSV-Datei als Tabelle, ein Bild als Bild. <a class="xref" href="#ch06">Kapitel 6</a></dd>
+<dt>Privater Tab (private tab)</dt><dd>Eine Webseite, von der NyX nichts festhält. Ihre Anmeldungen sind fort, wenn sich der letzte private Tab schließt.</dd>
+<dt>Prompt</dt><dd>Die Stelle, an der eine Shell oder ein Coding-Agent auf Ihre Eingabe wartet, auch Eingabeaufforderung genannt. In englischen Texten über Webseiten kann das Wort auch eine Frage von NyX bezeichnen, mit Schaltflächen zum Erlauben oder Ablehnen; dieses Handbuch nennt sie „Frage“.</dd>
+<dt>Pull Request</dt><dd>Der Vorschlag auf GitHub, einen Branch in einen anderen zu übernehmen, mit einem Ort, um ihn zu besprechen und zu prüfen.</dd>
+</dl>
+
+<h2>R bis S</h2>
+<dl class="glossary">
+<dt>Referenz (reference)</dt><dd>Ein kurzer Name für ein Element einer Webseite, zum Beispiel <code>e14</code> für eine Schaltfläche. Damit sagt ein Agent, was er anklickt. Auch Pilot vergibt Referenzen, aber nur zum Zeigen. <a class="xref" href="#ch10">Kapitel 10</a></dd>
+<dt>Reviewer</dt><dd>Ein Agent, der einem Review Befunde hinzufügt. Bei einem Pull Request jemand, der gebeten wird, die Änderungen anzusehen.</dd>
+<dt>Lauf (run)</dt><dd>Die Browsertests, die ein Terminal gemeinsam als Swarm gestartet hat, mit einem Namen, einem Tab und einer Obergrenze für gleichzeitige Aufgaben.</dd>
+<dt>Scrollback</dt><dd>Die Zeilen, die oben aus einem Terminal hinausgelaufen sind und noch aufbewahrt werden. NyX behält 10.000 davon, sofern Sie keine andere Zahl einstellen. <a class="xref" href="#ch04">Kapitel 4</a></dd>
+<dt>Segment</dt><dd>Ein Stück der Statusleiste, das ein Programm füllt, zum Beispiel mit dem Modell und den Kosten eines Agenten. <a class="xref" href="#ch14">Kapitel 14</a></dd>
+<dt>Sitzung (session)</dt><dd>Bei Tabs: ein Tab mit einem Terminal. Bei der App: die Fenster, Tabs und Teilungen, die NyX sichert. Bei einem Swarm: eine Aufgabe mit einer eigenen Seite.</dd>
+<dt>Sitzungswiederherstellung (session restore)</dt><dd>Beim Start bringt NyX Ihre Fenster, Tabs, Teilungen und Ordner zurück, mit einer neuen Shell in jedem Terminal.</dd>
+<dt>Schild (shield)</dt><dd>Die Schaltfläche in der Adresszeile, die sagt, ob auf dieser Website Werbung blockiert wird, und die das aus- oder einschaltet.</dd>
+<dt>Seitenleiste (sidebar)</dt><dd>Der Baum mit den Dateien Ihres Projekts links im Fenster. <a class="xref" href="#ch05">Kapitel 5</a></dd>
+<dt>Skill</dt><dd>Ein Ordner mit schriftlichen Anweisungen, der einem Coding-Agenten etwas beibringt, zum Beispiel die Befehle von NyX.</dd>
+<dt>Teilen, Teilung (split)</dt><dd>Einen Bereich in zwei zerlegen, nebeneinander oder übereinander. Das Ergebnis heißt Teilung.</dd>
+<dt>Sprachbefehl (spoken command)</dt><dd>Eines der wenigen Wörter, die etwas auslösen, wenn Sie sie allein sagen, etwa „send“, das die Eingabetaste drückt. In einem längeren Satz werden sie getippt wie alle anderen.</dd>
+<dt>Veraltet (stale)</dt><dd>So heißt ein Befund, wenn sich der Text seiner Zeilen seit dem Review geändert hat. NyX markiert dann lieber keine Zeilen als die falschen.</dd>
+<dt>Statusleiste (status bar)</dt><dd>Die Leiste am unteren Rand des Fensters. Sie beschreibt den aktiven Bereich: seinen Branch, sein Programm und wie der letzte Befehl ausging. <a class="xref" href="#ch14">Kapitel 14</a></dd>
+<dt>Swarm</dt><dd>Mehrere Webseiten, die von einem Terminal aus gleichzeitig gesteuert werden, jede von einem eigenen Helfer. <a class="xref" href="#ch11">Kapitel 11</a></dd>
+</dl>
+
+<h2>T bis Z</h2>
+<dl class="glossary">
+<dt>Tabgruppe (tab group)</dt><dd>Eine der drei Gruppen, in denen die Titelleiste Ihre Tabs hält: Terminal-Sitzungen, Dateien und Webseiten.</dd>
+<dt>Übernehmen (take over)</dt><dd>Dem Agenten, der eine Webseite steuert, die Seite abnehmen. Er hält sofort an, bis Sie sie zurückgeben.</dd>
+<dt>Ziel (target)</dt><dd>Etwas, worauf Sie mit Pilot gezeigt haben. Das erste heißt A, das zweite B.</dd>
+<dt>Upstream</dt><dd>Der Branch auf einem Remote, mit dem einer Ihrer Branches verglichen wird. Das Git-Panel sagt, wie viele Commits Sie ihm voraus sind und wie viele Ihnen fehlen.</dd>
+<dt>WebKit</dt><dd>Der Teil von macOS, der Webseiten darstellt, und die Engine von Safari. NyX verwendet es für Webseiten, sofern Sie nicht Chrome wählen.</dd>
+<dt>Worker</dt><dd>Eine Sitzung eines Swarm, wie Sie sie in der Liste unter dem Chip <span class="ui">Swarm</span> sehen, mit dem, was sie gerade tut.</dd>
+<dt>Arbeitsverzeichnis (working tree)</dt><dd>Die Dateien Ihres Repositorys, wie sie jetzt auf der Festplatte liegen, mit den Änderungen, die noch in keinem Commit sind.</dd>
+</dl>
+
+<p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <code>skills/README.md</code></p>
+</section>

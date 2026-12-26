@@ -1,0 +1,72 @@
+<section class="chapter">
+<h1>Como encontrar arquivos e texto</h1>
+<p class="lede">No NyX, há três caminhos até um arquivo: pelo nome, por uma palavra que está dentro dele e pelo lugar que ele ocupa no projeto. Este capítulo explica como cada um deles procura e o que deixa de fora.</p>
+
+<div class="glance"><p class="glance-title">Neste capítulo</p>
+<ul><li>Qual dos três caminhos escolher</li><li>Como algumas letras encontram um arquivo</li><li>A pesquisa no texto de um projeto inteiro</li><li>A barra lateral, e como alterar arquivos nela</li></ul></div>
+
+<h2>Três caminhos até um arquivo</h2>
+<p>Se você sabe como o arquivo se chama, use o <span class="term">localizador</span>. Se só sabe o que ele diz, pesquise no texto. Se quer dar uma olhada geral, ou criar, renomear ou remover algo, abra a <span class="term">barra lateral</span>. Os três abrem um arquivo da mesma maneira: em uma nova aba entre os seus arquivos ou, se ele já estiver aberto, levando você à aba dele.</p>
+
+<table>
+<thead><tr><th></th><th>Localizador</th><th>Pesquisa no texto</th><th>Barra lateral</th></tr></thead>
+<tbody>
+<tr><td>Você sabe</td><td>Parte do nome ou do caminho</td><td>Uma palavra dentro do arquivo</td><td>Onde ele está</td></tr>
+<tr><td>Onde procura</td><td>Na pasta em que o seu terminal está e em tudo o que há abaixo dela</td><td>Nos mesmos arquivos que o localizador</td><td>Em todo o repositório Git ou, se não houver um, na pasta</td></tr>
+<tr><td>O arquivo abre</td><td>No começo</td><td>Na linha que você escolheu</td><td>No começo</td></tr>
+</tbody></table>
+
+<p>A segunda linha merece atenção. O localizador começa na pasta do painel em foco. Se você entrou fundo em um projeto com <code>cd</code>, ele lista só o que está abaixo desse ponto, o que é útil em um projeto grande e surpreende quem não espera por isso. O rodapé do localizador sempre indica a pasta em que ele procura.</p>
+
+<h3>O que fica de fora</h3>
+<p>A pasta de um projeto contém muitos arquivos que ninguém escreveu à mão: bibliotecas baixadas, resultados de uma compilação, cópias temporárias. Os desenvolvedores os listam em um arquivo chamado <code>.gitignore</code>, para que o Git os ignore. O NyX lê as mesmas listas e deixa esses arquivos de fora, nos três caminhos. Os arquivos cujo nome começa com um ponto, que o Finder do macOS esconde, são mostrados, já que um desenvolvedor precisa deles. Só a pasta do próprio Git, <code>.git</code>, nunca aparece.</p>
+<p>Se um arquivo que você espera não aparecer, consulte primeiro o <code>.gitignore</code>.</p>
+
+<h2>O localizador</h2>
+<p>Pressione <kbd>⌘</kbd><kbd>P</kbd>, ou clique em <span class="ui">Files</span> na barra de título. Uma caixa se abre sobre os painéis, com uma linha para digitar e uma lista abaixo. Antes que você digite algo, os arquivos abertos recentemente vêm primeiro, com o último no topo. Assim, <kbd>⌘</kbd><kbd>P</kbd> seguido de <kbd>↩</kbd> traz de volta o arquivo que você usava há pouco. Em um projeto muito grande, a lista vai se enchendo enquanto o NyX ainda lê as pastas; você já pode digitar, e a melhor correspondência continua escolhida.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/finder.png" alt="">
+<span class="pin" style="left:37%;top:27.6%">1</span><span class="pin" style="left:67%;top:27.6%">2</span><span class="pin" style="left:77%;top:36.7%">3</span><span class="pin" style="left:45%;top:57.7%">4</span><span class="pin" style="left:74.5%;top:72%">5</span></div>
+<ol class="legend">
+<li><b>O que você digitou.</b> A lista muda a cada letra.</li>
+<li><b>Files ou Text.</b> A mesma caixa procura nomes ou conteúdos.</li>
+<li><b>A melhor correspondência.</b> Return a abre.</li>
+<li><b>Letras separadas.</b> Também contam, mas ficam mais abaixo.</li>
+<li><b>Contagem.</b> Arquivos que correspondem, do total de arquivos listados.</li>
+</ol>
+<figcaption>O localizador com uma palavra digitada. As letras que correspondem aparecem coloridas, e você vê por que um arquivo está na lista.</figcaption></figure>
+
+<h3>Por que algumas letras bastam</h3>
+<p>Você não precisa digitar um nome desde o começo nem sem lacunas. A regra é curta:</p>
+<blockquote><p>As letras que você digita precisam aparecer no caminho nessa ordem, não necessariamente uma ao lado da outra: <code>fmain</code> encontra <code>src/finder/main.rs</code>.</p><footer>Documentação do NyX, <cite>File finder</cite></footer></blockquote>
+<p>Muitos arquivos podem atender a uma regra tão flexível, por isso o que importa é a ordem deles na lista. O NyX coloca primeiro os que uma pessoa teria em mente: letras no começo de uma palavra valem mais do que letras no meio, letras juntas mais do que letras espalhadas, e o nome do arquivo mais do que as pastas em que ele está. Entre arquivos que correspondem mais ou menos por igual, ganha o que foi aberto recentemente. Maiúsculas e minúsculas são tratadas da mesma forma. Letras acentuadas, não: <code>e</code> não encontra <code>é</code>.</p>
+<p>Na prática, digite as primeiras letras de duas ou três partes do caminho, olhe a primeira linha e pressione <kbd>↩</kbd>. Se não for essa, mais uma letra costuma resolver.</p>
+
+<h2>A pesquisa no texto</h2>
+<p>Pressione <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd>, ou escolha <span class="ui">Text</span> no localizador aberto. Agora o NyX olha dentro dos arquivos. Cada item da lista é uma linha em que as suas palavras foram encontradas, com o número da linha à esquerda e o nome do arquivo abaixo. <kbd>↩</kbd> abre o arquivo exatamente nessa linha.</p>
+
+<figure class="shot half"><img src="screenshots/search.png" alt=""><figcaption>Todos os lugares em que <code>clean_name</code> é usado, em uma só lista. O rodapé diz quantos são e em quantos arquivos.</figcaption></figure>
+
+<p>A pesquisa começa assim que você digita dois caracteres e recomeça a cada novo caractere. O que você digita é tratado como texto comum. As maiúsculas só fazem diferença se você usar uma: <code>error</code> também encontra <code>Error</code>, mas <code>Error</code> encontra apenas a si mesmo. Três pequenos botões ao lado do campo tornam a pesquisa mais rigorosa ou mais geral: maiúsculas exatas, só palavras inteiras e padrões, que os programadores chamam de expressões regulares.</p>
+<p>Arquivos sem texto, como imagens, são ignorados, assim como os maiores que 16&nbsp;MB. Quando há resultados demais, a pesquisa se limita a 5.000 linhas e avisa: nesse caso, digite uma palavra mais longa.</p>
+
+<h2>A barra lateral</h2>
+<p>Pressione <kbd>⌘</kbd><kbd>B</kbd>, ou clique no botão à esquerda das abas. Os arquivos do projeto aparecem ao longo da borda esquerda, e os painéis se afastam para dar espaço. Um clique abre uma pasta na lista, ou um arquivo em uma nova aba. Pressione as mesmas teclas outra vez, e os painéis recuperam o espaço. A imagem no começo do <a class="xref" href="#ch06">Capítulo 6</a> mostra a barra lateral ao lado de um arquivo aberto.</p>
+<p>A lista sempre pertence ao painel em foco. Se esse painel está em outro projeto, a barra lateral mostra aquele projeto. Quando você volta, o primeiro está como você o deixou, com as mesmas pastas abertas.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-side"><span class="lbl">SHOP</span><span class="dim">docs</span><br><span class="dot amber"></span>src<br>&nbsp;&nbsp;&nbsp;<span class="dot amber"></span>cart.ts<br>&nbsp;&nbsp;&nbsp;<span class="dot mint"></span>coupon.ts<br><span class="dim">package.json</span></div>
+<div class="mock-pane mint"><span class="lbl">Em foco, no projeto shop</span><span class="prompt">❯</span> npm test</div>
+<div class="mock-pane"><span class="lbl">No projeto blog</span><span class="prompt">❯</span> npm run build<br><br><span class="dim">Clique aqui, e a barra lateral mostra o blog.</span></div></div>
+</div><figcaption>A barra lateral acompanha o painel. Os pontos deste desenho representam as cores que o NyX dá aos nomes: um arquivo alterado e a pasta em que ele está ficam amarelos; um arquivo novo fica verde.</figcaption></figure>
+
+<p>As cores vêm do Git e respondem sem nenhum comando a uma pergunta comum: em que mexi desde o último commit? A lista também se mantém atualizada sozinha. Quando um programa cria ou remove um arquivo em uma pasta aberta, a mudança aparece depois de cerca de dois segundos.</p>
+
+<h3>Criar, renomear e remover</h3>
+<p>Clique em um arquivo ou em uma pasta com o botão direito do mouse para abrir um menu com o que se pode fazer com ele. Ali você cria um arquivo ou uma pasta, troca o nome, copia o caminho, mostra o item no Finder do macOS ou abre um terminal em uma pasta. O novo nome é digitado diretamente na lista, e nada acontece até que você pressione <kbd>↩</kbd>.</p>
+<p>O NyX é cuidadoso aqui, porque estes são os seus arquivos de verdade. Se o nome que você digita já existe, o NyX recusa e explica o motivo abaixo do campo: nada é sobrescrito. <span class="ui">Move to Trash</span> (mover para o Lixo) pergunta antes de agir, e a tecla Return sozinha não confirma, de modo que um hábito dos dedos não consegue remover uma pasta. O que você remove vai para o Lixo do Mac, de onde pode ser recuperado.</p>
+
+<aside class="important"><p class="callout-title">Importante</p><p>Se você renomear um arquivo que está aberto no editor, feche a aba dele e abra o arquivo de novo. O editor aberto não conhece o nome novo e continua salvando com o antigo.</p></aside>
+
+<p class="sources"><b>Fontes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/finder.md"><code>docs/finder.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/sidebar.md"><code>docs/sidebar.md</code></a></p>
+</section>

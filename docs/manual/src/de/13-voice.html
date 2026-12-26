@@ -1,0 +1,79 @@
+<section class="chapter">
+<h1>Spracheingabe</h1>
+<p class="lede">Taste halten, sprechen, loslassen: Ihre Worte erscheinen am Prompt. Dieses Kapitel erklärt, welchen Weg sie nehmen, warum NyX sie nie für Sie abschickt und was der Sprachdienst hört und kostet.</p>
+
+<div class="glance"><p class="glance-title">In diesem Kapitel</p>
+<ul><li>Was zwischen Ihrer Stimme und dem Prompt geschieht</li><li>Eine Taste halten oder die Hände frei behalten</li><li>Wohin die Worte gehen und wohin nicht</li><li>Die wenigen Wörter, die etwas auslösen, statt getippt zu werden</li><li>Die Sprache, der nötige API-Schlüssel und was Ihren Mac verlässt</li></ul></div>
+
+<h2>Von Ihrer Stimme zum Prompt</h2>
+<p>Mit der Spracheingabe füllen Sie die Zeile, die Sie sonst tippen würden. Sie funktioniert am Prompt einer Shell und in Programmen, die im Terminal laufen, etwa Claude Code und Codex, wo eine Anfrage oft ein langer Satz ist. Die Worte kommen dort an, als hätten Sie sie aus der Zwischenablage eingefügt.</p>
+<p>NyX wandelt Sprache nicht selbst in Text um. Solange die Spracheingabe eingeschaltet ist, geht der Ton Ihres Mikrofons an einen Dienst im Internet, ElevenLabs, und Text kommt zurück. NyX tippt diesen Text, während Sie noch sprechen. Es kann sein, dass der Dienst ein Wort einen Moment später anders versteht. NyX löscht es dann und tippt das neue, bis der gesprochene Abschnitt zu Ende ist.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Sie sprechen</b>Das Mikrofon ist nur offen, solange die Spracheingabe an ist.</li>
+<li><span class="step">2</span><b>Ton wird Text</b>ElevenLabs hört den Ton und schickt Wörter zurück.</li>
+<li><span class="step">3</span><b>NyX tippt</b>Die Wörter erscheinen am Prompt und können sich noch ändern.</li>
+<li><span class="step">4</span><b>Sie senden</b>Lesen Sie die Zeile. Sagen Sie dann „send“ oder drücken Sie die Eingabetaste.</li>
+</ol></div>
+<figcaption>Der Weg eines gesprochenen Satzes. Der letzte Schritt liegt immer bei Ihnen.</figcaption></figure>
+
+<p>Die Statusleiste am unteren Rand des Fensters sagt Ihnen, was die Spracheingabe gerade tut. <span class="ui">Voice…</span> bedeutet, dass sie startet oder dass die letzten Worte noch unterwegs sind. <span class="ui">● Listening</span> (hört zu) bedeutet, dass sie Sie hört. Schaltet sie sich von selbst aus, steht dort sechs Sekunden lang der Grund, zum Beispiel ein fehlender API-Schlüssel oder keine Verbindung.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Claude Code</span><span class="dim">ein Agent, bereit für eine Anfrage</span><br><br><span class="prompt">❯</span> add a test for the empty cart and run it</div>
+<div class="mock-pane"><span class="lbl">Shell</span><span class="prompt">❯</span><br><span class="dim">Dieser Bereich ist nicht aktiv und erhält deshalb nichts.</span></div></div>
+<div class="mock-status"><span>main</span><span class="prompt">● Listening</span><span class="mock-grow"></span><span>Voice EN</span></div>
+</div><figcaption>Eine Zeichnung des Fensters, während Sie Englisch sprechen. Die Worte erscheinen im aktiven Bereich. Die Statusleiste zeigt, dass NyX zuhört, und am rechten Ende die Sprache, die es erwartet.</figcaption></figure>
+
+<h2>Zwei Arten zu sprechen</h2>
+<p>Sie bestimmen, wann die Spracheingabe beginnt und wann ein Abschnitt endet. Dafür gibt es zwei Wege.</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">Halten und sprechen</p><p>Halten Sie nur <kbd>Fn</kbd> (die Taste 🌐) gedrückt, sprechen Sie und lassen Sie los. Das Loslassen beendet den Abschnitt.</p><p>Wird in der Zwischenzeit ein anderes Fenster aktiv, gilt das als Loslassen.</p></div>
+<div class="card violet"><p class="card-title">Freihändig</p><p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> schaltet die Spracheingabe ein und später wieder aus. Eine kurze Sprechpause beendet jeden Abschnitt.</p><p>Wie lang die Pause sein muss, legen Sie in der Konfigurationsdatei fest.</p></div>
+</div>
+<p>Die Spracheingabe startet, wenn <kbd>Fn</kbd> eine Viertelsekunde lang allein gedrückt ist. Warten Sie auf <span class="ui">● Listening</span>, bevor Sie Ihr erstes Wort sagen. Wenn Sie zusammen mit <kbd>Fn</kbd> eine andere Taste drücken, etwa eine Pfeiltaste, wirkt sie wie immer, und es wird nichts per Sprache eingegeben.</p>
+<p>Nach dem Loslassen brauchen die letzten Worte einen Moment. Sie müssen nicht auf sie warten. Wenn Sie die Taste erneut halten, hört die Spracheingabe sofort wieder zu. Die Abschnitte werden in der Reihenfolge getippt, in der Sie sie gesprochen haben.</p>
+<aside class="tip"><p class="callout-title">Tipp</p><p>macOS verbindet mit der Taste 🌐 eine eigene Aktion, zum Beispiel den Wechsel der Eingabequelle, und NyX kann sie nicht verhindern. Öffnen Sie die Systemeinstellungen, wählen Sie „Tastatur“ und stellen Sie für das Drücken der Taste 🌐 die Option ein, bei der nichts geschieht (auf Englisch „Do Nothing“). Auf einer Tastatur ohne diese Taste verwenden Sie die freihändige Spracheingabe.</p></aside>
+
+<h2>Wohin die Worte gehen</h2>
+<p>Ihre Worte gehen dorthin, wo die Tastatureingabe gerade ankäme, wenn sie eintreffen, und nicht dorthin, wo Sie die Spracheingabe eingeschaltet haben. Wenn Sie beim Sprechen in einen anderen Bereich klicken, werden die nächsten Worte dort getippt.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Ein Terminal</p><p>Getippt am Prompt oder in das Programm, das dort läuft, mit einem Leerzeichen nach jedem Abschnitt.</p></div>
+<div class="card violet"><p class="card-title">Ein Feld von NyX</p><p>An dessen Text angefügt: Dateisuche, andere Suchfelder, der Name eines Tabs. Auch der Entwurf von Pilot nimmt Worte an (<a class="xref" href="#ch12">Kapitel 12</a>).</p></div>
+<div class="card grey"><p class="card-title">Nirgendwohin</p><p>Eine Webseite, eine Vorschau oder eine Liste nimmt keine gesprochenen Worte an, eine andere App ebenso wenig. Sie werden verworfen, und die Statusleiste sagt es.</p></div>
+</div>
+
+<h2>Wörter, die etwas auslösen</h2>
+<p>Einige Wörter lösen etwas aus, statt getippt zu werden. NyX versteht sie nur dann als Befehl, wenn Sie sie allein sagen: während die Taste einmal gehalten wird oder mit einer Pause davor und danach. In einem längeren Satz sind es Wörter wie alle anderen. „send the report to Ada“ (Schicke Ada den Bericht) wird also so getippt, wie Sie es gesagt haben.</p>
+
+<table><thead><tr><th>Allein gesagt</th><th>Was geschieht</th></tr></thead><tbody>
+<tr><td>„send“ (senden) oder „gửi“ auf Vietnamesisch</td><td>Die Eingabetaste wird gedrückt, und die Zeile geht an die Shell oder den Agenten</td></tr>
+<tr><td>„clear“ (löschen) oder „xoá“</td><td>Die Zeile wird geleert, und Sie können neu beginnen</td></tr>
+<tr><td>„stop listening“ (nicht mehr zuhören) oder „tắt mic“</td><td>Die Spracheingabe wird ausgeschaltet</td></tr>
+</tbody></table>
+
+<p>Ein Dienst, der Ihnen zuhört, kann ein Wort falsch verstehen, und ein ausgeführter Befehl lässt sich nicht zurücknehmen. Deshalb tippt NyX einen Satz und wartet dann, wie lang die Pause auch ist.</p>
+
+<blockquote class="principle"><p>Die Spracheingabe drückt nie von sich aus die Eingabetaste.</p><footer>NyX-Dokumentation, <cite>Voice typing</cite></footer></blockquote>
+
+<p>„send“ und „clear“ gehören zu dem Bereich, in dem Sie sie gesagt haben. Ist beim Eintreffen des Worts ein anderer Bereich aktiv oder hat es länger als fünf Sekunden gedauert, verwirft NyX den Befehl und teilt es Ihnen in der Statusleiste mit.</p>
+
+<div class="example"><p class="example-title">Ausprobieren</p>
+<ol class="steps"><li>Klicken Sie in einen Terminalbereich, damit er aktiv ist.</li><li>Halten Sie <kbd>Fn</kbd> gedrückt und warten Sie auf <span class="ui">● Listening</span>. Beim ersten Mal fragt macOS nach dem Mikrofon, und das beendet das Halten. Erlauben Sie den Zugriff und halten Sie dann <kbd>Fn</kbd> noch einmal gedrückt.</li><li>Sagen Sie ein paar Wörter, zum Beispiel „git status“, und lassen Sie los.</li><li>Lesen Sie die Zeile. Ist sie falsch, halten Sie <kbd>Fn</kbd> gedrückt und sagen Sie „clear“.</li><li>Ist sie richtig, halten Sie <kbd>Fn</kbd> gedrückt und sagen Sie „send“.</li></ol></div>
+
+<h2>Die Sprache, die Sie sprechen</h2>
+<p>Die Schaltfläche am rechten Ende der Statusleiste, zum Beispiel <span class="ui">Voice EN</span>, zeigt, welche Sprache die Spracheingabe erwartet. Klicken Sie darauf, um eine andere zu wählen. Mit <span class="ui">Auto</span> erkennt der Dienst die Sprache aus dem, was Sie sagen. Andernfalls geben Sie eine von zehn an: Tiếng Việt, English, 日本語, 中&#8288;文, 한국어, Français, Deutsch, Español, Português oder Русский. Die Angabe hilft bei kurzen Äußerungen, die wenig Anhaltspunkte bieten. NyX merkt sich Ihre Wahl.</p>
+
+<h2>API-Schlüssel, Kosten und Datenschutz</h2>
+<p>Sie verwenden ElevenLabs mit einem eigenen Konto, und NyX braucht dessen API-Schlüssel. Der Schlüssel muss die Berechtigung „Speech to Text“ haben. Tragen Sie ihn in die Startdatei Ihrer Shell ein:</p>
+<pre>export ELEVENLABS_API_KEY="..."</pre>
+<p>NyX fragt Ihre Shell nach diesem Schlüssel, wenn Sie die Spracheingabe zum ersten Mal einschalten; das kann einen Moment dauern. NyX schreibt den Schlüssel weder in eine Datei noch in ein Protokoll.</p>
+<p>ElevenLabs rechnet nach Sekunden ab, und auch Stille zählt. Ein vergessenes Mikrofon würde Sie weiter Geld kosten. Deshalb schaltet sich die Spracheingabe nach 60 Sekunden ohne Worte selbst aus. Auch beim Start von NyX ist sie immer ausgeschaltet. Sie braucht eine Netzwerkverbindung: Ohne Verbindung gibt es keine Spracheingabe.</p>
+
+<aside class="privacy"><p class="callout-title">Was Ihren Mac verlässt</p><p>Solange die Spracheingabe eingeschaltet ist, geht der Ton Ihres Mikrofons an ElevenLabs und nirgendwo sonst hin. Ist sie ausgeschaltet, hört NyX nicht zu. NyX zeichnet nicht auf, was Sie gesagt haben. Was in eine Shell getippt wird, steht in deren Verlauf, sobald Sie es ausführen, wie alles, was Sie tippen.</p></aside>
+
+<p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
+</section>

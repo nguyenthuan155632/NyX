@@ -1,0 +1,77 @@
+<section class="chapter">
+<h1>Editar y previsualizar archivos</h1>
+<p class="lede">NyX abre el texto en un editor propio, y muestra documentos, tablas e imágenes tal como deben verse. Este capítulo explica cómo cuidan de tus archivos el editor y las vistas previas.</p>
+
+<div class="glance"><p class="glance-title">En este capítulo</p>
+<ul><li>Qué clase de editor es</li><li>Cómo funcionan el guardado, el deshacer y las líneas largas</li><li>Qué ocurre cuando otro programa cambia tu archivo</li><li>Las vistas previas, y lo que no se les permite hacer</li></ul></div>
+
+<h2>Un editor dentro de un panel</h2>
+<p>Pocas veces abres el editor directamente. Eliges un archivo en el buscador o en la barra lateral, o haces clic en su nombre en una terminal, y el archivo se abre en una pestaña propia. En un shell también puedes escribir <code>nyx edit</code> y el nombre de un archivo. En ese caso, el editor se abre en ese mismo panel, y el shell vuelve cuando lo cierras. Si el archivo no existe, se crea la primera vez que guardas.</p>
+<p>Si ya has usado algún editor de terminal, quizá esperes tener que aprender comandos. Aquí no hay nada que aprender:</p>
+
+<blockquote><p>Es un editor sencillo, como TextEdit: sin modos, con las teclas del Mac que esperas y con resaltado de sintaxis para los lenguajes más populares.</p><footer>Documentación de NyX, <cite>Editor</cite></footer></blockquote>
+
+<p>Haces clic donde quieres escribir, y escribes. <kbd>⌘</kbd><kbd>S</kbd> guarda, <kbd>⌘</kbd><kbd>Z</kbd> deshace, <kbd>⌘</kbd><kbd>F</kbd> busca en el archivo y <kbd>⌘</kbd><kbd>W</kbd> lo cierra. El <span class="term">resaltado de sintaxis</span> da a las palabras de un lenguaje de programación un color según lo que son, por ejemplo una palabra clave, un número o un comentario. No cambia nada en el archivo.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/editor.png" alt="">
+<span class="pin" style="left:76.6%;top:9.8%">1</span><span class="pin" style="left:17%;top:49%">2</span><span class="pin" style="left:84%;top:16%">3</span><span class="pin" style="left:85%;top:52%">4</span><span class="pin" style="left:54%;top:75.5%">5</span></div>
+<ol class="legend">
+<li><b>Pestañas de archivo.</b> Tres archivos abiertos, a la derecha de dos terminales.</li>
+<li><b>Barra lateral.</b> El proyecto. Lo amarillo ha cambiado, lo verde es nuevo.</li>
+<li><b>Línea superior.</b> El archivo, su carpeta y su lenguaje.</li>
+<li><b>Texto.</b> Con el número de cada línea a la izquierda.</li>
+<li><b>Línea inferior.</b> Dónde está el cursor, cómo está escrito el archivo y mensajes como «Saved» (guardado).</li>
+</ol>
+<figcaption>Un archivo de código en el editor, con la barra lateral abierta. El editor usa el tipo de letra y el fondo de cristal de tu terminal.</figcaption></figure>
+
+<h2>Guardar, deshacer y líneas largas</h2>
+<p>Mientras un archivo tiene cambios sin guardar, aparece un punto en la línea superior del editor y en la pestaña. Deshacer retrocede paso a paso, y lo que has escrito de una vez cuenta como un paso. Si cierras un archivo con cambios sin guardar, el editor te pregunta si quieres guardarlos, descartarlos o seguir trabajando.</p>
+<p>El momento de guardar es cuando un archivo corre más peligro. Si un programa escribe encima de un archivo y se interrumpe a la mitad, queda medio archivo. NyX lo hace de otra manera.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Mirar</b>¿Ha cambiado el archivo otro programa? Entonces, el editor pregunta primero.</li>
+<li><span class="step">2</span><b>Escribir al lado</b>El texto nuevo va a un archivo nuevo junto al antiguo.</li>
+<li><span class="step">3</span><b>Intercambiar</b>Cuando está completo, ocupa el lugar y el nombre del antiguo.</li>
+</ol></div>
+<figcaption>Cómo se guarda un archivo. Hasta el último paso, la versión antigua no se toca, así que un fallo nunca deja medio archivo. Unos pocos archivos, como los que pertenecen a otro usuario, se escriben directamente en su sitio.</figcaption></figure>
+
+<p>El editor tampoco toca lo que tú no has cambiado. La forma en que terminan las líneas, distinta en Mac y en Windows, se queda como estaba, igual que los permisos del archivo y sus etiquetas del Finder. Las líneas nuevas se sangran como ya lo hace el archivo.</p>
+<p>Las líneas largas se tratan según lo que son. En una carta, una nota o un documento Markdown, una línea demasiado larga continúa en la fila siguiente, cortada entre dos palabras. En el código no, porque ahí la forma de las líneas tiene significado; en su lugar, la vista se mueve hacia los lados con tu cursor. <kbd>⌥</kbd><kbd>Z</kbd> cambia este comportamiento en el archivo en el que estás.</p>
+
+<h2>Cuando otro programa cambia el archivo</h2>
+<p>Tu editor no es el único que escribe en tus archivos. Un agente de programación los modifica, Git los sustituye cuando pasas a otra rama y un formateador los ordena. NyX mira el archivo abierto aproximadamente una vez por segundo. Lo que hace entonces depende de ti.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">No has cambiado nada</p><p>La versión nueva se lee enseguida y tu cursor conserva su sitio. La línea inferior dice «Reloaded» (recargado). Deshacer recupera lo que había antes.</p></div>
+<div class="card amber"><p class="card-title">Tienes cambios sin guardar</p><p>No se tocan. La línea inferior dice «File changed on disk» (el archivo cambió en el disco). Al guardar, eliges: sobrescribir el archivo o leerlo de nuevo.</p></div>
+<div class="card grey"><p class="card-title">El archivo se ha eliminado</p><p>Tu texto sigue abierto y cuenta como no guardado. Guárdalo y el archivo volverá a existir.</p></div>
+</div>
+
+<p>Así puedes abrir un archivo en el que trabaja un agente y ver cómo cambia el texto. En cuanto escribes algo tú, NyX deja de sustituir el texto y pregunta antes de que una versión se imponga a la otra.</p>
+
+<aside class="note"><p class="callout-title">Nota</p><p>Si el editor se interrumpe cuando tiene cambios sin guardar, por ejemplo porque NyX ha fallado, los escribe en una copia de recuperación junto al archivo, con un nombre que acaba en <code>.nyx-recover</code>. La próxima vez que abras el archivo, la línea inferior te dirá dónde está la copia. Toma de ella lo que necesites y elimínala después. Solo un editor cerrado a la fuerza no tiene tiempo de hacerlo.</p></aside>
+
+<h2>Vistas previas</h2>
+<p>Algunos archivos se escriben de una forma y se leen de otra. Un archivo Markdown está lleno de pequeños signos, y una tabla en CSV es un mar de comas. Una <span class="term">vista previa</span> muestra ese archivo, en el mismo panel, como lo vería un lector. Las hay para Markdown, tablas CSV, páginas HTML e imágenes.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/preview-markdown.png" alt=""></div><div><img src="screenshots/preview-csv.png" alt=""></div></div><figcaption>Un documento Markdown con títulos y una tabla, y un CSV con las filas numeradas. En una tabla larga, el encabezado queda a la vista. El chip <span class="ui">Source</span> (origen), arriba a la derecha, devuelve al texto.</figcaption></figure>
+
+<p>Un archivo Markdown, HTML o CSV se abre primero en el editor. <kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd>, o el chip <span class="ui">Preview</span> en la parte superior derecha del panel, le da la vuelta, y las mismas teclas lo devuelven. Una imagen no tiene texto que editar, así que se abre ya como vista previa, sin superar su tamaño real, con su nombre y sus dimensiones debajo. Si lees más de lo que escribes, un ajuste abre así también los demás tipos.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/preview-html.png" alt=""></div><div><img src="screenshots/preview-image.png" alt=""></div></div><figcaption>Un informe HTML, tal como lo mostraría un navegador, y una imagen ajustada a su panel. Un clic en una imagen alterna entre esta vista y su tamaño real.</figcaption></figure>
+
+<p>Una vista previa sigue a su archivo. Cuando guardas el texto, o lo guarda un agente, la vista previa muestra la versión nueva en menos de un segundo y se queda en el punto hasta el que te habías desplazado. Mientras se ve una vista previa, el teclado actúa sobre ella: puedes desplazarte, ampliarla y copiar texto, pero no cambiar el archivo por accidente.</p>
+
+<h2>Lo que puede hacer una vista previa</h2>
+<p>Los archivos llegan de todas partes: de un colega, de una descarga, de un proyecto que solo estás probando. Un documento que se muestra como una página web podría intentar comportarse como tal y conectarse con su servidor en cuanto lo abres. NyX no se lo permite.</p>
+
+<blockquote class="principle"><p>Solo se leen archivos de este Mac, y solo los que están en la carpeta del archivo y por debajo de ella.</p><footer>Documentación de NyX, <cite>Preview</cite></footer></blockquote>
+
+<p>No se carga nada de internet, ni siquiera una imagen a la que se refiera el documento. Por eso, en la vista previa de un README puede faltar una imagen: está en un servidor, no en la carpeta. Las vistas previas de Markdown, de CSV y de imágenes no ejecutan ningún programa. Un archivo HTML sí ejecuta sus propios scripts, porque sin ellos muchos informes quedarían vacíos, pero están encerrados: no pueden abrir ventanas, iniciar descargas ni pedir tu cámara, tu micrófono o tu ubicación.</p>
+<p>Los enlaces en los que haces clic tú sí funcionan. Una dirección web se abre en tu navegador, y el enlace de un documento Markdown a otro archivo de la misma carpeta abre ese archivo en NyX. Una página que intenta seguir un enlace sin tu clic no llega a ninguna parte.</p>
+
+<aside class="privacy"><p class="callout-title">Privacidad</p><p>Nadie se entera de que has abierto una vista previa. Si confías en tus archivos HTML y quieres que carguen imágenes y scripts de internet, una línea de los ajustes lo permite, solo para los archivos HTML. Consulta el <a class="xref" href="#ch15">capítulo 15</a>.</p></aside>
+
+<p class="sources"><b>Fuentes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/preview.md"><code>docs/preview.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
+</section>
