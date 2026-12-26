@@ -8,6 +8,7 @@
 mod actions;
 mod adblock;
 mod backdrop;
+mod blot;
 mod bookmarks;
 mod browsing;
 mod capture;
