@@ -42,6 +42,7 @@ mod sidebar_menu;
 mod sitesettings;
 mod startup;
 mod status;
+mod swarm;
 mod tabs;
 mod terminal;
 mod tips;
@@ -80,13 +81,15 @@ fn main() {
 }
 
 mod real {
+    use std::cell::RefCell;
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
 
     use objc2::encode::{Encode, Encoding};
-    use objc2::rc::{Allocated, Retained, autoreleasepool};
+    use objc2::rc::{Allocated, Retained, Weak, autoreleasepool};
     use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
     use objc2::{class, msg_send, msg_send_id, sel};
 
@@ -96,11 +99,18 @@ mod real {
     use crate::webview::framecosts::{self, Costs};
     use crate::webview::pointshown;
     use crate::webview::testsite::{self, Drives, Folder, Server};
-    use crate::webview::{Frame, nsstring};
+    use crate::webview::{Apart, Frame, Store, accounts, nsstring};
 
     const COMPLEX: &str = include_str!("../crates/nyx-sight/testdata/complex.html");
 
+    thread_local! {
+        /// What happened in the pages of other rigs than the one that looked.
+        static OTHERS: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
+    }
+
     struct Rig {
+        /// No other rig has it.
+        pane: u64,
         page: Page,
         browser: Browser,
         content: Retained<AnyObject>,
@@ -146,6 +156,14 @@ mod real {
 
     impl Rig {
         fn new() -> Rig {
+            Rig::with(Store::Of(Profile::Private))
+        }
+
+        /// One beside the others there are, that keeps what sites give it in
+        /// `store`.
+        fn with(store: Store) -> Rig {
+            static LAST: AtomicU64 = AtomicU64::new(0);
+            let pane = LAST.fetch_add(1, Ordering::Relaxed) + 1;
             // SAFETY: AppKit's messages on the main thread. The window is never
             // ordered in, and the app may not become active.
             let (window, content) = unsafe {
@@ -158,11 +176,12 @@ mod real {
                 let content: Retained<AnyObject> = msg_send_id![&window, contentView];
                 (window, content)
             };
-            let browser = Browser::new(&content, 1, Profile::Private).expect("a web view");
+            let browser = Browser::new(&content, pane, store).expect("a web view");
             browser.downloads(true);
             browser.dialogs(false);
             let page = Page::new(Profile::Private, Some("claude".into()), &Shared::default());
             let rig = Rig {
+                pane,
                 page,
                 browser,
                 content,
@@ -204,7 +223,7 @@ mod real {
                         self.asked = Some(Instant::now());
                         b.shot(tag);
                     }
-                    Effect::Make { tag, work } => browser::make(1, tag, work),
+                    Effect::Make { tag, work } => browser::make(self.pane, tag, work),
                     Effect::Watch { tag, wait } => b.watch(tag, wait),
                     Effect::Unwatch => b.unwatch(),
                     Effect::Guard(hosts) => b.guard(hosts.as_deref()),
@@ -316,8 +335,14 @@ mod real {
                 let until: Retained<AnyObject> = msg_send_id![class!(NSDate), dateWithTimeIntervalSinceNow: 0.005f64];
                 let _: bool = msg_send![&turns, runMode: &*nsstring("kCFRunLoopDefaultMode"), beforeDate: &*until];
             });
-            for event in browser::take_events() {
-                self.event(event);
+            let mut events = OTHERS.take();
+            events.extend(browser::take_events());
+            for event in events {
+                if pane_of(&event).is_none_or(|pane| pane == self.pane) {
+                    self.event(event);
+                } else {
+                    OTHERS.with_borrow_mut(|o| o.push(event));
+                }
             }
             let now = Instant::now();
             if self.page.wake().is_some_and(|at| at <= now) {
@@ -525,8 +550,8 @@ mod real {
     pub fn all() {
         type Test = fn(&mut Rig);
         let flows = testsite::FLOWS.map(|(name, _)| name);
-        let tests: [(&str, Test); 7] =
-            [("draws", draws), ("many-controls", many_controls), ("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("still", |rig| testsite::tells_of_a_still_page(rig)), ("costs", costs), ("frames", |rig| framecosts::frames(rig))];
+        let tests: [(&str, Test); 12] =
+            [("apart", apart), ("apart-shared", apart_shared), ("apart-crash", apart_crash), ("apart-person", apart_person), ("apart-gone", apart_gone), ("draws", draws), ("many-controls", many_controls), ("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("still", |rig| testsite::tells_of_a_still_page(rig)), ("costs", costs), ("frames", |rig| framecosts::frames(rig))];
         let named: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect();
         let wanted = |name: &str| named.is_empty() || named.iter().any(|n| name.contains(n.as_str()));
         let mut ran = 0;
@@ -571,6 +596,200 @@ mod real {
         }
         assert!(ran > 0, "nothing is called {named:?}");
         println!("all good, {ran} run");
+    }
+
+    /// Whose page an event is of.
+    fn pane_of(event: &Event) -> Option<u64> {
+        match event {
+            Event::Clicked(pane) | Event::Pressed(pane) | Event::Changed(pane) | Event::Committed(pane) | Event::Finished(pane) | Event::Returned(pane) => Some(*pane),
+            Event::RulesReady { .. } => None,
+            Event::Ready { pane, .. }
+            | Event::Failed { pane, .. }
+            | Event::Kept { pane, .. }
+            | Event::Again { pane, .. }
+            | Event::Unsent { pane, .. }
+            | Event::Blocked { pane, .. }
+            | Event::Refused { pane, .. }
+            | Event::Evaluated { pane, .. }
+            | Event::Holds { pane, .. }
+            | Event::Points { pane, .. }
+            | Event::Shot { pane, .. }
+            | Event::Made { pane, .. }
+            | Event::Moved { pane, .. }
+            | Event::NewTab { pane, .. }
+            | Event::Found { pane, .. }
+            | Event::DownloadBegan { pane, .. }
+            | Event::DownloadAsked { pane, .. }
+            | Event::DownloadDone { pane, .. }
+            | Event::DownloadFailed { pane, .. }
+            | Event::Menu { pane, .. }
+            | Event::PermissionAsked { pane, .. }
+            | Event::DialogAsked { pane, .. }
+            | Event::FilesAsked { pane, .. }
+            | Event::PrintAsked { pane, .. }
+            | Event::Withdrawn { pane, .. } => Some(*pane),
+        }
+    }
+
+    /// One whose page keeps what sites give it in `apart`.
+    fn of(apart: &Apart) -> Rig {
+        let mut rig = Rig::with(Store::Apart(apart.clone()));
+        rig.asks = true;
+        rig
+    }
+
+    /// The store of its view.
+    fn store_of(rig: &Rig) -> Retained<AnyObject> {
+        // SAFETY: on the main thread; the page is over the window's content,
+        // beside it, and is a WKWebView.
+        unsafe {
+            let around: Retained<AnyObject> = msg_send_id![&rig.content, superview];
+            let views: Retained<AnyObject> = msg_send_id![&around, subviews];
+            let view: Retained<AnyObject> = msg_send_id![&views, lastObject];
+            let config: Retained<AnyObject> = msg_send_id![&view, configuration];
+            msg_send_id![&config, websiteDataStore]
+        }
+    }
+
+    /// Two pages signed in to one site as two people at once, and a third, with
+    /// the store the tests share, as nobody.
+    fn apart(other: &mut Rig) {
+        let server = Server::start(accounts::site);
+        let (mut anna, mut ben) = (of(&Apart::default()), of(&Apart::default()));
+        accounts::sign_in(&mut anna, &server, "anna");
+        accounts::sign_in(&mut ben, &server, "ben");
+        assert_eq!([accounts::account(&mut anna, &server), accounts::account(&mut ben, &server)], ["Signed in as anna", "Signed in as ben"]);
+        assert_eq!(accounts::account(other, &server), "Nobody is signed in");
+
+        let kept = accounts::places(&mut anna, &server, Some("anna"));
+        assert!(!kept.contains("nothing") && !kept.contains("failed"), "{kept}");
+        assert_eq!(accounts::places(&mut anna, &server, None), kept, "it is there the next time");
+        // WebKit has no cache on disk for such a store: it asked twice for a file
+        // it may keep.
+        let asked = server.times("GET", "/cached.js");
+        println!("  asked for a file that may be kept: {asked} times for 2 loads");
+        let bare = accounts::places(&mut ben, &server, None);
+        assert!(accounts::is_bare(&bare), "{bare}");
+        assert_eq!(server.times("GET", "/cached.js"), asked + 1, "another page asks for it itself");
+        assert_eq!(accounts::places(&mut ben, &server, Some("ben")), kept.replace("anna", "ben"));
+        assert_eq!(accounts::places(&mut anna, &server, None), kept);
+        let bare = accounts::places(other, &server, None);
+        assert!(accounts::is_bare(&bare), "{bare}");
+
+        // A name and password in the address open it for this page at most.
+        let locked = server.url("/locked").replace("://", "://anna:secret@");
+        println!("  with a password in the address: {}", anna.web(&["open", &locked], None));
+        ben.web(&["open", &server.url("/locked")], None);
+        assert!(ben.web(&["read"], None).contains("Locked"));
+    }
+
+    fn apart_shared(_: &mut Rig) {
+        let server = Server::start(accounts::site);
+        let (one, two) = (Apart::default(), Apart::default());
+        let mut signs_in = of(&one);
+        accounts::sign_in(&mut signs_in, &server, "anna");
+        let kept = accounts::places(&mut signs_in, &server, Some("anna"));
+        let (mut pays, mut elsewhere) = (of(&one), of(&two));
+        assert_eq!(accounts::account(&mut pays, &server), "Signed in as anna");
+        // What a tab has for itself is not shared.
+        assert_eq!(accounts::places(&mut pays, &server, None), kept.replace("session=anna", "session=nothing"));
+        assert_eq!(accounts::account(&mut elsewhere, &server), "Nobody is signed in");
+        assert!(accounts::is_bare(&accounts::places(&mut elsewhere, &server, None)));
+        // The page that signed in is gone.
+        drop(signs_in);
+        assert_eq!(accounts::account(&mut pays, &server), "Signed in as anna");
+        drop(pays);
+        assert_eq!(accounts::account(&mut of(&one), &server), "Signed in as anna", "the place was held on to");
+    }
+
+    /// What the person denies, takes over or is asked is of one page.
+    fn apart_person(_: &mut Rig) {
+        let server = Server::start(accounts::site);
+        let mut both = ["anna", "ben"].map(|name| {
+            let mut rig = of(&Apart::default());
+            rig.web(&["open", &server.url("/login")], None);
+            let read = rig.web(&["read"], None);
+            rig.web(&["type", &accounts::control(&read, "User"), name], None);
+            assert!(rig.web(&["click", &accounts::control(&read, "Sign in")], None).starts_with("needs-permission p1"));
+            rig
+        });
+        let [anna, ben] = &mut both;
+        anna.page.seen(1, Instant::now());
+        anna.rest(Duration::from_millis(510));
+        let effects = anna.page.answer(Answer::Deny, 1, Instant::now());
+        anna.effects(effects);
+        assert!(anna.web(&["wait", "p1"], None).starts_with("denied"));
+        assert!(ben.page.view().prompt.is_some(), "it still waits for its own answer");
+        assert_eq!(server.times("POST", "/login"), 0);
+        assert!(ben.allows());
+        ben.web(&["wait"], None);
+        assert_eq!([accounts::account(anna, &server), accounts::account(ben, &server)], ["Nobody is signed in", "Signed in as ben"]);
+
+        anna.by_hand(true);
+        assert!(anna.web(&["read"], None).starts_with("paused"));
+        assert!(ben.web(&["read"], None).contains("Signed in as ben"));
+        anna.by_hand(false);
+        assert!(anna.web(&["read"], None).contains("Nobody is signed in"));
+
+        // The page stands still in its dialog until the person answers.
+        anna.web(&["open", &server.url("/pays")], None);
+        let read = anna.web(&["read"], None);
+        anna.web(&["click", &accounts::control(&read, "Pay")], None);
+        assert!(anna.web(&["read"], None).contains("Pay now?"));
+        assert_eq!(accounts::account(ben, &server), "Signed in as ben");
+        let (id, _) = anna.dialogs.remove(0);
+        browser::dialog_answer(id, browser::Answer::Cancel);
+        let effects = anna.page.dialog(None, Instant::now());
+        anna.effects(effects);
+        anna.rest(Duration::from_millis(300));
+        assert!(anna.web(&["read"], None).contains("Not paid"));
+    }
+
+    /// The process that draws one page is killed.
+    fn apart_crash(_: &mut Rig) {
+        let server = Server::start(accounts::site);
+        let shared = Apart::default();
+        let (mut anna, mut pays, mut ben) = (of(&shared), of(&shared), of(&Apart::default()));
+        accounts::sign_in(&mut anna, &server, "anna");
+        accounts::sign_in(&mut ben, &server, "ben");
+        assert_eq!(accounts::account(&mut pays, &server), "Signed in as anna");
+        let (dies, stays) = (engine_pids(&anna)[0], engine_pids(&ben)[0]);
+        assert!(dies != stays && dies != engine_pids(&pays)[0], "also with a login in common");
+        // SAFETY: a process WebKit started for this program's page.
+        unsafe { libc::kill(dies, libc::SIGKILL) };
+        assert!(ben.web(&["read"], None).contains("Signed in as ben"), "the page is there as it was");
+        assert_eq!(accounts::account(&mut ben, &server), "Signed in as ben");
+        assert!(pays.web(&["read"], None).contains("Signed in as anna"));
+        assert_eq!(engine_pids(&ben)[0], stays);
+        anna.rest(Duration::from_secs(1));
+        assert_ne!(engine_pids(&anna)[0], dies);
+        assert!(anna.web(&["read"], None).contains("Signed in as anna"), "it was loaded again, with its login");
+    }
+
+    /// The store goes with the last who has it, and writes nothing meanwhile.
+    fn apart_gone(rig: &mut Rig) {
+        let server = Server::start(accounts::site);
+        // What is let go is so at the end of a pool, as at that of a turn of the app.
+        let (store, two) = autoreleasepool(|_| {
+            let apart = Apart::default();
+            let (mut one, two) = (of(&apart), of(&apart));
+            accounts::sign_in(&mut one, &server, "anna");
+            let store = store_of(&one);
+            assert_eq!(Retained::as_ptr(&store), Retained::as_ptr(&store_of(&two)));
+            // SAFETY: a WKWebsiteDataStore, on the main thread.
+            assert!(!unsafe { msg_send![&store, isPersistent] });
+            (Weak::from_retained(&store), two)
+        });
+        let there = || autoreleasepool(|_| store.load().is_some());
+        rig.rest(Duration::from_secs(1));
+        assert!(there(), "the other page has it");
+        autoreleasepool(|_| drop(two));
+        let since = Instant::now();
+        while there() {
+            assert!(since.elapsed() < Duration::from_secs(20), "the store is still there");
+            rig.pass();
+        }
+        println!("  the store went {:?} after its last page", since.elapsed());
     }
 
     /// What there was before, which only ran in Chrome so far.

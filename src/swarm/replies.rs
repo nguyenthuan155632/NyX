@@ -4,14 +4,14 @@
 
 use serde_json::{Value, json};
 
-use super::{Member, RunId, Session, Swarm};
+use super::{Member, RunId, Session, Setup, State, Storage, Swarm};
 use crate::browsing::Engine;
 
 /// A reply in both forms.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reply {
-    text: String,
-    json: Value,
+    pub(super) text: String,
+    pub(super) json: Value,
 }
 
 /// What the app sees of a session's page now.
@@ -23,9 +23,6 @@ pub struct Look {
     /// Commands that are not answered yet.
     pub waiting: usize,
 }
-
-/// What `--isolated` does so far, said where it is asked for.
-const SHARED: &str = "note  --isolated is noted and does nothing yet: sessions share their cookies and logins";
 
 impl Reply {
     pub fn error(why: impl ToString) -> Reply {
@@ -39,21 +36,27 @@ impl Reply {
         Reply { text: format!("ok  {handle}"), json }
     }
 
-    /// The only one that has the `handle` of `member`.
-    pub fn created(member: &Member, handle: &str, engine: Engine, isolated: bool) -> Reply {
-        let json = json!({
-            "ok": true,
+    /// The only one that has the `handle` of `member`. `can`: it can have a page,
+    /// or why it is blocked; that is no `ok`, so that nobody goes on with it.
+    pub fn created(member: &Member, handle: &str, setup: Setup, can: &Result<(), String>) -> Reply {
+        let state = if can.is_ok() { "open" } else { "blocked" };
+        let mut json = json!({
+            "ok": can.is_ok(),
+            "state": state,
             "session": member.to_string(),
             "handle": handle,
             "run": member.run.to_string(),
             "task": member.task,
             "attempt": member.attempt,
-            "engine": word(engine),
-            "isolated": isolated,
-            "storage": "shared",
+            "engine": word(setup.engine),
+            "storage": stored(setup.storage),
         });
-        let note = if isolated { format!("\n{SHARED}") } else { String::new() };
-        Reply { text: format!("ok  {handle}{note}"), json }
+        let Err(why) = can else {
+            return Reply { text: format!("ok  {handle}"), json };
+        };
+        json["error"] = json!(why);
+        let again = "it gets no page and none in its place: make it again with another --engine, or once that is put right";
+        Reply { text: format!("blocked  {handle}\nnote  {why}\nnote  {again}"), json }
     }
 
     /// `waited` commands of `member` were stopped.
@@ -99,7 +102,7 @@ impl Swarm {
         let Some(r) = self.runs.get(&run) else {
             return Reply::error(super::Refused::UnknownRun);
         };
-        let state = state(r.open);
+        let state = if r.open { "open" } else { "closed" };
         let open = self.open_sessions(run);
         let mut text = format!("ok  {run} “{}” is {state}, {open} of {} open, {} at a time", r.name, sessions(r.tasks.len()), r.jobs);
         let mut rows = Vec::new();
@@ -112,10 +115,10 @@ impl Swarm {
                 "session": member.to_string(),
                 "task": member.task,
                 "attempt": member.attempt,
-                "state": self::state(session.open),
-                "engine": word(session.engine),
-                "isolated": session.isolated,
-                "storage": "shared",
+                "state": session.state.word(),
+                "why": session.state.why(),
+                "engine": word(session.setup.engine),
+                "storage": stored(session.setup.storage),
                 "url": seen.as_ref().map(|s| s.url.as_str()),
                 "driver": seen.as_ref().map(|s| s.driver),
                 "waiting": seen.as_ref().map_or(0, |s| s.waiting),
@@ -127,7 +130,10 @@ impl Swarm {
 }
 
 fn line(member: &Member, session: &Session, seen: Option<&Look>) -> String {
-    let mut line = format!("{member}  {}  {}", state(session.open), session.engine.name());
+    let mut line = format!("{member}  {}  {}", session.state.word(), session.setup.engine.name());
+    if session.setup.storage == Storage::SharedAuth {
+        line.push_str("  shared auth");
+    }
     if member.attempt > 1 {
         line.push_str(&format!("  attempt {}", member.attempt));
     }
@@ -141,14 +147,34 @@ fn line(member: &Member, session: &Session, seen: Option<&Look>) -> String {
                 line.push_str(&format!("  {} waiting", seen.waiting));
             }
         }
-        None if session.open => line.push_str("  no page yet"),
-        None => {}
+        None => match &session.state {
+            State::Open => line.push_str("  no page yet"),
+            State::Blocked(why) => line.push_str(&format!("  {why}")),
+            State::Closed => {}
+        },
     }
     line
 }
 
-fn state(open: bool) -> &'static str {
-    if open { "open" } else { "closed" }
+impl State {
+    fn word(&self) -> &'static str {
+        match self {
+            State::Open => "open",
+            State::Blocked(_) => "blocked",
+            State::Closed => "closed",
+        }
+    }
+
+    fn why(&self) -> Option<&str> {
+        if let State::Blocked(why) = self { Some(why) } else { None }
+    }
+}
+
+fn stored(storage: Storage) -> &'static str {
+    match storage {
+        Storage::Isolated => "isolated",
+        Storage::SharedAuth => "shared-auth",
+    }
 }
 
 fn sessions(n: usize) -> String {
@@ -156,7 +182,7 @@ fn sessions(n: usize) -> String {
 }
 
 /// As `--engine` takes it.
-fn word(engine: Engine) -> &'static str {
+pub(super) fn word(engine: Engine) -> &'static str {
     match engine {
         Engine::WebKit => "webkit",
         Engine::Chrome => "chrome",

@@ -4,7 +4,7 @@
 use super::swarm::roomiest;
 use super::teardown_tests::Held;
 use super::*;
-use crate::swarm::{Refused, RunId};
+use crate::swarm::{Refused, RunId, Setup, Storage};
 use browsing::{Command, Driver, Engine, Page, Profile};
 
 const HAND: &str = "error  session closed: s_login takes no more commands";
@@ -25,7 +25,7 @@ fn tests() -> Tests {
     let own = held.page(Profile::Agent, Some(terminal));
     let (run, _) = held.swarm.start(terminal, "suite", 2).unwrap();
     let [login, search] = ["login", "search"].map(|name| {
-        let (member, _) = held.swarm.create(run, name, Engine::WebKit, false).unwrap();
+        let (member, _) = held.swarm.create(run, name, Default::default(), Ok(())).unwrap();
         held.session_page(member)
     });
     Tests { held, terminal, own, run, login, search }
@@ -77,7 +77,7 @@ fn the_sessions_of_a_terminal_close_with_it_and_those_of_another_do_not() {
     let Tests { mut held, terminal, own, run, login, search } = tests();
     let other = held.terminal();
     let (theirs, _) = held.swarm.start(other, "other", 2).unwrap();
-    let (member, _) = held.swarm.create(theirs, "login", Engine::WebKit, false).unwrap();
+    let (member, _) = held.swarm.create(theirs, "login", Default::default(), Ok(())).unwrap();
     let stays = held.session_page(member);
     let (waits, goes_on) = (held.busy(login), held.busy(stays));
 
@@ -109,20 +109,93 @@ fn cancelling_one_session_answers_its_commands_and_no_others() {
     assert_eq!(held.said([next]), pending([next]));
 }
 
+/// Each has a prompt with the same number, and commands that wait.
+#[test]
+fn what_the_person_answers_or_takes_over_is_told_in_one_session_only() {
+    let Tests { mut held, own, login, search, .. } = tests();
+    let (waits, others, owns) = (held.busy(login), held.busy(search), held.busy(own));
+    let seen = held.now;
+    held.web(login).page.seen(1, seen);
+    let effects = held.web(login).page.answer(browsing::Answer::Deny, 1, seen + Duration::from_secs(1));
+    held.answers(effects);
+    let [_, _, asked] = held.said(waits);
+    assert!(asked.starts_with("denied"), "{asked}");
+    assert_eq!((held.said(others), held.said(owns)), (pending(others), pending(owns)));
+
+    let effects = held.web(search).page.take_over(seen + Duration::from_secs(2));
+    held.answers(effects);
+    let [opens, reads, _] = held.said(others);
+    assert!(opens.starts_with("paused") && reads.starts_with("paused"), "{opens}, {reads}");
+    assert!(matches!(held.web(search).page.view().driver, Driver::Paused(_)));
+    for page in [login, own] {
+        assert!(matches!(held.web(page).page.view().driver, Driver::Agent(_)));
+    }
+    assert_eq!(held.said(owns), pending(owns));
+}
+
 #[test]
 fn nothing_of_a_session_is_kept_or_shared() {
     let Tests { mut held, own, login, search, .. } = tests();
     assert!(held.web(own).kept() && !held.web(login).kept());
     assert!(held.web(login).keeps.state.is_empty(), "its history has no file");
-    assert!(!held.web(login).private(), "it is in the store of agents");
+    assert!(!held.web(login).private(), "the rules for agents are its own");
     let mut tree = Tree::new(login);
     tree.split(login, search, Split::Right);
     let left_out = |id: u64| held.panes[&id].web.as_ref().is_some_and(|w| !w.kept());
     assert!(session::saved_panes(&tree, login, left_out).is_none(), "its tab is not saved");
-    // The person's zoom is not what is tested.
+    // Nor is the person's zoom what is tested, or what they let a site show.
     let mut sites = sitesettings::Sites::default();
     sites.set_zoom("docs.nyx.test", 1.5);
+    sites.set_ads_off("docs.nyx.test", true);
+    assert!(held.web(own).ads_off(&sites, "docs.nyx.test") && !held.web(login).ads_off(&sites, "docs.nyx.test"));
     assert_eq!((held.web(own).zoom_of(&sites, "docs.nyx.test"), held.web(login).zoom_of(&sites, "docs.nyx.test")), (1.5, 1.0));
+}
+
+/// Whose cookies and logins the page has; `None` for those of a profile.
+fn place(held: &mut Held, page: u64, shared: bool) -> Option<webview::Apart> {
+    match held.web(page).store(shared) {
+        webview::Store::Apart(apart) => Some(apart),
+        webview::Store::Of(_) => None,
+    }
+}
+
+/// Also when the person lets agents have their logins, as they do unless told
+/// otherwise.
+#[test]
+fn a_session_never_has_the_logins_of_the_person_or_of_another_session() {
+    let Tests { mut held, own, login, search, .. } = tests();
+    for shared in [true, false] {
+        assert!(place(&mut held, own, shared).is_none());
+        let [one, other] = [login, search].map(|page| place(&mut held, page, shared).unwrap());
+        assert!(!one.is(&other));
+        assert!(place(&mut held, login, shared).unwrap().is(&one), "a view made again finds them there");
+    }
+}
+
+#[test]
+fn a_login_is_shared_only_within_a_run_and_by_those_who_asked() {
+    let Tests { mut held, terminal, run, login, .. } = tests();
+    let shares = |held: &mut Held, run, name| {
+        let setup = Setup { storage: Storage::SharedAuth, ..Setup::default() };
+        let (member, _) = held.swarm.create(run, name, setup, Ok(())).unwrap();
+        held.session_page(member)
+    };
+    let (other, _) = held.swarm.start(terminal, "other", 2).unwrap();
+    let pages = [shares(&mut held, run, "signs-in"), shares(&mut held, run, "pays"), shares(&mut held, other, "pays")];
+    let [first, second, elsewhere] = pages.map(|page| place(&mut held, page, true).unwrap());
+    assert!(first.is(&second));
+    assert!(!first.is(&elsewhere) && !first.is(&place(&mut held, login, true).unwrap()));
+
+    // The one that signed in is gone: the next has its login still.
+    let _ = held.close(&pages[..2]);
+    let again = shares(&mut held, run, "pays-more");
+    assert!(place(&mut held, again, true).unwrap().is(&first));
+    // Not once the run is closed.
+    let gone = held.swarm.close_run(run);
+    let _ = held.close(&gone);
+    held.run_logins.forget_closed(&held.swarm);
+    assert!(!held.run_logins.place(run, Storage::SharedAuth).is(&first));
+    assert!(held.run_logins.place(other, Storage::SharedAuth).is(&elsewhere));
 }
 
 /// What was allowed before a session was made it can do too; what is allowed in

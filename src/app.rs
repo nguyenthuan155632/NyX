@@ -45,6 +45,7 @@ pub(crate) use pane::*;
 pub(crate) use pointer::*;
 pub(crate) use saving::*;
 pub(crate) use shortcuts::*;
+pub(crate) use swarm::RunLogins;
 use web::*;
 use webbeside::*;
 pub(crate) use win::*;

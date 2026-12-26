@@ -6,17 +6,17 @@ impl Browser {
     /// A web view for pane `pane` over `content` (the window's content
     /// view), hidden until it has a frame. `None` when WebKit cannot be had
     /// or `content` is in no window.
-    pub fn new(content: &AnyObject, pane: u64, profile: Profile) -> Option<Browser> {
+    pub fn new(content: &AnyObject, pane: u64, store: Store) -> Option<Browser> {
         if !webkit() {
             return None;
         }
-        let made = Browser::make(content, pane, profile);
+        let made = Browser::make(content, pane, store);
         // A private store made for a view that was not.
         sweep_private();
         made
     }
 
-    fn make(content: &AnyObject, pane: u64, profile: Profile) -> Option<Browser> {
+    fn make(content: &AnyObject, pane: u64, store: Store) -> Option<Browser> {
         // SAFETY: on the main thread (only the main thread has a content
         // view to give); the messages are WebKit's and AppKit's, with the
         // argument types they declare.
@@ -27,8 +27,8 @@ impl Browser {
             let delegate = delegate()?;
             let world = world()?;
             let config: Retained<AnyObject> = msg_send_id![AnyClass::get("WKWebViewConfiguration")?, new];
-            let store = data_store(profile)?;
-            let _: () = msg_send![&config, setWebsiteDataStore: &*store];
+            let place = data_store(&store)?;
+            let _: () = msg_send![&config, setWebsiteDataStore: &*place];
             let name = nsstring(&agent_suffix(safari_version().as_deref()));
             let _: () = msg_send![&config, setApplicationNameForUserAgent: &*name];
             let prefs: Retained<AnyObject> = msg_send_id![&config, preferences];
@@ -103,10 +103,10 @@ impl Browser {
             let _: () = msg_send![&view, setAllowsMagnification: Bool::YES];
             let _: () = msg_send![&view, setHidden: Bool::YES];
             let _: () = msg_send![&superview, addSubview: &*view, positioned: ABOVE, relativeTo: content];
-            if profile == Profile::Private {
+            if matches!(store, Store::Of(Profile::Private)) {
                 PRIVATE_VIEWS.set(PRIVATE_VIEWS.get() + 1);
             }
-            Some(Browser { view, pane, profile, frame: Cell::new(None), hidden: Cell::new(true), works: Cell::new(false) })
+            Some(Browser { view, pane, store, frame: Cell::new(None), hidden: Cell::new(true), works: Cell::new(false) })
         }
     }
 
@@ -363,7 +363,7 @@ impl Drop for Browser {
                 }
             }
         }
-        if self.profile == Profile::Private {
+        if matches!(self.store, Store::Of(Profile::Private)) {
             PRIVATE_VIEWS.set(PRIVATE_VIEWS.get().saturating_sub(1));
             sweep_private();
         }

@@ -422,24 +422,22 @@ impl App {
         let Some((wid, web)) = self.panes.get(&id).and_then(|p| Some((p.window, p.web.as_ref()?))) else {
             return false;
         };
-        // A session has the store of its profile too, for now: one of its own
-        // goes in here.
         let shared = self.config.browser.agent_profile == config::AgentProfile::Shared;
-        let (profile, zoom, engine) = (webpanes::store_of(web.profile, shared), web.zoom, web.engine);
+        let (store, zoom, engine) = (web.store(shared), web.zoom, web.engine);
         let driven = matches!(web.page.view().driver, browsing::Driver::Agent(_));
         let of_session = web.session.is_some();
         let Some(content) = self.windows.get(&wid).and_then(|w| content_view(&w.window)) else {
             return false;
         };
         let browser = match engine {
-            browsing::Engine::WebKit => webview::browser::Browser::new(&content, id, profile).map(|browser| {
+            browsing::Engine::WebKit => webview::browser::Browser::new(&content, id, store).map(|browser| {
                 browser.downloads(true);
                 browser.permissions(true);
                 browser.dialogs(false);
                 webview::view::View::WebKit(browser)
             }),
             // It has one profile, which is none of the stores of WebKit's.
-            browsing::Engine::Chrome => webview::chrome::Chrome::new(&content, id).map(webview::view::View::Chrome),
+            browsing::Engine::Chrome => webview::chrome::Chrome::new(&content, id, web.apart.as_ref().map(webview::Apart::chrome)).map(webview::view::View::Chrome),
         };
         let Some(browser) = browser else {
             return false;

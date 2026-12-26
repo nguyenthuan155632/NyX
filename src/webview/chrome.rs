@@ -19,12 +19,15 @@ use tab::{Msg, Told};
 
 use super::browser::{self, Answer, Dialog, Event};
 
+mod context;
 mod engine;
 mod keys;
 mod live;
 mod tab;
 mod view;
 
+pub use context::Context;
+pub use engine::without_elsewhere;
 pub use view::{Chrome, on_main};
 
 /// The Chrome all panes share, and its profile.
@@ -39,6 +42,12 @@ fn engine() -> &'static Engine {
 /// Whether a page can be opened, or why not.
 pub fn ready() -> Result<(), String> {
     engine().ready()
+}
+
+/// Whether a page can have cookies and logins of its own (see `Store::Apart`), or
+/// why not.
+pub fn can_be_apart() -> Result<(), String> {
+    engine().keeps_apart()
 }
 
 /// Whether there is a profile to delete.

@@ -241,6 +241,9 @@ struct Web {
     /// The session of a run whose commands it takes instead. Such a page has no
     /// `owner`, and is nobody's when that is gone.
     session: Option<swarm::Member>,
+    /// Where the cookies and logins of such a page are; `None` for the store of
+    /// its `profile`.
+    apart: Option<webview::Apart>,
     zoom: f64,
     /// The address asked for last, for a page that has not begun to load.
     asked: String,
@@ -561,6 +564,7 @@ struct App {
     tickets: webpanes::Tickets,
     /// The runs that agents started, and whose session is which.
     swarm: swarm::Swarm,
+    run_logins: RunLogins,
     /// What is remembered of web pages between runs.
     stores: webstores::WebStores,
     /// The downloads of all pages.
@@ -794,6 +798,7 @@ fn main() {
         browsing,
         tickets: Default::default(),
         swarm: Default::default(),
+        run_logins: Default::default(),
         stores: stores.join().unwrap_or_default(),
         downloads: Default::default(),
         ads_asked: false,

@@ -4,12 +4,34 @@
 
 use super::webevents::can_open;
 use super::*;
-use crate::swarm::{self, Command, Look, Member, Order, Refused, Reply, RunId, SessionId};
+use crate::swarm::{self, Able, Command, Look, Member, Order, Refused, Reply, RunId, SessionId, Setup, Storage};
 use webpanes::Asker;
 
 impl From<Refused> for String {
     fn from(why: Refused) -> String {
         why.to_string()
+    }
+}
+
+/// The logins that sessions of a run share, when they ask for that, of each run
+/// that is open. They are held here too, so that they outlive a session that
+/// only signs in.
+#[derive(Default)]
+pub(crate) struct RunLogins(HashMap<RunId, webview::Apart>);
+
+impl RunLogins {
+    /// Where a page made now for a session of `run` keeps its cookies and
+    /// logins: never where the person or another run does.
+    pub(super) fn place(&mut self, run: RunId, storage: Storage) -> webview::Apart {
+        match storage {
+            Storage::Isolated => webview::Apart::default(),
+            Storage::SharedAuth => self.0.entry(run).or_default().clone(),
+        }
+    }
+
+    /// Lets those of closed runs go. To be called once their pages are gone.
+    pub(super) fn forget_closed(&mut self, swarm: &swarm::Swarm) {
+        self.0.retain(|&run, _| swarm.is_open(run));
     }
 }
 
@@ -46,7 +68,7 @@ impl App {
         let (command, more) = self.page_command(&web.args)?;
         // Several of them show side by side.
         let name = format!("{} · {}", self.agent_in(web.pane)?, member.task);
-        let engine = self.swarm.engine(session).unwrap_or_default();
+        let Setup { engine, storage } = self.swarm.setup(session).unwrap_or_default();
         if more.engine.is_some_and(|e| e != engine) {
             return Err(format!("{member} is in {}: make another session with --engine for the other", engine.name()));
         }
@@ -56,8 +78,8 @@ impl App {
                 let browsing::Command::Open(url) = &command else {
                     return Err("no page yet: run nyx web --session HANDLE open URL first".into());
                 };
-                can_open(url, engine)?;
-                self.open_session_page(&member, web.pane, &name, engine).ok_or("NyX could not open a web pane")?
+                can_open(url, engine).map_err(webview::chrome::without_elsewhere)?;
+                self.open_session_page(&member, web.pane, &name, Setup { engine, storage }).ok_or("NyX could not open a web pane")?
             }
         };
         Ok(self.run_command(page, from, &name, command.and(more), web.timing.timeout))
@@ -67,21 +89,20 @@ impl App {
     fn swarm_order(&mut self, terminal: u64, order: Order) -> Result<Reply, String> {
         self.agent_in(terminal)?;
         match order.command {
+            Command::Engines => Ok(Reply::engines(&[browsing::Engine::WebKit, browsing::Engine::Chrome].map(able), self.config.browser.agent_engine)),
             Command::Start { name, jobs } => {
                 let (run, handle) = self.swarm.start(terminal, &name, jobs)?;
                 Ok(Reply::started(run, &handle, &name, jobs))
             }
-            Command::Create { run, name, engine, isolated } => {
+            Command::Create { run, name, engine, storage } => {
                 let run = self.swarm.open_run(&run, terminal)?;
-                let engine = engine.unwrap_or(self.config.browser.agent_engine);
-                if engine == browsing::Engine::Chrome {
-                    webview::chrome::ready()?;
-                }
-                let (member, handle) = self.swarm.create(run, &name, engine, isolated)?;
-                Ok(Reply::created(&member, &handle, engine, isolated))
+                let setup = Setup { engine: engine.unwrap_or(self.config.browser.agent_engine), storage };
+                let can = able(setup.engine).can();
+                let (member, handle) = self.swarm.create(run, &name, setup, can.clone())?;
+                Ok(Reply::created(&member, &handle, setup, &can))
             }
             Command::CloseSession { session } => {
-                let member = self.swarm.live(self.swarm.session(&session, terminal)?)?;
+                let member = self.swarm.current(self.swarm.session(&session, terminal)?)?;
                 Ok(self.close_session(&member))
             }
             Command::CancelTask { run, task } => {
@@ -100,6 +121,7 @@ impl App {
                     self.on_page(page, browsing::Page::cancel);
                 }
                 self.close_pages(&pages);
+                self.run_logins.forget_closed(&self.swarm);
                 Ok(Reply::run_closed(run, sessions))
             }
         }
@@ -133,8 +155,9 @@ impl App {
     /// The page of `member`, for the agent `name` in terminal pane `terminal`: in
     /// the tab of its run, which opens behind the one in front. What the person
     /// looks at and types into stays as it is.
-    fn open_session_page(&mut self, member: &Member, terminal: u64, name: &str, engine: browsing::Engine) -> Option<u64> {
-        let web = Web::of_session(member.clone(), engine, name.into(), &self.browsing);
+    fn open_session_page(&mut self, member: &Member, terminal: u64, name: &str, setup: Setup) -> Option<u64> {
+        let apart = self.run_logins.place(member.run, setup.storage);
+        let web = Web::of_session(member.clone(), setup.engine, name.into(), apart, &self.browsing);
         let page = match self.place_in_run(member.run) {
             Some((beside, split)) => self.split_for(beside, split, web),
             None => {
@@ -184,6 +207,7 @@ impl App {
     pub(super) fn close_runs_of(&mut self, gone: &[u64]) {
         let pages = self.swarm.terminals_ended(gone);
         self.close_pages(&pages);
+        self.run_logins.forget_closed(&self.swarm);
     }
 
     /// Closes the web panes `pages`, and the tab of a run with the last of them.
@@ -199,6 +223,15 @@ impl App {
             }
         }
     }
+}
+
+/// What `engine` can do for a session on this Mac now.
+fn able(engine: browsing::Engine) -> Able {
+    let (ready, apart) = match engine {
+        browsing::Engine::WebKit => (webview::browser::ready(), webview::browser::can_be_apart()),
+        browsing::Engine::Chrome => (webview::chrome::ready().map_err(webview::chrome::without_elsewhere), webview::chrome::can_be_apart()),
+    };
+    Able { engine, ready, apart }
 }
 
 /// Of the pages at these places, the one with the most room, and the side of it

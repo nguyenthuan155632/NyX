@@ -2,15 +2,16 @@
 //! a page.
 
 use super::handle::{MAX_NAME, valid_name};
-use super::{JOBS, MOST_OPEN};
+use super::{JOBS, MOST_OPEN, Storage};
 use crate::browsing::Engine;
 
 /// What such words ask for. Handles are as they were given: whether they name
 /// something is for `Swarm` to say.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    Engines,
     Start { name: String, jobs: usize },
-    Create { run: String, name: String, engine: Option<Engine>, isolated: bool },
+    Create { run: String, name: String, engine: Option<Engine>, storage: Storage },
     CloseSession { session: String },
     Status { run: String },
     CancelTask { run: String, task: String },
@@ -29,7 +30,7 @@ pub struct Order {
 pub fn parse(args: &[String]) -> Option<Result<Order, String>> {
     let (group, rest) = args.split_first()?;
     let verbs: &[&str] = match group.as_str() {
-        "swarm" => &["start", "status", "cancel", "close"],
+        "swarm" => &["engines", "start", "status", "cancel", "close"],
         "session" => &["create", "close"],
         _ => return None,
     };
@@ -49,6 +50,7 @@ fn order(group: &str, verb: &str, rest: &[String]) -> Result<Order, String> {
     let mut words = Words { of: &of, rest: rest.to_vec() };
     let json = words.flag("--json")?;
     let command = match of.as_str() {
+        "swarm engines" => Command::Engines,
         "swarm start" => {
             let name = words.name("--name")?;
             let jobs = match words.option("--jobs")? {
@@ -69,7 +71,13 @@ fn order(group: &str, verb: &str, rest: &[String]) -> Result<Order, String> {
                 Some("chrome") => Some(Engine::Chrome),
                 Some(_) => return Err("--engine takes webkit or chrome".into()),
             };
-            Command::Create { run, name, engine, isolated: words.flag("--isolated")? }
+            // Isolated is what a session is anyway: the option only says so.
+            let storage = match (words.flag("--isolated")?, words.flag("--shared-auth")?) {
+                (true, true) => return Err("--isolated and --shared-auth do not go together: a session has its logins alone or shares them".into()),
+                (_, false) => Storage::Isolated,
+                (false, true) => Storage::SharedAuth,
+            };
+            Command::Create { run, name, engine, storage }
         }
         "session close" => Command::CloseSession { session: words.handle("a session")? },
         "swarm status" => Command::Status { run: words.handle("a run")? },
@@ -172,10 +180,12 @@ mod tests {
     fn each_command_is_read_with_its_options_in_any_order() {
         assert_eq!(is("swarm start --name checkout-suite"), Command::Start { name: "checkout-suite".into(), jobs: JOBS });
         assert_eq!(is("swarm start --jobs=4 --name a"), Command::Start { name: "a".into(), jobs: 4 });
-        let create = |engine, isolated| Command::Create { run: "run_1-x".into(), name: "login".into(), engine, isolated };
-        assert_eq!(is("session create --swarm run_1-x --name login"), create(None, false));
-        assert_eq!(is("session create --isolated --name=login --engine chrome --swarm=run_1-x"), create(Some(Engine::Chrome), true));
-        assert_eq!(is("session create --swarm run_1-x --name login --engine webkit"), create(Some(Engine::WebKit), false));
+        let create = |engine, storage| Command::Create { run: "run_1-x".into(), name: "login".into(), engine, storage };
+        assert_eq!(is("session create --swarm run_1-x --name login"), create(None, Storage::Isolated));
+        assert_eq!(is("session create --isolated --name=login --engine chrome --swarm=run_1-x"), create(Some(Engine::Chrome), Storage::Isolated));
+        assert_eq!(is("session create --swarm run_1-x --name login --engine webkit"), create(Some(Engine::WebKit), Storage::Isolated));
+        assert_eq!(is("session create --swarm run_1-x --shared-auth --name login"), create(None, Storage::SharedAuth));
+        assert_eq!(is("swarm engines"), Command::Engines);
         assert_eq!(is("session close s_a-x"), Command::CloseSession { session: "s_a-x".into() });
         assert_eq!(is("swarm status run_1-x"), Command::Status { run: "run_1-x".into() });
         assert_eq!(is("swarm cancel run_1-x --task login"), Command::CancelTask { run: "run_1-x".into(), task: "login".into() });
@@ -189,7 +199,8 @@ mod tests {
     #[test]
     fn what_is_wrong_is_said_and_a_handle_is_not() {
         for (line, why) in [
-            ("swarm", "swarm takes one of start, status, cancel, close"),
+            ("swarm", "swarm takes one of engines, start, status, cancel, close"),
+            ("swarm engines webkit", "swarm engines has a word too many"),
             ("swarm go", "swarm takes one of"),
             ("session status s_a-x", "session takes one of create, close"),
             ("swarm start", "swarm start needs --name"),
@@ -204,6 +215,8 @@ mod tests {
             ("swarm start --name a --fast", "swarm start has no option \"--fast\""),
             ("session create --name a", "session create needs --swarm"),
             ("session create --swarm run_1-x --name a --engine servo", "--engine takes webkit or chrome"),
+            ("session create --swarm run_1-x --name a --isolated --shared-auth", "--isolated and --shared-auth do not go together"),
+            ("session create --swarm run_1-x --name a --shared-auth=yes", "session create has no option \"--shared-auth\""),
             ("session close", "session close needs the handle of a session"),
             ("swarm status", "swarm status needs the handle of a run"),
             ("swarm status run_1-secret run_2-secret", "swarm status has a word too many"),

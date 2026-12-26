@@ -418,7 +418,9 @@ never yours. If you sign in on such a page yourself, agents can use that
 login. On macOS 14 and later those logins are kept too; on macOS 13 they are
 gone when NyX quits.
 
-No agent opens a private tab.
+No agent opens a private tab. The pages of a [Browser Swarm](browser-swarm.md#cookies-and-logins)
+have neither your logins nor those of the agents, whatever `agent_profile` says: each
+session starts with none, and what it signs in to is gone when it closes.
 
 Some sites make a secret key and store it in the browser, for example to
 encrypt messages. Such keys last only until NyX quits, on your pages and on
@@ -662,8 +664,9 @@ the address says so while it drives. In WebKit pages every prompt stays, whateve
 
 ### The Chrome profile
 
-All Chrome pages share one profile, yours and those of agents. Sign in there
-once, and agents have that login the next time too. `agent_profile` cannot
+All Chrome pages share one profile, yours and those of agents, except those of a
+[Browser Swarm](browser-swarm.md#cookies-and-logins): these are in the same Chrome, but
+have logins of their own, in memory only. Sign in there once, and agents have that login the next time too. `agent_profile` cannot
 split it. It is never the profile of your own Chrome, nothing is copied from
 there, and the logins of your WebKit pages are not in it.
 
@@ -675,10 +678,12 @@ Do not sign in there with accounts of value, such as your mail or your bank.
 A login a site keeps only "until the browser closes" is gone when this Chrome
 stops: when NyX quits, or a while after the last Chrome page closed. A download
 that is under way when NyX quits is broken off and its part removed, and a Chrome
-that does not answer is ended, so that NyX is gone within about 3 seconds.
+that does not answer is ended, so that NyX is gone within about 3 seconds. With
+sessions of a swarm open in Chrome it takes about 2.
 
 To delete the profile, choose **Clear…** in the [history](#history) and tick
-**All of the Chrome profile, logins too**. Chrome stops for that. Only one NyX
+**All of the Chrome profile, logins too**. Chrome stops for that, and sessions of a
+swarm in Chrome lose their logins with it. Only one NyX
 at a time can use the profile.
 
 ### Limits

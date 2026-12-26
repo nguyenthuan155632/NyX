@@ -45,6 +45,7 @@ use winit::keyboard::{Key, PhysicalKey};
 use winit::platform::scancode::PhysicalKeyExtScancode;
 
 use super::chrome;
+use super::Store;
 use super::{ABOVE, ALLOW, AT_DOCUMENT_START, CANCEL, Decision, Frame};
 use super::{DENY, LINK_ACTIVATED};
 use super::{file_url, may_revive, ns_text, nsstring, url_parts, webkit};
@@ -739,7 +740,8 @@ pub(super) fn release_keys(content: &AnyObject) {
 pub struct Browser {
     view: Retained<AnyObject>,
     pane: u64,
-    profile: Profile,
+    /// Where what sites keep of it goes; held for as long as the view is there.
+    store: Store,
     /// Where it is in its superview.
     frame: Cell<Option<Frame>>,
     hidden: Cell<bool>,

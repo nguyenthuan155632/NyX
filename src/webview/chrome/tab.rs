@@ -15,7 +15,7 @@
 //!   to go opens as the app says (see `windowed`).
 //! - A chooser for files, a dialog and a download wait for the app.
 //! - Sign-ins that a server asks for and bad certificates are declined.
-//! - Permissions are denied for all of Chrome (see `engine`).
+//! - Permissions are denied in all of Chrome (see `engine`).
 
 use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
@@ -30,6 +30,7 @@ use nyx_sight::{Viewport, base64};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::context::Context;
 use super::engine::{Engine, Opened, SCALE, lock};
 use super::keys;
 use super::live::Live;
@@ -53,6 +54,8 @@ const DEEPEST: usize = 16;
 const MOST_HELD: usize = 256;
 /// What is told of a Chrome that is gone.
 const STOPPED: &str = "Chrome stopped; loading the page again starts it";
+/// The same of a page that was in no profile.
+const STOPPED_APART: &str = "Chrome stopped, and the logins of this page are gone with it; loading the page again starts it";
 const CRASHED: &str = "The page crashed; it can be loaded again";
 const CLOSED: &str = "The page was closed; it can be loaded again";
 const NOT_AGAIN: &str = "Loading it again would send the form again";
@@ -428,6 +431,9 @@ pub struct Tab {
     /// before it is not listened to.
     page: Option<Opened>,
     pages: u64,
+    /// Where its cookies and logins are, when not in the profile. Let go after
+    /// the page.
+    context: Option<Arc<Context>>,
     hearing: Vec<Subscription>,
     /// The world of NyX's scripts in each frame, by the frame.
     worlds: HashMap<String, World>,
@@ -500,9 +506,10 @@ impl Drop for Handle {
     }
 }
 
-/// A tab for pane `pane`. Chrome is asked for a page only once one is to load.
+/// A tab for pane `pane`, whose page is in `context`, or in the profile when
+/// there is none. Chrome is asked for a page only once one is to load.
 /// `out` is called from other threads, and must be quick.
-pub fn start(engine: Engine, pane: u64, out: impl Fn(Told) + Send + Sync + 'static) -> std::io::Result<Handle> {
+pub fn start(engine: Engine, context: Option<Arc<Context>>, pane: u64, out: impl Fn(Told) + Send + Sync + 'static) -> std::io::Result<Handle> {
     let (tx, rx) = mpsc::channel();
     let out: Out = Arc::new(out);
     let pictures = out.clone();
@@ -523,6 +530,7 @@ pub fn start(engine: Engine, pane: u64, out: impl Fn(Told) + Send + Sync + 'stat
         live: live.clone(),
         page: None,
         pages: 0,
+        context,
         hearing: Vec::new(),
         worlds: HashMap::new(),
         held: Vec::new(),
@@ -697,7 +705,7 @@ impl Tab {
                 Msg::Heard(page, _) | Msg::Then(page, _) | Msg::Gone(page) if page != self.pages => {}
                 Msg::Heard(_, event) => self.heard(&event),
                 Msg::Then(_, then) => then(self),
-                Msg::Gone(_) => self.gone(STOPPED),
+                Msg::Gone(_) => self.gone(if self.context.is_some() { STOPPED_APART } else { STOPPED }),
                 msg => self.wants(msg),
             }
         }
@@ -875,7 +883,7 @@ impl Tab {
         self.pages += 1;
         let number = self.pages;
         self.sized();
-        let opened = self.engine.open(self.viewport(), self.tx.clone())?;
+        let opened = self.engine.open(self.viewport(), self.context.as_deref(), self.tx.clone())?;
         let (connection, session) = (opened.running.connection().clone(), opened.page.session().to_string());
         let hears = || Hears { page: number, tx: Mutex::new(self.tx.clone()) };
         let (own, all) = (hears(), hears());
@@ -2026,8 +2034,10 @@ impl Tab {
     fn drop_download(&mut self, guid: &str) {
         let Some(download) = self.downloads.remove(guid) else { return };
         lock(&self.progress).remove(&download.id);
-        if !download.complete {
-            self.root("Browser.cancelDownload", json!({"guid": guid}));
+        if !download.complete
+            && let Some(page) = &self.page
+        {
+            page.running.cancels(guid, page.context.as_deref());
         }
         if let Some(file) = self.kept(guid) {
             let _ = std::fs::remove_file(file);

@@ -5,13 +5,15 @@ use super::*;
 
 const TERMINAL: u64 = 3;
 const OTHER: u64 = 4;
+const WEBKIT: Setup = Setup { engine: Engine::WebKit, storage: Storage::Isolated };
+const CHROME: Setup = Setup { engine: Engine::Chrome, storage: Storage::Isolated };
 
 fn run(swarm: &mut Swarm) -> (RunId, String) {
     swarm.start(TERMINAL, "checkout-suite", JOBS).unwrap()
 }
 
 fn session(swarm: &mut Swarm, run: RunId, name: &str) -> (SessionId, String) {
-    let (member, handle) = swarm.create(run, name, Engine::WebKit, false).unwrap();
+    let (member, handle) = swarm.create(run, name, WEBKIT, Ok(())).unwrap();
     (member.session, handle)
 }
 
@@ -75,14 +77,14 @@ fn a_task_that_is_tried_again_leaves_the_session_before_stale() {
     let mut swarm = Swarm::default();
     let (a, _) = run(&mut swarm);
     let (first, old) = session(&mut swarm, a, "login");
-    let taken = swarm.create(a, "login", Engine::WebKit, false).unwrap_err();
+    let taken = swarm.create(a, "login", WEBKIT, Ok(())).unwrap_err();
     assert!(taken.contains("s_login already"), "{taken}");
     swarm.page_opened(first, 9);
     assert_eq!(swarm.close_session(first), Some(9));
     assert_eq!(swarm.live(first), Err(Refused::SessionClosed("s_login".into())));
 
-    let (member, new) = swarm.create(a, "login", Engine::Chrome, false).unwrap();
-    assert_eq!((member.attempt, swarm.engine(member.session)), (2, Some(Engine::Chrome)));
+    let (member, new) = swarm.create(a, "login", CHROME, Ok(())).unwrap();
+    assert_eq!((member.attempt, swarm.setup(member.session)), (2, Some(CHROME)));
     assert_eq!(swarm.live(first), Err(Refused::Stale("s_login".into())));
     assert_eq!(swarm.session(&old, TERMINAL), Ok(first), "it can still ask what became of a command");
     assert_eq!(swarm.session(&new, TERMINAL), Ok(member.session));
@@ -118,7 +120,7 @@ fn a_run_closes_with_its_sessions_and_no_other_does() {
         assert_eq!(swarm.live(session), Err(Refused::RunClosed(a)));
     }
     assert_eq!((swarm.open_run(&handle, TERMINAL), swarm.run(&handle, TERMINAL)), (Err(Refused::RunClosed(a)), Ok(a)));
-    assert!(swarm.create(a, "pay", Engine::WebKit, false).unwrap_err().starts_with("run closed"));
+    assert!(swarm.create(a, "pay", WEBKIT, Ok(())).unwrap_err().starts_with("run closed"));
     assert!(swarm.live(others).is_ok());
 }
 
@@ -149,7 +151,7 @@ fn what_a_terminal_and_a_run_may_have_is_bounded() {
     for n in 0..MOST_OPEN {
         session(&mut swarm, a, &format!("t{n}"));
     }
-    assert!(swarm.create(a, "more", Engine::WebKit, false).unwrap_err().contains("16 sessions open"));
+    assert!(swarm.create(a, "more", WEBKIT, Ok(())).unwrap_err().contains("16 sessions open"));
     for _ in MOST_OPEN..MOST_MADE {
         let last = swarm.task(a, "t0").unwrap().session;
         let _ = swarm.close_session(last);
@@ -157,7 +159,7 @@ fn what_a_terminal_and_a_run_may_have_is_bounded() {
     }
     let last = swarm.task(a, "t0").unwrap().session;
     let _ = swarm.close_session(last);
-    assert!(swarm.create(a, "t0", Engine::WebKit, false).unwrap_err().contains("made 256 sessions"));
+    assert!(swarm.create(a, "t0", WEBKIT, Ok(())).unwrap_err().contains("made 256 sessions"));
 }
 
 #[test]
@@ -174,7 +176,7 @@ fn old_closed_runs_are_forgotten_and_open_ones_never() {
     run(&mut swarm);
     assert_eq!(swarm.run(&handles[0], TERMINAL), Err(Refused::UnknownRun));
     assert!(swarm.run(handles.last().unwrap(), TERMINAL).is_ok());
-    assert!(swarm.create(stays, "login", Engine::WebKit, false).is_ok());
+    assert!(swarm.create(stays, "login", WEBKIT, Ok(())).is_ok());
 }
 
 #[test]
@@ -186,13 +188,12 @@ fn only_what_makes_a_handle_prints_it() {
     let json: serde_json::Value = serde_json::from_str(&started.print(true)).unwrap();
     assert_eq!((json["ok"].as_bool(), json["run"].as_str(), json["handle"].as_str()), (Some(true), Some("run_1"), Some(handle.as_str())));
 
-    let (member, login) = swarm.create(a, "login", Engine::WebKit, true).unwrap();
-    let created = Reply::created(&member, &login, Engine::WebKit, true);
-    let (first, note) = created.print(false).split_once('\n').map(|(a, b)| (a.to_string(), b.to_string())).unwrap();
-    assert_eq!(first, format!("ok  {login}"));
-    assert!(note.starts_with("note  --isolated"), "{note}");
+    let (member, login) = swarm.create(a, "login", WEBKIT, Ok(())).unwrap();
+    let created = Reply::created(&member, &login, WEBKIT, &Ok(()));
+    assert_eq!(created.print(false), format!("ok  {login}"));
     let json: serde_json::Value = serde_json::from_str(&created.print(true)).unwrap();
-    assert_eq!((json["session"].as_str(), json["attempt"].as_u64(), json["storage"].as_str()), (Some("s_login"), Some(1), Some("shared")));
+    assert_eq!((json["session"].as_str(), json["attempt"].as_u64(), json["storage"].as_str()), (Some("s_login"), Some(1), Some("isolated")));
+    assert_eq!((json["ok"].as_bool(), json["state"].as_str()), (Some(true), Some("open")));
 
     swarm.page_opened(member.session, 9);
     let status = swarm.status(a, |_| Some(Look { url: "http://127.0.0.1:8000/a".into(), driver: "agent", waiting: 1 }));
@@ -241,4 +242,82 @@ fn an_error_is_one_in_both_forms() {
     let reply = Reply::error(Refused::UnknownSession);
     assert_eq!(reply.print(false), "error  unknown session: none has this handle");
     assert_eq!(reply.print(true), r#"{"ok":false,"error":"unknown session: none has this handle"}"#);
+}
+
+#[test]
+fn a_session_that_cannot_have_what_it_asks_for_is_blocked_and_says_why() {
+    let mut swarm = Swarm::default();
+    let (a, _) = run(&mut swarm);
+    let why = "Google Chrome is not installed";
+    let (member, handle) = swarm.create(a, "login", CHROME, Err(why.into())).unwrap();
+    let refused = swarm.live(member.session).unwrap_err();
+    assert_eq!(refused.to_string(), "session blocked: s_login has no page, as Google Chrome is not installed");
+    assert_eq!(swarm.session(&handle, TERMINAL), Ok(member.session), "its handle is good");
+    assert_eq!(swarm.open_sessions(a), 0, "it takes no room");
+    let status = swarm.status(a, |_| None);
+    assert!(status.print(false).ends_with("\ns_login  blocked  Chrome  Google Chrome is not installed"), "{}", status.print(false));
+    let json: serde_json::Value = serde_json::from_str(&status.print(true)).unwrap();
+    assert_eq!((json["sessions"][0]["state"].as_str(), json["sessions"][0]["why"].as_str()), (Some("blocked"), Some(why)));
+
+    // Who only reads the first word, or `ok`, does not go on with it.
+    let created = Reply::created(&member, &handle, CHROME, &Err(why.into()));
+    assert!(created.print(false).starts_with(&format!("blocked  {handle}\nnote  {why}\n")), "{}", created.print(false));
+    let json: serde_json::Value = serde_json::from_str(&created.print(true)).unwrap();
+    assert_eq!((json["ok"].as_bool(), json["state"].as_str(), json["error"].as_str()), (Some(false), Some("blocked"), Some(why)));
+    assert_eq!(json["handle"].as_str(), Some(handle.as_str()));
+
+    // Made again it works, with no need to close it first.
+    let (again, _) = swarm.create(a, "login", WEBKIT, Ok(())).unwrap();
+    assert_eq!(again.attempt, 2);
+    assert!(swarm.live(again.session).is_ok());
+    assert_eq!(swarm.live(member.session), Err(Refused::Stale("s_login".into())));
+}
+
+#[test]
+fn a_blocked_session_can_be_closed_and_closes_with_its_run() {
+    let mut swarm = Swarm::default();
+    let (a, _) = run(&mut swarm);
+    let (first, _) = swarm.create(a, "login", CHROME, Err("no".into())).unwrap();
+    let (second, _) = swarm.create(a, "search", CHROME, Err("no".into())).unwrap();
+    assert_eq!(swarm.task(a, "login").unwrap(), first);
+    assert_eq!(swarm.close_session(first.session), None);
+    assert_eq!(swarm.live(first.session), Err(Refused::SessionClosed("s_login".into())));
+    assert!(swarm.close_run(a).is_empty());
+    assert_eq!((swarm.live(second.session), swarm.is_open(a)), (Err(Refused::RunClosed(a)), false));
+}
+
+#[test]
+fn a_session_with_a_shared_login_says_so() {
+    let mut swarm = Swarm::default();
+    let (a, _) = run(&mut swarm);
+    let setup = Setup { storage: Storage::SharedAuth, ..WEBKIT };
+    let (member, handle) = swarm.create(a, "login", setup, Ok(())).unwrap();
+    assert_eq!(swarm.setup(member.session), Some(setup));
+    let status = swarm.status(a, |_| None);
+    assert!(status.print(false).ends_with("\ns_login  open  WebKit  shared auth  no page yet"), "{}", status.print(false));
+    for reply in [status, Reply::created(&member, &handle, setup, &Ok(()))] {
+        assert!(reply.print(true).contains(r#""storage":"shared-auth""#), "{}", reply.print(true));
+    }
+}
+
+#[test]
+fn the_engines_say_what_they_can_do_and_why_not() {
+    let able = |engine, ready: Result<(), &str>, apart: Result<(), &str>| Able { engine, ready: ready.map_err(String::from), apart: apart.map_err(String::from) };
+    let both = [able(Engine::WebKit, Ok(()), Ok(())), able(Engine::Chrome, Err("Chrome is not installed"), Ok(()))];
+    let reply = Reply::engines(&both, Engine::WebKit);
+    assert_eq!(
+        reply.print(false),
+        "ok  1 of 2 engines can be used for sessions\n\
+         WebKit  available, with isolated sessions and shared auth  used without --engine\n\
+         Chrome  not available: Chrome is not installed"
+    );
+    let json: serde_json::Value = serde_json::from_str(&reply.print(true)).unwrap();
+    let rows = json["engines"].as_array().unwrap();
+    assert_eq!((rows[0]["available"].as_bool(), rows[0]["isolated"].as_bool(), rows[0]["shared_auth"].as_bool()), (Some(true), Some(true), Some(true)));
+    assert_eq!((rows[1]["available"].as_bool(), rows[1]["isolated"].as_bool(), rows[1]["why"].as_str()), (Some(false), Some(false), Some("Chrome is not installed")));
+    // It runs, but would not keep one apart from another.
+    let one = able(Engine::Chrome, Ok(()), Err("it is too old"));
+    assert_eq!(one.can(), Err("it is too old".into()));
+    let json: serde_json::Value = serde_json::from_str(&Reply::engines(&[one], Engine::Chrome).print(true)).unwrap();
+    assert_eq!((json["engines"][0]["available"].as_bool(), json["engines"][0]["isolated"].as_bool()), (Some(true), Some(false)));
 }

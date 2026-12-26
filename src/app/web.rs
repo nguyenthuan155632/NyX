@@ -12,6 +12,7 @@ impl Web {
             engine,
             owner,
             session: None,
+            apart: None,
             zoom: 1.0,
             asked: String::new(),
             waiting: Vec::new(),
@@ -29,14 +30,14 @@ impl Web {
         }
     }
 
-    /// The page of the session `of`, for the agent `name`. No terminal is its
-    /// owner: only the session leads to it.
-    pub(crate) fn of_session(of: crate::swarm::Member, engine: browsing::Engine, name: String, shared: &browsing::Shared) -> Web {
+    /// The page of the session `of`, for the agent `name`, with its cookies and
+    /// logins in `apart`. No terminal is its owner: only the session leads to it.
+    pub(crate) fn of_session(of: crate::swarm::Member, engine: browsing::Engine, name: String, apart: webview::Apart, shared: &browsing::Shared) -> Web {
         // What the person always allows a helper counts for that helper only.
         let shared = browsing::Shared { hosts: shared.hosts.apart(), ..shared.clone() };
         let mut web = Web::new((browsing::Profile::Agent, engine), Some((0, name)), &shared);
         web.owner = None;
-        web.session = Some(of);
+        (web.session, web.apart) = (Some(of), Some(apart));
         web.keeps.state.clear();
         web
     }
@@ -58,6 +59,15 @@ impl Web {
 
     pub(super) fn private(&self) -> bool {
         self.profile == browsing::Profile::Private
+    }
+
+    /// Where its cookies and logins are. `shared`: agents have the person's,
+    /// which is never so for a session.
+    pub(crate) fn store(&self, shared: bool) -> webview::Store {
+        match &self.apart {
+            Some(apart) => webview::Store::Apart(apart.clone()),
+            None => webview::Store::Of(webpanes::store_of(self.profile, shared)),
+        }
     }
 
     /// Whether anything of the page is remembered beside it: the history, the
@@ -106,9 +116,10 @@ impl Web {
         self.dialogs.refresh();
     }
 
-    /// Whether the ads of `host` are let through on this page.
+    /// Whether the ads of `host` are let through on this page. As with
+    /// `zoom_of`, a session does not go by what the person chose for the site.
     pub(crate) fn ads_off(&self, sites: &sitesettings::Sites, host: &str) -> bool {
-        self.keeps.ads.get(host).copied().unwrap_or_else(|| sites.ads_off(host))
+        self.keeps.ads.get(host).copied().unwrap_or_else(|| self.session.is_none() && sites.ads_off(host))
     }
 
     /// How far the pages of `host` are zoomed here. What the person likes for

@@ -187,9 +187,15 @@ Usage:
                              helpers at once, and print its handle; --jobs
                              says how many tasks go on together (default: 2)
   nyx web session create --swarm RUN --name NAME [--engine webkit|chrome]
-                             [--isolated]
+                             [--isolated | --shared-auth]
                              add a session to it, with a page of its own, and
-                             print its handle for the helper that gets it
+                             print its handle for the helper that gets it. Its
+                             cookies, logins and storage are its own, in memory
+                             only (--isolated, which is the default), or with
+                             --shared-auth those of all sessions of the run that
+                             ask for it in the same engine. The reply is blocked
+                             when the engine cannot be used: no other is taken
+  nyx web swarm engines      say which engines sessions can use now, or why not
   nyx web --session HANDLE COMMAND...
                              any of the commands above, batch and flow too, in
                              the page of that session. Without --session the

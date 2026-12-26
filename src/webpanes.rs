@@ -760,7 +760,7 @@ mod tests {
     fn a_reply_is_given_only_to_who_sent_the_command() {
         let mut swarm = crate::swarm::Swarm::default();
         let (run, _) = swarm.start(3, "suite", 2).unwrap();
-        let [login, search] = ["login", "search"].map(|name| swarm.create(run, name, Default::default(), false).unwrap().0.session);
+        let [login, search] = ["login", "search"].map(|name| swarm.create(run, name, Default::default(), Ok(())).unwrap().0.session);
         let by = |terminal, session| Asker { terminal, session };
         let askers = [by(3, None), by(3, Some(login)), by(3, Some(search)), by(4, None)];
         let (mut t, now) = (Tickets::default(), Instant::now());

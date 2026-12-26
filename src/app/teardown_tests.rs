@@ -39,6 +39,7 @@ pub(super) struct Held {
     browsers: HashMap<u64, Stand>,
     tickets: webpanes::Tickets,
     pub(super) swarm: crate::swarm::Swarm,
+    pub(super) run_logins: RunLogins,
     pub(super) downloads: webdownloads::Tray,
     went: Went,
     pub(super) now: Instant,
@@ -56,6 +57,7 @@ impl Held {
             browsers: HashMap::new(),
             tickets: Default::default(),
             swarm: Default::default(),
+            run_logins: Default::default(),
             downloads: Default::default(),
             went: Default::default(),
             now: Instant::now(),
@@ -89,7 +91,9 @@ impl Held {
     pub(super) fn session_page(&mut self, of: crate::swarm::Member) -> u64 {
         let id = self.page(Profile::Agent, None);
         self.swarm.page_opened(of.session, id);
-        *self.web(id) = Web::of_session(of, Engine::WebKit, "claude".into(), &Default::default());
+        let crate::swarm::Setup { engine, storage } = self.swarm.setup(of.session).unwrap();
+        let apart = self.run_logins.place(of.run, storage);
+        *self.web(id) = Web::of_session(of, engine, "claude".into(), apart, &Default::default());
         id
     }
 
