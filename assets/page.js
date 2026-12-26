@@ -1503,8 +1503,9 @@
   };
   // Those of one kind that are called alike. The row of one is the nearest row
   // or card around it, else what holds none of the others and stands beside
-  // one that is built the same. `all`: there are no others.
-  const tellGroup = (group, all = true) => {
+  // one that is built the same. `all`: there are no others. `into`: where that
+  // is kept.
+  const tellGroup = (group, all = true, into = tellings) => {
     const wayTo = (el) => {
       const way = [];
       for (let up = el; up; up = parentOf(up)) way.push(up);
@@ -1564,9 +1565,9 @@
       if (at < 0 && !alone) at = pieces.findIndex((piece) => own(piece) && !/\d:\d\d:\d\d|\d\s?m[a-z]*[\s,]+\d+\s?s/i.test(piece));
       const exact = !all || (at >= 0 && about.get(base(pieces[at])).n > 1);
       const telling = { name, alone: alone && all, exact, row: at < 0 ? null : new WeakRef(row), up, key: at < 0 ? null : pieces[at], at };
-      const was = tellings.get(el);
+      const was = into.get(el);
       if (was && (was.name !== name || was.key !== telling.key)) earlier.set(numbers.get(el), was);
-      tellings.set(el, telling);
+      into.set(el, telling);
     });
   };
   // Of the last snapshot these were not given to anybody.
@@ -1588,9 +1589,15 @@
     return tellings.get(el);
   };
 
-  // What `el` is now when that is another thing than `told`; null when it is not.
-  const becameOther = (el, told) => {
-    const name = nameOf(el);
+  // What there is to tell of it now, for one that NyX tells nobody of.
+  const tellingOf = (el) => {
+    const own = new WeakMap();
+    tellGroup([{ el, kind: kindOf(el), name: nameOf(el) }], false, own);
+    return own.get(el);
+  };
+
+  // The texts in the row of `el`, and whether what was `told` of that is there.
+  const rowNow = (el, told) => {
     let row = null;
     if (told.key !== null) {
       row = told.row.deref();
@@ -1603,7 +1610,13 @@
     const isKey = (piece) => piece === told.key
       || (!told.exact && steady(piece) === steady(told.key))
       || (!told.exact && piece.startsWith(told.key) && /^\s*[(·•|,:–—]/.test(piece.slice(told.key.length)));
-    const inRow = told.key === null || pieces.some(isKey);
+    return { pieces, inRow: told.key === null || pieces.some(isKey) };
+  };
+
+  // What `el` is now when that is another thing than `told`; null when it is not.
+  const becameOther = (el, told) => {
+    const name = nameOf(el);
+    const { pieces, inRow } = rowNow(el, told);
     const named = () => {
       if (name === told.name || name === '' || told.name === '') return true;
       // What was chosen in it is its name, and a hint in a field is often another.
@@ -4034,6 +4047,7 @@
     hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameBy, leadsTo, words, secret,
     seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, isHtml, isElement, tag, attr, box,
     localName, nodeType, parentNode, isConnected, ownerDocument, shadowRoot, textIn, createRange, bodyOf, root, SILENT, CONTROLS,
+    tellingOf, inRow: (el, told) => rowNow(el, told).inRow,
   });
 
   const answer = (f) => (...args) => {

@@ -18,11 +18,12 @@ pub use desk::{AREA, Desk, PAGE, PANE, Picks, Stage, TAG};
 pub use scenarios::{Beside, JOINED};
 
 mod desk;
+mod others;
 mod scenarios;
 
 type Scenario = fn(&mut dyn Picks);
 
-pub const SCENARIOS: [(&str, Scenario); 13] = [
+pub const SCENARIOS: [(&str, Scenario); 15] = [
     ("pilot-web-press", press),
     ("pilot-web-kinds", kinds),
     ("pilot-web-secrets", secrets),
@@ -36,6 +37,8 @@ pub const SCENARIOS: [(&str, Scenario); 13] = [
     ("pilot-web-zoomed", zoomed),
     ("pilot-web-barriers", barriers),
     ("pilot-web-answers", answers),
+    ("pilot-web-reused", others::reused),
+    ("pilot-web-renamed", others::renamed),
 ];
 
 /// Everything a page could notice of a mouse, written down where a script of

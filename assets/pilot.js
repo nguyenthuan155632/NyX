@@ -12,6 +12,7 @@ globalThis.__nyxPilot = (page) => {
     hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameBy, leadsTo, words, secret,
     seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, isHtml, isElement, tag, attr, box,
     localName, nodeType, parentNode, isConnected, ownerDocument, shadowRoot, textIn, createRange, bodyOf, root, SILENT, CONTROLS,
+    tellingOf, inRow,
   } = page;
 
   const SLOW = 120; // How often it is looked whether anything moved,
@@ -21,6 +22,8 @@ globalThis.__nyxPilot = (page) => {
   const MOST_CHOSEN = 6000; // and of a selection.
   const MOST_ROWS = 60;
   const FAR_UP = 8; // From what is hit to what it is a part of.
+  const MOST_KNOWN = 4000; // Letters that an element is known by again,
+  const MOST_NODES = 2000; // and what they are looked for in.
 
   // The roles there are. A page can write there what it likes.
   const KNOWN = new Set(('alert alertdialog application article banner blockquote button caption cell checkbox code columnheader combobox '
@@ -206,16 +209,50 @@ globalThis.__nyxPilot = (page) => {
     return { el: wholeOf(at.el) };
   };
 
+  // --- Whether it is what it was ----------------------------------------
+
+  // A page can have an element stand for something else from one moment to the
+  // next, as a list that has rows for what shows of it alone. What was picked is
+  // known by what it is, what it says and is called, and by what tells its row
+  // from others. All of that is as the page has it and not as it shows: what
+  // the pointer brings out in it does not make it another one. It is told
+  // nobody, so it has what is drawn as dots too.
+  const lettersIn = (el, inner = null) => {
+    let [out, left] = ['', MOST_NODES];
+    const walk = (node) => {
+      if (out.length > MOST_KNOWN || left-- <= 0) return;
+      if (nodeType(node) === 3) {
+        out += node.data;
+        return;
+      }
+      if (!isElement(node) || SILENT.has(tag(node)) || CONTROLS.has(tag(node))) return;
+      if (tag(node) === 'img') out += ` ${attr(node, 'alt') ?? ''} `;
+      const shadow = shadowRoot(node);
+      if (shadow) inner?.push(shadow);
+      for (const child of childrenOf(node)) walk(child);
+    };
+    walk(el);
+    return tidy(out.slice(0, MOST_KNOWN));
+  };
+  // A link by its address alone: `kindOf` also goes by what NyX read before.
+  const markOf = (el) => (tag(el) === 'a' ? `${roleOf(el)} ${attr(el, 'href') !== null}` : roleNow(el));
+  const knownBy = (el) => ({ mark: markOf(el), name: nameBy(el, (by) => lettersIn(by)), said: lettersIn(el), row: tellingOf(el) });
+  const isStill = ({ el, was, inner }) => {
+    if (!was) return true;
+    inner.length = 0;
+    return markOf(el) === was.mark && lettersIn(el, inner) === was.said && nameBy(el, (by) => lettersIn(by)) === was.name && inRow(el, was.row);
+  };
+
   // --- Where it is ------------------------------------------------------
 
   // The rows of `spot` as they show in the view: none while it is out of
-  // sight, null once it is not in the page any more.
+  // sight, null once it is not in the page any more, or another thing there.
   const rowsOf = (spot) => {
     const part = shownPart();
     const of = (b) => [(b.left - part.left) / part.width, (b.top - part.top) / part.height, b.width / part.width, b.height / part.height];
     if (spot.el) {
       const { el } = spot;
-      if (!inPage(el)) return null;
+      if (!inPage(el) || !isStill(spot)) return null;
       const b = boxHere(el);
       if (!visible(el) || (spot.seen && opacityOf(el) <= 0.05)) return [];
       const seen = cross(b, roomOf(el));
@@ -347,9 +384,14 @@ globalThis.__nyxPilot = (page) => {
       return { now: begin(), cannot: found.cannot, chosen };
     }
     let n = pinOf(found);
+    // It was another one until now, which nobody saw yet.
+    if (n !== null && !asked(pins.get(n))) {
+      pins.delete(n);
+      n = null;
+    }
     if (n === null) {
       n = ++last;
-      if (found.el) found.seen = opacityOf(found.el) > 0.05;
+      if (found.el) Object.assign(found, { seen: opacityOf(found.el) > 0.05, was: knownBy(found.el), inner: [] });
       pins.set(n, found);
     }
     if (bare) return { now: begin(), took: { pin: n } };
