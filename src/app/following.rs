@@ -266,6 +266,8 @@ impl App {
                 self.toggle_git(wid);
             }
             self.git_takes_keys(wid);
+            // Also from a draft of Pilot, as ⇧⌘G has them.
+            self.lend_keys(wid, crate::pilot::Lends::Beside);
             if let Some(win) = self.windows.get_mut(&wid) {
                 win.git.return_to(&from.spot);
             }

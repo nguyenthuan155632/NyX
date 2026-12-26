@@ -246,6 +246,7 @@ fn a_click_on_the_button_of_pilot_is_no_pick() {
 fn pilot_lends_the_keys_to_what_is_clicked_for_them() {
     for (hit, to) in [
         (Hit::GitButton, Lends::Beside),
+        (Hit::ReviewButton, Lends::Beside),
         (Hit::Git, Lends::Beside),
         (Hit::SidebarRow(2), Lends::Beside),
         (Hit::Find, Lends::Beside),
