@@ -94,10 +94,9 @@ fn there_and_back(name: &str, with: With, web_first: bool) {
     let refs: Vec<Ref> = text.split_whitespace().filter_map(Ref::parse).collect();
     desk.load(2);
     desk.sees(2, 1, &[(1, &[SPOT])]);
-    let say = |words: &[&str]| desk.pane(0).write(format!("{}\n", serde_json::to_string(words).unwrap()).into_bytes());
-    say(&["point", refs[of_page].as_str(), "here"]);
+    say(&desk, 0, &["point", refs[of_page].as_str(), "here"]);
     assert_eq!(nyx.answer(&mut pilots, &desk), (Err(UNKNOWN), Some(0)));
-    say(&["point", refs[of_other].as_str(), "and here"]);
+    say(&desk, 0, &["point", refs[of_other].as_str(), "and here"]);
     assert_eq!(nyx.answer(&mut pilots, &desk), (Ok(()), Some(0)));
     assert_eq!(said(&view(&pilots[0], &desk, None)), [(Slot::ALL[of_other], "and here")]);
 }

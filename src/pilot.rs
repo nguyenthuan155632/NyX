@@ -14,6 +14,8 @@ mod keys;
 pub mod payload;
 pub mod reply;
 mod routing;
+#[cfg(test)]
+pub(crate) mod stand_in;
 mod steps;
 mod target;
 pub mod terminal;

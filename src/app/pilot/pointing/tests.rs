@@ -6,21 +6,18 @@
 //! never the caller's.
 //!
 //! The program and the command are this test binary, started again for one of
-//! the two tests that are ignored otherwise. Neither reads an `NYX_*` variable:
-//! what it would find there is the app the tests are run in.
-
-use std::io::{BufRead, Read, Write};
+//! the two tests that are ignored otherwise (see `crate::pilot::stand_in`).
 
 use super::super::delivery::{self, tests::*};
 use super::*;
 use crate::app::pilot_tests::wait;
 use crate::pilot::reply::{COUNTS, Ref};
+use crate::pilot::stand_in::{self, Nyx, Seat};
 use crate::pilot::{AgentKind, Next};
 use crate::ui::pilotbar::tests::{built, texts};
 use crate::scene::{Prim, Quad};
 use instance::pilot::Order;
 
-const PATIENCE: Duration = Duration::from_secs(20);
 const SOON: Duration = Duration::from_millis(400);
 
 // ----- the desk ----------------------------------------------------------------
@@ -101,133 +98,55 @@ fn test_named(name: &str) -> String {
     format!("{module}::{name}")
 }
 
-/// `nyx pilot` with the words in `PILOT_WORDS`: what `main` does with them,
-/// but for where the pane and the socket are read.
 #[test]
 #[ignore = "the command of the tests below, which start it"]
 fn the_nyx_pilot_command() {
-    let Ok(words) = std::env::var("PILOT_WORDS") else {
-        return;
-    };
-    let words: Vec<String> = serde_json::from_str(&words).unwrap();
-    let args: Vec<std::ffi::OsString> = std::iter::once("pilot".into()).chain(words.into_iter().map(Into::into)).collect();
-    let status = match cli::parse(&args, cli::Context { tty: true, bundled: true, launched: false }) {
-        Ok(cli::Cli::Pilot(order)) => cli::pilot::run(&order, |name| std::env::var_os(name.replace("NYX_", "PILOT_"))),
-        Ok(other) => panic!("{other:?}"),
-        Err(why) => {
-            eprintln!("nyx: {why}");
-            2
-        }
-    };
-    std::process::exit(status);
+    stand_in::command();
 }
 
-/// An agent: it reads what is pasted, does what that says it can do for each
-/// target, and then what the test types, a JSON array of words a line. What
-/// came of each goes to `PILOT_FILE`.
 #[test]
 #[ignore = "the agent of the tests below, which start it in a terminal"]
 fn an_agent_that_points() {
-    let Some(file) = std::env::var_os("PILOT_FILE") else {
-        return;
-    };
-    let mut keys = std::io::stdin().lock();
-    let mut pasted = Vec::new();
-    while !pasted.ends_with(b"\x1b[201~") {
-        let mut byte = [0];
-        keys.read_exact(&mut byte).unwrap();
-        pasted.push(byte[0]);
-    }
-    let run = |words: &[&str]| {
-        let mut command = std::process::Command::new(std::env::var_os("PILOT_EXE").unwrap());
-        command.args(["--exact", &test_named("the_nyx_pilot_command"), "--ignored", "--nocapture"]);
-        let out = command.env("PILOT_WORDS", serde_json::to_string(words).unwrap()).stdin(std::process::Stdio::null()).output().unwrap();
-        let said = [out.stdout, out.stderr].concat();
-        let last = String::from_utf8(said).unwrap().lines().last().unwrap_or_default().to_string();
-        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&file).unwrap();
-        writeln!(file, "{} {last}", out.status.code().unwrap()).unwrap();
-    };
-    for line in String::from_utf8(pasted).unwrap().lines() {
-        if let Some((_, command)) = line.split_once(" while explaining, run nyx pilot ") {
-            let (words, label) = command.trim_end_matches("\u{1b}[201~").split_once(" \"").unwrap();
-            let words: Vec<&str> = words.split(' ').chain(label.strip_suffix('"')).collect();
-            run(&words);
-        }
-    }
-    for line in keys.lines() {
-        let words: Vec<String> = serde_json::from_str(&line.unwrap()).unwrap();
-        run(&words.iter().map(String::as_str).collect::<Vec<_>>());
-    }
+    stand_in::agent();
 }
 
-/// What listens for `nyx pilot` in the app: a socket in a folder of its own,
-/// and the requests on their way to the thread that has the panes.
-struct Nyx {
-    dir: PathBuf,
-    socket: PathBuf,
-    asked: mpsc::Receiver<(Ask, mpsc::SyncSender<instance::Answer>)>,
-    _held: (instance::Server, instance::Lock),
+/// What has this program be the test `name`.
+fn args(name: &str) -> String {
+    format!("--exact {} --ignored --nocapture", test_named(name))
+}
+
+fn seat(desk: &Desk, n: usize) -> Seat<'_> {
+    Seat { dir: &desk.dir, n, pane: desk.ids[n] }
+}
+
+/// Has the agent in shell `n` run `nyx pilot` with `words`.
+fn say(desk: &Desk, n: usize, words: &[&str]) {
+    desk.pane(n).write(Seat::says(words).into_bytes());
 }
 
 impl Nyx {
-    fn new(name: &str) -> Self {
-        // Short: a socket's path has room for about 100 bytes.
-        let dir = PathBuf::from(format!("/tmp/nyx-pilot-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let lock = instance::lock(&dir).unwrap().unwrap();
-        let listener = lock.listen().unwrap();
-        let (socket, (tx, asked)) = (listener.path().to_path_buf(), mpsc::channel());
-        let server = listener.serve(move |request| {
-            let instance::Request::Pilot(ask) = request else {
-                return Err("only nyx pilot is asked here".into());
-            };
-            ask.sent_to(std::process::id())?;
-            let (reply, answer) = mpsc::sync_channel(1);
-            tx.send((ask, reply)).map_err(|_| instance::QUITTING)?;
-            instance::wait_answer(&answer, PATIENCE)?
-        });
-        Self { dir, socket, asked, _held: (server.unwrap(), lock) }
-    }
-
-    /// Answers the next request, as `App::pilot_request` does.
+    /// Answers the next request, of the agent in shell 0 unless one in another
+    /// sent it.
     fn answer(&self, pilots: &mut [Pilot], desk: &Desk) -> Answered {
-        let (ask, reply) = self.asked.recv_timeout(PATIENCE).expect("a request");
-        let done = answer(pilots, desk, &ask);
-        reply.send(done.0.map(|()| String::new()).map_err(String::from)).unwrap();
-        done
+        self.answers(seat(desk, 0), |ask| answer(pilots, desk, ask))
     }
 
-    /// What a program in shell `n` has around it.
-    fn env(&self, desk: &Desk, n: usize) -> String {
-        let exe = std::env::current_exe().unwrap();
-        let pane = instance::pane_ref(desk.ids[n]);
-        let file = desk.dir.join(format!("did{n}"));
-        format!("export PILOT_EXE='{}' PILOT_PANE='{pane}' PILOT_SOCKET='{}' PILOT_FILE='{}'\n", exe.display(), self.socket.display(), file.display())
-    }
-
-    /// Starts the agent above in shell `n`, under the name of `program`.
+    /// Starts the agent in shell `n`, under the name of `program`.
     fn start(&self, desk: &Desk, n: usize, program: &str) {
-        let agents = desk.dir.join("agents");
-        std::fs::create_dir_all(&agents).unwrap();
-        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), agents.join(program)).unwrap();
-        std::fs::write(desk.dir.join(format!("env{n}")), self.env(desk, n)).unwrap();
-        let test = test_named("an_agent_that_points");
-        desk.run(n, &format!(". ./env{n}; stty raw -echo; printf '{MARKED}'; agents/{program} --exact {test} --ignored --nocapture > log{n} 2>&1"));
-        wait(|| delivery::agent_in(desk.pane(n)).is_some() && desk.pane(n).mode().contains(TermMode::BRACKETED_PASTE));
+        self.start_saying(desk, n, program, &[]);
     }
-}
 
-impl Drop for Nyx {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+    /// The same for one that has its own words for each target.
+    fn start_saying(&self, desk: &Desk, n: usize, program: &str, says: &[&str]) {
+        desk.run(n, &self.starts(seat(desk, n), program, (&args("an_agent_that_points"), &args("the_nyx_pilot_command")), says));
+        wait(|| delivery::agent_in(desk.pane(n)).is_some() && desk.pane(n).mode().contains(TermMode::BRACKETED_PASTE));
     }
 }
 
 /// What came of the `count` commands that the program in shell `n` ran.
 fn did(desk: &Desk, n: usize, count: usize) -> Vec<String> {
-    let read = || std::fs::read_to_string(desk.dir.join(format!("did{n}"))).unwrap_or_default();
-    wait(|| read().lines().count() >= count);
-    read().lines().map(String::from).collect()
+    wait(|| seat(desk, n).did().len() >= count);
+    seat(desk, n).did()
 }
 
 #[test]
@@ -258,22 +177,21 @@ fn an_agent_points_through_the_command_the_socket_and_the_app() {
     assert!(desk.panes.values().all(|pane| pane.pty.writer().pending() == 0));
 
     // Other words, and one mark taken away.
-    let say = |desk: &Desk, words: &[&str]| desk.pane(0).write(format!("{}\n", serde_json::to_string(words).unwrap()).into_bytes());
-    say(&desk, &["point", b.as_str(), "It expects a session"]);
+    say(&desk, 0, &["point", b.as_str(), "It expects a session"]);
     assert_eq!(nyx.answer(&mut pilots, &desk), (Ok(()), Some(0)));
-    say(&desk, &["clear", a.as_str()]);
+    say(&desk, 0, &["clear", a.as_str()]);
     assert_eq!(nyx.answer(&mut pilots, &desk), (Ok(()), Some(0)));
     assert_eq!(said(&view(&pilots[0], &desk, None)), [(Slot::B, "It expects a session")]);
 
     // What makes no command asks nothing.
     for words in [&["point"][..], &["read", a.as_str()], &["point", a.as_str(), "two\nlines"], &["point", a.as_str(), &"x".repeat(81)]] {
-        say(&desk, words);
+        say(&desk, 0, words);
     }
     assert_eq!(did(&desk, 0, 8)[4..].iter().filter(|line| line.starts_with("2 ")).count(), 4);
-    assert!(nyx.asked.try_recv().is_err());
+    assert!(!nyx.is_asked());
 
     // The person closed it meanwhile: a late reply draws nothing.
-    say(&desk, &["point", a.as_str(), "too late"]);
+    say(&desk, 0, &["point", a.as_str(), "too late"]);
     assert_eq!(nyx.answer(&mut [], &desk), REFUSED);
     assert_eq!(did(&desk, 0, 9)[8], format!("1 nyx pilot: {UNKNOWN}"));
 }
@@ -287,13 +205,13 @@ fn a_program_elsewhere_cannot_use_a_reference_of_the_agent() {
     let mut pilots = [pilot];
     // In the other shell, once as itself and once as if it were in the pane
     // of the agent, with the reference it was shown; and with one it made up.
-    std::fs::write(desk.dir.join("mine"), nyx.env(&desk, 1)).unwrap();
-    std::fs::write(desk.dir.join("forged"), nyx.env(&desk, 0).replace("did0", "did1")).unwrap();
-    let test = test_named("the_nyx_pilot_command");
+    for (name, n) in [("mine", 1), ("forged", 0)] {
+        std::fs::write(desk.dir.join(name), nyx.env(seat(&desk, n), &args("the_nyx_pilot_command"), &[])).unwrap();
+    }
     let made_up = Ref::fresh();
     for (count, (env, reference)) in [("mine", &a), ("forged", &a), ("forged", &made_up)].into_iter().enumerate() {
         let words = format!("[\"point\",\"{}\",\"mine now\"]", reference.as_str());
-        desk.run(1, &format!(". ./{env}; PILOT_WORDS='{words}' $PILOT_EXE --exact {test} --ignored --nocapture 2>&1 | tail -n 1 >> did1"));
+        desk.run(1, &format!(". ./{env}; PILOT_WORDS='{words}' $PILOT_EXE $PILOT_ARGS 2>&1 | tail -n 1 >> did1"));
         assert_eq!(nyx.answer(&mut pilots, &desk), REFUSED, "{env}");
         // It cannot tell from the answer that one of them is real.
         assert_eq!(did(&desk, 1, count + 1)[count], format!("nyx pilot: {UNKNOWN}"));
@@ -588,6 +506,7 @@ fn the_pointer_moves_from_target_to_target_and_then_rests() {
 mod hunks;
 mod pages;
 mod pairs;
+pub(in crate::app) mod scenarios;
 
 #[test]
 fn whether_less_motion_was_asked_for_can_be_read() {

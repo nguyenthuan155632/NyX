@@ -97,7 +97,7 @@ impl Desk {
 
     /// All that the program that writes to `file` in shell `n` was sent: a
     /// word is sent after it, which comes last.
-    fn told(&self, n: usize, file: &str) -> String {
+    pub(in crate::app) fn told(&self, n: usize, file: &str) -> String {
         self.pane(n).write(&b"<end>"[..]);
         let read = || std::fs::read_to_string(self.dir.join(file)).unwrap_or_default();
         wait(|| read().ends_with("<end>"));

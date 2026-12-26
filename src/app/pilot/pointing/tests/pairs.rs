@@ -52,10 +52,9 @@ fn an_agent_points_back_at_a_terminal_and_an_editor_in_either_order() {
         let refs: Vec<Ref> = text.split_whitespace().filter_map(Ref::parse).collect();
         let (edited, other) = if editor_first { (0, 1) } else { (1, 0) };
         desk.keys(1, b"\x1b[B\x1b[Bx", |view| view.unsaved);
-        let say = |words: &[&str]| desk.pane(0).write(format!("{}\n", serde_json::to_string(words).unwrap()).into_bytes());
-        say(&["point", refs[edited].as_str(), "here"]);
+        say(&desk, 0, &["point", refs[edited].as_str(), "here"]);
         assert_eq!(nyx.answer(&mut pilots, &desk), (Err(UNKNOWN), Some(0)));
-        say(&["point", refs[other].as_str(), "and here"]);
+        say(&desk, 0, &["point", refs[other].as_str(), "and here"]);
         assert_eq!(nyx.answer(&mut pilots, &desk), (Ok(()), Some(0)));
         assert_eq!(said(&view(&pilots[0], &desk, None)), [(Slot::ALL[other], "and here")]);
     }

@@ -71,10 +71,16 @@ mod webtyped;
 mod webview;
 mod workspace;
 
+#[path = "webkit_test/beside.rs"]
+mod beside;
+
 /// As in `main.rs`.
 const MIN_WINDOW: (f64, f64) = (360.0, 240.0);
 
 fn main() {
+    // Started by one of the scenarios with an agent.
+    pilot::stand_in::command();
+    pilot::stand_in::agent();
     if !std::env::args().any(|a| a == "--ignored" || a == "--include-ignored") {
         return println!("ignored: runs WebKit; pass --ignored");
     }
@@ -616,6 +622,12 @@ mod real {
             run(name, &|rig| {
                 rig.asks = true;
                 test(rig);
+            });
+        }
+        for (name, test, says) in pilotshown::JOINED {
+            run(name, &|rig| {
+                rig.asks = true;
+                test(rig, &mut crate::beside::Beside::new(name.trim_start_matches("pilot-"), says));
             });
         }
         // Only when it is named: it takes minutes.

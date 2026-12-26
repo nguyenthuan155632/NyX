@@ -126,6 +126,7 @@ pub(super) fn cell(n: usize, col: usize, row: usize) -> (f32, f32) {
     (r.x + (col as f32 + 0.5) * M.cell_w, r.y + (row as f32 + 0.5) * M.cell_h)
 }
 
+#[track_caller]
 pub(super) fn wait(mut done: impl FnMut() -> bool) {
     let start = Instant::now();
     while !done() {

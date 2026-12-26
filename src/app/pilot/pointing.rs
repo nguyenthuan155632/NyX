@@ -186,4 +186,4 @@ pub(in crate::app) fn show(view: &mut PilotView, pilot: &Pilot, now: Instant) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::app) mod tests;

@@ -13,10 +13,12 @@ use crate::pilot::payload::compose;
 use crate::pilot::web::{LEFT as PAGE_LEFT, Question};
 use crate::pilot::{Excerpt, Slot, Target, Withheld};
 use crate::webview::testsite::{Request, Server, html};
-use desk::{Desk, LEFT, OTHER, RIGHT, near};
-pub use desk::{PAGE, Picks, Stage, TAG};
+use desk::{LEFT, OTHER, RIGHT, near};
+pub use desk::{AREA, Desk, PAGE, PANE, Picks, Stage, TAG};
+pub use scenarios::{Beside, JOINED};
 
 mod desk;
+mod scenarios;
 
 type Scenario = fn(&mut dyn Picks);
 
@@ -97,6 +99,10 @@ fn page(r: &Request, port: u16) -> (String, String) {
 }
 
 fn open<'a>(rig: &'a mut dyn Picks, path: &str) -> (Server, Desk<'a>) {
+    open_at(rig, page, path)
+}
+
+fn open_at<'a>(rig: &'a mut dyn Picks, page: fn(&Request, u16) -> (String, String), path: &str) -> (Server, Desk<'a>) {
     let server = Server::start(page);
     rig.place(PAGE.0, PAGE.1);
     rig.web(&["open", &server.url(path)], None);

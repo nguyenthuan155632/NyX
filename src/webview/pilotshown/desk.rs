@@ -30,7 +30,7 @@ const AGENT: u64 = 3;
 /// How large the page is, in points, and where it is in the window, whose
 /// pixels are two a point.
 pub const PAGE: (f64, f64) = (1000.0, 700.0);
-const AREA: Rect = Rect { x: 40.0, y: 120.0, w: 2000.0, h: 1400.0 };
+pub const AREA: Rect = Rect { x: 40.0, y: 120.0, w: 2000.0, h: 1400.0 };
 const SCALE: f32 = 2.0;
 
 /// A CGEvent.
@@ -235,8 +235,12 @@ impl<'a> Desk<'a> {
         }
     }
 
-    /// As `App::pilot_view` puts it together.
     pub fn view(&self) -> PilotView {
+        self.view_at(Instant::now())
+    }
+
+    /// As `App::pilot_view` puts it together.
+    pub fn view_at(&self, now: Instant) -> PilotView {
         let outline = |slot, (rows, pane): Placed| Outline { slot, rows, pane, on: Layer::Page(PANE) };
         let mut view = PilotView::default();
         for slot in Slot::ALL {
@@ -251,7 +255,7 @@ impl<'a> Desk<'a> {
                     view.ghosts.push(Ghost { slot, kind: AgentKind::Claude, words: words.into(), rows: at.rows.clone(), pane: at.pane, on: at.on });
                 }
             }
-            view.pointer = reply.pointer(Instant::now()).map(|(at, from)| Pointer { at, from });
+            view.pointer = reply.pointer(now).map(|(at, from)| Pointer { at, from });
         }
         view
     }

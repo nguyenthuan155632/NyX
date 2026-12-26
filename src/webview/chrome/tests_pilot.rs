@@ -10,7 +10,7 @@ use super::super::super::view::{Chrome, mouse_away};
 use super::*;
 use crate::webview::Frame;
 use crate::webview::browser;
-use crate::webview::pilotshown::{PAGE, Picks, SCENARIOS, Stage};
+use crate::webview::pilotshown::{JOINED, PAGE, Picks, SCENARIOS, Stage};
 
 fn shows(name: &str) {
     let (_, test) = SCENARIOS.into_iter().find(|(n, _)| *n == name).unwrap();
@@ -34,10 +34,26 @@ shows!(
     pilot_web_answers "pilot-web-answers"
 );
 
+/// With an agent beside the page. What gives it the draft and answers it is the
+/// app's own code, which the program for WebKit does not have: only a `#[test]`
+/// is left out of that.
+macro_rules! joined {
+    ($($test:ident $name:literal),*) => {$(
+        #[test]
+        #[ignore = "needs a browser"]
+        fn $test() {
+            let (name, test, says) = JOINED.into_iter().find(|(n, ..)| *n == $name).unwrap();
+            test(&mut Rig::new(), &mut crate::app::PanesOfPilot::new(name.trim_start_matches("pilot-"), says));
+        }
+    )*};
+}
+
+joined!(pilot_scenario_button "pilot-scenario-button", pilot_scenario_alike "pilot-scenario-alike");
+
 #[test]
 fn pilot_web_scenarios_all_run_here() {
     let text = include_str!("tests_pilot.rs");
-    for (name, _) in SCENARIOS {
+    for name in SCENARIOS.map(|(name, _)| name).into_iter().chain(JOINED.map(|(name, ..)| name)) {
         assert!(text.contains(&format!("{} \"{name}\"", name.replace('-', "_"))), "{name}");
     }
 }

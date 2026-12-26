@@ -7,8 +7,8 @@ use super::super::super::sources::tests::{How, cells as spots};
 use super::*;
 use crate::gitpanel::pointing::tests::Bench;
 
-const FILE: &str = "src/login.rs";
-const HUNK: &str = "> @@ -38,8 +38,9 @@ let line_37 = 37;
+pub(super) const FILE: &str = "src/login.rs";
+pub(super) const HUNK: &str = "> @@ -38,8 +38,9 @@ let line_37 = 37;
 > [lines left out: the next one is old 39, new 39]
 >  let line_39 = 39;
 >  let line_40 = 40;
@@ -98,10 +98,9 @@ fn there_and_back(name: &str, with: With, diff_first: bool) {
     bench.git(&["commit", "-qam", "All of it"]);
     bench.change(FILE, "let wide = 41;", "let last = 41;");
     bench.read();
-    let say = |desk: &Desk, words: &[&str]| desk.pane(0).write(format!("{}\n", serde_json::to_string(words).unwrap()).into_bytes());
-    say(&desk, &["point", refs[of_diff].as_str(), "here"]);
+    say(&desk, 0, &["point", refs[of_diff].as_str(), "here"]);
     assert_eq!(nyx.answer(&mut pilots, &desk), (Err(UNKNOWN), Some(0)));
-    say(&desk, &["point", refs[of_other].as_str(), "and here"]);
+    say(&desk, 0, &["point", refs[of_other].as_str(), "and here"]);
     assert_eq!(nyx.answer(&mut pilots, &desk), (Ok(()), Some(0)));
     assert_eq!(said(&view(&pilots[0], &desk, None)), [(Slot::ALL[of_other], "and here")]);
     let answers = did(&desk, 0, 4);
