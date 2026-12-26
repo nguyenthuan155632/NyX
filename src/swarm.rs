@@ -271,11 +271,13 @@ impl Swarm {
         if let Some(circle) = scenario::circle(name, &scenario.after, others) {
             return Err(format!("these tasks would wait for each other for ever: {circle}"));
         }
+        r.names_tell_nothing(name, &scenario)?;
         // All that each of its results repeats.
+        let data: Vec<_> = record::shown(&scenario).collect();
+        let says: Vec<_> = scenario.asserts.iter().filter_map(|(id, _)| Some((id.as_str(), record::means(id, &scenario)?))).collect();
         let mut texts = vec![name];
         texts.extend(r.plan.suite.as_deref().into_iter().chain(scenario.build.as_deref().or(r.plan.build.as_deref())));
-        texts.extend(record::shown(&scenario.data).flat_map(|(key, value)| [key, value]));
-        texts.extend(scenario.asserts.iter().flat_map(|(id, text)| [id.as_str(), text]));
+        texts.extend(data.iter().chain(&says).flat_map(|(key, value)| [*key, value]));
         texts.extend(scenario.after.iter().map(String::as_str));
         r.kept.takes(&texts, false)?;
         let token = Token::fresh()?;

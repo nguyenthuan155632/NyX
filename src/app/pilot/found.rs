@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::app::following::Following;
-use crate::gitpanel::findings::{At, Lit, says};
+use crate::gitpanel::findings::{At, says};
 use ui::pilotbar::Found;
 
 impl App {
@@ -51,12 +51,7 @@ pub(in crate::app) fn found_in(
             Look::Away | Look::Gone => {}
         }
     }
-    on_page(page?.as_ref())
-}
-
-/// The mark in the diff of a finding's page, while its lines are in view.
-fn on_page(lit: &Lit) -> Option<Found> {
-    Some(mark(&lit.at, (lit.who.clone(), lit.words.clone()), sources::in_panel(lit.area, &lit.rows)?))
+    Found::on_page(page?.as_ref())
 }
 
 fn mark(at: &At, (who, words): (String, String), o: Outline) -> Found {
@@ -64,4 +59,4 @@ fn mark(at: &At, (who, words): (String, String), o: Outline) -> Found {
 }
 
 #[cfg(test)]
-pub(in crate::app) mod tests;
+mod tests;

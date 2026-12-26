@@ -87,6 +87,16 @@ pub struct Outline {
     pub on: Layer,
 }
 
+impl Outline {
+    /// Lines of the diff that shows in `area`: the text of each piece, and the
+    /// room of its row, which is half of it where two are side by side.
+    pub fn in_panel(area: Rect, rows: &[(Rect, Rect)]) -> Option<Outline> {
+        let (left, right) = rows.iter().fold((f32::MAX, f32::MIN), |(left, right), (_, row)| (left.min(row.x), right.max(row.x + row.w)));
+        let pane = Rect::new(left, area.y, right - left, area.h);
+        (!rows.is_empty()).then(|| Outline { slot: None, rows: rows.iter().map(|(text, _)| *text).collect(), pane, on: Layer::Git })
+    }
+}
+
 /// What a thing that is pointed at is on: what is drawn there is drawn with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {

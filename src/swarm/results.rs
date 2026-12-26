@@ -44,10 +44,9 @@ fn attempt_json(id: RunId, run: &Run, task: &Task, attempt: usize, session: &Ses
     };
     let until = if let State::Over(end) = state { end.at } else { now };
     let ms = |from: Instant, to: Instant| (to - from).as_millis() as u64;
-    let data: Map<String, Value> = record::shown(&scenario.data).map(|(key, value)| (key.into(), json!(value))).collect();
+    let data: Map<String, Value> = record::shown(scenario).map(|(key, value)| (key.into(), json!(value))).collect();
     let asserted = |a: &Assertion| {
-        let says = scenario.asserts.iter().find(|(id, _)| *id == a.id).map(|(_, text)| text);
-        json!({ "id": a.id, "says": says, "expected": a.expected, "actual": a.actual, "passed": a.passed, "declared": a.declared, "viewport": a.viewport })
+        json!({ "id": a.id, "says": record::means(&a.id, scenario), "expected": a.expected, "actual": a.actual, "passed": a.passed, "declared": a.declared, "viewport": a.viewport })
     };
     let evidence = |e: &Evidence| match e {
         Evidence::Text(text) => json!({ "kind": "text", "text": text }),

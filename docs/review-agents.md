@@ -352,6 +352,12 @@ What fails on a build on which it was known to fail before it was gone opens not
 neither does an attempt on a server that said it serves another build, one after which a
 later attempt holds, or one that ended before the person looked for themselves.
 
+A check that `verify --build` made stands only as long as it would say the same again. When
+the new attempts take the ground from it, as those of another engine in which it failed too,
+or a later one on that build that was stopped, the finding is `unverified`, its status stays,
+and standard error says `no longer verified` and what is missing. Try that, import it, and
+verify again.
+
 ### report
 
 `nyx review report REVIEW [--baseline FILE] [--json]`

@@ -198,6 +198,29 @@ fn several_attempts_at_once_are_taken_as_the_last_one_has_it() {
     assert!(status == 4 && why.contains("it failed on shop-2, in attempt 2 at checkout in ") && why.ends_with("and that is older than what says that it is gone"), "{status}: {why}");
 }
 
+/// The results of another engine come late, and take the ground from a check
+/// that was right before: the import says so, and what is missing.
+#[test]
+fn a_check_that_does_not_stand_any_more_is_told() {
+    let _spawning = nyx_pty::spawn_lock();
+    // It failed in there on the first build, before and after it held on the new one.
+    let all = [(3, "shop-1", false), (4, "shop-2", true), (5, "shop-1", false)];
+    let lapsed = format!("\nnyx review: no longer verified: {ID}: it failed in another test too (chrome, not webkit), and checkout was not tried again since attempt 3 at checkout in run_1.3f9ab2c4d5e6");
+    for (name, late, stands, said) in [("swarm-lapsed", &all[..1], None, lapsed.as_str()), ("swarm-stands", &all[..], Some(true), "")] {
+        let w = world(name);
+        import(&w, FIRST);
+        import(&w, &tried(&[(2, "shop-2", true)]));
+        w.says(&["verify", "r_1", ID, "--build", "shop-2"], "");
+        let mut results: Vec<Value> = serde_json::from_str(&tried(late)).unwrap();
+        results.iter_mut().filter(|a| a["task"] == "checkout" && a["attempt"].as_u64() > Some(2)).for_each(|a| a["engine"] = "chrome".into());
+        let told = import(&w, &Value::from(results).to_string()).1;
+        assert_eq!(told.split_once("; 0 new findings").unwrap(), (format!("nyx review: {} attempts, {} of them new", 4 + late.len(), late.len()).as_str(), said));
+        assert_eq!(w.reviews()[0].items[0].verification.as_ref().map(|v| v.passed), stands, "{name}");
+        let state = if stands.is_some() { "verified" } else { "unresolved" };
+        assert!(w.says(&["report", "r_1"], "").contains(&format!("\nfinding\t{ID}\t{state}\t")));
+    }
+}
+
 /// NyX did not take the report of a failure: that is told, and neither a pass
 /// nor the proof of a repair.
 #[test]

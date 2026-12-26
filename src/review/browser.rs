@@ -60,6 +60,7 @@ pub fn import(env: impl Fn(&str) -> Option<OsString>, from: &Input, to: Option<R
 
 fn fill(client: &Client, review: &ReviewId, results: &mut Results) -> Outcome<()> {
     let (mut fresh, mut undone, mut unsaid) = (0, Vec::new(), Vec::new());
+    let (had, _) = client.read(review, None)?;
     // First, as a finding of a run is one that an attempt shows. The newest of
     // them goes first: what came of a test by now is known before what came of
     // it earlier could open a finding again.
@@ -95,6 +96,17 @@ fn fill(client: &Client, review: &ReviewId, results: &mut Results) -> Outcome<()
         let so: Vec<String> = undone.iter().filter(is_so).cloned().collect();
         if !so.is_empty() {
             note(&format!("failed again, and {}{}", again(status), names(&so)));
+        }
+    }
+    for item in &had.items {
+        let name = had.reference(item);
+        let Some(was) = item.verification.as_ref().filter(|_| have.items.iter().any(|now| have.reference(now) == name && now.verification.is_none())) else { continue };
+        if let Some(why) = have.lapsed(item, was) {
+            note(&format!("no longer verified: {name}: {why}"));
+        } else if let Some(build) = was.attempt.as_ref().and_then(|id| have.attempts.iter().find(|a| a.is(id))?.tested()) {
+            // Only a part of the results took the ground from it, and all of
+            // them give it back.
+            let _: Said = client.ask(&Request::Prove { review: review.clone(), token: None, finding: name, build: build.into() })?;
         }
     }
     if results.going > 0 {

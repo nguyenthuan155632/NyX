@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use super::handle::session_name;
 use super::record::Outcome;
 use super::scenario::TASK_TIME;
-use super::{MOST_AT_ONCE, Refused, Run, RunId, Session, SessionId, State, Swarm, Task};
+use super::{MOST_AT_ONCE, Refused, Run, RunId, Scenario, Session, SessionId, State, Swarm, Task, record};
 
 /// Whether a task whose helper wants its page gets one now.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +43,20 @@ impl Run {
 
     fn running(&self) -> usize {
         self.last().filter(|(_, s)| matches!(s.state, State::Running(_))).count()
+    }
+
+    /// Whether all that names the task `name` or what it is of can be told: an error
+    /// when one has a secret of `scenario` in it.
+    pub(super) fn names_tell_nothing(&self, name: &str, scenario: &Scenario) -> Result<(), String> {
+        let build = scenario.build.as_deref().or(self.plan.build.as_deref());
+        let one = [("the name of the task", Some(name)), ("the name of the run", Some(&self.name)), ("--suite", self.plan.suite.as_deref()), ("--build", build)];
+        let after = scenario.after.iter().map(|name| ("--after", name.as_str()));
+        let asserts = scenario.asserts.iter().map(|(id, _)| ("the ID of an assertion", id.as_str()));
+        let mut all = one.into_iter().filter_map(|(what, name)| Some((what, name?))).chain(after).chain(asserts);
+        match all.find(|(_, name)| record::tells(name, scenario)) {
+            Some((what, _)) => Err(format!("{what} has a secret of the task in it, and is told as it is in the results: take another")),
+            None => Ok(()),
+        }
     }
 
     /// The attempt that counts of each task.

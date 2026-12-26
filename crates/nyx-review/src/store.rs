@@ -329,7 +329,8 @@ impl Store {
 
     /// Keep `attempt` with review `id`, once however often it comes. The
     /// findings that were taken for gone and failed again in it are not any
-    /// more: which ones.
+    /// more: which ones. A check that an attempt had shown stands only as long
+    /// as [`prove`](Store::prove) would say the same again.
     pub fn attempt(&mut self, from: impl Into<Sender>, id: &ReviewId, attempt: Attempt) -> Result<(Published, Vec<FindingId>), Refusal> {
         let kept = self.kept(id)?;
         let from = from.into();
@@ -457,18 +458,19 @@ impl Store {
 
 impl Kept {
     /// `attempt` came in: the findings that somebody took for gone, and that
-    /// it shows are not. One that the person dismissed is theirs.
+    /// it shows are not. One that the person dismissed is theirs. A check that
+    /// `attempt` takes the ground from, and shows no failure since, is none any
+    /// more, and nothing else is said of its finding.
     fn undo(&mut self, attempt: &Attempt) -> Vec<FindingId> {
         let review = Arc::clone(&self.review);
         let mut undone = Vec::new();
         for (at, item) in review.items.iter().enumerate() {
             let v = item.verification.as_ref();
-            let Some(check) = review.check_of(item).filter(|check| item.is_taken_for_gone() && check.undoes(attempt, v)) else { continue };
-            if item.status() != Status::Dismissed {
+            let Some(check) = review.check_of(item).filter(|_| item.is_taken_for_gone()) else { continue };
+            if item.status() != Status::Dismissed && check.undoes(attempt, v) {
                 Arc::make_mut(&mut self.items()[at]).fails_again(By::Reviewer(0), proof::note(attempt, check.assertion), attempt.id());
                 undone.push(item.id());
-            } else if v.is_some_and(|v| v.attempt.is_some() && !check.bears(v)) {
-                // What it was checked by shows nothing any more.
+            } else if v.is_some_and(|v| check.lapsed(v).is_some()) {
                 Arc::make_mut(&mut self.items()[at]).verification = None;
             }
         }

@@ -235,7 +235,8 @@ When NyX cannot take a report of an assertion, because it is wrong or there is n
 answer is an error. A script that does not look at it still gets no pass: with `--fail` the
 task has `failed`, and `not_taken` in the results says which report it was, and why. When
 the report did not say whether the assertion holds, the task is `incomplete` until the same
-one is reported again.
+one is reported again: by its ID, or with the same two texts where the first had no ID that
+is one.
 
 `report build` says which build the server says it serves, as a page or an address of it
 has it. The `--build` of a run or a retry is only what was meant to be tested; a server that
@@ -288,7 +289,12 @@ said, and times are in milliseconds since the run started.
 | `commands`, `asked_ms`, `started_ms`, `ended_ms`, `elapsed_ms` | How many commands went to the page, when its helper first wanted it, when it had its turn and when it ended, and how long that took |
 
 No handle is in it, nor the number of a pane. The value of `--data` whose key looks like a
-secret, such as `password`, `pass`, `access-code` or `token`, is `•••`, also where a report has it. A
+secret, such as `password`, `pass`, `access-code` or `token`, is `•••`. So it is where a report of
+the task, the text of an assertion, another value or the address of the page has it, also in
+`swarm status` and in the [list](#the-list-of-workers). Only who made the task and its helper are
+told all of it, by `session create`, `swarm retry` and `brief`. Names are told as they are: a task
+is not made when its name, one after `--after`, the ID of an assertion, or the name, suite or
+build of its run has such a value in it, unless that is letters alone, as in `admin-login`. A
 picture shows what the page showed. The pictures are in NyX's folder for its state, in
 `swarm/`, which only you can read, and are removed after a week.
 

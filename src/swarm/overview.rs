@@ -115,7 +115,7 @@ impl Swarm {
     }
 
     fn run_view(&self, id: RunId, run: &Run, look: &impl Fn(u64) -> Option<Look>, now: Instant) -> RunView {
-        let workers: Vec<WorkerView> = run.last().map(|(task, session)| self.worker_view(task, session, session.page.and_then(look), now)).collect();
+        let workers: Vec<WorkerView> = run.last().map(|(task, session)| self.worker_view(task, session, session.page.and_then(look).map(|look| look.of(session)), now)).collect();
         let mut counts = Counts::default();
         workers.iter().for_each(|w| counts.add(w.stands));
         RunView { run: id, parent: run.parent, name: run.name.clone(), open: run.open, paused: run.paused, counts, workers }

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use super::handle;
 use super::scenario::{self, MOST_ASSERTS, Scenario};
 use crate::browsing::Cut;
+use crate::webflow::{encoded, encoded_whole};
 
 /// Most steps, assertions and pieces of evidence of an attempt.
 const MOST_STEPS: usize = 100;
@@ -125,9 +126,48 @@ pub struct Record {
     /// they found. The last one says when there were more.
     pub lost: Vec<String>,
     /// The assertions of which a report was not taken that did not say whether it
-    /// holds, until one is: by name, or by what was expected where that is no
-    /// name. `None` for one that has neither, which nothing settles.
-    unsure: Vec<Option<String>>,
+    /// holds, until one is.
+    unsure: Vec<Of>,
+}
+
+/// Which assertion a report is of, as far as that could be read.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Of {
+    Named(String),
+    /// What it gave for a name is none: what was expected, and what was found where
+    /// it said so.
+    Told(String, Option<String>),
+    /// Nothing settles it.
+    Unknown,
+}
+
+impl Of {
+    /// How a result calls it.
+    fn words(&self, scenario: &Scenario) -> String {
+        let words = match self {
+            Of::Named(words) | Of::Told(words, _) => short(&clean(words, scenario)),
+            Of::Unknown => String::new(),
+        };
+        if words.is_empty() || tells(&words, scenario) { "an assertion".into() } else { words }
+    }
+
+    /// Whether it is the one that was taken as `id` with these texts. What one
+    /// assertion is called may be what is expected of another.
+    fn is(&self, id: &str, (expected, actual): (&str, &str)) -> bool {
+        match self {
+            Of::Named(name) => name == id,
+            Of::Told(wanted, found) => wanted == expected.trim() && found.as_ref().is_none_or(|found| found == actual.trim()),
+            Of::Unknown => false,
+        }
+    }
+
+    /// The same, unless it takes more room than a text of an assertion.
+    fn bounded(self) -> Of {
+        match &self {
+            Of::Told(wanted, found) if wanted.len() + found.as_ref().map_or(0, String::len) > 2 * FOUND => Of::Unknown,
+            _ => self,
+        }
+    }
 }
 
 /// How much text a run keeps.
@@ -149,19 +189,29 @@ impl Kept {
     }
 }
 
-/// `text` without what is not to be in a result: the secrets of `scenario`, the
-/// secret of a handle, and what is no text.
+/// `text` without what is not to be in a result: the secrets of `scenario`, also as
+/// an address has them, the secret of a handle, and what is no text.
 pub fn clean(text: &str, scenario: &Scenario) -> String {
     let text: String = text.trim().chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
     // Handles first: a secret can be a word of one, and it would be none then.
     let mut text = handle::hide(&text, HIDDEN);
-    let mut secrets: Vec<String> = scenario.secrets().map(|s| handle::hide(s.trim(), HIDDEN)).filter(|s| s.chars().count() >= TELLING).collect();
+    let long = scenario.secrets().map(str::trim).filter(|s| s.chars().count() >= TELLING);
+    let mut secrets: Vec<String> = long.flat_map(|s| [encoded(s).replace("%20", "+"), encoded(s), encoded_whole(s), handle::hide(s, HIDDEN)]).collect();
     // One can begin with another, and what is left of it would stay.
     secrets.sort_by_key(|s| Reverse(s.len()));
     for secret in &secrets {
         text = text.replace(secret.as_str(), HIDDEN);
     }
     text
+}
+
+/// Whether `name` has a secret of `scenario` in it, or one of a handle. Names are told
+/// as they are, as they say what is what. A secret of letters alone is a word like any
+/// other there: `admin-login` gives nothing away.
+pub fn tells(name: &str, scenario: &Scenario) -> bool {
+    let name = name.to_lowercase();
+    let mut secrets = scenario.secrets().map(|s| s.trim().to_lowercase()).filter(|s| s.chars().count() >= TELLING && !s.chars().all(char::is_alphabetic));
+    handle::hide(&name, HIDDEN) != name || secrets.any(|s| name.contains(&s))
 }
 
 /// Why an attempt ended, no longer than that takes.
@@ -228,13 +278,16 @@ impl Record {
         let verdict = verdict.or(same.then_some(true));
         let took = self.keeps(id, (clean(expected, scenario), clean(actual, scenario)), verdict, viewport, scenario, kept);
         match &took {
-            Ok(_) => self.unsure.retain(|known| known.as_deref().is_none_or(|known| known != id && known != expected.trim())),
-            Err(why) => self.not_taken((Some(id), verdict), why, scenario, kept),
+            Ok(_) => self.unsure.retain(|of| !of.is(id, (expected, actual))),
+            Err(why) => self.not_taken((Of::Named(id.into()), verdict), why, scenario, kept),
         }
         took
     }
 
     fn keeps(&mut self, id: &str, (expected, actual): (String, String), verdict: Option<bool>, viewport: Option<Size>, scenario: &Scenario, kept: &mut Kept) -> Result<Took, String> {
+        if tells(id, scenario) {
+            return Err("the ID has a secret of the task in it, and is told as it is: take another".into());
+        }
         let fails = verdict == Some(false);
         let (expected, actual) = (told("what was expected", expected, fails)?, told("what was found", actual, fails)?);
         let passed = verdict.ok_or("the two texts differ, and nothing was noted: say it again with --pass if it holds all the same, or with --fail")?;
@@ -244,24 +297,23 @@ impl Record {
         if self.assertions.len() >= MOST_REPORTED {
             return Err(format!("{MOST_REPORTED} assertions are kept, and no more go"));
         }
-        let says = scenario.asserts.iter().find(|(known, _)| known == id).map(|(_, says)| says.as_str());
+        let says = means(id, scenario);
         // A result has them up to twice: in the list of assertions, and as what
         // tells most. Why it failed is counted once it ends.
-        kept.takes(&[id, &expected, &actual, id, &expected, &actual, says.unwrap_or_default()], false)?;
+        kept.takes(&[id, &expected, &actual, id, &expected, &actual, says.as_deref().unwrap_or_default()], false)?;
         let declared = says.is_some();
         self.viewport = viewport.or(self.viewport);
         self.assertions.push(Assertion { id: id.into(), expected, actual, passed, declared, viewport });
         Ok(Took::New)
     }
 
-    /// A report was not taken, for `why`. `of`: the name of the assertion, or what
-    /// was expected where that is no name. `verdict`: whether it was to hold. One
+    /// A report was not taken, for `why`. `verdict`: whether it was to hold. One
     /// that was needs nothing: it is missing, or was not asked for.
-    pub fn not_taken(&mut self, (of, verdict): (Option<&str>, Option<bool>), why: &str, scenario: &Scenario, kept: &mut Kept) {
+    pub fn not_taken(&mut self, (of, verdict): (Of, Option<bool>), why: &str, scenario: &Scenario, kept: &mut Kept) {
         match verdict {
             Some(true) => {}
             Some(false) => {
-                let of = of.map_or("an assertion".into(), |of| short(&clean(of, scenario)));
+                let of = of.words(scenario);
                 let text = reason(&format!("{of}: a report that it failed was not taken: {why}"), scenario);
                 let less = short(&text);
                 if self.lost.contains(&text) || self.lost.contains(&less) || self.lost.len() > MOST_LOST {
@@ -276,7 +328,7 @@ impl Record {
                 });
             }
             None => {
-                let of = of.filter(|of| of.len() <= FOUND && self.unsure.len() < MOST_ASSERTS).map(String::from);
+                let of = if self.unsure.len() < MOST_ASSERTS { of.bounded() } else { Of::Unknown };
                 if !self.unsure.contains(&of) {
                     self.unsure.push(of);
                 }
@@ -379,7 +431,7 @@ impl Record {
             return (Outcome::Blocked, blocked);
         }
         if let Some(unsure) = self.unsure.first() {
-            let of = unsure.as_deref().unwrap_or("an assertion");
+            let of = unsure.words(scenario);
             return (Outcome::Incomplete, Some(format!("{of}: a report was not taken that did not say whether it holds")));
         }
         let missing: Vec<&str> = self.missing(scenario).collect();
@@ -396,7 +448,13 @@ impl Record {
     }
 }
 
-/// `data` as a result shows it.
-pub fn shown(data: &[(String, String)]) -> impl Iterator<Item = (&str, &str)> {
-    data.iter().map(|(key, value)| (key.as_str(), if scenario::secret(key) { HIDDEN } else { value.as_str() }))
+/// The data of `scenario` as a result shows it. A value can have another one in it,
+/// such as an address with a token.
+pub fn shown(scenario: &Scenario) -> impl Iterator<Item = (&str, String)> {
+    scenario.data.iter().map(|(key, value)| (key.as_str(), if scenario::secret(key) { HIDDEN.into() } else { clean(value, scenario) }))
+}
+
+/// What the assertion `id` of `scenario` means, as a result has it.
+pub fn means(id: &str, scenario: &Scenario) -> Option<String> {
+    scenario.asserts.iter().find(|(known, _)| known == id).map(|(_, says)| clean(says, scenario))
 }

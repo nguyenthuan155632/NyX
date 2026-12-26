@@ -221,6 +221,9 @@ A review of a branch stays one of that branch. When you check out another one, i
 diff is still the one of the reviewed branch, and so are the lines marked in it. The
 files on disk are not, so a place in a file says that the branch is not checked out.
 The same goes for a pull request, unless its last commit is checked out by another name.
+When no branch was checked out as the review began (a detached HEAD), there is none to
+follow: the review stays one of the commit that was checked out, also when you commit more
+there or check out a branch.
 A review against a branch or a tag follows that when it goes on; one against a
 commit, such as `HEAD~1`, keeps that commit.
 
@@ -276,6 +279,10 @@ fails again after that, on a build that was not known to fail, it is open again.
 that it is resolved, it stays so, and the check says that it failed. `y` still says that you
 checked it yourself; the report then calls it unproven, as no attempt shows it. What ran
 before you looked does not take that back, only what ran after.
+
+A check by an attempt stands only as long as all the attempts say the same. When the results
+of another engine come in later and it had failed there too, it is not checked any more until
+it holds there on the new build as well.
 
 ## What is kept
 

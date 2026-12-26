@@ -125,6 +125,9 @@ called `TASK.ASSERTION`, and is of a page, not of a line:
   attempts. Status 4 means that they do not show it: say that, and do not verify by word.
   Give each repair a build name of its own: one that failed under a name proves nothing by
   holding under it later.
+- When an import says `no longer verified`, new attempts took the ground from a check, as when
+  it failed in another engine too. Have the scenario tried there on the new build, and verify
+  again.
 - An attempt can fail without a finding, when NyX did not take the report of what failed. The
   import says so: read why, and have the scenario tried again. It is no pass.
 - `nyx review report r_1` says what passed, failed, never ran and is repaired. Finish the review

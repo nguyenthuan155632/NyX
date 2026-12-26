@@ -11,17 +11,12 @@ use crate::app::pilot_tests::wait;
 use crate::gitpanel::findings::tests::World;
 use crate::gitpanel::findings::{Ask, Edit};
 use crate::gitpanel::pointing::tests::Bench;
-use crate::gitpanel::{Key, Mods, Outcome, Panel};
+use crate::gitpanel::{Key, Mods, Outcome};
 use nyx_edit::pointing::View;
 use nyx_review::FindingId;
 use nyx_vt::Point;
 
 const NONE: Mods = Mods { cmd: false, shift: false, alt: false, ctrl: false };
-
-/// The mark in a window that has `panel` and no editor, for its picture.
-pub(crate) fn marked_in(panel: &Panel, size: (f32, f32), scale: f32) -> Option<Found> {
-    on_page(&panel.lit_in((size.0 * scale, size.1 * scale), scale)?)
-}
 
 /// Terminals with the panel beside them, and the reviews.
 struct Scene {

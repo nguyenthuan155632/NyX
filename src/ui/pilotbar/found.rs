@@ -6,7 +6,7 @@
 
 use super::*;
 use super::ghost::Says;
-use crate::gitpanel::findings::At;
+use crate::gitpanel::findings::{At, Lit};
 use crate::ui::statusbar::agent_color;
 
 /// A finding whose place is in view.
@@ -21,6 +21,14 @@ pub struct Found {
     pub rows: Vec<Rect>,
     pub pane: Rect,
     pub on: Layer,
+}
+
+impl Found {
+    /// The mark in the diff of a finding's page, while its lines are in view.
+    pub fn on_page(lit: &Lit) -> Option<Found> {
+        let Outline { rows, pane, on, .. } = Outline::in_panel(lit.area, &lit.rows)?;
+        Some(Found { at: lit.at.clone(), who: lit.who.clone(), words: lit.words.clone(), rows, pane, on })
+    }
 }
 
 /// The colour of a reviewer: one that has the name of an agent has its own.
