@@ -14,6 +14,7 @@ use crate::actions::Action;
 use crate::browsing::{self, Driver, View};
 use crate::scene::Rect;
 use crate::sitesettings::Kind;
+use crate::swarm::SessionId;
 use crate::tabs::Rename;
 use crate::ui::Badge;
 use crate::ui::webpane::clean;
@@ -48,10 +49,20 @@ pub struct Tickets {
     open: BTreeMap<u64, Ticket>,
 }
 
+/// Who sent a command, and so who is given its reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asker {
+    /// The terminal pane it was run in.
+    pub terminal: u64,
+    /// The session it named, if it did. Several can have one terminal.
+    pub session: Option<SessionId>,
+}
+
 #[derive(Debug)]
 struct Ticket {
     /// The web pane the command went to.
     page: u64,
+    from: Asker,
     /// When the command line last asked about it.
     asked: Instant,
     reply: Option<Reply>,
@@ -67,10 +78,10 @@ struct Reply {
 }
 
 impl Tickets {
-    /// A ticket for a command to the page of pane `page`.
-    pub fn open(&mut self, page: u64, now: Instant) -> u64 {
+    /// A ticket for a command `from` to the page of pane `page`.
+    pub fn open(&mut self, page: u64, from: Asker, now: Instant) -> u64 {
         self.last += 1;
-        self.open.insert(self.last, Ticket { page, asked: now, reply: None });
+        self.open.insert(self.last, Ticket { page, from, asked: now, reply: None });
         self.last
     }
 
@@ -96,10 +107,12 @@ impl Tickets {
         }
     }
 
-    /// What `result TICKET` is answered.
-    pub fn ask(&mut self, ticket: &str, now: Instant) -> String {
+    /// What `result TICKET` is answered when it comes `from` there. Tickets are
+    /// numbers that anyone can guess, so one of somebody else is none, and
+    /// asking for it does not keep it.
+    pub fn ask(&mut self, ticket: &str, from: Asker, now: Instant) -> String {
         let number = Some(ticket).filter(|t| t.bytes().all(|b| b.is_ascii_digit())).and_then(|t| t.parse().ok());
-        let Some((number, t)) = number.and_then(|n: u64| self.open.get_mut(&n).map(|t| (n, t))) else {
+        let Some((number, t)) = number.and_then(|n: u64| self.open.get_mut(&n).filter(|t| t.from == from).map(|t| (n, t))) else {
             return "error  no such ticket".into();
         };
         t.asked = now;
@@ -118,6 +131,11 @@ impl Tickets {
     pub fn unheard(&self, page: u64) -> Vec<u64> {
         let waits = |t: &Ticket| t.page == page && t.reply.as_ref().is_some_and(|r| !r.given);
         self.open.iter().filter(|(_, t)| waits(t)).map(|(ticket, _)| *ticket).collect()
+    }
+
+    /// How many commands to page `page` have no reply yet.
+    pub fn waiting(&self, page: u64) -> usize {
+        self.open.values().filter(|t| t.page == page && t.reply.is_none()).count()
     }
 
     /// Drops what is due: old replies, and commands nobody asks about any
@@ -651,6 +669,7 @@ mod tests {
 
     const CMD: ModifiersState = ModifiersState::SUPER;
     const ALL: Offers = Offers { open: true, deny: true, once: true, always: true };
+    const ME: Asker = Asker { terminal: 3, session: None };
 
     fn secs(n: u64) -> Duration {
         Duration::from_secs(n)
@@ -675,41 +694,41 @@ mod tests {
     #[test]
     fn a_reply_that_is_there_at_once_is_given_at_once() {
         let (mut t, now) = (Tickets::default(), Instant::now());
-        let a = t.open(7, now);
+        let a = t.open(7, ME, now);
         t.reply(a, "ok".into(), now);
         assert_eq!(t.first(a), "ok");
-        assert_eq!(t.ask(&a.to_string(), now), "error  no such ticket");
+        assert_eq!(t.ask(&a.to_string(), ME, now), "error  no such ticket");
         assert_eq!(t.due(), None);
     }
 
     #[test]
     fn a_late_reply_is_kept_for_a_while_after_it_was_handed_over() {
         let (mut t, now) = (Tickets::default(), Instant::now());
-        let a = t.open(7, now);
+        let a = t.open(7, ME, now);
         let word = a.to_string();
         assert_eq!(t.first(a), format!("pending {a}"));
-        assert_eq!(t.ask(&word, now + secs(4)), format!("pending {a}"));
+        assert_eq!(t.ask(&word, ME, now + secs(4)), format!("pending {a}"));
         assert!(t.sweep(now + secs(8)).is_empty(), "asked about four seconds ago");
         t.reply(a, "ok  one".into(), now + secs(8));
         t.reply(a, "ok  two".into(), now + secs(8));
-        assert_eq!(t.ask(&word, now + secs(9)), "ok  one", "only the first reply counts");
-        assert_eq!(t.ask(&word, now + secs(18)), "ok  one");
+        assert_eq!(t.ask(&word, ME, now + secs(9)), "ok  one", "only the first reply counts");
+        assert_eq!(t.ask(&word, ME, now + secs(18)), "ok  one");
         assert!(t.sweep(now + secs(18)).is_empty());
         assert_eq!(t.due(), Some(now + secs(19)), "asking again does not keep it longer");
         assert!(t.sweep(now + secs(19)).is_empty(), "answered: the page need not forget it");
-        assert_eq!(t.ask(&word, now + secs(19)), "error  no such ticket");
+        assert_eq!(t.ask(&word, ME, now + secs(19)), "error  no such ticket");
     }
 
     #[test]
     fn a_command_nobody_asks_about_is_forgotten() {
         let (mut t, now) = (Tickets::default(), Instant::now());
-        let (a, b) = (t.open(7, now), t.open(8, now));
-        t.ask(&b.to_string(), now + secs(3));
+        let (a, b) = (t.open(7, ME, now), t.open(8, ME, now));
+        t.ask(&b.to_string(), ME, now + secs(3));
         assert_eq!(t.due(), Some(now + secs(5)));
         assert_eq!(t.sweep(now + secs(5)), [(7, a)]);
         // Its reply comes after all: dropped, not kept.
         t.reply(a, "ok".into(), now + secs(6));
-        assert_eq!(t.ask(&a.to_string(), now + secs(6)), "error  no such ticket");
+        assert_eq!(t.ask(&a.to_string(), ME, now + secs(6)), "error  no such ticket");
         assert_eq!(t.sweep(now + secs(8)), [(8, b)]);
         assert_eq!(t.due(), None);
     }
@@ -717,11 +736,11 @@ mod tests {
     #[test]
     fn a_reply_nobody_took_is_known() {
         let (mut t, now) = (Tickets::default(), Instant::now());
-        let (taken, left, waits, other) = (t.open(3, now), t.open(3, now), t.open(3, now), t.open(4, now));
+        let (taken, left, waits, other) = (t.open(3, ME, now), t.open(3, ME, now), t.open(3, ME, now), t.open(4, ME, now));
         for ticket in [taken, left, other] {
             t.reply(ticket, "ok".into(), now);
         }
-        t.ask(&taken.to_string(), now);
+        t.ask(&taken.to_string(), ME, now);
         assert_eq!(t.unheard(3), [left]);
         assert!(!t.unheard(3).contains(&waits));
     }
@@ -729,11 +748,43 @@ mod tests {
     #[test]
     fn only_a_ticket_number_is_asked_about() {
         let (mut t, now) = (Tickets::default(), Instant::now());
-        t.open(7, now);
+        t.open(7, ME, now);
         for word in ["", "x", "+1", "-1", " 1", "2", "99999999999999999999999"] {
-            assert_eq!(t.ask(word, now), "error  no such ticket", "{word:?}");
+            assert_eq!(t.ask(word, ME, now), "error  no such ticket", "{word:?}");
         }
-        assert_eq!(t.ask("1", now), "pending 1");
+        assert_eq!(t.ask("1", ME, now), "pending 1");
+    }
+
+    /// Each of those that share a terminal is told only its own.
+    #[test]
+    fn a_reply_is_given_only_to_who_sent_the_command() {
+        let mut swarm = crate::swarm::Swarm::default();
+        let (run, _) = swarm.start(3, "suite", 2).unwrap();
+        let [login, search] = ["login", "search"].map(|name| swarm.create(run, name, Default::default(), false).unwrap().0.session);
+        let by = |terminal, session| Asker { terminal, session };
+        let askers = [by(3, None), by(3, Some(login)), by(3, Some(search)), by(4, None)];
+        let (mut t, now) = (Tickets::default(), Instant::now());
+        // The pages answer in another order than they were asked.
+        let tickets = [0, 1, 2, 3].map(|n| t.open(7 + n as u64, askers[n], now).to_string());
+        for n in [2, 0, 3, 1] {
+            t.reply(tickets[n].parse().unwrap(), format!("ok  {n}"), now);
+        }
+        for (n, ticket) in tickets.iter().enumerate() {
+            for (m, asker) in askers.iter().enumerate() {
+                let own = if n == m { format!("ok  {n}") } else { "error  no such ticket".into() };
+                assert_eq!(t.ask(ticket, *asker, now), own, "{n} asked by {m}");
+            }
+        }
+    }
+
+    #[test]
+    fn asking_for_what_is_another_s_does_not_keep_it() {
+        let (mut t, now) = (Tickets::default(), Instant::now());
+        let a = t.open(7, ME, now);
+        assert_eq!(t.waiting(7), 1);
+        assert_eq!(t.ask(&a.to_string(), Asker { terminal: 4, session: None }, now + secs(3)), "error  no such ticket");
+        assert_eq!(t.sweep(now + secs(5)), [(7, a)]);
+        assert_eq!(t.waiting(7), 0);
     }
 
     #[test]

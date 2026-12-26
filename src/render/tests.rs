@@ -605,7 +605,7 @@ fn pictures_of_the_menu() {
                 p.step(steps, c.h / s);
                 Some(p)
             }
-            Open::Agents => Some(Popup::engines(1, Engine::WebKit, false, ui::popup_at(button(Hit::WebEngine(1)), pw, 280.0, s))),
+            Open::Agents => Some(Popup::engines(1, Engine::WebKit, None, ui::popup_at(button(Hit::WebEngine(1)), pw, 280.0, s))),
             Open::Languages => Some(Popup::languages(Some("vi"), ui::popup_at(button(Hit::VoiceLanguage), pw, 280.0, s))),
             _ => None,
         };

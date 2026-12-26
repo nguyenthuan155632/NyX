@@ -11,6 +11,7 @@ impl Web {
             profile,
             engine,
             owner,
+            session: None,
             zoom: 1.0,
             asked: String::new(),
             waiting: Vec::new(),
@@ -26,6 +27,18 @@ impl Web {
             },
             inspectable: false,
         }
+    }
+
+    /// The page of the session `of`, for the agent `name`. No terminal is its
+    /// owner: only the session leads to it.
+    pub(crate) fn of_session(of: crate::swarm::Member, engine: browsing::Engine, name: String, shared: &browsing::Shared) -> Web {
+        // What the person always allows a helper counts for that helper only.
+        let shared = browsing::Shared { hosts: shared.hosts.apart(), ..shared.clone() };
+        let mut web = Web::new((browsing::Profile::Agent, engine), Some((0, name)), &shared);
+        web.owner = None;
+        web.session = Some(of);
+        web.keeps.state.clear();
+        web
     }
 
     /// The page's address, or the one it is to load.
@@ -45,6 +58,13 @@ impl Web {
 
     pub(super) fn private(&self) -> bool {
         self.profile == browsing::Profile::Private
+    }
+
+    /// Whether anything of the page is remembered beside it: the history, the
+    /// saved session, what is set or always allowed for a site, the list of
+    /// downloads. Not of a private page, nor of one that a session tests with.
+    pub(super) fn kept(&self) -> bool {
+        !self.private() && self.session.is_none()
     }
 
     /// The page waits for an answer of the person's.
@@ -91,9 +111,11 @@ impl Web {
         self.keeps.ads.get(host).copied().unwrap_or_else(|| sites.ads_off(host))
     }
 
-    /// How far the pages of `host` are zoomed here.
+    /// How far the pages of `host` are zoomed here. What the person likes for
+    /// it is not what a session is to test.
     pub(crate) fn zoom_of(&self, sites: &sitesettings::Sites, host: &str) -> f64 {
-        self.keeps.zooms.get(host).copied().unwrap_or_else(|| sites.zoom(host))
+        let liked = || if self.session.is_some() { 1.0 } else { sites.zoom(host) };
+        self.keeps.zooms.get(host).copied().unwrap_or_else(liked)
     }
 
     /// What the chrome shows beside the page. `bigger`: whether the pane
@@ -121,6 +143,19 @@ impl Web {
             bigger,
         }
     }
+}
+
+/// The page that takes the commands of terminal pane `terminal` when they name
+/// no session. Never one of a session, whichever terminal that is of.
+pub(super) fn own_page(panes: &HashMap<u64, Pane>, terminal: u64) -> Option<u64> {
+    panes.values().find(|p| p.web.as_ref().is_some_and(|w| w.owner == Some(terminal) && w.session.is_none())).map(|p| p.id)
+}
+
+/// Of the panes `ids`, the page in `engine` that a terminal with none takes on
+/// (see `webpanes::adopted`). One of a session is left alone.
+pub(super) fn page_to_adopt(panes: &HashMap<u64, Pane>, ids: &[u64], engine: browsing::Engine) -> Option<u64> {
+    let free = |id: &u64| Some((*id, panes.get(id)?.web.as_ref().filter(|w| w.engine == engine && w.session.is_none())?));
+    webpanes::adopted(ids.iter().filter_map(free).map(|(id, w)| (id, w.profile, w.owner)))
 }
 
 /// The downloads, if web pane `id` is the one of its tab `tab` to show them:

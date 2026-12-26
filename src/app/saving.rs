@@ -13,9 +13,9 @@ impl App {
     pub(super) fn snapshot(&self) -> Session {
         let mut wins: Vec<&Win> = self.windows.values().collect();
         wins.sort_by_key(|w| w.recency());
-        // Nothing is kept of a private page.
-        let private = |id: u64| self.web(id).is_some_and(Web::private);
-        let kept = |tab: &Tab| session::saved_panes(&tab.tree, tab.focus, private);
+        // Nothing is kept of a private page, nor of one of a session.
+        let left_out = |id: u64| self.web(id).is_some_and(|w| !w.kept());
+        let kept = |tab: &Tab| session::saved_panes(&tab.tree, tab.focus, left_out);
         let windows = wins
             .iter()
             .map(|win| WindowState {
@@ -76,7 +76,7 @@ impl App {
             let Some(web) = self.panes.get_mut(id).and_then(|p| p.web.as_mut()) else {
                 continue;
             };
-            if web.private() || !states.contains(web.keeps.state.as_str()) {
+            if !web.kept() || !states.contains(web.keeps.state.as_str()) {
                 continue;
             }
             self.stores.keep_state(&web.keeps.state, browser.state_bytes().as_deref(), browser.is_dead(), &mut web.keeps.disk);

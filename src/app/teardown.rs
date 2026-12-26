@@ -14,6 +14,7 @@ pub(super) struct Teardown<'a, V, B> {
     pub(super) views: &'a mut HashMap<u64, V>,
     pub(super) browsers: &'a mut HashMap<u64, B>,
     pub(super) tickets: &'a mut webpanes::Tickets,
+    pub(super) swarm: &'a mut crate::swarm::Swarm,
     pub(super) downloads: &'a mut webdownloads::Tray,
 }
 
@@ -32,14 +33,18 @@ pub(super) type Stays = (u64, Vec<browsing::Effect>);
 impl<V, B> Teardown<'_, V, B> {
     /// The panes `ids` close. The commands their pages did not finish are
     /// answered while the pages are there; then goes what the pages asked, then
-    /// the panes, each before its view, which holds a live page.
+    /// the panes, each before its view, which holds a live page. A session ends
+    /// with its page, whoever closed that.
     pub(super) fn close(&mut self, ids: &[u64], now: Instant) -> Left {
         for &id in ids {
             // The rest is for its view. Letting that go stops the page, and
             // says no to all it waits for: a permission, a dialog, a download.
-            let _ = self.leave(id, "the page was closed", now);
+            let of_session = self.panes.get(&id).and_then(|p| p.web.as_ref()?.session.as_ref());
+            let why = of_session.map_or("the page was closed".into(), |s| crate::swarm::Refused::SessionClosed(s.to_string()).to_string());
+            let _ = self.leave(id, &why, now);
             webpanes::set_takes(id, webpanes::Takes::default());
         }
+        self.swarm.pages_gone(ids);
         let pages = self.terminals_ended(ids, now);
         for &id in ids {
             self.downloads.pane_gone(id);
@@ -79,10 +84,10 @@ impl<V, B> Teardown<'_, V, B> {
         rest
     }
 
-    /// Once no private tab is open, nothing says what they downloaded. Whether
-    /// something did.
+    /// Once no private tab and no session is open, nothing says what they
+    /// downloaded. Whether something did.
     pub(super) fn forget_private(&mut self) -> bool {
-        let open = self.panes.values().any(|p| p.web.as_ref().is_some_and(Web::private));
+        let open = self.panes.values().any(|p| p.web.as_ref().is_some_and(|w| !w.kept()));
         !open && self.downloads.forget_private()
     }
 }
@@ -94,6 +99,7 @@ impl App {
             views: &mut self.views,
             browsers: &mut self.browsers,
             tickets: &mut self.tickets,
+            swarm: &mut self.swarm,
             downloads: &mut self.downloads,
         }
     }
@@ -109,6 +115,7 @@ impl App {
 
     /// The program in terminal pane `id` ended, and the pane is still there.
     pub(super) fn terminal_ended(&mut self, id: u64) {
+        self.close_runs_of(&[id]);
         let pages = self.teardown().terminals_ended(&[id], Instant::now());
         self.pages_stay(pages);
     }

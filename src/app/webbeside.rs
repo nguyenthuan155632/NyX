@@ -32,7 +32,7 @@ impl App {
             find.new_page();
             web.rev += 1;
         }
-        if web.private() {
+        if !web.kept() {
             return;
         }
         let view = web.page.view();
@@ -114,7 +114,7 @@ impl App {
         let Some(host) = browsing::host(web.url()).filter(|_| self.config.browser.block_ads) else {
             return;
         };
-        let (off, private) = (!web.ads_off(&self.stores.sites, &host), web.private());
+        let (off, private) = (!web.ads_off(&self.stores.sites, &host), !web.kept());
         if private {
             // Which sites were open in a private tab is not written down.
             web.keeps.ads.insert(host.clone(), off);
@@ -124,7 +124,7 @@ impl App {
         }
         // The site's other pages follow with what they load next.
         for (at, browser) in &self.browsers {
-            let own = self.panes.get(at).and_then(|p| p.web.as_ref()).is_some_and(|w| !w.private());
+            let own = self.panes.get(at).and_then(|p| p.web.as_ref()).is_some_and(Web::kept);
             if *at == id || (!private && own && browser.host().as_ref() == Some(&host)) {
                 browser.rules(!off);
             }
@@ -201,6 +201,9 @@ impl App {
         };
         let kind = (web.profile, web.engine);
         match item {
+            // It would be a page of no session, with what this one is logged in
+            // to.
+            MenuItem::OpenLinkInNewTab if web.session.is_some() => self.say("A session has one page, so the link was not opened".into()),
             MenuItem::OpenLinkInNewTab => {
                 if let Some(url) = link.filter(|url| browsing::host(url).is_some()) {
                     self.open_web_tab(wid, kind, Some(&url), false);
@@ -219,9 +222,10 @@ impl App {
     // Source and inspector
 
     /// Asks pane `id`'s page for its source, which `show_source` gets. Not a
-    /// private page: it is shown from a file, and nothing of it is written.
+    /// private page, nor one of a session: it is shown from a file, and nothing
+    /// of those is written.
     pub(super) fn ask_source(&mut self, id: u64) {
-        if self.web(id).is_some_and(|w| !w.private())
+        if self.web(id).is_some_and(Web::kept)
             && let Some(browser) = self.browsers.get(&id)
         {
             browser.source(SOURCE_TAG);

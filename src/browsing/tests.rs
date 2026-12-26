@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::json;
 
+mod cancelling;
 mod downloads;
 mod driving;
 mod files;

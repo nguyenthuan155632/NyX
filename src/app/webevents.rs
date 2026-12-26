@@ -5,36 +5,22 @@ impl App {
     /// once, else a ticket to ask about.
     pub(super) fn web_request(&mut self, web: &instance::Web) -> String {
         let now = Instant::now();
+        // What names a session is answered there, and never comes back here,
+        // whatever became of that.
+        if let Some(reply) = self.swarm_request(web, now) {
+            return reply;
+        }
+        let asker = webpanes::Asker { terminal: web.pane, session: None };
         if let [word, ticket] = &web.args[..]
             && word == "result"
         {
-            return self.tickets.ask(ticket, now);
+            return self.tickets.ask(ticket, asker, now);
         }
-        let command = match browsing::parse_command(&web.args) {
-            Ok(command) => command,
+        let ((command, more), name) = match self.page_command(&web.args).and_then(|c| Ok((c, self.agent_in(web.pane)?))) {
+            Ok(all) => all,
             Err(err) => return format!("error  {err}"),
         };
-        // An `open` is one also when more is to follow it.
-        let (command, more) = command.first();
-        let more = match more.found() {
-            Ok(more) => more,
-            Err(err) => return format!("error  {err}"),
-        };
-        // The person is asked about the address as WebKit reads it.
-        let command = match command {
-            browsing::Command::Open(text) => match webview::browser::plain_url(&browsing::address(&text, &self.browsing.search)) {
-                Some(url) => browsing::Command::Open(url),
-                None => return "error  this is not an address NyX can open".into(),
-            },
-            command => command,
-        };
-        let Some(pane) = self.panes.get(&web.pane).filter(|p| !p.ended && p.web.is_none()) else {
-            return "error  this terminal is not a pane of NyX any more".into();
-        };
-        // What the status bar shows can be from before the program started.
-        let program = pane.git.process.clone().or_else(|| pane.pty.live_shell_pid().and_then(git::foreground_job));
-        let name = webpanes::agent_name(program.as_deref());
-        let page = self.panes.values().find(|p| p.web.as_ref().is_some_and(|w| w.owner == Some(web.pane))).map(|p| p.id);
+        let page = own_page(&self.panes, web.pane);
         // One of the other engine that was named is another page: the one
         // before stays, as the person's. Not while they have it: then the agent
         // is to wait, in whatever page.
@@ -44,16 +30,8 @@ impl App {
         let id = match page {
             Some(id) => id,
             None if let browsing::Command::Open(url) = &command => {
-                // No pane is made for what will not open in it.
-                if browsing::host(url).is_none() {
-                    return "error  only http and https addresses open here".into();
-                }
                 let engine = more.engine.unwrap_or(self.config.browser.agent_engine);
-                // Never in the other one instead: that has other logins, and
-                // other rules.
-                if engine == browsing::Engine::Chrome
-                    && let Err(why) = webview::chrome::ready()
-                {
+                if let Err(why) = can_open(url, engine) {
                     return format!("error  {why}");
                 }
                 if let Some(left) = left {
@@ -72,17 +50,48 @@ impl App {
         if matches!(command, browsing::Command::Open(_)) {
             self.uncover_page(id);
         }
-        let command = command.and(more);
+        self.run_command(id, asker, &name, command.and(more), web.timing.timeout)
+    }
+
+    /// The command for a page that `args` are, and what goes with it: an `open`
+    /// is one also when more is to follow it.
+    pub(super) fn page_command(&self, args: &[String]) -> Result<(browsing::Command, browsing::More), String> {
+        let (command, more) = browsing::parse_command(args)?.first();
+        let more = more.found()?;
+        // The person is asked about the address as WebKit reads it.
+        let command = match command {
+            browsing::Command::Open(text) => {
+                let url = webview::browser::plain_url(&browsing::address(&text, &self.browsing.search));
+                browsing::Command::Open(url.ok_or("this is not an address NyX can open")?)
+            }
+            command => command,
+        };
+        Ok((command, more))
+    }
+
+    /// The agent in terminal pane `terminal`, by the name it goes by.
+    pub(super) fn agent_in(&self, terminal: u64) -> Result<String, String> {
+        let Some(pane) = self.panes.get(&terminal).filter(|p| !p.ended && p.web.is_none()) else {
+            return Err("this terminal is not a pane of NyX any more".into());
+        };
+        // What the status bar shows can be from before the program started.
+        let program = pane.git.process.clone().or_else(|| pane.pty.live_shell_pid().and_then(git::foreground_job));
+        Ok(webpanes::agent_name(program.as_deref()))
+    }
+
+    /// Has the page of pane `id` carry out `command` of the agent `name`: its
+    /// reply when there is one at once, else the ticket `from` can ask about.
+    pub(super) fn run_command(&mut self, id: u64, from: webpanes::Asker, name: &str, command: browsing::Command, timeout: Option<Duration>) -> String {
         self.look_at_page(id);
         // What nobody took is not known to the agent.
         for ticket in self.tickets.unheard(id) {
             self.on_page(id, |page, _| page.unheard(ticket));
         }
-        let ticket = self.tickets.open(id, now);
+        let ticket = self.tickets.open(id, from, Instant::now());
         let seen = self.browsers.get(&id).is_some_and(|view| view.visible());
         self.on_page(id, |page, now| {
             page.in_view(seen);
-            page.command(ticket, &name, command, web.timing.timeout, now)
+            page.command(ticket, name, command, timeout, now)
         });
         self.tickets.first(ticket)
     }
@@ -223,11 +232,14 @@ impl App {
                     let Some(web) = self.web_mut(pane) else {
                         continue;
                     };
-                    let kind = (web.profile, web.engine);
+                    let (kind, one) = ((web.profile, web.engine), web.session.is_some());
                     match web.page.new_window(&url, asked, Instant::now()) {
                         browsing::Window::Here(effects) => self.web_effects(pane, effects),
                         browsing::Window::Tab(opener) => {
-                            if let Some(id) = self.add_web_tab(wid, kind, front) {
+                            // A session has one page: what the person opens in
+                            // it comes in place of it.
+                            let id = if one { Some(pane) } else { self.add_web_tab(wid, kind, front) };
+                            if let Some(id) = id {
                                 self.on_page(id, |page, _| page.go_from(&url, opener));
                             }
                         }
@@ -368,4 +380,14 @@ impl App {
         }
         next
     }
+}
+
+/// Whether a page in `engine` can be made for `url`, or why not: no pane is made
+/// for what will not open in it.
+pub(super) fn can_open(url: &str, engine: browsing::Engine) -> Result<(), String> {
+    if browsing::host(url).is_none() {
+        return Err("only http and https addresses open here".into());
+    }
+    // Never in the other one instead: that has other logins, and other rules.
+    if engine == browsing::Engine::Chrome { webview::chrome::ready() } else { Ok(()) }
 }

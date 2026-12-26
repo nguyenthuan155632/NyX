@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Left of all there is in a window, however wide, in points.
+const ASIDE: f64 = -100_000.0;
+
 /// Runs `f` on what is kept for `view`; `None` for a view let go. No
 /// message may be sent from `f`: it could come back here.
 pub(super) fn entry<T>(view: *const AnyObject, f: impl FnOnce(&mut Entry) -> T) -> Option<T> {
@@ -198,6 +201,32 @@ pub(in crate::webview) unsafe fn place_view(view: &AnyObject, content: &AnyObjec
             let _: () = msg_send![view, setHidden: Bool::NO];
         }
         false
+    }
+}
+
+/// Puts `view` beside its window, as large as it is: nobody sees it or points
+/// at it there, and to WebKit it is a page that shows.
+///
+/// # Safety
+/// On the main thread; `view` is a live NSView.
+pub(super) unsafe fn put_aside(view: &AnyObject) {
+    unsafe {
+        let at: Frame = msg_send![view, frame];
+        let _: () = msg_send![view, setFrame: Frame { x: ASIDE, ..at }];
+    }
+}
+
+/// Whether the page of `view` rests while other windows cover its own. Where
+/// that cannot be set it does.
+///
+/// # Safety
+/// On the main thread; `view` is a WKWebView.
+pub(super) unsafe fn sees_itself_covered(view: &AnyObject, on: bool) {
+    unsafe {
+        let known: bool = msg_send![view, respondsToSelector: sel!(_setWindowOcclusionDetectionEnabled:)];
+        if known {
+            let _: () = msg_send![view, _setWindowOcclusionDetectionEnabled: Bool::new(on)];
+        }
     }
 }
 

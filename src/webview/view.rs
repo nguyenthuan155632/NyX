@@ -75,6 +75,8 @@ impl View {
         fn allow_form(&self, to: Option<&str>);
         fn acts(&self);
         fn acts_inside(&self);
+        /// Chrome's do so always.
+        fn works_unseen(&self);
         /// Chrome's never have the whole screen, nor two fingers' zoom.
         fn is_full(&self) -> bool = false;
         fn leave_full(&self);

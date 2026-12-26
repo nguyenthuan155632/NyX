@@ -17,6 +17,9 @@ mod running;
 mod saving;
 mod shortcuts;
 mod sidepanels;
+mod swarm;
+#[cfg(test)]
+mod swarm_tests;
 mod teardown;
 #[cfg(test)]
 mod teardown_tests;

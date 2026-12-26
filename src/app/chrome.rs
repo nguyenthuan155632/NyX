@@ -421,7 +421,7 @@ impl App {
         let page = pane.and_then(|p| Some((p.id, p.web.as_ref()?))).map(|(id, web)| commands::PageNow {
             loaded: !web.url().is_empty() && self.browsers.contains_key(&id),
             bookmarked: self.stores.bookmarks.has(web.url()),
-            private: web.private(),
+            private: !web.kept(),
             engine: web.engine,
             driven: matches!(web.page.view().driver, browsing::Driver::Agent(_)),
             bigger: tab.and_then(|t| t.bigger(id)),

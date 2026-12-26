@@ -106,7 +106,7 @@ impl Browser {
             if profile == Profile::Private {
                 PRIVATE_VIEWS.set(PRIVATE_VIEWS.get() + 1);
             }
-            Some(Browser { view, pane, profile, frame: Cell::new(None), hidden: Cell::new(true) })
+            Some(Browser { view, pane, profile, frame: Cell::new(None), hidden: Cell::new(true), works: Cell::new(false) })
         }
     }
 
@@ -124,9 +124,24 @@ impl Browser {
             }
             if place_view(&self.view, content, frame, &self.frame, &self.hidden) {
                 self.give_keys(content);
-                let _: () = msg_send![&self.view, setHidden: Bool::YES];
+                if self.works.get() {
+                    self.frame.set(None);
+                    put_aside(&self.view);
+                } else {
+                    let _: () = msg_send![&self.view, setHidden: Bool::YES];
+                }
             }
         }
+    }
+
+    /// The page is to go on as if it were seen when it is not: WebKit draws no
+    /// frame of one that is hidden or behind another window, and slows its
+    /// timers down, so what is tested in it would wait for what never comes.
+    /// It costs what a page in sight does.
+    pub fn works_unseen(&self) {
+        self.works.set(true);
+        // SAFETY: on the main thread; `view` is a live WKWebView.
+        unsafe { sees_itself_covered(&self.view, false) }
     }
 
     /// Shown now (placed and not hidden).

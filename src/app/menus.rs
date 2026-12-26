@@ -69,7 +69,12 @@ impl App {
                 let Some((id, web)) = self.pane_of(win, hit).and_then(|id| Some((id, self.web(id)?))) else {
                     return;
                 };
-                popup::Popup::engines(id, web.engine, web.private(), (0.0, 0.0))
+                let stays = match () {
+                    _ if web.private() => Some(popup::ONLY),
+                    _ if web.session.is_some() => Some(popup::SESSIONS),
+                    _ => None,
+                };
+                popup::Popup::engines(id, web.engine, stays, (0.0, 0.0))
             }
         };
         popup.at = ui::popup_at(button, win.size.width as f32, ui::popup_width(&popup.target), win.scale());

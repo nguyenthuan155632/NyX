@@ -342,7 +342,7 @@ fn environment(mut cmd: nyx_pty::Command, cfg: &Config, cwd: Option<PathBuf>, re
     cmd.env("CLAUDE_CODE_FORCE_TERMINAL_IMAGES", "1");
     cmd.env("CLAUDE_CODE_NO_FLICKER", "1");
     // Not inherited from a NyX this one was started in.
-    for key in ["NYX_PANE", "NYX_SOCKET", "NYX_BIN"] {
+    for key in ["NYX_PANE", "NYX_SOCKET", "NYX_BIN", crate::cli::WEB_SESSION] {
         cmd.env_remove(key);
     }
     if let (Some(socket), Some(exe)) = (&reach.socket, &reach.exe) {

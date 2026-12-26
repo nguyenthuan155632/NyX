@@ -13,6 +13,12 @@ impl Hosts {
         self.0.borrow().contains(host)
     }
 
+    /// The same sites in a set of its own: what is allowed later in one is not
+    /// in the other.
+    pub fn apart(&self) -> Hosts {
+        Hosts(Rc::new(RefCell::new(self.0.borrow().clone())))
+    }
+
     pub(super) fn list(&self) -> Vec<String> {
         self.0.borrow().iter().cloned().collect()
     }

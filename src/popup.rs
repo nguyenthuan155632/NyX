@@ -75,7 +75,8 @@ pub type Popup = Menu<Kind, Row>;
 /// Said when the filter leaves nothing.
 const NONE: &str = "No command with that name";
 const AGAIN: &str = "It loads again with other logins";
-const ONLY: &str = "Private pages show in WebKit only";
+pub const ONLY: &str = "Private pages show in WebKit only";
+pub const SESSIONS: &str = "A session keeps the engine it was made with";
 /// Most characters of a filter: no name is as long.
 const FILTER: usize = 40;
 
@@ -84,10 +85,10 @@ impl Popup {
         Self::open(Kind::Commands { now, filter: String::new() }, command_rows(&now, ""), at)
     }
 
-    /// For the page of `pane`, which `engine` shows. A `private` one stays in
-    /// WebKit: Chrome keeps what is done there.
-    pub fn engines(pane: u64, engine: Engine, private: bool, at: (f32, f32)) -> Popup {
-        Self::open(Kind::Engines, engine_rows(pane, engine, private), at)
+    /// For the page of `pane`, which `engine` shows. One that `stays` there says
+    /// why: a private one because Chrome keeps what is done there.
+    pub fn engines(pane: u64, engine: Engine, stays: Option<&'static str>, at: (f32, f32)) -> Popup {
+        Self::open(Kind::Engines, engine_rows(pane, engine, stays), at)
     }
 
     /// `current` is the code that is set. The highlight starts on it.
@@ -191,12 +192,12 @@ impl Popup {
 }
 
 /// The engines, the one that holds ticked.
-fn engine_rows(pane: u64, engine: Engine, private: bool) -> Vec<Row> {
+fn engine_rows(pane: u64, engine: Engine, stays: Option<&'static str>) -> Vec<Row> {
     let item = |to: Engine| {
         let holds = to == engine;
-        Row::Item(Item { does: Does::ShowIn(pane, to), name: to.name().into(), keys: "", dim: private && !holds, ticked: Some(holds) })
+        Row::Item(Item { does: Does::ShowIn(pane, to), name: to.name().into(), keys: "", dim: stays.is_some() && !holds, ticked: Some(holds) })
     };
-    vec![item(Engine::WebKit), item(Engine::Chrome), Row::Line, Row::Note(if private { ONLY } else { AGAIN })]
+    vec![item(Engine::WebKit), item(Engine::Chrome), Row::Line, Row::Note(stays.unwrap_or(AGAIN))]
 }
 
 /// Closes the menus open over the panes, as another pane gets the keys: they
@@ -302,7 +303,7 @@ mod tests {
     #[test]
     fn no_menu_outlives_the_pane_it_acts_on() {
         let target = sidebar_menu::Target { root: "/p".into(), rel: "a".into(), kind: sidebar_menu::Kind::File, lossy: false };
-        for popup in [Popup::commands(now(), (0.0, 0.0)), Popup::engines(1, Engine::WebKit, false, (0.0, 0.0))] {
+        for popup in [Popup::commands(now(), (0.0, 0.0)), Popup::engines(1, Engine::WebKit, None, (0.0, 0.0))] {
             let (mut popup, mut menu) = (Some(popup), None);
             assert!(close_all(&mut popup, &mut menu));
             assert_eq!((popup, menu), (None, None));
@@ -333,7 +334,7 @@ mod tests {
         assert!(p.refresh(now()));
         assert!(p.does(p.highlight).is_some());
         // The other menu is about its page, whatever agents use.
-        let mut p = Popup::engines(1, Engine::WebKit, false, (0.0, 0.0));
+        let mut p = Popup::engines(1, Engine::WebKit, None, (0.0, 0.0));
         assert!(!p.refresh(Now { engine: Engine::Chrome, ..now() }));
     }
 
@@ -388,7 +389,7 @@ mod tests {
     #[test]
     fn the_engine_that_holds_is_ticked() {
         for engine in [Engine::WebKit, Engine::Chrome] {
-            let mut p = Popup::engines(7, engine, false, (0.0, 0.0));
+            let mut p = Popup::engines(7, engine, None, (0.0, 0.0));
             let ticked: Vec<&str> =
                 p.entries.iter().filter_map(|r| if let Row::Item(i) = r { i.ticked.unwrap().then_some(i.name.as_str()) } else { None }).collect();
             assert_eq!(ticked, [engine.name()]);
@@ -398,7 +399,9 @@ mod tests {
             p.typed("c");
             assert_eq!(p, same, "it has no filter");
         }
-        let p = Popup::engines(7, Engine::WebKit, true, (0.0, 0.0));
-        assert_eq!((p.does(1), p.entries.last()), (None, Some(&Row::Note(ONLY))));
+        for why in [ONLY, SESSIONS] {
+            let p = Popup::engines(7, Engine::WebKit, Some(why), (0.0, 0.0));
+            assert_eq!((p.does(1), p.entries.last()), (None, Some(&Row::Note(why))));
+        }
     }
 }

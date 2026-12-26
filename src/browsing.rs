@@ -35,6 +35,7 @@ pub use crate::webview::browser::{Failure, Fetched, Fetching, Load, Profile, Sta
 
 mod act;
 mod address;
+mod cancelling;
 mod command;
 mod handover;
 mod mouse;

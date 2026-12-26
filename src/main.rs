@@ -37,6 +37,7 @@ mod sidebar_menu;
 mod sitesettings;
 mod startup;
 mod status;
+mod swarm;
 mod tabs;
 mod terminal;
 mod tips;
@@ -237,6 +238,9 @@ struct Web {
     engine: browsing::Engine,
     /// The terminal pane whose `nyx web` commands the page takes.
     owner: Option<u64>,
+    /// The session of a run whose commands it takes instead. Such a page has no
+    /// `owner`, and is nobody's when that is gone.
+    session: Option<swarm::Member>,
     zoom: f64,
     /// The address asked for last, for a page that has not begun to load.
     asked: String,
@@ -555,6 +559,8 @@ struct App {
     browsing: browsing::Shared,
     /// The commands of `nyx web` and the replies to them.
     tickets: webpanes::Tickets,
+    /// The runs that agents started, and whose session is which.
+    swarm: swarm::Swarm,
     /// What is remembered of web pages between runs.
     stores: webstores::WebStores,
     /// The downloads of all pages.
@@ -669,7 +675,7 @@ fn main() {
         Ok(cli::Cli::WebPane) => std::process::exit(cli::web_pane()),
         Ok(cli::Cli::Tabs) => std::process::exit(cli::tabs(None)),
         Ok(cli::Cli::SelectTab(select)) => std::process::exit(cli::tabs(Some(select))),
-        Ok(cli::Cli::Web { words, timeout }) => std::process::exit(cli::web(words, timeout, |name| std::env::var_os(name))),
+        Ok(cli::Cli::Web { words, timeout, session }) => std::process::exit(cli::web(words, timeout, session, |name| std::env::var_os(name))),
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
             Ok(env) => setup::run(&args, &env, &mut std::io::stdout()),
             Err(err) => {
@@ -787,6 +793,7 @@ fn main() {
         browsers: HashMap::new(),
         browsing,
         tickets: Default::default(),
+        swarm: Default::default(),
         stores: stores.join().unwrap_or_default(),
         downloads: Default::default(),
         ads_asked: false,

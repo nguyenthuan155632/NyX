@@ -396,20 +396,28 @@ impl App {
 
     /// Close one pane; its tab goes with its last pane, and so on upwards.
     pub(super) fn close_pane(&mut self, event_loop: &ActiveEventLoop, id: u64) {
+        self.close_runs_of(&[id]);
         let Some(wid) = self.panes.get(&id).map(|p| p.window) else {
             return;
         };
         let before = self.focused_pane(wid);
-        let Some(win) = self.windows.get_mut(&wid) else {
-            return;
-        };
-        let Some(index) = win.tabs.iter().position(|t| t.tree.contains(id)) else {
-            return;
-        };
+        match self.remove_pane(id) {
+            None => {}
+            Some(true) => self.close_window(event_loop, wid),
+            Some(false) => self.after_focus(wid, before),
+        }
+    }
+
+    /// Closes pane `id`, and its tab with its last pane. Whether its window has
+    /// no tab left; `None` when the pane is in none. The caller sees to the
+    /// focus, or to the window.
+    pub(super) fn remove_pane(&mut self, id: u64) -> Option<bool> {
+        let wid = self.panes.get(&id)?.window;
+        let win = self.windows.get_mut(&wid)?;
+        let index = win.tabs.iter().position(|t| t.tree.contains(id))?;
         let tab = &mut win.tabs[index];
         if tab.tree.len() == 1 {
-            self.close_tab(event_loop, wid, index);
-            return;
+            return self.remove_tab(wid, index);
         }
         if let Some(next) = tab.tree.remove(id)
             && tab.focus == id
@@ -420,21 +428,31 @@ impl App {
         self.drop_panes(wid, &[id]);
         // The editor's pane of a file's tab gone: a session now.
         self.regroup(wid);
-        self.after_focus(wid, before);
+        Some(false)
     }
 
     fn close_tab(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, index: usize) {
+        let Some((tab, ids)) = self.windows.get(&wid).and_then(|w| w.tabs.get(index)).map(|t| (t.id, t.tree.ids())) else {
+            return;
+        };
+        // That can take a tab before this one away.
+        self.close_runs_of(&ids);
+        let Some(index) = self.windows.get(&wid).and_then(|w| w.tabs.iter().position(|t| t.id == tab)) else {
+            return;
+        };
         let before = self.focused_pane(wid);
-        let Some(win) = self.windows.get(&wid) else {
-            return;
-        };
-        if index >= win.tabs.len() {
-            return;
+        match self.remove_tab(wid, index) {
+            None => {}
+            Some(true) => self.close_window(event_loop, wid),
+            Some(false) => self.after_focus(wid, before),
         }
+    }
+
+    /// Closes tab `index` of window `wid` and its panes, as `remove_pane` does.
+    fn remove_tab(&mut self, wid: WindowId, index: usize) -> Option<bool> {
+        let win = self.windows.get(&wid).filter(|w| index < w.tabs.len())?;
         let kinds: Vec<groups::Kind> = win.tabs.iter().map(|t| self.tab_kind(t)).collect();
-        let Some(win) = self.windows.get_mut(&wid) else {
-            return;
-        };
+        let win = self.windows.get_mut(&wid)?;
         let tab = win.tabs.remove(index);
         // Closing the active tab stays in its group when it can.
         win.active = groups::after_close(&kinds, win.active, index).unwrap_or(0);
@@ -442,14 +460,11 @@ impl App {
         win.last_tab_click = None;
         let empty = win.tabs.is_empty();
         self.drop_panes(wid, &tab.tree.ids());
-        if empty {
-            self.close_window(event_loop, wid);
-        } else {
-            self.after_focus(wid, before);
-        }
+        Some(empty)
     }
 
     fn close_window(&mut self, event_loop: &ActiveEventLoop, wid: WindowId) {
+        self.close_runs_of(&self.window_panes(wid));
         let ids = self.window_panes(wid);
         // Before the window: the views of its pages are in it.
         self.let_go(&ids);

@@ -743,4 +743,6 @@ pub struct Browser {
     /// Where it is in its superview.
     frame: Cell<Option<Frame>>,
     hidden: Cell<bool>,
+    /// Out of sight it is beside the window, not hidden (see `works_unseen`).
+    works: Cell<bool>,
 }

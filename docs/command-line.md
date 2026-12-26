@@ -122,6 +122,7 @@ nyx web click e6 --find "results"    # click, and give the lines around this tex
 nyx web batch 'type e2 "Hà Nội"' 'click e6 --changes'   # several, one after the other
 nyx web flow save search             # keep the steps done since the last open
 nyx web flow run search city="Hà Nội"   # and do them again
+nyx web --session HANDLE read        # another page, one of several: see Browser Swarm
 nyx web scroll                       # scroll a screen down
 nyx web scroll bottom e7             # scroll a list or a box to its end
 nyx web shot --marks page.png        # the picture with the references on it
@@ -956,9 +957,11 @@ Nothing may follow the request line of the `tab` requests. For `web`,
 `["type","e4","two\nlines"]`, and a whole request is at most 64 KiB. After
 `<pane>` may come ` sent=<ms>`, the time it was sent by the system's uptime
 clock (`CLOCK_UPTIME_RAW`), so that a command is not carried out once you
-were told that NyX is busy, and ` timeout=<seconds>`, how long you wait. After
+were told that NyX is busy, ` timeout=<seconds>`, how long you wait, and
+` session=<handle>`, the [session](browser-swarm.md) whose page it is for. After
 `pending <ticket>`, ask again with the words `["result","<ticket>"]` until
-the answer is something else; `nyx web` does so after 5 ms at first and every
+the answer is something else, from the same pane and with the same session, or the
+ticket is not known; `nyx web` does so after 5 ms at first and every
 100 ms at the slowest. A pane of a NyX
 that has quit gets `ok\n` and nothing more. A request the app cannot carry out (an
 unknown window or tab, a malformed line) is answered with `error <reason>\n`,

@@ -73,10 +73,14 @@ impl App {
         let tab = win.tabs.get(win.active);
         let focus = tab.map(|t| t.focus);
         let here = tab.map(|t| t.tree.ids()).unwrap_or_default();
+        // Of several sessions out of sight nobody could say which one it was:
+        // they can only be gone to.
+        let blind = |id: &u64| key != webpanes::PageKey::GoTo && !here.contains(id) && self.web(*id).is_some_and(|w| w.session.is_some());
+        let blind: Vec<u64> = win.tabs.iter().flat_map(|t| t.tree.ids()).filter(blind).collect();
         let all = win.tabs.iter().flat_map(|t| t.tree.ids());
         let mut ids: Vec<u64> = Vec::new();
         for id in focus.into_iter().chain(here).chain(all) {
-            if !ids.contains(&id) {
+            if !ids.contains(&id) && !blind.contains(&id) {
                 ids.push(id);
             }
         }
@@ -216,7 +220,7 @@ impl App {
                     return;
                 };
                 web.zoom = previewing::zoom_step(web.zoom, dir);
-                let (zoom, private) = (web.zoom, web.private());
+                let (zoom, private) = (web.zoom, !web.kept());
                 let Some(browser) = self.browsers.get(&id) else {
                     return;
                 };

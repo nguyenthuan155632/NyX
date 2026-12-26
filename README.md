@@ -321,6 +321,7 @@ ElevenLabs key with the Speech to Text permission.
 | [Editor](docs/editor.md) | `nyx edit`: the built-in editor, its keys and languages |
 | [Preview](docs/preview.md) | ⌘⇧V: Markdown, images, HTML and CSV, their keys, and what a preview may do |
 | [Browser](docs/browser.md) | ⌘L: web pages in a pane, with history, bookmarks and downloads, and what a program that drives one must ask you first |
+| [Browser Swarm](docs/browser-swarm.md) | Several pages driven at once from one terminal, a session for each |
 | [Driving a page](docs/browser-benchmark.md) | What `nyx web` saves an agent beside whole screenshots, measured, and where it does not |
 | [Voice typing](docs/voice.md) | Hold Fn, speak, let go (or ⇧⌘M): the spoken commands, the language button, the key it needs |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |

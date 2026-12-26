@@ -140,7 +140,7 @@ impl Page {
 
     /// Nothing more is done of `job`: whether a click, a key or typing was
     /// under way.
-    fn halt(&mut self, job: &Job, out: &mut Vec<Effect>) -> bool {
+    pub(super) fn halt(&mut self, job: &Job, out: &mut Vec<Effect>) -> bool {
         let under_way = matches!(job.stage, Stage::Press(_) | Stage::Fill(_));
         if under_way {
             self.stops(out);
