@@ -230,6 +230,23 @@ pub(super) unsafe fn sees_itself_covered(view: &AnyObject, on: bool) {
     }
 }
 
+/// Whether the page of `view` leaves its window's keys where they are when it gives a
+/// field of its own the focus. Else WebKit takes them at each such field and NyX takes
+/// them back, and each time macOS changes the input method, which can hold up the
+/// whole app: 3 seconds at a time with the Vietnamese one, when several pages fill
+/// in forms at once. Where that cannot be set the page takes them.
+///
+/// # Safety
+/// On the main thread; `view` is a WKWebView.
+pub(super) unsafe fn leaves_the_keys(view: &AnyObject, on: bool) {
+    unsafe {
+        let known: bool = msg_send![view, respondsToSelector: sel!(_setShouldSuppressFirstResponderChanges:)];
+        if known {
+            let _: () = msg_send![view, _setShouldSuppressFirstResponderChanges: Bool::new(on)];
+        }
+    }
+}
+
 /// Whether `view`, or a view in it, gets its window's keys.
 pub(in crate::webview) fn holds_keys(view: &AnyObject) -> bool {
     // SAFETY: on the main thread; `view` is a live NSView. The first
@@ -249,11 +266,11 @@ pub(in crate::webview) fn holds_keys(view: &AnyObject) -> bool {
 }
 
 /// WebKit draws pages about 60 times a second, also where the screen shows 120,
-/// unless this is off. Where it is not known the page is as it was.
+/// but for those where this is `on`. Where it is not known the page is as it was.
 ///
 /// # Safety
 /// On the main thread; `prefs` is a WKPreferences.
-pub(super) unsafe fn as_fast_as_the_screen(prefs: &AnyObject) {
+pub(super) unsafe fn as_fast_as_the_screen(prefs: &AnyObject, on: bool) {
     unsafe {
         let class = class!(WKPreferences);
         let known: bool = msg_send![class, respondsToSelector: sel!(_features)];
@@ -268,7 +285,7 @@ pub(super) unsafe fn as_fast_as_the_screen(prefs: &AnyObject) {
             let key: Option<Retained<AnyObject>> = msg_send_id![&feature, key];
             let is: bool = key.is_some_and(|key| msg_send![&key, isEqualToString: &*nsstring("PreferPageRenderingUpdatesNear60FPSEnabled")]);
             if is {
-                let _: () = msg_send![prefs, _setEnabled: Bool::NO, forFeature: &*feature];
+                let _: () = msg_send![prefs, _setEnabled: Bool::new(!on), forFeature: &*feature];
             }
         }
     }

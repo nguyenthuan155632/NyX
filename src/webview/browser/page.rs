@@ -34,7 +34,7 @@ impl Browser {
             let prefs: Retained<AnyObject> = msg_send_id![&config, preferences];
             // A window only from something the person or NyX did.
             let _: () = msg_send![&prefs, setJavaScriptCanOpenWindowsAutomatically: Bool::NO];
-            as_fast_as_the_screen(&prefs);
+            as_fast_as_the_screen(&prefs, true);
             // Sound waits for a click, as in Safari.
             let _: () = msg_send![&config, setMediaTypesRequiringUserActionForPlayback: AUDIO];
             let controller: Retained<AnyObject> = msg_send_id![&config, userContentController];
@@ -122,6 +122,7 @@ impl Browser {
                 self.frame.set(None);
                 return;
             }
+            let was = self.hidden.get();
             if place_view(&self.view, content, frame, &self.frame, &self.hidden) {
                 self.give_keys(content);
                 if self.works.get() {
@@ -131,15 +132,43 @@ impl Browser {
                     let _: () = msg_send![&self.view, setHidden: Bool::YES];
                 }
             }
+            if self.works.get() && self.hidden.get() != was {
+                self.out_of_sight(!was);
+            }
+        }
+    }
+
+    /// What is otherwise for a page that works, as long as nobody sees it (`on`).
+    fn out_of_sight(&self, on: bool) {
+        self.draws_fast(!on);
+        // SAFETY: on the main thread; `view` is a live WKWebView.
+        unsafe { leaves_the_keys(&self.view, on) }
+    }
+
+    /// Whether the page draws as often as the screen can, or some 60 times a second:
+    /// enough for one that works where nobody sees it, and half the work where something
+    /// moves in it. WebKit goes by this before the first page loads, and when it is
+    /// turned `on` later, but does not slow a page down again.
+    fn draws_fast(&self, on: bool) {
+        // SAFETY: on the main thread; `view` is a live WKWebView, and its
+        // configuration a copy with the preferences it goes by.
+        unsafe {
+            let config: Retained<AnyObject> = msg_send_id![&self.view, configuration];
+            let prefs: Retained<AnyObject> = msg_send_id![&config, preferences];
+            as_fast_as_the_screen(&prefs, on);
         }
     }
 
     /// The page is to go on as if it were seen when it is not: WebKit draws no
     /// frame of one that is hidden or behind another window, and slows its
     /// timers down, so what is tested in it would wait for what never comes.
-    /// It costs what a page in sight does.
+    /// It costs what a page in sight does, but for the frames beyond 60 a second, until
+    /// it is looked at.
     pub fn works_unseen(&self) {
         self.works.set(true);
+        if self.hidden.get() {
+            self.out_of_sight(true);
+        }
         // SAFETY: on the main thread; `view` is a live WKWebView.
         unsafe { sees_itself_covered(&self.view, false) }
     }
@@ -150,6 +179,7 @@ impl Browser {
         if !self.works.replace(false) {
             return;
         }
+        self.out_of_sight(false);
         // SAFETY: on the main thread; `view` is a live WKWebView.
         unsafe {
             sees_itself_covered(&self.view, true);
@@ -369,6 +399,11 @@ impl Drop for Browser {
             let _: () = msg_send![&self.view, stopLoading];
             let _: () = msg_send![&self.view, setNavigationDelegate: std::ptr::null::<AnyObject>()];
             let _: () = msg_send![&self.view, setUIDelegate: std::ptr::null::<AnyObject>()];
+            // What a page tells NyX by holds the controller that holds it, and with
+            // that the page's scripts and rules, half a megabyte for each page.
+            let config: Retained<AnyObject> = msg_send_id![&self.view, configuration];
+            let controller: Retained<AnyObject> = msg_send_id![&config, userContentController];
+            let _: () = msg_send![&controller, removeAllScriptMessageHandlers];
             hear_loads(&self.view, None);
             let state: isize = msg_send![&self.view, fullscreenState];
             if state == NOT_FULL {

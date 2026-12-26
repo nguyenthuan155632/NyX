@@ -2047,7 +2047,9 @@ impl Tab {
     }
 }
 
-/// A key as Chrome takes it.
+/// A key as Chrome takes it. There is no `nativeVirtualKeyCode`: with one Chrome gives
+/// each key that the page makes nothing of to its own menu, which holds up all of its
+/// pages for that long and may carry out one of its commands. NyX has menus of its own.
 fn key_params(key: &KeyPress, down: bool) -> Value {
     let kind = match (down, key.text.is_empty()) {
         (false, _) => "keyUp",
@@ -2060,7 +2062,6 @@ fn key_params(key: &KeyPress, down: bool) -> Value {
         "key": key.key,
         "code": key.code,
         "windowsVirtualKeyCode": key.number,
-        "nativeVirtualKeyCode": key.number,
         "autoRepeat": key.repeat,
         "isKeypad": key.keypad,
     });

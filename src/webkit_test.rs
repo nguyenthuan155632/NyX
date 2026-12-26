@@ -609,8 +609,8 @@ mod real {
     pub fn all() {
         type Test = fn(&mut Rig);
         let flows = testsite::FLOWS.map(|(name, _)| name);
-        let tests: [(&str, Test); 12] =
-            [("apart", apart), ("apart-shared", apart_shared), ("apart-crash", apart_crash), ("apart-person", apart_person), ("apart-gone", apart_gone), ("draws", draws), ("many-controls", many_controls), ("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("still", |rig| testsite::tells_of_a_still_page(rig)), ("costs", costs), ("frames", |rig| framecosts::frames(rig))];
+        let tests: [(&str, Test); 15] =
+            [("apart", apart), ("apart-shared", apart_shared), ("apart-crash", apart_crash), ("apart-person", apart_person), ("apart-gone", apart_gone), ("draws", draws), ("unseen", unseen), ("keys-stay", keys_stay), ("let-go", let_go), ("many-controls", many_controls), ("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("still", |rig| testsite::tells_of_a_still_page(rig)), ("costs", costs), ("frames", |rig| framecosts::frames(rig))];
         let named: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect();
         let wanted = |name: &str| named.is_empty() || named.iter().any(|n| name.contains(n.as_str()));
         let mut ran = 0;
@@ -716,14 +716,19 @@ mod real {
 
     /// The store of its view.
     fn store_of(rig: &Rig) -> Retained<AnyObject> {
+        // SAFETY: a WKWebViewConfiguration, on the main thread.
+        unsafe { msg_send_id![&config_of(rig), websiteDataStore] }
+    }
+
+    /// What its view was made with.
+    fn config_of(rig: &Rig) -> Retained<AnyObject> {
         // SAFETY: on the main thread; the page is over the window's content,
         // beside it, and is a WKWebView.
         unsafe {
             let around: Retained<AnyObject> = msg_send_id![&rig.content, superview];
             let views: Retained<AnyObject> = msg_send_id![&around, subviews];
             let view: Retained<AnyObject> = msg_send_id![&views, lastObject];
-            let config: Retained<AnyObject> = msg_send_id![&view, configuration];
-            msg_send_id![&config, websiteDataStore]
+            msg_send_id![&view, configuration]
         }
     }
 
@@ -973,20 +978,93 @@ mod real {
         }
     }
 
-    /// How long a snapshot takes, and what a wait costs.
+    /// A page that says how often it draws in a second.
+    fn drawing() -> Server {
+        Server::start(|_, _| (String::new(), "<h1>0</h1><script>let n = 0; const h = document.querySelector('h1'); const f = () => { n++; requestAnimationFrame(f); }; f(); setInterval(() => { h.textContent = `drew ${n}`; n = 0; }, 1000);</script>".into()))
+    }
+
+    /// How often it did in the last of `seconds`.
+    fn drew(rig: &mut Rig, seconds: u32) -> u32 {
+        rig.rest(Duration::from_millis(1050) * seconds);
+        let read = rig.web(&["read"], None);
+        read.split("drew ").nth(1).and_then(|n| n.split_whitespace().next()?.parse().ok()).unwrap_or_else(|| panic!("{read}"))
+    }
+
     /// How often a page may draw.
     fn draws(rig: &mut Rig) {
-        let server = Server::start(|_, _| (String::new(), "<h1>0</h1><script>let n = 0; const h = document.querySelector('h1'); const f = () => { n++; requestAnimationFrame(f); }; f(); setInterval(() => { h.textContent = `drew ${n}`; n = 0; }, 1000);</script>".into()));
+        let server = drawing();
         rig.web(&["open", &server.url("/")], None);
         for _ in 0..3 {
-            let since = Instant::now();
-            while since.elapsed() < Duration::from_millis(1100) {
-                rig.pass();
-            }
-            println!("  {}", rig.web(&["read"], None).lines().filter(|l| l.contains("drew")).collect::<String>());
+            println!("  drew {}", drew(rig, 1));
         }
     }
 
+    /// A page that works where nobody sees it draws some 60 times a second, and once it
+    /// is looked at as often as the screen can.
+    fn unseen(rig: &mut Rig) {
+        let server = drawing();
+        let frame = Frame { x: 0.0, y: 0.0, w: 600.0, h: 700.0 };
+        rig.browser.works_unseen();
+        rig.browser.place(&rig.content, None);
+        rig.web(&["open", &server.url("/")], None);
+        let aside = drew(rig, 3);
+        rig.browser.place(&rig.content, Some(frame));
+        let seen = drew(rig, 3);
+        rig.browser.rests_unseen();
+        // SAFETY: AppKit's messages on the main thread.
+        let screen: isize = unsafe {
+            let screen: Option<Retained<AnyObject>> = msg_send_id![class!(NSScreen), mainScreen];
+            screen.map_or(0, |screen| msg_send![&screen, maximumFramesPerSecond])
+        };
+        println!("  out of sight {aside}, then in sight {seen}, on a screen of {screen}");
+        assert!((40..=75).contains(&aside), "{aside}");
+        assert!(screen < 100 || seen > 75, "{seen} on a screen of {screen}");
+    }
+
+    /// A page that works where nobody sees it leaves the window's keys alone when a field
+    /// of it gets the focus, and takes them once it is looked at.
+    fn keys_stay(rig: &mut Rig) {
+        let server = Server::start(|_, _| (String::new(), "<input aria-label=Name><p>none</p><script>document.querySelector('input').onfocus = () => { document.querySelector('p').textContent = 'in the field'; };</script>".into()));
+        rig.browser.works_unseen();
+        rig.browser.place(&rig.content, None);
+        rig.web(&["open", &server.url("/")], None);
+        let focus = |rig: &mut Rig| {
+            rig.js("document.activeElement.blur(); document.querySelector('p').textContent = 'none'; document.querySelector('input').focus(); ''").unwrap();
+            rig.rest(Duration::from_millis(500));
+            let read = rig.web(&["read"], None);
+            assert!(read.contains("in the field"), "{read}");
+            rig.browser.has_keys()
+        };
+        assert!(!focus(rig), "it took the keys where nobody sees it");
+        rig.browser.place(&rig.content, Some(Frame { x: 0.0, y: 0.0, w: 600.0, h: 700.0 }));
+        assert!(focus(rig), "it did not take them in sight");
+        rig.browser.place(&rig.content, None);
+        assert!(!rig.browser.has_keys());
+        assert!(!focus(rig), "it took them out of sight again");
+        rig.browser.rests_unseen();
+    }
+
+    /// Nothing of a page is kept once it is closed.
+    fn let_go(rig: &mut Rig) {
+        let server = Server::start(accounts::site);
+        let (controller, two) = autoreleasepool(|_| {
+            let mut two = of(&Apart::default());
+            two.web(&["open", &server.url("/login")], None);
+            // SAFETY: a WKWebViewConfiguration, on the main thread.
+            let controller: Retained<AnyObject> = unsafe { msg_send_id![&config_of(&two), userContentController] };
+            (Weak::from_retained(&controller), two)
+        });
+        let there = || autoreleasepool(|_| controller.load().is_some());
+        assert!(there());
+        autoreleasepool(|_| drop(two));
+        let since = Instant::now();
+        while there() {
+            assert!(since.elapsed() < Duration::from_secs(20), "what the page was made with is still there");
+            rig.pass();
+        }
+    }
+
+    /// How long a snapshot takes, and what a wait costs.
     fn costs(rig: &mut Rig) {
         let server = Server::start(|_, _| (String::new(), COMPLEX.into()));
         rig.web(&["open", &server.url("/")], None);

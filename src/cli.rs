@@ -193,7 +193,7 @@ Usage:
                              [--suite NAME] [--seed N] [--build TEXT]
                              start a run, to hand browser work out to several
                              helpers at once, and print its handle. --jobs says
-                             how many tasks go on together (default: 2, at most
+                             how many tasks go on together (default: 4, at most
                              8), --queue how many more may wait (32) and
                              --deadline how long all of it may take (3600). The
                              rest is for its results

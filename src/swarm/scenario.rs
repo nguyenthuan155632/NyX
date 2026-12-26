@@ -7,8 +7,9 @@ use std::time::Duration;
 use super::handle::{MAX_NAME, session_name, valid_name};
 
 /// How many tasks of a run go on at once unless it says so, and at most: each
-/// has a page, which is a process of its own or two.
-pub const JOBS: usize = 2;
+/// has a page, which is a process of its own or two. What each number gives and costs
+/// is in docs/browser-swarm-benchmark.md.
+pub const JOBS: usize = 4;
 pub const MOST_JOBS: usize = 8;
 /// How many tasks of a run may wait unless it says so, and at most.
 pub const QUEUE: usize = 32;

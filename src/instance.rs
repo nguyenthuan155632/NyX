@@ -108,6 +108,12 @@ const MAX_PANE_REF: usize = 32;
 pub const MAX_SESSION: usize = 80;
 /// How long either side waits for the other to write.
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long a read of a request sleeps before it looks again. macOS does not always
+/// wake one up for the end of the request, when that comes just as the app takes the
+/// connection: once in some ten thousand requests with several agents at work. The end
+/// is there when it looks again. Else nobody got an answer for all of `IO_TIMEOUT`.
+const LOOKS_AGAIN: Duration = Duration::from_millis(20);
 /// How long a client waits for an app that holds the lock but is not
 /// listening yet (it is starting up).
 const STARTING_WAIT: Duration = Duration::from_secs(5);
@@ -613,12 +619,12 @@ fn read_request(stream: &mut UnixStream) -> Result<Request, String> {
         }
         // macOS refuses this (EINVAL) once the client has closed its end,
         // as `nyx segment` does at once; reads then end without waiting.
-        let _ = stream.set_read_timeout(Some(left));
+        let _ = stream.set_read_timeout(Some(left.min(LOOKS_AGAIN)));
         match stream.read(&mut buf) {
             Ok(0) => break,
             Ok(n) if bytes.len() + n > MAX_REQUEST => return Err("request too long".into()),
             Ok(n) => bytes.extend_from_slice(&buf[..n]),
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) if matches!(err.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
             Err(err) => return Err(err.to_string()),
         }
     }
@@ -920,6 +926,42 @@ mod tests {
         let _ = raw.read_to_string(&mut reply);
         assert_eq!(reply, "error request too long\n");
         assert!(rx.try_recv().is_err());
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A request whose end comes at any moment after the app took the connection is
+    /// answered at once (see `LOOKS_AGAIN`), and one that takes its time is waited for.
+    #[test]
+    fn the_end_of_a_request_is_seen() {
+        let _no_forks = no_forks();
+        let dir = scratch("end");
+        let lock = lock(&dir).unwrap().unwrap();
+        let server = lock.serve(|_| Ok("here".into())).unwrap();
+        let ask = |pauses: [Duration; 2]| {
+            let began = Instant::now();
+            let pause = |of: Duration| {
+                let since = Instant::now();
+                while since.elapsed() < of {
+                    std::hint::spin_loop();
+                }
+            };
+            let mut stream = UnixStream::connect(socket_path(&dir)).unwrap();
+            pause(pauses[0]);
+            stream.write_all(&encode_tabs()).unwrap();
+            pause(pauses[1]);
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+            let mut reply = String::new();
+            stream.read_to_string(&mut reply).unwrap();
+            assert_eq!(reply, "ok\nhere", "after {:?}", began.elapsed());
+            began.elapsed()
+        };
+        let slowest = thread::scope(|s| {
+            let clients: Vec<_> = (0..3u64).map(|n| s.spawn(move || (0..8000u64).map(|i| ask([(i * 7 + n) % 11, (i * 13 + n) % 10].map(Duration::from_micros))).max())).collect();
+            clients.into_iter().filter_map(|c| c.join().unwrap()).max().unwrap()
+        });
+        assert!(slowest < Duration::from_secs(1), "{slowest:?}");
+        ask([Duration::from_millis(60); 2]);
         drop(server);
         let _ = std::fs::remove_dir_all(&dir);
     }

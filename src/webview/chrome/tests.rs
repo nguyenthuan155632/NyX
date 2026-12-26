@@ -1085,6 +1085,19 @@ fn what_is_there_is_never_written_over() {
     assert!(!from.exists());
 }
 
+/// Chrome gives a key that has the code of a Mac's keyboard to its own menu when the page
+/// makes nothing of it.
+#[test]
+fn no_key_reaches_chromes_own_menu() {
+    for key in [keys::typed("e".into(), "KeyE", 69), keys::named("Escape").unwrap(), keys::line()] {
+        for down in [true, false] {
+            let params = key_params(&key, down);
+            assert_eq!(params.get("nativeVirtualKeyCode"), None, "{params}");
+            assert_eq!(params["windowsVirtualKeyCode"], key.number);
+        }
+    }
+}
+
 #[test]
 fn an_error_of_chromes_is_told_as_webkits_is() {
     assert_eq!(failure("net::ERR_NAME_NOT_RESOLVED"), failure("NameNotResolved"));
