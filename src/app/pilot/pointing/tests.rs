@@ -586,6 +586,7 @@ fn the_pointer_moves_from_target_to_target_and_then_rests() {
 }
 
 mod hunks;
+mod pages;
 mod pairs;
 
 #[test]

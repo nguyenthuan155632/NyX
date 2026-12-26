@@ -54,6 +54,7 @@ pub mod filepanel;
 pub mod compare;
 #[cfg(test)]
 pub mod framecosts;
+pub mod pilotover;
 #[cfg(test)]
 pub mod pointshown;
 #[cfg(test)]

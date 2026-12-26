@@ -11,7 +11,8 @@
 //! that pick first (`takes`).
 //!
 //! A source that has to ask another process for what was picked says so
-//! (`Picked::Waits`), and has an arm in `ask` too.
+//! (`Picked::Waits`), and has an arm in `ask` too. A page is asked through its
+//! view, which is the app's (see `pages`).
 
 use super::*;
 use crate::gitpanel::pointing::InWindow;
@@ -19,6 +20,7 @@ use crate::pilot::destination::is_under;
 use crate::pilot::diff;
 use crate::pilot::editor::{self, Process};
 use crate::pilot::terminal::{self, Span};
+use crate::pilot::web;
 use crate::pilot::Question;
 use nyx_edit::pointing::Got;
 
@@ -91,6 +93,7 @@ impl Win {
 pub(in crate::app) fn over(pilot: &Pilot, on: Surfaces, place: Place, pos: (f32, f32)) -> Option<Outline> {
     let area = on.area(place)?;
     match place {
+        Place::Pane(id) if let Some(page) = page_in(on, id) => web::over(pilot, page, pos).map(|placed| on_page(id, placed)),
         Place::Pane(id) => {
             let pane = on.panes.get(&id).filter(|p| shows_text(p))?;
             let guard = pane.term.lock();
@@ -115,6 +118,7 @@ pub(in crate::app) fn over(pilot: &Pilot, on: Surfaces, place: Place, pos: (f32,
 /// Picks what is at `pos` in `place`.
 pub(in crate::app) fn pick(pilot: &mut Pilot, on: Surfaces, place: Place, pos: (f32, f32)) -> Picked {
     match place {
+        Place::Pane(id) if let Some(page) = page_in(on, id) => web::pick(pilot, page, pos),
         Place::Pane(id) => {
             let Some(pane) = on.panes.get(&id).filter(|p| shows_text(p)) else {
                 return Picked::Nothing;
@@ -146,6 +150,12 @@ pub(in crate::app) fn look(on: Surfaces, target: &Target, now: Instant) -> Look<
         Source::Editor(anchor) if !anchor.runs.lives() => Look::Gone,
         Source::Editor(anchor) => in_pane(on, anchor.pane, |pane| editor::look(&pane.term.lock().term, anchor, now)),
         Source::Diff(anchor) => in_git(on, anchor),
+        Source::Web(anchor) => match web::look(page_in(on, anchor.pane), anchor) {
+            Look::Shown(placed) if on.area(target.place()).is_some() => Look::Shown(on_page(anchor.pane, placed)),
+            Look::Shown(_) | Look::Away => Look::Away,
+            Look::Changing => Look::Changing,
+            Look::Gone => Look::Gone,
+        },
     }
 }
 
@@ -169,6 +179,13 @@ fn follow(on: Surfaces, target: &mut Target, now: Instant) -> bool {
         }
         // Its numbers are what they were, or it is gone.
         Source::Diff(_) => look(on, target, now) == Look::Gone && diff::lose(target),
+        // What it was called when it was picked.
+        Source::Web(anchor) => {
+            if let Some(page) = page_in(on, anchor.pane) {
+                web::follow(page, target);
+            }
+            false
+        }
     }
 }
 
@@ -187,6 +204,8 @@ pub(in crate::app) fn forget(on: Surfaces, target: &Target) {
         }
         // Nothing is kept for it but in the target.
         Source::Diff(_) => {}
+        // The page is told which it is to follow still (see `pages`).
+        Source::Web(_) => {}
     }
 }
 
@@ -218,6 +237,7 @@ pub(in crate::app) fn ask(on: Surfaces, question: Question, tell: impl FnOnce(Ca
             };
             std::thread::Builder::new().name("nyx-pilot-ask".into()).spawn(move || tell(asks())).is_ok()
         }
+        Question::Web(_) => false,
     }
 }
 
@@ -264,7 +284,17 @@ fn has_left(git: InWindow, anchor: &diff::Anchor) -> bool {
 fn in_panel(area: Rect, rows: &[(Rect, Rect)]) -> Option<Outline> {
     let (left, right) = rows.iter().fold((f32::MAX, f32::MIN), |(left, right), (_, row)| (left.min(row.x), right.max(row.x + row.w)));
     let pane = Rect::new(left, area.y, right - left, area.h);
-    (!rows.is_empty()).then(|| Outline { slot: None, rows: rows.iter().map(|(text, _)| *text).collect(), pane, panel: true })
+    (!rows.is_empty()).then(|| Outline { slot: None, rows: rows.iter().map(|(text, _)| *text).collect(), pane, on: Layer::Git })
+}
+
+/// The page in pane `id`, if there is one.
+fn page_in(on: Surfaces<'_>, id: u64) -> Option<web::Page<'_>> {
+    on.panes.get(&id)?.web.as_ref().map(|web| web.for_pilot(id))
+}
+
+/// An element of the page in pane `id`, where that says it is.
+fn on_page(id: u64, (rows, pane): web::Placed) -> Outline {
+    Outline { slot: None, rows, pane, on: Layer::Page(id) }
 }
 
 /// Whether the text of the terminal in `pane` is what the pane shows.
@@ -286,7 +316,7 @@ fn outline(pane: &Pane, area: Rect, m: CellMetrics, spans: &[Span]) -> Option<Ou
     let cells = |s: &Span| {
         Rect::new(pane.rect.x + s.from as f32 * m.cell_w, pane.rect.y + s.row as f32 * m.cell_h, (s.to + 1 - s.from) as f32 * m.cell_w, m.cell_h)
     };
-    (!spans.is_empty()).then(|| Outline { slot: None, rows: spans.iter().map(cells).collect(), pane: area, panel: false })
+    (!spans.is_empty()).then(|| Outline { slot: None, rows: spans.iter().map(cells).collect(), pane: area, on: Layer::Panes })
 }
 
 #[cfg(test)]

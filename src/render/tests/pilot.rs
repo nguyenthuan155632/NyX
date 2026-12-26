@@ -3,7 +3,7 @@
 use super::*;
 use crate::gitpanel::textarea::TextArea;
 use crate::pilot::{AgentKind, Edit, Mic, Pilot, Slot, payload, terminal};
-use crate::ui::pilotbar::{Chip, Ghost, Goes, Outline, Panel, PilotView, Pointer, Share, Told};
+use crate::ui::pilotbar::{Chip, Ghost, Goes, Layer, Outline, Panel, PilotView, Pointer, Share, Told};
 use crate::ui::{self, Hit};
 
 const LOG: &str = "$ cargo test\r\n   Compiling nyx\r\n\x1b[31merror[E0308]\x1b[0m: mismatched types in tests/login.rs, expected `Session` \
@@ -63,7 +63,7 @@ fn pictures_of_pilot() {
                     .map(|c| Rect::new(rect.x + c.from as f32 * metrics.cell_w, rect.y + c.row as f32 * metrics.cell_h, (c.to + 1 - c.from) as f32 * metrics.cell_w, metrics.cell_h))
                     .collect(),
                 pane: area,
-                panel: false,
+                on: Layer::Panes,
             };
             for (slot, target) in pilot.targets() {
                 if let crate::pilot::Source::Terminal(anchor) = &target.source
@@ -111,7 +111,7 @@ fn pictures_of_pilot() {
                 }
                 (view.keys, view.over, view.asks) = (false, None, false);
                 (view.goes, view.told) = (Goes::Given(kind, to), Told::Points([true, true]));
-                view.ghosts = view.outlines.iter().zip(words).map(|(o, words)| Ghost { slot: o.slot.unwrap(), kind, words: words.into(), rows: o.rows.clone(), pane: o.pane, panel: o.panel }).collect();
+                view.ghosts = view.outlines.iter().zip(words).map(|(o, words)| Ghost { slot: o.slot.unwrap(), kind, words: words.into(), rows: o.rows.clone(), pane: o.pane, on: o.on }).collect();
                 view.pointer = Some(Pointer { at: Slot::B, from: name.ends_with("way").then_some((Slot::A, 0.6)) });
             }
             _ => {}
@@ -186,7 +186,7 @@ fn pictures_of_pilot_over_a_diff() {
             (view.keys, view.over, view.full) = (false, None, false);
             (view.goes, view.told) = (Goes::Given(AgentKind::Claude, to), Told::Points([true, true]));
             let words = if alone { ["This gave back 0 or 1", "Now a wide letter takes two"] } else { ["It still wants `line_42`", "It was renamed to `long` here"] };
-            view.ghosts = view.outlines.iter().zip(words).map(|(o, words)| Ghost { slot: o.slot.unwrap(), kind: AgentKind::Claude, words: words.into(), rows: o.rows.clone(), pane: o.pane, panel: o.panel }).collect();
+            view.ghosts = view.outlines.iter().zip(words).map(|(o, words)| Ghost { slot: o.slot.unwrap(), kind: AgentKind::Claude, words: words.into(), rows: o.rows.clone(), pane: o.pane, on: o.on }).collect();
             view.pointer = Some(Pointer { at: Slot::B, from: None });
         }
         paint(&mut gpu, &dir.join(format!("{name}.ppm")), (w * s, h * s, s), (&theme, metrics), &shown.term, shown.places, (&view, Some(&shown.git)), Hit::None, None);

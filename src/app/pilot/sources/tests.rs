@@ -15,6 +15,7 @@ use crate::pilot::{Next, payload};
 use nyx_edit::pointing::{DOOR_VAR, Door, View};
 
 mod diff;
+pub(in crate::app::pilot) mod web;
 pub(crate) use diff::pictured as pictured_diff;
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -534,7 +535,7 @@ fn an_answer_about_another_text_or_from_another_process_is_not_taken() {
     let asked = pick(&desk, &mut pilot);
     let door = desk.pane(0).edit_door.clone();
     desk.panes.get_mut(&desk.ids[1]).unwrap().edit_door = door;
-    let Question::Editor(question) = asked.what;
+    let Question::Editor(question) = asked.what else { panic!("the editor is asked") };
     let elsewhere = editor::Question { pane: desk.ids[1], ..question };
     assert_eq!(desk.answer(Question::Editor(elsewhere)), Err(editor::MUTE));
 }

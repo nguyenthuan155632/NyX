@@ -10,8 +10,8 @@ const CODEX: Rgba = rgb(0x4FD1B0, 1.0);
 /// The target in `slot` on row `row` of `pane`, and what `kind` says there.
 fn mark(v: &mut PilotView, slot: Slot, kind: AgentKind, words: &str, (pane, row): (Rect, usize)) {
     let rows = vec![Rect::new(pane.x + 20.0, pane.y + 20.0 * row as f32, 180.0, 20.0)];
-    v.outlines.push(Outline { slot: Some(slot), rows: rows.clone(), pane, panel: false });
-    v.ghosts.push(Ghost { slot, kind, words: words.into(), rows, pane, panel: false });
+    v.outlines.push(Outline { slot: Some(slot), rows: rows.clone(), pane, on: Layer::Panes });
+    v.ghosts.push(Ghost { slot, kind, words: words.into(), rows, pane, on: Layer::Panes });
 }
 
 fn one(words: &str, row: usize) -> PilotView {
@@ -90,7 +90,7 @@ fn the_words_stay_in_the_pane_wherever_the_target_is() {
                 for words in ["here", long, "onewordthatislongerthanthepaneiswideandhasnoplacetobreakatanywhereinitatallxxxx"] {
                     let mut v = one("", 0);
                     let rows = vec![Rect::new(pane.x + x, pane.y + 20.0 * row as f32, 40.0, 20.0)];
-                    v.outlines[0] = Outline { slot: Some(Slot::A), rows: rows.clone(), pane, panel: false };
+                    v.outlines[0] = Outline { slot: Some(Slot::A), rows: rows.clone(), pane, on: Layer::Panes };
                     v.ghosts[0] = Ghost { rows, pane, words: words.into(), ..v.ghosts[0].clone() };
                     let l = built(1000.0, &v, Hit::None);
                     let [tag] = tags(&l, CLAUDE)[..] else { panic!("one tag: {pane:?} {row} {x}") };
@@ -193,11 +193,11 @@ fn the_words_do_not_show_through_what_is_over_them() {
     // A label that was there is dropped where the words are.
     label(&mut ui.over, 160.0, 170.0, "under it", (Font::Ui, 12.0, BRIGHT), None);
     label(&mut ui.over, 160.0, 400.0, "elsewhere", (Font::Ui, 12.0, BRIGHT), None);
-    draw(&mut ui, &v, false, &|_| true);
+    draw(&mut ui, &v, Layer::Panes, &|_| true);
     assert_eq!(texts(&ui.over), ["elsewhere", "Claude", "“here”"]);
     // Where a menu is, neither the words nor the arrow are drawn.
     ui.over.clear();
-    draw(&mut ui, &v, false, &|r| {
+    draw(&mut ui, &v, Layer::Panes, &|r| {
         assert!(inside(r, PANE));
         false
     });

@@ -6,6 +6,7 @@ use crate::pilot::AgentKind;
 use crate::scene::FakeMeasure;
 
 mod over_git;
+mod over_page;
 
 fn state<'a>(w: f32, status: &'a StatusInfo, pilot: Option<&'a PilotView>, hover: Hit) -> UiState<'a> {
     UiState {
@@ -169,7 +170,7 @@ fn the_pilot_strip_says_what_the_status_bar_would() {
 const PANE: Rect = Rect { x: 0.0, y: 46.0, w: 1200.0, h: 700.0 };
 
 fn outline_of(slot: Option<Slot>, x: f32, w: f32) -> Outline {
-    Outline { slot, rows: vec![Rect::new(x, 200.0, w, 20.0), Rect::new(0.0, 220.0, 90.0, 20.0)], pane: PANE, panel: false }
+    Outline { slot, rows: vec![Rect::new(x, 200.0, w, 20.0), Rect::new(0.0, 220.0, 90.0, 20.0)], pane: PANE, on: Layer::Panes }
 }
 
 #[test]

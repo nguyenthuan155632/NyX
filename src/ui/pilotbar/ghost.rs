@@ -19,7 +19,7 @@ pub struct Ghost {
     /// As in `Outline`.
     pub rows: Vec<Rect>,
     pub pane: Rect,
-    pub panel: bool,
+    pub on: Layer,
 }
 
 /// The agent's pointer: at one target, and for a moment on its way there from
@@ -70,9 +70,9 @@ struct Place {
     lines: Vec<String>,
 }
 
-/// Draws those in the panes or in the Git `panel`, but for what `clear`
-/// refuses: what is drawn there later would have the words show through.
-pub(super) fn draw(ui: &mut Ui, v: &PilotView, panel: bool, clear: &dyn Fn(Rect) -> bool) {
+/// Draws those on `layer`, but for what `clear` refuses: what is drawn there
+/// later would have the words show through.
+pub(super) fn draw(ui: &mut Ui, v: &PilotView, layer: Layer, clear: &dyn Fn(Rect) -> bool) {
     let under = ui.over.len();
     // The one the pointer is at has the first choice of a place.
     let mut ghosts: Vec<&Ghost> = v.ghosts.iter().collect();
@@ -85,7 +85,7 @@ pub(super) fn draw(ui: &mut Ui, v: &PilotView, panel: bool, clear: &dyn Fn(Rect)
         };
         let tint = agent_color(ghost.kind.program());
         tips[ghost.slot.index()] = Some((place.tip, place.over, tint));
-        if ghost.panel != panel {
+        if ghost.on != layer {
             continue;
         }
         framed(&mut ui.over, place.frame, 2.0 * ui.s, NONE, tint, (2.0 * ui.s).round());
@@ -95,14 +95,12 @@ pub(super) fn draw(ui: &mut Ui, v: &PilotView, panel: bool, clear: &dyn Fn(Rect)
         }
     }
     // Every label is drawn after every quad: those under the words go.
-    if panel {
+    if layer == Layer::Git {
         cut_covered_labels(ui, under, &tags);
     } else {
         drop_covered_labels(ui, 0, under, &tags);
     }
-    // It is drawn once, over all it goes across.
-    let across = |p: &Pointer| [Some(p.at), p.from.map(|(slot, _)| slot)].into_iter().flatten().any(|slot| v.ghosts.iter().any(|g| g.slot == slot && g.panel));
-    let Some(pointer) = v.pointer.filter(|p| across(p) == panel) else {
+    let Some(pointer) = v.pointer.filter(|p| crosses(v, p, layer)) else {
         return;
     };
     let Some((mut tip, over, tint)) = tips[pointer.at.index()] else {
@@ -116,10 +114,22 @@ pub(super) fn draw(ui: &mut Ui, v: &PilotView, panel: bool, clear: &dyn Fn(Rect)
     }
     let place = arrow_rect(tip, over, ui.s);
     if clear(place) {
-        if panel {
+        if layer == Layer::Git {
             cut_covered_labels(ui, under, &[place]);
         }
         arrow(ui, tip, over, tint);
+    }
+}
+
+/// Whether the pointer is drawn with `layer`. It is drawn once in the window,
+/// over all it goes across; and in the view over a page too, which shows only
+/// what is over that.
+fn crosses(v: &PilotView, pointer: &Pointer, layer: Layer) -> bool {
+    let slots = [Some(pointer.at), pointer.from.map(|(slot, _)| slot)].into_iter().flatten();
+    let on: Vec<Layer> = slots.filter_map(|slot| v.ghosts.iter().find(|g| g.slot == slot)).map(|g| g.on).collect();
+    match layer {
+        Layer::Panes => !on.contains(&Layer::Git) && on.iter().any(|l| *l == Layer::Panes || *l != on[0]),
+        layer => on.contains(&layer),
     }
 }
 

@@ -139,7 +139,7 @@ fn of_a_changed_line_each_half_is_the_line_on_that_side() {
     let places = Slot::ALL.map(|slot| {
         let target = pilot.target(slot).unwrap();
         let Look::Shown(outline) = look(desk.on(), target, Instant::now()) else { panic!("{}", target.label) };
-        assert!(outline.panel);
+        assert!(outline.on == Layer::Git);
         outline.pane
     });
     assert!(places[0].x + places[0].w <= places[1].x + 1.0, "{places:?}");
@@ -528,7 +528,7 @@ fn the_line_under_the_pointer_is_outlined_until_it_is_picked() {
     let (mut desk, mut pilot) = open("hover");
     let pos = desk.drawn("let wide = 41;");
     let outline = over(&pilot, desk.on(), Place::Git, pos).expect("a line");
-    assert!(outline.panel && outline.rows.len() == 1 && outline.rows[0].contains(pos.0, pos.1));
+    assert!(outline.on == Layer::Git && outline.rows.len() == 1 && outline.rows[0].contains(pos.0, pos.1));
     let area = desk.bench().shown().area;
     assert_eq!(over(&pilot, desk.on(), Place::Git, (area.x + 200.0, area.y + 6.0)), None);
     desk.take(&mut pilot, "let wide = 41;");

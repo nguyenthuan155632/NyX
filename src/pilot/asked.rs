@@ -6,13 +6,14 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{Keys, Picked, Pilot, Target, editor};
+use super::{Keys, Picked, Pilot, Target, editor, web};
 
 /// What has to be asked before a pick is a target, and of whom. What asks is
-/// `app::pilot::sources::ask`.
+/// `app::pilot::sources::ask`, and of a page `app::pilot::pages`.
 #[derive(Debug, PartialEq)]
 pub enum Question {
     Editor(editor::Question),
+    Web(web::Question),
 }
 
 /// A question, and the number its answer comes back with.
@@ -68,6 +69,11 @@ impl Pilot {
         self.written();
         self.keys = Keys::Held;
         Picked::Waits(Some(Asked { ticket: self.turns.add(None), what }))
+    }
+
+    /// Whether `ticket` is that of something still asked for.
+    pub fn waits_for(&self, ticket: u64) -> bool {
+        self.turns.0.iter().any(|turn| turn.ticket == ticket && turn.came.is_none())
     }
 
     /// Whether something that was picked is still asked for.

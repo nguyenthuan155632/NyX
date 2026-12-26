@@ -109,6 +109,12 @@ impl Page {
         self.state.fetching = fetching;
     }
 
+    /// Which of the documents that were here is there: one that is loaded
+    /// again, or gone back to, is another one.
+    pub fn document(&self) -> u64 {
+        self.document
+    }
+
     /// The page of a load took the place of the one before.
     pub fn committed(&mut self, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();

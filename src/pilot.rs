@@ -18,6 +18,7 @@ mod steps;
 mod target;
 pub mod terminal;
 mod voice;
+pub mod web;
 #[cfg(test)]
 mod tests;
 

@@ -265,6 +265,9 @@ struct Web {
     keeps: Keeps,
     /// WebKit's inspector may look at the page.
     inspectable: bool,
+    /// What Pilot knows of the page, and its view over it while it is open.
+    sees: pilot::web::Sees,
+    pilot_over: Option<webview::pilotover::Over>,
 }
 
 /// What is remembered of a web pane's page, in the history and between runs.
@@ -584,6 +587,8 @@ struct App {
     fn_hold: voice::hold::Hold,
     /// The control of Pilot is held in the place of Fn.
     talk_pressed: bool,
+    /// What Pilot asked of pages and has no answer to yet.
+    page_asks: Vec<app::PageAsk>,
 }
 
 /// A preview's web view.
@@ -812,6 +817,7 @@ fn main() {
         voice_live: None,
         fn_hold: Default::default(),
         talk_pressed: false,
+        page_asks: Vec::new(),
     };
     // Neither loads WebKit: the first page does.
     let proxy = event_loop.create_proxy();

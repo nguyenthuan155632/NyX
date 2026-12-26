@@ -77,7 +77,7 @@ fn there_and_back(name: &str, with: With, diff_first: bool) {
     }
     assert_eq!(did(&desk, 0, 2), ["0 ok", "0 ok"]);
     let shown = view(&pilots[0], &desk, None);
-    assert_eq!(shown.ghosts.iter().map(|g| (g.slot, g.panel)).collect::<Vec<_>>(), [(Slot::A, diff_first), (Slot::B, !diff_first)]);
+    assert_eq!(shown.ghosts.iter().map(|g| (g.slot, g.on == Layer::Git)).collect::<Vec<_>>(), [(Slot::A, diff_first), (Slot::B, !diff_first)]);
     let (of_diff, of_other) = if diff_first { (0, 1) } else { (1, 0) };
     let at = desk.drawn("let line_42 = 42;");
     let rows = &shown.ghosts[of_diff].rows;

@@ -213,6 +213,13 @@ pub enum Failure {
 pub enum Event {
     /// The mouse went down in the page: the pane takes the focus.
     Clicked(u64),
+    /// Pilot is open over the page: the pointer is there, in points from the
+    /// top left, or it left.
+    PilotMoved { pane: u64, at: Option<(f64, f64)> },
+    /// And it was pressed there. The page knows nothing of that.
+    PilotPressed { pane: u64, at: (f64, f64) },
+    /// What Pilot follows in the page is elsewhere now.
+    PilotSees { pane: u64, seen: crate::pagescript::pilot::Seen },
     /// The page got a Return or a Space, which press what a click would.
     Pressed(u64),
     /// Address, title, loading, progress or history changed: read `state`.

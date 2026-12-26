@@ -25,7 +25,14 @@ impl Web {
                 ..Keeps::default()
             },
             inspectable: false,
+            sees: Default::default(),
+            pilot_over: None,
         }
+    }
+
+    /// The page, for Pilot, which is in pane `pane`.
+    pub(super) fn for_pilot(&self, pane: u64) -> crate::pilot::web::Page<'_> {
+        crate::pilot::web::Page { pane, document: self.page.document(), private: self.private(), driver: self.owner, sees: &self.sees }
     }
 
     /// The page's address, or the one it is to load.

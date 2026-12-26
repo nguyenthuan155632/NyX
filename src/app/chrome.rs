@@ -647,6 +647,7 @@ impl App {
         }
         self.sync_previews(wid);
         self.sync_browsers(wid);
+        self.sync_pilot(wid);
         // A view came or went just now: the tip that shows keeps off it.
         let tip = self.windows.get(&wid).and_then(|w| w.chrome.as_ref()).filter(|(key, _)| key.tip.is_some() || key.pilot.as_ref().is_some_and(|p| p.share.is_some())).map(|(key, _)| key.tip_clear.clone());
         let moved = tip.is_some_and(|clear| clear != self.native_views(wid));

@@ -1,18 +1,20 @@
 //! Pilot in a window: opening and closing it, the keys and presses it gets,
 //! and where what it points at is now. The rules are in `crate::pilot`, and
-//! `ui::pilotbar` draws it. What it can point at is in `sources`, how a draft
-//! gets to an agent in `delivery`, how that agent points back in `pointing`,
-//! and what is said in `voice`.
+//! `ui::pilotbar` draws it. What it can point at is in `sources`, how a page
+//! is asked and drawn over in `pages`, how a draft gets to an agent in
+//! `delivery`, how that agent points back in `pointing`, and what is said in
+//! `voice`.
 
 pub(super) mod delivery;
+pub(super) mod pages;
 pub(super) mod pointing;
 pub(super) mod sources;
 pub(super) mod voice;
 
 use super::*;
-use crate::pilot::{Asked, Edit, Heard, KeyUse, Keys, Lends, Look, Picked, Pilot, Place, Slot, Source, Target, key_use, lends, terminal};
+use crate::pilot::{Asked, Edit, Heard, KeyUse, Keys, Lends, Look, Picked, Pilot, Place, Question, Slot, Source, Target, key_use, lends, terminal};
 use sources::Surfaces;
-use ui::pilotbar::{Chip, Outline, PilotView, Share};
+use ui::pilotbar::{Chip, Layer, Outline, PilotView, Share};
 
 /// ⇧⌘P, and what it gives the keys to.
 impl App {
@@ -120,7 +122,10 @@ impl App {
                 (CursorIcon::Text, true) if win.hover == Hit::None => set_icon(win, CursorIcon::Crosshair),
                 (CursorIcon::Default | CursorIcon::Pointer, true) if win.cursor_in && win.picks_in_diff(win.hovered(win.pos()), win.pos()) => set_icon(win, CursorIcon::Crosshair),
                 (CursorIcon::Crosshair, false) if on_git(win.hovered(win.pos())) => set_icon(win, CursorIcon::Default),
-                (CursorIcon::Crosshair, false) => set_icon(win, CursorIcon::Text),
+                (CursorIcon::Crosshair, false) => {
+                    let page = win.pane_at(win.pos().0, win.pos().1).and_then(|id| self.panes.get(&id)).is_some_and(|p| p.web.is_some());
+                    set_icon(win, if page { CursorIcon::Default } else { CursorIcon::Text });
+                }
                 _ => {}
             }
         }
@@ -340,6 +345,7 @@ impl App {
     fn after_pick(&mut self, wid: WindowId, picked: Picked) {
         match picked {
             Picked::Asks(Some(old)) => self.forget_target(wid, &old),
+            Picked::Waits(Some(Asked { ticket, what: Question::Web(question) })) => self.ask_page(wid, ticket, question),
             Picked::Waits(Some(Asked { ticket, what })) => {
                 let Some(win) = self.windows.get(&wid) else {
                     return;
@@ -366,9 +372,11 @@ impl App {
             target.iter().for_each(|target| self.forget_target(wid, target));
             return;
         };
+        // One that comes after all is not waited for any more.
+        let asked = pilot.waits_for(ticket);
         let spare = pilot.arrive(ticket, target);
         spare.iter().for_each(|target| self.forget_target(wid, target));
-        if let Some(why) = why {
+        if let Some(why) = why.filter(|_| asked) {
             self.say(why.into());
         }
         self.redraw(wid);
@@ -376,6 +384,7 @@ impl App {
 
     /// The pointer moved, or left: what a click would pick is outlined.
     pub(super) fn pilot_hover(&mut self, wid: WindowId) {
+        self.aim_at_pages(wid);
         let Some(win) = self.windows.get(&wid).filter(|w| w.picks()) else {
             return;
         };
@@ -394,7 +403,7 @@ impl App {
     }
 
     /// What a click in `win` would pick in now.
-    fn pilot_place(&self, win: &Win) -> Option<Place> {
+    pub(super) fn pilot_place(&self, win: &Win) -> Option<Place> {
         win.pilot.as_ref().filter(|p| p.picks())?;
         let (x, y) = win.pos();
         let covered = win.menu_open() || win.finder.is_some() || win.history.is_some() || win.glass_open;

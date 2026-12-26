@@ -287,7 +287,7 @@ mod tests {
         let r = draw(&mut u, &mut out, Rect::new(0.0, 0.0, 400.0, 600.0), &p).expect("drawn");
         assert!(r.y >= button.y + button.h, "under its button");
         assert!(out.iter().any(|q| matches!(q, Prim::Quad(q) if q.rect == r && q.fill == SURFACE_2 && q.border_width > 0.0)));
-        let l = crate::ui::Layout { watermark: None, under: Vec::new(), over: out, hits: u.hits, fill_track: Rect::default(), blur_track: Rect::default(), tab_scroll: 0, caret: None, pilot_rows: None };
+        let l = crate::ui::Layout { watermark: None, under: Vec::new(), over: out, hits: u.hits, fill_track: Rect::default(), blur_track: Rect::default(), tab_scroll: 0, caret: None, pilot_rows: None, pilot_pages: Vec::new() };
         let entry = l.hits.iter().find(|(_, h)| *h == Hit::GitItem(2)).unwrap().0;
         assert_eq!(l.hit(entry.x + entry.w / 2.0, entry.y + entry.h / 2.0), Hit::GitItem(2));
         assert_eq!(l.hit(r.x + 1.0, r.y + 1.0), Hit::GitPopover);

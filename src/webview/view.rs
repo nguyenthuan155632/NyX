@@ -7,6 +7,7 @@ use objc2::runtime::AnyObject;
 use super::Frame;
 use super::browser::{Browser, Fetching, State};
 use super::chrome::Chrome;
+use super::pilotover::Over;
 use crate::browsing::Engine;
 use crate::webpictures::Wait;
 
@@ -66,6 +67,10 @@ impl View {
         fn is_dead(&self) -> bool;
         fn source(&self, tag: u64);
         fn rules(&self, on: bool);
+        /// A view over it for Pilot.
+        fn pilot_over(&self) -> Option<Over>;
+        /// Pilot has the mouse: the page is not told where that moves.
+        fn mouse_away(&self, on: bool);
     }
 
     webkit! {

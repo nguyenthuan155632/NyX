@@ -6,6 +6,7 @@ use super::diff;
 use super::editor;
 use super::payload::clean;
 use super::terminal::Anchor;
+use super::web;
 
 /// The letter a target is called by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -43,7 +44,6 @@ pub struct Excerpt {
 /// Why a source gives no text of what was picked. A source decides it before
 /// it reads the text: what is withheld is never in an `Excerpt`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "a terminal has none of them: they are for the pages"))]
 pub enum Withheld {
     PrivatePage,
     Password,
@@ -67,7 +67,6 @@ impl Excerpt {
     }
 
     /// Of what a source gives no text of.
-    #[cfg_attr(not(test), expect(dead_code, reason = "see `Withheld`"))]
     pub fn withheld(why: Withheld) -> Self {
         Self { text: String::new(), cut: false, withheld: Some(why) }
     }
@@ -87,6 +86,7 @@ pub enum Source {
     Terminal(Anchor),
     Editor(editor::Anchor),
     Diff(diff::Anchor),
+    Web(web::Anchor),
 }
 
 impl Source {
@@ -96,6 +96,7 @@ impl Source {
             Source::Terminal(_) => "terminal",
             Source::Editor(_) => "editor",
             Source::Diff(_) => "git diff",
+            Source::Web(_) => "web",
         }
     }
 
@@ -104,15 +105,16 @@ impl Source {
             Source::Terminal(anchor) => Place::Pane(anchor.pane),
             Source::Editor(anchor) => Place::Pane(anchor.pane),
             Source::Diff(_) => Place::Git,
+            Source::Web(anchor) => Place::Pane(anchor.pane),
         }
     }
 
-    /// Whether a target of it is called by where it is, a file and its lines,
-    /// rather than by its first words.
+    /// Whether a target of it is called by where it is, a file and its lines or
+    /// an element and its site, rather than by its first words.
     fn has_name(&self) -> bool {
         match self {
             Source::Terminal(_) => false,
-            Source::Editor(_) | Source::Diff(_) => true,
+            Source::Editor(_) | Source::Diff(_) | Source::Web(_) => true,
         }
     }
 
@@ -122,6 +124,7 @@ impl Source {
         match (self, other) {
             (Source::Editor(one), Source::Editor(other)) => one.is_same(other),
             (Source::Diff(one), Source::Diff(other)) => one.is_same(other),
+            (Source::Web(one), Source::Web(other)) => one.is_same(other),
             _ => false,
         }
     }
@@ -187,7 +190,10 @@ impl Target {
     /// The terminal pane whose program it is from, when that is an agent.
     /// A page is from the one that drives it.
     pub fn origin(&self) -> Option<u64> {
-        self.place().pane()
+        match &self.source {
+            Source::Web(anchor) => anchor.driver(),
+            source => source.place().pane(),
+        }
     }
 
     /// Whether the lines around it are shared too; `None` when that is no
@@ -214,7 +220,9 @@ impl Target {
             (self.excerpt, self.label) = (excerpt, name);
             return;
         }
-        self.label = if self.source.has_name() {
+        self.label = if let Source::Web(anchor) = &self.source {
+            anchor.relabel(&excerpt.text, &text)
+        } else if self.source.has_name() {
             name.clone()
         } else if text.trim().is_empty() {
             EMPTY.into()
@@ -242,8 +250,12 @@ impl Target {
         if self.source.has_name() { self.label.clone() } else { crate::status::clean(&self.label) }
     }
 
-    /// What its chip calls it: of a long path the end, which tells more.
+    /// What its chip calls it: of a long path the end, which tells more, and of
+    /// an element not its site.
     pub fn short(&self) -> String {
+        if let Source::Web(anchor) = &self.source {
+            return anchor.short(&self.label);
+        }
         match self.label.rsplit_once('/').filter(|_| self.source.has_name() && self.label.graphemes(true).count() > LABEL) {
             Some((_, end)) => format!("…/{end}"),
             None => self.label.clone(),

@@ -42,6 +42,7 @@ use menus::*;
 pub(crate) use native::*;
 pub(crate) use palettes::*;
 pub(crate) use pane::*;
+pub(crate) use pilot::pages::PageAsk;
 pub(crate) use pilot::sources::Came;
 #[cfg(test)]
 pub(crate) use pilot::sources::tests::{pictured, pictured_diff};
@@ -266,8 +267,8 @@ impl ApplicationHandler<UserEvent> for App {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
         // Fn is held, and may be to talk; or the last words are to come. Or an
-        // agent's pointer moves.
-        for at in [self.dictation_due(now), self.fn_due(now), self.voice_due(now), self.pilot_due(now)].into_iter().flatten() {
+        // agent's pointer moves, or a page does not answer.
+        for at in [self.dictation_due(now), self.fn_due(now), self.voice_due(now), self.pilot_due(now), self.pages_due(now)].into_iter().flatten() {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
         // Whatever moved the keys outside a window's own events (a pane
@@ -335,16 +336,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.update_link_hover(wid);
             }
             WindowEvent::CursorMoved { position, .. } => self.cursor_moved(wid, position),
-            WindowEvent::CursorLeft { .. } => {
-                win.cursor_in = false;
-                win.tip_over(Hit::None);
-                if win.hover != Hit::None {
-                    win.hover = Hit::None;
-                    win.window.request_redraw();
-                }
-                self.update_link_hover(wid);
-                self.pilot_hover(wid);
-            }
+            WindowEvent::CursorLeft { .. } => self.cursor_left(wid),
             WindowEvent::MouseInput { state, button, .. } => {
                 self.mouse_input(event_loop, wid, state, button)
             }

@@ -8,7 +8,7 @@
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::reply::Ref;
-use super::target::{Excerpt, Slot, Target};
+use super::target::{Excerpt, Slot, Source, Target};
 
 /// Most of an instruction, in characters.
 const ASK: usize = 4_000;
@@ -50,13 +50,22 @@ pub fn compose_with<'a>(ask: &str, targets: impl Iterator<Item = (Slot, &'a Targ
     let ask = clean(ask);
     let (ask, cut) = bounded(ask.trim(), ASK, usize::MAX);
     let ask = [Some(ask.to_string()), cut].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
-    let parts: Vec<String> = Some(ask).filter(|a| !a.is_empty()).into_iter().chain(targets.map(|(slot, target)| part(slot, target, refs[slot.index()].as_ref()))).collect();
+    let targets: Vec<(Slot, &Target)> = targets.collect();
+    // How they look is for telling two elements apart, and not for one.
+    let looks = targets.len() == 2 && targets.iter().all(|(_, target)| !styles(target).is_empty());
+    let part = |(slot, target): (Slot, &Target)| part(slot, target, looks, refs[slot.index()].as_ref());
+    let parts: Vec<String> = Some(ask).filter(|a| !a.is_empty()).into_iter().chain(targets.into_iter().map(part)).collect();
     Payload(parts.join("\n\n"))
 }
 
-/// A target: what it is, its text, what is to be said of that, and how to
-/// point back at it.
-fn part(slot: Slot, target: &Target, back: Option<&Ref>) -> String {
+/// How an element of a page looks, one `name: value` each.
+fn styles(target: &Target) -> &[(String, String)] {
+    if let Source::Web(anchor) = &target.source { &anchor.styles } else { &[] }
+}
+
+/// A target: what it is, its text, what is to be said of that, how it `looks`
+/// when that is asked, and how to point back at it.
+fn part(slot: Slot, target: &Target, looks: bool, back: Option<&Ref>) -> String {
     let label = target.head();
     let head = format!("Target {} · {}", slot.letter(), target.source.kind());
     let mut lines = vec![if label.is_empty() { head } else { format!("{head} · {label}") }];
@@ -64,6 +73,10 @@ fn part(slot: Slot, target: &Target, back: Option<&Ref>) -> String {
     lines.extend(text.lines().map(|line| format!("> {line}").trim_end().to_string()));
     // Without the mark of a quote: this is NyX's own word.
     lines.extend(note);
+    if looks {
+        lines.push("Computed styles:".into());
+        lines.extend(styles(target).iter().map(|(name, value)| format!("> {name}: {value}")));
+    }
     lines.extend(back.map(|back| format!("To highlight {} while explaining, run nyx pilot point {} \"short label\"", slot.letter(), back.as_str())));
     lines.join("\n")
 }

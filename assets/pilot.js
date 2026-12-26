@@ -1,0 +1,383 @@
+// What Pilot finds in a page: the element under the person's pointer, what it
+// is, and where it is from then on. It is drawn around in a view of NyX's own
+// over the page (see `webview::pilotover`), so nothing here puts anything in
+// the page, sends it an event or scrolls it: a page cannot tell that it is
+// pointed at. It is given what it needs of `page.js`, which has its calls.
+//
+// Places are parts of the view, from 0 to 1 from its top left: whoever draws
+// them needs no zoom and no scale.
+globalThis.__nyxPilot = (page) => {
+  'use strict';
+  const {
+    hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameOf, leadsTo, words, secret,
+    seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, isHtml, isElement, tag, attr, box,
+    localName, nodeType, parentNode, isConnected, ownerDocument, shadowRoot, textIn, createRange, bodyOf, root, SILENT, CONTROLS,
+  } = page;
+
+  const SLOW = 120; // How often it is looked whether anything moved,
+  const FRAMES_ON = 10; // and in how many frames after something did.
+  const MOST_SAID = 1000; // Of the words of one element,
+  const MOST_LINES = 20;
+  const MOST_CHOSEN = 6000; // and of a selection.
+  const MOST_ROWS = 60;
+  const FAR_UP = 8; // From what is hit to what it is a part of.
+
+  // The roles there are. A page can write there what it likes.
+  const KNOWN = new Set(('alert alertdialog application article banner blockquote button caption cell checkbox code columnheader combobox '
+    + 'complementary contentinfo definition dialog document feed figure form grid gridcell group heading img image link list listbox listitem '
+    + 'log main mark marquee math menu menubar menuitem menuitemcheckbox menuitemradio meter navigation note option paragraph progressbar '
+    + 'radio radiogroup region row rowgroup rowheader scrollbar search searchbox separator slider spinbutton status switch tab table tablist '
+    + 'tabpanel term textbox time timer toolbar tooltip tree treegrid treeitem').split(' '));
+  // What an element is when it does not say so.
+  const NATIVE = {
+    area: 'link', article: 'article', aside: 'complementary', button: 'button', dialog: 'dialog', details: 'group', fieldset: 'group',
+    figure: 'figure', footer: 'footer', form: 'form', h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading',
+    h6: 'heading', header: 'header', hr: 'separator', img: 'img', li: 'listitem', main: 'main', meter: 'meter', nav: 'navigation', ol: 'list',
+    option: 'option', p: 'paragraph', progress: 'progressbar', table: 'table', td: 'cell', textarea: 'textbox', th: 'columnheader',
+    tr: 'row', ul: 'list',
+  };
+  const INPUTS = {
+    button: 'button', submit: 'button', reset: 'button', image: 'button', file: 'button', checkbox: 'checkbox', radio: 'radio',
+    range: 'slider', number: 'spinbutton', search: 'searchbox',
+  };
+
+  // --- What is there ----------------------------------------------------
+
+  // Drawn as dots, whatever it is.
+  const dotted = (style) => !['', 'none'].includes(style.getPropertyValue('-webkit-text-security'));
+
+  // The words in `outer` that a person sees, line by line: never what a
+  // field holds. `range`: only what is in there; `pieces` has the text that
+  // was taken then. `kept`: there was some that the page keeps out of sight.
+  const wordsSeen = (outer, most, range = null) => {
+    let [out, kept, more] = ['', false, false];
+    const pieces = [];
+    const walk = (node, shows, lines) => {
+      if (more) return;
+      if (nodeType(node) === 3) {
+        let [from, to] = [0, node.data.length];
+        if (range) {
+          if (!range.intersectsNode(node)) return;
+          if (node === range.startContainer) from = range.startOffset;
+          if (node === range.endContainer) to = range.endOffset;
+        }
+        const said = node.data.slice(from, to);
+        if (!shows || said === '') return;
+        if (range && said.trim() !== '') pieces.push([node, from, to]);
+        out += lines ? said : said.replace(/\s+/g, ' ');
+        more = out.length > 4 * most;
+        return;
+      }
+      if (!isElement(node) || (range && !range.intersectsNode(node))) return;
+      const name = tag(node);
+      if (SILENT.has(name) || CONTROLS.has(name)) return;
+      if (node !== outer && attr(node, 'aria-hidden') === 'true') return;
+      const style = styleOf(node);
+      if (style.display === 'none' || Number(style.opacity) === 0) return;
+      if (dotted(style)) {
+        kept = kept || textIn(node).trim() !== '';
+        return;
+      }
+      // Only for who has the page read to them.
+      const { width, height } = box(node);
+      if (width <= 1 && height <= 1 && style.overflow !== 'visible' && style.display !== 'contents') return;
+      shows = style.visibility === 'visible';
+      if (name === 'img' || localName(node) === 'svg') {
+        if (shows && !range) out += ` ${name === 'img' ? attr(node, 'alt') ?? '' : attr(node, 'aria-label') ?? ''} `;
+        return;
+      }
+      const apart = !['inline', 'contents', 'table-cell'].includes(style.display);
+      if (apart || name === 'br') out += '\n';
+      if (style.display === 'table-cell') out += ' ';
+      for (const child of childrenOf(node)) walk(child, shows, style.whiteSpace.startsWith('pre'));
+      if (apart) out += '\n';
+    };
+    walk(outer, styleOf(outer).visibility === 'visible', false);
+    const lines = out.split('\n').map(tidy).filter(Boolean);
+    const text = lines.slice(0, MOST_LINES * (range ? 3 : 1)).join('\n');
+    const end = text.length > most ? text.slice(0, most).replace(/[\ud800-\udbff]$/, '') : text;
+    return { text: end, cut: more || end.length < lines.join('\n').length, kept, pieces };
+  };
+
+  const roleNow = (el) => {
+    const said = roleOf(el);
+    if (KNOWN.has(said)) return said;
+    const name = tag(el);
+    if (name === 'a') return kindOf(el) ? 'link' : 'text';
+    if (name === 'input') return INPUTS[el.type] ?? 'textbox';
+    if (name === 'select') return el.multiple || el.size > 1 ? 'listbox' : 'combobox';
+    if (isEditor(el)) return 'textbox';
+    if (Object.hasOwn(NATIVE, name)) return NATIVE[name];
+    if (localName(el) === 'svg') return 'img';
+    return /^[a-z][a-z0-9-]{0,30}$/.test(localName(el)) ? localName(el) : 'element';
+  };
+
+  // What it is called. Where a link leads is no name of it.
+  const nameNow = (el) => {
+    const name = nameOf(el);
+    return kindOf(el) === 'link' && name === leadsTo(el) ? '' : name;
+  };
+
+  // What `el` is a part of, to a person: a button for the words and the
+  // picture on it, and a link for a word in bold; but a card that is all one
+  // link not for its heading.
+  const wholeOf = (el) => {
+    while (!isHtml(el) && el.ownerSVGElement) el = el.ownerSVGElement;
+    const said = words(el);
+    let runs = true; // It is in one run of text with all that is around it.
+    for (let up = el, n = 0; up && n < FAR_UP && !isPage(up); up = parentOf(up), n++) {
+      if (kindOf(up) || ['label', 'summary'].includes(tag(up))) {
+        return runs || ['button', 'summary'].includes(roleOf(up) || tag(up)) || said === '' || said === words(up) ? up : el;
+      }
+      runs = runs && styleOf(up).display === 'inline';
+    }
+    return el;
+  };
+
+  // One that draws what no page can be asked about: its shadow is closed. It
+  // has no other sign than that there is nothing in it.
+  const closed = (el) =>
+    isHtml(el) && localName(el).includes('-') && !shadowRoot(el) && childrenOf(el).every((n) => !isElement(n)) && textIn(el).trim() === '';
+
+  const chosenIn = (view) => {
+    const all = view?.getSelection?.();
+    return all && all.rangeCount > 0 && !all.isCollapsed ? all.getRangeAt(0) : null;
+  };
+  // The element that a text is right in, or one itself.
+  const holder = (node) => {
+    const up = isElement(node) ? node : parentNode(node);
+    return up && !isElement(up) && up.host ? up.host : isElement(up) ? up : root(ownerDocument(node) ?? node);
+  };
+
+  // Where the pieces of a selection are, in the page that has them.
+  const rowsIn = (pieces) => {
+    const rows = [];
+    for (const [node, from, to] of pieces) {
+      const part = createRange(ownerDocument(node));
+      part.setStart(node, from);
+      part.setEnd(node, to);
+      for (const b of part.getClientRects()) {
+        if (rows.length >= MOST_ROWS) return rows;
+        const last = rows.at(-1);
+        // One line of several pieces, as with a word in bold.
+        if (last && Math.abs(last.top - b.top) < 2 && Math.abs(last.height - b.height) < 2 && b.left - (last.left + last.width) < 8 && b.left >= last.left) {
+          last.width = b.left + b.width - last.left;
+        } else if (b.width > 0 && b.height > 0) {
+          rows.push({ left: b.left, top: b.top, width: b.width, height: b.height });
+        }
+      }
+    }
+    return rows;
+  };
+
+  // The selection of the page that has `at`, when that is in it.
+  const chosenAt = (at) => {
+    const range = chosenIn(viewOf(at.el));
+    if (!range) return null;
+    const around = range.getBoundingClientRect();
+    const inside = (b) => at.x >= b.left && at.x < b.left + b.width && at.y >= b.top && at.y < b.top + b.height;
+    if (!inside(around)) return null;
+    const outer = holder(range.commonAncestorContainer);
+    const { text, cut, kept, pieces } = wordsSeen(outer, MOST_CHOSEN, range);
+    if (pieces.length === 0 || !rowsIn(pieces).some(inside)) return null;
+    return { outer, range: range.cloneRange(), text, cut, kept, was: rawOf(pieces) };
+  };
+  const rawOf = (pieces) => pieces.map(([node, from, to]) => node.data.slice(from, to)).join('\u0000');
+
+  // What is at a point of the view: an element, the selection there, why
+  // nothing can be said of it, or null.
+  const find = (x, y) => {
+    const kind = document.contentType;
+    if (kind === 'application/pdf') return { cannot: 'pdf' };
+    if (/^(image\/(?!svg)|video|audio)/.test(kind)) return { cannot: 'picture' };
+    const part = shownPart();
+    const at = hit(part.left + x * part.width, part.top + y * part.height);
+    if (!at) return null;
+    const chosen = chosenAt(at);
+    if (chosen) return chosen;
+    if (at.far) return { cannot: 'frame' };
+    if (tag(at.el) === 'canvas') return { cannot: 'canvas' };
+    if (['embed', 'object'].includes(tag(at.el))) return { cannot: 'plugin' };
+    if (closed(at.el)) return { cannot: 'closed' };
+    const doc = ownerDocument(at.el);
+    // The ground of the page is nothing to point at.
+    if (at.el === root(doc) || at.el === bodyOf(doc)) return null;
+    return { el: wholeOf(at.el) };
+  };
+
+  // --- Where it is ------------------------------------------------------
+
+  // The rows of `spot` as they show in the view: none while it is out of
+  // sight, null once it is not in the page any more.
+  const rowsOf = (spot) => {
+    const part = shownPart();
+    const of = (b) => [(b.left - part.left) / part.width, (b.top - part.top) / part.height, b.width / part.width, b.height / part.height];
+    if (spot.el) {
+      const { el } = spot;
+      if (!inPage(el)) return null;
+      const b = boxHere(el);
+      if (!visible(el) || (spot.seen && opacityOf(el) <= 0.05)) return [];
+      const seen = cross(b, roomOf(el));
+      return seen.width >= 1 && seen.height >= 1 && uncovered(el, seen) ? [of(seen)] : [];
+    }
+    const { outer, range } = spot;
+    // It closes when its text is put away or written anew.
+    if (range.collapsed || !inPage(outer) || !isConnected(range.startContainer) || !isConnected(range.endContainer)) return null;
+    const { pieces } = wordsSeen(outer, MOST_CHOSEN, range);
+    if (pieces.length > 0 && rawOf(pieces) !== spot.was) return null;
+    const room = roomOf(holder(pieces[0]?.[0] ?? outer));
+    const here = (b) => {
+      for (let frame = frameAround(outer); frame; frame = frameAround(frame)) {
+        const { left, top, wide, high } = originOf(frame);
+        b = { left: left + b.left * wide, top: top + b.top * high, width: b.width * wide, height: b.height * high };
+      }
+      return cross(b, room);
+    };
+    return rowsIn(pieces).map(here).filter((b) => b.width >= 1 && b.height >= 1).map(of);
+  };
+  const asked = (spot) => rowsOf(spot)?.map((row) => row.map((n) => Math.round(n * 1e5) / 1e5)) ?? null;
+
+  // --- What is followed -------------------------------------------------
+
+  // Another one for each document, and for one that is come back to: what
+  // was pointed at before is not found in it.
+  const fresh = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  let doc = fresh();
+  let [told, last, at] = [0, 0, null];
+  const pins = new Map();
+
+  const isSame = (one, other) => (one.el
+    ? one.el === other.el
+    : Boolean(other.range) && one.was === other.was && one.range.compareBoundaryPoints(0, other.range) === 0
+      && one.range.compareBoundaryPoints(2, other.range) === 0);
+  const pinOf = (found) => [...pins].find(([, spot]) => ownerDocument(spot.el ?? spot.outer) === ownerDocument(found.el ?? found.outer) && isSame(spot, found))?.[0] ?? null;
+
+  // What a click would pick, and where all that is pinned is. What has left
+  // the page is in it no more, and is never found again.
+  const look = () => {
+    const seen = [];
+    for (const [n, spot] of pins) {
+      const rows = asked(spot);
+      if (rows) seen.push([n, rows]);
+      else pins.delete(n);
+    }
+    const found = at && find(...at);
+    const over = found && !found.cannot ? { rows: asked(found) ?? [], pin: pinOf(found) } : null;
+    return { over: over && over.rows.length > 0 ? over : null, pins: seen };
+  };
+  const state = (seen = look()) => ({ doc, seq: ++told, ...seen });
+
+  let [said, still, turn] = ['', 0, 0];
+  const follow = () => {
+    const mine = ++turn;
+    if (!at && pins.size === 0) return;
+    const seen = look();
+    const now = JSON.stringify(seen);
+    still = now === said ? still + 1 : 0;
+    if (now !== said) {
+      said = now;
+      webkit.messageHandlers.nyx.postMessage(`pilot ${JSON.stringify(state(seen))}`);
+    }
+    const next = () => {
+      if (turn === mine) follow();
+    };
+    setTimeout(next, SLOW);
+    if (still < FRAMES_ON) requestAnimationFrame(next);
+  };
+  // The page is left, or put away to come back to.
+  let hears = false;
+  const begin = () => {
+    if (!hears) {
+      hears = true;
+      addEventListener('scroll', () => follow(), { capture: true, passive: true });
+      addEventListener('resize', () => follow(), true);
+      addEventListener('pagehide', () => {
+        turn++;
+        [doc, at, said] = [fresh(), null, ''];
+        pins.clear();
+      }, true);
+    }
+    const seen = look();
+    said = JSON.stringify(seen);
+    still = 0;
+    const now = state(seen);
+    // What is told here is not told again.
+    const mine = ++turn;
+    setTimeout(() => {
+      if (turn === mine) follow();
+    }, 0);
+    return now;
+  };
+
+  // --- What is asked ----------------------------------------------------
+
+  const STYLES = ['padding', 'border', 'border-radius', 'color', 'background', 'font-size', 'font-weight'];
+  // A small set, always the same, for telling two elements apart.
+  const stylesOf = (el) => {
+    const style = styleOf(el);
+    const get = (name) => style.getPropertyValue(name).trim();
+    const px = (n) => `${Math.round(n * 100) / 100}px`;
+    const { width, height } = box(el);
+    const value = {
+      border: () => {
+        const [wide, how, color] = [get('border-width'), get('border-style'), get('border-color')];
+        return how === 'none' || wide === '0px' ? 'none' : `${wide} ${how} ${color}`;
+      },
+      background: () => get('background-color') + (get('background-image') === 'none' ? '' : ' with an image'),
+    };
+    return [['size', `${px(width)} × ${px(height)}`], ...STYLES.map((name) => [name, (value[name] ?? (() => get(name)))()])];
+  };
+
+  // The pointer is at `x`, `y`: what is under it is followed from now on, also
+  // while the page scrolls away under it. Null when it is not over the page.
+  const over = (x = null, y = null) => {
+    at = x === null ? null : [x, y];
+    return begin();
+  };
+
+  // Pins what is at `x`, `y`. `bare`: the page is private, and nothing is
+  // said of what is there.
+  const pick = (x, y, bare) => {
+    const found = find(x, y);
+    if (!found) return { now: begin() };
+    if (found.cannot) {
+      const chosen = !bare && Boolean(chosenIn(window));
+      return { now: begin(), cannot: found.cannot, chosen };
+    }
+    let n = pinOf(found);
+    if (n === null) {
+      n = ++last;
+      if (found.el) found.seen = opacityOf(found.el) > 0.05;
+      pins.set(n, found);
+    }
+    if (bare) return { now: begin(), took: { pin: n } };
+    const el = found.el ?? found.outer;
+    const { origin, location } = viewOf(el) ?? window;
+    const took = { pin: n, origin, scheme: location.protocol };
+    if (found.range) {
+      const kept = found.kept ? 'hidden' : null;
+      Object.assign(took, { chosen: true, name: tidy(found.text).slice(0, 80), text: found.text, cut: found.cut, kept });
+    } else {
+      const field = CONTROLS.has(tag(el));
+      const seen = field ? null : wordsSeen(el, MOST_SAID);
+      let kept = seen?.kept ? 'hidden' : null;
+      // What is drawn as dots is not said by its name either.
+      const name = kept ? tidy(attr(el, 'aria-label') ?? '') : nameNow(el);
+      if (field && secret(el)) kept = el.type === 'password' ? 'password' : 'hidden';
+      else if (field && !seenField(el)) kept = 'hidden';
+      // A button that is a field has its words as its value: they are its name.
+      const text = kept ? '' : seen?.text ?? (roleNow(el) === 'button' ? name : '');
+      Object.assign(took, { role: roleNow(el), name, text, cut: Boolean(seen?.cut), kept, styles: stylesOf(el) });
+    }
+    return { now: begin(), took };
+  };
+
+  // Lets go of the pins up to `last` that are not `kept`: one that was put
+  // since is not known there yet.
+  const keep = (kept, upto) => {
+    for (const n of [...pins.keys()]) if (n <= upto && !kept.includes(n)) pins.delete(n);
+    return begin();
+  };
+
+  return { over, pick, keep };
+};

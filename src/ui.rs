@@ -455,6 +455,8 @@ pub struct Layout {
     pub caret: Option<Rect>,
     /// The rows of Pilot's review, and how many of them show, while it does.
     pub pilot_rows: Option<pilotbar::Rows>,
+    /// What Pilot draws over the page of a pane, by the pane.
+    pub pilot_pages: Vec<(u64, Vec<Prim>)>,
 }
 
 impl Layout {
@@ -617,7 +619,7 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     if let Some(pilot) = state.pilot {
         let palette = state.finder.is_some() || state.history.is_some() || state.glass.is_some();
         let find = state.find.map(|f| find_field_rect(f.pane, s));
-        pilotbar::outlines(&mut ui, pilot, false, &|r| !palette && clear(r) && find.is_none_or(|f| !overlaps(&f, &r)));
+        pilotbar::outlines(&mut ui, pilot, pilotbar::Layer::Panes, &|r| !palette && clear(r) && find.is_none_or(|f| !overlaps(&f, &r)));
     }
     if let Some(v) = state.sidebar {
         sidebar::draw(&mut ui, state, v);
@@ -630,7 +632,7 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         git::draw(&mut ui, state, g);
         if let Some(pilot) = state.pilot {
             let palette = state.finder.is_some() || state.history.is_some() || state.glass.is_some();
-            pilotbar::outlines(&mut ui, pilot, true, &|r| !palette && covered.is_none_or(|m| !overlaps(&m, &r)));
+            pilotbar::outlines(&mut ui, pilot, pilotbar::Layer::Git, &|r| !palette && covered.is_none_or(|m| !overlaps(&m, &r)));
         }
     }
     let git_to = ui.over.len();
@@ -660,6 +662,7 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     if let Some(r) = state.tip.and_then(|tip| menu::draw_tip(&mut ui, state, tip)) {
         drop_covered_labels(&mut ui, 0, to, &[r]);
     }
+    let pilot_pages = state.pilot.map(|pilot| pilotbar::over_pages(&mut ui, pilot)).unwrap_or_default();
     Layout {
         watermark,
         under: ui.under,
@@ -670,6 +673,7 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         tab_scroll,
         caret: pilot_caret.or(ui.caret),
         pilot_rows: panel.and_then(|(_, rows)| rows),
+        pilot_pages,
     }
 }
 

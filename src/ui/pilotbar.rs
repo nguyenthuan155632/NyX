@@ -75,9 +75,18 @@ pub struct Outline {
     pub rows: Vec<Rect>,
     /// The pane it is in.
     pub pane: Rect,
-    /// That is not a pane but a part of the Git panel, which is drawn after
-    /// the panes and may lie over them.
-    pub panel: bool,
+    pub on: Layer,
+}
+
+/// What a thing that is pointed at is on: what is drawn there is drawn with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    Panes,
+    /// The Git panel, which is drawn after the panes and may lie over them.
+    Git,
+    /// The page in this pane. Its view lies over all that is drawn in the
+    /// window, so this goes in one over that (see `webview::pilotover`).
+    Page(u64),
 }
 
 /// Height of the chips and the field in the bar.
@@ -297,19 +306,33 @@ fn chip(ui: &mut Ui, slot: Slot, c: &Chip, (asks, given): (bool, bool), (x, cy):
     w + GAP * s
 }
 
-/// Draws what is pointed at, in the panes or in the Git `panel`: each after
-/// what it is on. It takes no clicks: they pick. The letters are left out
-/// where `clear` refuses them, as what is drawn there later would have them
-/// show through.
-pub(super) fn outlines(ui: &mut Ui, v: &PilotView, panel: bool, clear: &dyn Fn(Rect) -> bool) {
+/// Draws what is pointed at on `layer`, after what that is. It takes no
+/// clicks: they pick. The letters are left out where `clear` refuses them, as
+/// what is drawn there later would have them show through.
+pub(super) fn outlines(ui: &mut Ui, v: &PilotView, layer: Layer, clear: &dyn Fn(Rect) -> bool) {
     let candidate = (white(0.07), white(0.5), ui.hair);
     let pinned = |c: Rgba| (faint(c, 0.16), faint(c, 0.95), 1.5 * ui.s);
     let picked = v.outlines.iter().map(|o| (o, o.slot.map_or(candidate, |slot| pinned(color(slot)))));
     let all: Vec<_> = v.over.iter().map(|o| (o, candidate)).chain(v.waits.iter().map(|o| (o, pinned(ORANGE)))).chain(picked).collect();
-    for (o, look) in all.into_iter().filter(|(o, _)| o.panel == panel) {
+    for (o, look) in all.into_iter().filter(|(o, _)| o.on == layer) {
         outline(ui, o, look, clear);
     }
-    ghost::draw(ui, v, panel, clear);
+    ghost::draw(ui, v, layer, clear);
+}
+
+/// The same for each page that has something pointed at: what goes in the
+/// view over it.
+pub(super) fn over_pages(ui: &mut Ui, v: &PilotView) -> Vec<(u64, Vec<Prim>)> {
+    let layers = v.over.iter().chain(&v.waits).chain(&v.outlines).map(|o| o.on).chain(v.ghosts.iter().map(|g| g.on));
+    let mut pages: Vec<u64> = layers.filter_map(|on| if let Layer::Page(id) = on { Some(id) } else { None }).collect();
+    pages.sort_unstable();
+    pages.dedup();
+    let drawn = |id: u64| {
+        let window = std::mem::take(&mut ui.over);
+        outlines(ui, v, Layer::Page(id), &|_| true);
+        (id, std::mem::replace(&mut ui.over, window))
+    };
+    pages.into_iter().map(drawn).collect()
 }
 
 /// Draws one, in its fill, its border and the width of that.
@@ -327,7 +350,7 @@ fn outline(ui: &mut Ui, o: &Outline, (fill, border, width): (Rgba, Rgba, f32), c
     };
     let tag = tag_place(frame, o.pane, s);
     if clear(tag) {
-        if o.panel {
+        if o.on == Layer::Git {
             cut_covered_labels(ui, ui.over.len(), &[tag]);
         }
         let size = 10.5 * s;

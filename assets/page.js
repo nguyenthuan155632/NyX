@@ -5,11 +5,14 @@
 // what it is asked for, `{"error": "..."}`, `{"stale": true}` when an element
 // has left the page, or `{"became": "..."}` when it is not what NyX told of it
 // any more. `src/pagescript.rs` builds the calls and reads
-// the answers. What the mouse does beside a click is in `mouse.js`.
+// the answers. What the mouse does beside a click is in `mouse.js`, and what
+// Pilot finds in a page in `pilot.js`.
 (() => {
   'use strict';
   const mouseWith = globalThis.__nyxMouse;
   delete globalThis.__nyxMouse;
+  const pilotWith = globalThis.__nyxPilot;
+  delete globalThis.__nyxPilot;
   if (typeof globalThis.__nyx?.snapshot === 'function') return;
 
   const MOST_ELEMENTS = 400; // Listed: the text numbers all of them.
@@ -4024,6 +4027,11 @@
     takesText, isEditor, hasPanel, NATIVE, within, lands, hit, shownPart, boxHere, pointOf, pointIn, reveal, coverOf, coverName,
     mouseAt, point, focusAt, viewOf, watchStir, watchNet, textNow, clear, endWait, drawMark, numbersFrom,
   });
+  const pilot = pilotWith({
+    hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameOf, leadsTo, words, secret,
+    seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, isHtml, isElement, tag, attr, box,
+    localName, nodeType, parentNode, isConnected, ownerDocument, shadowRoot, textIn, createRange, bodyOf, root, SILENT, CONTROLS,
+  });
 
   const answer = (f) => (...args) => {
     try {
@@ -4069,6 +4077,9 @@
       point: answer(pointAt),
       unpoint: answer(() => unpoint()),
       veil: answer(veil),
+      pilotOver: answer(pilot.over),
+      pilotPick: answer(pilot.pick),
+      pilotKeep: answer(pilot.keep),
     }),
   });
 })();

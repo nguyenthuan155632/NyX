@@ -11,11 +11,11 @@ fn view(bench: &Bench) -> PilotView {
     let shown = bench.shown();
     let outline = |slot, row: usize| {
         let p = shown.pieces[row];
-        Outline { slot, rows: vec![p.text], pane: Rect::new(p.row.x, shown.rows.y, p.row.w, shown.rows.h), panel: true }
+        Outline { slot, rows: vec![p.text], pane: Rect::new(p.row.x, shown.rows.y, p.row.w, shown.rows.h), on: Layer::Git }
     };
     let (a, b) = (outline(Some(Slot::A), 4), outline(Some(Slot::B), 6));
-    let ghost = Ghost { slot: Slot::A, kind: AgentKind::Claude, words: "this one is new".into(), rows: a.rows.clone(), pane: a.pane, panel: true };
-    let in_pane = Outline { slot: None, rows: vec![Rect::new(60.0, 400.0, 300.0, 40.0)], pane: Rect::new(0.0, 92.0, 2000.0, 1000.0), panel: false };
+    let ghost = Ghost { slot: Slot::A, kind: AgentKind::Claude, words: "this one is new".into(), rows: a.rows.clone(), pane: a.pane, on: Layer::Git };
+    let in_pane = Outline { slot: None, rows: vec![Rect::new(60.0, 400.0, 300.0, 40.0)], pane: Rect::new(0.0, 92.0, 2000.0, 1000.0), on: Layer::Panes };
     PilotView { outlines: vec![a, b], over: Some(in_pane), ghosts: vec![ghost], pointer: Some(Pointer { at: Slot::A, from: None }), ..PilotView::default() }
 }
 

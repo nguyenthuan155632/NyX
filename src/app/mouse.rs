@@ -36,6 +36,8 @@ impl App {
             win.window.request_redraw();
         }
         let over_pane = win.pane_at(x, y);
+        // The view over a page has the mouse there only while a click picks.
+        let in_page = win.picks() && hit == Hit::None && over_pane.and_then(|id| self.panes.get(&id)?.web.as_ref()?.sees.area).is_some_and(|area| area.contains(x, y));
         // Around a page there is no text to select.
         let text = over_pane.filter(|id| self.panes.get(id).is_some_and(|p| p.web.is_none()));
         let icon = match (hit, win.divider_at(x, y), text) {
@@ -44,6 +46,7 @@ impl App {
             (Hit::None, Some(_), _) => CursorIcon::RowResize,
             // A click picks what is there.
             (Hit::None, None, Some(_)) if win.picks() => CursorIcon::Crosshair,
+            (Hit::None, None, None) if in_page => CursorIcon::Crosshair,
             (Hit::Git, ..) if win.picks_in_diff(hit, (x, y)) => CursorIcon::Crosshair,
             (Hit::None, None, Some(_)) | (Hit::Rename | Hit::SidebarField | Hit::PilotField | Hit::PilotLine(_) | Hit::WebAddress(_), _, _) => CursorIcon::Text,
             (Hit::WebExtra(_, ui::webextras::Hit::FindField | ui::webextras::Hit::ListFilter | ui::webextras::Hit::DialogField), _, _) => CursorIcon::Text,
@@ -62,6 +65,21 @@ impl App {
         if let Some(id) = crate::pilot::motion(win.picks(), hit, over_pane, win.captured.pane) {
             self.pane_motion(wid, id);
         }
+    }
+
+    /// The pointer is not over window `wid` any more.
+    pub(super) fn cursor_left(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        win.cursor_in = false;
+        win.tip_over(Hit::None);
+        if win.hover != Hit::None {
+            win.hover = Hit::None;
+            win.window.request_redraw();
+        }
+        self.update_link_hover(wid);
+        self.pilot_hover(wid);
     }
 
     /// Underline the link under the pointer while Cmd is held, and show the
