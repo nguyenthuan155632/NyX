@@ -662,7 +662,15 @@ The outline goes where the element goes, and hides while that is scrolled out
 of view, covered or in a tab that does not show. When the element leaves the
 page, or the page is loaded again, left, gone back to or shown in the other
 engine, the target is gone: another element that looks the same is never taken
-for it.
+for it. It is gone too once its kind, its name or the words in it are not those
+you picked, as when a list puts another row in the same place, and also when the
+words change by themselves, such as those of a clock.
+
+Following it costs a page that rests nothing: NyX looks again when something in
+the page moves, scrolls or changes, and no oftener than the page is drawn. One
+change is announced by nothing, a script that adds a rule to a style sheet which
+hides or covers the element without moving it. The outline then stays until the
+next thing that happens in the page or until you move the pointer in it.
 
 An agent that got the request can put its mark on that element with
 [`nyx pilot point`](command-line.md#pilot), and that is all it can do with it: the

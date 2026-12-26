@@ -132,20 +132,13 @@ fn pilot_pointer_speed() {
     let on_diff = |i: usize| (rows.x + rows.w * ((i * 7 % 80) as f32 + 0.5) / 80.0, rows.y + rows.h * ((i * 5 % 40) as f32 + 0.5) / 40.0);
     let per = |what: &str, us: f64| println!("{what:<58} {us:>9.3} µs");
 
-    // Closed: what `cursor_moved` asks before it knows that. `aim_at_pages`
-    // goes over the panes, and has each page forget the pointer.
+    // Closed: what `cursor_moved` asks before it knows that. No page is
+    // looked at.
     let closed: Option<Pilot> = None;
-    let (ids, wid) = (desk.ids.clone(), desk.pane(0).window);
+    let ids = desk.ids.clone();
     let took = median(MOVES, |i| {
         let picks = || black_box(&closed).as_ref().is_some_and(Pilot::picks);
         black_box((picks(), picks(), picks(), picks()));
-        let pages: Vec<u64> = desk.panes.iter().filter(|(_, p)| p.window == wid && p.web.is_some()).map(|(&id, _)| id).collect();
-        for id in pages {
-            let web = desk.panes.get_mut(&id).and_then(|p| p.web.as_mut()).unwrap();
-            web.sees.aim(None);
-            let wanted: Vec<u64> = closed.iter().flat_map(|pilot| pilot.pins_in(id)).collect();
-            black_box(web.sees.due(web.page.document(), Some(&wanted), Instant::now()));
-        }
         black_box(motion(picks(), Hit::None, Some(ids[i % 4]), None));
     });
     per("closed: a move, with a page among 4 panes", took);

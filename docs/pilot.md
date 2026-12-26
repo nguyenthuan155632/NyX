@@ -92,7 +92,8 @@ four after, and takes them off again.
 
 What you picked is shared as it was then. The outline follows it as things scroll
 and move, and is hidden while it is out of view. When it is really gone (the line
-was edited, the diff changed, the page was loaded again) the chip says `gone`. The
+was edited, the diff changed, the page was loaded again, or it uses the element for
+something else now) the chip says `gone`. The
 text can still be shared. Nothing else is ever taken for it.
 
 ## Saying what you want
