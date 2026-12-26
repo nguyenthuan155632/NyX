@@ -24,6 +24,7 @@ impl Editor {
         self.lines.get_mut().edited(&self.doc.rope, self.version, key, line, old, new, at, removed.len(), text.len());
         self.version += 1;
         let inserted = text.chars().count();
+        self.pins.edited(&self.doc.rope, range.start, range.len(), inserted);
         let map = |p: usize| {
             if p < range.start {
                 p

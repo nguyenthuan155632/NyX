@@ -1011,7 +1011,11 @@ impl Terminal {
             // TermMode::EDITOR). Cleared by RIS like every mode bit, and
             // by DECSTR, leaving the alternate screen and the shell's marks
             // (OSC 133 A, C, D), so a killed editor does not leave it set.
-            5522 => self.mode.set(TermMode::EDITOR, on),
+            5522 => {
+                self.mode.set(TermMode::EDITOR, on);
+                // What the last one said of its screen is not about this one.
+                self.editor_view = None;
+            }
             _ => {}
         }
     }

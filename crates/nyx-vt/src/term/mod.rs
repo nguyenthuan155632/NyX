@@ -392,6 +392,8 @@ pub struct Terminal {
     pub(crate) stream_buf: Vec<u8>,
     pub(crate) dcs_params: Vec<u16>,
     pub(crate) sync: Option<Sync>,
+    /// What the editor said last of the screen it drew.
+    pub(crate) editor_view: Option<String>,
     /// Times the alternate screen was cleared on entering or leaving it.
     pub(crate) alt_clears: u64,
     /// Times the terminal was reset to its power-on state (RIS).
@@ -461,6 +463,7 @@ impl Terminal {
             stream_buf: Vec::new(),
             dcs_params: Vec::new(),
             sync: None,
+            editor_view: None,
             alt_clears: 0,
             resets: 0,
             prompt_redraw: PromptRedraw::All,
@@ -952,6 +955,14 @@ impl Terminal {
         if let Some(w) = self.dirty.get_mut(y / 64) {
             *w |= 1 << (y % 64);
         }
+    }
+
+    /// What the editor that runs here ([`TermMode::EDITOR`]) said last of
+    /// the screen it drew, in [`crate::EDITOR_VIEW_VAR`]: as of the rows that
+    /// are there now, unless a synchronized update is under way. `None` once
+    /// it left, and for one that does not say.
+    pub fn editor_view(&self) -> Option<&str> {
+        self.editor_view.as_deref().filter(|_| self.mode.contains(TermMode::EDITOR))
     }
 
     // ----- synchronized output ------------------------------------------

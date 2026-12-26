@@ -375,6 +375,21 @@ sent only when that changes. NyX shows it as a dot on the file's tab, and
 takes it only from its own editor, as with the file and the cursor.
 An editor set as `[finder] editor` never shows that dot.
 
+So that lines can be pointed at with NyX Pilot, the editor in a NyX pane
+says with each frame which lines it shows, in `nyx_edit_view`: the state of
+the text (a number that each change makes another), the size of the screen
+it was drawn for, how many rows each line in view takes, where the
+selection is, and where what was pointed at before is now. These are
+numbers only, never a word of the file. It is part of the frame (a
+synchronized update, mode 2026), so NyX never reads the rows of one with
+the lines of another; the terminal keeps only the newest, and forgets it
+when the editor mode starts or ends. The text of what is pointed at NyX
+asks for at a socket of the editor, which `nyx_edit_ask` names: it is in a
+directory only you can enter, answers only who knows the key told along
+with it, and goes when the editor quits. NyX says which state of the text
+it asks about, and gets nothing of any other. Nothing of this is written
+to the terminal, where a shell could read it as typing.
+
 `nyx edit +LINE[:COL] -- FILE` opens a file at a place, the way NyX starts
 it.
 
