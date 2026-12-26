@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use super::destination::{self, Agent, Dest, Refused, To};
 use super::payload::Payload;
 use super::reply::{Ref, Reply};
-use super::{Edit, Part, Pilot, Slot};
+use super::{Edit, Part, Pilot, Slot, Target};
 use crate::gitpanel::textarea::{self, TextArea};
 use crate::gitpanel::{Key, Mods};
 use crate::popup::Popup;
@@ -191,6 +191,14 @@ impl Pilot {
         self.voice.wait_no_more();
     }
 
+    /// What was picked a while ago came: that is not what was shown either, but it
+    /// ends nothing the person is at since, and a Return may wait for just that.
+    pub(super) fn joined(&mut self) {
+        if matches!(&self.step, Step::Review(review) if !review.goes()) {
+            self.step = Step::Write;
+        }
+    }
+
     /// The person asked for the draft to go: first it is shown, and the next
     /// time `send` inserts it, if it is on screen (`shown`). It can go only
     /// once, and what does not go is kept.
@@ -351,14 +359,15 @@ impl Pilot {
 
 /// The text of a target or of the request, changed before it is shared.
 impl Pilot {
-    /// Opens the field with the text of `part`.
+    /// Opens the field with the text of `part`, or with the name of a target that
+    /// has none.
     pub fn change(&mut self, part: impl Into<Part>) {
         let part = part.into();
         let text = match part {
-            Part::Target(slot) => self.target(slot).filter(|t| t.excerpt.withheld.is_none()).map(|t| &t.excerpt.text),
-            Part::Request => self.request.as_ref().map(|r| &r.text),
+            Part::Target(slot) => self.target(slot).and_then(Target::said),
+            Part::Request => self.request.as_ref().map(|r| r.text.as_str()),
         };
-        if let Some(text) = text.filter(|_| self.picks() && !self.goes()).cloned() {
+        if let Some(text) = text.filter(|_| self.picks() && !self.goes()).map(String::from) {
             self.step = Step::Change(part, TextArea { text, ..TextArea::default() });
         }
     }
@@ -377,7 +386,7 @@ impl Pilot {
         };
         change(field);
         match part {
-            Part::Target(slot) => self.pins[slot.index()].iter_mut().for_each(|target| target.rewrite(&field.text)),
+            Part::Target(slot) => self.pins[slot.index()].iter_mut().for_each(|target| target.say(&field.text)),
             Part::Request => self.request.iter_mut().for_each(|request| request.rewrite(&field.text)),
         }
     }
@@ -390,14 +399,14 @@ impl Pilot {
         let text = match part {
             Part::Target(slot) => self.pins[slot.index()].as_mut().map(|target| {
                 target.restore();
-                &target.excerpt.text
+                target.said().unwrap_or_default()
             }),
             Part::Request => self.request.as_mut().map(|request| {
                 request.restore();
-                &request.text
+                request.text.as_str()
             }),
         };
-        if let Some(text) = text.cloned() {
+        if let Some(text) = text.map(String::from) {
             *field = TextArea { text, ..TextArea::default() };
         }
     }

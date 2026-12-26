@@ -46,6 +46,14 @@ impl Say {
     }
 }
 
+/// The findings an agent is asked to repair, in their order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Repairs {
+    pub findings: Vec<(ReviewId, FindingId)>,
+    /// They are several things to fix, and not one that several reviewers found.
+    pub several: bool,
+}
+
 /// Findings, each of its review.
 pub(super) type Meant<'a> = Vec<(&'a Arc<Review>, usize)>;
 
@@ -118,6 +126,12 @@ fn by_review(of: &Meant) -> Vec<(ReviewId, Vec<FindingId>)> {
         }
     }
     all
+}
+
+/// What is asked for with `made`, in a few words.
+fn what(of: &Meant, several: bool, made: &Repair) -> String {
+    let title = of.first().map(|(review, i)| review.items[*i].finding.title.clone()).filter(|_| !several);
+    title.unwrap_or_else(|| findings(made.asked))
 }
 
 fn ask(of: Vec<(ReviewId, Vec<FindingId>)>, say: Say) -> Reply {
@@ -241,9 +255,26 @@ impl Findings {
             Page::Detail(id) => find(id, ctx).into_iter().collect(),
             Page::List => self.meant(page, row, ctx),
         };
-        let picks: Vec<Pick> = of.iter().map(|(review, item)| Pick { review, item: *item, places: self.places(review, *item) }).collect();
-        let made = (!picks.is_empty()).then(|| repair::request(&picks))?;
+        let made = self.request_of(&of)?;
         Some((of, made))
+    }
+
+    fn request_of(&self, of: &Meant) -> Option<Repair> {
+        let picks: Vec<Pick> = of.iter().map(|(review, item)| Pick { review, item: *item, places: self.places(review, *item) }).collect();
+        (!picks.is_empty()).then(|| repair::request(&picks))
+    }
+
+    /// The request to repair the findings `of` as it is made now, with what they
+    /// are. `None` when one of them is gone, or it is not known where it is.
+    pub(super) fn repair_again(&self, of: &Repairs, ctx: &Ctx) -> Option<(String, String)> {
+        let find = |(id, finding): &(ReviewId, FindingId)| {
+            let review = ctx.reviews.iter().find(|r| r.id == *id)?;
+            let item = review.items.iter().position(|i| i.is(finding))?;
+            self.is_read(review, item).then_some((review, item))
+        };
+        let meant: Meant = of.findings.iter().map(find).collect::<Option<_>>()?;
+        let made = self.request_of(&meant)?;
+        Some((what(&meant, of.several, &made), made.text))
     }
 
     /// It goes in a draft of Pilot, for the person to send to an agent.
@@ -253,9 +284,9 @@ impl Findings {
         };
         // Reviewers who found the same are one row, and so one thing to fix.
         let several = *page == Page::List && self.marked(ctx).len() > 1;
-        let title = of.first().map(|(review, i)| review.items[*i].finding.title.clone()).filter(|_| !several);
-        let what = title.unwrap_or_else(|| findings(made.asked));
-        Reply::Command(Command::Review(Ask::Repair { what, text: made.text }))
+        let what = what(&of, several, &made);
+        let findings = of.iter().map(|(review, i)| (review.id.clone(), review.items[*i].id())).collect();
+        Reply::Command(Command::Review(Ask::Repair { what, text: made.text, of: Repairs { findings, several } }))
     }
 
     pub(super) fn repair_clicked(&self, page: &Page, ctx: &Ctx) -> Reply {

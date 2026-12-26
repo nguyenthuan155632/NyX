@@ -477,11 +477,14 @@ pub fn mouse_reports(
     mouse_report(button, pressed, cell, pixel, mods, mode).map(|r| r.repeat(count))
 }
 
+/// What ends a pasted text that is marked as such.
+pub const PASTE_END: &str = "\x1b[201~";
+
 /// Text to send for a paste.
 pub fn paste(text: &str, mode: TermMode) -> Vec<u8> {
     if mode.contains(TermMode::BRACKETED_PASTE) {
         // Strip ESC so pasted text cannot end the bracket early.
-        format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', "")).into_bytes()
+        format!("\x1b[200~{}{PASTE_END}", text.replace('\x1b', "")).into_bytes()
     } else {
         text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
     }

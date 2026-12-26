@@ -63,6 +63,11 @@ impl Findings {
         read.places.as_ref().ok()?.get(i).map(Vec::as_slice)
     }
 
+    /// Whether it is known where they are by now: the files did not change since.
+    pub(super) fn is_read(&self, review: &Review, i: usize) -> bool {
+        self.reads.get(&review.id).is_some_and(|r| r.fresh) && self.places(review, i).is_some()
+    }
+
     /// What was read of `review`, if finding `i` was then what it is now.
     fn current(&self, review: &Review, i: usize) -> Option<&Read> {
         let read = self.reads.get(&review.id)?;

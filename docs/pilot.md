@@ -58,11 +58,13 @@ are told nothing of it. The wheel scrolls as ever, and you can change tabs and
 pin something in each. A click in the sidebar or the Git panel gives that the
 keys, and ⇧⌘P or a click in the strip's field takes them back.
 
-⇧⌘P closes Pilot when its field has the keys, and Esc does when there is nothing
-else to go back from. The draft is gone then. Once a draft is with an agent, ⇧⌘P
-begins another one. The chip is lit while Pilot is open in the window, and a click on
-it then always closes it. In a narrow window it is the first chip to go: the keys and
-the menu are always there.
+⇧⌘P closes Pilot when its field has the keys, and Esc does when there is nothing else to
+go back from. The draft is gone then. Once a draft is with an agent, ⇧⌘P begins another
+one. While it is [on its way there](#giving-it-to-an-agent) closing only hides it: it is
+back once it arrived, as the agent can point at what is in it, and else NyX says why it
+did not arrive and ⇧⌘P has it again. The chip is lit while Pilot is open in the window,
+and a click on it then always closes it. In a narrow window it is the first chip to go:
+the keys and the menu are always there.
 
 ⇧⌘P is NyX's everywhere, also in a web page, unless that has the whole screen. An
 app in a page that has a use of its own for it, as some editors do for their list of
@@ -78,7 +80,8 @@ with its letter and what it is called.
 - The × on a chip takes that one out. The other keeps its letter.
 - A chip under the pointer shows what is shared of it, word for word.
 - A click on a chip opens that text, for you to take out or change what you
-  like. Esc or ⌘↩ closes it, and `As picked` brings the text back. The outline
+  like. Of something with no text to share, such as a field of a page, it opens the
+  name. Esc or ⌘↩ closes it, and `As picked` brings back what was there. The outline
   stays where it was.
 
 | Click on | What is taken | What it is called |
@@ -110,8 +113,11 @@ it was closed. The strip has a chip for it, **Fix**, before A and B:
 - there is one at a time. Asking for other findings puts theirs in its place; asking
   for the same ones again keeps what you changed.
 
-It is a copy: when a finding changes later, the text does not. It goes to an agent
-as everything here does, when you insert it and press Return there.
+When a finding changes while you write, by its lines, its status or what is said of it,
+the text is made again and you see it again before it goes. Once you changed the text it
+is yours and stays as it is. A review that is removed, or that the Git panel does not
+show, changes nothing in it. It goes to an agent as everything here does, when you
+insert it and press Return there.
 
 ## Saying what you want
 
@@ -163,11 +169,16 @@ called, its text after `> `, and how the agent can point at it. Styles come only
 when both targets are elements of a page, to tell them apart. ↑ ↓ and ⇞ ⇟ scroll it.
 Esc goes back to the draft, and after any change you see it again before it goes.
 
+When you press ↩ while what you picked or said is still on its way, the text shows as
+soon as all of it is there. Whatever you type or pick meanwhile takes that ↩ back.
+
 ## Giving it to an agent
 
 The strip says which agent it is for: `→ Claude · api`, after the tab's name or the
 folder it works in. NyX finds the `claude` and `codex` that run in the panes of all
-your windows.
+your windows. One that is in another window says so, here and over the text you check
+before it goes: `→ Claude · window 2 · api`. The window you are in is 1, and the others
+follow from front to back, as `nyx tabs` lists them.
 
 - An agent whose own output you point at is taken, or the one that drives the page. For
   the page of a [browser worker](browser-swarm.md#pointing-at-the-page-of-a-worker) that is
@@ -188,8 +199,10 @@ What is starting can be told a moment later: press ↩ again.
 It goes on looking until the agent has read all of it, which takes a moment, and
 nothing of the draft can be changed meanwhile. When the agent ends in the middle, or
 turns pasted text off as it leaves, or an editor opens there, or nothing is read for two
-seconds, NyX takes back what was not read: the shell behind it does not get the rest as
-commands. The review says why, and the draft is kept.
+seconds, at first or in the middle, NyX takes back what was not read: the shell behind it
+does not get the rest as commands. The review says why, and the draft is kept. An agent
+that has a part of it by then is told that the pasted text ends there as soon as it takes
+such text again, so what you type next is not taken for more of it.
 
 ## How the agent points back
 
@@ -237,11 +250,13 @@ The command, its answers and its limits are in
   that you pointed at a part of it. The text says `[not shared: a password field]`
   and the like in its place. Of a page's address only the site is named. Text that
   a terminal was told to conceal is `[hidden]`.
-- **Nothing that you cannot see.** Text can have characters between its letters that
-  show nothing, and a page can write whole sentences to an agent with them. They are
-  taken out, and the text says so: `[left out: 53 characters that show nothing]`. Those
-  that a script or an emoji is written with stay where they do that, such as in Persian,
-  in Hindi and in 👩‍💻.
+- **Nothing that you cannot see.** Of a page, text that is folded away, that has no size
+  or no colour, or that is off an edge where nobody can scroll to, is left out. Text in
+  the colour of what is behind it is not told from other text: you see it before it
+  goes. Text can have characters between its letters that show nothing, and a page can
+  write whole sentences to an agent with them. They are taken out, and the text says so:
+  `[left out: 53 characters that show nothing]`. Those that a script or an emoji is
+  written with stay where they do that, such as in Persian, in Hindi and in 👩‍💻.
 - **No pictures** are taken of anything.
 - **Bounds.** Of one target at most 6,000 characters and 60 lines go; a terminal
   gives at most 40 rows, a page the first 1,000 characters of an element. A range of
@@ -253,7 +268,7 @@ The command, its answers and its limits are in
 
 What you point at can still have a secret in it that NyX knows nothing of, such as
 a token in a log. The review is there for you to see it, and a click on the chip to
-take it out.
+take it out. What you take out of the text of an element is not said in its name either.
 
 ## Limits
 

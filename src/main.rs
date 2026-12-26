@@ -487,6 +487,9 @@ struct Win {
     find: Option<find::FindState>,
     /// The draft of Pilot (⇧⌘P), while it is open (see `app::pilot`).
     pilot: Option<pilot::Pilot>,
+    /// One that was closed on its way to an agent, until it is known to be there
+    /// or Pilot opens again.
+    pilot_apart: Option<pilot::Pilot>,
     /// The file tree on the left (⌘B).
     sidebar: sidebar::Sidebar,
     /// The open menu of the title bar, or of a page's address row.
@@ -614,6 +617,8 @@ struct App {
     shots_since: Option<u64>,
     /// What agents found while they reviewed (see `app::reviews`).
     reviews: nyx_review::Service,
+    /// The terminal each of them was started in.
+    review_panes: HashMap<nyx_review::ReviewId, u64>,
     /// The findings of them that were followed into an editor.
     following: app::following::Following,
     /// What is remembered of web pages between runs.
@@ -862,6 +867,7 @@ fn main() {
         shots_made: 0,
         shots_since: None,
         reviews: Default::default(),
+        review_panes: HashMap::new(),
         following: Default::default(),
         stores: stores.join().unwrap_or_default(),
         downloads: Default::default(),

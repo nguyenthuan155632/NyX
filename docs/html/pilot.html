@@ -72,7 +72,7 @@ The letters after <code>p_</code> are other ones each time.</li>
 <li>A third asks <code>Replace which?</code>: click A or B to put it in that place, or press <kbd>Esc</kbd> to drop it.</li>
 <li>The × on a chip takes that one out. The other keeps its letter.</li>
 <li>A chip under the pointer shows what is shared of it, word for word.</li>
-<li>A click on a chip opens that text, for you to take out or change what you like. <kbd>Esc</kbd> or <kbd>⌘</kbd><kbd>↩</kbd> closes it, and <strong>As picked</strong> brings the text back. The outline stays where it was.</li>
+<li>A click on a chip opens that text, for you to take out or change what you like. Of something with no text to share, such as a field of a page, it opens the name. <kbd>Esc</kbd> or <kbd>⌘</kbd><kbd>↩</kbd> closes it, and <strong>As picked</strong> brings back what was there. The outline stays where it was.</li>
 </ul>
 <h3>What a click takes</h3>
 <table>
@@ -96,7 +96,7 @@ The letters after <code>p_</code> are other ones each time.</li>
 <li>The × takes it out.</li>
 <li>There is one at a time. Asking for other findings puts theirs in its place. Asking for the same ones again keeps what you changed.</li>
 </ul>
-<p>It is a copy: when a finding changes later, the text does not. It goes to an agent as everything here does, when you insert it and press Return there.</p>
+<p>When a finding changes while you write, by its lines, its status or what is said of it, the text is made again and you see it again before it goes. Once you changed the text it is yours and stays as it is. A review that is removed, or that the Git panel does not show, changes nothing in it. It goes to an agent as everything here does, when you insert it and press Return there.</p>
 <h3>The mark on a finding</h3>
 <p class="src">Source: <code>src/app/pilot/found.rs</code>, <code>src/gitpanel/findings/lit.rs</code>, <code>src/ui/pilotbar/found.rs</code></p>
 <p>The lines of the finding you have before you have an outline too, with a pointer, the name of the reviewer and the title. It is in the diff under the finding, or in the editor once you opened the lines there. It takes no click and nothing from the draft, and shows also while Pilot is closed. It goes to another place only when you do, is hidden while the lines are out of view, and is gone when they are not what was reviewed.</p>
@@ -148,7 +148,7 @@ To highlight B while explaining, run nyx pilot point p_8w3n5r0z6bjf2csy "short l
 
 <h2>Giving it to an agent</h2>
 <p class="src">Source: <code>src/pilot/destination.rs</code>, <code>src/app/pilot/delivery.rs</code>, <code>crates/nyx-pty/src/guarded.rs</code></p>
-<p>The strip says which agent it is for: <code>→ Claude · api</code>, after the tab's name or the folder it works in. NyX finds the <code>claude</code> and <code>codex</code> that run in the panes of all your windows.</p>
+<p>The strip says which agent it is for: <code>→ Claude · api</code>, after the tab's name or the folder it works in. NyX finds the <code>claude</code> and <code>codex</code> that run in the panes of all your windows. One that is in another window says so, here and over the text you check before it goes: <code>→ Claude · window 2 · api</code>. The window you are in is 1, and the others follow from front to back.</p>
 <ul>
 <li>An agent whose own output you point at is taken, or the one that drives the page. Otherwise the only one that runs is, and with several of them you are asked. A click on the name chooses another.</li>
 <li><kbd>↩</kbd> or <strong>Insert ↩</strong> in the review puts the text in that agent's prompt as one paste, whichever pane has the focus.</li>
@@ -164,7 +164,8 @@ To highlight B while explaining, run nyx pilot point p_8w3n5r0z6bjf2csy "short l
 <li>it has not read yet what was typed there before;</li>
 <li>it would take pasted lines for typed ones.</li>
 </ul>
-<p>NyX goes on looking until the agent has read all of it, which takes a moment. Nothing of the draft can be changed meanwhile. When the agent ends in the middle, turns pasted text off as it leaves, an editor opens there, or nothing is read for two seconds, NyX takes back what was not read. So the shell behind it does not get the rest as commands. The review says why, and the draft is kept.</p>
+<p>NyX goes on looking until the agent has read all of it, which takes a moment. Nothing of the draft can be changed meanwhile. When the agent ends in the middle, turns pasted text off as it leaves, an editor opens there, or nothing is read for two seconds, at first or in the middle, NyX takes back what was not read. So the shell behind it does not get the rest as commands. The review says why, and the draft is kept. An agent that has a part of it by then is told that the pasted text ends there as soon as it takes such text again, so what you type next is not taken for more of it.</p>
+<p>Closing Pilot meanwhile only hides the draft. It is back once it arrived, as the agent can point at what is in it. When it did not arrive NyX says why, and <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> has it again.</p>
 
 <h2>How the agent points back</h2>
 <p class="src">Source: <code>src/cli/pilot.rs</code>, <code>src/pilot/reply.rs</code>, <code>src/app/pilot/pointing.rs</code>, <code>src/ui/pilotbar/ghost.rs</code></p>
@@ -204,9 +205,10 @@ nyx pilot clear p_4k9v0c2m7x1qhd3t</code></pre>
 <tr><td>A private page</td><td>Only that you pointed at a part of it</td></tr>
 <tr><td>The rest of a page's address</td><td>Only the site is named</td></tr>
 <tr><td>Text that a terminal was told to conceal</td><td><code>[hidden]</code></td></tr>
+<tr><td>Text of a page that is folded away, has no size or no colour, or is off an edge where nobody can scroll to</td><td>Nothing</td></tr>
 <tr><td>Characters that show nothing</td><td class="wrap"><code>[left out: 53 characters that show nothing]</code></td></tr>
 </table>
-<p>The last row is about what you cannot see. Text can have characters between its letters that show nothing, and a page can write whole sentences to an agent with them. They are taken out, and the text says so. Those that a script or an emoji is written with stay where they do that, such as in Persian, in Hindi and in 👩‍💻.</p>
+<p>The last two rows are about what you cannot see. Text in the colour of what is behind it is not told from other text: you see it before it goes. Text can have characters between its letters that show nothing, and a page can write whole sentences to an agent with them. They are taken out, and the text says so. Those that a script or an emoji is written with stay where they do that, such as in Persian, in Hindi and in 👩‍💻.</p>
 <h3>How much at most</h3>
 <table>
 <tr><th>Of</th><th>At most</th></tr>

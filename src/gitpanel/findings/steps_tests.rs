@@ -367,6 +367,29 @@ fn a_dismissed_review_is_gone_from_the_panel() {
     assert!(!p.lost(&At { review: first, finding: FindingId::new(0, "a"), location: 0 }));
 }
 
+/// A review says which terminal it was started in, by the name its tab has now,
+/// and a click on that asks to go there.
+#[test]
+fn a_review_says_which_terminal_it_is_from() {
+    let mut w = World::new("terminal");
+    let (first, _) = w.start("First");
+    let (second, _) = w.start("Second");
+    let mut p = w.panel(1440.0);
+    let from = |p: &Panel| -> Vec<(String, Option<(String, bool)>)> {
+        let Body::Window(l) = p.view(1.0).screen.body else { panic!() };
+        let head = |r| if let RowView::InCard { row, .. } = r && let RowView::Finding(Line::Head(h)) = *row { Some((h.title, h.from.map(|(from, code)| (from, code.is_some())))) } else { None };
+        l.rows.into_iter().filter_map(head).collect()
+    };
+    let is = |from: &str, leads: bool| Some((from.to_string(), leads));
+    assert_eq!(from(&p), [("Second".into(), None), ("First".into(), None)], "it is not known of one from before");
+    let of = |review: &ReviewId, tab: Option<&str>| Terminal { review: review.clone(), tab: tab.map(String::from) };
+    assert!(p.show_terminals(vec![of(&first, Some("api")), of(&second, None)]));
+    assert_eq!(from(&p), [("Second".into(), is("its terminal is closed", false)), ("First".into(), is("in api", true))]);
+    assert_eq!(p.click_item(rows::terminal_code(&first)), Outcome::Review(Ask::Terminal(first.clone())));
+    assert!(p.show_terminals(vec![of(&first, Some("release"))]) && !p.show_terminals(vec![of(&first, Some("release"))]));
+    assert_eq!(from(&p), [("Second".into(), None), ("First".into(), is("in release", true))]);
+}
+
 /// What is staged, what is not, a commit, and a pull request, each against
 /// what it is compared with, and each found again after it changed.
 #[test]

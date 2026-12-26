@@ -4,6 +4,8 @@
 //! and writes all it is sent to a file. No window: the draft goes through
 //! `next_in`, as Return and the button have it.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::*;
 use crate::app::pilot_tests::{text, wait};
 use crate::app::workspace_tests::pane_on;
@@ -97,13 +99,17 @@ impl Desk {
         wait(|| self.pane(n).pty.shell_in_foreground());
     }
 
-    /// All that the program that writes to `file` in shell `n` was sent: a
-    /// word is sent after it, which comes last.
+    /// All that the program that writes to `file` in shell `n` was sent: a word is
+    /// sent after it, another one each time, and once that is there all is. None
+    /// of those words is in what this gives.
     pub(in crate::app) fn told(&self, n: usize, file: &str) -> String {
-        self.pane(n).write(&b"<end>"[..]);
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        let word = |n: usize| format!("<end {n}>");
+        let last = ASKED.fetch_add(1, Ordering::Relaxed);
+        self.pane(n).write(word(last).into_bytes());
         let read = || std::fs::read_to_string(self.dir.join(file)).unwrap_or_default();
-        wait(|| read().ends_with("<end>"));
-        read().strip_suffix("<end>").unwrap().into()
+        wait(|| read().ends_with(&word(last)));
+        (0..=last).fold(read(), |all, n| all.replace(&word(n), ""))
     }
 
     /// The agents, as `App::agents` finds them.
@@ -314,7 +320,7 @@ fn a_return_that_is_held_types_nothing_after_the_insertion() {
         assert_eq!(desk.told(0, "a"), pasted("why?"), "{pressed:?} {then:?}");
         // Pressed anew it is the agent's.
         press(&mut desk, &mut pilot, &mut held, false, with);
-        assert_eq!(desk.told(0, "a"), format!("{}<end>\n", pasted("why?")));
+        assert_eq!(desk.told(0, "a"), format!("{}\n", pasted("why?")));
     }
 }
 
@@ -528,11 +534,12 @@ fn an_agent_that_ends_in_the_middle_of_it_leaves_no_line_to_its_shell() {
     assert_eq!(desk.enter(&mut pilot, LATER), Next::Refused(Refused::Ended));
     keeps(&pilot, &text, Refused::Ended);
     assert_eq!(std::fs::read_to_string(desk.dir.join("a")).unwrap(), pasted(&text)[..300]);
-    // Nothing comes later, and what is typed then does.
-    desk.pane(0).write(&b"\n<typed>\n"[..]);
+    // Nothing comes later, and what is typed then does. A shell that was faster
+    // has the start of a line before it at most, and ran none.
+    desk.pane(0).write(&b"<typed>\n"[..]);
     let read = || std::fs::read_to_string(desk.dir.join("rest")).unwrap_or_default();
     wait(|| read().ends_with("<typed>\n"));
-    assert!(!read().contains("about\n"), "{:?}", read());
+    assert_eq!(read().trim_start_matches('\n').lines().count(), 1, "{:?}", read());
     // Another Return does not try the shell.
     assert_eq!(desk.enter(&mut pilot, LATER), Next::Refused(Refused::Ended));
 }
@@ -552,6 +559,30 @@ fn an_agent_that_says_it_takes_no_more_gets_no_more() {
     assert!(std::process::Command::new("/bin/kill").args(["-9", "--", &format!("-{group}")]).status().unwrap().success());
     wait(|| desk.dir.join("rest").exists());
     assert_eq!(desk.told(0, "rest"), "");
+}
+
+/// The paste was broken off: the agent waits for its end, and gets that before
+/// what is typed. An editor it opens meanwhile does not.
+#[test]
+fn an_agent_with_a_part_of_it_gets_the_end_once_it_is_back() {
+    let mut desk = Desk::new("part", 1);
+    std::fs::write(desk.dir.join("vim.basic"), "printf opened; dd bs=1 count=5 of=typed 2>/dev/null; :\n").unwrap();
+    let agent = format!("dd bs=1 count=300 of=a 2>/dev/null; printf '\\033[?2004l'; until [ -e go ]; do sleep 0.01; done; printf '{MARKED}'; /bin/sh ./vim.basic; printf back; cat > b");
+    std::fs::write(desk.dir.join("agent"), agent).unwrap();
+    desk.run(0, &format!("stty raw -echo; printf '{MARKED}'; (exec -a claude /bin/bash ./agent)"));
+    wait(|| agent_in(desk.pane(0)).is_some() && desk.pane(0).mode().contains(TermMode::BRACKETED_PASTE));
+    let mut pilot = long(&mut desk);
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Refused(Refused::Unmarked));
+    std::fs::write(desk.dir.join("go"), "").unwrap();
+    wait(|| text(desk.pane(0)).contains("opened"));
+    desk.pane(0).write(&b"hello"[..]);
+    wait(|| text(desk.pane(0)).contains("back"));
+    assert_eq!(std::fs::read_to_string(desk.dir.join("typed")).unwrap(), "hello");
+    assert_eq!(desk.told(0, "b"), input::PASTE_END);
+    // The next try is a paste of its own.
+    let text = reviewed(&pilot);
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Given);
+    assert_eq!(desk.told(0, "b"), format!("{}{}", input::PASTE_END, pasted(&text)));
 }
 
 #[test]
@@ -598,6 +629,52 @@ fn a_pane_that_closes_meanwhile_keeps_the_draft() {
     came.recv_timeout(LATER).unwrap();
     assert_eq!(went_in(&mut pilot, &desk.panes, desk.now), Some(Next::Refused(Refused::Closed)));
     keeps(&pilot, &text, Refused::Closed);
+}
+
+/// What `came_apart` says once it is known.
+fn apart(desk: &Desk, open: &mut Option<Pilot>, closed: &mut Option<Pilot>) -> Result<Next, String> {
+    let by = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(came) = came_apart(open, closed, &desk.panes, desk.now) {
+            return came;
+        }
+        assert!(open.is_none() && closed.is_some() && Instant::now() < by, "nobody knows what became of it");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_draft_that_was_closed_on_its_way_is_there_once_it_arrived() {
+    let mut desk = Desk::new("apart", 1);
+    desk.start(0, "claude", "a", MARKED);
+    let mut pilot = long(&mut desk);
+    let text = reviewed(&pilot);
+    assert_eq!(desk.goes(&mut pilot, LATER), Next::Goes);
+    let (mut open, mut closed) = (None, Some(pilot));
+    assert_eq!(apart(&desk, &mut open, &mut closed), Ok(Next::Given));
+    assert!(closed.is_none());
+    assert_eq!(desk.told(0, "a"), pasted(&text));
+    // What the agent points back at is there, and its references count.
+    let pilot = open.unwrap();
+    assert!(pilot.given().is_some() && pilot.target(Slot::A).is_some());
+    let named = points_back(&text).split_whitespace().find_map(crate::pilot::words::Ref::parse).unwrap();
+    assert_eq!(pilot.reply().unwrap().slot(&named, desk.now), Some(Slot::A));
+}
+
+#[test]
+fn a_draft_that_was_closed_and_did_not_arrive_is_kept_and_said() {
+    let mut desk = Desk::new("kept", 1);
+    desk.run(0, &format!("stty raw -echo; printf '{MARKED}'; deaf/claude 600"));
+    wait(|| agent_in(desk.pane(0)).is_some() && desk.pane(0).mode().contains(TermMode::BRACKETED_PASTE));
+    let mut pilot = long(&mut desk);
+    let text = reviewed(&pilot);
+    assert_eq!(desk.goes(&mut pilot, LATER), Next::Goes);
+    let (mut open, mut closed) = (None, Some(pilot));
+    assert_eq!(apart(&desk, &mut open, &mut closed), Err("Not inserted: Claude · p0 is not reading what is typed. ⇧⌘P has the draft".into()));
+    // It is as it was, and says so once.
+    keeps(closed.as_ref().unwrap(), &text, Refused::Busy);
+    assert!(open.is_none() && came_apart(&mut open, &mut closed, &desk.panes, desk.now).is_none());
+    desk.end(0);
 }
 
 #[test]

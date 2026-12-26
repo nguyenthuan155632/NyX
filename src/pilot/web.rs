@@ -55,6 +55,8 @@ pub struct Anchor {
     driver: Option<u64>,
     /// What it is, and what it is called. Nothing for a private page.
     what: Option<(String, String)>,
+    /// What the person calls it instead; empty when they took the name out.
+    called: Option<String>,
     /// The site it is from.
     origin: String,
     /// How it looks: for telling it from another one.
@@ -260,7 +262,7 @@ impl Question {
         let Some(took) = pick.took else {
             return Ok(None);
         };
-        let here = Anchor { pane: self.pane, document, doc, pin: took.pin, driver, what: None, origin: String::new(), styles: Vec::new() };
+        let here = Anchor { pane: self.pane, document, doc, pin: took.pin, driver, what: None, called: None, origin: String::new(), styles: Vec::new() };
         // Whatever the script said: of a private page nothing is taken.
         let (anchor, excerpt) = if self.private {
             (here, Excerpt::withheld(Withheld::PrivatePage))
@@ -291,17 +293,42 @@ impl Anchor {
     fn label(&self, named: bool) -> String {
         match &self.what {
             None => "part of a private page".into(),
-            Some((role, name)) if named && !name.is_empty() => format!("{role} “{name}” · {}", self.origin),
+            Some((role, _)) if named && !self.name().is_empty() => format!("{role} “{}” · {}", self.name(), self.origin),
             Some((role, _)) => format!("{role} · {}", self.origin),
         }
     }
 
-    /// The label once its text, which was `before`, is `text`: a name that the
-    /// person took out of it is not said either.
+    /// Whether the page has a name for it.
+    pub(super) fn has_name(&self) -> bool {
+        self.what.as_ref().is_some_and(|(_, name)| !name.is_empty())
+    }
+
+    /// What it is called now.
+    pub(super) fn name(&self) -> &str {
+        self.called.as_deref().or(self.what.as_ref().map(|(_, name)| name.as_str())).unwrap_or_default()
+    }
+
+    /// The person calls it `text`, or nothing at all; its label then.
+    pub(super) fn call(&mut self, text: &str) -> String {
+        self.called = Some(name(text));
+        self.label(true)
+    }
+
+    pub(super) fn call_as_picked(&mut self) {
+        self.called = None;
+    }
+
+    /// The label once its text, which was `before`, is `text`: a name that has
+    /// anything the person took out of it is not said either.
     pub(super) fn relabel(&self, before: &str, text: &str) -> String {
-        let name = self.what.as_ref().map_or("", |(_, name)| name.trim_end_matches('…'));
+        let name = self.name().trim_end_matches('…');
         let has = |text: &str| name_of(text).contains(name);
-        self.label(!text.trim().is_empty() && (has(text) || !has(before)))
+        let (said, had, left) = (words(name), words(before), words(text));
+        // Of a name that was cut off, the last word can be the start of one.
+        let cut = said.last().filter(|_| self.name().ends_with('…'));
+        let says = |word: &String| said.contains(word) || cut.is_some_and(|start| word.starts_with(start.as_str()));
+        let out = had.iter().any(|word| says(word) && !left.contains(word));
+        self.label(!text.trim().is_empty() && !out && (has(text) || !has(before)))
     }
 
     /// The same without the site, for its chip.
@@ -373,6 +400,18 @@ fn name_of(text: &str) -> String {
 
 fn name(text: &str) -> String {
     line(&name_of(text), NAME)
+}
+
+/// The words of `text`, however they are written. Of a script that has no blanks
+/// between them each letter is one.
+fn words(text: &str) -> Vec<String> {
+    let alone = |c: char| matches!(c, '\u{e00}'..='\u{109f}' | '\u{1780}'..='\u{17ff}' | '\u{2e80}'..='\u{a4cf}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}');
+    let mut all = Vec::new();
+    for run in text.split(|c: char| !c.is_alphanumeric()) {
+        all.extend(run.chars().filter(|&c| alone(c)).map(String::from));
+        all.extend(run.split(alone).filter(|word| !word.is_empty()).map(str::to_lowercase));
+    }
+    all
 }
 
 /// What an element is, in a word.

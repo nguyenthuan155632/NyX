@@ -1,6 +1,8 @@
 use super::super::delivery::tests::Desk;
 use super::*;
 use crate::browsing::Profile;
+use crate::pagescript::pilot::Seen;
+use crate::pilot::web::tests::{button, seen};
 
 /// `App` needs a window, so this is what it asks at each frame, before it lays
 /// anything out for a page (`App::web_bands`).
@@ -23,6 +25,32 @@ fn a_frame_with_pilot_closed_has_no_page_looked_at() {
     assert!(under_pilot(&desk.panes, wid, false).is_empty());
     // Until it opens, whatever is drawn.
     assert_eq!(sorted(under_pilot(&desk.panes, wid, true)), pages);
+}
+
+/// What was pointed at in a page can be in another window by then than the draft.
+#[test]
+fn a_window_without_the_page_hears_that_something_is_gone_from_it() {
+    let mut desk = Desk::project("other-window", 3);
+    desk.browse(1, Profile::Person, None);
+    desk.browse(2, Profile::Person, None);
+    let (mut one, mut other, none) = (Pilot::new(), Pilot::new(), Pilot::new());
+    desk.tap(&mut one, 1, button(1, "Sign in"));
+    desk.tap(&mut other, 2, button(1, "Sign in"));
+    let id = desk.ids[1];
+    let told = |desk: &mut Desk, seen: Option<Seen>| {
+        if let Some(seen) = seen {
+            let document = desk.web(1).page.document();
+            desk.web(1).sees.hear(document, seen);
+        }
+        outdated([("one", &one), ("other", &other), ("none", &none)].into_iter(), id, Some(desk.web(1).for_pilot(id)))
+    };
+    let doc = desk.web(1).sees.known().unwrap().doc;
+    assert!(told(&mut desk, None).is_empty());
+    assert!(told(&mut desk, Some(seen(&doc, 100, &[(1, &[[0.5, 0.5, 0.1, 0.1]])]))).is_empty(), "it only moved");
+    assert_eq!(told(&mut desk, Some(seen(&doc, 101, &[]))), ["one"]);
+    // The pane went on to another page, or has none any more.
+    assert_eq!(told(&mut desk, Some(seen("next", 1, &[(1, &[[0.5, 0.5, 0.1, 0.1]])]))), ["one"]);
+    assert_eq!(outdated([("one", &one), ("other", &other)].into_iter(), id, None), ["one"]);
 }
 
 #[test]

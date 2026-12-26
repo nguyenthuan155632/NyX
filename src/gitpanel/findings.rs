@@ -42,8 +42,8 @@ use super::worker::Done;
 use super::{BANNER, Dialog, Key, Mods};
 use crate::ui::git::{ScreenView, Span};
 pub use lit::{Lit, says};
-pub use places::{Ask, At, Edit, InEditor};
-pub use status::Say;
+pub use places::{Ask, At, Edit, InEditor, Terminal};
+pub use status::{Repairs, Say};
 use reading::{Ends, Read};
 
 /// The notice's button (`git init`), a finding's Show, and on its page the
@@ -287,10 +287,13 @@ impl Screen for Findings {
         Reply::Handled
     }
 
-    /// An entry of the menu, or the button of a review's title.
+    /// An entry of the menu, or the button or the terminal of a review's title.
     fn item(&mut self, page: &Page, code: u32, ctx: &Ctx) -> Reply {
         if let Some(reply) = self.menu_item(page, code, ctx) {
             return reply;
+        }
+        if let Some(review) = ctx.reviews.iter().find(|r| rows::terminal_code(&r.id) == code) {
+            return Reply::Command(Command::Review(Ask::Terminal(review.id.clone())));
         }
         match ctx.reviews.iter().find(|r| rows::code(&r.id) == code) {
             Some(review) => self.dismiss(review),
@@ -410,6 +413,10 @@ impl Screen for Findings {
 
     fn lost(&self, at: &At, ctx: &Ctx) -> bool {
         self.is_lost(at, ctx)
+    }
+
+    fn ask_again(&self, of: &Repairs, ctx: &Ctx) -> Option<(String, String)> {
+        self.repair_again(of, ctx)
     }
 
     fn shortcuts(&self) -> Vec<(Vec<String>, String)> {

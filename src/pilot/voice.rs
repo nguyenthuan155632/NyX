@@ -33,8 +33,8 @@ const SAME: Duration = Duration::from_millis(500);
 pub(super) struct Dictation {
     /// In the order they were begun. Only the last can be listening.
     said: Vec<Said>,
-    /// Return was pressed while words were still to come: it counts once they
-    /// are there.
+    /// Return was pressed while words, or what was picked, were still to come:
+    /// it counts once all of it is there (see `Pilot::counts`).
     waits: bool,
     /// When a hold of Fn that listened turned out to be no hold.
     cut: Option<Instant>,
@@ -84,7 +84,7 @@ pub struct Heard {
     pub does: Do,
     /// The strip says it for a moment.
     pub says: Option<String>,
-    /// The words Return waited for are there: it counts now.
+    /// What Return waited for is there: it counts now.
     pub next: bool,
 }
 
@@ -201,7 +201,7 @@ impl Pilot {
     }
 
     /// Return: the microphone goes off, and whether the words that are being
-    /// said are to come first.
+    /// said, or what was picked, are to come first.
     pub fn words_first(&mut self, now: Instant) -> (Do, bool) {
         let paused = |s: &Said| s.talks() && s.mode == Mode::Free && s.partial.is_empty();
         let does = if self.voice.said.last().is_some_and(paused) {
@@ -210,8 +210,22 @@ impl Pilot {
         } else {
             self.hang_up(now)
         };
-        self.voice.waits = self.voice.owes();
+        self.voice.waits = self.voice.owes() || self.waits();
         (does, self.voice.waits)
+    }
+
+    /// Whether Return was pressed too early for what was still to come, and all
+    /// of that is there now. It counts once.
+    pub fn counts(&mut self) -> bool {
+        let counts = self.voice.waits && !self.voice.owes() && !self.waits();
+        self.voice.waits &= !counts;
+        counts
+    }
+
+    /// Something that Return waited for does not come, and the person was told:
+    /// it does not count any more.
+    pub fn lost(&mut self) {
+        self.voice.wait_no_more();
     }
 
     /// A pane it is about closed while it listened: the one with the focus or
@@ -227,14 +241,14 @@ impl Pilot {
     }
 
     /// Sessions that do not say that they are over are waited for no longer:
-    /// what was heard of them stays. Whether one was, and when to ask again.
+    /// what was heard of them stays, and Return can count. Whether one was, and
+    /// when to ask again.
     pub fn forget_late(&mut self, now: Instant) -> (bool, Option<Instant>) {
         let by = |s: &Said| if let Stage::Ending(by) = s.stage { Some(by) } else { None };
         let before = self.voice.said.len();
         while let Some(i) = self.voice.said.iter().position(|s| by(s).is_some_and(|by| by <= now)) {
             self.write(i);
             self.voice.said.remove(i);
-            self.voice.waits = false;
         }
         (self.voice.said.len() < before, self.voice.said.iter().filter_map(by).min())
     }
@@ -279,16 +293,17 @@ impl Pilot {
             Event::Warning(text) => heard.says = Some(format!("Voice: {}", one_line(&text))),
             Event::Stopped(reason) => {
                 // No final text comes: what was heard stays, as in a terminal.
+                let owed = self.voice.said[i].owes();
                 self.write(i);
                 self.voice.said.remove(i);
                 if reason != Reason::Asked {
                     heard.says = Some(why(&reason));
-                    self.voice.waits = false;
+                    // One that had no more to say took nothing away.
+                    self.voice.waits &= !owed;
                 }
             }
         }
-        heard.next = self.voice.waits && !self.voice.owes();
-        self.voice.waits &= !heard.next;
+        heard.next = self.counts();
         Some(heard)
     }
 

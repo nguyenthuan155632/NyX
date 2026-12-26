@@ -26,8 +26,8 @@ fn picked(name: &str) -> (World, Panel) {
 
 /// What the person asks for with ⇧F, as `App::ask_repair` gives it to Pilot.
 fn ask(pilot: &mut Pilot, panel: &mut Panel) -> String {
-    let Outcome::Review(Ask::Repair { what, text }) = panel.key(&Key::Char("F".into()), NONE) else { panic!("nothing is asked for") };
-    assert!(pilot.ask_for(Request::new(&what, &text)));
+    let Outcome::Review(Ask::Repair { what, text, of }) = panel.key(&Key::Char("F".into()), NONE) else { panic!("nothing is asked for") };
+    assert!(pilot.ask_for(Request::new(&what, &text).about(of)));
     text
 }
 
@@ -51,7 +51,7 @@ fn the_agent_gets_the_findings_once_the_person_says_so_and_no_return() {
     let was = desk.told(1, "b");
     assert_eq!(desk.enter(&mut pilot, LATER), Next::Given);
     let got = desk.told(1, "b");
-    assert_eq!(got.strip_prefix(was.as_str()).unwrap_or(&got).trim_start_matches("<end>"), format!("\u{1b}[200~{shown}\u{1b}[201~"), "as one pasted text, and the Return is the person's");
+    assert_eq!(got.strip_prefix(was.as_str()).unwrap(), format!("\u{1b}[200~{shown}\u{1b}[201~"), "as one pasted text, and the Return is the person's");
     assert!(!desk.told(0, "a").contains("Repair"));
 }
 
@@ -73,4 +73,72 @@ fn an_agent_that_was_replaced_gets_nothing_and_the_request_stays() {
     // A changed draft asks which one anew, and does not take the other unasked.
     pilot.uncover();
     assert_eq!(desk.enter(&mut pilot, LATER), Next::Choose);
+}
+
+/// The findings change while the draft is made: its request is made again, until
+/// the person changed it.
+#[test]
+fn a_request_says_how_its_findings_are_now() {
+    const STALE: &str = "Stale: these lines have changed or moved since";
+    let mut world = World::new("ask-again");
+    let (review, _) = world.start("Checkout");
+    let at = |line: u32| serde_json::json!([{"kind": "file", "path": "src/checkout.ts", "start": line, "end": line}]);
+    world.publish(&review, ("price", 1, "Two POST requests."), at(12));
+    let file = world.work.join("src/checkout.ts");
+    let was = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, was.replace("price();", "total();")).unwrap();
+    let mut git = Watched::new(world.panel(1440.0));
+    let mut pilot = Some(Pilot::new());
+    let text = |pilot: &Option<Pilot>| pilot.as_ref().unwrap().payload().text().to_string();
+    let reads = |git: &mut Watched, pilot: &mut Option<Pilot>, file_has: &str| {
+        std::fs::write(&file, file_has).unwrap();
+        git.refresh();
+        // Not before it is known how they are.
+        assert!(!make_again(pilot, git));
+        git.run_jobs();
+        make_again(pilot, git)
+    };
+    ask(pilot.as_mut().unwrap(), &mut git);
+    assert!(text(&pilot).contains(STALE));
+    assert!(!make_again(&mut pilot, &git), "it is the same");
+    // What is shown for Return is not what goes any more, and a field that is
+    // open on it has it too.
+    let now = Instant::now();
+    let agent = crate::pilot::Agent { pane: 1, job: crate::pilot::destination::Job::stand_in(crate::pilot::AgentKind::Claude, 1) };
+    let shows = |pilot: &mut Option<Pilot>| {
+        let pilot = pilot.as_mut().unwrap();
+        pilot.agents_are(vec![crate::pilot::Dest { agent, label: "Claude".into() }], now);
+        pilot.next(now, true, |_, _| Err::<(), _>(Refused::Closed))
+    };
+    assert_eq!(shows(&mut pilot), Next::Review);
+    assert!(reads(&mut git, &mut pilot, &was));
+    assert!(!text(&pilot).contains(STALE) && pilot.as_ref().unwrap().reviewed().is_none());
+    pilot.as_mut().unwrap().change(Part::Request);
+    assert!(reads(&mut git, &mut pilot, &was.replace("price();", "total();")));
+    assert!(pilot.as_ref().unwrap().changing().unwrap().1.text.contains(STALE));
+    // What is said of it, in the panel or by who found it.
+    let found = world.publish(&review, ("price", 2, "Three of them."), at(12));
+    git.show_reviews(&world.service.reviews(), Some(&found));
+    git.run_jobs();
+    assert!(make_again(&mut pilot, &git) && text(&pilot).contains("> Three of them.") && !text(&pilot).contains("Two POST"));
+    // The person's own text stays, whatever becomes of the finding; made again
+    // it is as that is now.
+    pilot.as_mut().unwrap().insert_text("Only this: ");
+    assert!(!reads(&mut git, &mut pilot, &was));
+    assert!(text(&pilot).contains("Only this: ") && text(&pilot).contains(STALE));
+    pilot.as_mut().unwrap().restore();
+    assert!(make_again(&mut pilot, &git) && !text(&pilot).contains(STALE));
+    // One that is gone, or that a hidden panel does not follow, stays as it was.
+    let last = text(&pilot);
+    git.toggle();
+    std::fs::write(&file, "nothing\n").unwrap();
+    git.refresh();
+    git.run_jobs();
+    assert!(!make_again(&mut pilot, &git));
+    git.toggle();
+    let gone = world.service.dismiss(&review).unwrap();
+    git.show_reviews(&world.service.reviews(), Some(&gone));
+    git.run_jobs();
+    assert!(!make_again(&mut pilot, &git));
+    assert_eq!(text(&pilot), last);
 }

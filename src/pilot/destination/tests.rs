@@ -82,12 +82,28 @@ fn agents_that_would_be_called_the_same_are_told_apart() {
         place("web", (1, 3, 1), Claude),
         place("web", (1, 3, 2), Claude),
         place("", (2, 1, 1), Claude),
+        // Another window has a tab of the same name, and one has two.
+        place("api", (2, 2, 1), Claude),
+        place("web", (3, 1, 1), Codex),
+        place("web", (3, 4, 1), Codex),
     ];
     let labels: Vec<String> = labelled(&places).into_iter().map(|d| d.label).collect();
     assert_eq!(
         labels,
-        ["Claude · api", "Codex · api", "Claude · web · tab 2", "Claude · web · window 1, tab 3, pane 1", "Claude · web · window 1, tab 3, pane 2", "Claude"]
+        [
+            "Claude · api",
+            "Codex · api",
+            "Claude · web · tab 2",
+            "Claude · web · tab 3, pane 1",
+            "Claude · web · tab 3, pane 2",
+            "Claude · window 2",
+            "Claude · window 2 · api",
+            "Codex · window 3 · web · tab 1",
+            "Codex · window 3 · web · tab 4"
+        ]
     );
+    // Also when it is the only one that runs.
+    assert_eq!(labelled(&places[6..7])[0].label, "Claude · window 2 · api");
 }
 
 /// Ended with the test, however that ends.

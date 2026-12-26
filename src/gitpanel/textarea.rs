@@ -37,6 +37,17 @@ pub enum Wrap {
     Ui { room: f32, size: f32 },
 }
 
+impl TextArea {
+    /// It has `text` now, and the caret about where it was.
+    pub fn replace(&mut self, text: &str) {
+        let mut at = self.cursor.min(text.len());
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        (self.text, self.cursor, self.all) = (text.into(), at, false);
+    }
+}
+
 impl From<usize> for Wrap {
     fn from(cols: usize) -> Wrap {
         if cols == 0 { Wrap::Off } else { Wrap::Cols(cols) }

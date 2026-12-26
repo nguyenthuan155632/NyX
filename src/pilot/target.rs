@@ -225,6 +225,29 @@ impl Target {
         self.picked.is_some()
     }
 
+    /// What the person can change of it: its text or, of a part of a page that has
+    /// none to share, such as a field, what it is called.
+    pub(super) fn said(&self) -> Option<&str> {
+        let picked = self.picked.as_ref().map_or(&self.excerpt, |(excerpt, _)| excerpt);
+        match &self.source {
+            Source::Web(anchor) if picked.text.is_empty() && anchor.has_name() => Some(anchor.name()),
+            _ => picked.withheld.is_none().then_some(&self.excerpt.text),
+        }
+    }
+
+    /// The person made `text` of that.
+    pub(super) fn say(&mut self, text: &str) {
+        let picked = self.picked.as_ref().map_or(&self.excerpt, |(excerpt, _)| excerpt);
+        match &mut self.source {
+            Source::Web(anchor) if picked.text.is_empty() && anchor.has_name() => {
+                let (excerpt, name) = self.picked.take().unwrap_or_else(|| (self.excerpt.clone(), self.label.clone()));
+                self.label = anchor.call(text);
+                self.picked = (self.label != name).then_some((excerpt, name));
+            }
+            _ => self.rewrite(text),
+        }
+    }
+
     /// `text` is shared of it from now on. The label goes with what it was
     /// made of: what was taken out is not in it either.
     pub fn rewrite(&mut self, text: &str) {
@@ -283,6 +306,9 @@ impl Target {
     pub fn restore(&mut self) {
         if let Some((excerpt, name)) = self.picked.take() {
             (self.excerpt, self.label) = (excerpt, name);
+        }
+        if let Source::Web(anchor) = &mut self.source {
+            anchor.call_as_picked();
         }
     }
 }

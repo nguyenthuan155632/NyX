@@ -10,7 +10,7 @@ pub(super) mod delivery;
 pub(super) mod found;
 pub(super) mod pages;
 pub(super) mod pointing;
-mod repair;
+pub(super) mod repair;
 pub(super) mod sources;
 pub(super) mod voice;
 
@@ -81,7 +81,7 @@ impl App {
     }
 
     /// Pilot is open and has the keys, with the draft that is there unless that
-    /// is with an agent.
+    /// is with an agent. One that was closed on its way there is it again.
     fn open_pilot(&mut self, wid: WindowId) {
         if self.windows.get(&wid).is_some_and(|w| w.pilot.is_some() && !w.picks()) {
             self.close_pilot(wid);
@@ -104,7 +104,9 @@ impl App {
             win.glass_open = false;
             // The focus, and who else had the keys, stay as they are under
             // it: closing it gives them back.
-            win.pilot.get_or_insert_with(Pilot::new).set_keys(Keys::Held);
+            let apart = &mut win.pilot_apart;
+            win.pilot.get_or_insert_with(|| apart.take().unwrap_or_else(Pilot::new)).set_keys(Keys::Held);
+            repair::make_again(&mut win.pilot, &win.git);
             win.window.request_redraw();
         }
         if opens {
@@ -115,13 +117,18 @@ impl App {
         self.pilot_icon(wid);
     }
 
-    /// The draft goes, and the marks it made.
+    /// The draft goes, and the marks it made. While it is on its way to an agent
+    /// it is only out of sight, until it is known what became of it (see
+    /// `pilot_went`).
     pub(super) fn close_pilot(&mut self, wid: WindowId) {
         self.end_pilot_composition(wid);
         let Some(pilot) = self.windows.get_mut(&wid).and_then(|w| w.pilot.take()) else {
             return;
         };
-        pilot.into_targets().for_each(|target| self.forget_target(wid, &target));
+        match self.windows.get_mut(&wid).filter(|_| pilot.goes()) {
+            Some(win) => win.pilot_apart = Some(pilot),
+            None => pilot.into_targets().for_each(|target| self.forget_target(wid, &target)),
+        }
         // Nobody hears what is being said to it.
         self.sync_voice();
         self.redraw(wid);
@@ -395,11 +402,19 @@ impl App {
         // One that comes after all is not waited for any more.
         let asked = pilot.waits_for(ticket);
         let spare = pilot.arrive(ticket, target);
+        if why.is_some() && asked {
+            pilot.lost();
+        }
+        let counts = pilot.counts();
         spare.iter().for_each(|target| self.forget_target(wid, target));
         if let Some(why) = why.filter(|_| asked) {
             self.say(why.into());
         }
         self.redraw(wid);
+        // Return was pressed before it was there.
+        if counts {
+            self.pilot_next(wid);
+        }
     }
 
     /// The pointer moved, or left: what a click would pick is outlined.

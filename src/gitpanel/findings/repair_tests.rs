@@ -13,7 +13,7 @@ use crate::ui::git::popover::PopRow;
 /// What the panel has the app put in a draft.
 fn asked(out: Outcome) -> (String, String) {
     match out {
-        Outcome::Review(Ask::Repair { what, text }) => (what, text),
+        Outcome::Review(Ask::Repair { what, text, .. }) => (what, text),
         other => panic!("{other:?}"),
     }
 }

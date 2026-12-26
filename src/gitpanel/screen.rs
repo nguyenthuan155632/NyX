@@ -95,6 +95,8 @@ pub struct Ctx<'a> {
     pub here: bool,
     /// What the editors said of the findings' lines they were asked to show.
     pub in_editor: &'a [super::findings::InEditor],
+    /// The terminals that reviews were started in, as far as that is known.
+    pub terminals: &'a [super::findings::Terminal],
 }
 
 /// How far into a page the person was, to come back to it there.
@@ -341,6 +343,12 @@ pub trait Screen {
     /// no editor should have them marked.
     fn lost(&self, _at: &super::findings::At, _ctx: &Ctx) -> bool {
         false
+    }
+
+    /// What asks for a repair of these findings and what they are, as both would
+    /// be made now; `None` when that is not known.
+    fn ask_again(&self, _of: &super::findings::Repairs, _ctx: &Ctx) -> Option<(String, String)> {
+        None
     }
 
     /// The wheel over a body that is not a list (a diff): `points` down.

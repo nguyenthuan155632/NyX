@@ -21,6 +21,8 @@ pub const NONE_H: f32 = 30.0;
 pub const SPLIT_GAP: f32 = 16.0;
 
 const PAD: f32 = 10.0;
+/// How much of its line the terminal of a review gets at most.
+const FROM_MOST: f32 = 0.45;
 /// Widest a reviewer's name gets on a row.
 const AGENT_W: f32 = 118.0;
 /// Most reviewers of one finding whose letters show, and from one to the
@@ -52,7 +54,7 @@ impl Line {
 }
 
 /// A review: its title and whether more is to come; under them what is
-/// compared and how many findings there are.
+/// compared, how many findings there are and where it comes from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Head {
     pub title: String,
@@ -60,6 +62,9 @@ pub struct Head {
     pub sub: String,
     /// Shown under the pointer.
     pub button: Option<HeadButton>,
+    /// The terminal it was started in, and the code of a click that goes there
+    /// (`Hit::GitItem`), unless it is closed.
+    pub from: Option<(String, Option<u32>)>,
 }
 
 /// The button of a review's title, which no key selects: a click on it is a
@@ -145,7 +150,18 @@ fn head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, h: &Head, hover: bool) {
         }
     }
     text_cut(ui, out, r.x, cy1, &h.title, (Font::UiBold, 14.0 * s, TEXT), end - r.x);
-    text_cut(ui, out, r.x, cy2, &h.sub, (Font::Ui, 12.0 * s, DIM_RAISED), r.w);
+    let mut room = r.w;
+    if let Some((from, code)) = &h.from {
+        let size = 12.0 * s;
+        let w = ui.width(from, Font::Ui, size).min(r.w * FROM_MOST);
+        let at = Rect::new(r.x + r.w - w, cy2 - 9.0 * s, w, 18.0 * s);
+        let hit = code.map(Hit::GitItem);
+        let color = if hit.is_some_and(|hit| ui.hover == hit) { TEXT } else if hit.is_some() { TEXT_2 } else { DIM_RAISED };
+        text_cut(ui, out, at.x, cy2, from, (Font::Ui, size, color), w + 1.0);
+        ui.hits.extend(hit.map(|hit| (at, hit)));
+        room -= w + 12.0 * s;
+    }
+    text_cut(ui, out, r.x, cy2, &h.sub, (Font::Ui, 12.0 * s, DIM_RAISED), room);
 }
 
 fn finding(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, selected: bool, hover: bool) -> Option<(Rect, u8)> {
@@ -311,7 +327,7 @@ mod tests {
     #[test]
     fn a_head_has_its_button_under_the_pointer() {
         let button = HeadButton { button: ButtonView { label: "Dismiss".into(), keys: Some("x".into()), ..ButtonView::default() }, code: 9 };
-        let h = Head { title: "Checkout, before the release of the new prices".into(), sub: "feat against main".into(), state: ("open".into(), Tone::Mint), button: Some(button) };
+        let h = Head { title: "Checkout, before the release of the new prices".into(), sub: "feat against main".into(), state: ("open".into(), Tone::Mint), button: Some(button), from: None };
         for w in [260.0, 420.0, 900.0] {
             let r = Rect::new(10.0, 0.0, w * 2.0, HEAD_H * 2.0);
             for (row, over) in [(false, Hit::None), (true, Hit::None), (false, Hit::GitItem(9))] {
@@ -322,6 +338,27 @@ mod tests {
                 assert_eq!(ui.hits.iter().filter(|(_, h)| *h == Hit::GitItem(9)).count(), shows as usize, "{w}");
                 let texts = texts(&mut ui, &out, r);
                 assert_eq!(texts.iter().any(|t| t.3 == "Dismiss"), shows, "{w}");
+            }
+        }
+    }
+
+    /// The terminal of a review has a side of the line under its title, also when
+    /// both are long, and a click only while it is there.
+    #[test]
+    fn a_head_says_where_it_is_from() {
+        let sub = "feat against main, with all that is in the work tree · 12 of 40 findings · 3 left";
+        for (from, code) in [("in repo", Some(5)), ("in a tab that was given a very long name by the person", Some(5)), ("its terminal is closed", None)] {
+            let h = Head { title: "Checkout".into(), sub: sub.into(), state: ("open".into(), Tone::Mint), button: None, from: Some((from.into(), code)) };
+            for w in [260.0, 420.0, 900.0] {
+                let r = Rect::new(10.0, 0.0, w * 2.0, HEAD_H * 2.0);
+                let mut m = Fake;
+                let (mut ui, mut out) = (ui(&mut m, Hit::None), Vec::new());
+                head(&mut ui, &mut out, r, &h, false);
+                let texts = texts(&mut ui, &out, r);
+                let at = texts.iter().find(|t| from.starts_with(t.3.trim_end_matches('…'))).unwrap_or_else(|| panic!("{texts:?}"));
+                let hit: Vec<Rect> = ui.hits.iter().filter(|(_, h)| *h == Hit::GitItem(5)).map(|(r, _)| *r).collect();
+                assert_eq!(hit.len(), code.is_some() as usize);
+                assert!(hit.iter().all(|h| h.x <= at.1 && at.2 <= h.x + h.w + 2.0), "{hit:?} {at:?}");
             }
         }
     }

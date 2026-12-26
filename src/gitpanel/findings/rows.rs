@@ -70,6 +70,20 @@ pub(super) fn code(id: &ReviewId) -> u32 {
     (digest ^ (digest >> 32)) as u32
 }
 
+/// The code of a click on its terminal.
+pub(super) fn terminal_code(id: &ReviewId) -> u32 {
+    !code(id)
+}
+
+/// Where a review comes from, for the title of its card.
+fn from(id: &ReviewId, ctx: &Ctx) -> Option<(String, Option<u32>)> {
+    let terminal = ctx.terminals.iter().find(|t| t.review == *id)?;
+    Some(match &terminal.tab {
+        Some(tab) => (format!("in {tab}"), Some(terminal_code(id))),
+        None => ("its terminal is closed".into(), None),
+    })
+}
+
 /// How bad it is, as an icon, a tone and a word.
 pub(super) fn severity(s: Severity) -> (Icon, Tone, &'static str) {
     match s {
@@ -355,7 +369,7 @@ impl Findings {
                     State::Finished => ("finished".to_string(), Tone::Dim),
                 };
                 let button = HeadButton { button: button("Remove review", ButtonKind::Ghost, ""), code: code(&review.id) };
-                (Line::Head(Head { title: review.title.clone(), state, sub: sub(review, shown), button: Some(button) }), CardPart::Top)
+                (Line::Head(Head { title: review.title.clone(), state, sub: sub(review, shown), button: Some(button), from: from(&review.id, ctx) }), CardPart::Top)
             }
             Row::None(r) => {
                 let t = if reviews[r].state == State::Open { "No finding yet: each shows here as it comes." } else { "Nothing was found." };

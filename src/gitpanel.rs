@@ -211,6 +211,8 @@ struct Env {
     here: bool,
     /// What the editors said of findings (`spots`).
     in_editor: Vec<findings::InEditor>,
+    /// Where the reviews were started (`spots`).
+    terminals: Vec<findings::Terminal>,
 }
 
 /// The `Ctx` of a screen call, from the panel's parts.
@@ -233,6 +235,7 @@ fn ctx<'a>(env: &'a Env, filter: &'a str, narrow: bool, list: &ListState, size: 
         reviews: &env.reviews,
         here: env.here,
         in_editor: &env.in_editor,
+        terminals: &env.terminals,
     }
 }
 
@@ -399,7 +402,7 @@ impl Panel {
             dialog: None,
             dialog_section: Section::Overview,
             repeating: false,
-            env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default(), shift: false, wheel: None, reviews: Vec::new(), here: false, in_editor: Vec::new() },
+            env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default(), shift: false, wheel: None, reviews: Vec::new(), here: false, in_editor: Vec::new(), terminals: Vec::new() },
             reviews: nyx_review::Reviews::default(),
             near: arrivals::Near::default(),
             hub,
@@ -697,6 +700,17 @@ impl Watched {
     pub fn show_in_editor(&mut self, all: &[findings::InEditor]) {
         let any = self.panel.show_in_editor(all);
         self.touch_if(any);
+    }
+
+    /// `Panel::show_terminals`: a change when it is anything else.
+    pub fn show_terminals(&mut self, all: Vec<findings::Terminal>) {
+        let any = self.panel.show_terminals(all);
+        self.touch_if(any);
+    }
+
+    /// `Panel::ask_again`, which changes nothing shown.
+    pub fn ask_again(&self, of: &findings::Repairs) -> Option<(String, String)> {
+        self.panel.ask_again(of)
     }
 
     /// `Panel::poll`: a change when answers came.
