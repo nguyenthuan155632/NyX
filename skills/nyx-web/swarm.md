@@ -113,6 +113,35 @@ form sent: look on the site, with `read` in another session or as its records sh
 only then decide. Say so to the new helper.
 
 **6. Close**: `nyx web swarm close RUN`, once you have the results. They can still be read then.
+A closed run takes no retry: when what failed is to be repaired and tried again, do that first.
+
+## What failed, taken to a review
+
+When the person wants to go through the failures, or have them repaired, show them in the Git
+panel. Do this in the repository of what was tested:
+
+1. `nyx web swarm results RUN --out results.json`, outside of the repository, then
+   `nyx review import --from swarm results.json`. It prints a review such as `r_1`, with a finding
+   `TASK.ASSERTION` for each assertion that failed. What was blocked, stopped or too slow is no
+   finding: tell the person about it apart, and do not call it a mistake of the product.
+2. Read the code. When you know which lines it may come from, say so, and why:
+   `nyx review locate r_1 checkout.single-order src/checkout.ts:41-45 --cause "TEXT"`. That is a
+   guess until a repair was seen to hold: speak of it as one.
+3. **Repair only when the person asks for it.** `nyx review request r_1` prints what to do. Change
+   only that. `nyx review changes r_1 checkout.single-order` shows what you changed beside it.
+4. Start the server with the new build, under a new name for it. Then look at `interrupted` in the
+   results, as in step 5 above: an order that may be placed is looked up before it is
+   placed again. Give the scenario the data it had at first.
+5. `nyx web swarm retry RUN --task checkout --build shop-2`, and a new helper for the new
+   handle, with the same text as before. Where a page says which build it is, have the helper send
+   `nyx web --session HANDLE report build "shop-2"` with what the page says, not with what
+   you told it.
+6. `nyx web swarm results RUN --json`, import again as in 1, then
+   `nyx review verify r_1 checkout.single-order --build shop-2`. Exit status 4 says why it is
+   not checked: do not say that it is repaired then, and do not use `--result passed` instead.
+   When it says `failed`, the repair does not hold.
+7. `nyx review report r_1` has what to tell the person: scenarios, attempts, what is repaired and
+   what still needs somebody.
 
 ## Claude Code
 

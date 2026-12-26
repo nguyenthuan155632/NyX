@@ -1,10 +1,11 @@
 """A small shop to test browser helpers with, served to this machine only.
 
-    python3 tools/swarmshop/server.py [PORT] [--log FILE]
+    python3 tools/swarmshop/server.py [PORT] [--log FILE] [--build NAME]
 
 It prints its address. The first part of a path is a namespace, `/checkout/cart`,
 with accounts, carts and orders of its own, so that helpers do not get in each
-other's way; `/NAMESPACE/reset?seed=47` makes it new. README.md has the rest.
+other's way; `/NAMESPACE/reset?seed=47` makes it new. With --build every page and
+`/NAMESPACE/api/build` say which build is served. README.md has the rest.
 """
 import hashlib
 import html
@@ -106,7 +107,7 @@ $('place').onclick = async () => {
 
 class Shop(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    spaces, lock, log, keys = {}, threading.Lock(), None, 0
+    spaces, lock, log, keys, build = {}, threading.Lock(), None, 0, None
 
     def do_POST(self):
         self.answer(self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode())
@@ -154,6 +155,8 @@ class Shop(BaseHTTPRequestHandler):
                 return (200, {"error": "Wrong user or access code"}, []) if page == "api/login" else (303, "", [("Location", base + "login?form=1")])
             cookie = [("Set-Cookie", f"shop={space.sign_in(who)}; Path=/; HttpOnly; SameSite=Lax")]
             return (200, {"user": who}, cookie) if page == "api/login" else (303, "", cookie + [("Location", base + "account")])
+        if page == "api/build":
+            return 200, {"build": self.build}, []
         if page == "api/me":
             return 200, {"user": user}, []
         if page == "api/search":
@@ -190,8 +193,9 @@ class Shop(BaseHTTPRequestHandler):
         base = f"/{space.name}/"
         links = "".join(f"<a href={base}{page}>{name}</a>" for page, name in [("", "Shop"), ("cart", "Cart"), ("orders", "Orders"), ("login", "Log in")])
         who = f"Signed in as {user}" if user else "Signed out"
+        build = f"<small id=build>build {html.escape(self.build)}</small>" if self.build else ""
         script = f"<script>const BASE = '{base}';\n{SCRIPT}</script>"
-        return 200, f"<!doctype html><html lang=en><title>{title}</title>{STYLE}{script}<body class='{kind}'><header>{links}<span id=who>{who}</span><small id=size></small></header>{body}", []
+        return 200, f"<!doctype html><html lang=en><title>{title}</title>{STYLE}{script}<body class='{kind}'><header>{links}<span id=who>{who}</span><small id=size></small>{build}</header>{body}", []
 
     def cookie(self):
         kept = dict(part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";") if "=" in part)
@@ -228,6 +232,10 @@ def main(words):
     if "--log" in words:
         at = words.index("--log")
         Shop.log = open(words[at + 1], "a", encoding="utf-8")
+        del words[at : at + 2]
+    if "--build" in words:
+        at = words.index("--build")
+        Shop.build = words[at + 1]
         del words[at : at + 2]
     server = Server(("127.0.0.1", int(words[0]) if words else 0), Shop)
     print(f"http://127.0.0.1:{server.server_address[1]}", flush=True)

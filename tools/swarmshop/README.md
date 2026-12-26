@@ -1,12 +1,14 @@
 # swarmshop
 
 A small shop to test browser helpers with: `scripts/swarm-check.sh`,
-`scripts/swarm-agents.sh`, `scripts/swarm-bench.sh` and the examples of the skill use it.
+`scripts/swarm-agents.sh`, `scripts/swarm-bench.sh`, `scripts/swarm-review-demo.sh`
+and the examples of the skill use it.
 It needs Python 3 and nothing else, and answers this machine only.
 
 ```sh
 python3 tools/swarmshop/server.py                 # prints its address
 python3 tools/swarmshop/server.py 8791 --log hits # on that port, each request a line of JSON in hits
+python3 tools/swarmshop/server.py --build shop-1  # every page says build shop-1
 ```
 
 The first part of a path is a namespace, such as `/checkout/cart`. Each has
@@ -38,4 +40,4 @@ all namespaces. Each page says that and how large it is, in its own px.
 | `/NAMESPACE/orders` | `order_count = N` |
 
 `/NAMESPACE/api/me`, `api/orders` and `api/search?q=TEXT` answer the same in
-JSON.
+JSON, and `api/build` says which build is served: the one of `--build`, or null.

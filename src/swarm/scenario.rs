@@ -62,6 +62,9 @@ pub struct Scenario {
     pub asserts: Vec<(String, String)>,
     /// How long it may take once it has a slot.
     pub time: Option<Duration>,
+    /// What is tested, when that is not what the run began with: a task is
+    /// tried again on what was built since.
+    pub build: Option<String>,
 }
 
 impl Scenario {

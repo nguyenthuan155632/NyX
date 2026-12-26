@@ -184,9 +184,19 @@ impl Swarm {
             "nyx web --session HANDLE report evidence --text \"what shows it\", or --shot for a picture of the page",
             "nyx web --session HANDLE report finish, at the end; or with --blocked \"why\" when you cannot go on",
         ];
+        let build = self.build_of(session);
+        let asks = build.map(|_| "nyx web --session HANDLE report build \"what it says\", when the server says which build it serves: take it from there, not from this brief");
+        let how: Vec<&str> = how.into_iter().chain(asks).collect();
         json["how"] = json!(how);
         let how: String = how.iter().map(|line| format!("\nhow  {line}")).collect();
+        let how = format!("{}{how}", build.map(|b| format!("\nbuild  {b}")).unwrap_or_default());
         Reply { text: format!("ok  {member} of {}, attempt {}: {state}{waits}{}{how}", member.run, member.attempt, self.task_lines(it)), json }
+    }
+
+    /// The build that `session` is to find at the server.
+    fn build_of(&self, session: SessionId) -> Option<&str> {
+        let (_, run, task, at) = self.find(session)?;
+        task.attempts[at].scenario.build.as_deref().or(run.plan.build.as_deref())
     }
 
     /// What a task is to do, a line each.
@@ -233,6 +243,7 @@ impl Swarm {
             "data": data,
             "assertions": scenario.asserts.iter().map(|(id, text)| json!({ "id": id, "text": text })).collect::<Vec<_>>(),
             "deadline": self.time_of(session.id).as_secs(),
+            "build": self.build_of(session.id),
         })
     }
 

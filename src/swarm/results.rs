@@ -64,6 +64,9 @@ fn attempt_json(id: RunId, run: &Run, task: &Task, attempt: usize, session: &Ses
     json!({
         "version": VERSION,
         "run": id.to_string(),
+        // The number begins again with each NyX; this does not.
+        "run_id": run.known,
+        "run_began_ms": run.began_at,
         "task": task.name,
         "attempt": attempt,
         "worker": worker(session),
@@ -74,8 +77,11 @@ fn attempt_json(id: RunId, run: &Run, task: &Task, attempt: usize, session: &Ses
         "suite": run.plan.suite,
         "seed": run.plan.seed,
         "viewport": telling.and_then(|a| a.viewport).or(record.viewport),
+        // What the page was to be; the one above is what it was.
+        "asked_viewport": setup.viewport,
         "assertion_id": telling.map(|a| &a.id),
-        "build": run.plan.build,
+        "build": scenario.build.as_ref().or(run.plan.build.as_ref()),
+        "served": record.served(),
         "elapsed_ms": ms(from.unwrap_or(until), until),
         "steps": record.steps,
         "expected": telling.map(|a| &a.expected),

@@ -3,7 +3,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
-use nyx_review::{ReviewId, Standing, Status, Token};
+use nyx_review::{Location, ReviewId, Standing, Status, Token};
 
 /// Where a document is read from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +33,12 @@ pub enum Command {
     List { review: ReviewId, json: bool },
     Status { review: ReviewId, finding: String, token: Option<Token>, standing: Standing },
     Verify { review: ReviewId, finding: String, token: Option<Token>, passed: bool, note: Option<String> },
+    /// Whether the attempts of the review show that it is gone on `build`.
+    Prove { review: ReviewId, finding: String, token: Option<Token>, build: String },
+    /// Where in the code it may come from, and why somebody thinks so.
+    Locate { review: ReviewId, finding: String, token: Option<Token>, at: Location, cause: Option<String> },
+    Changes { review: ReviewId, finding: String, token: Option<Token>, json: bool },
+    Report { review: ReviewId, baseline: Option<Input>, json: bool },
     /// Without findings: all there is something to do about.
     Request { review: ReviewId, findings: Vec<String>, token: Option<Token> },
     Finish { review: ReviewId },
@@ -40,6 +46,8 @@ pub enum Command {
     /// Without a file: to standard output.
     Export { review: ReviewId, to: Option<PathBuf> },
     Import { from: Input },
+    /// The results of a run of browser tests.
+    ImportRun { from: Input, to: Option<ReviewId>, title: Option<String> },
 }
 
 const START: &str = "usage: nyx review start [--base REF | --staged | --commit REV | --pr NUMBER] [--title TEXT] [--agent NAME] [--json]";
@@ -47,12 +55,15 @@ const CONTRIBUTOR: &str = "usage: nyx review contributor REVIEW --name NAME [--r
 const ADD: &str = "usage: nyx review add REVIEW [--as TOKEN] --json -|FILE";
 const LIST: &str = "usage: nyx review list REVIEW [--json]";
 const STATUS: &str = "usage: nyx review status REVIEW FINDING open|assigned|resolved [--to NAME] [--note TEXT] [--as TOKEN]";
-const VERIFY: &str = "usage: nyx review verify REVIEW FINDING --result passed|failed [--note TEXT] [--as TOKEN]";
+const VERIFY: &str = "usage: nyx review verify REVIEW FINDING --result passed|failed [--note TEXT] [--as TOKEN]\n       nyx review verify REVIEW FINDING --build BUILD [--as TOKEN]";
+const LOCATE: &str = "usage: nyx review locate REVIEW FINDING PATH:LINE[-LINE] [--cause TEXT] [--as TOKEN]";
+const CHANGES: &str = "usage: nyx review changes REVIEW FINDING [--as TOKEN] [--json]";
+const REPORT: &str = "usage: nyx review report REVIEW [--baseline FILE] [--json]";
 const REQUEST: &str = "usage: nyx review request REVIEW [FINDING...] [--as TOKEN]";
 const FINISH: &str = "usage: nyx review finish REVIEW";
 const DISMISS: &str = "usage: nyx review dismiss REVIEW";
 const EXPORT: &str = "usage: nyx review export REVIEW [FILE]";
-const IMPORT: &str = "usage: nyx review import FILE|-";
+const IMPORT: &str = "usage: nyx review import FILE|-\n       nyx review import --from swarm [--to REVIEW] [--title TEXT] FILE|-";
 
 /// Parse `args`, the words after `review`.
 pub fn parse(args: &[&OsString]) -> Result<Command, String> {
@@ -89,7 +100,15 @@ pub fn parse(args: &[&OsString]) -> Result<Command, String> {
             Ok(Command::Status { review: id(review)?, finding: text(finding)?, token, standing })
         }
         Some("verify") => {
-            let mut w = Words::new(rest, &["--result", "--note", "--as"], &[], VERIFY)?;
+            let mut w = Words::new(rest, &["--result", "--note", "--as", "--build"], &[], VERIFY)?;
+            if let Some(build) = w.text("--build")? {
+                if w.has("--result") || w.has("--note") {
+                    return Err(format!("with --build it is the attempts that say what came of it, so there is no --result and no --note\n{VERIFY}"));
+                }
+                let token = w.token()?;
+                let [review, finding] = w.plain()?;
+                return Ok(Command::Prove { review: id(review)?, finding: text(finding)?, token, build });
+            }
             let (result, note, token) = (w.needed("--result")?, w.text("--note")?, w.token()?);
             let passed = match result.as_str() {
                 "passed" => true,
@@ -98,6 +117,24 @@ pub fn parse(args: &[&OsString]) -> Result<Command, String> {
             };
             let [review, finding] = w.plain()?;
             Ok(Command::Verify { review: id(review)?, finding: text(finding)?, token, passed, note })
+        }
+        Some("locate") => {
+            let mut w = Words::new(rest, &["--cause", "--as"], &[], LOCATE)?;
+            let (cause, token) = (w.text("--cause")?, w.token()?);
+            let [review, finding, at] = w.plain()?;
+            Ok(Command::Locate { review: id(review)?, finding: text(finding)?, token, at: place(&text(at)?)?, cause })
+        }
+        Some("changes") => {
+            let mut w = Words::new(rest, &["--as"], &["--json"], CHANGES)?;
+            let (token, json) = (w.token()?, w.flag("--json"));
+            let [review, finding] = w.plain()?;
+            Ok(Command::Changes { review: id(review)?, finding: text(finding)?, token, json })
+        }
+        Some("report") => {
+            let mut w = Words::new(rest, &["--baseline"], &["--json"], REPORT)?;
+            let (baseline, json) = (w.value("--baseline").map(input).transpose()?, w.flag("--json"));
+            let [review] = w.plain()?;
+            Ok(Command::Report { review: id(review)?, baseline, json })
         }
         Some("request") => {
             let mut w = Words::new(rest, &["--as"], &[], REQUEST)?;
@@ -125,8 +162,31 @@ pub fn parse(args: &[&OsString]) -> Result<Command, String> {
             Ok(Command::Export { review: id(review)?, to: to.and_then(|to| if let Input::File(file) = to { Some(file) } else { None }) })
         }
         Some("import") => {
-            let [from] = Words::new(rest, &[], &[], IMPORT)?.plain()?;
-            Ok(Command::Import { from: input(from)? })
+            let mut w = Words::new(rest, &["--from", "--to", "--title", "--json"], &[], IMPORT)?;
+            let Some(source) = w.text("--from")? else {
+                if ["--to", "--title", "--json"].iter().any(|option| w.has(option)) {
+                    return Err(format!("--to, --title and --json go with --from swarm\n{IMPORT}"));
+                }
+                let [from] = w.plain()?;
+                return Ok(Command::Import { from: input(from)? });
+            };
+            if source != "swarm" {
+                return Err(format!("--from takes swarm, not {source:?}\n{IMPORT}"));
+            }
+            let to = w.text("--to")?.map(|r| ReviewId::parse(&r)).transpose()?;
+            let title = w.text("--title")?;
+            // `add` has its document after --json, so that is taken here too.
+            let from = match w.value("--json") {
+                Some(from) => {
+                    let [] = w.plain()?;
+                    input(from)?
+                }
+                None => {
+                    let [from] = w.plain()?;
+                    input(from)?
+                }
+            };
+            Ok(Command::ImportRun { from, to, title })
         }
         _ => Err(format!("there is no command {:?} of nyx review; nyx review help lists them", verb.to_string_lossy())),
     }
@@ -198,6 +258,10 @@ impl<'a> Words<'a> {
         Some(self.options.remove(at).1)
     }
 
+    fn has(&self, name: &str) -> bool {
+        self.options.iter().any(|(n, _)| *n == name)
+    }
+
     fn text(&mut self, name: &str) -> Result<Option<String>, String> {
         self.value(name).map(|v| text(&v)).transpose()
     }
@@ -243,6 +307,17 @@ fn pull(word: &str) -> Result<u32, String> {
     number.filter(|&n| n > 0).ok_or_else(|| format!("{word:?} is not the number of a pull request"))
 }
 
+/// `src/shop.ts:41-45`, or `:41` for one line.
+fn place(word: &str) -> Result<Location, String> {
+    let line = |n: &str| Some(n).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse::<u32>().ok()).filter(|&n| n > 0);
+    let read = || {
+        let (path, lines) = word.rsplit_once(':').filter(|(path, _)| !path.is_empty())?;
+        let (start, end) = lines.split_once('-').unwrap_or((lines, lines));
+        Some(Location::File { path: path.into(), start: line(start)?, end: line(end)? })
+    };
+    read().ok_or_else(|| format!("{word:?} is no place in the code; one looks like src/shop.ts:41-45"))
+}
+
 fn id(word: &OsStr) -> Result<ReviewId, String> {
     ReviewId::parse(&word.to_string_lossy())
 }
@@ -268,7 +343,9 @@ mod tests {
 
     #[test]
     fn every_command_is_read() {
-        let review = ReviewId::parse("r_42").unwrap();
+        let r = || ReviewId::parse("r_42").unwrap();
+        let at = |path: &str, start, end| Location::File { path: path.into(), start, end };
+        let review = r();
         let start = |what: Compare, title: Option<&str>, agent: Option<&str>, json| Command::Start { what, title: title.map(Into::into), agent: agent.map(Into::into), json };
         let stands = |status, to: Option<&str>, note: Option<&str>| Standing { status, to: to.map(Into::into), by: None, note: note.map(Into::into) };
         for (words, want) in [
@@ -303,6 +380,15 @@ mod tests {
             ("export r_42 out.json", Command::Export { review, to: Some("out.json".into()) }),
             ("import -", Command::Import { from: Input::Stdin }),
             ("import out.json", Command::Import { from: Input::File("out.json".into()) }),
+            ("import --from swarm -", Command::ImportRun { from: Input::Stdin, to: None, title: None }),
+            ("import --from=swarm --json - --title Shop", Command::ImportRun { from: Input::Stdin, to: None, title: Some("Shop".into()) }),
+            ("import run.json --from swarm --to r_42", Command::ImportRun { from: Input::File("run.json".into()), to: Some(r()), title: None }),
+            ("verify r_42 a.b --build shop-2", Command::Prove { review: r(), finding: "a.b".into(), token: None, build: "shop-2".into() }),
+            ("locate r_42 a.b src/a:b.ts:41-45 --cause twice", Command::Locate { review: r(), finding: "a.b".into(), token: None, at: at("src/a:b.ts", 41, 45), cause: Some("twice".into()) }),
+            ("locate r_42 a.b shop.py:7 --as c_1", Command::Locate { review: r(), finding: "a.b".into(), token: Some(Token::given("c_1")), at: at("shop.py", 7, 7), cause: None }),
+            ("changes r_42 a.b --json", Command::Changes { review: r(), finding: "a.b".into(), token: None, json: true }),
+            ("report r_42", Command::Report { review: r(), baseline: None, json: false }),
+            ("report r_42 --baseline one.json --json", Command::Report { review: r(), baseline: Some(Input::File("one.json".into())), json: true }),
         ] {
             assert_eq!(p(words), Ok(want), "{words}");
         }
@@ -339,6 +425,18 @@ mod tests {
             ("list", "usage: nyx review list"),
             ("finish r_", "is not a review"),
             ("import", "usage: nyx review import"),
+            ("import --json a.json", "--to, --title and --json go with --from swarm"),
+            ("import --from swarm", "usage: nyx review import"),
+            ("import --from ci a.json", "--from takes swarm, not \"ci\""),
+            ("import --from swarm --to 1 a.json", "\"1\" is not a review"),
+            ("verify r_42 a --build b --result passed", "with --build it is the attempts that say"),
+            ("verify r_42 a --build", "--build needs a value"),
+            ("locate r_42 a", "usage: nyx review locate"),
+            ("locate r_42 a shop.py", "\"shop.py\" is no place in the code"),
+            ("locate r_42 a shop.py:0", "is no place in the code"),
+            ("locate r_42 a shop.py:4-x", "is no place in the code"),
+            ("changes r_42", "usage: nyx review changes"),
+            ("report", "usage: nyx review report"),
         ] {
             let err = p(words).unwrap_err();
             assert!(err.contains(want), "{words}: {err}");

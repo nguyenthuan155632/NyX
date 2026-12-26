@@ -20,6 +20,8 @@
 
 pub mod alike;
 pub mod anchor;
+pub mod attempt;
+pub mod changes;
 pub mod document;
 mod finding;
 pub mod filter;
@@ -28,7 +30,9 @@ pub mod limits;
 mod lines;
 mod moved;
 pub mod origin;
+pub mod proof;
 pub mod repair;
+pub mod report;
 mod review;
 mod reviewer;
 mod service;
@@ -36,9 +40,11 @@ mod sides;
 pub mod source;
 pub mod standing;
 mod store;
+pub mod swarm;
 pub mod wire;
 
 pub use alike::Groups;
+pub use attempt::{Attempt, AttemptId, Outcome};
 pub use anchor::{Anchor, Binding, DiffPlace, Place, Resolution};
 pub use finding::{Category, Confidence, Finding, Location, Severity, Side, VERSION};
 pub use item::{Item, Moved};

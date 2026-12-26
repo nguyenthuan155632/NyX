@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use super::command::Words;
 use super::handle::{MAX_NAME, valid_name};
 use super::record::{Drove, Kept, Outcome, Size, Took};
-use super::{Member, Refused, Reply, Session, SessionId, State, Swarm};
+use super::{Member, Refused, Reply, Session, SessionId, State, Swarm, scenario};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Report {
@@ -14,6 +14,8 @@ pub enum Report {
     /// `holds`: what it says itself. It has to where the two differ.
     Assert { id: String, expected: String, actual: String, holds: Option<bool> },
     Text(String),
+    /// What the server it tests says that it serves.
+    Build(String),
     /// A picture of the page.
     Shot,
     Finish { blocked: Option<String> },
@@ -31,7 +33,7 @@ pub fn parse(args: &[String]) -> Option<Result<(Report, bool), String>> {
             Some(words.flag("--json").and_then(|json| words.end().map(|()| (Report::Brief, json))))
         }
         "report" => {
-            let verbs = ["step", "assert", "evidence", "finish"];
+            let verbs = ["step", "assert", "evidence", "build", "finish"];
             let Some((verb, rest)) = rest.split_first().filter(|(verb, _)| verbs.contains(&verb.as_str())) else {
                 return Some(Err(format!("report takes one of {}", verbs.join(", "))));
             };
@@ -67,6 +69,7 @@ fn report(verb: &str, rest: &[String]) -> Result<(Report, bool), String> {
             (None, true) => Report::Shot,
             _ => return Err("report evidence takes --text TEXT, or --shot for a picture of the page".into()),
         },
+        "build" => Report::Build(scenario::label("the build", words.text("what the server says it serves")?)?),
         _ => Report::Finish { blocked: words.option("--blocked")? },
     };
     words.end()?;
@@ -98,6 +101,7 @@ impl Swarm {
         let took = match report {
             Report::Step(text) => record.step(text, scenario, kept)?,
             Report::Text(text) => record.text(text, scenario, kept)?,
+            Report::Build(build) => record.build(build, scenario, kept)?,
             Report::Assert { id, expected, actual, holds } => record.assertion(id, (expected, actual), *holds, viewport, scenario, kept)?,
             Report::Shot | Report::Finish { .. } | Report::Brief => return Err("this is no report that is only noted".into()),
         };
@@ -188,7 +192,7 @@ mod tests {
     #[test]
     fn what_is_wrong_with_a_report_is_said() {
         for (words, why) in [
-            (&["report"][..], "report takes one of step, assert, evidence, finish"),
+            (&["report"][..], "report takes one of step, assert, evidence, build, finish"),
             (&["report", "passed"], "report takes one of"),
             (&["report", "step"], "report step needs what was done"),
             (&["report", "step", "Add", "item"], "report step has a word too many"),

@@ -76,6 +76,56 @@ fn results_are_there_after_the_run_is_closed_and_say_what_became_of_the_rest() {
     assert!(swarm.live(waits).is_err());
 }
 
+/// A commit is not what a server serves: the run says what is to be tested, and
+/// the server what it has.
+#[test]
+fn each_attempt_has_the_build_it_was_for_and_the_one_the_server_said() {
+    let mut swarm = Bench::new();
+    let (run, _) = swarm.starts(Plan { build: Some("shop-1".into()), ..Plan::default() });
+    let (first, _) = swarm.adds(run, "checkout");
+    let said = |build: &str| Report::Build(build.into());
+    assert!(both(&swarm.takes(first, &said("shop-1"), None).unwrap()).0.starts_with("ok  noted"));
+    assert!(both(&swarm.takes(first, &said(" shop-1 "), None).unwrap()).0.starts_with("unchanged"));
+    let (brief, json) = both(&swarm.brief(first));
+    assert!(brief.contains("\nbuild  shop-1\nhow  ") && brief.contains("report build"), "{brief}");
+    assert_eq!(json["build"].as_str(), Some("shop-1"));
+    swarm.ends(first, Outcome::Failed);
+
+    let (setup, scenario) = swarm.again(run, "checkout").unwrap();
+    let setup = Setup { viewport: Some((390, 844)), ..setup };
+    let second = swarm.make(run, "checkout", (setup, Scenario { build: Some("shop-2".into()), ..scenario }), Ok(())).unwrap().0.session;
+    for build in ["shop-1", "shop-2"] {
+        swarm.takes(second, &said(build), None).unwrap();
+    }
+    swarm.ends(second, Outcome::Failed);
+    // The third is for what the second was for.
+    let again = swarm.again(run, "checkout").unwrap();
+    swarm.make(run, "checkout", again, Ok(())).unwrap();
+    let (_, json) = both(&swarm.results(run, swarm.now));
+    let builds: Vec<_> = json.as_array().unwrap().iter().map(|a| (a["build"].as_str().unwrap(), a["served"].as_str())).collect();
+    assert_eq!(builds, [("shop-1", Some("shop-1")), ("shop-2", Some("shop-1, then shop-2")), ("shop-2", None)]);
+    assert_eq!((&json[0]["asked_viewport"], &json[1]["asked_viewport"]), (&serde_json::Value::Null, &serde_json::json!([390, 844])));
+}
+
+/// `run_1` is there again in the next NyX.
+#[test]
+fn a_run_is_known_by_more_than_its_number_and_not_by_its_handle() {
+    let (mut one, mut other) = (Bench::new(), Bench::new());
+    let known = |swarm: &mut Bench| {
+        let (run, handle) = swarm.starts(Plan::default());
+        swarm.adds(run, "login");
+        let (_, json) = both(&swarm.results(run, swarm.now));
+        assert_eq!(json[0]["run"].as_str(), Some("run_1"));
+        assert!(json[0]["run_began_ms"].as_u64().unwrap() > 1_700_000_000_000);
+        let known = json[0]["run_id"].as_str().unwrap().to_string();
+        let mark = known.strip_prefix("run_1.").unwrap();
+        assert!(mark.len() == 12 && !handle.contains(mark), "{known}");
+        assert_eq!(swarm.run(&known, TERMINAL), Err(Refused::NoRunHandle));
+        known
+    };
+    assert_ne!(known(&mut one), known(&mut other));
+}
+
 #[test]
 fn no_result_has_a_secret_or_a_handle() {
     let mut swarm = Bench::new();
@@ -130,6 +180,7 @@ fn a_brief_says_all_of_one_task_and_nothing_of_the_others() {
         data: words(&[("user", "ada")]),
         asserts: words(&[("single-order", "One order exists"), ("total", "")]),
         time: Some(Duration::from_secs(90)),
+        build: None,
     };
     let setup = Setup { viewport: Some((390, 844)), ..WEBKIT };
     let (member, handle) = swarm.make(run, "checkout", (setup, scenario), Ok(())).unwrap();

@@ -16,7 +16,8 @@ pub enum Command {
     CloseSession { session: String },
     Status { run: String },
     CancelTask { run: String, task: String },
-    Retry { run: String, task: String },
+    /// `build`: what is tested by now, when it was built anew.
+    Retry { run: String, task: String, build: Option<String> },
     Results { run: String },
     /// No task of it begins until it is resumed.
     Pause { run: String, pause: bool },
@@ -92,6 +93,7 @@ fn order(group: &str, verb: &str, rest: &[String]) -> Result<Order, String> {
                 data: scenario::data(words.options("--data")?)?,
                 asserts: scenario::asserts(words.options("--assert")?)?,
                 time: words.option("--deadline")?.map(|n| scenario::time(&n)).transpose()?,
+                build: None,
             };
             Command::Create { run, name, engine, storage, viewport, scenario }
         }
@@ -100,7 +102,8 @@ fn order(group: &str, verb: &str, rest: &[String]) -> Result<Order, String> {
         "swarm results" => Command::Results { run: words.handle("a run")? },
         "swarm retry" => {
             let task = words.name("--task")?;
-            Command::Retry { run: words.handle("a run")?, task }
+            let build = words.option("--build")?.map(|text| scenario::label("--build", text)).transpose()?;
+            Command::Retry { run: words.handle("a run")?, task, build }
         }
         "swarm cancel" => {
             let task = words.name("--task")?;
@@ -241,7 +244,8 @@ mod tests {
         assert_eq!(is("session create --swarm run_1-x --shared-auth --name login"), create(None, Storage::SharedAuth));
         assert_eq!(is("swarm engines"), Command::Engines);
         assert_eq!(is("swarm results --json run_1-x"), Command::Results { run: "run_1-x".into() });
-        assert_eq!(is("swarm retry run_1-x --task login"), Command::Retry { run: "run_1-x".into(), task: "login".into() });
+        assert_eq!(is("swarm retry run_1-x --task login"), Command::Retry { run: "run_1-x".into(), task: "login".into(), build: None });
+        assert_eq!(is("swarm retry run_1-x --task login --build v2"), Command::Retry { run: "run_1-x".into(), task: "login".into(), build: Some("v2".into()) });
         assert_eq!(is("session close s_a-x"), Command::CloseSession { session: "s_a-x".into() });
         assert_eq!(is("swarm status run_1-x"), Command::Status { run: "run_1-x".into() });
         assert_eq!(is("swarm cancel run_1-x --task login"), Command::CancelTask { run: "run_1-x".into(), task: "login".into() });
@@ -269,6 +273,7 @@ mod tests {
             data: vec![pair("user", "ada"), pair("note", "a=b")],
             asserts: vec![pair("single-order", "One order exists"), pair("total", "")],
             time: Some(Duration::from_secs(30)),
+            build: None,
         };
         assert_eq!(scenario, expected);
     }

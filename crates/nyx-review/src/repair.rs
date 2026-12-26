@@ -144,7 +144,11 @@ fn finding(n: usize, pick: &Pick, picks: &[Pick], room: Room) -> String {
     }
     let (id, name) = (&review.id, shell(&name));
     let _ = writeln!(t, "- It is marked: `nyx review status {id} {name} resolved --note \"what you changed\"`");
-    let _ = writeln!(t, "- It is checked: `nyx review verify {id} {name} --result passed --note \"how you checked\"`");
+    // What a run found is checked by a run.
+    match crate::proof::how(review, item) {
+        Some(how) => t.push_str(&how),
+        None => _ = writeln!(t, "- It is checked: `nyx review verify {id} {name} --result passed --note \"how you checked\"`"),
+    }
     t
 }
 

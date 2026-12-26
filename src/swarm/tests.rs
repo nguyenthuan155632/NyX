@@ -6,6 +6,7 @@ mod admission;
 mod outcomes;
 mod overview;
 mod results;
+mod reviewed;
 
 use std::time::Duration;
 

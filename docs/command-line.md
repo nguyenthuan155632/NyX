@@ -97,10 +97,15 @@ nyx review add r_1 --as TOKEN --json -        # show a finding of that one
 nyx review list r_1                           # the findings, and where their lines are
 nyx review status r_1 slow-list resolved      # say how one stands
 nyx review verify r_1 slow-list --result passed --note "2 s, was 9 s"   # and what a check came to
+nyx review locate r_1 slow-list src/list.ts:12-20   # say where in the code it may come from
+nyx review changes r_1 slow-list              # what was changed since, near those lines and elsewhere
 nyx review request r_1                        # print a request to repair what is left
 nyx review finish r_1                         # nothing more comes
 nyx review export r_1 review.json             # keep all of it as a file
 nyx review import review.json                 # show it again
+nyx review import --from swarm results.json   # show what failed in a run of browser tests
+nyx review verify r_1 checkout.single-order --build shop-2   # whether that is gone, by its attempts
+nyx review report r_1                         # what came of the tests and the repairs
 nyx review dismiss r_1                        # remove the review; no finding is "dismissed" by it
 ```
 

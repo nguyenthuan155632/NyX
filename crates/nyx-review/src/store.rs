@@ -15,10 +15,12 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::anchor::Binding;
+use crate::attempt::Attempt;
 use crate::finding::{Finding, Location};
 use crate::item::Item;
-use crate::limits::{self, MAX_CONTRIBUTORS, MAX_FINDINGS, MAX_HELD, MAX_PATH, MAX_REVIEWS, MAX_TITLE};
+use crate::limits::{self, MAX_ATTEMPTS, MAX_CONTRIBUTORS, MAX_FINDINGS, MAX_HELD, MAX_PATH, MAX_REVIEWS, MAX_TITLE};
 use crate::origin::Origin;
+use crate::proof::{self, Proof};
 use crate::review::{Comparison, Pane, Review, ReviewId, Snapshot, State};
 use crate::reviewer::{self, By, FindingId, Reviewer, Sender, Token};
 use crate::standing::{Standing, Status, Verification};
@@ -89,6 +91,8 @@ pub enum Refusal {
     PersonOnly(Status),
     /// The person said this of the finding, and it is theirs to take back.
     Said { finding: String, status: Status },
+    /// What was tried does not say whether the finding is gone, and why.
+    Unproven { finding: String, why: String },
     /// Something in it is out of bounds.
     Invalid(String),
 }
@@ -110,6 +114,7 @@ impl fmt::Display for Refusal {
             Refusal::NotTheirs(finding) => write!(f, "{finding} is of another reviewer; a contributor changes only its own findings"),
             Refusal::PersonOnly(status) => write!(f, "only the person says that a finding is {}, in the Git panel", status.name()),
             Refusal::Said { finding, status } => write!(f, "the person said that {finding} is {}, and only they take that back", status.name()),
+            Refusal::Unproven { finding, why } => write!(f, "{finding} is not checked by this: {why}"),
             Refusal::Invalid(why) => f.write_str(why),
         }
     }
@@ -205,6 +210,7 @@ impl Store {
             reviewers: vec![Reviewer { name: new.agent, role: None }],
             state: State::Open,
             items: Vec::new(),
+            attempts: Vec::new(),
         });
         self.reviews.push(Kept { review, pane, tokens: Vec::new(), held: 0 });
         Ok(id)
@@ -251,6 +257,7 @@ impl Store {
         if kept.review.origin != Origin::Import {
             return Err(Refusal::Invalid(format!("{id} is not imported; its findings are added one by one")));
         }
+        item.check_proof(kept.review.attempts.iter().map(|a| &**a)).map_err(Refusal::Invalid)?;
         kept.put(item)
     }
 
@@ -303,8 +310,67 @@ impl Store {
         let (at, by) = kept.theirs(&from.into(), finding)?;
         crate::standing::check_note(note.as_deref()).map_err(Refusal::Invalid)?;
         let which = kept.review.items[at].id();
-        Arc::make_mut(&mut kept.items()[at]).verification = Some(Verification { passed, by, note });
+        Arc::make_mut(&mut kept.items()[at]).verification = Some(Verification { passed, by, note, attempt: None });
         Ok(which)
+    }
+
+    // What a run of browser tests tried (`attempt`), and what follows of it.
+
+    /// Keep `attempt` with review `id`, once however often it comes. The
+    /// findings that were taken for gone and failed again in it are not any
+    /// more: which ones.
+    pub fn attempt(&mut self, from: impl Into<Sender>, id: &ReviewId, attempt: Attempt) -> Result<(Published, Vec<FindingId>), Refusal> {
+        let kept = self.kept(id)?;
+        let from = from.into();
+        kept.started(&from)?;
+        kept.open(&from)?;
+        attempt.check().map_err(Refusal::Invalid)?;
+        let have = &kept.review.attempts;
+        if let Some(one) = have.first().filter(|one| !attempt.is_of(one.suite.as_deref(), &one.run)) {
+            let of = |a: &Attempt| a.suite.as_deref().map_or(format!("{}, which has no suite", a.run), |s| format!("the suite {s}"));
+            return Err(Refusal::Invalid(format!("{id} has the attempts of {}; those of {} go into another review", of(one), of(&attempt))));
+        }
+        if let Some(was) = have.iter().find(|a| a.is(&attempt.id())) {
+            let same = **was == attempt;
+            return if same { Ok((Published::Unchanged, Vec::new())) } else { Err(Refusal::Invalid(format!("{id} has {} already, and it was another: an attempt never changes", attempt.id()))) };
+        }
+        if have.len() >= MAX_ATTEMPTS {
+            return Err(Refusal::Invalid(format!("{id} has {MAX_ATTEMPTS} attempts, which is the most there can be")));
+        }
+        let held = kept.held + attempt.size();
+        if held > MAX_HELD {
+            return Err(Refusal::TooMuch(id.clone()));
+        }
+        kept.held = held;
+        Arc::make_mut(&mut kept.review).attempts.push(Arc::new(attempt.clone()));
+        Ok((Published::Added, kept.undo(&attempt)))
+    }
+
+    /// Whether what was tried shows that the finding `from` calls `finding` is
+    /// gone on `build`. When it does not say, nothing changes.
+    pub fn prove(&mut self, from: impl Into<Sender>, id: &ReviewId, finding: &str, build: &str) -> Result<FindingId, Refusal> {
+        let kept = self.kept(id)?;
+        let (at, by) = kept.theirs(&from.into(), finding)?;
+        let review = Arc::clone(&kept.review);
+        let item = &review.items[at];
+        let name = || review.reference(item);
+        let assertion = review.check_of(item).map(|c| c.assertion).unwrap_or_default();
+        let mut now = Item::clone(item);
+        match review.proof(item, build) {
+            None => return Err(Refusal::Unproven { finding: name(), why: "it is not of a run of browser tests that this review has; say what your check came to with --result".into() }),
+            Some(Proof::Incomplete(why)) => return Err(Refusal::Unproven { finding: name(), why }),
+            Some(Proof::Passed(a)) => now.verification = Some(Verification { passed: true, by, note: Some(proof::note(a, assertion)), attempt: Some(a.id()) }),
+            Some(Proof::Failed(a)) => now.fails_again(by, proof::note(a, assertion), a.id()),
+        }
+        kept.items()[at] = Arc::new(now);
+        Ok(item.id())
+    }
+
+    /// The last review of the repository at `root` that `pane` can add the
+    /// attempts of this suite to, or of this run when it has none.
+    pub fn of_run(&self, pane: Pane, root: &str, suite: Option<&str>, run: &str) -> Option<&ReviewId> {
+        let of = |k: &&Kept| k.pane == pane && k.review.state == State::Open && k.review.root == root && k.review.attempts.first().is_some_and(|a| a.is_of(suite, run));
+        self.reviews.iter().rev().find(of).map(|k| &k.review.id)
     }
 
     // What the person does. A review that is finished is still theirs to
@@ -335,7 +401,7 @@ impl Store {
     /// They looked again at the findings `which`: whether that passed, or
     /// that they did not after all.
     pub fn checked(&mut self, id: &ReviewId, which: &[FindingId], passed: Option<bool>) -> Result<(), Refusal> {
-        let said = passed.map(|passed| Verification { passed, by: By::Person, note: None });
+        let said = passed.map(|passed| Verification { passed, by: By::Person, note: None, attempt: None });
         self.kept(id)?.change(which, |item| item.verification.clone_from(&said))
     }
 
@@ -371,6 +437,26 @@ impl Store {
 }
 
 impl Kept {
+    /// `attempt` came in: the findings that somebody took for gone, and that
+    /// it shows are not. One that the person dismissed is theirs.
+    fn undo(&mut self, attempt: &Attempt) -> Vec<FindingId> {
+        let review = Arc::clone(&self.review);
+        let mut undone = Vec::new();
+        for (at, item) in review.items.iter().enumerate() {
+            let passed = item.verification.as_ref().filter(|v| v.passed);
+            if item.status() == Status::Dismissed || (passed.is_none() && item.status() != Status::Resolved) {
+                continue;
+            }
+            let Some(check) = review.check_of(item) else { continue };
+            let since = passed.and_then(|v| v.attempt.as_ref()).and_then(|id| review.attempts.iter().find(|a| a.is(id)));
+            if proof::undoes(&check, attempt, since.map(|a| &**a)) {
+                Arc::make_mut(&mut self.items()[at]).fails_again(By::Reviewer(0), proof::note(attempt, check.assertion), attempt.id());
+                undone.push(item.id());
+            }
+        }
+        undone
+    }
+
     /// Add `item`, or put it in the place of the one with its reviewer and
     /// id.
     fn put(&mut self, item: Item) -> Result<(FindingId, Published), Refusal> {

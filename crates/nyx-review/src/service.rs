@@ -1,15 +1,16 @@
 //! The one place reviews change: NyX gives it each message and shows what it
 //! says has changed. It knows no window, so all of it runs in a test.
 
+use std::sync::Arc;
+
 use serde::Serialize;
 
 use crate::finding::Location;
-use crate::item::Item;
 use crate::review::{Pane, ReviewId};
 use crate::reviewer::{FindingId, Reviewer, Sender};
 use crate::standing::{self, Status};
 use crate::store::{Published, Refusal, Reviews, Store};
-use crate::wire::{Added, Dismissed, Finished, Joined, Page, Request, Said, Started};
+use crate::wire::{Added, Attempts, Dismissed, Finished, Joined, Kept, Page, Request, Said, Started, Tried};
 
 /// Most bytes of findings in one answer; a client reads at most 1 MiB.
 const PAGE: usize = 256 * 1024;
@@ -140,6 +141,21 @@ impl Service {
                 let id = self.store.verify(Sender { pane, token }, &review, &finding, (passed, note))?;
                 (self.said(&review, &id)?, Some(Change::Said(review)))
             }
+            Request::Kept { root, suite, run } => (json(&Kept { review: self.store.of_run(pane, &root, suite.as_deref(), &run).cloned() })?, None),
+            Request::Attempt { review, attempt } => {
+                let (result, undone) = self.store.attempt(pane, &review, *attempt)?;
+                let kept = self.store.get(&review)?;
+                let undone = undone.iter().filter_map(|id| Some(kept.reference(kept.item(id)?))).collect();
+                (json(&Tried { result, undone })?, (result != Published::Unchanged).then_some(Change::Said(review)))
+            }
+            Request::Attempts { review, from } => {
+                let (attempts, next) = some(&self.store.get(&review)?.attempts, from)?;
+                (json(&Attempts { attempts, next })?, None)
+            }
+            Request::Prove { review, token, finding, build } => {
+                let id = self.store.prove(Sender { pane, token }, &review, &finding, &build)?;
+                (self.said(&review, &id)?, Some(Change::Said(review)))
+            }
             Request::Read { review, token, from } => (self.page(&review, &Sender { pane, token }, from)?, None),
             Request::Finish { review } => {
                 let findings = self.store.finish(pane, &review)?;
@@ -159,23 +175,29 @@ impl Service {
         json(&Said { finding: review.reference(item), status: item.status(), verification: standing::verified(item.verification.as_ref()).into() })
     }
 
-    /// The findings of `review` from number `from` on, for `who`: at least
-    /// one, and as many as fit.
+    /// The findings of `review` from number `from` on, for `who`.
     fn page(&self, review: &ReviewId, who: &Sender, from: usize) -> Result<String, Refusal> {
         let you = self.store.reads(who, review)?;
         let review = self.store.get(review)?;
-        let mut findings = Vec::new();
-        let mut size = 0;
-        for item in review.items.iter().skip(from) {
-            size += json(item.as_ref())?.len();
-            if size > PAGE && !findings.is_empty() {
-                break;
-            }
-            findings.push(Item::clone(item));
-        }
-        let next = Some(from.saturating_add(findings.len())).filter(|&n| n < review.items.len());
+        let (findings, next) = some(&review.items, from)?;
         json(&Page { review: review.header(), you, findings, next })
     }
+}
+
+/// Those of `all` from number `from` on, at least one and as many as fit an
+/// answer, and where the next ones start.
+fn some<T: Clone + Serialize>(all: &[Arc<T>], from: usize) -> Result<(Vec<T>, Option<usize>), Refusal> {
+    let mut some = Vec::new();
+    let mut size = 0;
+    for one in all.iter().skip(from) {
+        size += json(one.as_ref())?.len();
+        if size > PAGE && !some.is_empty() {
+            break;
+        }
+        some.push(T::clone(one));
+    }
+    let next = Some(from.saturating_add(some.len())).filter(|&n| n < all.len());
+    Ok((some, next))
 }
 
 /// The answer to a finding that came in, and what it changed.

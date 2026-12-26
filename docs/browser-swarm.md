@@ -58,13 +58,13 @@ $ nyx web swarm close RUN
 | `nyx web swarm engines` | Which [engines](#engines-and-blocked-sessions) sessions can use now, or why not |
 | `nyx web session create --swarm RUN --name NAME` | Adds a task and prints the handle of its session. Its options are [below](#a-task) |
 | `nyx web --session HANDLE brief` | What the task is to do |
-| `nyx web --session HANDLE report step \| assert \| evidence \| finish` | What its helper [found](#reports) |
+| `nyx web --session HANDLE report step \| assert \| evidence \| build \| finish` | What its helper [found](#reports) |
 | `nyx web --session HANDLE COMMAND...` | Any command for a page, `batch` and `flow` too, for the page of that session |
 | `nyx web --session HANDLE cancel` | Stops what the session waits for |
 | `nyx web session close HANDLE` | Closes the session and its page. A task that had not finished is `incomplete` |
 | `nyx web swarm status RUN` | How many tasks are at what, and a line for each |
 | `nyx web swarm results RUN [--out FILE]` | What [came of](#results) each attempt |
-| `nyx web swarm retry RUN --task NAME` | [Tries](#trying-again) a task again and prints a new handle |
+| `nyx web swarm retry RUN --task NAME [--build TEXT]` | [Tries](#trying-again) a task again, on another build if one is given, and prints a new handle |
 | `nyx web swarm pause RUN` | Begins [no more tasks](#a-paused-queue) of the run. Those that have a page go on |
 | `nyx web swarm resume RUN` | Begins them again |
 | `nyx web swarm cancel RUN --task NAME` | Cancels the task of that name and closes its page |
@@ -218,6 +218,7 @@ first `open`:
 report step TEXT
 report assert ID --expected TEXT --actual TEXT [--pass | --fail]
 report evidence --text TEXT | --shot
+report build TEXT
 report finish [--blocked WHY]
 ```
 
@@ -225,6 +226,10 @@ report finish [--blocked WHY]
 texts are the same: NyX does not guess whether two wordings mean the same, and asks. A
 second report of the same assertion does not take back the first: what failed once has
 failed. `--shot` keeps a picture of the page beside the [results](#results).
+
+`report build` says which build the server says it serves, as a page or an address of it
+has it. The `--build` of a run or a retry is only what was meant to be tested; a server that
+was not started again still serves the one before.
 
 `report finish` ends the task, and NyX says as what:
 
@@ -258,10 +263,12 @@ said, and times are in milliseconds since the run started.
 | --- | --- |
 | `version` | 1 |
 | `run`, `task`, `attempt`, `worker` | `run_1`, the name, from 1 on, and `w3` for the third session of the run |
+| `run_id`, `run_began_ms` | `run_1.3f9ab2c4d5e6`, which no other run has, also of another NyX, and when it started, in milliseconds since 1970. Nobody can use a page with it |
 | `mode` | What drove the page: `direct` for commands, `flow` for [saved flows](command-line.md#workflows), `mixed` for both. NyX does not know whether it was a subagent or a script |
-| `engine`, `storage`, `viewport` | `webkit` or `chrome`, `isolated` or `shared-auth`, and `[width, height]` of the page at the last report |
+| `engine`, `storage`, `viewport`, `asked_viewport` | `webkit` or `chrome`, `isolated` or `shared-auth`, `[width, height]` of the page at the last report, and what `--viewport` asked for |
 | `outcome`, `why` | As above |
-| `suite`, `seed`, `build` | As given to `swarm start` |
+| `suite`, `seed`, `build` | As given to `swarm start`, the build as given to `swarm retry` when that had one |
+| `served` | What `report build` said. Two builds are `shop-1, then shop-2` |
 | `assertion_id`, `expected`, `actual` | Of the first that failed, else of the last |
 | `assertions`, `missing` | All that were reported, with `says`, `passed`, `declared` and their `viewport`, and the names of those that were not |
 | `steps`, `evidence` | As reported. A picture is `{"kind": "picture", "file": …}` |
@@ -289,6 +296,95 @@ An attempt that was stopped in the middle of a command has `interrupted` in its 
 
 `sent` is `yes`, `no` or `unsure`. With anything but `no` the order may be placed: look
 before you try again. NyX never sends a command a second time by itself.
+
+`--build TEXT` says that this attempt is of another build than the run. It is only a name:
+start the server with that build first.
+
+## From a failure to a repair
+
+What failed can go to the [Git panel](review.md) as a finding, and stay there until an
+attempt shows that it is gone. A swarm runs the tests and a review keeps what they found;
+a file is all that is between them, so this works after the run and its pages are gone,
+and in another NyX.
+
+**1. Take the results.** In the repository of what was tested:
+
+```sh
+nyx web swarm results RUN --json | nyx review import --from swarm -     # prints r_1
+```
+
+Each assertion that failed becomes one finding, called `TASK.ASSERTION`, such as
+`checkout.single-order`. It has the worker, the engine, the build and the attempt, the
+steps, what was expected and found, and the evidence, as they were reported. It names no
+place in the code, since a page does not tell that.
+
+What was blocked, stopped, too slow or not finished is no finding: it says nothing about
+the product. The report counts it apart, and an assertion that failed before the
+time was over is a finding all the same.
+
+The same results again change nothing. After a retry, take them again: only the new
+attempts are added, to the finding that is there. Another run of the same suite is added to
+it too when the same assertion of the same task fails there. Only names count for
+that, never the wording of a message, so keep the names of suite, tasks and assertions the
+same from run to run. A run without a suite is only itself.
+
+**2. Say where it may come from**, once somebody has read the code:
+
+```sh
+nyx review locate r_1 checkout.single-order src/checkout.ts:41-45 --cause "Nothing stops a second click"
+```
+
+NyX takes lines only when they are there and the commit is still the one the review began
+at. The cause is shown as a guess: "Suspected cause, which nobody has proved".
+
+**3. Repair it.** `nyx review request r_1` prints what to do, with the steps, the lines and how
+it will be checked. `nyx review changes r_1 checkout.single-order` says what was changed since
+the review began: in the lines of the finding, elsewhere in their files, and in other files.
+What was changed there is not known to be the repair, and when it cannot tell, it says so.
+
+**4. Try the same again**, on a server that runs the new build:
+
+```sh
+nyx web swarm retry RUN --task checkout --build shop-2       # prints a handle for the helper
+nyx web swarm results RUN --json | nyx review import --from swarm -
+nyx review verify r_1 checkout.single-order --build shop-2
+```
+
+`verify --build` goes by the attempts alone. The finding is verified when
+
+- the assertion that failed was reported again, with the same words for what has to be so,
+  in a later attempt of the same task,
+- with the engine, the seed and the `--viewport` it failed with. When it failed with several,
+  each has to pass,
+- the attempt was for that build, which is not the one it failed on, and the server did not
+  say that it serves another, and
+- it holds, and that attempt ended as `passed` or `failed`. One that was stopped or not
+  finished shows nothing.
+
+When it does not hold, the check has failed. Anything else is refused with the reason, and
+nothing is changed. An attempt that fails again opens a finding that was resolved or
+verified. The first failure stays as it was.
+
+A commit is no proof, and neither is `--build` alone. Have the helper read the build from the
+page and say it with `report build`. NyX does not compare the `--data` of two attempts, nor the
+size of a page for which none was asked: a retry has the same, a new run has what you give it.
+
+**5. The report**:
+
+```sh
+nyx review report r_1
+nyx review report r_1 --baseline one-at-a-time.json
+```
+
+It counts scenarios and attempts apart. A scenario is a task with its engine, seed and size,
+and stands as its last attempt says; one whose server served another build than it was to
+test is incomplete. Then come the findings: verified, unproven (somebody says
+that it is gone, and no attempt shows it) and unresolved. A speedup is told only beside the
+results of a run that did the same scenarios one at a time, with the same outcome.
+
+Finish the review last: a finished one takes no more attempts. `nyx review export` keeps all
+of it in a file. No handle is in the results, the review or that file, and no page can be
+driven with them.
 
 ## Cookies and logins
 
@@ -555,6 +651,8 @@ and saved flows. `scripts/swarm-check.sh DIR hands` presses the buttons of the l
 debug build. `scripts/swarm-agents.sh DIR claude` or `codex` has an agent do it with
 subagents of its own, by the skill. That one is paid for. `scripts/swarm-bench.sh DIR`
 measures what several at once save: [Browser Swarm, measured](browser-swarm-benchmark.md).
+`scripts/swarm-review-demo.sh DIR` goes [from a failure to a repair](#from-a-failure-to-a-repair),
+and through what can go wrong on the way.
 
 ---
 

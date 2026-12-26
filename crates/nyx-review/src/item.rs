@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::anchor::{Anchor, Binding};
+use crate::attempt::{Attempt, AttemptId};
 use crate::finding::{Finding, Location};
 use crate::limits::{self, MAX_TITLE};
 use crate::reviewer::{By, FindingId};
@@ -122,6 +123,24 @@ impl Item {
         {
             self.standing = word;
         }
+    }
+
+    /// `attempt` shows that it still happens. That a reviewer took it for
+    /// resolved is no more so; what the person said is theirs to take back.
+    pub(crate) fn fails_again(&mut self, by: By, note: String, attempt: AttemptId) {
+        if self.status() == Status::Resolved && self.standing.by != Some(By::Person) {
+            self.stand_for_now(Standing { by: Some(by), ..Standing::default() });
+        }
+        self.verification = Some(Verification { passed: false, by, note: Some(note), attempt: Some(attempt) });
+    }
+
+    /// Whether the attempt that is said to have checked it is among
+    /// `attempts`, and found that.
+    pub(crate) fn check_proof<'a>(&self, attempts: impl IntoIterator<Item = &'a Attempt>) -> Result<(), String> {
+        let Some((v, id)) = self.verification.as_ref().and_then(|v| Some((v, v.attempt.as_ref()?))) else { return Ok(()) };
+        let assertion = self.finding.id.split_once('.').map(|(_, assertion)| assertion).unwrap_or_default();
+        let found = attempts.into_iter().find(|a| a.is(id)).and_then(|a| a.verdict(assertion));
+        if found == Some(v.passed) { Ok(()) } else { Err(format!("{id} does not show what is said to be checked by it")) }
     }
 
     /// How many bytes its reviewer sent, with the text of its locations.

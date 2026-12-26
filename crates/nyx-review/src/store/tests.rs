@@ -430,3 +430,147 @@ fn there_are_only_so_many() {
     assert_eq!(add(&mut s, ME, &last, finding("more", 1, "F")), Err(Refusal::Full(last.clone())));
     assert_eq!(add(&mut s, ME, &last, finding("f0", 2, "G")), Ok(Published::Updated), "those there can still change");
 }
+
+mod tried {
+    use super::*;
+    use crate::attempt::Outcome;
+    use crate::attempt::tests::attempt;
+
+    const RUN: (&str, u64) = ("run_1.ab", 1000);
+    const ID: &str = "checkout.single-order";
+
+    fn order(n: u32, build: &str, holds: bool) -> Attempt {
+        attempt(RUN, "checkout", n, build, if holds { Outcome::Passed } else { Outcome::Failed }, &[("single-order", holds)])
+    }
+
+    /// A review with the finding of the first attempt.
+    fn failed() -> (Store, ReviewId) {
+        let mut s = Store::default();
+        let id = s.start(ME, new()).unwrap();
+        s.attempt(ME, &id, order(1, "shop-1", false)).unwrap();
+        s.publish(ME, &id, finding(ID, 1, "Two orders").0, finding(ID, 1, "").1).unwrap();
+        (s, id)
+    }
+
+    fn stands(s: &Store, id: &ReviewId) -> (Status, &'static str, bool) {
+        let item = &s.get(id).unwrap().items[0];
+        (item.status(), crate::standing::verified(item.verification.as_ref()), item.is_settled())
+    }
+
+    #[test]
+    fn an_attempt_is_kept_once_and_never_changes() {
+        let (mut s, id) = failed();
+        let before = s.reviews();
+        assert_eq!(s.attempt(ME, &id, order(1, "shop-1", false)), Ok((Published::Unchanged, Vec::new())));
+        assert_eq!(s.reviews(), before);
+        assert!(s.attempt(ME, &id, order(1, "shop-1", true)).unwrap_err().to_string().contains("has attempt 1 at checkout in run_1.ab already, and it was another"));
+        let other = Attempt { suite: Some("other".into()), ..order(2, "shop-1", true) };
+        assert!(s.attempt(ME, &id, other).unwrap_err().to_string().contains("those of the suite other go into another review"));
+        assert_eq!(s.attempt(OTHER, &id, order(2, "shop-2", true)), Err(Refusal::NotYours(id.clone())));
+        assert!(s.attempt(ME, &id, Attempt { attempt: 0, ..order(2, "shop-2", true) }).unwrap_err().to_string().contains("count from 1"));
+        s.finish(ME, &id).unwrap();
+        assert_eq!(s.attempt(ME, &id, order(2, "shop-2", true)), Err(Refusal::Finished(id.clone())));
+        assert_eq!(s.get(&id).unwrap().attempts.len(), 1);
+    }
+
+    #[test]
+    fn the_review_of_a_suite_is_found_again_by_who_may_add_to_it() {
+        let (mut s, id) = failed();
+        let suite = Some("shop-demo");
+        assert_eq!(s.of_run(ME, "/work/shop", suite, "run_9.zz"), Some(&id));
+        assert_eq!(s.of_run(OTHER, "/work/shop", suite, "run_1.ab"), None);
+        assert_eq!(s.of_run(ME, "/work/other", suite, "run_1.ab"), None);
+        assert_eq!(s.of_run(ME, "/work/shop", None, "run_1.ab"), None);
+        s.finish(ME, &id).unwrap();
+        assert_eq!(s.of_run(ME, "/work/shop", suite, "run_1.ab"), None);
+        // Without a suite it is the run that counts.
+        let id = s.start(ME, new()).unwrap();
+        s.attempt(ME, &id, Attempt { suite: None, ..order(1, "shop-1", false) }).unwrap();
+        assert_eq!((s.of_run(ME, "/work/shop", None, "run_1.ab"), s.of_run(ME, "/work/shop", None, "run_2.ab")), (Some(&id), None));
+    }
+
+    #[test]
+    fn a_check_is_what_an_attempt_shows_and_nothing_changes_when_none_does() {
+        let (mut s, id) = failed();
+        s.stand(ME, &id, ID, (Status::Resolved, None, None)).unwrap();
+        let why = s.prove(ME, &id, ID, "shop-2").unwrap_err().to_string();
+        assert_eq!(why, "checkout.single-order is not checked by this: checkout was not tried again since attempt 1 at checkout in run_1.ab");
+        assert_eq!(stands(&s, &id), (Status::Resolved, "unverified", true));
+        s.attempt(ME, &id, order(2, "shop-2", true)).unwrap();
+        s.prove(ME, &id, ID, "shop-2").unwrap();
+        assert_eq!(stands(&s, &id), (Status::Resolved, "verified", true));
+        let v = s.get(&id).unwrap().items[0].verification.clone().unwrap();
+        assert_eq!((v.attempt.unwrap().attempt, v.by), (2, By::Reviewer(0)));
+        // What nobody ran a test for is checked by whoever looks.
+        s.publish(ME, &id, finding("b", 1, "B").0, finding("b", 1, "").1).unwrap();
+        assert!(s.prove(ME, &id, "b", "shop-2").unwrap_err().to_string().contains("not of a run of browser tests"));
+    }
+
+    #[test]
+    fn a_finding_that_fails_again_is_open_again() {
+        let (mut s, id) = failed();
+        s.stand(ME, &id, ID, (Status::Resolved, None, None)).unwrap();
+        s.attempt(ME, &id, order(2, "shop-2", true)).unwrap();
+        s.prove(ME, &id, ID, "shop-2").unwrap();
+        // The build it failed on fails still: that is nothing new.
+        assert_eq!(s.attempt(ME, &id, order(3, "shop-1", false)), Ok((Published::Added, Vec::new())));
+        assert_eq!(stands(&s, &id), (Status::Resolved, "verified", true));
+        assert_eq!(s.attempt(ME, &id, order(4, "shop-3", false)), Ok((Published::Added, vec![FindingId::new(0, ID)])));
+        assert_eq!(stands(&s, &id), (Status::Open, "failed", false));
+        assert_eq!(s.get(&id).unwrap().items[0].finding.title, "Two orders", "the first failure is as it was");
+        // A repair that did not work, when that is asked.
+        s.stand(ME, &id, ID, (Status::Resolved, None, None)).unwrap();
+        s.prove(ME, &id, ID, "shop-3").unwrap();
+        assert_eq!(stands(&s, &id), (Status::Open, "failed", false));
+    }
+
+    #[test]
+    fn what_the_person_said_stays_theirs_when_it_fails_again() {
+        let (mut s, id) = failed();
+        let it = [FindingId::new(0, ID)];
+        s.say(&id, &it, Status::Dismissed, None).unwrap();
+        assert_eq!(s.attempt(ME, &id, order(2, "shop-2", false)), Ok((Published::Added, Vec::new())));
+        assert_eq!(stands(&s, &id), (Status::Dismissed, "unverified", true));
+        s.say(&id, &it, Status::Resolved, None).unwrap();
+        assert_eq!(s.attempt(ME, &id, order(3, "shop-3", false)).unwrap().1.len(), 1);
+        assert_eq!(stands(&s, &id), (Status::Resolved, "failed", false), "it is said to be resolved, and needs them");
+        // Assigned by the person, and taken for resolved by the reviewer.
+        s.say(&id, &it, Status::Assigned, Some("Kim".into())).unwrap();
+        s.stand(ME, &id, ID, (Status::Resolved, None, None)).unwrap();
+        s.attempt(ME, &id, order(4, "shop-4", false)).unwrap();
+        assert_eq!(stands(&s, &id).0, Status::Assigned);
+    }
+
+    #[test]
+    fn a_file_has_what_was_tried_and_no_check_that_nothing_shows() {
+        let (mut s, id) = failed();
+        s.attempt(ME, &id, order(2, "shop-2", true)).unwrap();
+        s.prove(ME, &id, ID, "shop-2").unwrap();
+        let review = s.get(&id).unwrap();
+        let doc = crate::document::Document::new(review.header(), review.items.iter().map(|i| Item::clone(i)).collect()).with(review.attempts.iter().map(|a| Attempt::clone(a)).collect());
+        let parse = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut json = serde_json::to_value(&doc).unwrap();
+            change(&mut json);
+            crate::document::Document::parse(json.to_string().as_bytes())
+        };
+        assert_eq!(parse(&|_| {}), Ok(doc.clone()));
+        for (change, why) in [
+            (&(|v: &mut serde_json::Value| _ = v["attempts"].as_array_mut().unwrap().pop()) as &dyn Fn(&mut serde_json::Value), "findings[0]: attempt 2 at checkout in run_1.ab does not show"),
+            (&|v| v["attempts"][1]["asserted"][0]["passed"] = false.into(), "does not show what is said to be checked"),
+            (&|v| v["attempts"][1]["attempt"] = 1.into(), "attempts[1]: attempt 1 at checkout in run_1.ab is there twice"),
+            (&|v| v["attempts"][1]["suite"] = "x".into(), "attempts[1] is of another suite"),
+            (&|v| v["attempts"][0]["handle"] = "x".into(), "unknown field `handle`"),
+            (&|v| v["attempts"][0]["task"] = "../x".into(), "attempts[0]: task is up to 32"),
+        ] {
+            let said = parse(change).unwrap_err();
+            assert!(said.contains(why), "{why}: {said}");
+        }
+        // And neither does a message that goes around the file.
+        let to = s.start(ME, NewReview { origin: Origin::Import, ..new() }).unwrap();
+        assert!(s.import(ME, &to, doc.findings[0].clone()).unwrap_err().to_string().contains("does not show"));
+        for a in doc.attempts {
+            s.attempt(ME, &to, a).unwrap();
+        }
+        assert_eq!(s.import(ME, &to, doc.findings[0].clone()).map(|(_, p)| p), Ok(Published::Added));
+    }
+}

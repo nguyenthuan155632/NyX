@@ -19,6 +19,10 @@ mod app {
     }
 }
 
+/// Runs of browser tests, by the files they leave.
+#[path = "review_cli/swarm.rs"]
+mod swarm;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};

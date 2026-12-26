@@ -198,6 +198,10 @@ How these were measured, and how to run them yourself:
 - Acknowledge, assign, resolve or dismiss each with one key, and copy a request
   to repair the ones you picked. It all stays on this Mac, in memory. See
   [docs/review.md](docs/review.md).
+- What failed in a run of browser tests can be a finding too. It counts as
+  repaired once the same check passes on a new build, and the first failure
+  stays beside it. See
+  [docs/browser-swarm.md](docs/browser-swarm.md#from-a-failure-to-a-repair).
 
 <p align="center">
   <img src="docs/screenshots/git.png" width="820" alt="The Git panel beside a terminal: the branch and how far it is from its upstream, the commits with their graph, and the diff of the chosen commit">

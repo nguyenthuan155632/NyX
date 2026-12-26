@@ -105,6 +105,12 @@ impl SessionHandle {
     }
 }
 
+/// What a run is known by for good, also in a file and in another NyX, where
+/// there is a `run_1` too. It has nothing of the handle, and gives no right.
+pub fn known_as(number: u64) -> Result<String, String> {
+    Ok(format!("{}.{}", run_name(number), &Token::fresh()?.hex()[..12]))
+}
+
 /// How a run is called where its handle is not to be seen.
 pub fn run_name(number: u64) -> String {
     format!("run_{number}")

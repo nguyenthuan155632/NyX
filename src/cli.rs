@@ -237,6 +237,9 @@ Usage:
                              can be left out only when both are the same
   nyx web --session HANDLE report evidence --text TEXT | --shot
                              keep a text, or a picture of the page
+  nyx web --session HANDLE report build TEXT
+                             say which build the server says it serves, as its
+                             page or its version address has it
   nyx web --session HANDLE report finish [--blocked WHY]
                              end the task. It has passed when all it was to
                              report was reported, and holds
@@ -251,9 +254,10 @@ Usage:
   nyx web swarm results RUN [--out FILE]
                              say what each attempt came to; with --json, or in
                              FILE, all that was reported. Also once it is closed
-  nyx web swarm retry RUN --task NAME
+  nyx web swarm retry RUN --task NAME [--build TEXT]
                              try a task that has ended again, with a new
-                             session. What it found before stays
+                             session, on another build if one is given. What
+                             it found before stays
   nyx web swarm pause RUN    begin no more tasks of a run. Those that run go on
   nyx web swarm resume RUN   begin them again, unless the person paused it
   nyx web swarm cancel RUN --task NAME

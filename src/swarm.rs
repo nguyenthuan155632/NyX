@@ -28,7 +28,7 @@ mod tests;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use crate::browsing::Engine;
 
@@ -116,6 +116,10 @@ struct Run {
     plan: Plan,
     token: Token,
     began: Instant,
+    /// The same on the clock of the day, in ms since 1970, and what it is known
+    /// by once NyX has quit.
+    began_at: u64,
+    known: String,
     open: bool,
     /// Its time is over: it takes no more tasks.
     late: bool,
@@ -230,7 +234,9 @@ impl Swarm {
         self.last_run += 1;
         let id = RunId(self.last_run);
         let told = RunHandle { number: id.0, token: token.clone() }.told();
-        let run = Run { parent, name: name.into(), plan, token, began: now, open: true, late: false, paused: None, tasks: Vec::new(), made: 0, arrivals: 0, kept: Kept::default() };
+        let known = handle::known_as(id.0)?;
+        let began_at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64);
+        let run = Run { parent, name: name.into(), plan, token, began: now, began_at, known, open: true, late: false, paused: None, tasks: Vec::new(), made: 0, arrivals: 0, kept: Kept::default() };
         self.runs.insert(id, run);
         self.changes += 1;
         self.forget_old();

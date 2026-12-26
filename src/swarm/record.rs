@@ -11,6 +11,7 @@ use crate::browsing::Cut;
 const MOST_STEPS: usize = 100;
 const MOST_REPORTED: usize = 2 * MOST_ASSERTS;
 pub const MOST_EVIDENCE: usize = 20;
+const MOST_BUILDS: usize = 4;
 /// Most characters of a step, of what was expected or found, and of a text kept
 /// as evidence.
 const STEP: usize = 300;
@@ -108,6 +109,8 @@ pub struct Record {
     flows: usize,
     /// The step that was cut off when it ended.
     pub cut: Option<Cut>,
+    /// What its server said that it serves, once for each answer.
+    served: Vec<String>,
     pub viewport: Option<Size>,
 }
 
@@ -210,6 +213,29 @@ impl Record {
         kept.takes(&[&text], true)?;
         self.evidence.push(Evidence::Text(text));
         Ok(Took::New)
+    }
+
+    /// What the server says that it serves. That it says something else later is
+    /// kept too: then what was found is of neither.
+    pub fn build(&mut self, build: &str, scenario: &Scenario, kept: &mut Kept) -> Result<Took, String> {
+        let build = clean(build, scenario);
+        if build.is_empty() {
+            return Err("the build is empty".into());
+        }
+        if self.served.contains(&build) {
+            return Ok(Took::Again);
+        }
+        if self.served.len() >= MOST_BUILDS {
+            return Err(format!("the server said {MOST_BUILDS} builds already, and no more are kept"));
+        }
+        kept.takes(&[&build], false)?;
+        self.served.push(build);
+        Ok(Took::New)
+    }
+
+    /// The same in a line; `None` when nobody asked it.
+    pub fn served(&self) -> Option<String> {
+        (!self.served.is_empty()).then(|| self.served.join(", then "))
     }
 
     /// Whether another piece of evidence goes.

@@ -162,9 +162,10 @@ impl App {
                 let (member, handle) = self.swarm.create(run, &name, (setup, scenario), able(setup.engine).can(), now)?;
                 Ok(self.swarm.created(member.session, &handle))
             }
-            Command::Retry { run, task } => {
+            Command::Retry { run, task, build } => {
                 let run = self.swarm.open_run(&run, terminal)?;
-                let (setup, scenario) = self.swarm.again(run, &task)?;
+                let (setup, mut scenario) = self.swarm.again(run, &task)?;
+                scenario.build = build.or(scenario.build);
                 let held_up = self.swarm.held_up_by(run, &task);
                 let (member, handle) = self.swarm.create(run, &task, (setup, scenario), able(setup.engine).can(), now)?;
                 Ok(self.swarm.created(member.session, &handle).and_held_up(&held_up))

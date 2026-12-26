@@ -110,6 +110,20 @@ Only the person dismisses or acknowledges one; do not work around what they deci
 One that they acknowledged or assigned can be resolved, and when you `open` it again,
 it is what they said.
 
+## What a run of browser tests found
+
+`nyx review import --from swarm results.json` makes a finding of each assertion that failed in
+a run of `nyx web swarm`; the skill nyx-web has the whole way in `swarm.md`. Such a finding is
+called `TASK.ASSERTION`, and is of a page, not of a line:
+
+- `nyx review locate r_1 checkout.single-order src/checkout.ts:41-45 --cause "TEXT"` once you
+  know where in the code it may come from. It is shown as a guess, and is one.
+- Check a repair with `nyx review verify r_1 checkout.single-order --build BUILD`, after the
+  scenario was tried again on that build and its results were imported again. It goes by the
+  attempts. Status 4 means that they do not show it: say that, and do not verify by word.
+- `nyx review report r_1` says what passed, failed, never ran and is repaired. Finish the review
+  after that, not before: a finished one takes no more attempts.
+
 ## Exit status
 
 | | |
@@ -118,7 +132,7 @@ it is what they said.
 | 1 | Git or a file could not be read, or `gh` could not say what the pull request is |
 | 2 | the command or the JSON is wrong: mend what it says and send it again |
 | 3 | no NyX here: write your findings in your answer. When it says that NyX is busy, nothing was done: run the command again |
-| 4 | refused, with the reason: a review of another pane, one that is finished, a finding of somebody else, a lower sequence |
+| 4 | refused, with the reason: a review of another pane, one that is finished, a finding of somebody else, a lower sequence, attempts that do not show that a finding is gone |
 
 Nothing of this goes to GitHub. To comment on a pull request there is another matter;
 do that only when the person asks.

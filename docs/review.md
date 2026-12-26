@@ -229,6 +229,19 @@ with the command that has all of it; of long lines, NyX itself keeps only the fi
 starts no agent and types nothing into a terminal. An agent can also ask for it
 itself, with `nyx review request r_1`.
 
+## What a run of browser tests found
+
+A finding can come from a page instead of the code. When an agent tests your app with
+[Browser Swarm](browser-swarm.md#from-a-failure-to-a-repair), each assertion that failed can
+be a finding here, by `browser-swarm`, with the steps, what was expected and what the page
+said. It has no place in the code until somebody who read it names one, and a cause that
+is named with it is said to be a guess.
+
+It stays readable when the page is long gone. Whether it is repaired is told by a later
+attempt of the same test on a new build, and the note of the check says which one. When it
+fails again after that, it is open again. `y` still says that you checked it yourself; the
+report then calls it unproven, as no attempt shows it.
+
 ## What is kept
 
 Reviews are kept in memory, the last 20, until NyX quits. Nothing of them is on

@@ -50,6 +50,18 @@ Usage:
                     [--note TEXT] [--as TOKEN]
                              say that you checked a finding again, and how in
                              the note. That is apart from its status
+  nyx review verify REVIEW FINDING --build BUILD [--as TOKEN]
+                             the same of what a run of browser tests found, by
+                             its attempts alone: verified when the assertion
+                             that failed was tried again on BUILD and holds.
+                             Refused, with the reason, when they do not say
+  nyx review locate REVIEW FINDING PATH:LINE[-LINE] [--cause TEXT]
+                    [--as TOKEN]
+                             say where in the code a finding of yours may come
+                             from, and why. The cause is shown as a guess
+  nyx review changes REVIEW FINDING [--as TOKEN] [--json]
+                             what was changed since the review began: in the
+                             lines of the finding, in their files, elsewhere
   nyx review request REVIEW [FINDING...] [--as TOKEN]
                              print a request to repair these findings, or all
                              that are neither resolved nor dismissed or whose
@@ -64,6 +76,17 @@ Usage:
                              may not be there yet, or to standard output
   nyx review import FILE|-   show such a review of the repository you are in,
                              as a new one that is yours; all of it or nothing
+  nyx review import --from swarm [--to REVIEW] [--title TEXT] FILE|-
+                             take what nyx web swarm results RUN --json says: a
+                             finding for each assertion that failed, and all
+                             attempts for the report. Without --to they go into
+                             the open review of yours that has this suite, or
+                             into a new one. The same again changes nothing
+  nyx review report REVIEW [--baseline FILE] [--json]
+                             what came of the scenarios and attempts of such
+                             runs, and which repairs were seen to hold. FILE
+                             has the results of the same scenarios one after
+                             the other, to say how much sooner this run was
 
 A finding:
   {
@@ -136,5 +159,6 @@ Exit status:
   4  NyX refused, and nothing changed: no such review or finding, a pane that
      is gone, a review of another pane, a finished one, a token it does not
      know, a finding of somebody else, a status that is the person's, a
-     sequence out of order, or too much of something
+     sequence out of order, too much of something, or attempts that do not
+     say whether a finding is gone
 "#;

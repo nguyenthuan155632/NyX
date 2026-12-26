@@ -51,6 +51,13 @@ claims() {
 opens() {
     said=$(on "$1" open "$(given "$1" url)$2")
     case $said in ok*) ;; *) echo "$said"; return 1 ;; esac
+    [ -z "${asks_build:-}" ] || serves "$1"
+}
+# serves HANDLE: reports the build that the page says it is of, for a shop that was
+# started with --build. Only who sets asks_build has that done.
+serves() {
+    serves=$(on "$1" read | sed -n 's/.*build \([A-Za-z0-9._-]*\).*/\1/p' | head -1)
+    [ -z "$serves" ] || on "$1" report build "$serves" >/dev/null
 }
 sign_in() {
     opens "$1" login || return 1
