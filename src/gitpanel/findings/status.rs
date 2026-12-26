@@ -121,7 +121,7 @@ impl Findings {
 
     /// Space: row `row` is picked, or not any more.
     fn mark_row(&mut self, row: Option<usize>, ctx: &Ctx) -> Reply {
-        let Some((row, id)) = row.and_then(|row| Some((row, self.id(row, ctx)?))) else {
+        let Some((row, id)) = row.filter(|&row| self.finding(row, ctx).is_some()).and_then(|row| Some((row, self.id(row, ctx)?))) else {
             return Reply::Handled;
         };
         if self.marked(ctx).contains(&row) {

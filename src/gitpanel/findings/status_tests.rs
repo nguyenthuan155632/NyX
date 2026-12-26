@@ -183,10 +183,11 @@ fn what_an_agent_says_shows_with_who_said_it() {
     say(&mut w, &mut p, Request::Status { review: review.clone(), token: None, finding: "price".into(), status: Status::Resolved, to: None, note: Some("Prices come from the server".into()) }).unwrap();
     say(&mut w, &mut p, Request::Verify { review: review.clone(), token: None, finding: "price".into(), passed: false, note: Some("still last year".into()) }).unwrap();
     assert_eq!((pills(&p)[1].clone(), rows(&p)[1].state[1].1), (vec!["Resolved".to_string(), "Check failed".into()], Tone::Danger));
+    assert!(!rows(&p)[1].settled, "it still happens");
     p.key(&ch("j"), NONE);
     p.key(&Key::Enter, NONE);
     let text = words(&p);
-    assert!(text.contains("Resolved by tester · failed the check of tester") && text.contains("“Prices come from the server”") && text.contains("“still last year”"), "{text}");
+    assert!(text.contains("Resolved by tester · the check by tester failed") && text.contains("“Prices come from the server”") && text.contains("“still last year”"), "{text}");
     press(&mut w, &mut p, "x");
     let answer = say(&mut w, &mut p, Request::Status { review, token: None, finding: "price".into(), status: Status::Open, to: None, note: None });
     assert!(answer.unwrap_err().contains("only they take that back"));

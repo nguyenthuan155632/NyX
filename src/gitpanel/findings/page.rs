@@ -7,7 +7,7 @@
 //! Where several reviewers found the same, all of them are on it: the one
 //! whose words and lines show, and under those what each of the others says.
 
-use nyx_review::{Binding, By, Side, standing};
+use nyx_review::{Binding, By, Side};
 
 use super::super::markdown::{self, ParaKind};
 use super::super::{BANNER_H, FILTER_H, GAP, screen};
@@ -265,7 +265,7 @@ impl Findings {
             Some(check) if check.passed => format!("verified by {}", who(check.by)),
             Some(check) => {
                 (icon, tone) = (Icon::Warning, Tone::Danger);
-                format!("{} the check of {}", standing::verified(Some(check)), who(check.by))
+                format!("the check by {} failed", who(check.by))
             }
         };
         let button = ActionView { button: button("Status", ButtonKind::Ghost, "s"), action: ACT_STATUS };

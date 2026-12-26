@@ -20,7 +20,7 @@
 //! any out of it ([`Item::apart`](crate::Item)).
 
 use std::cell::OnceCell;
-use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::finding::{Category, Side};
 use crate::item::Item;
@@ -82,8 +82,10 @@ impl Groups {
 struct About<'a> {
     item: &'a Item,
     place: Option<(&'a str, Side, (u32, u32))>,
-    /// Made when another finding is at the same place, which few are.
-    words: OnceCell<BTreeSet<String>>,
+    /// A number for each word, sorted: hundreds of findings at one place are
+    /// each compared with all the others. Made when another finding is at the
+    /// same place, which few are.
+    words: OnceCell<Vec<u64>>,
 }
 
 impl<'a> About<'a> {
@@ -113,14 +115,35 @@ impl<'a> About<'a> {
 
     fn says_like(&self, other: &About) -> bool {
         let (a, b) = (self.words(), other.words());
-        let shared = a.intersection(b).count();
+        let shared = shared(a, b);
         shared >= SHARED && shared * PART.1 >= a.len().min(b.len()) * PART.0
     }
 
-    fn words(&self) -> &BTreeSet<String> {
+    fn words(&self) -> &[u64] {
         let f = &self.item.finding;
-        self.words.get_or_init(|| words(&f.title).chain(words(&f.impact)).take(WORDS).collect())
+        self.words.get_or_init(|| {
+            let mut all: Vec<u64> = words(&f.title).chain(words(&f.impact)).take(WORDS).map(|w| number(&w)).collect();
+            all.sort_unstable();
+            all.dedup();
+            all
+        })
     }
+}
+
+fn number(word: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    word.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// How many of the sorted numbers `a` are in `b` too.
+fn shared(a: &[u64], mut b: &[u64]) -> usize {
+    let mut n = 0;
+    for x in a {
+        b = &b[b.iter().take_while(|&y| y < x).count()..];
+        n += usize::from(b.first() == Some(x));
+    }
+    n
 }
 
 /// The words of `text` that say something, small, and without the `s` of
@@ -209,6 +232,20 @@ mod tests {
         assert!(!alike(&a, &nowhere));
         // Two words are not enough, however short both are.
         assert!(!alike(&item(0, here(), "Timeout missing", "None."), &item(1, here(), "Timeouts missing", "Bad.")));
+    }
+
+    /// The most there can be, all of one line and no two alike: worked out on
+    /// each change, where the window is drawn.
+    #[test]
+    fn as_many_as_there_can_be_at_one_place_take_no_time() {
+        let mut review = Store::default();
+        let id = review.start(ME, new()).unwrap();
+        let mut review = Review::clone(review.get(&id).unwrap());
+        let words = |n: usize| (0..30).map(|k| format!("word{}", n * 30 + k)).collect::<Vec<_>>().join(" ");
+        review.items = (0..500).map(|n| std::sync::Arc::new(item(n % 17, new_lines("a.ts", 5, 5), &words(n), "None."))).collect();
+        let start = std::time::Instant::now();
+        assert_eq!(Groups::new(&review).iter().count(), 500);
+        assert!(start.elapsed() < std::time::Duration::from_millis(500), "{:?}", start.elapsed());
     }
 
     #[test]

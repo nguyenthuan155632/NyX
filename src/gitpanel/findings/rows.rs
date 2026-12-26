@@ -356,7 +356,7 @@ impl Findings {
                     severity: word.into(),
                     place: place(item),
                     state: state(self.primary(review, i)).into_iter().chain(made(&all)).collect(),
-                    settled: all.iter().all(|i| i.status().is_settled()),
+                    settled: all.iter().all(|i| i.is_settled()),
                     marked,
                     agents,
                     confidence: f.confidence.name().into(),

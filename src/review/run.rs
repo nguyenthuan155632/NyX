@@ -14,7 +14,7 @@ use nyx_review::wire::{Added, Dismissed, Finished, Joined, Request, Said, Starte
 use nyx_review::{Comparison, Finding, Header, Item, NewReview, Origin, Published, Resolution, Review, ReviewId, Reviewer, Standing, State, Token, source, standing};
 use serde_json::json;
 
-use super::client::{Client, Outcome, failed, invalid};
+use super::client::{Client, Outcome, Status, failed, invalid};
 use super::parse::{Command, Compare, Input};
 use super::{HELP, listed};
 
@@ -177,7 +177,7 @@ fn verify(env: impl Fn(&str) -> Option<OsString>, review: ReviewId, finding: Str
 /// The request to repair `findings`, or all there is something to do about.
 fn request(env: impl Fn(&str) -> Option<OsString>, review: &ReviewId, findings: &[String]) -> Outcome<String> {
     let review = Client::new(env)?.read(review)?;
-    let mut which = findings.iter().map(|name| review.named(name, 0)).collect::<Result<Vec<_>, _>>().map_err(invalid)?;
+    let mut which = findings.iter().map(|name| review.named(name, 0)).collect::<Result<Vec<_>, _>>().map_err(|why| (Status::Refused, why))?;
     if findings.is_empty() {
         which = repair::to_do(&review);
         if which.is_empty() {

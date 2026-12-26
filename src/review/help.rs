@@ -48,8 +48,9 @@ Usage:
                              the note. That is apart from its status
   nyx review request REVIEW [FINDING...]
                              print a request to repair these findings, or all
-                             that are neither resolved nor dismissed, with the
-                             lines they are about and when each is done
+                             that are neither resolved nor dismissed or whose
+                             check failed, with the lines they are about and
+                             when each is done
   nyx review finish REVIEW   say that nothing more comes. How findings stand
                              can still be said
   nyx review dismiss REVIEW  forget a review of yours, finished or not, with

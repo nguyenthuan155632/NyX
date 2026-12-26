@@ -15,7 +15,6 @@ use crate::item::Item;
 use crate::limits::MAX_REQUEST;
 use crate::review::Review;
 use crate::reviewer::By;
-use crate::standing::Status;
 
 /// A finding to repair.
 #[derive(Clone, Copy, Debug)]
@@ -232,8 +231,7 @@ fn are(n: usize) -> &'static str {
 /// Which findings of `review` there is something to do about: what is asked
 /// for when none is named.
 pub fn to_do(review: &Review) -> Vec<usize> {
-    let open = |i: &usize| !matches!(review.items[*i].status(), Status::Dismissed | Status::Resolved);
-    (0..review.items.len()).filter(open).collect()
+    (0..review.items.len()).filter(|&i| !review.items[i].is_settled()).collect()
 }
 
 #[cfg(test)]
@@ -243,7 +241,7 @@ mod tests {
     use crate::finding::Location;
     use crate::reviewer::Reviewer;
     use crate::store::tests::{ME, finding, new};
-    use crate::{FindingId, Sender, Side, Store};
+    use crate::{FindingId, Sender, Side, Status, Store};
 
     fn pick(review: &Review, item: usize) -> Pick<'_> {
         Pick { review, item, places: None }
@@ -295,6 +293,8 @@ mod tests {
         assert!(made.text.contains("- Checked by reviewer after a repair, and it still happens: still two rows\n") && !made.text.contains("Probably the same"));
         s.say(&id, &[FindingId::new(0, "double")], Status::Resolved, None).unwrap();
         assert_eq!(to_do(s.get(&id).unwrap()), [1]);
+        s.verify(ME, &id, "double", (false, None)).unwrap();
+        assert_eq!(to_do(s.get(&id).unwrap()), [0, 1], "resolved, somebody said, but it still happens");
     }
 
     #[test]

@@ -63,6 +63,13 @@ impl Item {
         self.standing.status
     }
 
+    /// Nothing is left to do about it. One that is said to be resolved is not
+    /// when somebody looked again and it still happens.
+    pub fn is_settled(&self) -> bool {
+        let failed = self.verification.as_ref().is_some_and(|v| !v.passed);
+        self.status().is_settled() && !(self.status() == Status::Resolved && failed)
+    }
+
     /// Location `i`: where the person said it is, or else the agent.
     pub fn location(&self, i: usize) -> Option<&Location> {
         self.moved.iter().find(|m| m.location == i).map(|m| &m.to).or_else(|| self.finding.locations.get(i))
