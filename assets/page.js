@@ -65,6 +65,7 @@
   const box = method(Element, 'getBoundingClientRect');
   const scrollTo = method(Element, 'scrollIntoView');
   const innerText = getter(HTMLElement, 'innerText');
+  const editable = getter(HTMLElement, 'isContentEditable');
   const outerHtml = getter(Element, 'outerHTML');
   const focus = method(HTMLElement, 'focus');
   const blur = method(HTMLElement, 'blur');
@@ -379,7 +380,7 @@
   // The words an element shows, without the values of fields inside it.
   // `names`: it is there to name another, which it does hidden as well.
   // `most`: about how many characters are enough. `leaves`: what has such a style
-  // is left out, with all in it.
+  // or is such an element is left out, with all in it.
   const words = (el, names = false, most = 4 * MOST_NAME, leaves = null) => {
     let out = '';
     const all = names && styleOf(el).visibility !== 'visible';
@@ -395,7 +396,7 @@
       if (SILENT.has(name) || CONTROLS.has(name)) return;
       if (node !== el && (isEditor(node) || attr(node, 'aria-hidden') === 'true')) return;
       const style = styleOf(node);
-      if (leaves?.(style) || (style.display === 'none' && !(names && node === el))) return;
+      if (leaves?.(style, node) || (style.display === 'none' && !(names && node === el))) return;
       shows = all || style.visibility === 'visible';
       if (name === 'img') {
         if (shows) out += ` ${attr(node, 'alt') ?? ''} `;
@@ -443,15 +444,16 @@
   };
 
   const nameOf = (el) => nameBy(el, words);
-  // The same with what `say` makes of an element, as `words` does.
-  const nameBy = (el, say) => {
+  // The same with what `say` makes of an element, as `words` does. `typed`: whether
+  // one is a field or in one, whatever that is made of: nothing in it is a name.
+  const nameBy = (el, say, typed = null) => {
     const name = tag(el);
     const kind = kindOf(el);
     const tries = [
       () => attr(el, 'aria-label'),
       () => (attr(el, 'aria-labelledby') ?? '').split(/\s+/).filter(Boolean).slice(0, 8)
         .map((id) => byId(ownerDocument(el), id)).filter(Boolean).map((by) => say(by, true)).join(' '),
-      () => (CONTROLS.has(name) ? [...(el.labels ?? [])].map((by) => say(by, true)).join(' ') : ''),
+      () => (CONTROLS.has(name) || typed?.(el) ? [...(el.labels ?? [])].map((by) => say(by, true)).join(' ') : ''),
       () => {
         if (name === 'input' && kind === 'button') {
           const type = typeOf(el);
@@ -466,7 +468,7 @@
       () => (CONTROLS.has(name) ? attr(el, 'name') : ''),
       // A picture to press often has its name only in what draws it.
       () => (CONTROLS.has(name) || isEditor(el) ? '' : [...findAll(el, '[aria-label],[title]')].slice(0, 8)
-        .filter((by) => attr(by, 'aria-hidden') !== 'true' && !kindOf(by)).map((by) => attr(by, 'aria-label') ?? attr(by, 'title')).find((said) => tidy(said)) ?? ''),
+        .filter((by) => attr(by, 'aria-hidden') !== 'true' && !kindOf(by) && !typed?.(by)).map((by) => attr(by, 'aria-label') ?? attr(by, 'title')).find((said) => tidy(said)) ?? ''),
       () => (kind === 'link' ? leadsTo(el) : ''),
     ];
     for (const attempt of tries) {
@@ -4047,7 +4049,7 @@
   });
   const pilot = pilotWith({
     hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameBy, leadsTo, words, secret,
-    seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, isHtml, isElement, tag, attr, box,
+    seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, editable, isHtml, isElement, tag, attr, box,
     localName, nodeType, parentNode, isConnected, ownerDocument, shadowRoot, textIn, createRange, bodyOf, root, SILENT, CONTROLS,
     tellingOf, inRow: (el, told) => rowNow(el, told).inRow, following: followWith({ boxHere, roomOf, cross, parentOf, frameAround, rootOf, nodeType, ownerDocument, windowOf }),
   });

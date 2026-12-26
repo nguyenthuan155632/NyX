@@ -32,7 +32,7 @@ shows!(
     pilot_web_follows "pilot-web-follows", pilot_web_alike "pilot-web-alike", pilot_web_taken_over "pilot-web-taken-over", pilot_web_leaves "pilot-web-leaves",
     pilot_web_late "pilot-web-late", pilot_web_unread "pilot-web-unread", pilot_web_zoomed "pilot-web-zoomed", pilot_web_barriers "pilot-web-barriers",
     pilot_web_answers "pilot-web-answers", pilot_web_rests "pilot-web-rests", pilot_web_moved "pilot-web-moved", pilot_web_reused "pilot-web-reused",
-    pilot_web_renamed "pilot-web-renamed"
+    pilot_web_renamed "pilot-web-renamed", pilot_web_fields "pilot-web-fields"
 );
 
 /// With an agent beside the page. What gives it the draft and answers it is the

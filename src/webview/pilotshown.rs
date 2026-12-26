@@ -18,16 +18,18 @@ pub use desk::{AREA, Desk, PAGE, PANE, Picks, Stage, TAG};
 pub use scenarios::{Beside, JOINED};
 
 mod desk;
+mod fields;
 mod others;
 mod rests;
 mod scenarios;
 
 type Scenario = fn(&mut dyn Picks);
 
-pub const SCENARIOS: [(&str, Scenario); 17] = [
+pub const SCENARIOS: [(&str, Scenario); 18] = [
     ("pilot-web-press", press),
     ("pilot-web-kinds", kinds),
     ("pilot-web-secrets", secrets),
+    ("pilot-web-fields", fields::fields),
     ("pilot-web-private", private),
     ("pilot-web-follows", follows),
     ("pilot-web-alike", alike),

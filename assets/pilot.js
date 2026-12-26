@@ -10,7 +10,7 @@ globalThis.__nyxPilot = (page) => {
   'use strict';
   const {
     hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameBy, leadsTo, words, secret,
-    seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, isHtml, isElement, tag, attr, box,
+    seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, editable, isHtml, isElement, tag, attr, box,
     localName, nodeType, parentNode, isConnected, ownerDocument, shadowRoot, textIn, createRange, bodyOf, root, SILENT, CONTROLS,
     tellingOf, inRow, following,
   } = page;
@@ -44,12 +44,33 @@ globalThis.__nyxPilot = (page) => {
 
   // --- What is there ----------------------------------------------------
 
+  // A person types in more than the browser's own fields. All that is in such a
+  // one is theirs, also what the page put there for them, as the name of
+  // someone they mention.
+  const TYPED = new Set(['textbox', 'searchbox', 'combobox']);
+  const saysTyped = (el) => isEditor(el) || TYPED.has(roleOf(el));
+  // It can also be one as all of its page is, or by a style, which not every
+  // browser counts as that, and not say so.
+  const isTyped = (el) => saysTyped(el) || (isHtml(el) && editable(el))
+    || !['', 'read-only'].includes(styleOf(el).getPropertyValue('-webkit-user-modify'));
+  // The field of that kind that `el` is or is in, or null.
+  const fieldOf = (el) => {
+    let field = null;
+    for (let up = el; up; up = parentOf(up)) {
+      if (saysTyped(up)) return up;
+      if (isTyped(up)) field = up;
+      else if (field) return field;
+    }
+    return field;
+  };
+
   // Drawn as dots, whatever it is.
   const dotted = (style) => !['', 'none'].includes(style.getPropertyValue('-webkit-text-security'));
 
   // The words in `outer` that a person sees, line by line: never what a
-  // field holds. `range`: only what is in there; `pieces` has the text that
-  // was taken then. `kept`: there was some that the page keeps out of sight.
+  // field holds, and nothing when `outer` is in one. `range`: only what is in
+  // there; `pieces` has the text that was taken then. `kept`: there was some
+  // that the page keeps out of sight.
   const wordsSeen = (outer, most, range = null) => {
     let [out, kept, more] = ['', false, false];
     const pieces = [];
@@ -71,7 +92,7 @@ globalThis.__nyxPilot = (page) => {
       }
       if (!isElement(node) || (range && !range.intersectsNode(node))) return;
       const name = tag(node);
-      if (SILENT.has(name) || CONTROLS.has(name)) return;
+      if (SILENT.has(name) || CONTROLS.has(name) || isTyped(node)) return;
       if (node !== outer && attr(node, 'aria-hidden') === 'true') return;
       const style = styleOf(node);
       if (style.display === 'none' || Number(style.opacity) === 0) return;
@@ -93,7 +114,7 @@ globalThis.__nyxPilot = (page) => {
       for (const child of childrenOf(node)) walk(child, shows, style.whiteSpace.startsWith('pre'));
       if (apart) out += '\n';
     };
-    walk(outer, styleOf(outer).visibility === 'visible', false);
+    if (!fieldOf(outer)) walk(outer, styleOf(outer).visibility === 'visible', false);
     const lines = out.split('\n').map(tidy).filter(Boolean);
     const text = lines.slice(0, MOST_LINES * (range ? 3 : 1)).join('\n');
     const end = text.length > most ? text.slice(0, most).replace(/[\ud800-\udbff]$/, '') : text;
@@ -114,9 +135,10 @@ globalThis.__nyxPilot = (page) => {
   };
 
   // What it is called. Where a link leads is no name of it, and what is drawn as
-  // dots is no part of one, wherever that comes from.
+  // dots or typed is no part of one, wherever that comes from.
   const nameNow = (el) => {
-    const name = nameBy(el, (by, names) => words(by, names, undefined, dotted));
+    const leaves = (style, node) => dotted(style) || isTyped(node);
+    const name = nameBy(el, (by, names) => (fieldOf(by) ? '' : words(by, names, undefined, leaves)), fieldOf);
     return kindOf(el) === 'link' && name === leadsTo(el) ? '' : name;
   };
 
@@ -172,6 +194,12 @@ globalThis.__nyxPilot = (page) => {
     return rows;
   };
 
+  // What there is to point at of a selection: no piece of one in a field.
+  const offered = (range) => {
+    const outer = holder(range.commonAncestorContainer);
+    return { outer, ...wordsSeen(outer, MOST_CHOSEN, range) };
+  };
+
   // The selection of the page that has `at`, when that is in it.
   const chosenAt = (at) => {
     const range = chosenIn(viewOf(at.el));
@@ -179,8 +207,7 @@ globalThis.__nyxPilot = (page) => {
     const around = range.getBoundingClientRect();
     const inside = (b) => at.x >= b.left && at.x < b.left + b.width && at.y >= b.top && at.y < b.top + b.height;
     if (!inside(around)) return null;
-    const outer = holder(range.commonAncestorContainer);
-    const { text, cut, kept, pieces } = wordsSeen(outer, MOST_CHOSEN, range);
+    const { outer, text, cut, kept, pieces } = offered(range);
     if (pieces.length === 0 || !rowsIn(pieces).some(inside)) return null;
     return { outer, range: range.cloneRange(), text, cut, kept, was: rawOf(pieces) };
   };
@@ -381,8 +408,8 @@ globalThis.__nyxPilot = (page) => {
     const found = find(x, y);
     if (!found) return { now: begin() };
     if (found.cannot) {
-      const chosen = !bare && Boolean(chosenIn(window));
-      return { now: begin(), cannot: found.cannot, chosen };
+      const range = bare ? null : chosenIn(window);
+      return { now: begin(), cannot: found.cannot, chosen: range !== null && offered(range).pieces.length > 0 };
     }
     let n = pinOf(found);
     // It was another one until now, which nobody saw yet.
@@ -403,17 +430,22 @@ globalThis.__nyxPilot = (page) => {
       const kept = found.kept ? 'hidden' : null;
       Object.assign(took, { chosen: true, name: tidy(found.text).slice(0, 80), text: found.text, cut: found.cut, kept });
     } else {
-      const field = CONTROLS.has(tag(el));
+      // Each element in a field that is made of them is a part of it, and only
+      // that is said: what it is there, as a heading or a link, was typed too.
+      const typed = CONTROLS.has(tag(el)) ? null : fieldOf(el);
+      const is = typed ?? el;
+      const field = typed !== null || CONTROLS.has(tag(el));
       const seen = field ? null : wordsSeen(el, MOST_SAID);
       // The words on a button that is a field are drawn as dots too.
       let kept = seen?.kept || (field && kindOf(el) === 'button' && dotted(styleOf(el))) ? 'hidden' : null;
       // What is drawn as dots is not said by its name either.
-      const name = kept ? tidy(attr(el, 'aria-label') ?? '') : nameNow(el);
+      const name = kept ? tidy(attr(is, 'aria-label') ?? '') : nameNow(is);
       if (field && secret(el)) kept = el.type === 'password' ? 'password' : 'hidden';
-      else if (field && !seenField(el)) kept = 'hidden';
+      else if (field && (!seenField(is) || (typed && dotted(styleOf(el))))) kept = 'hidden';
+      const role = typed && !KNOWN.has(roleOf(typed)) ? 'textbox' : roleNow(is);
       // A button that is a field has its words as its value: they are its name.
-      const text = kept ? '' : seen?.text ?? (roleNow(el) === 'button' ? name : '');
-      Object.assign(took, { role: roleNow(el), name, text, cut: Boolean(seen?.cut), kept, styles: stylesOf(el) });
+      const text = kept ? '' : seen?.text ?? (role === 'button' ? name : '');
+      Object.assign(took, { role, name, text, cut: Boolean(seen?.cut), kept, styles: stylesOf(el) });
     }
     return { now: begin(), took };
   };
