@@ -7,7 +7,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::terminal::{Look, Span, find, forget, look, shown, turn_around};
 use super::*;
-use crate::Capture;
+use crate::capture::Capture;
 use crate::actions::Action;
 use crate::panes::Dir;
 use crate::ui::Hit;

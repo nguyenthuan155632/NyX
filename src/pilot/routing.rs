@@ -3,7 +3,7 @@
 //! rules of a press, its release and the motion between them are in one
 //! place: nothing of a pick reaches the program in the pane.
 
-use crate::Capture;
+use crate::capture::Capture;
 use crate::ui::Hit;
 
 /// Where a press goes.

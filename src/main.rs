@@ -4,6 +4,7 @@ mod app;
 mod backdrop;
 mod bookmarks;
 mod browsing;
+mod capture;
 mod cli;
 mod closing;
 mod commands;
