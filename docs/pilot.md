@@ -208,6 +208,11 @@ The command, its answers and its limits are in
   that you pointed at a part of it. The text says `[not shared: a password field]`
   and the like in its place. Of a page's address only the site is named. Text that
   a terminal was told to conceal is `[hidden]`.
+- **Nothing that you cannot see.** Text can have characters between its letters that
+  show nothing, and a page can write whole sentences to an agent with them. They are
+  taken out, and the text says so: `[left out: 53 characters that show nothing]`. Those
+  that a script or an emoji is written with stay where they do that, such as in Persian,
+  in Hindi and in 👩‍💻.
 - **No pictures** are taken of anything.
 - **Bounds.** Of one target at most 6,000 characters and 60 lines go; a terminal
   gives at most 40 rows, a page the first 1,000 characters of an element. A range of

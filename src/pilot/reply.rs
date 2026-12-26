@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::Slot;
+use super::{Slot, unseen};
 
 /// How long a reference counts after it was given.
 pub const COUNTS: Duration = Duration::from_secs(30 * 60);
@@ -81,8 +81,7 @@ impl Words {
         if long > MOST_WORDS {
             return Err(format!("this label has {long} characters, and at most {MOST_WORDS} are shown"));
         }
-        let text: String = text.chars().filter(|&c| !shows_nothing(c)).collect();
-        let text: String = crate::status::clean(&super::payload::clean(&text)).graphemes(true).map(low).collect();
+        let text: String = super::payload::line(text).graphemes(true).map(low).collect();
         if text.trim().is_empty() {
             return Err("the label is empty: say in a few words what is to be seen there".into());
         }
@@ -94,18 +93,12 @@ impl Words {
     }
 }
 
-/// Characters without a look of their own that `status::clean` and
-/// `payload::clean` leave in: marks of direction, and blanks that pass for
-/// letters.
-fn shows_nothing(c: char) -> bool {
-    matches!(c as u32, 0x00AD | 0x034F | 0x061C | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180B..=0x180F | 0x2800 | 0x3164 | 0xFFA0)
-}
-
 /// A letter with no more on it than any script puts there: with dozens of
-/// accents it would reach over what is above and below it.
+/// accents it would reach over what is above and below it. The parts of an
+/// emoji are not on top of each other.
 fn low(letter: &str) -> &str {
     const MOST: usize = 6;
-    letter.char_indices().nth(MOST).map_or(letter, |(end, _)| &letter[..end])
+    letter.char_indices().filter(|(_, c)| !unseen::builds(*c)).nth(MOST).map_or(letter, |(end, _)| &letter[..end])
 }
 
 /// The pointer on its way to a target.

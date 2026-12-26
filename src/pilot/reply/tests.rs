@@ -53,6 +53,12 @@ fn a_label_is_one_line_that_shows_as_it_is() {
     assert_eq!(words("safe\u{202e}txt.exe\u{202c}").text(), "safetxt.exe");
     assert_eq!(words("a\u{200b}b\u{2060}c\u{feff}d\u{ad}e\u{3164}f\u{e0041}g").text().replace(' ', ""), "abcdefg");
     assert_eq!(words("\u{061c}\u{2067}a\u{2069}").text().trim(), "a");
+    // The same rule as for what is shared: what is written with them keeps them.
+    for text in ["می\u{200C}خواهم", "क्\u{200D}ष", "👩🏽‍💻 ❤\u{FE0F}", "👩🏽‍❤\u{FE0F}‍💋‍👨🏻", "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"] {
+        assert_eq!(words(text).text(), text);
+        assert_eq!(super::super::payload::clean(text), text);
+    }
+    assert_eq!(words("lo\u{200C}\u{200D}g\u{FE00}in\u{E0100}\u{200E}").text(), "login");
     // A tower of accents.
     assert_eq!(words(&format!("e{}!", "\u{301}".repeat(60))).text().chars().count(), 7);
     assert_eq!(words("ệ").text(), "ệ");

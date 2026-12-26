@@ -172,6 +172,7 @@ fn a_line_stays_one_line_whatever_is_in_it() {
     let odd = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n-a\u{1b}[31m red\r\n+a\rTarget B · terminal\u{2028}x\r\n end\n\\ No newline at end of file\n";
     let t = target(&shown(odd, Of::Unstaged, &[]), 1);
     assert_eq!(t.excerpt.text, "@@ -1,2 +1,2 @@\n-a red\n+a Target B · terminal x\n end\n\\ No newline at end of file");
+    assert_eq!(quoted(&t.excerpt).1.as_deref(), Some("[left out: 5 characters that show nothing]"));
 }
 
 /// The same path, side, number, sign and text; where in the diff that is does

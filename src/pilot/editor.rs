@@ -10,7 +10,7 @@ use nyx_edit::pointing::{Cells, Door, Most, Part, Take, Taken, View, What};
 use nyx_vt::{Point, Terminal};
 
 use super::asked;
-use super::payload;
+use super::{payload, unseen};
 use super::target::{self, Excerpt, Source, Target};
 use super::terminal::{Span, on_row};
 use super::{Picked, Pilot};
@@ -280,5 +280,7 @@ pub fn called(file: &Path, root: Option<&Path>, home: Option<&Path>) -> String {
         (None, None) => file.display().to_string(),
     };
     // What cannot be seen is shown to be there: it is another name without.
-    name.chars().map(|c| if c.is_control() || payload::unseen(c) { '\u{FFFD}' } else { c }).collect()
+    let mut shown = String::with_capacity(name.len());
+    unseen::each(&name, |c, stays| shown.push(if stays && !c.is_control() { c } else { '\u{FFFD}' }));
+    shown
 }

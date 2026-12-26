@@ -297,7 +297,11 @@ fn excerpt(hunk: &Hunk, first: usize, last: usize) -> Excerpt {
         text.push(format!("[lines left out: the next one is {}]", numbers(&hunk.lines[from])));
     }
     text.extend(hunk.lines[from..=to].iter().map(written));
-    Excerpt::new(&text.join("\n"), from > 0 || to + 1 < hunk.lines.len())
+    let mut excerpt = Excerpt::new(&text.join("\n"), from > 0 || to + 1 < hunk.lines.len());
+    // Each line was made one before.
+    let said = hunk.lines[from..=to].iter().map(|line| line.text.trim_end_matches('\r'));
+    excerpt.unseen += said.chain([hunk.header.as_str()]).map(|line| payload::cleaned(line).1).sum::<usize>();
+    excerpt
 }
 
 /// `old 88, new 90`: the header tells them only of the first line.

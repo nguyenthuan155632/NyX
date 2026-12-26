@@ -4,7 +4,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::diff;
 use super::editor;
-use super::payload::clean;
+use super::payload::{self, clean, cleaned};
 use super::terminal::Anchor;
 use super::web;
 
@@ -37,6 +37,8 @@ pub struct Excerpt {
     pub text: String,
     /// There was more than is taken of one target.
     pub cut: bool,
+    /// So many characters were in it that show nothing, and are left out.
+    pub unseen: usize,
     /// Nothing of it is shared, and `text` is empty.
     pub withheld: Option<Withheld>,
 }
@@ -63,12 +65,13 @@ impl Withheld {
 
 impl Excerpt {
     pub fn new(text: &str, cut: bool) -> Self {
-        Self { text: clean(text), cut, withheld: None }
+        let (text, unseen) = cleaned(text);
+        Self { text, cut, unseen, withheld: None }
     }
 
     /// Of what a source gives no text of.
     pub fn withheld(why: Withheld) -> Self {
-        Self { text: String::new(), cut: false, withheld: Some(why) }
+        Self { text: String::new(), cut: false, unseen: 0, withheld: Some(why) }
     }
 
     pub fn lines(&self) -> usize {
@@ -247,7 +250,7 @@ impl Target {
     /// What it is called for the agent. The name of a file is all there, and
     /// as it is.
     pub fn head(&self) -> String {
-        if self.source.has_name() { self.label.clone() } else { crate::status::clean(&self.label) }
+        if self.source.has_name() { self.label.clone() } else { payload::short_line(&self.label, crate::status::MAX_TEXT) }
     }
 
     /// What its chip calls it: of a long path the end, which tells more, and of

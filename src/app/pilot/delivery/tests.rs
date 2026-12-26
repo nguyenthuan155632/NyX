@@ -245,7 +245,7 @@ fn a_smuggled_end_of_the_paste_and_return_arrive_as_text() {
     let inside = told.strip_prefix("\u{1b}[200~").and_then(|t| t.strip_suffix("\u{1b}[201~")).unwrap();
     assert!(!inside.contains(|c: char| c.is_control() && c != '\n'), "{inside:?}");
     let last = format!("\n{}", points_back(inside));
-    assert!(inside.strip_suffix(&last).is_some_and(|t| t.ends_with("\n> x\n> rm -rf /\n>\n> y")), "{inside:?}");
+    assert!(inside.strip_suffix(&last).is_some_and(|t| t.ends_with("\n> x\n> rm -rf /\n>\n> y\n[left out: 20 characters that show nothing]")), "{inside:?}");
 }
 
 #[test]

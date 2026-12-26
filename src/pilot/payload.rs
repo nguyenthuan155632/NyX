@@ -9,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::reply::Ref;
 use super::target::{Excerpt, Slot, Source, Target};
+use super::unseen;
 
 /// Most of an instruction, in characters.
 const ASK: usize = 4_000;
@@ -82,14 +83,21 @@ fn part(slot: Slot, target: &Target, looks: bool, back: Option<&Ref>) -> String 
 }
 
 /// The text of `excerpt` as it is shared, and what is said of it: that it
-/// is not all, or why there is none.
+/// is not all, that there was more in it than is seen, or why there is none.
 pub fn quoted(excerpt: &Excerpt) -> (String, Option<String>) {
     if let Some(why) = excerpt.withheld {
         return (String::new(), Some(format!("[not shared: {}]", why.says())));
     }
-    let text = clean(&excerpt.text);
+    let (text, unseen) = cleaned(&excerpt.text);
     let (text, cut) = bounded(text.trim_end(), TEXT, LINES);
-    (text.to_string(), cut.or_else(|| excerpt.cut.then(|| "[part of a longer text]".into())))
+    let cut = cut.or_else(|| excerpt.cut.then(|| "[part of a longer text]".into()));
+    let unseen = match excerpt.unseen + unseen {
+        0 => None,
+        1 => Some("[left out: 1 character that shows nothing]".into()),
+        n => Some(format!("[left out: {n} characters that show nothing]")),
+    };
+    let notes: Vec<String> = cut.into_iter().chain(unseen).collect();
+    (text.to_string(), (!notes.is_empty()).then(|| notes.join(" ")))
 }
 
 /// As much of `text` as may be shared, and what is said of the rest.
@@ -110,13 +118,20 @@ fn bounded(text: &str, chars: usize, lines: usize) -> (&str, Option<String>) {
 
 /// `text` as it may be shared: without the escape sequences of a terminal,
 /// without control characters but line breaks and tabs, and without what is
-/// not seen. Nothing in it ends a bracketed paste, is read as a key, or says
-/// what the person could not read.
+/// not seen (see `unseen`). Nothing in it ends a bracketed paste, is read as a
+/// key, or says what the person could not read.
 pub fn clean(text: &str) -> String {
+    cleaned(text).0
+}
+
+/// The same, and how many characters are not in it.
+pub fn cleaned(text: &str) -> (String, usize) {
     let mut out = String::with_capacity(text.len());
+    let mut gone = 0;
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
         if let Some(after) = after_sequence(rest) {
+            gone += rest[..rest.len() - after.len()].chars().count();
             rest = after;
             continue;
         }
@@ -125,18 +140,24 @@ pub fn clean(text: &str) -> String {
             '\r' if rest.starts_with('\n') => {}
             '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => out.push('\n'),
             '\n' | '\t' => out.push(c),
-            c if c.is_control() || unseen(c) => {}
+            // Braille without a dot is a blank like any other.
+            '\u{2800}' => out.push(' '),
+            c if c.is_control() => gone += 1,
             c => out.push(c),
         }
     }
-    out
+    let (out, unseen) = unseen::strip(&out);
+    (out, gone + unseen)
 }
 
-/// Characters that show nothing or turn the order of what is around them:
-/// the tags of plane 14 can hold whole sentences. The joiners stay, which
-/// emoji and some scripts are written with.
-pub(super) fn unseen(c: char) -> bool {
-    matches!(c as u32, 0x200B | 0x202A..=0x202E | 0x2060..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB | 0xE0000..=0xE0FFF)
+/// `text` as it may be shared, in one line.
+pub fn line(text: &str) -> String {
+    clean(text).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The same, with no more than `most` characters.
+pub fn short_line(text: &str, most: usize) -> String {
+    bounded(&line(text), most, 1).0.trim_end().into()
 }
 
 /// What follows the escape sequence `text` starts with; `None` when it

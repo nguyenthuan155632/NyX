@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::asked;
-use super::payload::clean;
+use super::payload;
 use super::target::{self, Excerpt, Source, Target, Withheld};
 use super::{Picked, Pilot};
 use crate::pagescript::pilot::{self as page, Barrier, Kept, Over, Part, Seen};
@@ -339,7 +339,7 @@ fn origin(said: &str, scheme: &str) -> String {
 
 /// `text` in one line, with no more than `most` characters.
 fn line(text: &str, most: usize) -> String {
-    let text = clean(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = payload::line(text);
     match text.grapheme_indices(true).nth(most) {
         Some((end, _)) => format!("{}…", text[..end].trim_end_matches('…')),
         None => text,
@@ -349,7 +349,7 @@ fn line(text: &str, most: usize) -> String {
 /// The same with the quotes that are around a name in a label made others: it
 /// cannot end there and go on as NyX's own words.
 fn name_of(text: &str) -> String {
-    clean(text).split_whitespace().collect::<Vec<_>>().join(" ").replace(['“', '”', '„', '‟'], "\"")
+    payload::line(text).replace(['“', '”', '„', '‟'], "\"")
 }
 
 fn name(text: &str) -> String {

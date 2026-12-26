@@ -20,6 +20,7 @@ pub(crate) mod stand_in;
 mod steps;
 mod target;
 pub mod terminal;
+mod unseen;
 mod voice;
 pub mod web;
 #[cfg(test)]
