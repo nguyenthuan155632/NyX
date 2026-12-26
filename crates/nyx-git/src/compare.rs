@@ -37,6 +37,15 @@ impl Repo {
         self.current_branch()
     }
 
+    /// The whole name of the ref that `rev` is, such as `refs/heads/main`;
+    /// `None` when it is a revision but the name of none, as `main~1` is.
+    pub fn ref_name(&self, rev: &str) -> Result<Option<String>> {
+        check_rev(rev)?;
+        let out = self.read().args(["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", rev]).output()?;
+        let name = String::from_utf8_lossy(line(out.if_any()?.unwrap_or_default())).into_owned();
+        Ok((!name.is_empty()).then_some(name))
+    }
+
     /// The last commit two revisions have in common; `None` when their
     /// histories have none.
     pub fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {

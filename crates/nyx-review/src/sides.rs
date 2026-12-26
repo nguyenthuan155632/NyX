@@ -45,6 +45,9 @@ enum At {
 pub(crate) struct Sides {
     old: At,
     new: At,
+    /// The branch that is compared, when another one is checked out: then the
+    /// files as they are are not those of the review.
+    pub away: Option<String>,
 }
 
 pub(crate) fn text(e: nyx_git::Error) -> String {
@@ -71,7 +74,7 @@ pub fn begin(repo: &Repo, what: &What) -> Result<(Comparison, Snapshot), String>
             let head = head.ok_or("there is no commit yet, so there is nothing to compare with a base")?;
             let base = repo.resolve(name).map_err(|e| format!("there is no revision {name:?} to compare with: {e}"))?;
             let merge_base = repo.merge_base(&base, &head).map_err(text)?.ok_or_else(|| format!("HEAD and {name} have no commit in common"))?;
-            (Comparison::Branch { base: name.clone() }, Snapshot { base: Some(base), merge_base: Some(merge_base), ..at })
+            (Comparison::Branch { base: followed(repo, name, &base, at.branch.as_deref())? }, Snapshot { base: Some(base), merge_base: Some(merge_base), ..at })
         }
         What::Commit(name) => {
             let commit = repo.resolve(name).map_err(|e| format!("there is no commit {name:?}: {e}"))?;
@@ -84,6 +87,20 @@ pub fn begin(repo: &Repo, what: &What) -> Result<(Comparison, Snapshot), String>
             (Comparison::PullRequest { number: u64::from(*number) }, at)
         }
     })
+}
+
+/// What a review against `name`, which is `commit` now, is compared with from
+/// now on. A branch or a tag is followed by its name, as a branch goes on and
+/// so may the base. Anything else, as `HEAD~1`, would be another commit after
+/// the next one, and so would the reviewed branch itself: for those it is the
+/// commit that it is now.
+fn followed(repo: &Repo, name: &str, commit: &str, branch: Option<&str>) -> Result<String, String> {
+    let full = repo.ref_name(name).map_err(text)?.filter(|full| *full != "HEAD" && branch.is_none_or(|own| *full != format!("refs/heads/{own}")));
+    let Some(full) = full else { return Ok(commit.into()) };
+    // `@{upstream}` stands for another branch once another is checked out.
+    let known = ["refs/heads/", "refs/remotes/", "refs/tags/"].iter().find_map(|start| full.strip_prefix(start)).unwrap_or(&full);
+    let same = known == name || repo.resolve(known).is_ok_and(|now| now == commit);
+    Ok(if same { known.into() } else { full })
 }
 
 /// The commit the diff of pull request `number` starts from. Nothing is
@@ -99,39 +116,52 @@ fn pull_base(repo: &Repo, number: u32, ends: &PrEnds) -> Result<String, String> 
 }
 
 impl Sides {
+    fn of(old: At, new: At) -> Sides {
+        Sides { old, new, away: None }
+    }
+
     /// As they were when the review began. What is staged and the files have
     /// no past, so for those it is how they are now.
     pub fn then(comparison: &Comparison, at: &Snapshot) -> Result<Sides, String> {
         let commit = |sha: &Option<String>| sha.clone().map_or(At::Nothing, At::Commit);
         Ok(match comparison {
-            Comparison::Working => Sides { old: commit(&at.head), new: At::Files },
-            Comparison::Staged => Sides { old: commit(&at.head), new: At::Staged },
-            Comparison::Commit { commit: sha } => Sides { old: commit(&at.merge_base), new: At::Commit(sha.clone()) },
+            Comparison::Working => Sides::of(commit(&at.head), At::Files),
+            Comparison::Staged => Sides::of(commit(&at.head), At::Staged),
+            Comparison::Commit { commit: sha } => Sides::of(commit(&at.merge_base), At::Commit(sha.clone())),
             Comparison::Branch { .. } | Comparison::PullRequest { .. } => match (&at.merge_base, &at.head) {
-                (Some(from), Some(to)) => Sides { old: At::Commit(from.clone()), new: At::Commit(to.clone()) },
+                (Some(from), Some(to)) => Sides::of(At::Commit(from.clone()), At::Commit(to.clone())),
                 _ => return Err(format!("the review of {} does not say which commits it compares", comparison.label(at))),
             },
         })
     }
 
-    /// As they are now. When a base's name is gone, it starts where it did
-    /// when the review began. A pull request is what `pull` says it is by
-    /// now, or without it what it was.
+    /// As they are now. A branch is the one the review began on, whatever is
+    /// checked out; when it is gone, it is what it was when the review began,
+    /// and so is a base whose name is gone. A pull request is what `pull` says
+    /// it is by now, or without it what it was.
     pub fn now(repo: &Repo, comparison: &Comparison, at: &Snapshot, pull: Option<&PrEnds>) -> Result<Sides, String> {
         let head = || repo.head_commit().map_err(text);
         match comparison {
             Comparison::Working | Comparison::Staged => Sides::then(comparison, &Snapshot { head: head()?, ..Snapshot::default() }),
             Comparison::Commit { .. } => Sides::then(comparison, at),
             Comparison::Branch { base } => {
-                let head = head()?.ok_or("there is no commit yet")?;
+                let away = match &at.branch {
+                    Some(own) if repo.head_branch().map_err(text)?.as_ref() != Some(own) => Some(own.clone()),
+                    _ => None,
+                };
+                let head = match &away {
+                    Some(branch) => repo.resolve(&format!("refs/heads/{branch}")).ok().or_else(|| at.head.clone()),
+                    None => head()?,
+                };
+                let head = head.ok_or("there is no commit yet")?;
                 let from = repo.resolve(base).ok().and_then(|base| repo.merge_base(&base, &head).ok().flatten()).or_else(|| at.merge_base.clone());
                 let from = from.ok_or_else(|| format!("there is no {base} any more"))?;
-                Ok(Sides { old: At::Commit(from), new: At::Commit(head) })
+                Ok(Sides { away, ..Sides::of(At::Commit(from), At::Commit(head)) })
             }
             Comparison::PullRequest { number } => match pull {
                 Some(ends) if at.head.as_ref() != Some(&ends.head_sha) || at.base.as_ref() != Some(&ends.base_sha) => {
                     let from = pull_base(repo, u32::try_from(*number).unwrap_or(0), ends)?;
-                    Ok(Sides { old: At::Commit(from), new: At::Commit(ends.head_sha.clone()) })
+                    Ok(Sides::of(At::Commit(from), At::Commit(ends.head_sha.clone())))
                 }
                 _ => Sides::then(comparison, at),
             },

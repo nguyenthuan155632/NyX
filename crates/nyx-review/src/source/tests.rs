@@ -19,7 +19,7 @@ impl Work {
         let w = Work(dir.canonicalize().unwrap());
         w.git(&["init", "--quiet"]);
         w.git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
-        for (key, value) in [("user.name", "Review Test"), ("user.email", "review@example.invalid"), ("commit.gpgsign", "false"), ("core.hooksPath", "/nonexistent")] {
+        for (key, value) in [("user.name", "Review Test"), ("user.email", "review@example.invalid"), ("commit.gpgsign", "false"), ("core.hooksPath", "/nonexistent"), ("diff.context", "3"), ("diff.interHunkContext", "0")] {
             w.git(&["config", key, value]);
         }
         w
@@ -116,7 +116,8 @@ fn a_branch_is_reviewed_as_it_was_and_checked_as_it_is() {
     assert_eq!((now[0].name(), now[1].name(), now[2].name()), ("stale", "resolved", "resolved"));
     // The agent still adds to what it began with.
     let (again, warnings) = bound(&repo, &review, vec![diff("src/pay.rs", Side::New, 40, 40)]);
-    assert_eq!((warnings.len(), &again.bindings[0]), (0, &Binding::Bound(Anchor::new((Some("src/pay.rs".into()), Some("src/pay.rs".into())), &["forty"]))));
+    let paths = (Some("src/pay.rs".into()), Some("src/pay.rs".into()));
+    assert_eq!((warnings.len(), &again.bindings[0]), (0, &Binding::Bound(Anchor::new(paths, &["forty"]).between((Some("line 39"), Some("line 41"))))));
     // The base is gone: it starts where it did.
     w.git(&["branch", "-q", "-D", "main"]);
     assert_eq!(places(&repo, &review, &item)[1].name(), "resolved");
@@ -344,4 +345,158 @@ fn a_link_out_of_the_repository_leads_nowhere() {
     assert_eq!(inside(&w.0, "link"), Err(OUTSIDE));
     assert_eq!(inside(&w.0, "none"), Err(NONE));
     std::fs::remove_file(&out).unwrap();
+}
+
+/// A base that goes on is followed, by whatever name it was given. One that is
+/// only counted from HEAD stays the commit it was, or the next commit would
+/// change what the review is against.
+#[test]
+fn a_base_is_followed_by_name_and_stays_put_without_one() {
+    let w = Work::new("base");
+    w.commit("a.rs", &text(40, &[]));
+    w.git(&["tag", "v1"]);
+    w.commit("b.rs", "b\n");
+    let main = w.git(&["rev-parse", "main"]);
+    w.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    w.git(&["config", "remote.origin.url", "."]);
+    w.git(&["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+    w.git(&["switch", "-q", "-c", "feat"]);
+    w.git(&["branch", "-q", "-u", "origin/main"]);
+    w.commit("a.rs", &text(40, &[(10, "ten")]));
+    let repo = w.repo();
+    let base = |name: &str| if let Comparison::Branch { base } = begin(&repo, &What::Base(name.into())).unwrap().0 { base } else { panic!() };
+    for (name, kept) in [("main", "main"), ("refs/heads/main", "main"), ("origin/main", "origin/main"), ("@{upstream}", "origin/main"), ("v1", "v1")] {
+        assert_eq!(base(name), kept, "{name}");
+    }
+    for name in ["HEAD~1", "HEAD^", "main~0", &main] {
+        assert_eq!(base(name), main, "{name}");
+    }
+    assert_eq!((base("HEAD"), base("feat")), (w.git(&["rev-parse", "HEAD"]), w.git(&["rev-parse", "HEAD"])), "all that comes from now on");
+    // A tag of the same name comes first where the short one is looked up.
+    w.git(&["tag", "main", "v1"]);
+    assert_eq!(base("refs/heads/main"), "refs/heads/main");
+    w.git(&["tag", "-d", "main"]);
+
+    let review = begin(&repo, &What::Base("HEAD~1".into())).unwrap();
+    review.0.check(&review.1).unwrap();
+    assert_eq!(review.0.label(&review.1), format!("feat against {}", &main[..7]));
+    let (item, warnings) = bound(&repo, &review, vec![diff("a.rs", Side::New, 10, 10)]);
+    assert_eq!(warnings, [""; 0]);
+    for (path, content) in [("c.rs", "c\n".into()), ("a.rs", text(40, &[(10, "ten"), (30, "thirty")]))] {
+        w.commit(path, &content);
+        assert_eq!(names(&places(&repo, &review, &item)), ["resolved"], "after a commit of {path}");
+    }
+}
+
+/// Another branch is checked out: the diff is still the one of the branch that
+/// was reviewed, and the files on disk are not said to have changed.
+#[test]
+fn a_branch_that_is_not_checked_out_is_still_the_one_reviewed() {
+    let w = Work::new("away");
+    w.commit("a.rs", &text(40, &[]));
+    w.git(&["switch", "-q", "-c", "feat"]);
+    w.commit("a.rs", &text(40, &[(10, "ten")]));
+    let repo = w.repo();
+    let review = begin(&repo, &What::Base("main".into())).unwrap();
+    let (item, _) = bound(&repo, &review, vec![diff("a.rs", Side::New, 10, 10), file("a.rs", 10, 10), file("a.rs", 20, 20)]);
+    w.git(&["switch", "-q", "main"]);
+    let now = places(&repo, &review, &item);
+    assert_eq!((names(&now), &now[1]), (vec!["resolved", "unavailable", "resolved"], &Resolution::Unavailable("feat is not checked out".into())));
+    assert_eq!(offers(&repo, &review, &item), []);
+    // It goes on elsewhere, as in another worktree, and is followed. Where its
+    // lines went is not looked for in files of another branch.
+    w.write("a.rs", "ten\n");
+    let tree = w.git(&["rev-parse", "main^{tree}"]);
+    let next = w.git(&["commit-tree", &tree, "-p", "feat", "-m", "Back"]);
+    w.git(&["update-ref", "refs/heads/feat", &next]);
+    assert_eq!((names(&places(&repo, &review, &item))[0], offers(&repo, &review, &item)), ("stale", vec![]));
+    // Deleted, it is what it was.
+    w.git(&["checkout", "-q", "--", "."]);
+    w.git(&["branch", "-q", "-D", "feat"]);
+    assert_eq!(names(&places(&repo, &review, &item)), ["resolved", "unavailable", "resolved"]);
+}
+
+/// The old name of a renamed file belongs to another file by now.
+#[test]
+fn a_renamed_file_is_not_taken_for_a_new_one_with_its_old_name() {
+    let w = Work::new("shim");
+    w.commit("old.rs", &text(20, &[]));
+    w.git(&["switch", "-q", "-c", "feat"]);
+    w.git(&["mv", "old.rs", "new.rs"]);
+    w.commit("new.rs", &text(20, &[(5, "five")]));
+    let repo = w.repo();
+    let review = begin(&repo, &What::Base("main".into())).unwrap();
+    let (item, warnings) = bound(&repo, &review, vec![diff("old.rs", Side::New, 5, 5), diff("new.rs", Side::Old, 5, 5)]);
+    assert_eq!(warnings, [""; 0]);
+    // The new one says the same at that very line, but it is not the one.
+    w.commit("old.rs", &text(20, &[(5, "five"), (6, "shim")]));
+    let now = check(&repo, &review.0, &review.1, None, std::slice::from_ref(&item)).unwrap();
+    let file = |p: &Resolution| if let Resolution::Resolved(Place::Diff(p)) = p { now.diff.files[p.file].clone() } else { panic!("{p:?}") };
+    assert_eq!(anchor::path_on(&file(&now.places[0][0]), Side::New), Some("new.rs"));
+    assert_eq!(anchor::path_on(&file(&now.places[0][1]), Side::Old), Some("old.rs"));
+    // And it is looked for there when it moves.
+    w.commit("new.rs", &format!("zero\n{}", text(20, &[(5, "five")])));
+    assert_eq!(offers(&repo, &review, &item), [(0, diff("new.rs", Side::New, 6, 6))]);
+    // Renamed back, it goes by the name it has then.
+    w.git(&["mv", "-f", "new.rs", "old.rs"]);
+    w.commit("old.rs", &text(20, &[(5, "five")]));
+    assert_eq!(names(&places(&repo, &review, &item)), ["resolved"; 2]);
+}
+
+/// The same line twice, one under the other, and one more above them: at the
+/// number of the second one is the first one now.
+#[test]
+fn a_line_that_took_the_place_of_its_twin_is_not_it() {
+    let w = Work::new("twins");
+    let twins = [(60, "submit();"), (61, "submit();")];
+    w.commit("a.rs", &text(100, &[]));
+    w.write("a.rs", &text(100, &twins));
+    let repo = w.repo();
+    let review = begin(&repo, &What::Working).unwrap();
+    let (item, warnings) = bound(&repo, &review, vec![diff("a.rs", Side::New, 61, 61), file("a.rs", 61, 61), diff("a.rs", Side::New, 60, 60)]);
+    assert_eq!(warnings, [""; 0]);
+    assert_eq!(names(&places(&repo, &review, &item)), ["resolved"; 3]);
+    w.write("a.rs", &text(100, &twins).replace("line 40\n", "line 40\nnew\n"));
+    assert_eq!(names(&places(&repo, &review, &item)), ["stale"; 3]);
+    assert_eq!(offers(&repo, &review, &item), [], "and nothing tells which of them it is");
+    // Only what is beside them changed: with a second one that could as well
+    // be the other, and without one it is surely this.
+    w.write("a.rs", &text(100, &[(60, "submit();"), (61, "submit();"), (62, "other();")]));
+    assert_eq!(names(&places(&repo, &review, &item)), ["stale", "stale", "resolved"]);
+    w.write("a.rs", &text(100, &[(60, "wait();"), (61, "submit();"), (62, "other();")]));
+    assert_eq!(names(&places(&repo, &review, &item)), ["resolved", "resolved", "stale"]);
+}
+
+#[test]
+fn text_that_is_not_utf_8_is_unavailable_and_says_so() {
+    let w = Work::new("latin");
+    w.commit("a.rs", "one\ntwo\nthree\n");
+    std::fs::write(w.0.join("a.rs"), b"one\ncaf\xe9\nthree\n").unwrap();
+    let repo = w.repo();
+    let review = begin(&repo, &What::Working).unwrap();
+    let (item, warnings) = bound(&repo, &review, vec![diff("a.rs", Side::New, 2, 2), file("a.rs", 1, 2), file("a.rs", 1, 1), diff("a.rs", Side::Old, 2, 2)]);
+    assert_eq!(warnings, ["a.rs:2 is unavailable: a line of it is not UTF-8 text", "a.rs:1-2 is unavailable: a line of it is not UTF-8 text"]);
+    std::fs::write(w.0.join("a.rs"), b"one\ncaf\xe8\nthree\n").unwrap();
+    assert_eq!(names(&places(&repo, &review, &item)), ["unavailable", "unavailable", "resolved", "resolved"]);
+}
+
+#[test]
+fn a_file_with_nothing_in_it_has_no_line() {
+    let w = Work::new("empty");
+    w.commit("a.rs", "");
+    w.commit("b.rs", "b");
+    let repo = w.repo();
+    let review = begin(&repo, &What::Working).unwrap();
+    let (_, warnings) = bound(&repo, &review, vec![file("a.rs", 1, 1), file("b.rs", 1, 2)]);
+    assert_eq!(warnings, ["a.rs:1 is unavailable: it is empty", "b.rs:1-2 is unavailable: it has only 1 line"]);
+}
+
+/// A reason is as long as NyX takes it, in whatever script.
+#[test]
+fn a_reason_is_cut_to_what_a_binding_takes() {
+    for why in ["a".repeat(500), "語".repeat(199), format!("a{}", "語".repeat(199)), "no\nline".into()] {
+        let reason = one_line(&why);
+        limits::line("reason", &reason, MAX_TITLE).unwrap();
+        assert!(reason.len() > MAX_TITLE - 3 || reason == "no line", "{reason}");
+    }
 }

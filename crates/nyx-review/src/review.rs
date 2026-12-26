@@ -81,7 +81,8 @@ pub enum Comparison {
     Working,
     /// What is staged, against HEAD.
     Staged,
-    /// HEAD against where it left `base`.
+    /// The branch the review began on, or HEAD when that was detached,
+    /// against where it left `base`: a branch, a tag, or a commit's whole id.
     Branch { base: String },
     /// One commit against its parent.
     Commit { commit: String },
@@ -119,7 +120,11 @@ impl Comparison {
         match self {
             Comparison::Working => "working tree".into(),
             Comparison::Staged => "staged changes".into(),
-            Comparison::Branch { base } => format!("{} against {base}", at.branch.as_deref().unwrap_or("HEAD")),
+            Comparison::Branch { base } => {
+                // A base that is no branch is the commit it was.
+                let base = if at.base.as_ref() == Some(base) { short(base) } else { base };
+                format!("{} against {base}", at.branch.as_deref().unwrap_or("HEAD"))
+            }
             Comparison::Commit { commit } => format!("commit {}", short(commit)),
             Comparison::PullRequest { number } => format!("#{number}"),
         }

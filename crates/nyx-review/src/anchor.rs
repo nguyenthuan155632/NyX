@@ -2,7 +2,8 @@
 //! reviewer saw them. Line numbers move when something above them changes, so
 //! a location counts only while its lines still say the same. When they do
 //! not, it is stale, and nothing is guessed: not the same number elsewhere,
-//! nor the same text at another number.
+//! nor the same text at another number. Of two equal lines one can take the
+//! place of the other, so the line on each side of it is known too.
 
 use std::fmt;
 use std::ops::Range;
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::finding::{Location, Side};
 use crate::limits::{self, MAX_ANCHOR};
+use crate::lines::Lines;
 
 /// The lines of a location as they were in what was reviewed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,11 +28,24 @@ pub struct Anchor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_path: Option<String>,
     /// The first of the lines, as many as [`MAX_ANCHOR`] takes: to show what
-    /// the finding was about once the code is gone.
+    /// the finding was about once the code is gone. When it does not even take
+    /// the first one, the beginning of that and [`CUT`].
     pub text: String,
     /// The [`digest`] of all of them.
     pub digest: String,
+    /// The digest of the line before them, and of the one after: what tells
+    /// them from the same text elsewhere. None when there is no such line, or
+    /// the diff did not show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
 }
+
+/// Stands for the rest of a line that is too long to keep.
+const CUT: char = '…';
+/// What git's bytes become where they are not UTF-8.
+const NOT_TEXT: char = '\u{fffd}';
 
 /// A location after its lines were looked up in what was reviewed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,11 +171,30 @@ pub fn find<'d>(diff: &'d Diff, path: &str, side: Side, (start, end): (u32, u32)
     Err(gone(diff.files[file].truncated, Missing::Lines))
 }
 
-/// Lines `start` to `end` of a file's `content`; `None` when it has fewer.
+/// The lines of the hunk right before and right after `place`, on its side.
+pub(crate) fn beside<'d>(diff: &'d Diff, place: &DiffPlace) -> (Option<&'d str>, Option<&'d str>) {
+    let lines = &diff.files[place.file].hunks[place.hunk].lines;
+    let on_side = |line: &&DiffLine| number(line, place.side).is_some();
+    let before = lines[..place.lines.start].iter().rev().find(on_side);
+    let after = lines[place.lines.end..].iter().find(on_side);
+    (before.map(|l| l.text.as_str()), after.map(|l| l.text.as_str()))
+}
+
+/// Lines `start` to `end` of a file's `content`; `None` when it has fewer. A
+/// file with nothing in it has none.
 pub fn lines_of(content: &str, (start, end): (u32, u32)) -> Option<Vec<&str>> {
+    if content.is_empty() {
+        return None;
+    }
     let content = content.strip_suffix('\n').unwrap_or(content);
     let lines: Vec<&str> = content.split('\n').skip(start as usize - 1).take((end - start) as usize + 1).collect();
     (lines.len() as u64 == u64::from(end - start) + 1).then_some(lines)
+}
+
+/// Whether every one of `lines` was UTF-8. Of one that was not, nothing tells
+/// what it said, so it is never taken for another.
+pub(crate) fn is_text(lines: &[&str]) -> bool {
+    !lines.iter().any(|l| l.contains(NOT_TEXT))
 }
 
 impl Anchor {
@@ -169,19 +203,25 @@ impl Anchor {
         let mut text = String::new();
         let mut room = MAX_ANCHOR;
         for (i, line) in lines.iter().enumerate() {
-            let line = printable(line);
-            // As JSON writes it, which is what a message has to hold.
-            let size = serde_json::to_string(&line).map_or(usize::MAX, |s| s.len());
+            let size = size(shown(line));
             if size > room {
+                if i == 0 {
+                    text = beginning(line);
+                }
                 break;
             }
             room -= size;
             if i > 0 {
                 text.push('\n');
             }
-            text.push_str(&line);
+            text.extend(shown(line));
         }
-        Anchor { old_path: paths.0, new_path: paths.1, text, digest: digest(lines) }
+        Anchor { old_path: paths.0, new_path: paths.1, text, digest: digest(lines), before: None, after: None }
+    }
+
+    /// With the lines right before and after it, as far as they are known.
+    pub(crate) fn between(self, (before, after): (Option<&str>, Option<&str>)) -> Anchor {
+        Anchor { before: digest_of(before), after: digest_of(after), ..self }
     }
 
     /// The name the file had on `side` of what was reviewed.
@@ -189,9 +229,35 @@ impl Anchor {
         if side == Side::Old { self.old_path.as_deref() } else { self.new_path.as_deref() }
     }
 
-    /// Whether `lines` say what this was made from.
+    /// Whether `text` has the first line only, and not all of that.
+    pub(crate) fn is_cut(&self) -> bool {
+        // A character takes 4 bytes at most, so there was no room for another.
+        self.text.ends_with(CUT) && !self.text.contains('\n') && size(self.text.chars()) + 4 > MAX_ANCHOR
+    }
+
+    /// The lines that are kept.
+    pub(crate) fn kept(&self) -> Vec<&str> {
+        self.text.split('\n').collect()
+    }
+
+    /// Whether `line` is the one that is kept as `kept`.
+    pub(crate) fn keeps(&self, kept: &str, line: &str) -> bool {
+        let start = kept.strip_suffix(CUT).filter(|_| self.is_cut());
+        shown(line).eq(kept.chars()) || start.is_some_and(|start| shown(line).take(start.chars().count()).eq(start.chars()))
+    }
+
+    /// Whether `lines` say what this was made from: what is kept of it, and
+    /// all that the digest is of.
     pub fn matches(&self, lines: &[&str]) -> bool {
-        digest(lines) == self.digest
+        let kept = self.kept();
+        kept.len() <= lines.len() && kept.iter().zip(lines).all(|(kept, line)| self.keeps(kept, line)) && is_text(lines) && digest(lines) == self.digest
+    }
+
+    /// Whether a line beside it, which was known then and is now, says
+    /// something else.
+    pub(crate) fn moved_from(&self, (before, after): (Option<&str>, Option<&str>)) -> bool {
+        let other = |then: &Option<String>, now| matches!((then, digest_of(now)), (Some(then), Some(now)) if *then != now);
+        other(&self.before, before) || other(&self.after, after)
     }
 
     /// Whether this can be an anchor of `location`.
@@ -211,30 +277,47 @@ impl Anchor {
             return Err(format!("the anchor is not of {}", location.path()));
         }
         limits::text("anchor.text", &self.text, MAX_ANCHOR, false)?;
-        if self.digest.len() != 16 || !self.digest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-            return Err("anchor.digest is not one".into());
+        for (name, digest) in [("digest", Some(&self.digest)), ("before", self.before.as_ref()), ("after", self.after.as_ref())] {
+            if digest.is_some_and(|d| d.len() != 16 || !d.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) {
+                return Err(format!("anchor.{name} is not a digest"));
+            }
         }
         let (start, end) = location.range();
-        if self.text.split('\n').count() as u64 > u64::from(end - start) + 1 {
+        let (kept, count) = (self.kept(), u64::from(end - start) + 1);
+        if kept.len() as u64 > count {
             return Err("the anchor has more lines than the location".into());
+        }
+        // Text that is shown for the lines has to be what they are looked for
+        // by. Of one that is cut, or had a character that is not shown, only
+        // a look at the code tells.
+        if kept.len() as u64 == count && !self.is_cut() && is_text(&kept) && digest(&kept) != self.digest {
+            return Err("the text of the anchor is not what its digest is of".into());
         }
         Ok(())
     }
 
-    /// Where `location` is in `diff` now: nowhere else than at its own lines,
-    /// and only when they still say the same.
-    pub fn in_diff(&self, location: &Location, diff: &Diff) -> Resolution {
+    /// The name to look for the file of `location` by: the one it had on that
+    /// side when it was reviewed. The other name of a renamed file can be the
+    /// one of another file by now.
+    pub(crate) fn name<'a>(&'a self, location: &'a Location, diff: &Diff) -> &'a str {
+        let own = location.side().and_then(|side| self.path_on(side).filter(|name| file_of(diff, name, side).is_some()));
+        own.unwrap_or(location.path())
+    }
+
+    /// Where `location` is in the file `path` of `diff` now: nowhere else than
+    /// at its own lines, and only when they still say the same.
+    pub(crate) fn in_diff(&self, path: &str, location: &Location, diff: &Diff) -> Resolution {
         let Some(side) = location.side() else { return Resolution::Unavailable("it is not in the diff".into()) };
-        match find(diff, location.path(), side, location.range()) {
+        match find(diff, path, side, location.range()) {
             Ok((place, lines)) if self.matches(&lines) => Resolution::Resolved(Place::Diff(place)),
             Ok(_) | Err(Missing::File | Missing::Lines) => Resolution::Stale,
             Err(cut @ Missing::Cut) => Resolution::Unavailable(cut.to_string()),
         }
     }
 
-    /// Where `location` is in its file now, whose `content` this is.
-    pub fn in_file(&self, location: &Location, content: Option<&str>) -> Resolution {
-        match content.and_then(|c| lines_of(c, location.range())) {
+    /// Where `location` is in its file now, which has these `lines`.
+    pub(crate) fn in_file(&self, location: &Location, lines: Option<&Lines>) -> Resolution {
+        match lines.and_then(|l| l.range(location.range())) {
             Some(lines) if self.matches(&lines) => Resolution::Resolved(Place::File),
             _ => Resolution::Stale,
         }
@@ -242,17 +325,35 @@ impl Anchor {
 }
 
 /// `line` with nothing in it that would drive a terminal; code can hold such.
-fn printable(line: &str) -> String {
-    shown(line).collect()
-}
-
 fn shown(line: &str) -> impl Iterator<Item = char> {
-    line.trim_end_matches('\r').chars().map(|c| if c.is_control() && c != '\t' { '\u{fffd}' } else { c })
+    line.trim_end_matches('\r').chars().map(|c| if c.is_control() && c != '\t' { NOT_TEXT } else { c })
 }
 
-/// Whether `line` is kept as `text` in an anchor.
-pub(crate) fn kept_as(line: &str, text: &str) -> bool {
-    shown(line).eq(text.chars())
+/// How many bytes a line takes as JSON writes it, which is what a message has
+/// to hold.
+fn size(line: impl Iterator<Item = char>) -> usize {
+    2 + line.map(|c| if matches!(c, '"' | '\\' | '\t' | '\n') { 2 } else { c.len_utf8() }).sum::<usize>()
+}
+
+/// As much of `line` as an anchor takes, and [`CUT`].
+fn beginning(line: &str) -> String {
+    let mut text = String::new();
+    let mut room = MAX_ANCHOR - size(std::iter::once(CUT));
+    for c in shown(line) {
+        let size = size(std::iter::once(c)) - size(std::iter::empty());
+        if size > room {
+            break;
+        }
+        room -= size;
+        text.push(c);
+    }
+    text.push(CUT);
+    text
+}
+
+/// The [`digest`] of one line, when there is one and it was UTF-8.
+fn digest_of(line: Option<&str>) -> Option<String> {
+    line.filter(|l| is_text(&[l])).map(|l| digest(&[l]))
 }
 
 /// A number that stands for `lines`, in hexadecimal: 64-bit FNV-1a over them,
@@ -344,6 +445,12 @@ rename to src/new.rs
         Location::Diff { path: path.into(), side, start, end }
     }
 
+    impl Anchor {
+        fn now(&self, l: &Location, d: &Diff) -> Resolution {
+            self.in_diff(self.name(l, d), l, d)
+        }
+    }
+
     fn bind(d: &Diff, l: &Location) -> Anchor {
         let (place, lines) = find(d, l.path(), l.side().unwrap(), l.range()).unwrap();
         let file = &d.files[place.file];
@@ -365,19 +472,19 @@ rename to src/new.rs
         let d = diff(DIFF);
         // Added lines 11 to 13, which removed ones come before.
         let l = at("src/pay.rs", Side::New, 11, 13);
-        let p = place(bind(&d, &l).in_diff(&l, &d));
+        let p = place(bind(&d, &l).now(&l, &d));
         assert_eq!((p.file, p.hunk, p.lines.clone()), (0, 0, 3..6));
         assert_eq!(bind(&d, &l).text, "    twice();\n    wait();\n    done();");
         // The same numbers on the old side are other lines.
         let l = at("src/pay.rs", Side::Old, 11, 13);
-        let p = place(bind(&d, &l).in_diff(&l, &d));
+        let p = place(bind(&d, &l).now(&l, &d));
         assert_eq!(p.lines, 1..7, "from the first removed one to the line that stayed");
         let own: Vec<bool> = d.files[0].hunks[0].lines[p.lines.clone()].iter().map(|line| p.has(line)).collect();
         assert_eq!(own, [true, true, false, false, false, true]);
         // `twice();` is there twice; each is found only at its own place.
         let (a, b) = (at("src/pay.rs", Side::New, 11, 11), at("src/pay.rs", Side::Old, 41, 41));
         assert_eq!(bind(&d, &a).digest, bind(&d, &b).digest);
-        assert_eq!((place(bind(&d, &a).in_diff(&a, &d)).hunk, place(bind(&d, &b).in_diff(&b, &d)).hunk), (0, 1));
+        assert_eq!((place(bind(&d, &a).now(&a, &d)).hunk, place(bind(&d, &b).now(&b, &d)).hunk), (0, 1));
     }
 
     #[test]
@@ -388,7 +495,7 @@ rename to src/new.rs
                 let l = at(path, side, 1, 1);
                 let anchor = bind(&d, &l);
                 assert_eq!((anchor.text.as_str(), anchor.path_on(Side::Old), anchor.path_on(Side::New)), (text, Some("src/old.rs"), Some("src/new.rs")));
-                assert_eq!(place(anchor.in_diff(&l, &d)).file, 1);
+                assert_eq!(place(anchor.now(&l, &d)).file, 1);
             }
         }
         // Another file that has the old name by now is that file.
@@ -409,7 +516,7 @@ rename to src/new.rs
         let cut = parse_diff(DIFF.as_bytes(), DiffLimits { max_lines: 9, ..DiffLimits::default() });
         assert_eq!(find(&cut, "src/pay.rs", Side::New, (41, 43)).unwrap_err(), Missing::Cut);
         let l = at("src/pay.rs", Side::New, 42, 42);
-        assert!(matches!(bind(&d, &l).in_diff(&l, &cut), Resolution::Unavailable(why) if why.contains("too large")));
+        assert!(matches!(bind(&d, &l).now(&l, &cut), Resolution::Unavailable(why) if why.contains("too large")));
     }
 
     #[test]
@@ -421,14 +528,14 @@ rename to src/new.rs
         // A line above moved it down by one: its number has other text now,
         // and the text has another number.
         let moved = diff(&DIFF.replace("+    twice();\n", "+    first();\n+    twice();\n").replace("+10,6", "+10,7"));
-        assert_eq!(anchor.in_diff(&l, &moved), Resolution::Stale);
+        assert_eq!(anchor.now(&l, &moved), Resolution::Stale);
         // Changed, no longer in the diff, and the whole file reverted.
-        assert_eq!(anchor.in_diff(&l, &diff(&DIFF.replace("+    twice();", "+    twice(1);"))), Resolution::Stale);
-        assert_eq!(anchor.in_diff(&l, &diff("")), Resolution::Stale);
+        assert_eq!(anchor.now(&l, &diff(&DIFF.replace("+    twice();", "+    twice(1);"))), Resolution::Stale);
+        assert_eq!(anchor.now(&l, &diff("")), Resolution::Stale);
         // Only a line outside of it changed: it is still there.
-        assert_eq!(place(anchor.in_diff(&l, &diff(&DIFF.replace("+    wait();", "+    sleep();")))).lines, 3..4);
+        assert_eq!(place(anchor.now(&l, &diff(&DIFF.replace("+    wait();", "+    sleep();")))).lines, 3..4);
         // A carriage return is no change.
-        assert_eq!(place(anchor.in_diff(&l, &diff(&DIFF.replace("+    twice();", "+    twice();\r")))).lines, 3..4);
+        assert_eq!(place(anchor.now(&l, &diff(&DIFF.replace("+    twice();", "+    twice();\r")))).lines, 3..4);
     }
 
     #[test]
@@ -436,11 +543,24 @@ rename to src/new.rs
         let l = Location::File { path: "a.rs".into(), start: 2, end: 3 };
         let anchor = Anchor::new((None, None), &lines_of("one\ntwo\nthree\n", l.range()).unwrap());
         anchor.check(&l).unwrap();
-        assert_eq!(anchor.in_file(&l, Some("1\ntwo\nthree\nfour")), Resolution::Resolved(Place::File));
+        let now = |content: Option<&str>| anchor.in_file(&l, content.map(|c| Lines::new(c.into())).as_ref());
+        assert_eq!(now(Some("1\ntwo\nthree\nfour")), Resolution::Resolved(Place::File));
         for other in [Some("zero\none\ntwo\nthree\n"), Some("one\ntwo\n"), Some(""), None] {
-            assert_eq!(anchor.in_file(&l, other), Resolution::Stale, "{other:?}");
+            assert_eq!(now(other), Resolution::Stale, "{other:?}");
         }
         assert_eq!(lines_of("one\ntwo\n", (2, 3)), None, "the new line at the end starts no line");
+        assert_eq!((lines_of("", (1, 1)), lines_of("\n", (1, 1))), (None, Some(vec![""])), "nothing is no line, an empty one is");
+    }
+
+    /// Text that is not UTF-8 is read as the same character whatever it was.
+    #[test]
+    fn bytes_that_are_no_text_match_nothing() {
+        let read = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let (was, now) = (read(b"caf\xe9();"), read(b"caf\xe8();"));
+        assert_eq!(was, now);
+        let anchor = Anchor::new((None, None), &[&was]);
+        assert!(!anchor.matches(&[&now]) && !anchor.matches(&[&was]));
+        assert!(!anchor.clone().between((Some(&was), Some("done();"))).moved_from((Some("other();"), Some("done();"))), "nor do they differ");
     }
 
     #[test]
@@ -455,6 +575,42 @@ rename to src/new.rs
         assert!(a.matches(&other));
         other[399] = "changed";
         assert!(!a.matches(&other), "past what is kept");
+    }
+
+    /// The first line alone is longer than all that is kept.
+    #[test]
+    fn a_very_long_line_keeps_its_beginning() {
+        for line in ["x\t\"é語\"".repeat(900), "x".repeat(MAX_ANCHOR - 1), "語".repeat(700)] {
+            let a = Anchor::new((None, None), &[&line, "second();"]);
+            assert!(a.text.ends_with('…') && line.starts_with(a.text.trim_end_matches('…')), "{}", a.text);
+            assert!((MAX_ANCHOR - 4..=MAX_ANCHOR).contains(&serde_json::to_string(&a.text).unwrap().len()), "{}", a.text.len());
+            let l = Location::File { path: "a".into(), start: 1, end: 2 };
+            a.check(&l).unwrap();
+            Anchor::new((None, None), &[&line]).check(&Location::File { path: "a".into(), start: 1, end: 1 }).unwrap();
+            assert!(a.matches(&[&line, "second();"]));
+            assert!(!a.matches(&[&format!("{line}y"), "second();"]) && !a.matches(&[&format!("y{line}"), "second();"]));
+        }
+        let whole = "x".repeat(MAX_ANCHOR - 2);
+        assert_eq!(Anchor::new((None, None), &[&whole]).text, whole);
+    }
+
+    /// What is shown as reviewed is what is looked for, also of a file or a
+    /// message that somebody made up.
+    #[test]
+    fn text_that_the_digest_is_not_of_is_refused_and_found_nowhere() {
+        let (d, l) = (diff(DIFF), at("src/pay.rs", Side::New, 11, 11));
+        let forged = Anchor { text: "    safe();".into(), ..bind(&d, &l) };
+        assert_eq!(forged.check(&l).unwrap_err(), "the text of the anchor is not what its digest is of");
+        assert_eq!(forged.now(&l, &d), Resolution::Stale);
+        // Where not all of the text is there, the digest cannot be made again:
+        // it is only found where the text is, too.
+        let l = at("src/pay.rs", Side::New, 11, 13);
+        for text in ["    safe();", "    safe();…", "    safe();\n    wait();\n    d\u{fffd}ne();"] {
+            let forged = Anchor { text: text.into(), ..bind(&d, &l) };
+            assert_eq!((forged.check(&l), forged.now(&l, &d)), (Ok(()), Resolution::Stale), "{text}");
+        }
+        let held = Anchor { text: "    twice();".into(), ..bind(&d, &l) };
+        assert!(held.check(&l).is_ok() && matches!(held.now(&l, &d), Resolution::Resolved(_)));
     }
 
     #[test]
@@ -472,6 +628,7 @@ rename to src/new.rs
         assert!(bad(&|a| a.old_path = Some("/etc/passwd".into())).contains("absolute"));
         assert!(bad(&|a| a.text = "one\ntwo".into()).contains("more lines"));
         assert!(bad(&|a| a.digest = "zz".into()).contains("digest"));
+        assert!(bad(&|a| a.before = Some("zz".into())).contains("anchor.before is not a digest"));
         assert!(good.check(&Location::File { path: "src/pay.rs".into(), start: 11, end: 11 }).is_err());
     }
 }

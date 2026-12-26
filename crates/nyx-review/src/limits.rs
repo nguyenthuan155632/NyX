@@ -52,6 +52,11 @@ pub const MAX_REQUEST: usize = 32 * 1024;
 /// Most bytes read of a file that a location is in.
 pub const MAX_FILE: usize = 8 * 1024 * 1024;
 
+/// `text`, or as much of its beginning as `max` bytes take.
+pub fn cut(text: &str, max: usize) -> &str {
+    &text[..text.floor_char_boundary(max)]
+}
+
 /// `text` as the field `name`: at most `max` bytes, and, when `needed`, not
 /// blank. Lines and tabs are fine; other control characters are not, as they
 /// would drive the terminal that a finding is printed in.

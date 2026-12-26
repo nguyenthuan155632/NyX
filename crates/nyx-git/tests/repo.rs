@@ -940,6 +940,9 @@ fn a_branch_is_compared_with_where_it_left_its_base() {
     git(&work, &["switch", "-q", "feat"]);
 
     assert_eq!((repo.head_branch().unwrap().as_deref(), repo.head_commit().unwrap()), (Some("feat"), Some(head.clone())));
+    let names = ["feat", "HEAD", "refs/heads/main", "main~1", &left].map(|rev| repo.ref_name(rev).unwrap());
+    assert_eq!(names.each_ref().map(Option::as_deref), [Some("refs/heads/feat"), Some("refs/heads/feat"), Some("refs/heads/main"), None, None]);
+    assert!(repo.ref_name("nowhere").unwrap().is_none() && repo.ref_name("--all").is_err());
     let base = repo.merge_base("main", "HEAD").unwrap();
     assert_eq!(base.as_ref(), Some(&left));
     let diff = repo.range_diff(&left, &head, DiffLimits::default()).unwrap();

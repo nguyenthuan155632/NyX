@@ -9,10 +9,11 @@ use std::sync::Arc;
 use nyx_git::github::PrEnds;
 use nyx_git::{Diff, Repo};
 
-use crate::anchor::{self, Anchor, Binding, Missing, Resolution, fingerprint};
+use crate::anchor::{self, Anchor, Binding, Missing, Place, Resolution, fingerprint};
 use crate::finding::{Finding, Location, Side};
 use crate::item::Item;
-use crate::limits::MAX_FILE;
+use crate::limits::{self, MAX_FILE, MAX_TITLE};
+use crate::lines::Lines;
 use crate::moved;
 use crate::review::{Comparison, Snapshot};
 use crate::sides::Sides;
@@ -26,6 +27,9 @@ pub fn root(repo: &Repo) -> Result<String, String> {
 
 const NONE: &str = "there is no such file";
 const OUTSIDE: &str = "it leads out of the repository";
+/// Bytes that are no UTF-8 all look the same once they are read as text, so
+/// whether they changed could not be told.
+const NOT_TEXT: &str = "a line of it is not UTF-8 text";
 
 /// The file `path` of the repository at `root`, which it does not leave, also
 /// not through a link. A review leads to no other file.
@@ -91,8 +95,11 @@ fn in_diff(diff: &Diff, path: &str, side: Side, range: (u32, u32)) -> Result<Anc
         let more = if missing == Missing::Lines { shown(diff, path, side) } else { String::new() };
         (missing.to_string(), more)
     })?;
+    if !anchor::is_text(&lines) {
+        return Err((NOT_TEXT.into(), String::new()));
+    }
     let name = |side| anchor::path_on(&diff.files[place.file], side).map(String::from);
-    Ok(Anchor::new((name(Side::Old), name(Side::New)), &lines))
+    Ok(Anchor::new((name(Side::Old), name(Side::New)), &lines).between(anchor::beside(diff, &place)))
 }
 
 /// Which lines of `path` the diff shows on `side`: "; it shows 10-15, 41-43".
@@ -111,14 +118,22 @@ fn in_file(repo: &Repo, sides: &Sides, path: &str, range: (u32, u32)) -> Result<
     if content.iter().take(8000).any(|&b| b == 0) {
         return Err("it is not a text file".into());
     }
-    let content = String::from_utf8_lossy(&content);
-    let lines = anchor::lines_of(&content, range).ok_or_else(|| format!("it has only {} lines", content.lines().count()))?;
-    Ok(Anchor::new((None, None), &lines))
+    let content = Lines::new(String::from_utf8_lossy(&content).into_owned());
+    let lines = content.range(range).ok_or_else(|| match content.count() {
+        0 => "it is empty".to_string(),
+        1 => "it has only 1 line".to_string(),
+        n => format!("it has only {n} lines"),
+    })?;
+    if !anchor::is_text(&lines) {
+        return Err(NOT_TEXT.into());
+    }
+    Ok(Anchor::new((None, None), &lines).between(content.beside(range)))
 }
 
 /// A reason as a binding takes it.
 fn one_line(why: &str) -> String {
-    why.chars().map(|c| if c.is_control() { ' ' } else { c }).take(120).collect()
+    let why: String = why.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    limits::cut(&why, MAX_TITLE).into()
 }
 
 /// Where the findings of a review are now.
@@ -147,7 +162,7 @@ pub struct Offer {
 pub fn check(repo: &Repo, comparison: &Comparison, at: &Snapshot, pull: Option<&PrEnds>, items: &[Arc<Item>]) -> Result<Checked, String> {
     let sides = Sides::now(repo, comparison, at, pull)?;
     let diff = sides.diff(repo)?;
-    let mut files = Files { repo, sides: &sides, read: Vec::new() };
+    let mut files = Files { repo, sides: &sides, diff: &diff, read: Vec::new() };
     let mut offers = Vec::new();
     let mut places = Vec::with_capacity(items.len());
     for (n, item) in items.iter().enumerate() {
@@ -158,15 +173,10 @@ pub fn check(repo: &Repo, comparison: &Comparison, at: &Snapshot, pull: Option<&
                 found.push(Resolution::Unavailable(reason.into()));
                 continue;
             };
-            let place = match location.side() {
-                Some(_) => anchor.in_diff(location, &diff),
-                None => match inside(repo.root(), location.path()) {
-                    Err(why) if why == OUTSIDE => Resolution::Unavailable(why.into()),
-                    _ => anchor.in_file(location, files.now(location.path())),
-                },
-            };
+            let moved = item.moved.iter().any(|m| m.location == i);
+            let place = files.place(anchor, location, moved);
             if place == Resolution::Stale
-                && let Some(to) = files.offer(&diff, anchor, location)
+                && let Some(to) = files.offer(anchor, location, moved)
             {
                 offers.push(Offer { item: n, location: i, to });
             }
@@ -177,10 +187,12 @@ pub fn check(repo: &Repo, comparison: &Comparison, at: &Snapshot, pull: Option<&
     Ok(Checked { diff, places, offers })
 }
 
-/// The files read for one check: many findings can be of a few.
+/// What one check looks in: the diff, and the files read for it, as many
+/// findings can be of a few.
 struct Files<'a> {
     repo: &'a Repo,
     sides: &'a Sides,
+    diff: &'a Diff,
     read: Vec<ReadFile>,
 }
 
@@ -189,47 +201,89 @@ struct ReadFile {
     side: Option<Side>,
     path: String,
     /// `None` when there is no such file.
-    text: Option<String>,
+    lines: Option<Lines>,
 }
 
 impl Files<'_> {
     /// `path` in the working tree.
-    fn now(&mut self, path: &str) -> Option<&str> {
+    fn now(&mut self, path: &str) -> Option<&Lines> {
         self.get(None, path)
     }
 
-    fn get(&mut self, side: Option<Side>, path: &str) -> Option<&str> {
+    fn get(&mut self, side: Option<Side>, path: &str) -> Option<&Lines> {
         let at = self.read.iter().position(|f| f.side == side && f.path == path).unwrap_or_else(|| {
             let content = match side {
                 Some(side) => self.sides.file(self.repo, side, path).ok().flatten(),
                 None => self.repo.working_file(Path::new(path), MAX_FILE).ok().flatten(),
             };
-            self.read.push(ReadFile { side, path: path.into(), text: content.map(|c| String::from_utf8_lossy(&c).into_owned()) });
+            self.read.push(ReadFile { side, path: path.into(), lines: content.map(|c| Lines::new(String::from_utf8_lossy(&c).into_owned())) });
             self.read.len() - 1
         });
-        self.read[at].text.as_deref()
+        self.read[at].lines.as_ref()
+    }
+
+    /// The name of the file of `location` in the diff: the one by which it was
+    /// reviewed, or, once the person gave it another place, the one of that.
+    fn name<'l>(&self, anchor: &'l Anchor, location: &'l Location, moved: bool) -> &'l str {
+        if moved { location.path() } else { anchor.name(location, self.diff) }
+    }
+
+    /// Where `location` is now.
+    fn place(&mut self, anchor: &Anchor, location: &Location, moved: bool) -> Resolution {
+        let (place, side, path, beside) = match location.side() {
+            Some(side) => {
+                let place = anchor.in_diff(self.name(anchor, location, moved), location, self.diff);
+                let Resolution::Resolved(Place::Diff(at)) = &place else { return place };
+                let path = anchor::path_on(&self.diff.files[at.file], side).unwrap_or(location.path()).to_string();
+                let beside = anchor::beside(self.diff, at);
+                (place, Some(side), path, beside)
+            }
+            None => {
+                let path = location.path();
+                if inside(self.repo.root(), path) == Err(OUTSIDE) {
+                    return Resolution::Unavailable(OUTSIDE.into());
+                }
+                let lines = self.now(path);
+                let place = anchor.in_file(location, lines);
+                // On another branch the files are those of that one.
+                if place == Resolution::Stale
+                    && let Some(branch) = &self.sides.away
+                {
+                    return Resolution::Unavailable(format!("{} is not checked out", limits::cut(branch, MAX_TITLE / 2)));
+                }
+                (place, None, path.to_string(), self.now(path).map_or((None, None), |l| l.beside(location.range())))
+            }
+        };
+        // Its lines are there, but beside them is something else. When the
+        // same text is elsewhere too, this can be that, which moved here.
+        if place != Resolution::Stale && anchor.moved_from(beside) {
+            let (start, end) = location.range();
+            let only = self.get(side, &path).and_then(|lines| moved::only(anchor, end - start + 1, lines));
+            if only != Some((start, end)) {
+                return Resolution::Stale;
+            }
+        }
+        place
     }
 
     /// The one other place of the lines of `location`, which are not there any
     /// more. They have to be in the file once, not only in what the diff shows
     /// of it.
-    fn offer(&mut self, diff: &Diff, anchor: &Anchor, location: &Location) -> Option<Location> {
+    fn offer(&mut self, anchor: &Anchor, location: &Location, moved: bool) -> Option<Location> {
         let (start, end) = location.range();
         let count = end - start + 1;
-        let path = location.path();
+        let mut path = location.path();
         if let Some(side) = location.side() {
-            let named = anchor::file_of(diff, path, side).and_then(|f| anchor::path_on(&diff.files[f], side));
-            let path = named.or(anchor.path_on(side)).unwrap_or(path);
+            let named = anchor::file_of(self.diff, self.name(anchor, location, moved), side).and_then(|f| anchor::path_on(&self.diff.files[f], side));
+            path = named.or(anchor.path_on(side)).unwrap_or(path);
             let (start, end) = moved::only(anchor, count, self.get(Some(side), path)?)?;
             let to = Location::Diff { path: path.into(), side, start, end };
-            if matches!(anchor.in_diff(&to, diff), Resolution::Resolved(_)) {
+            if matches!(anchor.in_diff(path, &to, self.diff), Resolution::Resolved(_)) {
                 return Some(to);
             }
-            if side == Side::Old {
+            if side == Side::Old || self.sides.away.is_some() {
                 return None;
             }
-            let (start, end) = moved::only(anchor, count, self.now(path)?)?;
-            return Some(Location::File { path: path.into(), start, end });
         }
         let (start, end) = moved::only(anchor, count, self.now(path)?)?;
         Some(Location::File { path: path.into(), start, end })

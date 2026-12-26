@@ -2,10 +2,9 @@
 //! locations is tied to, and what was made of it since. What the reviewer
 //! wrote is never changed but by them; the rest is kept beside it.
 
-use nyx_git::Diff;
 use serde::{Deserialize, Serialize};
 
-use crate::anchor::{Anchor, Binding, Resolution};
+use crate::anchor::{Anchor, Binding};
 use crate::finding::{Finding, Location};
 use crate::limits::{self, MAX_TITLE};
 use crate::reviewer::{By, FindingId};
@@ -120,17 +119,6 @@ impl Item {
             self.moved.push(Moved { location: i, to });
         }
         Ok(())
-    }
-
-    /// Where its location `i` is in `diff` now. `None` when there is no such
-    /// location, or it is one of a file.
-    pub fn in_diff(&self, i: usize, diff: &Diff) -> Option<Resolution> {
-        let (location, binding) = (self.location(i)?, self.bindings.get(i)?);
-        location.side()?;
-        Some(match binding {
-            Binding::Bound(anchor) => anchor.in_diff(location, diff),
-            Binding::Unavailable { reason } => Resolution::Unavailable(reason.clone()),
-        })
     }
 
     /// Whether every part is within its bounds, in a review of so many

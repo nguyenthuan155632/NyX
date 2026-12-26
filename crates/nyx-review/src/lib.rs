@@ -25,6 +25,7 @@ mod finding;
 pub mod filter;
 mod item;
 pub mod limits;
+mod lines;
 mod moved;
 pub mod origin;
 pub mod repair;
