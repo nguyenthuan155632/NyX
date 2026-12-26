@@ -350,6 +350,28 @@ fn a_file_read_again_keeps_the_pins_of_what_is_the_same() {
 }
 
 #[test]
+fn the_lines_of_a_review_are_told_while_they_are_marked() {
+    use crate::reviewed::{Reviewed, Show, digest};
+    let mut desk = Desk::new("reviewed.txt", "one\ntwo\nthree\nfour\n", false);
+    let taken = desk.taken(What::Line(0));
+    assert_eq!(desk.view().mark(), None);
+    let asked = |start, end, text: &str| Show::Lines(Reviewed { start, end, digest: digest(text.lines()) });
+    desk.ed.show(asked(2, 3, "two\nthree"));
+    let view = desk.view();
+    let mark = view.mark().unwrap();
+    assert_eq!((mark.lines, desk.shown(mark)), ((1, 2), vec!["two".into(), "three".into()]));
+    assert_eq!(view.pins.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [MARK, taken.pin], "what was given out has its number still");
+    // Unsaved text over it moves it, and a change of it ends it.
+    desk.edit(0..0, "new\n");
+    assert_eq!(desk.view().mark().map(|mark| mark.lines), Some((2, 3)));
+    desk.edit(9..9, "!");
+    assert_eq!(desk.view().mark(), None);
+    // Lines that say something else are not marked at all.
+    desk.ed.show(asked(2, 2, "two"));
+    assert_eq!(desk.view().mark(), None);
+}
+
+#[test]
 fn only_so_many_pins_are_followed() {
     let mut desk = Desk::new("many.txt", "one\n", false);
     let pins: Vec<u64> = (0..20).map(|_| desk.taken(What::Line(0)).pin).collect();

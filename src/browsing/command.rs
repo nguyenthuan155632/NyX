@@ -106,6 +106,18 @@ pub fn sendable(path: &Path) -> Result<PathBuf, String> {
 }
 
 impl Command {
+    /// Whether it does something in the page: not one that goes to an address,
+    /// waits, or looks.
+    pub fn acts(&self) -> bool {
+        match self {
+            Command::Click(_) | Command::Type(..) | Command::Press(..) | Command::Back | Command::Forward | Command::Reload => true,
+            Command::ClickAt(..) | Command::ClickAs(..) | Command::Hover(_) | Command::Drag(..) | Command::Scroll(..) => true,
+            Command::Flow(order) => !order.looks,
+            Command::AndRead(command) | Command::AndShow(command, _) | Command::AndUntil(command, _) | Command::AndFiles(command, _) | Command::In(command, _) => command.acts(),
+            _ => false,
+        }
+    }
+
     /// The command that acts, and what goes with it.
     pub fn first(self) -> (Command, More) {
         match self {
@@ -162,6 +174,15 @@ pub fn is_text(words: &[String], at: usize) -> bool {
         let mut text = false;
         for word in &words[1..at.min(words.len())] {
             text = !text && matches!(word.as_str(), "--done-text" | "--find");
+        }
+        return text;
+    }
+    if let Some(verb) = words.first().filter(|w| matches!(w.as_str(), "report" | "session")) {
+        const TEXTS: [&str; 7] = ["--expected", "--actual", "--text", "--blocked", "--goal", "--data", "--assert"];
+        let (mut text, mut step) = (false, verb == "report");
+        for word in &words[1..at.min(words.len())] {
+            text = !text && (TEXTS.contains(&word.as_str()) || step && word == "step");
+            step = false;
         }
         return text;
     }

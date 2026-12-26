@@ -15,6 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::attempt::AttemptId;
 use crate::limits::{self, MAX_AGENT, MAX_NOTE};
 use crate::reviewer::By;
 
@@ -106,6 +107,9 @@ pub struct Verification {
     /// How it was checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The attempt of the review that shows it; `None` when it is only said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<AttemptId>,
 }
 
 impl Verification {

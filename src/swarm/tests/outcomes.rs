@@ -1,0 +1,251 @@
+//! What becomes of an attempt. What is missing is never taken for good, and
+//! what is over stays as it is.
+
+use super::super::record::MOST_EVIDENCE;
+use super::*;
+use crate::browsing::{Cut, Sent};
+
+/// A run with one task that has its page and is to report `ids`.
+fn task(ids: &[&str]) -> (Bench, RunId, SessionId) {
+    let mut swarm = Bench::new();
+    let (run, _) = swarm.starts(Plan::default());
+    let asserts = ids.iter().map(|id| (id.to_string(), format!("what {id} means"))).collect();
+    let data = vec![("user".into(), "ada".into()), ("password".into(), "hunter2".into())];
+    let scenario = Scenario { asserts, data, ..Scenario::default() };
+    let session = swarm.make(run, "checkout", (WEBKIT, scenario), Ok(())).unwrap().0.session;
+    assert!(swarm.asks(session));
+    swarm.page_opened(session, 9);
+    (swarm, run, session)
+}
+
+fn found(id: &str, expected: &str, actual: &str) -> Report {
+    Report::Assert { id: id.into(), expected: expected.into(), actual: actual.into(), holds: (expected != actual).then_some(false) }
+}
+
+impl Bench {
+    fn takes_it(&mut self, session: SessionId, report: Report) -> String {
+        self.swarm.takes(session, &report, Some((1280, 760))).map_or_else(|why| format!("error  {why}"), |reply| reply.print(false))
+    }
+
+    /// As `report finish` does it.
+    fn finishes(&mut self, session: SessionId, blocked: Option<&str>) -> (Outcome, String) {
+        let (outcome, why) = self.swarm.outcome(session, blocked.map(String::from)).unwrap();
+        assert!(self.swarm.end(session, outcome, why.clone(), None, self.now));
+        (outcome, why.unwrap_or_default())
+    }
+
+    fn told(&self, run: RunId) -> serde_json::Value {
+        both(&self.swarm.results(run, self.now)).1
+    }
+}
+
+#[test]
+fn only_a_task_that_reported_all_it_was_to_and_nothing_wrong_has_passed() {
+    let (mut swarm, _, session) = task(&["order", "total"]);
+    assert_eq!(swarm.takes_it(session, found("order", "1", "1")), "ok  order passed\nnote  still to report: total");
+    let said = swarm.takes_it(session, found("total", "12 €", "12 €"));
+    assert!(said.starts_with("ok  total passed\nnote  nothing else is to be reported"), "{said}");
+    assert_eq!(swarm.finishes(session, None), (Outcome::Passed, String::new()));
+}
+
+#[test]
+fn what_is_missing_is_never_a_pass() {
+    // Nothing was to be reported, and nothing was.
+    let (mut swarm, _, session) = task(&[]);
+    assert_eq!(swarm.finishes(session, None), (Outcome::Incomplete, "no assertion was reported".into()));
+    // One is left out, also when another one was reported in its place.
+    let (mut swarm, _, session) = task(&["order", "total"]);
+    swarm.takes_it(session, found("order", "1", "1"));
+    let said = swarm.takes_it(session, found("sum", "12", "12"));
+    assert!(said.contains("the task did not ask for an assertion of that name"), "{said}");
+    assert_eq!(swarm.finishes(session, None), (Outcome::Incomplete, "not reported: total".into()));
+    // Steps and evidence say nothing of the outcome.
+    let (mut swarm, _, session) = task(&["order"]);
+    swarm.takes_it(session, Report::Step("Placed the order".into()));
+    swarm.takes_it(session, Report::Text("order_count = 1".into()));
+    assert_eq!(swarm.finishes(session, None).0, Outcome::Incomplete);
+    // It closes, or never had a page.
+    let (mut swarm, _, session) = task(&["order"]);
+    swarm.takes_it(session, found("order", "1", "1"));
+    assert_eq!(swarm.closed_early(session).0, Outcome::Incomplete);
+    let (run, _) = swarm.starts(Plan::default());
+    let unseen = swarm.adds(run, "unseen").0;
+    swarm.takes_it(unseen, found("order", "1", "1"));
+    assert_eq!(swarm.finishes(unseen, None), (Outcome::Incomplete, "it opened no page, so what it reported is not of one".into()));
+}
+
+#[test]
+fn one_assertion_that_fails_is_enough_and_is_not_taken_back() {
+    let (mut swarm, run, session) = task(&["order", "total"]);
+    swarm.takes_it(session, found("total", "12", "12"));
+    let said = swarm.takes_it(session, found("order", "One order", "Two orders"));
+    assert!(said.starts_with("ok  order failed"), "{said}");
+    swarm.takes_it(session, found("order", "One order", "One order"));
+    // Nor by saying that it could not go on, or by closing.
+    assert_eq!(swarm.closed_early(session).0, Outcome::Failed);
+    let why = "order: expected One order, found Two orders";
+    assert_eq!(swarm.finishes(session, Some("the shop is down")), (Outcome::Failed, why.into()));
+    let told = &swarm.told(run)[0];
+    assert_eq!((told["assertion_id"].as_str(), told["actual"].as_str(), told["why"].as_str()), (Some("order"), Some("Two orders"), Some(why)));
+    assert_eq!(told["assertions"].as_array().unwrap().len(), 3, "each stays as it was reported");
+}
+
+#[test]
+fn two_wordings_are_no_failure_before_the_helper_says_so() {
+    let unsure = |expected: &str, actual: &str| Report::Assert { id: "account".into(), expected: expected.into(), actual: actual.into(), holds: None };
+    let (mut swarm, _, session) = task(&["account"]);
+    let said = swarm.takes_it(session, unsure("The page names ada", "Account of ada"));
+    assert!(said.starts_with("error  the two texts differ, and nothing was noted"), "{said}");
+    assert!(said.contains("--pass") && said.contains("--fail"), "{said}");
+    // Nothing of it counts, for or against.
+    assert_eq!(swarm.outcome(session, None).unwrap().0, Outcome::Incomplete);
+    assert!(swarm.takes_it(session, unsure("Account of ada", "Account of ada")).starts_with("ok  account passed"));
+    assert_eq!(swarm.finishes(session, None).0, Outcome::Passed);
+}
+
+#[test]
+fn a_helper_can_say_itself_whether_an_assertion_holds() {
+    let holds = |holds, expected: &str, actual: &str| Report::Assert { id: "order".into(), expected: expected.into(), actual: actual.into(), holds: Some(holds) };
+    let (mut swarm, _, session) = task(&["order"]);
+    assert!(swarm.takes_it(session, holds(true, "a number of orders", "3")).starts_with("ok  order passed"));
+    assert_eq!(swarm.finishes(session, None).0, Outcome::Passed);
+    let (mut swarm, _, session) = task(&["order"]);
+    assert!(swarm.takes_it(session, holds(false, "1", "1")).starts_with("ok  order failed"));
+    assert_eq!(swarm.finishes(session, None).0, Outcome::Failed);
+}
+
+#[test]
+fn a_task_that_cannot_go_on_is_blocked_and_says_why() {
+    let (mut swarm, _, session) = task(&["order"]);
+    assert_eq!(swarm.finishes(session, Some("the shop is down")), (Outcome::Blocked, "the shop is down".into()));
+}
+
+#[test]
+fn what_comes_twice_or_too_late_changes_nothing_and_is_told_so() {
+    let (mut swarm, run, session) = task(&["order"]);
+    let step = || Report::Step("Add an item".into());
+    assert_eq!(swarm.takes_it(session, step()), "ok  noted for s_checkout");
+    let twice = "unchanged  this was reported before, and counts once";
+    assert_eq!(swarm.takes_it(session, step()), twice);
+    swarm.takes_it(session, found("order", "1", "1"));
+    assert_eq!(swarm.takes_it(session, found("order", "1", "1")), twice);
+    assert_eq!(swarm.takes_it(session, Report::Text("a".into())), "ok  noted for s_checkout");
+    assert_eq!(swarm.takes_it(session, Report::Text("a".into())), twice);
+    assert!(swarm.too_late(session).is_none());
+    swarm.finishes(session, None);
+
+    let before = swarm.told(run);
+    let late = "unchanged  s_checkout has ended as passed already, in attempt 1: this changed nothing";
+    assert_eq!(swarm.too_late(session).unwrap().print(false), late);
+    assert_eq!(swarm.takes_it(session, found("order", "1", "2")), late);
+    assert!(!swarm.ends(session, Outcome::Failed));
+    assert_eq!(swarm.told(run), before);
+
+    // Of an attempt that another one came after.
+    let again = swarm.adds(run, "checkout").0;
+    let stale = swarm.takes_it(session, found("order", "1", "2"));
+    assert!(stale.starts_with("unchanged  stale attempt: s_checkout was made again"), "{stale}");
+    assert_eq!(swarm.told(run)[0], before[0]);
+    assert!(swarm.told(run)[1]["assertions"].as_array().unwrap().is_empty() && swarm.live(again).is_ok());
+}
+
+#[test]
+fn a_task_tried_again_starts_anew_and_the_attempt_before_stays_as_it_was() {
+    let (mut swarm, run, session) = task(&["order"]);
+    swarm.takes_it(session, Report::Step("Place the order".into()));
+    swarm.takes_it(session, found("order", "1", "2"));
+    let cut = Cut { command: "click e7 “Place order”".into(), sent: Sent::Unsure, what: "e7 may or may not have been pressed".into() };
+    let now = swarm.now;
+    swarm.end(session, Outcome::TimedOut, Some("its 600 s are over".into()), Some(cut), now);
+    let before = swarm.told(run)[0].clone();
+    assert_eq!((before["interrupted"]["sent"].as_str(), before["interrupted"]["command"].as_str()), (Some("unsure"), Some("click e7 “Place order”")));
+    assert!(swarm.ended(session, 1).print(false).contains("\nnote  it was cut off at click e7 “Place order”: e7 may or may not"));
+
+    let with = swarm.again(run, "checkout").unwrap();
+    let (member, handle) = swarm.make(run, "checkout", with, Ok(())).unwrap();
+    assert_eq!((member.attempt, swarm.page(member.session)), (2, None));
+    let created = swarm.created(member.session, &handle).print(false);
+    assert!(created.contains("\ndata  user=ada\n") && created.contains("\nassert  order  what order means\n"), "{created}");
+    let told = swarm.told(run);
+    assert_eq!(told[0], before);
+    assert_eq!((told[1]["outcome"].as_str(), told[1]["attempt"].as_u64(), told[1]["worker"].as_str()), (Some("waiting"), Some(2), Some("w2")));
+    assert!(told[1]["steps"].as_array().unwrap().is_empty() && told[1]["interrupted"].is_null());
+}
+
+#[test]
+fn what_an_attempt_keeps_is_bounded_and_the_error_says_so() {
+    let (mut swarm, run, session) = task(&["order"]);
+    for n in 0..MOST_EVIDENCE {
+        assert!(swarm.takes_it(session, Report::Text(format!("line {n}"))).starts_with("ok"));
+    }
+    assert_eq!(swarm.has_room(session), Err("20 pieces of evidence are kept, and no more go".into()));
+    assert!(swarm.takes_it(session, Report::Text("more".into())).starts_with("error  20 pieces of evidence"));
+    assert_eq!(swarm.takes_it(session, Report::Step("x".repeat(301))), "error  the step has 301 characters, and takes up to 300");
+    assert_eq!(swarm.takes_it(session, Report::Step(" \n".into())), "error  the step is empty");
+    assert!(swarm.takes_it(session, found("order", "1", &"x".repeat(1001))).starts_with("error  what was found has 1001"));
+    for n in 0..100 {
+        swarm.takes_it(session, Report::Step(format!("step {n}")));
+    }
+    assert!(swarm.takes_it(session, Report::Step("more".into())).starts_with("error  100 steps are kept"));
+    // It still can say what it found.
+    assert!(swarm.takes_it(session, found("order", "1", "1")).starts_with("ok"));
+
+    let pay = swarm.adds(run, "pay").0;
+    let picture = |swarm: &mut Bench, n: usize, bytes| swarm.pictured(pay, format!("/shots/pay-1-{n}.png").into(), bytes, None).map(|_| ());
+    assert_eq!(picture(&mut swarm, 1, 15 << 20), Ok(()));
+    assert!(picture(&mut swarm, 2, 6 << 20).unwrap_err().contains("take up to 20 MB"));
+    assert_eq!(picture(&mut swarm, 3, 5 << 20), Ok(()));
+    swarm.ends(pay, Outcome::Incomplete);
+    assert!(picture(&mut swarm, 4, 1).is_err(), "it came too late");
+    assert_eq!(swarm.told(run)[1]["evidence"].as_array().unwrap().len(), 2);
+}
+
+/// What a client reads of one reply is bounded too: more would come cut off.
+#[test]
+fn the_results_of_a_run_that_kept_all_it_can_still_fit_in_a_reply() {
+    let mut swarm = Bench::new();
+    let (run, _) = swarm.starts(Plan { queue: MOST_QUEUE, ..Plan::default() });
+    let mut full = 0;
+    for n in 0..MOST_MADE {
+        let session = swarm.adds(run, &format!("a-task-with-a-long-name-{}", n % 100)).0;
+        // Line breaks and quotes take twice their room.
+        for (id, text) in [("one", "\"\n".repeat(400)), ("two", "\\".repeat(900))] {
+            let said = swarm.takes_it(session, found(id, &format!("{n}{text}x"), &format!("{text}{n}x")));
+            full += usize::from(said.starts_with("error  this run has kept 600 KB of text"));
+        }
+        swarm.finishes(session, None);
+    }
+    assert!(full > 0, "it did not get that far");
+    let size = swarm.results(run, swarm.now).print(true).len();
+    assert!(size < 1024 * 1024, "{size}");
+}
+
+#[test]
+fn pages_of_tasks_that_went_wrong_stay_and_the_others_go() {
+    let mut swarm = Bench::new();
+    let (run, _) = swarm.starts(Plan { jobs: 8, ..Plan::default() });
+    use Outcome::{Blocked, Cancelled, Failed, Incomplete, Passed, TimedOut};
+    let add = |swarm: &mut Bench, page: u64, outcome: Option<Outcome>| {
+        let session = swarm.adds(run, &format!("t{page}")).0;
+        swarm.asks(session);
+        swarm.page_opened(session, page);
+        swarm.passes_time(1);
+        outcome.map(|outcome| swarm.ends(session, outcome));
+    };
+    for (page, outcome) in [(1, Some(Passed)), (2, Some(Failed)), (3, Some(Blocked)), (4, Some(TimedOut)), (5, Some(Cancelled)), (6, Some(Incomplete)), (7, None)] {
+        add(&mut swarm, page, outcome);
+    }
+    assert_eq!(swarm.ended_pages(), (vec![1, 3, 5, 6], vec![2, 4]));
+    let now = swarm.now;
+    swarm.pages_gone([1, 3, 5, 6].map(|page| (page, None)).into(), now);
+    assert_eq!(swarm.told(run)[0]["outcome"].as_str(), Some("passed"), "its page went, and it passed all the same");
+    // The oldest goes for a new one.
+    for page in 8..=10 {
+        add(&mut swarm, page, Some(Failed));
+    }
+    assert_eq!(swarm.ended_pages(), (vec![2], vec![4, 8, 9, 10]));
+    swarm.close_run(run, now);
+    let (mut close, stay) = swarm.ended_pages();
+    close.sort();
+    assert_eq!((close, stay), (vec![2, 4, 7, 8, 9, 10], vec![]));
+}

@@ -28,7 +28,7 @@
 
 use super::{
     BAR_BORDER, BAR_MINT, BAR_MUTED, BAR_RULE, BAR_TEXT, BLUE, BRIGHT, Badge, DIM, FIELD_MAX, FIELD_MIN, Hit, NONE,
-    ORANGE, Prim, Rect, Rgba, TEXT, TabInfo, Ui, UiState, VIOLET, close_icon, ellipsize, framed, label, quad, tab_field, white,
+    ORANGE, Prim, RED, Rect, Rgba, TEXT, TabInfo, Ui, UiState, VIOLET, close_icon, ellipsize, framed, label, quad, tab_field, white,
 };
 use crate::groups::Kind;
 use crate::scene::{Font, rgb};
@@ -664,6 +664,7 @@ fn badge_text(badge: &Badge) -> (&str, Font) {
     match badge {
         Badge::Driving(name) => (name, Font::MonoBold),
         Badge::NeedsYou => ("Needs you", Font::UiBold),
+        Badge::Failed => ("Failed", Font::UiBold),
         Badge::You => ("You", Font::UiBold),
         Badge::Private => ("Private", Font::UiBold),
     }
@@ -684,6 +685,7 @@ fn draw_badge(ui: &mut Ui, badge: &Badge, x: f32, cy: f32) {
     let (fill, ring, ink) = match badge {
         Badge::Driving(_) => (NONE, faded(VIOLET, 0.6), VIOLET),
         Badge::NeedsYou => (ORANGE, ORANGE, NEEDS_INK),
+        Badge::Failed => (NONE, faded(RED, 0.6), RED),
         Badge::You => (NONE, faded(BAR_MINT, 0.6), BAR_MINT),
         Badge::Private => (NONE, faded(BLUE, 0.6), BLUE),
     };
@@ -691,7 +693,7 @@ fn draw_badge(ui: &mut Ui, badge: &Badge, x: f32, cy: f32) {
     let (ix, size) = (r.x + BADGE_PAD * s, BADGE_ICON * s);
     match badge {
         Badge::Driving(_) => robot_icon(&mut ui.under, ix, cy, size, ink),
-        Badge::NeedsYou => alert_icon(&mut ui.under, ix, cy, size, ink),
+        Badge::NeedsYou | Badge::Failed => alert_icon(&mut ui.under, ix, cy, size, ink),
         Badge::You => person_icon(&mut ui.under, ix, cy, size, ink),
         Badge::Private => mask_icon(&mut ui.under, ix, cy, size, ink),
     }
@@ -849,7 +851,7 @@ fn globe_icon(out: &mut Vec<Prim>, x: f32, cy: f32, size: f32, c: Rgba) {
 
 /// A program's icon, a robot's head `size` wide from `x`: an antenna, a
 /// round frame and two eyes.
-fn robot_icon(out: &mut Vec<Prim>, x: f32, cy: f32, size: f32, c: Rgba) {
+pub(super) fn robot_icon(out: &mut Vec<Prim>, x: f32, cy: f32, size: f32, c: Rgba) {
     let u = size / 24.0;
     let p = |px: f32, py: f32| (x + px * u, cy + (py - 12.0) * u);
     let w = 2.2 * u;

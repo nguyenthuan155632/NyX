@@ -1,13 +1,13 @@
 //! What other parts of NyX may build on: where findings come from, and which
-//! one the person is looking at. Both are kept to what a review itself needs,
-//! and neither has anybody at its other end yet.
+//! one the person is looking at. Both are kept to what a review itself needs.
 //!
 //! - Who has findings of its own, such as a run of tests in a browser, is a
 //!   [`Source`]. It says who found them, what they are of and the findings,
 //!   and has to publish them as an agent does: start a review with its
 //!   [`Origin`], or be let into one as a contributor, tie each finding to the
 //!   code ([`source::bind`](crate::source::bind)), and send it. All limits
-//!   and checks of a finding hold for it too.
+//!   and checks of a finding hold for it too. The results of such a run are
+//!   one: [`swarm::Results`](crate::swarm::Results).
 //! - Who points at the finding a person is looking at, and speaks of it, gets
 //!   a [`Target`]. It only reads: what the person then wants done goes
 //!   through [`Service`](crate::Service) like anything else.

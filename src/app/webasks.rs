@@ -14,7 +14,7 @@ impl App {
             webview::browser::download_cancel(id);
             return;
         };
-        let private = web.private();
+        let private = !web.kept();
         let asked = web.page.download(id, &name, &host, foreign, began, Instant::now());
         self.downloads.offer(webdownloads::Offer { id, pane, name, host, private });
         match asked {
@@ -66,7 +66,8 @@ impl App {
         self.redraw_webs();
     }
 
-    /// Once no private tab is open, nothing says what they downloaded.
+    /// Once no private tab and no session is open, nothing says what they
+    /// downloaded.
     pub(super) fn forget_private_downloads(&mut self) {
         if self.teardown().forget_private() {
             self.redraw_webs();
@@ -112,14 +113,19 @@ impl App {
     // Permissions
 
     /// The page of `host` in pane `pane` asks to use `kind`. The person is
-    /// asked unless they always allow it there; a private tab always asks.
+    /// asked unless they always allow it there; a private tab always asks, and a
+    /// session unless it was always allowed in its run.
     pub(super) fn permission_asked(&mut self, pane: u64, id: u64, host: String, kind: webview::browser::Permission) {
         let Some(web) = self.web(pane) else {
             webview::browser::permission_answer(id, false);
             return;
         };
         let kinds = webpanes::permitted(kind);
-        if !web.private() && !kinds.is_empty() && kinds.iter().all(|k| self.stores.sites.allowed(&host, *k)) {
+        if web.kept() && !kinds.is_empty() && kinds.iter().all(|k| self.stores.sites.allowed(&host, *k)) {
+            webview::browser::permission_answer(id, true);
+            return;
+        }
+        if web.session.as_ref().is_some_and(|s| self.run_shares.permitted(s.run, &host, kinds)) {
             webview::browser::permission_answer(id, true);
             return;
         }

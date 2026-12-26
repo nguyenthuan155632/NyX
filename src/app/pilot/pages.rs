@@ -110,7 +110,7 @@ impl App {
         let Some(web) = self.web_mut(id) else {
             return;
         };
-        let (document, driver) = (web.page.document(), web.owner);
+        let (document, driver) = (web.page.document(), web.led_from());
         match asked {
             Some(PageAsk { wid, ticket, question, .. }) => {
                 let came = question.answer(answer, &mut web.sees, document, driver);
@@ -186,7 +186,7 @@ impl App {
         }
         for id in ids {
             let shows = open && self.browsers.get(&id).is_some_and(|b| is_under(b.visible(), b.is_full()));
-            let bands = if shows { self.web_bands(id) } else { None };
+            let area = if shows { self.web_area(id) } else { None };
             let Some(win) = self.windows.get(&wid) else {
                 return;
             };
@@ -195,7 +195,6 @@ impl App {
                 continue;
             };
             let browser = self.browsers.get(&id);
-            let area = bands.map(|(bands, scale)| (bands.page, scale));
             moved |= open && web.sees.area != area.map(|(page, _)| page);
             web.sees.area = area.map(|(page, _)| page);
             if !open {

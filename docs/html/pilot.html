@@ -87,6 +87,20 @@ The letters after <code>p_</code> are other ones each time.</li>
 <p>What you picked is shared as it was then. The outline follows it as things scroll and move, and is hidden while it is out of view.</p>
 <p>When it is really gone (the line was edited, the diff changed, the page was loaded again, or it uses the element for something else now) the chip says <code>gone</code>. The text can still be shared. Nothing else is ever taken for it.</p>
 
+<h2>A request to repair findings</h2>
+<p class="src">Source: <code>src/pilot/request.rs</code>, <code>src/app/pilot/repair.rs</code></p>
+<p>In a review by your agents (<kbd>g</kbd> <kbd>r</kbd> in the Git panel), <kbd>⇧</kbd><kbd>F</kbd> or <strong>Fix…</strong> puts a request to repair the finding, or the ones selected, into the draft. Pilot opens if it was closed. The strip has a chip for it, <strong>Fix</strong>, before A and B.</p>
+<ul>
+<li>It takes no place from A and B, and what you typed stays.</li>
+<li>A click on it opens the text, for you to read and change. <kbd>Esc</kbd> or <kbd>⌘</kbd><kbd>↩</kbd> closes it, and <strong>As made</strong> brings back what the review made.</li>
+<li>The × takes it out.</li>
+<li>There is one at a time. Asking for other findings puts theirs in its place. Asking for the same ones again keeps what you changed.</li>
+</ul>
+<p>It is a copy: when a finding changes later, the text does not. It goes to an agent as everything here does, when you insert it and press Return there.</p>
+<h3>The mark on a finding</h3>
+<p class="src">Source: <code>src/app/pilot/found.rs</code>, <code>src/gitpanel/findings/lit.rs</code>, <code>src/ui/pilotbar/found.rs</code></p>
+<p>The lines of the finding you have before you have an outline too, with a pointer, the name of the reviewer and the title. It is in the diff under the finding, or in the editor once you opened the lines there. It takes no click and nothing from the draft, and shows also while Pilot is closed. It goes to another place only when you do, is hidden while the lines are out of view, and is gone when they are not what was reviewed.</p>
+
 <h2>Saying what you want</h2>
 <p class="src">Source: <code>src/pilot/voice.rs</code>, <code>src/app/pilot/voice.rs</code></p>
 <p>Type it, or <a href="voice.html#in-nyx-pilot">say it</a>: hold <kbd>Fn</kbd>, or turn hands-free voice on with <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>. With nothing pinned yet, holding <kbd>Fn</kbd> also picks what is under the pointer, so you can point, hold <kbd>Fn</kbd> and ask.</p>
@@ -123,7 +137,7 @@ Computed styles:
 &gt; font-size: 16px
 &gt; font-weight: 700
 To highlight B while explaining, run nyx pilot point p_8w3n5r0z6bjf2csy "short label"</code></pre>
-<p>First comes what you wrote. Then each target has:</p>
+<p>First comes what you wrote, then the <a href="#a-request-to-repair-findings">request to repair findings</a> if there is one. Then each target has:</p>
 <ul>
 <li>its letter, the kind of place, and what it is called;</li>
 <li>its text, after <code>&gt; </code>;</li>
@@ -200,6 +214,7 @@ nyx pilot clear p_4k9v0c2m7x1qhd3t</code></pre>
 <tr><td>A terminal</td><td>40 rows</td></tr>
 <tr><td>An element of a page</td><td>Its first 1,000 characters</td></tr>
 <tr><td>A range of a diff</td><td>40 lines or 5,000 characters</td></tr>
+<tr><td>A request to repair findings</td><td>32 KB</td></tr>
 </table>
 <p>What was left out is said: <code>[part of a longer text]</code>, or how many more characters there are.</p>
 <div class="warn"><p>What you point at can still have a secret in it that NyX knows nothing of, such as a token in a log. The review is there for you to see it, and a click on the chip to take it out.</p></div>

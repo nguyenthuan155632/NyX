@@ -47,6 +47,7 @@ pub(super) fn layout_under(p: &Panel, hover: Hit, pilot: Option<&PilotView>) -> 
         history: None,
         glass: None,
         find: None,
+        workers: None,
         watermark: false,
         sidebar: None,
         git: Some(&v),
@@ -59,6 +60,7 @@ pub(super) fn layout_under(p: &Panel, hover: Hit, pilot: Option<&PilotView>) -> 
         popup: None,
         tip: None,
         pilot,
+        found: None,
     };
     build(&st, &mut Fake)
 }

@@ -16,7 +16,7 @@ const ENDED: &str = "error  the terminal of this page ended";
 /// by then.
 type Went = Rc<RefCell<Vec<(&'static str, u64, bool)>>>;
 
-struct Stand {
+pub(super) struct Stand {
     what: &'static str,
     pane: u64,
     program: Writer,
@@ -31,20 +31,25 @@ impl Drop for Stand {
 }
 
 /// What the app holds of its panes.
-struct Held {
+pub(super) struct Held {
     ids: PaneIds,
     events: (mpsc::Sender<UserEvent>, mpsc::Receiver<UserEvent>),
-    panes: HashMap<u64, Pane>,
+    pub(super) panes: HashMap<u64, Pane>,
     views: HashMap<u64, Stand>,
     browsers: HashMap<u64, Stand>,
-    tickets: webpanes::Tickets,
-    downloads: webdownloads::Tray,
+    pub(super) tickets: webpanes::Tickets,
+    pub(super) swarm: crate::swarm::Swarm,
+    pub(super) line: Line,
+    pub(super) run_shares: RunShares,
+    pub(super) downloads: webdownloads::Tray,
     went: Went,
-    now: Instant,
+    pub(super) now: Instant,
+    /// Who sent the command of each ticket.
+    from: HashMap<u64, webpanes::Asker>,
 }
 
 impl Held {
-    fn new() -> Held {
+    pub(super) fn new() -> Held {
         Held {
             ids: PaneIds::new(),
             events: mpsc::channel(),
@@ -52,13 +57,17 @@ impl Held {
             views: HashMap::new(),
             browsers: HashMap::new(),
             tickets: Default::default(),
+            swarm: Default::default(),
+            line: Default::default(),
+            run_shares: Default::default(),
             downloads: Default::default(),
             went: Default::default(),
             now: Instant::now(),
+            from: HashMap::new(),
         }
     }
 
-    fn terminal(&mut self) -> u64 {
+    pub(super) fn terminal(&mut self) -> u64 {
         let pane = pane_running(self.ids.fresh(), "/bin/cat", &self.events.0);
         let id = pane.id;
         self.panes.insert(id, pane);
@@ -73,10 +82,21 @@ impl Held {
         id
     }
 
-    fn page(&mut self, profile: Profile, owner: Option<u64>) -> u64 {
+    pub(super) fn page(&mut self, profile: Profile, owner: Option<u64>) -> u64 {
         let id = self.unseen((profile, Engine::WebKit), owner);
         let view = self.stand("page", id);
         self.browsers.insert(id, view);
+        id
+    }
+
+    /// The page of a session that has its slot, as `App::open_session_page` makes
+    /// it.
+    pub(super) fn session_page(&mut self, of: crate::swarm::Member) -> u64 {
+        let id = self.page(Profile::Agent, None);
+        self.swarm.page_opened(of.session, id);
+        let crate::swarm::Setup { engine, storage, .. } = self.swarm.setup(of.session).unwrap();
+        let (apart, shared) = (self.run_shares.place(of.run, storage), self.run_shares.pages(of.run, &Default::default()));
+        *self.web(id) = Web::of_session(of, engine, "claude".into(), apart, &shared);
         id
     }
 
@@ -84,21 +104,38 @@ impl Held {
         Stand { what, pane, program: self.panes[&pane].pty.writer(), went: self.went.clone() }
     }
 
-    fn web(&mut self, id: u64) -> &mut Web {
+    pub(super) fn web(&mut self, id: u64) -> &mut Web {
         self.panes.get_mut(&id).unwrap().web.as_mut().unwrap()
     }
 
     /// Its ticket. What the page wants of its view meanwhile is left out.
-    fn command(&mut self, page: u64, command: Command) -> u64 {
-        let (ticket, now) = (self.tickets.open(page, self.now), self.now);
+    pub(super) fn command(&mut self, page: u64, command: Command) -> u64 {
+        let web = self.web(page);
+        // Which terminal a session has is not looked at here.
+        let from = webpanes::Asker { terminal: web.owner.unwrap_or_default(), session: web.session.as_ref().map(|s| s.session) };
+        let ticket = self.tickets.open(page, from, self.now);
+        self.from.insert(ticket, from);
+        self.carry_out(page, ticket, command);
+        ticket
+    }
+
+    /// The ticket of a command of `session` that has no page to go to yet.
+    pub(super) fn holds(&mut self, session: crate::swarm::SessionId) -> u64 {
+        let from = webpanes::Asker { terminal: 0, session: Some(session) };
+        let ticket = self.tickets.hold(from, self.now);
+        self.from.insert(ticket, from);
+        ticket
+    }
+
+    pub(super) fn carry_out(&mut self, page: u64, ticket: u64, command: Command) {
+        let now = self.now;
         let effects = self.web(page).page.command(ticket, "claude", command, None, now);
         self.answers(effects);
-        ticket
     }
 
     /// An agent's page with a command under way, one after it, and one that
     /// waits for the person.
-    fn busy(&mut self, page: u64) -> [u64; 3] {
+    pub(super) fn busy(&mut self, page: u64) -> [u64; 3] {
         let now = self.now;
         self.web(page).page.permission(9, "docs.nyx.test".into(), webview::browser::Permission::Camera, now);
         let tickets = [Command::Open("https://docs.nyx.test/".into()), Command::Read(vec![]), Command::Wait(Some(1))].map(|c| self.command(page, c));
@@ -106,7 +143,7 @@ impl Held {
         tickets
     }
 
-    fn answers(&mut self, effects: Vec<Effect>) {
+    pub(super) fn answers(&mut self, effects: Vec<Effect>) {
         for effect in effects {
             if let Effect::Reply { ticket, text } = effect {
                 self.tickets.reply(ticket, text, self.now);
@@ -114,30 +151,32 @@ impl Held {
         }
     }
 
-    fn said<const N: usize>(&mut self, tickets: [u64; N]) -> [String; N] {
-        tickets.map(|t| self.tickets.ask(&t.to_string(), self.now))
+    pub(super) fn said<const N: usize>(&mut self, tickets: [u64; N]) -> [String; N] {
+        tickets.map(|t| self.tickets.ask(&t.to_string(), self.from[&t], self.now))
     }
 
     /// The page of a download that is asked about.
-    fn offers(&mut self, page: u64, id: u64) {
+    pub(super) fn offers(&mut self, page: u64, id: u64) {
         let now = self.now;
-        let private = self.web(page).private();
+        let private = !self.web(page).kept();
         self.web(page).page.began(id, now);
         self.web(page).page.download(id, "report.pdf", "files.test", false, now, now);
         self.downloads.offer(webdownloads::Offer { id, pane: page, name: "report.pdf".into(), host: "files.test".into(), private });
     }
 
-    fn teardown(&mut self) -> Teardown<'_, Stand, Stand> {
+    pub(super) fn teardown(&mut self) -> Teardown<'_, Stand, Stand> {
         Teardown {
             panes: &mut self.panes,
             views: &mut self.views,
             browsers: &mut self.browsers,
             tickets: &mut self.tickets,
+            swarm: &mut self.swarm,
+            line: &mut self.line,
             downloads: &mut self.downloads,
         }
     }
 
-    fn close(&mut self, ids: &[u64]) -> Left {
+    pub(super) fn close(&mut self, ids: &[u64]) -> Left {
         let now = self.now;
         self.teardown().close(ids, now)
     }

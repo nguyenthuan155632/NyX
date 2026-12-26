@@ -44,6 +44,8 @@ impl View {
     both! {
         fn place(&self, content: &AnyObject, frame: Option<Frame>);
         fn visible(&self) -> bool;
+        /// How large the page is, in points, in sight or not.
+        fn size(&self) -> (f64, f64);
         fn load(&self, url: &str);
         fn load_made(&self, url: &str);
         fn back(&self);
@@ -80,6 +82,9 @@ impl View {
         fn allow_form(&self, to: Option<&str>);
         fn acts(&self);
         fn acts_inside(&self);
+        /// Chrome's do so always.
+        fn works_unseen(&self);
+        fn rests_unseen(&self);
         /// Chrome's never have the whole screen, nor two fingers' zoom.
         fn is_full(&self) -> bool = false;
         fn leave_full(&self);

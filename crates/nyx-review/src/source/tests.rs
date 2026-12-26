@@ -9,10 +9,10 @@ use crate::anchor::{DiffPlace, Place};
 use crate::store::tests::finding;
 
 /// A repository in a temporary folder, removed at the end.
-struct Work(PathBuf);
+pub(crate) struct Work(pub PathBuf);
 
 impl Work {
-    fn new(name: &str) -> Work {
+    pub(crate) fn new(name: &str) -> Work {
         let dir = std::env::temp_dir().join(format!("nyx-review-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -25,24 +25,24 @@ impl Work {
         w
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub(crate) fn git(&self, args: &[&str]) -> String {
         let out = std::process::Command::new("git").arg("-C").arg(&self.0).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().into()
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(crate) fn write(&self, path: &str, text: &str) {
         std::fs::create_dir_all(self.0.join(path).parent().unwrap()).unwrap();
         std::fs::write(self.0.join(path), text).unwrap();
     }
 
-    fn commit(&self, path: &str, text: &str) {
+    pub(crate) fn commit(&self, path: &str, text: &str) {
         self.write(path, text);
         self.git(&["add", "--all"]);
         self.git(&["commit", "--quiet", "-m", path]);
     }
 
-    fn repo(&self) -> Repo {
+    pub(crate) fn repo(&self) -> Repo {
         Repo::open(&self.0).unwrap()
     }
 }
@@ -54,7 +54,7 @@ impl Drop for Work {
 }
 
 /// Lines `line 1` to `line n`, those in `changed` with other words.
-fn text(n: u32, changed: &[(u32, &str)]) -> String {
+pub(crate) fn text(n: u32, changed: &[(u32, &str)]) -> String {
     (1..=n).map(|i| changed.iter().find(|(at, _)| *at == i).map_or(format!("line {i}\n"), |(_, t)| format!("{t}\n"))).collect()
 }
 
@@ -62,7 +62,7 @@ fn diff(path: &str, side: Side, start: u32, end: u32) -> Location {
     Location::Diff { path: path.into(), side, start, end }
 }
 
-fn file(path: &str, start: u32, end: u32) -> Location {
+pub(crate) fn file(path: &str, start: u32, end: u32) -> Location {
     Location::File { path: path.into(), start, end }
 }
 

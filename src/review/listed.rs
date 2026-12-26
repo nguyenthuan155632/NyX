@@ -61,6 +61,8 @@ fn became(review: &Review, item: &Item) -> impl Iterator<Item = (&'static str, V
         ("status_note", standing.note.as_ref().map(|n| json!(n))),
         ("verification", Some(json!(standing::verified(check)))),
         ("verification_by", check.map(|v| who(v.by))),
+        // Of what a run found: the attempt that showed it.
+        ("verification_attempt", check.and_then(|v| v.attempt.as_ref()).map(|a| json!(a))),
         ("verification_note", check.and_then(|v| v.note.as_ref()).map(|n| json!(n))),
     ]
     .into_iter()

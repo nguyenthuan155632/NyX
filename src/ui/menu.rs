@@ -499,6 +499,7 @@ mod tests {
             history: None,
             glass: None,
             find: None,
+            workers: None,
             watermark: true,
             sidebar: None,
             git: None,
@@ -511,6 +512,7 @@ mod tests {
             popup: None,
             tip: None,
             pilot: None,
+            found: None,
         }
     }
 
@@ -594,7 +596,7 @@ mod tests {
     fn the_choice_of_engine_ticks_one_and_says_what_it_does() {
         let (t, status) = (tab(), StatusInfo::default());
         for engine in [Engine::WebKit, Engine::Chrome] {
-            let popup = Popup::engines(1, engine, false, (300.0, 90.0));
+            let popup = Popup::engines(1, engine, None, (300.0, 90.0));
             let mut st = state((800.0, 600.0), 2.0, &t, &status);
             st.popup = Some(&popup);
             let l = build(&st, &mut Fake);

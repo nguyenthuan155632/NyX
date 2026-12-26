@@ -26,6 +26,7 @@ impl App {
                 w.mods.super_key()
                     || w.finder.is_some()
                     || w.history.is_some()
+                    || w.workers.open
                     || w.tabs.iter().any(|t| t.rename.is_some())
                     || (w.glass_open && event.logical_key == Key::Named(NamedKey::Escape))
                     || w.find.is_some()
@@ -85,6 +86,10 @@ impl App {
         }
         if win.history.is_some() {
             self.history_key(event_loop, wid, &event);
+            return;
+        }
+        if win.workers.open {
+            self.workers_key(event_loop, wid, &event);
             return;
         }
         if win.glass_open && event.logical_key == Key::Named(NamedKey::Escape) {

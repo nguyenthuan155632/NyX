@@ -15,6 +15,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, msg_send_id, sel};
 
+use super::context::Context;
 use super::engine::{SCALE, lock};
 use super::keys;
 use super::live::{Live, Picture};
@@ -482,9 +483,10 @@ pub struct Chrome {
 
 impl Chrome {
     /// A view for pane `pane`, hidden, in the window with this `content` view.
-    /// Chrome starts with the first page that loads.
-    pub fn new(content: &AnyObject, pane: u64) -> Option<Chrome> {
-        let tab = tab::start(super::engine().clone(), pane, move |told| super::tell(pane, told)).inspect_err(|e| eprintln!("nyx: no page of Chrome: {e}")).ok()?;
+    /// Chrome starts with the first page that loads. Its cookies and logins are
+    /// in `context`, or in the profile when there is none.
+    pub fn new(content: &AnyObject, pane: u64, context: Option<Arc<Context>>) -> Option<Chrome> {
+        let tab = tab::start(super::engine().clone(), context, pane, move |told| super::tell(pane, told)).inspect_err(|e| eprintln!("nyx: no page of Chrome: {e}")).ok()?;
         let view = Chrome::view_of(content, pane, &tab)?;
         let entry = entry(&*view)?;
         Some(Chrome { pane, view, tab, entry, frame: Cell::new(None) })
@@ -585,6 +587,12 @@ impl Chrome {
             self.send(Msg::Size { width: frame.w, height: frame.h });
         }
         self.entry.see();
+    }
+
+    pub fn size(&self) -> (f64, f64) {
+        // SAFETY: on the main thread; `view` is a live NSView.
+        let at: Frame = unsafe { msg_send![&self.view, frame] };
+        (at.w, at.h)
     }
 
     pub fn visible(&self) -> bool {
@@ -1341,7 +1349,7 @@ mod tests {
     fn listened(pane: u64) -> (Chrome, Rc<Entry>, std::sync::mpsc::Receiver<Msg>) {
         // SAFETY: a plain view, in no window.
         let content: Retained<AnyObject> = unsafe { msg_send_id![class!(NSView), new] };
-        let mut chrome = Chrome::new(&content, pane).unwrap();
+        let mut chrome = Chrome::new(&content, pane, None).unwrap();
         VIEWS.with(|v| v.borrow_mut().clear());
         let (tx, sent) = std::sync::mpsc::channel();
         Rc::get_mut(&mut chrome.entry).unwrap().tx = tx;
@@ -1513,7 +1521,7 @@ mod tests {
     fn the_picture_shows_upright_from_the_top_left() {
         // SAFETY: a plain view, in no window.
         let content: Retained<AnyObject> = unsafe { msg_send_id![class!(NSView), new] };
-        let chrome = Chrome::new(&content, 77).unwrap();
+        let chrome = Chrome::new(&content, 77, None).unwrap();
         // SAFETY: as above.
         let _: () = unsafe { msg_send![&chrome.view, setFrame: Frame { x: 0.0, y: 0.0, w: 100.0, h: 80.0 }] };
         chrome.tab.live.hand(page(200, 160));

@@ -41,6 +41,8 @@ mod sidebar_menu;
 mod sitesettings;
 mod startup;
 mod status;
+mod swarm;
+mod swarmlist;
 mod tabs;
 mod terminal;
 mod tips;
@@ -253,6 +255,12 @@ struct Web {
     engine: browsing::Engine,
     /// The terminal pane whose `nyx web` commands the page takes.
     owner: Option<u64>,
+    /// The session of a run whose commands it takes instead. Such a page has no
+    /// `owner`, and is nobody's when that is gone.
+    session: Option<swarm::Member>,
+    /// Where the cookies and logins of such a page are; `None` for the store of
+    /// its `profile`.
+    apart: Option<webview::Apart>,
     zoom: f64,
     /// The address asked for last, for a page that has not begun to load.
     asked: String,
@@ -378,6 +386,8 @@ struct ChromeKey {
     /// The history palette: the same.
     history: Option<(u64, usize, usize)>,
     glass: Option<(f32, f32)>,
+    /// The workers of the window's runs, while it has any.
+    workers: Option<SwarmKey>,
     watermark: bool,
     /// Search field: the searched pane's area, the displayed query, the count.
     find: Option<(Rect, String, String)>,
@@ -400,6 +410,8 @@ struct ChromeKey {
     tip_clear: Vec<Rect>,
     /// Pilot: what is written, what is pinned and where that is now.
     pilot: Option<ui::pilotbar::PilotView>,
+    /// The place of a finding that has a mark, where it is now.
+    found: Option<ui::pilotbar::Found>,
 }
 
 /// What a web pane's chrome depends on: the pane, its changes (`Web::rev`),
@@ -466,6 +478,10 @@ struct Win {
     /// The command history palette (⌘⇧H); open only while the finder is not.
     history: Option<history::History>,
     glass_open: bool,
+    /// The list of browser workers (⇧⌘S).
+    workers: swarmlist::List,
+    /// The tab and the pane the person looked at before a page of a run.
+    came_from: Option<(u64, u64)>,
     /// The open search field (⌘F) and its matches. Keys go to it while it
     /// is open and the finder is not.
     find: Option<find::FindState>,
@@ -495,6 +511,8 @@ struct Win {
     frame_ms: f32,
     frame_shown: f32,
     frame_shown_at: Instant,
+    /// Frames drawn so far, and how many of them had another layout.
+    frames: (u64, u64),
     /// A pane is holding its last frame for a synchronized update; redraw
     /// when it times out, if its end has not caused a redraw by then.
     sync_redraw: Option<Instant>,
@@ -582,6 +600,18 @@ struct App {
     browsing: browsing::Shared,
     /// The commands of `nyx web` and the replies to them.
     tickets: webpanes::Tickets,
+    /// The runs that agents started, and whose session is which.
+    swarm: swarm::Swarm,
+    run_shares: RunShares,
+    /// What the windows show of the runs.
+    showing: Showing,
+    /// The tasks that wait for a slot, and what each is to do then.
+    line: Line,
+    /// Pictures that helpers asked for and that are not there yet, how many were
+    /// asked for so far, and when the first was.
+    shots: Shots,
+    shots_made: usize,
+    shots_since: Option<u64>,
     /// What agents found while they reviewed (see `app::reviews`).
     reviews: nyx_review::Service,
     /// The findings of them that were followed into an editor.
@@ -704,7 +734,7 @@ fn main() {
         Ok(cli::Cli::WebPane) => std::process::exit(cli::web_pane()),
         Ok(cli::Cli::Tabs) => std::process::exit(cli::tabs(None)),
         Ok(cli::Cli::SelectTab(select)) => std::process::exit(cli::tabs(Some(select))),
-        Ok(cli::Cli::Web { words, timeout }) => std::process::exit(cli::web(words, timeout, |name| std::env::var_os(name))),
+        Ok(cli::Cli::Web { words, timeout, session }) => std::process::exit(cli::web(words, timeout, session, |name| std::env::var_os(name))),
         Ok(cli::Cli::Review(command)) => std::process::exit(review::run(command, |name| std::env::var_os(name))),
         Ok(cli::Cli::Pilot(order)) => std::process::exit(cli::pilot::run(&order, |name| std::env::var_os(name))),
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
@@ -824,6 +854,13 @@ fn main() {
         browsers: HashMap::new(),
         browsing,
         tickets: Default::default(),
+        swarm: Default::default(),
+        run_shares: Default::default(),
+        showing: Default::default(),
+        line: Default::default(),
+        shots: Default::default(),
+        shots_made: 0,
+        shots_since: None,
         reviews: Default::default(),
         following: Default::default(),
         stores: stores.join().unwrap_or_default(),
@@ -851,9 +888,9 @@ fn main() {
         let server = listener.and_then(|listener| {
             listener
                 .serve(move |request| {
-                    // `tabs`, `tab`, `web` and `pilot` are answered by the event loop, on a
-                    // channel that goes with the request; the others are
-                    // only handed over.
+                    // `tabs`, `tab`, `web`, `review` and `pilot` are answered by
+                    // the event loop, on a channel that goes with the request;
+                    // the others are only handed over.
                     let (event, answer) = match request {
                         instance::Request::Open(open) => (UserEvent::Open(open), None),
                         // For panes of an earlier app (a shell that

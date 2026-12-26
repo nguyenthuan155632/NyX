@@ -160,6 +160,9 @@ impl Win {
         if self.sidebar.edit.is_some() || self.finder.is_some() || self.history.is_some() {
             return true;
         }
+        if self.workers.open {
+            return false;
+        }
         if self.pilot_keys() {
             return true;
         }
@@ -196,6 +199,8 @@ impl Win {
             Taker::Finder
         } else if self.history.is_some() {
             Taker::History
+        } else if self.workers.open {
+            Taker::Workers
         } else if self.glass_open && escape {
             Taker::Glass
         } else if self.pilot_keys() {
@@ -275,6 +280,7 @@ impl Win {
             || self.sidebar.edit.is_some()
             || self.finder.is_some()
             || self.history.is_some()
+            || self.workers.open
             || self.find.is_some()
             || self.pilot_keys()
             || self.git_keys()
@@ -290,7 +296,7 @@ impl Win {
     /// The same, but for the Git panel over the panes' right side only.
     pub(super) fn all_covered(&self) -> bool {
         let pilot = self.pilot.as_ref().is_some_and(crate::pilot::Pilot::covers);
-        let over = self.finder.is_some() || self.history.is_some() || self.menu_open() || pilot;
+        let over = self.finder.is_some() || self.history.is_some() || self.workers.open || self.menu_open() || pilot;
         let git = self.git.open && self.git.mode() == ui::git::Mode::Full;
         !previewing::shown(true, over || git, self.glass_open, self.occluded)
     }

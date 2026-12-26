@@ -97,10 +97,15 @@ nyx review add r_1 --as TOKEN --json -        # show a finding of that one
 nyx review list r_1                           # the findings, and where their lines are
 nyx review status r_1 slow-list resolved      # say how one stands
 nyx review verify r_1 slow-list --result passed --note "2 s, was 9 s"   # and what a check came to
+nyx review locate r_1 slow-list src/list.ts:12-20   # say where in the code it may come from
+nyx review changes r_1 slow-list              # what was changed since, near those lines and elsewhere
 nyx review request r_1                        # print a request to repair what is left
 nyx review finish r_1                         # nothing more comes
 nyx review export r_1 review.json             # keep all of it as a file
 nyx review import review.json                 # show it again
+nyx review import --from swarm results.json   # show what failed in a run of browser tests
+nyx review verify r_1 checkout.single-order --build shop-2   # whether that is gone, by its attempts
+nyx review report r_1                         # what came of the tests and the repairs
 nyx review dismiss r_1                        # remove the review; no finding is "dismissed" by it
 ```
 
@@ -151,6 +156,8 @@ nyx web click e6 --find "results"    # click, and give the lines around this tex
 nyx web batch 'type e2 "Hà Nội"' 'click e6 --changes'   # several, one after the other
 nyx web flow save search             # keep the steps done since the last open
 nyx web flow run search city="Hà Nội"   # and do them again
+nyx web --session HANDLE read        # another page, one of several: see Browser Swarm
+nyx web swarm status RUN             # how several tests at once are getting on
 nyx web scroll                       # scroll a screen down
 nyx web scroll bottom e7             # scroll a list or a box to its end
 nyx web shot --marks page.png        # the picture with the references on it
@@ -1023,7 +1030,8 @@ request, shut down the writing side, read the answer to the end.
 | `nyx 1 tabs\n` | `ok\n` then a line per tab, as `nyx tabs` prints them |
 | `nyx 1 tab <window> <index>\n` | `ok\n` |
 | `nyx 1 tab id <id>\n` | `ok\n` |
-| `nyx 1 web <pane>\n` then the words after `nyx web` as a JSON array of strings | `ok\n` then the reply, or `ok\npending <ticket>` |
+| `nyx 1 web <pane>\n` then the words after `nyx web` as a JSON array of strings | `ok\n` then the reply, `ok\npending <ticket>`, or for a session that waits for its turn `ok\nqueued <ticket>` |
+| `nyx 1 review <pane>\n` then a JSON object, see [the messages of `nyx review`](review-agents.md#between-the-command-and-nyx) | `ok\n` then a JSON object |
 | `nyx 1 pilot <pane>\n` then the words after `nyx pilot` as a JSON array of strings | `ok\n` |
 
 `batch` and `flow` are no requests: `nyx web` sends their steps one by one.
@@ -1033,13 +1041,15 @@ Nothing may follow the request line of the `tab` requests. For `web`,
 `["type","e4","two\nlines"]`, and a whole request is at most 64 KiB. After
 `<pane>` may come ` sent=<ms>`, the time it was sent by the system's uptime
 clock (`CLOCK_UPTIME_RAW`), so that a command is not carried out once you
-were told that NyX is busy, and ` timeout=<seconds>`, how long you wait. After
-`pending <ticket>`, ask again with the words `["result","<ticket>"]` until
-the answer is something else; `nyx web` does so after 5 ms at first and every
+were told that NyX is busy, ` timeout=<seconds>`, how long you wait, and
+` session=<handle>`, the [session](browser-swarm.md) whose page it is for. After
+`pending <ticket>` or `queued <ticket>`, ask again with the words `["result","<ticket>"]` until
+the answer is something else, from the same pane and with the same session, or the
+ticket is not known; `nyx web` does so after 5 ms at first and every
 100 ms at the slowest. A pane of a NyX
-that has quit gets `ok\n` and nothing more. `pilot` takes `<pane>` and
-` sent=<ms>` as `web` does, and has to be sent by a process in that pane, which
-keeps its end open until the answer comes. A request the app cannot carry out (an
+that has quit gets `ok\n` and nothing more. `review` and `pilot` take `<pane>` and
+` sent=<ms>` as `web` does, and no session. `pilot` has to be sent by a process in
+that pane, which keeps its end open until the answer comes. A request the app cannot carry out (an
 unknown window or tab, a malformed line) is answered with `error <reason>\n`,
 and so is one the app cannot answer within two seconds (`error NyX is
 busy`). A NyX older than these requests answers them with `error unknown

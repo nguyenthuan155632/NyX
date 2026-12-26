@@ -96,7 +96,7 @@ fn all_kinds() -> Vec<PullRow> {
         },
         row(
             28.0,
-            PullKind::Note { icon: Icon::Warning, tone: Tone::Danger, text: "Could not read the pull request".into(), button: Some(act("Retry", 9)) },
+            PullKind::Note { icon: Icon::Warning, tone: Tone::Danger, text: "Could not read the pull request".into(), buttons: vec![act("Retry", 9)] },
         ),
         row(12.0, PullKind::Space),
     ]

@@ -19,7 +19,7 @@ const ASK: usize = 4_000;
 pub const TEXT: usize = 6_000;
 pub const LINES: usize = 60;
 
-/// What is shared. Only `compose` makes one, so it has no control character
+/// What is shared. Only `compose_all` makes one, so it has no control character
 /// but line breaks and tabs.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Payload(String);
@@ -43,13 +43,15 @@ impl std::fmt::Debug for Payload {
 
 /// `ask`, and what it is about, for whoever it is copied to. It gives no
 /// access to NyX.
+#[cfg(test)]
 pub fn compose<'a>(ask: &str, targets: impl Iterator<Item = (Slot, &'a Target)>) -> Payload {
-    compose_with(ask, targets, &[None, None])
+    compose_all(ask, "", targets, &[None, None])
 }
 
-/// The same for an agent, which can point back at each target with the
-/// reference `refs` has for its slot.
-pub fn compose_with<'a>(ask: &str, targets: impl Iterator<Item = (Slot, &'a Target)>, refs: &[Option<Ref>; 2]) -> Payload {
+/// The same with a `request` to repair findings, which is NyX's own word and
+/// quotes what is not, for an agent that can point back at each target with
+/// the reference `refs` has for its slot.
+pub fn compose_all<'a>(ask: &str, request: &str, targets: impl Iterator<Item = (Slot, &'a Target)>, refs: &[Option<Ref>; 2]) -> Payload {
     let ask = clean(ask);
     let (ask, cut) = bounded(ask.trim(), ASK, usize::MAX);
     let ask = [Some(ask.to_string()), cut].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
@@ -57,7 +59,7 @@ pub fn compose_with<'a>(ask: &str, targets: impl Iterator<Item = (Slot, &'a Targ
     // How they look is for telling two elements apart, and not for one.
     let looks = targets.len() == 2 && targets.iter().all(|(_, target)| !styles(target).is_empty());
     let part = |(slot, target): (Slot, &Target)| part(slot, target, looks, refs[slot.index()].as_ref());
-    let parts: Vec<String> = Some(ask).filter(|a| !a.is_empty()).into_iter().chain(targets.into_iter().map(part)).collect();
+    let parts: Vec<String> = [ask, request.trim().to_string()].into_iter().filter(|a| !a.is_empty()).chain(targets.into_iter().map(part)).collect();
     Payload(parts.join("\n\n"))
 }
 
@@ -116,6 +118,14 @@ fn bounded(text: &str, chars: usize, lines: usize) -> (&str, Option<String>) {
     let end = long.map_or(tall, |(i, _)| i);
     let rest = text[end..].trim_start_matches('\n').chars().count();
     (&text[..end], (rest > 0).then(|| format!("[cut here: {rest} more characters are not shared]")))
+}
+
+/// `text` as it may be shared, with what is said of the rest when it has more
+/// than `most` characters.
+pub fn whole(text: &str, most: usize) -> String {
+    let text = clean(text);
+    let (text, cut) = bounded(text.trim(), most, usize::MAX);
+    cut.map_or_else(|| text.into(), |cut| format!("{text}\n{cut}"))
 }
 
 /// `text` as it may be shared, in one line with no more than `most` characters.

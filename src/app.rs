@@ -22,6 +22,13 @@ mod running;
 mod saving;
 mod shortcuts;
 mod sidepanels;
+mod swarm;
+#[cfg(test)]
+mod swarm_over_tests;
+#[cfg(test)]
+mod swarm_tests;
+#[cfg(test)]
+mod swarm_turn_tests;
 mod teardown;
 #[cfg(test)]
 mod teardown_tests;
@@ -47,10 +54,13 @@ pub(crate) use pane::*;
 pub(crate) use pilot::pages::PageAsk;
 pub(crate) use pilot::sources::Came;
 #[cfg(test)]
-pub(crate) use pilot::{pointing::tests::scenarios::Panes as PanesOfPilot, sources::tests::{pictured, pictured_diff}};
+pub(crate) use pilot::{found::tests::marked_in, pointing::tests::scenarios::Panes as PanesOfPilot, sources::tests::{pictured, pictured_diff}};
 pub(crate) use pointer::*;
 pub(crate) use saving::*;
 pub(crate) use shortcuts::*;
+pub(crate) use swarm::{Line, RunShares, Shots, Showing, SwarmKey};
+#[cfg(test)]
+pub(crate) use swarm::Queued;
 use web::*;
 use webbeside::*;
 pub(crate) use win::*;
@@ -232,7 +242,7 @@ impl ApplicationHandler<UserEvent> for App {
             // The pointer has rested on a button: its tip, unless something
             // lies over the panes or another window is in use.
             let (tip, at) = win.tips.poll(now);
-            if tip && win.focused && !win.menu_open() && !win.glass_open && win.finder.is_none() && win.history.is_none() {
+            if tip && win.focused && !win.menu_open() && !win.glass_open && !win.workers.open && win.finder.is_none() && win.history.is_none() {
                 win.window.request_redraw();
             } else if tip {
                 win.tips.put_away();

@@ -52,13 +52,18 @@ impl App {
 
     /// A new tab holding one web pane with nothing in it yet.
     pub(super) fn add_web_tab(&mut self, wid: WindowId, kind: (browsing::Profile, browsing::Engine), front: bool) -> Option<u64> {
+        let web = Web::new(kind, None, &self.browsing);
+        self.add_tab_for(wid, web, None, front)
+    }
+
+    /// The same for `web`, the tab called `name` if it is to have one of its own.
+    pub(super) fn add_tab_for(&mut self, wid: WindowId, web: Web, name: Option<String>, front: bool) -> Option<u64> {
         let before = self.focused_pane(wid);
         let cwd = before.and_then(|id| self.pane_cwd(id));
         let win = self.windows.get(&wid)?;
         let (metrics, rect) = (win.metrics, win.content().inset(self.config.padding * win.scale()));
         let fresh = self.pane_ids.fresh();
         let id = fresh.get();
-        let web = Web::new(kind, None, &self.browsing);
         match self.spawn_web_pane(wid, fresh, metrics, rect, cwd, web) {
             Ok(pane) => self.panes.insert(id, pane),
             Err(err) => {
@@ -67,7 +72,7 @@ impl App {
             }
         };
         let win = self.windows.get_mut(&wid)?;
-        win.tabs.push(Tab::new(Tree::new(id), id));
+        win.tabs.push(Tab { name, ..Tab::new(Tree::new(id), id) });
         if front {
             win.active = win.tabs.len() - 1;
         }
@@ -83,12 +88,12 @@ impl App {
 
     /// The page of pane `id` in the other `engine`: a new pane, in the place of
     /// this one, loads its address. The terminal an agent drove it from can
-    /// go on with it.
+    /// go on with it. A session keeps the engine it was made with.
     pub(super) fn show_page_in(&mut self, id: u64, engine: browsing::Engine) {
         let Some((wid, web)) = self.panes.get(&id).and_then(|p| Some((p.window, p.web.as_ref()?))) else {
             return;
         };
-        if web.engine == engine || web.private() {
+        if web.engine == engine || !web.kept() {
             return;
         }
         if engine == browsing::Engine::Chrome
@@ -145,6 +150,18 @@ impl App {
     /// all panes show then. The focus stays where it is.
     pub(super) fn add_page_beside(&mut self, beside: u64, web: Web) -> Option<u64> {
         let wid = self.panes.get(&beside)?.window;
+        let tab = self.windows.get_mut(&wid)?.tabs.iter_mut().find(|t| t.tree.contains(beside))?;
+        // Not behind a page of the person's that fills the tab, nor the only
+        // one to show of several.
+        tab.bigger = None;
+        tab.hidden.clear();
+        self.split_for(beside, Split::Right, web)
+    }
+
+    /// A web pane for `web` that gets half of the room of pane `beside`. The
+    /// focus stays where it is.
+    pub(super) fn split_for(&mut self, beside: u64, split: Split, web: Web) -> Option<u64> {
+        let wid = self.panes.get(&beside)?.window;
         let cwd = self.pane_cwd(beside);
         let fresh = self.pane_ids.fresh();
         let id = fresh.get();
@@ -152,11 +169,7 @@ impl App {
         let (content, metrics, pad) = (win.content(), win.metrics, self.config.padding * win.scale());
         let tab = win.tabs.iter_mut().find(|t| t.tree.contains(beside))?;
         let tab_id = tab.id;
-        tab.tree.split(beside, id, Split::Right);
-        // Not behind a page of the person's that fills the tab, nor the only
-        // one to show of several.
-        tab.bigger = None;
-        tab.hidden.clear();
+        tab.tree.split(beside, id, split);
         let rect = tab.tree.layout(content, PANE_GAP).iter().find(|(p, _)| *p == id).map_or(Rect::default(), |(_, r)| r.inset(pad));
         match self.spawn_web_pane(wid, fresh, metrics, rect, cwd, web) {
             Ok(pane) => self.panes.insert(id, pane),
@@ -181,7 +194,7 @@ impl App {
     pub(super) fn adopt_page(&mut self, owner: u64, engine: browsing::Engine) -> Option<u64> {
         let win = self.windows.get(&self.panes.get(&owner)?.window)?;
         let ids = win.tabs.iter().find(|t| t.tree.contains(owner))?.tree.ids();
-        let id = webpanes::adopted(ids.into_iter().filter_map(|id| self.web(id).filter(|w| w.engine == engine).map(|w| (id, w.profile, w.owner))))?;
+        let id = page_to_adopt(&self.panes, &ids, engine)?;
         let web = self.web_mut(id)?;
         web.owner = Some(owner);
         // The page of the session that was never shown: another opens now.
@@ -253,7 +266,10 @@ impl App {
         let (mut redraw, mut loads) = (false, false);
         for effect in effects {
             match effect {
-                Effect::Reply { ticket, text } => self.tickets.reply(ticket, text, now),
+                Effect::Reply { ticket, text } => {
+                    let text = if let Some(shot) = self.shots.remove(&ticket) { self.shot_over(shot, text) } else { text };
+                    self.tickets.reply(ticket, text, now);
+                }
                 Effect::OpenSystem(url) => open_link(&url),
                 Effect::Redraw => redraw = true,
                 Effect::Download { id, go: true } => self.start_download(id),
@@ -263,7 +279,10 @@ impl App {
                 }
                 Effect::Permit { id: asked, host, kind, allow, keep } => {
                     webview::browser::permission_answer(asked, allow);
-                    if keep && self.web(id).is_some_and(|w| !w.private()) {
+                    if let Some(run) = self.web(id).and_then(|w| w.session.as_ref()).filter(|_| keep).map(|s| s.run) {
+                        self.run_shares.permit(run, &host, webpanes::permitted(kind));
+                    }
+                    if keep && self.web(id).is_some_and(Web::kept) {
                         for kind in webpanes::permitted(kind) {
                             self.stores.sites.allow(&host, *kind);
                         }
@@ -361,10 +380,21 @@ impl App {
             return;
         };
         let wid = pane.window;
+        let mut of_run = false;
         if let Some(web) = pane.web.as_mut() {
             web.rev += 1;
+            of_run = web.session.is_some();
             if let Some(browser) = self.browsers.get(&id) {
                 browser.driven(matches!(web.page.view().driver, browsing::Driver::Agent(_)));
+            }
+        }
+        if of_run {
+            let behind = self.is_behind(id);
+            self.showing.page_changed(behind.then_some(wid));
+            // Of a page behind another tab only what is made of all of them
+            // shows: the window is drawn once for what eight of them do.
+            if behind {
+                return;
             }
         }
         self.sync_title(wid);
@@ -373,9 +403,21 @@ impl App {
 
     /// Where pane `id`'s page goes in its tab, whether or not that is the
     /// active one. `None` when there is no room for it.
-    fn web_frame(&mut self, id: u64) -> Option<webview::Frame> {
+    pub(super) fn web_frame(&mut self, id: u64) -> Option<webview::Frame> {
         let (bands, scale) = self.web_bands(id)?;
-        webpanes::frame(bands.page, scale)
+        let frame = webpanes::frame(bands.page, scale)?;
+        let Some(size) = self.fixed_size(id) else { return Some(frame) };
+        Some(webpanes::sized(frame, size, self.web(id)?.zoom, !self.is_behind(id)))
+    }
+
+    /// The same in pixels of the window, and the scale: the band of the page, or
+    /// what of it a page takes that is of a size of its own.
+    pub(super) fn web_area(&mut self, id: u64) -> Option<(Rect, f32)> {
+        let (bands, scale) = self.web_bands(id)?;
+        if self.fixed_size(id).is_none() {
+            return Some((bands.page, scale));
+        }
+        Some((webpanes::area(self.web_frame(id)?, scale), scale))
     }
 
     /// The bands of web pane `id` in its tab, and the scale.
@@ -388,11 +430,15 @@ impl App {
         let pane = self.panes.get(&id)?;
         let win = self.windows.get(&pane.window)?;
         let tab = win.tabs.iter().find(|t| t.tree.contains(id))?;
+        let web = pane.web.as_ref()?;
         let shown = tab.layout(win.content()).into_iter().find(|(p, _)| *p == id);
+        // The pages of sessions work behind the other tabs, each as large as
+        // the tab: what a test sees of one does not hang on how many there are.
+        let alone = web.session.is_some() && win.tabs.get(win.active).is_none_or(|t| t.id != tab.id);
+        let shown = if alone { Some((id, win.content())) } else { shown };
         // One behind a pane that fills the tab, or hidden, is laid out in its
         // own place.
         let (_, rect) = shown.or_else(|| tab.tree.layout(win.content(), PANE_GAP).into_iter().find(|(p, _)| *p == id))?;
-        let web = pane.web.as_ref()?;
         let downloads = downloads_band(&self.downloads, &self.panes, tab, id);
         let mut extras = web.extras(&self.stores, self.config.browser.block_ads, tab.bigger(id), downloads);
         extras.dialog = extras.dialog.or(dialog);
@@ -406,25 +452,29 @@ impl App {
             return false;
         };
         let shared = self.config.browser.agent_profile == config::AgentProfile::Shared;
-        let (profile, zoom, engine) = (webpanes::store_of(web.profile, shared), web.zoom, web.engine);
+        let (store, zoom, engine) = (web.store(shared), web.zoom, web.engine);
         let driven = matches!(web.page.view().driver, browsing::Driver::Agent(_));
+        let of_session = web.session.is_some();
         let Some(content) = self.windows.get(&wid).and_then(|w| content_view(&w.window)) else {
             return false;
         };
         let browser = match engine {
-            browsing::Engine::WebKit => webview::browser::Browser::new(&content, id, profile).map(|browser| {
+            browsing::Engine::WebKit => webview::browser::Browser::new(&content, id, store).map(|browser| {
                 browser.downloads(true);
                 browser.permissions(true);
                 browser.dialogs(false);
                 webview::view::View::WebKit(browser)
             }),
             // It has one profile, which is none of the stores of WebKit's.
-            browsing::Engine::Chrome => webview::chrome::Chrome::new(&content, id).map(webview::view::View::Chrome),
+            browsing::Engine::Chrome => webview::chrome::Chrome::new(&content, id, web.apart.as_ref().map(webview::Apart::chrome)).map(webview::view::View::Chrome),
         };
         let Some(browser) = browser else {
             return false;
         };
         browser.driven(driven);
+        if of_session {
+            browser.works_unseen();
+        }
         if zoom != 1.0 {
             browser.set_zoom(zoom);
         }
@@ -492,6 +542,9 @@ impl App {
                 if let Some(web) = self.web_mut(id) {
                     web.later = false;
                 }
+            }
+            if frame.is_none() {
+                self.back_to_work(id, &content);
             }
             if let Some(browser) = self.browsers.get(&id) {
                 browser.place(&content, frame);

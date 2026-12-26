@@ -32,9 +32,12 @@ pub(super) fn safari_version() -> Option<String> {
     }
 }
 
-/// The store of `profile`, with NyX's answers for what it asks.
-pub(super) fn data_store(profile: Profile) -> Option<Retained<AnyObject>> {
-    let store = find_store(profile)?;
+/// WebKit's store for `store`, with NyX's answers for what it asks.
+pub(super) fn data_store(store: &Store) -> Option<Retained<AnyObject>> {
+    let store = match store {
+        Store::Of(profile) => find_store(*profile)?,
+        Store::Apart(apart) => apart.webkit(|| new_in_memory(AnyClass::get("WKWebsiteDataStore")?))?,
+    };
     // SAFETY: on the main thread; WebKit's own message, asked for first. The
     // store does not hold its delegate, which is kept for good.
     unsafe {
@@ -79,10 +82,28 @@ fn in_memory(kept: &'static Kept, class: &AnyClass) -> Option<Retained<AnyObject
     if let Some(store) = kept.with(|k| k.borrow().clone()) {
         return Some(store);
     }
-    // SAFETY: on the main thread; a class method of WKWebsiteDataStore.
-    let made: Option<Retained<AnyObject>> = unsafe { msg_send_id![class, nonPersistentDataStore] };
+    let made = new_in_memory(class);
     kept.with(|k| k.borrow_mut().clone_from(&made));
     made
+}
+
+/// One more store that writes nothing down, empty.
+fn new_in_memory(class: &AnyClass) -> Option<Retained<AnyObject>> {
+    // SAFETY: on the main thread; a class method of WKWebsiteDataStore.
+    unsafe { msg_send_id![class, nonPersistentDataStore] }
+}
+
+/// Whether a page can be opened, or why not.
+pub fn ready() -> Result<(), String> {
+    if webkit() { Ok(()) } else { Err("WebKit cannot be had on this Mac".into()) }
+}
+
+/// Whether a page can have a store of its own (see `Store::Apart`), or why not.
+pub fn can_be_apart() -> Result<(), String> {
+    ready()?;
+    // SAFETY: WebKit's class is asked whether it has the message.
+    let known = AnyClass::get("WKWebsiteDataStore").is_some_and(|class| unsafe { msg_send![class, respondsToSelector: sel!(nonPersistentDataStore)] });
+    if known { Ok(()) } else { Err("this WebKit has no stores in memory".into()) }
 }
 
 /// Lets the private store go once no private view is left.
@@ -100,7 +121,7 @@ pub fn clear_data(profile: Profile, cookies_and_site_data: bool, cache: bool) {
     if none_private || !webkit() {
         return;
     }
-    let (Some(store), Some(class)) = (data_store(profile), AnyClass::get("WKWebsiteDataStore")) else {
+    let (Some(store), Some(class)) = (data_store(&Store::Of(profile)), AnyClass::get("WKWebsiteDataStore")) else {
         return;
     };
     // SAFETY: on the main thread; WebKit's and Foundation's messages. The

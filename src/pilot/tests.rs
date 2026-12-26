@@ -403,6 +403,7 @@ fn the_keys_go_to_what_was_asked_for_and_come_back_with_a_pick() {
         (Action::Find, Lends::Pane),
         (Action::Focus(Dir::Left), Lends::Pane),
         (Action::ToggleFinder, Lends::Nothing),
+        (Action::ToggleSwarm, Lends::Nothing),
         (Action::ToggleVoice, Lends::Nothing),
         (Action::TogglePilot, Lends::Nothing),
     ] {

@@ -29,7 +29,7 @@ pub enum Button {
     Copy,
     /// The text of the target is as it is to be.
     Done,
-    /// The text that was picked is shared again.
+    /// The text that was picked, or the request as made, is shared again.
     Restore,
 }
 
@@ -72,7 +72,8 @@ pub(super) fn draw(ui: &mut Ui, v: &PilotView, (x, mut end): (f32, f32), cy: f32
     if let Some(Panel::Change { changed, .. }) = &v.panel {
         take(ui, "Done", true, Button::Done, 0.0);
         if *changed {
-            take(ui, "As picked", false, Button::Restore, 0.0);
+            let was = if matches!(v.panel, Some(Panel::Change { part: Part::Request, .. })) { "As made" } else { "As picked" };
+            take(ui, was, false, Button::Restore, 0.0);
         }
         return end;
     }

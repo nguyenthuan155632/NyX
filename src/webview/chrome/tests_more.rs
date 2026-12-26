@@ -89,7 +89,12 @@ impl Rig {
 
 /// Another pane of the same Chrome.
 fn beside(rig: &Rig) -> Rig {
-    let mut other = Rig::with(Folder::new(), rig.engine.clone());
+    beside_in(rig, None)
+}
+
+/// The same, with its page in `context`.
+pub(super) fn beside_in(rig: &Rig, context: Option<Arc<Context>>) -> Rig {
+    let mut other = Rig::within(Folder::new(), rig.engine.clone(), context);
     other.guest = true;
     other
 }
@@ -452,11 +457,15 @@ fn handed(rig: &Rig) -> u64 {
 #[test]
 #[ignore = "needs a browser"]
 fn no_page_opens_mail_or_another_program() {
+    [None, Some(Arc::default())].into_iter().for_each(opens_no_program);
+}
+
+fn opens_no_program(context: Option<Arc<Context>>) {
     let server = Server::start(site);
     let folder = Folder::new();
     let mut engine = Engine::new(folder.0.join("chrome"));
     engine.program = Some(alone(&folder));
-    let mut rig = Rig::with(folder, engine);
+    let mut rig = Rig::within(folder, engine, context);
     let mut counts = Vec::new();
     for path in ["/mail-src", "/mail-script", "/mail-frame", "/mail-click", "/mail-press"] {
         rig.send(Msg::Load { url: server.url(path), made: false });
@@ -494,7 +503,7 @@ fn all_pages(rig: &Rig) -> usize {
 }
 
 /// Chrome's name for the page at `path`.
-fn target(rig: &Rig, path: &str) -> String {
+pub(super) fn target(rig: &Rig, path: &str) -> String {
     let all = rig.engine.connection().unwrap().call(None, "Target.getTargets", json!({}), Duration::from_secs(5)).unwrap();
     let found = all["targetInfos"].as_array().unwrap().iter().find(|t| t["type"] == "page" && t["url"].as_str().unwrap().ends_with(path)).unwrap_or_else(|| panic!("no {path} in {all}"));
     found["targetId"].as_str().unwrap().into()
@@ -511,8 +520,8 @@ fn the_windows_of_a_page_go_with_it() {
     let mut one = Rig::new();
     one.web(&["open", &server.url("/home")]);
     let before = all_pages(&one);
-    for closed in [false, true] {
-        let mut two = beside(&one);
+    for (closed, context) in [(false, None), (true, None), (false, Some(Arc::default())), (true, Some(Arc::default()))] {
+        let mut two = beside_in(&one, context);
         two.web(&["open", &server.url("/links")]);
         // It does not say where it goes, and is waited for.
         two.click("empty window");
@@ -542,8 +551,8 @@ fn a_download_nobody_waits_for_leaves_no_file() {
     let mut one = Rig::new();
     one.web(&["open", &server.url("/home")]);
     let left = |rig: &Rig| std::fs::read_dir(rig.folder.0.join("chrome/downloads")).unwrap().count();
-    for closed in [false, true] {
-        let mut two = beside(&one);
+    for (closed, context) in [(false, None), (true, None), (false, Some(Arc::default())), (true, Some(Arc::default()))] {
+        let mut two = beside_in(&one, context);
         two.web(&["open", &server.url("/files")]);
         two.send(Msg::Eval { tag: 1, script: "document.querySelector('a').click(); ''".into(), gesture: true });
         // The person is asked where it goes, and does not say.

@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
 
 use super::dialog::{Confirm, Dialog};
+use super::findings::Lit;
 use super::list::Page;
 use super::pointing::{Frame, Shown};
 use super::shared::Shared;
@@ -176,6 +177,12 @@ pub trait Screen {
     /// it drawn, to point at them (see `pointing`). `None` while there is
     /// none.
     fn diff(&self, _page: &Page, _frame: &Frame, _ctx: &Ctx) -> Option<Shown> {
+        None
+    }
+
+    /// The place that `page` is about, with where its lines are as `frame` has
+    /// it drawn, for the mark on them. `None` for a page about no place.
+    fn lit(&self, _page: &Page, _frame: &Frame, _ctx: &Ctx) -> Option<Lit> {
         None
     }
 

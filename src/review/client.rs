@@ -80,7 +80,14 @@ impl Client {
     /// All of a review, and which of its reviewers has `token`: the first
     /// without one.
     pub fn read(&self, review: &ReviewId, token: Option<&Token>) -> Outcome<(Review, usize)> {
-        pages(|from| self.ask(&Request::Read { review: review.clone(), token: token.cloned(), from }))
+        let mut attempts = 0;
+        let (all, you) = pages(|from| {
+            let page: Page = self.ask(&Request::Read { review: review.clone(), token: token.cloned(), from })?;
+            attempts = page.review.attempts;
+            Ok(page)
+        })?;
+        let tried = if attempts > 0 { super::browser::attempts(self, review)? } else { Vec::new() };
+        Ok((all.with(tried), you))
     }
 }
 

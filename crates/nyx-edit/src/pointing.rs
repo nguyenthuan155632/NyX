@@ -7,14 +7,15 @@
 //! editor's own ([`Door`]) and not on the terminal: what is written there
 //! could be read by a shell. What was given out is a pin ([`pins::Pins`]),
 //! which follows its lines until one of them is changed, and the frames say
-//! where it is.
+//! where it is. So they do of the lines of a review that are marked
+//! (`crate::reviewed`).
 
 mod door;
 pub(crate) mod pins;
 mod view;
 
 pub use door::{Door, Got, Most, Take, Taken, What};
-pub use view::{Cells, Part, View};
+pub use view::{Cells, MARK, Part, View};
 
 use std::os::fd::RawFd;
 

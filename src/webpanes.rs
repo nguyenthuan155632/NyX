@@ -14,6 +14,7 @@ use crate::actions::Action;
 use crate::browsing::{self, Driver, View};
 use crate::scene::Rect;
 use crate::sitesettings::Kind;
+use crate::swarm::SessionId;
 use crate::tabs::Rename;
 use crate::ui::Badge;
 use crate::ui::webpane::clean;
@@ -48,10 +49,21 @@ pub struct Tickets {
     open: BTreeMap<u64, Ticket>,
 }
 
+/// Who sent a command, and so who is given its reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asker {
+    /// The terminal pane it was run in.
+    pub terminal: u64,
+    /// The session it named, if it did. Several can have one terminal.
+    pub session: Option<SessionId>,
+}
+
 #[derive(Debug)]
 struct Ticket {
-    /// The web pane the command went to.
-    page: u64,
+    /// The web pane the command went to; `None` while it waits for one (see
+    /// `hold`).
+    page: Option<u64>,
+    from: Asker,
     /// When the command line last asked about it.
     asked: Instant,
     reply: Option<Reply>,
@@ -67,11 +79,33 @@ struct Reply {
 }
 
 impl Tickets {
-    /// A ticket for a command to the page of pane `page`.
-    pub fn open(&mut self, page: u64, now: Instant) -> u64 {
+    /// A ticket for a command `from` to the page of pane `page`.
+    pub fn open(&mut self, page: u64, from: Asker, now: Instant) -> u64 {
+        self.add(Some(page), from, now)
+    }
+
+    /// A ticket for a command `from` a session that has no page yet and stands in
+    /// line for one: who asks about it is told so.
+    pub fn hold(&mut self, from: Asker, now: Instant) -> u64 {
+        self.add(None, from, now)
+    }
+
+    fn add(&mut self, page: Option<u64>, from: Asker, now: Instant) -> u64 {
         self.last += 1;
-        self.open.insert(self.last, Ticket { page, asked: now, reply: None });
+        self.open.insert(self.last, Ticket { page, from, asked: now, reply: None });
         self.last
+    }
+
+    /// The command with this ticket goes to the page of pane `page` now.
+    pub fn goes_to(&mut self, ticket: u64, page: u64) {
+        if let Some(t) = self.open.get_mut(&ticket) {
+            t.page = Some(page);
+        }
+    }
+
+    /// Whether a reply to `ticket` is still waited for.
+    pub fn waits(&self, ticket: u64) -> bool {
+        self.open.get(&ticket).is_some_and(|t| t.reply.is_none())
     }
 
     /// The reply to `ticket`. Only the first counts, and one for a ticket
@@ -92,14 +126,17 @@ impl Tickets {
             Some(Ticket { reply: Some(_), .. }) => {
                 self.open.remove(&ticket).and_then(|t| t.reply).map(|r| r.text).unwrap_or_default()
             }
+            Some(Ticket { page: None, .. }) => format!("queued {ticket}"),
             _ => format!("pending {ticket}"),
         }
     }
 
-    /// What `result TICKET` is answered.
-    pub fn ask(&mut self, ticket: &str, now: Instant) -> String {
+    /// What `result TICKET` is answered when it comes `from` there. Tickets are
+    /// numbers that anyone can guess, so one of somebody else is none, and
+    /// asking for it does not keep it.
+    pub fn ask(&mut self, ticket: &str, from: Asker, now: Instant) -> String {
         let number = Some(ticket).filter(|t| t.bytes().all(|b| b.is_ascii_digit())).and_then(|t| t.parse().ok());
-        let Some((number, t)) = number.and_then(|n: u64| self.open.get_mut(&n).map(|t| (n, t))) else {
+        let Some((number, t)) = number.and_then(|n: u64| self.open.get_mut(&n).filter(|t| t.from == from).map(|t| (n, t))) else {
             return "error  no such ticket".into();
         };
         t.asked = now;
@@ -110,20 +147,26 @@ impl Tickets {
                 }
                 reply.text.clone()
             }
+            None if t.page.is_none() => format!("queued {number}"),
             None => format!("pending {number}"),
         }
     }
 
     /// The commands to page `page` whose reply is there and was not taken yet.
     pub fn unheard(&self, page: u64) -> Vec<u64> {
-        let waits = |t: &Ticket| t.page == page && t.reply.as_ref().is_some_and(|r| !r.given);
+        let waits = |t: &Ticket| t.page == Some(page) && t.reply.as_ref().is_some_and(|r| !r.given);
         self.open.iter().filter(|(_, t)| waits(t)).map(|(ticket, _)| *ticket).collect()
     }
 
+    /// How many commands to page `page` have no reply yet.
+    pub fn waiting(&self, page: u64) -> usize {
+        self.open.values().filter(|t| t.page == Some(page) && t.reply.is_none()).count()
+    }
+
     /// Drops what is due: old replies, and commands nobody asks about any
-    /// more. Those are given back, each with its web pane, for the page to
-    /// forget too.
-    pub fn sweep(&mut self, now: Instant) -> Vec<(u64, u64)> {
+    /// more. Those are given back, each with its web pane if it has one, for the
+    /// page or the line to forget too.
+    pub fn sweep(&mut self, now: Instant) -> Vec<(Option<u64>, u64)> {
         let mut gone = Vec::new();
         self.open.retain(|&ticket, t| {
             if t.due() > now {
@@ -305,7 +348,7 @@ pub fn repeats(used: KeyUse) -> bool {
     use Action::*;
     match used {
         KeyUse::Zoom(_) | KeyUse::FindStep(_) => true,
-        KeyUse::Run(action) => !matches!(action, Bigger | ToggleWebPanes | Bookmark | Bookmarks | WebHistory | PrivateTab | ChromePage | SwitchEngine | PageSource | Inspect | Print | Downloads | ToggleVoice | TogglePilot),
+        KeyUse::Run(action) => !matches!(action, Bigger | ToggleWebPanes | Bookmark | Bookmarks | WebHistory | PrivateTab | ChromePage | SwitchEngine | PageSource | Inspect | Print | Downloads | ToggleVoice | TogglePilot | ToggleSwarm),
         _ => false,
     }
 }
@@ -559,6 +602,13 @@ pub fn step(progress: f64) -> f64 {
 
 // What is shown -------------------------------------------------------------
 
+/// `frame` for a page that is to be `size` large, in its own px at `zoom`:
+/// exactly that out of sight, and in sight no more than there is room for.
+pub fn sized(frame: Frame, size: (u32, u32), zoom: f64, in_sight: bool) -> Frame {
+    let (w, h) = (f64::from(size.0) * zoom, f64::from(size.1) * zoom);
+    if in_sight { Frame { w: w.min(frame.w), h: h.min(frame.h), ..frame } } else { Frame { w, h, ..frame } }
+}
+
 /// Where the web view goes, in points from the top left of the window's
 /// content: the page band `page`, in physical pixels at `scale`. `None`
 /// when nothing of it is left (a long prompt can take the whole pane).
@@ -566,6 +616,12 @@ pub fn frame(page: Rect, scale: f32) -> Option<Frame> {
     let s = f64::from(scale.max(0.1));
     let frame = Frame { x: f64::from(page.x) / s, y: f64::from(page.y) / s, w: f64::from(page.w) / s, h: f64::from(page.h) / s };
     (frame.w >= 1.0 && frame.h >= 1.0).then_some(frame)
+}
+
+/// Where the web view at `frame` is, in physical pixels at `scale`.
+pub fn area(frame: Frame, scale: f32) -> Rect {
+    let px = |v: f64| (v * f64::from(scale.max(0.1))) as f32;
+    Rect::new(px(frame.x), px(frame.y), px(frame.w), px(frame.h))
 }
 
 /// What a tab says of a page: its title, else its host. `asked` is the
@@ -583,9 +639,10 @@ pub fn title(title: &str, url: &str, asked: &str) -> String {
     browsing::host(url).or_else(|| browsing::host(&browsing::maker(url)?)).unwrap_or_else(|| NEW_TAB.into())
 }
 
-/// The badge of a tab that holds these pages. That one is private is said
-/// last: it does not change, and the pane says it too.
-pub fn badge<'a>(pages: impl Iterator<Item = View<'a>>) -> Option<Badge> {
+/// The badge of a tab that holds these pages. `failed`: they are of a run in
+/// which a task failed. That one is private is said last: it does not change,
+/// and the pane says it too.
+pub fn badge<'a>(pages: impl Iterator<Item = View<'a>>, failed: bool) -> Option<Badge> {
     let (mut paused, mut driving, mut private) = (false, None, false);
     for page in pages {
         private |= page.profile == browsing::Profile::Private;
@@ -597,6 +654,9 @@ pub fn badge<'a>(pages: impl Iterator<Item = View<'a>>) -> Option<Badge> {
             Driver::Agent(name) => driving = driving.or(Some(name)),
             Driver::Person => {}
         }
+    }
+    if failed {
+        return Some(Badge::Failed);
     }
     if paused {
         return Some(Badge::You);
@@ -651,6 +711,7 @@ mod tests {
 
     const CMD: ModifiersState = ModifiersState::SUPER;
     const ALL: Offers = Offers { open: true, deny: true, once: true, always: true };
+    const ME: Asker = Asker { terminal: 3, session: None };
 
     fn secs(n: u64) -> Duration {
         Duration::from_secs(n)
@@ -675,53 +736,85 @@ mod tests {
     #[test]
     fn a_reply_that_is_there_at_once_is_given_at_once() {
         let (mut t, now) = (Tickets::default(), Instant::now());
-        let a = t.open(7, now);
+        let a = t.open(7, ME, now);
         t.reply(a, "ok".into(), now);
         assert_eq!(t.first(a), "ok");
-        assert_eq!(t.ask(&a.to_string(), now), "error  no such ticket");
+        assert_eq!(t.ask(&a.to_string(), ME, now), "error  no such ticket");
         assert_eq!(t.due(), None);
     }
 
     #[test]
     fn a_late_reply_is_kept_for_a_while_after_it_was_handed_over() {
         let (mut t, now) = (Tickets::default(), Instant::now());
-        let a = t.open(7, now);
+        let a = t.open(7, ME, now);
         let word = a.to_string();
         assert_eq!(t.first(a), format!("pending {a}"));
-        assert_eq!(t.ask(&word, now + secs(4)), format!("pending {a}"));
+        assert_eq!(t.ask(&word, ME, now + secs(4)), format!("pending {a}"));
         assert!(t.sweep(now + secs(8)).is_empty(), "asked about four seconds ago");
         t.reply(a, "ok  one".into(), now + secs(8));
         t.reply(a, "ok  two".into(), now + secs(8));
-        assert_eq!(t.ask(&word, now + secs(9)), "ok  one", "only the first reply counts");
-        assert_eq!(t.ask(&word, now + secs(18)), "ok  one");
+        assert_eq!(t.ask(&word, ME, now + secs(9)), "ok  one", "only the first reply counts");
+        assert_eq!(t.ask(&word, ME, now + secs(18)), "ok  one");
         assert!(t.sweep(now + secs(18)).is_empty());
         assert_eq!(t.due(), Some(now + secs(19)), "asking again does not keep it longer");
         assert!(t.sweep(now + secs(19)).is_empty(), "answered: the page need not forget it");
-        assert_eq!(t.ask(&word, now + secs(19)), "error  no such ticket");
+        assert_eq!(t.ask(&word, ME, now + secs(19)), "error  no such ticket");
     }
 
     #[test]
     fn a_command_nobody_asks_about_is_forgotten() {
         let (mut t, now) = (Tickets::default(), Instant::now());
-        let (a, b) = (t.open(7, now), t.open(8, now));
-        t.ask(&b.to_string(), now + secs(3));
+        let (a, b) = (t.open(7, ME, now), t.open(8, ME, now));
+        t.ask(&b.to_string(), ME, now + secs(3));
         assert_eq!(t.due(), Some(now + secs(5)));
-        assert_eq!(t.sweep(now + secs(5)), [(7, a)]);
+        assert_eq!(t.sweep(now + secs(5)), [(Some(7), a)]);
         // Its reply comes after all: dropped, not kept.
         t.reply(a, "ok".into(), now + secs(6));
-        assert_eq!(t.ask(&a.to_string(), now + secs(6)), "error  no such ticket");
-        assert_eq!(t.sweep(now + secs(8)), [(8, b)]);
+        assert_eq!(t.ask(&a.to_string(), ME, now + secs(6)), "error  no such ticket");
+        assert_eq!(t.sweep(now + secs(8)), [(Some(8), b)]);
         assert_eq!(t.due(), None);
+    }
+
+    /// The task it is for has no slot yet.
+    #[test]
+    fn a_command_that_stands_in_line_says_so_until_it_goes_to_a_page() {
+        let (mut t, now) = (Tickets::default(), Instant::now());
+        let (a, b) = (t.hold(ME, now), t.hold(ME, now));
+        assert_eq!((t.first(a), t.ask(&a.to_string(), ME, now)), (format!("queued {a}"), format!("queued {a}")));
+        assert_eq!(t.ask(&a.to_string(), ME, now + secs(4)), format!("queued {a}"));
+        assert_eq!(t.sweep(now + secs(5)), [(None, b)], "who sent it is gone");
+        assert_eq!((t.waiting(7), t.waits(a), t.waits(b)), (0, true, false));
+        t.goes_to(a, 7);
+        t.goes_to(b, 7);
+        assert_eq!((t.ask(&a.to_string(), ME, now + secs(6)), t.waiting(7)), (format!("pending {a}"), 1));
+        t.reply(a, "ok".into(), now + secs(7));
+        assert_eq!((t.ask(&a.to_string(), ME, now + secs(7)), t.waits(a)), ("ok".into(), false));
+    }
+
+    #[test]
+    fn a_page_of_a_size_has_that_size_out_of_sight_and_what_fits_in_sight() {
+        let pane = Frame { x: 10.0, y: 20.0, w: 600.0, h: 500.0 };
+        let size = |zoom, in_sight| {
+            let frame = sized(pane, (390, 844), zoom, in_sight);
+            assert_eq!((frame.x, frame.y), (10.0, 20.0));
+            (frame.w, frame.h)
+        };
+        assert_eq!((size(1.0, false), size(1.0, true)), ((390.0, 844.0), (390.0, 500.0)));
+        assert_eq!((size(2.0, false), size(2.0, true)), ((780.0, 1688.0), (600.0, 500.0)));
+        // What is drawn over it knows where it ends.
+        let shown = sized(pane, (390, 844), 1.0, true);
+        assert_eq!(area(shown, 2.0), Rect::new(20.0, 40.0, 780.0, 1000.0));
+        assert_eq!(super::frame(area(shown, 2.0), 2.0), Some(shown));
     }
 
     #[test]
     fn a_reply_nobody_took_is_known() {
         let (mut t, now) = (Tickets::default(), Instant::now());
-        let (taken, left, waits, other) = (t.open(3, now), t.open(3, now), t.open(3, now), t.open(4, now));
+        let (taken, left, waits, other) = (t.open(3, ME, now), t.open(3, ME, now), t.open(3, ME, now), t.open(4, ME, now));
         for ticket in [taken, left, other] {
             t.reply(ticket, "ok".into(), now);
         }
-        t.ask(&taken.to_string(), now);
+        t.ask(&taken.to_string(), ME, now);
         assert_eq!(t.unheard(3), [left]);
         assert!(!t.unheard(3).contains(&waits));
     }
@@ -729,11 +822,44 @@ mod tests {
     #[test]
     fn only_a_ticket_number_is_asked_about() {
         let (mut t, now) = (Tickets::default(), Instant::now());
-        t.open(7, now);
+        t.open(7, ME, now);
         for word in ["", "x", "+1", "-1", " 1", "2", "99999999999999999999999"] {
-            assert_eq!(t.ask(word, now), "error  no such ticket", "{word:?}");
+            assert_eq!(t.ask(word, ME, now), "error  no such ticket", "{word:?}");
         }
-        assert_eq!(t.ask("1", now), "pending 1");
+        assert_eq!(t.ask("1", ME, now), "pending 1");
+    }
+
+    /// Each of those that share a terminal is told only its own.
+    #[test]
+    fn a_reply_is_given_only_to_who_sent_the_command() {
+        let mut swarm = crate::swarm::Swarm::default();
+        let now = Instant::now();
+        let (run, _) = swarm.start(3, "suite", Default::default(), now).unwrap();
+        let [login, search] = ["login", "search"].map(|name| swarm.create(run, name, Default::default(), Ok(()), now).unwrap().0.session);
+        let by = |terminal, session| Asker { terminal, session };
+        let askers = [by(3, None), by(3, Some(login)), by(3, Some(search)), by(4, None)];
+        let (mut t, now) = (Tickets::default(), Instant::now());
+        // The pages answer in another order than they were asked.
+        let tickets = [0, 1, 2, 3].map(|n| t.open(7 + n as u64, askers[n], now).to_string());
+        for n in [2, 0, 3, 1] {
+            t.reply(tickets[n].parse().unwrap(), format!("ok  {n}"), now);
+        }
+        for (n, ticket) in tickets.iter().enumerate() {
+            for (m, asker) in askers.iter().enumerate() {
+                let own = if n == m { format!("ok  {n}") } else { "error  no such ticket".into() };
+                assert_eq!(t.ask(ticket, *asker, now), own, "{n} asked by {m}");
+            }
+        }
+    }
+
+    #[test]
+    fn asking_for_what_is_another_s_does_not_keep_it() {
+        let (mut t, now) = (Tickets::default(), Instant::now());
+        let a = t.open(7, ME, now);
+        assert_eq!(t.waiting(7), 1);
+        assert_eq!(t.ask(&a.to_string(), Asker { terminal: 4, session: None }, now + secs(3)), "error  no such ticket");
+        assert_eq!(t.sweep(now + secs(5)), [(Some(7), a)]);
+        assert_eq!(t.waiting(7), 0);
     }
 
     #[test]
@@ -831,7 +957,7 @@ mod tests {
     fn a_held_key_toggles_once() {
         assert!(repeats(KeyUse::Zoom(1)) && repeats(KeyUse::FindStep(true)) && repeats(KeyUse::Run(Action::NextTab)));
         assert!(!repeats(KeyUse::Run(Action::Bigger)) && !repeats(KeyUse::Run(Action::Bookmark)) && !repeats(KeyUse::Reload));
-        assert!(!repeats(KeyUse::Run(Action::ToggleWebPanes)));
+        assert!(!repeats(KeyUse::Run(Action::ToggleWebPanes)) && !repeats(KeyUse::Run(Action::ToggleSwarm)));
     }
 
     #[test]
@@ -1070,7 +1196,7 @@ mod tests {
         let agent = Page::new(Profile::Agent, Some("claude".into()), &shared);
         let mut paused = Page::new(Profile::Agent, Some("codex".into()), &shared);
         paused.take_over(Instant::now());
-        let of = |pages: &[&Page]| badge(pages.iter().map(|p| p.view()));
+        let of = |pages: &[&Page]| badge(pages.iter().map(|p| p.view()), false);
         assert_eq!(of(&[]), None);
         assert_eq!(of(&[&me]), None);
         assert_eq!(of(&[&me, &agent]), Some(Badge::Driving("claude".into())));
@@ -1081,6 +1207,10 @@ mod tests {
         let mut waits = Page::new(Profile::Person, None, &shared);
         waits.dialog(Some("Sure?"), Instant::now());
         assert_eq!(of(&[&agent, &waits]), Some(Badge::NeedsYou));
+        // The tab of a run in which a task failed.
+        let of = |pages: &[&Page]| badge(pages.iter().map(|p| p.view()), true);
+        assert_eq!(of(&[&agent, &waits]), Some(Badge::NeedsYou), "a worker that waits comes first");
+        assert_eq!((of(&[&agent, &paused]), of(&[&agent])), (Some(Badge::Failed), Some(Badge::Failed)));
     }
 
     #[test]

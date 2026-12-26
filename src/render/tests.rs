@@ -6,6 +6,7 @@ use crate::terminal::{PaneTerm, SharedTerm};
 mod pictures;
 mod pilot;
 mod text;
+mod workers;
 
 impl Surface {
     /// A surface that draws into textures instead of a window.
@@ -588,6 +589,7 @@ fn pictures_of_the_menu() {
             history: None,
             glass: None,
             find: None,
+            workers: None,
             watermark: true,
             sidebar: None,
             git: None,
@@ -600,6 +602,7 @@ fn pictures_of_the_menu() {
             popup: None,
             tip: None,
             pilot: None,
+            found: None,
         };
         let plain = ui::build(&st, &mut gpu);
         let button = |hit| plain.hits.iter().find(|(_, h)| *h == hit).map(|(r, _)| *r).unwrap_or_else(|| panic!("{name}: no {hit:?}"));
@@ -610,7 +613,7 @@ fn pictures_of_the_menu() {
                 p.step(steps, c.h / s);
                 Some(p)
             }
-            Open::Agents => Some(Popup::engines(1, Engine::WebKit, false, ui::popup_at(button(Hit::WebEngine(1)), pw, 280.0, s))),
+            Open::Agents => Some(Popup::engines(1, Engine::WebKit, None, ui::popup_at(button(Hit::WebEngine(1)), pw, 280.0, s))),
             Open::Languages => Some(Popup::languages(Some("vi"), ui::popup_at(button(Hit::VoiceLanguage), pw, 280.0, s))),
             _ => None,
         };

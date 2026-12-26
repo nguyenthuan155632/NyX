@@ -304,11 +304,11 @@ impl Browser {
     }
 
     /// Where the page is, for `restore_state` at another launch: the history,
-    /// how far it is scrolled, what is typed in it. `None` for a private
-    /// page, a view with no page, a WebKit that does not tell, or one that
+    /// how far it is scrolled, what is typed in it. `None` for a page that is
+    /// in memory only, a view with no page, a WebKit that does not tell, or one that
     /// would tell the address the page was not left for.
     pub fn state_bytes(&self) -> Option<Vec<u8>> {
-        if self.profile == Profile::Private || (self.entry(|e| e.stayed) == Some(true) && self.is_loading()) {
+        if matches!(self.store, Store::Of(Profile::Private) | Store::Apart(_)) || (self.entry(|e| e.stayed) == Some(true) && self.is_loading()) {
             return None;
         }
         // SAFETY: on the main thread; `interactionState` (macOS 12) is asked

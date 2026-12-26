@@ -46,6 +46,9 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, msg_send_id, sel};
 
 #[cfg(test)]
+pub mod accounts;
+mod apart;
+#[cfg(test)]
 pub mod asagent;
 pub mod browser;
 pub mod chrome;
@@ -62,6 +65,8 @@ pub mod pilotshown;
 #[cfg(test)]
 pub mod testsite;
 pub mod view;
+
+pub use apart::{Apart, Store};
 
 /// A rectangle in points, as AppKit takes it.
 #[repr(C)]

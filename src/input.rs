@@ -237,9 +237,9 @@ pub fn editor_key(mode: TermMode, key: &Key, shortcut: Option<&str>, mods: Modif
             let &[b] = c.as_bytes() else {
                 return None;
             };
-            // ⌘⇧F is NyX's search in files, not the editor's find, and ⌘⇧L
-            // hides the web pages beside it, or shows them.
-            if !EDITOR_CMD_KEYS.contains(&b) || (matches!(b, b'f' | b'l') && mods.shift_key()) {
+            // ⌘⇧F is NyX's search in files, not the editor's find, ⌘⇧L hides
+            // the web pages beside it, or shows them, and ⌘⇧S lists the workers.
+            if !EDITOR_CMD_KEYS.contains(&b) || (matches!(b, b'f' | b'l' | b's') && mods.shift_key()) {
                 return None;
             }
             format!("\x1b[{b};{m}u")
@@ -582,8 +582,9 @@ mod tests {
             assert_eq!(key(&ch(s), Some(s), cmd), Some(format!("\x1b[{code};9u")), "{s}");
             // With Shift the shortcut key may be the capital.
             let up = s.to_ascii_uppercase();
-            if matches!(s, "f" | "l") {
-                // ⌘⇧F searches the files instead, ⌘⇧L is for the web pages.
+            if matches!(s, "f" | "l" | "s") {
+                // ⌘⇧F searches the files instead, ⌘⇧L is for the web pages, and
+                // ⌘⇧S for the browser workers.
                 assert_eq!(key(&ch(&up), Some(&up), cmd | shift), None);
                 continue;
             }

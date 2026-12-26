@@ -191,15 +191,26 @@ fn the_words_of_the_chips_go_before_the_chips() {
 
 /// The Review chip is there while the repository has reviews, left of the
 /// other chips. It comes without moving a tab or a button: in a narrow
-/// window the last of the others goes for it, which is Pilot's first.
+/// window the last of the others goes for it, which is Pilot's first, and
+/// never that of the browser workers.
 #[test]
 fn the_review_chip_moves_nothing() {
+    let run = crate::swarm::RunView::sample(1, "checkout-suite", &[("login", crate::swarm::Stands::Running)]);
+    let workers = WorkersView { counts: run.counts, paused: false, list: None };
+    for workers in [None, Some(&workers)] {
+        review_chip_moves_nothing(workers);
+    }
+}
+
+fn review_chip_moves_nothing(workers: Option<&WorkersView>) {
     let (t, status) = (tabs(3), StatusInfo::default());
-    let kept = [Hit::MenuButton, Hit::GlassButton, Hit::SplitButton, Hit::WatermarkButton, Hit::FinderButton];
+    let mut kept = vec![Hit::MenuButton, Hit::GlassButton, Hit::SplitButton, Hit::WatermarkButton, Hit::FinderButton];
+    kept.extend(workers.map(|_| Hit::SwarmButton));
     let others = [Hit::HistoryButton, Hit::GitButton, Hit::WebButton, Hit::PilotToggle];
     let mut seen = std::collections::BTreeSet::new();
     for w in (400..3200).step_by(4) {
         let mut st = state(w as f32, 1200.0, &t, &status);
+        st.workers = workers;
         let without = build(&st, &mut Fake);
         assert!(without.hits.iter().all(|(_, h)| *h != Hit::ReviewButton));
         st.review = Some(12);
@@ -208,7 +219,7 @@ fn the_review_chip_moves_nothing() {
         for i in 0..3 {
             assert_eq!(at(&with, Hit::Tab(i)), at(&without, Hit::Tab(i)), "{w}: tab {i}");
         }
-        for hit in kept {
+        for &hit in &kept {
             assert_eq!(at(&with, hit), at(&without, hit), "{w}: {hit:?}");
         }
         let has = |l: &Layout| others.iter().take_while(|&&h| at(l, h).is_some()).count();
@@ -230,7 +241,7 @@ fn the_review_chip_moves_nothing() {
     // A review with nothing found yet has no number, and the chip is lit
     // while the panel is on the reviews.
     let mut st = state(3200.0, 1200.0, &t, &status);
-    st.review = Some(0);
+    (st.workers, st.review) = (workers, Some(0));
     let fill = |st: &UiState| {
         let l = build(st, &mut Fake);
         assert!(labels(&l.under).iter().any(|l| l.text == "Review") && labels(&l.under).iter().all(|l| l.text != "0"));

@@ -34,6 +34,18 @@ impl Desk {
         self.load(n);
     }
 
+    /// Shell `n` is the page of a session from now on, of a run that the program
+    /// in shell `parent` started.
+    pub(in crate::app::pilot) fn browse_apart(&mut self, n: usize, parent: usize) {
+        let (mut swarm, now) = (crate::swarm::Swarm::default(), Instant::now());
+        let (run, _) = swarm.start(self.ids[parent], "shop", Default::default(), now).unwrap();
+        let (of, _) = swarm.create(run, "login", Default::default(), Ok(()), now).unwrap();
+        let mut web = Web::of_session(of, Engine::WebKit, "claude".into(), crate::webview::Apart::default(), &Default::default());
+        web.sees.area = Some(band(n));
+        self.panes.get_mut(&self.ids[n]).unwrap().web = Some(web);
+        self.load(n);
+    }
+
     pub(in crate::app::pilot) fn web(&mut self, n: usize) -> &mut Web {
         self.panes.get_mut(&self.ids[n]).unwrap().web.as_mut().unwrap()
     }
@@ -58,7 +70,7 @@ impl Desk {
         let Picked::Waits(Some(asked)) = pick(pilot, self.on(), place, (r.x + 5.0, r.y + 5.0)) else { panic!("a page is asked") };
         let Question::Web(question) = asked.what else { panic!("a page is asked") };
         let web = self.web(n);
-        let (document, driver) = (web.page.document(), web.owner);
+        let (document, driver) = (web.page.document(), web.led_from());
         let seq = 1 + took["pin"].as_u64().unwrap();
         let pins: Vec<Value> = (1..seq).map(|pin| json!([pin, [SPOT]])).collect();
         let answer = json!({"now": {"doc": format!("doc{document}"), "seq": seq, "over": null, "pins": pins}, "took": took});
@@ -168,6 +180,28 @@ fn a_private_page_gives_its_place_and_nothing_else() {
     assert_eq!(desk.tap(&mut pilot, 0, button(1, "My secret")), Picked::At(Slot::A));
     assert_eq!(desk.look(&pilot, Slot::A), Look::Shown(vec![spot(0)]));
     assert_eq!(pilot.payload().text(), "Target A · web · part of a private page\n[not shared: a private page]");
+}
+
+/// Its agent reads it anyway, so its text is shared as that of other pages is.
+#[test]
+fn the_page_of_a_session_is_pointed_at_for_the_agent_that_planned_its_run() {
+    let mut desk = Desk::project("web-session", 3);
+    desk.browse_apart(2, 1);
+    assert!(desk.web(2).owner.is_none() && !desk.web(2).kept());
+    let mut pilot = Pilot::new();
+    assert_eq!(desk.tap(&mut pilot, 2, button(1, "Sign in")), Picked::At(Slot::A));
+    assert_eq!(pilot.payload().text(), "Target A · web · button “Sign in” · https://app.example\n> Sign in");
+    assert_eq!(pilot.target(Slot::A).unwrap().origin(), Some(desk.ids[1]));
+    // Another worker has the same page, with the same element in it.
+    desk.browse_apart(0, 1);
+    desk.sees(0, 1, &[(1, &[SPOT])]);
+    let Look::Shown(outline) = look(desk.on(), pilot.target(Slot::A).unwrap(), Instant::now()) else { panic!("it shows") };
+    assert_eq!((outline.rows, outline.on), (vec![spot(2)], Layer::Page(desk.ids[2])));
+    // The page is the person's now: no run has a say in it.
+    desk.web(2).leaves_run();
+    follow_in(&mut pilot, desk.on(), Instant::now());
+    assert_eq!(pilot.target(Slot::A).unwrap().origin(), None);
+    assert_eq!(desk.look(&pilot, Slot::A), Look::Shown(vec![spot(2)]));
 }
 
 #[test]

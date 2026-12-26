@@ -7,7 +7,7 @@
 //! same in every process: whoever sent it waits only so long, and what they
 //! were told failed must not be done after all. The answer is
 //! JSON too ([`Started`], [`Header`], [`Joined`], [`Added`], [`Said`],
-//! [`Page`], [`Finished`], [`Dismissed`]), or why it was refused. A pane is
+//! [`Page`], [`Kept`], [`Tried`], [`Attempts`], [`Finished`], [`Dismissed`]), or why it was refused. A pane is
 //! what a message says it is from: that keeps two agents from mixing up their
 //! reviews, not a hostile program out. A contributor is told by its token
 //! instead, from whichever pane. What only the person does, such as saying
@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 
 use crate::anchor::Binding;
+use crate::attempt::Attempt;
 use crate::finding::Finding;
 use crate::item::Item;
 use crate::limits::{MAX_DOCUMENT, MAX_MESSAGE};
@@ -90,6 +91,28 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
+    /// Which review has the attempts of this suite, or of this run when it has
+    /// none, and is one this pane can add to. Answered with [`Kept`].
+    Kept {
+        /// The top folder of the repository.
+        root: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        suite: Option<String>,
+        run: String,
+    },
+    /// Keep an attempt of a run of browser tests. Answered with [`Tried`].
+    Attempt { review: ReviewId, attempt: Box<Attempt> },
+    /// Its attempts from number `from` on. Answered with [`Attempts`].
+    Attempts { review: ReviewId, from: usize },
+    /// Say whether a finding is gone on `build` by its attempts alone.
+    /// Answered with [`Said`], or refused with why they do not say.
+    Prove {
+        review: ReviewId,
+        #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
+        token: Option<Token>,
+        finding: String,
+        build: String,
+    },
     /// Its findings from number `from` on, as many as fit an answer. Answered
     /// with [`Page`]. `token` only says who asks: anybody may read.
     Read {
@@ -144,6 +167,25 @@ pub struct Page {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    pub review: Option<ReviewId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tried {
+    pub result: Published,
+    /// The findings that were taken for gone, and failed again in it.
+    pub undone: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attempts {
+    pub attempts: Vec<Attempt>,
+    /// As in [`Page`].
+    pub next: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finished {
     pub findings: usize,
 }
@@ -191,6 +233,7 @@ pub fn answer<T: DeserializeOwned>(text: &str) -> Result<T, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::attempt::{Outcome, tests::attempt};
     use crate::store::tests::{ME, finding, new};
 
     const SENT: Duration = Duration::from_millis(86_400_123);
@@ -208,6 +251,10 @@ mod tests {
             Request::Import { review: review.clone(), item: Item::new(f, bindings, 1).into() },
             Request::Status { review: review.clone(), token: None, finding: "perf/a".into(), status: Status::Assigned, to: Some("Kim".into()), note: None },
             Request::Verify { review: review.clone(), token: Some(Token::given("c_1")), finding: "a".into(), passed: false, note: Some("still".into()) },
+            Request::Kept { root: "/work/shop".into(), suite: Some("shop-demo".into()), run: "run_1.ab".into() },
+            Request::Attempt { review: review.clone(), attempt: attempt(("run_1.ab", 5), "checkout", 1, "shop-1", Outcome::Failed, &[("single-order", false)]).into() },
+            Request::Attempts { review: review.clone(), from: 3 },
+            Request::Prove { review: review.clone(), token: None, finding: "checkout.single-order".into(), build: "shop-2".into() },
             Request::Read { review: review.clone(), token: None, from: 20 },
             Request::Read { review: review.clone(), token: Some(Token::given("c_1")), from: 0 },
             Request::Finish { review: review.clone() },

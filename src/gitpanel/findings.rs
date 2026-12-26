@@ -9,9 +9,14 @@
 //! answered, and wherever those lines are not what they were, nothing is
 //! marked. Only the reviews in view are read, and only while they are.
 
+mod lit;
+#[cfg(test)]
+mod lit_tests;
 mod page;
 mod places;
 mod reading;
+#[cfg(test)]
+mod repair_tests;
 mod rows;
 mod status;
 #[cfg(test)]
@@ -31,10 +36,12 @@ use nyx_review::{FindingId, Item, Location, Place, Resolution, Review, ReviewId}
 use super::dialog::Confirm;
 use super::diffpane::DiffPane;
 use super::list::Page;
+use super::pointing::Frame;
 use super::screen::{Command, Ctx, Reply, Screen, Seen};
 use super::worker::Done;
 use super::{BANNER, Dialog, Key, Mods};
 use crate::ui::git::{ScreenView, Span};
+pub use lit::{Lit, says};
 pub use places::{Ask, At, Edit, InEditor};
 pub use status::Say;
 use reading::{Ends, Read};
@@ -42,7 +49,8 @@ use reading::{Ends, Read};
 /// The notice's button (`git init`), a finding's Show, and on its page the
 /// way back, the whole of its words, both sides of the diff, the editor and
 /// the lines offered for those that moved. For the rows marked, or the page:
-/// the request to repair them, the menu of statuses, and no marks.
+/// the request to repair them, the menu of statuses, no marks, and that request
+/// in a draft for an agent.
 pub const ACT_NOTICE: u8 = 0;
 pub const ACT_SHOW: u8 = 1;
 pub const ACT_BACK: u8 = 2;
@@ -53,6 +61,7 @@ pub const ACT_USE: u8 = 6;
 pub const ACT_COPY: u8 = 7;
 pub const ACT_STATUS: u8 = 8;
 pub const ACT_CLEAR: u8 = 9;
+pub const ACT_REPAIR: u8 = 10;
 /// And from here on, each of its places, and each of its reviewers.
 pub const ACT_PLACE: u8 = 32;
 pub const ACT_REVIEWER: u8 = 64;
@@ -186,6 +195,10 @@ impl Screen for Findings {
         }
     }
 
+    fn lit(&self, page: &Page, frame: &Frame, ctx: &Ctx) -> Option<Lit> {
+        self.lit_on(page, frame, ctx)
+    }
+
     fn open(&mut self, page: &Page, row: usize, ctx: &Ctx) -> Option<Page> {
         let (review, i) = self.finding(row, ctx).filter(|_| *page == Page::List)?;
         Some(self.show(review, i, ctx))
@@ -262,6 +275,7 @@ impl Screen for Findings {
             (Page::Detail(id), ACT_EDIT) => return self.edit(id, ctx),
             (Page::Detail(id), ACT_USE) => return self.take_offer(id, ctx),
             (_, ACT_COPY) => return self.copy_clicked(page, ctx),
+            (_, ACT_REPAIR) => return self.repair_clicked(page, ctx),
             (_, ACT_STATUS) => return self.toggle_menu(page, ctx.selected, ctx),
             (Page::List, ACT_CLEAR) => {
                 self.let_go(page);
@@ -404,6 +418,7 @@ impl Screen for Findings {
             k(&["↩"], "Show the finding, its lines marked in the diff"),
             k(&["n", "p"], "Next / previous finding, also over a finding"),
             k(&["Space"], "Select, or not: a key is then about all selected"),
+            k(&["⇧F"], "Ask an agent to fix it, with a draft of Pilot"),
             k(&["c"], "Copy the request to repair it"),
             k(&["s"], "All that can be said of it, in a menu"),
             k(&["a"], "Acknowledged  (again: open)"),

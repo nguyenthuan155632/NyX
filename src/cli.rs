@@ -1,10 +1,13 @@
 //! The command line: `nyx [DIR]` opens a window in DIR (in the running app
 //! when there is one), `nyx setup` installs the status bar integrations,
 //! `nyx tabs` and `nyx tab` list and select the running app's tabs, `nyx
-//! web` drives the web page beside this terminal, `nyx pilot` points at what
-//! an agent was asked about, `nyx edit` runs the editor in this terminal.
+//! web` drives the web page beside this terminal, `nyx review` shows what an
+//! agent found in the code, `nyx pilot` points at what an agent was asked
+//! about, `nyx edit` runs the editor in this terminal.
 //! Decided at the top of `main`, before any window or GPU work; started with
 //! no arguments from Finder or the Dock, NyX runs as it always has.
+
+mod results;
 
 use std::ffi::OsString;
 use std::io::IsTerminal;
@@ -37,6 +40,7 @@ Usage:
   nyx tabs
   nyx tab WINDOW INDEX | --id ID
   nyx web COMMAND [ARGS...] [--timeout SECONDS]
+  nyx review COMMAND [ARGS...]
   nyx pilot point REFERENCE LABEL | clear REFERENCE
   nyx --help | --version
 
@@ -192,6 +196,79 @@ Usage:
                              or --find TEXT the page is printed at the end
   nyx web flow list | show NAME | delete NAME
 
+  nyx web swarm start --name NAME [--jobs N] [--queue N] [--deadline SECONDS]
+                             [--suite NAME] [--seed N] [--build TEXT]
+                             start a run, to hand browser work out to several
+                             helpers at once, and print its handle. --jobs says
+                             how many tasks go on together (default: 4, at most
+                             8), --queue how many more may wait (32) and
+                             --deadline how long all of it may take (3600). The
+                             rest is for its results
+  nyx web session create --swarm RUN --name NAME [--engine webkit|chrome]
+                             [--isolated | --shared-auth] [--viewport WxH]
+                             [--after NAME]... [--goal TEXT]
+                             [--data KEY=VALUE]... [--assert ID=TEXT]...
+                             [--deadline SECONDS]
+                             add a task to it, with a page of its own, and
+                             print its handle for the helper that gets it, and
+                             what that is to do. It goes on once the tasks it
+                             comes --after have passed, for --deadline seconds
+                             at most (600). Its cookies, logins and storage are
+                             its own, in memory only (--isolated, which is the
+                             default), or with --shared-auth those of all
+                             sessions of the run that ask for it in the same
+                             engine. The reply is blocked when the engine
+                             cannot be used: no other is taken
+  nyx web swarm engines      say which engines sessions can use now, or why not
+  nyx web --session HANDLE COMMAND...
+                             any of the commands above, batch and flow too, in
+                             the page of that session. Without --session the
+                             handle in NYX_WEB_SESSION counts, and without
+                             either the page beside this terminal. The first
+                             open waits until the task has its turn; the reply
+                             is queued when that takes longer than --timeout
+  nyx web --session HANDLE brief
+                             say what this task is to do
+  nyx web --session HANDLE report step TEXT
+                             note what was done
+  nyx web --session HANDLE report assert ID --expected TEXT --actual TEXT
+                             [--pass | --fail]
+                             report an assertion, and whether it holds. That
+                             can be left out only when both are the same
+  nyx web --session HANDLE report evidence --text TEXT | --shot
+                             keep a text, or a picture of the page
+  nyx web --session HANDLE report build TEXT
+                             say which build the server says it serves, as its
+                             page or its version address has it
+  nyx web --session HANDLE report finish [--blocked WHY]
+                             end the task. It has passed when all it was to
+                             report was reported, and holds
+  nyx web --session HANDLE cancel
+                             stop what that session waits for: each command is
+                             answered with cancelled, and whether it had
+                             reached the page
+  nyx web session close HANDLE
+                             close the session and its page. A task that had
+                             not finished is incomplete
+  nyx web swarm status RUN   say what each task of a run is at
+  nyx web swarm results RUN [--out FILE]
+                             say what each attempt came to; with --json, or in
+                             FILE, all that was reported. Also once it is closed
+  nyx web swarm retry RUN --task NAME [--build TEXT]
+                             try a task that has ended again, with a new
+                             session, on another build if one is given. What
+                             it found before stays
+  nyx web swarm pause RUN    begin no more tasks of a run. Those that run go on
+  nyx web swarm resume RUN   begin them again, unless the person paused it
+  nyx web swarm cancel RUN --task NAME
+                             cancel the task of that name and close its page
+  nyx web swarm close RUN    close the run and all its sessions
+                             The swarm and session commands, brief and report
+                             take --json. A handle is printed once, works only
+                             in the terminal that made it, and is all it takes
+                             to use the page: give it to that helper and nobody
+                             else
+
   --read                     with open, click, hover, drag, type, press,
                              scroll, back, forward and reload: print the
                              page's text as well once that is done, as
@@ -222,6 +299,9 @@ command (default: 30, and 10 for wait with --text, --gone, --quiet or
 /// directory named `web-pane` still opens by its name alone.
 pub const WEB_PANE: [&str; 2] = ["web-pane", "--hold"];
 
+/// The variable that gives `nyx web` its session where `--session` does not.
+pub const WEB_SESSION: &str = "NYX_WEB_SESSION";
+
 #[derive(Debug, PartialEq)]
 pub enum Cli {
     /// Run the app, opening `Option<Open>` once it is up.
@@ -245,9 +325,10 @@ pub enum Cli {
     Tabs,
     /// Select a tab of the running app.
     SelectTab(SelectTab),
-    /// Drive the web page beside this terminal: the words after `nyx web`,
-    /// and how long to wait for the reply when `--timeout` says so.
-    Web { words: Vec<String>, timeout: Option<Duration> },
+    /// Drive the web page beside this terminal, or that of a `session`: the
+    /// words after `nyx web`, and how long to wait for the reply when
+    /// `--timeout` says so.
+    Web { words: Vec<String>, timeout: Option<Duration>, session: Option<String> },
     /// Publish and read reviews of the code: see `review`.
     Review(crate::review::Command),
     /// Point at a target that Pilot gave an agent.
@@ -646,8 +727,8 @@ fn parse_select_tab(args: &[&OsString]) -> Result<Cli, String> {
 }
 
 /// `nyx web WORD...`: takes `--timeout SECONDS` out, wherever it stands but
-/// as the text to type, and leaves the other words as they are, for the app
-/// to check.
+/// as the text to type, and `--session HANDLE` before the command, and leaves
+/// the other words as they are, for the app to check.
 fn parse_web(args: &[&OsString]) -> Result<Cli, String> {
     let seconds = |text: Option<&str>| {
         text.filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
@@ -657,6 +738,7 @@ fn parse_web(args: &[&OsString]) -> Result<Cli, String> {
     };
     let mut words: Vec<String> = Vec::new();
     let mut timeout = None;
+    let mut session = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let word = arg.to_str().ok_or_else(|| format!("{}: not UTF-8 text", arg.to_string_lossy()))?;
@@ -668,6 +750,20 @@ fn parse_web(args: &[&OsString]) -> Result<Cli, String> {
             timeout = Some(seconds(args.next().and_then(|n| n.to_str()))?);
         } else if let Some(n) = word.strip_prefix("--timeout=") {
             timeout = Some(seconds(Some(n))?);
+        } else if word == "--session" || word.starts_with("--session=") {
+            // Later it would be a word for the page of the terminal, which is
+            // the last thing who gives a session wants.
+            if !words.is_empty() {
+                return Err(format!("--session goes before the command: nyx web --session HANDLE {}", words[0]));
+            }
+            let handle = match word.strip_prefix("--session=") {
+                Some(handle) => Some(handle),
+                None => args.next().and_then(|h| h.to_str()),
+            };
+            let handle = handle.filter(|h| !h.is_empty()).ok_or("--session takes the handle of a session")?;
+            if session.replace(handle.to_string()).is_some() {
+                return Err("--session is there twice".into());
+            }
         } else {
             words.push(word.to_string());
         }
@@ -675,7 +771,7 @@ fn parse_web(args: &[&OsString]) -> Result<Cli, String> {
     match words.first().map(String::as_str) {
         None | Some("help" | "-h" | "--help") => Ok(Cli::Help(WEB_HELP)),
         Some("batch" | "flow") if words.get(1).is_some_and(|w| matches!(w.as_str(), "help" | "-h" | "--help")) => Ok(Cli::Help(WEB_HELP)),
-        Some(_) => Ok(Cli::Web { words, timeout }),
+        Some(_) => Ok(Cli::Web { words, timeout, session }),
     }
 }
 
@@ -701,8 +797,12 @@ enum WaitsFor {
     Change(Duration),
 }
 
-/// How much longer than the app this waits for a page to change.
+/// How much longer than the app this waits for a page to change, or for a task
+/// to have its turn.
 const WEB_GRACE: Duration = Duration::from_secs(1);
+
+/// How often it asks whether its task has a page: that can take minutes.
+const WEB_TURN: Duration = Duration::from_millis(200);
 
 /// What `nyx web` does with a reply.
 #[derive(Debug, PartialEq)]
@@ -716,11 +816,16 @@ enum WebStep {
 /// What to do with `reply`, received `elapsed` after the command was sent,
 /// when `--timeout` gave `timeout`.
 fn web_step(reply: String, elapsed: Duration, timeout: Option<Duration>, waits: WaitsFor) -> WebStep {
-    let ticket = reply
-        .strip_prefix("pending ")
-        .map(str::trim_end)
-        .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()));
-    let Some(ticket) = ticket else {
+    let after = |word: &str| reply.strip_prefix(word).map(str::trim_end).filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()));
+    if let Some(ticket) = after("queued ") {
+        // The task has no page yet, so how long a page may take does not count.
+        // The app ends this wait, and says what it was for.
+        return match timeout.map(|most| most.saturating_add(WEB_GRACE).saturating_sub(elapsed)) {
+            Some(left) if left.is_zero() => WebStep::Print("queued  no answer yet, and nothing was done; send the same again".into()),
+            left => WebStep::Ask { ticket: ticket.to_string(), after: WEB_TURN.min(left.unwrap_or(WEB_TURN)) },
+        };
+    }
+    let Some(ticket) = after("pending ") else {
         return WebStep::Print(reply);
     };
     let most = match waits {
@@ -773,11 +878,26 @@ fn web_words(mut words: Vec<String>, cwd: impl Fn() -> Result<PathBuf, String>) 
     Ok(words)
 }
 
-/// Send `words` to the app this shell runs in and wait for the reply. An
-/// error when the app could not be reached or the words cannot be sent.
+/// The session that `nyx web` is for: the one given, else that of the shell it
+/// runs in. One that is set to nothing is a mistake, such as a handle that was
+/// not made, and must not lead to the page of the terminal.
+fn web_session(given: Option<String>, env: &impl Fn(&str) -> Option<OsString>) -> Result<Option<String>, String> {
+    let Some(set) = env(WEB_SESSION).filter(|_| given.is_none()) else {
+        return Ok(given);
+    };
+    if set.is_empty() {
+        return Err(format!("{WEB_SESSION} is empty: set it to the handle of a session, or unset it for the page beside this terminal"));
+    }
+    set.into_string().map(Some).map_err(|_| format!("{WEB_SESSION} is no handle of a session"))
+}
+
+/// Send `words` to the app this shell runs in, for `session` if there is one,
+/// and wait for the reply. An error when the app could not be reached or the
+/// words cannot be sent.
 fn web_reply(
     words: Vec<String>,
     timeout: Option<Duration>,
+    session: Option<&str>,
     env: impl Fn(&str) -> Option<OsString>,
 ) -> Result<String, String> {
     use std::io::ErrorKind;
@@ -787,13 +907,14 @@ fn web_reply(
     };
     let pane = pane.to_str().ok_or(OUTSIDE)?;
     let words = web_words(words, current_dir)?;
-    let start = Instant::now();
+    let mut start = Instant::now();
+    let mut queued = false;
     let waits = match (crate::browsing::waits_for_page(&words, timeout), words.first().map(String::as_str)) {
         (Some(most), _) => WaitsFor::Change(most),
         (None, Some("wait")) => WaitsFor::Person,
         _ => WaitsFor::Page,
     };
-    let encode = |words: &[String]| instance::encode_web(pane, words, instance::Timing { sent: Some(instance::uptime()), timeout });
+    let encode = |words: &[String]| instance::encode_web(pane, session, words, instance::Timing { sent: Some(instance::uptime()), timeout });
     let mut request = encode(&words)?;
     let mut waiting: Option<String> = None;
     loop {
@@ -813,12 +934,16 @@ fn web_reply(
                 if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
                     || err.kind() == ErrorKind::Other && err.to_string() == instance::BUSY =>
             {
-                format!("pending {ticket}")
+                format!("{} {ticket}", if queued { "queued" } else { "pending" })
             }
             // The app's own refusal is a reply like the others.
             (Err(err), _) if err.kind() == ErrorKind::Other => format!("error  {err}"),
             (Err(err), _) => return Err(err.to_string()),
         };
+        if std::mem::replace(&mut queued, reply.starts_with("queued ")) && !queued {
+            // It is its turn: from here on it is a command like any other.
+            start = Instant::now();
+        }
         match web_step(reply, start.elapsed(), timeout, waits) {
             WebStep::Print(text) => return Ok(text),
             WebStep::Ask { ticket, after } => {
@@ -843,47 +968,61 @@ fn web_batch(args: &[String], input: impl FnOnce() -> Result<String, String>, cw
     let step = |line: &String| {
         let words = webbatch::split(line)?;
         let args: Vec<OsString> = words.iter().map(OsString::from).collect();
-        let Cli::Web { words, timeout } = parse_web(&args.iter().collect::<Vec<_>>())? else {
+        let Cli::Web { words, timeout, session } = parse_web(&args.iter().collect::<Vec<_>>())? else {
             return Err("a step is a command, like click e4".to_string());
         };
+        if session.is_some() {
+            return Err("--session goes before batch, for all of its steps".into());
+        }
         webbatch::Step::new(&words, web_words(words.clone(), &cwd)?, timeout)
     };
     given.iter().enumerate().map(|(n, line)| step(line).map_err(|why| format!("step {}: {why}", n + 1))).collect()
 }
 
 /// `nyx web flow ARGS...`, whose files are in NyX's data folder.
-fn web_flow(args: &[String], most: Option<Duration>, env: &impl Fn(&str) -> Option<OsString>) -> Result<String, String> {
+fn web_flow(args: &[String], most: Option<Duration>, session: Option<&str>, env: &impl Fn(&str) -> Option<OsString>) -> Result<String, String> {
     let data = instance::state_dir().ok_or("no home folder")?;
     let mut input = || {
         let input = std::io::stdin();
         if input.is_terminal() { Err("- reads KEY=VALUE lines from standard input, and none is given".into()) } else { std::io::read_to_string(input).map_err(|e| e.to_string()) }
     };
     let with = webflowrun::With { store: webflow::Store::new(&data), most, input: &mut input, cwd: current_dir()? };
-    webflowrun::flow(args, with, &mut |words, timeout| web_reply(words.to_vec(), timeout, env))
+    webflowrun::flow(args, with, &mut |words, timeout| web_reply(words.to_vec(), timeout, session, env))
 }
 
 /// `nyx web WORD...`: carry out a command on the web page this terminal
 /// drives and print the reply, whose first word is the result. The app is
 /// found from `NYX_PANE` and `NYX_SOCKET` (read through `env`) and never
 /// started. Returns the exit status: 0 for every reply of the app.
-pub fn web(words: Vec<String>, timeout: Option<Duration>, env: impl Fn(&str) -> Option<OsString>) -> i32 {
+pub fn web(words: Vec<String>, timeout: Option<Duration>, session: Option<String>, env: impl Fn(&str) -> Option<OsString>) -> i32 {
     use std::io::Write;
+    let session = match web_session(session, &env) {
+        Ok(session) => session,
+        Err(err) => {
+            eprintln!("nyx web: {err}");
+            return 1;
+        }
+    };
+    let session = session.as_deref();
     let reply = if words.first().is_some_and(|w| w == "batch") {
         let input = || {
             let input = std::io::stdin();
             if input.is_terminal() { Ok(String::new()) } else { std::io::read_to_string(input).map_err(|e| e.to_string()) }
         };
         match web_batch(&words[1..], input, current_dir) {
-            Ok(steps) => webbatch::run(&steps, timeout, |step, timeout| web_reply(step.words.clone(), timeout, &env)),
+            Ok(steps) => webbatch::run(&steps, timeout, |step, timeout| web_reply(step.words.clone(), timeout, session, &env)),
             Err(why) => Ok(format!("error  {why}; nothing was run")),
         }
     } else if words.first().is_some_and(|w| w == "flow") {
-        web_flow(&words[1..], timeout, &env)
+        web_flow(&words[1..], timeout, session, &env)
     } else if words.first().is_some_and(|w| w.starts_with("flow-")) {
         // Only the runs of a flow send those.
         Ok(format!("error  there is no command {:?}", words[0]))
     } else {
-        web_reply(words, timeout, env)
+        match results::to_file(words, current_dir) {
+            Ok((words, file)) => web_reply(words, timeout, session, env).map(|reply| results::written(reply, file.as_deref())),
+            Err(why) => Ok(format!("error  {why}")),
+        }
     };
     match reply {
         Ok(mut text) => {
@@ -1459,7 +1598,7 @@ mod tests {
     #[test]
     fn web_is_a_command() {
         let web = |list: &[&str], timeout: Option<u64>| {
-            Ok(Cli::Web { words: list.iter().map(|w| w.to_string()).collect(), timeout: timeout.map(Duration::from_secs) })
+            Ok(Cli::Web { words: list.iter().map(|w| w.to_string()).collect(), timeout: timeout.map(Duration::from_secs), session: None })
         };
         for ctx in [SHELL, FINDER, DEV, SCRIPT] {
             assert_eq!(parse(&args(&["web", "open", "docs.nyx.test"]), ctx), web(&["open", "docs.nyx.test"], None));
@@ -1498,6 +1637,78 @@ mod tests {
         assert!(parse(&["web".into(), "open".into(), OsString::from_vec(vec![0xff])], SHELL).is_err());
         // A directory of that name is still reachable.
         assert_eq!(parse(&args(&["./web"]), SHELL), Ok(open(Some("./web"), false)));
+    }
+
+    #[test]
+    fn web_takes_a_session_before_the_command_and_nowhere_else() {
+        let web = |list: &[&str], session: Option<&str>| {
+            Ok(Cli::Web { words: list.iter().map(|w| w.to_string()).collect(), timeout: None, session: session.map(String::from) })
+        };
+        let shell = |list: &[&str]| parse(&args(list), SHELL);
+        assert_eq!(shell(&["web", "--session", "s_a-1", "read", "e4"]), web(&["read", "e4"], Some("s_a-1")));
+        assert_eq!(shell(&["web", "--session=s_a-1", "batch", "read"]), web(&["batch", "read"], Some("s_a-1")));
+        // Whatever it is: the app says whether it is one.
+        assert_eq!(shell(&["web", "--session", "nonsense", "cancel"]), web(&["cancel"], Some("nonsense")));
+        let words = ["wait"].map(String::from).to_vec();
+        let both = Ok(Cli::Web { words, timeout: Some(Duration::from_secs(9)), session: Some("s_a-1".into()) });
+        assert_eq!(shell(&["web", "--timeout", "9", "--session", "s_a-1", "wait"]), both);
+        assert_eq!(shell(&["web", "--session", "s_a-1", "--timeout=9", "wait"]), both);
+        // A text that looks like it is a text.
+        for text in ["--session", "--session=s_a-1"] {
+            assert_eq!(shell(&["web", "type", "e4", text]), web(&["type", "e4", text], None));
+            assert_eq!(shell(&["web", "wait", "--text", text]), web(&["wait", "--text", text], None));
+            assert_eq!(shell(&["web", "--session", "s_b-2", "type", "e4", text]), web(&["type", "e4", text], Some("s_b-2")));
+        }
+        for (bad, why) in [
+            (&["web", "--session"][..], "--session takes the handle"),
+            (&["web", "--session=", "read"], "--session takes the handle"),
+            (&["web", "--session", "", "read"], "--session takes the handle"),
+            (&["web", "--session", "s_a-1", "--session", "s_b-2", "read"], "--session is there twice"),
+            // Else it would be an address to look up in the terminal's page.
+            (&["web", "open", "a.test", "--session", "s_a-1"], "--session goes before the command: nyx web --session HANDLE open"),
+            (&["web", "read", "--session=s_a-1"], "--session goes before the command"),
+        ] {
+            let said = shell(bad).unwrap_err();
+            assert!(said.starts_with(why) && !said.contains("s_a-1"), "{bad:?}: {said}");
+        }
+        assert_eq!(shell(&["web", "--session", "s_a-1"]), Ok(Cli::Help(WEB_HELP)));
+    }
+
+    #[test]
+    fn web_takes_the_session_of_its_shell_when_none_is_given() {
+        let of = |given: Option<&str>, set: Option<&str>| web_session(given.map(String::from), &|name| set.filter(|_| name == WEB_SESSION).map(OsString::from));
+        assert_eq!(of(None, None), Ok(None));
+        assert_eq!(of(None, Some("s_a-1")), Ok(Some("s_a-1".into())));
+        assert_eq!(of(Some("s_b-2"), Some("s_a-1")), Ok(Some("s_b-2".into())));
+        assert_eq!(of(Some("s_b-2"), Some("")), Ok(Some("s_b-2".into())));
+        assert!(of(None, Some("")).unwrap_err().contains("NYX_WEB_SESSION is empty"));
+    }
+
+    #[test]
+    fn what_a_helper_reports_is_a_text_whatever_it_looks_like() {
+        let words = |given: &[&str]| match parse(&args(given), SHELL) {
+            Ok(Cli::Web { words, timeout, session }) => (words, timeout, session),
+            other => panic!("{other:?}"),
+        };
+        let report = ["report", "evidence", "--text", "--timeout=3 was ignored"];
+        let (told, timeout, session) = words(&[&["web", "--session", "s_a-x"], &report[..], &["--timeout", "9"]].concat());
+        assert_eq!((told, timeout, session.as_deref()), (report.map(String::from).to_vec(), Some(Duration::from_secs(9)), Some("s_a-x")));
+        let create = ["session", "create", "--goal", "--session is given to the helper", "--data", "--timeout"];
+        assert_eq!(words(&[&["web"], &create[..]].concat()).0, create.map(String::from));
+    }
+
+    #[test]
+    fn a_command_in_line_waits_past_the_time_a_page_has() {
+        let step = |reply: &str, elapsed, timeout: Option<u64>| web_step(reply.to_string(), Duration::from_secs(elapsed), timeout.map(Duration::from_secs), WaitsFor::Page);
+        let ask = || WebStep::Ask { ticket: "17".into(), after: WEB_TURN };
+        for (elapsed, timeout) in [(0, None), (31, None), (5000, None), (10, Some(60)), (60, Some(60))] {
+            assert_eq!(step("queued 17", elapsed, timeout), ask(), "{elapsed} {timeout:?}");
+        }
+        // The app says when it is over; this is for when it does not.
+        assert_eq!(step("queued 17", 61, Some(60)), WebStep::Print("queued  no answer yet, and nothing was done; send the same again".into()));
+        for told in ["queued  2 of 2 at a time are running: nothing was done", "queued", "queued x"] {
+            assert_eq!(step(told, 0, None), WebStep::Print(told.into()));
+        }
     }
 
     #[test]
@@ -1542,7 +1753,7 @@ mod tests {
     #[test]
     fn web_leaves_the_text_waited_for_alone() {
         let web = |list: &[&str], timeout: Option<u64>| {
-            Ok(Cli::Web { words: list.iter().map(|w| w.to_string()).collect(), timeout: timeout.map(Duration::from_secs) })
+            Ok(Cli::Web { words: list.iter().map(|w| w.to_string()).collect(), timeout: timeout.map(Duration::from_secs), session: None })
         };
         let shell = |list: &[&str]| parse(&args(list), SHELL);
         for flag in ["--text", "--gone"] {
@@ -1603,7 +1814,7 @@ mod tests {
         // `--timeout` as the name of a file is one.
         let args = args(&["web", "click", "e5", "--file", "--timeout", "--timeout", "5"]);
         let words = ["click", "e5", "--file", "--timeout"].map(String::from).to_vec();
-        assert_eq!(parse(&args, SHELL), Ok(Cli::Web { words, timeout: Some(Duration::from_secs(5)) }));
+        assert_eq!(parse(&args, SHELL), Ok(Cli::Web { words, timeout: Some(Duration::from_secs(5)), session: None }));
     }
 
     #[test]
@@ -1625,6 +1836,8 @@ mod tests {
             (&["read", "batch read"], "step 2: a batch takes no other batch"),
             (&["read", "help"], "step 2: a step is a command"),
             (&["read --timeout x"], "step 1: --timeout takes"),
+            (&["read", "--session s_a-1 read"], "step 2: --session goes before batch"),
+            (&["read --session s_a-1"], "step 1: --session goes before the command"),
             (&[], "batch needs its steps"),
             (&["read"; 21], "a batch has at most 20 steps"),
         ] {
@@ -1634,17 +1847,17 @@ mod tests {
         let ctx = |list: &[&str]| parse(&args(list), SHELL);
         assert_eq!(ctx(&["web", "batch", "--help"]), Ok(Cli::Help(WEB_HELP)));
         let words = ["batch", "wait p1 --timeout 5"].map(String::from).to_vec();
-        assert_eq!(ctx(&["web", "batch", "wait p1 --timeout 5", "--timeout", "60"]), Ok(Cli::Web { words, timeout: Some(Duration::from_secs(60)) }));
+        assert_eq!(ctx(&["web", "batch", "wait p1 --timeout 5", "--timeout", "60"]), Ok(Cli::Web { words, timeout: Some(Duration::from_secs(60)), session: None }));
         // The text looked for is no option.
         let words = ["read", "--find", "--timeout"].map(String::from).to_vec();
-        assert_eq!(ctx(&["web", "read", "--find", "--timeout"]), Ok(Cli::Web { words, timeout: None }));
+        assert_eq!(ctx(&["web", "read", "--find", "--timeout"]), Ok(Cli::Web { words, timeout: None, session: None }));
     }
 
     #[test]
     fn web_needs_a_pane_and_an_app() {
         let run = |pane: Option<&str>, socket: Option<&str>, words: &[&str]| {
             let (pane, socket) = (pane.map(OsString::from), socket.map(OsString::from));
-            web_reply(words.iter().map(|w| w.to_string()).collect(), None, |name| match name {
+            web_reply(words.iter().map(|w| w.to_string()).collect(), None, None, |name| match name {
                 "NYX_PANE" => pane.clone(),
                 "NYX_SOCKET" => socket.clone(),
                 _ => None,
@@ -1681,7 +1894,8 @@ mod tests {
                     let Ok(instance::Request::Web(web)) = instance::decode_request(&bytes) else { panic!() };
                     assert_eq!((web.pid, web.pane), (std::process::id(), 3));
                     assert!(web.timing.sent.is_some_and(|at| at <= instance::uptime()));
-                    got.push(web.args.join("|"));
+                    let of = web.session.map(|s| format!("{s}: ")).unwrap_or_default();
+                    got.push(format!("{of}{}", web.args.join("|")));
                     stream.write_all(answer.as_bytes()).unwrap();
                 }
                 got
@@ -1695,20 +1909,24 @@ mod tests {
         let click = || vec!["click".to_string(), "e 3".to_string()];
         // An app too busy to answer one of the questions is asked again.
         let seen = app(&["ok\npending 8", "ok\npending 8", "error NyX is busy\n", "ok\nok  “Present modes”\n"]);
-        assert_eq!(web_reply(click(), None, env), Ok("ok  “Present modes”\n".into()));
+        assert_eq!(web_reply(click(), None, None, env), Ok("ok  “Present modes”\n".into()));
         assert_eq!(seen.join().unwrap(), ["click|e 3", "result|8", "result|8", "result|8"]);
+        // The session goes with each question, or its reply is not given.
+        let seen = app(&["ok\npending 8", "ok\nok"]);
+        assert_eq!(web_reply(click(), None, Some("s_a-1"), env), Ok("ok".into()));
+        assert_eq!(seen.join().unwrap(), ["s_a-1: click|e 3", "s_a-1: result|8"]);
         // With no time given, the reply is looked at once and not waited for.
         let seen = app(&["ok\npending 9", "ok\npending 9"]);
         let start = Instant::now();
-        let zero = web_reply(click(), Some(Duration::ZERO), env);
+        let zero = web_reply(click(), Some(Duration::ZERO), None, env);
         assert_eq!(zero, Ok("timed-out  no answer yet".into()));
-        assert_eq!(web_reply(click(), Some(Duration::ZERO), env), zero);
+        assert_eq!(web_reply(click(), Some(Duration::ZERO), None, env), zero);
         assert!(start.elapsed() < Duration::from_secs(2));
         seen.join().unwrap();
         // A refusal is a reply; an empty one comes from another app.
         let seen = app(&["error web: not ready\n", "ok\n"]);
-        assert_eq!(web_reply(click(), None, env), Ok("error  web: not ready".into()));
-        assert!(web_reply(click(), None, env).unwrap_err().contains("no longer running"));
+        assert_eq!(web_reply(click(), None, None, env), Ok("error  web: not ready".into()));
+        assert!(web_reply(click(), None, None, env).unwrap_err().contains("no longer running"));
         seen.join().unwrap();
         let _ = std::fs::remove_dir_all(&base);
     }

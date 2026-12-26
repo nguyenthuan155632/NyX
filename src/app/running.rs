@@ -97,10 +97,12 @@ impl App {
                 win.finder = None;
                 win.history = None;
                 win.window.request_redraw();
+                self.close_workers(wid);
             }
             Action::ToggleFinder => self.toggle_finder(wid, finder::Mode::Files),
             Action::SearchFiles => self.toggle_finder(wid, finder::Mode::Text),
             Action::ToggleHistory => self.toggle_history(wid),
+            Action::ToggleSwarm => self.toggle_workers(wid),
             Action::RenameTab => self.start_rename(wid),
             Action::ToggleSidebar => self.toggle_sidebar(wid),
             Action::FocusSidebar => self.focus_sidebar(wid),

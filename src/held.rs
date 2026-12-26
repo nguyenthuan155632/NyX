@@ -12,6 +12,8 @@ pub enum Taker {
     SidebarField,
     Finder,
     History,
+    /// The list of browser workers.
+    Workers,
     /// The glass controls, which take only Esc.
     Glass,
     /// The instruction of Pilot.
@@ -134,6 +136,7 @@ mod tests {
             Taker::SidebarField,
             Taker::Finder,
             Taker::History,
+            Taker::Workers,
             Taker::Glass,
             Taker::Pilot,
             Taker::Git,

@@ -640,7 +640,9 @@ pub struct Watched {
     panel: Panel,
     rev: u64,
     /// The diff to point at, as last told (see `pointing`).
-    shown: pointing::Kept,
+    shown: pointing::Kept<pointing::Shown>,
+    /// The place of a finding that shows, the same.
+    lit: pointing::Kept<findings::Lit>,
 }
 
 impl std::ops::Deref for Watched {
@@ -660,7 +662,7 @@ impl std::ops::DerefMut for Watched {
 
 impl Watched {
     pub fn new(panel: Panel) -> Watched {
-        Watched { panel, rev: 0, shown: pointing::Kept::default() }
+        Watched { panel, rev: 0, shown: Default::default(), lit: Default::default() }
     }
 
     /// Changes so far: the view is the same while this is.

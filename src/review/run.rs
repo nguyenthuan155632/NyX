@@ -10,13 +10,13 @@ use nyx_review::document::Document;
 use nyx_review::limits::{self, MAX_DOCUMENT, MAX_REVIEW, MAX_TITLE};
 use nyx_review::repair::{self, Pick};
 use nyx_review::source::What;
-use nyx_review::wire::{Added, Dismissed, Finished, Joined, Request, Said, Started};
-use nyx_review::{Comparison, Finding, Header, Item, NewReview, Origin, Published, Resolution, Review, ReviewId, Reviewer, Standing, State, Token, source, standing};
+use nyx_review::wire::{Added, Dismissed, Finished, Joined, Request, Said, Started, Tried};
+use nyx_review::{Attempt, Comparison, Finding, Header, Item, NewReview, Origin, Published, Resolution, Review, ReviewId, Reviewer, Standing, State, Token, source, standing};
 use serde_json::json;
 
 use super::client::{Client, Outcome, Status, failed, invalid};
 use super::parse::{Command, Compare, Input};
-use super::{HELP, listed};
+use super::{HELP, browser, listed};
 
 /// Run `command`; `env` reads an environment variable. Returns the exit
 /// status.
@@ -30,10 +30,15 @@ pub fn run(command: Command, env: impl Fn(&str) -> Option<OsString>) -> i32 {
         Command::Status { review, finding, token, standing } => status(&env, review, finding, token, standing),
         Command::Verify { review, finding, token, passed, note } => verify(&env, review, finding, token, (passed, note)),
         Command::Request { review, findings, token } => request(&env, &review, &findings, token),
+        Command::Prove { review, finding, token, build } => browser::prove(&env, review, finding, token, build),
+        Command::Locate { review, finding, token, at, cause } => browser::locate(&env, &review, &finding, token, (at, cause)),
+        Command::Changes { review, finding, token, json } => browser::changed(&env, &review, &finding, token, json),
+        Command::Report { review, baseline, json } => browser::report(&env, &review, baseline.as_ref(), json),
         Command::Finish { review } => finish(&env, review),
         Command::Dismiss { review } => dismiss(&env, review),
         Command::Export { review, to } => export(&env, &review, to.as_deref()),
         Command::Import { from } => import(&env, &from),
+        Command::ImportRun { from, to, title } => browser::import(&env, &from, to, title),
     };
     match done {
         Ok(text) => {
@@ -56,14 +61,14 @@ fn warn(why: &str) {
 }
 
 /// The repository this runs in.
-fn here() -> Outcome<Repo> {
+pub(super) fn here() -> Outcome<Repo> {
     let dir = crate::cli::current_dir().map_err(failed)?;
     Repo::open(&dir).map_err(|e| failed(format!("{}: {e}", dir.display())))
 }
 
 /// What `from` holds, at most one byte more than `max` of it: enough to see
 /// that it is too much.
-fn read(from: &Input, max: usize) -> Outcome<Vec<u8>> {
+pub(super) fn read(from: &Input, max: usize) -> Outcome<Vec<u8>> {
     let mut bytes = Vec::new();
     let most = max as u64 + 1;
     let (name, got) = match from {
@@ -209,7 +214,8 @@ fn dismiss(env: impl Fn(&str) -> Option<OsString>, review: ReviewId) -> Outcome<
 fn export(env: impl Fn(&str) -> Option<OsString>, review: &ReviewId, to: Option<&Path>) -> Outcome<String> {
     let (review, _) = Client::new(env)?.read(review, None)?;
     let findings = review.items.iter().map(|item| Item::clone(item)).collect();
-    let text = serde_json::to_string_pretty(&Document::new(review.header(), findings)).map_err(failed)?;
+    let attempts = review.attempts.iter().map(|a| Attempt::clone(a)).collect();
+    let text = serde_json::to_string_pretty(&Document::new(review.header(), findings).with(attempts)).map_err(failed)?;
     let Some(path) = to else { return Ok(text) };
     // Never over a file that is there: nothing says it is an older export.
     let written = std::fs::File::create_new(path).and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.write_all(b"\n")));
@@ -244,6 +250,10 @@ fn import(env: impl Fn(&str) -> Option<OsString>, from: &Input) -> Outcome<Strin
 fn fill(client: &Client, review: &ReviewId, document: Document) -> Outcome<()> {
     for Reviewer { name, role } in document.reviewers.into_iter().skip(1) {
         let _: Joined = client.ask(&Request::Contributor { review: review.clone(), name: name.unwrap_or_default(), role })?;
+    }
+    // Before the findings: what was checked by one has to find it there.
+    for attempt in document.attempts {
+        let _: Tried = client.ask(&Request::Attempt { review: review.clone(), attempt: attempt.into() })?;
     }
     for item in document.findings {
         let _: Added = client.ask(&Request::Import { review: review.clone(), item: item.into() })?;

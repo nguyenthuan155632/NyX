@@ -195,9 +195,14 @@ How these were measured, and how to run them yourself:
   stale instead of pointing at the wrong lines.
 - Several agents can review together. What two of them found is one row, with
   what each says of it.
-- Acknowledge, assign, resolve or dismiss each with one key, and copy a request
-  to repair the ones you picked. It all stays on this Mac, in memory. See
+- Acknowledge, assign, resolve or dismiss each with one key, and put a request
+  to repair the ones you picked into Pilot's draft with ⇧F, or copy it. Nothing
+  is repaired before you send that. It all stays on this Mac, in memory. See
   [docs/review.md](docs/review.md).
+- What failed in a run of browser tests can be a finding too. It counts as
+  repaired once the same check passes on a new build, and the first failure
+  stays beside it. See
+  [docs/browser-swarm.md](docs/browser-swarm.md#from-a-failure-to-a-repair).
 
 <p align="center">
   <img src="docs/screenshots/git.png" width="820" alt="The Git panel beside a terminal: the branch and how far it is from its upstream, the commits with their graph, and the diff of the chosen commit">
@@ -247,6 +252,11 @@ How these were measured, and how to run them yourself:
   prompt, in a Chrome profile of NyX's own that is never your browser's.
   Read [what that means](docs/browser.md#chrome-pages) before you sign in
   there.
+- Several pages at once: an agent gives each of its subagents a page of its
+  own (`nyx web swarm`), up to 8 at a time, each with logins of its own. The
+  **Swarm** chip in the title bar (⇧⌘S) lists what every one is at; you can look
+  at its page, take it over, cancel it or stop them all. See
+  [docs/browser-swarm.md](docs/browser-swarm.md).
 - [Skills](skills/README.md) teach Claude Code, Codex and Cursor the
   command, and how to keep a guide to a site as they drive it. See
   [docs/command-line.md](docs/command-line.md#web-pages).
@@ -346,6 +356,8 @@ ElevenLabs key with the Speech to Text permission.
 | [Editor](docs/editor.md) | `nyx edit`: the built-in editor, its keys and languages |
 | [Preview](docs/preview.md) | ⌘⇧V: Markdown, images, HTML and CSV, their keys, and what a preview may do |
 | [Browser](docs/browser.md) | ⌘L: web pages in a pane, with history, bookmarks and downloads, and what a program that drives one must ask you first |
+| [Browser Swarm](docs/browser-swarm.md) | Several pages driven at once from one terminal, a session for each |
+| [Browser Swarm, measured](docs/browser-swarm-benchmark.md) | How much sooner tests are done with 2, 4 and 8 pages at once, what limits it and what it costs |
 | [Driving a page](docs/browser-benchmark.md) | What `nyx web` saves an agent beside whole screenshots, measured, and where it does not |
 | [Voice typing](docs/voice.md) | Hold Fn, speak, let go (or ⇧⌘M): the spoken commands, the language button, the key it needs |
 | [Pilot](docs/pilot.md) | ⇧⌘P: point at text, lines or parts of a page, ask Claude Code or Codex about them, and what is shared |

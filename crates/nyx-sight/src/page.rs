@@ -56,17 +56,22 @@ pub struct Page {
 }
 
 impl Page {
-    /// `made` is told the target as soon as there is one.
+    /// In the browser context `context`, or the browser's own one. `made` is
+    /// told the target as soon as there is one.
     pub(crate) fn open(
         connection: &Connection,
         viewport: Viewport,
+        context: Option<&str>,
         made: impl FnOnce(&str),
     ) -> Result<Page> {
         let text = |v: Value, key: &str| match v[key].as_str() {
             Some(s) => Ok(s.to_string()),
             None => Err(Error::Bad(format!("no {key}"))),
         };
-        let blank = json!({"url": "about:blank"});
+        let mut blank = json!({"url": "about:blank"});
+        if let Some(context) = context {
+            blank["browserContextId"] = context.into();
+        }
         let created = connection.call(None, "Target.createTarget", blank, CALL)?;
         let target = text(created, "targetId")?;
         made(&target);

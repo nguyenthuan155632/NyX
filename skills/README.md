@@ -7,7 +7,7 @@ only when it comes to that. Link or copy the whole folder, not `SKILL.md` alone.
 
 | Skill | What it teaches |
 | --- | --- |
-| [nyx-web](nyx-web/SKILL.md) | Driving the web page beside the terminal with `nyx web` |
+| [nyx-web](nyx-web/SKILL.md) | Driving the web page beside the terminal with `nyx web`, and [several at once](nyx-web/swarm.md) with a subagent for each |
 | [nyx-web-learn](nyx-web-learn/SKILL.md) | Keeping a guide to a site in its own repo, with scripts for the slow steps, and correcting it after every run. Needs `nyx-web` |
 | [nyx-review](nyx-review/SKILL.md) | Showing the findings of a code review in the Git panel with `nyx review`, and saying what became of them |
 
@@ -41,6 +41,12 @@ When you run inside NyX (NYX_PANE is set) and need a web page, follow
 /path/to/nyx/skills/nyx-web/SKILL.md. When asked for a code review there, follow
 /path/to/nyx/skills/nyx-review/SKILL.md.
 ```
+
+**The client asks before each `nyx web`?** Let it run without a question:
+`Bash(nyx web *)` in the `permissions.allow` of Claude Code's settings. Codex runs commands in a
+sandbox that keeps them from NyX. Allow `nyx web` when it asks, or let its sandbox have the
+network, which holds for all commands: `network_access = true` under
+`[sandbox_workspace_write]` in `~/.codex/config.toml`.
 
 Any other agent: give it the file's text as part of its instructions, and say
 where the folder is, so that it can open the other files. One that cannot open

@@ -2,17 +2,20 @@
 //! and where what it points at is now. The rules are in `crate::pilot`, and
 //! `ui::pilotbar` draws it. What it can point at is in `sources`, how a page
 //! is asked and drawn over in `pages`, how a draft gets to an agent in
-//! `delivery`, how that agent points back in `pointing`, and what is said in
-//! `voice`.
+//! `delivery`, how that agent points back in `pointing`, what is said in
+//! `voice`, the mark on a finding of a review in `found`, and the draft that
+//! asks for its repair in `repair`.
 
 pub(super) mod delivery;
+pub(super) mod found;
 pub(super) mod pages;
 pub(super) mod pointing;
+mod repair;
 pub(super) mod sources;
 pub(super) mod voice;
 
 use super::*;
-use crate::pilot::{Asked, Edit, Heard, KeyUse, Keys, Lends, Look, Picked, Pilot, Place, Question, Slot, Source, Target, key_use, lends, terminal};
+use crate::pilot::{Asked, Edit, Heard, KeyUse, Keys, Lends, Look, Part, Picked, Pilot, Place, Question, Slot, Source, Target, key_use, lends, terminal};
 use sources::Surfaces;
 use ui::pilotbar::{Chip, Layer, Outline, PilotView, Share};
 
@@ -72,9 +75,15 @@ impl App {
         };
         if win.taker(false) == held::Taker::Pilot {
             self.close_pilot(wid);
-            return;
+        } else {
+            self.open_pilot(wid);
         }
-        if win.pilot.is_some() && !win.picks() {
+    }
+
+    /// Pilot is open and has the keys, with the draft that is there unless that
+    /// is with an agent.
+    fn open_pilot(&mut self, wid: WindowId) {
+        if self.windows.get(&wid).is_some_and(|w| w.pilot.is_some() && !w.picks()) {
             self.close_pilot(wid);
         }
         let Some(win) = self.windows.get(&wid) else {
@@ -86,6 +95,7 @@ impl App {
         self.drop_menus(wid);
         self.close_finder(wid);
         self.close_history(wid);
+        self.close_workers(wid);
         // Composing goes to the pane or the instruction, not across.
         let focus = self.focused_pane(wid);
         self.end_composition(wid, focus);
@@ -249,7 +259,7 @@ impl App {
                     self.close_pilot(wid);
                     Some(true)
                 }
-                Hit::Pilot | Hit::PilotChip(_) | Hit::PilotAround(_) | Hit::PilotRemove(_) => Some(true),
+                Hit::Pilot | Hit::PilotChip(_) | Hit::PilotAround(_) | Hit::PilotRemove(_) | Hit::PilotRequest | Hit::PilotDropRequest => Some(true),
                 _ => None,
             };
         }
@@ -276,6 +286,11 @@ impl App {
                 self.settle_pilot(wid);
                 self.pilot(wid)?.change(slot);
             }
+            Hit::PilotRequest => {
+                self.settle_pilot(wid);
+                self.pilot(wid)?.change(Part::Request);
+            }
+            Hit::PilotDropRequest => self.pilot(wid)?.drop_request(),
             Hit::PilotButton(button) => self.pilot_button(wid, button),
             Hit::PilotLine(at) => self.pilot(wid)?.put_caret(at),
             Hit::PilotRemove(slot) => {
@@ -414,7 +429,7 @@ impl App {
     pub(super) fn pilot_place(&self, win: &Win) -> Option<Place> {
         win.pilot.as_ref().filter(|p| p.picks())?;
         let (x, y) = win.pos();
-        let covered = win.menu_open() || win.finder.is_some() || win.history.is_some() || win.glass_open;
+        let covered = win.menu_open() || win.finder.is_some() || win.history.is_some() || win.workers.open || win.glass_open;
         if !win.cursor_in || covered || win.drag.is_some() || win.captured.pane.is_some() {
             return None;
         }
@@ -445,7 +460,8 @@ impl App {
             share: win.shares_of().and_then(|slot| Some(delivery::share(slot, pilot.target(slot)?))),
             panel: delivery::panel(pilot),
             goes: delivery::goes(pilot),
-            full: pilot.targets().next().is_some() || !pilot.view().text.trim().is_empty(),
+            request: pilot.request().map(|r| Chip { label: r.label().into(), lines: r.text().lines().count(), around: None, gone: false }),
+            full: pilot.targets().next().is_some() || pilot.request().is_some() || !pilot.view().text.trim().is_empty(),
             ..PilotView::default()
         };
         place_targets(&mut view, pilot, on, before, now);

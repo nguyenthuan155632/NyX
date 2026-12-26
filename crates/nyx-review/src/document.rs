@@ -7,9 +7,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::attempt::Attempt;
 use crate::finding::{self, VERSION};
 use crate::item::Item;
-use crate::limits::{MAX_CONTRIBUTORS, MAX_FINDINGS, MAX_HELD, MAX_REVIEW};
+use crate::limits::{MAX_ATTEMPTS, MAX_CONTRIBUTORS, MAX_FINDINGS, MAX_HELD, MAX_REVIEW};
 use crate::origin::Origin;
 use crate::review::{Comparison, Header, Snapshot, State};
 use crate::reviewer::Reviewer;
@@ -31,6 +32,10 @@ pub struct Document {
     pub snapshot: Snapshot,
     pub state: State,
     pub findings: Vec<Item>,
+    /// What runs of browser tests tried. A review without any does not say so,
+    /// so that an older NyX reads it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attempts: Vec<Attempt>,
 }
 
 impl Document {
@@ -44,7 +49,13 @@ impl Document {
             snapshot: review.snapshot,
             state: review.state,
             findings,
+            attempts: Vec::new(),
         }
+    }
+
+    /// The same with what was tried.
+    pub fn with(self, attempts: Vec<Attempt>) -> Document {
+        Document { attempts, ..self }
     }
 
     /// The review in `json`, all of it checked: nothing of one is imported
@@ -69,11 +80,28 @@ impl Document {
                 return Err(format!("findings[{i}]: {} is there twice", item.finding.id));
             }
         }
-        let held: usize = doc.findings.iter().map(Item::size).sum();
+        doc.check_attempts()?;
+        let held: usize = doc.findings.iter().map(Item::size).chain(doc.attempts.iter().map(Attempt::size)).sum();
         if held > MAX_HELD {
             return Err(format!("the findings have {held} bytes; at most {MAX_HELD} are taken"));
         }
         Ok(doc)
+    }
+
+    fn check_attempts(&self) -> Result<(), String> {
+        if self.attempts.len() > MAX_ATTEMPTS {
+            return Err(format!("the review has {} attempts; at most {MAX_ATTEMPTS} are taken", self.attempts.len()));
+        }
+        for (i, attempt) in self.attempts.iter().enumerate() {
+            attempt.check().map_err(|e| format!("attempts[{i}]: {e}"))?;
+            if self.attempts[..i].iter().any(|other| other.is(&attempt.id())) {
+                return Err(format!("attempts[{i}]: {} is there twice", attempt.id()));
+            }
+            if !attempt.is_of(self.attempts[0].suite.as_deref(), &self.attempts[0].run) {
+                return Err(format!("attempts[{i}] is of another suite than the first"));
+            }
+        }
+        self.findings.iter().enumerate().try_for_each(|(i, item)| item.check_proof(&self.attempts).map_err(|e| format!("findings[{i}]: {e}")))
     }
 
     fn check_reviewers(&self) -> Result<(), String> {

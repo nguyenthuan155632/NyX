@@ -52,7 +52,10 @@
 //!   others get their turn. After `<pane>` may come `sent=<ms>`, when the
 //!   client sent it by the system's uptime clock (see `uptime`), and
 //!   `timeout=<seconds>`, how long it waits for the reply: a command is not
-//!   carried out once its client stopped waiting for this answer.
+//!   carried out once its client stopped waiting for this answer. And
+//!   `session=<handle>`, once: the command is for the page of that session
+//!   (see `swarm`) and never for the one the pane drives, also when the
+//!   handle is good for nothing. The questions about its ticket need it too.
 //! - `nyx 1 review <pane> sent=<ms>` and a newline, then a JSON object: a
 //!   message of `nyx review`, which `nyx_review::wire` describes with its
 //!   answers. An app the pane does not belong to answers as for `web`, and
@@ -108,10 +111,18 @@ const _: () = assert!(nyx_review::limits::MAX_MESSAGE <= MAX_REQUEST);
 pub const MAX_SEGMENT_TEXT: usize = 1024;
 /// Longest `NYX_PANE` value: a pid, a colon and a pane id.
 const MAX_PANE_REF: usize = 32;
+/// Longest handle of a session: its name and its secret (see `swarm`).
+pub const MAX_SESSION: usize = 80;
 /// How long either side waits for the other to write.
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
 // So `too_late` is also true of a client that gave up by itself.
 const _: () = assert!(ANSWER_WAIT.as_millis() < IO_TIMEOUT.as_millis());
+
+/// How long a read of a request sleeps before it looks again. macOS does not always
+/// wake one up for the end of the request, when that comes just as the app takes the
+/// connection: once in some ten thousand requests with several agents at work. The end
+/// is there when it looks again. Else nobody got an answer for all of `IO_TIMEOUT`.
+const LOOKS_AGAIN: Duration = Duration::from_millis(20);
 /// How long a client waits for an app that holds the lock but is not
 /// listening yet (it is starting up).
 const STARTING_WAIT: Duration = Duration::from_secs(5);
@@ -149,6 +160,9 @@ pub struct Web {
     /// The words after `nyx web`, never empty; or `result` and a ticket,
     /// asking for the reply to an earlier command.
     pub args: Vec<String>,
+    /// The handle of the session it is for, as it was given: whether it names
+    /// one is not known here.
+    pub session: Option<String>,
     pub timing: Timing,
 }
 
@@ -335,14 +349,28 @@ pub fn encode_segment(pane: &str, key: &str, text: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The web request for `pane` (a `NYX_PANE` value) with the words `args`,
-/// sent now by a client that waits `timeout` for the reply. An error when the pane reference could not be read back, or when the
-/// words make a request longer than the app takes.
-pub fn encode_web(pane: &str, args: &[String], timing: Timing) -> Result<Vec<u8>, String> {
+/// What can stand in a request as the handle of a session.
+fn valid_session(handle: &str) -> bool {
+    let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
+    !handle.is_empty() && handle.len() <= MAX_SESSION && handle.bytes().all(plain)
+}
+
+/// The web request for `pane` (a `NYX_PANE` value) with the words `args`, for
+/// the session with the handle `session` if there is one, sent now by a client
+/// that waits `timeout` for the reply. An error when the pane reference or the
+/// handle could not be read back, or when the words make a request longer than
+/// the app takes.
+pub fn encode_web(pane: &str, session: Option<&str>, args: &[String], timing: Timing) -> Result<Vec<u8>, String> {
     if parse_pane_ref(pane).is_none() {
         return Err("bad pane".into());
     }
     let mut line = format!("{WEB_HEADER}{pane}");
+    if let Some(session) = session {
+        if !valid_session(session) {
+            return Err("that is no handle of a session: it comes from nyx web session create".into());
+        }
+        line.push_str(&format!(" session={session}"));
+    }
     if let Some(sent) = timing.sent {
         line.push_str(&format!(" sent={}", sent.as_millis()));
     }
@@ -366,8 +394,17 @@ fn decode_web(bytes: &[u8]) -> Result<Web, String> {
     let pane = fields.next().filter(|pane| pane.len() <= MAX_PANE_REF);
     let (pid, pane) = pane.and_then(parse_pane_ref).ok_or("bad pane")?;
     let mut timing = Timing::default();
+    let mut session = None;
     for field in fields {
         let (name, number) = field.split_once('=').ok_or("bad request line")?;
+        if name == "session" {
+            // Two would leave open whose page it is.
+            if session.is_some() || !valid_session(number) {
+                return Err("bad session".into());
+            }
+            session = Some(number.to_string());
+            continue;
+        }
         let number = Some(number).filter(|n| n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse().ok()).ok_or("bad time")?;
         match name {
             "sent" => timing.sent = Some(Duration::from_millis(number)),
@@ -380,7 +417,7 @@ fn decode_web(bytes: &[u8]) -> Result<Web, String> {
     if args.is_empty() {
         return Err("no web command".into());
     }
-    Ok(Web { pid, pane, args, timing })
+    Ok(Web { pid, pane, args, session, timing })
 }
 
 /// Any request.
@@ -600,12 +637,12 @@ fn read_request(stream: &mut UnixStream) -> Result<Request, String> {
         }
         // macOS refuses this (EINVAL) once the client has closed its end,
         // as `nyx segment` does at once; reads then end without waiting.
-        let _ = stream.set_read_timeout(Some(left));
+        let _ = stream.set_read_timeout(Some(left.min(LOOKS_AGAIN)));
         match stream.read(&mut buf) {
             Ok(0) => break,
             Ok(n) if bytes.len() + n > MAX_REQUEST => return Err("request too long".into()),
             Ok(n) => bytes.extend_from_slice(&buf[..n]),
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) if matches!(err.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
             Err(err) => return Err(err.to_string()),
         }
     }
@@ -734,8 +771,11 @@ fn exchange(mut stream: UnixStream, request: &[u8]) -> io::Result<String> {
 /// `tab`, `web`, `review` or `pilot` request) and return its answer. Never
 /// starts an app.
 pub fn ask(socket: &Path, request: &[u8]) -> io::Result<String> {
-    let stream = UnixStream::connect(socket)
-        .map_err(|err| io::Error::new(err.kind(), format!("NyX is not running ({err})")))?;
+    let stream = UnixStream::connect(socket).map_err(|err| {
+        // So a sandbox says, such as the one agents run commands in, also while NyX runs.
+        let why = if err.kind() == io::ErrorKind::PermissionDenied { "NyX cannot be reached from here: a sandbox may keep this command from its socket" } else { "NyX is not running" };
+        io::Error::new(err.kind(), format!("{why} ({err})"))
+    })?;
     exchange(stream, request)
 }
 
@@ -905,6 +945,42 @@ mod tests {
         let _ = raw.read_to_string(&mut reply);
         assert_eq!(reply, "error request too long\n");
         assert!(rx.try_recv().is_err());
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A request whose end comes at any moment after the app took the connection is
+    /// answered at once (see `LOOKS_AGAIN`), and one that takes its time is waited for.
+    #[test]
+    fn the_end_of_a_request_is_seen() {
+        let _no_forks = no_forks();
+        let dir = scratch("end");
+        let lock = lock(&dir).unwrap().unwrap();
+        let server = lock.serve(|_| Ok("here".into())).unwrap();
+        let ask = |pauses: [Duration; 2]| {
+            let began = Instant::now();
+            let pause = |of: Duration| {
+                let since = Instant::now();
+                while since.elapsed() < of {
+                    std::hint::spin_loop();
+                }
+            };
+            let mut stream = UnixStream::connect(socket_path(&dir)).unwrap();
+            pause(pauses[0]);
+            stream.write_all(&encode_tabs()).unwrap();
+            pause(pauses[1]);
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+            let mut reply = String::new();
+            stream.read_to_string(&mut reply).unwrap();
+            assert_eq!(reply, "ok\nhere", "after {:?}", began.elapsed());
+            began.elapsed()
+        };
+        let slowest = thread::scope(|s| {
+            let clients: Vec<_> = (0..3u64).map(|n| s.spawn(move || (0..8000u64).map(|i| ask([(i * 7 + n) % 11, (i * 13 + n) % 10].map(Duration::from_micros))).max())).collect();
+            clients.into_iter().filter_map(|c| c.join().unwrap()).max().unwrap()
+        });
+        assert!(slowest < Duration::from_secs(1), "{slowest:?}");
+        ask([Duration::from_millis(60); 2]);
         drop(server);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1152,7 +1228,7 @@ mod tests {
     #[test]
     fn web_requests_round_trip() {
         let words = |list: &[&str]| -> Vec<String> { list.iter().map(|w| w.to_string()).collect() };
-        let bytes = encode_web("123:7", &words(&["type", "e4", "a \"b\"\nc"]), Timing::default()).unwrap();
+        let bytes = encode_web("123:7", None, &words(&["type", "e4", "a \"b\"\nc"]), Timing::default()).unwrap();
         assert_eq!(bytes, b"nyx 1 web 123:7\n[\"type\",\"e4\",\"a \\\"b\\\"\\nc\"]");
         for args in [
             words(&["read"]),
@@ -1165,16 +1241,52 @@ mod tests {
             words(&["\"]", "[\"result\",\"1\"]", ",", "]"]),
             words(&["result", "18446744073709551615"]),
         ] {
-            let bytes = encode_web("123:7", &args, Timing::default()).unwrap();
-            assert_eq!(decode_request(&bytes), Ok(Request::Web(Web { pid: 123, pane: 7, args, timing: Timing::default() })));
+            let bytes = encode_web("123:7", None, &args, Timing::default()).unwrap();
+            assert_eq!(decode_request(&bytes), Ok(Request::Web(Web { pid: 123, pane: 7, args, session: None, timing: Timing::default() })));
         }
         let (sent, timeout) = (Some(Duration::from_millis(81_234)), Some(Duration::from_secs(90)));
         for timing in [Timing { sent, timeout }, Timing { sent, timeout: None }, Timing { sent: None, timeout }] {
-            let bytes = encode_web("123:7", &words(&["read"]), timing).unwrap();
-            assert_eq!(decode_request(&bytes), Ok(Request::Web(Web { pid: 123, pane: 7, args: words(&["read"]), timing })));
+            let bytes = encode_web("123:7", None, &words(&["read"]), timing).unwrap();
+            assert_eq!(decode_request(&bytes), Ok(Request::Web(Web { pid: 123, pane: 7, args: words(&["read"]), session: None, timing })));
         }
         // The others still decode as before.
         assert_eq!(decode_request(&encode_tabs()), Ok(Request::Tabs));
+    }
+
+    /// Beside the times, in any order, with every kind of request.
+    #[test]
+    fn a_web_request_carries_the_session_it_is_for() {
+        let words = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let handle = "s_log-in_2-a5a5a5a5a5a5a5a5a5a5a50f";
+        let timing = Timing { sent: Some(Duration::from_millis(5)), timeout: Some(Duration::from_secs(90)) };
+        for args in [words(&["read"]), words(&["result", "7"]), words(&["type", "e4", "session=x"])] {
+            let bytes = encode_web("123:7", Some(handle), &args, timing).unwrap();
+            assert_eq!(decode_request(&bytes), Ok(Request::Web(Web { pid: 123, pane: 7, args, session: Some(handle.into()), timing })));
+        }
+        let Ok(Request::Web(web)) = decode_request(b"nyx 1 web 1:2 timeout=9 session=s_a-1 sent=5\n[\"read\"]") else { panic!() };
+        assert_eq!((web.session.as_deref(), web.timing.timeout), (Some("s_a-1"), Some(Duration::from_secs(9))));
+        // One that names none, as from an older client.
+        let Ok(Request::Web(web)) = decode_request(b"nyx 1 web 1:2\n[\"read\"]") else { panic!() };
+        assert_eq!(web.session, None);
+        // What would not be read back, or ends the line, is not sent.
+        for bad in ["", "s a", "s_a-1\nnyx 1 tabs", "s_a-1 timeout=1", "S_A-1", "é", &"x".repeat(MAX_SESSION + 1)] {
+            assert!(encode_web("1:2", Some(bad), &words(&["read"]), Timing::default()).is_err(), "{bad:?}");
+        }
+    }
+
+    /// Each kind has a line of its own, and what one may say beside the pane is
+    /// nothing to another.
+    #[test]
+    fn a_session_is_for_web_requests_alone() {
+        let review = b"nyx 1 review 1:2 sent=5\n{\"op\":\"finish\",\"review\":\"r_1\"}";
+        let Ok(Request::Review(message)) = decode_request(review) else { panic!() };
+        assert_eq!((message.pane.pid, message.pane.pane, message.sent), (1, 2, Some(Duration::from_millis(5))));
+        assert!(matches!(decode_request(b"nyx 1 web 1:2 sent=5 session=s_a-1\n[\"read\"]"), Ok(Request::Web(Web { session: Some(_), .. }))));
+        let order = pilot::Order::parse(&["clear", "p_0123456789abcdef"]).unwrap();
+        let point = String::from_utf8(pilot::encode("1:2", &order, Duration::from_millis(5)).unwrap()).unwrap();
+        assert!(matches!(decode_request(point.as_bytes()), Ok(Request::Pilot(_))));
+        assert!(decode_request(point.replace(" sent=", " session=s_a-1 sent=").as_bytes()).is_err());
+        assert!(decode_request(b"nyx 1 review 1:2 session=s_a-1\n{\"op\":\"finish\",\"review\":\"r_1\"}").is_err());
     }
 
     #[test]
@@ -1189,7 +1301,7 @@ mod tests {
     #[test]
     fn a_command_that_waited_in_line_is_as_old_as_it_was_sent() {
         let (now, up) = (Instant::now(), uptime());
-        let web = |sent| Web { pid: 1, pane: 2, args: vec!["click".into()], timing: Timing { sent, timeout: None } };
+        let web = |sent| Web { pid: 1, pane: 2, args: vec!["click".into()], session: None, timing: Timing { sent, timeout: None } };
         let waited = |sent| now.duration_since(web(sent).timing.asked(now, up));
         assert_eq!(waited(None), Duration::ZERO);
         assert_eq!(waited(Some(up - ANSWER_WAIT)), ANSWER_WAIT);
@@ -1201,7 +1313,7 @@ mod tests {
 
     #[test]
     fn only_result_and_a_ticket_ask_for_a_reply() {
-        let web = |args: &[&str]| Web { pid: 1, pane: 2, args: args.iter().map(|a| a.to_string()).collect(), timing: Timing::default() };
+        let web = |args: &[&str]| Web { pid: 1, pane: 2, args: args.iter().map(|a| a.to_string()).collect(), session: None, timing: Timing::default() };
         assert!(web(&["result", "7"]).is_result());
         assert!(!web(&["result"]).is_result());
         assert!(!web(&["click", "e7"]).is_result());
@@ -1211,15 +1323,15 @@ mod tests {
     fn web_requests_are_bounded() {
         let long = |n: usize| vec!["type".to_string(), "e4".to_string(), "é\n".repeat(n)];
         // Several kilobytes typed into a field pass.
-        let bytes = encode_web("1:2", &long(5000), Timing::default()).unwrap();
+        let bytes = encode_web("1:2", None, &long(5000), Timing::default()).unwrap();
         assert!(bytes.len() > 15_000);
-        assert_eq!(decode_request(&bytes), Ok(Request::Web(Web { pid: 1, pane: 2, args: long(5000), timing: Timing::default() })));
-        let err = encode_web("1:2", &long(MAX_REQUEST), Timing::default()).unwrap_err();
+        assert_eq!(decode_request(&bytes), Ok(Request::Web(Web { pid: 1, pane: 2, args: long(5000), session: None, timing: Timing::default() })));
+        let err = encode_web("1:2", None, &long(MAX_REQUEST), Timing::default()).unwrap_err();
         assert!(err.contains("too long"), "{err}");
         // Up to the last byte the app takes.
-        let empty = encode_web("1:2", &[String::new()], Timing::default()).unwrap().len();
-        assert_eq!(encode_web("1:2", &["x".repeat(MAX_REQUEST - empty)], Timing::default()).unwrap().len(), MAX_REQUEST);
-        assert!(encode_web("1:2", &["x".repeat(MAX_REQUEST - empty + 1)], Timing::default()).is_err());
+        let empty = encode_web("1:2", None, &[String::new()], Timing::default()).unwrap().len();
+        assert_eq!(encode_web("1:2", None, &["x".repeat(MAX_REQUEST - empty)], Timing::default()).unwrap().len(), MAX_REQUEST);
+        assert!(encode_web("1:2", None, &["x".repeat(MAX_REQUEST - empty + 1)], Timing::default()).is_err());
     }
 
     #[test]
@@ -1241,6 +1353,13 @@ mod tests {
             b"nyx 1 web 1:2 sent=+5\n[\"read\"]",
             b"nyx 1 web 1:2 timeout=99999999999999999999999\n[\"read\"]",
             b"nyx 1 web 1:2 later=5\n[\"read\"]",
+            b"nyx 1 web 1:2 session=\n[\"read\"]",
+            b"nyx 1 web 1:2 session\n[\"read\"]",
+            b"nyx 1 web 1:2 session=s_a-1 session=s_b-2\n[\"read\"]",
+            b"nyx 1 web 1:2 session=S_A-1\n[\"read\"]",
+            b"nyx 1 web 1:2 session=s_a=1\n[\"read\"]",
+            b"nyx 1 web 1:2 session=s_\xc3\xa9-1\n[\"read\"]",
+            b"nyx 1 web 1:2 session=0123456789012345678901234567890123456789012345678901234567890123456789012345678901\n[\"read\"]",
             b"nyx 1 web \n[\"read\"]",
             b"nyx 1 web 2\n[\"read\"]",
             b"nyx 1 web -1:2\n[\"read\"]",
@@ -1252,7 +1371,7 @@ mod tests {
             assert!(decode_request(bad).is_err(), "{:?}", String::from_utf8_lossy(bad));
         }
         for pane in ["", "7", "a:b", "1:2\nnyx 1 tabs", " 1:2"] {
-            assert!(encode_web(pane, &["read".into()], Timing::default()).is_err(), "{pane:?}");
+            assert!(encode_web(pane, None, &["read".into()], Timing::default()).is_err(), "{pane:?}");
         }
     }
 

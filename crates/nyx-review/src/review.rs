@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::attempt::Attempt;
 use crate::anchor::Resolution;
 use crate::item::Item;
 use crate::limits::{self, MAX_PATH};
@@ -191,13 +192,21 @@ pub struct Review {
     pub state: State,
     /// In the order they first came.
     pub items: Vec<Arc<Item>>,
+    /// What runs of browser tests tried, of one suite, in the order it came in:
+    /// see [`Review::tried`].
+    pub attempts: Vec<Arc<Attempt>>,
 }
 
 impl Review {
     /// The review that `header` is of, with `items`.
     pub fn new(header: Header, items: Vec<Item>) -> Review {
         let Header { review: id, root, title, reviewers, comparison, snapshot, origin, state, .. } = header;
-        Review { id, root, title, comparison, snapshot, origin, reviewers, state, items: items.into_iter().map(Arc::new).collect() }
+        Review { id, root, title, comparison, snapshot, origin, reviewers, state, items: items.into_iter().map(Arc::new).collect(), attempts: Vec::new() }
+    }
+
+    /// The same with what was tried.
+    pub fn with(self, attempts: Vec<Attempt>) -> Review {
+        Review { attempts: attempts.into_iter().map(Arc::new).collect(), ..self }
     }
 
     pub fn item(&self, id: &FindingId) -> Option<&Arc<Item>> {
@@ -278,8 +287,13 @@ impl Review {
             origin: self.origin.clone(),
             state: self.state,
             findings: self.items.len(),
+            attempts: self.attempts.len(),
         }
     }
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// What a review is, without its findings.
@@ -296,4 +310,7 @@ pub struct Header {
     pub state: State,
     /// How many it has.
     pub findings: usize,
+    /// How many attempts of browser tests; not said of a review without any.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub attempts: usize,
 }

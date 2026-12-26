@@ -81,7 +81,14 @@ impl Repo {
             Some(sha) => sha,
             None => self.empty_tree()?,
         };
-        let mut diff = self.whole_diff(&[&from], limits)?;
+        self.diff_since(&from, limits)
+    }
+
+    /// The same against commit `from`: all that was done since then, committed
+    /// or not.
+    pub fn diff_since(&self, from: &str, limits: DiffLimits) -> Result<Diff> {
+        check_rev(from)?;
+        let mut diff = self.whole_diff(&[from], limits)?;
         let mut lines: usize = diff.files.iter().flat_map(|f| &f.hunks).map(|h| h.lines.len()).sum();
         let mut bytes = 0;
         let list = self.read_at_most(MAX_LIST).args(["ls-files", "--others", "--exclude-standard", "-z"]).run()?;

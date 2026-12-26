@@ -66,6 +66,17 @@ pub fn still_asking(scope: Scope) -> Prompt {
     }
 }
 
+/// The question before the run `name` is stopped, in which `going` tasks have not
+/// ended. `None` when there is nothing to lose.
+pub fn stop_run(name: &str, going: usize) -> Option<Prompt> {
+    let tasks = match going {
+        0 => return None,
+        1 => "1 task of “{}” has not ended. It is cancelled, and its page closes unless you took it over.",
+        _ => "{n} tasks of “{}” have not ended. They are cancelled, and their pages close but for one you took over.",
+    };
+    Some(Prompt { title: "Stop this run?", text: tasks.replace("{n}", &going.to_string()).replace("{}", name), button: "Stop" })
+}
+
 /// The question before moving `name` to the Trash.
 pub fn trash(name: &str) -> Prompt {
     Prompt {
@@ -185,6 +196,16 @@ mod tests {
         assert_eq!((p.title, p.text.as_str(), p.button), ("An editor is still asking.", "Quit anyway? What it has not saved is lost.", "Quit"));
         let p = still_asking(Scope::Tab);
         assert_eq!((p.text.as_str(), p.button), ("Close anyway? What it has not saved is lost.", "Close"));
+    }
+
+    #[test]
+    fn a_run_with_nothing_going_on_is_stopped_without_asking() {
+        assert_eq!(stop_run("shop", 0), None);
+        let one = stop_run("shop", 1).unwrap();
+        assert!(one.text.starts_with("1 task of “shop” has not ended."), "{}", one.text);
+        let more = stop_run("shop", 3).unwrap();
+        assert!(more.text.starts_with("3 tasks of “shop” have not ended."), "{}", more.text);
+        assert_eq!((more.title, more.button), ("Stop this run?", "Stop"));
     }
 
     #[test]

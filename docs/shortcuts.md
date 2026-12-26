@@ -46,6 +46,7 @@ on the status bar's language button, for half a second and a small tip says what
 | ⌥⌘N | A new [private](browser.md#private-tabs) web page |
 | ⌘Y / ⇧⌘B | The [history](browser.md#history) of web pages / your [bookmarks](browser.md#bookmarks), in the tab's web pane or a new one; again closes the list |
 | ⇧⌘J | The [downloads](browser.md#downloads), in the same way |
+| ⇧⌘S | The [browser workers](browser-swarm.md#the-list-of-workers) of this window's terminals: what each is at, and what you can do about it |
 | ⌘. / ⇧⌘. | Take a web page over from the agent that drives it / hand it back |
 | ⌥⌘. | Go to the web page that waits for your answer |
 | ⌘A | Select all: the focused pane's scrollback and screen |
@@ -150,6 +151,7 @@ In [Review](review.md#keys), what your agents found:
 | `a` / `t` / `v` / `x` | Acknowledged / assigned / resolved / dismissed (again: open) |
 | `y` | Verified (again: not checked) |
 | Space | Select the row, or not; the keys are then about all selected |
+| ⇧F | Ask an agent to fix it, with a draft of [Pilot](pilot.md#a-request-to-repair-findings) |
 | `c` | Copy a request to repair it |
 | `u` | Use the lines offered for those that moved |
 | `d` / `e` | Unified or split / all of its words or the diff |
@@ -234,6 +236,11 @@ While the repository has a [review](review.md) by your agents, a **Review** chip
 of the others; where there is no room for both, the last of them goes for it.
 The menu button is the last of all to go.
 
+While a program in the window has a run of [browser workers](browser-swarm.md#the-list-of-workers)
+open, a **Swarm** chip is there too, beside the buttons. It is the last of the chips to go.
+Its dots count: orange those that wait for you, mint those that run, grey those that wait
+for their turn, red those that failed. Two bars mean a queue is paused.
+
 Closing the active tab moves to the next tab of its group, or the one
 before it when it was the group's last; only a group's last tab moves you
 to another group.
@@ -301,7 +308,7 @@ Other keys go to the page. The window and tab shortcuts work as usual.
 
 In a pane running `nyx edit` ([editor](editor.md)), ⌘S ⌘Z ⌘⇧Z ⌘C ⌘X ⌘A ⌘F
 ⌘G ⌘⇧G ⌘L ⌘/ ⌘W, ⌘ and ⌥ with the arrows, ⌘⌫ ⌘⌦ and ⌥⌫ ⌥⌦ go to the editor
-instead of NyX, as do ⇧-click and ⇧-drag. ⇧⌘L stays NyX's, and ⌘V still pastes, and the other
+instead of NyX, as do ⇧-click and ⇧-drag. ⇧⌘L and ⇧⌘S stay NyX's, and ⌘V still pastes, and the other
 shortcuts above keep working.
 
 While a field over the editor has the keys (the search field, the finder,

@@ -1,0 +1,230 @@
+[
+  {
+    "version": 1,
+    "run": "run_1",
+    "run_id": "run_1.3f9ab2c4d5e6",
+    "run_began_ms": 1798293600000,
+    "task": "login",
+    "attempt": 1,
+    "worker": "w1",
+    "mode": "direct",
+    "engine": "webkit",
+    "outcome": "passed",
+    "why": null,
+    "suite": "shop-demo",
+    "seed": 47,
+    "viewport": [
+      1280,
+      760
+    ],
+    "asked_viewport": null,
+    "assertion_id": "account",
+    "build": "shop-1",
+    "served": "shop-1",
+    "elapsed_ms": 8000,
+    "steps": [
+      "Signed in as ada"
+    ],
+    "expected": "Account of ada",
+    "actual": "Account of ada",
+    "evidence": [],
+    "assertions": [
+      {
+        "id": "account",
+        "says": "The page names the account",
+        "expected": "Account of ada",
+        "actual": "Account of ada",
+        "passed": true,
+        "declared": true,
+        "viewport": [
+          1280,
+          760
+        ]
+      }
+    ],
+    "missing": [],
+    "interrupted": null,
+    "storage": "isolated",
+    "after": [],
+    "data": {
+      "user": "ada",
+      "access-code": "•••"
+    },
+    "commands": 6,
+    "asked_ms": 900,
+    "started_ms": 1000,
+    "ended_ms": 9000
+  },
+  {
+    "version": 1,
+    "run": "run_1",
+    "run_id": "run_1.3f9ab2c4d5e6",
+    "run_began_ms": 1798293600000,
+    "task": "layout",
+    "attempt": 1,
+    "worker": "w2",
+    "mode": "direct",
+    "engine": "webkit",
+    "outcome": "passed",
+    "why": null,
+    "suite": "shop-demo",
+    "seed": 47,
+    "viewport": [
+      390,
+      844
+    ],
+    "asked_viewport": [
+      390,
+      844
+    ],
+    "assertion_id": "footer",
+    "build": "shop-1",
+    "served": "shop-1",
+    "elapsed_ms": 10990,
+    "steps": [
+      "Opened the cart as margaret"
+    ],
+    "expected": "within the page",
+    "actual": "within the page",
+    "evidence": [],
+    "assertions": [
+      {
+        "id": "footer",
+        "says": "Checkout is within the page",
+        "expected": "within the page",
+        "actual": "within the page",
+        "passed": true,
+        "declared": true,
+        "viewport": [
+          390,
+          844
+        ]
+      }
+    ],
+    "missing": [],
+    "interrupted": null,
+    "storage": "isolated",
+    "after": [],
+    "data": {
+      "user": "margaret",
+      "access-code": "•••"
+    },
+    "commands": 6,
+    "asked_ms": 910,
+    "started_ms": 1010,
+    "ended_ms": 12000
+  },
+  {
+    "version": 1,
+    "run": "run_1",
+    "run_id": "run_1.3f9ab2c4d5e6",
+    "run_began_ms": 1798293600000,
+    "task": "checkout",
+    "attempt": 1,
+    "worker": "w3",
+    "mode": "direct",
+    "engine": "webkit",
+    "outcome": "failed",
+    "why": "single-order: expected order_count = 1, found order_count = 2",
+    "suite": "shop-demo",
+    "seed": 47,
+    "viewport": [
+      1280,
+      760
+    ],
+    "asked_viewport": null,
+    "assertion_id": "single-order",
+    "build": "shop-1",
+    "served": "shop-1",
+    "elapsed_ms": 12980,
+    "steps": [
+      "Signed in as grace",
+      "Clicked Place order twice before the first reply"
+    ],
+    "expected": "order_count = 1",
+    "actual": "order_count = 2",
+    "evidence": [
+      {
+        "kind": "text",
+        "text": "The shop recorded:\nPOST api/orders 200\nPOST api/orders 200"
+      },
+      {
+        "kind": "picture",
+        "file": "/tmp/nyx/swarm/1798293600-run_1/checkout-1-1.png",
+        "viewport": [
+          1280,
+          760
+        ]
+      }
+    ],
+    "assertions": [
+      {
+        "id": "single-order",
+        "says": "Two clicks make one order",
+        "expected": "order_count = 1",
+        "actual": "order_count = 2",
+        "passed": false,
+        "declared": true,
+        "viewport": [
+          1280,
+          760
+        ]
+      }
+    ],
+    "missing": [],
+    "interrupted": null,
+    "storage": "isolated",
+    "after": [],
+    "data": {
+      "user": "grace",
+      "access-code": "•••"
+    },
+    "commands": 6,
+    "asked_ms": 920,
+    "started_ms": 1020,
+    "ended_ms": 14000
+  },
+  {
+    "version": 1,
+    "run": "run_1",
+    "run_id": "run_1.3f9ab2c4d5e6",
+    "run_began_ms": 1798293600000,
+    "task": "search",
+    "attempt": 1,
+    "worker": "w4",
+    "mode": "direct",
+    "engine": "webkit",
+    "outcome": "timed-out",
+    "why": "its 5 s are over",
+    "suite": "shop-demo",
+    "seed": 47,
+    "viewport": null,
+    "asked_viewport": null,
+    "assertion_id": null,
+    "build": "shop-1",
+    "served": null,
+    "elapsed_ms": 5000,
+    "steps": [],
+    "expected": null,
+    "actual": null,
+    "evidence": [],
+    "assertions": [],
+    "missing": [
+      "found"
+    ],
+    "interrupted": {
+      "command": "open http://127.0.0.1:8123/search/",
+      "sent": "yes",
+      "what": "http://127.0.0.1:8123/search/ was loading"
+    },
+    "storage": "isolated",
+    "after": [],
+    "data": {
+      "sku": "SKU-107"
+    },
+    "commands": 1,
+    "asked_ms": 930,
+    "started_ms": 1030,
+    "ended_ms": 6030
+  }
+]

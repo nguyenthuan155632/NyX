@@ -103,6 +103,11 @@ impl World {
     /// `n` findings about the same line, "f0" and on: git is asked once.
     pub(crate) fn fill(&mut self, review: &ReviewId, n: usize) {
         self.publish(review, ("f0", 1, "Why."), serde_json::json!([{"kind": "file", "path": "src/checkout.ts", "start": 12, "end": 12}]));
+        self.copies(review, n);
+    }
+
+    /// `n` findings as "f0", that one among them.
+    pub(super) fn copies(&mut self, review: &ReviewId, n: usize) {
         let first = Arc::clone(&self.service.reviews()[0].items[0]);
         for i in 1..n {
             let finding = Finding { id: format!("f{i}"), title: format!("Finding f{i}"), ..first.finding.clone() };
@@ -527,7 +532,7 @@ fn long_words_take_the_page_when_asked() {
     let hint = |p: &Panel| p.view(1.0).footer.iter().map(|h| h.word.clone()).collect::<Vec<_>>();
     let tools = |p: &Panel| p.view(1.0).screen.tools.iter().map(|t| t.button.label.clone()).collect::<Vec<_>>();
     assert_eq!(tools(&p), ["Split", "Whole text", "Open in editor"]);
-    assert_eq!(hint(&p), ["1 of 2", "status", "copy request", "shortcuts", "back"]);
+    assert_eq!(hint(&p), ["1 of 2", "status", "fix", "copy request", "shortcuts", "back"]);
     p.key(&ch("e"), NONE);
     assert_eq!((page(&p).under, tools(&p)), (None, vec!["Show diff".to_string(), "Open in editor".into()]));
     p.key(&ch("G"), NONE);

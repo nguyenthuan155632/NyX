@@ -216,7 +216,10 @@ checked out).
 | `assigned_to`, `status_by`, `status_note` | when there is any; `status_by` is a reviewer or `person` |
 | `verification` | `unverified`, `verified` or `failed` |
 | `verification_by`, `verification_note` | when there is any |
+| `verification_attempt` | the attempt that showed it: `run`, `task` and `attempt`, when it was checked with `--build` |
 | `duplicates` | the `ref` of each finding that is shown together with it, by [this rule](review.md#several-reviewers) |
+
+The review has `attempts`, how many it has of browser tests, when there are any.
 
 Each location has its `state` too, a `reason` when it is unavailable, and `moved`,
 the place the person says it is at by now.
@@ -246,6 +249,37 @@ Says that you looked again and what came of it; the note says how. It changes
 nothing about the status: after a check that failed, say `open` too. The last
 check counts.
 
+`nyx review verify REVIEW FINDING --build BUILD [--as TOKEN]`
+
+The same for what a run of browser tests found, by the attempts the review has and nobody's
+word. It is verified when the assertion that failed was tried again on BUILD and
+holds, and failed when it does not. When the attempts say neither, it is refused with the
+reason (exit status 4) and nothing is changed: it was not tried again, or on another build,
+with another engine, seed or size, it was stopped, or the server said that it serves another
+build. [What counts](browser-swarm.md#from-a-failure-to-a-repair) has all of it.
+
+### locate
+
+`nyx review locate REVIEW FINDING PATH:LINE[-LINE] [--cause TEXT] [--as TOKEN]`
+
+Adds a place in a file to a finding of yours that has none, or not that one, and says why
+you think so. The cause goes to its suggestion after "Suspected cause, which nobody has
+proved". Lines that are not there are refused, and so are any when another commit is
+checked out than the one a review of the working tree began at (exit status 2). It prints
+`updated ID` or `unchanged ID`. A check that was there goes, as with any
+change of a finding.
+
+### changes
+
+`nyx review changes REVIEW FINDING [--as TOKEN] [--json]`
+
+Prints what was changed in the repository since the review began, committed or not: a line
+that says since when, then one for each change, split by tabs. The first column is
+`lines` (in or beside those of the finding), `file` (elsewhere in one of its files) or
+`elsewhere`. When it cannot tell what belongs to the finding, as when that has no
+place in the code, a line that begins with `unsure` says why. It never says that a change
+is the repair.
+
 ### request
 
 `nyx review request REVIEW [FINDING...] [--as TOKEN]`
@@ -256,6 +290,10 @@ are neither resolved nor dismissed, and those whose check failed after they were
 resolved; when there are none, it prints nothing and a
 warning. It has at most 32 KB, and says what it left out, with the command that
 prints that. `--as` only says whose a FINDING without a name is.
+
+Printing it asks nobody for anything. A repair begins when the person asks for it:
+in your prompt, or with this text, which they can [send from the
+panel](review.md#asking-an-agent).
 
 ### finish, dismiss
 
@@ -276,6 +314,26 @@ new one that is yours, and prints its id. It has at most 16 MB. All findings kee
 their reviewer, status and check. The contributors have no token there: the
 parent says what is to be said of their findings. All of the file is checked before
 any of it is sent, and when NyX refuses a part of it, nothing is kept.
+
+`nyx review import --from swarm [--to REVIEW] [--title TEXT] FILE|-` takes the results of
+a run of browser tests, as `nyx web swarm results RUN --json` prints them, at most 8 MB. It
+prints the id of the review they are in, and on standard error how many attempts and
+findings were new. That is REVIEW, or your open review of this repository that has the same suite, or
+else a new one of the working tree. Each assertion that failed is a finding
+`TASK.ASSERTION`, and there is one of it however often it fails or is imported. Its
+`severity` is `medium`, since a run does not know better: send the finding again to change
+that. An attempt that is there already is `unchanged`; the same attempt with another
+content is refused. `--json FILE|-` is taken for `FILE|-` too.
+
+### report
+
+`nyx review report REVIEW [--baseline FILE] [--json]`
+
+Prints what came of the browser tests in a review: scenarios and attempts, assertions,
+findings, how long it took, and what is still to be looked at. `--json` has the same with
+every attempt, its build and what the server said it serves. FILE has the results of a run
+of the same scenarios one after the other; with it, the report says how much sooner this run
+was, or why the two do not compare.
 
 ## A finding
 
@@ -331,7 +389,7 @@ and start with `nyx review:`.
 | 1 | Git or a file could not be read or written, or `gh` could not say what a pull request is |
 | 2 | the command or the JSON is not valid. Nothing was sent; the message says what to mend |
 | 3 | not in a pane of a running NyX, or it did not answer in time. Then it does not act on the message later either, so the command can be run again |
-| 4 | NyX refused, and nothing changed: no such review or finding, a pane that is gone, a review of another pane, a finished one, a token it does not know, a finding of somebody else, a status that is the person's, a sequence out of order, a name that is taken, or too much: findings, their bytes or contributors |
+| 4 | NyX refused, and nothing changed: no such review or finding, a pane that is gone, a review of another pane, a finished one, a token it does not know, a finding of somebody else, a status that is the person's, a sequence out of order, a name that is taken, too much (findings, their bytes, attempts or contributors), or attempts that do not say whether a finding is gone |
 
 ## Between the command and NyX
 
@@ -356,6 +414,10 @@ what it asks:
 | `import` | `review`, `item` | the same |
 | `status` | `review`, `as`, `finding`, `status`, `to`, `note` | `finding`, `status`, `verification` |
 | `verify` | `review`, `as`, `finding`, `passed`, `note` | the same |
+| `kept` | `root`, `suite`, `run` | `review`: which open one of this pane has that suite or run, or `null` |
+| `attempt` | `review`, `attempt` | `result`, and `undone`: the findings that it opened again |
+| `attempts` | `review`, `from` | `attempts`, `next`: a page of them |
+| `prove` | `review`, `as`, `finding`, `build` | as `verify` |
 | `read` | `review`, `as`, `from` | `review`, `you`, `findings`, `next`: a page of findings, and where the next one starts; `you` is which of the reviewers asked |
 | `finish` | `review` | `findings`: how many |
 | `dismiss` | `review` | `review` |

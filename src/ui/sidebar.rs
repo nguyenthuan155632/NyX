@@ -461,6 +461,7 @@ mod tests {
             history: None,
             glass: None,
             find: None,
+            workers: None,
             watermark: true,
             sidebar: sb,
             git: None,
@@ -473,6 +474,7 @@ mod tests {
             popup: None,
             tip: None,
             pilot: None,
+            found: None,
         }
     }
 
@@ -980,9 +982,10 @@ mod tests {
                             tabs[n - 1].edit = Some(TabEdit { text: "x".repeat(60), caret: 60, selected: false, preedit: None });
                         }
                         let st = UiState {
+                            workers: None,
                             width: w as f32 * scale, height: 600.0 * scale, scale, window_focused: true, tabs: &tabs, status: &status,
                             panes: &[], finder: None, history: None, glass: None, find: None, watermark: true, sidebar: None, git: None, hover: Hit::None,
-                            tab_scroll: 0, reveal_active: true, recent: Default::default(), web: Some(false), review: None, popup: None, tip: None, pilot: None,
+                            tab_scroll: 0, reveal_active: true, recent: Default::default(), web: Some(false), review: None, popup: None, tip: None, pilot: None, found: None,
                         };
                         let l = build(&st, &mut Fake);
                         let bar: Vec<&(Rect, Hit)> = l.hits.iter().filter(|(r, h)| *h != Hit::TitleBar && r.y + r.h <= 38.0 * scale + 0.5 && !matches!(h, Hit::Tab(_) | Hit::TabClose(_))).collect();

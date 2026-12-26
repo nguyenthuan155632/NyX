@@ -112,6 +112,7 @@ fn state<'a>(w: f32, scale: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) ->
         history: None,
         glass: None,
         find: None,
+        workers: None,
         watermark: true,
         sidebar: None,
         git: None,
@@ -124,6 +125,7 @@ fn state<'a>(w: f32, scale: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) ->
         popup: None,
         tip: None,
         pilot: None,
+        found: None,
     }
 }
 
@@ -607,6 +609,7 @@ fn a_badge_outlasts_the_title() {
         for (badge, text) in [
             (Badge::Driving("claude".into()), "claude"),
             (Badge::NeedsYou, "Needs you"),
+            (Badge::Failed, "Failed"),
             (Badge::You, "You"),
             (Badge::Private, "Private"),
         ] {

@@ -24,7 +24,12 @@ pub(super) fn printable(text: &str) -> String {
 }
 
 pub(super) fn needs_permission(prompt: &Prompt) -> String {
-    let what = match &prompt.ask {
+    format!("needs-permission p{}  {}", prompt.id, wanted(&prompt.ask))
+}
+
+/// What the person is asked to allow.
+pub fn wanted(ask: &Ask) -> String {
+    match ask {
         Ask::Site { url, .. } => format!("open {}", host(url).unwrap_or_default()),
         Ask::Submit { .. } => "submit form".into(),
         Ask::Password { key: Some(key), .. } => format!("press {} in a password field", key.name()),
@@ -32,8 +37,7 @@ pub(super) fn needs_permission(prompt: &Prompt) -> String {
         Ask::Download { name, host, .. } => format!("download {} from {}", quoted(&tidy(name)), tidy(host)),
         Ask::Files { files, host, .. } => gives(files, host),
         Ask::Permission { what, .. } => (*what).to_string(),
-    };
-    format!("needs-permission p{}  {what}", prompt.id)
+    }
 }
 
 /// Whether `reply` says that its step did not happen, so that it can be asked for

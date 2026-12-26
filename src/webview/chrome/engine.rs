@@ -22,6 +22,7 @@ use nyx_sight::{Browser, Error, LaunchOptions, Page, Viewport, find_browser};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::context::Context;
 use super::tab::Msg;
 
 /// How long Chrome runs on after its last pane closed: opening the next one
@@ -54,7 +55,8 @@ const BLINK: &str = "--disable-blink-features=WebBluetooth,WebUSB,WebHID,Serial,
 /// Should a page ever get at a camera or a microphone, it is one Chrome makes
 /// up, not one of this Mac.
 const NO_DEVICES: &str = "--use-fake-device-for-media-stream";
-/// The names CDP has for what pages ask to use. Each is denied, for all sites.
+/// The names CDP has for what pages ask to use. Each is denied, for all sites, in
+/// the profile and in each context (see `denies`).
 const PERMISSIONS: [&str; 17] = [
     "camera",
     "microphone",
@@ -83,6 +85,13 @@ pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// told.
 pub const NOT_INSTALLED: &str = "Chrome is not installed: install Google Chrome, or use a WebKit page (nyx web open --webkit URL)";
 pub const IN_USE: &str = "another NyX uses the Chrome profile: close its Chrome pages, or use a WebKit page (nyx web open --webkit URL)";
+/// What both end with.
+const ELSEWHERE: &str = ", or use a WebKit page (nyx web open --webkit URL)";
+
+/// `why` as a session is told: a page elsewhere is not what it asked for.
+pub fn without_elsewhere(why: String) -> String {
+    why.strip_suffix(ELSEWHERE).map(String::from).unwrap_or(why)
+}
 
 const QUITTING: &str = "NyX is quitting";
 
@@ -150,6 +159,8 @@ pub struct Running {
     pub downloads: PathBuf,
     /// Those under way, by Chrome's name for them and for their file.
     under_way: UnderWay,
+    /// The contexts there are beside the profile.
+    contexts: Mutex<HashSet<String>>,
     _held: Held,
 }
 
@@ -276,13 +287,17 @@ impl Running {
     /// that.
     fn ends(&self, by: Instant) {
         let connection = self.connection();
-        let _ = connection.send(None, "Browser.setDownloadBehavior", json!({"behavior": "deny"}));
+        let contexts: Vec<Option<String>> = std::iter::once(None).chain(lock(&self.contexts).iter().cloned().map(Some)).collect();
+        for context in &contexts {
+            let _ = connection.send(None, "Browser.setDownloadBehavior", within(context.as_deref(), json!({"behavior": "deny"})));
+        }
         let mut broken = HashSet::new();
         let mut asked = false;
         while !connection.is_closed() && Instant::now() < by {
             let new: Vec<String> = lock(&self.under_way).difference(&broken).cloned().collect();
-            for guid in &new {
-                let _ = connection.send(None, "Browser.cancelDownload", json!({"guid": guid}));
+            // Whose each is was not told: the others have none of that name.
+            for (guid, context) in new.iter().flat_map(|guid| contexts.iter().map(move |c| (guid, c))) {
+                self.cancels(guid, context.as_deref());
             }
             // It writes what it still has to when asked to close.
             if !asked || !new.is_empty() {
@@ -346,19 +361,14 @@ impl Running {
             let Some(guid) = p["guid"].as_str().filter(|g| !g.is_empty() && g.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) else { return };
             if matches!(p["state"].as_str(), None | Some("inProgress")) { lock(&known).insert(guid.into()) } else { lock(&known).remove(guid) };
         });
-        for name in PERMISSIONS {
-            // A Chrome that does not know one has no such thing to deny.
-            let _ = connection.call(None, "Browser.setPermission", json!({"permission": {"name": name}, "setting": "denied"}), SETUP);
-        }
-        let kept = json!({"behavior": "allowAndName", "downloadPath": downloads, "eventsEnabled": true});
-        connection.call(None, "Browser.setDownloadBehavior", kept, SETUP).map_err(failed)?;
+        denies(&connection, &downloads, None).map_err(failed)?;
         connection.call(None, "Target.setDiscoverTargets", json!({"discover": true}), SETUP).map_err(failed)?;
         // A window a page opens stands still until it is known whose it is.
         let attach = json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true});
         connection.call(None, "Target.setAutoAttach", attach, SETUP).map_err(failed)?;
         // Waited for: from the start on nothing is handed to another program.
         let _ = own.call("Page.navigate", json!({"url": NOWHERE}));
-        Ok(Running { browser, _events: [events, loads], windows, own, downloads, under_way, _held: held })
+        Ok(Running { browser, _events: [events, loads], windows, own, downloads, under_way, contexts: Mutex::default(), _held: held })
     }
 
     pub fn connection(&self) -> &nyx_sight::cdp::Connection {
@@ -386,15 +396,40 @@ impl Running {
         let _ = self.own.send("Page.navigate", json!({"url": NOWHERE}));
     }
 
-    /// A page for a pane, whose windows are told to `tab`.
-    fn page(&self, viewport: Viewport, tab: Sender<Msg>) -> nyx_sight::Result<Page> {
+    /// Breaks off the download that Chrome calls `guid`, of a page in `context`.
+    pub fn cancels(&self, guid: &str, context: Option<&str>) {
+        let _ = self.connection().send(None, "Browser.cancelDownload", within(context, json!({"guid": guid})));
+    }
+
+    /// One more part of Chrome with cookies and logins of its own, in memory
+    /// only, held to what the profile is held to.
+    fn context(&self) -> nyx_sight::Result<String> {
+        let made = self.connection().call(None, "Target.createBrowserContext", json!({}), SETUP)?;
+        let id = made["browserContextId"].as_str().ok_or_else(|| Error::Bad("no browserContextId".into()))?.to_string();
+        if let Err(e) = denies(self.connection(), &self.downloads, Some(&id)) {
+            self.drops_context(&id);
+            return Err(e);
+        }
+        lock(&self.contexts).insert(id.clone());
+        Ok(id)
+    }
+
+    /// Everything in it goes, and the pages that are still open there.
+    pub fn drops_context(&self, id: &str) {
+        lock(&self.contexts).remove(id);
+        let _ = self.connection().send(None, "Target.disposeBrowserContext", json!({"browserContextId": id}));
+    }
+
+    /// A page for a pane, in `context` or the profile, whose windows are told to
+    /// `tab`.
+    fn page(&self, viewport: Viewport, context: Option<&str>, tab: Sender<Msg>) -> nyx_sight::Result<Page> {
         lock(&self.windows.0).making += 1;
         let ends = |page: Option<(&str, Sender<Msg>)>| {
             let steps = lock(&self.windows.0).made(page);
             steps.into_iter().for_each(|step| does(self.connection(), step));
         };
         let mut made = None;
-        let page = self.browser.new_page_with(viewport, |target| {
+        let page = self.browser.new_page_with(viewport, context, |target| {
             made = Some(target.to_string());
             ends(Some((target, tab)));
         });
@@ -411,10 +446,34 @@ impl Running {
     }
 }
 
+/// `params` of a call that is about `context`, or about the profile.
+fn within(context: Option<&str>, mut params: Value) -> Value {
+    if let Some(context) = context {
+        params["browserContextId"] = context.into();
+    }
+    params
+}
+
+/// Denies the pages of `context` what they may ask to use, and has Chrome keep
+/// what they download in `downloads`. Chrome does this for one context at a
+/// time: what the profile is told holds in no other. What it is started with
+/// (`BLINK` and the like) holds in all.
+fn denies(connection: &nyx_sight::cdp::Connection, downloads: &Path, context: Option<&str>) -> nyx_sight::Result<()> {
+    for name in PERMISSIONS {
+        // A Chrome that does not know one has no such thing to deny.
+        connection.send(None, "Browser.setPermission", within(context, json!({"permission": {"name": name}, "setting": "denied"})))?;
+    }
+    // Waited for, and so are those: they are done in turn.
+    let kept = json!({"behavior": "allowAndName", "downloadPath": downloads, "eventsEnabled": true});
+    connection.call(None, "Browser.setDownloadBehavior", within(context, kept), SETUP).map(drop)
+}
+
 /// A page of the shared Chrome. Chrome runs for as long as there is one.
 pub struct Opened {
     pub page: Page,
     pub running: Arc<Running>,
+    /// Chrome's name for the context it is in, if that is not the profile.
+    pub context: Option<String>,
     engine: Engine,
 }
 
@@ -430,6 +489,7 @@ impl Drop for Opened {
 #[derive(Default)]
 struct State {
     running: Option<Arc<Running>>,
+    /// And contexts: what is in one is not to go while somebody holds it.
     pages: usize,
     /// Counts the pages opened so far: tells whether one came meanwhile.
     opened: u64,
@@ -457,6 +517,8 @@ pub struct Engine {
     over: Arc<AtomicBool>,
     /// How many of ours end just now. They still have the profile.
     ending: Arc<AtomicUsize>,
+    /// Why Chrome made no context the last time, if it is why.
+    no_contexts: Arc<Mutex<Option<String>>>,
     made: Instant,
     /// Started in the place of the Chrome that is installed.
     #[cfg(test)]
@@ -470,15 +532,35 @@ impl Engine {
             state: Arc::default(),
             over: Arc::default(),
             ending: Arc::default(),
+            no_contexts: Arc::default(),
             made: Instant::now(),
             #[cfg(test)]
             program: None,
         }
     }
 
-    /// Opens an empty page, whose windows are told to `tab`. Starts Chrome if
-    /// it does not run, which takes a second or so.
-    pub fn open(&self, viewport: Viewport, tab: Sender<Msg>) -> Result<Opened, String> {
+    /// Opens an empty page in `context`, or in the profile when there is none,
+    /// whose windows are told to `tab`. Starts Chrome if it does not run, which
+    /// takes a second or so.
+    pub fn open(&self, viewport: Viewport, context: Option<&Context>, tab: Sender<Msg>) -> Result<Opened, String> {
+        let running = self.enters().map_err(|why| if context.is_some() { without_elsewhere(why) } else { why })?;
+        // Never in the profile when it was to be apart from that.
+        let made = context.map(|context| context.id(&running, self)).transpose();
+        let opened = made.and_then(|context| {
+            let page = running.page(viewport, context.as_deref(), tab).map_err(|e| format!("Chrome opened no page: {e}"))?;
+            Ok((page, context))
+        });
+        match opened {
+            Ok((page, context)) => Ok(Opened { page, running, context, engine: self.clone() }),
+            Err(why) => {
+                self.left();
+                Err(why)
+            }
+        }
+    }
+
+    /// The Chrome that runs, started if need be, for one more page.
+    fn enters(&self) -> Result<Arc<Running>, String> {
         let mut state = self.unless_ending();
         if self.over.load(Ordering::SeqCst) {
             return Err(QUITTING.into());
@@ -500,14 +582,26 @@ impl Engine {
         };
         state.pages += 1;
         state.opened += 1;
-        drop(state);
-        match running.page(viewport, tab) {
-            Ok(page) => Ok(Opened { page, running, engine: self.clone() }),
-            Err(e) => {
-                self.left();
-                Err(format!("Chrome opened no page: {e}"))
-            }
-        }
+        Ok(running)
+    }
+
+    /// A context in `running`, which counts as a page of it until `left`.
+    pub(super) fn makes_context(&self, running: &Running) -> Result<String, String> {
+        let made = running.context();
+        // Not when Chrome went meanwhile: that says nothing of the next one.
+        *lock(&self.no_contexts) = match &made {
+            Err(e @ (Error::Protocol { .. } | Error::Bad(_))) => Some(format!("this Chrome keeps no page apart from the others: {e}")),
+            _ => None,
+        };
+        let id = made.map_err(|e| format!("Chrome keeps no page apart from the others: {e}"))?;
+        lock(&self.state).pages += 1;
+        Ok(id)
+    }
+
+    /// Whether pages can be kept apart, or why not. It is taken for so until
+    /// Chrome says otherwise.
+    pub fn keeps_apart(&self) -> Result<(), String> {
+        lock(&self.no_contexts).clone().map_or(Ok(()), Err)
     }
 
     /// Closes a page nobody is there for.
@@ -545,8 +639,9 @@ impl Engine {
         None
     }
 
-    /// A page is gone: with the last one Chrome goes too, after a while.
-    fn left(&self) {
+    /// A page or a context is gone: with the last one Chrome goes too, after a
+    /// while.
+    pub(super) fn left(&self) {
         let mut state = lock(&self.state);
         state.pages = state.pages.saturating_sub(1);
         if state.pages > 0 || state.running.is_none() {
@@ -696,6 +791,13 @@ mod tests {
         assert!(Held::take(&link).is_err());
     }
 
+    #[test]
+    fn a_session_is_sent_to_no_page_elsewhere() {
+        assert_eq!(without_elsewhere(NOT_INSTALLED.into()), "Chrome is not installed: install Google Chrome");
+        assert_eq!(without_elsewhere(IN_USE.into()), "another NyX uses the Chrome profile: close its Chrome pages");
+        assert_eq!(without_elsewhere(QUITTING.into()), QUITTING);
+    }
+
     fn page(target: &str, openers: &[&str]) -> New {
         New { session: format!("session of {target}"), target: target.into(), page: true, openers: openers.iter().map(|o| o.to_string()).collect() }
     }
@@ -759,7 +861,7 @@ mod tests {
         assert!(since.elapsed() < QUITS + Duration::from_secs(1));
         drop(starts);
         let (tx, _rx) = mpsc::channel();
-        assert_eq!(engine.open(Viewport::default(), tx).err().as_deref(), Some(QUITTING));
+        assert_eq!(engine.open(Viewport::default(), None, tx).err().as_deref(), Some(QUITTING));
     }
 
     #[test]
@@ -771,7 +873,7 @@ mod tests {
         let engine = Engine::new(folder.0.join("chrome"));
         let _other = Held::take(&engine.dir).unwrap();
         let opens = engine.clone();
-        let opens = std::thread::spawn(move || opens.open(Viewport::default(), mpsc::channel().0).err());
+        let opens = std::thread::spawn(move || opens.open(Viewport::default(), None, mpsc::channel().0).err());
         std::thread::sleep(Duration::from_millis(300));
         let since = Instant::now();
         engine.quit();

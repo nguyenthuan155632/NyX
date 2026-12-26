@@ -11,6 +11,8 @@ use crate::webview::pointshown;
 use crate::webview::pilotshown;
 use crate::webview::testsite::{self, Drives, Folder, Request, Server, html};
 
+#[path = "tests_apart.rs"]
+mod apart;
 #[path = "tests_more.rs"]
 mod more;
 #[path = "tests_pilot.rs"]
@@ -153,10 +155,22 @@ impl Rig {
         Rig::with(folder, engine)
     }
 
+    /// The same, with a page that is apart from the profile.
+    fn alone() -> Rig {
+        let folder = Folder::new();
+        let engine = Engine::new(folder.0.join("chrome"));
+        Rig::within(folder, engine, Some(Arc::default()))
+    }
+
     fn with(folder: Folder, engine: Engine) -> Rig {
+        Rig::within(folder, engine, None)
+    }
+
+    /// One whose page is in `context`.
+    fn within(folder: Folder, engine: Engine, context: Option<Arc<Context>>) -> Rig {
         let (tx, told) = mpsc::channel();
         let tx = Mutex::new(tx);
-        let tab = start(engine.clone(), 1, move |t| drop(lock(&tx).send(t))).unwrap();
+        let tab = start(engine.clone(), context, 1, move |t| drop(lock(&tx).send(t))).unwrap();
         tab.tx.send(Msg::Size { width: 1000.0, height: 700.0 }).unwrap();
         let page = Page::new(Profile::Agent, Some("claude".into()), &Shared::default()).on(Kind::Chrome);
         Rig { page, tab, told, ticket: 0, replies: HashMap::new(), folder, engine, guest: false, shapes: vec![], lists: vec![], copied: vec![], carets: vec![], dialogs: vec![], own: None, pilot: vec![], view: None }
@@ -354,6 +368,12 @@ impl Rig {
     }
 }
 
+/// Runs `test` on a page of the profile and on one that is apart from it: what
+/// Chrome is told once does not hold in both.
+fn in_both(test: fn(Rig)) {
+    [Rig::new, Rig::alone].into_iter().for_each(|rig| test(rig()));
+}
+
 fn starts(text: &str, with: &str) {
     assert!(text.starts_with(with), "{with:?} in {text}");
 }
@@ -388,8 +408,11 @@ fn an_agent_reads_and_goes_through_the_history_as_in_webkit() {
 #[test]
 #[ignore = "needs a browser"]
 fn a_page_leads_nowhere_but_to_the_web() {
+    in_both(leads_nowhere_else);
+}
+
+fn leads_nowhere_else(mut rig: Rig) {
     let server = Server::start(site);
-    let mut rig = Rig::new();
     for name in ["to a file", "file", "app", "script file", "script chrome", "script app"] {
         rig.web(&["open", &server.url("/links")]);
         let mut said = rig.click(name);
@@ -414,8 +437,11 @@ fn a_page_leads_nowhere_but_to_the_web() {
 #[test]
 #[ignore = "needs a browser"]
 fn a_window_opens_in_the_same_pane() {
+    in_both(opens_windows_in_place);
+}
+
+fn opens_windows_in_place(mut rig: Rig) {
     let server = Server::start(site);
-    let mut rig = Rig::new();
     for name in ["new window", "window with opener", "script window"] {
         rig.web(&["open", &server.url("/links")]);
         starts(&rig.click(name), "ok");
@@ -472,8 +498,8 @@ fn quitting_leaves_no_chrome_behind() {
         }
     });
     // Right after the click, in the middle, and with a Chrome that hangs.
-    for (rests, hangs) in [(0, false), (700, false), (0, true)] {
-        let mut rig = Rig::new();
+    for (rests, hangs, apart) in [(0, false, false), (700, false, false), (0, true, false), (0, false, true), (700, false, true)] {
+        let mut rig = if apart { Rig::alone() } else { Rig::new() };
         rig.web(&["open", &server.url("/")]);
         rig.click("Done");
         starts(&rig.web(&["wait", "p1"]), "ok  saved ");
@@ -488,9 +514,11 @@ fn quitting_leaves_no_chrome_behind() {
         let began = Instant::now();
         rig.engine.quit();
         let took = began.elapsed();
-        println!("quit after {rests} ms, hangs: {hangs}: {took:?}");
+        println!("quit after {rests} ms, hangs: {hangs}, apart: {apart}: {took:?}");
         assert!(!runs(pid) && took < Duration::from_millis(3200), "{took:?}");
-        assert!(took < Duration::from_millis(1500) || hangs, "{took:?}");
+        // Once there was a context Chrome takes near two seconds to go, whatever is
+        // done to that before.
+        assert!(took < Duration::from_millis(if apart { 2600 } else { 1500 }) || hangs, "{took:?}");
         let left: Vec<_> = std::fs::read_dir(rig.folder.0.join("chrome/downloads")).unwrap().flatten().map(|f| f.path()).collect();
         assert!(left.is_empty(), "{left:?}");
         assert_eq!(std::fs::read_dir(&rig.folder.0).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("saved-")).count(), 1);
@@ -520,7 +548,7 @@ fn a_login_outlives_chrome_and_goes_with_the_profile() {
     // Another NyX is told, and does no harm.
     let other = Engine::new(dir.clone());
     let (tx, _rx) = mpsc::channel();
-    let why = other.open(Viewport::default(), tx).err().unwrap();
+    let why = other.open(Viewport::default(), None, tx).err().unwrap();
     assert_eq!(why, super::super::engine::IN_USE);
     let before = rig.engine.pid();
     rig.engine.stop();
@@ -556,8 +584,11 @@ fn a_crash_is_told_and_the_page_loads_again() {
 #[test]
 #[ignore = "needs a browser"]
 fn files_go_and_come_only_with_a_command() {
+    in_both(files_need_a_command);
+}
+
+fn files_need_a_command(mut rig: Rig) {
     let server = Server::start(site);
-    let mut rig = Rig::new();
     let file = rig.folder.0.join("note.txt");
     std::fs::write(&file, "hello").unwrap();
     rig.web(&["open", &server.url("/files")]);
@@ -631,8 +662,11 @@ fn dialogs_do_not_hold_an_agent_up_and_wait_for_the_person() {
 #[test]
 #[ignore = "needs a browser"]
 fn a_page_gets_nothing_of_this_mac() {
+    in_both(gets_nothing_of_this_mac);
+}
+
+fn gets_nothing_of_this_mac(mut rig: Rig) {
     let server = Server::start(site);
-    let mut rig = Rig::new();
     rig.web(&["open", &server.url("/asks")]);
     rig.web(&["wait", "--text", "microphone"]);
     let text = rig.web(&["read"]);
@@ -1049,6 +1083,19 @@ fn what_is_there_is_never_written_over() {
     put(&from, &to).unwrap();
     assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
     assert!(!from.exists());
+}
+
+/// Chrome gives a key that has the code of a Mac's keyboard to its own menu when the page
+/// makes nothing of it.
+#[test]
+fn no_key_reaches_chromes_own_menu() {
+    for key in [keys::typed("e".into(), "KeyE", 69), keys::named("Escape").unwrap(), keys::line()] {
+        for down in [true, false] {
+            let params = key_params(&key, down);
+            assert_eq!(params.get("nativeVirtualKeyCode"), None, "{params}");
+            assert_eq!(params["windowsVirtualKeyCode"], key.number);
+        }
+    }
 }
 
 #[test]

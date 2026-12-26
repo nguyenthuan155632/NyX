@@ -15,11 +15,13 @@ use crate::webbatch;
 use crate::webflow::Store;
 use crate::webflowrun;
 
-/// A request: its method, path with the query, cookies and body.
+/// A request: its method, path with the query, cookies, the name and password
+/// the browser signs in to the server with, and body.
 pub struct Request {
     pub method: String,
     pub path: String,
     pub cookie: String,
+    pub pass: String,
     pub body: String,
 }
 
@@ -64,7 +66,7 @@ fn serve(stream: TcpStream, answers: Answers, port: u16, seen: &Mutex<Vec<(Strin
     }
     let mut words = line.split(' ').map(str::to_string);
     let (method, path) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
-    let (mut cookie, mut length) = (String::new(), 0);
+    let (mut cookie, mut pass, mut length) = (String::new(), String::new(), 0);
     loop {
         let mut line = String::new();
         if from.read_line(&mut line).unwrap_or(0) < 3 {
@@ -73,6 +75,7 @@ fn serve(stream: TcpStream, answers: Answers, port: u16, seen: &Mutex<Vec<(Strin
         let (name, value) = line.split_once(':').unwrap_or_default();
         match name.to_ascii_lowercase().as_str() {
             "cookie" => cookie = value.trim().to_string(),
+            "authorization" => pass = value.trim().to_string(),
             "content-length" => length = value.trim().parse().unwrap_or(0),
             _ => {}
         }
@@ -80,7 +83,7 @@ fn serve(stream: TcpStream, answers: Answers, port: u16, seen: &Mutex<Vec<(Strin
     let mut body = vec![0; length];
     let _ = from.read_exact(&mut body);
     seen.lock().unwrap().push((method.clone(), path.clone()));
-    let request = Request { method, path, cookie, body: String::from_utf8_lossy(&body).into_owned() };
+    let request = Request { method, path, cookie, pass, body: String::from_utf8_lossy(&body).into_owned() };
     let (head, body) = answers(&request, port);
     let head = if head.is_empty() { "200 OK\r\nContent-Type: text/html; charset=utf-8".into() } else { head };
     let mut to = stream;

@@ -17,6 +17,7 @@ mod statusbar;
 mod tabbar;
 mod titlebar;
 mod voicebar;
+mod workers;
 pub mod webextras;
 pub mod webpane;
 #[cfg(test)]
@@ -28,6 +29,7 @@ pub use git::GitView;
 pub use menu::{MenuView, TipView, area as menu_area, popup_at, popup_width};
 pub use sidebar::{FieldView, SidebarRow, SidebarView, Tint, panes_rect, sidebar_row_height, sidebar_rows};
 pub use overlays::*;
+pub use workers::{WorkersList, WorkersView};
 use palette::*;
 use statusbar::*;
 use titlebar::*;
@@ -62,6 +64,8 @@ pub enum Badge {
     Driving(String),
     /// The program waits for the person's answer.
     NeedsYou,
+    /// A task of the run whose pages are in the tab failed.
+    Failed,
     /// The person took over from the program.
     You,
     /// The page is in a private tab.
@@ -243,6 +247,9 @@ pub struct UiState<'a> {
     pub history: Option<&'a HistoryView>,
     pub glass: Option<&'a GlassView>,
     pub find: Option<&'a FindView>,
+    /// The browser workers of the window's runs, while it has any or their list
+    /// is open.
+    pub workers: Option<&'a WorkersView<'a>>,
     /// Show the NyX mark behind the panes.
     pub watermark: bool,
     /// The file tree on the left, when shown; the panes are beside it.
@@ -274,6 +281,17 @@ pub struct UiState<'a> {
     pub tip: Option<&'a TipView>,
     /// Pilot, while it is open: its strip is drawn in place of the status bar.
     pub pilot: Option<&'a pilotbar::PilotView>,
+    /// The place of a finding that has a mark, with Pilot open or closed.
+    pub found: Option<&'a pilotbar::Found>,
+}
+
+impl UiState<'_> {
+    /// Whether a list or the glass controls lie over the panes: the finder, the
+    /// history or the browser workers.
+    pub(crate) fn palette(&self) -> bool {
+        let workers = self.workers.is_some_and(|w| w.list.is_some());
+        self.finder.is_some() || self.history.is_some() || workers || self.glass.is_some()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -316,6 +334,14 @@ pub enum Hit {
     HistoryItem(usize),
     /// Anywhere on the history palette that is not a command.
     History,
+    /// The chip with the counts of the browser workers: opens their list.
+    SwarmButton,
+    /// A row of that list.
+    SwarmRow(crate::swarmlist::Lit),
+    /// A button of it, for what it says.
+    SwarmDo(crate::swarmlist::Deed),
+    /// Anywhere else on that list.
+    Swarm,
     FillSlider,
     BlurSlider,
     /// Anywhere on the glass popover that is not a slider.
@@ -367,6 +393,9 @@ pub enum Hit {
     PilotAround(crate::pilot::Slot),
     /// Takes a target out.
     PilotRemove(crate::pilot::Slot),
+    /// The request to repair findings, and taking it out.
+    PilotRequest,
+    PilotDropRequest,
     /// Delivers the draft, or ends a change of what is shared.
     PilotButton(pilotbar::Button),
     /// A row of the text that is changed, by the byte it ends at: the caret
@@ -463,6 +492,8 @@ pub struct Layout {
     /// The caret of a tab being renamed or of the sidebar's field, for
     /// the input method's window.
     pub caret: Option<Rect>,
+    /// How high the rows of the list of workers may be together, in points.
+    pub workers_room: f32,
     /// The rows of Pilot's review, and how many of them show, while it does.
     pub pilot_rows: Option<pilotbar::Rows>,
     /// What Pilot draws over the page of a pane, by the pane.
@@ -626,11 +657,9 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     let git_over = state.git.filter(|g| g.mode != git::Mode::Docked).map(|g| git::rect(state, g));
     let clear = |r: Rect| covered.is_none_or(|m| !overlaps(&m, &r)) && git_over.is_none_or(|g| !overlaps(&g, &r));
     pane_chrome(&mut ui, state, &clear);
-    if let Some(pilot) = state.pilot {
-        let palette = state.finder.is_some() || state.history.is_some() || state.glass.is_some();
-        let find = state.find.map(|f| find_field_rect(f.pane, s));
-        pilotbar::outlines(&mut ui, pilot, pilotbar::Layer::Panes, &|r| !palette && clear(r) && find.is_none_or(|f| !overlaps(&f, &r)));
-    }
+    let palette = state.palette();
+    let find = state.find.map(|f| find_field_rect(f.pane, s));
+    pointed(&mut ui, state, pilotbar::Layer::Panes, &|r| !palette && clear(r) && find.is_none_or(|f| !overlaps(&f, &r)));
     if let Some(v) = state.sidebar {
         sidebar::draw(&mut ui, state, v);
     }
@@ -640,10 +669,7 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     let git_from = ui.over.len();
     if let Some(g) = state.git {
         git::draw(&mut ui, state, g);
-        if let Some(pilot) = state.pilot {
-            let palette = state.finder.is_some() || state.history.is_some() || state.glass.is_some();
-            pilotbar::outlines(&mut ui, pilot, pilotbar::Layer::Git, &|r| !palette && covered.is_none_or(|m| !overlaps(&m, &r)));
-        }
+        pointed(&mut ui, state, pilotbar::Layer::Git, &|r| !palette && covered.is_none_or(|m| !overlaps(&m, &r)));
     }
     let git_to = ui.over.len();
     if let Some(f) = state.finder {
@@ -656,10 +682,15 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         Some(g) => glass(&mut ui, state, g),
         None => (Rect::default(), Rect::default()),
     };
+    let under_workers = ui.over.len();
+    let workers = state.workers.and_then(|w| w.list.as_ref()).map(|list| workers::list(&mut ui, state, list));
     if let Some(m) = &menu {
         menu::draw(&mut ui, state, m);
     }
-    if git_to > git_from {
+    if let Some((panel, _)) = workers {
+        // The panel's labels are among them.
+        drop_covered_labels(&mut ui, 0, under_workers, &[panel]);
+    } else if git_to > git_from {
         let tops: Vec<Rect> = ui.hits.iter().filter(|(_, h)| matches!(h, Hit::Finder | Hit::History | Hit::Glass | Hit::Menu)).map(|(r, _)| *r).collect();
         drop_covered_labels(&mut ui, git_from, git_to, &tops);
     }
@@ -682,8 +713,18 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         blur_track,
         tab_scroll,
         caret: pilot_caret.or(ui.caret),
+        workers_room: workers.map_or(f32::MAX, |(_, room)| room),
         pilot_rows: panel.and_then(|(_, rows)| rows),
         pilot_pages,
+    }
+}
+
+/// Draws what is pointed at on `layer`: by Pilot, and by the finding before the
+/// person.
+fn pointed(ui: &mut Ui, state: &UiState, layer: pilotbar::Layer, clear: &dyn Fn(Rect) -> bool) {
+    let tags = state.pilot.map(|pilot| pilotbar::outlines(ui, pilot, layer, clear)).unwrap_or_default();
+    if let Some(found) = state.found {
+        pilotbar::mark(ui, found, state.pilot, layer, &tags, clear);
     }
 }
 

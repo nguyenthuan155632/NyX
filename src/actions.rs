@@ -32,6 +32,8 @@ pub enum Action {
     SearchFiles,
     /// Open or close the shell's command history.
     ToggleHistory,
+    /// Open or close the list of browser workers.
+    ToggleSwarm,
     Quit,
     /// Select the focused pane's scrollback and screen.
     SelectAll,
@@ -177,6 +179,7 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         ("m", true) => Action::ToggleVoice,
         ("l", false) => Action::WebPage,
         ("l", true) => Action::ToggleWebPanes,
+        ("s", true) => Action::ToggleSwarm,
         ("e", true) => Action::FocusSidebar,
         ("=" | "+", _) => Action::FontBigger,
         ("-" | "_", _) => Action::FontSmaller,

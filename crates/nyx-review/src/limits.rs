@@ -19,6 +19,11 @@ pub const MAX_HELD: usize = 8 * 1024 * 1024;
 
 /// Most findings of one review.
 pub const MAX_FINDINGS: usize = 500;
+/// Most attempts of browser tests that one review keeps.
+pub const MAX_ATTEMPTS: usize = 1000;
+/// Most bytes of the results of a run in a file (`nyx review import --from
+/// swarm`).
+pub const MAX_RESULTS: usize = 8 * 1024 * 1024;
 /// Most reviews kept; the oldest finished one goes for a new one.
 pub const MAX_REVIEWS: usize = 20;
 
