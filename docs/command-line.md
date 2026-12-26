@@ -618,7 +618,8 @@ that was typed in another pane or by you is not recognised. `flow show NAME` pri
 what is kept.
 
 In the replies of a run, secrets of 4 characters or more are blotted out where they
-stand whole, in any capitals and spacing; a part of one that the page shows is not.
+stand whole, in any capitals and spacing, and also as an address, JSON or HTML
+writes them (`P%40ss` for `P@ss`); a part of one that the page shows is not.
 A value on a command line can be read in the history of the shell, and by other
 programs while it runs: give secrets on standard input.
 

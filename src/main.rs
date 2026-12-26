@@ -2,6 +2,7 @@ mod actions;
 mod adblock;
 mod app;
 mod backdrop;
+mod blot;
 mod bookmarks;
 mod browsing;
 mod capture;

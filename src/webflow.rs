@@ -188,14 +188,14 @@ fn decoded(text: &str) -> String {
     composed(&String::from_utf8_lossy(&out))
 }
 
-pub fn encoded(text: &str) -> String {
+fn encoded(text: &str) -> String {
     let one = |b: u8| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") };
     text.bytes().map(one).collect()
 }
 
 /// The same with the signs left that part a whole fragment, or a whole pair of a
 /// query: what reads it looks for them.
-pub fn encoded_whole(text: &str) -> String {
+fn encoded_whole(text: &str) -> String {
     ["/", "?", "=", ":", "&"].iter().fold(encoded(text), |out, sign| out.replace(&encoded(sign), sign))
 }
 

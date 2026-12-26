@@ -13,7 +13,6 @@
 //! terminal's number in its place.
 
 mod admission;
-mod blot;
 mod clock;
 mod command;
 mod ending;

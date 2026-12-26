@@ -6,9 +6,10 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use crate::blot;
 use crate::browsing;
 use crate::webfind;
-use crate::webflow::{MOST_TEXT, Does, Draft, Flow, Kind, Order, RECORDED, Step, Store, Wait, encoded, encoded_whole};
+use crate::webflow::{MOST_TEXT, Does, Draft, Flow, Kind, Order, RECORDED, Step, Store, Wait};
 
 /// Most characters of a step where a reply names it.
 const LABEL: usize = 80;
@@ -210,19 +211,12 @@ impl Values {
     }
 
     /// `text` without the secrets.
-    fn hide(&self, mut text: String) -> String {
+    fn hide(&self, text: &str) -> String {
         let secrets = self.texts.iter().filter(|(_, kind, value)| *kind == Kind::Secret && value.trim().chars().count() >= HIDDEN).map(|(.., value)| value.trim());
-        let mut forms: Vec<String> = secrets.flat_map(|s| [s.to_string(), encoded(s), encoded(s).replace("%20", "+"), encoded_whole(s)]).collect();
-        // The longest first: one can begin with another.
-        forms.sort_by_key(|form| std::cmp::Reverse(form.len()));
-        forms.dedup();
-        for form in forms {
-            // In small or capital letters, and over the ends of lines.
-            for at in webfind::exactly(&text, &form).into_iter().rev() {
-                text.replace_range(at, "•••");
-            }
-        }
-        text
+        // Both in small or capital letters: as an address, JSON or a page has it, and
+        // as it is read, over the ends of lines and with its accents apart.
+        let found = secrets.flat_map(|s| blot::find(text, s, true).into_iter().chain(webfind::exactly(text, s)));
+        blot::over(text, found.collect(), "•••")
     }
 }
 
@@ -343,7 +337,7 @@ fn run(args: &[String], with: With, send: &mut Send) -> Result<String, String> {
         Err(why) => return Ok(format!("error  {why}; nothing was run")),
     };
     let said = steps_of(&given, &flow, &values, all, with.most, send)?;
-    Ok(values.hide(said))
+    Ok(values.hide(&said))
 }
 
 /// Runs the steps `all`, as they are sent.
@@ -543,7 +537,25 @@ mod tests {
     fn a_secret_is_hidden_however_the_page_writes_it() {
         let texts = [("a", "hunter"), ("b", "hunter2 pass"), ("c", "abc")].map(|(key, value)| (key.to_string(), Kind::Secret, value.to_string()));
         let values = Values { texts: texts.into(), files: Vec::new() };
-        assert_eq!(values.hide("x hunter2 pass, HUNTER2\nPASS; hunter2%20pass hunter2+pass Hunter abc".into()), "x •••, •••; ••• ••• ••• abc");
+        assert_eq!(values.hide("x hunter2 pass, HUNTER2\nPASS; hunter2%20pass hunter2+pass Hunter abc"), "x •••, •••; ••• ••• ••• abc");
+    }
+
+    #[test]
+    fn a_secret_is_hidden_whichever_of_its_letters_are_written_otherwise() {
+        let hide = |secret: &str, text: &str| Values { texts: vec![("a".into(), Kind::Secret, secret.into())], files: Vec::new() }.hide(text);
+        for (secret, written) in [
+            ("P@ssw0rd!", &["P@ssw0rd!", "P%40ssw0rd!", "p%40SSW0RD%21", "%50%40ssw0rd!", "P%2540ssw0rd!", r"P\u0040ssw0rd!", "P&#64;ssw0rd!"][..]),
+            ("a/b?c*9", &["a%2fb%3fc*9", "a%2Fb?c%2a9", r"a\/b?c*9"]),
+            ("my p&ss", &["my+p%26ss", "my%20p&amp;ss", "my\n  p&ss"]),
+            ("mật khẩu", &["m%e1%ba%adt+kh%e1%ba%a9u", "MẬT\nKHẨU", "ma\u{323}\u{302}t kha\u{302}\u{309}u"]),
+        ] {
+            for written in written {
+                assert_eq!(hide(secret, &format!("ok  a.test/?k={written}&next=1")), "ok  a.test/?k=•••&next=1", "{secret} in {written}");
+            }
+        }
+        // Too short to be told from a word, and what only looks like one.
+        assert_eq!(hide(" a@b ", "a@b a%40b"), "a@b a%40b");
+        assert_eq!(hide("P@ssw0rd!", "P%40ssw0rd P%4ssw0rd!"), "P%40ssw0rd P%4ssw0rd!");
     }
 
     #[test]

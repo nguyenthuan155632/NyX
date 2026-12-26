@@ -3,8 +3,9 @@
 
 use std::path::PathBuf;
 
+use super::handle;
 use super::scenario::{self, MOST_ASSERTS, Scenario};
-use super::{blot, handle};
+use crate::blot;
 use crate::browsing::Cut;
 
 /// Most steps, assertions and pieces of evidence of an attempt.

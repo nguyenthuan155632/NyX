@@ -9,7 +9,11 @@ use std::ops::Range;
 /// `text` with `mark` in the place of each of `secrets`. `any_case`: in small or
 /// capital letters.
 pub fn out(text: &str, secrets: impl Iterator<Item = String>, any_case: bool, mark: &str) -> String {
-    let mut found: Vec<Range<usize>> = secrets.flat_map(|secret| find(text, &secret, any_case)).collect();
+    over(text, secrets.flat_map(|secret| find(text, &secret, any_case)).collect(), mark)
+}
+
+/// `text` with `mark` over each place that was `found`, in any order.
+pub fn over(text: &str, mut found: Vec<Range<usize>>, mark: &str) -> String {
     found.sort_by_key(|at| at.start);
     let (mut out, mut told) = (String::with_capacity(text.len()), 0);
     let mut found = found.into_iter().peekable();
@@ -27,7 +31,7 @@ pub fn out(text: &str, secrets: impl Iterator<Item = String>, any_case: bool, ma
 
 /// Where `secret` is in `text`. All places are followed at once in one way through
 /// the text, so that no text takes long, whatever is nearly the secret in it.
-fn find(text: &str, secret: &str, any_case: bool) -> Vec<Range<usize>> {
+pub fn find(text: &str, secret: &str, any_case: bool) -> Vec<Range<usize>> {
     let secret: Vec<char> = secret.chars().collect();
     if secret.is_empty() {
         return Vec::new();
