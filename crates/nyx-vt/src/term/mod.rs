@@ -13,6 +13,7 @@ use crate::color::{Color, Palette};
 use crate::event::{ClipboardKind, Event, Terminator};
 use crate::graphics::{GraphicsHandler, Placement, Placements};
 use crate::grid::{Grid, Row, SemanticMark};
+use crate::marks::Marks;
 use crate::modes::TermMode;
 use crate::parser::Parser;
 use crate::selection::{Selection, SelectionKind, SelectionRange, Side};
@@ -299,6 +300,8 @@ pub(crate) struct Screen {
     pub(crate) cursor: Cursor,
     pub(crate) saved: Option<SavedCursor>,
     pub(crate) placements: Placements,
+    /// Text the host marked.
+    pub(crate) marks: Marks,
     /// Kitty keyboard flags stack; the top is the current value.
     pub(crate) kitty: Vec<u8>,
 }
@@ -310,6 +313,7 @@ impl Screen {
             cursor: Cursor::default(),
             saved: None,
             placements: Placements::default(),
+            marks: Marks::default(),
             kitty: Vec::new(),
         }
     }
@@ -375,6 +379,8 @@ pub struct Terminal {
     /// that came just before it.
     pub(crate) rep_ready: bool,
     pub(crate) selection: Option<Selection>,
+    /// The number of the mark made last.
+    pub(crate) last_mark: u64,
     pub(crate) dirty: Vec<u64>,
     pub(crate) full_damage: bool,
     damage_cursor: Option<(usize, usize)>,
@@ -386,6 +392,8 @@ pub struct Terminal {
     pub(crate) stream_buf: Vec<u8>,
     pub(crate) dcs_params: Vec<u16>,
     pub(crate) sync: Option<Sync>,
+    /// What the editor said last of the screen it drew.
+    pub(crate) editor_view: Option<String>,
     /// Times the alternate screen was cleared on entering or leaving it.
     pub(crate) alt_clears: u64,
     /// Times the terminal was reset to its power-on state (RIS).
@@ -443,6 +451,7 @@ impl Terminal {
             last_char: None,
             rep_ready: false,
             selection: None,
+            last_mark: 0,
             dirty: vec![0; lines.div_ceil(64)],
             full_damage: true,
             damage_cursor: None,
@@ -454,6 +463,7 @@ impl Terminal {
             stream_buf: Vec::new(),
             dcs_params: Vec::new(),
             sync: None,
+            editor_view: None,
             alt_clears: 0,
             resets: 0,
             prompt_redraw: PromptRedraw::All,
@@ -572,12 +582,14 @@ impl Terminal {
                     let x = s.cursor.x.min(old_cols - 1);
                     (if s.cursor.pending_wrap { x + 1 } else { x }, s.cursor.y)
                 });
+                let marks = scr.marks.loosen(&scr.grid);
                 let ((nx, ny, wrap), map, tail, saved_to) =
                     scr.grid.resize_reflow(cols, lines, (vx, cy), saved_at, compat);
                 scr.cursor.x = nx;
                 scr.cursor.y = ny;
                 scr.cursor.pending_wrap = wrap;
                 scr.placements.remap(&map);
+                scr.marks.settle(marks, &map, &scr.grid);
                 if let (Some(saved), Some((x, abs, wrap))) = (scr.saved.as_mut(), saved_to) {
                     let top = scr.grid.scrolled();
                     saved.cursor.x = x;
@@ -943,6 +955,14 @@ impl Terminal {
         if let Some(w) = self.dirty.get_mut(y / 64) {
             *w |= 1 << (y % 64);
         }
+    }
+
+    /// What the editor that runs here ([`TermMode::EDITOR`]) said last of
+    /// the screen it drew, in [`crate::EDITOR_VIEW_VAR`]: as of the rows that
+    /// are there now, unless a synchronized update is under way. `None` once
+    /// it left, and for one that does not say.
+    pub fn editor_view(&self) -> Option<&str> {
+        self.editor_view.as_deref().filter(|_| self.mode.contains(TermMode::EDITOR))
     }
 
     // ----- synchronized output ------------------------------------------

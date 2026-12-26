@@ -160,6 +160,9 @@ impl Win {
         if self.sidebar.edit.is_some() || self.finder.is_some() || self.history.is_some() {
             return true;
         }
+        if self.pilot_keys() {
+            return true;
+        }
         if self.git_keys() {
             return self.git.editing();
         }
@@ -195,15 +198,47 @@ impl Win {
             Taker::History
         } else if self.glass_open && escape {
             Taker::Glass
-        } else if self.git_keys() {
+        } else if self.pilot_keys() {
+            Taker::Pilot
+        } else {
+            self.taker_under_pilot()
+        }
+    }
+
+    /// The same for what has the keys once the draft of Pilot has them no more.
+    pub(super) fn taker_under_pilot(&self) -> held::Taker {
+        use held::Taker;
+        if self.git_keys() {
             Taker::Git
         } else if self.sidebar_keys() {
             Taker::Tree
-        } else if self.find.as_ref().is_some_and(|find| self.tabs.get(self.active).is_some_and(|t| t.focus == find.pane)) {
+        } else if self.find_keys() {
             Taker::Find
         } else {
             Taker::Below
         }
+    }
+
+    /// The search field is on the focused pane, so it has the keys.
+    fn find_keys(&self) -> bool {
+        self.find.as_ref().is_some_and(|find| self.tabs.get(self.active).is_some_and(|t| t.focus == find.pane))
+    }
+
+    /// The search field, the sidebar or the Git panel has the keys, or would
+    /// have them without Pilot.
+    pub(super) fn beside_keys(&self) -> bool {
+        self.git_keys() || self.sidebar_keys() || self.find_keys()
+    }
+
+    /// Pilot is open and its instruction has the keys, of what lies under
+    /// the palettes and menus.
+    pub(super) fn pilot_keys(&self) -> bool {
+        self.pilot.as_ref().is_some_and(|p| p.has_keys(self.beside_keys()))
+    }
+
+    /// Pilot is open and a click on a pane picks.
+    pub(super) fn picks(&self) -> bool {
+        self.pilot.as_ref().is_some_and(crate::pilot::Pilot::picks)
     }
 
     /// A menu is open: the sidebar's, or one of the title bar or a page's
@@ -241,6 +276,7 @@ impl Win {
             || self.finder.is_some()
             || self.history.is_some()
             || self.find.is_some()
+            || self.pilot_keys()
             || self.git_keys()
             || self.sidebar_keys()
     }
@@ -253,7 +289,8 @@ impl Win {
 
     /// The same, but for the Git panel over the panes' right side only.
     pub(super) fn all_covered(&self) -> bool {
-        let over = self.finder.is_some() || self.history.is_some() || self.menu_open();
+        let pilot = self.pilot.as_ref().is_some_and(crate::pilot::Pilot::covers);
+        let over = self.finder.is_some() || self.history.is_some() || self.menu_open() || pilot;
         let git = self.git.open && self.git.mode() == ui::git::Mode::Full;
         !previewing::shown(true, over || git, self.glass_open, self.occluded)
     }
@@ -281,8 +318,7 @@ impl Win {
     /// anew), and a drag ends where the hover was not followed.
     pub(super) fn refresh_hover(&mut self) {
         let hit = if self.cursor_in && self.drag.is_none() {
-            let (x, y) = self.pos();
-            self.hit(x, y)
+            self.hovered(self.pos())
         } else if self.cursor_in {
             self.hover
         } else {

@@ -41,6 +41,7 @@ fn picture_beside(gpu: &mut Gpu, name: &str, panel: &Panel, (w, h): (f32, f32), 
         review: panel.findings(),
         popup: None,
         tip: None,
+        pilot: None,
     };
     let layout = ui::build(&st, gpu);
     let metrics = CellMetrics::new(gpu, "Menlo", 14.0, s.into());

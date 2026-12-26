@@ -275,6 +275,8 @@ pub struct Editor {
     saved_id: u64,
     /// Bumped on every change, for caches of the text.
     pub version: u64,
+    /// What NyX points at of the text.
+    pub(crate) pins: crate::pointing::pins::Pins,
     pub mode: Mode,
     pub message: Option<(String, Tone)>,
     pub find: Find,
@@ -321,6 +323,7 @@ impl Editor {
             next_id: 1,
             saved_id: 0,
             version: 0,
+            pins: Default::default(),
             mode: Mode::Edit,
             message: None,
             find: Find::default(),

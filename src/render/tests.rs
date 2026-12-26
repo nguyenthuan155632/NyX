@@ -4,6 +4,7 @@ use crate::scene::Rect;
 use crate::terminal::{PaneTerm, SharedTerm};
 
 mod pictures;
+mod pilot;
 mod text;
 
 impl Surface {
@@ -559,6 +560,7 @@ fn pictures_of_the_menu() {
         ("languages-narrow", 360.0, 400.0, 2.0, Open::Languages),
         ("tip-language", 1440.0, 360.0, 2.0, Open::Tip(Hit::VoiceLanguage)),
         ("tip-title-bar", 1440.0, 360.0, 2.0, Open::Tip(Hit::WebButton)),
+        ("tip-pilot", 1440.0, 360.0, 2.0, Open::Tip(Hit::PilotToggle)),
         ("tip-corner", 1440.0, 360.0, 1.0, Open::Tip(Hit::MenuButton)),
         ("tip-address-row", 1440.0, 360.0, 2.0, Open::Tip(star)),
     ] {
@@ -597,6 +599,7 @@ fn pictures_of_the_menu() {
             review: None,
             popup: None,
             tip: None,
+            pilot: None,
         };
         let plain = ui::build(&st, &mut gpu);
         let button = |hit| plain.hits.iter().find(|(_, h)| *h == hit).map(|(r, _)| *r).unwrap_or_else(|| panic!("{name}: no {hit:?}"));

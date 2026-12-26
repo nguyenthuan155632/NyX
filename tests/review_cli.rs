@@ -1,15 +1,23 @@
 //! `nyx review` from end to end: the real binary, run as an agent runs it in a
 //! pane, over a real socket served by the app's own code (`instance`) to the
 //! service the app has. Only the event loop and its windows are left out. The
-//! diff is then read as the Git panel reads it. (The two files of the app bring
+//! diff is then read as the Git panel reads it. (The files of the app bring
 //! their own tests along.)
 
 #![allow(dead_code)]
 
-#[path = "../src/instance.rs"]
-mod instance;
-#[path = "../src/status.rs"]
-mod status;
+/// The files of the app that the socket needs. Pilot's requests come over it
+/// too, and what they are made of is all that is here of Pilot.
+#[path = "../src"]
+mod app {
+    pub mod instance;
+    pub mod status;
+    pub mod pilot {
+        mod clean;
+        mod unseen;
+        pub mod words;
+    }
+}
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -21,6 +29,8 @@ use nyx_git::Repo;
 use nyx_review::wire::{self, Request};
 use nyx_review::{Change, Comparison, FindingId, NewReview, Origin, Pane, Place, Resolution, Reviews, Service, Side, Snapshot, Status, source};
 use serde_json::{Value, json};
+
+use app::{instance, pilot, status};
 
 /// A repository with a branch, and a NyX that listens beside it.
 struct World {

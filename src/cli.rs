@@ -1,8 +1,8 @@
 //! The command line: `nyx [DIR]` opens a window in DIR (in the running app
 //! when there is one), `nyx setup` installs the status bar integrations,
 //! `nyx tabs` and `nyx tab` list and select the running app's tabs, `nyx
-//! web` drives the web page beside this terminal, `nyx edit` runs the
-//! editor in this terminal.
+//! web` drives the web page beside this terminal, `nyx pilot` points at what
+//! an agent was asked about, `nyx edit` runs the editor in this terminal.
 //! Decided at the top of `main`, before any window or GPU work; started with
 //! no arguments from Finder or the Dock, NyX runs as it always has.
 
@@ -17,6 +17,8 @@ use crate::setup;
 use crate::webbatch;
 use crate::webflow;
 use crate::webflowrun;
+
+pub mod pilot;
 
 /// Internal: run as the app and open this request once the session is
 /// restored. Passed by the CLI when it starts the app.
@@ -35,6 +37,7 @@ Usage:
   nyx tabs
   nyx tab WINDOW INDEX | --id ID
   nyx web COMMAND [ARGS...] [--timeout SECONDS]
+  nyx pilot point REFERENCE LABEL | clear REFERENCE
   nyx --help | --version
 
 Opening:
@@ -65,6 +68,8 @@ Commands:
            program running in it (nyx web help)
   review   show the findings of a code review in the Git panel, from an
            agent running in a pane (nyx review help)
+  pilot    show the person which of the things they shared with NyX Pilot
+           an agent talks about, from that agent (nyx pilot help)
 
 Options:
   --window     open a new window (the default)
@@ -245,6 +250,8 @@ pub enum Cli {
     Web { words: Vec<String>, timeout: Option<Duration> },
     /// Publish and read reviews of the code: see `review`.
     Review(crate::review::Command),
+    /// Point at a target that Pilot gave an agent.
+    Pilot(instance::pilot::Order),
     Help(&'static str),
     Version,
 }
@@ -328,6 +335,9 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     }
     if first.as_os_str() == "review" {
         return crate::review::parse(&args[1..]).map(Cli::Review);
+    }
+    if first.as_os_str() == "pilot" {
+        return pilot::parse(&args[1..]);
     }
     if args.iter().map(|a| a.as_os_str()).eq(WEB_PANE.iter().map(std::ffi::OsStr::new)) {
         return Ok(Cli::WebPane);

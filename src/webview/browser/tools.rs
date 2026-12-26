@@ -2,6 +2,7 @@
 //! inspector.
 
 use super::*;
+use crate::webview::pilotover::Over;
 
 impl Browser {
     /// Runs `script` in NyX's content world; the answer comes as
@@ -354,6 +355,23 @@ impl Browser {
         run(&self.view, &source_script(), false, move |html| {
             push(Event::Evaluated { pane, tag, result: html.map(|html| cut(html, MAX_SOURCE)) });
         });
+    }
+
+    pub fn pilot_over(&self) -> Option<Over> {
+        Over::new(&self.view, self.pane)
+    }
+
+    /// See `View::mouse_away`. Moves alone: a button that is held goes up in
+    /// the page it went down in, and the wheel is the page's.
+    pub fn mouse_away(&self, on: bool) {
+        // SAFETY: on the main thread; WebKit's own setter, which takes a BOOL
+        // and is asked for first.
+        unsafe {
+            let known: bool = msg_send![&self.view, respondsToSelector: sel!(_setIgnoresMouseMoveEvents:)];
+            if known {
+                let _: () = msg_send![&self.view, _setIgnoresMouseMoveEvents: Bool::new(on)];
+            }
+        }
     }
 
     /// Lets WebKit's inspector look at the page, which adds Inspect Element

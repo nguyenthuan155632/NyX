@@ -116,6 +116,32 @@ line: the first and the last line, and the digest of their text in 16 hex digits
 (64-bit FNV-1a over each line and a new line). It is how NyX starts the editor; there
 is little reason to write it by hand.
 
+## Pointing at lines
+
+With [NyX Pilot](pilot.md) open (⇧⌘P), a click in the editor points at the line under
+the pointer, or at the selection when the pointer is in it. The editor is
+told nothing of that click: the cursor, the selection and the text stay as
+they are.
+
+What is shared is the text as the editor has it, saved or not: a line that
+wraps is one line, one that is scrolled sideways is whole, and tabs are
+tabs. Above it is said where it is, as `src/login.rs:41-43 · unsaved`: the
+path from the root of the repository the pane is in, or, for a file
+elsewhere, from your home directory (`~/…`) or in full. Of a selection of
+more than 60 lines or 6,000 characters the lines around the pointer are
+shared, and the numbers are of those.
+
+The outline follows the lines as you scroll, and is hidden while they are
+out of view. An edit above them moves them, and the numbers with them; what
+was being shown before it goes to an agent is then shown again. Once one of
+the lines is changed, or the editor closes, the target is gone: it says
+where it was, and an agent can point at it no more. Undoing the change does
+not bring it back, so point at the lines again.
+
+An editor that was started before NyX had this does not say which lines it
+shows, and nothing can be pointed at in it: close the file and open it
+again.
+
 ## The file changed on disk
 
 The editor looks at the file about once a second (one `stat`), when its
@@ -335,7 +361,8 @@ micro and kak (`+LINE`: these count columns in screen cells or bytes, so the
 column is left out), Helix, Zed, Sublime Text (`FILE:LINE:COL`, the column
 in characters) and VS Code, VSCodium, Cursor, Windsurf (`--goto
 FILE:LINE:COL`, the column in UTF-16 units, as they count it; the line
-alone when NyX cannot read that line); other editors get the file alone. A file name
+alone when NyX cannot read that line), also under a name with a version such as
+`nvim-0.10`; other editors get the file alone. A file name
 that starts with `-` or `+` is given as `./NAME`, so it is not read as an
 option or a command.
 
@@ -391,6 +418,21 @@ saved text or lost to a reload from disk, and when the editor quits. It is
 sent only when that changes. NyX shows it as a dot on the file's tab, and
 takes it only from its own editor, as with the file and the cursor.
 An editor set as `[finder] editor` never shows that dot.
+
+So that lines can be pointed at with NyX Pilot, the editor in a NyX pane
+says with each frame which lines it shows, in `nyx_edit_view`: the state of
+the text (a number that each change makes another), the size of the screen
+it was drawn for, how many rows each line in view takes, where the
+selection is, and where what was pointed at before is now. These are
+numbers only, never a word of the file. It is part of the frame (a
+synchronized update, mode 2026), so NyX never reads the rows of one with
+the lines of another; the terminal keeps only the newest, and forgets it
+when the editor mode starts or ends. The text of what is pointed at NyX
+asks for at a socket of the editor, which `nyx_edit_ask` names: it is in a
+directory only you can enter, answers only who knows the key told along
+with it, and goes when the editor quits. NyX says which state of the text
+it asks about, and gets nothing of any other. Nothing of this is written
+to the terminal, where a shell could read it as typing.
 
 `nyx edit +LINE[:COL] -- FILE` opens a file at a place, the way NyX starts
 it, and `--reviewed FIRST-LAST:DIGEST` at the lines of a review.

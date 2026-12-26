@@ -12,6 +12,7 @@ use crate::doc::Doc;
 use crate::editor::{Editor, OSC52_LIMIT, Options, Tone};
 use crate::highlight;
 use crate::input::Decoder;
+use crate::pointing::{DOOR_VAR, Teller};
 use crate::recover;
 use crate::reviewed::{self, Reviewed, Said, Show};
 use crate::view::Screen;
@@ -38,7 +39,7 @@ pub struct Args {
 /// and cleared before leaving it (leaving clears it in NyX anyway). The
 /// `ASKING` variable is cleared last, once the mode is gone.
 const ENTER: &str = "\x1b[22;2t\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?1004h\x1b[?5522h\x1b[5 q";
-const LEAVE: &str = "\x1b[?5522l\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0 q\x1b[?25h\x1b[?1049l\x1b]1337;SetUserVar=nyx_edit_asking=\x07\x1b]1337;SetUserVar=nyx_edit_modified=\x07\x1b]1337;SetUserVar=nyx_edit_reviewed=\x07\x1b]1337;SetUserVar=nyx_edit_file=\x07\x1b[23;2t";
+const LEAVE: &str = "\x1b[?5522l\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0 q\x1b[?25h\x1b[?1049l\x1b]1337;SetUserVar=nyx_edit_asking=\x07\x1b]1337;SetUserVar=nyx_edit_modified=\x07\x1b]1337;SetUserVar=nyx_edit_reviewed=\x07\x1b]1337;SetUserVar=nyx_edit_file=\x07\x1b]1337;SetUserVar=nyx_edit_ask=\x07\x1b[23;2t";
 
 /// The user variable (OSC 1337 SetUserVar) set while the editor asks
 /// whether to save before closing, and cleared when it stops asking
@@ -69,12 +70,12 @@ const POS_VAR: &str = "nyx_edit_pos";
 const POS_REST: Duration = Duration::from_millis(500);
 
 /// OSC 1337 SetUserVar for `name`, its value in base64.
-fn user_var(name: &str, value: &[u8]) -> String {
+pub(crate) fn user_var(name: &str, value: &[u8]) -> String {
     format!("\x1b]1337;SetUserVar={name}={}\x07", base64(value))
 }
 
 /// The file's absolute path, as reported in `FILE_VAR`.
-fn absolute(path: &Path) -> PathBuf {
+pub(crate) fn absolute(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| {
         if path.is_absolute() {
             path.to_path_buf()
@@ -164,8 +165,13 @@ pub fn run_on(input: RawFd, output: RawFd, args: Args, signals: bool) -> i32 {
         let file = absolute(&args.path);
         let _ = write_all(output, user_var(FILE_VAR, file.as_os_str().as_bytes()).as_bytes());
     }
+    // Only NyX points at the text.
+    let mut teller = inside_nyx().then(Teller::new);
+    if let Some(door) = teller.as_ref().and_then(Teller::door) {
+        let _ = write_all(output, user_var(DOOR_VAR, door.as_bytes()).as_bytes());
+    }
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        event_loop(input, output, &mut ed, &mut screen, winch, signals)
+        event_loop(input, output, &mut ed, &mut screen, teller.as_mut(), winch, signals)
     }));
     match run {
         Ok(code) => {
@@ -187,6 +193,7 @@ fn event_loop(
     output: RawFd,
     ed: &mut Editor,
     screen: &mut Screen,
+    mut teller: Option<&mut Teller>,
     winch: Option<RawFd>,
     signals: bool,
 ) -> i32 {
@@ -215,6 +222,9 @@ fn event_loop(
         out.clear();
         if dirty {
             screen.draw(ed, &mut out);
+            if let Some(teller) = &mut teller {
+                teller.tell(ed, &mut out);
+            }
             dirty = false;
         }
         let pos = position(ed);
@@ -280,8 +290,9 @@ fn event_loop(
         let mut fds = [
             libc::pollfd { fd: input, events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: winch.unwrap_or(-1), events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: teller.as_ref().map_or(-1, |t| t.fd()), events: libc::POLLIN, revents: 0 },
         ];
-        let n = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) };
+        let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
         if n < 0 {
             if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
                 continue;
@@ -313,6 +324,9 @@ fn event_loop(
                 screen.invalidate();
                 dirty = true;
             }
+        }
+        if fds[2].revents & libc::POLLIN != 0 {
+            dirty |= teller.as_mut().is_some_and(|t| t.serve(ed));
         }
         if fds[0].revents & (libc::POLLERR | libc::POLLNVAL) != 0 && fds[0].revents & libc::POLLIN == 0 {
             return hung_up(ed, 1);

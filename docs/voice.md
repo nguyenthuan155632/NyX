@@ -95,8 +95,56 @@ on:
   dropped, and the status bar says that voice types into a terminal. The same
   happens while another app is in front. If you hold Fn there, NyX does
   not listen, and says so when you let go.
+- The draft of [NyX Pilot](pilot.md), while Pilot is open and has the keys: see below.
 
 A word that an input method is still composing in the terminal is typed first.
+
+## In NyX Pilot
+
+While [Pilot](pilot.md) (⇧⌘P) is open and its field has the keys, what you say goes into
+its draft, where the caret is, and nowhere else. No terminal, page or other
+field gets any of it.
+
+What you said before Pilot took the keys was not for the draft. Its last words
+still go where they were going: to the terminal you said them to, or to the
+field of the Git panel or the search field if that had the keys. They are
+dropped when that is not there any more, and once a draft went in the prompt of
+that same terminal, so that nothing is added to it or sends it.
+
+- **Fn.** Hold it, or hold the `Hold Fn` button in the strip, speak, and let
+  go. When nothing is pinned yet and the pointer is over something that a click
+  would pick (text, a line of a file or a diff, an element of a page), that becomes
+  target A as voice starts, without a click. What is pinned already stays as it is.
+  Over anything else, NyX only listens.
+- **⇧⌘M** turns voice on for the draft, hands-free, and off again. It pins
+  nothing. If hands-free voice was on for a terminal as Pilot opened, it goes
+  on for the draft: the terminal still gets the end of what you were saying
+  until then, and no more.
+- **What you see.** The strip shows `● Listening`, or `Voice…` while voice
+  starts or the last words are on their way. The words show in the field,
+  underlined for as long as they can still change. You can type meanwhile:
+  words that come late go where the caret was as you said them, before what you
+  typed since.
+- **Cancel.** Esc, or the × beside `● Listening`, turns the microphone off and
+  drops what is being said, also what of it would come later. The draft stays,
+  with the words that were final. The next Esc does what it does without voice:
+  it drops a third pick that waits, or closes Pilot.
+- **Spoken commands** are words like any others here: "gửi", "send", "enter"
+  and "clear" are written into the draft, and neither send nor clear anything.
+  Only "tắt mic" and "stop listening" still act: they turn voice off.
+- **↩** while you speak turns the microphone off and waits for the last words.
+  Then it shows all of the draft, as it does without voice. Only another ↩, or
+  a click, inserts it.
+
+The microphone goes off when the window loses the focus, when a menu or
+something else gets the keys, when Pilot closes or its draft goes to an agent,
+and when a pane it is about closes. While something else in the window has the
+keys, and once the draft is with an agent, voice works as it does without
+Pilot.
+
+Only the sound goes to ElevenLabs. The draft and the text you pinned are not
+sent there. Without a microphone, a key or a connection the strip says so once,
+and you can go on typing.
 
 ## The key
 

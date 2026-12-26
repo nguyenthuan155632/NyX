@@ -1,7 +1,8 @@
 use super::*;
 
 impl App {
-    pub(super) fn run(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, action: Action) {
+    /// What `run` does, but for the keys Pilot has.
+    pub(super) fn act(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, action: Action) {
         if let Some(id) = self.focused(wid).filter(|p| p.web.is_some()).map(|p| p.id) {
             // From the sidebar or the Git panel; the pane's own keys come to
             // `web_key`.
@@ -176,6 +177,7 @@ impl App {
                 self.open_web_tab(wid, (browsing::Profile::Person, browsing::Engine::Chrome), None, true);
             }
             Action::ToggleVoice => self.toggle_voice(),
+            Action::TogglePilot => self.toggle_pilot(wid),
             Action::SwitchEngine => self.switch_engine(),
             Action::ToggleWebPanes => self.toggle_web_panes(wid),
             Action::PrivateTab => {
@@ -238,6 +240,8 @@ impl App {
                 self.on_page(id, |page, _| page.reload());
             }
             (Action::Reload, Some((id, _, true))) => self.render_preview(id),
+            // Its keys only take the keys while something else has them.
+            (Action::TogglePilot, _) if self.windows.get(&wid).is_some_and(|w| w.pilot.is_some()) => self.close_pilot(wid),
             _ => self.run(event_loop, wid, action),
         }
     }

@@ -260,6 +260,8 @@ impl App {
     pub(super) fn page_returned(&mut self, wid: WindowId, id: u64) {
         // It is in no window for a moment on its way there too.
         if self.browsers.get(&id).is_none_or(webview::view::View::is_full) {
+            // Not under Pilot any more, while NyX's window may not be drawn.
+            self.sync_pilot(wid);
             return;
         }
         let Some(win) = self.windows.get_mut(&wid) else {

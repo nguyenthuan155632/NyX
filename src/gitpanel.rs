@@ -41,6 +41,7 @@ mod markdown;
 pub mod overview;
 mod pages;
 mod pointer;
+pub mod pointing;
 pub mod pull;
 pub mod pulls;
 mod reads;
@@ -236,7 +237,7 @@ fn ctx<'a>(env: &'a Env, filter: &'a str, narrow: bool, list: &ListState, size: 
 }
 
 /// The repository `dir` is in, if any.
-fn root_of(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn root_of(dir: &Path) -> Option<PathBuf> {
     let root = crate::sidebar::project_root(dir);
     root.join(".git").exists().then_some(root)
 }
@@ -638,6 +639,8 @@ thread_local! {
 pub struct Watched {
     panel: Panel,
     rev: u64,
+    /// The diff to point at, as last told (see `pointing`).
+    shown: pointing::Kept,
 }
 
 impl std::ops::Deref for Watched {
@@ -657,7 +660,7 @@ impl std::ops::DerefMut for Watched {
 
 impl Watched {
     pub fn new(panel: Panel) -> Watched {
-        Watched { panel, rev: 0 }
+        Watched { panel, rev: 0, shown: pointing::Kept::default() }
     }
 
     /// Changes so far: the view is the same while this is.

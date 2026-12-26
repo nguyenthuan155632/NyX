@@ -8,10 +8,13 @@ use crate::webview::browser::Dialog;
 use crate::webview::compare::{self, Both};
 use crate::webview::framecosts::{self, Costs};
 use crate::webview::pointshown;
+use crate::webview::pilotshown;
 use crate::webview::testsite::{self, Drives, Folder, Request, Server, html};
 
 #[path = "tests_more.rs"]
 mod more;
+#[path = "tests_pilot.rs"]
+mod pilot;
 
 const COMPLEX: &str = include_str!("../../../crates/nyx-sight/testdata/complex.html");
 
@@ -127,6 +130,9 @@ struct Rig {
     dialogs: Vec<(u64, String)>,
     /// What the comparison asked of the page past NyX's rules.
     own: Option<Result<Vec<u8>, String>>,
+    /// What came for Pilot, and the view the page is seen in then.
+    pilot: Vec<Event>,
+    view: Option<pilotshown::Stage>,
 }
 
 /// The tag of that.
@@ -153,7 +159,7 @@ impl Rig {
         let tab = start(engine.clone(), 1, move |t| drop(lock(&tx).send(t))).unwrap();
         tab.tx.send(Msg::Size { width: 1000.0, height: 700.0 }).unwrap();
         let page = Page::new(Profile::Agent, Some("claude".into()), &Shared::default()).on(Kind::Chrome);
-        Rig { page, tab, told, ticket: 0, replies: HashMap::new(), folder, engine, guest: false, shapes: vec![], lists: vec![], copied: vec![], carets: vec![], dialogs: vec![], own: None }
+        Rig { page, tab, told, ticket: 0, replies: HashMap::new(), folder, engine, guest: false, shapes: vec![], lists: vec![], copied: vec![], carets: vec![], dialogs: vec![], own: None, pilot: vec![], view: None }
     }
 
     fn send(&self, msg: Msg) {
@@ -222,6 +228,8 @@ impl Rig {
             }
             Event::Evaluated { tag: OWN, result, .. } => return self.own = Some(result.map(String::into_bytes)),
             Event::Shot { tag: OWN, taken, .. } => return self.own = Some(taken.and_then(|taken| taken.file()).map(Arc::unwrap_or_clone).ok_or("no picture".into())),
+            Event::PilotSees { .. } => return self.pilot.push(event),
+            Event::Evaluated { tag, .. } if tag >= pilotshown::TAG => return self.pilot.push(event),
             Event::Evaluated { tag, result, .. } => {
                 let fetching = lock(&self.tab.state).fetching.clone();
                 self.page.fetches(fetching);

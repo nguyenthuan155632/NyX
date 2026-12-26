@@ -90,6 +90,7 @@ fn state<'a>(w: f32, h: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) -> UiS
         review: None,
         popup: None,
         tip: None,
+        pilot: None,
     }
 }
 

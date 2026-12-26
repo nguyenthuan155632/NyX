@@ -4,11 +4,13 @@ mod app;
 mod backdrop;
 mod bookmarks;
 mod browsing;
+mod capture;
 mod cli;
 mod closing;
 mod commands;
 mod config;
 mod confirm;
+mod editors;
 mod emoji;
 mod files;
 mod find;
@@ -23,6 +25,7 @@ mod instance;
 mod pagescript;
 mod panes;
 mod paths;
+mod pilot;
 mod popup;
 mod preview;
 mod previewing;
@@ -143,6 +146,14 @@ enum UserEvent {
     Web(instance::Web, mpsc::SyncSender<instance::Answer>, Instant),
     /// `nyx review` was run in one of this app's panes, in the same way.
     Review(Box<nyx_review::wire::Message>, mpsc::SyncSender<instance::Answer>, Instant),
+    /// `nyx pilot` was run in one of this app's panes: the same.
+    Pilot(instance::pilot::Ask, mpsc::SyncSender<instance::Answer>, Instant),
+    /// What was picked for question `.1` of the draft in this window.
+    PilotAnswer(WindowId, u64, app::Came),
+    /// The agents that look `.1` for the draft in this window found.
+    PilotAgents(WindowId, u64, Vec<pilot::destination::Place>),
+    /// What became of the draft that this window sends to an agent is known.
+    PilotWent(WindowId),
     /// The page for pane `.0`'s preview, made for its render `.1`.
     PreviewPage(u64, u64, String),
     /// What the sidebar's menu asked of AppKit in this window is done.
@@ -219,6 +230,8 @@ struct Pane {
     /// session.
     edit_file: Option<PathBuf>,
     edit_pos: Option<(usize, usize)>,
+    /// Where that editor is asked for the lines Pilot points at.
+    edit_door: Option<nyx_edit::pointing::Door>,
     /// NyX's own editor in the pane reported unsaved changes
     /// (`session::MODIFIED_VAR`), for the dot on a file's tab.
     modified: bool,
@@ -260,6 +273,9 @@ struct Web {
     keeps: Keeps,
     /// WebKit's inspector may look at the page.
     inspectable: bool,
+    /// What Pilot knows of the page, and its view over it while it is open.
+    sees: pilot::web::Sees,
+    pilot_over: Option<webview::pilotover::Over>,
 }
 
 /// What is remembered of a web pane's page, in the history and between runs.
@@ -342,6 +358,8 @@ enum Drag {
     },
     /// The sidebar's right edge.
     Sidebar,
+    /// The control that listens while it is held (see `App::press_talk`).
+    Talk,
 }
 
 /// Everything the chrome layout depends on. The layout is rebuilt only when
@@ -380,6 +398,8 @@ struct ChromeKey {
     tip: Option<(Hit, String, &'static str)>,
     /// The native views it keeps off: they would hide it.
     tip_clear: Vec<Rect>,
+    /// Pilot: what is written, what is pinned and where that is now.
+    pilot: Option<ui::pilotbar::PilotView>,
 }
 
 /// What a web pane's chrome depends on: the pane, its changes (`Web::rev`),
@@ -449,6 +469,8 @@ struct Win {
     /// The open search field (⌘F) and its matches. Keys go to it while it
     /// is open and the finder is not.
     find: Option<find::FindState>,
+    /// The draft of Pilot (⇧⌘P), while it is open (see `app::pilot`).
+    pilot: Option<pilot::Pilot>,
     /// The file tree on the left (⌘B).
     sidebar: sidebar::Sidebar,
     /// The open menu of the title bar, or of a page's address row.
@@ -577,6 +599,10 @@ struct App {
     /// What is typed of the piece being said, where it is typed as it is said.
     voice_live: Option<voice::live::Live>,
     fn_hold: voice::hold::Hold,
+    /// The control of Pilot is held in the place of Fn.
+    talk_pressed: bool,
+    /// What Pilot asked of pages and has no answer to yet.
+    page_asks: Vec<app::PageAsk>,
 }
 
 /// A preview's web view.
@@ -680,6 +706,7 @@ fn main() {
         Ok(cli::Cli::SelectTab(select)) => std::process::exit(cli::tabs(Some(select))),
         Ok(cli::Cli::Web { words, timeout }) => std::process::exit(cli::web(words, timeout, |name| std::env::var_os(name))),
         Ok(cli::Cli::Review(command)) => std::process::exit(review::run(command, |name| std::env::var_os(name))),
+        Ok(cli::Cli::Pilot(order)) => std::process::exit(cli::pilot::run(&order, |name| std::env::var_os(name))),
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
             Ok(env) => setup::run(&args, &env, &mut std::io::stdout()),
             Err(err) => {
@@ -806,6 +833,8 @@ fn main() {
         voice_session: None,
         voice_live: None,
         fn_hold: Default::default(),
+        talk_pressed: false,
+        page_asks: Vec::new(),
     };
     // Neither loads WebKit: the first page does.
     let proxy = event_loop.create_proxy();
@@ -822,7 +851,7 @@ fn main() {
         let server = listener.and_then(|listener| {
             listener
                 .serve(move |request| {
-                    // `tabs`, `tab` and `web` are answered by the event loop, on a
+                    // `tabs`, `tab`, `web` and `pilot` are answered by the event loop, on a
                     // channel that goes with the request; the others are
                     // only handed over.
                     let (event, answer) = match request {
@@ -844,7 +873,7 @@ fn main() {
                         instance::Request::Web(web) if web.pid != pid => return Ok(String::new()),
                         instance::Request::Web(web) => {
                             let (reply, answer) = mpsc::sync_channel(1);
-                            let asked = instance::asked(web.timing.sent, Instant::now(), instance::uptime());
+                            let asked = web.timing.asked(Instant::now(), instance::uptime());
                             (UserEvent::Web(web, reply, asked), Some(answer))
                         }
                         instance::Request::Review(message) if message.pane.pid != pid => return Ok(String::new()),
@@ -852,6 +881,11 @@ fn main() {
                             let (reply, answer) = mpsc::sync_channel(1);
                             let asked = instance::asked(message.sent, Instant::now(), instance::uptime());
                             (UserEvent::Review(message, reply, asked), Some(answer))
+                        }
+                        instance::Request::Pilot(ask) => {
+                            let (reply, answer) = mpsc::sync_channel(1);
+                            let asked = ask.sent_to(pid)?;
+                            (UserEvent::Pilot(ask, reply, asked), Some(answer))
                         }
                     };
                     proxy

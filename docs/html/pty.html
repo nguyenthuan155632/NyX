@@ -45,6 +45,7 @@ pty.resize(WindowSize::with_cells(100, 30, 9, 18));</code></pre>
 <tr><td><code>command.rs</code></td><td>What to run: program, arguments, directory, environment.</td></tr>
 <tr><td><code>spawn.rs</code></td><td>Opening the pseudo-terminal, fork and exec.</td></tr>
 <tr><td><code>pty.rs</code></td><td><code>Pty</code>, the I/O and consumer threads, events, options.</td></tr>
+<tr><td><code>guarded.rs</code></td><td>Input that is for one process only, and is taken back when that no longer reads it. <a href="pilot.html">Pilot</a> puts a draft in a prompt with it.</td></tr>
 <tr><td><code>ring.rs</code></td><td>The buffer between the two threads.</td></tr>
 <tr><td><code>lock.rs</code></td><td><code>TermLock</code>, the lock that favours the UI.</td></tr>
 <tr><td><code>reaper.rs</code></td><td>Collecting exit statuses and signalling children safely.</td></tr>

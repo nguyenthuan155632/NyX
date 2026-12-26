@@ -174,6 +174,16 @@ impl Pty {
     }
 }
 
+/// Kills the editor, and clears away its socket, which it cannot any more.
+fn kill(pty: &Pty, child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+    let told = pty.var(nyx_edit::pointing::DOOR_VAR);
+    if let Some(door) = told.first().and_then(|told| nyx_edit::pointing::Door::parse(told)) {
+        std::fs::remove_dir_all(door.path().parent().unwrap()).unwrap();
+    }
+}
+
 /// Waits for an editor whose terminal is gone.
 fn wait(child: &mut Child) -> ExitStatus {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -291,6 +301,38 @@ fn the_file_and_the_cursor_are_reported_for_the_session() {
     let pos = pty.vars.iter().rposition(|(n, _)| n == "nyx_edit_pos").unwrap();
     let cleared = pty.vars.iter().rposition(|(n, _)| n == "nyx_edit_file").unwrap();
     assert!(pos < cleared);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Which lines are on screen, and where to ask for them: with the frame, and
+/// for as long as the editor runs.
+#[test]
+fn the_lines_on_screen_are_told_and_their_text_is_given_out_when_asked() {
+    use nyx_edit::pointing::{DOOR_VAR, Door, Got, Most, Take, View, What};
+    let view = |p: &Pty| p.term.editor_view().and_then(View::parse);
+    let dir = dir("pointing");
+    let path = dir.join("a.txt");
+    std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
+    let mut pty = Pty::new();
+    let mut child = pty.spawn(&path);
+    pty.until("the view", |p| view(p).is_some_and(|v| v.line_at(2) == Some(1)));
+    pty.send(b"X");
+    pty.until("the change", |p| p.has("Xone") && view(p).is_some_and(|v| v.unsaved));
+    let door = Door::parse(pty.var(DOOR_VAR)[0]).unwrap();
+    let rev = view(&pty).unwrap().rev;
+    let take = move |line| Take { rev, what: What::Line(line), most: Most { lines: 60, chars: 6000 } };
+    let (got, pid) = door.take(&take(0), Duration::from_secs(5)).unwrap();
+    let Got::Taken(taken) = got else { panic!("{got:?}") };
+    assert_eq!((taken.text.as_str(), taken.unsaved, pid), ("Xone", true, child.id() as i32));
+    pty.until("the pin", |p| view(p).is_some_and(|v| v.pins.iter().any(|(id, _)| *id == taken.pin)));
+    // Gone with the editor, and so is the way to it.
+    pty.send(CLOSE);
+    pty.until("the question", |p| p.has("Save changes?"));
+    pty.send(b"d");
+    assert!(pty.wait(&mut child).success());
+    pty.until("the terminal back", Pty::restored);
+    assert_eq!((pty.term.editor_view(), pty.var(DOOR_VAR).last()), (None, Some(&"")));
+    assert!(door.take(&take(1), Duration::from_secs(5)).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -414,8 +456,7 @@ fn a_drag_after_the_text_got_shorter_keeps_the_editor_running() {
     pty.until("the typing", |p| p.screen().lines().nth(1).is_some_and(|l| l.contains('x')));
     assert!(child.try_wait().unwrap().is_none(), "the editor died:\n{}", pty.screen());
     pty.send(b"\x1b[0;40;2m");
-    let _ = child.kill();
-    let _ = child.wait();
+    kill(&pty, &mut child);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -474,7 +515,6 @@ fn a_resize_storm_while_typing() {
     let rows: Vec<&str> = screen.lines().collect();
     assert_eq!(rows.len(), 10);
     assert!(rows[9].contains("Ln 1"), "status row not on the last row:\n{screen}");
-    let _ = child.kill();
-    let _ = child.wait();
+    kill(&pty, &mut child);
     std::fs::remove_dir_all(&dir).unwrap();
 }

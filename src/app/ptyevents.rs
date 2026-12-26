@@ -1,3 +1,5 @@
+use nyx_edit::pointing::{DOOR_VAR, Door};
+
 use super::*;
 
 /// Terminal events, commands and keyboard.
@@ -94,6 +96,7 @@ impl App {
             }
             self.tab_title_changed(id);
         }
+        self.owner_spoke(id);
         let mut hover = false;
         if let Some(win) = self.windows.get(&wid)
             && win.rects.iter().any(|(p, _)| *p == id)
@@ -209,6 +212,14 @@ impl App {
                 nyx_vt::Event::UserVar { name, value } if name == nyx_edit::reviewed::VAR => {
                     if session::edit_var_taken(&value, editing, editing && !value.is_empty() && self.own_editor(id)) {
                         self.editor_said(id, &value);
+                    }
+                }
+                nyx_vt::Event::UserVar { name, value } if name == DOOR_VAR => {
+                    // As for the file: no other program is asked for text.
+                    if session::edit_var_taken(&value, editing, editing && !value.is_empty() && self.own_editor(id))
+                        && let Some(pane) = self.panes.get_mut(&id)
+                    {
+                        pane.edit_door = Door::parse(&value);
                     }
                 }
                 nyx_vt::Event::UserVar { name, value } if name == closing::ASKING_VAR => {

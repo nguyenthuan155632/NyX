@@ -12,6 +12,7 @@ pub mod commits;
 pub mod diff;
 pub mod finding;
 pub mod graph;
+pub mod lines;
 pub mod popover;
 pub mod pr;
 pub mod review;
@@ -541,8 +542,13 @@ pub struct GitView {
 
 /// The panel's rect in a window of `st`'s size.
 pub fn rect(st: &UiState, v: &GitView) -> Rect {
-    let c = content_rect(st.width, st.height, st.scale.max(0.1));
-    let w = if v.mode == Mode::Full { c.w } else { v.width.min(c.w) };
+    rect_in((st.width, st.height), st.scale, v.mode, v.width)
+}
+
+/// The same for a window of `size` pixels at `scale`.
+pub fn rect_in((width, height): (f32, f32), scale: f32, mode: Mode, panel: f32) -> Rect {
+    let c = content_rect(width, height, scale.max(0.1));
+    let w = if mode == Mode::Full { c.w } else { panel.min(c.w) };
     Rect::new(c.x + c.w - w, c.y, w, c.h)
 }
 
@@ -638,15 +644,7 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &GitView) {
     // A notice over the top of the list: opaque, the labels it covers left
     // out, as for a popover.
     if let Some(n) = v.screen.notice.as_ref().filter(|_| v.sheet.is_none() && v.dialog.is_none()) {
-        let top = if a.banner.h > 0.0 { a.banner } else { a.list };
-        // On a pull request's page: under its row of buttons (or the
-        // strip pinned in its place), which it would hide.
-        let below = match &v.screen.body {
-            Body::Pull(p) if a.banner.h <= 0.0 => p.notice_top() * s,
-            _ => 0.0,
-        };
-        let below = if below > 0.0 { below + 4.0 * s } else { 0.0 };
-        let r = Rect::new(top.x, top.y + below, top.w, (BANNER_H * s).min(a.body.h));
+        let r = notice_rect(&a, &v.screen, s);
         if r.w > 0.0 && r.h > 0.0 {
             let under = out.len();
             widgets::hard_shadow(&mut out, r, 9.0 * s, s);
@@ -686,6 +684,19 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &GitView) {
     } else {
         ui.over.extend(out);
     }
+}
+
+/// Where the notice of `v` is, over the top of the list.
+pub fn notice_rect(a: &Areas, v: &ScreenView, s: f32) -> Rect {
+    let top = if a.banner.h > 0.0 { a.banner } else { a.list };
+    // On a pull request's page: under its row of buttons (or the
+    // strip pinned in its place), which it would hide.
+    let below = match &v.body {
+        Body::Pull(p) if a.banner.h <= 0.0 => p.notice_top() * s,
+        _ => 0.0,
+    };
+    let below = if below > 0.0 { below + 4.0 * s } else { 0.0 };
+    Rect::new(top.x, top.y + below, top.w, (BANNER_H * s).min(a.body.h))
 }
 
 fn rgb_a(c: crate::scene::Rgba, a: f32) -> crate::scene::Rgba {
@@ -1209,6 +1220,7 @@ mod tests {
             review: None,
             popup: None,
             tip: None,
+            pilot: None,
         }
     }
 

@@ -15,12 +15,18 @@ use serde_json::Value;
 use crate::webfit::{self, Seen, Sought};
 
 pub mod mouse;
+pub mod pilot;
 mod pointing;
 
 pub use pointing::*;
 
 /// Installed in every browsed page before the page's own scripts run.
-pub const SOURCE: &str = concat!(include_str!("../assets/mouse.js"), include_str!("../assets/page.js"));
+pub const SOURCE: &str = concat!(
+    include_str!("../assets/mouse.js"),
+    include_str!("../assets/follow.js"),
+    include_str!("../assets/pilot.js"),
+    include_str!("../assets/page.js")
+);
 
 /// What an element is to someone using the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

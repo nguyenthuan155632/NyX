@@ -329,6 +329,7 @@ session.finish();</code></pre>
 <tr><td><code>id</code>, <code>stage</code>, <code>mode</code></td><td>The number of the newest session; off, starting or listening; free (hands-free) or held (Fn)</td></tr>
 <tr><td><code>partial</code></td><td>The text being said, for the status bar</td></tr>
 <tr><td><code>aim</code></td><td>The pane that had the keys when the piece being said began (hands-free)</td></tr>
+<tr><td><code>before</code>, <code>left</code></td><td>For when the draft of <a href="pilot.html">Pilot</a> takes the keys: the terminal pane that had them until then, which the last words still go to, and the session of a hold of Fn that ended with that</td></tr>
 <tr><td><code>ending</code></td><td>Sessions told to finish, each with a deadline and the pane its last words belong to</td></tr>
 <tr><td><code>kept</code></td><td>Final pieces that wait for an older session, so that a "send" does not overtake the words it is to send</td></tr>
 <tr><td><code>lost</code></td><td>Sessions that were under way when words were lost: the next command of one of them is dropped</td></tr>

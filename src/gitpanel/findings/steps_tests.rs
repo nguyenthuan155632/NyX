@@ -9,16 +9,20 @@ use nyx_review::source::What;
 use serde_json::{Value, json};
 
 use super::super::branches::tests::{commit, git};
+use super::super::click_tests::layout_under;
 use super::super::github::PULL_LANE;
 use super::super::github::tests::{Temp, fake_gh, handle};
+use super::super::pointing::InWindow;
 use super::super::worker::{DIFF, Done};
-use super::super::{Outcome, Panel, Section};
+use super::super::{Outcome, Panel, Section, Watched};
 use super::tests::*;
 use super::*;
+use crate::ui::Hit;
 use crate::ui::git::finding::Line;
 use crate::ui::git::{Body, RowView};
 use crate::ui::git::diff::DiffRowKind;
 use crate::ui::git::review::{Column, Half};
+use crate::ui::pilotbar::PilotView;
 
 fn at(path: &str, side: &str, start: u32, end: u32) -> Value {
     json!({"kind": "diff", "path": path, "side": side, "start": start, "end": end})
@@ -474,6 +478,28 @@ fn a_pull_request_follows_its_head() {
     assert_eq!(marks(&p).len(), 1);
     let asked = std::fs::read_to_string(gh.0.join("args")).unwrap();
     assert!(asked.lines().count() > 0 && !asked.contains("mutation") && !asked.to_lowercase().contains("post"), "{asked}");
+}
+
+/// The diff over a finding is not one that Pilot points at: with Pilot open
+/// a click there is the page's own, and what is marked stays.
+#[test]
+fn pilot_takes_no_click_on_the_page_of_a_finding() {
+    let mut w = World::new("pilot");
+    let (id, _) = w.start("Checkout");
+    w.add(&id, "twice", (200, 201));
+    let p = Watched::new(opened(&w));
+    let before = marks(&p);
+    assert_eq!(before.len(), 2);
+    let scale = 2.0;
+    let window = InWindow { panel: &p, size: (1440.0 * scale, 900.0 * scale), scale };
+    assert!(window.shown().is_none());
+    let l = layout_under(&p, Hit::None, Some(&PilotView::default()));
+    let of_panel: Vec<_> = l.hits.iter().filter(|(_, h)| matches!(h, Hit::Git | Hit::GitAction(_) | Hit::GitLink(_))).collect();
+    assert!(of_panel.len() > 3, "{of_panel:?}");
+    for (r, hit) in of_panel {
+        assert!(!window.is_on_diff(*hit, (r.x + r.w / 2.0, r.y + r.h / 2.0)), "{hit:?}");
+    }
+    assert_eq!(marks(&p), before);
 }
 
 /// ⌘[ from the editor: the page as it was left, whatever was looked at since.

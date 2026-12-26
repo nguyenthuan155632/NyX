@@ -271,6 +271,16 @@ How these were measured, and how to run them yourself:
   is on, and nowhere else; ElevenLabs bills by the second, so voice turns
   itself off after a minute without words. See [docs/voice.md](docs/voice.md).
 
+**Point at it and ask**
+- ⇧⌘P, or **Pilot** in the title bar, opens Pilot: click a line in a terminal, in the editor or in a diff, or
+  an element of a web page, and a second one if you need two. Then type or
+  say what you want, such as "make A look like B".
+- You see all that is shared before it goes. Return puts it in the prompt of
+  the Claude Code or Codex you chose, and you send it there yourself.
+- The agent can point back: a mark in its colour, with a few words, on the
+  very thing it talks about (`nyx pilot point`), and nothing more than that.
+  See [docs/pilot.md](docs/pilot.md).
+
 **A command for your scripts**
 - `nyx DIR` opens a directory from any shell, `nyx edit FILE:LINE` edits a
   file in the terminal and `nyx preview FILE` shows one as a preview.
@@ -338,6 +348,7 @@ ElevenLabs key with the Speech to Text permission.
 | [Browser](docs/browser.md) | ⌘L: web pages in a pane, with history, bookmarks and downloads, and what a program that drives one must ask you first |
 | [Driving a page](docs/browser-benchmark.md) | What `nyx web` saves an agent beside whole screenshots, measured, and where it does not |
 | [Voice typing](docs/voice.md) | Hold Fn, speak, let go (or ⇧⌘M): the spoken commands, the language button, the key it needs |
+| [Pilot](docs/pilot.md) | ⇧⌘P: point at text, lines or parts of a page, ask Claude Code or Codex about them, and what is shared |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |
 | [Prompt](docs/prompt.md) | A Starship prompt in the status bar's colours, and how to set it up |

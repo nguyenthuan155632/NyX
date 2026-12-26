@@ -11,6 +11,9 @@ mod native;
 mod opening;
 mod palettes;
 mod pane;
+mod pilot;
+#[cfg(test)]
+mod pilot_tests;
 mod pointer;
 mod previews;
 mod ptyevents;
@@ -41,6 +44,10 @@ use menus::*;
 pub(crate) use native::*;
 pub(crate) use palettes::*;
 pub(crate) use pane::*;
+pub(crate) use pilot::pages::PageAsk;
+pub(crate) use pilot::sources::Came;
+#[cfg(test)]
+pub(crate) use pilot::{pointing::tests::scenarios::Panes as PanesOfPilot, sources::tests::{pictured, pictured_diff}};
 pub(crate) use pointer::*;
 pub(crate) use saving::*;
 pub(crate) use shortcuts::*;
@@ -170,6 +177,13 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Review(message, reply, asked) => {
                 let _ = reply.try_send(self.review_request(*message, asked));
             }
+            UserEvent::PilotAnswer(wid, ticket, came) => self.pilot_answer(wid, ticket, came),
+            UserEvent::PilotAgents(wid, look, places) => self.agents_came(wid, look, &places),
+            UserEvent::PilotWent(wid) => self.pilot_went(wid),
+            UserEvent::Pilot(ask, reply, asked) => {
+                let late = instance::too_late(asked, Instant::now());
+                let _ = reply.try_send(if late { Err(instance::BUSY.into()) } else { self.pilot_request(&ask) });
+            }
             UserEvent::PreviewPage(id, render, page) => self.preview_page(id, render, page),
             UserEvent::Voice(id, event) => self.voice_event(id, event),
             UserEvent::Fn(key, at) => self.fn_key(key, at),
@@ -261,8 +275,9 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(at) = self.web_time(now) {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
-        // Fn is held, and may be to talk; or the last words are to come.
-        for at in [self.fn_due(now), self.voice_due(now)].into_iter().flatten() {
+        // Fn is held, and may be to talk; or the last words are to come. Or an
+        // agent's pointer moves, or a page does not answer.
+        for at in [self.dictation_due(now), self.fn_due(now), self.voice_due(now), self.pilot_due(now), self.pages_due(now)].into_iter().flatten() {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
         // Whatever moved the keys outside a window's own events (a pane
@@ -330,15 +345,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.update_link_hover(wid);
             }
             WindowEvent::CursorMoved { position, .. } => self.cursor_moved(wid, position),
-            WindowEvent::CursorLeft { .. } => {
-                win.cursor_in = false;
-                win.tip_over(Hit::None);
-                if win.hover != Hit::None {
-                    win.hover = Hit::None;
-                    win.window.request_redraw();
-                }
-                self.update_link_hover(wid);
-            }
+            WindowEvent::CursorLeft { .. } => self.cursor_left(wid),
             WindowEvent::MouseInput { state, button, .. } => {
                 self.mouse_input(event_loop, wid, state, button)
             }

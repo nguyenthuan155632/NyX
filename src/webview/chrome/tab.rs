@@ -1816,6 +1816,8 @@ impl Tab {
                 self.tell(Event::Holds { pane: self.pane, tag, idle });
             } else if let Some((n, points)) = pagescript::parse_points(&told) {
                 self.tell(Event::Points { pane: self.pane, n, points });
+            } else if let Some(seen) = pagescript::pilot::parse_message(&told) {
+                self.tell(Event::PilotSees { pane: self.pane, seen });
             }
         }
         if let Some(url) = says.stray.filter(|_| self.strays < MOST_STRAYS) {

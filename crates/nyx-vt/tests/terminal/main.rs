@@ -13,6 +13,7 @@ use nyx_vt::{
 mod damage;
 mod editing;
 mod images;
+mod marks;
 mod osc;
 mod prompts;
 mod reflow;

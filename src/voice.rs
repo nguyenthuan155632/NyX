@@ -81,6 +81,31 @@ pub enum Outcome {
     Say(String),
 }
 
+/// Where words go that are there now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum To {
+    /// To what has the keys.
+    Keys,
+    /// The draft of Pilot has them since, and it was not said to that: to this
+    /// pane, or to the field of NyX that has the keys without Pilot.
+    Before(Option<u64>),
+    /// Nowhere: it would act on another pane than was meant.
+    Moved,
+}
+
+/// Where `spoken` goes, which was said to `pane` (`None` for what is no
+/// terminal), while the terminal `here` has the keys, or the `draft` of Pilot.
+pub fn goes(spoken: &Spoken, pane: Option<u64>, here: Option<u64>, draft: bool) -> To {
+    if draft {
+        To::Before(pane)
+    } else if spoken.is_command() && here.is_some() && here != pane {
+        // Text in the wrong pane can be taken back, Return not.
+        To::Moved
+    } else {
+        To::Keys
+    }
+}
+
 /// How things are as something happens.
 #[derive(Clone, Copy, Debug)]
 pub struct Here {
@@ -110,6 +135,12 @@ pub struct Voice {
     partial: String,
     /// The pane that had the keys when the piece being said began.
     aim: Option<Option<u64>>,
+    /// The terminal pane that had the keys when it was last looked at, before
+    /// something else took what is said.
+    before: Option<u64>,
+    /// The session that ended as that did, while Fn may still be down: it can
+    /// turn out to be no hold.
+    left: Option<u64>,
     ending: Vec<Ending>,
     /// Final pieces, with their session and pane, that wait for an older
     /// session: each has a connection of its own, and a "send" must not
@@ -145,10 +176,48 @@ impl Voice {
         self.on() && self.mode == Mode::Free
     }
 
+    /// The terminal pane that has the keys, while nothing else takes what is
+    /// said.
+    pub fn stands(&mut self, pane: Option<u64>) {
+        self.before = pane;
+    }
+
+    /// Something else takes what is said from now on, as the draft of Pilot
+    /// does. What was said before was not for that: the last words still come,
+    /// to where they were said. How voice was on, if it was; the microphone is
+    /// still to go off then (`Do::Finish`).
+    pub fn leave(&mut self, now: Instant) -> Option<Mode> {
+        let was = self.on().then_some(self.mode)?;
+        self.left = (was == Mode::Held).then_some(self.id);
+        self.finish(Here { now, pane: self.before });
+        Some(was)
+    }
+
+    /// Whether what is being said is for `pane`, while `here` has the keys.
+    pub fn talks_to(&self, pane: u64, here: Option<u64>) -> bool {
+        self.on() && self.aim.unwrap_or(here) == Some(pane)
+    }
+
+    /// A draft went in the prompt of `pane`: what was said to that before, and
+    /// comes only now, would be added to it, or send it. It goes nowhere.
+    pub fn forget(&mut self, pane: u64) {
+        self.ending.retain(|e| e.pane != Some(pane));
+        self.kept.retain(|(.., to)| *to != Some(pane));
+    }
+
+    /// The number of a session that is for something else, while voice is off:
+    /// what it hears does not come here.
+    pub fn number(&mut self) -> u64 {
+        self.id += 1;
+        self.left = None;
+        self.id
+    }
+
     /// Begins a session at once, also while others end: what is said now
     /// must not be lost.
     fn begin(&mut self, mode: Mode) -> Do {
         self.id += 1;
+        self.left = None;
         self.stage = Stage::Starting;
         self.mode = mode;
         Do::Start(self.id, mode)
@@ -172,8 +241,15 @@ impl Voice {
 
     /// Fn, held to talk, is that no more.
     pub fn let_go(&mut self, talk: Talk, here: Here) -> Do {
+        let left = if talk == Talk::Nowhere { None } else { self.left.take() };
         if !self.on() || self.mode != Mode::Held {
-            return Do::Nothing;
+            let Some(left) = left.filter(|_| talk == Talk::Discard) else {
+                return Do::Nothing;
+            };
+            self.ending.retain(|e| e.id != left);
+            self.kept.retain(|(id, ..)| *id != left);
+            // Its microphone is off, but what is typed of it is to go.
+            return Do::Stop;
         }
         match talk {
             Talk::Nowhere => Do::Nothing,

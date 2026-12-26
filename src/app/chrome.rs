@@ -249,6 +249,7 @@ impl App {
             composing |= !std::mem::take(&mut field.preedit).is_empty();
         }
         composing |= win.git.end_composition();
+        composing |= win.pilot.as_mut().is_some_and(crate::pilot::Pilot::end_composition);
         if composing {
             // winit asks the input method to discard its composition when
             // input is turned off.
@@ -272,11 +273,11 @@ impl App {
     }
 
     pub(super) fn update_ime_area(&self, wid: WindowId) {
-        // A tab being renamed, the sidebar's field or a web page's address:
-        // at its caret, once the chrome shows it.
+        // A tab being renamed, the sidebar's field, a web page's address or
+        // what is asked of Pilot: at its caret, once the chrome shows it.
         let address = self.focused(wid).and_then(|p| p.web.as_ref()).is_some_and(Web::takes_text);
         if let Some(win) = self.windows.get(&wid)
-            && (win.tabs.iter().any(|t| t.rename.is_some()) || win.sidebar.edit.is_some() || win.git.editing() || address)
+            && (win.tabs.iter().any(|t| t.rename.is_some()) || win.sidebar.edit.is_some() || win.git.editing() || address || win.taker(false) == held::Taker::Pilot)
         {
             if let Some(caret) = win.chrome.as_ref().and_then(|(_, l)| l.caret) {
                 win.window.set_ime_cursor_area(
@@ -401,6 +402,7 @@ impl App {
                 Some((hit, name.into_owned(), keys))
             }),
             tip_clear: Vec::new(),
+            pilot: self.pilot_view(win),
         }
     }
 
@@ -445,7 +447,8 @@ impl App {
             git_expanded: win.git.expanded,
             watermark: self.glass.watermark,
             fullscreen: win.window.fullscreen().is_some(),
-            voice: self.voice.on(),
+            voice: self.voice.on() || self.dictating(),
+            pilot: win.pilot.is_some(),
             ..tab.map(|t| self.webs_of(t)).unwrap_or_default()
         }
     }
@@ -483,12 +486,17 @@ impl App {
     /// Rebuild the window's chrome layout if any of its inputs changed.
     pub(super) fn update_chrome(&mut self, wid: WindowId) {
         self.refresh_popup(wid);
-        let tip = self.windows.get(&wid).is_some_and(|w| w.tips.shown().is_some());
+        self.see_agents(wid);
+        self.see_marks(wid);
+        let tip = self.windows.get(&wid).is_some_and(|w| w.tips.shown().is_some() || w.shares());
         let views = if tip { self.native_views(wid) } else { Vec::new() };
         let Some(win) = self.windows.get(&wid) else {
             return;
         };
-        let key = ChromeKey { tip_clear: views, ..self.chrome_key(win) };
+        let mut key = ChromeKey { tip_clear: views, ..self.chrome_key(win) };
+        if let Some(share) = key.pilot.as_mut().and_then(|p| p.share.as_mut()) {
+            share.views.clone_from(&key.tip_clear);
+        }
         if win.chrome.as_ref().is_some_and(|(old, _)| *old == key) {
             return;
         }
@@ -559,6 +567,7 @@ impl App {
             web: key.web,
             popup: key.popup.as_ref(),
             tip: tip.as_ref(),
+            pilot: key.pilot.as_ref(),
         };
         let layout = ui::build(&state, gpu);
         if let Some(win) = self.windows.get_mut(&wid) {
@@ -640,8 +649,9 @@ impl App {
         }
         self.sync_previews(wid);
         self.sync_browsers(wid);
+        self.sync_pilot(wid);
         // A view came or went just now: the tip that shows keeps off it.
-        let tip = self.windows.get(&wid).and_then(|w| w.chrome.as_ref()).filter(|(key, _)| key.tip.is_some()).map(|(key, _)| key.tip_clear.clone());
+        let tip = self.windows.get(&wid).and_then(|w| w.chrome.as_ref()).filter(|(key, _)| key.tip.is_some() || key.pilot.as_ref().is_some_and(|p| p.share.is_some())).map(|(key, _)| key.tip_clear.clone());
         let moved = tip.is_some_and(|clear| clear != self.native_views(wid));
         let Some(win) = self.windows.get_mut(&wid) else {
             return;

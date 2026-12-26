@@ -3,7 +3,7 @@
 use crate::cell::Hyperlink;
 use crate::color::{DynamicColor, format_color_spec, parse_color_spec};
 use crate::event::{
-    ClipboardKind, Event, Terminator, USER_VAR_NAME_MAX, USER_VAR_PENDING_MAX, USER_VAR_VALUE_MAX,
+    ClipboardKind, EDITOR_VIEW_VAR, Event, Terminator, USER_VAR_NAME_MAX, USER_VAR_PENDING_MAX, USER_VAR_VALUE_MAX,
 };
 use crate::graphics::{GraphicsCommand, GraphicsContext, GraphicsProtocol, Placement};
 use crate::grid::SemanticMark;
@@ -323,6 +323,10 @@ impl Terminal {
         let (Some(name), Some(value)) = (it.next(), it.next()) else {
             return;
         };
+        if name == EDITOR_VIEW_VAR.as_bytes() {
+            // One that cannot be read says nothing, and the last is over.
+            self.editor_view = None;
+        }
         // Base64 grows the text by a third; check before decoding.
         if name.is_empty()
             || name.len() > USER_VAR_NAME_MAX
@@ -338,6 +342,10 @@ impl Terminal {
             return;
         };
         if value.len() > USER_VAR_VALUE_MAX {
+            return;
+        }
+        if name == EDITOR_VIEW_VAR {
+            self.editor_view = Some(value);
             return;
         }
         // Keep only the newest value of a name, and only so many names,

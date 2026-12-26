@@ -356,6 +356,38 @@ fn user_vars() {
     assert_eq!(events(&mut t).len(), 1);
 }
 
+/// Which lines the editor shows is read with its rows, and never outlives it.
+#[test]
+fn the_view_of_the_editor() {
+    let tell = |view: &str| format!("\x1b]1337;SetUserVar={}={}\x07", nyx_vt::EDITOR_VIEW_VAR, nyx_vt::base64::encode(view.as_bytes()));
+    let mut t = term(20, 4);
+    // Said by a program that is no editor.
+    feed(&mut t, &tell("no editor"));
+    assert_eq!(t.editor_view(), None);
+    feed(&mut t, "\x1b[?1049h\x1b[?5522h");
+    assert_eq!(t.editor_view(), None);
+    events(&mut t);
+    feed(&mut t, &tell("one"));
+    feed(&mut t, &tell("two"));
+    assert_eq!(t.editor_view(), Some("two"));
+    assert_eq!(events(&mut t), vec![], "it is no event");
+    // One that cannot be read leaves nothing of the last.
+    for wrong in [format!("\x1b]1337;SetUserVar={}=!!\x07", nyx_vt::EDITOR_VIEW_VAR), tell(&"x".repeat(nyx_vt::USER_VAR_VALUE_MAX + 1)), tell(&"x".repeat(2 * nyx_vt::USER_VAR_VALUE_MAX))] {
+        feed(&mut t, &tell("three"));
+        feed(&mut t, &wrong);
+        assert_eq!(t.editor_view(), None);
+    }
+    // However it ends, and for the next one.
+    for end in ["\x1b[?5522l", "\x1b[?1049l", "\x1b[!p", "\x1b]133;D;137\x07", "\x1bc"] {
+        feed(&mut t, &format!("\x1b[?1049h\x1b[?5522h{}", tell("four")));
+        assert_eq!(t.editor_view(), Some("four"));
+        feed(&mut t, end);
+        assert_eq!(t.editor_view(), None, "{end:?}");
+        feed(&mut t, "\x1b[?1049h\x1b[?5522h");
+        assert_eq!(t.editor_view(), None, "{end:?}");
+    }
+}
+
 #[test]
 fn notifications() {
     let mut t = term(80, 24);

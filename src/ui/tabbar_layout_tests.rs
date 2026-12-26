@@ -123,6 +123,7 @@ fn state<'a>(w: f32, scale: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) ->
         review: None,
         popup: None,
         tip: None,
+        pilot: None,
     }
 }
 
@@ -149,7 +150,7 @@ fn strip_hit(h: &Hit) -> bool {
 fn problems(l: &Layout, t: &[TabInfo], scale: f32, width: f32, reveal: bool, m: &mut dyn Measure) -> Vec<String> {
     let mut bad = Vec::new();
     let start = TABS_X * scale;
-    let limit = [Hit::WebButton, Hit::GitButton, Hit::HistoryButton, Hit::FinderButton, Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton, Hit::MenuButton]
+    let limit = [Hit::PilotToggle, Hit::WebButton, Hit::GitButton, Hit::HistoryButton, Hit::FinderButton, Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton, Hit::MenuButton]
         .into_iter()
         .find_map(|h| l.hits.iter().find(|(_, x)| *x == h).map(|(r, _)| r.x))
         .unwrap_or(width);

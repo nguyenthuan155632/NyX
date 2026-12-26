@@ -174,6 +174,8 @@ impl App {
                     self.may_ask_again(id);
                     self.on_page(id, browsing::Page::committed);
                     self.page_came(id);
+                    // What Pilot pointed at in the one before is gone.
+                    self.pilot_page(id);
                 }
                 Event::Refused { pane, url, why } => self.on_page(pane, |page, now| page.refused(&url, &why, now)),
                 Event::Ready { pane, since } => {
@@ -201,6 +203,10 @@ impl App {
                 }
                 Event::Blocked { pane, url } => self.on_page(pane, |page, now| page.blocked(url, now)),
                 Event::Evaluated { pane, tag: SOURCE_TAG, result } => self.show_source(pane, result),
+                Event::Evaluated { pane, tag, result } if tag >= pilot::pages::TAG => self.page_answers(pane, tag, result),
+                Event::PilotMoved { pane, at } => self.pilot_moved(pane, at),
+                Event::PilotPressed { pane, at } => self.pilot_pressed(pane, at),
+                Event::PilotSees { pane, seen } => self.page_sees(pane, seen),
                 Event::Evaluated { pane, tag, result } => {
                     self.look_at_loads(pane);
                     self.on_page(pane, |page, now| page.evaluated(tag, result, now));

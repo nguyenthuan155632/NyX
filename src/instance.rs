@@ -58,6 +58,14 @@
 //!   answers. An app the pane does not belong to answers as for `web`, and
 //!   `sent` is the same as there: a message is not acted on once its client
 //!   was told that NyX is busy, or gave up on the answer.
+//! - `nyx 1 pilot <pane>` and a newline, then a JSON array of strings: the
+//!   words after `nyx pilot`, `["point","p_…","label"]` or
+//!   `["clear","p_…"]`, from an agent that was given the reference. `<pane>`
+//!   is its `NYX_PANE`, and `sent=<ms>` may follow, as for `web`. The answer
+//!   is `ok` and nothing more, or an error, which is the same for a reference
+//!   that is unknown, over or another pane's. What counts is the reference,
+//!   and that the process that sent it runs in the pane the reference was
+//!   given to, which the system tells (see `pilot::sender`).
 //!
 //! The app answers `tabs` and `tab` once the event loop has done the work,
 //! or with `error NyX is busy` when it has not within `ANSWER_WAIT`.
@@ -71,6 +79,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
+
+pub mod pilot;
 
 const HEADER: &str = "nyx 1 open ";
 const SEGMENT_HEADER: &str = "nyx 1 segment ";
@@ -165,15 +175,21 @@ impl Web {
     pub fn is_result(&self) -> bool {
         matches!(&self.args[..], [word, _] if word == "result")
     }
-
 }
 
-/// When a request that says it was `sent` then was asked, for `too_late`.
-/// `now` and `uptime` are the same moment, when the app took it from the
-/// socket: it may have waited there for its turn.
+impl Timing {
+    /// When it was sent, for `too_late`. `now` and `uptime` are the same
+    /// moment, when the app took it from the socket: it may have waited
+    /// there for its turn.
+    pub fn asked(&self, now: Instant, uptime: Duration) -> Instant {
+        let waited = self.sent.map_or(Duration::ZERO, |sent| uptime.saturating_sub(sent));
+        now.checked_sub(waited).unwrap_or(now)
+    }
+}
+
+/// `Timing::asked` for a request that only says when it was `sent`.
 pub fn asked(sent: Option<Duration>, now: Instant, uptime: Duration) -> Instant {
-    let waited = sent.map_or(Duration::ZERO, |sent| uptime.saturating_sub(sent));
-    now.checked_sub(waited).unwrap_or(now)
+    Timing { sent, timeout: None }.asked(now, uptime)
 }
 
 /// The tab a `tab` request makes its window's active tab.
@@ -195,6 +211,7 @@ pub enum Request {
     SelectTab(SelectTab),
     Web(Web),
     Review(Box<nyx_review::wire::Message>),
+    Pilot(pilot::Ask),
 }
 
 /// What the app makes of a request: the text after the `ok` line (empty
@@ -373,6 +390,9 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, String> {
     }
     if bytes.starts_with(nyx_review::wire::HEADER.as_bytes()) {
         return nyx_review::wire::decode(bytes).map(Box::new).map(Request::Review);
+    }
+    if bytes.starts_with(pilot::HEADER.as_bytes()) {
+        return pilot::decode(bytes).map(Request::Pilot);
     }
     if bytes.starts_with(TABS_LINE.as_bytes()) || bytes.starts_with(TAB_HEADER.as_bytes()) {
         let newline = bytes.iter().position(|&b| b == b'\n').ok_or("no request line")?;
@@ -589,7 +609,11 @@ fn read_request(stream: &mut UnixStream) -> Result<Request, String> {
             Err(err) => return Err(err.to_string()),
         }
     }
-    decode_request(&bytes)
+    let mut request = decode_request(&bytes)?;
+    if let Request::Pilot(ask) = &mut request {
+        ask.from = pilot::sender(stream);
+    }
+    Ok(request)
 }
 
 /// `nyx segment`: hand a segment to the app listening on `socket`, without
@@ -707,7 +731,8 @@ fn exchange(mut stream: UnixStream, request: &[u8]) -> io::Result<String> {
 }
 
 /// Ask the app listening on `socket` for `request` (an encoded `tabs`,
-/// `tab` or `web` request) and return its answer. Never starts an app.
+/// `tab`, `web`, `review` or `pilot` request) and return its answer. Never
+/// starts an app.
 pub fn ask(socket: &Path, request: &[u8]) -> io::Result<String> {
     let stream = UnixStream::connect(socket)
         .map_err(|err| io::Error::new(err.kind(), format!("NyX is not running ({err})")))?;
@@ -1164,10 +1189,11 @@ mod tests {
     #[test]
     fn a_command_that_waited_in_line_is_as_old_as_it_was_sent() {
         let (now, up) = (Instant::now(), uptime());
-        let waited = |sent| now.duration_since(asked(sent, now, up));
+        let web = |sent| Web { pid: 1, pane: 2, args: vec!["click".into()], timing: Timing { sent, timeout: None } };
+        let waited = |sent| now.duration_since(web(sent).timing.asked(now, up));
         assert_eq!(waited(None), Duration::ZERO);
         assert_eq!(waited(Some(up - ANSWER_WAIT)), ANSWER_WAIT);
-        assert!(too_late(asked(Some(up - ANSWER_WAIT), now, up), now));
+        assert!(too_late(web(Some(up - ANSWER_WAIT)).timing.asked(now, up), now));
         // A clock that makes no sense counts for nothing.
         assert_eq!(waited(Some(up + ANSWER_WAIT)), Duration::ZERO);
         assert!(uptime() >= up);

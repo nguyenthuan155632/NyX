@@ -12,7 +12,8 @@ impl App {
                 event.logical_key,
                 Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super | NamedKey::Meta | NamedKey::CapsLock | NamedKey::Fn)
             );
-            if !modifier && !self.held.key(event.repeat, win.mods.super_key(), win.taker(event.logical_key == Key::Named(NamedKey::Escape))) {
+            let stroke = held::Stroke { enter: event.logical_key == Key::Named(NamedKey::Enter), repeat: event.repeat, command: win.mods.super_key() };
+            if !modifier && !self.held.key(stroke, win.taker(event.logical_key == Key::Named(NamedKey::Escape))) {
                 return;
             }
         }
@@ -32,6 +33,7 @@ impl App {
                     || w.git_keys()
                     || w.menu_open()
                     || w.sidebar.edit.is_some()
+                    || w.pilot_keys()
             })
             && !matches!(
                 event.logical_key,
@@ -53,8 +55,9 @@ impl App {
         };
         let mods = win.mods;
         // From anywhere in the window: taking a page over cannot wait for a
-        // field to be closed, and voice types into the field.
-        if self.any_page_key(wid, &event, mods) || self.voice_key(&event, mods) {
+        // field to be closed, voice types into the field, and Pilot points at
+        // what is behind one.
+        if self.any_page_key(wid, &event, mods) || self.voice_key(&event, mods) || self.pilot_shortcut(wid, &event, mods) || self.pilot_bounce(wid, &event) {
             return;
         }
         let Some(win) = self.windows.get(&wid) else {
@@ -88,6 +91,10 @@ impl App {
             let win = self.windows.get_mut(&wid).unwrap();
             win.glass_open = false;
             win.window.request_redraw();
+            return;
+        }
+        if win.pilot_keys() {
+            self.pilot_key(event_loop, wid, &event);
             return;
         }
         if win.git_keys() {
@@ -318,6 +325,12 @@ impl App {
         if let Ime::Preedit(text, _) | Ime::Commit(text) = &ime {
             self.held.composed(text, win.taker(false));
         }
+        if self.pilot_ime(wid, &ime) {
+            return;
+        }
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
         // Nothing typed reaches an editor under its preview.
         let pane = focus.and_then(|id| self.panes.get_mut(&id)).filter(|p| p.preview.is_none());
         // Nor the program under a web page: only its fields take text.

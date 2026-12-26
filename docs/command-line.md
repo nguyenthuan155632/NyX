@@ -966,6 +966,53 @@ error  Chrome is not installed: install Google Chrome, or use a WebKit page (nyx
 error  another NyX uses the Chrome profile: close its Chrome pages, or use a WebKit page (nyx web open --webkit URL)
 ```
 
+## Pilot
+
+`nyx pilot` lets the agent that got a request from [NyX Pilot](pilot.md) (⇧⌘P) show
+you which of the things you shared it talks about: text in a terminal, lines in NyX's
+editor, lines of a diff in the Git panel or an element of a web page. Under each target
+the request names a reference and says how to use it:
+
+```sh
+nyx pilot point p_4k9v0c2m7x1qhd3t "The function gives back an option"
+nyx pilot clear p_4k9v0c2m7x1qhd3t      # take that mark away again
+nyx pilot help
+```
+
+The target then has an outline in the agent's colour, with its pointer, its name
+and the words in quotes beside it. The outline goes where the target goes, and is
+hidden while that is out of view: nothing scrolls to it, and pointing there works
+meanwhile. Clicks, the focus and the keys go on as if it were not there.
+
+- The label is one line of at most 80 characters. Another `point` for the same
+  target takes the place of the one before; `clear` takes away that mark only.
+- The answer is `ok` or an error, and nothing else: the command reads nothing,
+  presses nothing and moves no focus.
+- A reference counts only for the request it came with, and only for a program
+  that runs in the terminal pane that got it. `NYX_PANE` only finds the way: NyX asks
+  the system which process sent the command.
+- References begin to count when the request is put in the agent's prompt. What
+  Copy gives has none.
+- They end when you close Pilot (×) or begin another request, when the agent ends,
+  its pane closes or it gets another request, and after 30 minutes. The marks go too,
+  but after the 30 minutes they stay until you close Pilot.
+- One also ends when its target is gone: its text is no longer in the terminal, its
+  line was edited or the editor closed, the diff no longer has that line as it was, or
+  the element left the page or the page was loaded again. The other one still counts.
+- An agent can ask 8 times in a row, and then once a second. Everything it asks
+  counts: also a `clear`, the same words once more, and a reference that is not known.
+
+It ends with 0 and prints `ok`, or says on standard error what is wrong:
+
+| Status | It says | Why |
+| --- | --- | --- |
+| 1 | `this reference is not known here, or it has ended` | It is unknown, over, or was given to another pane: which of them is not told |
+| 1 | `too many labels in a row: nobody can read them; try again in a second` | See above |
+| 1 | `NyX is busy` | It did not answer in time: try again |
+| 1 | `run it in a NyX pane` | `NYX_PANE` or `NYX_SOCKET` is not set |
+| 1 | `NyX is not running (…)` | Nothing listens there, or a sandbox does not let the command open the socket |
+| 2 | What is wrong, and the usage | No such command, no reference or label, a label that is empty, longer than 80 characters or of more than one line |
+
 ## Requests over the socket
 
 The same requests go straight over `nyx.sock`, one per connection: write the
@@ -977,6 +1024,7 @@ request, shut down the writing side, read the answer to the end.
 | `nyx 1 tab <window> <index>\n` | `ok\n` |
 | `nyx 1 tab id <id>\n` | `ok\n` |
 | `nyx 1 web <pane>\n` then the words after `nyx web` as a JSON array of strings | `ok\n` then the reply, or `ok\npending <ticket>` |
+| `nyx 1 pilot <pane>\n` then the words after `nyx pilot` as a JSON array of strings | `ok\n` |
 
 `batch` and `flow` are no requests: `nyx web` sends their steps one by one.
 
@@ -989,7 +1037,9 @@ were told that NyX is busy, and ` timeout=<seconds>`, how long you wait. After
 `pending <ticket>`, ask again with the words `["result","<ticket>"]` until
 the answer is something else; `nyx web` does so after 5 ms at first and every
 100 ms at the slowest. A pane of a NyX
-that has quit gets `ok\n` and nothing more. A request the app cannot carry out (an
+that has quit gets `ok\n` and nothing more. `pilot` takes `<pane>` and
+` sent=<ms>` as `web` does, and has to be sent by a process in that pane, which
+keeps its end open until the answer comes. A request the app cannot carry out (an
 unknown window or tab, a malformed line) is answered with `error <reason>\n`,
 and so is one the app cannot answer within two seconds (`error NyX is
 busy`). A NyX older than these requests answers them with `error unknown

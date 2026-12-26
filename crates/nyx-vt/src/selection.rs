@@ -289,8 +289,20 @@ pub(crate) fn line_end(term: &Terminal, mut line: i32) -> i32 {
 /// Text of a range: wide-character spacers are skipped, combining marks
 /// kept, trailing blanks of each hard line dropped and soft wraps joined.
 pub(crate) fn range_text(term: &Terminal, r: &SelectionRange) -> String {
+    range_text_with(term, r, None)
+}
+
+/// The same, with `concealed` in the place of each run of concealed text
+/// (SGR 8) when it is given.
+pub(crate) fn range_text_with(
+    term: &Terminal,
+    r: &SelectionRange,
+    concealed: Option<&str>,
+) -> String {
     let cols = term.cols();
     let mut out = String::new();
+    // In a run of concealed text, which is in the output already.
+    let mut hiding = false;
     for line in r.start.line..=r.end.line {
         let Some(row) = term.row(line) else { continue };
         let (c0, c1) = if r.block {
@@ -317,6 +329,19 @@ pub(crate) fn range_text(term: &Terminal, r: &SelectionRange) -> String {
                 x += 1;
                 continue;
             }
+            match concealed.filter(|_| cell.flags.contains(Flags::HIDDEN)) {
+                Some(instead) => {
+                    if !hiding && !matches!(cell.ch, ' ' | '\t' | '\0') {
+                        out.push_str(instead);
+                        hiding = true;
+                    }
+                    if hiding {
+                        x += 1;
+                        continue;
+                    }
+                }
+                None => hiding = false,
+            }
             out.push(cell.ch);
             if let Some(e) = row.extra(cell) {
                 out.extend(e.zerowidth.iter());
@@ -338,6 +363,7 @@ pub(crate) fn range_text(term: &Terminal, r: &SelectionRange) -> String {
             if line != r.end.line {
                 out.push('\n');
             }
+            hiding = false;
         }
     }
     out

@@ -102,6 +102,25 @@ impl Ring {
         (unsafe { self.buf.add(at) }, len)
     }
 
+    /// Producer: a copy of what was written from stream position `from` on, as
+    /// far back as the ring still has it, whether it was consumed or not.
+    pub fn written_since(&self, from: usize) -> Vec<u8> {
+        let head = self.head.load(Ordering::Relaxed);
+        let from = from.max(head.saturating_sub(self.capacity()));
+        let at = from & self.mask;
+        let len = head.saturating_sub(from);
+        let first = len.min(self.capacity() - at);
+        // SAFETY: both pieces are inside the buffer and hold bytes written
+        // before `head`. Only the producer, which is the caller, writes to it.
+        let (a, b) = unsafe {
+            (
+                std::slice::from_raw_parts(self.buf.add(at).cast_const(), first),
+                std::slice::from_raw_parts(self.buf.cast_const(), len - first),
+            )
+        };
+        [a, b].concat()
+    }
+
     /// Producer: `n` bytes of the free region were filled.
     pub fn commit(&self, n: usize) {
         let head = self.head.load(Ordering::Relaxed);
@@ -131,6 +150,41 @@ impl Ring {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn the_producer_can_look_back() {
+        let ring = Ring::new(4096);
+        let put = |bytes: &[u8]| {
+            for part in bytes.chunks(1000) {
+                let mut part = part;
+                while !part.is_empty() {
+                    let (ptr, len) = ring.free_region();
+                    let n = len.min(part.len());
+                    // SAFETY: `ptr` is valid for `len` >= `n` bytes.
+                    unsafe { std::ptr::copy_nonoverlapping(part.as_ptr(), ptr, n) };
+                    ring.commit(n);
+                    ring.consume(n);
+                    part = &part[n..];
+                }
+            }
+        };
+        assert_eq!(ring.written_since(0), b"");
+        put(b"one two");
+        assert_eq!(
+            (
+                ring.written_since(4),
+                ring.written_since(7),
+                ring.written_since(9)
+            ),
+            (b"two".to_vec(), vec![], vec![])
+        );
+        // Over the end of the buffer, and no more than it holds.
+        put(&[b'x'; 4085]);
+        put(b"over the end");
+        assert_eq!(ring.written_since(7 + 4085), b"over the end");
+        assert_eq!(ring.written_since(0).len(), 4096);
+        assert!(ring.written_since(0).ends_with(b"xover the end"));
+    }
 
     #[test]
     fn wraps_and_keeps_order() {

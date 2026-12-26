@@ -49,7 +49,8 @@ impl App {
     }
 
     /// Open the menu `hit` is the button of: the commands, which engine
-    /// shows a page, or the language of voice. One thing over the panes at a time.
+    /// shows a page, the language of voice, or the agents Pilot can tell. One
+    /// thing over the panes at a time.
     pub(super) fn open_popup(&mut self, wid: WindowId, hit: Hit) {
         self.close_finder(wid);
         self.close_history(wid);
@@ -59,12 +60,18 @@ impl App {
         let Some(win) = self.windows.get(&wid) else {
             return;
         };
-        let Some(button) = win.chrome.as_ref().and_then(|(_, l)| l.hits.iter().rev().find(|(_, h)| *h == hit)).map(|(r, _)| *r) else {
+        // A strip too narrow for the button of Pilot has its menu itself.
+        let place = |hit: Hit| win.chrome.as_ref().and_then(|(_, l)| l.hits.iter().rev().find(|(_, h)| *h == hit)).map(|(r, _)| *r);
+        let Some(button) = place(hit).or_else(|| place(Hit::Pilot).filter(|_| matches!(hit, Hit::PilotButton(_)))) else {
             return;
         };
         let mut popup = match hit {
             Hit::MenuButton => popup::Popup::commands(self.now(win, focus), (0.0, 0.0)),
             Hit::VoiceLanguage => popup::Popup::languages(self.config.voice.language.as_deref(), (0.0, 0.0)),
+            Hit::PilotButton(_) => match &win.pilot {
+                Some(pilot) => pilot.menu(),
+                None => return,
+            },
             _ => {
                 let Some((id, web)) = self.pane_of(win, hit).and_then(|id| Some((id, self.web(id)?))) else {
                     return;
@@ -99,6 +106,7 @@ impl App {
             popup::Does::Run(action) => self.choose(event_loop, wid, action),
             popup::Does::ShowIn(id, engine) => self.show_page_in(id, engine),
             popup::Does::Speak(code) => self.speak(code),
+            popup::Does::Tell(agent) => self.choose_agent(wid, agent),
             popup::Does::KeepLanguage => {
                 let code = self.config.voice.language.clone().unwrap_or_default();
                 self.speak(&code);

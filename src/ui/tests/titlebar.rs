@@ -101,10 +101,10 @@ fn git_chip_goes_before_the_history_chip() {
     assert_eq!(fill(&closed), white(0.08));
 }
 
-/// The Web chip looks as the Git chip does, sits left of it and goes
-/// first; the menu's button is the last of all to go.
+/// The Web and Pilot chips look as the Git chip does and sit left of it, the
+/// Pilot chip goes first; the menu's button is the last of all to go.
 #[test]
-fn web_chip_goes_first_and_the_menu_last() {
+fn pilot_chip_goes_first_and_the_menu_last() {
     let (t, status) = (tabs(3), StatusInfo::default());
     let order = [
         Hit::MenuButton,
@@ -115,6 +115,7 @@ fn web_chip_goes_first_and_the_menu_last() {
         Hit::HistoryButton,
         Hit::GitButton,
         Hit::WebButton,
+        Hit::PilotToggle,
     ];
     let mut seen = std::collections::BTreeSet::new();
     for scale in [1.0, 2.0] {
@@ -133,7 +134,7 @@ fn web_chip_goes_first_and_the_menu_last() {
             seen.insert(shown);
         }
     }
-    assert!((1..=8).all(|n| seen.contains(&n)), "each at its own width: {seen:?}");
+    assert!((1..=9).all(|n| seen.contains(&n)), "each at its own width: {seen:?}");
     let mut st = state(3200.0, 1200.0, &t, &status);
     let look = |st: &UiState, hit| {
         let l = build(st, &mut Fake);
@@ -143,9 +144,14 @@ fn web_chip_goes_first_and_the_menu_last() {
     assert_eq!(look(&st, Hit::WebButton), look(&st, Hit::GitButton));
     st.web = Some(true);
     assert_eq!(look(&st, Hit::WebButton), mint(0.16));
+    // Lit while Pilot is open in this window.
+    assert_eq!(look(&st, Hit::PilotToggle), white(0.08));
+    let pilot = pilotbar::PilotView::default();
+    st.pilot = Some(&pilot);
+    assert_eq!(look(&st, Hit::PilotToggle), mint(0.16));
     let l = build(&st, &mut Fake);
     let texts: Vec<&str> = labels(&l.under).iter().map(|l| l.text.as_str()).collect();
-    for words in [["Web", "⇧⌘L"], ["Git", "⇧⌘G"], ["History", "⇧⌘H"], ["Files", "⌘P"]] {
+    for words in [["Pilot", "⇧⌘P"], ["Web", "⇧⌘L"], ["Git", "⇧⌘G"], ["History", "⇧⌘H"], ["Files", "⌘P"]] {
         assert!(texts.windows(2).any(|w| w == words), "{words:?}");
     }
 }
@@ -160,6 +166,7 @@ fn the_words_of_the_chips_go_before_the_chips() {
         ("History", "⇧⌘H", Hit::HistoryButton),
         ("Git", "⇧⌘G", Hit::GitButton),
         ("Web", "⇧⌘L", Hit::WebButton),
+        ("Pilot", "⇧⌘P", Hit::PilotToggle),
     ];
     let wide = build(&state(3200.0, 1200.0, &t, &status), &mut Fake);
     let mut seen = std::collections::BTreeSet::new();
@@ -171,7 +178,7 @@ fn the_words_of_the_chips_go_before_the_chips() {
         for (_, keys, hit) in chips {
             assert_eq!(texts.contains(&keys), l.hits.iter().any(|(_, h)| *h == hit), "{w}: {keys}");
         }
-        assert!(words == 0 || (words, shown) == (4, 4), "{w}: {words} words on {shown} chips");
+        assert!(words == 0 || (words, shown) == (5, 5), "{w}: {words} words on {shown} chips");
         if words > 0 {
             for i in 0..3 {
                 assert_eq!(rect_of(&l, Hit::Tab(i)).w, rect_of(&wide, Hit::Tab(i)).w, "{w}");
@@ -179,17 +186,17 @@ fn the_words_of_the_chips_go_before_the_chips() {
         }
         seen.insert((words, shown));
     }
-    assert!(seen.contains(&(4, 4)) && seen.contains(&(0, 4)), "{seen:?}");
+    assert!(seen.contains(&(5, 5)) && seen.contains(&(0, 5)), "{seen:?}");
 }
 
 /// The Review chip is there while the repository has reviews, left of the
 /// other chips. It comes without moving a tab or a button: in a narrow
-/// window one of the last three chips goes for it.
+/// window the last of the others goes for it, which is Pilot's first.
 #[test]
 fn the_review_chip_moves_nothing() {
     let (t, status) = (tabs(3), StatusInfo::default());
     let kept = [Hit::MenuButton, Hit::GlassButton, Hit::SplitButton, Hit::WatermarkButton, Hit::FinderButton];
-    let others = [Hit::HistoryButton, Hit::GitButton, Hit::WebButton];
+    let others = [Hit::HistoryButton, Hit::GitButton, Hit::WebButton, Hit::PilotToggle];
     let mut seen = std::collections::BTreeSet::new();
     for w in (400..3200).step_by(4) {
         let mut st = state(w as f32, 1200.0, &t, &status);
@@ -204,7 +211,11 @@ fn the_review_chip_moves_nothing() {
         for hit in kept {
             assert_eq!(at(&with, hit), at(&without, hit), "{w}: {hit:?}");
         }
-        let gone = others.iter().filter(|&&h| at(&with, h) != at(&without, h)).count();
+        let has = |l: &Layout| others.iter().take_while(|&&h| at(l, h).is_some()).count();
+        let gone = has(&without) - has(&with);
+        for (i, &hit) in others.iter().enumerate() {
+            assert_eq!(at(&with, hit), at(&without, hit).filter(|_| i < has(&with)), "{w}: {hit:?}");
+        }
         let chip = at(&with, Hit::ReviewButton);
         assert!(gone == 0 || chip.is_some(), "{w}: {gone} chips went for nothing");
         if let Some(r) = chip {
@@ -213,9 +224,9 @@ fn the_review_chip_moves_nothing() {
             let texts: Vec<&str> = labels(&with.under).iter().map(|l| l.text.as_str()).collect();
             assert!(texts.windows(2).any(|t| t == ["Review", "12"]), "{w}: {texts:?}");
         }
-        seen.insert((chip.is_some(), gone));
+        seen.insert((chip.is_some(), gone, at(&with, Hit::PilotToggle).is_some()));
     }
-    assert!(seen.contains(&(true, 0)) && seen.contains(&(true, 1)), "{seen:?}");
+    assert!(seen.contains(&(true, 0, true)) && seen.contains(&(true, 1, false)), "both chips show, or the one of the reviews: {seen:?}");
     // A review with nothing found yet has no number, and the chip is lit
     // while the panel is on the reviews.
     let mut st = state(3200.0, 1200.0, &t, &status);

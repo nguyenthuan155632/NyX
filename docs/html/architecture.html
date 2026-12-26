@@ -26,6 +26,7 @@
 <tr><td>Git</td><td><code>crates/nyx-git</code>, <code>src/gitpanel/</code></td><td><a href="git-engine.html">Git engine</a>, <a href="git-internals.html">Git panel internals</a></td></tr>
 <tr><td>Web pages</td><td><code>src/browsing/</code>, <code>src/webview/</code>, <code>crates/nyx-sight</code></td><td><a href="browser-internals.html">Browser internals</a>, <a href="sight.html">Chrome panes</a></td></tr>
 <tr><td>Voice typing</td><td><code>crates/nyx-voice</code>, <code>src/voice/</code></td><td><a href="voice-internals.html">Voice engine</a></td></tr>
+<tr><td>Pilot</td><td><code>src/pilot.rs</code>, <code>src/pilot/</code>, <code>src/app/pilot/</code></td><td><a href="#pilot">Below</a>; for people, <a href="pilot.html">Pilot</a></td></tr>
 </table>
 
 <h2>Design principles</h2>
@@ -46,7 +47,7 @@
 <tr><td><code>src/</code></td><td>The app, crate <code>nyx</code>: one binary that is the window, the command line and the editor</td></tr>
 <tr><td><code>crates/</code></td><td>Seven library crates</td></tr>
 <tr><td><code>vendor/winit</code></td><td>winit with NyX's patches</td></tr>
-<tr><td><code>assets/</code></td><td>App icon, the script for web pages (<code>page.js</code>), the list of ad hosts, a Starship prompt configuration</td></tr>
+<tr><td><code>assets/</code></td><td>App icon, the scripts for web pages (<code>page.js</code>, <code>pilot.js</code>, <code>follow.js</code>), the list of ad hosts, a Starship prompt configuration</td></tr>
 <tr><td><code>benches/</code></td><td><code>engine.rs</code>, the throughput benchmark, with its data in <code>benches/data</code> and <code>gen_data.py</code> that makes it</td></tr>
 <tr><td><code>tests/</code></td><td><code>event_loop.rs</code>: a real child on a real pseudo-terminal, parsed as in the app</td></tr>
 <tr><td><code>scripts/</code></td><td>Building the bundle, the icon, status segments, the web comparison</td></tr>
@@ -74,10 +75,10 @@
 <table>
 <tr><th>Crate</th><th>What it is</th><th>Main files</th></tr>
 <tr><td><code>nyx</code></td><td>The app</td><td><code>src/</code></td></tr>
-<tr><td><code>nyx-vt</code></td><td>Parser, screen grid, scrollback, selection, links</td><td><code>parser</code>, <code>grid</code>, <code>cell</code>, <code>color</code>, <code>modes</code>, <code>selection</code>, <code>links</code>, <code>graphics</code>, <code>term/</code>, <code>unicode/</code></td></tr>
-<tr><td><code>nyx-pty</code></td><td>Starts a program on a pseudo-terminal, reads and writes it</td><td><code>spawn</code>, <code>pty</code>, <code>ring</code>, <code>lock</code>, <code>command</code>, <code>procinfo</code>, <code>reaper</code>, <code>sys</code></td></tr>
+<tr><td><code>nyx-vt</code></td><td>Parser, screen grid, scrollback, selection, links</td><td><code>parser</code>, <code>grid</code>, <code>cell</code>, <code>color</code>, <code>modes</code>, <code>selection</code>, <code>links</code>, <code>marks</code>, <code>graphics</code>, <code>term/</code>, <code>unicode/</code></td></tr>
+<tr><td><code>nyx-pty</code></td><td>Starts a program on a pseudo-terminal, reads and writes it</td><td><code>spawn</code>, <code>pty</code>, <code>guarded</code>, <code>ring</code>, <code>lock</code>, <code>command</code>, <code>procinfo</code>, <code>reaper</code>, <code>sys</code></td></tr>
 <tr><td><code>nyx-images</code></td><td>Kitty graphics and iTerm2 images: decoding, memory budget, placement</td><td><code>kitty</code>, <code>iterm</code>, <code>medium</code>, <code>decode</code>, <code>placeholder</code>, <code>engine/</code></td></tr>
-<tr><td><code>nyx-edit</code></td><td>The editor behind <code>nyx edit</code></td><td><code>doc</code>, <code>editor/</code>, <code>text</code>, <code>wrap</code>, <code>highlight/</code>, <code>lang</code>, <code>input</code>, <code>view</code>, <code>recover</code>, <code>mapped</code>, <code>tty</code></td></tr>
+<tr><td><code>nyx-edit</code></td><td>The editor behind <code>nyx edit</code></td><td><code>doc</code>, <code>editor/</code>, <code>text</code>, <code>wrap</code>, <code>highlight/</code>, <code>lang</code>, <code>input</code>, <code>view</code>, <code>recover</code>, <code>pointing</code>, <code>reviewed</code>, <code>mapped</code>, <code>tty</code></td></tr>
 <tr><td><code>nyx-git</code></td><td>Runs <code>git</code> and <code>gh</code>, parses their output</td><td><code>repo</code>, <code>status</code>, <code>log</code>, <code>graph</code>, <code>branch</code>, <code>diff</code>, <code>words</code>, <code>sync</code>, <code>run</code>, <code>github/</code></td></tr>
 <tr><td><code>nyx-sight</code></td><td>Starts a Chromium browser, controls it over pipes and reports what changed in a page</td><td><code>browser</code>, <code>cdp</code>, <code>page</code>, <code>capture</code>, <code>observe</code>, <code>diff</code>, <code>regions</code>, <code>rest</code>, <code>watch</code></td></tr>
 <tr><td><code>nyx-voice</code></td><td>Microphone to text with the ElevenLabs service</td><td><code>session</code>, <code>flow</code>, <code>mic</code>, <code>engine</code>, <code>socket</code>, <code>protocol</code>, <code>key</code>, <code>source</code>, <code>supply</code></td></tr>
@@ -156,6 +157,26 @@
                                                     │
 pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─ ring</code></pre>
 
+<h2>Pilot</h2>
+<p class="src">Source: <code>src/pilot.rs</code>, <code>src/app/pilot.rs</code>, <code>src/ui/pilotbar.rs</code>, <code>assets/pilot.js</code>, <code>assets/follow.js</code></p>
+<p><code>src/pilot.rs</code> and <code>src/pilot/</code> hold a draft and what it points at, and the rules for both, without a window or an agent. <code>src/app/pilot/</code> gives them the panes, <code>src/ui/pilotbar.rs</code> draws the strip and the marks, and <code>assets/pilot.js</code> looks into a page, and <code>assets/follow.js</code> says when something there may have moved. What it does for you is in <a href="pilot.html">Pilot</a>. <code>pilot_scenario</code> in the tests goes the whole way, from a pick to an agent's mark.</p>
+<h3>Where to change what</h3>
+<table>
+<tr><th>Change</th><th>Begin at</th><th>Who changes the state</th><th>The rule to keep</th></tr>
+<tr><td>A source: something that can be pointed at</td><td><code>Source</code> in <code>src/pilot/target.rs</code>, its rules in a module beside <code>src/pilot/terminal.rs</code>, and an arm in each function of <code>src/app/pilot/sources.rs</code>. For pages also <code>src/app/pilot/pages.rs</code> and <code>assets/pilot.js</code>, with <code>assets/follow.js</code> for when to look again</td><td><code>sources::pick</code> gives a <code>Target</code> to the window's <code>Pilot</code>, which alone holds A and B. <code>sources::forget</code> lets go of it</td><td>What is pointed at is told nothing and is not changed. A target is what was picked or it is gone, for good (<code>Look::Gone</code>): what looks the same is never taken for it</td></tr>
+<tr><td>What is shared with an agent</td><td><code>compose_with</code> in <code>src/pilot/payload.rs</code>; what one target gives is its <code>Excerpt</code></td><td><code>Pilot::next</code> in <code>src/pilot/steps.rs</code> makes the text that goes, <code>Pilot::payload</code> the one that is copied</td><td>What goes is what was shown: any change ends the review (<code>Pilot::written</code>). The bounds hold, what is left out is said, and what is withheld has no text at all</td></tr>
+<tr><td>Putting a draft in an agent's prompt</td><td><code>App::pilot_next</code> in <code>src/app/pilot/delivery.rs</code>; which agent is up to <code>src/pilot/destination.rs</code></td><td>Only <code>deliver</code> writes to a pane, right after <code>destination::recheck</code> and with the terminal held</td><td>It goes once, to the agent that was shown, as one bracketed paste with no Return in it or after it. When it cannot, nothing is written and the draft is kept</td></tr>
+<tr><td>Answering <code>nyx pilot</code></td><td><code>App::pilot_request</code> in <code>src/app/pilot/pointing.rs</code>; the words are an <code>Order</code> of <code>src/instance/pilot.rs</code></td><td><code>answer_in</code> there, which changes the <code>Reply</code> (<code>src/pilot/reply.rs</code>) of the request and nothing else</td><td>It counts for a process that the system says runs in the pane that got the request, whatever the command says of itself. Everybody else gets the same answer (<code>UNKNOWN</code>)</td></tr>
+<tr><td>Showing an agent's mark</td><td><code>show</code> in <code>src/app/pilot/pointing.rs</code>; <code>src/ui/pilotbar/ghost.rs</code> draws it, and <code>App::sync_pilot</code> in <code>src/app/pilot/pages.rs</code> over a page</td><td><code>Reply::point</code> and <code>Reply::clear</code>. <code>App::see_marks</code> takes away what is gone before each frame</td><td>It is on its target or nowhere, takes no click, and nothing is due while it rests (<code>Reply::due</code>)</td></tr>
+</table>
+<p>The tests of each, in the same order. The second line is for real pages:</p>
+<pre><code>cargo test --locked -p nyx --bin nyx -- pilot::sources pilot::tests
+cargo test --locked -p nyx --test webkit -- --ignored pilot-web-
+cargo test --locked -p nyx --bin nyx -- pilot::payload pilot::steps
+cargo test --locked -p nyx --bin nyx -- pilot::delivery pilot::destination
+cargo test --locked -p nyx --bin nyx -- pilot::pointing pilot::reply instance::pilot cli::pilot
+cargo test --locked -p nyx --bin nyx -- pilot::pointing pilotbar</code></pre>
+
 <h2>Threads</h2>
 <p class="src">Source: <code>src/main.rs</code>, <code>src/startup.rs</code>, <code>src/instance.rs</code>, <code>crates/nyx-pty/src/pty.rs</code></p>
 <table>
@@ -173,6 +194,8 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>nyx-sidebar</code>, <code>nyx-files</code></td><td>Reading directories; one file operation of the sidebar's menu</td></tr>
 <tr><td><code>nyx-git-panel</code></td><td>Calls into <code>nyx-git</code> for the Git panel</td></tr>
 <tr><td><code>nyx-paths</code></td><td>Looks whether a path under the pointer exists</td></tr>
+<tr><td><code>nyx-pilot-agents</code></td><td>One look at a time, while a draft is open: which Claude Code and Codex run in the panes</td></tr>
+<tr><td><code>nyx-pilot-ask</code></td><td>One for each pick in the editor: asks it for the text of the lines, for Pilot</td></tr>
 <tr><td><code>nyx-preview</code>, <code>nyx-preview-file</code></td><td>Makes a preview's page; reads files for it</td></tr>
 <tr><td><code>nyx-web-looks</code>, <code>nyx-web-picture</code>, <code>nyx-web-ocr</code></td><td>Pictures of WebKit pages and the text in them</td></tr>
 <tr><td><code>nyx-chrome</code>, <code>nyx-chrome-live</code>, <code>nyx-chrome-PANE</code></td><td>The shared Chrome, the moving picture, and one page for each pane</td></tr>
@@ -250,10 +273,12 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/main.rs</code></td><td>Constants, <code>UserEvent</code>, the main structures (<code>App</code>, <code>Win</code>, <code>Tab</code>, <code>Pane</code>, <code>Web</code>), the instance claim and <code>main</code></td></tr>
 <tr><td><code>src/startup.rs</code></td><td>What starts before the event loop: first shell, GPU, fonts; the environment of a pane; tracing</td></tr>
 <tr><td><code>src/cli.rs</code></td><td>Parses the command line and runs the commands that need no window</td></tr>
+<tr><td><code>src/cli/pilot.rs</code></td><td><code>nyx pilot</code></td></tr>
 <tr><td><code>src/setup.rs</code></td><td><code>nyx setup</code>: installs the status scripts and shell integration</td></tr>
 <tr><td><code>src/config.rs</code></td><td>Reads and checks the configuration; writes single values back</td></tr>
 <tr><td><code>src/config/voice.rs</code></td><td>The <code>[voice]</code> table</td></tr>
 <tr><td><code>src/instance.rs</code></td><td>One NyX per user: the lock, the socket and its protocol</td></tr>
+<tr><td><code>src/instance/pilot.rs</code></td><td>The request of <code>nyx pilot</code>, and what counts as one</td></tr>
 <tr><td><code>src/session.rs</code></td><td>The saved session: format, reading, writing, placing windows</td></tr>
 <tr><td><code>src/workspace.rs</code></td><td>The one place that gives panes their numbers</td></tr>
 <tr><td><code>src/app.rs</code></td><td>The event loop: window events, events from threads, when to wake next</td></tr>
@@ -266,7 +291,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/app/shortcuts.rs</code></td><td>From a key event to an <code>Action</code></td></tr>
 <tr><td><code>src/app/running.rs</code></td><td>What each <code>Action</code> does; selecting tabs and panes</td></tr>
 <tr><td><code>src/app/mouse.rs</code></td><td>Clicks, drags, the wheel, clicks on the chrome</td></tr>
-<tr><td><code>src/app/pointer.rs</code></td><td>Which pane has which mouse button; wheel steps</td></tr>
+<tr><td><code>src/app/pointer.rs</code></td><td>Codes of the mouse buttons, wheel steps, <kbd>⇧</kbd> with the mouse</td></tr>
 <tr><td><code>src/app/fields.rs</code></td><td>Renaming a tab, and the search field of a pane</td></tr>
 <tr><td><code>src/app/fnkey.rs</code></td><td>Watches the Fn key</td></tr>
 <tr><td><code>src/app/menus.rs</code></td><td>The popups and the sidebar's menu, and its text field</td></tr>
@@ -295,6 +320,16 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/app/webasks.rs</code></td><td>What a page asks for: downloads, permissions, dialogs, files</td></tr>
 <tr><td><code>src/app/webbeside.rs</code></td><td>What is beside a page: lists, bookmarks, source, the larger view</td></tr>
 </table>
+<h3>App: Pilot</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>src/app/pilot.rs</code></td><td>Pilot in a window: opening, closing, its keys and clicks</td></tr>
+<tr><td><code>src/app/pilot/sources.rs</code></td><td>What it points into: panes, the Git panel, pages</td></tr>
+<tr><td><code>src/app/pilot/pages.rs</code></td><td>The view over a page, and what the page is asked</td></tr>
+<tr><td><code>src/app/pilot/delivery.rs</code></td><td>Finds the agents, and puts a draft in the prompt of one</td></tr>
+<tr><td><code>src/app/pilot/pointing.rs</code></td><td>Answers <code>nyx pilot</code>, and shows the marks</td></tr>
+<tr><td><code>src/app/pilot/voice.rs</code></td><td>What is said while it is open</td></tr>
+</table>
 <h3>Commands and plain state</h3>
 <table>
 <tr><th>File</th><th>Purpose</th></tr>
@@ -308,12 +343,36 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/groups.rs</code></td><td>The three groups of tabs and their order</td></tr>
 <tr><td><code>src/panes.rs</code></td><td>The split tree and its geometry</td></tr>
 <tr><td><code>src/closing.rs</code></td><td>A close that waits for editors</td></tr>
+<tr><td><code>src/capture.rs</code></td><td>Which pane the mouse belongs to while buttons are held</td></tr>
+<tr><td><code>src/editors.rs</code></td><td>The editors and pagers known by name</td></tr>
 <tr><td><code>src/confirm.rs</code></td><td>The questions before closing or deleting</td></tr>
 <tr><td><code>src/terminal.rs</code></td><td>A pane's terminal, shared between threads</td></tr>
 <tr><td><code>src/status.rs</code></td><td>Status segments, command times, short messages</td></tr>
 <tr><td><code>src/git.rs</code></td><td>Directory, branch, changes and foreground program of a shell</td></tr>
 <tr><td><code>src/git/run.rs</code></td><td>One git run for these: all of its output or none</td></tr>
 <tr><td><code>src/find.rs</code></td><td>Search in the scrollback, jumping between prompts</td></tr>
+</table>
+<h3>Pilot: rules</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>src/pilot.rs</code></td><td>The draft, A and B, and the rules for them</td></tr>
+<tr><td><code>src/pilot/target.rs</code></td><td>What is pointed at, whatever it is in</td></tr>
+<tr><td><code>src/pilot/terminal.rs</code></td><td>Text of a terminal</td></tr>
+<tr><td><code>src/pilot/editor.rs</code></td><td>Lines of NyX's editor</td></tr>
+<tr><td><code>src/pilot/diff.rs</code></td><td>Lines of a diff</td></tr>
+<tr><td><code>src/pilot/web.rs</code></td><td>Elements of a page</td></tr>
+<tr><td><code>src/pilot/asked.rs</code></td><td>Picks that wait for an answer of an editor or a page</td></tr>
+<tr><td><code>src/pilot/routing.rs</code></td><td>Where the mouse goes while Pilot is open</td></tr>
+<tr><td><code>src/pilot/keys.rs</code></td><td>What the keys do, and who has them</td></tr>
+<tr><td><code>src/pilot/voice.rs</code></td><td>What is said into the draft</td></tr>
+<tr><td><code>src/pilot/payload.rs</code></td><td>The text that is shared</td></tr>
+<tr><td><code>src/pilot/clean.rs</code></td><td>Text without what must not go to an agent, or come from one</td></tr>
+<tr><td><code>src/pilot/unseen.rs</code></td><td>Characters that show nothing</td></tr>
+<tr><td><code>src/pilot/steps.rs</code></td><td>From the draft to the review to the prompt</td></tr>
+<tr><td><code>src/pilot/destination.rs</code></td><td>Which agent a draft goes to</td></tr>
+<tr><td><code>src/pilot/marking.rs</code></td><td>Whether a program still takes pasted text as such</td></tr>
+<tr><td><code>src/pilot/words.rs</code></td><td>A reference and a label, as <code>nyx pilot</code> has them</td></tr>
+<tr><td><code>src/pilot/reply.rs</code></td><td>What counts of them, and how an agent points back</td></tr>
 </table>
 <h3>Drawing</h3>
 <table>
@@ -339,6 +398,11 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/ui/tabbar.rs</code></td><td>The tab groups and how they give way</td></tr>
 <tr><td><code>src/ui/statusbar.rs</code></td><td>Status bar</td></tr>
 <tr><td><code>src/ui/voicebar.rs</code></td><td>Voice typing in the status bar</td></tr>
+<tr><td><code>src/ui/pilotbar.rs</code></td><td>Pilot's strip, and what it draws over the panes</td></tr>
+<tr><td><code>src/ui/pilotbar/controls.rs</code></td><td>The agent it is for, and the buttons Insert and Copy</td></tr>
+<tr><td><code>src/ui/pilotbar/panel.rs</code></td><td>What it shows of a draft above the strip</td></tr>
+<tr><td><code>src/ui/pilotbar/talk.rs</code></td><td>Voice in the strip</td></tr>
+<tr><td><code>src/ui/pilotbar/ghost.rs</code></td><td>The marks of an agent</td></tr>
 <tr><td><code>src/ui/overlays.rs</code></td><td>Dividers, dimming, preview chip, search field, glass controls</td></tr>
 <tr><td><code>src/ui/palette.rs</code></td><td>Finder and history as drawn</td></tr>
 <tr><td><code>src/ui/menu.rs</code></td><td>Menus and tips</td></tr>
@@ -359,6 +423,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/ui/git/commits.rs</code></td><td>The commits</td></tr>
 <tr><td><code>src/ui/git/diff.rs</code></td><td>The diff view</td></tr>
 <tr><td><code>src/ui/git/graph.rs</code></td><td>The commit graph</td></tr>
+<tr><td><code>src/ui/git/lines.rs</code></td><td>Where the lines of a diff are on the screen</td></tr>
 <tr><td><code>src/ui/git/popover.rs</code></td><td>Menus and pickers over the panel</td></tr>
 <tr><td><code>src/ui/git/pr.rs</code></td><td>Pull requests: the shared parts</td></tr>
 <tr><td><code>src/ui/git/pr/controls.rs</code></td><td>Header buttons, tabs and fields of a pull request</td></tr>
@@ -419,11 +484,14 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/gitpanel/textarea.rs</code></td><td>Text field of several lines</td></tr>
 <tr><td><code>src/gitpanel/dialog.rs</code></td><td>Confirmations</td></tr>
 <tr><td><code>src/gitpanel/diffpane.rs</code></td><td>A diff with its scroll position</td></tr>
+<tr><td><code>src/gitpanel/pointing.rs</code></td><td>The lines of a diff that <a href="pilot.html">Pilot</a> can point at</td></tr>
 <tr><td><code>src/gitpanel/overview.rs</code></td><td>Overview</td></tr>
 <tr><td><code>src/gitpanel/overview/rows.rs</code></td><td>Overview: its items</td></tr>
 <tr><td><code>src/gitpanel/overview/doing.rs</code></td><td>Overview: its jobs and the commit message</td></tr>
 <tr><td><code>src/gitpanel/overview/showing.rs</code></td><td>Overview: its views</td></tr>
+<tr><td><code>src/gitpanel/overview/pointing.rs</code></td><td>Overview: the lines Pilot can point at</td></tr>
 <tr><td><code>src/gitpanel/commits.rs</code></td><td>Commits</td></tr>
+<tr><td><code>src/gitpanel/commits/pointing.rs</code></td><td>Commits: the lines Pilot can point at</td></tr>
 <tr><td><code>src/gitpanel/branches.rs</code></td><td>Branches</td></tr>
 <tr><td><code>src/gitpanel/branches/asks.rs</code></td><td>Branches: words of dialogs and banners</td></tr>
 <tr><td><code>src/gitpanel/branches/doing.rs</code></td><td>Branches: jobs and the name field</td></tr>
@@ -452,6 +520,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/gitpanel/review/view.rs</code></td><td>Its view</td></tr>
 <tr><td><code>src/gitpanel/review/write.rs</code></td><td>Comments, threads and the verdict</td></tr>
 <tr><td><code>src/gitpanel/review/keys.rs</code></td><td>Its keys</td></tr>
+<tr><td><code>src/gitpanel/review/pointing.rs</code></td><td>Its lines that Pilot can point at</td></tr>
 <tr><td><code>src/gitpanel/markdown.rs</code></td><td>Markdown reduced to what the panel shows</td></tr>
 <tr><td><code>src/gitpanel/rich.rs</code></td><td>Descriptions and comments as GitHub renders them</td></tr>
 <tr><td><code>src/gitpanel/flow.rs</code></td><td>Lays these out in lines</td></tr>
@@ -476,6 +545,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/browsing/address.rs</code></td><td>Addresses, shown and typed</td></tr>
 <tr><td><code>src/browsing/view.rs</code></td><td>What all pages share, and what is shown of one</td></tr>
 <tr><td><code>src/pagescript.rs</code></td><td>The script run in a page</td></tr>
+<tr><td><code>src/pagescript/pilot.rs</code></td><td>What Pilot asks of a page</td></tr>
 <tr><td><code>src/webpanes.rs</code></td><td>Panes with pages, who has the keys, waiting replies</td></tr>
 <tr><td><code>src/webtools.rs</code></td><td>Suggestions, find and lists for the person</td></tr>
 <tr><td><code>src/webreading.rs</code></td><td>A page's text in parts</td></tr>
@@ -528,6 +598,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/webview/chrome/view.rs</code></td><td>The view that shows the picture</td></tr>
 <tr><td><code>src/webview/chrome/keys.rs</code></td><td>Keys as Chrome knows them</td></tr>
 <tr><td><code>src/webview/filepanel.rs</code></td><td>The system's file chooser</td></tr>
+<tr><td><code>src/webview/pilotover.rs</code></td><td>The view over a page while Pilot is open</td></tr>
 <tr><td><code>src/webview/asagent.rs</code></td><td>What a page does when an agent uses it</td></tr>
 <tr><td><code>src/webview/compare.rs</code></td><td>Compares <code>nyx web</code> with work by screenshots</td></tr>
 <tr><td><code>src/webview/compare/site.rs</code></td><td>Its pages</td></tr>
@@ -546,6 +617,19 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <h3>Tests</h3>
 <table>
 <tr><th>File</th><th>Tests</th></tr>
+<tr><td><code>src/app/pilot_tests.rs</code></td><td>Pilot over panes with programs in them</td></tr>
+<tr><td><code>src/app/pilot/delivery/tests.rs</code></td><td>Tests of <code>src/app/pilot/delivery.rs</code></td></tr>
+<tr><td><code>src/app/pilot/pages/tests.rs</code></td><td>Tests of <code>src/app/pilot/pages.rs</code></td></tr>
+<tr><td><code>src/app/pilot/pointing/tests.rs</code></td><td>Tests of <code>src/app/pilot/pointing.rs</code></td></tr>
+<tr><td><code>src/app/pilot/pointing/tests/costs.rs</code></td><td>Tests of <code>src/app/pilot/pointing.rs</code>: costs</td></tr>
+<tr><td><code>src/app/pilot/pointing/tests/hunks.rs</code></td><td>Tests of <code>src/app/pilot/pointing.rs</code>: hunks</td></tr>
+<tr><td><code>src/app/pilot/pointing/tests/pages.rs</code></td><td>Tests of <code>src/app/pilot/pointing.rs</code>: pages</td></tr>
+<tr><td><code>src/app/pilot/pointing/tests/pairs.rs</code></td><td>Tests of <code>src/app/pilot/pointing.rs</code>: pairs</td></tr>
+<tr><td><code>src/app/pilot/pointing/tests/scenarios.rs</code></td><td>Tests of <code>src/app/pilot/pointing.rs</code>: scenarios</td></tr>
+<tr><td><code>src/app/pilot/sources/tests.rs</code></td><td>Tests of <code>src/app/pilot/sources.rs</code></td></tr>
+<tr><td><code>src/app/pilot/sources/tests/diff.rs</code></td><td>Tests of <code>src/app/pilot/sources.rs</code>: diff</td></tr>
+<tr><td><code>src/app/pilot/sources/tests/web.rs</code></td><td>Tests of <code>src/app/pilot/sources.rs</code>: web</td></tr>
+<tr><td><code>src/app/pilot/voice/tests.rs</code></td><td>Tests of <code>src/app/pilot/voice.rs</code></td></tr>
 <tr><td><code>src/app/teardown_tests.rs</code></td><td>What closed pages, a changed engine and an ended terminal leave behind</td></tr>
 <tr><td><code>src/app/workspace_tests.rs</code></td><td>That every way to make a pane gives it a number of its own</td></tr>
 <tr><td><code>src/browsing/tests.rs</code></td><td>Tests of <code>src/browsing.rs</code></td></tr>
@@ -576,6 +660,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/gitpanel/click_tests.rs</code></td><td>Tests of <code>src/gitpanel.rs</code>: click</td></tr>
 <tr><td><code>src/gitpanel/kept_tests.rs</code></td><td>Tests of <code>src/gitpanel.rs</code>: kept</td></tr>
 <tr><td><code>src/gitpanel/overview/tests.rs</code></td><td>Tests of <code>src/gitpanel/overview.rs</code></td></tr>
+<tr><td><code>src/gitpanel/pointing/tests.rs</code></td><td>Tests of <code>src/gitpanel/pointing.rs</code></td></tr>
 <tr><td><code>src/gitpanel/pulls/cache_tests.rs</code></td><td>Tests of <code>src/gitpanel/pulls.rs</code>: cache</td></tr>
 <tr><td><code>src/gitpanel/pulls/conversation_tests.rs</code></td><td>Tests of <code>src/gitpanel/pulls.rs</code>: conversation</td></tr>
 <tr><td><code>src/gitpanel/pulls/create_tests.rs</code></td><td>Tests of <code>src/gitpanel/pulls.rs</code>: create</td></tr>
@@ -592,17 +677,32 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/paths/tests/candidates.rs</code></td><td>Tests of <code>src/paths.rs</code>: candidates</td></tr>
 <tr><td><code>src/paths/tests/prober.rs</code></td><td>Tests of <code>src/paths.rs</code>: prober</td></tr>
 <tr><td><code>src/paths/tests/remote.rs</code></td><td>Tests of <code>src/paths.rs</code>: remote</td></tr>
+<tr><td><code>src/pilot/tests.rs</code></td><td>Tests of <code>src/pilot.rs</code></td></tr>
+<tr><td><code>src/pilot/destination/tests.rs</code></td><td>Tests of <code>src/pilot/destination.rs</code></td></tr>
+<tr><td><code>src/pilot/diff/tests.rs</code></td><td>Tests of <code>src/pilot/diff.rs</code></td></tr>
+<tr><td><code>src/pilot/payload/tests.rs</code></td><td>Tests of <code>src/pilot/payload.rs</code></td></tr>
+<tr><td><code>src/pilot/reply/tests.rs</code></td><td>Tests of <code>src/pilot/reply.rs</code></td></tr>
+<tr><td><code>src/pilot/steps/tests.rs</code></td><td>Tests of <code>src/pilot/steps.rs</code></td></tr>
+<tr><td><code>src/pilot/voice/tests.rs</code></td><td>Tests of <code>src/pilot/voice.rs</code></td></tr>
+<tr><td><code>src/pilot/web/tests.rs</code></td><td>Tests of <code>src/pilot/web.rs</code></td></tr>
+<tr><td><code>src/pilot/stand_in.rs</code></td><td>An agent for these tests, and the NyX that it asks</td></tr>
 <tr><td><code>src/preview/tests.rs</code></td><td>Tests of <code>src/preview.rs</code></td></tr>
 <tr><td><code>src/preview/tests/csv_table.rs</code></td><td>Tests of <code>src/preview.rs</code>: csv table</td></tr>
 <tr><td><code>src/preview/tests/encoding.rs</code></td><td>Tests of <code>src/preview.rs</code>: encoding</td></tr>
 <tr><td><code>src/preview/tests/files.rs</code></td><td>Tests of <code>src/preview.rs</code>: files</td></tr>
 <tr><td><code>src/preview/tests/markdown.rs</code></td><td>Tests of <code>src/preview.rs</code>: markdown</td></tr>
 <tr><td><code>src/render/tests.rs</code></td><td>Tests of <code>src/render.rs</code></td></tr>
+<tr><td><code>src/render/tests/pilot.rs</code></td><td>Pictures of Pilot, to be looked at</td></tr>
 <tr><td><code>src/render/tests/text.rs</code></td><td>Tests of <code>src/render.rs</code>: text</td></tr>
 <tr><td><code>src/search/window_tests.rs</code></td><td>Tests of <code>src/search.rs</code>: window</td></tr>
 <tr><td><code>src/ui/git/pr/tests.rs</code></td><td>Tests of <code>src/ui/git/pr.rs</code></td></tr>
 <tr><td><code>src/ui/git/pr/tests/list.rs</code></td><td>Tests of <code>src/ui/git/pr.rs</code>: list</td></tr>
 <tr><td><code>src/ui/git/pr/tests/page.rs</code></td><td>Tests of <code>src/ui/git/pr.rs</code>: page</td></tr>
+<tr><td><code>src/ui/pilotbar/tests.rs</code></td><td>Tests of <code>src/ui/pilotbar.rs</code></td></tr>
+<tr><td><code>src/ui/pilotbar/tests/over_git.rs</code></td><td>Tests of <code>src/ui/pilotbar.rs</code>: over the Git panel</td></tr>
+<tr><td><code>src/ui/pilotbar/tests/over_page.rs</code></td><td>Tests of <code>src/ui/pilotbar.rs</code>: over a page</td></tr>
+<tr><td><code>src/ui/pilotbar/ghost/tests.rs</code></td><td>Tests of <code>src/ui/pilotbar/ghost.rs</code></td></tr>
+<tr><td><code>src/ui/pilotbar/talk/tests.rs</code></td><td>Tests of <code>src/ui/pilotbar/talk.rs</code></td></tr>
 <tr><td><code>src/ui/tabbar_layout_tests.rs</code></td><td>Properties of the tab bar at many widths</td></tr>
 <tr><td><code>src/ui/tests.rs</code></td><td>Tests of <code>src/ui.rs</code></td></tr>
 <tr><td><code>src/ui/tests/palette.rs</code></td><td>Tests of <code>src/ui.rs</code>: palette</td></tr>
@@ -616,6 +716,7 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/ui/webpane/tests/prompts.rs</code></td><td>Tests of <code>src/ui/webpane.rs</code>: prompts</td></tr>
 <tr><td><code>src/voice/tests.rs</code></td><td>Tests of <code>src/voice.rs</code></td></tr>
 <tr><td><code>src/webkit_test.rs</code></td><td>A real web view on local pages; run on its own</td></tr>
+<tr><td><code>src/webkit_test/beside.rs</code></td><td>A terminal with an agent beside such a page</td></tr>
 <tr><td><code>src/webview/browser/tests.rs</code></td><td>Tests of <code>src/webview/browser.rs</code></td></tr>
 <tr><td><code>src/webview/browser/tests/answers.rs</code></td><td>Tests of <code>src/webview/browser.rs</code>: answers</td></tr>
 <tr><td><code>src/webview/browser/tests/downloads.rs</code></td><td>Tests of <code>src/webview/browser.rs</code>: downloads</td></tr>
@@ -628,6 +729,12 @@ pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─
 <tr><td><code>src/webview/browser/tests/snapshot.rs</code></td><td>Tests of <code>src/webview/browser.rs</code>: snapshot</td></tr>
 <tr><td><code>src/webview/chrome/tests.rs</code></td><td>Tests of <code>src/webview/chrome.rs</code></td></tr>
 <tr><td><code>src/webview/chrome/tests_more.rs</code></td><td>More tests of <code>src/webview/chrome.rs</code></td></tr>
+<tr><td><code>src/webview/chrome/tests_pilot.rs</code></td><td>Pilot over a page of Chrome's</td></tr>
+<tr><td><code>src/webview/pilotshown.rs</code></td><td>Pointing at the elements of a real page, in both engines</td></tr>
+<tr><td><code>src/webview/pilotshown/desk.rs</code></td><td>Its pane with a page and Pilot over it</td></tr>
+<tr><td><code>src/webview/pilotshown/others.rs</code></td><td>An element the page uses for something else is not the one that was picked</td></tr>
+<tr><td><code>src/webview/pilotshown/rests.rs</code></td><td>What following an element costs a page, and that it is followed whatever moves it</td></tr>
+<tr><td><code>src/webview/pilotshown/scenarios.rs</code></td><td>Two requests about a real page, from the pick to the mark</td></tr>
 <tr><td><code>src/webview/testsite.rs</code></td><td>The small local server these tests use</td></tr>
 </table>
 

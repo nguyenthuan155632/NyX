@@ -355,6 +355,9 @@ impl App {
         self.drop_menus(wid);
         self.git_lets_go(wid, true);
         if let Some(win) = self.windows.get_mut(&wid) {
+            if let Some(pilot) = win.pilot.as_mut() {
+                pilot.set_keys(crate::pilot::Keys::Pane);
+            }
             win.sidebar.focused = false;
             let rename = win.tabs.iter().any(|t| t.rename.is_some());
             let (find, finder, history) = (win.find.is_some(), win.finder.is_some(), win.history.is_some());
