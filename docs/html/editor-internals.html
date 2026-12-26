@@ -39,6 +39,7 @@ terminal bytes &lt;- view::Screen::draw &lt;---------+</code></pre>
 <tr><td><code>lang.rs</code></td><td>The table of languages and how one is detected.</td></tr>
 <tr><td><code>view.rs</code></td><td>Draws the screen.</td></tr>
 <tr><td><code>recover.rs</code></td><td>Recovery copies.</td></tr>
+<tr><td><code>pointing.rs</code>, <code>pointing/</code></td><td>Tells NyX which lines show, and gives out the text of those that <a href="#which-lines-it-shows">are pointed at</a>.</td></tr>
 </table>
 <p>Main dependencies: <code>ropey</code> for the text, <code>syntect</code> and <code>two-face</code> for grammars, <code>xxhash-rust</code> for file hashes, <code>unicode-segmentation</code>, <code>memchr</code>, <code>libc</code>, and <a href="engine.html"><code>nyx-vt</code></a> for character widths, so that the editor and the terminal agree on them.</p>
 
@@ -226,8 +227,22 @@ terminal bytes &lt;- view::Screen::draw &lt;---------+</code></pre>
 <tr><td><code>nyx_edit_modified</code></td><td><code>1</code> with unsaved changes</td><td>The dot on the tab, and drawing a preview again after a save</td></tr>
 <tr><td><code>nyx_edit_file</code></td><td>The absolute path</td><td>Restoring the session, finding an open file</td></tr>
 <tr><td><code>nyx_edit_pos</code></td><td><code>LINE:COL</code>, from 1</td><td>Restoring the cursor</td></tr>
+<tr><td><code>nyx_edit_view</code></td><td>Numbers: what the frame shows</td><td><a href="pilot.html">Pilot</a>: which lines are where</td></tr>
+<tr><td><code>nyx_edit_ask</code></td><td>A socket of the editor, and its key</td><td>Pilot: asking for the text of a target</td></tr>
 </table>
 <p>NyX takes the file, the cursor and the modified state only from its own editor. The pane must be in editor mode, and NyX must have opened it on the editor or find its own executable among the processes in front (<code>runs_own_exe</code>, asked at most once a second). A program that prints the same sequences changes nothing. The variables are forgotten when the mode ends or a command starts or finishes.</p>
+
+<h3>Which lines it shows</h3>
+<p class="src">Source: <code>crates/nyx-edit/src/pointing.rs</code>, <code>crates/nyx-edit/src/pointing/</code>, <code>src/pilot/editor.rs</code></p>
+<p>So that <a href="editor.html#pointing-at-lines">lines can be pointed at</a> with Pilot, the editor in a NyX pane says with each frame which lines it shows, in <code>nyx_edit_view</code>. These are numbers only, never a word of the file:</p>
+<ul>
+<li>the state of the text, a number that each change makes another;</li>
+<li>the size of the screen it was drawn for;</li>
+<li>how many rows each line in view takes;</li>
+<li>where the selection is, and where what was pointed at before is now.</li>
+</ul>
+<p>It is part of the frame (a synchronized update, mode 2026), so NyX never reads the rows of one with the lines of another. The terminal keeps only the newest, and forgets it when the editor mode starts or ends.</p>
+<p>NyX asks for the text of what is pointed at at a socket of the editor, which <code>nyx_edit_ask</code> names. It is in a directory only you can enter, answers only who knows the key told along with it, and goes when the editor quits. NyX says which state of the text it asks about, and gets nothing of any other. Nothing of this is written to the terminal, where a shell could read it as typing.</p>
 
 <h3>Clipboard</h3>
 <p>Copies go through OSC 52. NyX takes up to 256 MiB of base64 there, about 192 MB of text. In other terminals the editor also runs <code>pbcopy</code>. It knows that it is inside NyX by <code>TERM_PROGRAM=nyx</code>.</p>

@@ -301,6 +301,8 @@ pub(super) extern "C" fn script_tells(_this: &AnyObject, _sel: Sel, _controller:
         push(Event::Holds { pane, tag, idle });
     } else if let Some((n, points)) = crate::pagescript::parse_points(&text) {
         push(Event::Points { pane, n, points });
+    } else if let Some(seen) = crate::pagescript::pilot::parse_message(&text) {
+        push(Event::PilotSees { pane, seen });
     }
 }
 

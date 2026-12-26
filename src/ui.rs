@@ -11,6 +11,7 @@ pub mod git;
 mod menu;
 mod overlays;
 mod palette;
+pub mod pilotbar;
 mod sidebar;
 mod statusbar;
 mod tabbar;
@@ -273,6 +274,17 @@ pub struct UiState<'a> {
     pub popup: Option<&'a crate::popup::Popup>,
     /// The tip of the button the pointer rests on.
     pub tip: Option<&'a TipView>,
+    /// Pilot, while it is open: its strip is drawn in place of the status bar.
+    pub pilot: Option<&'a pilotbar::PilotView>,
+}
+
+impl UiState<'_> {
+    /// Whether a list or the glass controls lie over the panes: the finder, the
+    /// history or the browser workers.
+    pub(crate) fn palette(&self) -> bool {
+        let workers = self.workers.is_some_and(|w| w.list.is_some());
+        self.finder.is_some() || self.history.is_some() || workers || self.glass.is_some()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -355,10 +367,34 @@ pub enum Hit {
     GitButton,
     /// The "Web ⇧⌘L" chip: shows or hides the web pages of the tab.
     WebButton,
+    /// The "Pilot ⇧⌘P" chip: opens Pilot, or closes it.
+    PilotToggle,
     /// Opens the menu of commands.
     MenuButton,
     /// The language of voice typing, in the status bar: opens its menu.
     VoiceLanguage,
+    /// Anywhere on Pilot's strip that is not a control.
+    Pilot,
+    /// The field of its instruction.
+    PilotField,
+    /// A target: while a pick waits for a slot, it gets this one.
+    PilotChip(crate::pilot::Slot),
+    /// Shares the lines around a target too, or the line alone.
+    PilotAround(crate::pilot::Slot),
+    /// Takes a target out.
+    PilotRemove(crate::pilot::Slot),
+    /// Delivers the draft, or ends a change of what is shared.
+    PilotButton(pilotbar::Button),
+    /// A row of the text that is changed, by the byte it ends at: the caret
+    /// goes there.
+    PilotLine(usize),
+    /// Listens while it is held, as while Fn is; ends voice that is on.
+    PilotTalk,
+    /// Drops what is being said.
+    PilotHush,
+    /// As Esc: drops what is being said or the pick that waits, else closes
+    /// Pilot.
+    PilotCancel,
     /// Anywhere on the Git panel that is not a control.
     Git,
     /// A section of the panel's rail.
@@ -445,6 +481,10 @@ pub struct Layout {
     pub caret: Option<Rect>,
     /// How high the rows of the list of workers may be together, in points.
     pub workers_room: f32,
+    /// The rows of Pilot's review, and how many of them show, while it does.
+    pub pilot_rows: Option<pilotbar::Rows>,
+    /// What Pilot draws over the page of a pane, by the pane.
+    pub pilot_pages: Vec<(u64, Vec<Prim>)>,
 }
 
 impl Layout {
@@ -589,7 +629,13 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     };
     let tab_scroll = title_bar(&mut ui, state);
     let watermark = state.watermark.then(|| watermark(state, s)).flatten();
-    status_bar(&mut ui, state);
+    let pilot_caret = match state.pilot {
+        Some(pilot) => pilotbar::draw(&mut ui, state, pilot),
+        None => {
+            status_bar(&mut ui, state);
+            None
+        }
+    };
     // Labels are drawn after every quad of their layer: what the menu
     // covers of the other things over the panes is left out, so their
     // text does not show through it.
@@ -598,6 +644,11 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     let git_over = state.git.filter(|g| g.mode != git::Mode::Docked).map(|g| git::rect(state, g));
     let clear = |r: Rect| covered.is_none_or(|m| !overlaps(&m, &r)) && git_over.is_none_or(|g| !overlaps(&g, &r));
     pane_chrome(&mut ui, state, &clear);
+    if let Some(pilot) = state.pilot {
+        let palette = state.palette();
+        let find = state.find.map(|f| find_field_rect(f.pane, s));
+        pilotbar::outlines(&mut ui, pilot, pilotbar::Layer::Panes, &|r| !palette && clear(r) && find.is_none_or(|f| !overlaps(&f, &r)));
+    }
     if let Some(v) = state.sidebar {
         sidebar::draw(&mut ui, state, v);
     }
@@ -607,6 +658,10 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     let git_from = ui.over.len();
     if let Some(g) = state.git {
         git::draw(&mut ui, state, g);
+        if let Some(pilot) = state.pilot {
+            let palette = state.palette();
+            pilotbar::outlines(&mut ui, pilot, pilotbar::Layer::Git, &|r| !palette && covered.is_none_or(|m| !overlaps(&m, &r)));
+        }
     }
     let git_to = ui.over.len();
     if let Some(f) = state.finder {
@@ -632,9 +687,15 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         drop_covered_labels(&mut ui, git_from, git_to, &tops);
     }
     let to = ui.over.len();
+    let panel = state.pilot.and_then(|pilot| pilotbar::over(&mut ui, state, pilot));
+    if let Some((r, _)) = panel {
+        drop_covered_labels(&mut ui, 0, to, &[r]);
+    }
+    let to = ui.over.len();
     if let Some(r) = state.tip.and_then(|tip| menu::draw_tip(&mut ui, state, tip)) {
         drop_covered_labels(&mut ui, 0, to, &[r]);
     }
+    let pilot_pages = state.pilot.map(|pilot| pilotbar::over_pages(&mut ui, pilot)).unwrap_or_default();
     Layout {
         watermark,
         under: ui.under,
@@ -643,8 +704,10 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         fill_track,
         blur_track,
         tab_scroll,
-        caret: ui.caret,
+        caret: pilot_caret.or(ui.caret),
         workers_room: workers.map_or(f32::MAX, |(_, room)| room),
+        pilot_rows: panel.and_then(|(_, rows)| rows),
+        pilot_pages,
     }
 }
 
@@ -668,6 +731,29 @@ fn drop_covered_labels(ui: &mut Ui, from: usize, to: usize, tops: &[Rect]) {
         let r = Rect::new(l.x, l.y - l.size / 2.0, w, l.size);
         !tops.iter().any(|t| overlaps(t, &r))
     });
+}
+
+/// Of the labels in `over[..to]` that one of `tops` covers a part, only what
+/// is beside that is left: the line of a diff a word lies on is still read.
+fn cut_covered_labels(ui: &mut Ui, to: usize, tops: &[Rect]) {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut rest = Vec::new();
+    for top in tops {
+        for l in ui.over[..to].iter_mut().filter_map(|p| if let Prim::Label(l) = p { Some(l) } else { None }) {
+            let whole = ui.m.text_width(&l.text, l.font, l.size);
+            let w = whole.min(l.max_width.unwrap_or(f32::MAX));
+            if !overlaps(top, &Rect::new(l.x, l.y - l.size / 2.0, w, l.size)) {
+                continue;
+            }
+            let end = top.x + top.w - l.x;
+            let after = l.text.grapheme_indices(true).map(|(i, _)| (i, ui.m.text_width(&l.text[..i], l.font, l.size))).find(|(_, x)| *x >= end);
+            if let Some((i, x)) = after.filter(|(_, x)| *x < w) {
+                rest.push(Prim::Label(Label { x: l.x + x, text: l.text[i..].into(), max_width: l.max_width.map(|w| w - x), ..l.clone() }));
+            }
+            l.max_width = Some((top.x - l.x).max(0.0));
+        }
+    }
+    ui.over.extend(rest);
 }
 
 struct Ui<'a> {

@@ -157,6 +157,11 @@ NYX_SEARCH_DIRS=~/work NYX_SEARCH_QUERY="fn main" \
 <pre><code>cargo test --release --bin nyx page_find_growth -- --ignored --nocapture</code></pre>
 <p>Times <code>nyx web read --find</code> on the two kinds of page that once took it seconds: a line of marks that are never closed (up to 20,000), and one letter with a pile of accents (up to 60,000 pairs). It prints the median of 21 searches for each of three sizes, each twice the one before, and fails when four times the page takes eight times as long or more, by the fastest search of each. A search that reads the page once takes about 4 times as long; one that goes back over the page for each mark or accent takes 16 times. The normal tests count the steps of the search instead.</p>
 
+<h2>Pointing with Pilot</h2>
+<p class="src">Source: <code>src/app/pilot/pointing/tests/costs.rs</code></p>
+<pre><code>cargo test --release --bin nyx pilot_pointer_speed -- --ignored --nocapture</code></pre>
+<p>Times what <a href="pilot.html">Pilot</a> adds to a move of the pointer, closed and open: over a terminal with a full scrollback, over a diff of 3,000 lines and over a page (without what the page does itself). It also times what it adds to a frame while an agent's marks rest. While nothing happens Pilot does nothing: no timer runs and no frame is drawn.</p>
+
 <h2>The editor</h2>
 <p class="src">Source: <code>crates/nyx-edit/benches/edit</code>, <code>crates/nyx-edit/tests/perf.rs</code></p>
 <h3>Method</h3>

@@ -40,6 +40,7 @@
 <tr><td><code>paths</code>, <code>link_wait</code></td><td>Lookups of paths, and a click that waits for one</td></tr>
 <tr><td><code>views</code>, <code>browsers</code>, <code>browsing</code>, <code>tickets</code>, <code>stores</code>, <code>downloads</code></td><td>Previews and web pages</td></tr>
 <tr><td><code>voice</code>, <code>voice_session</code>, <code>voice_live</code>, <code>fn_hold</code></td><td>Voice typing</td></tr>
+<tr><td><code>talk_pressed</code>, <code>page_asks</code></td><td>Pilot: its button held in the place of Fn, and what it asked of pages</td></tr>
 </table>
 <h3>Win</h3>
 <table>
@@ -51,6 +52,7 @@
 <tr><td><code>mods</code>, <code>cursor</code>, <code>hover</code>, <code>icon</code>, <code>drag</code>, <code>captured</code></td><td>Keyboard and mouse</td></tr>
 <tr><td><code>finder</code>, <code>history</code>, <code>find</code>, <code>glass_open</code>, <code>popup</code>, <code>tips</code></td><td>What is open over the panes</td></tr>
 <tr><td><code>sidebar</code>, <code>git</code></td><td>The side panels</td></tr>
+<tr><td><code>pilot</code></td><td>The draft of <a href="pilot.html">Pilot</a>, while it is open</td></tr>
 <tr><td><code>focused</code>, <code>focused_at</code>, <code>occluded</code>, <code>windowed_frame</code></td><td>Where the window stands, and its frame before full screen</td></tr>
 <tr><td><code>frame_ms</code>, <code>sync_redraw</code>, <code>missed</code></td><td>Timing of frames</td></tr>
 </table>
@@ -91,11 +93,12 @@
 <tr><td><code>Images(pane)</code></td><td>Image decoder</td><td>Pictures are ready</td></tr>
 <tr><td><code>Finder(window)</code>, <code>History(window)</code>, <code>Sidebar(window)</code></td><td>Their workers</td><td>Something was read</td></tr>
 <tr><td><code>GitPanel(window)</code></td><td>Git panel worker</td><td>Answers from the repository</td></tr>
-<tr><td><code>Open</code>, <code>Segment</code>, <code>Tabs</code>, <code>SelectTab</code>, <code>Web</code></td><td><code>nyx-instance</code></td><td><a href="sessions.html#requests">Requests</a> of other <code>nyx</code> processes</td></tr>
+<tr><td><code>Open</code>, <code>Segment</code>, <code>Tabs</code>, <code>SelectTab</code>, <code>Web</code>, <code>Pilot</code></td><td><code>nyx-instance</code></td><td><a href="sessions.html#requests">Requests</a> of other <code>nyx</code> processes</td></tr>
 <tr><td><code>Quit</code></td><td>macOS</td><td>Quit from the menu, the Dock or a logout</td></tr>
 <tr><td><code>Paths</code></td><td>Path lookups</td><td>It is known whether a path exists</td></tr>
 <tr><td><code>Preview</code>, <code>PreviewPage</code></td><td>Previews</td><td>A view has news, or a page was made</td></tr>
 <tr><td><code>Browser</code>, <code>ChromeCleared</code></td><td>Web pages</td><td>A page has news, or the Chrome profile was deleted</td></tr>
+<tr><td><code>PilotAnswer</code>, <code>PilotAgents</code>, <code>PilotWent</code></td><td>Pilot</td><td>An editor answered what was asked of it, it is known which agents run, or a draft on its way got there or did not</td></tr>
 <tr><td><code>Files(window, job, result)</code></td><td><code>nyx-files</code></td><td>A file operation of the sidebar ended</td></tr>
 <tr><td><code>Voice(session, event)</code></td><td><code>nyx-voice</code></td><td>Words, or a change of state</td></tr>
 <tr><td><code>Fn(key, time)</code></td><td>The key monitor</td><td>The Fn key</td></tr>
@@ -118,7 +121,7 @@
 <p><code>App::key</code> asks in this order. The first that has the keys takes the key.</p>
 <table>
 <tr><th>Order</th><th>Taker</th><th>Function</th></tr>
-<tr><td>1</td><td>Taking over a web page, and the voice shortcut, from anywhere</td><td><code>any_page_key</code>, <code>voice_key</code></td></tr>
+<tr><td>1</td><td>Taking over a web page, the voice shortcut and Pilot's (<kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>P</kbd>), from anywhere</td><td><code>any_page_key</code>, <code>voice_key</code>, <code>pilot_shortcut</code></td></tr>
 <tr><td>2</td><td>The name of a tab</td><td><code>rename_key</code></td></tr>
 <tr><td>3</td><td>A popup menu</td><td><code>popup_key</code></td></tr>
 <tr><td>4</td><td>The sidebar's menu</td><td><code>menu_key</code></td></tr>
@@ -126,15 +129,16 @@
 <tr><td>6</td><td>Finder</td><td><code>finder_key</code></td></tr>
 <tr><td>7</td><td>Command history</td><td><code>history_key</code></td></tr>
 <tr><td>8</td><td>Glass controls, for <kbd>Esc</kbd> only</td><td><code>key</code></td></tr>
-<tr><td>9</td><td>Git panel</td><td><code>git_key</code></td></tr>
-<tr><td>10</td><td>Sidebar</td><td><code>sidebar_key</code></td></tr>
-<tr><td>11</td><td>Search field of the pane</td><td><code>find_key</code></td></tr>
-<tr><td>12</td><td>A preview</td><td><code>preview_key</code></td></tr>
-<tr><td>13</td><td>A web page</td><td><code>web_key</code></td></tr>
-<tr><td>14</td><td>An editor (mode <code>?5522</code>), for the keys it takes</td><td><code>input::editor_key</code></td></tr>
-<tr><td>15</td><td><kbd>⌘</kbd> shortcuts, except those that edit the line</td><td><code>cmd_action</code>, then <code>run</code></td></tr>
-<tr><td>16</td><td><kbd>⇧</kbd> <kbd>PageUp</kbd>, <kbd>⇧</kbd> <kbd>PageDown</kbd>, <kbd>⇧</kbd> <kbd>Home</kbd>, <kbd>⇧</kbd> <kbd>End</kbd> on the main screen</td><td>Scrolls back</td></tr>
-<tr><td>17</td><td>The program</td><td><code>input::encode_key</code></td></tr>
+<tr><td>9</td><td>The field of <a href="pilot.html">Pilot</a></td><td><code>pilot_key</code></td></tr>
+<tr><td>10</td><td>Git panel</td><td><code>git_key</code></td></tr>
+<tr><td>11</td><td>Sidebar</td><td><code>sidebar_key</code></td></tr>
+<tr><td>12</td><td>Search field of the pane</td><td><code>find_key</code></td></tr>
+<tr><td>13</td><td>A preview</td><td><code>preview_key</code></td></tr>
+<tr><td>14</td><td>A web page</td><td><code>web_key</code></td></tr>
+<tr><td>15</td><td>An editor (mode <code>?5522</code>), for the keys it takes</td><td><code>input::editor_key</code></td></tr>
+<tr><td>16</td><td><kbd>⌘</kbd> shortcuts, except those that edit the line</td><td><code>cmd_action</code>, then <code>run</code></td></tr>
+<tr><td>17</td><td><kbd>⇧</kbd> <kbd>PageUp</kbd>, <kbd>⇧</kbd> <kbd>PageDown</kbd>, <kbd>⇧</kbd> <kbd>Home</kbd>, <kbd>⇧</kbd> <kbd>End</kbd> on the main screen</td><td>Scrolls back</td></tr>
+<tr><td>18</td><td>The program</td><td><code>input::encode_key</code></td></tr>
 </table>
 <p>A key for the program scrolls to the bottom and clears the selection. In a pane whose program has ended, a key closes the pane.</p>
 <p><code>Win::taker</code> gives the same order as a value, and <code>Win::ime_wanted</code> follows it to decide on input methods. The three must be changed together.</p>
@@ -143,7 +147,7 @@
 <p>When <kbd>↩</kbd> closes a menu and stays down, its repeats must not reach the shell. <code>Held</code> remembers who took the first press. A repeat counts only while the same taker still has the keys. <kbd>⌘</kbd> shortcuts pass, as each action says itself whether it repeats.</p>
 <h3>Actions and shortcuts</h3>
 <p class="src">Source: <code>src/actions.rs</code>, <code>src/app/running.rs</code></p>
-<p>An <code>Action</code> is a command without its key. <code>App::run</code> carries it out.</p>
+<p>An <code>Action</code> is a command without its key. <code>App::act</code> carries it out. <code>App::run</code> calls that, and has <a href="pilot.html">Pilot</a> let go of the keys when the action gives them to something else (<code>lends</code> in <code>src/pilot/keys.rs</code>).</p>
 <table>
 <tr><th>Function</th><th>Keys it knows</th></tr>
 <tr><td><code>shortcut</code></td><td><kbd>⌘</kbd> with a character, with <kbd>⇧</kbd> or <kbd>⌃</kbd></td></tr>
@@ -177,7 +181,7 @@
 <p>winit does not report Fn. An AppKit event monitor sees key and modifier events before any view and sends <code>UserEvent::Fn</code>. It passes every event on, works only while NyX is active, and needs no permission. See <a href="voice.html">Voice typing</a>.</p>
 
 <h2>Mouse</h2>
-<p class="src">Source: <code>src/app/mouse.rs</code>, <code>src/app/pointer.rs</code></p>
+<p class="src">Source: <code>src/app/mouse.rs</code>, <code>src/app/pointer.rs</code>, <code>src/capture.rs</code></p>
 <h3>A press</h3>
 <ol>
 <li>The chrome is brought up to date, so the click meets what is shown.</li>
@@ -257,7 +261,7 @@
 
 <h2>Title bar</h2>
 <p class="src">Source: <code>src/ui/titlebar.rs</code>, <code>src/ui/tabbar.rs</code></p>
-<p>The title bar first tries its chips with words and then without. <code>TabBar::plan</code> says what the tabs look like in the room left. The words stay only if the tabs look the same with them; so do the last three chips. Buttons go only when the plan is <code>crowded</code>: not even the active tab and "+N" fit.</p>
+<p>The title bar first tries its chips with words and then without. <code>TabBar::plan</code> says what the tabs look like in the room left. The words stay only if all five chips have room for theirs and the tabs look the same as beside the Files chip alone. Then the last four chips stay only while the tabs look so too; the Pilot chip goes first, then Web, Git and History. The other buttons, from the Files chip on, go only when they would reach the start of the tabs or the plan is <code>crowded</code>: not even the active tab and "+N" fit.</p>
 <p>A plan is a list of parts: <code>Tray</code>, <code>Chip</code>, <code>Plus</code>, <code>Rule</code> and <code>Alone</code>. Ways to save room are tried in order, and the one that shows the most tabs wins, the earliest on a tie. So more room never shows fewer tabs. <code>src/ui/tabbar_layout_tests.rs</code> checks such properties at many widths.</p>
 <table>
 <tr><th>Tab</th><th>Natural width</th><th>Smallest</th></tr>
@@ -276,13 +280,14 @@
 <tr><td><code>Commands</code></td><td>The menu button</td><td>All commands by group, filtered by what is typed</td></tr>
 <tr><td><code>Engines</code></td><td>The engine in a page's address row</td><td>WebKit or Chrome. Private pages stay in WebKit</td></tr>
 <tr><td><code>Languages</code></td><td>The language in the status bar</td><td>The languages of voice typing</td></tr>
+<tr><td><code>Agents</code></td><td>The agent's name in Pilot's strip</td><td>The Claude Code and Codex that run in the panes</td></tr>
 </table>
 <p>An open popup is refreshed when things change, and the highlight stays on its command. The sidebar's menu shares the drawing, scrolling and placing (<code>src/sidebar_menu.rs</code>). Menus stay between the title bar and the status bar.</p>
 <p><code>Tips</code> shows a tip after the pointer has rested for 500 ms. <code>tip_place</code> puts it under or over the button, or beside it, and keeps clear of web views, which would hide it.</p>
 <h3>Adding a command</h3>
 <ol>
 <li>Add a value to <code>Action</code>, and its key in <code>shortcut</code> or <code>option_shortcut</code>.</li>
-<li>Carry it out in <code>App::run</code>.</li>
+<li>Carry it out in <code>App::act</code>. If it gives the keys to something, name it in <code>lends</code> in <code>src/pilot/keys.rs</code>.</li>
 <li>Add a row to <code>commands::TABLE</code>, and to <code>Now</code> if its name or use depends on the state.</li>
 <li>If it has a button, add a <code>Hit</code>, draw it in <code>src/ui/</code> and handle it in <code>chrome_click</code>.</li>
 </ol>
@@ -296,6 +301,7 @@
 <tr><td>Search field</td><td>At the top right of its pane, 320 wide, with the count of matches</td></tr>
 <tr><td>Finder and history</td><td>Share one frame, 680 wide, with up to 9 rows (<code>FINDER_ROWS</code>); fewer in a low window</td></tr>
 <tr><td>Glass controls</td><td>Under the title bar, at the right</td></tr>
+<tr><td>Pilot</td><td>Its strip has the place of the status bar, so no pane is under it. Outlines and marks lie over the panes, and what it shows of a draft is above the strip (<code>src/ui/pilotbar.rs</code>)</td></tr>
 </table>
 <p>WebKit views are real macOS views and lie above everything NyX draws. While a palette, a menu or the glass controls are open, or the window is out of sight, they are taken away (<code>Win::panes_covered</code>).</p>
 

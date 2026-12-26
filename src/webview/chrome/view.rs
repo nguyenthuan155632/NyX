@@ -22,6 +22,7 @@ use super::live::{Live, Picture};
 use super::tab::{self, Button, Handle, Input, List, Mods, Msg, Progress, Told};
 use crate::webpictures::Wait;
 use crate::webview::browser::{self, Event, Fetching, Span, State, To};
+use crate::webview::pilotover::Over;
 use crate::webview::{Frame, ns_text, nsstring};
 
 /// `NSEventModifierFlags`.
@@ -147,6 +148,8 @@ struct Entry {
     caret: Cell<[f64; 4]>,
     /// The name of the NSCursor to show.
     cursor: Cell<Sel>,
+    /// The mouse is Pilot's.
+    away: Cell<bool>,
     list: RefCell<Option<List>>,
 }
 
@@ -196,7 +199,7 @@ pub(super) fn shows(pane: u64, told: Told) {
             e.cursor.set(cursor(&shape));
             // SAFETY: on the main thread; `view` lives while it has an entry.
             unsafe {
-                if e.under_pointer() {
+                if e.under_pointer() && !e.away.get() {
                     e.set_cursor();
                 }
             }
@@ -484,6 +487,13 @@ impl Chrome {
     /// in `context`, or in the profile when there is none.
     pub fn new(content: &AnyObject, pane: u64, context: Option<Arc<Context>>) -> Option<Chrome> {
         let tab = tab::start(super::engine().clone(), context, pane, move |told| super::tell(pane, told)).inspect_err(|e| eprintln!("nyx: no page of Chrome: {e}")).ok()?;
+        let view = Chrome::view_of(content, pane, &tab)?;
+        let entry = entry(&*view)?;
+        Some(Chrome { pane, view, tab, entry, frame: Cell::new(None) })
+    }
+
+    /// The view that `tab` is seen in.
+    pub(super) fn view_of(content: &AnyObject, pane: u64, tab: &Handle) -> Option<Retained<AnyObject>> {
         // SAFETY: on the main thread; AppKit's and CoreAnimation's own
         // messages, with the argument types they declare. The layers are the
         // view's own (it hosts them), and count from the bottom, as it does.
@@ -533,6 +543,7 @@ impl Chrome {
                 typed: RefCell::new(None),
                 caret: Cell::new([0.0; 4]),
                 cursor: Cell::new(sel!(arrowCursor)),
+                away: Cell::new(false),
                 list: RefCell::new(None),
             });
             VIEWS.with(|v| v.borrow_mut().insert(entry.view as usize, entry.clone()));
@@ -551,7 +562,7 @@ impl Chrome {
             if let Some(ours) = ours {
                 let _: () = msg_send![&ours, addSubview: &*view, positioned: 1isize, relativeTo: content];
             }
-            Some(Chrome { pane, view, tab, entry, frame: Cell::new(None) })
+            Some(view)
         }
     }
 
@@ -707,6 +718,21 @@ impl Chrome {
     pub fn rules(&self, on: bool) {
         self.send(Msg::Ads(on));
     }
+
+    pub fn pilot_over(&self) -> Option<Over> {
+        Over::new(&self.view, self.pane)
+    }
+
+    /// See `View::mouse_away`.
+    pub fn mouse_away(&self, on: bool) {
+        mouse_away(&self.view, on);
+    }
+}
+
+pub(super) fn mouse_away(view: &AnyObject, on: bool) {
+    if let Some(e) = entry(view) {
+        e.away.set(on);
+    }
 }
 
 impl Drop for Chrome {
@@ -827,7 +853,8 @@ extern "C" fn other_mouse_up(this: &AnyObject, _sel: Sel, event: *mut AnyObject)
 }
 
 extern "C" fn mouse_moved(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
-    let Some(e) = entry(this) else { return };
+    // One that began in the page goes on there.
+    let Some(e) = entry(this).filter(|e| !e.away.get() || e.held() != Button::None) else { return };
     // SAFETY: as in `mouse_down`.
     unsafe {
         let (x, y, mods) = pointer(this, event);
@@ -837,13 +864,13 @@ extern "C" fn mouse_moved(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
 
 extern "C" fn mouse_exited(this: &AnyObject, _sel: Sel, _event: *mut AnyObject) {
     let Some(e) = entry(this) else { return };
-    if e.held() == Button::None {
+    if e.held() == Button::None && !e.away.get() {
         e.send(Input::Move { x: -1.0, y: -1.0, held: Button::None, mods: Mods::default() });
     }
 }
 
 extern "C" fn cursor_update(this: &AnyObject, _sel: Sel, _event: *mut AnyObject) {
-    if let Some(e) = entry(this) {
+    if let Some(e) = entry(this).filter(|e| !e.away.get()) {
         // SAFETY: on the main thread.
         unsafe { e.set_cursor() }
     }

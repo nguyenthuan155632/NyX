@@ -410,6 +410,16 @@ impl App {
         Some(webpanes::sized(frame, size, self.web(id)?.zoom, !self.is_behind(id)))
     }
 
+    /// The same in pixels of the window, and the scale: the band of the page, or
+    /// what of it a page takes that is of a size of its own.
+    pub(super) fn web_area(&mut self, id: u64) -> Option<(Rect, f32)> {
+        let (bands, scale) = self.web_bands(id)?;
+        if self.fixed_size(id).is_none() {
+            return Some((bands.page, scale));
+        }
+        Some((webpanes::area(self.web_frame(id)?, scale), scale))
+    }
+
     /// The bands of web pane `id` in its tab, and the scale.
     pub(super) fn web_bands(&mut self, id: u64) -> Option<(ui::webpane::Bands, f32)> {
         self.web_bands_with(id, None)

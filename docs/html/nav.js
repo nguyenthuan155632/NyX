@@ -21,7 +21,8 @@
       ["git.html", "Git panel"],
       ["browser.html", "Browser"],
       ["web-automation.html", "Pages an agent drives"],
-      ["voice.html", "Voice typing"]
+      ["voice.html", "Voice typing"],
+      ["pilot.html", "Pilot"]
     ]],
     ["Reference", [
       ["configuration.html", "Configuration"],

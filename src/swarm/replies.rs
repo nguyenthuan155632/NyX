@@ -279,7 +279,7 @@ impl Swarm {
         let mut counts: Vec<(&'static str, usize)> = Vec::new();
         let (mut lines, mut rows) = (String::new(), Vec::new());
         for (task, session) in r.last() {
-            let member = Member { run, session: session.id, task: task.name.clone(), attempt: task.attempts.len() };
+            let member = Member { run, parent: r.parent, session: session.id, task: task.name.clone(), attempt: task.attempts.len() };
             let seen = session.page.and_then(&look);
             let stands = session.state.word(seen.as_ref());
             match counts.iter_mut().find(|(word, _)| *word == stands) {

@@ -27,6 +27,8 @@ impl Web {
                 ..Keeps::default()
             },
             inspectable: false,
+            sees: Default::default(),
+            pilot_over: None,
         }
     }
 
@@ -39,6 +41,21 @@ impl Web {
         (web.session, web.apart) = (Some(of), Some(apart));
         web.keeps.state.clear();
         web
+    }
+
+    /// The terminal pane whose program drives the page, or does once the person
+    /// hands it back: for a session that of its run. Only for saying whose page it
+    /// is: where a command goes is up to `own_page` and to its session.
+    pub(super) fn led_from(&self) -> Option<u64> {
+        self.owner.or_else(|| self.session.as_ref().map(|of| of.parent))
+    }
+
+    /// The page, for Pilot, which is in pane `pane`. Of a session's page is shared
+    /// what is of any other, as its agent reads all of it anyway and the person
+    /// sees what goes. That nothing of it is `kept` holds here too: Pilot writes
+    /// nothing down of any page.
+    pub(super) fn for_pilot(&self, pane: u64) -> crate::pilot::web::Page<'_> {
+        crate::pilot::web::Page { pane, document: self.page.document(), private: self.private(), driver: self.led_from(), sees: &self.sees }
     }
 
     /// The page's address, or the one it is to load.

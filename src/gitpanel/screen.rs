@@ -15,6 +15,7 @@ use std::time::{Instant, SystemTime};
 
 use super::dialog::{Confirm, Dialog};
 use super::list::Page;
+use super::pointing::{Frame, Shown};
 use super::shared::Shared;
 use super::worker::{Done, Job};
 use super::{Key, Mods, Section};
@@ -145,6 +146,13 @@ pub trait Screen {
     /// For `Body::Rows`, the panel takes the rows' heights from here for
     /// moving the selection and scrolling.
     fn view(&self, page: &Page, ctx: &Ctx) -> ScreenView;
+
+    /// The diff that `page` shows, with where its lines are as `frame` has
+    /// it drawn, to point at them (see `pointing`). `None` while there is
+    /// none.
+    fn diff(&self, _page: &Page, _frame: &Frame, _ctx: &Ctx) -> Option<Shown> {
+        None
+    }
 
     /// ↩ or a double-click on row `row` of `page`: the page to open.
     fn open(&mut self, _page: &Page, _row: usize, _ctx: &Ctx) -> Option<Page> {

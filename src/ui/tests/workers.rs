@@ -69,7 +69,7 @@ fn the_chip_is_there_only_with_workers_and_says_how_many_stand_how() {
     assert!(chip.x + chip.w <= rect_of(&l, Hit::WatermarkButton).x && rect_of(&l, Hit::FinderButton).x < chip.x);
 }
 
-/// It matters more than the four chips that are always there, and like them
+/// It matters more than the five chips that are always there, and like them
 /// never crosses another button.
 #[test]
 fn the_chip_of_the_workers_outlasts_the_other_chips() {
@@ -86,6 +86,7 @@ fn the_chip_of_the_workers_outlasts_the_other_chips() {
         Hit::HistoryButton,
         Hit::GitButton,
         Hit::WebButton,
+        Hit::PilotToggle,
     ];
     let mut seen = std::collections::BTreeSet::new();
     for w in 200..1600 {
@@ -101,7 +102,7 @@ fn the_chip_of_the_workers_outlasts_the_other_chips() {
         }
         seen.insert(shown);
     }
-    assert!((4..=9).all(|n| seen.contains(&n)), "each at its own width: {seen:?}");
+    assert!((4..=10).all(|n| seen.contains(&n)), "each at its own width: {seen:?}");
 }
 
 #[test]

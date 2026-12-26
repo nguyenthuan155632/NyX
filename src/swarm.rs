@@ -69,6 +69,8 @@ pub struct SessionId(u64);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub run: RunId,
+    /// The terminal pane whose program started the run.
+    pub parent: u64,
     pub session: SessionId,
     pub task: String,
     /// Counted from 1.
@@ -274,7 +276,7 @@ impl Swarm {
         });
         r.tasks[at].attempts.push(session);
         self.changes += 1;
-        let member = Member { run, session: id, task: name.into(), attempt: r.tasks[at].attempts.len() };
+        let member = Member { run, parent: r.parent, session: id, task: name.into(), attempt: r.tasks[at].attempts.len() };
         match can {
             Ok(()) => self.block_the_rest(run, now),
             Err(why) => _ = self.end(id, Outcome::Blocked, Some(why), None, now),
@@ -341,13 +343,13 @@ impl Swarm {
             _ if !run.open => Err(Refused::RunClosed(id)),
             _ if at + 1 < task.attempts.len() => Err(Refused::Stale(bare())),
             State::Over(end) => Err(Refused::Ended(bare(), end.outcome, end.why.clone())),
-            _ => Ok(Member { run: id, session, task: task.name.clone(), attempt: at + 1 }),
+            _ => Ok(Member { run: id, parent: run.parent, session, task: task.name.clone(), attempt: at + 1 }),
         }
     }
 
     /// `session`, also one that has ended.
     pub fn member(&self, session: SessionId) -> Option<Member> {
-        self.find(session).map(|(run, _, task, at)| Member { run, session, task: task.name.clone(), attempt: at + 1 })
+        self.find(session).map(|(id, run, task, at)| Member { run: id, parent: run.parent, session, task: task.name.clone(), attempt: at + 1 })
     }
 
     /// The session that counts for task `name` of `run`, if it goes on.

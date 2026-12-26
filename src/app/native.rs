@@ -28,6 +28,20 @@ pub(super) fn set_icon(win: &mut Win, icon: CursorIcon) {
     }
 }
 
+/// Whether the person asked the system for less motion (Accessibility,
+/// Display). AppKit keeps the answer: this reads it and no more.
+pub(super) fn less_motion() -> bool {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send, msg_send_id};
+
+    // SAFETY: a documented property of NSWorkspace, which any thread may read.
+    unsafe {
+        let workspace: Retained<AnyObject> = msg_send_id![class!(NSWorkspace), sharedWorkspace];
+        msg_send![&workspace, accessibilityDisplayShouldReduceMotion]
+    }
+}
+
 /// Takes Cmd+Q away from the application menu's Quit item, so the key comes
 /// to NyX like its other shortcuts. Quit stays in the menu; both ask before
 /// ending a running program (`App::quit`).

@@ -207,6 +207,7 @@ impl App {
                 workers: Default::default(),
                 came_from: None,
                 find: None,
+                pilot: None,
                 popup: None,
                 tips: Default::default(),
                 git: {
@@ -539,6 +540,7 @@ impl Pane {
             path: None,
             edit_file: None,
             edit_pos: None,
+            edit_door: None,
             modified: false,
             own_editor: None,
             preview: None,

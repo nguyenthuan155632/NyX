@@ -9,7 +9,7 @@ use crate::actions::Action;
 use crate::browsing::Engine;
 use crate::swarm::Counts;
 use crate::ui::webextras::ListKind;
-use crate::ui::{Hit, webextras};
+use crate::ui::{Hit, pilotbar, webextras};
 
 /// The menu's groups, in its order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +99,7 @@ pub const TABLE: &[Command] = &[
     command(Action::ToggleSidebar, "Show sidebar", "⌘B", Group::View),
     command(Action::FocusSidebar, "Keys to the sidebar", "⇧⌘E", Group::View),
     command(Action::TogglePreview, "Show preview", "⇧⌘V", Group::View),
+    chip("Pilot", command(Action::TogglePilot, "Point and ask with Pilot", "⇧⌘P", Group::View)),
     command(Action::ToggleVoice, "Turn voice typing on", "⇧⌘M", Group::View),
     command(Action::ClearScrollback, "Clear scrollback", "⇧⌘K", Group::View),
     command(Action::FontBigger, "Larger terminal text", "⌘=", Group::View),
@@ -157,6 +158,8 @@ pub struct Now {
     pub voice: bool,
     /// How the browser workers of the window's runs stand, while it has a run.
     pub workers: Option<Counts>,
+    /// Pilot is open.
+    pub pilot: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -196,6 +199,7 @@ impl Now {
             Action::TogglePreview if self.preview == Some(true) => "Show source",
             Action::ToggleFullscreen if self.fullscreen => "Leave full screen",
             Action::ToggleVoice if self.voice => "Turn voice typing off",
+            Action::TogglePilot if self.pilot => "Close Pilot",
             _ => command.name,
         })
     }
@@ -251,6 +255,7 @@ fn tip_of(hit: Hit) -> Option<Tip> {
         Hit::GitButton => Does(Action::ToggleGit),
         Hit::WebButton => Does(Action::ToggleWebPanes),
         Hit::SwarmButton => Does(Action::ToggleSwarm),
+        Hit::PilotToggle => Does(Action::TogglePilot),
         Hit::NewTab => Does(Action::NewTab),
         Hit::NewWebTab => Does(Action::WebPage),
         Hit::TabClose(_) => Says("Close tab"),
@@ -261,6 +266,13 @@ fn tip_of(hit: Hit) -> Option<Tip> {
         Hit::WebClose(_) => Says("Close this page"),
         Hit::WebEngine(_) => Says("Show this page in WebKit or Chrome"),
         Hit::VoiceLanguage => Says("Voice language"),
+        Hit::PilotRemove(_) => Says("Take this out"),
+        Hit::PilotCancel => Says("Cancel: Esc"),
+        Hit::PilotTalk => Says("Hold this or Fn and talk. Only the sound goes to ElevenLabs"),
+        Hit::PilotHush => Says("Drop what is being said: Esc"),
+        Hit::PilotButton(pilotbar::Button::To) => Says("The agent this is for"),
+        Hit::PilotButton(pilotbar::Button::Insert) => Says("Shows all of it, then puts it in the prompt: ↩"),
+        Hit::PilotButton(pilotbar::Button::Copy) => Says("Copy all of it as plain text"),
         Hit::WebExtra(_, webextras::Hit::Star) => Does(Action::Bookmark),
         Hit::WebExtra(_, webextras::Hit::Bigger) => Does(Action::Bigger),
         Hit::WebExtra(_, webextras::Hit::Shield) => Says("Block ads here, or let them through"),
@@ -381,6 +393,7 @@ mod tests {
             watermark: true,
             fullscreen: true,
             voice: true,
+            pilot: true,
             ..Now::default()
         };
         let off = Now::default();
@@ -398,6 +411,7 @@ mod tests {
             (Action::TogglePreview, "Show preview", "Show source"),
             (Action::ToggleFullscreen, "Enter full screen", "Leave full screen"),
             (Action::ToggleVoice, "Turn voice typing on", "Turn voice typing off"),
+            (Action::TogglePilot, "Point and ask with Pilot", "Close Pilot"),
             (Action::NewTab, "New tab", "New tab"),
         ] {
             assert_eq!((name(&off, action).as_str(), name(&on, action).as_str()), (is_off, is_on));
@@ -439,6 +453,13 @@ mod tests {
         assert!(!on(PageNow { driven: true, ..PageNow::default() }).acts(Action::Inspect));
         assert!(!on(PageNow { private: true, ..PageNow::default() }).acts(Action::PageSource));
         assert!(Now { hand_back: true, ..Now::default() }.acts(Action::HandBack));
+    }
+
+    #[test]
+    fn the_button_of_pilot_says_what_it_does_and_its_keys() {
+        let off = Now::default();
+        assert_eq!(tip(Hit::PilotToggle, &off), Some(("Point and ask with Pilot".into(), "⇧⌘P")));
+        assert_eq!(tip(Hit::PilotToggle, &Now { pilot: true, ..off }), Some(("Close Pilot".into(), "⇧⌘P")));
     }
 
     #[test]

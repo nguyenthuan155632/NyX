@@ -145,6 +145,7 @@ impl Terminal {
                 if !scr.placements.is_empty() {
                     scr.placements.move_lines(lo, hi, n);
                 }
+                scr.marks.move_lines(lo, hi, n);
                 if let Some(sel) = &self.selection
                     && sel.intersects_lines(lo, hi + n - 1)
                 {
@@ -190,6 +191,7 @@ impl Terminal {
                 scr.placements.shift_region(lo, hi, end, delta);
             }
         }
+        scr.marks.shift_region(lo, hi, delta);
         if let Some(sel) = &self.selection
             && sel.intersects_lines(lo, hi.saturating_sub(1))
         {
@@ -666,6 +668,7 @@ impl Terminal {
             let blank = self.blank();
             self.screens[1].grid.clear_screen(blank);
             self.screens[1].placements.list.clear();
+            self.screens[1].marks.clear();
             self.alt_clears += 1;
         }
         self.active = 1;
@@ -694,6 +697,7 @@ impl Terminal {
             let blank = self.blank();
             self.screens[1].grid.clear_screen(blank);
             self.screens[1].placements.list.clear();
+            self.screens[1].marks.clear();
             self.alt_clears += 1;
         }
         let gl = self.screens[1].cursor.charsets.gl;
@@ -1007,7 +1011,11 @@ impl Terminal {
             // TermMode::EDITOR). Cleared by RIS like every mode bit, and
             // by DECSTR, leaving the alternate screen and the shell's marks
             // (OSC 133 A, C, D), so a killed editor does not leave it set.
-            5522 => self.mode.set(TermMode::EDITOR, on),
+            5522 => {
+                self.mode.set(TermMode::EDITOR, on);
+                // What the last one said of its screen is not about this one.
+                self.editor_view = None;
+            }
             _ => {}
         }
     }

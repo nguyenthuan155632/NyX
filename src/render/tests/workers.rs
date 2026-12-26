@@ -64,6 +64,7 @@ fn drawn(gpu: &mut Gpu, runs: &[&RunView], list: Option<&List>, (w, h, s): (f32,
         web: Some(true),
         popup: None,
         tip: None,
+        pilot: None,
     };
     let layout = ui::build(&st, gpu);
     let metrics = CellMetrics::new(gpu, "Menlo", 14.0, s.into());

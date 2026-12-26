@@ -15,7 +15,7 @@ pub(super) fn pane_running(id: PaneId, program: &str, events: &mpsc::Sender<User
     pane_on(id, pty, events)
 }
 
-fn pane_on(id: PaneId, pty: Pty, events: &mpsc::Sender<UserEvent>) -> Pane {
+pub(super) fn pane_on(id: PaneId, pty: Pty, events: &mpsc::Sender<UserEvent>) -> Pane {
     let (config, events) = (Config::default(), events.clone());
     let send = move |event| drop(events.send(event));
     Pane::start(id, pty, (WindowId::dummy(), (80, 24), Rect::default()), (&config, &config.colors.theme()), send).unwrap()

@@ -20,6 +20,7 @@
 //! - [`cell`]: the 16-byte cell and its side data;
 //! - [`term`]: terminal state and the public API ([`Terminal`]);
 //! - [`selection`], [`links`]: text selection and link detection;
+//! - [`marks`]: ranges of text that are found again later;
 //! - [`graphics`]: inline-image payload hooks and placements;
 //! - [`unicode`]: character widths generated from the UCD.
 
@@ -31,6 +32,7 @@ pub mod event;
 pub mod graphics;
 pub mod grid;
 pub mod links;
+pub mod marks;
 pub mod modes;
 pub mod parser;
 pub mod selection;
@@ -40,13 +42,14 @@ pub mod unicode;
 pub use cell::{Cell, CellExtra, Flags, Hyperlink, UnderlineStyle};
 pub use color::{Color, ColorKind, DynamicColor, Palette, Rgb};
 pub use event::{
-    ClipboardKind, Event, Terminator, USER_VAR_NAME_MAX, USER_VAR_PENDING_MAX, USER_VAR_VALUE_MAX,
+    ClipboardKind, EDITOR_VIEW_VAR, Event, Terminator, USER_VAR_NAME_MAX, USER_VAR_PENDING_MAX, USER_VAR_VALUE_MAX,
 };
 pub use graphics::{
     DeleteTarget, GraphicsCommand, GraphicsContext, GraphicsHandler, GraphicsProtocol, Placement,
 };
 pub use grid::{Grid, Row, SemanticMark};
 pub use links::Link;
+pub use marks::{MarkId, MarkPlace};
 pub use parser::{DEFAULT_MAX_STRING, MAX_CLIPBOARD_STRING};
 pub use modes::TermMode;
 pub use selection::{SelectionKind, SelectionRange, Side};

@@ -11,6 +11,8 @@
 //! detail of the selected commit is read on its own lane, coalesced, so
 //! holding `j` reads the commit it stops on, not every one it passed.
 
+mod pointing;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -20,6 +22,7 @@ use nyx_git::{Commit, CommitDetail, Diff, DiffLimits, Error, FileChange, Graph, 
 use super::diffpane::DiffPane;
 use super::input::Input;
 use super::list::Page;
+use super::pointing::{Frame, Shown};
 use super::screen::{self, Command, Ctx, Reply, Screen};
 use super::shared::{self, short_sha as short};
 use super::worker::{Done, INDEX, Job, READ};
@@ -840,6 +843,10 @@ impl Commits {
 }
 
 impl Screen for Commits {
+    fn diff(&self, _page: &Page, frame: &Frame, ctx: &Ctx) -> Option<Shown> {
+        self.shown_diff(frame, ctx)
+    }
+
     fn view(&self, page: &Page, ctx: &Ctx) -> ScreenView {
         if is_pick(page) && ctx.repo.root.is_some() {
             return self.pick_view(ctx);

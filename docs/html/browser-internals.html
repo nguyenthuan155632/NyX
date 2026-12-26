@@ -283,6 +283,11 @@
 <tr><td><code>permitted</code>, <code>store_of</code>, <code>adopted</code>, <code>agent_name</code></td><td>What a permission covers, which store a profile means, which page a terminal takes over after a restart, and what an agent is called</td></tr>
 </table>
 
+<h2>Pilot over a page</h2>
+<p class="src">Source: <code>src/webview/pilotover.rs</code>, <code>src/pagescript/pilot.rs</code>, <code>assets/pilot.js</code>, <code>assets/follow.js</code>, <code>src/pilot/web.rs</code></p>
+<p>A page's view is over all that is drawn in the window. So while <a href="pilot.html">Pilot</a> is open a view of NyX's lies over the page, in either engine. It shows what is pointed at there, and while a click picks it has the mouse, so the page gets no event. The script only looks: it finds the element, says what it is and where it is from then on, and changes nothing in the page. For people, see <a href="browser.html#pointing-at-elements">Pointing at elements</a>.</p>
+<p><code>assets/follow.js</code> says when to look again where an element is. While the page rests nothing is looked at and no timer runs. What is written, scrolled, resized or animated wakes it, and so do observers of the box of each element that is followed; then it looks once a frame until that rests. A page that nobody sees, such as one behind another tab, is told so and follows nothing.</p>
+
 <h2>Tools beside a page</h2>
 <p class="src">Source: <code>src/webtools.rs</code></p>
 <p><code>Tools</code> is what a pane has for the person: the address field, the suggestions, the search and the open list. It turns the stores into rows, and keeps the chosen row in place when others come. A new filter chooses the first row. The search begins 150 ms after the last letter and takes 200 characters.</p>
@@ -451,6 +456,7 @@ action      block</code></pre>
 <p class="src">Source: <code>src/webkit_test.rs</code>, <code>src/webview/testsite.rs</code>, <code>src/webview/asagent.rs</code></p>
 <pre><code>cargo test -p nyx --test webkit -- --ignored          # WebKit
 cargo test -p nyx --test webkit -- --ignored flow     # only what is named so
+cargo test -p nyx --test webkit -- --ignored pilot-web-   # pointing at elements
 cargo test -p nyx chrome -- --ignored                 # Chrome</code></pre>
 <ul>
 <li><code>webkit_test.rs</code> is a program without the usual test harness, as WebKit needs the main thread. It drives a real <code>WKWebView</code> through the app's own rules. Nothing is shown and nothing takes the focus.</li>

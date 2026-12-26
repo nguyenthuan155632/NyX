@@ -25,6 +25,7 @@ use std::thread::{JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
 use crate::command::Command;
+use crate::guarded::{Fate, Flight, Guard, Reader, Sent};
 use crate::lock::TermLock;
 use crate::ring::Ring;
 use crate::sys::{self, Kqueue, kevent};
@@ -170,8 +171,15 @@ const RESIZE: u32 = 1;
 const INPUT: u32 = 2;
 const EXITED: u32 = 4;
 
+/// Queued input.
+struct Chunk {
+    bytes: Cow<'static, [u8]>,
+    /// It is for one process only.
+    guard: Option<Box<Guard>>,
+}
+
 struct Input {
-    queue: VecDeque<Cow<'static, [u8]>>,
+    queue: VecDeque<Chunk>,
     /// Bytes of the front chunk already written.
     offset: usize,
     bytes: usize,
@@ -188,8 +196,8 @@ struct ExitState {
 }
 
 pub(crate) struct Shared {
-    ring: Ring,
-    kq: Kqueue,
+    pub(crate) ring: Ring,
+    pub(crate) kq: Kqueue,
     opts: Options,
     closing: AtomicBool,
     input: Mutex<Input>,
@@ -279,25 +287,36 @@ impl Shared {
     }
 
     fn write(&self, bytes: Cow<'static, [u8]>) -> Result<(), WriteError> {
-        if bytes.is_empty() {
+        self.queue(Chunk { bytes, guard: None })
+    }
+
+    fn queue(&self, chunk: Chunk) -> Result<(), WriteError> {
+        let len = chunk.bytes.len();
+        if len == 0 {
             return Ok(());
         }
         let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
         if input.closed {
             return Err(WriteError::Closed);
         }
-        if input.bytes + bytes.len() > self.opts.write_limit {
+        if input.bytes + len > self.opts.write_limit {
             return Err(WriteError::Full);
         }
         let was_empty = input.queue.is_empty();
-        input.bytes += bytes.len();
-        input.queue.push_back(bytes);
+        input.bytes += len;
+        input.queue.push_back(chunk);
         self.pending.fetch_or(INPUT, Ordering::AcqRel);
         drop(input);
         if was_empty {
             self.wake_io();
         }
         Ok(())
+    }
+
+    /// I/O thread: `n` bytes for one process are not waiting any more.
+    pub(crate) fn input_went(&self, n: usize) {
+        let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
+        input.bytes = input.bytes.saturating_sub(n);
     }
 }
 
@@ -496,6 +515,36 @@ impl Pty {
     /// Queues input for the child. Never blocks.
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) -> Result<(), WriteError> {
         self.shared.write(bytes.into())
+    }
+
+    /// Queues `bytes` for `reader` and nobody else: each piece is written only
+    /// while that process has the terminal, and what it has not read when it
+    /// ends, or when another one takes the terminal, is taken back. The next
+    /// such input waits until this was read. Never blocks.
+    ///
+    /// `takes` is given what the child prints from here on and what the sink
+    /// was not fed yet, in order and with a few bytes from before that: once it
+    /// says no, `reader` gets no more of it. For that, hold the lock of the
+    /// sink during this call. `told` is called when [`Sent::fate`] is known.
+    /// Both are called on the I/O thread, and must not wait for anything.
+    pub fn write_to(
+        &self,
+        reader: Reader,
+        bytes: impl Into<Cow<'static, [u8]>>,
+        takes: impl FnMut(&[u8]) -> bool + Send + 'static,
+        told: impl FnOnce() + Send + 'static,
+    ) -> Result<Sent, WriteError> {
+        let (guard, sent) = Guard::new(
+            reader,
+            self.shared.ring.consumed(),
+            Box::new(takes),
+            Box::new(told),
+        );
+        self.shared.queue(Chunk {
+            bytes: bytes.into(),
+            guard: Some(Box::new(guard)),
+        })?;
+        Ok(sent)
     }
 
     /// Sets the terminal size. Applied by the I/O thread; when several
@@ -731,6 +780,17 @@ fn io_loop(shared: &Shared, master: Arc<OwnedFd>, initial: WindowSize) {
     let mut exit_seen: Option<Instant> = None;
     let mut drained = false;
     let mut events = [kevent(0, 0, 0, 0, 0); 8];
+    // Input for one process that is not all read yet.
+    let mut flight: Option<Flight> = None;
+    let ask_for_room = || {
+        let _ = shared.kq.apply(&[kevent(
+            fd as usize,
+            libc::EVFILT_WRITE,
+            libc::EV_ADD | libc::EV_ONESHOT,
+            0,
+            0,
+        )]);
+    };
 
     while !shared.closing() {
         let pending = shared.pending.load(Ordering::Acquire);
@@ -752,15 +812,9 @@ fn io_loop(shared: &Shared, master: Arc<OwnedFd>, initial: WindowSize) {
         }
 
         if can_write && pending & INPUT != 0 {
-            can_write = write_some(shared, fd);
+            can_write = write_some(shared, fd, &mut flight);
             if !can_write {
-                let _ = shared.kq.apply(&[kevent(
-                    fd as usize,
-                    libc::EVFILT_WRITE,
-                    libc::EV_ADD | libc::EV_ONESHOT,
-                    0,
-                    0,
-                )]);
+                ask_for_room();
             }
         }
 
@@ -785,8 +839,23 @@ fn io_loop(shared: &Shared, master: Arc<OwnedFd>, initial: WindowSize) {
             }
         }
 
-        // Once the child is gone, decide when its output is complete.
+        // After what the child printed was read, which may say that it takes
+        // no more.
         let mut timeout = None;
+        if let Some(input) = &mut flight {
+            let could = can_write;
+            timeout = input.go_on(shared, fd, &mut can_write);
+            if could && !can_write {
+                ask_for_room();
+            }
+            if timeout.is_none() {
+                // What was queued after it is next.
+                flight = None;
+                timeout = Some(Duration::ZERO);
+            }
+        }
+
+        // Once the child is gone, decide when its output is complete.
         if !drained && pending & EXITED != 0 {
             let mut exit = shared.exit.lock().unwrap_or_else(|e| e.into_inner());
             if exit.status.is_some() {
@@ -801,10 +870,9 @@ fn io_loop(shared: &Shared, master: Arc<OwnedFd>, initial: WindowSize) {
                     drop(exit);
                     shared.wake_consumer();
                 } else {
-                    timeout = Some(
-                        (shared.opts.exit_drain_idle - idle)
-                            .min(shared.opts.exit_drain_max - total),
-                    );
+                    let left = (shared.opts.exit_drain_idle - idle)
+                        .min(shared.opts.exit_drain_max - total);
+                    timeout = Some(timeout.map_or(left, |t: Duration| t.min(left)));
                 }
             }
         }
@@ -818,8 +886,22 @@ fn io_loop(shared: &Shared, master: Arc<OwnedFd>, initial: WindowSize) {
             if ev.filter == libc::EVFILT_WRITE {
                 can_write = true;
             }
+            // At once: the shell is about to be told, and reads next.
+            if let Some(mut input) = flight.take_if(|f| f.is_left(ev)) {
+                input.end(shared, fd, &mut can_write, Fate::Left);
+            }
         }
     }
+    // Nobody reads what is queued. Dropped without the lock: who waits to
+    // know what became of it is told.
+    let queue = {
+        let mut input = shared.input.lock().unwrap_or_else(|e| e.into_inner());
+        input.closed = true;
+        input.bytes = 0;
+        std::mem::take(&mut input.queue)
+    };
+    drop(queue);
+    drop(flight);
     // Leaving drops this thread's reference to the master; with the `Pty`
     // gone too, the descriptor closes and the slave side sees the hangup.
     drop(master);
@@ -899,9 +981,13 @@ fn read_some(shared: &Shared, fd: i32) -> ReadResult {
 }
 
 /// Writes queued input until EAGAIN or the queue is empty. Returns false if
-/// the PTY is full (wait for EVFILT_WRITE).
-fn write_some(shared: &Shared, fd: i32) -> bool {
+/// the PTY is full (wait for EVFILT_WRITE). Input for one process goes to
+/// `flight`, and what is queued after it waits until that is written.
+fn write_some(shared: &Shared, fd: i32, flight: &mut Option<Flight>) -> bool {
     loop {
+        if flight.as_ref().is_some_and(|f| !f.is_written()) {
+            return true;
+        }
         // Take the front chunk out so the lock is not held during write(2);
         // only this thread removes from the queue, so the order is kept.
         let (chunk, offset) = {
@@ -910,11 +996,25 @@ fn write_some(shared: &Shared, fd: i32) -> bool {
                 input.queue.clear();
                 input.bytes = 0;
             }
+            // One at a time: the next waits until this one is read.
+            if flight.is_some() && input.queue.front().is_some_and(|c| c.guard.is_some()) {
+                return true;
+            }
             let Some(chunk) = input.queue.pop_front() else {
                 shared.pending.fetch_and(!INPUT, Ordering::AcqRel);
                 return true;
             };
             (chunk, std::mem::take(&mut input.offset))
+        };
+        let Chunk {
+            bytes: chunk,
+            guard: None,
+        } = chunk
+        else {
+            if let Some(guard) = chunk.guard {
+                *flight = Some(Flight::new(shared, chunk.bytes, *guard));
+            }
+            return true;
         };
         // Bound each write so a huge paste does not hold the kernel's tty
         // lock for long; the kernel takes what fits anyway.
@@ -924,7 +1024,10 @@ fn write_some(shared: &Shared, fd: i32) -> bool {
         if n < 0 {
             let err = io::Error::last_os_error();
             if err.kind() == io::ErrorKind::WouldBlock {
-                input.queue.push_front(chunk);
+                input.queue.push_front(Chunk {
+                    bytes: chunk,
+                    guard: None,
+                });
                 input.offset = offset;
                 return false;
             }
@@ -937,8 +1040,14 @@ fn write_some(shared: &Shared, fd: i32) -> bool {
         let n = n as usize;
         input.bytes -= n;
         if offset + n < chunk.len() {
-            input.queue.push_front(chunk);
+            input.queue.push_front(Chunk {
+                bytes: chunk,
+                guard: None,
+            });
             input.offset = offset + n;
+        }
+        if let Some(flight) = flight {
+            flight.other_input();
         }
     }
 }

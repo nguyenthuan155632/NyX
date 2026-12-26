@@ -108,7 +108,7 @@ fn a_handle_names_its_own_run_or_session_and_no_other() {
     let ((one, login), (two, again)) = (swarm.adds(a, "login"), swarm.adds(b, "login"));
     assert_ne!(login, again);
     assert_eq!((swarm.session(&login, TERMINAL), swarm.session(&again, TERMINAL)), (Ok(one), Ok(two)));
-    assert_eq!(swarm.live(two).unwrap(), Member { run: b, session: two, task: "login".into(), attempt: 1 });
+    assert_eq!(swarm.live(two).unwrap(), Member { run: b, parent: TERMINAL, session: two, task: "login".into(), attempt: 1 });
 }
 
 #[test]

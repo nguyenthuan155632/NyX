@@ -130,7 +130,8 @@ What you can do with the lit row:
 | **Stop run** | ⇧⌘⌫ | Closes the run. It asks first while tasks still go on |
 
 ↑ ↓ go through the rows and Esc closes the list. Nothing ends by a letter typed by mistake:
-that takes ⌘.
+that takes ⌘. A draft in [Pilot](pilot.md) stays while the list is over it, and has the keys
+again when Esc closes that.
 
 **What was under way.** Neither you nor the program that planned the run can take back a
 click or an order that has reached the page. When a task is cancelled in the middle of one, its
@@ -443,6 +444,20 @@ page is really tested as one. It is only the size: the page is told of no
 other device. When you go to the tab, you see it at that size, or cut to what its pane has room
 for, and it goes back to its size once the tab is behind again. Each
 assertion has the size the page had then.
+
+### Pointing at the page of a worker
+
+With [Pilot](pilot.md) you can point at an element of a worker's page as at one of
+[any other page](browser.md#pointing-at-elements), once the page is in front: **Inspect** in
+the list shows it. The worker is told nothing of it, and goes on.
+
+- The draft goes to the agent in the terminal that started the run, unless you choose
+  another. A helper has no prompt of its own that it could go to.
+- What is shared is the same as of other pages, and you see it before it goes. Pilot writes
+  none of it down, so nothing of the page is kept by that either.
+- The agent's mark is on that page only, never on the one of another worker, also when both
+  are at the same address. It is gone when the page is loaded again or closes: at once when
+  the task passes, and with the run at the latest unless the page is yours by then.
 
 ## Saved flows in several sessions
 

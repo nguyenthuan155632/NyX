@@ -100,6 +100,7 @@ impl App {
         match talk {
             Some(Talk::Nowhere) => self.say(NOWHERE.into()),
             Some(talk) => {
+                self.let_go_dictation(talk);
                 let what = self.voice.let_go(talk, self.here());
                 self.do_voice(what);
             }
@@ -127,7 +128,7 @@ impl App {
         // Not while something else of NyX has the keys, such as an inspector.
         let ready = self.windows.values().any(|w| w.focused);
         let (talk, at) = self.fn_hold.due(now, ready);
-        if talk && !self.voice.on() {
+        if talk && !self.hold_dictation() && !self.voice.on() {
             if self.takes_words() {
                 let what = self.voice.hold();
                 self.do_voice(what);

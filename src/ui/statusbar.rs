@@ -212,6 +212,12 @@ fn squeeze(
     true
 }
 
+/// Where the bar is, at the bottom of the window.
+pub(super) fn bar_rect(st: &UiState, s: f32) -> Rect {
+    let margin = BAR_MARGIN * s;
+    Rect::new(margin, st.height - (BAR_H + BAR_MARGIN) * s, (st.width - 2.0 * margin).max(0.0), BAR_H * s)
+}
+
 /// Status bar: a rounded bar floating over the bottom of the window. From
 /// the left: the mark, facts about the focused pane (branch, foreground
 /// program, last command, panes), then the segments programs set, their
@@ -224,13 +230,7 @@ fn squeeze(
 /// the narrow bar it has only room to spare.
 pub(super) fn status_bar(ui: &mut Ui, st: &UiState) {
     let s = ui.s;
-    let margin = BAR_MARGIN * s;
-    let bar = Rect::new(
-        margin,
-        st.height - (BAR_H + BAR_MARGIN) * s,
-        (st.width - 2.0 * margin).max(0.0),
-        BAR_H * s,
-    );
+    let bar = bar_rect(st, s);
     framed(&mut ui.under, bar, 10.0 * s, BAR_FILL, BAR_BORDER, ui.hair);
     let info = st.status;
     let cy = bar.y + bar.h / 2.0;

@@ -5,11 +5,16 @@
 // what it is asked for, `{"error": "..."}`, `{"stale": true}` when an element
 // has left the page, or `{"became": "..."}` when it is not what NyX told of it
 // any more. `src/pagescript.rs` builds the calls and reads
-// the answers. What the mouse does beside a click is in `mouse.js`.
+// the answers. What the mouse does beside a click is in `mouse.js`, what Pilot
+// finds in a page in `pilot.js`, and when it looks again in `follow.js`.
 (() => {
   'use strict';
   const mouseWith = globalThis.__nyxMouse;
   delete globalThis.__nyxMouse;
+  const pilotWith = globalThis.__nyxPilot;
+  delete globalThis.__nyxPilot;
+  const followWith = globalThis.__nyxFollow;
+  delete globalThis.__nyxFollow;
   if (typeof globalThis.__nyx?.snapshot === 'function') return;
 
   const MOST_ELEMENTS = 400; // Listed: the text numbers all of them.
@@ -60,6 +65,7 @@
   const box = method(Element, 'getBoundingClientRect');
   const scrollTo = method(Element, 'scrollIntoView');
   const innerText = getter(HTMLElement, 'innerText');
+  const editable = getter(HTMLElement, 'isContentEditable');
   const outerHtml = getter(Element, 'outerHTML');
   const focus = method(HTMLElement, 'focus');
   const blur = method(HTMLElement, 'blur');
@@ -373,8 +379,9 @@
 
   // The words an element shows, without the values of fields inside it.
   // `names`: it is there to name another, which it does hidden as well.
-  // `most`: about how many characters are enough.
-  const words = (el, names = false, most = 4 * MOST_NAME) => {
+  // `most`: about how many characters are enough. `leaves`: what has such a style
+  // or is such an element is left out, with all in it.
+  const words = (el, names = false, most = 4 * MOST_NAME, leaves = null) => {
     let out = '';
     const all = names && styleOf(el).visibility !== 'visible';
     // `shows`: whether text right here is visible.
@@ -389,7 +396,7 @@
       if (SILENT.has(name) || CONTROLS.has(name)) return;
       if (node !== el && (isEditor(node) || attr(node, 'aria-hidden') === 'true')) return;
       const style = styleOf(node);
-      if (style.display === 'none' && !(names && node === el)) return;
+      if (leaves?.(style, node) || (style.display === 'none' && !(names && node === el))) return;
       shows = all || style.visibility === 'visible';
       if (name === 'img') {
         if (shows) out += ` ${attr(node, 'alt') ?? ''} `;
@@ -436,21 +443,24 @@
     return `link to ${cut(url.search ? `${place}…` : place, MOST_PLACE).replace(/…+$/, '…')}`;
   };
 
-  const nameOf = (el) => {
+  const nameOf = (el) => nameBy(el, words);
+  // The same with what `say` makes of an element, as `words` does. `typed`: whether
+  // one is a field or in one, whatever that is made of: nothing in it is a name.
+  const nameBy = (el, say, typed = null) => {
     const name = tag(el);
     const kind = kindOf(el);
     const tries = [
       () => attr(el, 'aria-label'),
       () => (attr(el, 'aria-labelledby') ?? '').split(/\s+/).filter(Boolean).slice(0, 8)
-        .map((id) => byId(ownerDocument(el), id)).filter(Boolean).map((by) => words(by, true)).join(' '),
-      () => (CONTROLS.has(name) ? [...(el.labels ?? [])].map((by) => words(by, true)).join(' ') : ''),
+        .map((id) => byId(ownerDocument(el), id)).filter(Boolean).map((by) => say(by, true)).join(' '),
+      () => (CONTROLS.has(name) || typed?.(el) ? [...(el.labels ?? [])].map((by) => say(by, true)).join(' ') : ''),
       () => {
         if (name === 'input' && kind === 'button') {
           const type = typeOf(el);
           if (type === 'image') return attr(el, 'alt');
           return el.value || { submit: 'Submit', reset: 'Reset' }[type];
         }
-        return CONTROLS.has(name) || isEditor(el) || roleOf(el) === 'textbox' ? '' : words(el);
+        return CONTROLS.has(name) || isEditor(el) || roleOf(el) === 'textbox' ? '' : say(el);
       },
       () => attr(el, 'placeholder') ?? attr(el, 'aria-placeholder'),
       () => attr(el, 'title'),
@@ -458,7 +468,7 @@
       () => (CONTROLS.has(name) ? attr(el, 'name') : ''),
       // A picture to press often has its name only in what draws it.
       () => (CONTROLS.has(name) || isEditor(el) ? '' : [...findAll(el, '[aria-label],[title]')].slice(0, 8)
-        .filter((by) => attr(by, 'aria-hidden') !== 'true' && !kindOf(by)).map((by) => attr(by, 'aria-label') ?? attr(by, 'title')).find((said) => tidy(said)) ?? ''),
+        .filter((by) => attr(by, 'aria-hidden') !== 'true' && !kindOf(by) && !typed?.(by)).map((by) => attr(by, 'aria-label') ?? attr(by, 'title')).find((said) => tidy(said)) ?? ''),
       () => (kind === 'link' ? leadsTo(el) : ''),
     ];
     for (const attempt of tries) {
@@ -1497,8 +1507,9 @@
   };
   // Those of one kind that are called alike. The row of one is the nearest row
   // or card around it, else what holds none of the others and stands beside
-  // one that is built the same. `all`: there are no others.
-  const tellGroup = (group, all = true) => {
+  // one that is built the same. `all`: there are no others. `into`: where that
+  // is kept.
+  const tellGroup = (group, all = true, into = tellings) => {
     const wayTo = (el) => {
       const way = [];
       for (let up = el; up; up = parentOf(up)) way.push(up);
@@ -1558,9 +1569,9 @@
       if (at < 0 && !alone) at = pieces.findIndex((piece) => own(piece) && !/\d:\d\d:\d\d|\d\s?m[a-z]*[\s,]+\d+\s?s/i.test(piece));
       const exact = !all || (at >= 0 && about.get(base(pieces[at])).n > 1);
       const telling = { name, alone: alone && all, exact, row: at < 0 ? null : new WeakRef(row), up, key: at < 0 ? null : pieces[at], at };
-      const was = tellings.get(el);
+      const was = into.get(el);
       if (was && (was.name !== name || was.key !== telling.key)) earlier.set(numbers.get(el), was);
-      tellings.set(el, telling);
+      into.set(el, telling);
     });
   };
   // Of the last snapshot these were not given to anybody.
@@ -1582,9 +1593,15 @@
     return tellings.get(el);
   };
 
-  // What `el` is now when that is another thing than `told`; null when it is not.
-  const becameOther = (el, told) => {
-    const name = nameOf(el);
+  // What there is to tell of it now, for one that NyX tells nobody of.
+  const tellingOf = (el) => {
+    const own = new WeakMap();
+    tellGroup([{ el, kind: kindOf(el), name: nameOf(el) }], false, own);
+    return own.get(el);
+  };
+
+  // The texts in the row of `el`, and whether what was `told` of that is there.
+  const rowNow = (el, told) => {
     let row = null;
     if (told.key !== null) {
       row = told.row.deref();
@@ -1597,7 +1614,13 @@
     const isKey = (piece) => piece === told.key
       || (!told.exact && steady(piece) === steady(told.key))
       || (!told.exact && piece.startsWith(told.key) && /^\s*[(·•|,:–—]/.test(piece.slice(told.key.length)));
-    const inRow = told.key === null || pieces.some(isKey);
+    return { pieces, inRow: told.key === null || pieces.some(isKey) };
+  };
+
+  // What `el` is now when that is another thing than `told`; null when it is not.
+  const becameOther = (el, told) => {
+    const name = nameOf(el);
+    const { pieces, inRow } = rowNow(el, told);
     const named = () => {
       if (name === told.name || name === '' || told.name === '') return true;
       // What was chosen in it is its name, and a hint in a field is often another.
@@ -4024,6 +4047,12 @@
     takesText, isEditor, hasPanel, NATIVE, within, lands, hit, shownPart, boxHere, pointOf, pointIn, reveal, coverOf, coverName,
     mouseAt, point, focusAt, viewOf, watchStir, watchNet, textNow, clear, endWait, drawMark, numbersFrom,
   });
+  const pilot = pilotWith({
+    hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameBy, leadsTo, words, secret,
+    seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, editable, isHtml, isElement, tag, attr, box,
+    localName, nodeType, parentNode, isConnected, ownerDocument, shadowRoot, textIn, createRange, bodyOf, root, SILENT, CONTROLS,
+    tellingOf, inRow: (el, told) => rowNow(el, told).inRow, following: followWith({ boxHere, roomOf, cross, parentOf, frameAround, rootOf, nodeType, ownerDocument, windowOf }),
+  });
 
   const answer = (f) => (...args) => {
     try {
@@ -4069,6 +4098,10 @@
       point: answer(pointAt),
       unpoint: answer(() => unpoint()),
       veil: answer(veil),
+      pilotOver: answer(pilot.over),
+      pilotPick: answer(pilot.pick),
+      pilotKeep: answer(pilot.keep),
+      pilotRest: answer(pilot.rest),
     }),
   });
 })();

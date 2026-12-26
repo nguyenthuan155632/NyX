@@ -218,6 +218,46 @@ pub fn write(fd: RawFd, buf: &[u8]) -> isize {
     retry(|| unsafe { libc::write(fd, buf.as_ptr().cast(), buf.len()) })
 }
 
+/// Foreground process group of the terminal whose master is `fd`.
+pub fn foreground(fd: RawFd) -> Option<libc::pid_t> {
+    // SAFETY: tcgetpgrp on a descriptor the caller owns.
+    let pgrp = unsafe { libc::tcgetpgrp(fd) };
+    (pgrp > 0).then_some(pgrp)
+}
+
+/// Bytes written to the master `fd` that no program has read. In a terminal
+/// that hands over whole lines (see [`hands_over_lines`]), of those only.
+pub fn unread(fd: RawFd) -> usize {
+    let mut n: c_int = 0;
+    // SAFETY: FIONREAD writes one int to `n`.
+    let ok = unsafe { libc::ioctl(fd, libc::FIONREAD, &raw mut n) } == 0;
+    if ok {
+        usize::try_from(n).unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+/// Discards what [`unread`] counts, and the start of a line. What programs
+/// printed stays.
+pub fn discard_unread(fd: RawFd) {
+    // SAFETY: tcflush on a descriptor the caller owns.
+    unsafe { libc::tcflush(fd, libc::TCIFLUSH) };
+}
+
+/// Whether the terminal whose master is `fd` edits lines itself and hands
+/// over whole ones, as it does for a program that asked for nothing else.
+pub fn hands_over_lines(fd: RawFd) -> bool {
+    let mut modes = std::mem::MaybeUninit::<libc::termios>::zeroed();
+    // SAFETY: tcgetattr fills in the whole structure when it succeeds, and it
+    // is all zeros, which is valid for it, before.
+    let modes = unsafe {
+        libc::tcgetattr(fd, modes.as_mut_ptr());
+        modes.assume_init()
+    };
+    modes.c_lflag & libc::ICANON != 0
+}
+
 /// Number of descriptors open in this process (for tests and diagnostics).
 pub fn open_fd_count() -> usize {
     std::fs::read_dir("/dev/fd").map_or(0, |d| d.count().saturating_sub(1))

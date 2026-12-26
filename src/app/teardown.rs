@@ -111,6 +111,7 @@ impl App {
     /// The panes `ids` close: no other code takes a pane off.
     pub(super) fn let_go(&mut self, ids: &[u64]) {
         let left = self.teardown().close(ids, Instant::now());
+        self.see_owners(ids);
         self.pages_stay(left.pages);
         if left.band {
             self.redraw_webs();
@@ -121,6 +122,7 @@ impl App {
     pub(super) fn terminal_ended(&mut self, id: u64) {
         self.close_runs_of(&[id]);
         let pages = self.teardown().terminals_ended(&[id], Instant::now());
+        self.see_owners(&[id]);
         self.pages_stay(pages);
     }
 

@@ -130,7 +130,7 @@
 <h2>Keys</h2>
 <p class="src">Source: <code>src/commands.rs</code>, <code>src/webpanes.rs</code>, <code>src/app/webkeys.rs</code></p>
 <h3>In a web pane</h3>
-<p>What NyX does not take goes to the page, such as <kbd>⌘</kbd><kbd>C</kbd>, <kbd>⌘</kbd><kbd>V</kbd> and <kbd>⌘</kbd><kbd>Z</kbd>. <kbd>⌘</kbd><kbd>F</kbd> is NyX's, so a page's own search opens only from the page.</p>
+<p>What NyX does not take goes to the page, such as <kbd>⌘</kbd><kbd>C</kbd>, <kbd>⌘</kbd><kbd>V</kbd> and <kbd>⌘</kbd><kbd>Z</kbd>. <kbd>⌘</kbd><kbd>F</kbd> is NyX's, so a page's own search opens only from the page. So is <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>, for <a href="pilot.html">Pilot</a>: an app in a page that uses it, as some editors do for their list of commands, does not get it.</p>
 <table>
 <tr><th>Keys</th><th>Action</th></tr>
 <tr><td><kbd>⌘</kbd><kbd>L</kbd></td><td>Edit the address</td></tr>
@@ -421,6 +421,30 @@
 </ul>
 <div class="warn"><strong>A page an agent opens has your logins</strong> unless you set <code>agent_profile = "separate"</code>. On a site you are signed in to, the agent can read what you can read and click what you can click. See <a href="web-automation.html">Pages an agent drives</a> for what it must ask first.</div>
 <p>With <code>agent_profile = "separate"</code> the pages agents open have logins of their own, shared among them and never yours. If you sign in on such a page yourself, agents can use that login. On macOS 14 and later those logins are kept; on macOS 13 they are gone when NyX quits.</p>
+
+<h2>Pointing at elements</h2>
+<p class="src">Source: <code>src/pilot/web.rs</code>, <code>src/app/pilot/pages.rs</code>, <code>src/webview/pilotover.rs</code>, <code>assets/pilot.js</code>, <code>assets/follow.js</code></p>
+<p>With <a href="pilot.html">Pilot</a> open (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>), the element under the pointer in a page is outlined, and a click points at it. The page gets nothing of that, in either engine: no press, no release, no click, no menu, no focus and no pointer over it. A link, a button that sends a form or a check box does nothing. The wheel still scrolls. Once the draft is with an agent, or Pilot is closed, the page has the mouse again.</p>
+<h3>What is shared of an element</h3>
+<p>What it is, what it is called and the site it is from, as <code>web · button “Sign in” · https://app.example</code>, and then the words that show in it, 1,000 characters at most.</p>
+<ul>
+<li>Of the address only the scheme, the host and the port are shared, never the path or what comes after it. A page inside the page has its own.</li>
+<li>With two elements pinned, each also has its size, padding, border, corner radius, colours and font size and weight as they were when you picked it, to tell them apart. For one alone they are left out.</li>
+<li>What is in a field is never shared, and is not even asked of the page: a field has its name only. For a password, a field that is hidden and text the page draws as dots, the request says that it is not shared.</li>
+<li>Of a private page only that you pointed at a part of it is shared: no role, no name, no text and no site. The outline and the agent's mark still show where it is.</li>
+<li>No picture is taken, and nothing else of the page is read out: not its source, other tabs, cookies or what the site keeps.</li>
+</ul>
+<h3>What cannot be pointed at</h3>
+<p>A page of another site inside the page, a canvas, a PDF, a picture opened by itself and a part that the page closes to scripts cannot be looked into. Pilot says so and picks nothing. Text you selected in the page before can be pointed at instead, with a click on it. It is not there for a selection inside such a part. The <a href="preview.html">preview</a> of a local file is not a page of the browser and cannot be pointed at.</p>
+<h3>When the page changes</h3>
+<p>The outline goes where the element goes, and hides while that is scrolled out of view, covered or in a tab that does not show. When the element leaves the page, or the page is loaded again, left, gone back to or shown in the other engine, the target is gone: another element that looks the same is never taken for it.</p>
+<p>It is gone too once its kind, its name or the words in it are not those you picked, as when a list puts another row in the same place, and also when the words change by themselves, such as those of a clock.</p>
+<h3>What following an element costs</h3>
+<p>A page that rests pays nothing for it: NyX looks again when something in the page moves, scrolls or changes, and no oftener than the page is drawn.</p>
+<p>One change is announced by nothing: a script that adds a rule to a style sheet which hides or covers the element without moving it. The outline then stays until the next thing that happens in the page or until you move the pointer in it.</p>
+<h3>The agent's mark</h3>
+<p>An agent that got the request can put its mark on that element with <a href="command-line.html#nyx-pilot-point-back-at-a-target"><code>nyx pilot point</code></a>, and that is all it can do with it: the page is not scrolled, read or clicked, and it gets no permission for <code>nyx web</code>. It need not be the agent that drives the page, and the page stays with who has it.</p>
+<p>Targets and marks stay as you take over and hand back. They are drawn by NyX over the page and are not in it: <code>nyx web</code> does not read them, has them in no screenshot and takes them for no change. The marks of <a href="web-automation.html#point"><code>nyx web point</code></a> are other ones, and work as before.</p>
 
 <h2>Chrome pages</h2>
 <p class="src">Source: <code>src/webview/chrome.rs</code>, <code>src/webview/chrome/engine.rs</code></p>

@@ -5,6 +5,7 @@
 //! (`Ctx::git`); what it does runs as jobs on the panel's lanes.
 
 mod doing;
+mod pointing;
 mod rows;
 mod showing;
 
@@ -18,6 +19,7 @@ use nyx_git::{Diff, DiffLimits, Error, FileChange, Group, Head, LineCounts, Oper
 use super::branches::{ForceAnswer, force_dialog, force_push, force_read, wait_for};
 use super::diffpane::DiffPane;
 use super::list::Page;
+use super::pointing::{Frame, Shown};
 use super::screen::{self, Command, Ctx, Reply, Screen};
 use super::textarea::TextArea;
 use super::worker::{DIFF, Done, INDEX, Job, READ, REMOTE};
@@ -147,6 +149,8 @@ struct Detail {
     path: PathBuf,
     change: Option<FileChange>,
     pane: Option<DiffPane>,
+    /// The group `pane` was read for.
+    read: Option<Group>,
     error: Option<Error>,
     /// The file has no changes any more.
     gone: bool,
@@ -220,6 +224,10 @@ impl Overview {
 }
 
 impl Screen for Overview {
+    fn diff(&self, _page: &Page, frame: &Frame, ctx: &Ctx) -> Option<Shown> {
+        self.shown_diff(frame, ctx)
+    }
+
     fn view(&self, page: &Page, ctx: &Ctx) -> ScreenView {
         match page {
             Page::List => self.list_view(ctx),
@@ -377,6 +385,7 @@ impl Screen for Overview {
                 match done.take::<Arc<Diff>>() {
                     Ok(diff) => {
                         self.detail.error = None;
+                        self.detail.read = self.detail.group;
                         // The file changed since the status was read (lines
                         // added to a file already changed leave the number
                         // of changed files as it was, so nothing read it

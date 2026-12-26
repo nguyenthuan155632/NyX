@@ -56,7 +56,7 @@ index 4444444..0000000
 -pub fn old() {}
 ";
 
-const CELL: &str = "crates/nyx-term/src/grid/cell.rs";
+pub(in crate::gitpanel) const CELL: &str = "crates/nyx-term/src/grid/cell.rs";
 
 /// The wheel over the tree turns the tree and leaves the file shown; over
 /// the diff it leaves the tree. A file chosen after that stays where it is.
@@ -113,7 +113,7 @@ fn diff() -> Arc<Diff> {
 /// #418 with its threads moved onto cell.rs: the open one on the added
 /// line 30 (right), the pending one on the removed line 30 (left), the
 /// outdated one with no line.
-fn threaded(t: &Temp) -> PullRequestDetail {
+pub(in crate::gitpanel) fn threaded(t: &Temp) -> PullRequestDetail {
     let mut d = detail(t);
     for th in &mut d.threads {
         th.path = CELL.into();
@@ -136,7 +136,7 @@ fn shift() -> Mods {
 }
 
 /// #418's page, then its review (⇧R) with the files and the diff read.
-pub(super) fn reviewing(t: &Temp, d: PullRequestDetail) -> Panel {
+pub(in crate::gitpanel) fn reviewing(t: &Temp, d: PullRequestDetail) -> Panel {
     let mut p = opened(t);
     let head = d.head_sha.clone();
     give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
@@ -174,7 +174,7 @@ fn shown_file(v: &ReviewView) -> String {
 }
 
 /// `n` until `path` shows.
-fn to_file(p: &mut Panel, path: &str) {
+pub(in crate::gitpanel) fn to_file(p: &mut Panel, path: &str) {
     for _ in 0..12 {
         if shown_file(&review(p)) == path {
             return;

@@ -36,6 +36,10 @@ pub const USER_VAR_VALUE_MAX: usize = 4096;
 /// Most user variable events waiting to be drained; more are dropped.
 /// A newer value replaces a pending one of the same name.
 pub const USER_VAR_PENDING_MAX: usize = 64;
+/// The user variable in which NyX's editor tells which lines the screen it
+/// draws shows. It belongs to the screen, so it is no event: it is read with
+/// the rows it is about (see [`crate::Terminal::editor_view`]).
+pub const EDITOR_VIEW_VAR: &str = "nyx_edit_view";
 
 /// How the program ended a string request, so the reply can match.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

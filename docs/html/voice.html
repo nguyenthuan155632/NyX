@@ -55,7 +55,7 @@
 <h2>Hands-free</h2>
 <p>Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> and speak. Each time you pause, the piece you said becomes final. By default a pause is 0.8 seconds of silence; change it with <code>pause</code> in the <a href="#settings">settings</a>. A longer pause lets you think in the middle of a sentence; a shorter one finishes sooner.</p>
 <p>Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> again to stop, or say "stop listening". The last words then take about a second, or up to about three when you had said nothing more.</p>
-<p>The key works from anywhere in the window, also while a text field of NyX is open. The field stays open, because the words can go there.</p>
+<p>The key works from anywhere in the window, also while a text field of NyX is open. The field stays open, because the words can go there. In <a href="pilot.html">Pilot</a> they go into its draft: see <a href="#in-nyx-pilot">In NyX Pilot</a>.</p>
 
 <h3>What turns it off by itself</h3>
 <ul>
@@ -81,7 +81,7 @@
 
 <h2>Spoken commands</h2>
 <p class="src">Source: <code>src/voice/words.rs</code></p>
-<p>Say one of these alone: in one hold of Fn, or with a pause before and after it.</p>
+<p>Say one of these alone: in one hold of Fn, or with a pause before and after it. In the draft of Pilot most of them are <a href="#in-nyx-pilot">words like any others</a>.</p>
 <table>
 <tr><th>Say</th><th>What it does</th></tr>
 <tr><td>"gửi", "gửi đi", "gởi", "gởi đi", "send", "enter"</td><td>Presses Return</td></tr>
@@ -109,11 +109,41 @@
 <tr><th>What has the keys</th><th>What happens</th></tr>
 <tr><td>A terminal pane, also with an editor or another program in it</td><td>The words are typed there, live</td></tr>
 <tr><td>A text field of NyX: a tab's name, a name in the sidebar, the finder, the command history, the search field, a field of the Git panel</td><td>Each piece is added to the field's text once it is final. Of the commands, only the one that turns voice off works.</td></tr>
+<tr><td>The draft of <a href="pilot.html">Pilot</a>, while Pilot is open and has the keys</td><td>The words are written into the draft, live. See <a href="#in-nyx-pilot">In NyX Pilot</a>.</td></tr>
 <tr><td>A web page, a preview, a list or a menu</td><td>Nothing is typed. The bar says <code>Voice types into a terminal: click one, then speak</code></td></tr>
 <tr><td>Another app</td><td>Nothing is typed</td></tr>
 </table>
 <p>The language menu is an exception among menus: words go on to what is under it.</p>
 <p>If you hold Fn where no words can go, NyX does not listen at all, and shows the message as you let go.</p>
+
+<h2>In NyX Pilot</h2>
+<p class="src">Source: <code>src/pilot/voice.rs</code>, <code>src/app/pilot/voice.rs</code></p>
+<p>While <a href="pilot.html">Pilot</a> (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>) is open and its field has the keys, what you say goes into its draft, where the caret is, and nowhere else. No terminal, page or other field gets any of it.</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>Fn</kbd>, or the <strong>Hold Fn</strong> button in the strip</td><td>Hold it, speak, and let go.</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd></td><td>Turns voice on for the draft, hands-free, and off again. It pins nothing.</td></tr>
+<tr><td><kbd>Esc</kbd>, or the × beside <code>● Listening</code></td><td>Turns the microphone off and drops what is being said.</td></tr>
+<tr><td><kbd>↩</kbd></td><td>Turns the microphone off, waits for the last words, then shows all of the draft.</td></tr>
+</table>
+<h3>Point and talk</h3>
+<p>When nothing is pinned yet and the pointer is over something that a click would pick (text, a line of a file or a diff, an element of a page), holding <kbd>Fn</kbd> makes that target A as voice starts, without a click. What is pinned already stays as it is. Over anything else, NyX only listens.</p>
+<h3>Voice that was on before</h3>
+<p>What you said before Pilot took the keys was not for the draft. Its last words still go where they were going: to the terminal you said them to, or to the field of the Git panel or the search field if that had the keys.</p>
+<p>They are dropped when that is not there any more, and once a draft went in the prompt of that same terminal, so that nothing is added to it or sends it.</p>
+<p>If hands-free voice was on for a terminal as Pilot opened, it goes on for the draft: the terminal still gets the end of what you were saying until then, and no more.</p>
+<h3>What you see</h3>
+<p>The strip shows <code>● Listening</code>, or <code>Voice…</code> while voice starts or the last words are on their way. The words show in the field, underlined for as long as they can still change.</p>
+<p>You can type meanwhile. Words that come late go where the caret was as you said them, before what you typed since.</p>
+<h3>Cancel, commands and Return</h3>
+<ul>
+<li>What <kbd>Esc</kbd> or the × drops is also what would still come of it later. The draft stays, with the words that were final. The next <kbd>Esc</kbd> does what it does without voice: it drops a third pick that waits, or closes Pilot.</li>
+<li>Spoken commands are words like any others here: "gửi", "send", "enter" and "clear" are written into the draft, and neither send nor clear anything. Only "tắt mic" and "stop listening" still act: they turn voice off.</li>
+<li>After <kbd>↩</kbd> the draft shows as it does without voice. Only another <kbd>↩</kbd>, or a click, inserts it.</li>
+</ul>
+<h3>When the microphone goes off</h3>
+<p>It goes off when the window loses the focus, when a menu or something else gets the keys, when Pilot closes or its draft goes to an agent, and when a pane it is about closes. While something else in the window has the keys, and once the draft is with an agent, voice works as it does without Pilot.</p>
+<p>Only the sound goes to ElevenLabs. The draft and the text you pinned are not sent there. Without a microphone, a key or a connection the strip says so once, and you can go on typing.</p>
 
 <h2>What the status bar shows</h2>
 <p class="src">Source: <code>src/ui/voicebar.rs</code>, <code>src/ui/statusbar.rs</code></p>

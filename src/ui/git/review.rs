@@ -630,7 +630,7 @@ fn outline(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect) {
     framed(out, r, 3.0 * s, NONE, MINT, hair.max(1.0 * s).round());
 }
 
-fn column_rect(r: Rect, c: Column) -> Rect {
+pub(super) fn column_rect(r: Rect, c: Column) -> Rect {
     let half = (r.w / 2.0).floor();
     match c {
         Column::Full => r,

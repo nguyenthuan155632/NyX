@@ -348,7 +348,7 @@ pub fn repeats(used: KeyUse) -> bool {
     use Action::*;
     match used {
         KeyUse::Zoom(_) | KeyUse::FindStep(_) => true,
-        KeyUse::Run(action) => !matches!(action, Bigger | ToggleWebPanes | Bookmark | Bookmarks | WebHistory | PrivateTab | ChromePage | SwitchEngine | PageSource | Inspect | Print | Downloads | ToggleVoice),
+        KeyUse::Run(action) => !matches!(action, Bigger | ToggleWebPanes | Bookmark | Bookmarks | WebHistory | PrivateTab | ChromePage | SwitchEngine | PageSource | Inspect | Print | Downloads | ToggleVoice | TogglePilot | ToggleSwarm),
         _ => false,
     }
 }
@@ -618,6 +618,12 @@ pub fn frame(page: Rect, scale: f32) -> Option<Frame> {
     (frame.w >= 1.0 && frame.h >= 1.0).then_some(frame)
 }
 
+/// Where the web view at `frame` is, in physical pixels at `scale`.
+pub fn area(frame: Frame, scale: f32) -> Rect {
+    let px = |v: f64| (v * f64::from(scale.max(0.1))) as f32;
+    Rect::new(px(frame.x), px(frame.y), px(frame.w), px(frame.h))
+}
+
 /// What a tab says of a page: its title, else its host. `asked` is the
 /// address asked for, for a page that has not begun to load. A title comes
 /// without the characters that hide or turn text around: it stands beside
@@ -795,6 +801,10 @@ mod tests {
         };
         assert_eq!((size(1.0, false), size(1.0, true)), ((390.0, 844.0), (390.0, 500.0)));
         assert_eq!((size(2.0, false), size(2.0, true)), ((780.0, 1688.0), (600.0, 500.0)));
+        // What is drawn over it knows where it ends.
+        let shown = sized(pane, (390, 844), 1.0, true);
+        assert_eq!(area(shown, 2.0), Rect::new(20.0, 40.0, 780.0, 1000.0));
+        assert_eq!(super::frame(area(shown, 2.0), 2.0), Some(shown));
     }
 
     #[test]
@@ -947,7 +957,7 @@ mod tests {
     fn a_held_key_toggles_once() {
         assert!(repeats(KeyUse::Zoom(1)) && repeats(KeyUse::FindStep(true)) && repeats(KeyUse::Run(Action::NextTab)));
         assert!(!repeats(KeyUse::Run(Action::Bigger)) && !repeats(KeyUse::Run(Action::Bookmark)) && !repeats(KeyUse::Reload));
-        assert!(!repeats(KeyUse::Run(Action::ToggleWebPanes)));
+        assert!(!repeats(KeyUse::Run(Action::ToggleWebPanes)) && !repeats(KeyUse::Run(Action::ToggleSwarm)));
     }
 
     #[test]

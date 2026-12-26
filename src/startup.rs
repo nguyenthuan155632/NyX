@@ -21,6 +21,7 @@ use glyphon::fontdb::{Database, FaceInfo, Source};
 use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
 
 use crate::config::Config;
+use crate::editors::{self, At};
 use crate::render::{Gpu, GpuCore};
 use crate::workspace::{PaneId, PaneIds};
 
@@ -220,7 +221,7 @@ fn shell_words(line: &str) -> Vec<String> {
 
 /// The editor counts columns in UTF-16 units (VS Code and its kin).
 fn counts_utf16(editor: &str) -> bool {
-    matches!(editor_name(editor).as_str(), "code" | "code-insiders" | "codium" | "vscodium" | "cursor" | "windsurf")
+    editors::at(&editor_name(editor)) == Some(At::Goto)
 }
 
 /// Most of a file `utf16_column` reads, so a huge file or line does not
@@ -284,21 +285,16 @@ fn editor_args(editor: &str, file: &str, at: Option<(usize, Option<usize>)>) -> 
     let Some((line, col)) = at else {
         return vec![file];
     };
-    let name = editor_name(editor);
-    let name = name.as_str();
-    let at = |sep: char| match col {
-        Some(col) => format!("{line}{sep}{col}"),
+    let place = match col {
+        Some(col) => format!("{line}:{col}"),
         None => line.to_string(),
     };
-    match name {
+    match editors::at(&editor_name(editor)) {
         // These count columns in display cells or bytes: the line alone.
-        "vi" | "vim" | "nvim" | "mvim" | "gvim" | "mg" | "joe" | "jed" | "pico" | "nano" | "ne" | "emacs" | "emacsclient"
-        | "micro" | "kak" => vec![format!("+{line}"), file],
-        "hx" | "helix" | "zed" | "subl" => vec![format!("{file}:{}", at(':'))],
-        "code" | "code-insiders" | "codium" | "vscodium" | "cursor" | "windsurf" => {
-            vec!["--goto".into(), format!("{file}:{}", at(':'))]
-        }
-        _ => vec![file],
+        Some(At::Plus) => vec![format!("+{line}"), file],
+        Some(At::Colon) => vec![format!("{file}:{place}")],
+        Some(At::Goto) => vec!["--goto".into(), format!("{file}:{place}")],
+        None => vec![file],
     }
 }
 
@@ -963,6 +959,7 @@ mod tests {
         let args = |editor: &str, file: &str| editor_args(editor, file, at);
         assert_eq!(args("nvim", "a.rs"), ["+12", "a.rs"]);
         assert_eq!(args("/opt/homebrew/bin/vim -p", "a.rs"), ["+12", "a.rs"]);
+        assert_eq!(args("nvim-0.10", "a.rs"), ["+12", "a.rs"]);
         // Those that count columns otherwise get the line alone.
         assert_eq!(args("nano", "a.rs"), ["+12", "a.rs"]);
         assert_eq!(args("emacs -nw", "a.rs"), ["+12", "a.rs"]);
