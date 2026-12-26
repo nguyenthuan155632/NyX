@@ -65,6 +65,8 @@
 <tr><td>8</td><td>7.7 s</td><td>819 MB</td><td>8.9 s</td><td>2405 MB</td></tr>
 </tbody></table>
 
+<p>The memory is that of NyX and of all the processes of its browser engine together, at the most they held at one time. Most of it is there with the first page: each page more costs about 50 MB in WebKit and about 155 MB in Chrome. All of it is given back when the run is over.</p>
+
 <p>Every run found the same, however many went on at once. In WebKit the tests set the limit: the longest one alone takes 4.5 of the 7.7 seconds. Chrome is limited by itself, because one process has the windows, the keys and the mouse of all its pages. Eight at once are faster than four, but by less, and need more memory. So four is the usual number.</p>
 <p>With real helpers most of the time belongs to the model that reads and decides. Eight of these tests took Claude Code 319 seconds with one helper at a time and 97 seconds with four. This was one run of each, and in the second the helpers were quicker by themselves. Had they taken as long in both, it would be about twice as fast. The cost was nearly the same, $0.39 and $0.37.</p>
 

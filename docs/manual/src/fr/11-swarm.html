@@ -65,6 +65,8 @@
 <tr><td>8</td><td>7,7 s</td><td>819 Mo</td><td>8,9 s</td><td>2 405 Mo</td></tr>
 </tbody></table>
 
+<p>La mémoire indiquée est celle de NyX et de tous les processus de son moteur de navigation réunis, à leur maximum. L’essentiel est déjà là dès la première page : chaque page en plus coûte environ 50 Mo avec WebKit et environ 155 Mo avec Chrome. Tout est rendu à la fin de la campagne.</p>
+
 <p>Toutes les campagnes ont trouvé la même chose, quel que soit le nombre de pages simultanées. Dans WebKit, ce sont les tests qui fixent la limite : le plus long prend à lui seul 4,5 des 7,7 secondes. Chrome est limité par lui-même, car un seul processus gère les fenêtres, les touches et la souris de toutes ses pages. Huit à la fois vont plus vite que quatre, mais le gain est moindre et la mémoire nécessaire plus grande. Quatre est donc le nombre habituel.</p>
 <p>Avec de vrais auxiliaires, l’essentiel du temps revient au modèle, qui lit et décide. Pour huit de ces tests, Claude Code a mis 319 secondes avec un auxiliaire à la fois et 97 secondes avec quatre. Il s’agit d’une seule campagne dans chaque cas, et dans la seconde, les auxiliaires ont été plus rapides par eux-mêmes. S’ils avaient mis le même temps dans les deux, l’ensemble irait environ deux fois plus vite. Le coût a été presque le même : 0,39 $ et 0,37 $.</p>
 

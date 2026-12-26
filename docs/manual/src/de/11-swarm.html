@@ -65,6 +65,8 @@
 <tr><td>8</td><td>7,7 s</td><td>819 MB</td><td>8,9 s</td><td>2.405 MB</td></tr>
 </tbody></table>
 
+<p>Der Speicher ist der von NyX und allen Prozessen seiner Browser-Engine zusammen, und zwar der höchste Wert während des Laufs. Das meiste davon fällt schon mit der ersten Seite an: Jede weitere Seite kostet in WebKit etwa 50 MB und in Chrome etwa 155 MB. Nach dem Lauf wird alles wieder freigegeben.</p>
+
 <p>Alle Läufe kamen zum selben Ergebnis, unabhängig davon, wie viele Seiten zugleich arbeiteten. In WebKit setzen die Tests die Grenze: Der längste allein braucht 4,5 der 7,7 Sekunden. Chrome begrenzt sich selbst, weil ein einziger Prozess die Fenster, die Tastatur und die Maus aller seiner Seiten verwaltet. Acht zugleich sind schneller als vier, aber der Gewinn ist kleiner, und sie brauchen mehr Speicher. Deshalb ist vier die übliche Zahl.</p>
 <p>Mit echten Helfern entfällt die meiste Zeit auf das Modell, das liest und entscheidet. Für acht dieser Tests brauchte Claude Code 319 Sekunden mit einem Helfer nach dem anderen und 97 Sekunden mit vieren. Das war je ein Durchgang, und im zweiten waren die Helfer auch für sich genommen schneller. Hätten sie in beiden gleich lange gebraucht, wäre es etwa doppelt so schnell. Die Kosten waren mit 0,39&nbsp;$ und 0,37&nbsp;$ fast gleich.</p>
 

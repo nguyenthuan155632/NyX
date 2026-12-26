@@ -65,6 +65,8 @@
 <tr><td>8</td><td>7,7 giây</td><td>819 MB</td><td>8,9 giây</td><td>2.405 MB</td></tr>
 </tbody></table>
 
+<p>Con số bộ nhớ là của NyX cộng với mọi tiến trình của engine trình duyệt, tính ở lúc cao nhất. Phần lớn đã có ngay từ trang đầu tiên: mỗi trang thêm chỉ tốn khoảng 50 MB với WebKit và khoảng 155 MB với Chrome. Khi lượt chạy kết thúc, toàn bộ được trả lại.</p>
+
 <p>Lượt chạy nào cũng tìm ra kết quả như nhau, dù có bao nhiêu trang chạy cùng lúc. Trên WebKit, chính các bài test đặt ra giới hạn: riêng bài dài nhất đã mất 4,5 trong 7,7 giây. Chrome thì bị giới hạn bởi chính nó, vì một tiến trình duy nhất giữ cửa sổ, bàn phím và chuột của mọi trang. Tám trang cùng lúc nhanh hơn bốn, nhưng phần nhanh thêm không nhiều mà lại cần nhiều bộ nhớ hơn. Vì vậy bốn là con số thông thường.</p>
 <p>Với agent phụ thật, phần lớn thời gian thuộc về mô hình đang đọc và quyết định. Tám bài test trong số này mất 319 giây với Claude Code khi mỗi lần một agent phụ, và 97 giây khi có bốn. Đây là một lần đo cho mỗi trường hợp, và ở lần thứ hai bản thân các agent phụ cũng nhanh hơn. Nếu chúng mất thời gian như nhau ở cả hai lần, tốc độ sẽ gấp khoảng hai lần. Chi phí gần như bằng nhau, 0,39 và 0,37 đô la Mỹ.</p>
 

@@ -65,6 +65,8 @@
 <tr><td>8</td><td>7,7 s</td><td>819 MB</td><td>8,9 s</td><td>2.405 MB</td></tr>
 </tbody></table>
 
+<p>A memória é a do NyX somada à de todos os processos do seu motor de navegação, no ponto mais alto. A maior parte já está lá com a primeira página: cada página a mais custa cerca de 50 MB no WebKit e cerca de 155 MB no Chrome. Tudo é devolvido quando a rodada termina.</p>
+
 <p>Todas as rodadas encontraram o mesmo, não importa quantas páginas funcionassem ao mesmo tempo. No WebKit, são os testes que definem o limite: o mais longo leva sozinho 4,5 dos 7,7 segundos. No Chrome, o limite é o próprio navegador, porque um só processo cuida das janelas, das teclas e do mouse de todas as páginas. Oito ao mesmo tempo são mais rápidas do que quatro, mas o ganho é menor, e precisam de mais memória. Por isso, quatro é o número habitual.</p>
 <p>Com auxiliares de verdade, a maior parte do tempo é do modelo, que lê e decide. Oito desses testes levaram 319 segundos no Claude Code com um auxiliar por vez e 97 segundos com quatro. Foi uma única medição de cada, e na segunda cada auxiliar também foi mais rápido. Se tivessem levado o mesmo tempo nas duas, o ganho seria de cerca de duas vezes. O custo foi quase o mesmo, US$ 0,39 e US$ 0,37.</p>
 

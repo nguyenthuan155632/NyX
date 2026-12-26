@@ -65,6 +65,8 @@
 <tr><td>8</td><td>7,7 s</td><td>819 MB</td><td>8,9 s</td><td>2405 MB</td></tr>
 </tbody></table>
 
+<p>La memoria es la de NyX y la de todos los procesos de su motor de navegación juntos, en su punto más alto. La mayor parte ya está ahí con la primera página: cada página más cuesta unos 50 MB en WebKit y unos 155 MB en Chrome. Todo se devuelve cuando termina la ejecución.</p>
+
 <p>Todas las ejecuciones encontraron lo mismo, fueran cuantas fueran las pruebas simultáneas. En WebKit, el límite lo ponen las propias pruebas: la más larga ocupa por sí sola 4,5 de los 7,7 segundos. Chrome se limita a sí mismo, porque un único proceso lleva las ventanas, el teclado y el ratón de todas sus páginas. Ocho a la vez van más rápido que cuatro, pero la ganancia es menor y necesitan más memoria. Por eso lo habitual son cuatro.</p>
 <p>Con ayudantes reales, la mayor parte del tiempo corresponde al modelo que lee y decide. Ocho de estas pruebas le llevaron a Claude Code 319 segundos con un ayudante cada vez y 97 segundos con cuatro. Se hizo una sola medición de cada caso, y en la segunda los ayudantes fueron más rápidos por sí mismos. Si hubieran tardado lo mismo en ambas, sería aproximadamente el doble de rápido. El coste fue casi igual: 0,39 y 0,37 dólares.</p>
 
