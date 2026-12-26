@@ -409,3 +409,27 @@ fn pages_of_tasks_that_went_wrong_stay_and_the_others_go() {
     close.sort();
     assert_eq!((close, stay), (vec![2, 4, 7, 8, 9, 10], vec![]));
 }
+
+/// What one is called can be what is expected of another.
+#[test]
+fn an_assertion_that_waits_for_its_verdict_is_settled_by_no_other() {
+    let (mut swarm, _, session) = task(&["status", "caption"]);
+    swarm.takes(session, &found("status", "ok", "ok"), None).unwrap();
+    assert!(swarm.takes(session, &says("status", "ok", "error", None), None).is_err());
+    assert_eq!(swarm.outcome(session, None).unwrap().0, Outcome::Incomplete);
+    swarm.takes(session, &found("caption", "status", "status"), None).unwrap();
+    assert_eq!(swarm.outcome(session, None), Some((Outcome::Incomplete, Some("status: a report was not taken that did not say whether it holds".into()))));
+    swarm.takes(session, &says("status", "ok", "error", Some(true)), None).unwrap();
+    assert_eq!(swarm.outcome(session, None).unwrap().0, Outcome::Passed);
+
+    // One without a good name is known by both of its texts.
+    let (mut swarm, _, session) = task(&["order", "total"]);
+    let args = ["report", "assert", "Total !", "--expected", "1", "--actual", "2"].map(String::from);
+    swarm.not_done(session, &args, "it was not taken");
+    for id in ["order", "total"] {
+        swarm.takes(session, &found(id, "1", "1"), None).unwrap();
+        assert_eq!(swarm.outcome(session, None).unwrap().0, Outcome::Incomplete, "{id}");
+    }
+    swarm.takes(session, &says("total", "1", "2", Some(true)), None).unwrap();
+    assert_eq!(swarm.outcome(session, None).unwrap().0, Outcome::Passed);
+}

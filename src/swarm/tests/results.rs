@@ -238,3 +238,71 @@ fn how_a_page_was_driven_is_told_as_it_was() {
         assert_eq!(both(&swarm.results(run, swarm.now)).1[0]["mode"].as_str(), Some(mode), "{drove:?}");
     }
 }
+
+#[test]
+fn what_a_task_was_given_is_told_without_the_secrets_in_it() {
+    let mut swarm = Bench::new();
+    let (run, _) = swarm.starts(Plan::default());
+    let scenario = Scenario {
+        data: words(&[("token", "sample1234"), ("password", "a b&c?"), ("url", "http://a.test/?k=sample1234")]),
+        asserts: words(&[("token", "sample1234 no longer works")]),
+        goal: Some("See that sample1234 is refused".into()),
+        ..Scenario::default()
+    };
+    let session = swarm.make(run, "rotate", (WEBKIT, scenario), Ok(())).unwrap().0.session;
+    swarm.asks(session);
+    swarm.page_opened(session, 9);
+    // Its page has them in its address, as addresses are written.
+    let urls = ["http://a.test/?k=sample1234", "http://a.test/?p=a+b%26c%3F", "http://a.test/a%20b%26c%3F", "http://a.test/#a%20b&c?"];
+    for url in urls {
+        let look = |_: u64| Some(Look { url: url.into(), driver: "agent", doing: format!("open {url}"), ..Look::default() });
+        let status = swarm.status(run, look, &Default::default(), swarm.now);
+        let list = swarm.overview(&[], look, swarm.now);
+        for text in [status.print(true), status.print(false), list[0].workers[0].doing.clone()] {
+            assert!(text.contains("http://a.test/") && text.contains("•••"), "{text}");
+            assert!(["sample1234", "b%26c", "b&c"].iter().all(|s| !text.contains(s)), "{text}");
+        }
+    }
+    let failed = Report::Assert { id: "token".into(), expected: "disabled".into(), actual: "valid".into(), holds: Some(false) };
+    swarm.takes(session, &failed, None).unwrap();
+    // Its helper needs them.
+    let brief = swarm.brief(session).print(false);
+    assert!(brief.contains("goal  See that sample1234") && brief.contains("assert  token  sample1234 no longer") && brief.contains("?k=sample1234"), "{brief}");
+    swarm.ends(session, Outcome::Failed);
+    let (text, json) = both(&swarm.results(run, swarm.now));
+    assert!(!json.to_string().contains("sample1234") && !text.contains("sample1234"), "{json}");
+    assert_eq!((json[0]["assertions"][0]["says"].as_str(), json[0]["data"]["url"].as_str()), (Some("••• no longer works"), Some("http://a.test/?k=•••")));
+}
+
+/// A name is what the next attempt, a review and the person know something by, so it
+/// is told as it is.
+#[test]
+fn no_name_has_a_secret_in_it() {
+    let mut swarm = Bench::new();
+    let (run, handle) = swarm.starts(Plan::default());
+    let data = || words(&[("token", "Sample1234"), ("password", "login")]);
+    let make = |swarm: &mut Bench, run, name: &str, scenario: Scenario| swarm.make(run, name, (WEBKIT, Scenario { data: data(), ..scenario }), Ok(())).map(|(member, _)| member.session);
+    let none = Scenario::default;
+    for (name, scenario, what) in [
+        ("no-sample1234", none(), "the name of the task"),
+        (&*handle.replace("run_1", "s_a"), none(), "the name of the task"),
+        ("a", Scenario { after: vec!["sample1234".into()], ..none() }, "--after"),
+        ("a", Scenario { asserts: words(&[("in", ""), ("sample1234-out", "")]), ..none() }, "the ID of an assertion"),
+        ("a", Scenario { build: Some("of Sample1234".into()), ..none() }, "--build"),
+    ] {
+        let said = make(&mut swarm, run, name, scenario).unwrap_err();
+        assert!(said.starts_with(&format!("{what} has a secret of the task in it")) && !said.contains("1234"), "{said}");
+    }
+    let (other, _) = swarm.starts(Plan { suite: Some("sample1234".into()), ..Plan::default() });
+    assert!(make(&mut swarm, other, "a", none()).unwrap_err().starts_with("--suite has"));
+    // One that is a word is no secret there.
+    let session = make(&mut swarm, run, "login", Scenario { asserts: words(&[("login-works", "")]), ..none() }).unwrap();
+    // Nor does its helper bring one in, and what failed stays so.
+    let out = Report::Assert { id: "sample1234".into(), expected: "1".into(), actual: "2".into(), holds: Some(false) };
+    assert!(swarm.takes(session, &out, None).unwrap_err().starts_with("the ID has a secret of the task in it"));
+    let (outcome, why) = swarm.outcome(session, None).unwrap();
+    assert!(outcome == Outcome::Failed && why.unwrap().starts_with("an assertion: a report that it failed was not taken"));
+    swarm.ends(session, Outcome::Failed);
+    let (_, json) = both(&swarm.results(run, swarm.now));
+    assert!(!json.to_string().to_lowercase().contains("sample1234") && json[0]["task"].as_str() == Some("login"), "{json}");
+}

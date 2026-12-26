@@ -527,3 +527,24 @@ fn a_reason_is_cut_to_what_a_binding_takes() {
         assert!(reason.len() > MAX_TITLE - 3 || reason == "no line", "{reason}");
     }
 }
+
+/// No branch goes on from a HEAD that was on none, so the review keeps the
+/// commit it began at, whatever is checked out since.
+#[test]
+fn a_review_of_a_detached_head_keeps_its_commit() {
+    let w = Work::new("detached");
+    w.commit("a.rs", "a\n");
+    w.git(&["switch", "--detach", "-q"]);
+    w.commit("a.rs", "b\n");
+    let at = w.git(&["rev-parse", "--short=7", "HEAD"]);
+    let repo = w.repo();
+    let review = begin(&repo, &What::Base("main".into())).unwrap();
+    let (item, _) = bound(&repo, &review, vec![diff("a.rs", Side::New, 1, 1), file("a.rs", 1, 1)]);
+    assert_eq!(names(&places(&repo, &review, &item)), ["resolved"; 2]);
+    // What comes after it here is not compared, and the files are those of it.
+    w.commit("a.rs", "c\n");
+    assert_eq!(names(&places(&repo, &review, &item)), ["resolved", "stale"]);
+    w.git(&["switch", "-q", "main"]);
+    let now = places(&repo, &review, &item);
+    assert_eq!((names(&now), &now[1]), (vec!["resolved", "unavailable"], &Resolution::Unavailable(format!("{at} is not checked out"))));
+}

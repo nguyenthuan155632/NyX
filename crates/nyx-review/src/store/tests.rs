@@ -435,6 +435,7 @@ mod tried {
     use super::*;
     use crate::attempt::Outcome;
     use crate::attempt::tests::attempt;
+    use crate::proof::Proof;
 
     const RUN: (&str, u64) = ("run_1.ab", 1000);
     const ID: &str = "checkout.single-order";
@@ -641,29 +642,99 @@ mod tried {
         assert_eq!(stands(&s, &id), (Status::Open, "failed", false));
     }
 
+    /// The results of a run in Chrome come late: it failed there too, on the
+    /// build of the first failure, and nothing shows that it is gone in there.
+    #[test]
+    fn a_check_does_not_outlast_what_another_engine_shows() {
+        let chrome = |n, build, holds| Attempt { run: "run_2.b".into(), began: 1500, engine: "chrome".into(), ..order(n, build, holds) };
+        let verified = |status| {
+            let (mut s, id) = failed();
+            s.attempt(ME, &id, Attempt { run: "run_3.c".into(), began: 2000, ..order(1, "shop-2", true) }).unwrap();
+            s.prove(ME, &id, ID, "shop-2").unwrap();
+            // It is open already, and to say so would take the check away.
+            if status != Status::Open {
+                s.say(&id, &[FindingId::new(0, ID)], status, None).unwrap();
+            }
+            (s, id)
+        };
+        for (status, settled) in [(Status::Open, false), (Status::Resolved, true), (Status::Dismissed, true)] {
+            let (mut s, id) = verified(status);
+            let was = s.get(&id).unwrap().items[0].verification.clone().unwrap();
+            // It is not said to have failed again: that is on a build from before.
+            assert_eq!(came(&mut s, &id, chrome(1, "shop-1", false)), 0);
+            assert_eq!(stands(&s, &id), (status, "unverified", settled));
+            let review = s.get(&id).unwrap();
+            let why = "it failed in another test too (chrome, not webkit), and attempt 1 at checkout in run_3.c was another test: webkit, not chrome";
+            assert_eq!(review.lapsed(&review.items[0], &was).as_deref(), Some(why));
+            assert_eq!(s.prove(ME, &id, ID, "shop-2").unwrap_err().to_string(), format!("{ID} is not checked by this: {why}"));
+            // Once it holds in there as well it is gone.
+            assert_eq!(came(&mut s, &id, chrome(2, "shop-2", true)), 0);
+            s.prove(ME, &id, ID, "shop-2").unwrap();
+            assert_eq!(stands(&s, &id).1, "verified");
+        }
+        // Tried again on the build of the repair, and stopped: the last one counts.
+        let (mut s, id) = verified(Status::Resolved);
+        let was = s.get(&id).unwrap().items[0].verification.clone().unwrap();
+        assert_eq!(came(&mut s, &id, Attempt { outcome: Outcome::Cancelled, asserted: Vec::new(), ..order(2, "shop-2", true) }), 0);
+        assert_eq!(stands(&s, &id).1, "verified", "that was before it held");
+        assert_eq!(came(&mut s, &id, Attempt { run: "run_3.c".into(), began: 2000, outcome: Outcome::Cancelled, asserted: Vec::new(), ..order(2, "shop-2", true) }), 0);
+        assert_eq!(stands(&s, &id), (Status::Resolved, "unverified", true));
+        let review = s.get(&id).unwrap();
+        assert_eq!(review.lapsed(&review.items[0], &was).as_deref(), Some("attempt 2 at checkout in run_3.c did not report single-order: it ended as cancelled"));
+        // It held on shop-2, failed there and is gone since: shop-3 has the repair.
+        let (mut s, id) = failed();
+        s.attempt(ME, &id, order(2, "shop-2", true)).unwrap();
+        s.prove(ME, &id, ID, "shop-2").unwrap();
+        let was = s.get(&id).unwrap().items[0].verification.clone().unwrap();
+        assert_eq!((came(&mut s, &id, order(4, "shop-3", true)), came(&mut s, &id, order(3, "shop-2", false))), (0, 0));
+        assert_eq!(stands(&s, &id), (Status::Open, "unverified", false));
+        let review = s.get(&id).unwrap();
+        assert_eq!(review.lapsed(&review.items[0], &was).as_deref(), Some("it failed on shop-2 too, in attempt 3 at checkout in run_1.ab"));
+        s.prove(ME, &id, ID, "shop-3").unwrap();
+        // What a person saw for themselves needs no attempt.
+        let (mut s, id) = failed();
+        s.checked(&id, &[FindingId::new(0, ID)], Some(true)).unwrap();
+        assert_eq!((came(&mut s, &id, chrome(1, "shop-1", false)), stands(&s, &id).1), (0, "verified"));
+    }
+
+    /// The finding, once its check is seen to be what its attempts say.
+    fn stands_by_its_attempts<'a>(s: &'a Store, id: &ReviewId) -> &'a Item {
+        let review = s.get(id).unwrap();
+        let item = &review.items[0];
+        item.check_proof(review.attempts.iter().map(|a| &**a)).unwrap();
+        if let Some(v) = item.verification.as_ref().filter(|v| v.passed) {
+            let build = review.attempts.iter().find(|a| v.attempt.as_ref().is_some_and(|id| a.is(id))).unwrap().tested().unwrap();
+            assert!(matches!(review.proof(item, build), Some(Proof::Passed(_))), "{build}: {:#?}", review.attempts);
+        }
+        item
+    }
+
     /// Whatever comes in, in whichever order, and whatever is asked in between:
-    /// what a check names shows it, so that every review can be read from its
-    /// file.
+    /// what a check names shows it, and would be said again, so that every
+    /// review can be read from its file.
     #[test]
     fn a_check_is_always_one_that_its_attempt_shows() {
         let builds = ["shop-1", "shop-2", "shop-3"];
         let one = |n: u32, what: usize| {
             let a = order(n, builds[what % 3], what % 6 < 3);
-            if what < 6 { a } else { Attempt { engine: "chrome".into(), ..a } }
+            match what {
+                0..6 => a,
+                6..12 => Attempt { engine: "chrome".into(), ..a },
+                _ => Attempt { outcome: Outcome::Cancelled, asserted: Vec::new(), ..order(n, "shop-2", true) },
+            }
         };
         let mut seen = [0; 3];
-        for what in 0..12 * 12 * 12 {
-            let all = [one(2, what % 12), one(3, what / 12 % 12), one(4, what / 144)];
+        for what in 0..13 * 13 * 13 {
+            let all = [one(2, what % 13), one(3, what / 13 % 13), one(4, what / 169)];
             for turn in [[0, 1, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]] {
                 let (mut s, id) = failed();
                 for i in turn {
                     s.attempt(ME, &id, all[i].clone()).unwrap();
+                    stands_by_its_attempts(&s, &id);
                     for build in builds {
                         let _ = s.prove(ME, &id, ID, build);
                     }
-                    let review = s.get(&id).unwrap();
-                    let item = &review.items[0];
-                    item.check_proof(review.attempts.iter().map(|a| &**a)).unwrap();
+                    let item = stands_by_its_attempts(&s, &id);
                     seen[item.verification.as_ref().map_or(0, |v| 1 + usize::from(v.passed))] += 1;
                 }
             }

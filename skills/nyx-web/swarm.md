@@ -30,7 +30,7 @@ nyx web session create --swarm RUN --name orders --after login --goal "…" --da
 | Option of `session create` | What it says |
 | --- | --- |
 | `--goal TEXT` | What to do, and what not |
-| `--data KEY=VALUE` | An address, a user, an item. Again for each. The values of keys such as `password` and `token` are in no result |
+| `--data KEY=VALUE` | An address, a user, an item. Again for each. The values of keys such as `password` and `token` are in no result, so keep them out of names and IDs |
 | `--assert ID=TEXT` | What has to be so. Again for each. Without one no task can pass |
 | `--after NAME` | That task has to pass first, else this one is `blocked` |
 | `--viewport 390x844` | The size of the page |

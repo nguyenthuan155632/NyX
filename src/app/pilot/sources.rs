@@ -110,7 +110,7 @@ pub(in crate::app) fn over(pilot: &Pilot, on: Surfaces, place: Place, pos: (f32,
         }
         Place::Git => {
             let found = diff::find(&on.git?.shown()?, pos)?;
-            if pilot.pointed().any(|t| found.is(t)) { None } else { in_panel(area, &found.rows()) }
+            if pilot.pointed().any(|t| found.is(t)) { None } else { Outline::in_panel(area, &found.rows()) }
         }
     }
 }
@@ -272,7 +272,7 @@ fn in_git(on: Surfaces, anchor: &diff::Anchor) -> Look<Outline> {
     }
     let shown = git.shown();
     match diff::look(shown.as_deref(), anchor) {
-        Look::Shown(rows) => shown.and_then(|shown| in_panel(shown.rows, &rows)).map_or(Look::Away, Look::Shown),
+        Look::Shown(rows) => shown.and_then(|shown| Outline::in_panel(shown.rows, &rows)).map_or(Look::Away, Look::Shown),
         Look::Away => Look::Away,
         Look::Changing => Look::Changing,
         Look::Gone => Look::Gone,
@@ -282,14 +282,6 @@ fn in_git(on: Surfaces, anchor: &diff::Anchor) -> Look<Outline> {
 /// Whether the file of `anchor` is known to be in no such diff any more.
 fn has_left(git: InWindow, anchor: &diff::Anchor) -> bool {
     git.has_left(anchor.root(), anchor.of(), anchor.path())
-}
-
-/// Lines of the diff that shows in `area`: the text of each piece, and the
-/// room of its row, which is half of it where two are side by side.
-pub(in crate::app) fn in_panel(area: Rect, rows: &[(Rect, Rect)]) -> Option<Outline> {
-    let (left, right) = rows.iter().fold((f32::MAX, f32::MIN), |(left, right), (_, row)| (left.min(row.x), right.max(row.x + row.w)));
-    let pane = Rect::new(left, area.y, right - left, area.h);
-    (!rows.is_empty()).then(|| Outline { slot: None, rows: rows.iter().map(|(text, _)| *text).collect(), pane, on: Layer::Git })
 }
 
 /// The page in pane `id`, if there is one.

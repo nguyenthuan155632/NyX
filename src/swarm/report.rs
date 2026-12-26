@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use super::command::{Words, wants_json};
 use super::handle::{MAX_NAME, valid_name};
-use super::record::{Drove, Kept, Outcome, Size, Took};
+use super::record::{Drove, Kept, Of, Outcome, Size, Took};
 use super::{Member, Refused, Reply, Session, SessionId, State, Swarm, scenario};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,10 +85,9 @@ pub fn error(args: &[String], why: impl ToString) -> String {
     Reply::error(why).print(here && wants_json(args))
 }
 
-/// What `args` say of an assertion, whatever else is wrong with them: which one, by
-/// its name or by what was expected, and whether it holds. `None` when they are no
-/// report of one.
-pub(super) fn unread(args: &[String]) -> Option<(Option<String>, Option<bool>)> {
+/// What `args` say of an assertion, whatever else is wrong with them: which one, and
+/// whether it holds. `None` when they are no report of one.
+pub(super) fn unread(args: &[String]) -> Option<(Of, Option<bool>)> {
     let rest = args.strip_prefix(&["report".to_string()])?;
     let mut words = Words::new("report", rest);
     let mut text = |option: &str| words.options(option).ok().and_then(|mut all| all.pop()).filter(|text| !text.trim().is_empty());
@@ -100,7 +99,13 @@ pub(super) fn unread(args: &[String]) -> Option<(Option<String>, Option<bool>)> 
     };
     let asserts = words.text("a verb").is_ok_and(|verb| verb == "assert");
     let name = words.text("a name").ok().filter(|name| asserts && valid_name(name));
-    (asserts || verdict == Some(false)).then(|| (name.or(expected.map(|text| text.trim().into())), verdict))
+    let trimmed = |text: String| text.trim().to_string();
+    let of = match (name, expected) {
+        (Some(name), _) => Of::Named(name),
+        (_, Some(expected)) => Of::Told(trimmed(expected), actual.map(trimmed)),
+        _ => Of::Unknown,
+    };
+    (asserts || verdict == Some(false)).then_some((of, verdict))
 }
 
 impl Swarm {
@@ -111,7 +116,7 @@ impl Swarm {
             && let Some((of, verdict)) = unread(args)
             && let Some((session, kept)) = self.with_kept(session)
         {
-            session.record.not_taken((of.as_deref(), verdict), why, &session.scenario, kept);
+            session.record.not_taken((of, verdict), why, &session.scenario, kept);
         }
     }
 
@@ -261,21 +266,23 @@ mod tests {
     #[test]
     fn a_report_that_went_wrong_still_says_whether_it_was_of_a_failure() {
         let is = |words: &[&str]| unread(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>());
-        let of = |name: &str, verdict| Some((Some(name.to_string()), verdict));
+        let of = |name: &str, verdict| Some((Of::Named(name.into()), verdict));
+        let told = |expected: &str, actual: Option<&str>, verdict| Some((Of::Told(expected.into(), actual.map(String::from)), verdict));
         for (words, said) in [
             (&["report", "assert", "a", "--expected", "1", "--actual", "--fail"][..], of("a", Some(false))),
             (&["report", "assert", "a", "--fail"], of("a", Some(false))),
             (&["report", "assert", "a", "--actual=2", "--fail", "--fail", "--expected", "1", "--expected", "1"], of("a", Some(false))),
-            (&["report", "assert", "One order", "--expected", "1 order", "--actual", "2", "--fail"], of("1 order", Some(false))),
+            (&["report", "assert", "One order", "--expected", "1 order", "--actual", " 2", "--fail"], told("1 order", Some("2"), Some(false))),
+            (&["report", "assert", "One order", "--expected", "1 order"], told("1 order", None, None)),
             (&["report", "--fail", "assert", "a", "--now"], of("a", Some(false))),
-            (&["report", "finish", "--fail"], Some((None, Some(false)))),
+            (&["report", "finish", "--fail"], Some((Of::Unknown, Some(false)))),
             (&["report", "assert", "a", "--expected", "1", "--actual", "2", "--now"], of("a", None)),
             (&["report", "assert", "a", "--expected", "1", "--actual", "1", "--now"], of("a", Some(true))),
             (&["report", "assert", "a", "--expected", "1", "--actual", "1", "--fail", "--now"], of("a", Some(false))),
             (&["report", "assert", "a", "--pass"], of("a", Some(true))),
             (&["report", "assert", "a", "--pass", "--fail"], of("a", None)),
             (&["report", "assert", "a"], of("a", None)),
-            (&["report", "assert"], Some((None, None))),
+            (&["report", "assert"], Some((Of::Unknown, None))),
             // What a text says is no flag.
             (&["report", "step", "it was no --fail"], None),
             (&["report", "finish", "--passed"], None),

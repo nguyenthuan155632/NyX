@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::handle::session_name;
-use super::record::Assertion;
+use super::record::{Assertion, clean};
 use super::{MOST_AT_ONCE, Member, Outcome, Pauser, Plan, RunId, Scenario, Session, SessionId, State, Storage, Swarm};
 use crate::browsing::Engine;
 
@@ -49,6 +49,13 @@ pub struct Holds {
     /// Frames that the window of the run drew so far, and how many had another
     /// layout.
     pub frames: (u64, u64),
+}
+
+impl Look {
+    /// Without the secrets of the task whose page it is: an address can have one.
+    pub(super) fn of(self, session: &Session) -> Look {
+        Look { url: clean(&self.url, &session.scenario), doing: clean(&self.doing, &session.scenario), ..self }
+    }
 }
 
 impl Reply {
@@ -298,7 +305,7 @@ impl Swarm {
         let (mut lines, mut rows) = (String::new(), Vec::new());
         for (task, session) in r.last() {
             let member = Member { run, parent: r.parent, session: session.id, task: task.name.clone(), attempt: task.attempts.len() };
-            let seen = session.page.and_then(&look);
+            let seen = session.page.and_then(&look).map(|look| look.of(session));
             let stands = session.state.word(seen.as_ref());
             match counts.iter_mut().find(|(word, _)| *word == stands) {
                 Some((_, n)) => *n += 1,

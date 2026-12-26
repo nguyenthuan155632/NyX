@@ -58,6 +58,12 @@ impl Review {
     pub fn proof<'a>(&'a self, item: &'a Item, build: &str) -> Option<Proof<'a>> {
         self.check_of(item).map(|check| check.on(build))
     }
+
+    /// Why `checked`, by which an attempt showed that `item` is gone, does not
+    /// stand any more; `None` when it does, or is no such check.
+    pub fn lapsed(&self, item: &Item, checked: &Verification) -> Option<String> {
+        self.check_of(item)?.lapsed(checked)
+    }
 }
 
 impl<'a> Check<'a> {
@@ -115,7 +121,8 @@ impl<'a> Check<'a> {
             match self.again(first, build) {
                 Proof::Failed(a) => return Proof::Failed(a),
                 Proof::Passed(a) => passed = Some(a),
-                Proof::Incomplete(why) => unknown = unknown.or(Some(why)),
+                Proof::Incomplete(why) if first.is_like(self.first) => unknown = unknown.or(Some(why)),
+                Proof::Incomplete(why) => unknown = unknown.or_else(|| Some(format!("it failed in another test too ({}), and {why}", differs(self.first, first)))),
             }
         }
         match (unknown, passed) {
@@ -181,14 +188,14 @@ impl<'a> Check<'a> {
     /// - what is older than an attempt that shows that it is gone, or than the
     ///   person's own look.
     pub(crate) fn undoes(&self, a: &Attempt, checked: Option<&Verification>) -> bool {
-        if checked.is_some_and(|v| v.passed && v.attempt.is_some() && !self.bears(v)) {
+        if checked.is_some_and(|v| v.passed && v.attempt.is_some() && !self.named(v).is_some_and(|p| self.shows(p))) {
             // It failed on that very build before, and that came in only now.
             return true;
         }
         if !self.fails(a) || a.order() <= self.first.order() || self.is_first_build(a) {
             return false;
         }
-        let since = checked.and_then(|v| v.attempt.as_ref()).and_then(|id| self.tried.iter().copied().find(|t| t.is(id)));
+        let since = checked.and_then(|v| self.named(v));
         if since.is_some_and(|s| self.fails(s) && a.order() < s.order()) {
             return false;
         }
@@ -200,10 +207,28 @@ impl<'a> Check<'a> {
         !self.tried.iter().copied().any(|p| gone(&p))
     }
 
-    /// Whether the attempt that `v` names shows what `v` says.
+    /// The attempt that `v` names.
+    fn named(&self, v: &Verification) -> Option<&'a Attempt> {
+        let id = v.attempt.as_ref()?;
+        self.tried.iter().copied().find(|a| a.is(id))
+    }
+
+    /// Whether the attempt that `v` names shows what `v` says. That it is gone
+    /// has to be what all the attempts say of that build, as when it was asked
+    /// for: one that came in since can show that it was in another engine too.
     pub(crate) fn bears(&self, v: &Verification) -> bool {
-        let named = v.attempt.as_ref().and_then(|id| self.tried.iter().copied().find(|a| a.is(id)));
-        named.is_some_and(|a| if v.passed { a.tested().is_some() && self.shows(a) } else { self.fails(a) })
+        self.named(v).is_some_and(|a| if v.passed { self.shows(a) && a.tested().is_some_and(|build| matches!(self.on(build), Proof::Passed(_))) } else { self.fails(a) })
+    }
+
+    /// See [`Review::lapsed`].
+    pub(crate) fn lapsed(&self, v: &Verification) -> Option<String> {
+        let id = v.attempt.as_ref().filter(|_| v.passed && !self.bears(v))?;
+        let build = self.named(v).and_then(|a| a.tested());
+        Some(match build.map(|build| (build, self.on(build))) {
+            Some((_, Proof::Incomplete(why))) => why,
+            Some((build, Proof::Failed(a))) => format!("it failed on {build} too, in {}", a.id()),
+            _ => format!("{id} does not show it"),
+        })
     }
 }
 
@@ -404,7 +429,7 @@ mod tests {
     #[test]
     fn what_failed_in_two_engines_is_gone_when_it_is_in_neither() {
         let both = vec![order(RUN, 1, "shop-1", Failed, false), chrome(order(LATER, 1, "shop-1", Failed, false)), order(LATER, 2, "shop-2", Passed, true)];
-        assert_eq!(proof(both.clone(), "shop-2"), "attempt 2 at checkout in run_1.cd was another test: webkit, not chrome");
+        assert_eq!(proof(both.clone(), "shop-2"), "it failed in another test too (chrome, not webkit), and attempt 2 at checkout in run_1.cd was another test: webkit, not chrome");
         assert_eq!(proof([both, vec![chrome(order(LATER, 3, "shop-2", Passed, true))]].concat(), "shop-2"), "passed 3");
     }
 

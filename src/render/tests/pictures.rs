@@ -4,7 +4,7 @@ use super::*;
 use crate::gitpanel::findings::tests::World;
 use crate::gitpanel::{Key, Mods, Panel};
 use crate::pilot::AgentKind;
-use crate::ui::pilotbar::{Chip, Goes, PilotView};
+use crate::ui::pilotbar::{Chip, Found, Goes, PilotView};
 use crate::ui::{self, Hit};
 
 /// Draws the window with `panel` in it into `NYX_PICTURES`, as a PPM file.
@@ -22,7 +22,7 @@ fn picture_with(gpu: &mut Gpu, name: &str, panel: &Panel, (w, h): (f32, f32), ho
     let dir = std::path::PathBuf::from(std::env::var_os("NYX_PICTURES").expect("NYX_PICTURES"));
     let theme = crate::config::Colors::default().theme();
     let s = 2.0;
-    let (v, found) = (panel.view(s), crate::app::marked_in(panel, (w, h), s));
+    let (v, found) = (panel.view(s), panel.lit_in((w * s, h * s), s).and_then(|lit| Found::on_page(&lit)));
     let status = ui::StatusInfo::default();
     let tabs = [ui::TabInfo { title: "~/workspaces/shop".into(), active: true, ..Default::default() }];
     let st = ui::UiState {

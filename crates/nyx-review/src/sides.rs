@@ -46,8 +46,8 @@ pub(crate) struct Sides {
     old: At,
     new: At,
     /// The branch that is compared, also that of a pull request, when another
-    /// one is checked out: then the files as they are are not those of the
-    /// review.
+    /// one is checked out, or the commit when it was on no branch: then the
+    /// files as they are are not those of the review.
     pub away: Option<String>,
 }
 
@@ -144,7 +144,8 @@ impl Sides {
 
     /// As they are now. A branch is the one the review began on, whatever is
     /// checked out; when it is gone, it is what it was when the review began,
-    /// and so is a base whose name is gone. A pull request is what `pull` says
+    /// and so is a base whose name is gone. A HEAD that was on no branch is the
+    /// commit that it was, as nothing says what goes on from it. A pull request is what `pull` says
     /// it is by now, or without it what it was. It is checked out when its
     /// branch is, or its last commit, whatever the branch is called here.
     pub fn now(repo: &Repo, comparison: &Comparison, at: &Snapshot, pull: Option<&PrEnds>) -> Result<Sides, String> {
@@ -153,13 +154,10 @@ impl Sides {
             Comparison::Working | Comparison::Staged => Sides::then(comparison, &Snapshot { head: head()?, ..Snapshot::default() }),
             Comparison::Commit { .. } => Sides::then(comparison, at),
             Comparison::Branch { base } => {
-                let away = match &at.branch {
-                    Some(own) if repo.head_branch().map_err(text)?.as_ref() != Some(own) => Some(own.clone()),
-                    _ => None,
-                };
-                let head = match &away {
-                    Some(branch) => repo.resolve(&format!("refs/heads/{branch}")).ok().or_else(|| at.head.clone()),
-                    None => head()?,
+                let (head, away) = match &at.branch {
+                    Some(own) if repo.head_branch().map_err(text)?.as_ref() == Some(own) => (head()?, None),
+                    Some(own) => (repo.resolve(&format!("refs/heads/{own}")).ok().or_else(|| at.head.clone()), Some(own.clone())),
+                    None => (at.head.clone(), at.head.as_ref().filter(|sha| !has(repo, sha)).map(|sha| short(sha).to_string())),
                 };
                 let head = head.ok_or("there is no commit yet")?;
                 let from = repo.resolve(base).ok().and_then(|base| repo.merge_base(&base, &head).ok().flatten()).or_else(|| at.merge_base.clone());
