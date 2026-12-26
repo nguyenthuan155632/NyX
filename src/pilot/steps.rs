@@ -102,6 +102,8 @@ const UNREAD: Duration = Duration::from_millis(500);
 /// How long what was seen of the agents is taken for what is there, for the
 /// strip only.
 const SEEN: Duration = Duration::from_millis(500);
+/// How long a look for them is waited for before there is another one.
+const SLOW: Duration = Duration::from_secs(5);
 
 /// What `Pilot::next` did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,14 +130,32 @@ pub enum TextUse {
 
 /// The agents.
 impl Pilot {
-    /// Whether the agents are to be looked for again.
-    pub fn agents_stale(&self, now: Instant) -> bool {
-        self.looked.is_none_or(|at| now.duration_since(at) >= SEEN)
+    /// Whether the agents are to be looked for again, which takes a while: then
+    /// the number of that look, for `agents_came`. There is one at a time.
+    pub fn look_due(&mut self, now: Instant) -> Option<u64> {
+        let fresh = self.looked.is_some_and(|at| now.duration_since(at) < SEEN);
+        if fresh || self.look.is_some_and(|(_, since)| now.duration_since(since) < SLOW) {
+            return None;
+        }
+        self.looks += 1;
+        self.look = Some((self.looks, now));
+        Some(self.looks)
+    }
+
+    /// Look number `look` found these. Whether they are others than were known.
+    /// Nothing is taken of one that something newer is known since.
+    pub fn agents_came(&mut self, look: u64, live: Vec<Dest>, now: Instant) -> bool {
+        if self.look.is_none_or(|(n, _)| n != look) {
+            return false;
+        }
+        let news = self.live != live;
+        self.agents_are(live, now);
+        news
     }
 
     /// The agents that run now.
     pub fn agents_are(&mut self, live: Vec<Dest>, now: Instant) {
-        (self.live, self.looked) = (live, Some(now));
+        (self.live, self.looked, self.look) = (live, Some(now), None);
     }
 
     /// Where the draft goes.

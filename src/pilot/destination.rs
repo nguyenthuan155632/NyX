@@ -124,18 +124,42 @@ pub(super) fn kind_of(name: Option<&str>, args: &[String]) -> Option<AgentKind> 
 /// The agent that has the terminal of `pty` now. A few system calls, more
 /// for a job of many processes.
 pub fn job_in(pty: &Pty) -> Option<Job> {
-    let shell = i32::try_from(pty.live_shell_pid()?).ok()?;
-    let group = i32::try_from(pty.foreground_pgrp()?).ok()?;
-    nyx_pty::group_pids(group).into_iter().filter(|&pid| !nyx_pty::is_zombie(pid)).find_map(|pid| {
-        // In the shell's own group is what it started in the background, while
-        // it reads what is typed itself.
-        if group == shell && pid != shell {
-            return None;
-        }
-        let name = nyx_pty::process_name(pid);
-        let kind = kind_of(name.as_deref(), &[]).or_else(|| kind_of(None, &nyx_pty::process_args(pid)?))?;
-        Some(Job { kind, group, pid, started: nyx_pty::process_started(pid)? })
-    })
+    Held::of(pty)?.job()
+}
+
+/// Who has a terminal: its shell, and the process group that reads what is
+/// typed there. Only the window's thread has the terminals, and asks them this,
+/// which is next to nothing. What those processes are can be seen from any
+/// thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Held {
+    shell: i32,
+    group: i32,
+}
+
+impl Held {
+    pub fn of(pty: &Pty) -> Option<Self> {
+        Some(Self { shell: i32::try_from(pty.live_shell_pid()?).ok()?, group: i32::try_from(pty.foreground_pgrp()?).ok()? })
+    }
+
+    pub fn job(self) -> Option<Job> {
+        let Self { shell, group } = self;
+        nyx_pty::group_pids(group).into_iter().filter(|&pid| !nyx_pty::is_zombie(pid)).find_map(|pid| {
+            // In the shell's own group is what it started in the background, while
+            // it reads what is typed itself.
+            if group == shell && pid != shell {
+                return None;
+            }
+            let name = nyx_pty::process_name(pid);
+            let kind = kind_of(name.as_deref(), &[]).or_else(|| kind_of(None, &nyx_pty::process_args(pid)?))?;
+            Some(Job { kind, group, pid, started: nyx_pty::process_started(pid)? })
+        })
+    }
+
+    /// Where that works, as `Pty::foreground_cwd` has it.
+    pub fn cwd(self) -> Option<std::path::PathBuf> {
+        nyx_pty::group_pids(self.group).into_iter().find_map(nyx_pty::process_cwd).or_else(|| nyx_pty::process_cwd(self.shell))
+    }
 }
 
 /// Whether `job` is over: it ended, or the shell has the terminal of `pty`

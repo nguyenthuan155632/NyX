@@ -383,3 +383,29 @@ fn what_comes_back_is_kept_with_the_reason() {
     assert!(d.pilot.reviewed().unwrap().text().text().contains("was elsewhere"));
     assert_eq!((d.enter(LATER), d.sent.len()), (Next::Given, 3));
 }
+
+#[test]
+fn a_look_for_the_agents_is_one_at_a_time_and_never_older_than_what_is_known() {
+    let mut pilot = Pilot::new();
+    let now = Instant::now();
+    pilot.agents_are(vec![dest(1)], now);
+    assert_eq!(pilot.look_due(now + SEEN / 2), None);
+    let first = pilot.look_due(now + SEEN).unwrap();
+    // It is on its way, however many frames there are.
+    assert_eq!((pilot.look_due(now + SEEN), pilot.look_due(now + SEEN * 4)), (None, None));
+    // Return looked meanwhile: that is newer.
+    pilot.agents_are(vec![dest(1), dest(2)], now + SEEN * 4);
+    assert!(!pilot.agents_came(first, vec![dest(1)], now + SEEN * 4));
+    assert_eq!(pilot.to(), To::Ask);
+    // One of them ended, which shows; and then it is as it was.
+    let next = pilot.look_due(now + SEEN * 5).unwrap();
+    assert!(pilot.agents_came(next, vec![dest(2)], now + SEEN * 5));
+    assert_eq!(pilot.to(), To::One(&dest(2)));
+    let next = pilot.look_due(now + SEEN * 6).unwrap();
+    assert!(!pilot.agents_came(next, vec![dest(2)], now + SEEN * 6));
+    assert!(!pilot.agents_came(next, Vec::new(), now + SEEN * 6), "it was told already");
+    // One that tells nothing is not waited for without end.
+    let lost = pilot.look_due(now + SEEN * 7).unwrap();
+    let again = pilot.look_due(now + SEEN * 7 + SLOW).unwrap();
+    assert!(lost != again && !pilot.agents_came(lost, Vec::new(), now + SEEN * 8 + SLOW));
+}

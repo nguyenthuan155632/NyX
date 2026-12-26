@@ -3,7 +3,7 @@
 //! `crate::pilot::steps`; only `deliver` writes to a pane.
 
 use super::*;
-use crate::pilot::destination::{Place, job_in, labelled, recheck};
+use crate::pilot::destination::{Held, Place, labelled, recheck};
 use crate::pilot::{Agent, Dest, Next, Payload, Refused, TextUse, To, Way, marking::Marking, payload};
 use nyx_pty::Fate;
 use ui::pilotbar::{Button, Goes, Panel};
@@ -11,39 +11,47 @@ use ui::pilotbar::{Button, Goes, Panel};
 /// The agents.
 impl App {
     /// Sees which agents run, now and then while a draft is open in `wid`:
-    /// what the strip shows of them. Whatever is done with one looks anew.
+    /// what the strip shows of them. Whatever is done with one looks anew. This
+    /// goes with the frames of the window, so what the processes are is seen on
+    /// another thread, and comes as `UserEvent::PilotAgents`.
     pub(in crate::app) fn see_agents(&mut self, wid: WindowId) {
-        let now = Instant::now();
-        if self.pilot(wid).is_some_and(|p| p.picks() && p.agents_stale(now)) {
-            self.find_agents(wid, now);
+        let Some(look) = self.pilot(wid).filter(|p| p.picks()).and_then(|p| p.look_due(Instant::now())) else {
+            return;
+        };
+        let proxy = self.proxy.clone();
+        look_apart(self.spots(wid), move |places| drop(proxy.send_event(UserEvent::PilotAgents(wid, look, places))));
+    }
+
+    /// Look number `look` for the agents, for the draft of `wid`, found
+    /// `places`.
+    pub(in crate::app) fn agents_came(&mut self, wid: WindowId, look: u64, places: &[Place]) {
+        if self.pilot(wid).is_some_and(|p| p.agents_came(look, labelled(places), Instant::now())) {
+            self.redraw(wid);
         }
     }
 
-    fn find_agents(&mut self, wid: WindowId, now: Instant) {
-        let live = labelled(&self.agents(wid));
+    /// Sees which run right now.
+    pub(super) fn find_agents(&mut self, wid: WindowId, now: Instant) {
+        let live: Vec<Place> = self.spots(wid).into_iter().filter_map(Spot::look).collect();
         if let Some(pilot) = self.pilot(wid) {
-            pilot.agents_are(live, now);
+            pilot.agents_are(labelled(&live), now);
         }
     }
 
-    /// The agents in the panes of every window, those of `wid` first.
-    fn agents(&self, wid: WindowId) -> Vec<Place> {
+    /// The terminals of every window, those of `wid` first.
+    fn spots(&self, wid: WindowId) -> Vec<Spot> {
         let mut wins: Vec<(&WindowId, &Win)> = self.windows.iter().collect();
         wins.sort_by_key(|(id, w)| (**id != wid, std::cmp::Reverse(w.recency())));
-        let mut places = Vec::new();
+        let mut spots = Vec::new();
         for (window, (_, win)) in wins.into_iter().enumerate() {
             for (tab, t) in win.tabs.iter().enumerate() {
                 for (pane, id) in t.tree.ids().into_iter().enumerate() {
-                    if let Some(p) = self.panes.get(&id)
-                        && let Some(agent) = agent_in(p)
-                    {
-                        let project = project_of(t.name.as_deref(), p.pty.foreground_cwd().or_else(|| p.cwd.clone()).as_deref(), tabs::home());
-                        places.push(Place { agent, project, window: window + 1, tab: tab + 1, pane: pane + 1 });
-                    }
+                    let at = [window + 1, tab + 1, pane + 1];
+                    spots.extend(self.panes.get(&id).and_then(|p| Spot::of(p, t.name.as_deref(), at)));
                 }
             }
         }
-        places
+        spots
     }
 
     /// The person chose an agent from the menu.
@@ -277,12 +285,52 @@ pub(in crate::app) fn project_of(tab: Option<&str>, cwd: Option<&Path>, home: Op
     status::clean(&tab.map_or_else(dir, String::from))
 }
 
+/// A terminal where an agent may run, with all that is to be known of it that
+/// only the window's thread knows.
+pub(in crate::app) struct Spot {
+    pane: u64,
+    held: Held,
+    /// The name of its tab.
+    name: Option<String>,
+    /// Where it was last known to work.
+    cwd: Option<PathBuf>,
+    /// The numbers of its window, its tab and its pane.
+    at: [usize; 3],
+}
+
+impl Spot {
+    pub(in crate::app) fn of(pane: &Pane, name: Option<&str>, at: [usize; 3]) -> Option<Spot> {
+        if pane.ended || pane.web.is_some() {
+            return None;
+        }
+        Some(Spot { pane: pane.id, held: Held::of(&pane.pty)?, name: name.map(String::from), cwd: pane.cwd.clone(), at })
+    }
+
+    /// The agent that is there. Asks the system about each process that has the
+    /// terminal.
+    pub(in crate::app) fn look(self) -> Option<Place> {
+        let agent = Agent { pane: self.pane, job: self.held.job()? };
+        let project = project_of(self.name.as_deref(), self.held.cwd().or(self.cwd).as_deref(), tabs::home());
+        let [window, tab, pane] = self.at;
+        Some(Place { agent, project, window, tab, pane })
+    }
+}
+
+/// Looks for the agents in `spots` on a thread of its own, and has that `tell`
+/// where they are. If there can be none, nothing is told, and there is another
+/// look later (see `Pilot::look_due`).
+pub(in crate::app) fn look_apart(spots: Vec<Spot>, tell: impl FnOnce(Vec<Place>) + Send + 'static) {
+    let look = move || tell(spots.into_iter().filter_map(Spot::look).collect());
+    let _ = std::thread::Builder::new().name("nyx-pilot-agents".into()).spawn(look);
+}
+
 /// The agent that runs in `pane` now, where a person would type to it.
+#[cfg(test)]
 pub(in crate::app) fn agent_in(pane: &Pane) -> Option<Agent> {
     if pane.ended || pane.web.is_some() {
         return None;
     }
-    Some(Agent { pane: pane.id, job: job_in(&pane.pty)? })
+    Some(Agent { pane: pane.id, job: crate::pilot::destination::job_in(&pane.pty)? })
 }
 
 /// What Return does with the draft of `pilot`: whichever pane has the focus,

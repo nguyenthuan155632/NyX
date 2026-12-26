@@ -108,11 +108,12 @@ impl Desk {
 
     /// The agents, as `App::agents` finds them.
     fn agents(&self) -> Vec<Dest> {
-        let place = |(i, id): (usize, &u64)| {
-            let agent = agent_in(self.panes.get(id)?)?;
-            Some(Place { agent, project: format!("p{i}"), window: 1, tab: i + 1, pane: 1 })
-        };
-        labelled(&self.ids.iter().enumerate().filter_map(place).collect::<Vec<_>>())
+        labelled(&self.spots().into_iter().filter_map(Spot::look).collect::<Vec<_>>())
+    }
+
+    /// The shells, each in a tab of its own that has a name.
+    fn spots(&self) -> Vec<Spot> {
+        self.ids.iter().enumerate().filter_map(|(i, id)| Spot::of(self.panes.get(id)?, Some(&format!("p{i}")), [1, i + 1, 1])).collect()
     }
 
     /// A draft that asks `ask`, with the agents that run now.
@@ -591,4 +592,23 @@ fn an_agent_is_called_by_its_tab_or_its_directory() {
     ] {
         assert_eq!(project_of(tab, cwd.map(Path::new), Some(home)), name, "{cwd:?}");
     }
+}
+
+/// Which goes with the frames of a window while a draft is open there.
+#[test]
+fn the_agents_are_looked_for_on_another_thread_than_the_windows() {
+    let desk = Desk::new("looks", 3);
+    desk.start(0, "claude", "a", MARKED);
+    desk.start(2, "codex", "c", MARKED);
+    let mut pilot = desk.draft("");
+    let now = desk.now + LATER;
+    let look = pilot.look_due(now).unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    look_apart(desk.spots(), move |places| tell.send((std::thread::current().id(), places)).unwrap());
+    let (thread, places) = told.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_ne!(thread, std::thread::current().id());
+    let live = labelled(&places);
+    assert_eq!(live.iter().map(|d| (d.agent.pane, d.label.as_str())).collect::<Vec<_>>(), [(desk.ids[0], "Claude · p0"), (desk.ids[2], "Codex · p2")]);
+    assert_eq!(live, desk.agents(), "as it is seen for a Return");
+    assert!(!pilot.agents_came(look, live, now), "nothing is news, so nothing is drawn");
 }

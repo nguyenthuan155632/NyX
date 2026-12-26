@@ -89,12 +89,17 @@ impl App {
         // Composing goes to the pane or the instruction, not across.
         let focus = self.focused_pane(wid);
         self.end_composition(wid, focus);
+        let opens = self.windows.get(&wid).is_some_and(|w| w.pilot.is_none());
         if let Some(win) = self.windows.get_mut(&wid) {
             win.glass_open = false;
             // The focus, and who else had the keys, stay as they are under
             // it: closing it gives them back.
             win.pilot.get_or_insert_with(Pilot::new).set_keys(Keys::Held);
             win.window.request_redraw();
+        }
+        if opens {
+            // Else its first frame would say that no agent runs.
+            self.find_agents(wid, Instant::now());
         }
         self.update_link_hover(wid);
         self.pilot_icon(wid);

@@ -61,6 +61,9 @@ pub struct Pilot {
     /// The agents that ran when they were looked for last, and when that was.
     live: Vec<Dest>,
     looked: Option<Instant>,
+    /// The number of the look for them that is on its way, and since when.
+    look: Option<(u64, Instant)>,
+    looks: u64,
     /// The agent the draft is for: the person chose it, or was shown it with
     /// the text.
     chosen: Option<Dest>,
@@ -97,6 +100,8 @@ impl Pilot {
             step: steps::Step::default(),
             live: Vec::new(),
             looked: None,
+            look: None,
+            looks: 0,
             chosen: None,
             voice: voice::Dictation::default(),
         }

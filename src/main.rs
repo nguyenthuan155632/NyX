@@ -147,6 +147,8 @@ enum UserEvent {
     Pilot(instance::pilot::Ask, mpsc::SyncSender<instance::Answer>, Instant),
     /// What was picked for question `.1` of the draft in this window.
     PilotAnswer(WindowId, u64, app::Came),
+    /// The agents that look `.1` for the draft in this window found.
+    PilotAgents(WindowId, u64, Vec<pilot::destination::Place>),
     /// What became of the draft that this window sends to an agent is known.
     PilotWent(WindowId),
     /// The page for pane `.0`'s preview, made for its render `.1`.
