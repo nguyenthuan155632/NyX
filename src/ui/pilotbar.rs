@@ -338,6 +338,32 @@ pub(super) fn over_pages(ui: &mut Ui, v: &PilotView) -> Vec<(u64, Vec<Prim>)> {
     pages.into_iter().map(drawn).collect()
 }
 
+/// What `over_pages` has for the page of pane `id`, without the rest of the
+/// window.
+pub fn over_page(v: &PilotView, id: u64, scale: f32, m: &mut dyn Measure) -> Vec<Prim> {
+    let s = scale.max(0.1);
+    let mut ui = Ui { s, hair: s.round().max(1.0), hover: Hit::None, m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None };
+    outlines(&mut ui, v, Layer::Page(id), &|_| true);
+    ui.over
+}
+
+impl PilotView {
+    /// Whether nothing is another thing in `now` but what is drawn over the page
+    /// of pane `id`.
+    pub fn only_over(&self, now: &PilotView, id: u64) -> bool {
+        let page = Layer::Page(id);
+        let rest = |v: &PilotView| {
+            let mut v = v.clone();
+            v.outlines.retain(|o| o.on != page);
+            v.ghosts.retain(|g| g.on != page);
+            v.over = v.over.filter(|o| o.on != page);
+            v.waits = v.waits.filter(|o| o.on != page);
+            v
+        };
+        !ghost::goes_on(self, page) && !ghost::goes_on(now, page) && rest(self) == rest(now)
+    }
+}
+
 /// Draws one, in its fill, its border and the width of that.
 fn outline(ui: &mut Ui, o: &Outline, (fill, border, width): (Rgba, Rgba, f32), clear: &dyn Fn(Rect) -> bool) {
     let s = ui.s;

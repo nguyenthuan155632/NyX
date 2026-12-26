@@ -135,9 +135,37 @@ impl App {
     pub(in crate::app) fn pilot_page(&mut self, id: u64) {
         if let Some(wid) = self.panes.get(&id).map(|p| p.window)
             && self.windows.values().any(|w| w.pilot.is_some())
+            && !self.moved_over(wid, id)
         {
             self.redraw(wid);
         }
+    }
+
+    /// Whether the view over the page of pane `id` shows all that is another
+    /// thing now, which it does at once: an element can move with each frame of
+    /// its page, and nothing of the window is drawn again for that.
+    fn moved_over(&mut self, wid: WindowId, id: u64) -> bool {
+        self.see_marks(wid);
+        let Some(win) = self.windows.get(&wid) else {
+            return false;
+        };
+        let (now, scale) = (self.pilot_view(win), win.scale());
+        let web = self.panes.get(&id).and_then(|p| p.web.as_ref());
+        let there = web.and_then(|web| Some((web.pilot_over.as_ref()?, web.sees.area?)));
+        let chrome = self.windows.get_mut(&wid).and_then(|win| win.chrome.as_mut());
+        let (Some(now), Some((over, page)), Some((key, layout)), Some(gpu)) = (now, there, chrome, self.gpu.as_mut()) else {
+            return false;
+        };
+        if !key.pilot.as_ref().is_some_and(|was| was.only_over(&now, id)) {
+            return false;
+        }
+        let prims = ui::pilotbar::over_page(&now, id, scale, gpu);
+        over.show(&prims, (page.x, page.y), scale);
+        // As if it had been laid out with the rest.
+        layout.pilot_pages.retain(|(of, _)| *of != id);
+        layout.pilot_pages.push((id, prims));
+        key.pilot = Some(now);
+        true
     }
 
     /// Gives up on pages that do not answer. When the next is to be.

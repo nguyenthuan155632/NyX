@@ -330,6 +330,38 @@ fn the_page_is_asked_once_at_a_time_and_told_what_to_let_go() {
 }
 
 #[test]
+fn a_page_that_nobody_sees_follows_nothing() {
+    let mut bench = Bench::new();
+    let one = bench.took(button(1, "Sign in"));
+    let at = Instant::now();
+    let due = |bench: &mut Bench, wanted: &[u64], ms: u64| bench.sees.due(1, Some(wanted), at + Duration::from_millis(ms));
+    let told = |seq: u64, y: f32| Ok(json!({"doc": "d", "seq": seq, "over": null, "pins": [[1, [[0.1, y, 0.3, 0.1]]]]}).to_string());
+    assert_eq!(due(&mut bench, &[1], 0), None);
+    assert!(matches!(bench.look(&one), Look::Shown(_)));
+    // It is behind another tab: it is told so, once.
+    bench.sees.area = None;
+    assert_eq!(due(&mut bench, &[1], 10), Some(page::rest()));
+    assert!(!bench.sees.answered(1, &Ok(r#"{"done":true}"#.into())));
+    assert_eq!((due(&mut bench, &[1], 20), due(&mut bench, &[1], 60_000)), (None, None));
+    assert_eq!(bench.look(&one), Look::Away);
+    // It shows again. Where that was before is not said for now, but asked.
+    bench.sees.area = Some(AREA);
+    assert_eq!(bench.look(&one), Look::Away);
+    assert_eq!(due(&mut bench, &[1], 60_010), Some(page::over(None)));
+    assert_eq!(bench.look(&one), Look::Away);
+    assert!(bench.sees.answered(1, &told(9, 0.2)), "also when it is where it was");
+    assert!(matches!(bench.look(&one), Look::Shown(_)));
+    assert_eq!(due(&mut bench, &[1], 60_020), None);
+    // Pilot closes, and that lets go of it.
+    bench.sees.area = None;
+    assert_eq!(due(&mut bench, &[], 60_030), Some(page::rest()));
+    assert!(!bench.sees.answered(1, &Ok(r#"{"done":true}"#.into())));
+    assert_eq!(due(&mut bench, &[], 60_040), Some(page::keep(&[], 1)));
+    assert!(bench.sees.answered(1, &Ok(json!({"doc": "d", "seq": 10, "over": null, "pins": []}).to_string())));
+    assert_eq!(due(&mut bench, &[], 60_050), None);
+}
+
+#[test]
 fn what_a_click_would_pick_is_outlined_unless_it_is_pinned() {
     let mut bench = Bench::new();
     let one = bench.took(button(1, "Go"));

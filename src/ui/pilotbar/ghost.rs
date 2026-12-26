@@ -126,12 +126,24 @@ pub(super) fn draw(ui: &mut Ui, v: &PilotView, layer: Layer, clear: &dyn Fn(Rect
 /// over all it goes across; and in the view over a page too, which shows only
 /// what is over that.
 fn crosses(v: &PilotView, pointer: &Pointer, layer: Layer) -> bool {
-    let slots = [Some(pointer.at), pointer.from.map(|(slot, _)| slot)].into_iter().flatten();
-    let on: Vec<Layer> = slots.filter_map(|slot| v.ghosts.iter().find(|g| g.slot == slot)).map(|g| g.on).collect();
+    let on = between(v, pointer);
     match layer {
         Layer::Panes => !on.contains(&Layer::Git) && on.iter().any(|l| *l == Layer::Panes || *l != on[0]),
         layer => on.contains(&layer),
     }
+}
+
+/// What the pointer goes from and to is on.
+fn between(v: &PilotView, pointer: &Pointer) -> Vec<Layer> {
+    let slots = [Some(pointer.at), pointer.from.map(|(slot, _)| slot)].into_iter().flatten();
+    slots.filter_map(|slot| v.ghosts.iter().find(|g| g.slot == slot)).map(|g| g.on).collect()
+}
+
+/// Whether the pointer goes between `layer` and another one, so that it is drawn
+/// with both.
+pub(super) fn goes_on(v: &PilotView, layer: Layer) -> bool {
+    let on = v.pointer.map_or(Vec::new(), |pointer| between(v, &pointer));
+    on.contains(&layer) && on.iter().any(|l| *l != layer)
 }
 
 /// The nearest place for its words that is in the pane and covers no target

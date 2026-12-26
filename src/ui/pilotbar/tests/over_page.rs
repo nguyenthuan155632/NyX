@@ -64,3 +64,43 @@ fn what_a_click_would_pick_in_a_page_is_drawn_over_it() {
     assert!(l.pilot_pages.len() == 1 && l.pilot_pages[0].1.len() == 2 && l.over.is_empty(), "{:?}", l.pilot_pages);
     assert!(built(1200.0, &PilotView::default(), Hit::None).pilot_pages.is_empty());
 }
+
+/// An element moves with each frame of its page: only the view over that is
+/// drawn anew, with the same as if all of the window was.
+#[test]
+fn what_moves_in_a_page_has_only_that_drawn_anew() {
+    let all = |a: Layer, b: Layer| {
+        let (outlines, ghosts) = [on(Slot::A, a, LEFT), on(Slot::B, b, RIGHT)].into_iter().unzip();
+        PilotView { outlines, ghosts, ..both() }
+    };
+    let lower = |v: &PilotView, slot: Slot| {
+        let mut v = v.clone();
+        v.outlines.iter_mut().filter(|o| o.slot == Some(slot)).for_each(|o| o.rows[0].y += 40.0);
+        v.ghosts.iter_mut().filter(|g| g.slot == slot).for_each(|g| g.rows[0].y += 40.0);
+        v
+    };
+    for other in [Layer::Panes, Layer::Page(9)] {
+        let was = all(Layer::Page(7), other);
+        let now = lower(&was, Slot::A);
+        assert!(was.only_over(&now, 7) && !was.only_over(&now, 9), "{other:?}");
+        let (l, page) = (built(1200.0, &now, Hit::None), over_page(&now, 7, 1.0, &mut FakeMeasure));
+        assert_eq!(l.pilot_pages.iter().find(|(id, _)| *id == 7).map(|(_, prims)| prims), Some(&page));
+        assert_eq!(built(1200.0, &was, Hit::None).over, l.over, "the window stays as it is");
+        assert!(!was.only_over(&lower(&was, Slot::B), 7), "{other:?}: that is on another");
+    }
+    // It goes out of view, and what a click would pick is another.
+    let was = all(Layer::Page(7), Layer::Panes);
+    let mut now = was.clone();
+    now.outlines.remove(0);
+    now.ghosts.remove(0);
+    now.over = Some(Outline { slot: None, ..on(Slot::A, Layer::Page(7), LEFT).0 });
+    assert!(was.only_over(&now, 7));
+    // It is gone, which its chip says.
+    now.chips[0].as_mut().unwrap().gone = true;
+    assert!(!was.only_over(&now, 7));
+    // The pointer from it to one in a pane is over the window as well.
+    let was = PilotView { pointer: Some(Pointer { at: Slot::B, from: Some((Slot::A, 0.5)) }), ..was };
+    assert!(!was.only_over(&lower(&was, Slot::A), 7));
+    let was = PilotView { pointer: Some(Pointer { at: Slot::A, from: None }), ..was };
+    assert!(was.only_over(&lower(&was, Slot::A), 7));
+}
