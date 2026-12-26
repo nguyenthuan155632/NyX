@@ -195,6 +195,7 @@ impl App {
                     self.act_on_page(key, id);
                 }
             }
+            Action::WebBack if self.back_from_finding(wid) => {}
             Action::Bookmark
             | Action::PageSource
             | Action::Inspect

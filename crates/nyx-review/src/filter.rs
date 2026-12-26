@@ -22,6 +22,9 @@ enum Key {
     Is,
 }
 
+/// What `is:` says of where a finding is.
+const PLACES: [&str; 3] = ["here", "stale", "unavailable"];
+
 /// See the module.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filter {
@@ -48,6 +51,12 @@ impl Filter {
     /// Nothing is asked for: all are shown.
     pub fn is_empty(&self) -> bool {
         self.terms.is_empty() && self.words.is_empty()
+    }
+
+    /// What is asked for depends on where the findings are now, so all of
+    /// them have to be looked for.
+    pub fn asks_where(&self) -> bool {
+        self.terms.iter().any(|(key, value)| *key == Key::Is && PLACES.iter().any(|name| name.starts_with(value.as_str())))
     }
 
     /// Whether `item` of `review` is asked for. `place` is where its first
@@ -87,7 +96,7 @@ fn in_path(item: &Item, part: &str) -> bool {
 
 fn is(item: &Item, place: Option<&Resolution>, value: &str) -> bool {
     let place = match place {
-        Some(Resolution::Resolved(_)) => "here",
+        Some(Resolution::Resolved(_)) => PLACES[0],
         Some(place) => place.name(),
         None => "",
     };
@@ -140,5 +149,7 @@ mod tests {
             assert_eq!(shown(line), want, "{line}");
         }
         assert!(Filter::parse(" agent: ").is_empty() && !Filter::parse("x").is_empty());
+        let asks = |line: &str| Filter::parse(line).asks_where();
+        assert!(asks("is:stale") && asks("x is:un") && !asks("is:open") && !asks("stale is:"));
     }
 }

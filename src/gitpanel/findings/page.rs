@@ -1,9 +1,10 @@
 //! The page of one finding: its words over the diff, scrolled to the lines
-//! it is about, which are marked. Where those lines are not what they were
-//! there is no diff, as any lines of it would be the wrong ones: the page
-//! says so and has them as they were when they were found.
+//! of the place shown, which are marked. Where those lines are not what they
+//! were, or are in a file and not in the diff, there is no diff, as any lines
+//! of it would be the wrong ones: the page says so and has them as they were
+//! when they were found.
 
-use nyx_review::{Binding, Category, Location, Side};
+use nyx_review::{Binding, Category, Side};
 
 use super::super::markdown::{self, ParaKind};
 use super::super::{BANNER_H, FILTER_H, GAP, screen};
@@ -20,8 +21,12 @@ const LINE: f32 = 20.0;
 const CODE_LINE: f32 = 18.0;
 /// Left of the text of a line of code, and right of it (`PullKind::Code`).
 const CODE_ROOM: f32 = 42.0 + 8.0;
+/// The same in a box without numbers.
+const PLAIN_ROOM: f32 = 12.0 + 8.0;
 /// The most of a page the words take while there is a diff under them.
 const WORDS: f32 = 0.45;
+/// The most places that show at once: those around the one shown.
+const PLACES: usize = 4;
 
 /// A page laid out: its words, and how the words and the diff share it.
 pub(super) struct Split {
@@ -53,8 +58,13 @@ struct Rows {
 
 impl Rows {
     fn push(&mut self, height: f32, indent: f32, kind: PullKind) {
-        self.rows.push((self.y, PullRow { height, indent, kind, ..PullRow::default() }));
-        self.y += height;
+        self.row(PullRow { height, indent, kind, ..PullRow::default() });
+    }
+
+    fn row(&mut self, row: PullRow) {
+        let y = self.y;
+        self.y += row.height;
+        self.rows.push((y, row));
     }
 
     fn space(&mut self, height: f32) {
@@ -107,10 +117,12 @@ impl Rows {
         self.space(6.0);
     }
 
-    /// Lines of code with their numbers, in a box; long ones go on under
-    /// themselves.
+    /// Lines of code with their numbers, if they have any, in a box; long
+    /// ones go on under themselves.
     fn code(&mut self, lines: Vec<(String, String)>, width: f32, mono: f32) {
-        let cols = (((width - CODE_ROOM) / (mono.max(0.1) * 12.0)) as usize).max(8);
+        let numbered = lines.iter().any(|(number, _)| !number.is_empty());
+        let room = width - if numbered { CODE_ROOM } else { PLAIN_ROOM };
+        let cols = ((room / (mono.max(0.1) * 12.0)) as usize).max(8);
         let mut out: Vec<(String, String)> = Vec::new();
         for (number, line) in lines {
             for (k, (range, col)) in diff::wrap(&line, cols).into_iter().enumerate() {
@@ -119,7 +131,7 @@ impl Rows {
         }
         let n = out.len();
         for (k, (number, text)) in out.into_iter().enumerate() {
-            self.push(CODE_LINE, 0.0, PullKind::Code { number, text, kind: Kind::Context, lit: false, first: k == 0, last: k + 1 == n });
+            self.push(CODE_LINE, 0.0, PullKind::Code { number, numbered, text, kind: Kind::Context, lit: false, first: k == 0, last: k + 1 == n });
         }
     }
 
@@ -131,9 +143,13 @@ impl Rows {
         self.text(text, width, mono);
     }
 
-    fn note(&mut self, icon: Icon, tone: Tone, text: &str) {
-        self.push(26.0, 0.0, PullKind::Note { icon, tone, text: text.into(), button: None });
+    fn note(&mut self, icon: Icon, tone: Tone, text: &str, button: Option<ActionView>) {
+        self.push(26.0, 0.0, PullKind::Note { icon, tone, text: text.into(), button });
     }
+}
+
+fn button(label: &str, kind: ButtonKind, keys: &str) -> ButtonView {
+    ButtonView { label: label.into(), kind, icon: None, keys: Some(keys.into()), disabled: false }
 }
 
 fn category(c: Category) -> &'static str {
@@ -146,24 +162,34 @@ fn category(c: Category) -> &'static str {
     }
 }
 
-/// A location on a line of its own: the path, its lines, what became of it.
-fn place(l: &Location, now: Option<&Resolution>) -> PullKind {
+/// Location `k` of `item` on a line of its own: the path, its lines, what
+/// became of it, and where the agent had it when the person moved it.
+fn place(item: &Item, k: usize, now: Option<&Resolution>) -> Option<PullKind> {
+    let l = item.location(k)?;
     let chips = state(now).map(|(text, tone)| ChipView { text, tone, style: ChipStyle::Pill, ..ChipView::default() });
-    let note = match l.side() {
-        Some(Side::Old) => "before the change",
-        Some(Side::New) => "",
-        None => "in the file",
+    let mut note = match l.side() {
+        Some(Side::Old) => "before the change".to_string(),
+        Some(Side::New) => String::new(),
+        None => "in the file".to_string(),
     };
+    if let Some(from) = item.finding.locations.get(k).filter(|from| *from != l) {
+        let (start, end) = from.range();
+        note = format!("moved by you, was {}", range(start, end));
+    }
     let path = l.path().to_string();
-    PullKind::Place { line: l.label()[path.len()..].into(), path, chips: chips.into_iter().collect(), folded: false, note: note.into(), controls: Vec::new() }
+    Some(PullKind::Place { line: l.label()[path.len()..].into(), path, chips: chips.into_iter().collect(), folded: false, note, controls: Vec::new() })
+}
+
+fn range(start: u32, end: u32) -> String {
+    if start == end { start.to_string() } else { format!("{start}–{end}") }
 }
 
 impl Findings {
     /// The words of finding `i`, over a diff or alone.
-    fn words(&self, review: &Review, i: usize, width: f32, mono: f32) -> Rows {
+    fn words(&self, review: &Review, i: usize, ctx: &Ctx) -> Rows {
+        let (width, mono) = (ctx.width, ctx.mono);
         let item = &review.items[i];
         let f = &item.finding;
-        let places = self.places(review, i);
         let mut v = Rows::default();
         for text in markdown::wrap_plain(&f.title, 18.0, width * 0.96) {
             v.push(24.0, 0.0, PullKind::Title { text, number: None });
@@ -175,19 +201,16 @@ impl Findings {
         let text = vec![Span::plain(&format!("{agent} · {} · {}", category(f.category), confidence(f.confidence))).tone(Tone::Text2)];
         v.push(22.0, 0.0, PullKind::State { chip, avatar: agent.into(), text });
         v.space(4.0);
-        for (k, l) in f.locations.iter().enumerate() {
-            v.push(22.0, 0.0, place(l, places.and_then(|p| p.get(k))));
-        }
+        let shown = self.showing(item);
+        self.list_places(&mut v, review, i, shown);
         v.space(4.0);
         // What became of the lines, before anything that is about them.
-        let primary = f.primary().and_then(|k| Some((&f.locations[k], item.bindings.get(k)?, places.and_then(|p| p.get(k)))));
-        match primary {
-            Some((.., Some(Resolution::Stale))) => v.note(Icon::Warning, Tone::Amber, "These lines have changed since. They are below as they were."),
-            Some((.., Some(Resolution::Unavailable(why)))) => {
-                v.note(Icon::Warning, Tone::Dim, "There are no such lines to show:");
-                v.text(why, width, mono);
+        if let Some(k) = shown {
+            let before = v.y;
+            self.what_became(&mut v, review, (i, k), ctx);
+            if v.y > before {
+                v.space(6.0);
             }
-            _ => {}
         }
         v.text(&f.impact, width, mono);
         v.part("Evidence", Some(&f.evidence), width, mono);
@@ -196,52 +219,117 @@ impl Findings {
         v.part("Expected", f.expected.as_deref(), width, mono);
         v.part("Actual", f.actual.as_deref(), width, mono);
         v.part("Suggestion", f.suggestion.as_deref(), width, mono);
-        if let Some((l, Binding::Bound(anchor), now)) = primary
-            && !self.there(review, i)
+        if let Some(k) = shown
+            && let (Some(from), Some(anchor)) = (f.locations.get(k), item.anchor(k))
+            && !self.there(review, i, k)
             && !anchor.text.is_empty()
         {
-            let title = if matches!(now, Some(Resolution::Stale)) { "The lines, as they were" } else { "The lines" };
-            v.push(26.0, 0.0, PullKind::Heading { title: title.into(), note: l.label() });
-            let numbers = l.range().0..;
+            // As they were, so with the numbers they had.
+            let stale = matches!(self.place(review, i, k), Some(Resolution::Stale));
+            v.push(26.0, 0.0, PullKind::Heading { title: if stale { "The lines, as they were" } else { "The lines" }.into(), note: from.label() });
+            let numbers = from.range().0..;
             v.code(numbers.zip(anchor.text.lines()).map(|(n, t)| (n.to_string(), t.to_string())).collect(), width, mono);
         }
         v
     }
 
-    /// The diff goes under the words of finding `i`: its lines are in it, or
-    /// that is not known yet.
-    fn there(&self, review: &Review, i: usize) -> bool {
-        let of_a_diff = review.items[i].primary().is_some_and(|(l, b)| l.side().is_some() && matches!(b, Binding::Bound(_)));
-        of_a_diff && self.error(review).is_none() && matches!(self.primary(review, i), None | Some(Resolution::Resolved(_)))
+    /// The places finding `i` is about, the one `shown` selected when there
+    /// are others.
+    fn list_places(&self, v: &mut Rows, review: &Review, i: usize, shown: Option<usize>) {
+        let item = &review.items[i];
+        let n = item.finding.locations.len();
+        let first = shown.unwrap_or(0).saturating_sub(1).min(n.saturating_sub(PLACES));
+        for k in first..n.min(first + PLACES) {
+            let Some(kind) = place(item, k, self.place(review, i, k)) else {
+                continue;
+            };
+            let hit = if n > 1 { u8::try_from(k).ok().and_then(|k| ACT_PLACE.checked_add(k)) } else { None };
+            v.row(PullRow { height: 24.0, hit: hit.filter(|&h| h != BANNER), selected: n > 1 && shown == Some(k), kind, ..PullRow::default() });
+        }
+        if n > PLACES
+            && let Some(k) = shown
+        {
+            let text = vec![Span::plain(&format!("Place {} of {n}", k + 1)).tone(Tone::Dim)];
+            v.push(20.0, 8.0, PullKind::Text { spans: text, size: 12.0, bold: false });
+        }
+    }
+
+    /// What became of the lines of location `k` of finding `i`: in the diff
+    /// or the file, and in the editor that was asked to show them.
+    fn what_became(&self, v: &mut Rows, review: &Review, (i, k): (usize, usize), ctx: &Ctx) {
+        let item = &review.items[i];
+        match self.place(review, i, k) {
+            Some(Resolution::Stale) => {
+                v.note(Icon::Warning, Tone::Amber, "These lines have changed since. They are below as they were.", None);
+                if let Some(offer) = self.offer(review, i, k) {
+                    let (start, end) = offer.to.range();
+                    let s = if start == end { "" } else { "s" };
+                    let elsewhere = if item.location(k).is_some_and(|l| l.path() != offer.to.path()) { format!(" of {}", offer.to.path()) } else { String::new() };
+                    let text = format!("The same text is only at line{s} {}{elsewhere} now.", range(start, end));
+                    let down = item.location(k).is_none_or(|l| l.range().0 <= start);
+                    v.note(if down { Icon::ArrowDown } else { Icon::ArrowUp }, Tone::Blue, &text, Some(ActionView { button: button("Use", ButtonKind::Default, "u"), action: ACT_USE }));
+                }
+            }
+            Some(Resolution::Unavailable(why)) => {
+                v.note(Icon::Warning, Tone::Dim, "There are no such lines to show:", None);
+                v.text(why, ctx.width, ctx.mono);
+            }
+            _ => {}
+        }
+        let of = |e: &&InEditor| e.at.location == k && e.at.review == review.id && e.at.finding == item.finding.id;
+        match ctx.in_editor.iter().find(of) {
+            Some(InEditor { same: true, .. }) => v.note(Icon::Check, Tone::Mint, "Marked in the editor: it has the lines as reviewed.", None),
+            Some(_) => v.note(Icon::Warning, Tone::Amber, "Not marked in the editor: the lines are different there.", None),
+            None => {}
+        }
+    }
+
+    /// The diff goes under the words of finding `i`: the lines of location
+    /// `k` are in it, or that is not known yet.
+    fn there(&self, review: &Review, i: usize, k: usize) -> bool {
+        let item = &review.items[i];
+        let of_a_diff = item.location(k).is_some_and(|l| l.side().is_some()) && matches!(item.bindings.get(k), Some(Binding::Bound(_)));
+        of_a_diff && self.error(review).is_none() && matches!(self.place(review, i, k), None | Some(Resolution::Resolved(_)))
     }
 
     /// Finding `i` of `review` laid out in the page.
     pub(super) fn split(&self, review: &Review, i: usize, ctx: &Ctx) -> Split {
         let banner = if self.error(review).is_some() { BANNER_H + GAP } else { 0.0 };
         let room = (ctx.room - FILTER_H - GAP - banner).max(0.0);
-        let Rows { rows, y: total } = self.words(review, i, ctx.width, ctx.mono);
+        let Rows { rows, y: total } = self.words(review, i, ctx);
         let words = total.min((room * WORDS).round());
-        Split { rows, total, words, diff: (room - words - SPLIT_GAP).max(0.0), room, there: self.there(review, i) }
+        Split { rows, total, words, diff: (room - words - SPLIT_GAP).max(0.0), room, there: self.showing(&review.items[i]).is_some_and(|k| self.there(review, i, k)) }
     }
 
     pub(super) fn page_view(&self, id: &str, ctx: &Ctx) -> ScreenView {
         let back = Some(screen::back_button("← Review", ACT_BACK));
-        let button = |label: &str, kind: ButtonKind, keys: &str| ButtonView { label: label.into(), kind, icon: None, keys: Some(keys.into()), disabled: false };
         let Some((review, i)) = find(id, ctx) else {
             let text = vec![Span::plain("NyX keeps the last reviews only, and this one is not among them any more.")];
             let body = screen::empty(Icon::Search, Tone::Text2, "This finding is gone", text, Vec::new());
             return ScreenView { body, back, footer: vec![Hint::new(&["Esc"], "back")], ..ScreenView::default() };
         };
         let split = self.split(review, i, ctx);
-        let mut footer = vec![Hint::new(&["j", "k"], "scroll")];
+        let item = &review.items[i];
+        let count = self.count(id, ctx).unwrap_or_else(|| "finding".into());
+        let mut footer = vec![Hint::new(&["n", "p"], &count)];
+        if item.finding.locations.len() > 1 {
+            footer.push(Hint::new(&["]", "["], "place"));
+        }
         let mut tools = Vec::new();
         let whole = self.open.words && split.there;
+        // Where there is no room for all of them, the first goes first.
+        if split.there && !whole {
+            let label = if self.split { "Unified" } else { "Split" };
+            tools.push(ActionView { button: button(label, ButtonKind::Ghost, "d"), action: ACT_SPLIT });
+        }
         if whole || split.cut() {
             let label = if whole { "Show diff" } else { "Whole text" };
             tools.push(ActionView { button: button(label, ButtonKind::Ghost, "e"), action: ACT_WORDS });
-            footer.push(Hint::new(&["e"], &label.to_lowercase()));
         }
-        footer.push(Hint::new(&["Esc"], "back"));
+        if self.showing(item).is_some() {
+            tools.push(ActionView { button: button("Open in editor", ButtonKind::Default, "o"), action: ACT_EDIT });
+        }
+        footer.extend([Hint::new(&["x"], "dismiss review"), Hint::new(&["?"], "shortcuts"), Hint::new(&["Esc"], "back")]);
         let banner = self.error(review).map(|why| BannerView {
             strong: "Could not read the diff.".into(),
             text: why.into(),
@@ -251,7 +339,7 @@ impl Findings {
         let room = if over { split.words } else { split.room };
         let top = if over { 0.0 } else { self.open.top.clamp(0.0, (split.total - room).max(0.0)) };
         let words = split.rows.into_iter().map(|(y, r)| (y - top, r)).filter(|(y, r)| y + r.height > 0.0 && *y < room).collect();
-        let read = self.primary(review, i).is_some() && self.reads.get(&review.id).is_some_and(|r| r.diff.is_some());
+        let read = self.showing(item).is_some_and(|k| self.place(review, i, k).is_some()) && self.reads.get(&review.id).is_some_and(|r| r.diff.is_some());
         let under = over.then(|| if read { Under::Diff(self.open.pane.view(ctx.width, split.diff, ctx.mono)) } else { Under::Reading });
         ScreenView { body: Body::Finding(Box::new(FindingView { words, room, under })), banner, back, tools, footer, ..ScreenView::default() }
     }

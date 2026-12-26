@@ -2,6 +2,8 @@
 //! screen holds to put a diff in its body (`Body::Diff`). The layout is
 //! made once per diff and number of columns, so a 20,000-line diff is not
 //! wrapped again on every frame; scrolling only picks other rows of it.
+//! Laid out another way (split, or at another width) it goes on showing the
+//! lines marked in it where they were on screen.
 //!
 //! ```ignore
 //! // A screen with `pane: DiffPane`:
@@ -27,17 +29,30 @@ use nyx_review::DiffPlace;
 
 use super::{Key, Mods};
 use crate::ui::git::diff::{self, DiffLayout, LINE_H};
+use crate::ui::git::split::{self, Mode};
 use crate::ui::git::DiffView;
+
+/// A diff laid out: how, and where the lines marked in it are then.
+#[derive(Clone, Debug)]
+struct Laid {
+    split: bool,
+    layout: Rc<DiffLayout>,
+    marked: Option<(f32, f32)>,
+}
 
 #[derive(Debug, Default)]
 pub struct DiffPane {
     diff: Arc<Diff>,
     /// The layout of `diff` at the columns it was made for.
-    layout: RefCell<Option<Rc<DiffLayout>>>,
+    laid: RefCell<Option<Laid>>,
     /// Scrolled this far, in points.
     pub top: f32,
     /// The lines marked in `diff`, and nowhere else.
     mark: Option<DiffPlace>,
+    /// Where they started when it was last scrolled.
+    at: Option<f32>,
+    /// Both sides beside each other, where there is room for it.
+    pub split: bool,
 }
 
 impl DiffPane {
@@ -50,8 +65,9 @@ impl DiffPane {
     pub fn set(&mut self, diff: Arc<Diff>) {
         if !Arc::ptr_eq(&self.diff, &diff) && *self.diff != *diff {
             self.diff = diff;
-            self.layout.replace(None);
+            self.laid.replace(None);
             self.mark = None;
+            self.at = None;
         }
     }
 
@@ -59,20 +75,23 @@ impl DiffPane {
     /// scrolled to them, a little of what is above them in view; else they
     /// stay where they were on screen, as the ones marked before.
     pub fn show_marked(&mut self, diff: Arc<Diff>, mark: DiffPlace, reveal: bool, (width, room, mono): (f32, f32, f32)) {
-        let span = |p: &DiffPane, m: &DiffPlace| p.layout(width, mono).span(&p.diff, m);
-        let before = self.mark.as_ref().filter(|_| !reveal).and_then(|m| span(self, m));
+        let was = self.laid(width, mono);
+        // How far down the view they are.
+        let before = was.marked.filter(|_| !reveal).map(|(from, _)| from - self.top_in(&was));
         self.set(diff);
-        if let Some((from, to)) = span(self, &mark) {
-            self.top = match before {
-                Some((was, _)) => self.top + from - was,
+        self.mark = Some(mark);
+        self.laid.replace(None);
+        let l = self.laid(width, mono);
+        if let Some((from, to)) = l.marked {
+            let top = match before {
+                Some(down) => from - down,
                 // Lines that leave no room for a quarter of the view above
                 // them have a line there.
                 None if to - from > room * 0.75 => from - LINE_H,
                 None => from - room / 4.0,
             };
-            self.top = self.layout(width, mono).clamp(self.top, room);
+            self.scroll_to(&l, top, room);
         }
-        self.mark = Some(mark);
     }
 
     /// The diff has no file in it, and nothing was cut: nothing changed.
@@ -83,27 +102,64 @@ impl DiffPane {
     /// The layout for a box `width` points wide; made again only when the
     /// columns change.
     pub fn layout(&self, width: f32, mono: f32) -> Rc<DiffLayout> {
-        let cols = diff::columns(width, mono);
-        let mut slot = self.layout.borrow_mut();
-        match slot.as_ref() {
-            Some(l) if l.cols == cols => Rc::clone(l),
-            _ => {
-                let l = Rc::new(diff::layout(&self.diff, cols));
-                *slot = Some(Rc::clone(&l));
-                l
-            }
+        self.laid(width, mono).layout
+    }
+
+    /// How far down a view `width` points wide the marked lines start.
+    pub fn down(&self, width: f32, mono: f32) -> Option<f32> {
+        let l = self.laid(width, mono);
+        l.marked.map(|(from, _)| from - self.top_in(&l))
+    }
+
+    /// Scroll so that the marked lines start `down` points down the view.
+    pub fn put_down(&mut self, down: f32, (width, room, mono): (f32, f32, f32)) {
+        let l = self.laid(width, mono);
+        if let Some((from, _)) = l.marked {
+            self.scroll_to(&l, from - down, room);
         }
+    }
+
+    /// Both sides show beside each other in a box `width` points wide.
+    pub fn splits(&self, width: f32) -> bool {
+        self.split && split::effective(Mode::Split, width) == Mode::Split
+    }
+
+    fn laid(&self, width: f32, mono: f32) -> Laid {
+        let split = self.splits(width);
+        let cols = split::columns(if split { Mode::Split } else { Mode::Unified }, width, mono);
+        let mut slot = self.laid.borrow_mut();
+        if let Some(l) = slot.as_ref().filter(|l| l.split == split && l.layout.cols == cols) {
+            return l.clone();
+        }
+        let layout = if split { diff::layout_split(&self.diff, cols) } else { diff::layout(&self.diff, cols) };
+        let marked = self.mark.as_ref().and_then(|m| layout.span(&self.diff, m));
+        slot.insert(Laid { split, layout: Rc::new(layout), marked }).clone()
+    }
+
+    /// How far it is scrolled when laid out as `l`.
+    fn top_in(&self, l: &Laid) -> f32 {
+        match (self.at, l.marked) {
+            (Some(was), Some((from, _))) => self.top + from - was,
+            _ => self.top,
+        }
+    }
+
+    fn scroll_to(&mut self, l: &Laid, top: f32, room: f32) {
+        self.top = l.layout.clamp(top, room);
+        self.at = l.marked.map(|(from, _)| from);
     }
 
     /// What to draw in a view `width` × `room` points.
     pub fn view(&self, width: f32, room: f32, mono: f32) -> DiffView {
-        self.layout(width, mono).view(&self.diff, self.top, room, self.mark.as_ref())
+        let l = self.laid(width, mono);
+        l.layout.view(&self.diff, self.top_in(&l), room, self.mark.as_ref())
     }
 
     /// Scroll by `points` (down when positive), within the diff.
     pub fn scroll(&mut self, points: f32, width: f32, room: f32, mono: f32) {
-        let l = self.layout(width, mono);
-        self.top = l.clamp(self.top + points, room);
+        let l = self.laid(width, mono);
+        let top = self.top_in(&l) + points;
+        self.scroll_to(&l, top, room);
     }
 
     /// The keys that scroll: `j` / `k` and the arrows a line, PageUp /
@@ -130,9 +186,9 @@ impl DiffPane {
             Key::Char(c) if c == "G" => f32::INFINITY,
             _ => return false,
         };
-        let l = self.layout(width, mono);
-        let to = if by.is_infinite() { if by > 0.0 { l.most(room) } else { 0.0 } } else { self.top + by };
-        self.top = l.clamp(to, room);
+        let l = self.laid(width, mono);
+        let to = if by.is_infinite() { if by > 0.0 { l.layout.most(room) } else { 0.0 } } else { self.top_in(&l) + by };
+        self.scroll_to(&l, to, room);
         true
     }
 }
@@ -158,7 +214,7 @@ mod tests {
     fn marked_lines_are_revealed_once() {
         let at = |d: &Diff, n: u32| nyx_review::anchor::find(d, "f", nyx_review::Side::New, (n, n + 1)).unwrap().0;
         let (w, room) = (500.0, 400.0);
-        let marked = |p: &DiffPane| p.view(w, room, 0.6).rows.iter().filter(|r| r.marked).map(|r| r.y).collect::<Vec<_>>();
+        let marked = |p: &DiffPane| p.view(w, room, 0.6).rows.iter().filter(|r| r.marked.is_some()).map(|r| r.y).collect::<Vec<_>>();
         let mut p = DiffPane::default();
         let d = long(200);
         let place = at(&d, 100);
@@ -176,6 +232,36 @@ mod tests {
         // Another diff has none of its own.
         p.set(long(20));
         assert!(marked(&p).is_empty());
+    }
+
+    /// Split where there is room for two sides, with the mark on the side it
+    /// is of and where it was in the view.
+    #[test]
+    fn a_split_diff_keeps_the_marked_lines_in_view() {
+        use crate::ui::git::diff::DiffRowKind;
+        use crate::ui::git::review::Column;
+        let mut t = String::from("diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,200 +1,200 @@\n");
+        for i in 0..200 {
+            t.push_str(&format!("-same text {}\n+same text {}\n", i % 10, i % 10));
+        }
+        let d = Arc::new(parse_diff(t.as_bytes(), DiffLimits::default()));
+        let (narrow, wide, room) = (500.0, 1200.0, 400.0);
+        for (side, column) in [(nyx_review::Side::Old, Column::Left), (nyx_review::Side::New, Column::Right)] {
+            let place = nyx_review::anchor::find(&d, "f", side, (120, 121)).unwrap().0;
+            let mut p = DiffPane { split: true, ..DiffPane::default() };
+            p.show_marked(Arc::clone(&d), place, true, (narrow, room, 0.6));
+            let marked = |p: &DiffPane, w: f32| p.view(w, room, 0.6).rows.into_iter().filter(|r| r.marked.is_some()).collect::<Vec<_>>();
+            let unified = marked(&p, narrow);
+            assert!(unified.iter().all(|r| r.marked == Some(Column::Full)), "no room for two sides");
+            let split = marked(&p, wide);
+            assert_eq!(split.iter().map(|r| r.marked).collect::<Vec<_>>(), [Some(column); 2]);
+            assert_eq!(split[0].y, unified[0].y, "where it was, though half as many rows are above it");
+            let DiffRowKind::Pair { left: Some(left), right: Some(right) } = &split[0].kind else { panic!("{:?}", split[0]) };
+            assert_eq!((left.number, right.number), (Some(120), Some(120)), "the lines asked for, not the same text elsewhere");
+            // Scrolled there, and narrow again.
+            p.scroll(40.0, wide, room, 0.6);
+            assert_eq!(marked(&p, narrow)[0].y, unified[0].y - 40.0);
+        }
     }
 
     /// The layout is made once per width, not on every view.

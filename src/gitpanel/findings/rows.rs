@@ -1,13 +1,18 @@
 //! The list: a card for each review of the repository, the newest first,
 //! with its findings in the order they came, so that one more never moves
-//! those before it. Only the rows near the view are made.
+//! those before it. A filter leaves some of them out, and the reviews with
+//! none left. Which rows there are is worked out once for what they come
+//! from, and only the rows near the view are made.
 
+use std::rc::Rc;
+
+use nyx_review::filter::{self, Filter};
 use nyx_review::{Confidence, Origin, Severity, State};
 
 use super::super::{screen, tops};
 use super::*;
-use crate::ui::git::finding::{self, Head, Line};
-use crate::ui::git::{Block, BlockView, Body, ButtonKind, ButtonView, CardPart, Hint, Icon, RowButton, RowView, RowWindow, Span, Tone};
+use crate::ui::git::finding::{self, Head, HeadButton, Line};
+use crate::ui::git::{Block, BlockView, Body, ButtonKind, ButtonView, CardPart, Hint, Icon, RowButton, RowView, RowWindow, Tone};
 
 /// Between two cards, and under the last row of one.
 const CARD_GAP: f32 = 10.0;
@@ -15,88 +20,47 @@ const END_H: f32 = 10.0;
 
 /// A row of the list: of which review, and of which of its findings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Item {
+enum Row {
     Gap,
-    Head(usize),
+    /// A review, and how many of its findings show.
+    Head(usize, usize),
     Finding(usize, usize),
     /// Of a review with no finding.
     None(usize),
     End,
 }
 
-fn items(reviews: &[Arc<Review>]) -> Vec<Item> {
-    let mut v = Vec::new();
-    for (r, review) in reviews.iter().enumerate() {
-        if r > 0 {
-            v.push(Item::Gap);
-        }
-        v.push(Item::Head(r));
-        if review.items.is_empty() {
-            v.push(Item::None(r));
-        }
-        v.extend((0..review.items.len()).map(|i| Item::Finding(r, i)));
-        v.push(Item::End);
-    }
-    v
-}
-
-fn height(item: Item) -> f32 {
-    match item {
-        Item::Gap => CARD_GAP,
-        Item::Head(_) => finding::HEAD_H,
-        Item::Finding(..) => finding::ROW_H,
-        Item::None(_) => finding::NONE_H,
-        Item::End => END_H,
+fn height(row: Row) -> f32 {
+    match row {
+        Row::Gap => CARD_GAP,
+        Row::Head(..) => finding::HEAD_H,
+        Row::Finding(..) => finding::ROW_H,
+        Row::None(_) => finding::NONE_H,
+        Row::End => END_H,
     }
 }
 
-/// The finding of row `row`.
-pub(super) fn finding(reviews: &[Arc<Review>], row: usize) -> Option<(&Arc<Review>, usize)> {
-    match items(reviews).get(row)? {
-        Item::Finding(r, i) => Some((&reviews[*r], *i)),
-        _ => None,
-    }
+/// The rows, and what they were worked out from.
+pub(super) struct Kept {
+    filter: String,
+    of: Vec<Arc<Review>>,
+    answers: u64,
+    rows: Rc<[Row]>,
 }
 
-/// The first finding of the newest review that has one.
-pub(super) fn first(reviews: &[Arc<Review>]) -> Option<usize> {
-    items(reviews).iter().position(|i| matches!(i, Item::Finding(..)))
+/// The finding the person selected. One that a filter leaves out for now is
+/// selected again as soon as it shows.
+#[derive(Default)]
+pub(super) struct Chosen {
+    id: Option<String>,
+    /// The row that is selected in its place meanwhile.
+    instead: Option<usize>,
 }
 
-/// The id of row `row`: a finding's, or its review's for the title.
-pub(super) fn id(reviews: &[Arc<Review>], row: usize) -> Option<String> {
-    match items(reviews).get(row)? {
-        Item::Finding(r, i) => Some(id_of(&reviews[*r], &reviews[*r].items[*i])),
-        Item::Head(r) => Some(reviews[*r].id.to_string()),
-        _ => None,
-    }
-}
-
-pub(super) fn row(reviews: &[Arc<Review>], id: &str) -> Option<usize> {
-    let (review, finding) = id.split_once('/').map_or((id, None), |(r, f)| (r, Some(f)));
-    let r = reviews.iter().position(|r| r.id.to_string() == review)?;
-    let want = match finding {
-        Some(f) => Item::Finding(r, reviews[r].items.iter().position(|i| i.finding.id == f)?),
-        None => Item::Head(r),
-    };
-    items(reviews).iter().position(|i| *i == want)
-}
-
-/// The reviews with a row in a view of `room` points from `top`.
-pub(super) fn in_view(reviews: &[Arc<Review>], top: f32, room: f32) -> Vec<&Arc<Review>> {
-    let all = items(reviews);
-    let heights: Vec<f32> = all.iter().map(|&i| height(i)).collect();
-    let mut seen: Vec<usize> = Vec::new();
-    for ((item, y), h) in all.iter().zip(tops(&heights)).zip(&heights) {
-        if let Item::Head(r) | Item::Finding(r, _) = item
-            && y + h > top
-            && y < top + room
-            && seen.last() != Some(r)
-        {
-            seen.push(*r);
-        }
-    }
-    seen.into_iter().map(|r| &reviews[r]).collect()
+/// A number for a review that stays the same while others come and go.
+pub(super) fn code(id: &ReviewId) -> u32 {
+    let digest = nyx_edit::reviewed::digest([id.to_string()]);
+    (digest ^ (digest >> 32)) as u32
 }
 
 /// How bad it is, as an icon, a tone and a word.
@@ -126,10 +90,11 @@ pub(super) fn state(place: Option<&Resolution>) -> Option<(String, Tone)> {
     }
 }
 
-/// "feat against main · 3 findings · tester".
-fn sub(review: &Review) -> String {
+/// "feat against main · 3 of 12 findings · tester".
+fn sub(review: &Review, shown: usize) -> String {
     let n = review.items.len();
-    let mut s = format!("{} · {n} finding{}", review.comparison.label(&review.snapshot), if n == 1 { "" } else { "s" });
+    let of = if shown < n { format!("{shown} of ") } else { String::new() };
+    let mut s = format!("{} · {of}{n} finding{}", review.comparison.label(&review.snapshot), if n == 1 { "" } else { "s" });
     if let Some(agent) = review.publishers.first().and_then(|p| p.agent.as_deref()) {
         s.push_str(&format!(" · {agent}"));
     }
@@ -139,39 +104,194 @@ fn sub(review: &Review) -> String {
     s
 }
 
+/// "src/checkout.ts:41-45", and how many more places there are.
+fn place(item: &Item) -> String {
+    let label = item.primary().map(|(l, _)| l.label()).unwrap_or_default();
+    match item.finding.locations.len() {
+        0 | 1 => label,
+        n => format!("{label} +{}", n - 1),
+    }
+}
+
 impl Findings {
-    fn row_view(&self, item: Item, reviews: &[Arc<Review>]) -> RowView {
+    fn rows(&self, ctx: &Ctx) -> Rc<[Row]> {
+        let mut kept = self.rows.borrow_mut();
+        let same = |k: &&Kept| {
+            let of = k.of.len() == ctx.reviews.len() && k.of.iter().zip(ctx.reviews).all(|(a, b)| Arc::ptr_eq(a, b));
+            of && k.filter == ctx.filter && k.answers == self.answers
+        };
+        if let Some(k) = kept.as_ref().filter(same) {
+            return Rc::clone(&k.rows);
+        }
+        let filter = Filter::parse(ctx.filter);
+        let mut rows = Vec::new();
+        for (r, review) in ctx.reviews.iter().enumerate() {
+            let takes = |i: &usize| filter.is_empty() || filter.takes(review, &review.items[*i], self.primary(review, *i));
+            let shown: Vec<usize> = (0..review.items.len()).filter(takes).collect();
+            if shown.is_empty() && !filter.is_empty() {
+                continue;
+            }
+            if !rows.is_empty() {
+                rows.push(Row::Gap);
+            }
+            rows.push(Row::Head(r, shown.len()));
+            if shown.is_empty() {
+                rows.push(Row::None(r));
+            }
+            rows.extend(shown.into_iter().map(|i| Row::Finding(r, i)));
+            rows.push(Row::End);
+        }
+        let rows: Rc<[Row]> = rows.into();
+        *kept = Some(Kept { filter: ctx.filter.into(), of: ctx.reviews.to_vec(), answers: self.answers, rows: Rc::clone(&rows) });
+        rows
+    }
+
+    /// The finding of row `row`.
+    pub(super) fn finding<'a>(&self, row: usize, ctx: &Ctx<'a>) -> Option<(&'a Arc<Review>, usize)> {
+        match self.rows(ctx).get(row)? {
+            Row::Finding(r, i) => Some((&ctx.reviews[*r], *i)),
+            _ => None,
+        }
+    }
+
+    /// The review row `row` is of.
+    pub(super) fn review_of<'a>(&self, row: usize, ctx: &Ctx<'a>) -> Option<&'a Arc<Review>> {
+        match self.rows(ctx).get(row)? {
+            Row::Finding(r, _) | Row::Head(r, _) | Row::None(r) => ctx.reviews.get(*r),
+            Row::Gap | Row::End => None,
+        }
+    }
+
+    /// The first finding of the newest review that has one.
+    pub(super) fn first(&self, ctx: &Ctx) -> Option<usize> {
+        self.rows(ctx).iter().position(|r| matches!(r, Row::Finding(..)))
+    }
+
+    /// The id of row `row`: a finding's, or its review's for the title.
+    pub(super) fn id(&self, row: usize, ctx: &Ctx) -> Option<String> {
+        match self.rows(ctx).get(row)? {
+            Row::Finding(r, i) => Some(id_of(&ctx.reviews[*r], &ctx.reviews[*r].items[*i])),
+            Row::Head(r, _) => Some(ctx.reviews[*r].id.to_string()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn row(&self, id: &str, ctx: &Ctx) -> Option<usize> {
+        if let Some((review, i)) = find(id, ctx) {
+            let r = ctx.reviews.iter().position(|r| Arc::ptr_eq(r, review))?;
+            return self.rows(ctx).iter().position(|row| *row == Row::Finding(r, i));
+        }
+        let r = ctx.reviews.iter().position(|r| r.id.to_string() == id)?;
+        self.rows(ctx).iter().position(|row| matches!(row, Row::Head(h, _) if *h == r))
+    }
+
+    /// The finding `by` after row `row`, or the first one.
+    pub(super) fn finding_after<'a>(&self, row: Option<usize>, by: isize, ctx: &Ctx<'a>) -> Option<(usize, &'a Arc<Review>, usize)> {
+        let rows = self.rows(ctx);
+        let mut found = rows.iter().enumerate().filter(|(_, r)| matches!(r, Row::Finding(..))).map(|(k, _)| k);
+        let to = match row {
+            None => found.next(),
+            Some(at) if by > 0 => found.find(|&k| k > at),
+            Some(at) => found.take_while(|&k| k < at).last(),
+        }?;
+        self.finding(to, ctx).map(|(review, i)| (to, review, i))
+    }
+
+    /// The finding `by` after the one of page `id`, which the filter may
+    /// leave out by now.
+    pub(super) fn finding_after_id<'a>(&self, id: &str, by: isize, ctx: &Ctx<'a>) -> Option<(usize, &'a Arc<Review>, usize)> {
+        if let Some(row) = self.row(id, ctx) {
+            return self.finding_after(Some(row), by, ctx);
+        }
+        let (review, i) = find(id, ctx)?;
+        let r = ctx.reviews.iter().position(|r| Arc::ptr_eq(r, review))?;
+        let rows = self.rows(ctx);
+        let after = |row: &Row| matches!(row, Row::Finding(a, b) if (*a, *b) > (r, i));
+        let before = |row: &Row| matches!(row, Row::Finding(a, b) if (*a, *b) < (r, i));
+        let to = if by > 0 { rows.iter().position(after) } else { rows.iter().rposition(before) }?;
+        self.finding(to, ctx).map(|(review, i)| (to, review, i))
+    }
+
+    /// "3 of 12": which of those that show finding `id` is.
+    pub(super) fn count(&self, id: &str, ctx: &Ctx) -> Option<String> {
+        let at = self.row(id, ctx)?;
+        let rows = self.rows(ctx);
+        let findings = |rows: &[Row]| rows.iter().filter(|r| matches!(r, Row::Finding(..))).count();
+        Some(format!("{} of {}", findings(&rows[..=at]), findings(&rows)))
+    }
+
+    /// Row `row` is selected now, by the person or in the place of theirs.
+    pub(super) fn choose(&mut self, row: Option<usize>, ctx: &Ctx) {
+        if row.is_none() || (row == self.chosen.instead && self.chosen.instead.is_some()) {
+            return;
+        }
+        if let Some(id) = row.and_then(|row| self.id(row, ctx)) {
+            self.chosen = Chosen { id: Some(id), instead: None };
+        }
+    }
+
+    /// The rows are others by the filter: the one of the finding selected, or
+    /// the first while that is not among them.
+    pub(super) fn chosen_row(&mut self, ctx: &Ctx) -> Option<usize> {
+        let row = self.chosen.id.as_ref().and_then(|id| self.row(id, ctx));
+        self.chosen.instead = if row.is_none() { self.first(ctx) } else { None };
+        row.or(self.chosen.instead)
+    }
+
+    /// The reviews with a row in view, or all of them when the filter asks
+    /// where their findings are.
+    pub(super) fn in_view<'a>(&self, ctx: &Ctx<'a>) -> Vec<&'a Arc<Review>> {
+        if Filter::parse(ctx.filter).asks_where() {
+            return ctx.reviews.iter().collect();
+        }
+        let rows = self.rows(ctx);
+        let heights: Vec<f32> = rows.iter().map(|&r| height(r)).collect();
+        let mut seen: Vec<usize> = Vec::new();
+        for ((row, y), h) in rows.iter().zip(tops(&heights)).zip(&heights) {
+            if let Row::Head(r, _) | Row::Finding(r, _) = row
+                && y + h > ctx.top
+                && y < ctx.top + ctx.room
+                && seen.last() != Some(r)
+            {
+                seen.push(*r);
+            }
+        }
+        seen.into_iter().map(|r| &ctx.reviews[r]).collect()
+    }
+
+    fn row_view(&self, row: Row, reviews: &[Arc<Review>]) -> RowView {
         let space = |height: f32, card: Option<CardPart>| RowView::Block(BlockView { height, card, kind: Block::Space });
-        let (line, part) = match item {
-            Item::Gap => return space(CARD_GAP, None),
-            Item::End => return space(END_H, Some(CardPart::Bottom)),
-            Item::Head(r) => {
+        let button = |label: &str, kind: ButtonKind, keys: &str| ButtonView { label: label.into(), kind, icon: None, keys: Some(keys.into()), disabled: false };
+        let (line, part) = match row {
+            Row::Gap => return space(CARD_GAP, None),
+            Row::End => return space(END_H, Some(CardPart::Bottom)),
+            Row::Head(r, shown) => {
                 let review = &reviews[r];
                 let state = match review.state {
                     State::Open => ("open".to_string(), Tone::Mint),
                     State::Finished => ("finished".to_string(), Tone::Dim),
                 };
-                (Line::Head(Head { title: review.title.clone(), state, sub: sub(review) }), CardPart::Top)
+                let button = HeadButton { button: button("Dismiss", ButtonKind::Ghost, "x"), code: code(&review.id) };
+                (Line::Head(Head { title: review.title.clone(), state, sub: sub(review, shown), button: Some(button) }), CardPart::Top)
             }
-            Item::None(r) => {
+            Row::None(r) => {
                 let t = if reviews[r].state == State::Open { "No finding yet: each shows here as it comes." } else { "Nothing was found." };
                 (Line::None(t.into()), CardPart::Middle)
             }
-            Item::Finding(r, i) => {
+            Row::Finding(r, i) => {
                 let (review, item) = (&reviews[r], &reviews[r].items[i]);
                 let f = &item.finding;
                 let (icon, tone, word) = severity(f.severity);
-                let show = ButtonView { label: "Show".into(), kind: ButtonKind::Default, icon: None, keys: Some("↩".into()), disabled: false };
                 let row = finding::Row {
                     icon,
                     tone,
                     title: f.title.clone(),
                     severity: word.into(),
-                    place: item.primary().map(|(l, _)| l.label()).unwrap_or_default(),
+                    place: place(item),
                     state: state(self.primary(review, i)),
                     agent: review.agent(item).unwrap_or_default().into(),
                     confidence: confidence(f.confidence).into(),
-                    button: Some(RowButton { button: show, action: ACT_SHOW }),
+                    button: Some(RowButton { button: button("Show", ButtonKind::Default, "↩"), action: ACT_SHOW }),
                 };
                 (Line::Row(row), CardPart::Middle)
             }
@@ -188,24 +308,34 @@ impl Findings {
         } else if ctx.reviews.is_empty() {
             empty()
         } else {
-            let footer = vec![Hint::new(&["j", "k"], "move"), Hint::new(&["↩"], "show"), Hint::new(&["?"], "shortcuts"), Hint::new(&["Esc"], "terminal")];
-            return ScreenView { body: Body::Window(self.window(ctx)), footer, ..ScreenView::default() };
+            let hint = |keys: &[&str], word: &str| Hint::new(keys, word);
+            let footer = vec![hint(&["j", "k"], "move"), hint(&["↩"], "show"), hint(&["/"], "filter"), hint(&["x"], "dismiss"), hint(&["?"], "shortcuts")];
+            let none = self.rows(ctx).is_empty();
+            let body = if none { self.none_left(ctx) } else { Body::Window(self.window(ctx)) };
+            return ScreenView { body, filter: Some(format!("Filter: {}", filter::KEYS)), footer, ..ScreenView::default() };
         };
         ScreenView { body, footer: screen::section_hints(), ..ScreenView::default() }
     }
 
     /// The rows near the view, with every row's height.
     fn window(&self, ctx: &Ctx) -> RowWindow {
-        let all = items(ctx.reviews);
-        let heights: Vec<f32> = all.iter().map(|&i| height(i)).collect();
-        let stops = all.iter().map(|i| matches!(i, Item::Finding(..))).collect();
+        let all = self.rows(ctx);
+        let heights: Vec<f32> = all.iter().map(|&r| height(r)).collect();
+        let stops = all.iter().map(|r| matches!(r, Row::Finding(..))).collect();
         let tops = tops(&heights);
         // A view's worth either side, so a step or a page has its rows.
         let (lo, hi) = (ctx.top - ctx.room, ctx.top + 2.0 * ctx.room);
         let first = tops.partition_point(|&t| t < lo).saturating_sub(1);
         let end = tops.partition_point(|&t| t <= hi).max(first).min(all.len());
-        let rows = all[first..end].iter().map(|&i| self.row_view(i, ctx.reviews)).collect();
+        let rows = all[first..end].iter().map(|&r| self.row_view(r, ctx.reviews)).collect();
         RowWindow { heights, stops, first, rows }
+    }
+
+    /// The filter leaves nothing.
+    fn none_left(&self, ctx: &Ctx) -> Body {
+        let n: usize = ctx.reviews.iter().map(|r| r.items.len()).sum();
+        let text = vec![Span::plain(&format!("None of the {n} findings has all of ")), Span::mono(ctx.filter.trim()), Span::plain(".")];
+        screen::empty(Icon::Search, Tone::Text2, "No finding like that", text, Vec::new())
     }
 }
 

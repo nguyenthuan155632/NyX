@@ -132,6 +132,7 @@ impl App {
                 }
             }
             Outcome::Copy(text) => self.set_clipboard(text),
+            Outcome::Review(ask) => self.review_ask(wid, ask),
             // As the history palette puts a command at the prompt: pasted,
             // not run, in the pane that gets the keys back, when that is a
             // shell at its prompt. Anywhere else (an editor, a preview, a

@@ -2,6 +2,7 @@ mod chrome;
 mod close;
 mod fields;
 mod fnkey;
+pub(crate) mod following;
 mod keyboard;
 mod links;
 mod menus;
@@ -131,11 +132,13 @@ impl ApplicationHandler<UserEvent> for App {
                     && win.git.poll()
                 {
                     win.window.request_redraw();
+                    let changed = win.git.take_changed();
+                    self.unmark_lost();
                     // The panel switched, made or checked out a branch,
                     // committed or pulled: the branch chips and titles of
                     // the panes in that repository are read again now,
                     // not at their shell's next prompt.
-                    if let Some(root) = win.git.take_changed() {
+                    if let Some(root) = changed {
                         // The focused pane, which the panel follows, even
                         // when its directory is spelt another way.
                         let mut ids: Vec<u64> = self.panes.values().filter(|p| p.git.cwd.as_ref().is_some_and(|c| c.starts_with(&root))).map(|p| p.id).collect();

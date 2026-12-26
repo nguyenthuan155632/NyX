@@ -6,7 +6,12 @@ use crate::gitpanel::{Key, Mods, Panel};
 use crate::ui::{self, Hit};
 
 /// Draws the window with `panel` in it into `NYX_PICTURES`, as a PPM file.
-fn picture(gpu: &mut Gpu, name: &str, panel: &Panel, (w, h): (f32, f32), hover: Hit) {
+fn picture(gpu: &mut Gpu, name: &str, panel: &Panel, size: (f32, f32), hover: Hit) {
+    picture_beside(gpu, name, panel, size, hover, None);
+}
+
+/// The same with the editor `beside` the panel.
+fn picture_beside(gpu: &mut Gpu, name: &str, panel: &Panel, (w, h): (f32, f32), hover: Hit, beside: Option<&mut nyx_edit::Editor>) {
     let dir = std::path::PathBuf::from(std::env::var_os("NYX_PICTURES").expect("NYX_PICTURES"));
     let theme = crate::config::Colors::default().theme();
     let s = 2.0;
@@ -40,11 +45,21 @@ fn picture(gpu: &mut Gpu, name: &str, panel: &Panel, (w, h): (f32, f32), hover: 
     let layout = ui::build(&st, gpu);
     let metrics = CellMetrics::new(gpu, "Menlo", 14.0, s.into());
     let [r, g, b] = theme.bg.map(|v| v as f32 / 255.0);
+    let mut rect = ui::content_rect(w * s, h * s, s);
+    rect.w -= crate::gitpanel::docked(panel.open, w) * s;
+    let area = rect.inset(8.0 * s);
+    let term = beside.map(|editor| {
+        let (cols, lines) = ((area.w / metrics.cell_w) as usize, (area.h / metrics.cell_h) as usize);
+        editor.resize(cols, lines);
+        let mut bytes = Vec::new();
+        nyx_edit::view::Screen::new("~/workspaces/shop".into()).draw(editor, &mut bytes);
+        pane_term(cols, lines, &theme, &String::from_utf8(bytes).unwrap())
+    });
     let scene = Scene {
         clear: [r, g, b, 1.0],
         watermark: layout.watermark,
         under: &layout.under,
-        panes: Vec::new(),
+        panes: term.iter().map(|(_, term)| PaneView { id: 1, term, rect, area, focused: true, preedit: "", link: None, find: None }).collect(),
         over: &layout.over,
         theme: &theme,
         font_family: "Menlo",
@@ -94,6 +109,7 @@ fn pictures_of_the_reviews() {
         press(&mut p, Key::Char("e".into()));
         picture(&mut gpu, &format!("review-words-{tag}"), &p, size, Hit::None);
     }
+    pictures_of_going_about(&mut gpu, &advances);
     let file = w.work.join("src/checkout.ts");
     let moved = std::fs::read_to_string(&file).unwrap().replace("line 100;\n", "line 100;\nnew();\n");
     crate::gitpanel::branches::tests::commit(&w.work, "src/checkout.ts", &moved, "Move");
@@ -104,4 +120,75 @@ fn pictures_of_the_reviews() {
     picture(&mut gpu, "review-list-stale", &p, (1440.0, 900.0), Hit::None);
     press(&mut p, Key::Enter);
     picture(&mut gpu, "review-finding-stale", &p, (1440.0, 900.0), Hit::None);
+}
+
+/// A finding with several places: both sides of its diff, a removed line, the
+/// list with a filter, the editor with its lines marked and with others, and
+/// lines that moved.
+fn pictures_of_going_about(gpu: &mut Gpu, advances: &[f32]) {
+    use crate::gitpanel::findings::{At, InEditor};
+    use crate::gitpanel::branches::tests::commit;
+    use nyx_edit::reviewed::{Reviewed, Show, digest};
+    use serde_json::json;
+    let size = (1440.0, 900.0);
+    let mut w = World::new("pictures-about");
+    let (review, _) = w.start("Checkout, before the release");
+    let at = |side: &str, start: u32, end: u32| json!({"kind": "diff", "path": "src/checkout.ts", "side": side, "start": start, "end": end});
+    let evidence = "The handler is attached twice, so one click sends two requests:\n\n```\nPOST /orders 201\nPOST /orders 201\n```";
+    w.publish(&review, ("submit", 1, evidence), json!([at("new", 200, 201), at("old", 200, 200), {"kind": "file", "path": "src/order.ts", "start": 4, "end": 9}]));
+    w.publish(&review, ("price", 1, "It is computed on each render."), json!([at("new", 12, 12)]));
+    for i in 0..9 {
+        w.publish(&review, (&format!("order-{i}"), 1, "Why."), json!([{"kind": "file", "path": "src/order.ts", "start": i + 1, "end": i + 2}]));
+    }
+    let press = |p: &mut Panel, key: &str| {
+        let key = if key == "↩" { Key::Enter } else { Key::Char(key.into()) };
+        p.key(&key, Mods::default());
+        p.run_jobs();
+    };
+    let panel = |w: &World, (width, height): (f32, f32)| {
+        let mut p = w.panel(width);
+        p.set_window(width, height);
+        p.set_ui_advances(advances.to_vec());
+        p
+    };
+    let mut p = panel(&w, size);
+    press(&mut p, "/");
+    p.paste("file:order sev:high");
+    picture(gpu, "review-filter", &p, size, Hit::GitRow(0));
+    p.paste(" cat:perf");
+    picture(gpu, "review-filter-none", &p, size, Hit::None);
+
+    let mut p = panel(&w, size);
+    press(&mut p, "↩");
+    picture(gpu, "review-places", &p, size, Hit::None);
+    press(&mut p, "d");
+    picture(gpu, "review-split", &p, size, Hit::None);
+    press(&mut p, "]");
+    picture(gpu, "review-split-removed", &p, size, Hit::None);
+    press(&mut p, "d");
+    press(&mut p, "]");
+    picture(gpu, "review-place-file", &p, size, Hit::None);
+    press(&mut p, "?");
+    picture(gpu, "review-sheet", &p, size, Hit::None);
+
+    let mut p = panel(&w, size);
+    press(&mut p, "↩");
+    let doc = nyx_edit::doc::Doc::open(&w.work.join("src/checkout.ts")).unwrap();
+    let mut editor = nyx_edit::Editor::new(doc, Default::default());
+    editor.resize(80, 40);
+    let lines = Reviewed { start: 200, end: 201, digest: digest(["submit();", "submit();"]) };
+    for (same, name) in [(true, "review-editor"), (false, "review-editor-other")] {
+        let lines = if same { lines } else { Reviewed { digest: 7, ..lines } };
+        editor.show(Show::Lines(lines));
+        p.show_in_editor(&[InEditor { at: At { review: review.clone(), finding: "submit".into(), location: 0 }, same }]);
+        picture_beside(gpu, name, &p, size, Hit::None, Some(&mut editor));
+    }
+
+    let was = std::fs::read_to_string(w.work.join("src/checkout.ts")).unwrap();
+    commit(&w.work, "src/checkout.ts", &format!("import {{ guard }} from './guard';\n\n{was}"), "Move");
+    let mut p = panel(&w, size);
+    press(&mut p, "↩");
+    picture(gpu, "review-moved", &p, size, Hit::None);
+    press(&mut p, "x");
+    picture(gpu, "review-dismiss", &p, size, Hit::None);
 }

@@ -90,7 +90,8 @@ pub enum Action {
     Inspect,
     /// The focused web pane over its whole tab, or back in its place.
     Bigger,
-    /// Back and forward in the focused web pane.
+    /// Back and forward in the focused web pane; back from anywhere else to
+    /// where a finding of a review was followed from.
     WebBack,
     WebForward,
     /// Open the page of the focused web pane in the system's browser.
@@ -177,6 +178,8 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         ("=" | "+", _) => Action::FontBigger,
         ("-" | "_", _) => Action::FontSmaller,
         ("0", _) => Action::FontReset,
+        // Of a web page, and elsewhere of a finding that was followed.
+        ("[", false) => Action::WebBack,
         ("[" | "{", true) => Action::PrevTab,
         ("]" | "}", true) => Action::NextTab,
         ("9", _) => Action::LastTab,
@@ -248,6 +251,7 @@ mod tests {
         assert_eq!(shortcut("8", false), Some(Action::SelectTab(7)));
         assert_eq!(shortcut("9", false), Some(Action::LastTab));
         assert_eq!(shortcut("]", true), Some(Action::NextTab));
+        assert_eq!(shortcut("[", false), Some(Action::WebBack));
         assert_eq!(shortcut("]", false), None);
         assert_eq!(shortcut("o", false), None);
         assert_eq!(shortcut("R", true), Some(Action::RenameTab));

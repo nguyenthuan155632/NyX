@@ -91,6 +91,20 @@ pub struct Ctx<'a> {
     pub reviews: &'a [std::sync::Arc<nyx_review::Review>],
     /// The screen shows: the panel is open on its section.
     pub here: bool,
+    /// What the editors said of the findings' lines they were asked to show.
+    pub in_editor: &'a [super::findings::InEditor],
+}
+
+/// How far into a page the person was, to come back to it there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    /// The place of a finding that showed, when it was not its first.
+    pub at: Option<usize>,
+    /// Its words took all of the page, scrolled this far.
+    pub words: bool,
+    pub top: f32,
+    /// How far down the view the marked lines of its diff started.
+    pub down: Option<f32>,
 }
 
 impl Ctx<'_> {
@@ -120,6 +134,8 @@ pub enum Command {
     Show(Section, Page),
     /// Back to the page under this one, as Esc goes (a ← button).
     Back,
+    /// What only the app does with a review (the editor, dismissing it).
+    Review(super::findings::Ask),
 }
 
 /// What a screen did with a key, a row or a button.
@@ -131,6 +147,9 @@ pub enum Reply {
     Handled,
     /// Open a page over the current one (a pull request's review).
     Push(Page),
+    /// Show this page in place of the current one (the next finding), the
+    /// list under it on its row.
+    Turn(Page),
     /// Ask first; the answer comes back to `Screen::confirmed`.
     Confirm(Dialog),
     Command(Command),
@@ -286,6 +305,27 @@ pub trait Screen {
         None
     }
 
+    /// The filter's text changed, and with it the rows of the list: the one
+    /// to select, for a screen that keeps to an item by its id; `None` keeps
+    /// the row's number.
+    fn refiltered(&mut self, _ctx: &Ctx) -> Option<usize> {
+        None
+    }
+
+    /// How far into `page` the person is, for `see` to come back to.
+    fn seen(&self, _page: &Page, _ctx: &Ctx) -> Option<Seen> {
+        None
+    }
+
+    /// `page` shows again after the person was elsewhere, as it was `seen`.
+    fn see(&mut self, _page: &Page, _seen: &Seen, _ctx: &Ctx) {}
+
+    /// It is known that the lines of a finding's place are not there now, so
+    /// no editor should have them marked.
+    fn lost(&self, _at: &super::findings::At, _ctx: &Ctx) -> bool {
+        false
+    }
+
     /// The wheel over a body that is not a list (a diff): `points` down.
     fn scroll(&mut self, _page: &Page, _points: f32, _ctx: &Ctx) -> bool {
         false
@@ -318,7 +358,8 @@ pub trait Screen {
         Reply::Ignored
     }
 
-    /// The selection of `page`'s list moved (to `row`): a list read in
+    /// The selection of `page`'s list moved (to `row`), or the list shows
+    /// again after a page over it: a list read in
     /// pages asks for the next one as the selection nears its end.
     fn moved(&mut self, _page: &Page, _row: Option<usize>, _ctx: &Ctx) {}
 

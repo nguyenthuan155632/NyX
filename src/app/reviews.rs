@@ -19,11 +19,7 @@ impl App {
         }
         let done = self.reviews.handle(message.pane, message.request);
         if let Some(change) = &done.change {
-            let reviews = self.reviews.reviews();
-            for win in self.windows.values_mut() {
-                win.git.show_reviews(&reviews, Some(change));
-                win.window.request_redraw();
-            }
+            self.reviews_changed(change);
         }
         done.answer
     }

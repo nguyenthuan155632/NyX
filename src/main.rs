@@ -562,6 +562,8 @@ struct App {
     tickets: webpanes::Tickets,
     /// What agents found while they reviewed (see `app::reviews`).
     reviews: nyx_review::Service,
+    /// The findings of them that were followed into an editor.
+    following: app::following::Following,
     /// What is remembered of web pages between runs.
     stores: webstores::WebStores,
     /// The downloads of all pages.
@@ -796,6 +798,7 @@ fn main() {
         browsing,
         tickets: Default::default(),
         reviews: Default::default(),
+        following: Default::default(),
         stores: stores.join().unwrap_or_default(),
         downloads: Default::default(),
         ads_asked: false,

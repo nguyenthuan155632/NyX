@@ -8,9 +8,9 @@ use super::pr::{self, PullRow, PullView};
 use super::widgets::{
     self, BORDER, ButtonSize, DIM_RAISED, DIM_SELECTED, TEXT, TEXT_2, icon, pill, pill_width, quad, text, text_cut, tone,
 };
-use super::{Icon, RowButton, Tone};
+use super::{ButtonView, Icon, RowButton, Tone};
 use crate::scene::{Font, Prim, Rect};
-use crate::ui::Ui;
+use crate::ui::{Hit, Ui};
 
 /// Height of a review's title line, of a finding's row, and of the row of
 /// a review with none.
@@ -54,6 +54,16 @@ pub struct Head {
     pub title: String,
     pub state: (String, Tone),
     pub sub: String,
+    /// Shown under the pointer.
+    pub button: Option<HeadButton>,
+}
+
+/// The button of a review's title, which no key selects: a click on it is a
+/// `Hit::GitItem` with `code`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HeadButton {
+    pub button: ButtonView,
+    pub code: u32,
 }
 
 /// A finding: how bad it is and its title; under them where it is, who
@@ -99,7 +109,7 @@ pub enum Under {
 pub(super) fn draw_line(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, l: &Line, selected: bool, hover: bool) -> Option<(Rect, u8)> {
     let s = ui.s;
     match l {
-        Line::Head(h) => head(ui, out, r, h),
+        Line::Head(h) => head(ui, out, r, h, hover),
         Line::Row(row) => return finding(ui, out, r, row, selected, hover),
         Line::None(t) => {
             text_cut(ui, out, r.x, r.y + 11.0 * s, t, (Font::Ui, 12.5 * s, DIM_RAISED), r.w);
@@ -108,12 +118,22 @@ pub(super) fn draw_line(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, l: &Line, sel
     None
 }
 
-fn head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, h: &Head) {
+fn head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, h: &Head, hover: bool) {
     let s = ui.s;
     let (cy1, cy2) = (r.y + 21.0 * s, r.y + 42.0 * s);
-    let pw = pill_width(ui, &h.state.0);
-    pill(ui, out, r.x + r.w - pw, cy1, &h.state.0, h.state.1);
-    text_cut(ui, out, r.x, cy1, &h.title, (Font::UiBold, 14.0 * s, TEXT), r.w - pw - 10.0 * s);
+    let mut end = r.x + r.w - pill_width(ui, &h.state.0);
+    pill(ui, out, end, cy1, &h.state.0, h.state.1);
+    end -= 10.0 * s;
+    if let Some(b) = &h.button {
+        let hit = Hit::GitItem(b.code);
+        let w = widgets::button_width(ui, &b.button, ButtonSize::Toolbar);
+        if (hover || ui.hover == hit) && end - w > r.x + 80.0 * s {
+            let br = widgets::button(ui, out, end - w, cy1, &b.button, ButtonSize::Toolbar, ui.hover == hit);
+            ui.hits.push((br, hit));
+            end = br.x - 10.0 * s;
+        }
+    }
+    text_cut(ui, out, r.x, cy1, &h.title, (Font::UiBold, 14.0 * s, TEXT), end - r.x);
     text_cut(ui, out, r.x, cy2, &h.sub, (Font::Ui, 12.0 * s, DIM_RAISED), r.w);
 }
 
@@ -131,7 +151,7 @@ fn finding(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, selected: bool,
     if let Some(b) = row.button.as_ref().filter(|_| hover) {
         let w = widgets::button_width(ui, &b.button, ButtonSize::Toolbar);
         if right - w > tx + 80.0 * s {
-            let over = matches!(ui.hover, crate::ui::Hit::GitRowAction(..));
+            let over = matches!(ui.hover, Hit::GitRowAction(..));
             let br = widgets::button(ui, out, right - w, r.y + r.h / 2.0, &b.button, ButtonSize::Toolbar, over);
             button = Some((br, b.action));
             right = br.x - 10.0 * s;
@@ -213,8 +233,6 @@ pub(super) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, area: Rect, v: &FindingView
 mod tests {
     use super::*;
     use crate::scene::FakeMeasure as Fake;
-    use crate::ui::Hit;
-    use crate::ui::git::{ButtonView, RowButton};
 
     fn row() -> Row {
         Row {
@@ -229,6 +247,47 @@ mod tests {
         }
     }
 
+    /// The texts of `out` with where they are, after a check that none lies
+    /// over another or leaves `r`.
+    fn texts(ui: &mut Ui, out: &[Prim], r: Rect) -> Vec<(f32, f32, f32, String)> {
+        let mut spans: Vec<(f32, f32, f32, String)> = Vec::new();
+        for p in out {
+            if let Prim::Label(l) = p {
+                let lw = ui.width(&l.text, l.font, l.size).min(l.max_width.unwrap_or(f32::MAX));
+                spans.push((l.y, l.x, l.x + lw, l.text.to_string()));
+            }
+        }
+        for (i, a) in spans.iter().enumerate() {
+            assert!(a.1 >= r.x && a.2 <= r.x + r.w + 0.5, "{a:?} out of {r:?}");
+            assert!(spans[i + 1..].iter().all(|b| a.0 != b.0 || a.2 <= b.1 + 0.5 || b.2 <= a.1 + 0.5), "{r:?}: {a:?} under another of {spans:?}");
+        }
+        spans
+    }
+
+    fn ui(m: &mut Fake, hover: Hit) -> Ui<'_> {
+        Ui { s: 2.0, hair: 2.0, hover, m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None }
+    }
+
+    /// The button of a review shows under the pointer only, also once that is
+    /// on the button, and its title gives way to it.
+    #[test]
+    fn a_head_has_its_button_under_the_pointer() {
+        let button = HeadButton { button: ButtonView { label: "Dismiss".into(), keys: Some("x".into()), ..ButtonView::default() }, code: 9 };
+        let h = Head { title: "Checkout, before the release of the new prices".into(), sub: "feat against main".into(), state: ("open".into(), Tone::Mint), button: Some(button) };
+        for w in [260.0, 420.0, 900.0] {
+            let r = Rect::new(10.0, 0.0, w * 2.0, HEAD_H * 2.0);
+            for (row, over) in [(false, Hit::None), (true, Hit::None), (false, Hit::GitItem(9))] {
+                let mut m = Fake;
+                let (mut ui, mut out) = (ui(&mut m, over), Vec::new());
+                head(&mut ui, &mut out, r, &h, row);
+                let shows = row || over != Hit::None;
+                assert_eq!(ui.hits.iter().filter(|(_, h)| *h == Hit::GitItem(9)).count(), shows as usize, "{w}");
+                let texts = texts(&mut ui, &out, r);
+                assert_eq!(texts.iter().any(|t| t.3 == "Dismiss"), shows, "{w}");
+            }
+        }
+    }
+
     /// Whatever its width, nothing of a row lies over another part of it or
     /// leaves the row, and the file and its lines are the last to go.
     #[test]
@@ -236,24 +295,13 @@ mod tests {
         for w in [260.0, 340.0, 420.0, 540.0, 900.0] {
             for hover in [false, true] {
                 let mut m = Fake;
-                let mut ui = Ui { s: 2.0, hair: 2.0, hover: Hit::None, m: &mut m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None };
-                let mut out = Vec::new();
+                let (mut ui, mut out) = (ui(&mut m, Hit::None), Vec::new());
                 let r = Rect::new(10.0, 0.0, w * 2.0, ROW_H * 2.0);
                 let button = finding(&mut ui, &mut out, r, &row(), false, hover);
                 assert_eq!(button.is_some(), hover, "{w}");
-                let mut spans: Vec<(f32, f32, f32, String)> = Vec::new();
-                for p in &out {
-                    if let Prim::Label(l) = p {
-                        let lw = ui.width(&l.text, l.font, l.size).min(l.max_width.unwrap_or(f32::MAX));
-                        spans.push((l.y, l.x, l.x + lw, l.text.to_string()));
-                    }
-                }
+                let texts = texts(&mut ui, &out, r);
                 let end = if w > 400.0 { "checkout.ts:41-45" } else { ":41-45" };
-                assert!(spans.iter().any(|s| s.3.ends_with(end)), "{w}: {spans:?}");
-                for (i, a) in spans.iter().enumerate() {
-                    assert!(a.1 >= r.x && a.2 <= r.x + r.w + 0.5, "{w}: {a:?} out of the row");
-                    assert!(spans[i + 1..].iter().all(|b| a.0 != b.0 || a.2 <= b.1 + 0.5 || b.2 <= a.1 + 0.5), "{w}: {a:?} under another of {spans:?}");
-                }
+                assert!(texts.iter().any(|t| t.3.ends_with(end)), "{w}: {texts:?}");
             }
         }
     }

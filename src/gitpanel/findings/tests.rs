@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use nyx_git::Repo;
 use nyx_review::wire::Request;
-use nyx_review::{Change, Finding, NewReview, Origin, Pane, Service};
+use nyx_review::{Change, Finding, NewReview, Origin, Pane, Service, source};
 
 use super::super::branches::tests::{commit, git, real_repo};
 use super::super::{Mode, NARROW_WIDTH, Outcome, Panel, Section, WIDTH, heights};
@@ -16,15 +16,15 @@ use crate::ui::git::finding::{FindingView, Line, Row, Under};
 use crate::ui::git::pr::PullKind;
 use crate::ui::git::{Body, RowView};
 
-const NONE: Mods = Mods { cmd: false, shift: false, alt: false, ctrl: false };
-const AGENT: Pane = Pane { pid: 7, pane: 1 };
+pub(super) const NONE: Mods = Mods { cmd: false, shift: false, alt: false, ctrl: false };
+pub(super) const AGENT: Pane = Pane { pid: 7, pane: 1 };
 
-fn ch(c: &str) -> Key {
+pub(super) fn ch(c: &str) -> Key {
     Key::Char(c.into())
 }
 
 /// `n` lines, but for those changed.
-fn lines(n: u32, changed: &[(u32, &str)]) -> String {
+pub(super) fn lines(n: u32, changed: &[(u32, &str)]) -> String {
     (1..=n).map(|i| changed.iter().find(|(at, _)| *at == i).map_or(format!("line {i};\n"), |(_, t)| format!("{t}\n"))).collect()
 }
 
@@ -49,8 +49,12 @@ impl World {
 
     /// `nyx review start --base main`.
     pub(crate) fn start(&mut self, title: &str) -> (ReviewId, Change) {
+        self.start_on(title, &source::What::Base("main".into()))
+    }
+
+    pub(crate) fn start_on(&mut self, title: &str, what: &source::What) -> (ReviewId, Change) {
         let repo = Repo::open(&self.work).unwrap();
-        let (comparison, snapshot) = source::begin(&repo, &source::What::Base("main".into())).unwrap();
+        let (comparison, snapshot) = source::begin(&repo, what).unwrap();
         let new = NewReview { root: source::root(&repo).unwrap(), title: title.into(), agent: Some("tester".into()), comparison, snapshot, origin: Origin::Agent };
         match self.service.handle(AGENT, Request::Start { new }).change {
             Some(Change::Started(id)) => (id.clone(), Change::Started(id)),
@@ -64,10 +68,26 @@ impl World {
     }
 
     pub(crate) fn add_with(&mut self, review: &ReviewId, id: &str, (start, end): (u32, u32), sequence: u64, evidence: &str) -> Change {
+        self.publish(review, (id, sequence, evidence), serde_json::json!([{"kind": "diff", "path": "src/checkout.ts", "side": "new", "start": start, "end": end}]))
+    }
+
+    /// `n` findings about the same line, "f0" and on: git is asked once.
+    pub(crate) fn fill(&mut self, review: &ReviewId, n: usize) {
+        self.publish(review, ("f0", 1, "Why."), serde_json::json!([{"kind": "file", "path": "src/checkout.ts", "start": 12, "end": 12}]));
+        let first = Arc::clone(&self.service.reviews()[0].items[0]);
+        for i in 1..n {
+            let finding = Finding { id: format!("f{i}"), title: format!("Finding f{i}"), ..first.finding.clone() };
+            let done = self.service.handle(AGENT, Request::Add { review: review.clone(), finding, bindings: first.bindings.clone() });
+            assert!(done.change.is_some(), "{:?}", done.answer);
+        }
+    }
+
+    /// The same for any locations.
+    pub(crate) fn publish(&mut self, review: &ReviewId, (id, sequence, evidence): (&str, u64, &str), locations: serde_json::Value) -> Change {
         let json = serde_json::json!({
             "version": 1, "id": id, "sequence": sequence, "severity": "high", "category": "correctness", "confidence": "reproduced",
             "title": format!("Finding {id}"), "impact": "One checkout creates `two` orders.", "evidence": evidence,
-            "locations": [{"kind": "diff", "path": "src/checkout.ts", "side": "new", "start": start, "end": end}],
+            "locations": locations,
         });
         let finding = Finding::parse(json.to_string().as_bytes()).unwrap();
         let reviews = self.service.reviews();
@@ -89,7 +109,7 @@ impl World {
         p
     }
 
-    fn tell(&self, p: &mut Panel, change: &Change) {
+    pub(super) fn tell(&self, p: &mut Panel, change: &Change) {
         p.show_reviews(&self.service.reviews(), Some(change));
         p.run_jobs();
     }
@@ -101,14 +121,14 @@ impl Drop for World {
     }
 }
 
-fn rows(p: &Panel) -> Vec<Row> {
+pub(super) fn rows(p: &Panel) -> Vec<Row> {
     let Body::Window(w) = p.view(1.0).screen.body else { panic!("no list") };
     let row = |r: RowView| if let RowView::InCard { row, .. } = r && let RowView::Finding(Line::Row(row)) = *row { Some(row) } else { None };
     w.rows.into_iter().filter_map(row).collect()
 }
 
 /// The title of the finding selected.
-fn selected(p: &Panel) -> Option<String> {
+pub(super) fn selected(p: &Panel) -> Option<String> {
     let v = p.view(1.0);
     let Body::Window(w) = v.screen.body else { panic!("no list") };
     match w.rows.get(v.selected?.checked_sub(w.first)?)? {
@@ -120,7 +140,7 @@ fn selected(p: &Panel) -> Option<String> {
     }
 }
 
-fn page(p: &Panel) -> FindingView {
+pub(super) fn page(p: &Panel) -> FindingView {
     match p.view(1.0).screen.body {
         Body::Finding(f) => *f,
         other => panic!("{other:?}"),
@@ -128,15 +148,15 @@ fn page(p: &Panel) -> FindingView {
 }
 
 /// The diff under the words, once it was read.
-fn diff(p: &Panel) -> Option<DiffView> {
+pub(super) fn diff(p: &Panel) -> Option<DiffView> {
     page(p).under.and_then(|u| if let Under::Diff(d) = u { Some(d) } else { None })
 }
 
 /// The lines marked: their numbers, their text and where they are.
-fn marked(p: &Panel) -> Vec<(Option<u32>, String, f32)> {
+pub(super) fn marked(p: &Panel) -> Vec<(Option<u32>, String, f32)> {
     let rows = diff(p).expect("a diff").rows;
     rows.into_iter()
-        .filter(|r| r.marked)
+        .filter(|r| r.marked.is_some())
         .map(|r| match r.kind {
             DiffRowKind::Line { new, text, kind: Kind::Added | Kind::Context, .. } => (new, text, r.y),
             other => panic!("{other:?} is marked"),
@@ -145,7 +165,7 @@ fn marked(p: &Panel) -> Vec<(Option<u32>, String, f32)> {
 }
 
 /// All the words of the page in view.
-fn words(p: &Panel) -> String {
+pub(super) fn words(p: &Panel) -> String {
     let text = |k: &PullKind| match k {
         PullKind::Title { text, .. } | PullKind::Note { text, .. } | PullKind::Code { text, .. } => text.clone(),
         PullKind::Heading { title, .. } => title.clone(),
@@ -156,7 +176,7 @@ fn words(p: &Panel) -> String {
     page(p).words.iter().map(|(_, r)| text(&r.kind)).collect::<Vec<_>>().join("\n")
 }
 
-fn top_of(p: &Panel) -> f32 {
+pub(super) fn top_of(p: &Panel) -> f32 {
     p.stacks[Section::Review.index()].frames()[0].list.top
 }
 
@@ -356,9 +376,11 @@ fn long_words_take_the_page_when_asked() {
     let before = page(&p);
     assert!(diff(&p).is_some() && words(&p).contains("First line\nsecond line") && !words(&p).contains("The end."));
     let hint = |p: &Panel| p.view(1.0).footer.iter().map(|h| h.word.clone()).collect::<Vec<_>>();
-    assert_eq!(hint(&p), ["scroll", "whole text", "back"]);
+    let tools = |p: &Panel| p.view(1.0).screen.tools.iter().map(|t| t.button.label.clone()).collect::<Vec<_>>();
+    assert_eq!(tools(&p), ["Split", "Whole text", "Open in editor"]);
+    assert_eq!(hint(&p), ["1 of 2", "dismiss review", "shortcuts", "back"]);
     p.key(&ch("e"), NONE);
-    assert_eq!((page(&p).under, hint(&p)), (None, vec!["scroll".to_string(), "show diff".into(), "back".into()]));
+    assert_eq!((page(&p).under, tools(&p)), (None, vec!["Show diff".to_string(), "Open in editor".into()]));
     p.key(&ch("G"), NONE);
     assert!(words(&p).contains("The end."));
     p.scroll(-1e6);
@@ -371,7 +393,7 @@ fn long_words_take_the_page_when_asked() {
     p.key(&Key::Enter, NONE);
     p.run_jobs();
     let before = page(&p);
-    assert_eq!(hint(&p), ["scroll", "back"]);
+    assert_eq!(tools(&p), ["Split", "Open in editor"]);
     p.key(&ch("e"), NONE);
     assert_eq!(page(&p), before);
 }

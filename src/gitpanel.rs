@@ -48,6 +48,7 @@ pub mod review;
 pub mod rich;
 pub mod screen;
 pub mod shared;
+mod spots;
 pub mod textarea;
 pub mod touch;
 pub mod worker;
@@ -63,6 +64,7 @@ use input::Input;
 pub use layout::*;
 pub use list::{ListState, Page, ROW_GAP, Stack, tops};
 pub use screen::{BANNER, Command, Ctx, Repo, Reply, Screen};
+pub use spots::Spot;
 use shared::{Loaded, Shared};
 use worker::{Done, Hub, Job, To};
 
@@ -183,6 +185,8 @@ pub enum Outcome {
     /// Type this at the focused pane's prompt without running it; the
     /// keys go back to the panes.
     TypeAtPrompt(String),
+    /// Do this about a review of an agent's (`app::following`).
+    Review(findings::Ask),
 }
 
 /// What the screens are given besides their own state.
@@ -204,6 +208,8 @@ struct Env {
     reviews: Vec<Arc<nyx_review::Review>>,
     /// The screen called shows: the panel is open, on its section.
     here: bool,
+    /// What the editors said of findings (`spots`).
+    in_editor: Vec<findings::InEditor>,
 }
 
 /// The `Ctx` of a screen call, from the panel's parts.
@@ -225,6 +231,7 @@ fn ctx<'a>(env: &'a Env, filter: &'a str, narrow: bool, list: &ListState, size: 
         wheel: env.wheel,
         reviews: &env.reviews,
         here: env.here,
+        in_editor: &env.in_editor,
     }
 }
 
@@ -387,7 +394,7 @@ impl Panel {
             dialog: None,
             dialog_section: Section::Overview,
             repeating: false,
-            env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default(), shift: false, wheel: None, reviews: Vec::new(), here: false },
+            env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default(), shift: false, wheel: None, reviews: Vec::new(), here: false, in_editor: Vec::new() },
             reviews: nyx_review::Reviews::default(),
             hub,
             tick_at: None,
@@ -656,6 +663,12 @@ impl Watched {
     /// `Panel::show_reviews`: a change when they are of this repository.
     pub fn show_reviews(&mut self, all: &nyx_review::Reviews, change: Option<&nyx_review::Change>) {
         let any = self.panel.show_reviews(all, change);
+        self.touch_if(any);
+    }
+
+    /// `Panel::show_in_editor`: a change when it is anything else.
+    pub fn show_in_editor(&mut self, all: &[findings::InEditor]) {
+        let any = self.panel.show_in_editor(all);
         self.touch_if(any);
     }
 

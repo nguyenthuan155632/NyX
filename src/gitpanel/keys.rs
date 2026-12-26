@@ -131,7 +131,7 @@ impl Panel {
             // A menu or a picker of the page closes before the page.
             Key::Escape if self.with_screen(|s, page, _, _| s.escape(page)) => {}
             Key::Escape => {
-                if !self.stacks[self.section.index()].pop() {
+                if !self.go_back(self.section) {
                     return Outcome::ToPanes;
                 }
             }
@@ -323,7 +323,11 @@ impl Panel {
                 return;
             }
             self.back_to_list();
-            self.on_list(1, |l, h, v| l.reveal(h, v));
+            let row = self.with_screen(|s, _, _, ctx| s.refiltered(ctx));
+            self.on_list(1, |l, h, v| {
+                l.selected = row.or(l.selected);
+                l.reveal(h, v);
+            });
         }
     }
 

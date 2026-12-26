@@ -205,9 +205,10 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow, boxed: boo
     if let Some(h) = hit {
         ui.hits.push((r, h));
     }
-    // A group of checks and a check select as rows: what starts them (the
-    // ▸ / ▾, the icon) keeps clear of the selection's bar.
-    let c = if !boxed && hit.is_some() && matches!(row.kind, PullKind::Heading { .. } | PullKind::Check { .. }) {
+    // A group of checks, a check and a place of a finding select as rows:
+    // what starts them (the ▸ / ▾, the icon) keeps clear of the selection's
+    // bar.
+    let c = if !boxed && hit.is_some() && matches!(row.kind, PullKind::Heading { .. } | PullKind::Check { .. } | PullKind::Place { .. }) {
         let inset = (widgets::SELECTION_BAR + 6.0) * s;
         Rect::new(r.x + inset, r.y, (r.w - inset).max(0.0), r.h)
     } else {
@@ -475,7 +476,7 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow, boxed: boo
                 text_cut(ui, out, at, cy, note, (Font::Ui, 12.0 * s, DIM), end - at);
             }
         }
-        PullKind::Code { number, text: t, kind, lit, first, last } => {
+        PullKind::Code { number, numbered, text: t, kind, lit, first, last } => {
             let fill = match kind {
                 Kind::Context if *lit => widgets::AMBER_FILL,
                 Kind::Context => WINDOW,
@@ -491,7 +492,7 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow, boxed: boo
             widgets::card_part(ui, out, c, part, 8.0 * s, fill);
             let dim = if *kind == Kind::Context { DIM } else { DIM_RAISED };
             let size = 12.0 * s;
-            let col = 36.0 * s;
+            let col = if *numbered { 36.0 * s } else { 6.0 * s };
             if !number.is_empty() {
                 let nw = ui.width(number, Font::Mono, size).min(col - 4.0 * s);
                 text_cut(ui, out, c.x + col - 6.0 * s - nw, cy, number, (Font::Mono, size, dim), nw.max(0.0));

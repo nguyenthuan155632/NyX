@@ -267,7 +267,7 @@ fn review_controls_take_their_clicks() {
             p
         };
         let seen = audit(&format!("a finding at {width} pt"), &opened, &[]);
-        for b in ["Review", "Whole text"] {
+        for b in ["Review", "Whole text", "Open in editor"] {
             assert!(seen.iter().any(|s| s.contains(b)), "{what}: no {b} in {seen:?}");
         }
         let mut p = opened();

@@ -630,12 +630,52 @@ fn outline(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect) {
     framed(out, r, 3.0 * s, NONE, MINT, hair.max(1.0 * s).round());
 }
 
-fn column_rect(r: Rect, c: Column) -> Rect {
+pub(super) fn column_rect(r: Rect, c: Column) -> Rect {
     let half = (r.w / 2.0).floor();
     match c {
         Column::Full => r,
         Column::Left => Rect { w: half, ..r },
         Column::Right => Rect::new(r.x + half, r.y, r.w - half, r.h),
+    }
+}
+
+/// Draw both sides of a split row in `r`; `over` draws what goes over their
+/// colours and under their text.
+pub(super) fn pair(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, left: Option<&Half>, right: Option<&Half>, over: impl FnOnce(&mut Vec<Prim>)) {
+    let (s, hair) = (ui.s, ui.hair);
+    let cy = r.y + r.h / 2.0;
+    let sides = [(Column::Left, left), (Column::Right, right)];
+    for (c, half) in sides {
+        let bg = half.map_or(Some(BLANK), |hf| kind_colors(hf.kind).0);
+        if let Some(bg) = bg {
+            quad(out, column_rect(r, c), 0.0, bg);
+        }
+    }
+    over(out);
+    for (c, half) in sides {
+        let Some(hf) = half else {
+            continue;
+        };
+        let hr = column_rect(r, c);
+        let (_, word, sign, sc) = kind_colors(hf.kind);
+        if hf.first {
+            number(ui, out, hf.number, hr.x + (SPLIT_NUMBER_W - 10.0) * s, cy);
+            text(out, hr.x + (SPLIT_NUMBER_W + 6.0) * s, cy, sign, (Font::Mono, SIZE * s, sc), None);
+        }
+        line_text(ui, out, hr, hr.x + SPLIT_TEXT_X * s, &hf.text, (&hf.marks, word), hr.x + hr.w - 12.0 * s);
+    }
+    let half = (r.w / 2.0).floor();
+    quad(out, Rect::new(r.x + half - hair, r.y, hair, r.h), 0.0, BORDER);
+}
+
+/// "No newline at end of file" in the split row `r`, on the sides `on`.
+pub(super) fn no_newline(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, on: (bool, bool)) {
+    let s = ui.s;
+    for (c, on) in [(Column::Left, on.0), (Column::Right, on.1)] {
+        if on {
+            let hr = column_rect(r, c);
+            text_cut(ui, out, hr.x + SPLIT_TEXT_X * s, r.y + r.h / 2.0, "No newline at end of file", (Font::Ui, 11.5 * s, DIM_RAISED), hr.w - SPLIT_TEXT_X * s);
+        }
     }
 }
 
@@ -681,24 +721,7 @@ fn diff_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, split: bool) -
             }
         }
         Row::Pair { left, right, cursor, hit } => {
-            for (c, half) in [(Column::Left, left), (Column::Right, right)] {
-                let hr = column_rect(r, c);
-                let Some(hf) = half else {
-                    quad(out, hr, 0.0, BLANK);
-                    continue;
-                };
-                let (bg, word, sign, sc) = kind_colors(hf.kind);
-                if let Some(bg) = bg {
-                    quad(out, hr, 0.0, bg);
-                }
-                if hf.first {
-                    number(ui, out, hf.number, hr.x + (SPLIT_NUMBER_W - 10.0) * s, cy);
-                    text(out, hr.x + (SPLIT_NUMBER_W + 6.0) * s, cy, sign, (Font::Mono, SIZE * s, sc), None);
-                }
-                line_text(ui, out, hr, hr.x + SPLIT_TEXT_X * s, &hf.text, (&hf.marks, word), hr.x + hr.w - 12.0 * s);
-            }
-            let half = (r.w / 2.0).floor();
-            quad(out, Rect::new(r.x + half - hair, r.y, hair, r.h), 0.0, BORDER);
+            pair(ui, out, r, left.as_ref(), right.as_ref(), |_| {});
             if let Some(h) = hit {
                 ui.hits.push((r, Hit::GitAction(*h)));
             }
@@ -707,16 +730,10 @@ fn diff_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, split: bool) -
             }
         }
         Row::NoNewline { left, right, split: sp } => {
-            let style = (Font::Ui, 11.5 * s, DIM_RAISED);
             if *sp {
-                for (c, on) in [(Column::Left, left), (Column::Right, right)] {
-                    if *on {
-                        let hr = column_rect(r, c);
-                        text_cut(ui, out, hr.x + SPLIT_TEXT_X * s, cy, "No newline at end of file", style, hr.w - SPLIT_TEXT_X * s);
-                    }
-                }
+                no_newline(ui, out, r, (*left, *right));
             } else {
-                text_cut(ui, out, r.x + text_x() * s, cy, "No newline at end of file", style, r.w - text_x() * s);
+                text_cut(ui, out, r.x + text_x() * s, cy, "No newline at end of file", (Font::Ui, 11.5 * s, DIM_RAISED), r.w - text_x() * s);
             }
         }
         Row::Label(t) => {

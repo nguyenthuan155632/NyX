@@ -13,15 +13,18 @@
 //! Some lines can be marked (what a finding of a local review is about):
 //! which, comes from outside, as a place in this very diff.
 //!
-//! This is the unified view of whole diffs. A pull request's review lays
-//! one file out unified or split, with its threads, in `split`.
+//! This is the unified view of whole diffs, and with `layout_split` the one
+//! of both sides, whose rows are those of `split`. A pull request's review
+//! lays one file out unified or split, with its threads, there.
 
 use std::ops::Range;
 
-use nyx_git::{Diff, FileDiff, FileStatus, LineKind};
-use nyx_review::DiffPlace;
+use nyx_git::{Diff, DiffLine, FileDiff, FileStatus, LineKind};
+use nyx_review::{DiffPlace, Side};
 use unicode_width::UnicodeWidthChar;
 
+use super::review::{Column, Half, column_rect};
+use super::split::{self, Mode, Piece};
 use super::widgets::{self, AMBER, BLUE, BORDER, DANGER, DIM_RAISED, MINT, SURFACE_2, TEXT, WINDOW, quad, text};
 use super::{CardPart, Span, Status, Tone};
 use crate::scene::{Font, Prim, Rect, Rgba, rgb};
@@ -185,8 +188,12 @@ pub enum Part {
     /// A piece of line `line` of hunk `hunk`: its byte range, the column it
     /// starts at, and whether it is the line's first (numbers and sign).
     Line { hunk: usize, line: usize, range: Range<usize>, col: usize, first: bool },
+    /// Both sides of a split diff: a piece of a line on each, or nothing.
+    Pair { hunk: usize, left: Option<Piece>, right: Option<Piece> },
     /// "No newline at end of file", after the line it is about.
     NoNewline,
+    /// The same in a split diff, on the sides it is about.
+    NoNewlineOn { left: bool, right: bool },
     /// Between two files.
     Gap,
 }
@@ -197,7 +204,7 @@ impl Part {
             Part::File => FILE_H,
             Part::Note(_) => NOTE_H,
             Part::Hunk(_) => HUNK_H,
-            Part::Line { .. } | Part::NoNewline => LINE_H,
+            Part::Line { .. } | Part::Pair { .. } | Part::NoNewline | Part::NoNewlineOn { .. } => LINE_H,
             Part::Gap => GAP_H,
         }
     }
@@ -248,6 +255,42 @@ pub fn notes(f: &FileDiff) -> Vec<Note> {
 
 /// Lay `diff` out at `cols` columns of text.
 pub fn layout(diff: &Diff, cols: usize) -> DiffLayout {
+    lay(diff, cols, |file, f, rows| {
+        for (hi, h) in f.hunks.iter().enumerate() {
+            rows.push(Row { file, part: Part::Hunk(hi) });
+            for (li, l) in h.lines.iter().enumerate() {
+                for (k, (range, col)) in wrap(&l.text, cols).into_iter().enumerate() {
+                    rows.push(Row { file, part: Part::Line { hunk: hi, line: li, range, col, first: k == 0 } });
+                }
+                if l.no_newline {
+                    rows.push(Row { file, part: Part::NoNewline });
+                }
+            }
+        }
+    })
+}
+
+/// Lay `diff` out with the old lines on the left and the new ones on the
+/// right, at `cols` columns of text on each side.
+pub fn layout_split(diff: &Diff, cols: usize) -> DiffLayout {
+    lay(diff, cols, |file, f, rows| {
+        for part in split::layout(f, Mode::Split, cols).rows {
+            let part = match part {
+                split::Part::Hunk(hunk) => Part::Hunk(hunk),
+                split::Part::Pair { hunk, left, right } => Part::Pair { hunk, left, right },
+                split::Part::NoNewline { left, right } => Part::NoNewlineOn { left, right },
+                // A file's notes are the same in both, and there is no line
+                // of its own in a split diff.
+                split::Part::Note(_) | split::Part::Line { .. } => continue,
+            };
+            rows.push(Row { file, part });
+        }
+    })
+}
+
+/// The files of `diff` one under the other, each with the rows of its hunks
+/// as `hunks` lays them out.
+fn lay(diff: &Diff, cols: usize, hunks: impl Fn(usize, &FileDiff, &mut Vec<Row>)) -> DiffLayout {
     let mut rows = Vec::new();
     for (fi, f) in diff.files.iter().enumerate() {
         if fi > 0 {
@@ -257,17 +300,7 @@ pub fn layout(diff: &Diff, cols: usize) -> DiffLayout {
         for n in notes(f) {
             rows.push(Row { file: fi, part: Part::Note(n) });
         }
-        for (hi, h) in f.hunks.iter().enumerate() {
-            rows.push(Row { file: fi, part: Part::Hunk(hi) });
-            for (li, l) in h.lines.iter().enumerate() {
-                for (k, (range, col)) in wrap(&l.text, cols).into_iter().enumerate() {
-                    rows.push(Row { file: fi, part: Part::Line { hunk: hi, line: li, range, col, first: k == 0 } });
-                }
-                if l.no_newline {
-                    rows.push(Row { file: fi, part: Part::NoNewline });
-                }
-            }
-        }
+        hunks(fi, f, &mut rows);
         if f.truncated {
             rows.push(Row { file: fi, part: Part::Note(Note::Cut) });
         }
@@ -315,21 +348,25 @@ impl DiffLayout {
         }
     }
 
-    /// Whether row `i` is of a line of `place`.
-    fn marked(&self, i: usize, diff: &Diff, place: &DiffPlace) -> bool {
+    /// The part of row `i` that is of a line of `place`: the side it is on
+    /// in a split diff, or all of the row.
+    fn marked(&self, i: usize, diff: &Diff, place: &DiffPlace) -> Option<Column> {
         let row = &self.rows[i];
-        let Part::Line { hunk, line, .. } = row.part else {
-            return false;
+        let (hunk, line, column) = match (&row.part, place.side) {
+            (Part::Line { hunk, line, .. }, _) => (*hunk, *line, Column::Full),
+            (Part::Pair { hunk, left, .. }, Side::Old) => (*hunk, left.as_ref()?.line, Column::Left),
+            (Part::Pair { hunk, right, .. }, Side::New) => (*hunk, right.as_ref()?.line, Column::Right),
+            _ => return None,
         };
-        (row.file, hunk) == (place.file, place.hunk)
-            && place.lines.contains(&line)
-            && diff.files.get(row.file).and_then(|f| f.hunks.get(hunk)?.lines.get(line)).is_some_and(|l| place.has(l))
+        let of = (row.file, hunk) == (place.file, place.hunk) && place.lines.contains(&line);
+        let l = of.then(|| diff.files.get(row.file)?.hunks.get(hunk)?.lines.get(line)).flatten()?;
+        place.has(l).then_some(column)
     }
 
     /// From the top of the first line of `place` to the end of its last, in
     /// points from the diff's top.
     pub fn span(&self, diff: &Diff, place: &DiffPlace) -> Option<(f32, f32)> {
-        let mut rows = (0..self.rows.len()).filter(|&i| self.marked(i, diff, place));
+        let mut rows = (0..self.rows.len()).filter(|&i| self.marked(i, diff, place).is_some());
         let first = rows.next()?;
         let last = rows.next_back().unwrap_or(first);
         Some((self.tops[first], self.tops[last] + self.rows[last].part.height()))
@@ -350,22 +387,27 @@ impl DiffLayout {
                 Part::File => file_row(f),
                 Part::Note(n) => DiffRowKind::Note(n.text()),
                 Part::NoNewline => DiffRowKind::NoNewline,
+                Part::NoNewlineOn { left, right } => DiffRowKind::NoNewlineOn { left: *left, right: *right },
                 Part::Hunk(h) => DiffRowKind::Hunk(f.hunks.get(*h).map(|h| h.header.clone()).unwrap_or_default()),
                 Part::Line { hunk, line, range, col, first } => {
                     let Some(l) = f.hunks.get(*hunk).and_then(|h| h.lines.get(*line)) else {
                         continue;
                     };
                     let (text, marks) = piece(&l.text, range.clone(), *col, &l.changes);
-                    let kind = match l.kind {
-                        LineKind::Context => Kind::Context,
-                        LineKind::Added => Kind::Added,
-                        LineKind::Removed => Kind::Removed,
-                    };
                     let (old, new) = if *first { (l.old_line, l.new_line) } else { (None, None) };
-                    DiffRowKind::Line { kind, old, new, first: *first, text, marks }
+                    DiffRowKind::Line { kind: Kind::of(l.kind), old, new, first: *first, text, marks }
+                }
+                Part::Pair { hunk, left, right } => {
+                    let half = |p: &Option<Piece>, number: fn(&DiffLine) -> Option<u32>| {
+                        let p = p.as_ref()?;
+                        let l = f.hunks.get(*hunk)?.lines.get(p.line)?;
+                        let (text, marks) = piece(&l.text, p.range.clone(), p.col, &l.changes);
+                        Some(Half { kind: Kind::of(l.kind), number: number(l).filter(|_| p.first), first: p.first, text, marks })
+                    };
+                    DiffRowKind::Pair { left: half(left, |l| l.old_line), right: half(right, |l| l.new_line) }
                 }
             };
-            let marked = mark.is_some_and(|m| self.marked(i, diff, m));
+            let marked = mark.and_then(|m| self.marked(i, diff, m));
             rows.push(DiffRowView { y: self.tops[i] - top, h: row.part.height(), card: self.card(i), marked, kind });
         }
         DiffView { rows, top, total: self.total, button: None }
@@ -395,6 +437,16 @@ pub enum Kind {
     Removed,
 }
 
+impl Kind {
+    pub fn of(kind: LineKind) -> Kind {
+        match kind {
+            LineKind::Context => Kind::Context,
+            LineKind::Added => Kind::Added,
+            LineKind::Removed => Kind::Removed,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum DiffRowKind {
     File { status: Status, path: Vec<Span>, added: u32, removed: u32 },
@@ -403,7 +455,10 @@ pub enum DiffRowKind {
     /// A piece of a line: numbers and sign on its first, the text as
     /// drawn, and the changed words' columns in it.
     Line { kind: Kind, old: Option<u32>, new: Option<u32>, first: bool, text: String, marks: Vec<(usize, usize)> },
+    /// Both sides of a split diff; one that has no line is blank.
+    Pair { left: Option<Half>, right: Option<Half> },
     NoNewline,
+    NoNewlineOn { left: bool, right: bool },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -413,8 +468,8 @@ pub struct DiffRowView {
     pub h: f32,
     /// The part of its file's box.
     pub card: CardPart,
-    /// It is of the lines pointed at (a finding's).
-    pub marked: bool,
+    /// What of it is of the lines pointed at (a finding's).
+    pub marked: Option<Column>,
     pub kind: DiffRowKind,
 }
 
@@ -507,10 +562,7 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, area: Rect, v: &Diff
                     let w = ((b - a) as f32 * adv).min((r.x + r.w - x0).max(0.0));
                     quad(out, Rect::new(x0, r.y + 1.0 * s, w, r.h - 2.0 * s), 2.0 * s, word);
                 }
-                if row.marked {
-                    quad(out, Rect::new(inner.x, r.y, inner.w, r.h - bottom), 0.0, MARKED);
-                    quad(out, Rect::new(inner.x, r.y, MARK_BAR * s, r.h - bottom), 0.0, AMBER);
-                }
+                mark(out, Rect { h: r.h - bottom, ..inner }, row.marked, s);
                 if *first {
                     let num = |ui: &mut Ui, out: &mut Vec<Prim>, n: Option<u32>, right: f32| {
                         if let Some(n) = n {
@@ -527,7 +579,22 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, area: Rect, v: &Diff
                     text(out, tx, cy, t.clone(), (Font::Mono, size, TEXT), None);
                 }
             }
+            DiffRowKind::Pair { left, right } => {
+                let bottom = if row.card.bottom() { hair } else { 0.0 };
+                let r = Rect { h: r.h - bottom, ..inner };
+                super::review::pair(ui, out, r, left.as_ref(), right.as_ref(), |out| mark(out, r, row.marked, s));
+            }
+            DiffRowKind::NoNewlineOn { left, right } => super::review::no_newline(ui, out, inner, (*left, *right)),
         }
+    }
+}
+
+/// Mark the part of row `r` that is pointed at, over what is behind its text.
+fn mark(out: &mut Vec<Prim>, r: Rect, marked: Option<Column>, s: f32) {
+    if let Some(column) = marked {
+        let r = column_rect(r, column);
+        quad(out, r, 0.0, MARKED);
+        quad(out, Rect { w: MARK_BAR * s, ..r }, 0.0, AMBER);
     }
 }
 
@@ -694,13 +761,13 @@ new mode 100755
         for cols in [200, 12] {
             let l = layout(&d, cols);
             let v = l.view(&d, 0.0, 2_000.0, Some(&place));
-            let marked: Vec<&DiffRowView> = v.rows.iter().filter(|r| r.marked).collect();
+            let marked: Vec<&DiffRowView> = v.rows.iter().filter(|r| r.marked.is_some()).collect();
             assert!(!marked.is_empty() && marked.iter().all(|r| matches!(r.kind, DiffRowKind::Line { kind: Kind::Added, .. })), "{cols}: {marked:?}");
             let (from, to) = l.span(&d, &place).unwrap();
             assert_eq!((from, to), (marked[0].y, marked.last().unwrap().y + LINE_H), "{cols}");
         }
         let l = layout(&d, 200);
-        assert!(l.view(&d, 0.0, 2_000.0, None).rows.iter().all(|r| !r.marked));
+        assert!(l.view(&d, 0.0, 2_000.0, None).rows.iter().all(|r| r.marked.is_none()));
         let elsewhere = DiffPlace { file: 1, ..place };
         assert_eq!(l.span(&d, &elsewhere), None);
     }

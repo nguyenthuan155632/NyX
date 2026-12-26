@@ -22,11 +22,12 @@ impl Panel {
         let kept = self.review_place();
         self.env.reviews = now;
         self.put_review_place(kept);
+        // Also out of sight: nothing is kept of a review that is gone.
+        self.with_section(Section::Review, |s, page, row, ctx| s.moved(page, row, ctx));
         if !self.open {
             return true;
         }
         if self.section == Section::Review {
-            self.with_screen(|s, page, row, ctx| s.moved(page, row, ctx));
             self.ensure_selection();
         } else if let Some(Change::Published { review, finding, first: true }) = change
             && let Some(item) = self.env.reviews.iter().find(|r| r.id == *review).and_then(|r| r.item(finding))
@@ -59,7 +60,7 @@ impl Panel {
     fn review_place(&self) -> (Option<String>, Option<(String, f32)>) {
         let i = Section::Review.index();
         let list = &self.stacks[i].frames()[0].list;
-        let c = ctx(&self.env, "", self.narrow(), list, self.body_size());
+        let c = ctx(&self.env, &self.filters[i].text, self.narrow(), list, self.body_size());
         let id = |row: usize| self.screens[i].row_id(&Page::List, row, &c);
         let first = (list.top > 0.0).then(|| {
             let h = heights(&self.screens[i].view(&Page::List, &c));
@@ -72,7 +73,7 @@ impl Panel {
     fn put_review_place(&mut self, (selected, first): (Option<String>, Option<(String, f32)>)) {
         let i = Section::Review.index();
         let mut list = self.stacks[i].frames()[0].list.clone();
-        let c = ctx(&self.env, "", self.narrow(), &list, self.body_size());
+        let c = ctx(&self.env, &self.filters[i].text, self.narrow(), &list, self.body_size());
         let row = |id: String| self.screens[i].row_of(&Page::List, &id, &c);
         let view = self.screens[i].view(&Page::List, &c);
         let h = heights(&view);

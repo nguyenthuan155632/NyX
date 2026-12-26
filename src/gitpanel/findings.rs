@@ -3,56 +3,61 @@
 //! it is about. Nothing here is GitHub's: a pull request's review, its
 //! comments and what was viewed of it are `review`'s.
 //!
-//! The reviews come with `Ctx::reviews`, as they are now. Where a finding
-//! is comes from the diff as it is now, read by a job that ties every
-//! finding to its lines again (`nyx_review::source::check`). Until that is
+//! The reviews come with `Ctx::reviews`, as they are now, and only the app
+//! changes them: what the person asks for goes to it as an [`Ask`]. Where a
+//! finding is comes from the diff as it is now (`reading`). Until that is
 //! answered, and wherever those lines are not what they were, nothing is
 //! marked. Only the reviews in view are read, and only while they are.
 
 mod page;
+mod places;
+mod reading;
 mod rows;
+#[cfg(test)]
+mod steps_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
-use nyx_git::Diff;
-use nyx_review::{Item, Place, Resolution, Review, ReviewId, Target, source};
+use nyx_review::{Item, Place, Resolution, Review, ReviewId, Target};
 
+use super::dialog::Confirm;
 use super::diffpane::DiffPane;
 use super::list::Page;
-use super::screen::{Command, Ctx, Reply, Screen};
-use super::worker::{DIFF, Done, Job};
-use super::{BANNER, Key, Mods};
-use crate::ui::git::ScreenView;
+use super::screen::{Command, Ctx, Reply, Screen, Seen};
+use super::worker::Done;
+use super::{BANNER, Dialog, Key, Mods};
+use crate::ui::git::{ScreenView, Span};
+pub use places::{Ask, At, Edit, InEditor};
+use reading::{Ends, Read};
 
-/// The notice's button (`git init`), a finding's Show, and its page's way
-/// back and the whole of its words.
+/// The notice's button (`git init`), a finding's Show, and on its page the
+/// way back, the whole of its words, both sides of the diff, the editor, the
+/// lines offered for those that moved, and dismissing the review.
 pub const ACT_NOTICE: u8 = 0;
 pub const ACT_SHOW: u8 = 1;
 pub const ACT_BACK: u8 = 2;
 pub const ACT_WORDS: u8 = 3;
+pub const ACT_SPLIT: u8 = 4;
+pub const ACT_EDIT: u8 = 5;
+pub const ACT_USE: u8 = 6;
+/// And from here on, each of its places.
+pub const ACT_PLACE: u8 = 32;
 
-const CHECK: &str = "review_check";
-
-/// Where the findings of a review were when its diff was last read.
-struct Read {
-    of: Arc<Review>,
-    places: Result<Vec<Vec<Resolution>>, String>,
-    /// Of the review whose finding is open.
-    diff: Option<Arc<Diff>>,
-    /// Nothing changed since, as far as the panel knows.
-    fresh: bool,
-}
-
-type Answer = Vec<(Arc<Review>, Result<source::Checked, String>)>;
+const DISMISS: &str = "review_dismiss";
 
 /// The finding opened last.
 #[derive(Default)]
 struct Open {
     /// Its page (`id_of`).
     id: String,
+    /// The location shown, once another than the one that stands for the
+    /// finding was asked for.
+    at: Option<usize>,
     pane: DiffPane,
     /// What `pane` has marked: another place is revealed, the same one
     /// stays where it was scrolled to.
@@ -61,14 +66,26 @@ struct Open {
     words: bool,
     /// The words, scrolled this far, in points.
     top: f32,
+    /// Where to have the marked lines once they are read (`Screen::see`).
+    down: Option<f32>,
 }
 
 #[derive(Default)]
 pub struct Findings {
     reads: HashMap<ReviewId, Read>,
+    /// Counts the answers, for the rows kept.
+    answers: u64,
+    /// The commits pull requests compared when they were last looked up.
+    ends: HashMap<u64, Ends>,
     /// The reviews of the job that is out.
     asked: Vec<Arc<Review>>,
     open: Open,
+    /// Diffs show both sides beside each other.
+    split: bool,
+    rows: RefCell<Option<rows::Kept>>,
+    chosen: rows::Chosen,
+    /// The review the dialog asks about.
+    dismissing: Option<ReviewId>,
 }
 
 /// The id of a finding, of its row and its page.
@@ -85,85 +102,63 @@ fn find<'a>(id: &str, ctx: &Ctx<'a>) -> Option<(&'a Arc<Review>, usize)> {
 }
 
 impl Findings {
-    /// Where the locations of finding `i` of `review` are. `None` when that
-    /// is not known: not read yet, not since the finding changed, or it
-    /// could not be read.
-    fn places(&self, review: &Review, i: usize) -> Option<&[Resolution]> {
-        let read = self.reads.get(&review.id)?;
-        let same = read.of.items.get(i).zip(review.items.get(i)).is_some_and(|(a, b)| Arc::ptr_eq(a, b));
-        read.places.as_ref().ok().filter(|_| same)?.get(i).map(Vec::as_slice)
+    /// Show the page of finding `i` of `review`, from its start.
+    fn show(&mut self, review: &Review, i: usize, ctx: &Ctx) -> Page {
+        let id = id_of(review, &review.items[i]);
+        let page = Page::Detail(id.clone());
+        self.open = Open { id, ..Open::default() };
+        self.open.pane.split = self.split;
+        // What is known shows at once; it is read again meanwhile.
+        self.mark(ctx);
+        self.again(&page, ctx);
+        page
     }
 
-    /// Where the location that stands for finding `i` is.
-    fn primary(&self, review: &Review, i: usize) -> Option<&Resolution> {
-        self.places(review, i)?.get(review.items.get(i)?.finding.primary()?)
-    }
-
-    /// Why the diff of `review` could not be read.
-    fn error(&self, review: &Review) -> Option<&str> {
-        self.reads.get(&review.id)?.places.as_ref().err().map(String::as_str)
-    }
-
-    /// Read the diff of the reviews in view that were not read as they are
-    /// now, unless that is under way.
-    fn look(&mut self, page: &Page, ctx: &Ctx) {
-        if !ctx.here || ctx.repo.root.is_none() {
-            return;
-        }
-        let wanted: Vec<&Arc<Review>> = match page {
-            Page::Detail(id) => find(id, ctx).map(|(r, _)| r).into_iter().collect(),
-            Page::List => rows::in_view(ctx.reviews, ctx.top, ctx.room),
-        };
-        let known = |w: &Arc<Review>| self.reads.get(&w.id).is_some_and(|r| r.fresh && Arc::ptr_eq(&r.of, w) && (*page == Page::List || r.diff.is_some() || r.places.is_err()));
-        let mut ask: Vec<Arc<Review>> = wanted.into_iter().filter(|w| !w.items.is_empty() && !known(w)).cloned().collect();
-        let has = |list: &[Arc<Review>], r: &Arc<Review>| list.iter().any(|a| Arc::ptr_eq(a, r));
-        if ask.iter().all(|r| has(&self.asked, r)) {
-            return;
-        }
-        // Only the last job asked is answered: what is still out goes with it.
-        for r in &self.asked {
-            if has(ctx.reviews, r) && !has(&ask, r) {
-                ask.push(Arc::clone(r));
-            }
-        }
-        self.asked = ask.clone();
-        let read = move |repo: &nyx_git::Repo| -> Result<Answer, nyx_git::Error> {
-            let check = |r: Arc<Review>| {
-                let checked = source::check(repo, &r.comparison, &r.snapshot, None, &r.items);
-                (r, checked)
-            };
-            Ok(ask.into_iter().map(check).collect())
-        };
-        ctx.run(Job::on_repo(DIFF, CHECK, read).coalesced());
-    }
-
-    /// The files may have changed: what is in view is read again, the rest
-    /// when it comes into view.
-    fn again(&mut self, page: &Page, ctx: &Ctx) {
-        self.asked.clear();
-        for r in self.reads.values_mut() {
-            r.fresh = false;
-        }
-        self.look(page, ctx);
-    }
-
-    /// Mark the lines of the finding opened in its diff, as last read.
+    /// Mark the lines of the location shown in their diff, as last read.
     fn mark(&mut self, ctx: &Ctx) {
         let Some((review, i)) = find(&self.open.id, ctx) else {
             return;
         };
-        let Some(Resolution::Resolved(Place::Diff(place))) = self.primary(review, i).cloned() else {
+        let Some(k) = self.showing(&review.items[i]) else {
+            return;
+        };
+        let Some(Resolution::Resolved(Place::Diff(place))) = self.place(review, i, k).cloned() else {
             return;
         };
         let Some(diff) = self.reads.get(&review.id).and_then(|r| r.diff.clone()) else {
             return;
         };
-        let item = &review.items[i];
-        let target = item.finding.primary().and_then(|k| review.target(item, k));
+        let target = review.target(&review.items[i], k);
         let room = self.split(review, i, ctx).diff;
         let reveal = self.open.target != target;
         self.open.target = target;
         self.open.pane.show_marked(diff, place, reveal, (ctx.width, room, ctx.mono));
+        if let Some(down) = self.open.down.take() {
+            self.open.pane.put_down(down, (ctx.width, room, ctx.mono));
+        }
+    }
+
+    /// Ask before the review of row `row`, or of the page shown, goes; the
+    /// newest one when neither says which.
+    fn ask_dismiss(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Reply {
+        let review = match page {
+            Page::Detail(id) => find(id, ctx).map(|(r, _)| r),
+            Page::List => row.and_then(|row| self.review_of(row, ctx)).or(ctx.reviews.first()),
+        };
+        review.map_or(Reply::Handled, |r| self.dismiss(r))
+    }
+
+    fn dismiss(&mut self, review: &Review) -> Reply {
+        self.dismissing = Some(review.id.clone());
+        let n = review.items.len();
+        let lost = match n {
+            0 => "It has no findings.".to_string(),
+            1 => "Its finding goes with it, and the lines kept of it.".to_string(),
+            n => format!("Its {n} findings go with it, and the lines kept of them."),
+        };
+        let title = vec![Span::plain("Dismiss "), Span::plain(&format!("“{}”", review.title)), Span::plain("?")];
+        let text = vec![Span::plain(&lost), Span::plain(" No file and nothing on GitHub changes.")];
+        Reply::Confirm(Dialog::new(DISMISS, title, text, "Dismiss", Confirm::CmdBackspace))
     }
 }
 
@@ -176,17 +171,18 @@ impl Screen for Findings {
     }
 
     fn open(&mut self, page: &Page, row: usize, ctx: &Ctx) -> Option<Page> {
-        let (review, i) = rows::finding(ctx.reviews, row).filter(|_| *page == Page::List)?;
-        let id = id_of(review, &review.items[i]);
-        let page = Page::Detail(id.clone());
-        self.open = Open { id, ..Open::default() };
-        // What is known shows at once; it is read again meanwhile.
-        self.mark(ctx);
-        self.again(&page, ctx);
-        Some(page)
+        let (review, i) = self.finding(row, ctx).filter(|_| *page == Page::List)?;
+        Some(self.show(review, i, ctx))
     }
 
-    fn key(&mut self, page: &Page, _row: Option<usize>, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
+    fn enter(&mut self, page: &Page, _row: Option<usize>, ctx: &Ctx) -> Reply {
+        match page {
+            Page::Detail(id) => self.edit(id, ctx),
+            Page::List => Reply::Ignored,
+        }
+    }
+
+    fn key(&mut self, page: &Page, row: Option<usize>, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
         if ctx.repo.root.is_none() {
             return match key {
                 Key::Enter if m.cmd && !m.shift && !m.alt && !m.ctrl && ctx.repo.dir.is_some() => Reply::Command(Command::InitRepo),
@@ -196,15 +192,27 @@ impl Screen for Findings {
         if m.cmd {
             return Reply::Ignored;
         }
-        let letter = |c: &str| key.is(c) && !m.ctrl && !m.alt;
-        match page {
-            _ if letter("r") => {
+        let letter = match key {
+            Key::Char(c) if !m.ctrl && !m.alt => c.as_str(),
+            _ => "",
+        };
+        match (page, letter) {
+            (_, "r") => {
+                self.forget_ends();
                 self.again(page, ctx);
                 return Reply::Command(Command::Retry);
             }
-            Page::Detail(id) if letter("e") => self.turn(id, ctx),
-            Page::Detail(id) => self.page_key(id, key, m, ctx),
-            Page::List => {}
+            (_, "x") => return self.ask_dismiss(page, row, ctx),
+            (_, "n") => return self.next(page, row, 1, ctx),
+            (_, "p") => return self.next(page, row, -1, ctx),
+            (Page::Detail(id), "]") => self.next_place(id, 1, ctx),
+            (Page::Detail(id), "[") => self.next_place(id, -1, ctx),
+            (Page::Detail(_), "d") => self.turn_split(),
+            (Page::Detail(id), "o") => return self.edit(id, ctx),
+            (Page::Detail(id), "u") => return self.take_offer(id, ctx),
+            (Page::Detail(id), "e") => self.turn(id, ctx),
+            (Page::Detail(id), _) => self.page_key(id, key, m, ctx),
+            (Page::List, _) => {}
         }
         Reply::Handled
     }
@@ -215,36 +223,38 @@ impl Screen for Findings {
         }
         match (page, index) {
             (Page::List, ACT_SHOW) => return ctx.selected.and_then(|row| self.open(page, row, ctx)).map_or(Reply::Handled, Reply::Push),
+            (_, BANNER) => {
+                self.forget_ends();
+                self.again(page, ctx);
+            }
             (Page::Detail(_), ACT_BACK) => return Reply::Command(Command::Back),
             (Page::Detail(id), ACT_WORDS) => self.turn(id, ctx),
-            (_, BANNER) => self.again(page, ctx),
+            (Page::Detail(_), ACT_SPLIT) => self.turn_split(),
+            (Page::Detail(id), ACT_EDIT) => return self.edit(id, ctx),
+            (Page::Detail(id), ACT_USE) => return self.take_offer(id, ctx),
+            (Page::Detail(id), k @ ACT_PLACE..) => self.go_to_place(id, usize::from(k - ACT_PLACE), ctx),
             _ => return Reply::Ignored,
         }
         Reply::Handled
     }
 
+    /// The button of a review's title.
+    fn item(&mut self, _page: &Page, code: u32, ctx: &Ctx) -> Reply {
+        match ctx.reviews.iter().find(|r| rows::code(&r.id) == code) {
+            Some(review) => self.dismiss(review),
+            None => Reply::Ignored,
+        }
+    }
+
+    fn confirmed(&mut self, tag: &str, _check: bool, _radio: usize, _text: &str, _ctx: &Ctx) -> Reply {
+        match self.dismissing.take().filter(|_| tag == DISMISS) {
+            Some(review) => Reply::Command(Command::Review(Ask::Dismiss(review))),
+            None => Reply::Handled,
+        }
+    }
+
     fn done(&mut self, done: Done, ctx: &Ctx) -> Reply {
-        if done.tag != CHECK {
-            return Reply::Handled;
-        }
-        let asked = std::mem::take(&mut self.asked);
-        let answer = match done.take::<Answer>() {
-            Ok(answer) => answer,
-            Err(e) => asked.into_iter().map(|r| (r, Err(e.to_string()))).collect(),
-        };
-        let opened = find(&self.open.id, ctx).map(|(r, _)| &r.id);
-        for (of, checked) in answer {
-            // One diff is kept, of the finding opened last: it can be long.
-            let (places, diff) = match checked {
-                Ok(c) => (Ok(c.places), (opened == Some(&of.id)).then(|| Arc::new(c.diff))),
-                Err(e) => (Err(e), None),
-            };
-            self.reads.insert(of.id.clone(), Read { of, places, diff, fresh: true });
-        }
-        for (id, r) in &mut self.reads {
-            r.diff.take_if(|_| opened != Some(id));
-        }
-        self.reads.retain(|id, _| ctx.reviews.iter().any(|r| r.id == *id));
+        self.take_answer(done, ctx);
         self.mark(ctx);
         Reply::Handled
     }
@@ -257,24 +267,44 @@ impl Screen for Findings {
         self.again(page, ctx);
     }
 
-    fn moved(&mut self, page: &Page, _row: Option<usize>, ctx: &Ctx) {
+    fn back(&mut self, page: &Page, ctx: &Ctx) {
+        self.again(page, ctx);
+    }
+
+    fn due(&mut self, now: Instant, ctx: &Ctx) -> (bool, Option<Instant>) {
+        self.pull_due(now, ctx)
+    }
+
+    fn moved(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) {
+        if *page == Page::List {
+            self.choose(row, ctx);
+        }
+        // One dismissed leaves nothing of it here.
+        if !self.open.id.is_empty() && find(&self.open.id, ctx).is_none() {
+            self.open = Open::default();
+        }
+        self.reads.retain(|id, _| ctx.reviews.iter().any(|r| r.id == *id));
         self.look(page, ctx);
     }
 
+    fn refiltered(&mut self, ctx: &Ctx) -> Option<usize> {
+        self.chosen_row(ctx)
+    }
+
     fn forget(&mut self) {
-        *self = Findings::default();
+        *self = Findings { split: self.split, ..Findings::default() };
     }
 
     fn first_row(&self, page: &Page, ctx: &Ctx) -> Option<usize> {
-        (*page == Page::List).then(|| rows::first(ctx.reviews)).flatten()
+        (*page == Page::List).then(|| self.first(ctx)).flatten()
     }
 
     fn row_id(&self, page: &Page, row: usize, ctx: &Ctx) -> Option<String> {
-        (*page == Page::List).then(|| rows::id(ctx.reviews, row)).flatten()
+        (*page == Page::List).then(|| self.id(row, ctx)).flatten()
     }
 
     fn row_of(&self, page: &Page, id: &str, ctx: &Ctx) -> Option<usize> {
-        (*page == Page::List).then(|| rows::row(ctx.reviews, id)).flatten()
+        (*page == Page::List).then(|| self.row(id, ctx)).flatten()
     }
 
     fn scroll(&mut self, page: &Page, points: f32, ctx: &Ctx) -> bool {
@@ -284,8 +314,60 @@ impl Screen for Findings {
         true
     }
 
+    /// Both sides of a diff want the whole window.
+    fn full(&self, page: &Page) -> bool {
+        self.split && *page != Page::List
+    }
+
+    fn seen(&self, page: &Page, ctx: &Ctx) -> Option<Seen> {
+        (*page != Page::List).then(|| Seen { at: self.open.at, words: self.open.words, top: self.open.top, down: self.open.pane.down(ctx.width, ctx.mono) })
+    }
+
+    fn see(&mut self, page: &Page, seen: &Seen, ctx: &Ctx) {
+        let Page::Detail(id) = page else {
+            return;
+        };
+        let Some((review, i)) = find(id, ctx) else {
+            return;
+        };
+        self.show(review, i, ctx);
+        self.open = Open { at: seen.at, words: seen.words, top: seen.top, down: seen.down, target: None, ..std::mem::take(&mut self.open) };
+        self.mark(ctx);
+    }
+
+    fn lost(&self, at: &At, ctx: &Ctx) -> bool {
+        self.is_lost(at, ctx)
+    }
+
     fn shortcuts(&self) -> Vec<(Vec<String>, String)> {
-        let k = |key: &str, what: &str| (vec![key.to_string()], what.to_string());
-        vec![k("↩", "Show the finding, its lines marked in the diff"), k("e", "Its whole text, or the diff again"), k("r", "Read the diff again")]
+        let k = |keys: &[&str], what: &str| (keys.iter().map(|k| k.to_string()).collect(), what.to_string());
+        vec![
+            k(&["↩"], "Show the finding, its lines marked in the diff"),
+            k(&["n", "p"], "Next / previous finding, also over a finding"),
+            k(&["/"], "Filter: words, agent:name file:src/ cat:perf sev:high"),
+            k(&["/"], "…and is:open is:here is:stale is:unavailable"),
+            k(&["x"], "Dismiss the review"),
+            k(&["r"], "Read the diff again"),
+        ]
+    }
+
+    fn more_shortcuts(&self) -> Vec<(String, super::screen::Shortcuts)> {
+        let k = |keys: &[&str], what: &str| (keys.iter().map(|k| k.to_string()).collect(), what.to_string());
+        let rows = vec![
+            k(&["]", "["], "Next / previous place it is about"),
+            k(&["o"], "Open the place in the editor  (or ↩)"),
+            k(&["⌘["], "Back here from the editor"),
+            k(&["d"], "Unified / split"),
+            k(&["e"], "Its whole text, or the diff again"),
+            k(&["u"], "Use the lines offered for those that moved"),
+        ];
+        vec![(PAGE_KEYS.into(), rows)]
+    }
+
+    fn sheet_first(&self, page: &Page) -> Option<String> {
+        (*page != Page::List).then(|| PAGE_KEYS.into())
     }
 }
+
+/// The title of the page's keys in the shortcuts sheet.
+const PAGE_KEYS: &str = "A finding";

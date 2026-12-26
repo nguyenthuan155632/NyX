@@ -1346,6 +1346,7 @@ mod tests {
             wheel: None,
             reviews: &[],
             here: true,
+            in_editor: &[],
         }
     }
 
