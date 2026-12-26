@@ -297,7 +297,7 @@ fn full(goes: Goes) -> PilotView {
 }
 
 fn review(text: &str, refused: Option<(&'static str, bool)>, top: usize) -> Option<Panel> {
-    Some(Panel::Review { text: text.into(), kind: AgentKind::Claude, to: "Claude · api".into(), refused, goes: false, top })
+    Some(Panel::Review { text: text.into(), kind: AgentKind::Claude, to: "Claude · api".into(), refused, part: false, goes: false, top })
 }
 
 #[test]
@@ -388,6 +388,13 @@ fn the_pilot_review_shows_all_that_goes_and_to_whom() {
     let l = built(1200.0, &v, Hit::None);
     assert!(texts(&l.over)[0].contains("Not inserted: Claude · api has ended") && texts(&l.over)[1].contains("Copy it"));
     assert!(rect_of(&l, COPY).is_some());
+    // And that the agent has a part of it all the same, in full.
+    let Some(Panel::Review { text, kind, to, goes, top, .. }) = review(&text, None, 0) else { unreachable!() };
+    let panel = Some(Panel::Review { text, kind, to, refused: Some(("is not reading what is typed", true)), part: true, goes, top });
+    let l = built(1200.0, &PilotView { panel, ..full(to_claude()) }, Hit::None);
+    let shown = texts(&l.over);
+    assert!(shown[0].ends_with("is not reading what is typed"), "{shown:?}");
+    assert!(shown[1].contains("the part that is in the prompt already") && shown[1].ends_with("try again"), "{shown:?}");
 }
 
 #[test]

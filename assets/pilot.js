@@ -302,7 +302,7 @@ globalThis.__nyxPilot = (page) => {
 
   // A page can have an element stand for something else from one moment to the
   // next, as a list that has rows for what shows of it alone. What was picked is
-  // known by what it is, what it says and is called, by its picture, and by what
+  // known by what it is, what it says and is called, by its pictures, and by what
   // tells its row from others. All of that is as the page has it and not as it
   // shows: what the pointer brings out in it does not make it another one. It is
   // told nobody, so it has what is drawn as dots too.
@@ -323,31 +323,42 @@ globalThis.__nyxPilot = (page) => {
     walk(el);
     return tidy(out.slice(0, MOST_KNOWN));
   };
-  // A picture is known by its address too, as the page has it: which size of it the
-  // browser took is no matter. So is what has nothing but pictures in it. Where
-  // there are words those tell it, and a picture may come late or change as the
-  // pointer is over it.
+  // What has nothing but pictures in it is known by those too: by which elements
+  // they are. The address of one says nothing by itself, as it can be another one
+  // while the pointer is over it, or once the picture is in view. But a link that
+  // leads elsewhere, with another picture, is another one. Where there are words
+  // those tell it.
   const picturesIn = (el) => {
-    let [out, left] = ['', MOST_NODES];
+    let left = MOST_NODES;
+    const all = [];
     const only = (node) => {
       if (nodeType(node) === 3) return node.data.trim() === '';
       if (!isElement(node) || SILENT.has(tag(node)) || left-- <= 0) return true;
-      if (['img', 'source'].includes(tag(node)) && out.length <= MOST_KNOWN) {
-        for (const address of [attr(node, 'src') ?? '', attr(node, 'srcset') ?? '']) out += `${address.length} ${address.slice(0, MOST_KNOWN)}\n`;
-      }
+      if (tag(node) === 'img') all.push(node);
       return childrenOf(node).every(only);
     };
-    const up = parentOf(el);
-    return only(up && tag(up) === 'picture' ? up : el) ? out : '';
+    return only(el) ? all : [];
   };
+  const isIn = (el, node) => {
+    while (node && node !== el) node = parentOf(node);
+    return Boolean(node);
+  };
+  const addressesOf = (all) => all.map((img) => `${attr(img, 'src') ?? ''} ${attr(img, 'srcset') ?? ''}`.slice(0, MOST_KNOWN)).join('\n');
+  const picturedBy = (el) => {
+    const all = picturesIn(el);
+    return { all, from: addressesOf(all), to: attr(el, 'href') };
+  };
+  // One of several can go, as what is there until another is loaded.
+  const isPictured = (el, { all, from, to }) => all.length === 0
+    || (all.some((img) => isIn(el, img)) && (attr(el, 'href') === to || addressesOf(all) === from));
   // A link by its address alone: `kindOf` also goes by what NyX read before.
   const markOf = (el) => (tag(el) === 'a' ? `${roleOf(el)} ${attr(el, 'href') !== null}` : roleNow(el));
-  const knownBy = (el) => ({ mark: markOf(el), name: nameBy(el, (by) => lettersIn(by)), said: lettersIn(el), pictures: picturesIn(el), row: tellingOf(el) });
+  const knownBy = (el) => ({ mark: markOf(el), name: nameBy(el, (by) => lettersIn(by)), said: lettersIn(el), pictures: picturedBy(el), row: tellingOf(el) });
   const isStill = ({ el, was, inner }) => {
     if (!was) return true;
     inner.length = 0;
     return markOf(el) === was.mark && lettersIn(el, inner) === was.said && nameBy(el, (by) => lettersIn(by)) === was.name
-      && picturesIn(el) === was.pictures && inRow(el, was.row);
+      && isPictured(el, was.pictures) && inRow(el, was.row);
   };
 
   // --- Where it is ------------------------------------------------------

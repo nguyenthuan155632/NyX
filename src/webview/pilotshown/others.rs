@@ -37,6 +37,7 @@ fn page(r: &Request, _port: u16) -> (String, String) {
             <img class="at pic" id=wide src="/one.png" srcset="/one.png 1x, /two.png 2x" style="left:160px;top:280px">
             <picture><source id=kind srcset="/one.webp" type="image/webp"><img class="at pic" id=framed alt=Shoe src="/one.png" style="left:280px;top:280px"></picture>
             <a class=at id=thumb href="/one" style="left:400px;top:280px"><img class=pic id=inner src="/one.png"></a>
+            <a class=at id=double href="/one" style="left:520px;top:280px;width:80px;height:40px"><img class="at pic" id=soft src="/one.png" style="left:0;top:0"><img class="at pic" id=sharp src="/two.png" style="left:0;top:0"></a>
             <div class=at id=shoe style="left:40px;top:340px;width:300px;height:80px;background:#dde"><img class=pic id=worn src="/one.png"> A shoe</div>"#
         }
         _ => return ("404 Not Found".into(), String::new()),
@@ -92,11 +93,17 @@ pub fn renamed(rig: &mut dyn Picks) {
         ("#icon", "icon.title = 'With a hint', icon.disabled = true", "icon.setAttribute('aria-label', 'Delete')"),
         ("#tile", "tile.title = 'With a hint', tile.dataset.on = 'yes'", "tile.setAttribute('role', 'tab')"),
         ("#other", "other.append(''), other.normalize()", "other.replaceChildren('Another')"),
-        // A picture is another one with another address, and not as it loads.
-        ("#photo", "photo.title = 'With a hint', photo.style.opacity = 0.8", "photo.src = '/two.png'"),
-        ("#wide", "wide.sizes = '80px', wide.loading = 'lazy'", "wide.srcset = '/three.png 1x, /four.png 2x'"),
-        ("#framed", "framed.title = 'With a hint'", "kind.srcset = '/two.webp'"),
-        ("#thumb", "inner.className = 'pic on'", "inner.src = '/two.png'"),
+        // A picture is the same one with another address, as under the pointer or
+        // once it is in view, and another one in another element.
+        ("#photo", "photo.title = 'With a hint', photo.style.opacity = 0.8, photo.src = '/two.png'", "photo.replaceWith(photo.cloneNode())"),
+        ("#photo", "photo.removeAttribute('src')", "photo.alt = 'Boot'"),
+        ("#wide", "wide.sizes = '80px', wide.loading = 'lazy', wide.srcset = '/three.png 1x, /four.png 2x'", "wide.replaceWith(wide.cloneNode())"),
+        ("#framed", "framed.title = 'With a hint', kind.srcset = '/two.webp', framed.src = '/two.png'", "framed.replaceWith(framed.cloneNode())"),
+        ("#thumb", "inner.className = 'pic on', inner.src = '/two.png'", "inner.replaceWith(inner.cloneNode())"),
+        // What is there until the picture is loaded can go.
+        ("#double", "soft.remove()", "sharp.replaceWith(sharp.cloneNode())"),
+        // A tile that is used for another thing leads elsewhere too.
+        ("#thumb", "thumb.href = '/one#here'", "thumb.href = '/two', inner.src = '/four.png'"),
         // The words tell what this is, and its picture may come late.
         ("#shoe", "worn.src = '/two.png'", "shoe.lastChild.data = 'A boot'"),
     ] {

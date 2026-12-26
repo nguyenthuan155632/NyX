@@ -384,6 +384,27 @@ fn what_comes_back_is_kept_with_the_reason() {
     assert_eq!((d.enter(LATER), d.sent.len()), (Next::Given, 3));
 }
 
+/// What the agent has read of one that came back is said for as long as it is
+/// shown, and not of an agent whose prompt is gone.
+#[test]
+fn a_part_that_is_in_the_prompt_already_is_said() {
+    let mut d = Draft::new(&[dest(1)]);
+    assert_eq!(d.enter(LATER), Next::Review);
+    let mut comes_back = |why, part| {
+        d.now += LATER;
+        let way = move || Way::new(move || Some(Err(why))).leaving(move || part);
+        assert_eq!(d.pilot.next(d.now, true, |_, _| Ok(way())), Next::Refused(why));
+        d.pilot.reviewed().unwrap().is_there_in_part()
+    };
+    assert!(!comes_back(Refused::Busy, false));
+    assert!(comes_back(Refused::Busy, true));
+    assert!(comes_back(Refused::Busy, false), "it is there from before");
+    assert!(!comes_back(Refused::Ended, true));
+    d.pilot.uncover();
+    assert_eq!(d.enter(LATER), Next::Review);
+    assert!(!d.pilot.reviewed().unwrap().is_there_in_part());
+}
+
 #[test]
 fn a_look_for_the_agents_is_one_at_a_time_and_never_older_than_what_is_known() {
     let mut pilot = Pilot::new();

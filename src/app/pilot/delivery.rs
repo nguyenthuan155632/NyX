@@ -82,7 +82,9 @@ impl App {
             }
             Button::Restore => {
                 self.end_pilot_composition(wid);
-                self.pilot(wid).map(Pilot::restore);
+                if let Some((pilot, on)) = self.windows.get_mut(&wid).and_then(|w| w.pointing(&self.panes)) {
+                    restore_in(pilot, on);
+                }
             }
         }
     }
@@ -163,7 +165,7 @@ impl App {
     pub(super) fn copy_pilot(&mut self, wid: WindowId) {
         self.settle_pilot(wid);
         if let Some((pilot, on)) = self.windows.get_mut(&wid).and_then(|w| w.pointing(&self.panes)) {
-            sources::follow_in(pilot, on, Instant::now());
+            catch_up(pilot, on, Instant::now());
         }
         let Some(text) = self.pilot(wid).map(|p| p.payload()).filter(|t| !t.is_empty()) else {
             return;
@@ -280,6 +282,7 @@ pub(super) fn panel(pilot: &Pilot) -> Option<Panel> {
         kind: to.agent.job.kind,
         to: to.label.clone(),
         refused: review.refused().map(|why| (why.says(), why.may_pass())),
+        part: review.is_there_in_part(),
         goes: review.goes(),
         top: review.top(),
     })
@@ -349,12 +352,32 @@ pub(in crate::app) fn agent_in(pane: &Pane) -> Option<Agent> {
     Some(Agent { pane: pane.id, job: crate::pilot::destination::job_in(&pane.pty)? })
 }
 
+/// Has the draft of `pilot` say what is so at `now`, before it is shown and
+/// before it goes: where its targets are, and how the findings are that it asks to
+/// repair. They can have changed when its text could not be made again, as while
+/// something was composed.
+fn catch_up(pilot: &mut Pilot, on: Surfaces, now: Instant) {
+    sources::follow_in(pilot, on, now);
+    if let Some(git) = on.git {
+        repair::bring_up(pilot, git.panel);
+    }
+}
+
+/// What the person changed is as it was picked again, or as it was made: a request
+/// to repair findings as it would be made of them now.
+pub(in crate::app) fn restore_in(pilot: &mut Pilot, on: Surfaces) {
+    pilot.restore();
+    if let Some(git) = on.git {
+        repair::bring_up(pilot, git.panel);
+    }
+}
+
 /// What Return does with the draft of `pilot`: whichever pane has the focus,
 /// the one the draft is for gets it. What it points at may have moved since
 /// it was shown: then it shows again. `told` is called, on another thread,
 /// when there is something for `went_in` to see.
 pub(in crate::app) fn next_in(pilot: &mut Pilot, on: Surfaces, now: Instant, shown: bool, told: impl FnOnce() + Send + 'static) -> Next {
-    sources::follow_in(pilot, on, now);
+    catch_up(pilot, on, now);
     pilot.next(now, shown, |to, text| deliver(on.panes.get(&to.agent.pane), to.agent, text, told))
 }
 
@@ -375,7 +398,8 @@ pub(in crate::app) fn came_apart(pilot: &mut Option<Pilot>, apart: &mut Option<P
     let draft = apart.as_mut()?;
     let did = went_in(draft, panes, now)?;
     if let (Next::Refused(why), Some(review)) = (did, draft.reviewed()) {
-        return Some(Err(format!("Not inserted: {} {}. ⇧⌘P has the draft", review.to().label, why.says())));
+        let part = if review.is_there_in_part() { ", and a part of the draft is in its prompt already" } else { "" };
+        return Some(Err(format!("Not inserted: {} {}{part}. ⇧⌘P has the draft", review.to().label, why.says())));
     }
     *pilot = apart.take();
     Some(Ok(did))
@@ -389,6 +413,8 @@ pub(in crate::app) fn came_apart(pilot: &mut Option<Pilot>, apart: &mut Option<P
 /// says that it takes no more or as an editor opens, does not go to its shell
 /// or to that. When it has a part by then, it gets the end of the paste once it
 /// takes such text again, before what is typed: else that would go on with it.
+/// What was typed there after it goes with what is taken back: a Return would
+/// send a part of it, or what was in the prompt before.
 pub(in crate::app) fn deliver(pane: Option<&Pane>, to: Agent, text: &Payload, told: impl FnOnce() + Send + 'static) -> Result<Way, Refused> {
     let pane = pane.filter(|p| p.id == to.pane && !p.ended && p.web.is_none()).ok_or(Refused::Closed)?;
     // Held until it is written: what the program asked for does not change
@@ -413,14 +439,16 @@ pub(in crate::app) fn deliver(pane: Option<&Pane>, to: Agent, text: &Payload, to
     })?;
     // Its prompt shows, for the person to send it.
     guard.term.scroll_display(Scroll::Bottom);
-    Ok(Way::new(move || {
-        Some(match sent.fate()? {
+    let whole = sent.clone();
+    let way = Way::new(move || {
+        Some(match whole.fate()? {
             Fate::Read => Ok(()),
             Fate::Left => Err(Refused::Ended),
             Fate::Declined => Err(Refused::Unmarked),
             Fate::Unread => Err(Refused::Busy),
         })
-    }))
+    });
+    Ok(way.leaving(move || sent.is_there_in_part()))
 }
 
 #[cfg(test)]

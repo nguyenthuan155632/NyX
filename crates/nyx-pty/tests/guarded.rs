@@ -490,7 +490,14 @@ fn a_reader_that_stops_in_the_middle_does_not_hold_it_up() {
     assert_eq!(shell.file("got"), long()[..1500]);
     // The next one does not wait for it either, and is not written: only the end
     // of this is there for it, and what is typed.
-    assert_eq!(shell.send(reader, "next"), Fate::Unread);
+    // What is typed after the next one goes with that.
+    let next = shell.give(reader, "next", || ());
+    pty.write(&b"\r"[..]).unwrap();
+    wait("what became of the next one", || next.fate().is_some());
+    assert_eq!(
+        (next.fate(), next.is_there_in_part()),
+        (Some(Fate::Unread), false)
+    );
     pty.write(&b"typed"[..]).unwrap();
     wait("what is typed", || pty.writer().pending() == 0);
     std::fs::write(shell.dir.join("on"), "").unwrap();
@@ -503,27 +510,141 @@ fn a_reader_that_stops_in_the_middle_does_not_hold_it_up() {
     assert_eq!(left_over(&shell), "");
 }
 
-/// What is typed at a reader that does not read is not lost with the draft.
+/// What is typed at a reader that does not read was typed after a draft that never
+/// came to be: a Return would send what is there without it. What the terminal
+/// answered by itself is no such thing, and a program may wait for it.
 #[test]
-fn what_is_typed_after_it_stays_when_it_is_taken_back() {
-    let text = "\x1b[200~one\n\x1b[201~";
-    for (count, kept) in [(0, "typed"), (4, "\x1b[201~typed")] {
-        let shell = Shell::new("typed-after");
+fn what_is_typed_after_it_goes_with_it_when_it_is_taken_back() {
+    const ANSWER: &str = "\x1b[1;1R";
+    // All of the first is in the terminal, with what is typed after it. The second
+    // waits before its line break, and what is typed behind that.
+    for (text, typed) in [
+        ("\x1b[200~one two\x1b[201~", "\r"),
+        ("\x1b[200~one\n\x1b[201~", "typed\r"),
+    ] {
+        for (count, end) in [(0, ""), (4, END)] {
+            let shell = Shell::new("typed-after");
+            let script = format!(
+                "dd bs=1 count={count} of=got 2>/dev/null; until [ -e on ]; do sleep 0.01; done; cat > kept"
+            );
+            std::fs::write(shell.dir.join("waits"), script).unwrap();
+            let reader = shell.run("sh ./waits", if count == 0 { "sleep" } else { "dd" });
+            let sent = shell.give(reader, text, || ());
+            let pty = shell.session.pty();
+            wait("the start", || pty.writer().pending() < text.len());
+            wait("its part", || shell.file("got").len() == count);
+            pty.write(typed.as_bytes().to_vec()).unwrap();
+            pty.writer().write(ANSWER.as_bytes()).unwrap();
+            wait("what became of it", || sent.fate().is_some());
+            assert_eq!(sent.fate(), Some(Fate::Unread));
+            assert_eq!(sent.is_there_in_part(), count > 0);
+            pty.write(&b"later\r"[..]).unwrap();
+            std::fs::write(shell.dir.join("on"), "").unwrap();
+            wait("what is typed later", || {
+                shell.file("kept").ends_with("later\r")
+            });
+            assert_eq!(shell.file("kept"), format!("{end}{ANSWER}later\r"));
+            assert_eq!(pty.writer().pending(), 0);
+            kill(reader);
+        }
+    }
+}
+
+/// The same while the draft is not all written: what is typed still waits behind
+/// it then, and not in the terminal.
+#[test]
+fn what_is_typed_behind_a_long_one_goes_with_it_too() {
+    // It reads no more, or says that it takes no more.
+    for declines in [false, true] {
+        let shell = Shell::new("typed-behind");
+        let says = if declines {
+            "until [ -e go ]; do sleep 0.01; done; printf '\\033[?2004l'; "
+        } else {
+            ""
+        };
         let script = format!(
-            "dd bs=1 count={count} of=got 2>/dev/null; until [ -e on ]; do sleep 0.01; done; cat > kept"
+            "dd bs=1 count=1500 of=got 2>/dev/null; {says}until [ -e on ]; do sleep 0.01; done; {BACK}"
         );
         std::fs::write(shell.dir.join("waits"), script).unwrap();
-        let reader = shell.run("sh ./waits", if count == 0 { "sleep" } else { "dd" });
-        let sent = shell.give(reader, text, || ());
+        let reader = shell.run("sh ./waits", "dd");
+        let sent = shell.give(reader, &long(), || ());
         let pty = shell.session.pty();
-        // All that is there to be read is, so what is typed goes after it.
-        wait("the start", || pty.writer().pending() < text.len());
-        pty.write(&b"typed"[..]).unwrap();
+        wait("its part", || shell.file("got").len() == 1500);
+        pty.write(&b"typed\r"[..]).unwrap();
+        std::fs::write(shell.dir.join("go"), "").unwrap();
         wait("what became of it", || sent.fate().is_some());
-        assert_eq!(sent.fate(), Some(Fate::Unread));
+        let why = if declines {
+            Fate::Declined
+        } else {
+            Fate::Unread
+        };
+        assert_eq!((sent.fate(), sent.is_there_in_part()), (Some(why), true));
         std::fs::write(shell.dir.join("on"), "").unwrap();
-        wait("what is typed", || shell.file("kept") == kept);
+        wait("the end", || !shell.file("kept").is_empty());
+        pty.write(&b"later\r"[..]).unwrap();
+        wait("what is typed later", || {
+            shell.file("kept").ends_with("later\r")
+        });
+        assert_eq!(shell.file("kept"), format!("{END}later\r"));
         assert_eq!(pty.writer().pending(), 0);
+        kill(reader);
+    }
+}
+
+/// To tell who reads takes a while. What is read meanwhile counts: it is not taken
+/// back, and the reader is not said to have nothing of it.
+#[test]
+fn what_is_read_while_it_is_asked_who_reads_counts() {
+    let text = "\x1b[200~one two\x1b[201~";
+    // How much is read then, whether it is still wanted after that, what becomes of
+    // it and what the reader has of it once it reads on.
+    for (count, wanted, fate, kept) in [
+        (text.len(), true, Fate::Read, String::new()),
+        (9, true, Fate::Unread, END.to_string()),
+        (9, false, Fate::Declined, END.to_string()),
+    ] {
+        let shell = Shell::new("meanwhile");
+        // It prints all the time, so it is asked again and again.
+        let script = format!(
+            "while :; do printf .; sleep 0.01; done & until [ -e now ]; do sleep 0.01; done; \
+             dd bs=1 count={count} of=got 2>/dev/null; until [ -e on ]; do sleep 0.01; done; cat > kept"
+        );
+        std::fs::write(shell.dir.join("waits"), script).unwrap();
+        let reader = shell.run("sh ./waits", "sleep");
+        let (dir, begun) = (shell.dir.clone(), Instant::now());
+        let mut asked = false;
+        let takes = move |_: &[u8]| {
+            // Shortly before it is given up, and until after that.
+            if asked || begun.elapsed() < Duration::from_millis(1500) {
+                return true;
+            }
+            asked = true;
+            std::fs::write(dir.join("now"), "").unwrap();
+            let got = || std::fs::read(dir.join("got")).map_or(0, |got| got.len());
+            wait("what it reads meanwhile", || got() == count);
+            wait("the end of its time", || {
+                begun.elapsed() > Duration::from_millis(2500)
+            });
+            wanted
+        };
+        let sent = {
+            let _held = shell.session.term.lock();
+            shell
+                .session
+                .pty()
+                .write_to(reader, text.as_bytes(), END.as_bytes(), takes, || ())
+                .unwrap()
+        };
+        wait("what became of it", || sent.fate().is_some());
+        assert_eq!(sent.fate(), Some(fate), "{count} {wanted}");
+        assert_eq!(sent.is_there_in_part(), fate != Fate::Read);
+        assert_eq!(shell.file("got"), text[..count]);
+        std::fs::write(shell.dir.join("on"), "").unwrap();
+        shell.session.pty().write(&b"later"[..]).unwrap();
+        wait("what is typed later", || {
+            shell.file("kept").ends_with("later")
+        });
+        assert_eq!(shell.file("kept"), format!("{kept}later"));
         kill(reader);
     }
 }

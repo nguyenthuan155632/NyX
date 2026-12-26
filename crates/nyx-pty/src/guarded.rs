@@ -16,6 +16,10 @@
 //! A reader that reads nothing for a while gets no more either, and what it left
 //! is taken back: whoever wrote it is not kept waiting.
 //!
+//! What a person typed after it, before that was known, goes with it. It was typed
+//! for a prompt that has all of this in it: a Return would send a part of it, or
+//! what was there before.
+//!
 //! A reader that got only a part may wait for the end of it, as of a pasted
 //! text, and take all that is typed later for more of that. So once it has the
 //! terminal again, and takes such input again, it gets the end, before anything
@@ -64,24 +68,30 @@ pub enum Fate {
 
 /// Tells what became of it, once that is known.
 #[derive(Clone, Debug)]
-pub struct Sent(Arc<OnceLock<Fate>>);
+pub struct Sent(Arc<OnceLock<(Fate, bool)>>);
 
 impl Sent {
     pub fn fate(&self) -> Option<Fate> {
-        self.0.get().copied()
+        self.0.get().map(|&(fate, _)| fate)
+    }
+
+    /// Whether that process, which still runs, has read some of it all the same,
+    /// though it is not known to have it all.
+    pub fn is_there_in_part(&self) -> bool {
+        self.0.get().is_some_and(|&(_, part)| part)
     }
 }
 
 /// Says what became of it, once. Dropped before that is known, the terminal is
 /// closed.
 struct Teller {
-    fate: Arc<OnceLock<Fate>>,
+    fate: Arc<OnceLock<(Fate, bool)>>,
     told: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Teller {
-    fn tell(&mut self, fate: Fate) {
-        if self.fate.set(fate).is_ok()
+    fn tell(&mut self, fate: Fate, part: bool) {
+        if self.fate.set((fate, part)).is_ok()
             && let Some(told) = self.told.take()
         {
             told();
@@ -91,7 +101,7 @@ impl Teller {
 
 impl Drop for Teller {
     fn drop(&mut self) {
-        self.tell(Fate::Left);
+        self.tell(Fate::Left, false);
     }
 }
 
@@ -162,7 +172,7 @@ impl Guard {
 
     /// It gets nothing, for this reason.
     pub fn refuse(mut self, fate: Fate) {
-        self.teller.tell(fate);
+        self.teller.tell(fate, false);
     }
 
     /// The end of the reader, or that it became another program.
@@ -198,8 +208,10 @@ pub(crate) struct Flight {
     bytes: Cow<'static, [u8]>,
     guard: Guard,
     written: usize,
-    /// The other input that was written after it, before it was read.
-    after: Vec<u8>,
+    /// How much other input was written after it, before it was read, and what
+    /// of that nobody typed.
+    after: usize,
+    answers: Vec<u8>,
     /// What waited in the terminal at the last look, with what was written since,
     /// and how many looks ago that changed.
     waits: usize,
@@ -223,7 +235,8 @@ impl Flight {
             bytes,
             guard,
             written: 0,
-            after: Vec::new(),
+            after: 0,
+            answers: Vec::new(),
             waits: 0,
             looks: 0,
             moved: Instant::now(),
@@ -260,8 +273,11 @@ impl Flight {
         self.written == self.bytes.len()
     }
 
-    pub fn other_input(&mut self, bytes: &[u8]) {
-        self.after.extend_from_slice(bytes);
+    pub fn other_input(&mut self, bytes: &[u8], typed: bool) {
+        if !typed {
+            self.answers.extend_from_slice(bytes);
+        }
+        self.after += bytes.len();
         self.waits += bytes.len();
     }
 
@@ -287,6 +303,10 @@ impl Flight {
                 (self.waits, self.looks) = (unread, 0);
             }
             if let Some(fate) = self.fate(shared, fd, unread) {
+                // To tell that takes a while. One that read meanwhile does read.
+                if fate == Fate::Unread && sys::unread(fd) < unread {
+                    continue;
+                }
                 self.end(shared, fd, can_write, fate);
                 return None;
             }
@@ -332,7 +352,7 @@ impl Flight {
             // A program that takes text as it comes has the terminal hand it
             // over so. It gives that up before it ends or runs another.
             Some(Fate::Declined)
-        } else if self.is_written() && unread <= self.after.len() {
+        } else if self.is_written() && unread <= self.after {
             Some(Fate::Read)
         } else if !self.ends && self.moved.elapsed() >= PATIENCE {
             Some(Fate::Unread)
@@ -341,43 +361,59 @@ impl Flight {
         }
     }
 
+    fn end(&mut self, shared: &Shared, fd: i32, can_write: &mut bool, fate: Fate) {
+        let Reader { pid, started, .. } = self.guard.reader;
+        let stays = procinfo::runs(pid, started);
+        self.finish(shared, fd, can_write, fate, stays);
+    }
+
     /// It is over. What waits in the terminal goes with it, when some of that
-    /// is of this. What was typed after it comes again if the same program is to
-    /// read it.
-    pub fn end(&mut self, shared: &Shared, fd: i32, can_write: &mut bool, fate: Fate) {
+    /// is of this, and so does what was typed after it. What the terminal answered
+    /// meanwhile comes again if the same program is to read it. `stays`: that
+    /// program still runs.
+    fn finish(&mut self, shared: &Shared, fd: i32, can_write: &mut bool, fate: Fate, stays: bool) {
+        let mut part = false;
         if fate != Fate::Read {
-            // Before anything else: another program may be about to read.
+            // Before anything else: another program may be about to read. It may
+            // have read since the last look, but who did is known only of one that
+            // still has the terminal.
+            if fate != Fate::Left && !sys::hands_over_lines(fd) {
+                self.waits = self.waits.min(sys::unread(fd));
+            }
             if self.written > 0 {
                 sys::discard_unread(fd);
                 // The system does not say that there is room now.
                 *can_write = true;
             }
             // What it did not read is the last of what was written.
-            let got = (self.written + self.after.len())
+            let got = (self.written + self.after)
                 .saturating_sub(self.waits)
                 .min(self.written);
-            let part = if self.ends {
+            part = stays && got > 0;
+            let waits_for_end = if self.ends {
                 got == 0
             } else {
                 got > 0 && got < self.bytes.len()
             };
-            let Reader { pid, started, .. } = self.guard.reader;
-            self.open = part && !self.guard.end.is_empty() && procinfo::runs(pid, started);
+            self.open = stays && waits_for_end && !self.guard.end.is_empty();
             shared.input_went(self.bytes.len() - self.written);
+            // Who typed after an end knew what became of the rest.
+            if !self.ends {
+                shared.drop_typed();
+            }
             if fate == Fate::Unread {
-                shared.put_back(std::mem::take(&mut self.after));
+                shared.put_back(std::mem::take(&mut self.answers));
             }
         }
         // As long as it waits for the end, it is to be that program.
         if !self.open {
             let _ = shared.kq.apply(&[self.guard.watch(libc::EV_DELETE)]);
         }
-        self.guard.teller.tell(fate);
+        self.guard.teller.tell(fate, part);
     }
 
     /// The reader ended or became another program: nobody waits for the rest.
     pub fn left(&mut self, shared: &Shared, fd: i32, can_write: &mut bool) {
-        self.end(shared, fd, can_write, Fate::Left);
-        self.open = false;
+        self.finish(shared, fd, can_write, Fate::Left, false);
     }
 }

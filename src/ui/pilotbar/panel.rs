@@ -36,6 +36,8 @@ pub enum Panel {
         to: String,
         /// Why it was not inserted, and whether another try can go well.
         refused: Option<(&'static str, bool)>,
+        /// Some of what was refused is in the agent's prompt already.
+        part: bool,
         /// It is on its way there.
         goes: bool,
         /// The first row shown.
@@ -60,7 +62,7 @@ pub(in crate::ui) fn over(ui: &mut Ui, st: &UiState, v: &PilotView) -> Option<(R
     match &v.panel {
         // A menu or a palette is over it, and closes first.
         Some(_) if menu::open(st).is_some() || st.palette() => None,
-        Some(Panel::Review { text, kind, to, refused, goes, top }) => review(ui, st, text, (*kind, to, *goes), *refused, *top).map(|(r, rows)| (r, Some(rows))),
+        Some(Panel::Review { text, kind, to, refused, part, goes, top }) => review(ui, st, text, (*kind, to, *goes), refused.map(|(why, again)| (why, again, *part)), *top).map(|(r, rows)| (r, Some(rows))),
         Some(Panel::Change { part, field, .. }) => change(ui, st, *part, field).map(|r| (r, None)),
         None => share(ui, st, v).map(|r| (r, None)),
     }
@@ -102,13 +104,16 @@ fn mono(ui: &mut Ui, (x, cy): (f32, f32), w: f32, text: &str) {
 }
 
 /// All that goes to an agent. What does not fit can be scrolled to.
-fn review(ui: &mut Ui, st: &UiState, text: &str, (kind, to, goes): (AgentKind, &str, bool), refused: Option<(&str, bool)>, top: usize) -> Option<(Rect, Rows)> {
+fn review(ui: &mut Ui, st: &UiState, text: &str, (kind, to, goes): (AgentKind, &str, bool), refused: Option<(&str, bool, bool)>, top: usize) -> Option<(Rect, Rows)> {
     let s = ui.s;
     let tint = if refused.is_some() { RED } else { agent_color(kind.program()) };
     let heads = match refused {
         None if goes => [format!("This goes into the prompt of {to}, exactly like this"), "It is on its way: the agent has not read all of it yet. ⇧⌘P closes Pilot".into()],
         None => [format!("This goes into the prompt of {to}, exactly like this"), "↩ inserts it, and you send it there. Esc goes back to the draft".into()],
-        Some((why, again)) => {
+        Some((why, _, true)) => {
+            [format!("Not inserted: {to} {why}"), "The draft is kept. Take out the part that is in the prompt already, then try again".into()]
+        }
+        Some((why, again, false)) => {
             [format!("Not inserted: {to} {why}"), format!("The draft is kept. Copy it, or {}", if again { "try again" } else { "choose another agent" })]
         }
     };

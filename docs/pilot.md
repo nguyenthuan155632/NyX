@@ -108,7 +108,7 @@ it was closed. The strip has a chip for it, **Fix**, before A and B:
 
 - it takes no place from A and B, and what you typed stays;
 - a click on it opens the text, for you to read and change. Esc or ⌘↩ closes it, and
-  `As made` brings back what the review made;
+  `As made` brings back what the review makes of the findings as they are now;
 - the × takes it out;
 - there is one at a time. Asking for other findings puts theirs in its place; asking
   for the same ones again keeps what you changed.
@@ -202,7 +202,12 @@ turns pasted text off as it leaves, or an editor opens there, or nothing is read
 seconds, at first or in the middle, NyX takes back what was not read: the shell behind it
 does not get the rest as commands. The review says why, and the draft is kept. An agent
 that has a part of it by then is told that the pasted text ends there as soon as it takes
-such text again, so what you type next is not taken for more of it.
+such text again, so what you type next is not taken for more of it. The review says that
+a part is in its prompt already: take that out there before you try again.
+
+What you typed in the agent's pane after the draft, before NyX took it back, goes with it.
+A ↩ among that would send the part that was read, or what was in the prompt before. Type
+it again once you know what became of the draft.
 
 ## How the agent points back
 

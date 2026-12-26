@@ -2,12 +2,13 @@
 //! the draft, to the bytes in the agent's terminal. The agents are stand-ins:
 //! `cat` under their names (see `delivery::tests`).
 
-use super::super::delivery::{agent_in, tests::*};
+use super::super::delivery::{agent_in, next_in, restore_in, tests::*};
 use super::*;
 use crate::gitpanel::findings::Ask;
 use crate::gitpanel::findings::tests::World;
+use crate::gitpanel::pointing::InWindow;
 use crate::gitpanel::{Key, Mods, Outcome, Panel};
-use crate::pilot::{Next, Refused};
+use crate::pilot::{Next, Part, Refused};
 
 const NONE: Mods = Mods { cmd: false, shift: false, alt: false, ctrl: false };
 
@@ -75,15 +76,67 @@ fn an_agent_that_was_replaced_gets_nothing_and_the_request_stays() {
     assert_eq!(desk.enter(&mut pilot, LATER), Next::Choose);
 }
 
+/// One finding, in a repository of its own.
+fn found(name: &str) -> (World, nyx_review::ReviewId) {
+    let mut world = World::new(name);
+    let (review, _) = world.start("Checkout");
+    world.publish(&review, ("price", 1, "Two POST requests."), at(12));
+    (world, review)
+}
+
+fn at(line: u32) -> serde_json::Value {
+    serde_json::json!([{"kind": "file", "path": "src/checkout.ts", "start": line, "end": line}])
+}
+
+/// The findings change when the text of the request cannot be made again: what is
+/// shown before it goes, and what `As made` brings back, is of them as they are.
+#[test]
+fn a_change_that_came_at_a_bad_time_is_in_what_goes() {
+    let (mut world, review) = found("ask-late");
+    let mut git = Watched::new(world.panel(1440.0));
+    let mut pilot = Pilot::new();
+    ask(&mut pilot, &mut git);
+    let now = Instant::now();
+    let agent = crate::pilot::Agent { pane: 1, job: crate::pilot::destination::Job::stand_in(crate::pilot::AgentKind::Claude, 1) };
+    pilot.agents_are(vec![crate::pilot::Dest { agent, label: "Claude".into() }], now);
+    let mut says = |git: &mut Watched, seq: u64, what: &str| {
+        let found = world.publish(&review, ("price", seq, what), at(12));
+        git.show_reviews(&world.service.reviews(), Some(&found));
+        git.run_jobs();
+    };
+    fn on<'a>(panes: &'a HashMap<u64, Pane>, git: &'a Watched) -> Surfaces<'a> {
+        Surfaces { panes, rects: &[], metrics: M, git: Some(InWindow { panel: git, size: (1440.0, 900.0), scale: 1.0 }) }
+    }
+    let panes = HashMap::new();
+    let has = |pilot: &Pilot, new: &str, old: &str| {
+        let text = pilot.payload().text().to_string();
+        text.contains(new) && !text.contains(old)
+    };
+    // A word is being composed, and nothing changes under it.
+    pilot.ime(&winit::event::Ime::Preedit("n".into(), None));
+    says(&mut git, 2, "Three of them.");
+    assert!(!bring_up(&mut pilot, &git) && has(&pilot, "Two POST", "Three of them"));
+    // Return counts that as written, as `App::pilot_next` does, and then shows all.
+    assert!(pilot.settle());
+    assert_eq!(next_in(&mut pilot, on(&panes, &git), now, true, || ()), Next::Review);
+    assert!(has(&pilot, "> Three of them.", "Two POST"));
+    assert!(pilot.reviewed().unwrap().text().text().contains("> Three of them."));
+    // The person has a text of their own when it changes again.
+    pilot.change(Part::Request);
+    pilot.insert_text("Only this: ");
+    says(&mut git, 3, "Four of them.");
+    assert!(!bring_up(&mut pilot, &git) && has(&pilot, "Only this: ", "Four of them"));
+    restore_in(&mut pilot, on(&panes, &git));
+    assert!(has(&pilot, "> Four of them.", "Three of them") && has(&pilot, "Four", "Only this"));
+    assert!(pilot.changing().unwrap().1.text.contains("> Four of them.") && !pilot.request().unwrap().changed());
+}
+
 /// The findings change while the draft is made: its request is made again, until
 /// the person changed it.
 #[test]
 fn a_request_says_how_its_findings_are_now() {
     const STALE: &str = "Stale: these lines have changed or moved since";
-    let mut world = World::new("ask-again");
-    let (review, _) = world.start("Checkout");
-    let at = |line: u32| serde_json::json!([{"kind": "file", "path": "src/checkout.ts", "start": line, "end": line}]);
-    world.publish(&review, ("price", 1, "Two POST requests."), at(12));
+    let (mut world, review) = found("ask-again");
     let file = world.work.join("src/checkout.ts");
     let was = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, was.replace("price();", "total();")).unwrap();

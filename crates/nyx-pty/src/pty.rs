@@ -176,6 +176,8 @@ struct Chunk {
     bytes: Cow<'static, [u8]>,
     /// It is for one process only.
     guard: Option<Box<Guard>>,
+    /// A person typed it, or did something else that is told as keys are.
+    typed: bool,
 }
 
 struct Input {
@@ -286,8 +288,12 @@ impl Shared {
         if exit.drained { exit.status } else { None }
     }
 
-    fn write(&self, bytes: Cow<'static, [u8]>) -> Result<(), WriteError> {
-        self.queue(Chunk { bytes, guard: None })
+    fn write(&self, bytes: Cow<'static, [u8]>, typed: bool) -> Result<(), WriteError> {
+        self.queue(Chunk {
+            bytes,
+            guard: None,
+            typed,
+        })
     }
 
     fn queue(&self, chunk: Chunk) -> Result<(), WriteError> {
@@ -319,7 +325,21 @@ impl Shared {
         input.bytes += n;
     }
 
-    /// I/O thread: `bytes` were typed after input for one process and taken back
+    /// I/O thread: what was typed after input for one process, and not written yet,
+    /// goes as that does.
+    pub(crate) fn drop_typed(&self) {
+        let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
+        if input.queue.front().is_some_and(|c| c.typed) {
+            // That much of it is not waiting any more.
+            input.bytes += std::mem::take(&mut input.offset);
+        }
+        let all = std::mem::take(&mut input.queue);
+        let (typed, rest): (VecDeque<_>, _) = all.into_iter().partition(|c| c.typed);
+        input.bytes -= typed.iter().map(|c| c.bytes.len()).sum::<usize>();
+        input.queue = rest;
+    }
+
+    /// I/O thread: `bytes` were written after input for one process and taken back
     /// with that: they are next.
     pub(crate) fn put_back(&self, bytes: Vec<u8>) {
         let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
@@ -334,20 +354,27 @@ impl Shared {
         input.queue.push_front(Chunk {
             bytes: bytes.into(),
             guard: None,
+            typed: false,
         });
         self.pending.fetch_or(INPUT, Ordering::AcqRel);
     }
 
     /// I/O thread: nothing of what waits for one process is written, as nobody
-    /// reads.
+    /// reads, and nothing that was typed after it.
     fn refuse_guarded(&self) {
         let mut refused = Vec::new();
         {
             let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
-            while let Some(i) = input.queue.iter().position(|c| c.guard.is_some()) {
-                let chunk = input.queue.remove(i).expect("it was found there");
-                input.bytes -= chunk.bytes.len();
-                refused.extend(chunk.guard);
+            let Some(first) = input.queue.iter().position(|c| c.guard.is_some()) else {
+                return;
+            };
+            for chunk in input.queue.split_off(first) {
+                if chunk.guard.is_some() || chunk.typed {
+                    input.bytes -= chunk.bytes.len();
+                    refused.extend(chunk.guard);
+                } else {
+                    input.queue.push_back(chunk);
+                }
             }
         }
         refused.into_iter().for_each(|g| g.refuse(Fate::Unread));
@@ -369,9 +396,9 @@ pub struct Writer {
 
 impl Writer {
     /// Queues `bytes` to be written to the child, after everything queued
-    /// before. Never blocks.
+    /// before. Never blocks. It is no input of a person: see [`Pty::write_to`].
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) -> Result<(), WriteError> {
-        self.shared.write(bytes.into())
+        self.shared.write(bytes.into(), false)
     }
 
     /// Bytes queued but not yet accepted by the PTY.
@@ -552,15 +579,19 @@ impl Pty {
         }
     }
 
-    /// Queues input for the child. Never blocks.
+    /// Queues input for the child, as a person typed it. Never blocks.
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) -> Result<(), WriteError> {
-        self.shared.write(bytes.into())
+        self.shared.write(bytes.into(), true)
     }
 
     /// Queues `bytes` for `reader` and nobody else: each piece is written only
     /// while that process has the terminal, and what it has not read when it
     /// ends, or when another one takes the terminal, is taken back. The next
     /// such input waits until this was read. Never blocks.
+    ///
+    /// What came by [`write`](Self::write) after it is dropped when it is taken
+    /// back, up to when that is told: whoever typed it took this for read. What a
+    /// [`Writer`] queued stays.
     ///
     /// `end` is what ends such input, for a `reader` that got a part of it and
     /// waits for more: it is written once that process has the terminal again
@@ -591,6 +622,7 @@ impl Pty {
         self.shared.queue(Chunk {
             bytes: bytes.into(),
             guard: Some(Box::new(guard)),
+            typed: false,
         })?;
         Ok(sent)
     }
@@ -1095,6 +1127,7 @@ fn write_some(shared: &Shared, fd: i32, flight: &mut Option<Flight>) -> bool {
         let Chunk {
             bytes: chunk,
             guard: None,
+            typed,
         } = chunk
         else {
             if let Some(guard) = chunk.guard {
@@ -1113,6 +1146,7 @@ fn write_some(shared: &Shared, fd: i32, flight: &mut Option<Flight>) -> bool {
                 input.queue.push_front(Chunk {
                     bytes: chunk,
                     guard: None,
+                    typed,
                 });
                 input.offset = offset;
                 return false;
@@ -1126,12 +1160,13 @@ fn write_some(shared: &Shared, fd: i32, flight: &mut Option<Flight>) -> bool {
         let n = n as usize;
         input.bytes -= n;
         if let Some(flight) = flight {
-            flight.other_input(&chunk[offset..offset + n]);
+            flight.other_input(&chunk[offset..offset + n], typed);
         }
         if offset + n < chunk.len() {
             input.queue.push_front(Chunk {
                 bytes: chunk,
                 guard: None,
+                typed,
             });
             input.offset = offset + n;
         }

@@ -92,7 +92,7 @@ The letters after <code>p_</code> are other ones each time.</li>
 <p>In a review by your agents (<kbd>g</kbd> <kbd>r</kbd> in the Git panel), <kbd>⇧</kbd><kbd>F</kbd> or <strong>Fix…</strong> puts a request to repair the finding, or the ones selected, into the draft. Pilot opens if it was closed. The strip has a chip for it, <strong>Fix</strong>, before A and B.</p>
 <ul>
 <li>It takes no place from A and B, and what you typed stays.</li>
-<li>A click on it opens the text, for you to read and change. <kbd>Esc</kbd> or <kbd>⌘</kbd><kbd>↩</kbd> closes it, and <strong>As made</strong> brings back what the review made.</li>
+<li>A click on it opens the text, for you to read and change. <kbd>Esc</kbd> or <kbd>⌘</kbd><kbd>↩</kbd> closes it, and <strong>As made</strong> brings back what the review makes of the findings as they are now.</li>
 <li>The × takes it out.</li>
 <li>There is one at a time. Asking for other findings puts theirs in its place. Asking for the same ones again keeps what you changed.</li>
 </ul>
@@ -164,7 +164,8 @@ To highlight B while explaining, run nyx pilot point p_8w3n5r0z6bjf2csy "short l
 <li>it has not read yet what was typed there before;</li>
 <li>it would take pasted lines for typed ones.</li>
 </ul>
-<p>NyX goes on looking until the agent has read all of it, which takes a moment. Nothing of the draft can be changed meanwhile. When the agent ends in the middle, turns pasted text off as it leaves, an editor opens there, or nothing is read for two seconds, at first or in the middle, NyX takes back what was not read. So the shell behind it does not get the rest as commands. The review says why, and the draft is kept. An agent that has a part of it by then is told that the pasted text ends there as soon as it takes such text again, so what you type next is not taken for more of it.</p>
+<p>NyX goes on looking until the agent has read all of it, which takes a moment. Nothing of the draft can be changed meanwhile. When the agent ends in the middle, turns pasted text off as it leaves, an editor opens there, or nothing is read for two seconds, at first or in the middle, NyX takes back what was not read. So the shell behind it does not get the rest as commands. The review says why, and the draft is kept. An agent that has a part of it by then is told that the pasted text ends there as soon as it takes such text again, so what you type next is not taken for more of it. The review says that a part is in its prompt already: take that out there before you try again.</p>
+<p>What you typed in the agent's pane after the draft, before NyX took it back, goes with it. A <kbd>↩</kbd> among that would send the part that was read, or what was in the prompt before. Type it again once you know what became of the draft.</p>
 <p>Closing Pilot meanwhile only hides the draft. It is back once it arrived, as the agent can point at what is in it. When it did not arrive NyX says why, and <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> has it again.</p>
 
 <h2>How the agent points back</h2>

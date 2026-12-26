@@ -667,7 +667,9 @@ page, or the page is loaded again, left, gone back to or shown in the other
 engine, the target is gone: another element that looks the same is never taken
 for it. It is gone too once its kind, its name or the words in it are not those
 you picked, as when a list puts another row in the same place, and also when the
-words change by themselves, such as those of a clock.
+words change by themselves, such as those of a clock. A picture is still the one
+you picked when only its address changes, as one does under the pointer or once
+it has loaded, and gone when the page puts another element in its place.
 
 Following it costs a page that rests nothing: NyX looks again when something in
 the page moves, scrolls or changes, and no oftener than the page is drawn. One

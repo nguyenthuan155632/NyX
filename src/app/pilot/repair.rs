@@ -27,9 +27,11 @@ impl App {
 /// repair: its request says how `git`, the panel of its window, has them now.
 /// Whether that is another text. One that the person changed stays.
 pub(in crate::app) fn make_again(pilot: &mut Option<Pilot>, git: &Watched) -> bool {
-    let Some(pilot) = pilot else {
-        return false;
-    };
+    pilot.as_mut().is_some_and(|pilot| bring_up(pilot, git))
+}
+
+/// The same for a draft that is there.
+pub(super) fn bring_up(pilot: &mut Pilot, git: &Watched) -> bool {
     let made = pilot.repairs().and_then(|of| git.ask_again(of));
     made.is_some_and(|(what, text)| pilot.make_again(&what, &text))
 }

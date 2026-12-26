@@ -45,6 +45,8 @@ pub struct Review {
     to: Dest,
     since: Instant,
     refused: Option<Refused>,
+    /// The agent has read some of it all the same, this time or another.
+    part: bool,
     /// It is being inserted.
     way: Option<Way>,
     /// What it points at moved meanwhile: it is to be shown again before it
@@ -69,6 +71,12 @@ impl Review {
         self.refused
     }
 
+    /// Whether some of what was refused is in the agent's prompt already: another
+    /// try comes after that. The prompt of one that has ended is gone.
+    pub fn is_there_in_part(&self) -> bool {
+        self.part && self.refused.is_some_and(Refused::may_pass)
+    }
+
     pub fn goes(&self) -> bool {
         self.way.is_some()
     }
@@ -80,11 +88,20 @@ impl Review {
 
 /// A draft on its way into a prompt: tells what became of it, `None` while
 /// that is not known.
-pub struct Way(Box<dyn Fn() -> Option<Result<(), Refused>>>);
+pub struct Way {
+    came: Box<dyn Fn() -> Option<Result<(), Refused>>>,
+    /// Whether the agent has some of one that came back.
+    part: Box<dyn Fn() -> bool>,
+}
 
 impl Way {
     pub fn new(came: impl Fn() -> Option<Result<(), Refused>> + 'static) -> Self {
-        Self(Box::new(came))
+        Self { came: Box::new(came), part: Box::new(|| false) }
+    }
+
+    /// `part` is asked once it came back.
+    pub fn leaving(self, part: impl Fn() -> bool + 'static) -> Self {
+        Self { part: Box::new(part), ..self }
     }
 }
 
@@ -232,8 +249,8 @@ impl Pilot {
         let Step::Review(review) = &mut self.step else {
             return None;
         };
-        let came = review.way.as_ref().and_then(|way| way.0())?;
-        review.way = None;
+        let came = review.way.as_ref().and_then(|way| (way.came)())?;
+        review.part |= review.way.take().is_some_and(|way| (way.part)());
         if let Err(first) = came {
             let why = why(&review.to, first);
             review.refused = Some(why);
@@ -274,7 +291,7 @@ impl Pilot {
         // New ones each time it is shown: what was shown before is not sent.
         let refs = Slot::ALL.map(|slot| self.target(slot).map(|_| Ref::fresh()));
         let text = self.composed(&refs);
-        self.step = Step::Review(Review { text, refs, to, since: now, refused: None, way: None, moved: false, top: 0, px: 0.0 });
+        self.step = Step::Review(Review { text, refs, to, since: now, refused: None, part: false, way: None, moved: false, top: 0, px: 0.0 });
         Next::Review
     }
 

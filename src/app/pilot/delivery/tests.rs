@@ -585,6 +585,33 @@ fn an_agent_with_a_part_of_it_gets_the_end_once_it_is_back() {
     assert_eq!(desk.told(0, "b"), format!("{}{}", input::PASTE_END, pasted(&text)));
 }
 
+/// It reads a part and no more for a while, and the person presses Return in its
+/// prompt meanwhile: that is not for the part it has. It is said that there is one.
+#[test]
+fn a_return_that_was_typed_after_a_draft_goes_with_what_is_taken_back() {
+    let mut desk = Desk::new("submits", 1);
+    let agent = "dd bs=1 count=300 of=a 2>/dev/null; until [ -e go ]; do sleep 0.01; done; cat > b";
+    std::fs::write(desk.dir.join("agent"), agent).unwrap();
+    desk.run(0, &format!("stty raw -echo; printf '{MARKED}'; (exec -a claude /bin/bash ./agent)"));
+    wait(|| agent_in(desk.pane(0)).is_some() && desk.pane(0).mode().contains(TermMode::BRACKETED_PASTE));
+    let mut pilot = long(&mut desk);
+    let text = reviewed(&pilot);
+    assert_eq!(desk.goes(&mut pilot, LATER), Next::Goes);
+    wait(|| std::fs::read(desk.dir.join("a")).is_ok_and(|a| a.len() == 300));
+    desk.pane(0).write(&b"\r"[..]);
+    assert_eq!(desk.went(&mut pilot), Next::Refused(Refused::Busy));
+    keeps(&pilot, &text, Refused::Busy);
+    assert!(matches!(panel(&pilot), Some(Panel::Review { part: true, .. })));
+    // The next try gets nowhere either, and the part is there still.
+    assert_eq!(desk.goes(&mut pilot, LATER), Next::Goes);
+    let (mut open, mut closed) = (None, Some(pilot));
+    let says = "Not inserted: Claude · p0 is not reading what is typed, and a part of the draft is in its prompt already. ⇧⌘P has the draft";
+    assert_eq!(apart(&desk, &mut open, &mut closed), Err(says.into()));
+    std::fs::write(desk.dir.join("go"), "").unwrap();
+    assert_eq!(desk.told(0, "b"), input::PASTE_END);
+    desk.end(0);
+}
+
 #[test]
 fn an_agent_that_prints_all_the_time_gets_it() {
     let mut desk = Desk::new("prints", 1);
