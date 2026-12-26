@@ -13,6 +13,8 @@
 //! terminal's number in its place.
 
 mod admission;
+mod blot;
+mod clock;
 mod command;
 mod ending;
 mod engines;
@@ -29,11 +31,12 @@ mod tests;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
 use crate::browsing::Engine;
 
 pub use admission::{Gate, Pauser};
+use clock::Clock;
 pub use command::{Command, Order, parse, wants_json};
 pub use engines::Able;
 pub use handle::Token;
@@ -108,6 +111,7 @@ pub struct Swarm {
     closed: VecDeque<RunId>,
     /// Counts what may have changed something (see `changes`).
     changes: u64,
+    clock: Clock,
 }
 
 #[derive(Debug)]
@@ -154,6 +158,10 @@ struct Session {
     state: State,
     /// When its helper first asked for its page.
     asked: Option<Instant>,
+    /// When it got its slot and when it ended, in ms since 1970. Its `State` has
+    /// the same without the time that the Mac slept.
+    started_at: Option<u64>,
+    ended_at: Option<u64>,
     /// The web pane of its page, from its first `open`.
     page: Option<u64>,
     record: Record,
@@ -238,7 +246,7 @@ impl Swarm {
         let id = RunId(self.last_run);
         let told = RunHandle { number: id.0, token: token.clone() }.told();
         let known = handle::known_as(id.0)?;
-        let began_at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64);
+        let began_at = self.clock.now();
         let run = Run { parent, name: name.into(), plan, token, began: now, began_at, known, open: true, late: false, paused: None, tasks: Vec::new(), made: 0, arrivals: 0, kept: Kept::default() };
         self.runs.insert(id, run);
         self.changes += 1;
@@ -285,7 +293,7 @@ impl Swarm {
         r.made += 1;
         let id = SessionId(self.last_session);
         let state = State::Waiting { arrived: None, here: false };
-        let session = Session { id, token: token.clone(), number: r.made, setup, scenario, state, asked: None, page: None, record: Record::default() };
+        let session = Session { id, token: token.clone(), number: r.made, setup, scenario, state, asked: None, started_at: None, ended_at: None, page: None, record: Record::default() };
         let at = r.tasks.iter().position(|t| t.name == name).unwrap_or_else(|| {
             r.tasks.push(Task { name: name.into(), attempts: Vec::new() });
             r.tasks.len() - 1

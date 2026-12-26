@@ -65,6 +65,9 @@ struct Row {
     data: Map<String, Value>,
     started_ms: Option<u64>,
     ended_ms: Option<u64>,
+    /// Not in the results of an older NyX.
+    started_at_ms: Option<u64>,
+    ended_at_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -196,6 +199,8 @@ fn attempt(row: &Row) -> Result<Attempt, String> {
         cut: row.interrupted.as_ref().map(|cut| Cut { command: fits(&one_line(&cut.command), MAX_TITLE), sent: cut.sent.clone() }),
         started: row.started_ms,
         ended: row.ended_ms,
+        started_at: row.started_at_ms,
+        ended_at: row.ended_at_ms,
     }
     .fitted();
     attempt.check()?;
@@ -395,6 +400,18 @@ pub(crate) mod tests {
         assert_eq!((results.attempts.len(), results.going), (3, 1));
         let none = with(|v| v.as_array_mut().unwrap().iter_mut().for_each(|a| a["ended_ms"] = Value::Null));
         assert_eq!(none.unwrap_err(), "none of its 4 attempts is over yet");
+    }
+
+    /// The times on the clock of the day say which came first; the results of an
+    /// older NyX have none, and are read as they were.
+    #[test]
+    fn what_came_first_is_told_by_the_clock_of_the_day_where_results_have_it() {
+        let order = |change: fn(&mut Value)| with(change).unwrap().attempts.iter().map(|a| a.task.clone()).collect::<Vec<_>>();
+        // The Mac slept for an hour before the first of them had its page.
+        let slept: fn(&mut Value) = |v| (v[0]["started_at_ms"], v[0]["ended_at_ms"]) = (1_798_297_201_000_u64.into(), 1_798_297_209_000_u64.into());
+        assert_eq!(order(slept), ["layout", "checkout", "search", "login"]);
+        let old: fn(&mut Value) = |v| v.as_array_mut().unwrap().iter_mut().for_each(|a| ["started_at_ms", "ended_at_ms"].iter().for_each(|new| drop(a.as_object_mut().unwrap().remove(*new).unwrap())));
+        assert_eq!(order(old), ["login", "layout", "checkout", "search"]);
     }
 
     #[test]

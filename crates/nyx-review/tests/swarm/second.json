@@ -54,7 +54,9 @@
     "commands": 6,
     "asked_ms": 900,
     "started_ms": 1000,
-    "ended_ms": 9000
+    "ended_ms": 9000,
+    "started_at_ms": 1798293601000,
+    "ended_at_ms": 1798293609000
   },
   {
     "version": 1,
@@ -114,7 +116,9 @@
     "commands": 6,
     "asked_ms": 910,
     "started_ms": 1010,
-    "ended_ms": 12000
+    "ended_ms": 12000,
+    "started_at_ms": 1798293601010,
+    "ended_at_ms": 1798293612000
   },
   {
     "version": 1,
@@ -185,7 +189,9 @@
     "commands": 6,
     "asked_ms": 920,
     "started_ms": 1020,
-    "ended_ms": 14000
+    "ended_ms": 14000,
+    "started_at_ms": 1798293601020,
+    "ended_at_ms": 1798293614000
   },
   {
     "version": 1,
@@ -248,7 +254,9 @@
     "commands": 6,
     "asked_ms": 600000,
     "started_ms": 600100,
-    "ended_ms": 612000
+    "ended_ms": 612000,
+    "started_at_ms": 1798294200100,
+    "ended_at_ms": 1798294212000
   },
   {
     "version": 1,
@@ -292,6 +300,8 @@
     "commands": 1,
     "asked_ms": 930,
     "started_ms": 1030,
-    "ended_ms": 6030
+    "ended_ms": 6030,
+    "started_at_ms": 1798293601030,
+    "ended_at_ms": 1798293606030
   }
 ]

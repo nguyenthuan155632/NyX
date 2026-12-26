@@ -18,7 +18,7 @@ const OTHER: u64 = 4;
 const WEBKIT: Setup = Setup { engine: Engine::WebKit, storage: Storage::Isolated, viewport: None };
 const CHROME: Setup = Setup { engine: Engine::Chrome, ..WEBKIT };
 
-/// A swarm with a clock that stands still until it is moved.
+/// A swarm with clocks that stand still until they are moved.
 struct Bench {
     swarm: Swarm,
     now: Instant,
@@ -39,7 +39,9 @@ impl std::ops::DerefMut for Bench {
 
 impl Bench {
     fn new() -> Bench {
-        Bench { swarm: Swarm::default(), now: Instant::now() }
+        let mut swarm = Swarm::default();
+        swarm.clock.set = Some(1_798_000_000_000);
+        Bench { swarm, now: Instant::now() }
     }
 
     fn starts(&mut self, plan: Plan) -> (RunId, String) {
@@ -79,6 +81,13 @@ impl Bench {
 
     fn passes_time(&mut self, seconds: u64) {
         self.now += Duration::from_secs(seconds);
+        self.sleeps(seconds);
+    }
+
+    /// The Mac does, and only the clock of the day goes on.
+    fn sleeps(&mut self, seconds: u64) {
+        let clock = &mut self.swarm.clock.set;
+        *clock = clock.map(|ms| ms + 1000 * seconds);
     }
 }
 

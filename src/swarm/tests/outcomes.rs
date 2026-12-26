@@ -322,6 +322,22 @@ fn what_could_not_be_read_or_came_too_late_counts_as_far_as_it_is_known() {
     assert_eq!(swarm.finishes(session, None).0, Outcome::Incomplete);
 }
 
+/// Nothing is ever reported by such an ID, so nothing would settle it.
+#[test]
+fn a_report_by_an_id_with_a_secret_in_it_leaves_no_question_open() {
+    let (mut swarm, _, session) = task(&["order"]);
+    swarm.takes_it(session, found("order", "1", "1"));
+    let said = swarm.takes_it(session, says("order-hunter2", "an order", "order 7", None));
+    assert!(said.starts_with("error  the ID has a secret of the task in it"), "{said}");
+    assert_eq!(swarm.outcome(session, None).unwrap().0, Outcome::Passed);
+    // Also when something else was wrong with it.
+    swarm.not_done(session, &["report", "assert", "order-hunter2", "--expected", "1", "--now"].map(String::from), "it was not taken");
+    assert_eq!(swarm.outcome(session, None).unwrap().0, Outcome::Passed);
+    // One that says that it failed is a failure whatever it is called.
+    swarm.takes_it(session, says("order-hunter2", "an order", "none", Some(false)));
+    assert_eq!(swarm.finishes(session, None).0, Outcome::Failed);
+}
+
 /// What a client reads of one reply is bounded too: more would come cut off.
 #[test]
 fn the_results_of_a_run_that_kept_all_it_can_still_fit_in_a_reply() {

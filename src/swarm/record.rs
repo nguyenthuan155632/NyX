@@ -1,13 +1,11 @@
 //! What an attempt at a task reported, and what that makes of it. Nothing that
 //! is not there is ever taken for good.
 
-use std::cmp::Reverse;
 use std::path::PathBuf;
 
-use super::handle;
 use super::scenario::{self, MOST_ASSERTS, Scenario};
+use super::{blot, handle};
 use crate::browsing::Cut;
-use crate::webflow::{encoded, encoded_whole};
 
 /// Most steps, assertions and pieces of evidence of an attempt.
 const MOST_STEPS: usize = 100;
@@ -189,29 +187,35 @@ impl Kept {
     }
 }
 
+/// `text` without what is no text.
+fn plain(text: &str) -> String {
+    text.trim().chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
+}
+
 /// `text` without what is not to be in a result: the secrets of `scenario`, also as
-/// an address has them, the secret of a handle, and what is no text.
+/// an address, JSON or a page has them, the secret of a handle, and what is no text.
 pub fn clean(text: &str, scenario: &Scenario) -> String {
-    let text: String = text.trim().chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
     // Handles first: a secret can be a word of one, and it would be none then.
-    let mut text = handle::hide(&text, HIDDEN);
-    let long = scenario.secrets().map(str::trim).filter(|s| s.chars().count() >= TELLING);
-    let mut secrets: Vec<String> = long.flat_map(|s| [encoded(s).replace("%20", "+"), encoded(s), encoded_whole(s), handle::hide(s, HIDDEN)]).collect();
-    // One can begin with another, and what is left of it would stay.
-    secrets.sort_by_key(|s| Reverse(s.len()));
-    for secret in &secrets {
-        text = text.replace(secret.as_str(), HIDDEN);
-    }
-    text
+    let text = handle::hide(&plain(text), HIDDEN);
+    blot::out(&text, telling(scenario).map(|s| handle::hide(s, HIDDEN)), false, HIDDEN)
+}
+
+/// The secrets of `scenario` that are no part of any word.
+fn telling(scenario: &Scenario) -> impl Iterator<Item = &str> {
+    scenario.secrets().map(str::trim).filter(|s| s.chars().count() >= TELLING)
+}
+
+/// `name` without the secrets of `scenario`, in small or capital letters. A secret of
+/// letters alone is a word like any other in a name: `admin-login` gives nothing away.
+fn without_secrets(name: &str, scenario: &Scenario) -> String {
+    let secrets = telling(scenario).filter(|s| !s.chars().all(char::is_alphabetic));
+    blot::out(name, secrets.map(String::from), true, HIDDEN)
 }
 
 /// Whether `name` has a secret of `scenario` in it, or one of a handle. Names are told
-/// as they are, as they say what is what. A secret of letters alone is a word like any
-/// other there: `admin-login` gives nothing away.
+/// as they are, as they say what is what.
 pub fn tells(name: &str, scenario: &Scenario) -> bool {
-    let name = name.to_lowercase();
-    let mut secrets = scenario.secrets().map(|s| s.trim().to_lowercase()).filter(|s| s.chars().count() >= TELLING && !s.chars().all(char::is_alphabetic));
-    handle::hide(&name, HIDDEN) != name || secrets.any(|s| name.contains(&s))
+    handle::is_in(&name.to_lowercase()) || without_secrets(name, scenario) != name
 }
 
 /// Why an attempt ended, no longer than that takes.
@@ -327,6 +331,8 @@ impl Record {
                     _ => less,
                 });
             }
+            // No report is taken by that ID, so none would settle it.
+            None if matches!(&of, Of::Named(id) if tells(id, scenario)) => {}
             None => {
                 let of = if self.unsure.len() < MOST_ASSERTS { of.bounded() } else { Of::Unknown };
                 if !self.unsure.contains(&of) {
@@ -348,9 +354,10 @@ impl Record {
     }
 
     /// What the server says that it serves. That it says something else later is
-    /// kept too: then what was found is of neither.
+    /// kept too: then what was found is of neither. It is a name, and told as the one
+    /// that was to be tested, which is compared with it. That one has no secret in it.
     pub fn build(&mut self, build: &str, scenario: &Scenario, kept: &mut Kept) -> Result<Took, String> {
-        let build = clean(build, scenario);
+        let build = if tells(build, scenario) { clean(&without_secrets(build, scenario), scenario) } else { plain(build) };
         if build.is_empty() {
             return Err("the build is empty".into());
         }

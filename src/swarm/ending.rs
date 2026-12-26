@@ -22,6 +22,7 @@ impl Swarm {
     }
 
     pub(super) fn set_over(&mut self, session: SessionId, outcome: Outcome, why: Option<String>, cut: Option<Cut>, now: Instant) -> bool {
+        let ended_at = self.clock.now();
         let Some((session, kept)) = self.with_kept(session) else { return false };
         let from = match session.state {
             State::Over(_) => return false,
@@ -38,6 +39,7 @@ impl Swarm {
         let cut = cut.map(|cut| Cut { command: keep(&cut.command), what: keep(&cut.what), sent: cut.sent });
         session.record.cut = cut;
         session.state = State::Over(End { outcome, why, from, at: now });
+        session.ended_at = Some(ended_at);
         true
     }
 

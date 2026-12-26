@@ -8,6 +8,31 @@ fn words(given: &[(&str, &str)]) -> Vec<(String, String)> {
     given.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
 }
 
+/// How long something took is told without the time that the Mac slept, and when it was
+/// with it.
+#[test]
+fn an_attempt_has_the_time_of_the_day_also_when_the_mac_slept() {
+    let mut swarm = Bench::new();
+    let (run, _) = swarm.starts(Plan::default());
+    let ((slept, _), (never, _)) = (swarm.adds(run, "slept"), swarm.adds(run, "never"));
+    swarm.passes_time(1);
+    swarm.sleeps(3600);
+    swarm.asks(slept);
+    let going = both(&swarm.results(run, swarm.now)).1;
+    assert!(going[0]["started_at_ms"].is_u64() && going[0]["ended_at_ms"].is_null() && going[1]["started_at_ms"].is_null());
+    swarm.passes_time(2);
+    swarm.sleeps(60);
+    swarm.ends(slept, Outcome::Failed);
+    // Somebody sets the clock back: nothing is over before it began.
+    swarm.clock.set = Some(5);
+    swarm.ends(never, Outcome::Cancelled);
+    let (_, json) = both(&swarm.results(run, swarm.now));
+    let began = json[0]["run_began_ms"].as_u64().unwrap();
+    let since = |row: usize| ["started_at_ms", "ended_at_ms"].map(|key| json[row][key].as_u64().map(|at| at - began));
+    assert_eq!((since(0), since(1)), ([Some(3_601_000), Some(3_663_000)], [None, Some(3_663_000)]));
+    assert_eq!((json[0]["started_ms"].as_u64(), json[0]["ended_ms"].as_u64(), json[0]["elapsed_ms"].as_u64()), (Some(1000), Some(3000), Some(2000)));
+}
+
 /// The example of the plan for this, down to its values.
 #[test]
 fn a_result_has_what_the_plan_asks_for() {
@@ -274,6 +299,70 @@ fn what_a_task_was_given_is_told_without_the_secrets_in_it() {
     assert_eq!((json[0]["assertions"][0]["says"].as_str(), json[0]["data"]["url"].as_str()), (Some("••• no longer works"), Some("http://a.test/?k=•••")));
 }
 
+/// Browsers and servers do not agree which letters an address writes otherwise.
+#[test]
+fn no_form_of_a_secret_is_told() {
+    for (secret, forms) in [
+        ("P@ssw0rd!", &["P%40ssw0rd!", "P%40ssw0rd%21"][..]),
+        ("P@ss~123", &["P%40ss~123", "P%40ss%7E123"]),
+        ("P@ss*123", &["P%40ss*123", "P%40ss%2A123"]),
+        ("my pass!", &["my%20pass!", "my+pass!"]),
+        ("a/b+c9", &["a%2fb%2bc9", "a/b%2Bc9"]),
+        ("a\"b&c9", &["a\\\"b\\u0026c9", "a&quot;b&amp;c9"]),
+    ] {
+        let mut swarm = Bench::new();
+        let (run, _) = swarm.starts(Plan::default());
+        let session = swarm.make(run, "login", (WEBKIT, Scenario { data: words(&[("password", secret)]), ..Scenario::default() }), Ok(())).unwrap().0.session;
+        swarm.asks(session);
+        swarm.page_opened(session, 9);
+        for form in forms {
+            let url = format!("http://a.test/in?user=ada&password={form}#top");
+            let hidden = "http://a.test/in?user=ada&password=•••#top";
+            let (_, status) = swarm.sees(run, |_| Some(Look { url: url.clone(), driver: "agent", ..Look::default() }));
+            assert_eq!(status["sessions"][0]["url"].as_str(), Some(hidden), "{form}");
+            swarm.takes(session, &Report::Text(format!("{form}: GET {url}")), None).unwrap();
+            let (_, json) = both(&swarm.results(run, swarm.now));
+            assert_eq!(json[0]["evidence"][0]["text"].as_str(), Some(format!("•••: GET {hidden}").as_str()), "{form}");
+        }
+        assert_eq!(both(&swarm.results(run, swarm.now)).1[0]["evidence"].as_array().unwrap().len(), 1, "without it they are all the same");
+    }
+}
+
+/// The build that is asked for and the one that is served are compared, so what is
+/// told of one is told of the other.
+#[test]
+fn both_builds_are_told_by_one_rule() {
+    let commit = "a5a5a5a5a5a5a5a5a5a5a507a5a5a5a5a5a5a5a5";
+    // A word that is a secret too, and what looks like a handle in the middle of a word.
+    for build in ["demo-2".to_string(), format!("docs_site-{commit}")] {
+        let mut swarm = Bench::new();
+        let (run, _) = swarm.starts(Plan { suite: Some("shop".into()), build: Some(build.clone()), ..Plan::default() });
+        let scenario = Scenario { data: words(&[("password", "demo"), ("token", "Sample1234")]), asserts: words(&[("in", "")]), ..Scenario::default() };
+        let session = swarm.make(run, "login", (WEBKIT, scenario), Ok(())).unwrap().0.session;
+        swarm.asks(session);
+        swarm.takes(session, &Report::Build(format!(" {build}")), None).unwrap();
+        swarm.takes(session, &Report::Assert { id: "in".into(), expected: "demo is in".into(), actual: "demo is in".into(), holds: None }, None).unwrap();
+        let (outcome, why) = swarm.outcome(session, None).unwrap();
+        let now = swarm.now;
+        swarm.end(session, outcome, why, None, now);
+        let results = swarm.results(run, now);
+        let (_, json) = both(&results);
+        assert_eq!((json[0]["build"].as_str(), json[0]["served"].as_str(), json[0]["outcome"].as_str()), (Some(build.as_str()), Some(build.as_str()), Some("passed")));
+        assert_eq!(json[0]["actual"].as_str(), Some("••• is in"), "a text is no name");
+        let read = nyx_review::swarm::Results::parse(results.print(true).as_bytes()).unwrap();
+        assert_eq!(read.attempts[0].elsewhere(), None, "it proves what it shows");
+    }
+    // What no build may be called when it is asked for is not told when it is served.
+    let mut swarm = Bench::new();
+    let (run, handle) = swarm.starts(Plan::default());
+    let scenario = Scenario { data: words(&[("password", "demo"), ("token", "Sample1234")]), ..Scenario::default() };
+    let session = swarm.make(run, "login", (WEBKIT, scenario), Ok(())).unwrap().0.session;
+    for build in ["demo of SAMPLE1234", &format!("shop {handle}"), "shop-%53ample1234"] {
+        swarm.takes(session, &Report::Build(build.into()), None).unwrap();
+    }
+    assert_eq!(both(&swarm.results(run, swarm.now)).1[0]["served"].as_str(), Some("••• of •••, then shop run_1-•••, then shop-•••"));
+}
+
 /// A name is what the next attempt, a review and the person know something by, so it
 /// is told as it is.
 #[test]
@@ -289,9 +378,10 @@ fn no_name_has_a_secret_in_it() {
         ("a", Scenario { after: vec!["sample1234".into()], ..none() }, "--after"),
         ("a", Scenario { asserts: words(&[("in", ""), ("sample1234-out", "")]), ..none() }, "the ID of an assertion"),
         ("a", Scenario { build: Some("of Sample1234".into()), ..none() }, "--build"),
+        ("a", Scenario { build: Some("of%20sample%3123%34".into()), ..none() }, "--build"),
     ] {
         let said = make(&mut swarm, run, name, scenario).unwrap_err();
-        assert!(said.starts_with(&format!("{what} has a secret of the task in it")) && !said.contains("1234"), "{said}");
+        assert!(said.starts_with(&format!("{what} has a secret of the task in it")) && !said.contains("23"), "{said}");
     }
     let (other, _) = swarm.starts(Plan { suite: Some("sample1234".into()), ..Plan::default() });
     assert!(make(&mut swarm, other, "a", none()).unwrap_err().starts_with("--suite has"));

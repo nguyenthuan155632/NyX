@@ -321,7 +321,9 @@ fn seconds(ms: u64) -> String {
     format!("{:.1} s", ms as f64 / 1000.0)
 }
 
-/// When `a` had its page, on one clock for all runs.
+/// When `a` had its page, without the time that the Mac slept: how long it took,
+/// and how far it is from others of its run. Which of two runs came first
+/// [`Attempt::order`] says.
 fn span(a: &Attempt) -> Option<(u64, u64)> {
     let (from, to) = a.started.zip(a.ended)?;
     Some((a.began.saturating_add(from), a.began.saturating_add(to)))
@@ -529,6 +531,7 @@ mod tests {
         store.prove(ME, &id, "checkout.single-order", "shop-2").unwrap();
         let mut last = store.get(&id).unwrap().tried().into_iter().find(|a| a.task == "checkout").unwrap().clone();
         (last.attempt, last.started, last.ended) = (3, Some(700_000), Some(710_000));
+        (last.started_at, last.ended_at) = (Some(last.began + 700_000), Some(last.began + 710_000));
         assert_eq!(store.attempt(ME, &id, last).unwrap().1, []);
         let told = |store: &Store| Report::new(store.get(&id).unwrap(), None).text();
         assert!(told(&store).contains("\nscenario\tcheckout\tfailed") && told(&store).contains("\nfinding\tcheckout.single-order\tverified"), "{}", told(&store));

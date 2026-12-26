@@ -132,11 +132,22 @@ pub fn valid_name(name: &str) -> bool {
 /// can still be read, and used by nobody. A handle is one also with other letters
 /// right before or after it.
 pub fn hide(text: &str, mark: &str) -> String {
+    hide_those(text, mark, |_| true)
+}
+
+/// Whether `name`, such as the one of a build, has a handle in it. One does not
+/// begin in the middle of a word there: `docs_site-` and a commit is none.
+pub fn is_in(name: &str) -> bool {
+    hide_those(name, "", |before| !before.ends_with(|c: char| c.is_ascii_alphanumeric())) != name
+}
+
+/// See `hide`. `begins`: whether a handle can begin after that.
+fn hide_those(text: &str, mark: &str, begins: impl Fn(&str) -> bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut told = 0;
     for (at, _) in text.match_indices('-') {
         let end = at + 1 + 2 * BYTES;
-        if text.get(at + 1..end).is_some_and(|secret| Token::parse(secret).is_some()) && ends_with_a_name(&text[..at]) {
+        if text.get(at + 1..end).is_some_and(|secret| Token::parse(secret).is_some()) && ends_with_a_name(&text[..at], &begins) {
             out.extend([&text[told..=at], mark]);
             told = end;
         }
@@ -145,11 +156,11 @@ pub fn hide(text: &str, mark: &str) -> String {
 }
 
 /// Whether the end of `text` is what a handle has before its secret.
-fn ends_with_a_name(text: &str) -> bool {
+fn ends_with_a_name(text: &str, begins: impl Fn(&str) -> bool) -> bool {
     let number = text.trim_end_matches(|c: char| c.is_ascii_digit());
-    let run = number.len() < text.len() && number.ends_with("run_");
-    let mut starts = text.rmatch_indices("s_").map(|(at, start)| at + start.len()).take_while(|name| text.len() - name <= MAX_NAME);
-    run || starts.any(|name| valid_name(&text[name..]))
+    let run = number.len() < text.len() && number.strip_suffix("run_").is_some_and(&begins);
+    let mut starts = text.rmatch_indices("s_").map(|(at, start)| (at, at + start.len())).take_while(|(_, name)| text.len() - name <= MAX_NAME);
+    run || starts.any(|(at, name)| begins(&text[..at]) && valid_name(&text[name..]))
 }
 
 #[cfg(test)]
@@ -179,6 +190,17 @@ mod tests {
         // The name of a task can look like a secret itself.
         let odd = SessionHandle { name: "a-a5a5a5a5a5a5a5a5a5a5a507".into(), token: token(9) }.told();
         assert!(!hide(&odd, "•••").contains("a509"), "{}", hide(&odd, "•••"));
+    }
+
+    #[test]
+    fn a_name_has_a_handle_only_where_a_word_begins() {
+        let commit = "a5a5a5a5a5a5a5a5a5a5a507a5a5a5a5a5a5a5a5";
+        for name in [format!("docs_site-{commit}"), format!("prerun_7-{commit}"), format!("shop-{commit}"), "s_login".into()] {
+            assert!(!is_in(&name), "{name}");
+        }
+        for name in [format!("s_site-{commit}"), format!("run_7-{commit}"), format!("of s_site-{commit}"), format!("docs-s_site-{commit}"), format!("docs_s_site-{commit}"), format!("日本run_7-{commit}")] {
+            assert!(is_in(&name), "{name}");
+        }
     }
 
     fn token(last: u8) -> Token {

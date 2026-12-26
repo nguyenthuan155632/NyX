@@ -95,10 +95,14 @@ fn attempt_json(id: RunId, run: &Run, task: &Task, attempt: usize, session: &Ses
         "after": scenario.after,
         "data": data,
         "commands": record.commands,
-        // From the start of the run, to tell what went on at one time.
+        // From the start of the run, to tell what went on at one time. The Mac slept
+        // for none of it.
         "asked_ms": session.asked.map(|at| ms(run.began, at)),
         "started_ms": from.map(|at| ms(run.began, at)),
         "ended_ms": if let State::Over(end) = state { Some(ms(run.began, end.at)) } else { None },
+        // On the clock of the day, to tell what came first, also of two runs.
+        "started_at_ms": session.started_at,
+        "ended_at_ms": session.ended_at,
     })
 }
 

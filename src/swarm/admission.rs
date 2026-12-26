@@ -202,8 +202,10 @@ impl Swarm {
     }
 
     fn begins(&mut self, session: SessionId, now: Instant) {
+        let at = self.clock.now();
         if let Some(session) = self.session_mut(session) {
             session.state = State::Running(now);
+            session.started_at = Some(at);
         }
     }
 

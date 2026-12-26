@@ -153,10 +153,18 @@ pub struct Attempt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut: Option<Cut>,
     /// When it had its page and when it ended, in ms from the start of the run.
+    /// The time that the Mac slept is not in it, so this says how long something
+    /// took, and not what came first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<u64>,
+    /// The same on the clock of the day, in ms since 1970; `None` in what an
+    /// older NyX wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<u64>,
 }
 
 impl Attempt {
@@ -214,17 +222,27 @@ impl Attempt {
         }
     }
 
+    /// When it had its page and when it ended, in ms since 1970. What an older
+    /// NyX wrote has only how long after the start of the run that was, which is
+    /// too early once the Mac has slept.
+    fn times(&self) -> (Option<u64>, Option<u64>) {
+        let since = |ms: Option<u64>| ms.map(|ms| self.began.saturating_add(ms));
+        (self.started_at.or(since(self.started)), self.ended_at.or(since(self.ended)))
+    }
+
     /// Which came first: the one that had its page first, or ended when it
     /// never had one, on one clock for all runs. A run can go on after a later
     /// one began, so when they began says nothing. What is left the number
     /// says.
     pub fn order(&self) -> (u64, &str, u32) {
-        (self.began.saturating_add(self.started.or(self.ended).unwrap_or(0)), &self.run, self.attempt)
+        let (started, ended) = self.times();
+        (started.or(ended).unwrap_or(self.began), &self.run, self.attempt)
     }
 
     /// When it was over, in ms since 1970, as far as it says.
     pub(crate) fn over(&self) -> u64 {
-        self.began.saturating_add(self.ended.or(self.started).unwrap_or(0))
+        let (started, ended) = self.times();
+        ended.or(started).unwrap_or(self.began)
     }
 
     /// How many bytes it takes.
@@ -282,7 +300,7 @@ impl Attempt {
                 return Err("whether that was sent is yes, no or unsure".into());
             }
         }
-        if self.started.zip(self.ended).is_some_and(|(from, to)| to < from) {
+        if [(self.started, self.ended), (self.started_at, self.ended_at)].into_iter().any(|(from, to)| from.zip(to).is_some_and(|(from, to)| to < from)) {
             return Err("the attempt ended before it started".into());
         }
         let size = self.size();
@@ -340,7 +358,15 @@ pub(crate) mod tests {
             cut: None,
             started: Some(1000 * u64::from(n)),
             ended: Some(1000 * u64::from(n) + 500),
+            started_at: None,
+            ended_at: None,
         }
+    }
+
+    /// `a` as it is when the Mac had slept for `slept` ms of its run before it.
+    pub(crate) fn after_sleep(slept: u64, a: Attempt) -> Attempt {
+        let at = |ms: Option<u64>| ms.map(|ms| a.began + ms + slept);
+        Attempt { started_at: at(a.started), ended_at: at(a.ended), ..a }
     }
 
     #[test]
@@ -353,7 +379,7 @@ pub(crate) mod tests {
         json["handle"] = "s_checkout-1".into();
         assert!(serde_json::from_value::<Attempt>(json).unwrap_err().to_string().contains("unknown field `handle`"));
         type Change = fn(&mut Attempt);
-        let wrong: [(Change, &str); 8] = [
+        let wrong: [(Change, &str); 9] = [
             (|a| a.run = "a b".into(), "not what a run is known by"),
             (|a| a.task = "a.b".into(), "task is up to 32"),
             (|a| a.task = "-a".into(), "task is up to 32"),
@@ -362,6 +388,7 @@ pub(crate) mod tests {
             (|a| a.asserted[0].actual = "\u{1b}[2J".into(), "actual has a control character"),
             (|a| a.missing = vec!["single-order".into(); 101], "more than 100"),
             (|a| a.ended = Some(1), "ended before it started"),
+            (|a| (a.started_at, a.ended_at) = (Some(9), Some(8)), "ended before it started"),
         ];
         for (change, why) in wrong {
             let mut a = a.clone();
@@ -387,6 +414,25 @@ pub(crate) mod tests {
         sorted.sort_by_key(|a| a.order());
         assert_eq!(sorted.iter().map(|a| (a.began, a.attempt)).collect::<Vec<_>>(), [(1000, 1), (5000, 1), (1000, 2), (5000, 2), (5000, 3)]);
         assert_eq!((at(old, 1, None, None).over(), at(old, 1, Some(3), None).over(), at((old.0, u64::MAX), 1, Some(3), Some(4)).order().0), (1000, 1003, u64::MAX));
+    }
+
+    /// How long after the start of its run an attempt was says too little when
+    /// the Mac slept meanwhile. What an older NyX wrote has nothing else.
+    #[test]
+    fn the_clock_of_the_day_says_which_came_first_where_it_is_known() {
+        let at = |run, n| attempt(run, "checkout", n, "shop-1", Outcome::Failed, &[("a", false)]);
+        let (slept, later) = (after_sleep(3_600_000, at(("run_1.ab", 0), 2)), at(("run_2.cd", 3_000_000), 1));
+        assert_eq!((slept.order().0, slept.over(), later.order().0, later.over()), (3_602_000, 3_602_500, 3_001_000, 3_001_500));
+        assert!(slept.order() > later.order());
+        // One that never had a page, and one that is as it was written before.
+        assert_eq!(Attempt { started: None, started_at: None, ..slept.clone() }.order().0, 3_602_500);
+        let mut json = serde_json::to_value(&slept).unwrap();
+        for new in ["started_at", "ended_at"] {
+            assert!(json.as_object_mut().unwrap().remove(new).is_some(), "{new}");
+        }
+        let old: Attempt = serde_json::from_value(json).unwrap();
+        assert_eq!((old.order().0, old.over()), (2000, 2500));
+        assert!(!serde_json::to_string(&old).unwrap().contains("_at"), "an older NyX reads it");
     }
 
     #[test]

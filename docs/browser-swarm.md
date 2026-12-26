@@ -236,11 +236,13 @@ answer is an error. A script that does not look at it still gets no pass: with `
 task has `failed`, and `not_taken` in the results says which report it was, and why. When
 the report did not say whether the assertion holds, the task is `incomplete` until the same
 one is reported again: by its ID, or with the same two texts where the first had no ID that
-is one.
+is one. A report that did not say it and whose ID has a [secret](#results) of the task in it
+leaves nothing behind, since none is ever taken by that ID.
 
 `report build` says which build the server says it serves, as a page or an address of it
 has it. The `--build` of a run or a retry is only what was meant to be tested; a server that
-was not started again still serves the one before.
+was not started again still serves the one before. The two are compared, so give the build
+the name that the server says.
 
 `report finish` ends the task, and NyX says as what:
 
@@ -268,7 +270,8 @@ takes no place of the others. **Keep page** in the [list](#the-list-of-workers) 
 `nyx web swarm results RUN --json`, or `--out FILE`, gives an array with an object for
 each attempt, those before a retry too. It is there also once the run is closed, from the
 same terminal, for the 32 runs that closed last and until NyX quits. `null` is what was not
-said, and times are in milliseconds since the run started.
+said, and times are in milliseconds since the run started, where nothing else is said. The time
+that the Mac slept is not in these.
 
 | Key | What it is |
 | --- | --- |
@@ -287,16 +290,22 @@ said, and times are in milliseconds since the run started.
 | `interrupted` | The command the attempt was cut off in, see [below](#trying-again) |
 | `after`, `data` | As given to `session create` |
 | `commands`, `asked_ms`, `started_ms`, `ended_ms`, `elapsed_ms` | How many commands went to the page, when its helper first wanted it, when it had its turn and when it ended, and how long that took |
+| `started_at_ms`, `ended_at_ms` | When it had its turn and when it ended by the clock of the day, in milliseconds since 1970, so with the time that the Mac slept. These say which of two attempts came first, also of two runs |
 
 No handle is in it, nor the number of a pane. The value of `--data` whose key looks like a
-secret, such as `password`, `pass`, `access-code` or `token`, is `•••`. So it is where a report of
-the task, the text of an assertion, another value or the address of the page has it, also in
-`swarm status` and in the [list](#the-list-of-workers). Only who made the task and its helper are
-told all of it, by `session create`, `swarm retry` and `brief`. Names are told as they are: a task
-is not made when its name, one after `--after`, the ID of an assertion, or the name, suite or
-build of its run has such a value in it, unless that is letters alone, as in `admin-login`. A
-picture shows what the page showed. The pictures are in NyX's folder for its state, in
-`swarm/`, which only you can read, and are removed after a week.
+secret, such as `password`, `pass`, `access-code` or `token`, is `•••`. So it is where a report
+of the task, the text of an assertion, another value or the address of the page has it, also in
+`swarm status` and in the [list](#the-list-of-workers), whichever of its letters are written as
+an address (`%40`, `+` for a space), JSON (`\"`, `\u0040`) or HTML (`&amp;`, `&#64;`) has them.
+One of fewer than 4 characters stays there, as it could be a part of any word. Only who made the
+task and its helper are told all of it, by `session create`, `swarm retry` and `brief`. Names
+are told as they are: a task is not made when its name, one after `--after`, the ID of an
+assertion, or the name, suite or build of its run has such a value in it, in small or capital
+letters, unless that is letters alone, as in `admin-login`. What `report build` says is a name
+too, so with `password=demo` the build `demo-2` is told as it is, both as the one asked for and
+as the one served; any other secret in it is `•••`. A name may not have a handle in it either,
+but `docs_site-` and a commit is none. A picture shows what the page showed. The pictures are in
+NyX's folder for its state, in `swarm/`, which only you can read, and are removed after a week.
 
 ## Trying again
 
@@ -370,7 +379,8 @@ nyx review verify r_1 checkout.single-order --build shop-2
 `verify --build` goes by the attempts alone. The finding is verified when
 
 - the assertion that failed was reported again, with the same words for what has to be so,
-  in a later attempt of the same task,
+  in a later attempt of the same task. Later is by the clock of the day, whichever run began
+  first and however long the Mac slept; results that an older NyX wrote do not know of the sleep,
 - with the engine, the seed and the `--viewport` it failed with. When it failed with several,
   each has to pass,
 - the attempt was for that build, which is not the one it failed on, and the server did not

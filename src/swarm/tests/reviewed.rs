@@ -69,6 +69,30 @@ fn a_review_reads_what_a_run_wrote_and_gets_no_secret_with_it() {
     }
 }
 
+/// A run goes on after the Mac slept, and after a later one began: its last attempt is
+/// the last.
+#[test]
+fn a_review_has_the_attempts_in_the_order_they_ran_also_when_the_mac_slept() {
+    let mut swarm = Bench::new();
+    let plan = || Plan { suite: Some("shop-demo".into()), ..Plan::default() };
+    let tries = |swarm: &mut Bench, run| {
+        let session = swarm.adds(run, "checkout").0;
+        swarm.asks(session);
+        swarm.passes_time(5);
+        swarm.ends(session, Outcome::Failed);
+    };
+    let (old, _) = swarm.starts(plan());
+    tries(&mut swarm, old);
+    swarm.sleeps(3600);
+    let (new, _) = swarm.starts(plan());
+    tries(&mut swarm, new);
+    tries(&mut swarm, old);
+    let mut all: Vec<_> = [new, old].into_iter().flat_map(|run| Results::parse(swarm.results(run, swarm.now).print(true).as_bytes()).unwrap().attempts).collect();
+    all.sort_by(|a, b| a.order().cmp(&b.order()));
+    let ran: Vec<_> = all.iter().map(|a| (a.run.split_once('.').unwrap().0, a.attempt)).collect();
+    assert_eq!(ran, [("run_1", 1), ("run_2", 1), ("run_1", 2)]);
+}
+
 /// The files that the tests of the review read are of the form that a run has now.
 #[test]
 fn the_sample_of_the_review_has_the_fields_of_a_run() {

@@ -117,7 +117,7 @@ fn the_same_results_twice_are_one_finding_and_another_run_of_the_suite_is_linked
     assert_eq!((w.reviews().len(), w.reviews()[0].items.len(), seen("r_1")), (1, 1, 1));
 
     // The next day, by another NyX, whose first run is a run_1 too.
-    let next = FIRST.replace("run_1.3f9ab2c4d5e6", "run_1.77aa88bb99cc").replace("1798293600000", "1798380000000").replace("order_count = 2", "order_count = 3");
+    let next = FIRST.replace("run_1.3f9ab2c4d5e6", "run_1.77aa88bb99cc").replace("\": 17982", "\": 17983").replace("order_count = 2", "order_count = 3");
     assert_eq!(import(&w, &next), ("r_1".into(), "nyx review: 4 attempts, 4 of them new; 0 new findings".into()));
     assert_eq!((w.reviews()[0].items.len(), seen("r_1")), (1, 2));
     assert_eq!(w.reviews()[0].items[0].finding.actual.as_deref(), Some("order_count = 2"), "as it was seen first");
@@ -168,6 +168,13 @@ fn a_repair_that_does_not_hold_and_one_that_was_not_served_are_told() {
     assert!(status == 4 && why.contains("already, and it was another: an attempt never changes"), "{why}");
 }
 
+/// Has `a` go on for `took` ms from `at` ms after its run began.
+fn ran(a: &mut Value, at: u64, took: u64) {
+    let began = a["run_began_ms"].as_u64().unwrap();
+    (a["started_ms"], a["ended_ms"]) = (at.into(), (at + took).into());
+    (a["started_at_ms"], a["ended_at_ms"]) = ((began + at).into(), (began + at + took).into());
+}
+
 /// `SECOND` with other attempts at checkout in the place of its second one:
 /// their number, their build, and whether it holds.
 fn tried(attempts: &[(u32, &str, bool)]) -> String {
@@ -175,7 +182,8 @@ fn tried(attempts: &[(u32, &str, bool)]) -> String {
     let one = all.remove(3);
     all.extend(attempts.iter().map(|&(n, build, holds)| {
         let mut a = one.clone();
-        (a["attempt"], a["build"], a["served"], a["started_ms"], a["ended_ms"]) = (n.into(), build.into(), build.into(), (600_000 * n).into(), (600_000 * n + 5000).into());
+        (a["attempt"], a["build"], a["served"]) = (n.into(), build.into(), build.into());
+        ran(&mut a, 600_000 * u64::from(n), 5000);
         if !holds {
             (a["outcome"], a["assertions"][0]["passed"], a["assertions"][0]["actual"]) = ("failed".into(), false.into(), "order_count = 2".into());
         }
@@ -317,7 +325,7 @@ fn how_much_sooner_a_run_was_is_told_by_one_that_did_the_same_in_turn() {
     import(&w, FIRST);
     let mut turn: Value = serde_json::from_str(&FIRST.replace("run_1.3f9ab2c4d5e6", "run_2.77aa88bb99cc")).unwrap();
     for (i, a) in turn.as_array_mut().unwrap().iter_mut().enumerate() {
-        (a["started_ms"], a["ended_ms"]) = ((i * 13_000).into(), ((i + 1) * 13_000).into());
+        ran(a, i as u64 * 13_000, 13_000);
     }
     let file = w.top.join("turn.json");
     std::fs::write(&file, turn.to_string()).unwrap();

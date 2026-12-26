@@ -434,7 +434,7 @@ fn there_are_only_so_many() {
 mod tried {
     use super::*;
     use crate::attempt::Outcome;
-    use crate::attempt::tests::attempt;
+    use crate::attempt::tests::{after_sleep, attempt};
     use crate::proof::Proof;
 
     const RUN: (&str, u64) = ("run_1.ab", 1000);
@@ -617,6 +617,63 @@ mod tried {
         s.publish(ME, &id, finding("b", 1, "B").0, finding("b", 1, "").1).unwrap();
         s.checked(&id, &[FindingId::new(0, "b")], Some(true)).unwrap();
         assert_eq!(s.get(&id).unwrap().items[1].verification.as_ref().unwrap().at, None);
+    }
+
+    const MINUTE: u64 = 60_000;
+
+    /// Attempt 1 or later of `run` when the Mac had been awake for `awake` minutes of
+    /// it, and had slept for an hour when it `slept`.
+    fn ran(run: (&str, u64), n: u32, (build, holds): (&str, bool), awake: u64, slept: bool) -> Attempt {
+        let of_run = Attempt { run: run.0.into(), began: run.1, ..order(n, build, holds) };
+        let timed = Attempt { started: Some(awake * MINUTE), ended: Some(awake * MINUTE + 5000), ..of_run };
+        after_sleep(if slept { 60 * MINUTE } else { 0 }, timed)
+    }
+
+    /// The clock by which a run tells how long something took stands still while
+    /// the Mac sleeps. What failed after they looked is no older for that.
+    #[test]
+    fn what_failed_after_the_person_looked_counts_also_when_the_mac_had_slept() {
+        let (mut s, id) = failed();
+        s.checked(&id, &[FindingId::new(0, ID)], Some(true)).unwrap();
+        let looked = s.get(&id).unwrap().items[0].verification.as_ref().unwrap().at.unwrap();
+        // They looked 62 minutes after it began, of which the Mac slept for 60.
+        let run = ("run_1.ab", looked - 62 * MINUTE);
+        assert_eq!(came(&mut s, &id, ran(run, 2, ("shop-2", false), 1, true)), 0, "a minute before that");
+        assert_eq!(stands(&s, &id).1, "verified");
+        assert_eq!(came(&mut s, &id, ran(run, 3, ("shop-3", false), 3, true)), 1, "a minute after that");
+        assert_eq!(stands(&s, &id), (Status::Open, "failed", false));
+    }
+
+    /// Two runs, of which the older one goes on after the Mac slept, and after the
+    /// newer one began.
+    #[test]
+    fn what_failed_in_a_run_that_slept_is_later_than_what_held_in_a_newer_one() {
+        let (old, new) = (("run_1.ab", 1000), ("run_2.cd", 65 * MINUTE));
+        let (mut s, id) = failed();
+        s.attempt(ME, &id, ran(new, 1, ("shop-2", true), 1, false)).unwrap();
+        s.prove(ME, &id, ID, "shop-2").unwrap();
+        assert_eq!(came(&mut s, &id, ran(old, 2, ("shop-3", false), 7, true)), 1);
+        assert_eq!(stands(&s, &id), (Status::Open, "failed", false));
+        let why = s.prove(ME, &id, ID, "shop-2").unwrap_err().to_string();
+        assert!(why.contains("it held in attempt 1 at checkout in run_2.cd, and failed again after that, in attempt 2 at checkout in run_1.ab"), "{why}");
+    }
+
+    #[test]
+    fn what_held_in_a_run_that_slept_is_the_proof_of_a_repair() {
+        let (old, new) = (("run_1.ab", 1000), ("run_2.cd", 65 * MINUTE));
+        let proved = |held: Attempt| {
+            let mut s = Store::default();
+            let id = s.start(ME, super::new()).unwrap();
+            s.attempt(ME, &id, ran(new, 1, ("shop-1", false), 1, false)).unwrap();
+            s.publish(ME, &id, finding(ID, 1, "Two orders").0, finding(ID, 1, "").1).unwrap();
+            s.attempt(ME, &id, held).unwrap();
+            s.prove(ME, &id, ID, "shop-2").map(|_| stands(&s, &id).1)
+        };
+        let held = ran(old, 1, ("shop-2", true), 7, true);
+        assert_eq!(proved(held.clone()), Ok("verified"));
+        // An older NyX did not write when that was: it is read as it was.
+        let why = proved(Attempt { started_at: None, ended_at: None, ..held }).unwrap_err().to_string();
+        assert!(why.ends_with("checkout was not tried again since attempt 1 at checkout in run_2.cd"), "{why}");
     }
 
     /// Two runs whose results come in the wrong order: the build of the repair
