@@ -200,7 +200,15 @@ impl Win {
             Taker::Glass
         } else if self.pilot_keys() {
             Taker::Pilot
-        } else if self.git_keys() {
+        } else {
+            self.taker_under_pilot()
+        }
+    }
+
+    /// The same for what has the keys once the draft of Pilot has them no more.
+    pub(super) fn taker_under_pilot(&self) -> held::Taker {
+        use held::Taker;
+        if self.git_keys() {
             Taker::Git
         } else if self.sidebar_keys() {
             Taker::Tree

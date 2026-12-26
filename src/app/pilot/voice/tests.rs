@@ -9,7 +9,7 @@ use crate::app::pilot_tests::{Two, cell, text, wait};
 use crate::pilot::destination::Job;
 use crate::pilot::{Agent, AgentKind, Dest, Mic, Next};
 use crate::voice::live::{Live, retyped};
-use crate::voice::{Here, Outcome, Spoken, interpret, one_line};
+use crate::voice::{Here, Outcome, Spoken, To, goes, interpret, one_line};
 use nyx_voice::Reason;
 
 /// Windows by their letter, each with a draft or none. The panes are in the
@@ -79,8 +79,8 @@ impl Room {
 
     fn sync(&mut self) {
         let here = self.draft_here();
-        if here.is_some() {
-            self.live = None;
+        if here.is_none() {
+            self.voice.stands(self.here().pane);
         }
         let (gone, focus) = (&self.gone, self.two.pane(0).id);
         let drafts = self.drafts.iter_mut().filter_map(|(key, pilot)| Some((*key, pilot.as_mut()?, (*key == 'A').then_some(focus))));
@@ -179,9 +179,19 @@ impl Room {
             }
             _ => {}
         }
+        let draft = self.draft_here().is_some();
         for outcome in self.voice.heard(id, event, here) {
-            match (outcome, here.pane) {
-                (Outcome::Spoken(spoken, _), Some(pane)) => {
+            match outcome {
+                Outcome::Spoken(spoken, pane) => {
+                    let to = match goes(&spoken, pane, here.pane, draft) {
+                        To::Keys => here.pane,
+                        To::Before(pane) => pane,
+                        To::Moved => None,
+                    };
+                    let Some(pane) = to.filter(|id| !self.gone.contains(id)) else {
+                        self.says.push("nowhere".into());
+                        continue;
+                    };
                     let bytes = match spoken {
                         Spoken::Text(text) => text.into_bytes(),
                         Spoken::Send => b"\r".to_vec(),
@@ -190,7 +200,7 @@ impl Room {
                     };
                     self.two.panes[&pane].write(bytes);
                 }
-                (Outcome::Say(says), _) => self.says.push(says),
+                Outcome::Say(says) => self.says.push(says),
                 _ => {}
             }
         }
@@ -308,23 +318,66 @@ fn voice_that_is_on_hands_free_goes_over_to_pilot() {
     room.partial(old, "git sta");
     wait(|| !text(room.two.pane(0)).is_empty());
     room.toggle_pilot('A');
-    // It is on for the draft now, and the pane keeps what it was typed.
+    // It is on for the draft now.
     let new = room.mic.expect("it still listens");
-    assert_eq!(room.log, [(old, "starts"), (old, "stops"), (new, "starts")]);
+    assert_eq!(room.log, [(old, "starts"), (old, "finishes"), (new, "starts")]);
     assert_eq!(room.pilot('A').mic(), Mic::Starting);
     room.hear(new, Event::Listening);
     assert_eq!(room.pilot('A').mic(), Mic::Listening);
-    // What still comes of the old one goes nowhere.
-    for event in [Event::Partial("git status".into()), Event::Committed("git status".into()), Event::Stopped(Reason::Network("gone".into()))] {
+    room.partial(new, "What");
+    // What was being said was for the pane, which gets the last of it.
+    for event in [Event::Partial("git stat".into()), Event::Committed("git status".into()), Event::Stopped(Reason::Asked)] {
         room.hear(old, event);
     }
+    assert_eq!(room.mic, Some(new), "and that ends nothing else");
     room.done(new, "What is this?");
     assert_eq!((room.draft('A').as_str(), room.says.len(), room.mic), ("What is this?", 0, Some(new)));
     // Nothing was pinned for it: nobody pointed.
     assert_eq!(room.pilot('A').targets().count(), 0);
     room.toggle_pilot('A');
     assert_eq!((room.mic, room.log.last()), (None, Some(&(new, "stops"))));
-    assert_eq!(room.told(), ["git sta", ""]);
+    assert_eq!(room.told(), ["git status ", ""]);
+}
+
+#[test]
+fn what_was_said_before_pilot_took_the_keys_arrives_where_it_was_going() {
+    let mut room = Room::new("before");
+    // Words, and then a command, both still on their way as it opens.
+    let words = room.hold(nothing()).unwrap();
+    room.release();
+    let send = room.hold(nothing()).unwrap();
+    room.release();
+    // And one that turned out to be no hold.
+    let chord = room.hold(nothing()).unwrap();
+    room.partial(chord, "no");
+    room.toggle_pilot('A');
+    let here = room.here();
+    let what = room.voice.let_go(Talk::Discard, here);
+    room.does(what);
+    let new = room.hold(nothing()).unwrap();
+    room.partial(new, "send");
+    room.done(chord, "noise");
+    // The one said last came first: it waits for what it is to send.
+    room.done(send, "send");
+    room.done(words, "git log");
+    room.hear(words, Event::Stopped(Reason::Asked));
+    room.release();
+    room.done(new, "send");
+    assert_eq!((room.draft('A').as_str(), room.says.len()), ("send", 0));
+    // What was typed of that is taken back.
+    assert_eq!(room.told(), ["no\u{7f}\u{7f}git log \r", ""]);
+}
+
+#[test]
+fn words_for_a_pane_that_closed_since_go_to_no_other() {
+    let mut room = Room::new("closed-since");
+    let id = room.hold(nothing()).unwrap();
+    room.release();
+    room.toggle_pilot('A');
+    room.gone.push(room.two.pane(0).id);
+    room.done(id, "git log");
+    assert_eq!((room.draft('A').as_str(), room.says.as_slice()), ("", ["nowhere".to_string()].as_slice()));
+    assert_eq!(room.told(), ["", ""]);
 }
 
 #[test]
@@ -462,7 +515,7 @@ fn while_pilot_lends_the_keys_voice_is_as_without_it() {
     room.release();
     room.pilot('A').set_keys(Keys::Held);
     room.done(id, "pwd");
-    assert_eq!((room.draft('A').as_str(), room.told()), ("Why?", ["ls pw".to_string(), String::new()]));
+    assert_eq!((room.draft('A').as_str(), room.told()), ("Why?", ["ls pwd ".to_string(), String::new()]));
 }
 
 #[test]

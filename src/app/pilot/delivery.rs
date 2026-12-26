@@ -106,7 +106,12 @@ impl App {
         };
         let proxy = self.proxy.clone();
         let told = move || drop(proxy.send_event(UserEvent::PilotWent(wid)));
-        match next_in(pilot, on, now, shown, told) {
+        let did = next_in(pilot, on, now, shown, told);
+        let to = pilot.given().or_else(|| pilot.reviewed().map(|review| review.to())).map(|to| to.agent.pane);
+        if let (Some(to), Next::Given | Next::Goes) = (to, did) {
+            self.end_words_to(to);
+        }
+        match did {
             Next::Choose => self.open_popup(wid, Hit::PilotButton(Button::To)),
             Next::Given => self.pilot_given(wid),
             Next::Goes => self.sync_voice(),

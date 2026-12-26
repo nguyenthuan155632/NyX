@@ -263,20 +263,71 @@ fn a_command_does_not_act_without_the_words_before_it() {
 }
 
 #[test]
-fn what_was_said_before_something_else_took_the_words_goes_nowhere() {
+fn what_was_said_before_something_else_took_the_words_still_comes() {
+    let elsewhere = |start: Instant, ms: u64| Here { pane: None, ..at(start, ms) };
+    let commit = |t: &str| Event::Committed(t.into());
+    let t0 = Instant::now();
     // Hands-free, with the last words of a hold still to come.
     let mut v = held();
-    v.let_go(Talk::Finish, here());
-    v.toggle(here());
-    assert_eq!(v.leave(), Some(Mode::Free));
-    assert_eq!((v.on(), v.shown(), v.leave()), (false, None, None));
+    v.let_go(Talk::Finish, at(t0, 0));
+    v.toggle(at(t0, 0));
+    v.stands(Some(1));
+    assert_eq!(v.leave(t0), Some(Mode::Free));
+    assert_eq!((v.on(), v.leave(t0)), (false, None));
     let other = v.number();
-    for id in [1, 2, other] {
-        assert_eq!(v.heard(id, Event::Committed("send".into()), here()), []);
-        assert_eq!(v.heard(id, Event::Stopped(Reason::NoKey), here()), []);
-    }
-    assert_eq!(v.due(here().now), (vec![], None));
-    // Then it is as new, and gives no number twice.
+    assert_eq!(v.heard(other, commit("send"), elsewhere(t0, 10)), [], "that is not for here");
+    // Each comes with the pane it was said to, in the order it was said.
+    assert_eq!(v.heard(2, commit("send"), elsewhere(t0, 10)), [Outcome::Redraw]);
+    assert_eq!(v.heard(1, commit("ls"), elsewhere(t0, 20)), [Outcome::Redraw, typed("ls ")]);
+    assert_eq!(v.heard(1, Event::Stopped(Reason::Asked), elsewhere(t0, 30)), [Outcome::Spoken(Spoken::Send, Some(1)), Outcome::Redraw]);
+    v.heard(2, Event::Stopped(Reason::Asked), elsewhere(t0, 40));
+    assert_eq!((v.shown(), v.due(t0)), (None, (vec![], None)));
+    // No number is given twice.
     assert_eq!(v.hold(), Do::Start(other + 1, Mode::Held));
-    assert_eq!(v.leave(), Some(Mode::Held));
+    assert_eq!(v.leave(t0), Some(Mode::Held));
+}
+
+#[test]
+fn a_hold_that_was_none_is_dropped_also_after_something_else_took_the_words() {
+    let mut v = held();
+    v.stands(Some(1));
+    v.leave(Instant::now());
+    assert_eq!(v.let_go(Talk::Discard, here()), Do::Stop);
+    assert_eq!(v.heard(1, Event::Committed("noise".into()), here()), []);
+    // One that was let go in time, or that is over, is no chord's to drop.
+    let mut v = held();
+    v.stands(Some(1));
+    v.leave(Instant::now());
+    assert_eq!((v.let_go(Talk::Finish, here()), v.let_go(Talk::Discard, here())), (Do::Nothing, Do::Nothing));
+    assert_eq!(v.heard(1, Event::Committed("ls".into()), here()), [Outcome::Redraw, typed("ls ")]);
+}
+
+#[test]
+fn nothing_said_before_is_added_to_a_draft_in_a_prompt() {
+    let mut v = held();
+    let to = |pane| Here { pane: Some(pane), ..here() };
+    assert!(v.talks_to(1, Some(1)) && !v.talks_to(2, Some(1)));
+    v.let_go(Talk::Finish, to(2));
+    v.hold();
+    v.let_go(Talk::Finish, to(1));
+    v.hold();
+    v.let_go(Talk::Finish, to(1));
+    // The last one waits for the two before it.
+    assert_eq!(v.heard(3, Event::Committed("send".into()), here()), [Outcome::Redraw]);
+    v.forget(1);
+    assert_eq!(v.heard(2, Event::Committed("ls".into()), here()), []);
+    assert_eq!(v.heard(3, Event::Committed("send".into()), here()), []);
+    // What was said to another pane comes there.
+    assert_eq!(v.heard(1, Event::Committed("ls".into()), here()), [Outcome::Redraw, Outcome::Spoken(text("ls "), Some(2))]);
+}
+
+#[test]
+fn words_go_to_what_has_the_keys_but_never_to_a_draft_that_took_them_since() {
+    let (words, send) = (text("ls "), Spoken::Send);
+    assert_eq!((goes(&words, Some(1), Some(2), false), goes(&send, Some(1), Some(1), false)), (To::Keys, To::Keys));
+    assert_eq!((goes(&send, Some(1), Some(2), false), goes(&send, Some(1), None, false)), (To::Moved, To::Keys));
+    for spoken in [words, send] {
+        assert_eq!(goes(&spoken, Some(1), None, true), To::Before(Some(1)));
+        assert_eq!(goes(&spoken, None, None, true), To::Before(None));
+    }
 }

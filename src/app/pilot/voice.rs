@@ -129,9 +129,8 @@ impl App {
     /// anything is done with voice, and before the app waits.
     pub(in crate::app) fn sync_voice(&mut self) {
         let here = self.draft_here();
-        if here.is_some() {
-            // What is typed in a terminal of what was being said stays so.
-            self.voice_live = None;
+        if here.is_none() {
+            self.voice.stands(self.here().pane);
         }
         let panes = &self.panes;
         let drafts = self.windows.iter_mut().filter_map(|(&wid, w)| {
@@ -194,8 +193,9 @@ impl App {
 ///
 /// - A draft that has not the keys, whose text of a target is changed, or
 ///   that lost a pane, is not listened for. What was said to it still comes.
-/// - Where a draft has the keys, what was said before to a pane goes nowhere
-///   any more. Voice that is on hands-free starts anew, for the draft.
+/// - Where a draft has the keys, what was said before to a pane still comes, to
+///   that pane, and nothing said from then on does. Voice that is on hands-free
+///   starts anew, for the draft.
 /// - A session that nobody listens to ends: its draft was closed, or given.
 pub(in crate::app) fn turn_in<'a, K: PartialEq>(
     drafts: impl Iterator<Item = (K, &'a mut Pilot, Option<u64>)>,
@@ -213,8 +213,8 @@ pub(in crate::app) fn turn_in<'a, K: PartialEq>(
             does.push(pilot.hang_up(now));
         }
         if has {
-            let was = voice.leave();
-            does.extend(was.map(|_| Do::Stop));
+            let was = voice.leave(now);
+            does.extend(was.map(|_| Do::Finish));
             if was == Some(Mode::Free) {
                 does.push(pilot.listen(voice.number(), Mode::Free));
             }

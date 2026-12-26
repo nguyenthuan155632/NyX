@@ -105,6 +105,12 @@ While [Pilot](pilot.md) (⇧⌘P) is open and its field has the keys, what you s
 its draft, where the caret is, and nowhere else. No terminal, page or other
 field gets any of it.
 
+What you said before Pilot took the keys was not for the draft. Its last words
+still go where they were going: to the terminal you said them to, or to the
+field of the Git panel or the search field if that had the keys. They are
+dropped when that is not there any more, and once a draft went in the prompt of
+that same terminal, so that nothing is added to it or sends it.
+
 - **Fn.** Hold it, or hold the `Hold Fn` button in the strip, speak, and let
   go. When nothing is pinned yet and the pointer is over something that a click
   would pick (text, a line of a file or a diff, an element of a page), that becomes
@@ -112,8 +118,8 @@ field gets any of it.
   Over anything else, NyX only listens.
 - **⇧⌘M** turns voice on for the draft, hands-free, and off again. It pins
   nothing. If hands-free voice was on for a terminal as Pilot opened, it goes
-  on for the draft: the terminal keeps what was typed there until then, and
-  gets no more.
+  on for the draft: the terminal still gets the end of what you were saying
+  until then, and no more.
 - **What you see.** The strip shows `● Listening`, or `Voice…` while voice
   starts or the last words are on their way. The words show in the field,
   underlined for as long as they can still change. You can type meanwhile:

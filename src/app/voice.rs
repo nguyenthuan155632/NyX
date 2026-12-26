@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::voice::live::{Live, retyped};
-use crate::voice::{Do, Here, MOVED, Mode, NOWHERE, Outcome, Spoken, interpret, joined, one_line};
+use crate::voice::{Do, Here, MOVED, Mode, NOWHERE, Outcome, Spoken, To, goes, interpret, joined, one_line};
 
 impl App {
     /// ⇧⌘M, from anywhere in the window: a field that is open stays, as the
@@ -202,7 +202,8 @@ impl App {
         let Some(pane) = self.panes.get(&live.pane).filter(|p| p.web.is_none() && p.preview.is_none() && !p.ended) else {
             return;
         };
-        {
+        // Not once the draft of Pilot has the keys: as in `type_there`.
+        if self.here().pane == Some(pane.id) {
             let mut guard = pane.term.lock();
             guard.term.scroll_display(Scroll::Bottom);
             guard.term.clear_selection();
@@ -229,17 +230,64 @@ impl App {
                     self.do_voice(what);
                 }
                 Outcome::Spoken(spoken, pane) => {
-                    let command = spoken.is_command();
-                    let here = self.here().pane;
                     let wid = self.windows.iter().find(|(_, w)| w.focused).map(|(&id, _)| id);
-                    // Text in the wrong pane can be taken back, Return not.
-                    if command && here.is_some() && here != pane {
-                        self.say(MOVED.into());
-                    } else if !wid.is_some_and(|wid| self.type_spoken(wid, spoken)) {
+                    let draft = wid.is_some_and(|wid| self.words_go(wid) == Some(held::Taker::Pilot));
+                    let typed = match (goes(&spoken, pane, self.here().pane, draft), wid) {
+                        (To::Moved, _) => {
+                            self.say(MOVED.into());
+                            continue;
+                        }
+                        (To::Keys, Some(wid)) => self.type_spoken(wid, spoken),
+                        (To::Before(Some(pane)), _) => self.type_there(pane, spoken),
+                        (To::Before(None), Some(wid)) => self.type_under_pilot(wid, &spoken),
+                        (_, None) => false,
+                    };
+                    if !typed {
                         self.say(NOWHERE.into());
                     }
                 }
             }
+        }
+    }
+
+    /// Types what was said to the terminal `id` there, though the draft of Pilot
+    /// has the keys since. What the pane shows stays in place: something in it
+    /// may be pointed at. False when it is not there any more.
+    fn type_there(&mut self, id: u64, spoken: Spoken) -> bool {
+        let Some(pane) = self.panes.get(&id).filter(|p| p.web.is_none() && p.preview.is_none() && !p.ended) else {
+            return false;
+        };
+        let bytes = match spoken {
+            Spoken::Text(text) => input::paste(&text, pane.term.lock().term.mode()),
+            Spoken::Send => b"\r".to_vec(),
+            Spoken::Clear => b"\x15".to_vec(),
+            Spoken::Nothing | Spoken::Off => return true,
+        };
+        pane.write(bytes);
+        self.redraw(pane.window);
+        true
+    }
+
+    /// The same for the field of NyX that has the keys without Pilot.
+    fn type_under_pilot(&mut self, wid: WindowId, spoken: &Spoken) -> bool {
+        let taker = self.windows.get(&wid).map(Win::taker_under_pilot);
+        match (taker, spoken) {
+            (Some(taker @ (held::Taker::Git | held::Taker::Find)), Spoken::Text(text)) => self.type_in_field(wid, taker, text),
+            _ => false,
+        }
+    }
+
+    /// A draft went in the prompt of pane `id`: nothing that was said to that
+    /// before is typed after it, or sends it.
+    pub(super) fn end_words_to(&mut self, id: u64) {
+        let here = self.here();
+        if self.voice.talks_to(id, here.pane) {
+            let what = self.voice.finish(here);
+            self.do_voice(what);
+        }
+        self.voice.forget(id);
+        if self.voice_live.as_ref().is_some_and(|live| live.pane == id) {
+            self.voice_live = None;
         }
     }
 
