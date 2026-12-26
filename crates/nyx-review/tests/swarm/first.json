@@ -43,6 +43,7 @@
       }
     ],
     "missing": [],
+    "not_taken": [],
     "interrupted": null,
     "storage": "isolated",
     "after": [],
@@ -102,6 +103,7 @@
       }
     ],
     "missing": [],
+    "not_taken": [],
     "interrupted": null,
     "storage": "isolated",
     "after": [],
@@ -172,6 +174,7 @@
       }
     ],
     "missing": [],
+    "not_taken": [],
     "interrupted": null,
     "storage": "isolated",
     "after": [],
@@ -212,6 +215,7 @@
     "missing": [
       "found"
     ],
+    "not_taken": [],
     "interrupted": {
       "command": "open http://127.0.0.1:8123/search/",
       "sent": "yes",

@@ -383,7 +383,7 @@ fn a_session_that_cannot_have_what_it_asks_for_is_blocked_and_says_why() {
 
     // Who only reads the first word, or `ok`, does not go on with it.
     let (text, json) = both(&swarm.created(member.session, &handle));
-    assert!(text.starts_with(&format!("blocked  {handle}\nnote  {why}\n")), "{text}");
+    assert!(text.starts_with(&format!("blocked  {handle}\nnote  {why}\n")) && text.ends_with("or without --engine if that is why"), "{text}");
     assert_eq!((json["ok"].as_bool(), json["state"].as_str(), json["error"].as_str()), (Some(false), Some("blocked"), Some(why)));
     assert_eq!(json["handle"].as_str(), Some(handle.as_str()));
 
@@ -411,7 +411,7 @@ fn a_session_with_a_shared_login_says_so() {
 fn the_engines_say_what_they_can_do_and_why_not() {
     let able = |engine, ready: Result<(), &str>, apart: Result<(), &str>| Able { engine, ready: ready.map_err(String::from), apart: apart.map_err(String::from) };
     let both = [able(Engine::WebKit, Ok(()), Ok(())), able(Engine::Chrome, Err("Chrome is not installed"), Ok(()))];
-    let reply = Reply::engines(&both, Engine::WebKit);
+    let reply = Reply::engines(&both);
     assert_eq!(
         reply.print(false),
         "ok  1 of 2 engines can be used for sessions\n\
@@ -425,6 +425,18 @@ fn the_engines_say_what_they_can_do_and_why_not() {
     // It runs, but would not keep one apart from another.
     let one = able(Engine::Chrome, Ok(()), Err("it is too old"));
     assert_eq!(one.can(), Err("it is too old".into()));
-    let json: serde_json::Value = serde_json::from_str(&Reply::engines(&[one], Engine::Chrome).print(true)).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&Reply::engines(&[one]).print(true)).unwrap();
     assert_eq!((json["engines"][0]["available"].as_bool(), json["engines"][0]["isolated"].as_bool()), (Some(true), Some(false)));
+    assert_eq!(json["default"].as_str(), Some("webkit"), "also where that is not among them");
+}
+
+#[test]
+fn a_task_is_tried_again_in_the_engine_it_had() {
+    let mut swarm = Bench::new();
+    let (run, _) = swarm.starts(Plan::default());
+    for (name, setup) in [("login", WEBKIT), ("print", CHROME)] {
+        let session = swarm.make(run, name, (setup, Scenario::default()), Ok(())).unwrap().0.session;
+        swarm.ends(session, Outcome::Failed);
+        assert_eq!(swarm.again(run, name).unwrap().0, setup, "{name}");
+    }
 }

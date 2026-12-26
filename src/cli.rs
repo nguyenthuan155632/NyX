@@ -217,7 +217,9 @@ Usage:
                              its own, in memory only (--isolated, which is the
                              default), or with --shared-auth those of all
                              sessions of the run that ask for it in the same
-                             engine. The reply is blocked when the engine
+                             engine. It is in WebKit unless --engine says
+                             chrome, whatever the configuration has for the page
+                             of an agent. The reply is blocked when the engine
                              cannot be used: no other is taken
   nyx web swarm engines      say which engines sessions can use now, or why not
   nyx web --session HANDLE COMMAND...
@@ -915,7 +917,7 @@ fn web_reply(
         _ => WaitsFor::Page,
     };
     let encode = |words: &[String]| instance::encode_web(pane, session, words, instance::Timing { sent: Some(instance::uptime()), timeout });
-    let mut request = encode(&words)?;
+    let mut request = encode(&words).or_else(|why| crate::swarm::sending::shortened(&words, instance::MAX_REQUEST).map_or(Err(why), |short| encode(&short)))?;
     let mut waiting: Option<String> = None;
     loop {
         let reply = match (instance::ask(Path::new(&socket), &request), &waiting) {
@@ -1020,6 +1022,7 @@ pub fn web(words: Vec<String>, timeout: Option<Duration>, session: Option<String
         Ok(format!("error  there is no command {:?}", words[0]))
     } else {
         match results::to_file(words, current_dir) {
+            Ok((words, None)) => web_reply(words.clone(), timeout, session, env).map(|reply| crate::swarm::sending::printed(&words, reply)),
             Ok((words, file)) => web_reply(words, timeout, session, env).map(|reply| results::written(reply, file.as_deref())),
             Err(why) => Ok(format!("error  {why}")),
         }
@@ -1915,6 +1918,12 @@ mod tests {
         let seen = app(&["ok\npending 8", "ok\nok"]);
         assert_eq!(web_reply(click(), None, Some("s_a-1"), env), Ok("ok".into()));
         assert_eq!(seen.join().unwrap(), ["s_a-1: click|e 3", "s_a-1: result|8"]);
+        // A failure is sent however long it is told.
+        let seen = app(&["ok\nok  order failed"]);
+        let failed = ["report", "assert", "order", "--expected", "1", "--actual", &"x".repeat(100_000), "--fail"].map(String::from).to_vec();
+        assert_eq!(web_reply(failed, None, Some("s_a-1"), env), Ok("ok  order failed".into()));
+        let sent = &seen.join().unwrap()[0];
+        assert!(sent.starts_with("s_a-1: report|assert|order|--expected|1|--actual|xxx") && sent.ends_with("x…|--fail"));
         // With no time given, the reply is looked at once and not waited for.
         let seen = app(&["ok\npending 9", "ok\npending 9"]);
         let start = Instant::now();

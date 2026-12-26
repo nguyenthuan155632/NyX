@@ -20,11 +20,11 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     // Right cluster from the right edge: menu, glass, split, watermark, the
     // browser workers' chip while there are any, then the Files, History, Git,
     // Web and Pilot chips. Their words show only while all of them fit beside the
-    // tabs, and go first. Then the last four chips go, the Pilot chip first, as
-    // soon as the tabs would show less beside them. In a narrow window the ones
-    // that would reach the tabs' start are left out, from the Files chip on; so
-    // are more of them while the tabs left would not even show the active tab and
-    // "+N".
+    // tabs, and go first, down to a letter each. Then the last four chips go, the
+    // Pilot chip first, as soon as the tabs would show less beside them. In a
+    // narrow window the ones that would reach the tabs' start are left out, from
+    // the Files chip on; so are more of them while the tabs left would not even
+    // show the active tab and "+N".
     let menu = Rect::new(st.width - 44.0 * s, cy - 15.0 * s, 30.0 * s, 30.0 * s);
     let glass = Rect { x: menu.x - 36.0 * s, ..menu };
     let split = Rect { x: glass.x - 36.0 * s, ..glass };
@@ -37,18 +37,18 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
         (Action::ToggleWebPanes, Hit::WebButton, st.web),
         (Action::TogglePilot, Hit::PilotToggle, Some(st.pilot.is_some())),
     ];
-    let mut chips = |words: bool| {
+    let mut chips = |form: Form| {
         let mut next = Rect::new(mark.x, cy - 13.0 * s, 0.0, 26.0 * s);
-        let workers = st.workers.map(|w| workers::Chip::new(ui, next, w, words));
+        let workers = st.workers.map(|w| workers::Chip::new(ui, next, w, form == Form::Word));
         next = workers.as_ref().map_or(next, |chip| chip.rect);
         let chips = of.map(|(action, hit, lit)| {
-            let chip = Chip::new(ui, next, action, hit, lit, words);
+            let chip = Chip::new(ui, next, action, hit, lit, form);
             next = chip.rect;
             chip
         });
         (workers, chips)
     };
-    let (worded, plain) = (chips(true), chips(false));
+    let (worded, lettered, plain) = (chips(Form::Word), chips(Form::Letter), chips(Form::Keys));
     // Those before the five chips.
     let first = 4 + usize::from(st.workers.is_some());
     let row = |(workers, chips): &(Option<workers::Chip>, [Chip; 5])| -> Vec<Rect> {
@@ -61,7 +61,15 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let whole = tabs.plan(ui, room(&buttons));
     let base = tabs.plan(ui, room(&row(&plain)[..=first]));
     let words = buttons.iter().all(fits) && whole.same(&base) && !whole.crowded(st.tabs.len(), s);
-    let ((workers, chips), buttons) = if words { (&worded, buttons) } else { (&plain, row(&plain)) };
+    // The keys alone are for the Files chip where a letter would take from the
+    // tabs. No other has room there, so no two are to be told apart by a sign.
+    let short = row(&lettered);
+    let letters = fits(&short[first]) && tabs.plan(ui, room(&short[..=first])).same(&base);
+    let ((workers, chips), buttons) = match (words, letters) {
+        (true, _) => (&worded, buttons),
+        (_, true) => (&lettered, short),
+        _ => (&plain, row(&plain)),
+    };
     let mut shown = buttons.iter().take_while(|r| fits(r)).count();
     let mut plan = tabs.plan(ui, room(&buttons[..shown]));
     // The last four chips never take room from the tabs: they show only in
@@ -76,15 +84,21 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     }
     // The Review chip comes and goes with the reviews, so nothing moves for
     // it: it is left of the others, in room the tabs leave. Without that one
-    // of the last four goes for it, as it tells of something new.
+    // of the last four goes for it, as it tells of something new. While findings
+    // are open that is more than any shortcut says, and the Files chip goes for it
+    // too.
     let mut review = None;
-    if let Some(found) = st.review {
+    if let Some(found) = st.review.filter(|_| shown > 0) {
         let lit = st.git.is_some_and(|g| g.section == crate::gitpanel::Section::Review);
-        for keep in (shown.min(first + 1)..=shown).rev().filter(|&k| k > 0) {
-            let chip = Chip::review(ui, buttons[keep - 1], found, lit);
-            let beside = tabs.plan(ui, room(&[chip.rect]));
-            if fits(&chip.rect) && beside.same(&plan) {
-                (review, shown, plan) = (Some(chip), keep, beside);
+        let least = shown.min(if found > 0 { first } else { first + 1 });
+        // Beside letters it can be one too, and at last goes without its number.
+        let forms = (least..=shown).rev().flat_map(|keep| [(keep, false, found), (keep, true, found)]).chain([(least, true, 0)]);
+        for (keep, letter, found) in forms.filter(|form| !(words && form.1)) {
+            let chip = Chip::review(ui, buttons[keep - 1], (found, letter), lit);
+            // In the place of those that go for it, it takes nothing from the tabs.
+            let inside = chip.rect.x >= buttons[shown - 1].x;
+            if fits(&chip.rect) && (inside || tabs.plan(ui, room(&[chip.rect])).same(&plan)) {
+                (review, shown) = (Some(chip), keep);
                 break;
             }
         }
@@ -118,7 +132,16 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     tabs.draw(ui, &plan, cy, TABS_X * s)
 }
 
-/// A chip of the title bar: a word, while there is room for it, and keys.
+/// What a chip shows before its keys.
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    Word,
+    /// The first of it. No two chips begin alike.
+    Letter,
+    Keys,
+}
+
+/// A chip of the title bar: a word, as far as there is room for it, and keys.
 #[derive(Clone)]
 struct Chip {
     rect: Rect,
@@ -134,15 +157,20 @@ struct Chip {
 
 impl Chip {
     /// Left of `next`.
-    fn new(ui: &mut Ui, next: Rect, action: Action, hit: Hit, lit: Option<bool>, words: bool) -> Chip {
-        let word = if words { chip_word(action) } else { "" };
+    fn new(ui: &mut Ui, next: Rect, action: Action, hit: Hit, lit: Option<bool>, form: Form) -> Chip {
+        let word = chip_word(action);
+        let word = match form {
+            Form::Word => word,
+            Form::Letter => &word[..1],
+            Form::Keys => "",
+        };
         Chip::of(ui, next, (word, keys(action).into()), hit, lit)
     }
 
     /// The one of the reviews: how many findings are left, for its keys.
-    fn review(ui: &mut Ui, next: Rect, found: usize, lit: bool) -> Chip {
+    fn review(ui: &mut Ui, next: Rect, (found, letter): (usize, bool), lit: bool) -> Chip {
         let count = if found == 0 { String::new() } else { found.to_string() };
-        Chip::of(ui, next, ("Review", count.into()), Hit::ReviewButton, Some(lit))
+        Chip::of(ui, next, (if letter { "R" } else { "Review" }, count.into()), Hit::ReviewButton, Some(lit))
     }
 
     fn of(ui: &mut Ui, next: Rect, (word, keys): (&'static str, Cow<'static, str>), hit: Hit, lit: Option<bool>) -> Chip {

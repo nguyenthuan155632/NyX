@@ -103,7 +103,7 @@ pub const QUITTING: &str = "NyX is quitting";
 pub const BUSY: &str = "NyX is busy";
 /// Longest request accepted; a path is far shorter, and so is most text
 /// typed into a page.
-const MAX_REQUEST: usize = 64 * 1024;
+pub const MAX_REQUEST: usize = 64 * 1024;
 // What `nyx review` takes for the longest message is one.
 const _: () = assert!(nyx_review::limits::MAX_MESSAGE <= MAX_REQUEST);
 /// Most bytes of segment text kept; the status bar shows far fewer

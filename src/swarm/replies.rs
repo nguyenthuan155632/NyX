@@ -173,8 +173,8 @@ impl Swarm {
         };
         let why = end.why.clone().unwrap_or_default();
         json["error"] = json!(why);
-        let again = "it gets no page and none in its place: make it again once that is put right, or with another --engine if that is why";
-        Reply { text: format!("blocked  {handle}\nnote  {why}\nnote  {again}"), json }
+        let other = if it.setup.engine == super::command::USUAL { "" } else { ", or without --engine if that is why" };
+        Reply { text: format!("blocked  {handle}\nnote  {why}\nnote  it gets no page and none in its place: make it again once that is put right{other}"), json }
     }
 
     /// The same for who has the handle already, and only of that task.

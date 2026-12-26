@@ -109,7 +109,8 @@ can on every site you are signed in to, once that site is allowed. With
 asking you**, and have the logins of the Chrome profile, not yours:
 `agent_profile` does not count there (see [Chrome pages](browser.md#chrome-pages)).
 ⌥⌘E switches it while NyX runs and writes it here. Pages that are open stay
-what they are.
+what they are. The pages of a [Browser Swarm](browser-swarm.md#engines-and-blocked-sessions)
+do not go by it: they are in WebKit unless Chrome was asked for.
 
 `block_ads` keeps web pages from loading anything from hosts known for ads
 and tracking. The shield in the address row turns it off for one site.
