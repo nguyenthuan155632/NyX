@@ -39,7 +39,10 @@ nyx web session create --swarm RUN --name orders --after login --goal "…" --da
 | `--shared-auth` | One login for all sessions of the run that have it |
 
 `--jobs` of `swarm start` is how many run at once: 4 without it, up to 8, and 8 in all runs
-together. Take fewer for a server that is slow or takes one request at a time. A reply that begins with `blocked` is no
+together. Take fewer for a server that is slow or takes one request at a time. Take
+fewer on a machine that is short of memory too: a page in Chrome takes about 150 MB, and
+one in WebKit much less. So leave `--engine` out (WebKit) unless the test needs Chrome: a
+page that only works there, or forms and passwords that nobody is to be asked about. A reply that begins with `blocked` is no
 session to hand out: say why, or make it with another `--engine`.
 
 **3. Give each to a subagent, all in one go.** Start as many as there are sessions,
@@ -104,7 +107,9 @@ and `cancelled` with `the person cancelled it` or `the person stopped the run` w
 do not try that again unless they ask for it.
 
 A helper that ended without `report finish` leaves its task running, and holds its place
-until its time is over: `nyx web session close HANDLE`.
+until its time is over: `nyx web session close HANDLE`. So tell each helper to end with
+`report finish`, or `report finish --blocked "why"`, whatever happened, and when one
+came back without it, close its session before you count the results.
 
 **5. Try again** what may go differently now: `nyx web swarm retry RUN --task login`. It
 prints a new handle for a new helper, and the page starts empty. What came of the first
