@@ -1,8 +1,9 @@
 //! Reading where the findings are: a job ties each of them to its lines
 //! again, in the diff and the files as they are by then
-//! (`nyx_review::source::check`). It only reads. For a pull request it also
-//! asks GitHub which commits that compares now, at most once in
-//! [`PULL_FOR`]; what cannot be looked up is taken as it was.
+//! (`nyx_review::source::check`). It only reads. For a pull request another
+//! job, beside it, asks GitHub which commits that compares now, at most once
+//! in [`PULL_FOR`]: the places are those of the commits known so far, which
+//! can be read at once, and are read again when there are others.
 
 use std::time::Duration;
 
@@ -11,11 +12,13 @@ use nyx_git::github::PrEnds;
 use nyx_review::Comparison;
 use nyx_review::source::{self, Checked, Offer};
 
+use super::super::github::PULL_LANE;
 use super::super::soonest;
 use super::super::worker::{DIFF, Job};
 use super::*;
 
 const CHECK: &str = "review_check";
+const ENDS: &str = "review_ends";
 /// How long the commits of a pull request are taken as they were.
 const PULL_FOR: Duration = Duration::from_secs(60);
 
@@ -37,13 +40,8 @@ pub(super) struct Ends {
     ends: Option<PrEnds>,
 }
 
-/// A review looked up: the commits of its pull request, when GitHub was
-/// asked for them, and where its findings are.
-struct Looked {
-    of: Arc<Review>,
-    ends: Option<PrEnds>,
-    checked: Result<Checked, String>,
-}
+/// The commits that pull requests compare; `None` where GitHub did not say.
+type Answer = Vec<(u64, Option<PrEnds>)>;
 
 /// Whether `a` and `b` are at the same place, whatever else was made of them
 /// since: what was read of the one is as true of the other.
@@ -137,26 +135,63 @@ impl Findings {
             }
         }
         self.asked = ask.clone();
-        let now = Instant::now();
-        let gh = ctx.github.handle().cloned();
-        let ask: Vec<_> = ask
-            .into_iter()
-            .map(|r| {
-                let known = pull_of(&r).and_then(|n| self.ends.get(&n));
-                let old = known.is_none_or(|e| now.saturating_duration_since(e.at) >= PULL_FOR);
-                (known.and_then(|e| e.ends.clone()), old, r)
-            })
-            .collect();
-        let read = move |repo: &nyx_git::Repo| -> Result<Vec<Looked>, nyx_git::Error> {
-            let look = |(known, old, of): (Option<PrEnds>, bool, Arc<Review>)| {
-                let number = pull_of(&of).filter(|_| old).and_then(|n| u32::try_from(n).ok());
-                let ends = gh.as_ref().zip(number).and_then(|(gh, n)| gh.pull_request_ends(n).ok());
-                let checked = source::check(repo, &of.comparison, &of.snapshot, ends.as_ref().or(known.as_ref()), &of.items);
-                Looked { of, ends, checked }
-            };
+        self.ask_ends(ask.iter().filter_map(|r| pull_of(r)), Instant::now(), ctx);
+        let ask: Vec<_> = ask.into_iter().map(|r| (pull_of(&r).and_then(|n| self.ends.get(&n)?.ends.clone()), r)).collect();
+        let read = move |repo: &nyx_git::Repo| -> Result<Vec<Result<Checked, String>>, nyx_git::Error> {
+            let look = |(ends, of): (Option<PrEnds>, Arc<Review>)| source::check(repo, &of.comparison, &of.snapshot, ends.as_ref(), &of.items);
             Ok(ask.into_iter().map(look).collect())
         };
         ctx.run(Job::on_repo(DIFF, CHECK, read).coalesced());
+    }
+
+    /// Ask GitHub which commits the pull requests `numbers` compare, those it
+    /// was not asked about lately; whether there are any.
+    fn ask_ends(&mut self, numbers: impl Iterator<Item = u64>, now: Instant, ctx: &Ctx) -> bool {
+        let Some(gh) = ctx.github.handle().cloned() else {
+            return false;
+        };
+        let known = |n: &u64| self.asking.contains(n) || self.ends.get(n).is_some_and(|e| now.saturating_duration_since(e.at) < PULL_FOR);
+        let mut ask: Vec<u64> = numbers.filter(|n| !known(n)).collect();
+        ask.sort_unstable();
+        ask.dedup();
+        if ask.is_empty() {
+            return false;
+        }
+        self.asking.extend(&ask);
+        let ends = move |_: &super::super::worker::At| Ok::<Answer, nyx_git::Error>(ask.into_iter().map(|n| (n, u32::try_from(n).ok().and_then(|n| gh.pull_request_ends(n).ok()))).collect());
+        ctx.run(Job::new(PULL_LANE, ENDS, ends));
+        true
+    }
+
+    /// GitHub answered: reviews of pull requests that compare other commits
+    /// than were known are read again.
+    fn take_ends(&mut self, done: Done, ctx: &Ctx) {
+        let asking = std::mem::take(&mut self.asking);
+        let answer = done.take::<Answer>().unwrap_or_else(|_| asking.iter().map(|n| (*n, None)).collect());
+        self.asking = asking.into_iter().filter(|n| answer.iter().all(|(of, _)| of != n)).collect();
+        let now = Instant::now();
+        let mut others = Vec::new();
+        for (number, ends) in answer {
+            // Not looked up is not asked again at once either.
+            let known = self.ends.entry(number).or_insert(Ends { at: now, ends: None });
+            known.at = now;
+            if ends.is_some() && ends != known.ends {
+                let was = std::mem::replace(&mut known.ends, ends);
+                others.push((number, was, known.ends.clone()));
+            }
+        }
+        // Until it was asked, a review was read as it was when it began.
+        let began = |r: &Review, now: &Option<PrEnds>| now.as_ref().is_some_and(|e| r.snapshot.head.as_ref() == Some(&e.head_sha) && r.snapshot.base.as_ref() == Some(&e.base_sha));
+        let is_other = |r: &Arc<Review>| others.iter().any(|(n, was, now)| pull_of(r) == Some(*n) && (was.is_some() || !began(r, now)));
+        // Also what is being read, as that is with the commits known before.
+        let mut again = if self.asked.iter().any(is_other) { std::mem::take(&mut self.asked) } else { Vec::new() };
+        for r in self.reads.values_mut().filter(|r| is_other(&r.of)) {
+            if r.fresh && ctx.here && !again.iter().any(|a| Arc::ptr_eq(a, &r.of)) {
+                again.push(Arc::clone(&r.of));
+            }
+            r.fresh = false;
+        }
+        self.read(again, ctx);
     }
 
     /// The files may have changed: what is in view is read again, the rest
@@ -178,41 +213,29 @@ impl Findings {
         });
     }
 
-    /// A pull request can get commits while its review shows: those read
-    /// since the last change are read again when their time has come.
+    /// A pull request can get commits while its review shows: GitHub is asked
+    /// again when its time has come.
     pub(super) fn pull_due(&mut self, now: Instant, ctx: &Ctx) -> (bool, Option<Instant>) {
         if !ctx.here || ctx.github.handle().is_none() {
             return (false, None);
         }
         let read: Vec<Arc<Review>> = self.reads.values().filter(|r| r.fresh && pull_of(&r.of).is_some()).map(|r| Arc::clone(&r.of)).collect();
-        let due = read.iter().filter_map(|r| self.ends.get(&pull_of(r)?)).map(|e| e.at + PULL_FOR).min();
-        if due.is_some_and(|at| at <= now) && self.asked.is_empty() {
-            self.read(read, ctx);
-            return (true, None);
-        }
-        (false, soonest(now, [due]))
+        let asked = self.ask_ends(read.iter().filter_map(|r| pull_of(r)), now, ctx);
+        let due = read.iter().filter_map(|r| self.ends.get(&pull_of(r)?)).map(|e| e.at + PULL_FOR);
+        (asked, soonest(now, due.map(Some)))
     }
 
     pub(super) fn take_answer(&mut self, done: Done, ctx: &Ctx) {
+        if done.tag == ENDS {
+            return self.take_ends(done, ctx);
+        }
         if done.tag != CHECK {
             return;
         }
         let asked = std::mem::take(&mut self.asked);
-        let answer = match done.take::<Vec<Looked>>() {
-            Ok(answer) => answer,
-            Err(e) => asked.into_iter().map(|of| Looked { of, ends: None, checked: Err(e.to_string()) }).collect(),
-        };
-        let now = Instant::now();
+        let checked = done.take::<Vec<Result<Checked, String>>>().unwrap_or_else(|e| asked.iter().map(|_| Err(e.to_string())).collect());
         let opened = find(&self.open.id, ctx).map(|(r, _)| &r.id);
-        for Looked { of, ends, checked } in answer {
-            if let Some(number) = pull_of(&of) {
-                let known = self.ends.entry(number).or_insert(Ends { at: now, ends: None });
-                // Not looked up is not asked again at once either.
-                if ends.is_some() || now.saturating_duration_since(known.at) >= PULL_FOR {
-                    known.at = now;
-                }
-                known.ends = ends.or(known.ends.take());
-            }
+        for (of, checked) in asked.into_iter().zip(checked) {
             // One diff is kept, of the finding opened last: it can be long.
             let (places, offers, diff) = match checked {
                 Ok(c) => (Ok(c.places), c.offers, (opened == Some(&of.id)).then(|| Arc::new(c.diff))),
@@ -228,11 +251,15 @@ impl Findings {
         self.answers += 1;
     }
 
-    /// It is known that the lines of location `at` are not there any more.
+    /// It is known that the lines of location `at` are not there any more:
+    /// not only that they were not, before the files changed again.
     pub(super) fn is_lost(&self, at: &At, ctx: &Ctx) -> bool {
         let Some(review) = ctx.reviews.iter().find(|r| r.id == at.review) else {
             return false;
         };
+        if !self.reads.get(&review.id).is_some_and(|r| r.fresh) {
+            return false;
+        }
         let i = review.items.iter().position(|i| i.is(&at.finding));
         let place = i.and_then(|i| self.place(review, i, at.location));
         matches!(place, Some(Resolution::Stale | Resolution::Unavailable(_)))

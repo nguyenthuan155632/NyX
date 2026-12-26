@@ -359,16 +359,19 @@ fn hundreds_of_findings_of_several_reviewers_cost_what_shows() {
     assert_eq!(rows(&p)[3].agents.len(), 5);
     assert_eq!(p.findings(), Some(500 - ids.len()));
     let start = Instant::now();
+    work();
     for k in 0..90 {
         p.key(&ch(if k % 3 == 0 { " " } else { "n" }), NONE);
         assert!(rows(&p).len() <= most);
     }
-    let took = start.elapsed() / 90;
-    assert!(took < Duration::from_millis(50), "{took:?} for a key and a view");
-    let start = Instant::now();
+    let cost = work();
+    assert!(cost.lists == 0 && cost.rows <= 90 * VIEWS * most, "{cost:?} for 90 keys and views");
     press(&mut w, &mut p, "x");
-    let took = start.elapsed();
-    assert!(took < Duration::from_millis(500), "{took:?} to say it of thirty rows and show it");
+    let cost = work();
+    // One change is one new list, whichever number of rows it is about.
+    assert!((1..=3).contains(&cost.lists) && cost.rows <= 3 * VIEWS * most, "{cost:?} to say it of thirty rows and show it");
+    // Far more than it takes, for what is not counted.
+    assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
     assert_eq!(standing(&w).iter().filter(|s| **s == Status::Dismissed).count(), 1 + 29 * 5);
 }
 

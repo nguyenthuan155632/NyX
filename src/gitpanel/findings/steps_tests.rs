@@ -9,7 +9,9 @@ use nyx_review::source::What;
 use serde_json::{Value, json};
 
 use super::super::branches::tests::{commit, git};
+use super::super::github::PULL_LANE;
 use super::super::github::tests::{Temp, fake_gh, handle};
+use super::super::worker::{DIFF, Done};
 use super::super::{Outcome, Panel, Section};
 use super::tests::*;
 use super::*;
@@ -280,8 +282,8 @@ fn a_filter_keeps_the_finding_that_is_selected() {
     assert_eq!(title(&p), "Finding one");
 }
 
-/// Five hundred findings: the rows made are those near the view, and a key
-/// takes no longer than a frame.
+/// Five hundred findings: the rows made are those near the view, and which
+/// rows there are is not worked out again for a key.
 #[test]
 fn hundreds_of_findings_cost_what_shows() {
     let mut w = World::new("many");
@@ -293,14 +295,15 @@ fn hundreds_of_findings_cost_what_shows() {
     let most = (3.0 * 900.0 / crate::ui::git::finding::ROW_H) as usize + 2;
     assert!(made(&p) > 5 && made(&p) <= most, "{} rows of {most}", made(&p));
     let start = Instant::now();
+    work();
     for _ in 0..200 {
         p.key(&ch("n"), NONE);
         assert!(made(&p) <= most);
     }
-    let took = start.elapsed() / 200;
-    // A debug build on a busy computer: far more than it takes, far less
-    // than when each key makes every row.
-    assert!(took < Duration::from_millis(50), "{took:?} for a key and a view");
+    let cost = work();
+    assert!(cost.lists == 0 && cost.rows <= 200 * VIEWS * most, "{cost:?} for 200 keys and views");
+    // Far more than it takes, for what is not counted.
+    assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
     assert_eq!(selected(&p).as_deref(), Some("Finding f200"));
     let change = w.add(&review, "late", (12, 12));
     w.tell(&mut p, &change);
@@ -404,6 +407,49 @@ fn a_pull_request_follows_its_head() {
     answer(sha("feat").as_str());
     press(&mut p, "r");
     assert!(words(&p).contains("Stale") && page(&p).under.is_none(), "{}", words(&p));
+    // What it compares now is asked beside the diff, which does not wait for
+    // the answer: what is known shows until that is here.
+    git(&w.work, &["reset", "-q", "--hard", &head]);
+    let mut p = w.panel(1440.0);
+    p.env.github.set_ready(handle(gh.0.join("gh")), "you-dev");
+    p.key(&Key::Enter, NONE);
+    let waiting = p.manual.waiting();
+    assert!(waiting.contains(&(DIFF, "review_check")) && waiting.contains(&(PULL_LANE, "review_ends")), "{waiting:?}");
+    let take = |p: &mut Panel, all: Vec<Done>| {
+        for d in all {
+            if let Some(d) = p.hub.receive(d) {
+                p.deliver(d);
+            }
+        }
+    };
+    // All but the answer of GitHub, which is held back.
+    let quick = |p: &mut Panel| {
+        let mut slow = Vec::new();
+        loop {
+            let (late, now): (Vec<_>, Vec<_>) = p.manual.run_all().into_iter().partition(|d| d.lane == PULL_LANE);
+            slow.extend(late);
+            if now.is_empty() {
+                return slow;
+            }
+            take(p, now);
+        }
+    };
+    let slow = quick(&mut p);
+    assert_eq!(marks(&p), [(Column::Full, Some(12), "price();".to_string())]);
+    take(&mut p, slow);
+    assert!(p.manual.waiting().contains(&(DIFF, "review_check")), "it was pushed to");
+    p.run_jobs();
+    assert!(words(&p).contains("Stale"), "{}", words(&p));
+    // Asked again for the same, nothing is read again.
+    answer(&head);
+    let mut p = w.panel(1440.0);
+    p.env.github.set_ready(handle(gh.0.join("gh")), "you-dev");
+    p.key(&Key::Enter, NONE);
+    let slow = quick(&mut p);
+    assert_eq!(slow.len(), 1);
+    take(&mut p, slow);
+    assert!(!p.manual.waiting().iter().any(|(lane, _)| *lane == DIFF), "{:?}", p.manual.waiting());
+    assert_eq!(marks(&p).len(), 1);
     let asked = std::fs::read_to_string(gh.0.join("args")).unwrap();
     assert!(asked.lines().count() > 0 && !asked.contains("mutation") && !asked.to_lowercase().contains("post"), "{asked}");
 }

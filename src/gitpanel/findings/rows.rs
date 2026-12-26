@@ -148,6 +148,8 @@ impl Findings {
         if let Some(k) = kept.as_ref().filter(same) {
             return Rc::clone(&k.rows);
         }
+        #[cfg(test)]
+        tests::worked(|w| w.lists += 1);
         let known = |review: &Arc<Review>| kept.as_ref().and_then(|k| Some(Rc::clone(&k.groups[k.of.iter().position(|r| Arc::ptr_eq(r, review))?])));
         let groups: Vec<Rc<Groups>> = ctx.reviews.iter().map(|r| known(r).unwrap_or_else(|| Rc::new(Groups::new(r)))).collect();
         let filter = Filter::parse(ctx.filter);
@@ -323,6 +325,8 @@ impl Findings {
     }
 
     fn row_view(&self, row: Row, marked: bool, ctx: &Ctx) -> RowView {
+        #[cfg(test)]
+        tests::worked(|w| w.rows += 1);
         let reviews = ctx.reviews;
         let space = |height: f32, card: Option<CardPart>| RowView::Block(BlockView { height, card, kind: Block::Space });
         let (line, part) = match row {

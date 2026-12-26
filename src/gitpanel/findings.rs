@@ -86,12 +86,15 @@ pub struct Findings {
     answers: u64,
     /// The commits pull requests compared when they were last looked up.
     ends: HashMap<u64, Ends>,
+    /// Those that GitHub is being asked about.
+    asking: Vec<u64>,
     /// The reviews of the job that is out.
     asked: Vec<Arc<Review>>,
     open: Open,
     /// Diffs show both sides beside each other.
     split: bool,
     rows: RefCell<Option<rows::Kept>>,
+    laid: RefCell<Option<page::Laid>>,
     chosen: rows::Chosen,
     making: status::Making,
     /// The review the dialog asks about.

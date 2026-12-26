@@ -79,8 +79,11 @@ impl DiffPane {
         // How far down the view they are.
         let before = was.marked.filter(|_| !reveal).map(|(from, _)| from - self.top_in(&was));
         self.set(diff);
+        // The same diff keeps its layout, with other lines marked in it.
+        if let Some(l) = self.laid.get_mut() {
+            l.marked = l.layout.span(&self.diff, &mark);
+        }
         self.mark = Some(mark);
-        self.laid.replace(None);
         let l = self.laid(width, mono);
         if let Some((from, to)) = l.marked {
             let top = match before {
@@ -224,6 +227,12 @@ mod tests {
         p.scroll(40.0, w, room, 0.6);
         p.show_marked(long(210), at(&d, 110), false, (w, room, 0.6));
         assert_eq!(marked(&p), [60.0, 60.0 + LINE_H]);
+        // The next finding of the same diff, also when that was read again:
+        // no line of it is wrapped once more.
+        let laid = p.layout(w, 0.6);
+        p.show_marked(long(210), at(&d, 50), true, (w, room, 0.6));
+        assert!(Rc::ptr_eq(&laid, &p.layout(w, 0.6)));
+        assert_eq!(marked(&p), [100.0, 100.0 + LINE_H]);
         // The first and the last lines: as far as the diff goes.
         p.show_marked(long(200), at(&d, 1), true, (w, room, 0.6));
         assert_eq!((p.top, marked(&p).len()), (0.0, 2));

@@ -7,6 +7,8 @@
 //! Where several reviewers found the same, all of them are on it: the one
 //! whose words and lines show, and under those what each of the others says.
 
+use std::rc::Rc;
+
 use nyx_review::{Binding, By, Side};
 
 use super::super::markdown::{self, ParaKind};
@@ -31,9 +33,23 @@ const WORDS: f32 = 0.45;
 /// The most places that show at once: those around the one shown.
 const PLACES: usize = 4;
 
+/// The words of the page shown last, and all that they come from: they are
+/// read as markdown and wrapped again only when one of these is another, not
+/// for each key or turn of the wheel.
+pub(super) struct Laid {
+    review: Arc<Review>,
+    item: usize,
+    shown: Option<usize>,
+    /// What was read (`Findings::answers`), and what the editors said.
+    answers: u64,
+    in_editor: Vec<InEditor>,
+    size: (f32, f32),
+    words: Rc<Rows>,
+}
+
 /// A page laid out: its words, and how the words and the diff share it.
 pub(super) struct Split {
-    rows: Vec<(f32, PullRow)>,
+    all: Rc<Rows>,
     /// The height of all the words.
     total: f32,
     /// What there is for them over the diff, and what is left for that.
@@ -164,7 +180,7 @@ impl Rows {
 }
 
 pub(super) fn button(label: &str, kind: ButtonKind, keys: &str) -> ButtonView {
-    ButtonView { label: label.into(), kind, icon: None, keys: Some(keys.into()), disabled: false }
+    ButtonView { label: label.into(), kind, icon: None, keys: Some(keys).filter(|k| !k.is_empty()).map(String::from), disabled: false }
 }
 
 /// Who found `item`, how bad they say it is and how sure they are of it.
@@ -201,7 +217,21 @@ fn range(start: u32, end: u32) -> String {
 
 impl Findings {
     /// The words of finding `i`, over a diff or alone.
-    fn words(&self, review: &Arc<Review>, i: usize, ctx: &Ctx) -> Rows {
+    fn words(&self, review: &Arc<Review>, i: usize, ctx: &Ctx) -> Rc<Rows> {
+        let shown = self.showing(&review.items[i]);
+        let mut laid = self.laid.borrow_mut();
+        let same = |l: &&Laid| Arc::ptr_eq(&l.review, review) && (l.item, l.shown, l.answers, l.size) == (i, shown, self.answers, (ctx.width, ctx.mono)) && l.in_editor == ctx.in_editor;
+        if let Some(l) = laid.as_ref().filter(same) {
+            return Rc::clone(&l.words);
+        }
+        let words = Rc::new(self.lay_out(review, i, ctx));
+        *laid = Some(Laid { review: Arc::clone(review), item: i, shown, answers: self.answers, in_editor: ctx.in_editor.to_vec(), size: (ctx.width, ctx.mono), words: Rc::clone(&words) });
+        words
+    }
+
+    fn lay_out(&self, review: &Arc<Review>, i: usize, ctx: &Ctx) -> Rows {
+        #[cfg(test)]
+        tests::worked(|w| w.pages += 1);
         let (width, mono) = (ctx.width, ctx.mono);
         let item = &review.items[i];
         let f = &item.finding;
@@ -342,9 +372,10 @@ impl Findings {
     pub(super) fn split(&self, review: &Arc<Review>, i: usize, ctx: &Ctx) -> Split {
         let banner = if self.error(review).is_some() { BANNER_H + GAP } else { 0.0 };
         let room = (ctx.room - FILTER_H - GAP - banner).max(0.0);
-        let Rows { rows, y: total } = self.words(review, i, ctx);
+        let all = self.words(review, i, ctx);
+        let total = all.y;
         let words = total.min((room * WORDS).round());
-        Split { rows, total, words, diff: (room - words - SPLIT_GAP).max(0.0), room, there: self.showing(&review.items[i]).is_some_and(|k| self.there(review, i, k)) }
+        Split { all, total, words, diff: (room - words - SPLIT_GAP).max(0.0), room, there: self.showing(&review.items[i]).is_some_and(|k| self.there(review, i, k)) }
     }
 
     pub(super) fn page_view(&self, id: &str, ctx: &Ctx) -> ScreenView {
@@ -391,7 +422,7 @@ impl Findings {
         let over = split.there && !whole;
         let room = if over { split.words } else { split.room };
         let top = if over { 0.0 } else { self.open.top.clamp(0.0, (split.total - room).max(0.0)) };
-        let words = split.rows.into_iter().map(|(y, r)| (y - top, r)).filter(|(y, r)| y + r.height > 0.0 && *y < room).collect();
+        let words = split.all.rows.iter().map(|(y, r)| (y - top, r)).filter(|(y, r)| y + r.height > 0.0 && *y < room).map(|(y, r)| (y, r.clone())).collect();
         let read = self.showing(item).is_some_and(|k| self.place(review, i, k).is_some()) && self.reads.get(&review.id).is_some_and(|r| r.diff.is_some());
         let under = over.then(|| if read { Under::Diff(self.open.pane.view(ctx.width, split.diff, ctx.mono)) } else { Under::Reading });
         let popover = self.menu_view(&Page::Detail(id.into()), None, ctx);

@@ -19,6 +19,35 @@ use crate::ui::git::{Body, RowView};
 pub(super) const NONE: Mods = Mods { cmd: false, shift: false, alt: false, ctrl: false };
 pub(super) const AGENT: Pane = Pane { pid: 7, pane: 1 };
 
+/// The most views of the list that a key makes, with the one that is drawn.
+pub(super) const VIEWS: usize = 8;
+
+/// What was worked out since it was last asked for (`work`): lists of rows,
+/// rows, and pages of words. It says what a key costs, whatever the computer
+/// does meanwhile.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Work {
+    pub lists: usize,
+    pub rows: usize,
+    pub pages: usize,
+}
+
+thread_local! {
+    static WORK: std::cell::Cell<Work> = const { std::cell::Cell::new(Work { lists: 0, rows: 0, pages: 0 }) };
+}
+
+pub(super) fn worked(count: impl FnOnce(&mut Work)) {
+    WORK.with(|w| {
+        let mut work = w.get();
+        count(&mut work);
+        w.set(work);
+    });
+}
+
+pub(super) fn work() -> Work {
+    WORK.with(std::cell::Cell::take)
+}
+
 pub(super) fn ch(c: &str) -> Key {
     Key::Char(c.into())
 }
@@ -319,6 +348,45 @@ fn the_first_finding_is_told_of_and_takes_nothing() {
     assert_eq!(p.findings(), None);
     p.follow(Some(&w.work.join("src")), None);
     assert_eq!(p.findings(), Some(2));
+}
+
+/// The words of a page are laid out once for what they are, not for each key
+/// and turn of the wheel.
+#[test]
+fn the_words_of_a_page_are_laid_out_once() {
+    let mut w = World::new("laid");
+    let (review, _) = w.start("Checkout");
+    let long = format!("```\n{}```\n", "x = 1\n".repeat(200));
+    w.add_with(&review, "a", (200, 201), 1, &long);
+    let mut p = w.panel(1440.0);
+    p.key(&Key::Enter, NONE);
+    p.run_jobs();
+    page(&p);
+    work();
+    for _ in 0..50 {
+        p.key(&ch("j"), NONE);
+        p.scroll(20.0);
+        page(&p);
+    }
+    p.key(&ch("e"), NONE);
+    p.key(&ch("G"), NONE);
+    let before = words(&p);
+    assert_eq!(work().pages, 0);
+    // Whatever they are made of makes them anew: what is said of the finding,
+    // its text, the lines, the editor, the room.
+    let change = w.service.checked(&review, &[FindingId::new(0, "a")], Some(true)).unwrap();
+    p.show_reviews(&w.service.reviews(), Some(&change));
+    p.key(&Key::Home, NONE);
+    assert!(words(&p).contains("verified by you") && work().pages == 1);
+    p.show_in_editor(&[InEditor { at: At { review: review.clone(), finding: FindingId::new(0, "a"), location: 0 }, same: true }]);
+    assert!(words(&p).contains("Marked in the editor") && work().pages == 1);
+    let change = w.add_with(&review, "a", (12, 12), 2, "Short.");
+    w.tell(&mut p, &change);
+    assert!(words(&p).contains("src/checkout.ts:12") && words(&p) != before);
+    p.set_window(1100.0, 900.0);
+    work();
+    page(&p);
+    assert_eq!(work().pages, 1);
 }
 
 /// The lines of a finding move or change: it is stale, with the lines as they
