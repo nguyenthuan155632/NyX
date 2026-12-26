@@ -240,3 +240,44 @@ fn no_text_shows_through_the_list() {
     st.workers = Some(&workers);
     assert!(!has(&build(&st, &mut Fake)));
 }
+
+/// Nor of the findings of a review, and a press there is the list's: the Git
+/// panel stays as it is under it.
+#[test]
+fn the_list_lies_over_the_reviews() {
+    let mut w = crate::gitpanel::findings::tests::World::new("under-workers");
+    let (review, _) = w.start("Checkout, before the release");
+    w.fill(&review, 12);
+    let mut panel = w.panel(1200.0);
+    panel.set_window(1200.0, 800.0);
+    panel.expand(false);
+    let git = panel.view(1.0);
+    assert_eq!(git.mode, git::Mode::Full);
+    let (t, status, run) = (tabs(2), StatusInfo::default(), shop());
+    let runs = [&run];
+    let list = opened(&runs);
+    let workers = view(&runs, Some(&list), None);
+    let mut st = state(1200.0, 800.0, &t, &status);
+    (st.scale, st.git, st.review) = (1.0, Some(&git), panel.findings());
+    // What is said of the findings where the list is.
+    let said = |l: &Layout, r: Rect| {
+        let labels = l.over.iter().filter_map(|p| if let Prim::Label(l) = p { Some(l) } else { None });
+        let width = |l: &Label| Fake.text_width(&l.text, l.font, l.size).min(l.max_width.unwrap_or(f32::MAX));
+        let under = labels.filter(|l| l.y > r.y && l.y < r.y + r.h && l.x < r.x + r.w && l.x + width(l) > r.x);
+        under.filter(|l| l.text == "reproduced").count()
+    };
+    let without = build(&st, &mut Fake);
+    st.workers = Some(&workers);
+    let l = build(&st, &mut Fake);
+    let r = rect_of(&l, Hit::Swarm);
+    assert!(said(&without, r) > 1, "nothing is where the list opens");
+    assert_eq!(said(&l, r), 0);
+    for (row, _) in without.hits.iter().filter(|(_, hit)| matches!(hit, Hit::GitRow(_))) {
+        let (x, y) = center(*row);
+        if r.contains(x, y) {
+            assert!(matches!(l.hit(x, y), Hit::Swarm | Hit::SwarmRow(_) | Hit::SwarmDo(_)), "{:?}", l.hit(x, y));
+        }
+    }
+    // Both chips are there meanwhile.
+    assert!(rect_of(&l, Hit::ReviewButton).x < rect_of(&l, Hit::SwarmButton).x);
+}

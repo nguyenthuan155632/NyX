@@ -63,7 +63,7 @@ impl App {
 
     /// The panel gets the keys: the sidebar lets go of them, and what was
     /// being composed in the pane goes.
-    fn git_takes_keys(&mut self, wid: WindowId) {
+    pub(super) fn git_takes_keys(&mut self, wid: WindowId) {
         if self.windows.get(&wid).is_some_and(|w| w.git.keys()) {
             return;
         }
@@ -132,6 +132,7 @@ impl App {
                 }
             }
             Outcome::Copy(text) => self.set_clipboard(text),
+            Outcome::Review(ask) => self.review_ask(wid, ask),
             // As the history palette puts a command at the prompt: pasted,
             // not run, in the pane that gets the keys back, when that is a
             // shell at its prompt. Anywhere else (an editor, a preview, a
@@ -187,9 +188,12 @@ impl App {
             win.sidebar.follow(cwd.as_deref());
             win.sidebar.set_git(files.as_ref(), git_cwd.as_deref());
         }
-        // The Git panel follows the same pane, to its repository.
+        // The Git panel follows the same pane, to its repository. A hidden one
+        // stays as it is, and only learns which reviews the title bar tells of.
         if win.git.open {
             win.git.follow(cwd.as_deref(), branch.as_deref());
+        } else if !self.reviews.is_empty() {
+            win.git.come_near(cwd.as_deref());
         }
         // Another root is shown: the field named an entry of the last one.
         if win.sidebar.field_lost() && drop_field(win) {

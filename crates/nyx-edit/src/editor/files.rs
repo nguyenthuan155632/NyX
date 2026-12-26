@@ -210,6 +210,7 @@ impl Editor {
         self.goal = None;
         self.drag = None;
         self.disk_note = None;
+        self.look_again();
         if self.mode == Mode::Find {
             self.search(false);
         }

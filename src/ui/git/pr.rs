@@ -407,10 +407,11 @@ pub enum PullKind {
     /// note ("3 comments · Kenji Mori" when folded, "▸" before it then),
     /// and `controls` at the right while selected or under the pointer.
     Place { path: String, line: String, chips: Vec<ChipView>, folded: bool, note: String, controls: Vec<ItemControl> },
-    /// A line of a thread's code, as a diff line: its number and text;
+    /// A line of a thread's code, as a diff line: its number and text (code that
+    /// is not `numbered` has no room for numbers);
     /// `lit` on the lines a multi-line thread is on. `first` and `last`
     /// round the box's corners.
-    Code { number: String, text: String, kind: Kind, lit: bool, first: bool, last: bool },
+    Code { number: String, numbered: bool, text: String, kind: Kind, lit: bool, first: bool, last: bool },
     /// A changed file: status letter in its tone, the path, its counts.
     File { letter: String, tone: Tone, path: String, added: u32, removed: u32 },
     /// A line of state inside the page ("Loading the pull request…", an

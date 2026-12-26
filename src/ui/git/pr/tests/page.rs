@@ -87,9 +87,9 @@ fn all_kinds() -> Vec<PullRow> {
                 controls: Vec::new(),
             },
         ),
-        row(20.0, PullKind::Code { number: "18".into(), text: "let score = hits * decay;".into(), kind: Kind::Context, lit: false, first: true, last: false }),
-        row(20.0, PullKind::Code { number: "19".into(), text: "let score = hits / age;".into(), kind: Kind::Removed, lit: false, first: false, last: false }),
-        row(20.0, PullKind::Code { number: "19".into(), text: "let score = hits * decay(age);".into(), kind: Kind::Added, lit: false, first: false, last: true }),
+        row(20.0, PullKind::Code { number: "18".into(), numbered: true, text: "let score = hits * decay;".into(), kind: Kind::Context, lit: false, first: true, last: false }),
+        row(20.0, PullKind::Code { number: "19".into(), numbered: true, text: "let score = hits / age;".into(), kind: Kind::Removed, lit: false, first: false, last: false }),
+        row(20.0, PullKind::Code { number: "19".into(), numbered: true, text: "let score = hits * decay(age);".into(), kind: Kind::Added, lit: false, first: false, last: true }),
         PullRow {
             selected: true,
             ..row(28.0, PullKind::File { letter: "M".into(), tone: Tone::Orange, path: "src/history/palette/rank.rs".into(), added: 38, removed: 6 })
@@ -216,7 +216,7 @@ fn code_rows_fill_by_kind() {
         let mut m = Fake;
         let mut u = ui(&mut m, 1.0);
         let mut out = Vec::new();
-        let code = PullKind::Code { number: "1".into(), text: "x".into(), kind, lit: false, first: false, last: false };
+        let code = PullKind::Code { number: "1".into(), numbered: true, text: "x".into(), kind, lit: false, first: false, last: false };
         let v = page(vec![PullRow { height: 20.0, kind: code, ..PullRow::default() }]);
         draw_pull(&mut u, &mut out, Rect::new(0.0, 0.0, 400.0, 100.0), &v);
         out.iter().filter_map(|p| if let Prim::Quad(q) = p { Some(q.fill) } else { None }).collect::<Vec<_>>()

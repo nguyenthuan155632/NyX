@@ -213,7 +213,7 @@ impl App {
                     }
                     Some((file, line, col)) => {
                         let edit = Some((file.as_str(), startup::Editor::Builtin));
-                        self.spawn_pane_at(wid, fresh, metrics, rect, cwd, edit, Some((*line, Some(*col))))
+                        self.spawn_pane_at(wid, fresh, metrics, rect, cwd, edit, Some((*line, Some(*col)).into()))
                     }
                     None => self.spawn_pane(wid, fresh, metrics, rect, cwd, None),
                 },

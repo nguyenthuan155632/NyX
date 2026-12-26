@@ -91,6 +91,9 @@ impl App {
                 // An editor started or left: what was known is not about it.
                 forget_editor(pane);
             }
+            if !editing {
+                self.editor_said(id, "");
+            }
             self.tab_title_changed(id);
         }
         self.owner_spoke(id);
@@ -204,6 +207,11 @@ impl App {
                             pane.edit_pos = session::parse_pos(&value);
                         }
                         self.mark_session();
+                    }
+                }
+                nyx_vt::Event::UserVar { name, value } if name == nyx_edit::reviewed::VAR => {
+                    if session::edit_var_taken(&value, editing, editing && !value.is_empty() && self.own_editor(id)) {
+                        self.editor_said(id, &value);
                     }
                 }
                 nyx_vt::Event::UserVar { name, value } if name == DOOR_VAR => {

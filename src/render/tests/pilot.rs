@@ -230,6 +230,7 @@ fn paint(
             reveal_active: true,
             recent: Default::default(),
             web: Some(false),
+            review: None,
             popup: None,
             tip: None,
             pilot: Some(view),

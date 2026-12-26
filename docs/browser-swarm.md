@@ -131,7 +131,8 @@ What you can do with the lit row:
 
 ↑ ↓ go through the rows and Esc closes the list. Nothing ends by a letter typed by mistake:
 that takes ⌘. A draft in [Pilot](pilot.md) stays while the list is over it, and has the keys
-again when Esc closes that.
+again when Esc closes that. So does the Git panel when ⇧⌘S opened the list, with the
+[finding](review.md) it was on.
 
 **What was under way.** Neither you nor the program that planned the run can take back a
 click or an order that has reached the page. When a task is cancelled in the middle of one, its

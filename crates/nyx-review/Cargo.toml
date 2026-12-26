@@ -1,0 +1,12 @@
+[package]
+name = "nyx-review"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Findings that agents publish while they review: their schema, where each one points in a diff, and who may add to a review"
+publish = false
+
+[dependencies]
+nyx-git = { path = "../nyx-git" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }

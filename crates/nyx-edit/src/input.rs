@@ -2,7 +2,10 @@
 //!
 //! Besides the usual xterm sequences this reads the kitty keyboard
 //! protocol's `CSI code ; mods u` form, which NyX uses for the Cmd keys it
-//! hands to the editor (super is modifier bit 8): `CSI 115;9u` is Cmd+S.
+//! hands to the editor (super is modifier bit 8): `CSI 115;9u` is Cmd+S. One
+//! private sequence is NyX's own: it shows lines of the file (`reviewed`).
+
+use crate::reviewed::{self, Show};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Mods(pub u8);
@@ -105,6 +108,8 @@ pub enum Event {
     PasteTooLarge,
     Mouse(Mouse),
     Focus(bool),
+    /// The app asks to show a place in the file.
+    Show(Show),
 }
 
 const PASTE_END: &[u8] = b"\x1b[201~";
@@ -449,6 +454,9 @@ fn parse_csi(b: &[u8]) -> Parsed {
 
     if private == Some(b'<') && (fin == b'M' || fin == b'm') {
         return Parsed::Event(len, sgr_mouse(p(0), p(1), p(2), fin == b'M').map(Event::Mouse));
+    }
+    if private == Some(reviewed::PREFIX) && fin == reviewed::FINAL {
+        return Parsed::Event(len, Show::of(&params).map(Event::Show));
     }
     if private.is_some() {
         return Parsed::Event(len, None);

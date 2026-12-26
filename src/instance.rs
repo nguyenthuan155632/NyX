@@ -56,6 +56,11 @@
 //!   `session=<handle>`, once: the command is for the page of that session
 //!   (see `swarm`) and never for the one the pane drives, also when the
 //!   handle is good for nothing. The questions about its ticket need it too.
+//! - `nyx 1 review <pane> sent=<ms>` and a newline, then a JSON object: a
+//!   message of `nyx review`, which `nyx_review::wire` describes with its
+//!   answers. An app the pane does not belong to answers as for `web`, and
+//!   `sent` is the same as there: a message is not acted on once its client
+//!   was told that NyX is busy, or gave up on the answer.
 //! - `nyx 1 pilot <pane>` and a newline, then a JSON array of strings: the
 //!   words after `nyx pilot`, `["point","p_…","label"]` or
 //!   `["clear","p_…"]`, from an agent that was given the reference. `<pane>`
@@ -99,6 +104,8 @@ pub const BUSY: &str = "NyX is busy";
 /// Longest request accepted; a path is far shorter, and so is most text
 /// typed into a page.
 const MAX_REQUEST: usize = 64 * 1024;
+// What `nyx review` takes for the longest message is one.
+const _: () = assert!(nyx_review::limits::MAX_MESSAGE <= MAX_REQUEST);
 /// Most bytes of segment text kept; the status bar shows far fewer
 /// (`status::MAX_TEXT` characters).
 pub const MAX_SEGMENT_TEXT: usize = 1024;
@@ -108,6 +115,8 @@ const MAX_PANE_REF: usize = 32;
 pub const MAX_SESSION: usize = 80;
 /// How long either side waits for the other to write.
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
+// So `too_late` is also true of a client that gave up by itself.
+const _: () = assert!(ANSWER_WAIT.as_millis() < IO_TIMEOUT.as_millis());
 
 /// How long a read of a request sleeps before it looks again. macOS does not always
 /// wake one up for the end of the request, when that comes just as the app takes the
@@ -192,6 +201,11 @@ impl Timing {
     }
 }
 
+/// `Timing::asked` for a request that only says when it was `sent`.
+pub fn asked(sent: Option<Duration>, now: Instant, uptime: Duration) -> Instant {
+    Timing { sent, timeout: None }.asked(now, uptime)
+}
+
 /// The tab a `tab` request makes its window's active tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectTab {
@@ -210,6 +224,7 @@ pub enum Request {
     Tabs,
     SelectTab(SelectTab),
     Web(Web),
+    Review(Box<nyx_review::wire::Message>),
     Pilot(pilot::Ask),
 }
 
@@ -409,6 +424,9 @@ fn decode_web(bytes: &[u8]) -> Result<Web, String> {
 pub fn decode_request(bytes: &[u8]) -> Result<Request, String> {
     if bytes.starts_with(WEB_HEADER.as_bytes()) {
         return decode_web(bytes).map(Request::Web);
+    }
+    if bytes.starts_with(nyx_review::wire::HEADER.as_bytes()) {
+        return nyx_review::wire::decode(bytes).map(Box::new).map(Request::Review);
     }
     if bytes.starts_with(pilot::HEADER.as_bytes()) {
         return pilot::decode(bytes).map(Request::Pilot);
@@ -750,7 +768,8 @@ fn exchange(mut stream: UnixStream, request: &[u8]) -> io::Result<String> {
 }
 
 /// Ask the app listening on `socket` for `request` (an encoded `tabs`,
-/// `tab`, `web` or `pilot` request) and return its answer. Never starts an app.
+/// `tab`, `web`, `review` or `pilot` request) and return its answer. Never
+/// starts an app.
 pub fn ask(socket: &Path, request: &[u8]) -> io::Result<String> {
     let stream = UnixStream::connect(socket).map_err(|err| {
         // So a sandbox says, such as the one agents run commands in, also while NyX runs.
@@ -1253,6 +1272,21 @@ mod tests {
         for bad in ["", "s a", "s_a-1\nnyx 1 tabs", "s_a-1 timeout=1", "S_A-1", "é", &"x".repeat(MAX_SESSION + 1)] {
             assert!(encode_web("1:2", Some(bad), &words(&["read"]), Timing::default()).is_err(), "{bad:?}");
         }
+    }
+
+    /// Each kind has a line of its own, and what one may say beside the pane is
+    /// nothing to another.
+    #[test]
+    fn a_session_is_for_web_requests_alone() {
+        let review = b"nyx 1 review 1:2 sent=5\n{\"op\":\"finish\",\"review\":\"r_1\"}";
+        let Ok(Request::Review(message)) = decode_request(review) else { panic!() };
+        assert_eq!((message.pane.pid, message.pane.pane, message.sent), (1, 2, Some(Duration::from_millis(5))));
+        assert!(matches!(decode_request(b"nyx 1 web 1:2 sent=5 session=s_a-1\n[\"read\"]"), Ok(Request::Web(Web { session: Some(_), .. }))));
+        let order = pilot::Order::parse(&["clear", "p_0123456789abcdef"]).unwrap();
+        let point = String::from_utf8(pilot::encode("1:2", &order, Duration::from_millis(5)).unwrap()).unwrap();
+        assert!(matches!(decode_request(point.as_bytes()), Ok(Request::Pilot(_))));
+        assert!(decode_request(point.replace(" sent=", " session=s_a-1 sent=").as_bytes()).is_err());
+        assert!(decode_request(b"nyx 1 review 1:2 session=s_a-1\n{\"op\":\"finish\",\"review\":\"r_1\"}").is_err());
     }
 
     #[test]

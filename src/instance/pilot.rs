@@ -7,7 +7,7 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use super::{MAX_PANE_REF, Timing, parse_pane_ref};
-use crate::pilot::reply::{Ref, Words};
+use crate::pilot::words::{Ref, Words};
 
 pub(super) const HEADER: &str = "nyx 1 pilot ";
 /// The answer to every reference that does not count, whatever the reason: it

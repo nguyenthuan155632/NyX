@@ -78,10 +78,11 @@
 <tr><td><code>nyx-vt</code></td><td>Parser, screen grid, scrollback, selection, links</td><td><code>parser</code>, <code>grid</code>, <code>cell</code>, <code>color</code>, <code>modes</code>, <code>selection</code>, <code>links</code>, <code>marks</code>, <code>graphics</code>, <code>term/</code>, <code>unicode/</code></td></tr>
 <tr><td><code>nyx-pty</code></td><td>Starts a program on a pseudo-terminal, reads and writes it</td><td><code>spawn</code>, <code>pty</code>, <code>guarded</code>, <code>ring</code>, <code>lock</code>, <code>command</code>, <code>procinfo</code>, <code>reaper</code>, <code>sys</code></td></tr>
 <tr><td><code>nyx-images</code></td><td>Kitty graphics and iTerm2 images: decoding, memory budget, placement</td><td><code>kitty</code>, <code>iterm</code>, <code>medium</code>, <code>decode</code>, <code>placeholder</code>, <code>engine/</code></td></tr>
-<tr><td><code>nyx-edit</code></td><td>The editor behind <code>nyx edit</code></td><td><code>doc</code>, <code>editor/</code>, <code>text</code>, <code>wrap</code>, <code>highlight/</code>, <code>lang</code>, <code>input</code>, <code>view</code>, <code>recover</code>, <code>pointing</code>, <code>mapped</code>, <code>tty</code></td></tr>
+<tr><td><code>nyx-edit</code></td><td>The editor behind <code>nyx edit</code></td><td><code>doc</code>, <code>editor/</code>, <code>text</code>, <code>wrap</code>, <code>highlight/</code>, <code>lang</code>, <code>input</code>, <code>view</code>, <code>recover</code>, <code>pointing</code>, <code>reviewed</code>, <code>mapped</code>, <code>tty</code></td></tr>
 <tr><td><code>nyx-git</code></td><td>Runs <code>git</code> and <code>gh</code>, parses their output</td><td><code>repo</code>, <code>status</code>, <code>log</code>, <code>graph</code>, <code>branch</code>, <code>diff</code>, <code>words</code>, <code>sync</code>, <code>run</code>, <code>github/</code></td></tr>
 <tr><td><code>nyx-sight</code></td><td>Starts a Chromium browser, controls it over pipes and reports what changed in a page</td><td><code>browser</code>, <code>cdp</code>, <code>page</code>, <code>capture</code>, <code>observe</code>, <code>diff</code>, <code>regions</code>, <code>rest</code>, <code>watch</code></td></tr>
 <tr><td><code>nyx-voice</code></td><td>Microphone to text with the ElevenLabs service</td><td><code>session</code>, <code>flow</code>, <code>mic</code>, <code>engine</code>, <code>socket</code>, <code>protocol</code>, <code>key</code>, <code>source</code>, <code>supply</code></td></tr>
+<tr><td><code>nyx-review</code></td><td>What coding agents found in the code: who may say what, where its lines are now, what is probably the same</td><td><code>store</code>, <code>review</code>, <code>finding</code>, <code>source</code>, <code>anchor</code>, <code>alike</code>, <code>repair</code>, <code>wire</code></td></tr>
 </table>
 <p>The workspace leaves out <code>vendor</code> and the fuzz targets in <code>crates/nyx-vt/fuzz</code>.</p>
 
@@ -365,11 +366,13 @@ cargo test --locked -p nyx --bin nyx -- pilot::pointing pilotbar</code></pre>
 <tr><td><code>src/pilot/keys.rs</code></td><td>What the keys do, and who has them</td></tr>
 <tr><td><code>src/pilot/voice.rs</code></td><td>What is said into the draft</td></tr>
 <tr><td><code>src/pilot/payload.rs</code></td><td>The text that is shared</td></tr>
+<tr><td><code>src/pilot/clean.rs</code></td><td>Text without what must not go to an agent, or come from one</td></tr>
 <tr><td><code>src/pilot/unseen.rs</code></td><td>Characters that show nothing</td></tr>
 <tr><td><code>src/pilot/steps.rs</code></td><td>From the draft to the review to the prompt</td></tr>
 <tr><td><code>src/pilot/destination.rs</code></td><td>Which agent a draft goes to</td></tr>
 <tr><td><code>src/pilot/marking.rs</code></td><td>Whether a program still takes pasted text as such</td></tr>
-<tr><td><code>src/pilot/reply.rs</code></td><td>References, and how an agent points back</td></tr>
+<tr><td><code>src/pilot/words.rs</code></td><td>A reference and a label, as <code>nyx pilot</code> has them</td></tr>
+<tr><td><code>src/pilot/reply.rs</code></td><td>What counts of them, and how an agent points back</td></tr>
 </table>
 <h3>Drawing</h3>
 <table>

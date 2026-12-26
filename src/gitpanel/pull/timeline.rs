@@ -206,7 +206,7 @@ impl Pull {
                     };
                     let lit = range.is_some_and(|(a, b)| (a..=b).contains(&at));
                     let number = l.new_line.or(l.old_line).map(|n| n.to_string()).unwrap_or_default();
-                    let code = PullKind::Code { number, text: l.text.replace('\t', "    "), kind, lit, first: k == 0, last: k + 1 == n };
+                    let code = PullKind::Code { number, numbered: true, text: l.text.replace('\t', "    "), kind, lit, first: k == 0, last: k + 1 == n };
                     st.push(PullRow { height: 20.0, card: Some(CardPart::Middle), rail: Rail::Line, kind: code, ..PullRow::default() });
                 }
             }

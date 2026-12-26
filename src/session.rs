@@ -66,7 +66,7 @@ pub struct SidebarState {
 pub struct GitState {
     #[serde(default)]
     pub open: bool,
-    /// The section shown, by its letter after `g` ("o", "p", "c", "b");
+    /// The section shown, by its letter after `g` ("o", "p", "c", "b", "r");
     /// none, or one not known, is the Overview.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<char>,

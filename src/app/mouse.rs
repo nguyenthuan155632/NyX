@@ -388,7 +388,7 @@ impl App {
             win.sidebar.focused = false;
             win.window.request_redraw();
         }
-        if win.git.focused && !on_git(hit) && !matches!(hit, Hit::GitButton | Hit::MenuButton | Hit::PilotToggle | Hit::VoiceLanguage) {
+        if win.git.focused && !on_git(hit) && !matches!(hit, Hit::GitButton | Hit::ReviewButton | Hit::MenuButton | Hit::PilotToggle | Hit::VoiceLanguage) {
             win.window.request_redraw();
             let sidebar = matches!(hit, Hit::Sidebar | Hit::SidebarRow(_) | Hit::SidebarEdge | Hit::SidebarField);
             self.git_lets_go(wid, !sidebar);
@@ -503,6 +503,7 @@ impl App {
             Hit::SidebarRow(row) => self.sidebar_click(wid, row),
             Hit::SidebarEdge => win.drag = Some(Drag::Sidebar),
             Hit::GitButton => self.toggle_git(wid),
+            Hit::ReviewButton => self.toggle_review(wid),
             Hit::WebButton => self.run(event_loop, wid, Action::ToggleWebPanes),
             Hit::SwarmButton => self.run(event_loop, wid, Action::ToggleSwarm),
             Hit::SwarmRow(lit) => self.workers_click(wid, lit),

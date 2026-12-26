@@ -54,7 +54,7 @@ fn child() -> Option<i32> {
     // 3 rows per wheel report, as before NyX's own 1: the wheel modes
     // stay comparable with earlier runs.
     let opts = nyx_edit::Options { wrap, wheel_rows: Some(3), ..Default::default() };
-    let args = nyx_edit::tty::Args { path: path.into(), line: None, col: None, opts };
+    let args = nyx_edit::tty::Args { path: path.into(), line: None, col: None, reviewed: None, opts };
     Some(nyx_edit::run(args))
 }
 
