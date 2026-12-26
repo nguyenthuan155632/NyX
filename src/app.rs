@@ -20,6 +20,8 @@ mod sidepanels;
 mod swarm;
 #[cfg(test)]
 mod swarm_tests;
+#[cfg(test)]
+mod swarm_turn_tests;
 mod teardown;
 #[cfg(test)]
 mod teardown_tests;
@@ -45,7 +47,9 @@ pub(crate) use pane::*;
 pub(crate) use pointer::*;
 pub(crate) use saving::*;
 pub(crate) use shortcuts::*;
-pub(crate) use swarm::RunLogins;
+pub(crate) use swarm::{Line, RunShares, Shots};
+#[cfg(test)]
+pub(crate) use swarm::Queued;
 use web::*;
 use webbeside::*;
 pub(crate) use win::*;

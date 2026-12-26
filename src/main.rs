@@ -564,7 +564,14 @@ struct App {
     tickets: webpanes::Tickets,
     /// The runs that agents started, and whose session is which.
     swarm: swarm::Swarm,
-    run_logins: RunLogins,
+    run_shares: RunShares,
+    /// The tasks that wait for a slot, and what each is to do then.
+    line: Line,
+    /// Pictures that helpers asked for and that are not there yet, how many were
+    /// asked for so far, and when the first was.
+    shots: Shots,
+    shots_made: usize,
+    shots_since: Option<u64>,
     /// What is remembered of web pages between runs.
     stores: webstores::WebStores,
     /// The downloads of all pages.
@@ -798,7 +805,11 @@ fn main() {
         browsing,
         tickets: Default::default(),
         swarm: Default::default(),
-        run_logins: Default::default(),
+        run_shares: Default::default(),
+        line: Default::default(),
+        shots: Default::default(),
+        shots_made: 0,
+        shots_since: None,
         stores: stores.join().unwrap_or_default(),
         downloads: Default::default(),
         ads_asked: false,

@@ -56,6 +56,7 @@ mod tests;
 
 pub use act::*;
 pub use address::*;
+pub use cancelling::{Cut, Sent};
 pub use command::*;
 use numbers::{Gives, Numbers, number_of};
 pub use pointing_out::Point;

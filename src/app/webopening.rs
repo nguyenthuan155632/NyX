@@ -266,7 +266,10 @@ impl App {
         let (mut redraw, mut loads) = (false, false);
         for effect in effects {
             match effect {
-                Effect::Reply { ticket, text } => self.tickets.reply(ticket, text, now),
+                Effect::Reply { ticket, text } => {
+                    let text = if let Some(shot) = self.shots.remove(&ticket) { self.shot_over(shot, text) } else { text };
+                    self.tickets.reply(ticket, text, now);
+                }
                 Effect::OpenSystem(url) => open_link(&url),
                 Effect::Redraw => redraw = true,
                 Effect::Download { id, go: true } => self.start_download(id),
@@ -276,6 +279,9 @@ impl App {
                 }
                 Effect::Permit { id: asked, host, kind, allow, keep } => {
                     webview::browser::permission_answer(asked, allow);
+                    if let Some(run) = self.web(id).and_then(|w| w.session.as_ref()).filter(|_| keep).map(|s| s.run) {
+                        self.run_shares.permit(run, &host, webpanes::permitted(kind));
+                    }
                     if keep && self.web(id).is_some_and(Web::kept) {
                         for kind in webpanes::permitted(kind) {
                             self.stores.sites.allow(&host, *kind);
@@ -388,7 +394,9 @@ impl App {
     /// active one. `None` when there is no room for it.
     pub(super) fn web_frame(&mut self, id: u64) -> Option<webview::Frame> {
         let (bands, scale) = self.web_bands(id)?;
-        webpanes::frame(bands.page, scale)
+        let frame = webpanes::frame(bands.page, scale)?;
+        let Some(size) = self.fixed_size(id) else { return Some(frame) };
+        Some(webpanes::sized(frame, size, self.web(id)?.zoom, !self.is_behind(id)))
     }
 
     /// The bands of web pane `id` in its tab, and the scale.

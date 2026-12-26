@@ -122,9 +122,39 @@ pub fn valid_name(name: &str) -> bool {
     name.len() <= MAX_NAME && name.bytes().next().is_some_and(plain) && name.bytes().all(|b| plain(b) || b == b'-' || b == b'_')
 }
 
+/// `text` with the secret of each handle in it replaced by `mark`: what it names
+/// can still be read, and used by nobody.
+pub fn hide(text: &str, mark: &str) -> String {
+    let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(word) {
+        let end = rest[start..].find(|c| !word(c)).map_or(rest.len(), |n| start + n);
+        let (before, found) = (&rest[..start], &rest[start..end]);
+        out.push_str(before);
+        let handle = SessionHandle::parse(found).is_some() || RunHandle::parse(found).is_some();
+        match found.rsplit_once('-').filter(|_| handle) {
+            Some((name, _)) => out.extend([name, "-", mark]),
+            None => out.push_str(found),
+        }
+        rest = &rest[end..];
+    }
+    out + rest
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_can_name_a_handle_and_not_give_it_away() {
+        let session = SessionHandle { name: "log-in".into(), token: token(7) }.told();
+        let run = RunHandle { number: 3, token: token(8) }.told();
+        assert_eq!(hide(&format!("ran nyx web --session {session} read, in ({run})."), "•••"), "ran nyx web --session s_log-in-••• read, in (run_3-•••).");
+        for plain in ["", "é", "nothing-here", "s_login", "run_7", "a5a5a5a5a5a5a5a5a5a5a507", "日本 s_ -"] {
+            assert_eq!(hide(plain, "•••"), plain);
+        }
+    }
 
     fn token(last: u8) -> Token {
         let mut bytes = [0xa5; BYTES];

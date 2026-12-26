@@ -31,11 +31,10 @@ impl Web {
     }
 
     /// The page of the session `of`, for the agent `name`, with its cookies and
-    /// logins in `apart`. No terminal is its owner: only the session leads to it.
+    /// logins in `apart` and what its run has in common in `shared`. No terminal is
+    /// its owner: only the session leads to it.
     pub(crate) fn of_session(of: crate::swarm::Member, engine: browsing::Engine, name: String, apart: webview::Apart, shared: &browsing::Shared) -> Web {
-        // What the person always allows a helper counts for that helper only.
-        let shared = browsing::Shared { hosts: shared.hosts.apart(), ..shared.clone() };
-        let mut web = Web::new((browsing::Profile::Agent, engine), Some((0, name)), &shared);
+        let mut web = Web::new((browsing::Profile::Agent, engine), Some((0, name)), shared);
         web.owner = None;
         (web.session, web.apart) = (Some(of), Some(apart));
         web.keeps.state.clear();

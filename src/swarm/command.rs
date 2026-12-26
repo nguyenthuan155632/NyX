@@ -2,7 +2,8 @@
 //! a page.
 
 use super::handle::{MAX_NAME, valid_name};
-use super::{JOBS, MOST_OPEN, Storage};
+use super::scenario::{self, MOST_JOBS, MOST_QUEUE};
+use super::{Plan, Scenario, Size, Storage};
 use crate::browsing::Engine;
 
 /// What such words ask for. Handles are as they were given: whether they name
@@ -10,11 +11,13 @@ use crate::browsing::Engine;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Engines,
-    Start { name: String, jobs: usize },
-    Create { run: String, name: String, engine: Option<Engine>, storage: Storage },
+    Start { name: String, plan: Plan },
+    Create { run: String, name: String, engine: Option<Engine>, storage: Storage, viewport: Option<Size>, scenario: Scenario },
     CloseSession { session: String },
     Status { run: String },
     CancelTask { run: String, task: String },
+    Retry { run: String, task: String },
+    Results { run: String },
     CloseRun { run: String },
 }
 
@@ -30,7 +33,7 @@ pub struct Order {
 pub fn parse(args: &[String]) -> Option<Result<Order, String>> {
     let (group, rest) = args.split_first()?;
     let verbs: &[&str] = match group.as_str() {
-        "swarm" => &["engines", "start", "status", "cancel", "close"],
+        "swarm" => &["engines", "start", "status", "results", "retry", "cancel", "close"],
         "session" => &["create", "close"],
         _ => return None,
     };
@@ -47,20 +50,23 @@ pub fn wants_json(args: &[String]) -> bool {
 
 fn order(group: &str, verb: &str, rest: &[String]) -> Result<Order, String> {
     let of = format!("{group} {verb}");
-    let mut words = Words { of: &of, rest: rest.to_vec() };
+    let mut words = Words::new(&of, rest);
     let json = words.flag("--json")?;
     let command = match of.as_str() {
         "swarm engines" => Command::Engines,
         "swarm start" => {
             let name = words.name("--name")?;
-            let jobs = match words.option("--jobs")? {
-                None => JOBS,
-                Some(n) => {
-                    let n = Some(n).filter(|n| n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse().ok());
-                    n.filter(|n| (1..=MOST_OPEN).contains(n)).ok_or_else(|| format!("--jobs takes a number from 1 to {MOST_OPEN}"))?
-                }
+            let mut plan = Plan::default();
+            plan.jobs = words.number("--jobs", MOST_JOBS)?.unwrap_or(plan.jobs);
+            plan.queue = words.number("--queue", MOST_QUEUE)?.unwrap_or(plan.queue);
+            plan.time = words.option("--deadline")?.map_or(Ok(plan.time), |n| scenario::time(&n))?;
+            plan.seed = match words.option("--seed")? {
+                None => None,
+                Some(n) => Some(n.parse().map_err(|_| "--seed takes a whole number from 0 on")?),
             };
-            Command::Start { name, jobs }
+            plan.suite = words.option("--suite")?.map(|text| scenario::label("--suite", text)).transpose()?;
+            plan.build = words.option("--build")?.map(|text| scenario::label("--build", text)).transpose()?;
+            Command::Start { name, plan }
         }
         "session create" => {
             let run = words.needs("--swarm", "the handle of a run, from nyx web swarm start")?;
@@ -77,10 +83,23 @@ fn order(group: &str, verb: &str, rest: &[String]) -> Result<Order, String> {
                 (_, false) => Storage::Isolated,
                 (false, true) => Storage::SharedAuth,
             };
-            Command::Create { run, name, engine, storage }
+            let viewport = words.option("--viewport")?.map(|text| scenario::viewport(&text)).transpose()?;
+            let scenario = Scenario {
+                after: scenario::after(words.options("--after")?)?,
+                goal: words.option("--goal")?.map(scenario::goal).transpose()?,
+                data: scenario::data(words.options("--data")?)?,
+                asserts: scenario::asserts(words.options("--assert")?)?,
+                time: words.option("--deadline")?.map(|n| scenario::time(&n)).transpose()?,
+            };
+            Command::Create { run, name, engine, storage, viewport, scenario }
         }
         "session close" => Command::CloseSession { session: words.handle("a session")? },
         "swarm status" => Command::Status { run: words.handle("a run")? },
+        "swarm results" => Command::Results { run: words.handle("a run")? },
+        "swarm retry" => {
+            let task = words.name("--task")?;
+            Command::Retry { run: words.handle("a run")?, task }
+        }
         "swarm cancel" => {
             let task = words.name("--task")?;
             Command::CancelTask { run: words.handle("a run")?, task }
@@ -92,36 +111,57 @@ fn order(group: &str, verb: &str, rest: &[String]) -> Result<Order, String> {
 }
 
 /// The words that are left of those after `of`.
-struct Words<'a> {
+pub(super) struct Words<'a> {
     of: &'a str,
     rest: Vec<String>,
 }
 
-impl Words<'_> {
+/// Whether `word` is one, and not a text that only begins like it.
+fn is_option(word: &str) -> bool {
+    word.starts_with("--") && !word.contains(char::is_whitespace)
+}
+
+impl<'a> Words<'a> {
+    pub(super) fn new(of: &'a str, rest: &[String]) -> Words<'a> {
+        Words { of, rest: rest.to_vec() }
+    }
+
     /// Takes `flag` out, and says whether it was there.
-    fn flag(&mut self, flag: &str) -> Result<bool, String> {
+    pub(super) fn flag(&mut self, flag: &str) -> Result<bool, String> {
         let before = self.rest.len();
         self.rest.retain(|w| w != flag);
         if before - self.rest.len() > 1 { Err(self.twice(flag)) } else { Ok(before != self.rest.len()) }
     }
 
     /// Takes `option` and what it is given out, as `--name x` or `--name=x`.
-    fn option(&mut self, option: &str) -> Result<Option<String>, String> {
-        let joined = format!("{option}=");
-        let is = |w: &String| w == option || w.starts_with(&joined);
-        let Some(at) = self.rest.iter().position(is) else {
-            return Ok(None);
-        };
-        let word = self.rest.remove(at);
-        let value = match word.strip_prefix(&joined) {
-            Some(value) => value.to_string(),
-            None if at < self.rest.len() && !self.rest[at].starts_with("--") => self.rest.remove(at),
-            None => return Err(format!("{option} needs a word after it")),
-        };
-        if self.rest.iter().any(is) { Err(self.twice(option)) } else { Ok(Some(value)) }
+    pub(super) fn option(&mut self, option: &str) -> Result<Option<String>, String> {
+        let mut values = self.options(option)?;
+        if values.len() > 1 { Err(self.twice(option)) } else { Ok(values.pop()) }
     }
 
-    fn needs(&mut self, option: &str, what: &str) -> Result<String, String> {
+    /// The same for one that can be there several times.
+    fn options(&mut self, option: &str) -> Result<Vec<String>, String> {
+        let joined = format!("{option}=");
+        let mut values = Vec::new();
+        while let Some(at) = self.rest.iter().position(|w| w == option || w.starts_with(&joined)) {
+            let word = self.rest.remove(at);
+            values.push(match word.strip_prefix(&joined) {
+                Some(value) => value.to_string(),
+                None if self.rest.get(at).is_some_and(|w| !is_option(w)) => self.rest.remove(at),
+                None => return Err(format!("{option} needs a word after it")),
+            });
+        }
+        Ok(values)
+    }
+
+    /// A number from 1 to `most`.
+    fn number(&mut self, option: &str, most: usize) -> Result<Option<usize>, String> {
+        let Some(n) = self.option(option)? else { return Ok(None) };
+        let n = Some(n).filter(|n| n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse().ok());
+        n.filter(|n| (1..=most).contains(n)).map(Some).ok_or_else(|| format!("{option} takes a number from 1 to {most}"))
+    }
+
+    pub(super) fn needs(&mut self, option: &str, what: &str) -> Result<String, String> {
         self.option(option)?.filter(|v| !v.is_empty()).ok_or_else(|| format!("{} needs {option} and {what}", self.of))
     }
 
@@ -129,6 +169,12 @@ impl Words<'_> {
         let name = self.needs(option, "a name")?;
         let says = || format!("{option} takes up to {MAX_NAME} of a-z, 0-9, _ and -, the first a letter or a number");
         if valid_name(&name) { Ok(name) } else { Err(says()) }
+    }
+
+    /// Takes the one word that is no option, a text.
+    pub(super) fn text(&mut self, what: &str) -> Result<String, String> {
+        let at = self.rest.iter().position(|w| !is_option(w)).ok_or_else(|| format!("{} needs {what}", self.of))?;
+        Ok(self.rest.remove(at))
     }
 
     /// Takes the one word that is no option. It is never repeated in an error:
@@ -139,7 +185,7 @@ impl Words<'_> {
     }
 
     /// Nothing is left.
-    fn end(self) -> Result<(), String> {
+    pub(super) fn end(self) -> Result<(), String> {
         match self.rest.first() {
             None => Ok(()),
             Some(word) if word.starts_with("--") => {
@@ -158,6 +204,8 @@ impl Words<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn read(line: &str) -> Option<Result<Order, String>> {
@@ -178,14 +226,18 @@ mod tests {
 
     #[test]
     fn each_command_is_read_with_its_options_in_any_order() {
-        assert_eq!(is("swarm start --name checkout-suite"), Command::Start { name: "checkout-suite".into(), jobs: JOBS });
-        assert_eq!(is("swarm start --jobs=4 --name a"), Command::Start { name: "a".into(), jobs: 4 });
-        let create = |engine, storage| Command::Create { run: "run_1-x".into(), name: "login".into(), engine, storage };
+        assert_eq!(is("swarm start --name checkout-suite"), Command::Start { name: "checkout-suite".into(), plan: Plan::default() });
+        assert_eq!(is("swarm start --jobs=4 --name a"), Command::Start { name: "a".into(), plan: Plan { jobs: 4, ..Plan::default() } });
+        let plan = Plan { jobs: 3, queue: 9, time: Duration::from_secs(90), suite: Some("orders-v1".into()), seed: Some(47), build: Some("a1b2".into()) };
+        assert_eq!(is("swarm start --suite orders-v1 --seed 47 --build a1b2 --deadline 90 --queue 9 --jobs 3 --name a"), Command::Start { name: "a".into(), plan });
+        let create = |engine, storage| Command::Create { run: "run_1-x".into(), name: "login".into(), engine, storage, viewport: None, scenario: Scenario::default() };
         assert_eq!(is("session create --swarm run_1-x --name login"), create(None, Storage::Isolated));
         assert_eq!(is("session create --isolated --name=login --engine chrome --swarm=run_1-x"), create(Some(Engine::Chrome), Storage::Isolated));
         assert_eq!(is("session create --swarm run_1-x --name login --engine webkit"), create(Some(Engine::WebKit), Storage::Isolated));
         assert_eq!(is("session create --swarm run_1-x --shared-auth --name login"), create(None, Storage::SharedAuth));
         assert_eq!(is("swarm engines"), Command::Engines);
+        assert_eq!(is("swarm results --json run_1-x"), Command::Results { run: "run_1-x".into() });
+        assert_eq!(is("swarm retry run_1-x --task login"), Command::Retry { run: "run_1-x".into(), task: "login".into() });
         assert_eq!(is("session close s_a-x"), Command::CloseSession { session: "s_a-x".into() });
         assert_eq!(is("swarm status run_1-x"), Command::Status { run: "run_1-x".into() });
         assert_eq!(is("swarm cancel run_1-x --task login"), Command::CancelTask { run: "run_1-x".into(), task: "login".into() });
@@ -197,9 +249,28 @@ mod tests {
     }
 
     #[test]
+    fn a_scenario_is_read_whole() {
+        let words = [
+            "session", "create", "--swarm", "run_1-x", "--name", "pay", "--after", "login", "--after=cart", "--after", "login", "--goal", "Pay twice\nand look", "--data", "user=ada",
+            "--data=note=a=b", "--assert", "single-order=One order exists", "--assert", "total", "--deadline", "30", "--viewport", "390x844",
+        ];
+        let Command::Create { viewport, scenario, .. } = parse(&words.map(String::from)).unwrap().unwrap().command else { panic!() };
+        assert_eq!(viewport, Some((390, 844)));
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let expected = Scenario {
+            after: vec!["login".into(), "cart".into()],
+            goal: Some("Pay twice\nand look".into()),
+            data: vec![pair("user", "ada"), pair("note", "a=b")],
+            asserts: vec![pair("single-order", "One order exists"), pair("total", "")],
+            time: Some(Duration::from_secs(30)),
+        };
+        assert_eq!(scenario, expected);
+    }
+
+    #[test]
     fn what_is_wrong_is_said_and_a_handle_is_not() {
         for (line, why) in [
-            ("swarm", "swarm takes one of engines, start, status, cancel, close"),
+            ("swarm", "swarm takes one of engines, start, status, results, retry, cancel, close"),
             ("swarm engines webkit", "swarm engines has a word too many"),
             ("swarm go", "swarm takes one of"),
             ("session status s_a-x", "session takes one of create, close"),
@@ -212,6 +283,21 @@ mod tests {
             ("swarm start --name a --jobs 0", "--jobs takes a number from 1 to"),
             ("swarm start --name a --jobs +2", "--jobs takes a number"),
             ("swarm start --name a --jobs 1000", "--jobs takes a number"),
+            ("swarm start --name a --jobs 9", "--jobs takes a number from 1 to 8"),
+            ("swarm start --name a --queue 0", "--queue takes a number from 1 to 128"),
+            ("swarm start --name a --seed -4", "--seed takes a whole number"),
+            ("swarm start --name a --deadline 0", "--deadline takes a number of seconds"),
+            ("swarm start --name a --suite=", "--suite is empty"),
+            ("swarm retry run_1-secret", "swarm retry needs --task"),
+            ("session create --swarm run_1-x --name a --after B", "--after takes the name of a task"),
+            ("session create --swarm run_1-x --name a --data secret", "--data takes KEY=VALUE"),
+            ("session create --swarm run_1-x --name a --data =secret", "--data takes KEY=VALUE"),
+            ("session create --swarm run_1-x --name a --data k=1 --data k=secret", "--data has k twice"),
+            ("session create --swarm run_1-x --name a --assert One=x", "--assert takes ID=TEXT"),
+            ("session create --swarm run_1-x --name a --assert a=x --assert a=y", "--assert has a twice"),
+            ("session create --swarm run_1-x --name a --deadline soon", "--deadline takes a number of seconds"),
+            ("session create --swarm run_1-x --name a --viewport 390", "--viewport takes WIDTHxHEIGHT"),
+            ("session create --swarm run_1-x --name a --viewport 10x844", "--viewport takes WIDTHxHEIGHT"),
             ("swarm start --name a --fast", "swarm start has no option \"--fast\""),
             ("session create --name a", "session create needs --swarm"),
             ("session create --swarm run_1-x --name a --engine servo", "--engine takes webkit or chrome"),

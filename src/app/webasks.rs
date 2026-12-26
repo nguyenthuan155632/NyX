@@ -113,8 +113,8 @@ impl App {
     // Permissions
 
     /// The page of `host` in pane `pane` asks to use `kind`. The person is
-    /// asked unless they always allow it there; a private tab always asks, and so
-    /// does a session.
+    /// asked unless they always allow it there; a private tab always asks, and a
+    /// session unless it was always allowed in its run.
     pub(super) fn permission_asked(&mut self, pane: u64, id: u64, host: String, kind: webview::browser::Permission) {
         let Some(web) = self.web(pane) else {
             webview::browser::permission_answer(id, false);
@@ -122,6 +122,10 @@ impl App {
         };
         let kinds = webpanes::permitted(kind);
         if web.kept() && !kinds.is_empty() && kinds.iter().all(|k| self.stores.sites.allowed(&host, *k)) {
+            webview::browser::permission_answer(id, true);
+            return;
+        }
+        if web.session.as_ref().is_some_and(|s| self.run_shares.permitted(s.run, &host, kinds)) {
             webview::browser::permission_answer(id, true);
             return;
         }

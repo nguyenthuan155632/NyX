@@ -144,6 +144,27 @@ impl Browser {
         unsafe { sees_itself_covered(&self.view, false) }
     }
 
+    /// The page is only there to be looked at from now on, and need not go on when
+    /// it is not.
+    pub fn rests_unseen(&self) {
+        if !self.works.replace(false) {
+            return;
+        }
+        // SAFETY: on the main thread; `view` is a live WKWebView.
+        unsafe {
+            sees_itself_covered(&self.view, true);
+            if self.hidden.get() {
+                let _: () = msg_send![&self.view, setHidden: Bool::YES];
+            }
+        }
+    }
+
+    pub fn size(&self) -> (f64, f64) {
+        // SAFETY: on the main thread; `view` is a live NSView.
+        let at: Frame = unsafe { msg_send![&self.view, frame] };
+        (at.w, at.h)
+    }
+
     /// Shown now (placed and not hidden).
     pub fn visible(&self) -> bool {
         !self.hidden.get()

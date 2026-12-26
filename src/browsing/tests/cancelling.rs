@@ -112,3 +112,31 @@ fn a_wait_for_the_page_ends() {
     cancel(&mut p);
     assert_eq!(p.said(2), "cancelled  the wait is over");
 }
+
+/// What is noted of an attempt that ends with a step under way.
+#[test]
+fn a_step_that_is_cut_off_says_whether_it_reached_the_page() {
+    let cut = |p: &Pane| p.page.under_way().map(|c| (c.command, c.sent, c.what));
+    let mut p = Pane::open();
+    assert_eq!(cut(&p), None);
+    p.run(2, Command::Read(vec![]));
+    assert_eq!(cut(&p), None, "it only looks");
+    cancel(&mut p);
+
+    p.run(3, Command::Click(3));
+    assert_eq!(cut(&p).unwrap(), ("click e3".into(), Sent::No, "e3 was not pressed".into()));
+    p.answer_eval(link("Modes", URL));
+    let (command, sent, what) = cut(&p).unwrap();
+    assert_eq!((command.as_str(), sent), ("click e3 “Modes”", Sent::Unsure));
+    assert!(what.starts_with("e3 may or may not have been pressed"), "{what}");
+    p.answer_eval(done());
+    let (_, sent, what) = cut(&p).unwrap();
+    assert_eq!((sent, what.as_str()), (Sent::Yes, "e3 was already pressed"));
+
+    // What is typed may be a secret.
+    let mut p = Pane::open();
+    p.run(2, Command::Type(4, "hunter2".into()));
+    let told = p.page.under_way().unwrap();
+    assert_eq!((told.sent, told.what.as_str()), (Sent::No, "nothing was typed into e4"));
+    assert!(!format!("{told:?}").contains("hunter2"));
+}

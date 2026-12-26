@@ -4,39 +4,52 @@
 //! page. Plain state, so it can be tested without a window: the pages are the
 //! app's (see `app::swarm`).
 //!
+//! What a task is to do is its `scenario`, whether it may go on is up to
+//! `admission`, `ending` is how it stops, what it found is in its `record`, and
+//! `results` tells that.
+//!
 //! Helpers of one agent share its terminal, so the terminal does not tell them
 //! apart. A handle does (see `handle`), and nothing here takes a name or a
 //! terminal's number in its place.
 
+mod admission;
 mod command;
+mod ending;
 mod engines;
 mod handle;
+mod record;
 mod replies;
+pub mod report;
+mod results;
+mod scenario;
 #[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::time::Instant;
 
 use crate::browsing::Engine;
 
+pub use admission::Gate;
 pub use command::{Command, Order, parse, wants_json};
 pub use engines::Able;
 pub use handle::Token;
 use handle::{RunHandle, SessionHandle, run_name, session_name};
+pub use record::{Drove, Outcome, Size};
+use record::{Kept, Record};
 pub use replies::{Look, Reply};
+pub use report::Report;
+pub use scenario::{Plan, Scenario};
 
-/// How many tasks of a run go on at once unless it says so.
-pub const JOBS: usize = 2;
 /// Most runs a terminal has open.
 pub const MOST_RUNS: usize = 8;
-/// Most sessions a run has open: each can have a page, which is a process of
-/// its own.
-pub const MOST_OPEN: usize = 16;
 /// Most sessions a run makes in all.
 pub const MOST_MADE: usize = 256;
-/// Closed runs that are still known, so that a handle of one is told what
-/// became of it. The oldest are forgotten first.
+/// Most pages of a run that stay to be looked at once their task has failed.
+pub const MOST_LEFT: usize = 4;
+/// Closed runs that are still known, for their results, and so that a handle of
+/// one is told what became of it. The oldest are forgotten first.
 const REMEMBERED: usize = 32;
 
 /// A run, by its number, which no other run of this NyX gets.
@@ -73,6 +86,8 @@ pub enum Storage {
 pub struct Setup {
     pub engine: Engine,
     pub storage: Storage,
+    /// How large its page is, in px of the page; else as large as its tab.
+    pub viewport: Option<Size>,
 }
 
 /// All runs since NyX started.
@@ -89,11 +104,18 @@ struct Run {
     /// used.
     parent: u64,
     name: String,
-    /// How many of its tasks may go on at once. Only kept, so far.
-    jobs: usize,
+    plan: Plan,
     token: Token,
+    began: Instant,
     open: bool,
+    /// Its time is over: it takes no more tasks.
+    late: bool,
     tasks: Vec<Task>,
+    /// Sessions that were made, and those that asked for a page: each has its
+    /// number.
+    made: usize,
+    arrivals: u64,
+    kept: Kept,
 }
 
 #[derive(Debug)]
@@ -107,19 +129,36 @@ struct Task {
 struct Session {
     id: SessionId,
     token: Token,
+    /// Which of those that its run made. Each is for another helper.
+    number: usize,
     setup: Setup,
+    scenario: Scenario,
     state: State,
+    /// When its helper first asked for its page.
+    asked: Option<Instant>,
     /// The web pane of its page, from its first `open`.
     page: Option<u64>,
+    record: Record,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum State {
-    Open,
-    /// What it is to be made with cannot be had, as this says. It never gets a
-    /// page: nothing else is put in the place of what was asked for.
-    Blocked(String),
-    Closed,
+    /// It has no slot yet. `arrived`: its place in line, from when its helper
+    /// first asked for its page. `here`: a command waits for that now.
+    Waiting { arrived: Option<u64>, here: bool },
+    /// It has a slot, since then.
+    Running(Instant),
+    /// It takes no more commands.
+    Over(End),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct End {
+    outcome: Outcome,
+    why: Option<String>,
+    /// When it got its slot, if it did, and when it ended.
+    from: Option<Instant>,
+    at: Instant,
 }
 
 /// Why a handle is not taken, in words for who sent it.
@@ -134,9 +173,8 @@ pub enum Refused {
     RunClosed(RunId),
     /// The task has a newer session.
     Stale(String),
-    SessionClosed(String),
-    /// And why.
-    Blocked(String, String),
+    /// It ended as this, and why.
+    Ended(String, Outcome, Option<String>),
 }
 
 impl fmt::Display for Refused {
@@ -149,8 +187,11 @@ impl fmt::Display for Refused {
             Refused::WrongTerminal(what) => write!(f, "wrong terminal: {what} was made in another one, and is used only there"),
             Refused::RunClosed(run) => write!(f, "run closed: {run} and its sessions take no more commands"),
             Refused::Stale(session) => write!(f, "stale attempt: {session} was made again, and only the newer session takes commands"),
-            Refused::SessionClosed(session) => write!(f, "session closed: {session} takes no more commands"),
-            Refused::Blocked(session, why) => write!(f, "session blocked: {session} has no page, as {why}"),
+            Refused::Ended(session, Outcome::Blocked, why) => write!(f, "session blocked: {session} takes no commands, as {}", why.as_deref().unwrap_or("it said so")),
+            Refused::Ended(session, outcome, why) => {
+                write!(f, "session closed: {session} has ended as {}", outcome.word())?;
+                if let Some(why) = why { write!(f, " ({why})") } else { Ok(()) }
+            }
         }
     }
 }
@@ -170,7 +211,7 @@ impl fmt::Display for Member {
 
 impl Swarm {
     /// A run for the program in terminal pane `parent`, and its handle.
-    pub fn start(&mut self, parent: u64, name: &str, jobs: usize) -> Result<(RunId, String), String> {
+    pub fn start(&mut self, parent: u64, name: &str, plan: Plan, now: Instant) -> Result<(RunId, String), String> {
         if self.runs.values().filter(|r| r.open && r.parent == parent).count() >= MOST_RUNS {
             return Err(format!("this terminal has {MOST_RUNS} runs open, and no more go: close one with nyx web swarm close"));
         }
@@ -178,41 +219,67 @@ impl Swarm {
         self.last_run += 1;
         let id = RunId(self.last_run);
         let told = RunHandle { number: id.0, token: token.clone() }.told();
-        self.runs.insert(id, Run { parent, name: name.into(), jobs, token, open: true, tasks: Vec::new() });
+        let run = Run { parent, name: name.into(), plan, token, began: now, open: true, late: false, tasks: Vec::new(), made: 0, arrivals: 0, kept: Kept::default() };
+        self.runs.insert(id, run);
         self.forget_old();
         Ok((id, told))
     }
 
     /// A session for the task `name` of `run`, and its handle. A task whose
-    /// session is closed or blocked is tried again: the handle before is no good
-    /// then. `can`: whether there can be a page with this `setup`; the session is
-    /// blocked when not.
-    pub fn create(&mut self, run: RunId, name: &str, setup: Setup, can: Result<(), String>) -> Result<(Member, String), String> {
+    /// session has ended is tried again: the handle before is no good then, and
+    /// what it found stays. `can`: whether there can be a page with this `setup`;
+    /// the session is blocked when not.
+    pub fn create(&mut self, run: RunId, name: &str, (setup, scenario): (Setup, Scenario), can: Result<(), String>, now: Instant) -> Result<(Member, String), String> {
         let Some(r) = self.runs.get_mut(&run).filter(|r| r.open) else {
             return Err(Refused::RunClosed(run).to_string());
         };
-        let made = r.tasks.iter().map(|t| t.attempts.len()).sum::<usize>();
-        let open = r.tasks.iter().filter(|t| t.open()).count();
+        if r.late {
+            return Err(format!("the time of {run} is over: start another run"));
+        }
         if r.tasks.iter().any(|t| t.name == name && t.open()) {
             return Err(format!("{run} has a session {} already: take another name, or close that one first", session_name(name)));
         }
-        if open >= MOST_OPEN {
-            return Err(format!("{run} has {MOST_OPEN} sessions open, and no more go: close one with nyx web session close"));
+        let waiting = r.last().filter(|(_, s)| matches!(s.state, State::Waiting { .. })).count();
+        if waiting >= r.plan.queue {
+            return Err(format!("{waiting} tasks of {run} wait already, and no more go: --queue of nyx web swarm start says how many may"));
         }
-        if made >= MOST_MADE {
+        if r.made >= MOST_MADE {
             return Err(format!("{run} has made {MOST_MADE} sessions, and no more go: start another run"));
         }
+        let others = |other: &str| r.last().find(|(t, _)| t.name == other).map_or(&[][..], |(_, s)| &s.scenario.after);
+        if let Some(circle) = scenario::circle(name, &scenario.after, others) {
+            return Err(format!("these tasks would wait for each other for ever: {circle}"));
+        }
+        let texts = record::shown(&scenario.data).flat_map(|(key, value)| [key, value]).chain(scenario.asserts.iter().map(|(_, text)| text.as_str()));
+        r.kept.takes(&texts.collect::<Vec<_>>(), false)?;
         let token = Token::fresh()?;
         self.last_session += 1;
-        let session = Session { id: SessionId(self.last_session), token: token.clone(), setup, state: can.map_or_else(State::Blocked, |()| State::Open), page: None };
-        let id = session.id;
+        r.made += 1;
+        let id = SessionId(self.last_session);
+        let state = State::Waiting { arrived: None, here: false };
+        let session = Session { id, token: token.clone(), number: r.made, setup, scenario, state, asked: None, page: None, record: Record::default() };
         let at = r.tasks.iter().position(|t| t.name == name).unwrap_or_else(|| {
             r.tasks.push(Task { name: name.into(), attempts: Vec::new() });
             r.tasks.len() - 1
         });
         r.tasks[at].attempts.push(session);
         let member = Member { run, session: id, task: name.into(), attempt: r.tasks[at].attempts.len() };
+        match can {
+            Ok(()) => self.block_the_rest(run, now),
+            Err(why) => _ = self.end(id, Outcome::Blocked, Some(why), None, now),
+        }
         Ok((member, SessionHandle { name: name.into(), token }.told()))
+    }
+
+    /// The task `name` of `run` once more, as it was planned: with what it is
+    /// made of again. Not while it still goes on.
+    pub fn again(&self, run: RunId, name: &str) -> Result<(Setup, Scenario), String> {
+        let task = self.runs.get(&run).and_then(|r| r.tasks.iter().find(|t| t.name == name));
+        let last = task.and_then(|t| t.attempts.last()).ok_or_else(|| format!("no such task: {run} has none called {name}"))?;
+        if matches!(last.state, State::Over(_)) {
+            return Ok((last.setup, last.scenario.clone()));
+        }
+        Err(format!("{} still goes on: a task is tried again once it has ended, or was cancelled", session_name(name)))
     }
 
     // Handles
@@ -254,38 +321,31 @@ impl Swarm {
         }
     }
 
-    /// Whether `session` takes a command for its page now.
+    /// Whether `session` takes a command: it is the one that counts for its task,
+    /// and has not ended.
     pub fn live(&self, session: SessionId) -> Result<Member, Refused> {
-        let member = self.current(session)?;
-        match self.found(session).map(|s| &s.state) {
-            Some(State::Blocked(why)) => Err(Refused::Blocked(member.to_string(), why.clone())),
-            _ => Ok(member),
-        }
-    }
-
-    /// Whether `session` is the one that counts for its task, and not closed:
-    /// it takes commands or is blocked.
-    pub fn current(&self, session: SessionId) -> Result<Member, Refused> {
         let (id, run, task, at) = self.find(session).ok_or(Refused::UnknownSession)?;
         let bare = || session_name(&task.name);
-        if !run.open {
-            Err(Refused::RunClosed(id))
-        } else if at + 1 < task.attempts.len() {
-            Err(Refused::Stale(bare()))
-        } else if task.attempts[at].state == State::Closed {
-            Err(Refused::SessionClosed(bare()))
-        } else {
-            Ok(Member { run: id, session, task: task.name.clone(), attempt: at + 1 })
+        match &task.attempts[at].state {
+            _ if !run.open => Err(Refused::RunClosed(id)),
+            _ if at + 1 < task.attempts.len() => Err(Refused::Stale(bare())),
+            State::Over(end) => Err(Refused::Ended(bare(), end.outcome, end.why.clone())),
+            _ => Ok(Member { run: id, session, task: task.name.clone(), attempt: at + 1 }),
         }
     }
 
-    /// The session that counts for task `name` of `run` (see `current`).
+    /// `session`, also one that has ended.
+    pub fn member(&self, session: SessionId) -> Option<Member> {
+        self.find(session).map(|(run, _, task, at)| Member { run, session, task: task.name.clone(), attempt: at + 1 })
+    }
+
+    /// The session that counts for task `name` of `run`, if it goes on.
     pub fn task(&self, run: RunId, name: &str) -> Result<Member, String> {
         let tasks = self.runs.get(&run).map(|r| &r.tasks);
         let session = tasks.and_then(|tasks| tasks.iter().find(|t| t.name == name)?.attempts.last());
         match session {
             None => Err(format!("no such task: {run} has none called {name}")),
-            Some(session) => self.current(session.id).map_err(|refused| refused.to_string()),
+            Some(session) => self.live(session.id).map_err(|refused| refused.to_string()),
         }
     }
 
@@ -330,55 +390,9 @@ impl Swarm {
         }
     }
 
-    // Closing
-
-    /// `session` takes no more commands: its page, which is to close.
-    #[must_use]
-    pub fn close_session(&mut self, session: SessionId) -> Option<u64> {
-        let session = self.session_mut(session)?;
-        session.state = State::Closed;
-        session.page
-    }
-
-    /// `run` and all its sessions take no more commands: their pages, which are
-    /// to close.
-    #[must_use]
-    pub fn close_run(&mut self, run: RunId) -> Vec<u64> {
-        let Some(run) = self.runs.get_mut(&run) else {
-            return Vec::new();
-        };
-        run.open = false;
-        let sessions = run.tasks.iter_mut().flat_map(|t| &mut t.attempts);
-        sessions.filter_map(|s| {
-            s.state = State::Closed;
-            s.page
-        }).collect()
-    }
-
-    /// The panes `gone` closed, whoever closed them: a session does not outlive
-    /// its page.
-    pub fn pages_gone(&mut self, gone: &[u64]) {
-        for session in self.sessions_mut().filter(|s| s.page.is_some_and(|page| gone.contains(&page))) {
-            (session.state, session.page) = (State::Closed, None);
-        }
-    }
-
-    /// The programs in the terminal panes `gone` ended, and so do their runs:
-    /// the pages of those, which are to close.
-    #[must_use]
-    pub fn terminals_ended(&mut self, gone: &[u64]) -> Vec<u64> {
-        let runs: Vec<RunId> = self.runs.iter().filter(|(_, r)| r.open && gone.contains(&r.parent)).map(|(&id, _)| id).collect();
-        runs.into_iter().flat_map(|run| self.close_run(run)).collect()
-    }
-
     /// Whether `run` is one that still goes on.
     pub fn is_open(&self, run: RunId) -> bool {
         self.runs.get(&run).is_some_and(|r| r.open)
-    }
-
-    /// How many sessions of `run` are open.
-    pub fn open_sessions(&self, run: RunId) -> usize {
-        self.runs.get(&run).map_or(0, |r| r.tasks.iter().filter(|t| t.open()).count())
     }
 
     fn forget_old(&mut self) {
@@ -391,6 +405,6 @@ impl Swarm {
 
 impl Task {
     fn open(&self) -> bool {
-        self.attempts.last().is_some_and(|s| s.state == State::Open)
+        self.attempts.last().is_some_and(|s| !matches!(s.state, State::Over(_)))
     }
 }

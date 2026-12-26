@@ -15,6 +15,7 @@ pub(super) struct Teardown<'a, V, B> {
     pub(super) browsers: &'a mut HashMap<u64, B>,
     pub(super) tickets: &'a mut webpanes::Tickets,
     pub(super) swarm: &'a mut crate::swarm::Swarm,
+    pub(super) line: &'a mut Line,
     pub(super) downloads: &'a mut webdownloads::Tray,
 }
 
@@ -36,15 +37,17 @@ impl<V, B> Teardown<'_, V, B> {
     /// the panes, each before its view, which holds a live page. A session ends
     /// with its page, whoever closed that.
     pub(super) fn close(&mut self, ids: &[u64], now: Instant) -> Left {
+        let mut sessions = Vec::new();
         for &id in ids {
             // The rest is for its view. Letting that go stops the page, and
             // says no to all it waits for: a permission, a dialog, a download.
-            let of_session = self.panes.get(&id).and_then(|p| p.web.as_ref()?.session.as_ref());
-            let why = of_session.map_or("the page was closed".into(), |s| crate::swarm::Refused::SessionClosed(s.to_string()).to_string());
+            let web = self.panes.get(&id).and_then(|p| p.web.as_ref());
+            let why = web.and_then(|w| w.session.as_ref()).map_or("the page was closed".into(), crate::swarm::Swarm::page_gone);
+            sessions.extend(web.filter(|w| w.session.is_some()).map(|w| (id, w.page.under_way())));
             let _ = self.leave(id, &why, now);
             webpanes::set_takes(id, webpanes::Takes::default());
         }
-        self.swarm.pages_gone(ids);
+        self.swarm.pages_gone(sessions, now);
         let pages = self.terminals_ended(ids, now);
         for &id in ids {
             self.downloads.pane_gone(id);
@@ -100,6 +103,7 @@ impl App {
             browsers: &mut self.browsers,
             tickets: &mut self.tickets,
             swarm: &mut self.swarm,
+            line: &mut self.line,
             downloads: &mut self.downloads,
         }
     }

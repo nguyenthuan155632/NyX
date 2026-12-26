@@ -4,10 +4,10 @@
 use super::swarm::roomiest;
 use super::teardown_tests::Held;
 use super::*;
-use crate::swarm::{Refused, RunId, Setup, Storage};
+use crate::swarm::{Outcome, Plan, RunId, Scenario, SessionId, Setup, Storage};
 use browsing::{Command, Driver, Engine, Page, Profile};
 
-const HAND: &str = "error  session closed: s_login takes no more commands";
+const HAND: &str = "error  session closed: s_login has ended as cancelled (its page was closed)";
 
 /// A terminal with a page of its own, a run, and two sessions with a page each.
 struct Tests {
@@ -23,12 +23,24 @@ fn tests() -> Tests {
     let mut held = Held::new();
     let terminal = held.terminal();
     let own = held.page(Profile::Agent, Some(terminal));
-    let (run, _) = held.swarm.start(terminal, "suite", 2).unwrap();
-    let [login, search] = ["login", "search"].map(|name| {
-        let (member, _) = held.swarm.create(run, name, Default::default(), Ok(())).unwrap();
-        held.session_page(member)
-    });
+    let run = starts(&mut held, terminal, 2);
+    let [login, search] = ["login", "search"].map(|name| adds(&mut held, run, name, Setup::default()));
     Tests { held, terminal, own, run, login, search }
+}
+
+fn starts(held: &mut Held, terminal: u64, jobs: usize) -> RunId {
+    held.swarm.start(terminal, "suite", Plan { jobs, ..Plan::default() }, held.now).unwrap().0
+}
+
+/// The page of a new session, which has a slot.
+fn adds(held: &mut Held, run: RunId, name: &str, setup: Setup) -> u64 {
+    let (member, _) = held.swarm.create(run, name, (setup, Scenario::default()), Ok(()), held.now).unwrap();
+    held.swarm.asks(member.session, held.now);
+    held.session_page(member)
+}
+
+fn session(held: &Held, run: RunId, name: &str) -> SessionId {
+    held.swarm.task(run, name).unwrap().session
 }
 
 fn pending<const N: usize>(tickets: [u64; N]) -> [String; N] {
@@ -56,12 +68,12 @@ fn a_command_without_a_session_never_finds_the_page_of_one() {
 fn a_session_whose_page_is_closed_by_hand_is_closed_and_the_rest_goes_on() {
     let Tests { mut held, own, run, login, search, .. } = tests();
     let (waits, others, owns) = (held.busy(login), held.busy(search), held.busy(own));
-    let session = held.swarm.task(run, "login").unwrap().session;
+    let session = session(&held, run, "login");
 
     let left = held.close(&[login]);
     assert_eq!(held.said(waits), [HAND; 3]);
     assert!(left.pages.is_empty());
-    assert_eq!(held.swarm.live(session), Err(Refused::SessionClosed("s_login".into())));
+    assert_eq!(format!("error  {}", held.swarm.live(session).unwrap_err()), HAND);
     // Late, from its view.
     held.answers(waits.map(|ticket| browsing::Effect::Reply { ticket, text: "ok".into() }).into());
     assert_eq!(held.said(waits), [HAND; 3]);
@@ -76,17 +88,20 @@ fn a_session_whose_page_is_closed_by_hand_is_closed_and_the_rest_goes_on() {
 fn the_sessions_of_a_terminal_close_with_it_and_those_of_another_do_not() {
     let Tests { mut held, terminal, own, run, login, search } = tests();
     let other = held.terminal();
-    let (theirs, _) = held.swarm.start(other, "other", 2).unwrap();
-    let (member, _) = held.swarm.create(theirs, "login", Default::default(), Ok(())).unwrap();
-    let stays = held.session_page(member);
+    let theirs = starts(&mut held, other, 2);
+    let stays = adds(&mut held, theirs, "login", Setup::default());
     let (waits, goes_on) = (held.busy(login), held.busy(stays));
 
-    let mut pages = held.swarm.terminals_ended(&[terminal]);
+    assert_eq!(held.swarm.runs_of(&[terminal]), [run]);
+    let now = held.now;
+    let (tasks, _) = held.teardown().close_run(run, now);
+    assert_eq!(tasks, 2);
+    let (mut pages, stay) = held.swarm.ended_pages();
     pages.sort();
-    assert_eq!(pages, [login, search]);
+    assert_eq!((&pages[..], stay), (&[login, search][..], vec![]));
     let left = held.close(&pages);
     assert!(left.pages.is_empty(), "none is left to the person");
-    assert_eq!(held.said(waits), [HAND; 3]);
+    assert!(held.said(waits).iter().all(|said| said.starts_with("cancelled  ")), "{:?}", held.said(waits));
     let [(at, _)] = &held.close(&[terminal]).pages[..] else { panic!("its own page is left") };
     assert_eq!(*at, own);
     assert_eq!(held.swarm.task(run, "login").unwrap_err(), "run closed: run_1 and its sessions take no more commands");
@@ -99,8 +114,8 @@ fn cancelling_one_session_answers_its_commands_and_no_others() {
     let Tests { mut held, own, login, search, .. } = tests();
     let (others, waits, owns) = (held.busy(search), held.busy(login), held.busy(own));
     let now = held.now;
-    let effects = held.web(login).page.cancel(now);
-    held.answers(effects);
+    let session = held.web(login).session.as_ref().unwrap().session;
+    assert_eq!(held.teardown().cancel_commands(session, now).0, 3);
     let said = held.said(waits);
     assert!(said.iter().all(|s| s.starts_with("cancelled  ")), "{said:?}");
     assert_eq!((held.said(others), held.said(owns)), (pending(others), pending(owns)));
@@ -177,10 +192,9 @@ fn a_login_is_shared_only_within_a_run_and_by_those_who_asked() {
     let Tests { mut held, terminal, run, login, .. } = tests();
     let shares = |held: &mut Held, run, name| {
         let setup = Setup { storage: Storage::SharedAuth, ..Setup::default() };
-        let (member, _) = held.swarm.create(run, name, setup, Ok(())).unwrap();
-        held.session_page(member)
+        adds(held, run, name, setup)
     };
-    let (other, _) = held.swarm.start(terminal, "other", 2).unwrap();
+    let other = starts(&mut held, terminal, 2);
     let pages = [shares(&mut held, run, "signs-in"), shares(&mut held, run, "pays"), shares(&mut held, other, "pays")];
     let [first, second, elsewhere] = pages.map(|page| place(&mut held, page, true).unwrap());
     assert!(first.is(&second));
@@ -191,24 +205,40 @@ fn a_login_is_shared_only_within_a_run_and_by_those_who_asked() {
     let again = shares(&mut held, run, "pays-more");
     assert!(place(&mut held, again, true).unwrap().is(&first));
     // Not once the run is closed.
-    let gone = held.swarm.close_run(run);
+    let now = held.now;
+    held.swarm.close_run(run, now);
+    let gone = held.swarm.ended_pages().0;
     let _ = held.close(&gone);
-    held.run_logins.forget_closed(&held.swarm);
-    assert!(!held.run_logins.place(run, Storage::SharedAuth).is(&first));
-    assert!(held.run_logins.place(other, Storage::SharedAuth).is(&elsewhere));
+    held.run_shares.forget_closed(&held.swarm);
+    assert!(!held.run_shares.place(run, Storage::SharedAuth).is(&first));
+    assert!(held.run_shares.place(other, Storage::SharedAuth).is(&elsewhere));
 }
 
-/// What was allowed before a session was made it can do too; what is allowed in
-/// it is for itself.
+/// It is asked for once in a run, and is not known outside of it.
 #[test]
-fn an_always_in_one_session_is_not_one_in_another() {
-    let shared = browsing::Shared::default();
-    shared.hosts.allow("docs.nyx.test");
-    let one = shared.hosts.apart();
-    one.allow("bank.test");
-    let other = shared.hosts.apart();
-    assert!(one.contains("docs.nyx.test") && other.contains("docs.nyx.test"));
-    assert!(!other.contains("bank.test") && !shared.hosts.contains("bank.test"));
+fn an_always_counts_for_the_sessions_of_its_run_and_for_nobody_else() {
+    use sitesettings::Kind::{Camera, Location, Microphone};
+    let mut held = Held::new();
+    let (one, other) = (starts(&mut held, 3, 2), starts(&mut held, 3, 2));
+    let persons = browsing::Shared::default();
+    persons.hosts.allow("docs.nyx.test");
+    let hosts = |held: &mut Held, run| held.run_shares.pages(run, &persons).hosts;
+    hosts(&mut held, one).allow("bank.test");
+    assert!(hosts(&mut held, one).contains("bank.test") && hosts(&mut held, one).contains("docs.nyx.test"));
+    assert!(hosts(&mut held, other).contains("docs.nyx.test") && !hosts(&mut held, other).contains("bank.test"));
+    assert!(!persons.hosts.contains("bank.test"));
+
+    held.run_shares.permit(one, "bank.test", &[Camera, Microphone]);
+    let permitted = |held: &Held, run, host: &str, kinds: &[sitesettings::Kind]| held.run_shares.permitted(run, host, kinds);
+    assert!(permitted(&held, one, "bank.test", &[Camera]) && permitted(&held, one, "bank.test", &[Camera, Microphone]));
+    // Another kind, another site, another run, and what is no kind at all.
+    assert!(!permitted(&held, one, "bank.test", &[Camera, Location]) && !permitted(&held, one, "docs.nyx.test", &[Camera]));
+    assert!(!permitted(&held, other, "bank.test", &[Camera]) && !permitted(&held, one, "bank.test", &[]));
+
+    let now = held.now;
+    held.swarm.close_run(one, now);
+    held.run_shares.forget_closed(&held.swarm);
+    assert!(!permitted(&held, one, "bank.test", &[Camera]) && !hosts(&mut held, one).contains("bank.test"));
 }
 
 #[test]
@@ -222,6 +252,24 @@ fn what_a_session_downloaded_is_named_until_the_last_one_closes() {
     assert!(held.downloads.band().is_some());
     assert!(held.close(&[search]).band);
     assert!(held.downloads.band().is_none());
+}
+
+/// What a task comes to is in its result, whatever becomes of its page.
+#[test]
+fn a_step_that_the_end_of_a_task_cut_off_is_kept_with_its_result() {
+    let Tests { mut held, run, login, search, .. } = tests();
+    let (waits, others) = (held.busy(login), held.busy(search));
+    let (login, now) = (session(&held, run, "login"), held.now);
+    let ended = held.teardown().end_attempt(login, (Outcome::TimedOut, Some("its 600 s are over".into())), now);
+    assert_eq!(ended.unwrap().0, 3);
+    assert!(held.teardown().end_attempt(login, (Outcome::Cancelled, None), now).is_none(), "it ends once");
+    assert!(held.said(waits).iter().all(|said| said.starts_with("cancelled  ")));
+    let _ = held.close(&[search]);
+    assert_eq!(held.said(others).map(|said| said.starts_with("error  session closed: s_search")), [true; 3]);
+    let told: serde_json::Value = serde_json::from_str(&held.swarm.results(run, now).print(true)).unwrap();
+    for (n, outcome) in [(0, "timed-out"), (1, "cancelled")] {
+        assert_eq!((told[n]["outcome"].as_str(), told[n]["interrupted"]["command"].as_str()), (Some(outcome), Some("open docs.nyx.test")));
+    }
 }
 
 #[test]

@@ -3,7 +3,49 @@ use super::*;
 /// What a command that was only waiting is told.
 const OVER: &str = "cancelled  the wait is over";
 
+/// A step that was cut off before its agent heard what came of it, for who asks
+/// later whether to do it again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cut {
+    /// `click e7 “Place order”`. What was to be typed is left out.
+    pub command: String,
+    pub sent: Sent,
+    /// `e7 was already pressed`
+    pub what: String,
+}
+
+/// Whether a step had reached the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sent {
+    No,
+    Yes,
+    /// It was on its way: nobody can say.
+    Unsure,
+}
+
 impl Page {
+    /// The step that is cut off when the page is stopped now: `None` when there
+    /// is none, or only the page is looked at.
+    pub fn under_way(&self) -> Option<Cut> {
+        let cut = |act: &Act, sent, what| act.acts().then(|| Cut { command: act.named(), sent, what });
+        if let Some(job) = &self.job {
+            if let Some(told) = &job.told {
+                // It was done, and the page is read after it: who sent it knows
+                // nothing of either yet.
+                let done = told.lines().next().unwrap_or_default();
+                return Some(Cut { command: done.trim_start_matches("ok").trim_start().into(), sent: Sent::Yes, what: "it was done".into() });
+            }
+            if matches!(job.stage, Stage::Press(_) | Stage::Fill(_)) {
+                return cut(&job.act, Sent::Unsure, job.act.cut_short());
+            }
+            let sent = if job.begun() { Sent::Yes } else { Sent::No };
+            return cut(&job.act, sent, job.act.cut(job.begun()));
+        }
+        let held = self.asked.iter().filter(|asked| !asked.unasked).map(|asked| &asked.held);
+        let next = held.chain(self.queue.iter().map(|(_, _, act, ..)| act)).find(|act| act.acts())?;
+        cut(next, Sent::No, next.cut(false))
+    }
+
     /// What the agent's commands are at stops: each that waits is answered
     /// once, with whether it had reached the page. What the page was sent
     /// already is not taken back. The page stays whose it is, and takes the
@@ -77,5 +119,16 @@ fn stopped(act: &Act, begun: bool) -> String {
         (false, _) => format!("cancelled  {what}"),
         (true, false) => format!("cancelled  before it was sent to the page: {what}"),
         (true, true) => format!("cancelled  after it was sent to the page: {what}"),
+    }
+}
+
+impl Act {
+    /// The step by its name, without what it types.
+    fn named(&self) -> String {
+        match self {
+            Act::Click { .. } => format!("click {}", self.subject()),
+            Act::Open { url, .. } => format!("open {}", short(url)),
+            _ => self.doing(),
+        }
     }
 }

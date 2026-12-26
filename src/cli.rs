@@ -6,6 +6,8 @@
 //! Decided at the top of `main`, before any window or GPU work; started with
 //! no arguments from Finder or the Dock, NyX runs as it always has.
 
+mod results;
+
 use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::path::{Component, Path, PathBuf};
@@ -182,39 +184,72 @@ Usage:
                              or --find TEXT the page is printed at the end
   nyx web flow list | show NAME | delete NAME
 
-  nyx web swarm start --name NAME [--jobs N]
+  nyx web swarm start --name NAME [--jobs N] [--queue N] [--deadline SECONDS]
+                             [--suite NAME] [--seed N] [--build TEXT]
                              start a run, to hand browser work out to several
-                             helpers at once, and print its handle; --jobs
-                             says how many tasks go on together (default: 2)
+                             helpers at once, and print its handle. --jobs says
+                             how many tasks go on together (default: 2, at most
+                             8), --queue how many more may wait (32) and
+                             --deadline how long all of it may take (3600). The
+                             rest is for its results
   nyx web session create --swarm RUN --name NAME [--engine webkit|chrome]
-                             [--isolated | --shared-auth]
-                             add a session to it, with a page of its own, and
-                             print its handle for the helper that gets it. Its
-                             cookies, logins and storage are its own, in memory
-                             only (--isolated, which is the default), or with
-                             --shared-auth those of all sessions of the run that
-                             ask for it in the same engine. The reply is blocked
-                             when the engine cannot be used: no other is taken
+                             [--isolated | --shared-auth] [--viewport WxH]
+                             [--after NAME]... [--goal TEXT]
+                             [--data KEY=VALUE]... [--assert ID=TEXT]...
+                             [--deadline SECONDS]
+                             add a task to it, with a page of its own, and
+                             print its handle for the helper that gets it, and
+                             what that is to do. It goes on once the tasks it
+                             comes --after have passed, for --deadline seconds
+                             at most (600). Its cookies, logins and storage are
+                             its own, in memory only (--isolated, which is the
+                             default), or with --shared-auth those of all
+                             sessions of the run that ask for it in the same
+                             engine. The reply is blocked when the engine
+                             cannot be used: no other is taken
   nyx web swarm engines      say which engines sessions can use now, or why not
   nyx web --session HANDLE COMMAND...
                              any of the commands above, batch and flow too, in
                              the page of that session. Without --session the
                              handle in NYX_WEB_SESSION counts, and without
-                             either the page beside this terminal
+                             either the page beside this terminal. The first
+                             open waits until the task has its turn; the reply
+                             is queued when that takes longer than --timeout
+  nyx web --session HANDLE brief
+                             say what this task is to do
+  nyx web --session HANDLE report step TEXT
+                             note what was done
+  nyx web --session HANDLE report assert ID --expected TEXT --actual TEXT
+                             [--pass | --fail]
+                             report an assertion, and whether it holds. That
+                             can be left out only when both are the same
+  nyx web --session HANDLE report evidence --text TEXT | --shot
+                             keep a text, or a picture of the page
+  nyx web --session HANDLE report finish [--blocked WHY]
+                             end the task. It has passed when all it was to
+                             report was reported, and holds
   nyx web --session HANDLE cancel
                              stop what that session waits for: each command is
                              answered with cancelled, and whether it had
                              reached the page
   nyx web session close HANDLE
-                             close the session and its page
-  nyx web swarm status RUN   say what each session of a run is at
+                             close the session and its page. A task that had
+                             not finished is incomplete
+  nyx web swarm status RUN   say what each task of a run is at
+  nyx web swarm results RUN [--out FILE]
+                             say what each attempt came to; with --json, or in
+                             FILE, all that was reported. Also once it is closed
+  nyx web swarm retry RUN --task NAME
+                             try a task that has ended again, with a new
+                             session. What it found before stays
   nyx web swarm cancel RUN --task NAME
-                             cancel and close the session of that name
+                             cancel the task of that name and close its page
   nyx web swarm close RUN    close the run and all its sessions
-                             The swarm and session commands take --json. A
-                             handle is printed once, works only in the
-                             terminal that made it, and is all it takes to use
-                             the page: give it to that helper and nobody else
+                             The swarm and session commands, brief and report
+                             take --json. A handle is printed once, works only
+                             in the terminal that made it, and is all it takes
+                             to use the page: give it to that helper and nobody
+                             else
 
   --read                     with open, click, hover, drag, type, press,
                              scroll, back, forward and reload: print the
@@ -721,8 +756,12 @@ enum WaitsFor {
     Change(Duration),
 }
 
-/// How much longer than the app this waits for a page to change.
+/// How much longer than the app this waits for a page to change, or for a task
+/// to have its turn.
 const WEB_GRACE: Duration = Duration::from_secs(1);
+
+/// How often it asks whether its task has a page: that can take minutes.
+const WEB_TURN: Duration = Duration::from_millis(200);
 
 /// What `nyx web` does with a reply.
 #[derive(Debug, PartialEq)]
@@ -736,11 +775,16 @@ enum WebStep {
 /// What to do with `reply`, received `elapsed` after the command was sent,
 /// when `--timeout` gave `timeout`.
 fn web_step(reply: String, elapsed: Duration, timeout: Option<Duration>, waits: WaitsFor) -> WebStep {
-    let ticket = reply
-        .strip_prefix("pending ")
-        .map(str::trim_end)
-        .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()));
-    let Some(ticket) = ticket else {
+    let after = |word: &str| reply.strip_prefix(word).map(str::trim_end).filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()));
+    if let Some(ticket) = after("queued ") {
+        // The task has no page yet, so how long a page may take does not count.
+        // The app ends this wait, and says what it was for.
+        return match timeout.map(|most| most.saturating_add(WEB_GRACE).saturating_sub(elapsed)) {
+            Some(left) if left.is_zero() => WebStep::Print("queued  no answer yet, and nothing was done; send the same again".into()),
+            left => WebStep::Ask { ticket: ticket.to_string(), after: WEB_TURN.min(left.unwrap_or(WEB_TURN)) },
+        };
+    }
+    let Some(ticket) = after("pending ") else {
         return WebStep::Print(reply);
     };
     let most = match waits {
@@ -822,7 +866,8 @@ fn web_reply(
     };
     let pane = pane.to_str().ok_or(OUTSIDE)?;
     let words = web_words(words, current_dir)?;
-    let start = Instant::now();
+    let mut start = Instant::now();
+    let mut queued = false;
     let waits = match (crate::browsing::waits_for_page(&words, timeout), words.first().map(String::as_str)) {
         (Some(most), _) => WaitsFor::Change(most),
         (None, Some("wait")) => WaitsFor::Person,
@@ -848,12 +893,16 @@ fn web_reply(
                 if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
                     || err.kind() == ErrorKind::Other && err.to_string() == instance::BUSY =>
             {
-                format!("pending {ticket}")
+                format!("{} {ticket}", if queued { "queued" } else { "pending" })
             }
             // The app's own refusal is a reply like the others.
             (Err(err), _) if err.kind() == ErrorKind::Other => format!("error  {err}"),
             (Err(err), _) => return Err(err.to_string()),
         };
+        if std::mem::replace(&mut queued, reply.starts_with("queued ")) && !queued {
+            // It is its turn: from here on it is a command like any other.
+            start = Instant::now();
+        }
         match web_step(reply, start.elapsed(), timeout, waits) {
             WebStep::Print(text) => return Ok(text),
             WebStep::Ask { ticket, after } => {
@@ -929,7 +978,10 @@ pub fn web(words: Vec<String>, timeout: Option<Duration>, session: Option<String
         // Only the runs of a flow send those.
         Ok(format!("error  there is no command {:?}", words[0]))
     } else {
-        web_reply(words, timeout, session, env)
+        match results::to_file(words, current_dir) {
+            Ok((words, file)) => web_reply(words, timeout, session, env).map(|reply| results::written(reply, file.as_deref())),
+            Err(why) => Ok(format!("error  {why}")),
+        }
     };
     match reply {
         Ok(mut text) => {
@@ -1581,6 +1633,33 @@ mod tests {
         assert_eq!(of(Some("s_b-2"), Some("s_a-1")), Ok(Some("s_b-2".into())));
         assert_eq!(of(Some("s_b-2"), Some("")), Ok(Some("s_b-2".into())));
         assert!(of(None, Some("")).unwrap_err().contains("NYX_WEB_SESSION is empty"));
+    }
+
+    #[test]
+    fn what_a_helper_reports_is_a_text_whatever_it_looks_like() {
+        let words = |given: &[&str]| match parse(&args(given), SHELL) {
+            Ok(Cli::Web { words, timeout, session }) => (words, timeout, session),
+            other => panic!("{other:?}"),
+        };
+        let report = ["report", "evidence", "--text", "--timeout=3 was ignored"];
+        let (told, timeout, session) = words(&[&["web", "--session", "s_a-x"], &report[..], &["--timeout", "9"]].concat());
+        assert_eq!((told, timeout, session.as_deref()), (report.map(String::from).to_vec(), Some(Duration::from_secs(9)), Some("s_a-x")));
+        let create = ["session", "create", "--goal", "--session is given to the helper", "--data", "--timeout"];
+        assert_eq!(words(&[&["web"], &create[..]].concat()).0, create.map(String::from));
+    }
+
+    #[test]
+    fn a_command_in_line_waits_past_the_time_a_page_has() {
+        let step = |reply: &str, elapsed, timeout: Option<u64>| web_step(reply.to_string(), Duration::from_secs(elapsed), timeout.map(Duration::from_secs), WaitsFor::Page);
+        let ask = || WebStep::Ask { ticket: "17".into(), after: WEB_TURN };
+        for (elapsed, timeout) in [(0, None), (31, None), (5000, None), (10, Some(60)), (60, Some(60))] {
+            assert_eq!(step("queued 17", elapsed, timeout), ask(), "{elapsed} {timeout:?}");
+        }
+        // The app says when it is over; this is for when it does not.
+        assert_eq!(step("queued 17", 61, Some(60)), WebStep::Print("queued  no answer yet, and nothing was done; send the same again".into()));
+        for told in ["queued  2 of 2 at a time are running: nothing was done", "queued", "queued x"] {
+            assert_eq!(step(told, 0, None), WebStep::Print(told.into()));
+        }
     }
 
     #[test]

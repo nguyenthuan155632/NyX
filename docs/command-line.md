@@ -123,6 +123,7 @@ nyx web batch 'type e2 "Hà Nội"' 'click e6 --changes'   # several, one after 
 nyx web flow save search             # keep the steps done since the last open
 nyx web flow run search city="Hà Nội"   # and do them again
 nyx web --session HANDLE read        # another page, one of several: see Browser Swarm
+nyx web swarm status RUN             # how several tests at once are getting on
 nyx web scroll                       # scroll a screen down
 nyx web scroll bottom e7             # scroll a list or a box to its end
 nyx web shot --marks page.png        # the picture with the references on it
@@ -948,7 +949,7 @@ request, shut down the writing side, read the answer to the end.
 | `nyx 1 tabs\n` | `ok\n` then a line per tab, as `nyx tabs` prints them |
 | `nyx 1 tab <window> <index>\n` | `ok\n` |
 | `nyx 1 tab id <id>\n` | `ok\n` |
-| `nyx 1 web <pane>\n` then the words after `nyx web` as a JSON array of strings | `ok\n` then the reply, or `ok\npending <ticket>` |
+| `nyx 1 web <pane>\n` then the words after `nyx web` as a JSON array of strings | `ok\n` then the reply, `ok\npending <ticket>`, or for a session that waits for its turn `ok\nqueued <ticket>` |
 
 `batch` and `flow` are no requests: `nyx web` sends their steps one by one.
 
@@ -959,7 +960,7 @@ Nothing may follow the request line of the `tab` requests. For `web`,
 clock (`CLOCK_UPTIME_RAW`), so that a command is not carried out once you
 were told that NyX is busy, ` timeout=<seconds>`, how long you wait, and
 ` session=<handle>`, the [session](browser-swarm.md) whose page it is for. After
-`pending <ticket>`, ask again with the words `["result","<ticket>"]` until
+`pending <ticket>` or `queued <ticket>`, ask again with the words `["result","<ticket>"]` until
 the answer is something else, from the same pane and with the same session, or the
 ticket is not known; `nyx web` does so after 5 ms at first and every
 100 ms at the slowest. A pane of a NyX

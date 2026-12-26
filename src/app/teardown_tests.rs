@@ -16,7 +16,7 @@ const ENDED: &str = "error  the terminal of this page ended";
 /// by then.
 type Went = Rc<RefCell<Vec<(&'static str, u64, bool)>>>;
 
-struct Stand {
+pub(super) struct Stand {
     what: &'static str,
     pane: u64,
     program: Writer,
@@ -37,9 +37,10 @@ pub(super) struct Held {
     pub(super) panes: HashMap<u64, Pane>,
     views: HashMap<u64, Stand>,
     browsers: HashMap<u64, Stand>,
-    tickets: webpanes::Tickets,
+    pub(super) tickets: webpanes::Tickets,
     pub(super) swarm: crate::swarm::Swarm,
-    pub(super) run_logins: RunLogins,
+    pub(super) line: Line,
+    pub(super) run_shares: RunShares,
     pub(super) downloads: webdownloads::Tray,
     went: Went,
     pub(super) now: Instant,
@@ -57,7 +58,8 @@ impl Held {
             browsers: HashMap::new(),
             tickets: Default::default(),
             swarm: Default::default(),
-            run_logins: Default::default(),
+            line: Default::default(),
+            run_shares: Default::default(),
             downloads: Default::default(),
             went: Default::default(),
             now: Instant::now(),
@@ -87,13 +89,14 @@ impl Held {
         id
     }
 
-    /// The page of a session, as `App::open_session_page` makes it.
+    /// The page of a session that has its slot, as `App::open_session_page` makes
+    /// it.
     pub(super) fn session_page(&mut self, of: crate::swarm::Member) -> u64 {
         let id = self.page(Profile::Agent, None);
         self.swarm.page_opened(of.session, id);
-        let crate::swarm::Setup { engine, storage } = self.swarm.setup(of.session).unwrap();
-        let apart = self.run_logins.place(of.run, storage);
-        *self.web(id) = Web::of_session(of, engine, "claude".into(), apart, &Default::default());
+        let crate::swarm::Setup { engine, storage, .. } = self.swarm.setup(of.session).unwrap();
+        let (apart, shared) = (self.run_shares.place(of.run, storage), self.run_shares.pages(of.run, &Default::default()));
+        *self.web(id) = Web::of_session(of, engine, "claude".into(), apart, &shared);
         id
     }
 
@@ -110,11 +113,24 @@ impl Held {
         let web = self.web(page);
         // Which terminal a session has is not looked at here.
         let from = webpanes::Asker { terminal: web.owner.unwrap_or_default(), session: web.session.as_ref().map(|s| s.session) };
-        let (ticket, now) = (self.tickets.open(page, from, self.now), self.now);
+        let ticket = self.tickets.open(page, from, self.now);
         self.from.insert(ticket, from);
+        self.carry_out(page, ticket, command);
+        ticket
+    }
+
+    /// The ticket of a command of `session` that has no page to go to yet.
+    pub(super) fn holds(&mut self, session: crate::swarm::SessionId) -> u64 {
+        let from = webpanes::Asker { terminal: 0, session: Some(session) };
+        let ticket = self.tickets.hold(from, self.now);
+        self.from.insert(ticket, from);
+        ticket
+    }
+
+    pub(super) fn carry_out(&mut self, page: u64, ticket: u64, command: Command) {
+        let now = self.now;
         let effects = self.web(page).page.command(ticket, "claude", command, None, now);
         self.answers(effects);
-        ticket
     }
 
     /// An agent's page with a command under way, one after it, and one that
@@ -148,13 +164,14 @@ impl Held {
         self.downloads.offer(webdownloads::Offer { id, pane: page, name: "report.pdf".into(), host: "files.test".into(), private });
     }
 
-    fn teardown(&mut self) -> Teardown<'_, Stand, Stand> {
+    pub(super) fn teardown(&mut self) -> Teardown<'_, Stand, Stand> {
         Teardown {
             panes: &mut self.panes,
             views: &mut self.views,
             browsers: &mut self.browsers,
             tickets: &mut self.tickets,
             swarm: &mut self.swarm,
+            line: &mut self.line,
             downloads: &mut self.downloads,
         }
     }

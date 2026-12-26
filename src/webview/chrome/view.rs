@@ -578,6 +578,12 @@ impl Chrome {
         self.entry.see();
     }
 
+    pub fn size(&self) -> (f64, f64) {
+        // SAFETY: on the main thread; `view` is a live NSView.
+        let at: Frame = unsafe { msg_send![&self.view, frame] };
+        (at.w, at.h)
+    }
+
     pub fn visible(&self) -> bool {
         !self.entry.hidden.get()
     }

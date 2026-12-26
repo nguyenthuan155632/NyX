@@ -88,12 +88,17 @@ impl App {
             self.on_page(id, |page, _| page.unheard(ticket));
         }
         let ticket = self.tickets.open(id, from, Instant::now());
+        self.carry_out(id, ticket, name, command, timeout);
+        self.tickets.first(ticket)
+    }
+
+    /// The same for one that has its ticket.
+    pub(super) fn carry_out(&mut self, id: u64, ticket: u64, name: &str, command: browsing::Command, timeout: Option<Duration>) {
         let seen = self.browsers.get(&id).is_some_and(|view| view.visible());
         self.on_page(id, |page, now| {
             page.in_view(seen);
             page.command(ticket, name, command, timeout, now)
         });
-        self.tickets.first(ticket)
     }
 
     /// An agent opens an address in web pane `id`: another page that fills
@@ -353,7 +358,13 @@ impl App {
             }
         }
         for (page, ticket) in self.tickets.sweep(now) {
-            self.on_page(page, |page, now| page.forget(ticket, now));
+            match page {
+                Some(page) => self.on_page(page, |page, now| page.forget(ticket, now)),
+                None => self.line.forget(ticket).into_iter().for_each(|session| self.swarm.gives_up(session)),
+            }
+        }
+        if let Some(at) = self.swarm_time(now) {
+            sooner(at);
         }
         if let Some(at) = self.tickets.due() {
             sooner(at);

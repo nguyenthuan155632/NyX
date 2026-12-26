@@ -726,8 +726,11 @@ fn exchange(mut stream: UnixStream, request: &[u8]) -> io::Result<String> {
 /// Ask the app listening on `socket` for `request` (an encoded `tabs`,
 /// `tab` or `web` request) and return its answer. Never starts an app.
 pub fn ask(socket: &Path, request: &[u8]) -> io::Result<String> {
-    let stream = UnixStream::connect(socket)
-        .map_err(|err| io::Error::new(err.kind(), format!("NyX is not running ({err})")))?;
+    let stream = UnixStream::connect(socket).map_err(|err| {
+        // So a sandbox says, such as the one agents run commands in, also while NyX runs.
+        let why = if err.kind() == io::ErrorKind::PermissionDenied { "NyX cannot be reached from here: a sandbox may keep this command from its socket" } else { "NyX is not running" };
+        io::Error::new(err.kind(), format!("{why} ({err})"))
+    })?;
     exchange(stream, request)
 }
 
