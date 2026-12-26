@@ -12,7 +12,8 @@ impl App {
                 event.logical_key,
                 Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super | NamedKey::Meta | NamedKey::CapsLock | NamedKey::Fn)
             );
-            if !modifier && !self.held.key(event.repeat, win.mods.super_key(), win.taker(event.logical_key == Key::Named(NamedKey::Escape))) {
+            let stroke = held::Stroke { enter: event.logical_key == Key::Named(NamedKey::Enter), repeat: event.repeat, command: win.mods.super_key() };
+            if !modifier && !self.held.key(stroke, win.taker(event.logical_key == Key::Named(NamedKey::Escape))) {
                 return;
             }
         }

@@ -259,6 +259,52 @@ fn a_double_click_and_a_held_return_insert_it_once() {
     assert_eq!(desk.told(0, "a"), pasted("once"));
 }
 
+/// Return as the window has it, `App::keyboard` and what that calls: for Pilot
+/// while that has the keys, else for the pane of the agent, which has the focus.
+fn press(desk: &mut Desk, pilot: &mut Pilot, held: &mut held::Held, repeat: bool, mods: ModifiersState) {
+    let taker = if pilot.has_keys(false) { held::Taker::Pilot } else { held::Taker::Below };
+    if !held.key(held::Stroke { enter: true, repeat, command: mods.super_key() }, taker) {
+        return;
+    }
+    if pilot.bounced(desk.now) {
+        held.is_pilots();
+    } else if taker == held::Taker::Below {
+        desk.pane(0).write(input::editing_key(&Key::Named(NamedKey::Enter), mods).unwrap_or(b"\r"));
+    } else if !repeat {
+        desk.enter(pilot, Duration::ZERO);
+    }
+}
+
+#[test]
+fn a_return_that_is_held_types_nothing_after_the_insertion() {
+    let (with, without) = (ModifiersState::SUPER, ModifiersState::empty());
+    for (n, (pressed, then)) in [(with, with), (with, without), (without, without), (without, with)].into_iter().enumerate() {
+        let mut desk = Desk::new(&format!("held{n}"), 1);
+        desk.start(0, "claude", "a", MARKED);
+        let mut pilot = shown(&mut desk);
+        let mut held = held::Held::default();
+        desk.now += LATER;
+        press(&mut desk, &mut pilot, &mut held, false, pressed);
+        assert!(pilot.given().is_some());
+        // Ten seconds of it, a second press that comes at once, and ten more.
+        for again in [false, true] {
+            desk.now += SOON;
+            if again {
+                desk.now = desk.now.checked_sub(Duration::from_millis(100 * 100 + 60)).unwrap();
+                press(&mut desk, &mut pilot, &mut held, false, pressed);
+            }
+            for _ in 0..100 {
+                desk.now += Duration::from_millis(100);
+                press(&mut desk, &mut pilot, &mut held, true, then);
+            }
+        }
+        assert_eq!(desk.told(0, "a"), pasted("why?"), "{pressed:?} {then:?}");
+        // Pressed anew it is the agent's.
+        press(&mut desk, &mut pilot, &mut held, false, with);
+        assert_eq!(desk.told(0, "a"), format!("{}<end>\n", pasted("why?")));
+    }
+}
+
 /// A draft that is shown, for the agent in the first shell.
 fn shown(desk: &mut Desk) -> Pilot {
     let mut pilot = desk.draft("why?");

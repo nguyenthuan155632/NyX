@@ -129,9 +129,13 @@ impl App {
     }
 
     /// A Return too many for that, from anywhere in the window: it does
-    /// nothing. False when `event` is another key.
+    /// nothing, however long it is held. False when `event` is another key.
     pub(in crate::app) fn pilot_bounce(&mut self, wid: WindowId, event: &KeyEvent) -> bool {
-        event.logical_key == Key::Named(NamedKey::Enter) && self.pilot(wid).is_some_and(|p| p.bounced(Instant::now()))
+        let bounces = event.logical_key == Key::Named(NamedKey::Enter) && self.pilot(wid).is_some_and(|p| p.bounced(Instant::now()));
+        if bounces {
+            self.held.is_pilots();
+        }
+        bounces
     }
 
     /// All of the draft goes to the clipboard, and stays.
