@@ -5,14 +5,16 @@
 // what it is asked for, `{"error": "..."}`, `{"stale": true}` when an element
 // has left the page, or `{"became": "..."}` when it is not what NyX told of it
 // any more. `src/pagescript.rs` builds the calls and reads
-// the answers. What the mouse does beside a click is in `mouse.js`, and what
-// Pilot finds in a page in `pilot.js`.
+// the answers. What the mouse does beside a click is in `mouse.js`, what Pilot
+// finds in a page in `pilot.js`, and when it looks again in `follow.js`.
 (() => {
   'use strict';
   const mouseWith = globalThis.__nyxMouse;
   delete globalThis.__nyxMouse;
   const pilotWith = globalThis.__nyxPilot;
   delete globalThis.__nyxPilot;
+  const followWith = globalThis.__nyxFollow;
+  delete globalThis.__nyxFollow;
   if (typeof globalThis.__nyx?.snapshot === 'function') return;
 
   const MOST_ELEMENTS = 400; // Listed: the text numbers all of them.
@@ -4047,7 +4049,7 @@
     hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameBy, leadsTo, words, secret,
     seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, isHtml, isElement, tag, attr, box,
     localName, nodeType, parentNode, isConnected, ownerDocument, shadowRoot, textIn, createRange, bodyOf, root, SILENT, CONTROLS,
-    tellingOf, inRow: (el, told) => rowNow(el, told).inRow,
+    tellingOf, inRow: (el, told) => rowNow(el, told).inRow, following: followWith({ boxHere, roomOf, cross, parentOf, frameAround, rootOf, nodeType, ownerDocument, windowOf }),
   });
 
   const answer = (f) => (...args) => {
@@ -4097,6 +4099,7 @@
       pilotOver: answer(pilot.over),
       pilotPick: answer(pilot.pick),
       pilotKeep: answer(pilot.keep),
+      pilotRest: answer(pilot.rest),
     }),
   });
 })();

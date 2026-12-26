@@ -19,11 +19,12 @@ pub use scenarios::{Beside, JOINED};
 
 mod desk;
 mod others;
+mod rests;
 mod scenarios;
 
 type Scenario = fn(&mut dyn Picks);
 
-pub const SCENARIOS: [(&str, Scenario); 15] = [
+pub const SCENARIOS: [(&str, Scenario); 17] = [
     ("pilot-web-press", press),
     ("pilot-web-kinds", kinds),
     ("pilot-web-secrets", secrets),
@@ -37,6 +38,8 @@ pub const SCENARIOS: [(&str, Scenario); 15] = [
     ("pilot-web-zoomed", zoomed),
     ("pilot-web-barriers", barriers),
     ("pilot-web-answers", answers),
+    ("pilot-web-rests", rests::rests),
+    ("pilot-web-moved", rests::moved),
     ("pilot-web-reused", others::reused),
     ("pilot-web-renamed", others::renamed),
 ];

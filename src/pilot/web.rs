@@ -104,6 +104,10 @@ pub struct Sees {
     asked: Option<Instant>,
     /// What the page was told last to keep.
     kept: Option<(Vec<u64>, u64)>,
+    /// It was told that it does not show, so that it follows nothing, and what
+    /// is known of it is from before that.
+    rests: bool,
+    old: bool,
     /// Where the page shows, in pixels of the window, while it does.
     pub area: Option<crate::scene::Rect>,
 }
@@ -119,6 +123,7 @@ impl Sees {
         let over = self.past.len().saturating_sub(PAST);
         self.past.drain(..over);
         (self.told, self.asked, self.kept) = (None, None, None);
+        (self.rests, self.old) = (false, false);
     }
 
     /// The script in document `document` told this. Whether anything is
@@ -131,7 +136,8 @@ impl Sees {
         }
         let same = self.now.as_ref().is_some_and(|now| (&now.doc, &now.over, &now.pins) == (&seen.doc, &seen.over, &seen.pins));
         self.now = Some(seen);
-        !same
+        let old = !self.rests && std::mem::take(&mut self.old);
+        !same || old
     }
 
     /// The answer to what `due` gave.
@@ -167,8 +173,13 @@ impl Sees {
         if self.asked.is_some_and(|at| now < at + SLOW) {
             return None;
         }
-        if self.aim != self.told {
-            (self.told, self.asked) = (self.aim, Some(now));
+        if self.area.is_none() {
+            if self.now.is_some() && !self.rests {
+                (self.rests, self.old, self.told, self.asked) = (true, true, None, Some(now));
+                return Some(page::rest());
+            }
+        } else if self.rests || self.aim != self.told {
+            (self.rests, self.told, self.asked) = (false, self.aim, Some(now));
             return Some(page::over(self.aim));
         }
         let (wanted, seen) = (wanted?, self.now.as_ref()?);
@@ -189,7 +200,8 @@ impl Sees {
 
     /// Where `rows` of the view are, in pixels of the window.
     fn placed(&self, rows: &[Part]) -> Option<(Vec<crate::scene::Rect>, crate::scene::Rect)> {
-        let area = self.area?;
+        // What went elsewhere while nobody saw it is not known yet.
+        let area = self.area.filter(|_| !self.old)?;
         let place = |[x, y, w, h]: &Part| crate::scene::Rect::new(area.x + x * area.w, area.y + y * area.h, w * area.w, h * area.h);
         (!rows.is_empty()).then(|| (rows.iter().map(place).collect(), area))
     }

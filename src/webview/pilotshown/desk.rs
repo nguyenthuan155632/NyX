@@ -104,6 +104,8 @@ pub struct Desk<'a> {
     pub whys: Vec<&'static str>,
     /// All that the page told for Pilot, as it came.
     pub heard: String,
+    /// How many times it did so without being asked.
+    pub told: usize,
     drawn: Vec<Prim>,
     now: Instant,
 }
@@ -122,6 +124,7 @@ impl<'a> Desk<'a> {
             driver: None,
             whys: Vec::new(),
             heard: String::new(),
+            told: 0,
             drawn: Vec::new(),
             now: Instant::now(),
         };
@@ -181,6 +184,7 @@ impl<'a> Desk<'a> {
                 }
             }
             Event::PilotSees { seen, .. } => {
+                self.told += 1;
                 self.heard.push_str(&format!("{seen:?}\n"));
                 self.sees.hear(self.rig.document(), seen);
             }

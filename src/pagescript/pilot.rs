@@ -31,6 +31,12 @@ pub fn keep(kept: &[u64], upto: u64) -> String {
     call("pilotKeep", &[quote(kept), quote(&upto)])
 }
 
+/// Nobody sees the page: nothing in it is followed until `over` asks again.
+/// What is pinned stays.
+pub fn rest() -> String {
+    call("pilotRest", &[])
+}
+
 /// What is under the pointer, and where what is pinned is.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Seen {
@@ -140,13 +146,14 @@ mod tests {
 
     #[test]
     fn pilot_has_its_calls_in_the_script() {
-        for name in ["pilotOver", "pilotPick", "pilotKeep"] {
+        for name in ["pilotOver", "pilotPick", "pilotKeep", "pilotRest"] {
             assert!(SOURCE.contains(&format!("{name}: answer(")), "{name}");
         }
         assert!(over(Some((0.5, 0.25))).contains("__nyx.pilotOver(0.5, 0.25)"));
         assert!(over(None).contains("__nyx.pilotOver()"));
         assert!(pick((0.5, 0.25), true).contains("__nyx.pilotPick(0.5, 0.25, true)"));
         assert!(keep(&[1, 3], 4).contains("__nyx.pilotKeep([1,3], 4)"));
+        assert!(rest().contains("__nyx.pilotRest()"));
     }
 
     #[test]

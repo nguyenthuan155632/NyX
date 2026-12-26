@@ -12,11 +12,9 @@ globalThis.__nyxPilot = (page) => {
     hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameBy, leadsTo, words, secret,
     seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, isHtml, isElement, tag, attr, box,
     localName, nodeType, parentNode, isConnected, ownerDocument, shadowRoot, textIn, createRange, bodyOf, root, SILENT, CONTROLS,
-    tellingOf, inRow,
+    tellingOf, inRow, following,
   } = page;
 
-  const SLOW = 120; // How often it is looked whether anything moved,
-  const FRAMES_ON = 10; // and in how many frames after something did.
   const MOST_SAID = 1000; // Of the words of one element,
   const MOST_LINES = 20;
   const MOST_CHOSEN = 6000; // and of a selection.
@@ -292,6 +290,7 @@ globalThis.__nyxPilot = (page) => {
 
   // What a click would pick, and where all that is pinned is. What has left
   // the page is in it no more, and is never found again.
+  let under = null; // What is there, while something is.
   const look = () => {
     const seen = [];
     for (const [n, spot] of pins) {
@@ -300,52 +299,45 @@ globalThis.__nyxPilot = (page) => {
       else pins.delete(n);
     }
     const found = at && find(...at);
-    const over = found && !found.cannot ? { rows: asked(found) ?? [], pin: pinOf(found) } : null;
+    under = found && !found.cannot ? found : null;
+    const over = under && { rows: asked(under) ?? [], pin: pinOf(under) };
     return { over: over && over.rows.length > 0 ? over : null, pins: seen };
   };
-  const state = (seen = look()) => ({ doc, seq: ++told, ...seen });
+  const state = (seen) => ({ doc, seq: ++told, ...seen });
 
-  let [said, still, turn] = ['', 0, 0];
-  const follow = () => {
-    const mine = ++turn;
-    if (!at && pins.size === 0) return;
-    const seen = look();
-    const now = JSON.stringify(seen);
-    still = now === said ? still + 1 : 0;
-    if (now !== said) {
+  let said = '';
+  const spots = () => [...pins.values(), ...(under ? [under] : [])];
+  const follower = following({
+    // A selection goes with what it begins and ends in.
+    els: () => spots().flatMap(({ el, outer, range }) => (el ? [el] : [outer, holder(range.startContainer), holder(range.endContainer)])).filter(inPage),
+    roots: () => spots().flatMap(({ inner }) => inner ?? []),
+    look: () => {
+      const seen = look();
+      const now = JSON.stringify(seen);
+      if (!at && pins.size === 0) follower.rest();
+      if (now === said) return false;
       said = now;
       webkit.messageHandlers.nyx.postMessage(`pilot ${JSON.stringify(state(seen))}`);
-    }
-    const next = () => {
-      if (turn === mine) follow();
-    };
-    setTimeout(next, SLOW);
-    if (still < FRAMES_ON) requestAnimationFrame(next);
-  };
+      return true;
+    },
+  });
+  // Nothing is drawn over the page, so that nothing is to be followed.
+  let away = false;
   // The page is left, or put away to come back to.
-  let hears = false;
+  const leave = (event) => {
+    if (!event.isTrusted) return;
+    follower.rest();
+    [doc, at, under, said] = [fresh(), null, null, ''];
+    pins.clear();
+  };
   const begin = () => {
-    if (!hears) {
-      hears = true;
-      addEventListener('scroll', () => follow(), { capture: true, passive: true });
-      addEventListener('resize', () => follow(), true);
-      addEventListener('pagehide', (event) => {
-        if (!event.isTrusted) return; // The page only says so.
-        turn++;
-        [doc, at, said] = [fresh(), null, ''];
-        pins.clear();
-      }, true);
-    }
+    addEventListener('pagehide', leave, true); // Once more changes nothing.
     const seen = look();
-    said = JSON.stringify(seen);
-    still = 0;
-    const now = state(seen);
     // What is told here is not told again.
-    const mine = ++turn;
-    setTimeout(() => {
-      if (turn === mine) follow();
-    }, 0);
-    return now;
+    said = JSON.stringify(seen);
+    if (away || (!at && pins.size === 0)) follower.rest();
+    else follower.go();
+    return state(seen);
   };
 
   // --- What is asked ----------------------------------------------------
@@ -370,13 +362,22 @@ globalThis.__nyxPilot = (page) => {
   // The pointer is at `x`, `y`: what is under it is followed from now on, also
   // while the page scrolls away under it. Null when it is not over the page.
   const over = (x = null, y = null) => {
-    at = x === null ? null : [x, y];
+    [at, away] = [x === null ? null : [x, y], false];
     return begin();
+  };
+
+  // Nobody sees the page: what is pinned stays, and is looked for when it is
+  // asked for again.
+  const rest = () => {
+    [at, under, away] = [null, null, true];
+    follower.rest();
+    return { done: true };
   };
 
   // Pins what is at `x`, `y`. `bare`: the page is private, and nothing is
   // said of what is there.
   const pick = (x, y, bare) => {
+    away = false;
     const found = find(x, y);
     if (!found) return { now: begin() };
     if (found.cannot) {
@@ -424,5 +425,5 @@ globalThis.__nyxPilot = (page) => {
     return begin();
   };
 
-  return { over, pick, keep };
+  return { over, pick, keep, rest };
 };
