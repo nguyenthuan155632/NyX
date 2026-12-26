@@ -384,6 +384,9 @@ impl App {
 
     /// The pointer moved, or left: what a click would pick is outlined.
     pub(super) fn pilot_hover(&mut self, wid: WindowId) {
+        if self.windows.get(&wid).is_none_or(|w| w.pilot.is_none()) {
+            return;
+        }
         self.aim_at_pages(wid);
         let Some(win) = self.windows.get(&wid).filter(|w| w.picks()) else {
             return;

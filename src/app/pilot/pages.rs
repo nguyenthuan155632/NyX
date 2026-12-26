@@ -179,40 +179,42 @@ impl App {
     /// After window `wid` was drawn, and the views of its pages are where they
     /// are: puts Pilot's over them, with what was laid out for each.
     pub(in crate::app) fn sync_pilot(&mut self, wid: WindowId) {
-        let ids: Vec<u64> = self.panes.iter().filter(|(_, p)| p.window == wid && p.web.is_some()).map(|(&id, _)| id).collect();
-        let mut moved = false;
+        let open = self.windows.get(&wid).is_some_and(|w| w.pilot.is_some());
+        let (ids, mut moved) = (under_pilot(&self.panes, wid, open), false);
+        if ids.is_empty() {
+            return;
+        }
         for id in ids {
-            let bands = self.web_bands(id);
+            let shows = open && self.browsers.get(&id).is_some_and(|b| is_under(b.visible(), b.is_full()));
+            let bands = if shows { self.web_bands(id) } else { None };
             let Some(win) = self.windows.get(&wid) else {
                 return;
             };
-            let (open, picks, content) = (win.pilot.is_some(), win.picks(), content_view(&win.window));
+            let (picks, content) = (win.picks(), content_view(&win.window));
             let Some(web) = self.panes.get_mut(&id).and_then(|p| p.web.as_mut()) else {
                 continue;
             };
             let browser = self.browsers.get(&id);
-            let area = bands.filter(|_| browser.is_some_and(|b| b.visible())).map(|(bands, scale)| (bands.page, scale));
+            let area = bands.map(|(bands, scale)| (bands.page, scale));
             moved |= open && web.sees.area != area.map(|(page, _)| page);
             web.sees.area = area.map(|(page, _)| page);
-            let (Some(browser), Some(content), true) = (browser, content, open) else {
-                if web.pilot_over.take().is_some() {
-                    browser.iter().for_each(|b| b.mouse_away(false));
+            if !open {
+                web.pilot_over = None;
+            } else if web.pilot_over.is_none() {
+                web.pilot_over = browser.and_then(webview::view::View::pilot_over);
+            }
+            let over = web.pilot_over.as_ref().zip(content);
+            if let Some((over, content)) = &over {
+                if let Some((page, scale)) = area {
+                    let drawn = win.chrome.as_ref().and_then(|(_, l)| l.pilot_pages.iter().find(|(of, _)| *of == id));
+                    over.show(drawn.map_or(&[], |(_, prims)| prims), (page.x, page.y), scale);
                 }
-                continue;
-            };
-            if web.pilot_over.is_none() {
-                web.pilot_over = browser.pilot_over();
+                over.place(content, area.and_then(|(page, scale)| webpanes::frame(page, scale)));
+                over.picks(picks);
             }
-            let Some(over) = &web.pilot_over else {
-                continue;
-            };
-            if let Some((page, scale)) = area {
-                let drawn = win.chrome.as_ref().and_then(|(_, l)| l.pilot_pages.iter().find(|(of, _)| *of == id));
-                over.show(drawn.map_or(&[], |(_, prims)| prims), (page.x, page.y), scale);
+            if let Some(browser) = browser {
+                browser.mouse_away(has_mouse(over.is_some() && area.is_some(), picks));
             }
-            over.place(&content, area.and_then(|(page, scale)| webpanes::frame(page, scale)));
-            over.picks(picks);
-            browser.mouse_away(picks);
         }
         self.aim_at_pages(wid);
         // It was laid out for where the page was.
@@ -221,3 +223,27 @@ impl App {
         }
     }
 }
+
+/// The pages of window `wid` that Pilot has to do with at a frame. While it is
+/// not `open` those are what it was over until now, for one last time: then
+/// this look at the panes is all that a frame costs without it.
+fn under_pilot(panes: &HashMap<u64, Pane>, wid: WindowId, open: bool) -> Vec<u64> {
+    let has = |web: &Web| open || web.pilot_over.is_some() || web.sees.area.is_some();
+    panes.iter().filter(|(_, p)| p.window == wid && p.web.as_ref().is_some_and(has)).map(|(&id, _)| id).collect()
+}
+
+/// Whether Pilot's view can lie over a page. One that has the whole screen is in
+/// a window of its own, and Pilot's stays behind in NyX's.
+fn is_under(visible: bool, full: bool) -> bool {
+    visible && !full
+}
+
+/// Whether Pilot has the mouse of a page: only right under its view (`over`) and
+/// while a click there picks. In all else the page has it, whatever took the
+/// view away: the whole screen, another tab, or that Pilot closed.
+fn has_mouse(over: bool, picks: bool) -> bool {
+    over && picks
+}
+
+#[cfg(test)]
+mod tests;
