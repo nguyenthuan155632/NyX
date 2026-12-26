@@ -13,6 +13,7 @@ use crate::color::{Color, Palette};
 use crate::event::{ClipboardKind, Event, Terminator};
 use crate::graphics::{GraphicsHandler, Placement, Placements};
 use crate::grid::{Grid, Row, SemanticMark};
+use crate::marks::Marks;
 use crate::modes::TermMode;
 use crate::parser::Parser;
 use crate::selection::{Selection, SelectionKind, SelectionRange, Side};
@@ -299,6 +300,8 @@ pub(crate) struct Screen {
     pub(crate) cursor: Cursor,
     pub(crate) saved: Option<SavedCursor>,
     pub(crate) placements: Placements,
+    /// Text the host marked.
+    pub(crate) marks: Marks,
     /// Kitty keyboard flags stack; the top is the current value.
     pub(crate) kitty: Vec<u8>,
 }
@@ -310,6 +313,7 @@ impl Screen {
             cursor: Cursor::default(),
             saved: None,
             placements: Placements::default(),
+            marks: Marks::default(),
             kitty: Vec::new(),
         }
     }
@@ -375,6 +379,8 @@ pub struct Terminal {
     /// that came just before it.
     pub(crate) rep_ready: bool,
     pub(crate) selection: Option<Selection>,
+    /// The number of the mark made last.
+    pub(crate) last_mark: u64,
     pub(crate) dirty: Vec<u64>,
     pub(crate) full_damage: bool,
     damage_cursor: Option<(usize, usize)>,
@@ -443,6 +449,7 @@ impl Terminal {
             last_char: None,
             rep_ready: false,
             selection: None,
+            last_mark: 0,
             dirty: vec![0; lines.div_ceil(64)],
             full_damage: true,
             damage_cursor: None,
@@ -572,12 +579,14 @@ impl Terminal {
                     let x = s.cursor.x.min(old_cols - 1);
                     (if s.cursor.pending_wrap { x + 1 } else { x }, s.cursor.y)
                 });
+                let marks = scr.marks.loosen(&scr.grid);
                 let ((nx, ny, wrap), map, tail, saved_to) =
                     scr.grid.resize_reflow(cols, lines, (vx, cy), saved_at, compat);
                 scr.cursor.x = nx;
                 scr.cursor.y = ny;
                 scr.cursor.pending_wrap = wrap;
                 scr.placements.remap(&map);
+                scr.marks.settle(marks, &map, &scr.grid);
                 if let (Some(saved), Some((x, abs, wrap))) = (scr.saved.as_mut(), saved_to) {
                     let top = scr.grid.scrolled();
                     saved.cursor.x = x;
