@@ -359,6 +359,7 @@ impl App {
             ..PilotView::default()
         };
         place_targets(&mut view, pilot, &self.panes, &win.rects, win.metrics, before, now);
+        pointing::show(&mut view, pilot, now);
         Some(view)
     }
 

@@ -3,7 +3,7 @@
 use super::*;
 use crate::gitpanel::textarea::TextArea;
 use crate::pilot::{AgentKind, Pilot, Slot, payload, terminal};
-use crate::ui::pilotbar::{Chip, Goes, Outline, Panel, PilotView, Share};
+use crate::ui::pilotbar::{Chip, Ghost, Goes, Outline, Panel, PilotView, Pointer, Share, Told};
 use crate::ui::{self, Hit};
 
 const LOG: &str = "$ cargo test\r\n   Compiling nyx\r\n\x1b[31merror[E0308]\x1b[0m: mismatched types in tests/login.rs, expected `Session` \
@@ -30,6 +30,10 @@ fn pictures_of_pilot() {
         ("pilot-change", 1200.0, 2.0, 2, "why?", Hit::None),
         ("pilot-ask", 760.0, 2.0, 1, "why?", Hit::None),
         ("pilot-given", 1200.0, 2.0, 2, "", Hit::None),
+        ("pilot-points", 1200.0, 2.0, 3, "", Hit::None),
+        ("pilot-points-on-its-way", 1200.0, 1.0, 3, "", Hit::None),
+        ("pilot-points-narrow", 420.0, 2.0, 2, "", Hit::None),
+        ("pilot-points-left", 760.0, 1.0, 2, "", Hit::None),
     ] {
         let (pw, ph) = (w * s, 420.0 * s);
         let metrics = CellMetrics::new(&mut gpu, "Menlo", 14.0, s.into());
@@ -88,6 +92,21 @@ fn pictures_of_pilot() {
             }
             "pilot-ask" => view.goes = Goes::Ask,
             "pilot-given" => (view.keys, view.over, view.goes) = (false, None, Goes::Given(AgentKind::Claude, to.clone())),
+            "pilot-points-left" => (view.keys, view.over, view.told, view.goes) = (false, None, Told::Left, Goes::Given(AgentKind::Claude, to.clone())),
+            _ if name.starts_with("pilot-points") => {
+                let narrow = name.ends_with("narrow");
+                let (kind, to) = if narrow { (AgentKind::Codex, "Codex · api".into()) } else { (AgentKind::Claude, to.clone()) };
+                let words = if narrow { ["`login` gives back an option, and the test takes a session", "الملف غير موجود"] } else { ["It gives back an option here", "Không có tệp này ở đây"] };
+                // The third pick has the place of B: the two are far apart.
+                if let Some(mut last) = view.waits.take() {
+                    last.slot = Some(Slot::B);
+                    view.outlines[1] = last;
+                }
+                (view.keys, view.over, view.asks) = (false, None, false);
+                (view.goes, view.told) = (Goes::Given(kind, to), Told::Points([true, true]));
+                view.ghosts = view.outlines.iter().zip(words).map(|(o, words)| Ghost { slot: o.slot.unwrap(), kind, words: words.into(), rows: o.rows.clone(), pane: o.pane }).collect();
+                view.pointer = Some(Pointer { at: Slot::B, from: name.ends_with("way").then_some((Slot::A, 0.6)) });
+            }
             _ => {}
         }
         let (status, tabs) = (ui::StatusInfo::default(), [ui::TabInfo { title: "~/workspaces/nyx".into(), active: true, ..Default::default() }]);

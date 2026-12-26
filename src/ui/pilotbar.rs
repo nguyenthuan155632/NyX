@@ -1,12 +1,15 @@
 //! NyX Pilot's strip, and what it draws over the panes. The strip has the
 //! place of the status bar: no pane is under it, so it never covers what is
 //! pointed at, and the panes keep their size. What delivers the draft is in
-//! `controls`, and what is shown of it over the panes in `panel`.
+//! `controls`, what is shown of it over the panes in `panel`, and what an
+//! agent points at in `ghost`.
 
 mod controls;
+mod ghost;
 mod panel;
 
 pub use controls::{Button, Goes};
+pub use ghost::{Ghost, Pointer, Told};
 pub(super) use panel::over;
 pub use panel::{LINE, Panel, Rows, Share};
 
@@ -42,6 +45,10 @@ pub struct PilotView {
     pub goes: Goes,
     /// There is something to share.
     pub full: bool,
+    /// The targets that agent points at, those of them in view.
+    pub ghosts: Vec<Ghost>,
+    pub pointer: Option<Pointer>,
+    pub told: Told,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -137,7 +144,7 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &PilotView) -> Option<Rect> {
         }
     }
     if let Goes::Given(kind, to) = &v.goes {
-        controls::given(ui, (x, end), cy, *kind, to);
+        controls::given(ui, (x, end), cy, (*kind, to), v);
         return None;
     }
     let field = Rect::new(x, cy - PIECE_H * s / 2.0, end - x, PIECE_H * s);
@@ -292,6 +299,7 @@ pub(super) fn outlines(ui: &mut Ui, v: &PilotView, clear: &dyn Fn(Rect) -> bool)
     for (o, look) in all {
         outline(ui, o, look, clear);
     }
+    ghost::draw(ui, v, clear);
 }
 
 /// Draws one, in its fill, its border and the width of that.
@@ -339,4 +347,4 @@ fn tag_place(frame: Rect, pane: Rect, s: f32) -> Rect {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

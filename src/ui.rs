@@ -611,7 +611,8 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     pane_chrome(&mut ui, state, &clear);
     if let Some(pilot) = state.pilot {
         let palette = state.finder.is_some() || state.history.is_some() || state.glass.is_some();
-        pilotbar::outlines(&mut ui, pilot, &|r| !palette && clear(r));
+        let find = state.find.map(|f| find_field_rect(f.pane, s));
+        pilotbar::outlines(&mut ui, pilot, &|r| !palette && clear(r) && find.is_none_or(|f| !overlaps(&f, &r)));
     }
     if let Some(v) = state.sidebar {
         sidebar::draw(&mut ui, state, v);

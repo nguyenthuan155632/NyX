@@ -32,7 +32,7 @@ fn state<'a>(w: f32, status: &'a StatusInfo, pilot: Option<&'a PilotView>, hover
     }
 }
 
-fn built(w: f32, v: &PilotView, hover: Hit) -> Layout {
+pub(crate) fn built(w: f32, v: &PilotView, hover: Hit) -> Layout {
     build(&state(w, &StatusInfo::default(), Some(v), hover), &mut FakeMeasure)
 }
 
@@ -40,7 +40,7 @@ fn rect_of(l: &Layout, hit: Hit) -> Option<Rect> {
     l.hits.iter().find(|(_, h)| *h == hit).map(|(r, _)| *r)
 }
 
-fn texts(prims: &[Prim]) -> Vec<&str> {
+pub(crate) fn texts(prims: &[Prim]) -> Vec<&str> {
     prims.iter().filter_map(|p| if let Prim::Label(l) = p { Some(l.text.as_str()) } else { None }).collect()
 }
 

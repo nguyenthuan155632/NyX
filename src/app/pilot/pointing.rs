@@ -7,6 +7,7 @@ use super::*;
 use crate::pilot::destination::{is_in, is_over};
 use crate::pilot::{Agent, reply::TooOften};
 use instance::pilot::{Ask, Does, UNKNOWN};
+use ui::pilotbar::{Ghost, Pointer, Told};
 
 /// The answer to an agent that does nothing but point.
 const TOO_OFTEN: &str = "too many labels in a row: nobody can read them; try again in a second";
@@ -159,3 +160,28 @@ pub(in crate::app) fn replaced<'a, K: PartialEq + Copy>(pilots: impl Iterator<It
     let pane = given.iter().find(|(key, _)| *key == new).map(|(_, pane)| *pane);
     given.into_iter().filter(|(key, at)| *key != new && Some(*at) == pane).map(|(key, _)| key).collect()
 }
+
+/// Adds to `view`, which has the targets in place already, what the agent
+/// points at and how that stands.
+pub(in crate::app) fn show(view: &mut PilotView, pilot: &Pilot, now: Instant) {
+    let (Some(to), Some(reply)) = (pilot.given(), pilot.reply()) else {
+        return;
+    };
+    let kind = to.agent.job.kind;
+    for (slot, words) in reply.marks() {
+        // Out of view it is not drawn anywhere else instead.
+        if let Some(at) = view.outlines.iter().find(|o| o.slot == Some(slot)) {
+            view.ghosts.push(Ghost { slot, kind, words: words.into(), rows: at.rows.clone(), pane: at.pane });
+        }
+    }
+    view.pointer = reply.pointer(now).map(|(at, from)| Pointer { at, from });
+    let points = Slot::ALL.map(|slot| reply.marks().any(|(marked, _)| marked == slot));
+    view.told = match reply.left() {
+        true => Told::Left,
+        false if points.contains(&true) => Told::Points(points),
+        false => Told::Nothing,
+    };
+}
+
+#[cfg(test)]
+mod tests;

@@ -116,10 +116,18 @@ fn name(ui: &mut Ui, v: &PilotView, end: f32, most: f32, cy: f32) -> f32 {
 }
 
 /// In the place of the field, once the draft is with an agent: the person
-/// sends it there.
-pub(super) fn given(ui: &mut Ui, (x, end): (f32, f32), cy: f32, kind: AgentKind, to: &str) {
+/// sends it there, and then what the agent points at.
+pub(super) fn given(ui: &mut Ui, (x, end): (f32, f32), cy: f32, (kind, to): (AgentKind, &str), v: &PilotView) {
     let (s, size) = (ui.s, 12.5 * ui.s);
-    let words = format!("In the prompt of {to}. Press ↩ there to send it.");
+    let words = match v.told {
+        Told::Nothing => format!("In the prompt of {to}. Press ↩ there to send it."),
+        Told::Left => format!("{to} has ended."),
+        Told::Points(at) => {
+            let which: Vec<&str> = Slot::ALL.into_iter().filter(|slot| at[slot.index()]).map(Slot::letter).collect();
+            let away = if v.ghosts.is_empty() { ", out of view" } else { "" };
+            format!("{to} points at {}{away}", which.join(" and "))
+        }
+    };
     let words = ellipsize(ui, &words, Font::UiMedium, size, (end - x).max(0.0));
     let w = ui.width(&words, Font::UiMedium, size);
     if w <= end - x {
