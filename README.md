@@ -301,6 +301,10 @@ How these were measured, and how to run them yourself:
   very thing it talks about (`nyx pilot point`), and nothing more than that.
   See [docs/pilot.md](docs/pilot.md).
 
+<p align="center">
+  <img src="docs/screenshots/pilot.png" width="820" alt="Pilot's strip under a terminal: two targets picked in its text, A over seven lines and B over one of them, a question that names both, the agent it goes to, and the buttons to copy it or put it in that agent's prompt">
+</p>
+
 **A command for your scripts**
 - `nyx DIR` opens a directory from any shell, `nyx edit FILE:LINE` edits a
   file in the terminal and `nyx preview FILE` shows one as a preview.
