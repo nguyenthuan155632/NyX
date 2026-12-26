@@ -1,6 +1,6 @@
 //! Where what sites keep of a page goes: cookies and logins, storage, caches.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -25,11 +25,28 @@ pub enum Store {
 #[derive(Clone, Default)]
 pub struct Apart(Rc<Places>);
 
-#[derive(Default)]
 struct Places {
     /// A `WKWebsiteDataStore`.
     webkit: OnceCell<Retained<AnyObject>>,
     chrome: Arc<Context>,
+}
+
+thread_local! {
+    /// How many there are. Only the main thread has any.
+    static THERE: Cell<usize> = const { Cell::new(0) };
+}
+
+impl Default for Places {
+    fn default() -> Places {
+        THERE.set(THERE.get() + 1);
+        Places { webkit: OnceCell::new(), chrome: Arc::default() }
+    }
+}
+
+impl Drop for Places {
+    fn drop(&mut self) {
+        THERE.set(THERE.get() - 1);
+    }
 }
 
 impl Apart {
@@ -45,6 +62,11 @@ impl Apart {
     /// The part of Chrome its pages are in.
     pub fn chrome(&self) -> Arc<Context> {
         self.0.chrome.clone()
+    }
+
+    /// How many places there are, of all pages.
+    pub fn there() -> usize {
+        THERE.get()
     }
 
     /// Whether both are the same place.

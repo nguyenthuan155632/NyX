@@ -350,6 +350,7 @@ impl App {
     /// does the Git panel hide the pane (`git_lets_go`).
     pub(super) fn give_keys_to_pane(&mut self, wid: WindowId) {
         self.drop_menus(wid);
+        self.close_workers(wid);
         self.git_lets_go(wid, true);
         if let Some(win) = self.windows.get_mut(&wid) {
             win.sidebar.focused = false;

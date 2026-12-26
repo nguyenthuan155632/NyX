@@ -104,7 +104,7 @@ fn no_result_has_a_secret_or_a_handle() {
     let now = swarm.now;
     swarm.end(session, Outcome::Blocked, Some("hunter2 did not work".into()), Some(cut), now);
     let secrets = ["hunter2", "tok-55aa", handle.rsplit_once('-').unwrap().1, run_handle.rsplit_once('-').unwrap().1];
-    for reply in [swarm.results(run, now), swarm.status(run, |_| None, now), swarm.ended(session, 0)] {
+    for reply in [swarm.results(run, now), swarm.status(run, |_| None, &Default::default(), now), swarm.ended(session, 0)] {
         for json in [true, false] {
             let text = reply.print(json);
             assert!(secrets.iter().all(|s| !text.contains(s)), "{text}");

@@ -126,6 +126,7 @@ impl Swarm {
 
     /// `session`, and how much text its run keeps.
     fn with_kept(&mut self, session: SessionId) -> Option<(&mut Session, &mut Kept)> {
+        self.changes += 1;
         let mut runs = self.runs.values_mut();
         runs.find_map(|run| run.tasks.iter_mut().flat_map(|t| &mut t.attempts).find(|s| s.id == session).map(|s| (s, &mut run.kept)))
     }

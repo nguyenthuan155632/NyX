@@ -33,7 +33,7 @@ fn starts(held: &mut Held, terminal: u64, jobs: usize) -> RunId {
 }
 
 /// The page of a new session, which has a slot.
-fn adds(held: &mut Held, run: RunId, name: &str, setup: Setup) -> u64 {
+pub(super) fn adds(held: &mut Held, run: RunId, name: &str, setup: Setup) -> u64 {
     let (member, _) = held.swarm.create(run, name, (setup, Scenario::default()), Ok(()), held.now).unwrap();
     held.swarm.asks(member.session, held.now);
     held.session_page(member)
@@ -94,7 +94,7 @@ fn the_sessions_of_a_terminal_close_with_it_and_those_of_another_do_not() {
 
     assert_eq!(held.swarm.runs_of(&[terminal]), [run]);
     let now = held.now;
-    let (tasks, _) = held.teardown().close_run(run, now);
+    let (tasks, _) = held.teardown().close_run(run, "its run was closed", now);
     assert_eq!(tasks, 2);
     let (mut pages, stay) = held.swarm.ended_pages();
     pages.sort();

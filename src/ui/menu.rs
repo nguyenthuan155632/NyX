@@ -498,6 +498,7 @@ mod tests {
             history: None,
             glass: None,
             find: None,
+            workers: None,
             watermark: true,
             sidebar: None,
             git: None,

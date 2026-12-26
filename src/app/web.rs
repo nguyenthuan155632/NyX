@@ -71,9 +71,22 @@ impl Web {
 
     /// Whether anything of the page is remembered beside it: the history, the
     /// saved session, what is set or always allowed for a site, the list of
-    /// downloads. Not of a private page, nor of one that a session tests with.
+    /// downloads. Not of a private page, nor of one with a place for its logins
+    /// apart: a session tests with that, or did before the person took it over.
     pub(super) fn kept(&self) -> bool {
-        !self.private() && self.session.is_none()
+        !self.private() && self.apart.is_none()
+    }
+
+    /// The person has the page of an agent that still waits for it.
+    pub(super) fn taken_over(&self) -> bool {
+        matches!(self.page.view().driver, browsing::Driver::Paused(_))
+    }
+
+    /// The page is no longer of its session, and is the person's: with the
+    /// cookies and logins it has, which go with it, and remembered by nothing.
+    pub(super) fn leaves_run(&mut self) {
+        self.session = None;
+        self.rev += 1;
     }
 
     /// The page waits for an answer of the person's.
@@ -116,15 +129,16 @@ impl Web {
     }
 
     /// Whether the ads of `host` are let through on this page. As with
-    /// `zoom_of`, a session does not go by what the person chose for the site.
+    /// `zoom_of`, the page of a session does not go by what the person chose for
+    /// the site.
     pub(crate) fn ads_off(&self, sites: &sitesettings::Sites, host: &str) -> bool {
-        self.keeps.ads.get(host).copied().unwrap_or_else(|| self.session.is_none() && sites.ads_off(host))
+        self.keeps.ads.get(host).copied().unwrap_or_else(|| self.apart.is_none() && sites.ads_off(host))
     }
 
     /// How far the pages of `host` are zoomed here. What the person likes for
     /// it is not what a session is to test.
     pub(crate) fn zoom_of(&self, sites: &sitesettings::Sites, host: &str) -> f64 {
-        let liked = || if self.session.is_some() { 1.0 } else { sites.zoom(host) };
+        let liked = || if self.apart.is_some() { 1.0 } else { sites.zoom(host) };
         self.keeps.zooms.get(host).copied().unwrap_or_else(liked)
     }
 
@@ -162,9 +176,10 @@ pub(super) fn own_page(panes: &HashMap<u64, Pane>, terminal: u64) -> Option<u64>
 }
 
 /// Of the panes `ids`, the page in `engine` that a terminal with none takes on
-/// (see `webpanes::adopted`). One of a session is left alone.
+/// (see `webpanes::adopted`). One of a session is left alone, also once the
+/// person has it.
 pub(super) fn page_to_adopt(panes: &HashMap<u64, Pane>, ids: &[u64], engine: browsing::Engine) -> Option<u64> {
-    let free = |id: &u64| Some((*id, panes.get(id)?.web.as_ref().filter(|w| w.engine == engine && w.session.is_none())?));
+    let free = |id: &u64| Some((*id, panes.get(id)?.web.as_ref().filter(|w| w.engine == engine && w.apart.is_none())?));
     webpanes::adopted(ids.iter().filter_map(free).map(|(id, w)| (id, w.profile, w.owner)))
 }
 

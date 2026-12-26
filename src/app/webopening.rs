@@ -380,10 +380,21 @@ impl App {
             return;
         };
         let wid = pane.window;
+        let mut of_run = false;
         if let Some(web) = pane.web.as_mut() {
             web.rev += 1;
+            of_run = web.session.is_some();
             if let Some(browser) = self.browsers.get(&id) {
                 browser.driven(matches!(web.page.view().driver, browsing::Driver::Agent(_)));
+            }
+        }
+        if of_run {
+            let behind = self.is_behind(id);
+            self.showing.page_changed(behind.then_some(wid));
+            // Of a page behind another tab only what is made of all of them
+            // shows: the window is drawn once for what eight of them do.
+            if behind {
+                return;
             }
         }
         self.sync_title(wid);

@@ -4,6 +4,7 @@ use crate::scene::Rect;
 use crate::terminal::{PaneTerm, SharedTerm};
 
 mod text;
+mod workers;
 
 impl Surface {
     /// A surface that draws into textures instead of a window.
@@ -585,6 +586,7 @@ fn pictures_of_the_menu() {
             history: None,
             glass: None,
             find: None,
+            workers: None,
             watermark: true,
             sidebar: None,
             git: None,

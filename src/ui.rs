@@ -16,6 +16,7 @@ mod statusbar;
 mod tabbar;
 mod titlebar;
 mod voicebar;
+mod workers;
 pub mod webextras;
 pub mod webpane;
 #[cfg(test)]
@@ -27,6 +28,7 @@ pub use git::GitView;
 pub use menu::{MenuView, TipView, area as menu_area, popup_at, popup_width};
 pub use sidebar::{FieldView, SidebarRow, SidebarView, Tint, panes_rect, sidebar_row_height, sidebar_rows};
 pub use overlays::*;
+pub use workers::{WorkersList, WorkersView};
 use palette::*;
 use statusbar::*;
 use titlebar::*;
@@ -61,6 +63,8 @@ pub enum Badge {
     Driving(String),
     /// The program waits for the person's answer.
     NeedsYou,
+    /// A task of the run whose pages are in the tab failed.
+    Failed,
     /// The person took over from the program.
     You,
     /// The page is in a private tab.
@@ -242,6 +246,9 @@ pub struct UiState<'a> {
     pub history: Option<&'a HistoryView>,
     pub glass: Option<&'a GlassView>,
     pub find: Option<&'a FindView>,
+    /// The browser workers of the window's runs, while it has any or their list
+    /// is open.
+    pub workers: Option<&'a WorkersView<'a>>,
     /// Show the NyX mark behind the panes.
     pub watermark: bool,
     /// The file tree on the left, when shown; the panes are beside it.
@@ -308,6 +315,14 @@ pub enum Hit {
     HistoryItem(usize),
     /// Anywhere on the history palette that is not a command.
     History,
+    /// The chip with the counts of the browser workers: opens their list.
+    SwarmButton,
+    /// A row of that list.
+    SwarmRow(crate::swarmlist::Lit),
+    /// A button of it, for what it says.
+    SwarmDo(crate::swarmlist::Deed),
+    /// Anywhere else on that list.
+    Swarm,
     FillSlider,
     BlurSlider,
     /// Anywhere on the glass popover that is not a slider.
@@ -428,6 +443,8 @@ pub struct Layout {
     /// The caret of a tab being renamed or of the sidebar's field, for
     /// the input method's window.
     pub caret: Option<Rect>,
+    /// How high the rows of the list of workers may be together, in points.
+    pub workers_room: f32,
 }
 
 impl Layout {
@@ -602,10 +619,15 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         Some(g) => glass(&mut ui, state, g),
         None => (Rect::default(), Rect::default()),
     };
+    let under_workers = ui.over.len();
+    let workers = state.workers.and_then(|w| w.list.as_ref()).map(|list| workers::list(&mut ui, state, list));
     if let Some(m) = &menu {
         menu::draw(&mut ui, state, m);
     }
-    if git_to > git_from {
+    if let Some((panel, _)) = workers {
+        // The panel's labels are among them.
+        drop_covered_labels(&mut ui, 0, under_workers, &[panel]);
+    } else if git_to > git_from {
         let tops: Vec<Rect> = ui.hits.iter().filter(|(_, h)| matches!(h, Hit::Finder | Hit::History | Hit::Glass | Hit::Menu)).map(|(r, _)| *r).collect();
         drop_covered_labels(&mut ui, git_from, git_to, &tops);
     }
@@ -622,6 +644,7 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         blur_track,
         tab_scroll,
         caret: ui.caret,
+        workers_room: workers.map_or(f32::MAX, |(_, room)| room),
     }
 }
 

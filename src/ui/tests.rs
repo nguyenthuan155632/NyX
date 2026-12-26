@@ -5,6 +5,7 @@ use crate::scene::FakeMeasure as Fake;
 mod palette;
 mod statusbar;
 mod titlebar;
+mod workers;
 
 fn tabs(n: usize) -> Vec<TabInfo> {
     (0..n).map(|i| TabInfo { title: format!("tab {i} · zsh"), active: i == 0, ..Default::default() }).collect()
@@ -79,6 +80,7 @@ fn state<'a>(w: f32, h: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) -> UiS
         history: None,
         glass: None,
         find: None,
+        workers: None,
         watermark: true,
         sidebar: None,
         git: None,

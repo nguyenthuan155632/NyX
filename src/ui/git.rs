@@ -1189,6 +1189,7 @@ mod tests {
             history: None,
             glass: None,
             find: None,
+            workers: None,
             watermark: false,
             sidebar: None,
             git,

@@ -333,9 +333,12 @@ impl App {
                         modified: file && first.is_some_and(|p| p.modified && !p.ended),
                         tag: first.and_then(|p| p.file.as_deref()).filter(|_| file).map(file_badge).unwrap_or_default(),
                         previewing: file && first.is_some_and(|p| p.preview.is_some()),
-                        badge: webpanes::badge(
-                            t.tree.ids().iter().filter_map(|id| self.panes.get(id)?.web.as_ref()).map(|w| w.page.view()),
-                        ),
+                        badge: {
+                            let ids = t.tree.ids();
+                            let webs = || ids.iter().filter_map(|id| self.panes.get(id)?.web.as_ref());
+                            let failed = webs().filter_map(|w| w.session.as_ref()).any(|of| self.showing.failed(of.run));
+                            webpanes::badge(webs().map(|w| w.page.view()), failed)
+                        },
                     }
                 })
                 .collect(),
@@ -378,6 +381,7 @@ impl App {
             finder: win.finder.as_ref().map(|f| (f.rev, f.selected, f.scroll)),
             history: win.history.as_ref().map(|h| (h.rev, h.selected, h.scroll)),
             glass: win.glass_open.then_some((self.glass.fill, self.glass.blur)),
+            workers: self.swarm_key(win),
             watermark: self.glass.watermark,
             find: win.find.as_ref().and_then(|f| {
                 let (_, rect) = win.rects.iter().find(|(id, _)| *id == f.pane)?;
@@ -445,6 +449,7 @@ impl App {
             watermark: self.glass.watermark,
             fullscreen: win.window.fullscreen().is_some(),
             voice: self.voice.on(),
+            workers: self.swarm_key(win).map(|key| key.counts),
             ..tab.map(|t| self.webs_of(t)).unwrap_or_default()
         }
     }
@@ -535,6 +540,12 @@ impl App {
             count: count.clone(),
         });
         let git = key.git.map(|_| win.git.view(key.scale));
+        let runs = self.showing.of(&self.panes, win, &win.workers);
+        let workers = key.workers.as_ref().map(|k| ui::WorkersView {
+            counts: k.counts,
+            paused: k.paused,
+            list: k.list.as_ref().map(|(_, list, back)| ui::WorkersList { runs: &runs, list, back: back.as_deref() }),
+        });
         let state = ui::UiState {
             width: key.width,
             height: key.height,
@@ -547,6 +558,7 @@ impl App {
             history: history.as_ref(),
             glass: glass.as_ref(),
             find: find.as_ref(),
+            workers: workers.as_ref(),
             watermark: key.watermark,
             sidebar: key.sidebar.as_ref(),
             git: git.as_ref(),
@@ -570,6 +582,7 @@ impl App {
             key.reveal_active = false;
             let caret = layout.caret.is_some();
             win.chrome = Some((key, layout));
+            win.frames.1 += 1;
             if caret {
                 self.update_ime_area(wid);
             }
@@ -627,6 +640,7 @@ impl App {
         };
         let stats = win.surface.draw(gpu, &scene);
         win.sync_redraw = stats.sync_deadline;
+        win.frames.0 += 1;
         // A frame not shown is tried again soon (sooner the first times),
         // unless the window is out of sight: it is drawn when it shows.
         win.missed = if stats.presented { 0 } else { win.missed.saturating_add(1) };

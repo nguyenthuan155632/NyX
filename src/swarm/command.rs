@@ -18,6 +18,8 @@ pub enum Command {
     CancelTask { run: String, task: String },
     Retry { run: String, task: String },
     Results { run: String },
+    /// No task of it begins until it is resumed.
+    Pause { run: String, pause: bool },
     CloseRun { run: String },
 }
 
@@ -33,7 +35,7 @@ pub struct Order {
 pub fn parse(args: &[String]) -> Option<Result<Order, String>> {
     let (group, rest) = args.split_first()?;
     let verbs: &[&str] = match group.as_str() {
-        "swarm" => &["engines", "start", "status", "results", "retry", "cancel", "close"],
+        "swarm" => &["engines", "start", "status", "results", "retry", "pause", "resume", "cancel", "close"],
         "session" => &["create", "close"],
         _ => return None,
     };
@@ -104,6 +106,8 @@ fn order(group: &str, verb: &str, rest: &[String]) -> Result<Order, String> {
             let task = words.name("--task")?;
             Command::CancelTask { run: words.handle("a run")?, task }
         }
+        "swarm pause" => Command::Pause { run: words.handle("a run")?, pause: true },
+        "swarm resume" => Command::Pause { run: words.handle("a run")?, pause: false },
         _ => Command::CloseRun { run: words.handle("a run")? },
     };
     words.end()?;
@@ -242,6 +246,8 @@ mod tests {
         assert_eq!(is("swarm status run_1-x"), Command::Status { run: "run_1-x".into() });
         assert_eq!(is("swarm cancel run_1-x --task login"), Command::CancelTask { run: "run_1-x".into(), task: "login".into() });
         assert_eq!(is("swarm cancel --task login run_1-x"), Command::CancelTask { run: "run_1-x".into(), task: "login".into() });
+        assert_eq!(is("swarm pause run_1-x"), Command::Pause { run: "run_1-x".into(), pause: true });
+        assert_eq!(is("swarm resume --json run_1-x"), Command::Pause { run: "run_1-x".into(), pause: false });
         assert_eq!(is("swarm close run_1-x"), Command::CloseRun { run: "run_1-x".into() });
         for (line, json) in [("swarm status --json run_1-x", true), ("swarm status run_1-x", false), ("swarm start --name a --json", true)] {
             assert_eq!(read(line).unwrap().unwrap().json, json, "{line}");
@@ -270,7 +276,7 @@ mod tests {
     #[test]
     fn what_is_wrong_is_said_and_a_handle_is_not() {
         for (line, why) in [
-            ("swarm", "swarm takes one of engines, start, status, results, retry, cancel, close"),
+            ("swarm", "swarm takes one of engines, start, status, results, retry, pause, resume, cancel, close"),
             ("swarm engines webkit", "swarm engines has a word too many"),
             ("swarm go", "swarm takes one of"),
             ("session status s_a-x", "session takes one of create, close"),

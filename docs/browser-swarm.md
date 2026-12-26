@@ -4,7 +4,8 @@
 swarm, one terminal drives several at once: an agent plans what is to be tested,
 makes a session for each part, and gives each of its subagents one session. Every
 session has a page of its own, so no helper clicks in another's. NyX holds back what is
-too much at once, and keeps what the helpers report.
+too much at once, keeps what the helpers report, and [lists](#the-list-of-workers) for you
+what each is at.
 
 The agent plans and its own client starts the subagents; NyX starts none. How Claude
 Code and Codex do it is in [the skill](../skills/nyx-web/swarm.md).
@@ -64,6 +65,8 @@ $ nyx web swarm close RUN
 | `nyx web swarm status RUN` | How many tasks are at what, and a line for each |
 | `nyx web swarm results RUN [--out FILE]` | What [came of](#results) each attempt |
 | `nyx web swarm retry RUN --task NAME` | [Tries](#trying-again) a task again and prints a new handle |
+| `nyx web swarm pause RUN` | Begins [no more tasks](#a-paused-queue) of the run. Those that have a page go on |
+| `nyx web swarm resume RUN` | Begins them again |
 | `nyx web swarm cancel RUN --task NAME` | Cancels the task of that name and closes its page |
 | `nyx web swarm close RUN` | Cancels what still goes on, closes all pages of the run, and the run |
 
@@ -83,8 +86,85 @@ session goes on and takes the next command. A page that was loading goes on
 loading.
 
 **The end.** A task is cancelled when you close its page, its pane or its tab by hand.
-When the program in the terminal ends, or its pane closes, all its runs close with
-their pages.
+When the program in the terminal ends, or its pane closes, all its runs
+[close](#how-a-run-ends).
+
+## The list of workers
+
+While a terminal of the window has a run open, the title bar has a **Swarm** chip. It
+counts at a glance: orange who waits for you, mint who runs, grey who waits for a turn,
+red who failed. A click on it, or ⇧⌘S, or **Browser workers** in the menu, opens the list:
+
+```
+Swarm  ● 1  ● 1  ● 1  ● 1
+checkout-suite                          1 needs you, 2 active, 1 queued, 1 failed
+● login     Running       WebKit · claude · w1 · 1/2 checks · 0:12
+  Checking account name
+● checkout  Failed        Chrome · claude · w2 · 1/1 checks · 0:31
+  single-order: expected order_count = 1, found order_count = 2
+● search    Needs you     WebKit · claude · w3 · 0:08
+  waits for you: Submit this form?
+● layout    Queued        Chrome · w4
+  2 of 2 at a time are running
+```
+
+The second line of a task is what its page asks you, else the step that its helper reported
+last, else what the page does. Of a task that waits it is the reason, and of one that ended
+what came of it. `1/2 checks` are the assertions reported, of those it was given.
+
+Nothing opens the list but you, and it takes the keys only while it is open. Your tab and
+what has the keys stay as they are while the workers go on. The tab of the run has a badge
+for what matters most: a worker needs you, else one failed, else who drives.
+
+What you can do with the lit row:
+
+| Button | Key | What it does |
+| --- | --- | --- |
+| **Inspect** | ↩, or a second click on the row | Shows its page, in the tab of the run. The page is live, and goes on |
+| **Back to …** | B | Goes back to the tab you came from. It is in the list when you open it again from there |
+| **Take over** | T | You have its page, wherever it is, and only that one. Its helper is told `paused` |
+| **Hand back** | T | Its helper goes on, and is told which fields you changed |
+| **Keep page** | T | The page of a task that failed becomes yours, and stays when the run closes |
+| **Cancel task** | ⌘⌫ | Ends this task |
+| **Pause queue**, **Resume queue** | P | See [below](#a-paused-queue) |
+| **Stop run** | ⇧⌘⌫ | Closes the run. It asks first while tasks still go on |
+
+↑ ↓ go through the rows and Esc closes the list. Nothing ends by a letter typed by mistake:
+that takes ⌘.
+
+**What was under way.** Neither you nor the program that planned the run can take back a
+click or an order that has reached the page. When a task is cancelled in the middle of one, its
+row and [`interrupted`](#trying-again) in its result say what it was, and whether it had been
+sent.
+
+### A paused queue
+
+While it is paused no task of the run gets a page. Those that have one go on to their end,
+and those that wait say `the person paused the queue` or `the queue is paused`. `open` is
+answered with `queued  …` as with any other wait. The time of the run goes on.
+
+`nyx web swarm pause` does the same for the program that planned the run. What you paused
+only you resume: to `swarm resume` it is an error then. `swarm status` has it in its first
+line. It is not the state `paused` of a [task](#reports), whose page you took over.
+
+## How a run ends
+
+By **Stop run**, by `nyx web swarm close`, when the program in its terminal ends or when that
+terminal closes. It is the same each time, and at once:
+
+- Tasks that have not ended are `cancelled`, and the result says why.
+- Each command that waits, for a page or for its turn, is answered once with `cancelled  …`.
+- All pages of the run close, those of failed tasks too, and with them their logins, in
+  memory and in Chrome, and the processes that drew them.
+- **A page that you have taken over stays**, and so does one you kept. It is yours then, and
+  no page of the run: no helper gets it back, it takes no place of others, and its tab
+  loses the name of the run. It keeps the logins it had. They are nowhere on disk, and go with it
+  when you close it. As a [private](browser.md#private-tabs) page it is not in the history and
+  not there again after a restart.
+- What came of the tasks can still be read with `swarm results`.
+
+The page of a single task that ends some other way while you have it, as its time is over or it
+is cancelled, stays yours in the same way. One you handed back goes with the run.
 
 ## A task
 
@@ -122,7 +202,8 @@ task waits for its turn with its first `open`:
 
 | Limit | How many |
 | --- | --- |
-| Tasks at once | `--jobs`, up to 8 |
+| Tasks at once in a run | `--jobs`, up to 8 |
+| Tasks at once in all runs of this NyX | 8, whatever their `--jobs` say. The others wait: `8 of 8 at a time are running in all runs of this NyX`. Of the runs that wait, the one that has the fewest goes first |
 | Tasks that wait besides | `--queue`, 32 without it and up to 128 |
 | Time of a task | `--deadline` of `session create`. Then it is `timed-out` |
 | Time of a run | `--deadline` of `swarm start`, 3600 seconds without it. Then what still goes on is `timed-out`, and what waits is `blocked` |
@@ -161,7 +242,7 @@ changes nothing.
 
 The page of a task that passed closes at once. That of one that `failed` or `timed-out`
 stays for you to look at, the last 4 of a run, until the run closes or you close it. It
-is yours then, and takes no place of the others.
+takes no place of the others. **Keep page** in the [list](#the-list-of-workers) keeps it longer.
 
 ## Results
 
@@ -307,7 +388,8 @@ Each of these is of one session. The others, and the page of the terminal, go on
 | It is closed | Its logins are gone | Keep theirs. Shared logins stay until the run closes |
 
 ⌘. and ⇧⌘. take over and hand back a page in the tab you see. A session behind it is not
-meant by them, as nothing would show which one it is: go to its page first.
+meant by them, as nothing would show which one it is. The [list](#the-list-of-workers) has
+**Take over** for each.
 
 These are of all sessions in one engine:
 
@@ -371,8 +453,6 @@ The results call them `"mode": "flow"`.
 
 ## Not yet
 
-- **An overview.** The tab of the run shows its pages side by side, and no more.
-- **A limit for all runs together.** `--jobs` counts for one run.
 - A window that is minimised, or NyX when it is hidden with ⌘H, rests its WebKit
   pages, those of sessions too.
 - The page of a failed task that stays goes on working in Chrome while it is out of
@@ -411,6 +491,32 @@ event `App::swarm_time` stops what is out of time and lets the next ones go, wit
 that ticket. Nothing counts places: a task has one as long as its state is
 `Running`, so whatever ends it makes room.
 
+## How the list is made
+
+`Swarm::overview` ([`src/swarm/overview.rs`](../src/swarm/overview.rs)) makes one value of
+all runs: what the chip counts, what the rows say, and what the badge of the tab goes by. No page
+is asked for anything: it is made of what was reported, and of what NyX knows of each page
+anyway. `App::show_swarm` ([`src/app/swarm/shown.rs`](../src/app/swarm/shown.rs)) makes it
+when something changed, and at most every 100 ms, however much comes in. A window is drawn
+again only when what it shows of it is another. A clock runs, once a second, only while a list
+is open and a task runs.
+
+What is in the list and which button does what is in
+[`src/swarmlist.rs`](../src/swarmlist.rs), how it looks in
+[`src/ui/workers.rs`](../src/ui/workers.rs), and what a button does in
+[`src/app/swarm/chosen.rs`](../src/app/swarm/chosen.rs). Nothing there is a command of
+`nyx web`: a program cannot take a page over in your name.
+
+`swarm status --json` also says what is held, to see that nothing is left:
+
+| Key | What it is |
+| --- | --- |
+| `held` | Of this run: open `pages`, `commands` that wait for an answer, and whether there are shared `logins` |
+| `all_runs.running`, `all_runs.most` | Tasks that have a page now, and how many may |
+| `all_runs.stores` | Places for logins in this NyX that belong to a session, or to a page you kept of one |
+| `all_runs.due_ms` | When a deadline or a wait of a run is next due, `null` when none is |
+| `all_runs.frames`, `all_runs.layouts` | How often the window was drawn, and its bars laid out anew |
+
 These places took it that a terminal has one page:
 
 | Place | Now |
@@ -419,14 +525,15 @@ These places took it that a terminal has one page:
 | `App::web_request` looked for the page whose `owner` is the terminal | `own_page` does so for requests without a session. A session's page has no `owner` and is found through its session |
 | A terminal without a page takes on one that is free in its tab (`App::adopt_page`) | `page_to_adopt` leaves out the pages of sessions |
 | `result <ticket>` was answered to anyone ([`src/webpanes.rs`](../src/webpanes.rs)) | A ticket knows its `Asker`, the terminal and the session. To others it does not exist |
-| A page whose terminal ended is left to the person (`Teardown`) | So is the terminal's own. Those of its runs close first (`App::close_runs_of`) |
+| A page whose terminal ended is left to the person (`Teardown`) | So is the terminal's own. Those of its runs close first (`App::close_runs_of`), but for the pages the person took over (`Teardown::gives_page_away`) |
 | `batch` and `flow` sent each step for the pane only ([`src/cli.rs`](../src/cli.rs)) | Every step has the session, and so has each `result` |
 | A page that asks for a new tab got one, which no session had | The address opens in the page of the session |
 | Only a private page kept nothing (`Web::private`) | `Web::kept` is asked where something is written |
 
 `scripts/swarm-check.sh DIR` checks all of this in the real app, in a second NyX with a
 home of its own, with [a shop](../tools/swarmshop/README.md) made for it. Its helpers are shells
-and saved flows. `scripts/swarm-agents.sh DIR claude` or `codex` has an agent do it with
+and saved flows. `scripts/swarm-check.sh DIR hands` presses the buttons of the list, which takes a
+debug build. `scripts/swarm-agents.sh DIR claude` or `codex` has an agent do it with
 subagents of its own, by the skill. That one is paid for.
 
 ---

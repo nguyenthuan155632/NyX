@@ -137,6 +137,7 @@ From any pane of the window:
 | ⇧⌘B | Bookmarks |
 | ⇧⌘J | Downloads |
 | ⌥⌘N | A new private tab |
+| ⇧⌘S | The [browser workers](browser-swarm.md#the-list-of-workers) |
 | ⇧⌘L | Hide the pages beside the tab's terminals, and show them again; with none there, open one |
 
 ⌘. takes over the page in the focused pane when an agent drives it, else the

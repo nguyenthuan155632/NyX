@@ -6,7 +6,7 @@
 //!
 //! What a task is to do is its `scenario`, whether it may go on is up to
 //! `admission`, `ending` is how it stops, what it found is in its `record`, and
-//! `results` tells that.
+//! `results` tells that. `overview` is what the person is shown of all this.
 //!
 //! Helpers of one agent share its terminal, so the terminal does not tell them
 //! apart. A handle does (see `handle`), and nothing here takes a name or a
@@ -17,6 +17,7 @@ mod command;
 mod ending;
 mod engines;
 mod handle;
+mod overview;
 mod record;
 mod replies;
 pub mod report;
@@ -31,14 +32,15 @@ use std::time::Instant;
 
 use crate::browsing::Engine;
 
-pub use admission::Gate;
+pub use admission::{Gate, Pauser};
 pub use command::{Command, Order, parse, wants_json};
 pub use engines::Able;
 pub use handle::Token;
 use handle::{RunHandle, SessionHandle, run_name, session_name};
+pub use overview::{Counts, Pulse, RunView, Stands, WorkerView};
 pub use record::{Drove, Outcome, Size};
 use record::{Kept, Record};
-pub use replies::{Look, Reply};
+pub use replies::{Holds, Look, Reply};
 pub use report::Report;
 pub use scenario::{Plan, Scenario};
 
@@ -46,6 +48,9 @@ pub use scenario::{Plan, Scenario};
 pub const MOST_RUNS: usize = 8;
 /// Most sessions a run makes in all.
 pub const MOST_MADE: usize = 256;
+/// Most tasks that go on at once in all runs together, whatever each allows: the
+/// pages of this NyX have one Mac.
+pub const MOST_AT_ONCE: usize = 8;
 /// Most pages of a run that stay to be looked at once their task has failed.
 pub const MOST_LEFT: usize = 4;
 /// Closed runs that are still known, for their results, and so that a handle of
@@ -96,6 +101,8 @@ pub struct Swarm {
     last_run: u64,
     last_session: u64,
     runs: BTreeMap<RunId, Run>,
+    /// Counts what may have changed something (see `changes`).
+    changes: u64,
 }
 
 #[derive(Debug)]
@@ -110,6 +117,8 @@ struct Run {
     open: bool,
     /// Its time is over: it takes no more tasks.
     late: bool,
+    /// No task goes on that has no slot yet, and who said so.
+    paused: Option<Pauser>,
     tasks: Vec<Task>,
     /// Sessions that were made, and those that asked for a page: each has its
     /// number.
@@ -219,8 +228,9 @@ impl Swarm {
         self.last_run += 1;
         let id = RunId(self.last_run);
         let told = RunHandle { number: id.0, token: token.clone() }.told();
-        let run = Run { parent, name: name.into(), plan, token, began: now, open: true, late: false, tasks: Vec::new(), made: 0, arrivals: 0, kept: Kept::default() };
+        let run = Run { parent, name: name.into(), plan, token, began: now, open: true, late: false, paused: None, tasks: Vec::new(), made: 0, arrivals: 0, kept: Kept::default() };
         self.runs.insert(id, run);
+        self.changes += 1;
         self.forget_old();
         Ok((id, told))
     }
@@ -263,6 +273,7 @@ impl Swarm {
             r.tasks.len() - 1
         });
         r.tasks[at].attempts.push(session);
+        self.changes += 1;
         let member = Member { run, session: id, task: name.into(), attempt: r.tasks[at].attempts.len() };
         match can {
             Ok(()) => self.block_the_rest(run, now),
@@ -364,6 +375,7 @@ impl Swarm {
     }
 
     fn sessions_mut(&mut self) -> impl Iterator<Item = &mut Session> {
+        self.changes += 1;
         self.runs.values_mut().flat_map(|r| &mut r.tasks).flat_map(|t| &mut t.attempts)
     }
 
@@ -371,6 +383,11 @@ impl Swarm {
 
     pub fn setup(&self, session: SessionId) -> Option<Setup> {
         self.found(session).map(|s| s.setup)
+    }
+
+    /// Every run there was.
+    pub fn runs(&self) -> impl Iterator<Item = RunId> + '_ {
+        self.runs.keys().copied()
     }
 
     /// The name `run` was given.
@@ -393,6 +410,11 @@ impl Swarm {
     /// Whether `run` is one that still goes on.
     pub fn is_open(&self, run: RunId) -> bool {
         self.runs.get(&run).is_some_and(|r| r.open)
+    }
+
+    /// Another number than before when something may have changed.
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
     fn forget_old(&mut self) {

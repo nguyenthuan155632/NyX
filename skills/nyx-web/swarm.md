@@ -38,7 +38,7 @@ nyx web session create --swarm RUN --name orders --after login --goal "…" --da
 | `--engine webkit` or `chrome` | See `nyx web swarm engines`. In WebKit the person is asked about each form and password, in Chrome about nothing |
 | `--shared-auth` | One login for all sessions of the run that have it |
 
-`--jobs` is how many run at once, up to 8. A reply that begins with `blocked` is no
+`--jobs` is how many run at once, up to 8, and 8 in all runs together. A reply that begins with `blocked` is no
 session to hand out: say why, or make it with another `--engine`.
 
 **3. Give each to a subagent, all in one go.** Start as many as there are sessions,
@@ -53,8 +53,8 @@ Your session is HANDLE. Use no other, and give it to nobody.
 1. nyx web --session HANDLE brief
    says what to do, with which data, and what to report.
 2. nyx web --session HANDLE open URL --timeout 100
-   opens your page. When the answer begins with `queued`, others go first: send the
-   same again until it does not.
+   opens your page. When the answer begins with `queued`, others go first, or the queue is
+   paused: send the same again until it does not.
 3. Drive the page: `read`, `read --find "TEXT"`, `click e4 --until-text "TEXT" --read`,
    `type e2 "TEXT"`, each after `nyx web --session HANDLE`. The numbers such as e4 are
    from the last answer. The first word of an answer says whether it worked.
@@ -65,6 +65,11 @@ Your session is HANDLE. Use no other, and give it to nobody.
    wrong: finding a mistake is a good result. It cannot be taken back, so look first.
 6. nyx web --session HANDLE report finish
    or, when you cannot go on: report finish --blocked "why".
+
+An answer that begins with `paused` means that the person has your page. Send
+`nyx web --session HANDLE wait --timeout 100` until it does not begin so any more, then read the
+page again: they may have changed it. When an answer begins with `error  session closed` or
+`error  run closed`, your task was stopped: stop too, and say so.
 
 Each call is one plain command that begins with `nyx web`: no pipes, no variables, no
 `sleep`. Do not send a form or an order a second time unless the task says so: read
@@ -87,6 +92,14 @@ nyx web swarm results RUN --out results.json
 | `blocked` | It could not be tried. `why` says what was in the way |
 | `timed-out`, `cancelled` | It was stopped |
 | `incomplete` | The helper left without reporting all of it. This is no pass |
+
+`nyx web swarm pause RUN` begins no more tasks, for example while the server restarts; those
+that have a page go on. `nyx web swarm resume RUN` begins them again. When it says that the
+person paused the queue, wait for them: they resume it in NyX.
+
+The person sees all of it in NyX and may step in. A task is `paused` while they have its page,
+and `cancelled` with `the person cancelled it` or `the person stopped the run` when they ended it:
+do not try that again unless they ask for it.
 
 A helper that ended without `report finish` leaves its task running, and holds its place
 until its time is over: `nyx web session close HANDLE`.

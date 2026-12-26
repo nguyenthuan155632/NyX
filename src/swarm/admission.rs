@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use super::handle::session_name;
 use super::record::Outcome;
 use super::scenario::TASK_TIME;
-use super::{Run, RunId, Session, SessionId, State, Swarm, Task};
+use super::{MOST_AT_ONCE, Refused, Run, RunId, Session, SessionId, State, Swarm, Task};
 
 /// Whether a task whose helper wants its page gets one now.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +15,14 @@ pub enum Gate {
     Goes,
     /// And for what.
     Waits(String),
+}
+
+/// Who holds the queue of a run up. What the person paused, only they resume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pauser {
+    Person,
+    /// The program that started the run.
+    Planner,
 }
 
 /// How the tasks that one comes after stand.
@@ -59,7 +67,7 @@ impl Run {
     /// The next one that gets a slot: of those whose helper is there and that
     /// come after nothing that is still to pass, the one that came first.
     fn next(&self) -> Option<SessionId> {
-        if !self.open || self.running() >= self.plan.jobs {
+        if !self.open || self.paused.is_some() || self.running() >= self.plan.jobs {
             return None;
         }
         let waits = |s: &Session| if let State::Waiting { arrived: Some(at), here: true } = s.state { Some(at) } else { None };
@@ -67,8 +75,8 @@ impl Run {
         ready.min_by_key(|(at, _)| *at).map(|(_, s)| s.id)
     }
 
-    /// For what `session` waits.
-    fn awaits(&self, session: &Session) -> String {
+    /// For what `session` waits. `all`: how many go on in all runs.
+    fn awaits(&self, session: &Session, all: usize) -> String {
         match self.before(session) {
             Before::Open(name) => format!("{} has to pass first", session_name(&name)),
             Before::Missing(name) => format!("{} has to pass first, and is not made yet", session_name(&name)),
@@ -78,6 +86,14 @@ impl Run {
                 let earlier = |s: &Session| matches!(s.state, State::Waiting { arrived: Some(at), here: true } if at < mine) && matches!(self.before(s), Before::Passed);
                 let ahead = self.last().filter(|(_, s)| earlier(s)).count();
                 let line = if ahead > 0 { format!(", and {ahead} came before it") } else { String::new() };
+                match self.paused {
+                    Some(Pauser::Person) => return format!("the person paused the queue{line}"),
+                    Some(Pauser::Planner) => return format!("the queue is paused{line}"),
+                    None => {}
+                }
+                if self.running() < self.plan.jobs && all >= MOST_AT_ONCE {
+                    return format!("{all} of {MOST_AT_ONCE} at a time are running in all runs of this NyX{line}");
+                }
                 format!("{} of {} at a time are running{line}", self.running(), self.plan.jobs)
             }
         }
@@ -93,6 +109,7 @@ impl Swarm {
     /// now on, or it stands in line until `admit` says that it has.
     pub fn asks(&mut self, session: SessionId, now: Instant) -> Gate {
         let Some((id, ..)) = self.find(session) else { return Gate::Waits(String::new()) };
+        self.changes += 1;
         let number = self.runs.get_mut(&id).map_or(0, |run| {
             run.arrivals += 1;
             run.arrivals
@@ -107,7 +124,7 @@ impl Swarm {
             _ => {}
         }
         // One that waits longer goes first, also when its turn came only now.
-        if self.runs.get(&id).and_then(Run::next) == Some(session) {
+        if self.next() == Some(session) {
             self.begins(session, now);
             return Gate::Goes;
         }
@@ -126,7 +143,36 @@ impl Swarm {
     pub fn waits_for(&self, session: SessionId) -> Option<String> {
         let (_, run, task, at) = self.find(session)?;
         let session = &task.attempts[at];
-        matches!(session.state, State::Waiting { .. }).then(|| run.awaits(session))
+        matches!(session.state, State::Waiting { .. }).then(|| run.awaits(session, self.running()))
+    }
+
+    /// How many tasks go on in all runs.
+    pub fn running(&self) -> usize {
+        self.runs.values().map(Run::running).sum()
+    }
+
+    /// The next one that gets a slot, of whichever run: of the run with the
+    /// fewest that go on, so that none keeps the others out, and of two alike the
+    /// one that was asked for first.
+    fn next(&self) -> Option<SessionId> {
+        if self.running() >= MOST_AT_ONCE {
+            return None;
+        }
+        let ready = self.runs.values().filter_map(|run| Some((run.running(), run.next()?)));
+        ready.min_by_key(|&(on, session)| (on, self.found(session).and_then(|s| s.asked), session)).map(|(_, session)| session)
+    }
+
+    /// No task of `run` goes on from now on that has no slot yet, or they do
+    /// again. Those that have one are not touched. Whether that changed anything;
+    /// an error when it is not for `who` to say.
+    pub fn pause(&mut self, run: RunId, who: Pauser, pause: bool) -> Result<bool, String> {
+        let r = self.runs.get_mut(&run).filter(|r| r.open).ok_or_else(|| Refused::RunClosed(run).to_string())?;
+        if r.paused == Some(Pauser::Person) && who == Pauser::Planner {
+            return if pause { Ok(false) } else { Err(format!("the person paused the queue of {run}: it goes on when they resume it")) };
+        }
+        let to = pause.then_some(who);
+        self.changes += 1;
+        Ok(std::mem::replace(&mut r.paused, to).is_some() != pause)
     }
 
     /// Gives the slots that are free to those that wait for one: these have it
@@ -134,7 +180,7 @@ impl Swarm {
     #[must_use]
     pub fn admit(&mut self, now: Instant) -> Vec<SessionId> {
         let mut go = Vec::new();
-        while let Some(next) = self.runs.values().find_map(Run::next) {
+        while let Some(next) = self.next() {
             self.begins(next, now);
             go.push(next);
         }
@@ -209,6 +255,7 @@ impl Swarm {
     }
 
     pub fn out_of_time(&mut self, run: RunId) {
+        self.changes += 1;
         if let Some(run) = self.runs.get_mut(&run) {
             run.late = true;
         }

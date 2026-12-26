@@ -60,19 +60,6 @@ open(sys.argv[1], "w").write(str(server.server_address[1]))
 server.serve_forever()
 EOF
 
-# Where a text is written down, in any file under some folders. WebKit writes some
-# of it with two bytes for a letter.
-cat > "$dir/written.py" <<'EOF'
-import os, sys
-looks = [sys.argv[1].encode(), sys.argv[1].encode("utf-16-le")]
-for top in sys.argv[2:]:
-    for at, _, names in os.walk(top):
-        for name in names:
-            try: data = open(os.path.join(at, name), "rb").read()
-            except OSError: continue
-            if any(look in data for look in looks): print(os.path.join(at, name))
-EOF
-
 # The reference of the button on the page of a session.
 button() { web "$one" --session "$1" read --find "Add to" | sed -n 's/.*\[\(e[0-9]*\) Add to.*/\1/p'; }
 url() { echo "http://127.0.0.1:$port/$1"; }
@@ -94,17 +81,6 @@ puts() {
     on "$1" type "$(ref "$1" Item)" "$2"
     on "$1" click "$(ref "$1" Add)"
     on "$1" wait --text "local=$2" --timeout 10
-}
-# All that this NyX, WebKit for it and its Chrome have on disk.
-written() { python3 "$dir/written.py" "$1" "$home" "$HOME/Library/WebKit/$id" "$HOME/Library/Caches/$id" "$HOME/Library/HTTPStorages/$id" "$caches$id" "$caches"com.apple.WebKit.*"+$id" "$temps$id" "$temps"com.apple.WebKit.*"+$id"; }
-# The processes that draw pages of this NyX, those of its Chrome by whose children
-# they are.
-draws() {
-    if [ "$1" = webkit ]; then
-        python3 "$dir/answers.py" of "$app"
-    else
-        for p in $(pgrep -P "$app"); do pgrep -P "$p" -f -- --type=renderer || true; done
-    fi
 }
 spent() { ps -o time= -p "$1" 2>/dev/null | awk -F'[:.]' '{ print ($1 * 60 + $2) * 100 + $3 }'; }
 # drawn_by ENGINE SESSION: the one that works while the page of SESSION does.
@@ -312,6 +288,8 @@ accounts() {
     is "$(shop "$late")" "one made later has the login too" "who=cara-$engine server=cake-$engine local=cake-$engine"
     bare=$(create "bare-$engine" --swarm "$run" --engine "$engine" | handle)
     is "$(shop "$bare")" "one that did not ask has not" "who=nobody server= local="
+    # Eight pages run at once, in all runs together.
+    web "$one" session close "$bare" >/dev/null
     second=$(web "$one" swarm start --name second | handle)
     elsewhere=$(create elsewhere --swarm "$second" --engine "$engine" --shared-auth | handle)
     is "$(shop "$elsewhere")" "nor one in another run" "who=nobody server= local="
@@ -333,7 +311,7 @@ accounts() {
     anna=$(create "anna-$engine" --swarm "$run" --engine "$engine" | handle)
     is "$(shop "$anna")" "made again it has nothing of that" "who=nobody server= local="
     is "$(shop "$ben")" "and the second all of its own" "who=ben-$engine server=book-$engine local=book-$engine"
-    for h in "$anna" "$ben" "$twin" "$pays" "$late" "$bare"; do web "$one" session close "$h" >/dev/null; done
+    for h in "$anna" "$ben" "$twin" "$pays" "$late"; do web "$one" session close "$h" >/dev/null; done
 }
 
 # What the pages of the terminals keep: it is to be there at the end.

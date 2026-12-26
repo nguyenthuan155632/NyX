@@ -335,6 +335,10 @@ impl App {
             self.close_history(wid);
             return true;
         }
+        if win.workers.open && !matches!(hit, Hit::Swarm | Hit::SwarmRow(_) | Hit::SwarmDo(_) | Hit::SwarmButton) {
+            self.close_workers(wid);
+            return true;
+        }
         if win.glass_open
             && !matches!(
                 hit,
@@ -467,8 +471,11 @@ impl App {
             Hit::SidebarEdge => win.drag = Some(Drag::Sidebar),
             Hit::GitButton => self.toggle_git(wid),
             Hit::WebButton => self.run(event_loop, wid, Action::ToggleWebPanes),
+            Hit::SwarmButton => self.run(event_loop, wid, Action::ToggleSwarm),
+            Hit::SwarmRow(lit) => self.workers_click(wid, lit),
+            Hit::SwarmDo(deed) => self.swarm_deed(wid, deed),
             Hit::MenuButton | Hit::VoiceLanguage | Hit::WebEngine(_) => self.open_popup(wid, hit),
-            Hit::Finder | Hit::History | Hit::Glass | Hit::Find | Hit::Rename | Hit::SidebarField | Hit::SidebarNote | Hit::Menu | Hit::MenuItem(_) => {}
+            Hit::Finder | Hit::History | Hit::Swarm | Hit::Glass | Hit::Find | Hit::Rename | Hit::SidebarField | Hit::SidebarNote | Hit::Menu | Hit::MenuItem(_) => {}
             Hit::Git
             | Hit::GitSection(_)
             | Hit::GitHelp
@@ -754,6 +761,13 @@ impl App {
                 if history.scroll != before {
                     win.window.request_redraw();
                 }
+            }
+            return;
+        }
+        if win.workers.open {
+            // Modal too.
+            if matches!(hit, Hit::Swarm | Hit::SwarmRow(_) | Hit::SwarmDo(_)) {
+                self.workers_wheel(wid, delta);
             }
             return;
         }

@@ -21,10 +21,14 @@ impl<V, B> Teardown<'_, V, B> {
     /// The attempt of `session` ends as `outcome`: what it waited for is
     /// answered, with whether it had reached the page. How many commands that
     /// were, and what its page asks of its view. `None` when it had ended.
+    ///
+    /// A page that the person has taken over by then stays theirs, whatever ended
+    /// the attempt: nothing closes it under their hands.
     pub(in crate::app) fn end_attempt(&mut self, session: SessionId, (outcome, why): (Outcome, Option<String>), now: Instant) -> Option<(usize, Option<Stays>)> {
         let page = self.swarm.page(session);
+        let web = page.and_then(|id| self.panes.get(&id)?.web.as_ref());
         // What was under way is known only until it is stopped.
-        let cut = page.and_then(|id| self.panes.get(&id)?.web.as_ref()?.page.under_way());
+        let (cut, taken) = (web.and_then(|w| w.page.under_way()), web.is_some_and(Web::taken_over));
         if !self.swarm.end(session, outcome, why, cut, now) {
             return None;
         }
@@ -40,7 +44,20 @@ impl<V, B> Teardown<'_, V, B> {
             effects.extend(page.leave("the task has ended", now));
             Some((id, effects))
         });
+        if taken {
+            self.gives_page_away(session);
+        }
         Some((waited, effects.map(|(id, effects)| (id, self.answers(effects, now)))))
+    }
+
+    /// The page of `session` is the person's from now on, and nothing of the run
+    /// closes it. Its place for cookies and logins is its own and goes with it.
+    /// Which page that is.
+    pub(in crate::app) fn gives_page_away(&mut self, session: SessionId) -> Option<u64> {
+        let page = self.swarm.page(session)?;
+        self.swarm.gives_page_away(session);
+        self.panes.get_mut(&page)?.web.as_mut()?.leaves_run();
+        Some(page)
     }
 
     /// Stops what `session` waits for, and nothing else of it: how many commands
@@ -69,12 +86,12 @@ impl<V, B> Teardown<'_, V, B> {
         rest
     }
 
-    /// `run` closes, with all that still goes on in it: how many tasks that were,
-    /// and what their pages ask of their views.
-    pub(in crate::app) fn close_run(&mut self, run: RunId, now: Instant) -> (usize, Vec<Stays>) {
+    /// `run` closes, and as `why` says ends all that still goes on in it: how many
+    /// tasks that were, and what their pages ask of their views.
+    pub(in crate::app) fn close_run(&mut self, run: RunId, why: &str, now: Instant) -> (usize, Vec<Stays>) {
         self.swarm.no_more_tasks(run, now);
         let going = self.swarm.going(run);
-        let ended = going.iter().filter_map(|&session| self.end_attempt(session, (Outcome::Cancelled, Some("its run was closed".into())), now));
+        let ended = going.iter().filter_map(|&session| self.end_attempt(session, (Outcome::Cancelled, Some(why.into())), now));
         let left = ended.filter_map(|(_, left)| left).collect();
         self.swarm.close_run(run, now);
         (going.len(), left)

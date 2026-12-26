@@ -21,6 +21,8 @@ id=dev.nyx.swarmcheck
 rm -rf "$home" "$dir/NyX.app" "$dir/out" "$dir/panes"
 mkdir -p "$home" "$dir/out" "$dir/panes"
 cp -R target/NyX.app "$dir/NyX.app"
+# Another build of it in the same bundle, for what is tried only there.
+[ -z "${NYX_SWARM_BUILD:-}" ] || cp "$NYX_SWARM_BUILD" "$dir/NyX.app/Contents/MacOS/nyx"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $id" "$dir/NyX.app/Contents/Info.plist"
 codesign --force --deep -s - "$dir/NyX.app" 2>/dev/null
 nyx="$dir/NyX.app/Contents/MacOS/nyx"
@@ -50,6 +52,19 @@ system.posix_spawnattr_setflags(ctypes.byref(how), ctypes.c_short(become))
 texts = lambda all: (ctypes.c_char_p * (len(all) + 1))(*[os.fsencode(one) for one in all], None)
 sys.exit(system.posix_spawn(ctypes.byref(pid), os.fsencode(sys.argv[2]), None, ctypes.byref(how),
     texts(sys.argv[2:]), texts([f"{name}={value}" for name, value in os.environ.items()])))
+EOF
+
+# Where a text is written down, in any file under some folders. WebKit writes some
+# of it with two bytes for a letter.
+cat > "$dir/written.py" <<'EOF'
+import os, sys
+looks = [sys.argv[1].encode(), sys.argv[1].encode("utf-16-le")]
+for top in sys.argv[2:]:
+    for at, _, names in os.walk(top):
+        for name in names:
+            try: data = open(os.path.join(at, name), "rb").read()
+            except OSError: continue
+            if any(look in data for look in looks): print(os.path.join(at, name))
 EOF
 
 app= others=
@@ -86,6 +101,17 @@ create() { name=$1; shift; web "$one" session create --name "$name" "$@"; }
 on() { s=$1; shift; if [ -n "$s" ]; then web "$one" --session "$s" "$@"; else web "$owns" "$@"; fi; }
 # ref SESSION NAME: the reference of what is called NAME.
 ref() { on "$1" read | sed -n "s/.*\[\(e[0-9]*\) \(field \)\{0,1\}$2\].*/\1/p" | head -1; }
+# All that this NyX, WebKit for it and its Chrome have on disk.
+written() { python3 "$dir/written.py" "$1" "$home" "$HOME/Library/WebKit/$id" "$HOME/Library/Caches/$id" "$HOME/Library/HTTPStorages/$id" "$caches$id" "$caches"com.apple.WebKit.*"+$id" "$temps$id" "$temps"com.apple.WebKit.*"+$id"; }
+# The processes that draw pages of this NyX, those of its Chrome by whose children
+# they are.
+draws() {
+    if [ "$1" = webkit ]; then
+        python3 "$dir/answers.py" of "$app"
+    else
+        for p in $(pgrep -P "$app"); do pgrep -P "$p" -f -- --type=renderer || true; done
+    fi
+}
 # The terminal whose own page `on` drives without a session.
 owns=
 # What a script says at its end.
@@ -101,12 +127,16 @@ app=$!
 first() { ls "$dir/panes" | sort -n | head -1; }
 until_so sh -c "ls '$dir/panes' | grep -q ." || { echo "no shell started:"; cat "$dir/out/app"; exit 1; }
 one=$(first)
-# A second terminal, asked for at the socket itself: `nyx --tab` has macOS bring
-# NyX to the front, which could start one more, in the real home.
-python3 -c 'import socket, sys
+# Another terminal, which is $two then, asked for at the socket itself: `nyx --tab`
+# has macOS bring NyX to the front, which could start one more, in the real home.
+terminal() {
+    had=$(ls "$dir/panes" | wc -l)
+    python3 -c 'import socket, sys
 s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
 s.sendall(b"nyx 1 open tab\n" + sys.argv[2].encode()); s.shutdown(socket.SHUT_WR); s.recv(99)' "$state/nyx.sock" "$home"
-until_so sh -c "[ \$(ls '$dir/panes' | wc -l) -ge 2 ]" || { echo "no second shell"; exit 1; }
-two=$(ls "$dir/panes" | sort -n | tail -1)
+    until_so sh -c "[ \$(ls '$dir/panes' | wc -l) -gt $had ]" || { echo "no other shell"; exit 1; }
+    two=$(ls "$dir/panes" | sort -n | tail -1)
+}
+terminal
 echo "NyX $app, terminals $one and $two"
 

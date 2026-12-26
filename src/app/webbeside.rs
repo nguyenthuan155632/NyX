@@ -203,7 +203,7 @@ impl App {
         match item {
             // It would be a page of no session, with what this one is logged in
             // to.
-            MenuItem::OpenLinkInNewTab if web.session.is_some() => self.say("A session has one page, so the link was not opened".into()),
+            MenuItem::OpenLinkInNewTab if web.apart.is_some() => self.say("The page of a session has its logins to itself, so the link was not opened".into()),
             MenuItem::OpenLinkInNewTab => {
                 if let Some(url) = link.filter(|url| browsing::host(url).is_some()) {
                     self.open_web_tab(wid, kind, Some(&url), false);

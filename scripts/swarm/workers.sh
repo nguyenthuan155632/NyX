@@ -5,11 +5,14 @@
 # such.
 
 PYTHON=${PYTHON:-python3}
-"$PYTHON" tools/swarmshop/server.py --log "$dir/out/shop" > "$dir/out/shop.at" 2>&1 &
-others="$others $!"
-until_so test -s "$dir/out/shop.at" || { echo "the shop does not open"; exit 1; }
-shop_at=$(cat "$dir/out/shop.at")
-echo "the shop is at $shop_at"
+# One shop for all parts of a check.
+if [ -z "${shop_at:-}" ]; then
+    "$PYTHON" tools/swarmshop/server.py --log "$dir/out/shop" > "$dir/out/shop.at" 2>&1 &
+    others="$others $!"
+    until_so test -s "$dir/out/shop.at" || { echo "the shop does not open"; exit 1; }
+    shop_at=$(cat "$dir/out/shop.at")
+    echo "the shop is at $shop_at"
+fi
 
 # told FILE EXPRESSION: of the results in FILE; `of(TASK, ATTEMPT)` is one.
 told() {

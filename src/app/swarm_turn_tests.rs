@@ -9,27 +9,27 @@ use browsing::{Command, Driver};
 const URL: &str = "https://docs.nyx.test/";
 
 /// A run of one task at a time.
-struct Suite {
-    held: Held,
-    run: RunId,
+pub(super) struct Suite {
+    pub(super) held: Held,
+    pub(super) run: RunId,
 }
 
 impl Suite {
-    fn new() -> Suite {
+    pub(super) fn new() -> Suite {
         let mut held = Held::new();
         let terminal = held.terminal();
         let (run, _) = held.swarm.start(terminal, "suite", Plan { jobs: 1, ..Plan::default() }, held.now).unwrap();
         Suite { held, run }
     }
 
-    fn adds(&mut self, name: &str, after: &[&str]) -> SessionId {
+    pub(super) fn adds(&mut self, name: &str, after: &[&str]) -> SessionId {
         let scenario = Scenario { after: after.iter().map(|n| n.to_string()).collect(), ..Scenario::default() };
         self.held.swarm.create(self.run, name, (Setup::default(), scenario), Ok(()), self.held.now).unwrap().0.session
     }
 
     /// The first `open` of `session`, as `App::session_request` takes it: its
     /// ticket.
-    fn opens(&mut self, session: SessionId, waits: u64) -> u64 {
+    pub(super) fn opens(&mut self, session: SessionId, waits: u64) -> u64 {
         let now = self.held.now;
         if self.held.swarm.asks(session, now) == Gate::Goes {
             let page = self.held.session_page(self.held.swarm.live(session).unwrap());
@@ -42,7 +42,7 @@ impl Suite {
     }
 
     /// What `App::swarm_time` does, `seconds` later: the sessions that go on.
-    fn turn(&mut self, seconds: u64) -> Vec<SessionId> {
+    pub(super) fn turn(&mut self, seconds: u64) -> Vec<SessionId> {
         self.held.now += Duration::from_secs(seconds);
         let now = self.held.now;
         let turn = self.held.teardown().turn(now);
@@ -57,12 +57,12 @@ impl Suite {
         went
     }
 
-    fn ends(&mut self, session: SessionId, outcome: Outcome) {
+    pub(super) fn ends(&mut self, session: SessionId, outcome: Outcome) {
         let now = self.held.now;
         assert!(self.held.teardown().end_attempt(session, (outcome, None), now).is_some());
     }
 
-    fn said(&mut self, ticket: u64) -> String {
+    pub(super) fn said(&mut self, ticket: u64) -> String {
         let [said] = self.held.said([ticket]);
         said
     }
@@ -182,7 +182,7 @@ fn the_page_of_a_task_that_failed_stays_as_the_persons_and_one_that_passed_goes(
         assert_eq!(suite.held.swarm.page(session).is_some(), stays);
     }
     let now = suite.held.now;
-    let _ = suite.held.teardown().close_run(suite.run, now);
+    let _ = suite.held.teardown().close_run(suite.run, "its run was closed", now);
     let _ = suite.turn(0);
     assert!(suite.held.swarm.page(a).is_none(), "it goes with the run");
 }
@@ -197,7 +197,7 @@ fn no_command_waits_on_when_its_run_is_over() {
         let waits = suite.opens(b, 50_000);
         if closed {
             let now = suite.held.now;
-            assert_eq!(suite.held.teardown().close_run(suite.run, now).0, 2);
+            assert_eq!(suite.held.teardown().close_run(suite.run, "its run was closed", now).0, 2);
             assert!(suite.turn(0).is_empty());
         } else {
             suite.ends(a, Outcome::Passed);

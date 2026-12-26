@@ -11,7 +11,7 @@ pub(crate) struct RunShares(HashMap<RunId, Share>);
 #[derive(Default)]
 struct Share {
     /// Held here too, so that they outlive a session that only signs in.
-    logins: webview::Apart,
+    logins: Option<webview::Apart>,
     /// The sites an agent may go on to. From the first page of the run on, it is
     /// a set of its own.
     hosts: Option<browsing::Hosts>,
@@ -25,7 +25,7 @@ impl RunShares {
     pub(in crate::app) fn place(&mut self, run: RunId, storage: Storage) -> webview::Apart {
         match storage {
             Storage::Isolated => webview::Apart::default(),
-            Storage::SharedAuth => self.0.entry(run).or_default().logins.clone(),
+            Storage::SharedAuth => self.0.entry(run).or_default().logins.get_or_insert_default().clone(),
         }
     }
 
@@ -46,6 +46,11 @@ impl RunShares {
     pub(in crate::app) fn permitted(&self, run: RunId, host: &str, kinds: &[Kind]) -> bool {
         let permits = self.0.get(&run).map_or(&[][..], |share| &share.permits);
         !kinds.is_empty() && kinds.iter().all(|kind| permits.iter().any(|(h, k)| h == host && k == kind))
+    }
+
+    /// Whether there is a place for the logins that sessions of `run` share.
+    pub(in crate::app) fn has_logins(&self, run: RunId) -> bool {
+        self.0.get(&run).is_some_and(|share| share.logins.is_some())
     }
 
     /// Lets those of closed runs go. To be called once their pages are gone.

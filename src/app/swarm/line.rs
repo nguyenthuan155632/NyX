@@ -44,6 +44,11 @@ impl Line {
         which.into_iter().filter_map(|session| Some((session, self.0.remove(&session)?))).collect()
     }
 
+    /// Whether a command of `session` waits.
+    pub(crate) fn has(&self, session: SessionId) -> bool {
+        self.0.contains_key(&session)
+    }
+
     pub(crate) fn due(&self) -> Option<Instant> {
         self.0.values().map(|q| q.until).min()
     }

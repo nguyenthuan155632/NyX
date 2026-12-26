@@ -41,6 +41,7 @@ fn layout_with(p: &Panel, hover: Hit) -> Layout {
         history: None,
         glass: None,
         find: None,
+        workers: None,
         watermark: false,
         sidebar: None,
         git: Some(&v),

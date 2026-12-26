@@ -7,6 +7,7 @@ use std::borrow::Cow;
 
 use crate::actions::Action;
 use crate::browsing::Engine;
+use crate::swarm::Counts;
 use crate::ui::webextras::ListKind;
 use crate::ui::{Hit, webextras};
 
@@ -80,6 +81,7 @@ pub const TABLE: &[Command] = &[
     command(Action::HandBack, "Hand page back to agent", "⇧⌘.", Group::Web),
     command(Action::WaitingPage, "Go to page that waits for you", "⌥⌘.", Group::Web),
     command(Action::SwitchEngine, "Agent pages open in", "⌥⌘E", Group::Web),
+    chip("Swarm", command(Action::ToggleSwarm, "Browser workers", "⇧⌘S", Group::Web)),
     command(Action::NewTab, "New tab", "⌘T", Group::Panes),
     command(Action::NewWindow, "New window", "⌘N", Group::Panes),
     command(Action::RenameTab, "Rename tab", "⇧⌘R", Group::Panes),
@@ -153,6 +155,8 @@ pub struct Now {
     pub fullscreen: bool,
     /// Voice typing is on.
     pub voice: bool,
+    /// How the browser workers of the window's runs stand, while it has a run.
+    pub workers: Option<Counts>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -177,6 +181,7 @@ impl Now {
         let bigger = self.page.is_some_and(|p| p.bigger == Some(true));
         Cow::Borrowed(match command.action {
             Action::SwitchEngine => return Cow::Owned(format!("{}: {}", command.name, self.engine.name())),
+            Action::ToggleSwarm if let Some(counts) = self.workers => return Cow::Owned(format!("{}: {}", command.name, counts.told())),
             Action::ToggleWebPanes if self.web_shown => "Hide web pages",
             Action::WebHistory if self.lists(ListKind::History) => "Close history of web pages",
             Action::Bookmarks if self.lists(ListKind::Bookmarks) => "Close bookmarks",
@@ -245,6 +250,7 @@ fn tip_of(hit: Hit) -> Option<Tip> {
         Hit::HistoryButton => Does(Action::ToggleHistory),
         Hit::GitButton => Does(Action::ToggleGit),
         Hit::WebButton => Does(Action::ToggleWebPanes),
+        Hit::SwarmButton => Does(Action::ToggleSwarm),
         Hit::NewTab => Does(Action::NewTab),
         Hit::NewWebTab => Does(Action::WebPage),
         Hit::TabClose(_) => Says("Close tab"),
@@ -396,6 +402,14 @@ mod tests {
         ] {
             assert_eq!((name(&off, action).as_str(), name(&on, action).as_str()), (is_off, is_on));
         }
+    }
+
+    #[test]
+    fn the_workers_are_told_with_how_they_stand() {
+        let counts = Counts { active: 2, asking: 1, queued: 3, ..Counts::default() };
+        let now = Now { workers: Some(counts), ..Now::default() };
+        assert_eq!(tip(Hit::SwarmButton, &now), Some(("Browser workers: 1 needs you, 2 active, 3 queued".into(), "⇧⌘S")));
+        assert_eq!(tip(Hit::SwarmButton, &Now::default()).unwrap().0, "Browser workers");
     }
 
     #[test]

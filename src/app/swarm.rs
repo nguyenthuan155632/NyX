@@ -4,22 +4,28 @@
 //!
 //! `line` has the commands that wait for a slot, `turns` ends attempts and gives
 //! slots away, `reports` takes what a helper says of its task, `pages` has the
-//! pages, and `shares` what those of one run have in common.
+//! pages, `shares` what those of one run have in common, `shown` is what the
+//! person sees of it all, and `chosen` what they do with it.
 
+mod chosen;
 mod line;
 mod pages;
+#[cfg(debug_assertions)]
+mod pressed;
 mod reports;
 mod shares;
+mod shown;
 mod turns;
 
 use super::webevents::can_open;
 use super::*;
-use crate::swarm::{self, Able, Command, Drove, Gate, Look, Member, Order, Outcome, Refused, Reply, Report, RunId, SessionId, Setup, Storage};
+use crate::swarm::{self, Able, Command, Drove, Gate, Look, Member, Order, Outcome, Pauser, Refused, Reply, Report, RunId, SessionId, Setup, Storage};
 pub(crate) use line::{Line, Queued};
 #[cfg(test)]
 pub(super) use pages::roomiest;
 pub(crate) use reports::Shots;
 pub(crate) use shares::RunShares;
+pub(crate) use shown::{Showing, SwarmKey};
 use webpanes::Asker;
 
 impl From<Refused> for String {
@@ -32,6 +38,10 @@ impl App {
     /// The answer to a request about runs and sessions, or for the page of one.
     /// `None` for any other, which is for the page of its terminal.
     pub(super) fn swarm_request(&mut self, web: &instance::Web, now: Instant) -> Option<String> {
+        #[cfg(debug_assertions)]
+        if let Some(said) = self.swarm_pressed(web) {
+            return Some(said);
+        }
         if let Some(order) = swarm::parse(&web.args) {
             let reply = order.and_then(|order| self.swarm_order(web.pane, order, now));
             return Some(reply.unwrap_or_else(Reply::error).print(swarm::wants_json(&web.args)));
@@ -125,7 +135,8 @@ impl App {
         }
         self.close_pages(&turn.close);
         self.forget_shots();
-        [self.swarm.due(), self.line.due()].into_iter().flatten().min()
+        let shown = self.show_swarm(now);
+        [self.swarm.due(), self.line.due(), shown].into_iter().flatten().min()
     }
 
     /// The attempt of `session` ends as this: how many of its commands were
@@ -160,10 +171,9 @@ impl App {
             }
             Command::CloseSession { session } => {
                 let session = self.swarm.session(&session, terminal)?;
-                let page = self.swarm.page(session);
                 let waited = self.ends(session, self.swarm.closed_early(session), now);
                 // Also the page of one that failed: who closes it needs it no more.
-                self.close_pages(page.as_slice());
+                self.close_pages(self.swarm.page(session).as_slice());
                 Ok(self.swarm.ended(session, waited.unwrap_or_default()))
             }
             Command::CancelTask { run, task } => {
@@ -173,41 +183,42 @@ impl App {
             }
             Command::Status { run } => {
                 let run = self.swarm.run(&run, terminal)?;
-                Ok(self.swarm.status(run, |pane| self.look_of(pane), now))
+                Ok(self.swarm.status(run, |pane| self.look_of(pane), &self.holds(run, terminal, now), now))
             }
             Command::Results { run } => Ok(self.swarm.results(self.swarm.run(&run, terminal)?, now)),
+            Command::Pause { run, pause } => {
+                let run = self.swarm.open_run(&run, terminal)?;
+                let anew = self.swarm.pause(run, Pauser::Planner, pause)?;
+                Ok(Reply::paused(run, pause, anew))
+            }
             Command::CloseRun { run } => {
                 let run = self.swarm.open_run(&run, terminal)?;
-                let (sessions, left) = self.teardown().close_run(run, now);
-                self.sessions_left(left);
-                self.close_pages(&self.swarm.ended_pages().0);
-                Ok(Reply::run_closed(run, sessions))
+                Ok(Reply::run_closed(run, self.close_runs(&[run], "its run was closed", now)))
             }
         }
     }
 
-    fn look_of(&self, pane: u64) -> Option<Look> {
-        let web = self.web(pane)?;
-        let driver = if matches!(web.page.view().driver, browsing::Driver::Agent(_)) { "agent" } else { "person" };
-        Some(Look { url: web.url().to_string(), driver, waiting: self.tickets.waiting(pane), asks: web.asks() })
+    /// Closes `runs`, for `why`, with all their pages but those that the person
+    /// took over: how many tasks still went on.
+    fn close_runs(&mut self, runs: &[RunId], why: &str, now: Instant) -> usize {
+        let mut tasks = 0;
+        for &run in runs {
+            let (ended, left) = self.teardown().close_run(run, why, now);
+            tasks += ended;
+            self.sessions_left(left);
+        }
+        self.close_pages(&self.swarm.ended_pages().0);
+        tasks
     }
 
     /// The programs in the terminal panes `gone` end, and so do the runs they
     /// started. To be called while the tabs of those terminals are still there:
     /// then no window loses its last tab here.
-    ///
-    /// All pages of the runs close. One the person took over is to stay with
-    /// them: it is to be left out here.
     pub(super) fn close_runs_of(&mut self, gone: &[u64]) {
-        let (runs, now) = (self.swarm.runs_of(gone), Instant::now());
-        if runs.is_empty() {
-            return;
+        let runs = self.swarm.runs_of(gone);
+        if !runs.is_empty() {
+            self.close_runs(&runs, "the program that started its run ended", Instant::now());
         }
-        for run in runs {
-            let (_, left) = self.teardown().close_run(run, now);
-            self.sessions_left(left);
-        }
-        self.close_pages(&self.swarm.ended_pages().0);
     }
 }
 

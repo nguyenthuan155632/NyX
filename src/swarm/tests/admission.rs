@@ -85,6 +85,102 @@ fn runs_do_not_take_each_others_slots() {
     assert!(swarm.asks(a) && !swarm.asks(b) && swarm.asks(theirs));
 }
 
+#[test]
+fn a_paused_queue_begins_nothing_and_stops_nothing() {
+    let (mut swarm, run, [a, b, c]) = tasks(2, ["a", "b", "c"]);
+    assert!(swarm.asks(a));
+    assert_eq!(swarm.pause(run, Pauser::Planner, true), Ok(true));
+    assert!(!swarm.asks(b), "a slot is free, and nobody gets it");
+    assert_eq!(waits(&swarm, b), "the queue is paused");
+    assert!(swarm.admits().is_empty() && swarm.live(a).is_ok());
+    // Who comes meanwhile, and whose slot is free meanwhile, waits too.
+    assert!(!swarm.asks(c));
+    assert_eq!(waits(&swarm, c), "the queue is paused, and 1 came before it");
+    swarm.ends(a, Outcome::Passed);
+    assert!(swarm.admits().is_empty());
+    let (text, json) = swarm.sees(run, |_| None);
+    assert!(text.starts_with("ok  run_1 “checkout-suite” is open, its queue paused: 1 passed, 2 waiting"), "{text}");
+    assert_eq!((json["paused"].as_bool(), json["paused_by"].as_str()), (Some(true), Some("planner")));
+
+    assert_eq!(swarm.pause(run, Pauser::Planner, true), Ok(false), "it is already");
+    assert_eq!(swarm.pause(run, Pauser::Planner, false), Ok(true));
+    assert_eq!(swarm.admits(), [b, c], "in the order they came");
+    assert_eq!(swarm.pause(run, Pauser::Planner, false), Ok(false));
+}
+
+#[test]
+fn what_the_person_paused_only_they_resume() {
+    let (mut swarm, run, [a]) = tasks(1, ["a"]);
+    assert_eq!(swarm.pause(run, Pauser::Person, true), Ok(true));
+    assert!(!swarm.asks(a));
+    assert_eq!(waits(&swarm, a), "the person paused the queue");
+    let why = swarm.pause(run, Pauser::Planner, false).unwrap_err();
+    assert_eq!(why, "the person paused the queue of run_1: it goes on when they resume it");
+    // Nor does the planner make it a pause of its own.
+    assert_eq!(swarm.pause(run, Pauser::Planner, true), Ok(false));
+    assert_eq!(swarm.runs[&run].paused, Some(Pauser::Person));
+    assert_eq!(swarm.pause(run, Pauser::Person, false), Ok(true));
+    assert_eq!(swarm.admits(), [a]);
+    // They resume what the planner paused too.
+    swarm.pause(run, Pauser::Planner, true).unwrap();
+    assert_eq!(swarm.pause(run, Pauser::Person, false), Ok(true));
+    let now = swarm.now;
+    swarm.close_run(run, now);
+    assert!(swarm.pause(run, Pauser::Person, true).unwrap_err().starts_with("run closed"));
+}
+
+#[test]
+fn the_time_of_a_paused_run_goes_on() {
+    let (mut swarm, run, [a, b]) = tasks(1, ["a", "b"]);
+    assert!(swarm.asks(a) && !swarm.asks(b));
+    swarm.pause(run, Pauser::Person, true).unwrap();
+    swarm.passes_time(TASK_TIME.as_secs());
+    assert_eq!(swarm.overdue(swarm.now).into_iter().map(|(late, _)| late).collect::<Vec<_>>(), [a]);
+}
+
+/// Eight tasks of a run go on, each with its page.
+fn full() -> (Bench, RunId, Vec<SessionId>) {
+    let mut swarm = Bench::new();
+    let (run, _) = swarm.starts(Plan { jobs: MOST_AT_ONCE, ..Plan::default() });
+    let on: Vec<SessionId> = (0..MOST_AT_ONCE).map(|n| swarm.adds(run, &format!("t{n}")).0).collect();
+    assert!(on.iter().all(|&session| swarm.asks(session)));
+    (swarm, run, on)
+}
+
+#[test]
+fn no_more_than_eight_go_on_in_all_runs_together() {
+    let (mut swarm, _, on) = full();
+    let (other, _) = swarm.starts_in(OTHER, Plan { jobs: 2, ..Plan::default() });
+    let [x, y] = ["x", "y"].map(|name| swarm.adds(other, name).0);
+    assert!(!swarm.asks(x) && !swarm.asks(y));
+    assert_eq!(waits(&swarm, x), "8 of 8 at a time are running in all runs of this NyX");
+    assert_eq!(waits(&swarm, y), "8 of 8 at a time are running in all runs of this NyX, and 1 came before it");
+    assert!(swarm.admits().is_empty() && swarm.running() == MOST_AT_ONCE);
+    swarm.ends(on[3], Outcome::Failed);
+    assert_eq!(swarm.admits(), [x]);
+    assert_eq!(swarm.running(), MOST_AT_ONCE);
+}
+
+#[test]
+fn a_run_that_has_much_going_on_does_not_keep_another_out() {
+    let (mut swarm, run, on) = full();
+    // It has more that waited first.
+    let more = ["more", "most"].map(|name| swarm.adds(run, name).0);
+    assert!(more.iter().all(|&session| !swarm.asks(session)));
+    swarm.passes_time(1);
+    let (other, _) = swarm.starts_in(OTHER, Plan { jobs: 2, ..Plan::default() });
+    let [x, y] = ["x", "y"].map(|name| swarm.adds(other, name).0);
+    assert!(!swarm.asks(x));
+    swarm.passes_time(1);
+    assert!(!swarm.asks(y));
+    let mut went = Vec::new();
+    for &session in &on[..4] {
+        swarm.ends(session, Outcome::Passed);
+        went.extend(swarm.admits());
+    }
+    assert_eq!(went, [x, y, more[0], more[1]]);
+}
+
 /// With one slot, so that one that is lost stops everything.
 #[test]
 fn every_way_a_task_ends_gives_its_slot_to_the_next() {

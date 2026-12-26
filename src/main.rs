@@ -38,6 +38,7 @@ mod sitesettings;
 mod startup;
 mod status;
 mod swarm;
+mod swarmlist;
 mod tabs;
 mod terminal;
 mod tips;
@@ -364,6 +365,8 @@ struct ChromeKey {
     /// The history palette: the same.
     history: Option<(u64, usize, usize)>,
     glass: Option<(f32, f32)>,
+    /// The workers of the window's runs, while it has any.
+    workers: Option<SwarmKey>,
     watermark: bool,
     /// Search field: the searched pane's area, the displayed query, the count.
     find: Option<(Rect, String, String)>,
@@ -448,6 +451,10 @@ struct Win {
     /// The command history palette (⌘⇧H); open only while the finder is not.
     history: Option<history::History>,
     glass_open: bool,
+    /// The list of browser workers (⇧⌘S).
+    workers: swarmlist::List,
+    /// The tab and the pane the person looked at before a page of a run.
+    came_from: Option<(u64, u64)>,
     /// The open search field (⌘F) and its matches. Keys go to it while it
     /// is open and the finder is not.
     find: Option<find::FindState>,
@@ -475,6 +482,8 @@ struct Win {
     frame_ms: f32,
     frame_shown: f32,
     frame_shown_at: Instant,
+    /// Frames drawn so far, and how many of them had another layout.
+    frames: (u64, u64),
     /// A pane is holding its last frame for a synchronized update; redraw
     /// when it times out, if its end has not caused a redraw by then.
     sync_redraw: Option<Instant>,
@@ -565,6 +574,8 @@ struct App {
     /// The runs that agents started, and whose session is which.
     swarm: swarm::Swarm,
     run_shares: RunShares,
+    /// What the windows show of the runs.
+    showing: Showing,
     /// The tasks that wait for a slot, and what each is to do then.
     line: Line,
     /// Pictures that helpers asked for and that are not there yet, how many were
@@ -806,6 +817,7 @@ fn main() {
         tickets: Default::default(),
         swarm: Default::default(),
         run_shares: Default::default(),
+        showing: Default::default(),
         line: Default::default(),
         shots: Default::default(),
         shots_made: 0,

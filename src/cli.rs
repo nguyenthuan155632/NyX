@@ -242,6 +242,8 @@ Usage:
   nyx web swarm retry RUN --task NAME
                              try a task that has ended again, with a new
                              session. What it found before stays
+  nyx web swarm pause RUN    begin no more tasks of a run. Those that run go on
+  nyx web swarm resume RUN   begin them again, unless the person paused it
   nyx web swarm cancel RUN --task NAME
                              cancel the task of that name and close its page
   nyx web swarm close RUN    close the run and all its sessions

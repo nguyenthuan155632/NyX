@@ -56,6 +56,11 @@ impl Outcome {
             Outcome::Incomplete => "incomplete",
         }
     }
+
+    /// It found something wrong, or was too slow to tell.
+    pub fn failed(self) -> bool {
+        matches!(self, Outcome::Failed | Outcome::TimedOut)
+    }
 }
 
 /// How large a page was, in its own px.

@@ -43,6 +43,7 @@ mod sitesettings;
 mod startup;
 mod status;
 mod swarm;
+mod swarmlist;
 mod tabs;
 mod terminal;
 mod tips;

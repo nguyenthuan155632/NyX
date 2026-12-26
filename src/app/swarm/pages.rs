@@ -14,12 +14,35 @@ impl App {
         let page = match self.place_in_run(member.run) {
             Some((beside, split)) => self.split_for(beside, split, web),
             None => {
-                let title = format!("Swarm · {}", self.swarm.name(member.run).unwrap_or_default());
+                let title = self.tab_of_run(member.run);
                 self.add_tab_for(self.panes.get(&terminal)?.window, web, Some(title), false)
             }
         }?;
         self.swarm.page_opened(member.session, page);
         Some(page)
+    }
+
+    /// What the tab with the pages of `run` is called.
+    fn tab_of_run(&self, run: RunId) -> String {
+        format!("Swarm · {}", self.swarm.name(run).unwrap_or_default())
+    }
+
+    /// The page of pane `page` was of a run and is the person's now. A tab with
+    /// no other page of a run in it is not called after one any more, unless the
+    /// person named it.
+    pub(super) fn name_left_tab(&mut self, page: u64) {
+        let Some(tab) = self.tab_of(page) else { return };
+        let of_run = |id: u64| self.web(id).is_some_and(|w| w.session.is_some());
+        let of_a_run = tab.name.as_ref().is_some_and(|name| self.swarm.runs().any(|run| *name == self.tab_of_run(run)));
+        if tab.tree.ids().into_iter().any(of_run) || !of_a_run {
+            return;
+        }
+        let (wid, id) = (self.panes[&page].window, tab.id);
+        if let Some(tab) = self.windows.get_mut(&wid).and_then(|w| w.tabs.iter_mut().find(|t| t.id == id)) {
+            tab.name = None;
+        }
+        self.sync_title(wid);
+        self.redraw(wid);
     }
 
     /// Beside which page of `run`, and on which side, its next one goes. `None`
@@ -71,7 +94,8 @@ impl App {
     }
 
     /// Closes the web panes `pages`, and the tab of a run with the last of them.
-    /// The terminal that made the run is in the same window, so that stays.
+    /// The terminal that made the run is in the same window, so that stays. A page
+    /// that the person took over stays too, and its tab.
     pub(super) fn close_pages(&mut self, pages: &[u64]) {
         for &page in pages {
             let Some(wid) = self.panes.get(&page).map(|p| p.window) else {
@@ -82,6 +106,8 @@ impl App {
                 self.after_focus(wid, before);
             }
         }
+        let left: Vec<u64> = self.panes.iter().filter(|(_, p)| p.web.as_ref().is_some_and(|w| w.apart.is_some() && w.session.is_none())).map(|(&id, _)| id).collect();
+        left.into_iter().for_each(|page| self.name_left_tab(page));
         self.run_shares.forget_closed(&self.swarm);
     }
 }

@@ -4,6 +4,7 @@
 
 mod admission;
 mod outcomes;
+mod overview;
 mod results;
 
 use std::time::Duration;
@@ -72,7 +73,7 @@ impl Bench {
     }
 
     fn sees(&self, run: RunId, look: impl Fn(u64) -> Option<Look>) -> (String, serde_json::Value) {
-        both(&self.swarm.status(run, look, self.now))
+        both(&self.swarm.status(run, look, &Holds::default(), self.now))
     }
 
     fn passes_time(&mut self, seconds: u64) {
@@ -278,10 +279,10 @@ fn only_what_makes_a_handle_prints_it() {
 
     swarm.asks(login);
     swarm.page_opened(login, 9);
-    let look = |_| Some(Look { url: "http://127.0.0.1:8000/a".into(), driver: "agent", waiting: 1, asks: false });
+    let look = |_| Some(Look { url: "http://127.0.0.1:8000/a".into(), driver: "agent", waiting: 1, ..Look::default() });
     let (member, now) = (swarm.member(login).unwrap(), swarm.now);
     let secrets = [&handle, &secret].map(|h| h.rsplit_once('-').unwrap().1.to_string());
-    let mut others = vec![swarm.status(a, look, now), swarm.results(a, now), swarm.brief(login), Reply::cancelled(&member, 2), Reply::noted(&member)];
+    let mut others = vec![swarm.status(a, look, &Holds::default(), now), swarm.results(a, now), swarm.brief(login), Reply::cancelled(&member, 2), Reply::noted(&member)];
     others.push(Reply::error(swarm.session(&secret, OTHER).unwrap_err()));
     swarm.ends(login, Outcome::Failed);
     others.extend([swarm.ended(login, 1), swarm.results(a, now), swarm.too_late(login).unwrap(), Reply::run_closed(a, 1)]);
@@ -310,7 +311,7 @@ fn a_status_says_what_each_task_is_at() {
     let (pay, _) = swarm.adds(a, "pay");
     assert!(!swarm.asks(more) || swarm.live(more).is_ok());
     let look = |pane| {
-        let look = Look { url: format!("http://127.0.0.1:8000/{pane}"), driver: "agent", waiting: 0, asks: false };
+        let look = Look { url: format!("http://127.0.0.1:8000/{pane}"), driver: "agent", ..Look::default() };
         match pane {
             9 => Some(Look { driver: "person", waiting: 2, ..look }),
             10 => Some(Look { asks: true, ..look }),

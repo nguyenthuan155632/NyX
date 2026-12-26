@@ -237,12 +237,13 @@ impl App {
                     let Some(web) = self.web_mut(pane) else {
                         continue;
                     };
-                    let (kind, one) = ((web.profile, web.engine), web.session.is_some());
+                    let (kind, one) = ((web.profile, web.engine), web.apart.is_some());
                     match web.page.new_window(&url, asked, Instant::now()) {
                         browsing::Window::Here(effects) => self.web_effects(pane, effects),
                         browsing::Window::Tab(opener) => {
                             // A session has one page: what the person opens in
-                            // it comes in place of it.
+                            // it comes in place of it. So it is once the page is
+                            // theirs: no other tab has its logins.
                             let id = if one { Some(pane) } else { self.add_web_tab(wid, kind, front) };
                             if let Some(id) = id {
                                 self.on_page(id, |page, _| page.go_from(&url, opener));

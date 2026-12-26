@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::handle::session_name;
 use super::record::Assertion;
-use super::{Member, Outcome, Plan, RunId, Scenario, Session, SessionId, State, Storage, Swarm};
+use super::{MOST_AT_ONCE, Member, Outcome, Pauser, Plan, RunId, Scenario, Session, SessionId, State, Storage, Swarm};
 use crate::browsing::Engine;
 
 /// A reply in both forms.
@@ -24,10 +24,31 @@ pub struct Look {
     pub url: String,
     /// `agent`; `person` while they have it.
     pub driver: &'static str,
+    /// The program that drives it, or did until the person took it.
+    pub agent: Option<String>,
     /// Commands that are not answered yet.
     pub waiting: usize,
     /// It asks the person something, and stands still until they answer.
     pub asks: bool,
+    /// What it asks, or what is done in it now, in words for the person.
+    pub doing: String,
+}
+
+/// What NyX holds now for a run, and for all: nothing once a run is closed. For
+/// who checks that.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Holds {
+    /// Its pages, commands that wait, and whether it has a login to share.
+    pub pages: usize,
+    pub commands: usize,
+    pub logins: bool,
+    /// Places for cookies that are apart, of all runs, and when something is next
+    /// due for one.
+    pub stores: usize,
+    pub due: Option<Duration>,
+    /// Frames that the window of the run drew so far, and how many had another
+    /// layout.
+    pub frames: (u64, u64),
 }
 
 impl Reply {
@@ -72,6 +93,17 @@ impl Reply {
         };
         let text = format!("ok  {run} is closed{with}\nnote  its results are kept: nyx web swarm results RUN");
         Reply { text, json: json!({ "ok": true, "run": run.to_string(), "state": "closed", "cancelled": sessions }) }
+    }
+
+    /// The queue of `run` is paused, or goes on. `anew`: it was not so before.
+    pub fn paused(run: RunId, paused: bool, anew: bool) -> Reply {
+        let text = match (paused, anew) {
+            (true, true) => format!("ok  the queue of {run} is paused\nnote  tasks that have a page go on, and no other begins until nyx web swarm resume RUN"),
+            (true, false) => format!("ok  the queue of {run} was paused already"),
+            (false, true) => format!("ok  the queue of {run} goes on"),
+            (false, false) => format!("ok  the queue of {run} was not paused"),
+        };
+        Reply { text, json: json!({ "ok": true, "run": run.to_string(), "paused": paused, "changed": anew }) }
     }
 
     /// Nothing was done, as it was done before or comes too late.
@@ -234,11 +266,16 @@ impl Swarm {
 
     /// How `run` is getting on: a line for each task, with its last attempt.
     /// `look` sees what is in the page of a pane.
-    pub fn status(&self, run: RunId, look: impl Fn(u64) -> Option<Look>, now: Instant) -> Reply {
+    pub fn status(&self, run: RunId, look: impl Fn(u64) -> Option<Look>, held: &Holds, now: Instant) -> Reply {
         let Some(r) = self.runs.get(&run) else {
             return Reply::error(super::Refused::UnknownRun);
         };
         let state = if r.open { "open" } else { "closed" };
+        let paused = match r.paused {
+            None => "",
+            Some(Pauser::Person) => ", its queue paused by the person",
+            Some(Pauser::Planner) => ", its queue paused",
+        };
         let mut counts: Vec<(&'static str, usize)> = Vec::new();
         let (mut lines, mut rows) = (String::new(), Vec::new());
         for (task, session) in r.last() {
@@ -272,8 +309,27 @@ impl Swarm {
         let told: Vec<String> = counts.iter().map(|(word, n)| format!("{n} {word}")).collect();
         let told = if told.is_empty() { "no tasks yet".into() } else { told.join(", ") };
         let counts: serde_json::Map<String, Value> = counts.into_iter().map(|(word, n)| (word.into(), json!(n))).collect();
-        let json = json!({ "ok": true, "run": run.to_string(), "name": r.name, "state": state, "jobs": r.plan.jobs, "counts": counts, "sessions": rows });
-        Reply { text: format!("ok  {run} “{}” is {state}: {told}, {} at a time{lines}", r.name, r.plan.jobs), json }
+        let json = json!({
+            "ok": true,
+            "run": run.to_string(),
+            "name": r.name,
+            "state": state,
+            "paused": r.paused.is_some(),
+            "paused_by": r.paused.map(|who| if who == Pauser::Person { "person" } else { "planner" }),
+            "jobs": r.plan.jobs,
+            "counts": counts,
+            "sessions": rows,
+            "held": { "pages": held.pages, "commands": held.commands, "logins": held.logins },
+            "all_runs": {
+                "running": self.running(),
+                "most": MOST_AT_ONCE,
+                "stores": held.stores,
+                "due_ms": held.due.map(|due| due.as_millis() as u64),
+                "frames": held.frames.0,
+                "layouts": held.frames.1,
+            },
+        });
+        Reply { text: format!("ok  {run} “{}” is {state}{paused}: {told}, {} at a time{lines}", r.name, r.plan.jobs), json }
     }
 }
 

@@ -633,9 +633,10 @@ pub fn title(title: &str, url: &str, asked: &str) -> String {
     browsing::host(url).or_else(|| browsing::host(&browsing::maker(url)?)).unwrap_or_else(|| NEW_TAB.into())
 }
 
-/// The badge of a tab that holds these pages. That one is private is said
-/// last: it does not change, and the pane says it too.
-pub fn badge<'a>(pages: impl Iterator<Item = View<'a>>) -> Option<Badge> {
+/// The badge of a tab that holds these pages. `failed`: they are of a run in
+/// which a task failed. That one is private is said last: it does not change,
+/// and the pane says it too.
+pub fn badge<'a>(pages: impl Iterator<Item = View<'a>>, failed: bool) -> Option<Badge> {
     let (mut paused, mut driving, mut private) = (false, None, false);
     for page in pages {
         private |= page.profile == browsing::Profile::Private;
@@ -647,6 +648,9 @@ pub fn badge<'a>(pages: impl Iterator<Item = View<'a>>) -> Option<Badge> {
             Driver::Agent(name) => driving = driving.or(Some(name)),
             Driver::Person => {}
         }
+    }
+    if failed {
+        return Some(Badge::Failed);
     }
     if paused {
         return Some(Badge::You);
@@ -1182,7 +1186,7 @@ mod tests {
         let agent = Page::new(Profile::Agent, Some("claude".into()), &shared);
         let mut paused = Page::new(Profile::Agent, Some("codex".into()), &shared);
         paused.take_over(Instant::now());
-        let of = |pages: &[&Page]| badge(pages.iter().map(|p| p.view()));
+        let of = |pages: &[&Page]| badge(pages.iter().map(|p| p.view()), false);
         assert_eq!(of(&[]), None);
         assert_eq!(of(&[&me]), None);
         assert_eq!(of(&[&me, &agent]), Some(Badge::Driving("claude".into())));
@@ -1193,6 +1197,10 @@ mod tests {
         let mut waits = Page::new(Profile::Person, None, &shared);
         waits.dialog(Some("Sure?"), Instant::now());
         assert_eq!(of(&[&agent, &waits]), Some(Badge::NeedsYou));
+        // The tab of a run in which a task failed.
+        let of = |pages: &[&Page]| badge(pages.iter().map(|p| p.view()), true);
+        assert_eq!(of(&[&agent, &waits]), Some(Badge::NeedsYou), "a worker that waits comes first");
+        assert_eq!((of(&[&agent, &paused]), of(&[&agent])), (Some(Badge::Failed), Some(Badge::Failed)));
     }
 
     #[test]

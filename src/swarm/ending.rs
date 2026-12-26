@@ -46,8 +46,17 @@ impl Swarm {
         for session in self.going(run) {
             self.end(session, Outcome::Cancelled, Some("its run was closed".into()), None, now);
         }
+        self.changes += 1;
         if let Some(run) = self.runs.get_mut(&run) {
-            run.open = false;
+            (run.open, run.paused) = (false, None);
+        }
+    }
+
+    /// The page of `session` is the person's from now on: it is no longer of the
+    /// run, and nothing of that closes it.
+    pub fn gives_page_away(&mut self, session: SessionId) {
+        if let Some(session) = self.session_mut(session) {
+            session.page = None;
         }
     }
 
@@ -83,7 +92,7 @@ impl Swarm {
             let mut left: Vec<(Instant, u64)> = Vec::new();
             for session in run.tasks.iter().flat_map(|t| &t.attempts) {
                 match (&session.state, session.page) {
-                    (State::Over(end), Some(page)) if run.open && matches!(end.outcome, Outcome::Failed | Outcome::TimedOut) => left.push((end.at, page)),
+                    (State::Over(end), Some(page)) if run.open && end.outcome.failed() => left.push((end.at, page)),
                     (State::Over(_), Some(page)) => close.push(page),
                     _ => {}
                 }
