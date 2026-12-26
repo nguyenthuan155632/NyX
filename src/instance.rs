@@ -53,6 +53,9 @@
 //!   client sent it by the system's uptime clock (see `uptime`), and
 //!   `timeout=<seconds>`, how long it waits for the reply: a command is not
 //!   carried out once its client stopped waiting for this answer.
+//! - `nyx 1 review <pane>` and a newline, then a JSON object: a message of
+//!   `nyx review`, which `nyx_review::wire` describes with its answers. An
+//!   app the pane does not belong to answers as for `web`.
 //!
 //! The app answers `tabs` and `tab` once the event loop has done the work,
 //! or with `error NyX is busy` when it has not within `ANSWER_WAIT`.
@@ -86,6 +89,8 @@ pub const BUSY: &str = "NyX is busy";
 /// Longest request accepted; a path is far shorter, and so is most text
 /// typed into a page.
 const MAX_REQUEST: usize = 64 * 1024;
+// What `nyx review` takes for the longest message is one.
+const _: () = assert!(nyx_review::limits::MAX_MESSAGE <= MAX_REQUEST);
 /// Most bytes of segment text kept; the status bar shows far fewer
 /// (`status::MAX_TEXT` characters).
 pub const MAX_SEGMENT_TEXT: usize = 1024;
@@ -184,6 +189,7 @@ pub enum Request {
     Tabs,
     SelectTab(SelectTab),
     Web(Web),
+    Review(Box<nyx_review::wire::Message>),
 }
 
 /// What the app makes of a request: the text after the `ok` line (empty
@@ -359,6 +365,9 @@ fn decode_web(bytes: &[u8]) -> Result<Web, String> {
 pub fn decode_request(bytes: &[u8]) -> Result<Request, String> {
     if bytes.starts_with(WEB_HEADER.as_bytes()) {
         return decode_web(bytes).map(Request::Web);
+    }
+    if bytes.starts_with(nyx_review::wire::HEADER.as_bytes()) {
+        return nyx_review::wire::decode(bytes).map(Box::new).map(Request::Review);
     }
     if bytes.starts_with(TABS_LINE.as_bytes()) || bytes.starts_with(TAB_HEADER.as_bytes()) {
         let newline = bytes.iter().position(|&b| b == b'\n').ok_or("no request line")?;

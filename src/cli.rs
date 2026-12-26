@@ -60,6 +60,8 @@ Commands:
            window to the front
   web      open, read and act on a web page beside this terminal, from a
            program running in it (nyx web help)
+  review   show the findings of a code review in the Git panel, from an
+           agent running in a pane (nyx review help)
 
 Options:
   --window     open a new window (the default)
@@ -236,6 +238,8 @@ pub enum Cli {
     /// Drive the web page beside this terminal: the words after `nyx web`,
     /// and how long to wait for the reply when `--timeout` says so.
     Web { words: Vec<String>, timeout: Option<Duration> },
+    /// Publish and read reviews of the code: see `review`.
+    Review(crate::review::Command),
     Help(&'static str),
     Version,
 }
@@ -316,6 +320,9 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     }
     if first.as_os_str() == "web" {
         return parse_web(&args[1..]);
+    }
+    if first.as_os_str() == "review" {
+        return crate::review::parse(&args[1..]).map(Cli::Review);
     }
     if args.iter().map(|a| a.as_os_str()).eq(WEB_PANE.iter().map(std::ffi::OsStr::new)) {
         return Ok(Cli::WebPane);

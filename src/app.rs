@@ -13,6 +13,7 @@ mod pane;
 mod pointer;
 mod previews;
 mod ptyevents;
+mod reviews;
 mod running;
 mod saving;
 mod shortcuts;
@@ -162,6 +163,9 @@ impl ApplicationHandler<UserEvent> for App {
                     Err(instance::BUSY.to_string())
                 };
                 let _ = reply.try_send(answer);
+            }
+            UserEvent::Review(message, reply, asked) => {
+                let _ = reply.try_send(self.review_request(*message, asked));
             }
             UserEvent::PreviewPage(id, render, page) => self.preview_page(id, render, page),
             UserEvent::Voice(id, event) => self.voice_event(id, event),

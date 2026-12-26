@@ -32,7 +32,8 @@ pub struct NewReview {
 }
 
 impl NewReview {
-    pub(crate) fn check(&self) -> Result<(), String> {
+    /// Whether every part is within its bounds.
+    pub fn check(&self) -> Result<(), String> {
         limits::line("root", &self.root, MAX_PATH)?;
         if !self.root.starts_with('/') {
             return Err("root is not an absolute path".into());
