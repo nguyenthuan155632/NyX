@@ -53,6 +53,11 @@ impl Draft {
     }
 }
 
+/// The references in `text`, as they are read there.
+fn refs(text: &str) -> Vec<&str> {
+    text.split_whitespace().filter(|word| word.starts_with("p_")).collect()
+}
+
 const SOON: Duration = Duration::from_millis(80);
 const LATER: Duration = Duration::from_secs(2);
 
@@ -63,8 +68,11 @@ fn it_is_shown_first_and_then_goes_exactly_as_shown() {
     assert!(d.sent.is_empty() && d.pilot.covers());
     let review = d.pilot.reviewed().unwrap();
     let shown = review.text().text().to_string();
-    assert_eq!((review.to().label.as_str(), &shown), ("Claude · 1", &d.pilot.payload().text().to_string()));
-    assert!(shown.starts_with("why?\n\nTarget A · terminal · first error\n> first error\n\nTarget B"));
+    assert_eq!(review.to().label, "Claude · 1");
+    let [a, b] = refs(&shown)[..] else { panic!("{shown}") };
+    let back = |letter, reference| format!("To highlight {letter} while explaining, run nyx pilot point {reference} \"short label\"");
+    let part = |letter, text, reference| format!("Target {letter} · terminal · {text}\n> {text}\n{}", back(letter, reference));
+    assert_eq!(shown, format!("why?\n\n{}\n\n{}", part("A", "first error", a), part("B", "second error", b)));
     assert_eq!(d.enter(LATER), Next::Given);
     assert_eq!(d.sent, [(1, shown)]);
 }
@@ -244,7 +252,7 @@ fn what_is_taken_out_of_a_target_is_not_shared() {
     assert!(d.pilot.uncover());
     assert!(!d.pilot.payload().text().contains("first"));
     assert_eq!((d.enter(LATER), d.enter(LATER)), (Next::Review, Next::Given));
-    assert!(d.sent[0].1.contains("Target A · terminal · another\n> another\n>  error\n\nTarget B · terminal · second error"), "{}", d.sent[0].1);
+    assert!(d.sent[0].1.contains("Target A · terminal · another\n> another\n>  error\nTo highlight A "), "{}", d.sent[0].1);
 }
 
 #[test]
@@ -276,4 +284,39 @@ fn a_word_that_is_composed_counts_when_a_button_is_clicked() {
     assert!(d.pilot.composing() && d.pilot.settle());
     assert!(d.pilot.payload().text().ends_with("> sửa second error"));
     assert!(!d.pilot.settle());
+}
+
+#[test]
+fn a_reference_counts_from_when_the_text_went_and_not_before() {
+    let mut d = Draft::new(&[dest(1)]);
+    // What is copied has none, before the review and in it.
+    assert!(refs(d.pilot.payload().text()).is_empty());
+    assert_eq!(d.enter(LATER), Next::Review);
+    let read = |d: &Draft| refs(d.pilot.reviewed().unwrap().text().text()).into_iter().map(|r| Ref::parse(r).unwrap()).collect::<Vec<_>>();
+    let first = read(&d);
+    assert_eq!(first.len(), 2);
+    assert!(refs(d.pilot.payload().text()).is_empty() && d.pilot.reply().is_none());
+    // It could not go: they still count for nothing.
+    assert_eq!(d.enter_with(LATER, true, Err(Refused::Busy)), Next::Refused(Refused::Busy));
+    assert!(d.pilot.reply().is_none());
+    // Shown again after a change of the draft, it has others.
+    assert!(d.pilot.uncover());
+    d.pilot.edit(Edit::Insert(" now".into()));
+    assert_eq!(d.enter(LATER), Next::Review);
+    let second = read(&d);
+    assert_eq!(d.enter(LATER), Next::Given);
+    assert_eq!(refs(&d.sent[0].1), second.iter().map(Ref::as_str).collect::<Vec<_>>());
+    let (reply, now) = (d.pilot.reply().unwrap(), d.now);
+    assert_eq!(second.iter().map(|r| reply.slot(r, now)).collect::<Vec<_>>(), [Some(Slot::A), Some(Slot::B)]);
+    assert!(first.iter().all(|r| reply.slot(r, now).is_none()), "nobody was sent these");
+}
+
+#[test]
+fn a_request_without_a_target_has_no_reference() {
+    let mut pilot = Pilot::new();
+    pilot.edit(Edit::Insert("what now?".into()));
+    let now = Instant::now();
+    pilot.agents_are(vec![dest(1)], now);
+    assert_eq!(pilot.next(now, true, |_, _| panic!("it is shown first")), Next::Review);
+    assert_eq!(pilot.reviewed().unwrap().text().text(), "what now?");
 }

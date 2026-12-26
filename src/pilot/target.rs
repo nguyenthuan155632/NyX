@@ -92,6 +92,18 @@ impl Source {
     }
 }
 
+/// What has become of a target, as the adapter of its source tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stand {
+    /// It is what it was, in view or not.
+    Here,
+    /// It is being drawn anew, and nobody sees it half done: it is as it was
+    /// until that is over.
+    Changing,
+    /// Something else is in its place, or nothing. It does not come back.
+    Gone,
+}
+
 /// What a target is called once the person took all its text out.
 const EMPTY: &str = "text removed";
 

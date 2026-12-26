@@ -166,6 +166,10 @@ impl ApplicationHandler<UserEvent> for App {
                 };
                 let _ = reply.try_send(answer);
             }
+            UserEvent::Pilot(ask, reply, asked) => {
+                let late = instance::too_late(asked, Instant::now());
+                let _ = reply.try_send(if late { Err(instance::BUSY.into()) } else { self.pilot_request(&ask) });
+            }
             UserEvent::PreviewPage(id, render, page) => self.preview_page(id, render, page),
             UserEvent::Voice(id, event) => self.voice_event(id, event),
             UserEvent::Fn(key, at) => self.fn_key(key, at),
@@ -257,8 +261,9 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(at) = self.web_time(now) {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
-        // Fn is held, and may be to talk; or the last words are to come.
-        for at in [self.fn_due(now), self.voice_due(now)].into_iter().flatten() {
+        // Fn is held, and may be to talk; or the last words are to come. Or an
+        // agent's pointer moves.
+        for at in [self.fn_due(now), self.voice_due(now), self.pilot_due(now)].into_iter().flatten() {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
         // Whatever moved the keys outside a window's own events (a pane

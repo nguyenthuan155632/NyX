@@ -141,6 +141,8 @@ enum UserEvent {
     /// `nyx web` was run in one of this app's panes: send the reply back.
     /// `.2`: when it was asked (see `instance::too_late`).
     Web(instance::Web, mpsc::SyncSender<instance::Answer>, Instant),
+    /// `nyx pilot` was run in one of this app's panes: the same.
+    Pilot(instance::pilot::Ask, mpsc::SyncSender<instance::Answer>, Instant),
     /// The page for pane `.0`'s preview, made for its render `.1`.
     PreviewPage(u64, u64, String),
     /// What the sidebar's menu asked of AppKit in this window is done.
@@ -675,6 +677,7 @@ fn main() {
         Ok(cli::Cli::Tabs) => std::process::exit(cli::tabs(None)),
         Ok(cli::Cli::SelectTab(select)) => std::process::exit(cli::tabs(Some(select))),
         Ok(cli::Cli::Web { words, timeout }) => std::process::exit(cli::web(words, timeout, |name| std::env::var_os(name))),
+        Ok(cli::Cli::Pilot(order)) => std::process::exit(cli::pilot::run(&order, |name| std::env::var_os(name))),
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
             Ok(env) => setup::run(&args, &env, &mut std::io::stdout()),
             Err(err) => {
@@ -815,7 +818,7 @@ fn main() {
         let server = listener.and_then(|listener| {
             listener
                 .serve(move |request| {
-                    // `tabs`, `tab` and `web` are answered by the event loop, on a
+                    // `tabs`, `tab`, `web` and `pilot` are answered by the event loop, on a
                     // channel that goes with the request; the others are
                     // only handed over.
                     let (event, answer) = match request {
@@ -837,8 +840,13 @@ fn main() {
                         instance::Request::Web(web) if web.pid != pid => return Ok(String::new()),
                         instance::Request::Web(web) => {
                             let (reply, answer) = mpsc::sync_channel(1);
-                            let asked = web.asked(Instant::now(), instance::uptime());
+                            let asked = web.timing.asked(Instant::now(), instance::uptime());
                             (UserEvent::Web(web, reply, asked), Some(answer))
+                        }
+                        instance::Request::Pilot(ask) => {
+                            let (reply, answer) = mpsc::sync_channel(1);
+                            let asked = ask.sent_to(pid)?;
+                            (UserEvent::Pilot(ask, reply, asked), Some(answer))
                         }
                     };
                     proxy

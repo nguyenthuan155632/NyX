@@ -196,6 +196,11 @@ pub fn process_started(pid: libc::pid_t) -> Option<(u64, u64)> {
     bsd_info(pid).map(|info| (info.pbi_start_tvsec, info.pbi_start_tvusec))
 }
 
+/// The process that `pid` is a child of; 1 (launchd) once that has ended.
+pub fn process_parent(pid: libc::pid_t) -> Option<libc::pid_t> {
+    bsd_info(pid).map(|info| info.pbi_ppid as libc::pid_t)
+}
+
 fn bsd_info(pid: libc::pid_t) -> Option<libc::proc_bsdinfo> {
     let mut info = MaybeUninit::<libc::proc_bsdinfo>::zeroed();
     let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
@@ -254,6 +259,16 @@ mod tests {
         let _ = child.wait();
         assert!(later.is_some_and(|later| later > started), "{later:?} {started:?}");
         assert_eq!(process_started(-1), None);
+    }
+
+    #[test]
+    fn a_child_has_its_parent() {
+        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let parent = process_parent(child.id() as libc::pid_t);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(parent, Some(std::process::id() as libc::pid_t));
+        assert_eq!(process_parent(-1), None);
     }
 
     #[test]

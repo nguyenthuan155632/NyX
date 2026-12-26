@@ -1,8 +1,8 @@
 //! The command line: `nyx [DIR]` opens a window in DIR (in the running app
 //! when there is one), `nyx setup` installs the status bar integrations,
 //! `nyx tabs` and `nyx tab` list and select the running app's tabs, `nyx
-//! web` drives the web page beside this terminal, `nyx edit` runs the
-//! editor in this terminal.
+//! web` drives the web page beside this terminal, `nyx pilot` points at what
+//! an agent was asked about, `nyx edit` runs the editor in this terminal.
 //! Decided at the top of `main`, before any window or GPU work; started with
 //! no arguments from Finder or the Dock, NyX runs as it always has.
 
@@ -17,6 +17,8 @@ use crate::setup;
 use crate::webbatch;
 use crate::webflow;
 use crate::webflowrun;
+
+pub mod pilot;
 
 /// Internal: run as the app and open this request once the session is
 /// restored. Passed by the CLI when it starts the app.
@@ -34,6 +36,7 @@ Usage:
   nyx tabs
   nyx tab WINDOW INDEX | --id ID
   nyx web COMMAND [ARGS...] [--timeout SECONDS]
+  nyx pilot point REFERENCE LABEL | clear REFERENCE
   nyx --help | --version
 
 Opening:
@@ -60,6 +63,8 @@ Commands:
            window to the front
   web      open, read and act on a web page beside this terminal, from a
            program running in it (nyx web help)
+  pilot    show the person which of the things they shared with NyX Pilot
+           an agent talks about, from that agent (nyx pilot help)
 
 Options:
   --window     open a new window (the default)
@@ -236,6 +241,8 @@ pub enum Cli {
     /// Drive the web page beside this terminal: the words after `nyx web`,
     /// and how long to wait for the reply when `--timeout` says so.
     Web { words: Vec<String>, timeout: Option<Duration> },
+    /// Point at a target that Pilot gave an agent.
+    Pilot(instance::pilot::Order),
     Help(&'static str),
     Version,
 }
@@ -316,6 +323,9 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     }
     if first.as_os_str() == "web" {
         return parse_web(&args[1..]);
+    }
+    if first.as_os_str() == "pilot" {
+        return pilot::parse(&args[1..]);
     }
     if args.iter().map(|a| a.as_os_str()).eq(WEB_PANE.iter().map(std::ffi::OsStr::new)) {
         return Ok(Cli::WebPane);

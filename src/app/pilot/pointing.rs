@@ -1,0 +1,161 @@
+//! The agent points back: what `nyx pilot` asks of a request that is with an
+//! agent, and what the window shows of it. The rules are in
+//! `crate::pilot::reply`; this knows the panes, and which process runs where.
+//! Nothing here writes to a pane, gives it the focus or moves its text.
+
+use super::*;
+use crate::pilot::destination::{is_in, is_over};
+use crate::pilot::{Agent, reply::TooOften};
+use instance::pilot::{Ask, Does, UNKNOWN};
+
+/// The answer to an agent that does nothing but point.
+const TOO_OFTEN: &str = "too many labels in a row: nobody can read them; try again in a second";
+
+impl App {
+    /// Does what `nyx pilot` asks. The answer is that it is done, or why not,
+    /// and tells nothing else.
+    pub(in crate::app) fn pilot_request(&mut self, ask: &Ask) -> instance::Answer {
+        let pilots = self.windows.iter_mut().filter_map(|(&wid, win)| Some((wid, win.pilot.as_mut()?)));
+        let (answer, shows) = answer_in(pilots, &self.panes, ask, Instant::now(), less_motion());
+        if let Some(wid) = shows {
+            self.redraw(wid);
+        }
+        answer.map(|()| String::new()).map_err(String::from)
+    }
+
+    /// The pointer moves, and an agent that may have ended is looked for. When
+    /// to come back: `None` while no pointer moves and no agent prints.
+    pub(in crate::app) fn pilot_due(&mut self, now: Instant) -> Option<Instant> {
+        let mut next: Option<Instant> = None;
+        for win in self.windows.values_mut() {
+            let Some(pilot) = win.pilot.as_mut() else {
+                continue;
+            };
+            let (draw, at) = due_in(pilot, &self.panes, now);
+            if draw {
+                win.window.request_redraw();
+            }
+            next = next.into_iter().chain(at).min();
+        }
+        next
+    }
+
+    /// Pane `id` printed something: it may be a shell whose agent has ended.
+    pub(in crate::app) fn owner_spoke(&mut self, id: u64) {
+        for pilot in self.windows.values_mut().filter_map(|w| w.pilot.as_mut()) {
+            if pilot.given().is_some_and(|to| to.agent.pane == id)
+                && let Some(reply) = pilot.reply_mut()
+            {
+                reply.spoke(Instant::now());
+            }
+        }
+    }
+
+    /// The panes `ids` closed, or their programs ended.
+    pub(in crate::app) fn see_owners(&mut self, ids: &[u64]) {
+        for win in self.windows.values_mut() {
+            if let Some(pilot) = win.pilot.as_mut().filter(|p| p.given().is_some_and(|to| ids.contains(&to.agent.pane)))
+                && left_in(pilot, &self.panes)
+            {
+                win.window.request_redraw();
+            }
+        }
+    }
+
+    /// Before the marks of `wid` are drawn: what is gone from its pane is
+    /// pointed at no more.
+    pub(in crate::app) fn see_marks(&mut self, wid: WindowId) {
+        if let Some(pilot) = self.windows.get_mut(&wid).and_then(|w| w.pilot.as_mut()) {
+            lose_in(pilot, &self.panes, Instant::now());
+        }
+    }
+
+    /// The draft of `wid` is with an agent now. What that was asked before,
+    /// from another window, is over.
+    pub(super) fn replace_requests(&mut self, wid: WindowId) {
+        let pilots = self.windows.iter().filter_map(|(&id, win)| Some((id, win.pilot.as_ref()?)));
+        for old in replaced(pilots, wid) {
+            self.close_pilot(old);
+        }
+    }
+}
+
+/// Does what `ask` says to the one of `pilots` that its reference is of. What
+/// to answer, and which of them looks different now.
+///
+/// Nothing in the question is taken for granted but the reference: the pane it
+/// names has to be the one that was given it, and the process that sent it has
+/// to run there.
+pub(in crate::app) fn answer_in<'a, K>(
+    mut pilots: impl Iterator<Item = (K, &'a mut Pilot)>,
+    panes: &HashMap<u64, Pane>,
+    ask: &Ask,
+    now: Instant,
+    still: bool,
+) -> (Result<(), &'static str>, Option<K>) {
+    let known = pilots.find_map(|(key, pilot)| {
+        let slot = pilot.reply()?.slot(&ask.order.reference, now)?;
+        Some((key, pilot, slot))
+    });
+    let Some((key, pilot, slot)) = known else {
+        return (Err(UNKNOWN), None);
+    };
+    let owner = pilot.given().map(|to| to.agent.pane);
+    let from = owner.and_then(|id| panes.get(&id)).zip(ask.from).is_some_and(|(pane, pid)| is_in(&pane.pty, pid));
+    if owner != Some(ask.pane) || !from {
+        return (Err(UNKNOWN), None);
+    }
+    if left_in(pilot, panes) || lose_in(pilot, panes, now).contains(&Some(slot)) {
+        return (Err(UNKNOWN), Some(key));
+    }
+    let Some(reply) = pilot.reply_mut() else {
+        return (Err(UNKNOWN), None);
+    };
+    let news = match &ask.order.does {
+        Does::Point(words) => match reply.point(slot, words.clone(), now, still) {
+            Ok(news) => news,
+            Err(TooOften) => return (Err(TOO_OFTEN), None),
+        },
+        Does::Clear => reply.clear(slot),
+    };
+    (Ok(()), news.then_some(key))
+}
+
+/// Whether the agent of `pane` is over, in what was `panes` a moment ago.
+fn is_gone(panes: &HashMap<u64, Pane>, agent: Agent) -> bool {
+    panes.get(&agent.pane).is_none_or(|pane| pane.ended || is_over(&pane.pty, agent.job))
+}
+
+/// Ends what the agent of `pilot` may do if that is over. Whether it is news.
+pub(in crate::app) fn left_in(pilot: &mut Pilot, panes: &HashMap<u64, Pane>) -> bool {
+    let over = pilot.given().is_some_and(|to| is_gone(panes, to.agent));
+    over && pilot.reply_mut().is_some_and(|reply| reply.leave())
+}
+
+/// Ends the references of `pilot` whose text is gone: which those are.
+pub(in crate::app) fn lose_in(pilot: &mut Pilot, panes: &HashMap<u64, Pane>, now: Instant) -> [Option<Slot>; 2] {
+    let gone = Slot::ALL.map(|slot| {
+        let target = pilot.target(slot).filter(|_| pilot.reply().is_some_and(|reply| reply.has(slot)))?;
+        (stands_in(panes.get(&target.pane()), target, now) == Stand::Gone).then_some(slot)
+    });
+    if let Some(reply) = pilot.reply_mut() {
+        gone.into_iter().flatten().for_each(|slot| reply.lose(slot));
+    }
+    gone
+}
+
+/// What is due at `now` for `pilot`: whether to draw, and when to come back.
+pub(in crate::app) fn due_in(pilot: &mut Pilot, panes: &HashMap<u64, Pane>, now: Instant) -> (bool, Option<Instant>) {
+    let looks = pilot.reply_mut().is_some_and(|reply| reply.looks(now));
+    let left = looks && left_in(pilot, panes);
+    let (draw, at) = pilot.reply_mut().map_or((false, None), |reply| reply.due(now));
+    (draw || left, at)
+}
+
+/// Those of `pilots` that are with the agent that the one of `new` is with
+/// now: an agent has one request at a time.
+pub(in crate::app) fn replaced<'a, K: PartialEq + Copy>(pilots: impl Iterator<Item = (K, &'a Pilot)>, new: K) -> Vec<K> {
+    let given: Vec<(K, u64)> = pilots.filter_map(|(key, pilot)| Some((key, pilot.given()?.agent.pane))).collect();
+    let pane = given.iter().find(|(key, _)| *key == new).map(|(_, pane)| *pane);
+    given.into_iter().filter(|(key, at)| *key != new && Some(*at) == pane).map(|(key, _)| key).collect()
+}

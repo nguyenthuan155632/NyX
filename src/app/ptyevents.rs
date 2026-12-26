@@ -91,6 +91,7 @@ impl App {
             }
             self.tab_title_changed(id);
         }
+        self.owner_spoke(id);
         let mut hover = false;
         if let Some(win) = self.windows.get(&wid)
             && win.rects.iter().any(|(p, _)| *p == id)

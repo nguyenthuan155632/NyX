@@ -1,8 +1,10 @@
 //! Pointing at the text of a terminal.
 
+use std::time::Instant;
+
 use nyx_vt::{Flags, MarkId, MarkPlace, Point, SelectionRange, Terminal};
 
-use super::target::{Excerpt, Source, Target, label};
+use super::target::{Excerpt, Source, Stand, Target, label};
 
 /// Most rows taken of a selection or a line, around the pointer.
 const MAX_ROWS: i32 = 40;
@@ -142,6 +144,17 @@ pub fn look(term: &Terminal, anchor: &Anchor) -> Look {
             spans => Look::Shown(spans),
         },
         None => Look::Gone,
+    }
+}
+
+/// Whether the text of `anchor` is still there. A program in the middle of a
+/// synchronized update may have taken it away only to write it again: the
+/// pane shows its last frame until then.
+pub fn stands(term: &Terminal, anchor: &Anchor, now: Instant) -> Stand {
+    match look(term, anchor) {
+        _ if term.sync_deadline().is_some_and(|at| at > now) => Stand::Changing,
+        Look::Gone => Stand::Gone,
+        Look::Shown(_) | Look::Away => Stand::Here,
     }
 }
 

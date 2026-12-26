@@ -11,20 +11,20 @@ use crate::pilot::payload::compose;
 use crate::pilot::{AgentKind, Slot};
 
 /// Shells with an agent each, or not, as `App::panes` has them.
-struct Desk {
-    dir: PathBuf,
-    panes: HashMap<u64, Pane>,
-    ids: Vec<u64>,
-    now: Instant,
+pub(in crate::app) struct Desk {
+    pub(in crate::app) dir: PathBuf,
+    pub(in crate::app) panes: HashMap<u64, Pane>,
+    pub(in crate::app) ids: Vec<u64>,
+    pub(in crate::app) now: Instant,
     _events: mpsc::Receiver<UserEvent>,
 }
 
-const LATER: Duration = Duration::from_secs(2);
+pub(in crate::app) const LATER: Duration = Duration::from_secs(2);
 const SOON: Duration = Duration::from_millis(60);
-const MARKED: &str = "\\033[?2004h";
+pub(in crate::app) const MARKED: &str = "\\033[?2004h";
 
 impl Desk {
-    fn new(name: &str, shells: usize) -> Self {
+    pub(in crate::app) fn new(name: &str, shells: usize) -> Self {
         let dir = std::env::temp_dir().join(format!("nyx-pilot-desk-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for (bin, program) in [("bin", "/bin/cat"), ("deaf", "/bin/sleep")] {
@@ -51,17 +51,17 @@ impl Desk {
         desk
     }
 
-    fn pane(&self, n: usize) -> &Pane {
+    pub(in crate::app) fn pane(&self, n: usize) -> &Pane {
         &self.panes[&self.ids[n]]
     }
 
-    fn run(&self, n: usize, line: &str) {
+    pub(in crate::app) fn run(&self, n: usize, line: &str) {
         self.pane(n).write(format!("{line}\r").into_bytes());
     }
 
     /// Starts `program` in shell `n`; what it is sent goes to `file`. It
     /// prints `says` first.
-    fn start(&self, n: usize, program: &str, file: &str, says: &str) {
+    pub(in crate::app) fn start(&self, n: usize, program: &str, file: &str, says: &str) {
         std::fs::write(self.dir.join("says"), says.replace("\\033", "\u{1b}")).unwrap();
         self.run(n, &format!("stty raw -echo; cat says; bin/{program} > {file}"));
         wait(|| self.dir.join(file).exists() && !self.pane(n).pty.shell_in_foreground());
@@ -71,7 +71,7 @@ impl Desk {
     }
 
     /// Ends the agent in shell `n`, which is at its prompt then.
-    fn end(&self, n: usize) {
+    pub(in crate::app) fn end(&self, n: usize) {
         let job = agent_in(self.pane(n)).expect("an agent").job;
         assert!(std::process::Command::new("/bin/kill").arg(job.pid().to_string()).status().unwrap().success());
         wait(|| self.pane(n).pty.shell_in_foreground());
@@ -96,7 +96,7 @@ impl Desk {
     }
 
     /// A draft that asks `ask`, with the agents that run now.
-    fn draft(&self, ask: &str) -> Pilot {
+    pub(in crate::app) fn draft(&self, ask: &str) -> Pilot {
         let mut pilot = Pilot::new();
         pilot.edit(Edit::Insert(ask.into()));
         pilot.agents_are(self.agents(), self.now);
@@ -104,7 +104,7 @@ impl Desk {
     }
 
     /// Return, so long after the last one.
-    fn enter(&mut self, pilot: &mut Pilot, after: Duration) -> Next {
+    pub(in crate::app) fn enter(&mut self, pilot: &mut Pilot, after: Duration) -> Next {
         self.now += after;
         pilot.agents_are(self.agents(), self.now);
         next_in(pilot, &self.panes, self.now, true)
@@ -123,6 +123,13 @@ fn ran(pid: i32, program: &str) -> bool {
 
 fn pasted(text: &str) -> String {
     format!("\u{1b}[200~{text}\u{1b}[201~")
+}
+
+/// The last line of `text`, which says how to point back at its target.
+fn points_back(text: &str) -> &str {
+    let last = text.lines().last().unwrap();
+    assert!(last.starts_with("To highlight A while explaining, run nyx pilot point p_") && last.ends_with(" \"short label\""), "{last:?}");
+    last
 }
 
 #[test]
@@ -165,9 +172,11 @@ fn output_of_many_lines_comes_as_one_paste_without_a_return() {
         assert_eq!(pilot.pick(desk.ids[0], &mut guard.term, at(1, 3)), Picked::At(Slot::A));
     }
     // It is the agent's own text: no question which one is meant.
-    assert_eq!((desk.enter(&mut pilot, LATER), desk.enter(&mut pilot, LATER)), (Next::Review, Next::Given));
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Review);
+    let shown = pilot.reviewed().unwrap().text().text().to_string();
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Given);
     let text = "Why?\n\nTarget A · terminal · FAILED test_login\n> FAILED test_login\n>   left: 1\n>\n>   right: 2";
-    assert_eq!(desk.told(0, "a"), pasted(text));
+    assert_eq!(desk.told(0, "a"), pasted(&format!("{text}\n{}", points_back(&shown))));
     assert_eq!(desk.told(1, "b"), "");
 }
 
@@ -190,7 +199,8 @@ fn a_smuggled_end_of_the_paste_and_return_arrive_as_text() {
     assert_eq!(told.matches('\u{1b}').count(), 2, "{told:?}");
     let inside = told.strip_prefix("\u{1b}[200~").and_then(|t| t.strip_suffix("\u{1b}[201~")).unwrap();
     assert!(!inside.contains(|c: char| c.is_control() && c != '\n'), "{inside:?}");
-    assert!(inside.ends_with("\n> x\n> rm -rf /\n>\n> y"), "{inside:?}");
+    let last = format!("\n{}", points_back(inside));
+    assert!(inside.strip_suffix(&last).is_some_and(|t| t.ends_with("\n> x\n> rm -rf /\n>\n> y")), "{inside:?}");
 }
 
 #[test]

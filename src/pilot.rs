@@ -9,6 +9,7 @@
 pub mod destination;
 mod keys;
 pub mod payload;
+pub mod reply;
 mod routing;
 mod steps;
 mod target;
@@ -25,7 +26,7 @@ pub use keys::{Edit, KeyUse, Keys, Lends, key_use, lends};
 pub use payload::Payload;
 pub use routing::{Press, motion, press};
 pub use steps::{Next, TextUse};
-pub use target::{Slot, Source, Target};
+pub use target::{Slot, Source, Stand, Target};
 
 use crate::tabs::Rename;
 

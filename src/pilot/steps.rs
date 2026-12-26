@@ -5,7 +5,8 @@
 use std::time::{Duration, Instant};
 
 use super::destination::{self, Agent, Dest, Refused, To};
-use super::payload::{Payload, compose};
+use super::payload::{Payload, compose, compose_with};
+use super::reply::{Ref, Reply};
 use super::{Edit, Pilot, Slot};
 use crate::gitpanel::textarea::{self, TextArea};
 use crate::gitpanel::{Key, Mods};
@@ -23,12 +24,21 @@ pub(super) enum Step {
     Review(Review),
     /// It is in an agent's prompt. The targets stay, with their marks, for as
     /// long as the person leaves them there.
-    Given(Dest, Instant),
+    Given(Given),
+}
+
+/// A request that is with an agent, and what comes back of it.
+pub(super) struct Given {
+    to: Dest,
+    at: Instant,
+    reply: Reply,
 }
 
 /// All that is shared, as it is shown before it goes.
 pub struct Review {
     text: Payload,
+    /// The references in it. They count for nothing until it is inserted.
+    refs: [Option<Ref>; 2],
     to: Dest,
     since: Instant,
     refused: Option<Refused>,
@@ -122,7 +132,7 @@ impl Pilot {
 
 /// From the draft to the agent.
 impl Pilot {
-    /// All of the draft as it would be shared.
+    /// All of the draft as it is copied: without a reference.
     pub fn payload(&self) -> Payload {
         compose(&self.draft.text, self.targets())
     }
@@ -149,8 +159,8 @@ impl Pilot {
                     review.refused = Some(why);
                     return Next::Refused(why);
                 }
-                let to = review.to.clone();
-                self.step = Step::Given(to, now);
+                let reply = Reply::new(std::mem::take(&mut review.refs), now);
+                self.step = Step::Given(Given { to: review.to.clone(), at: now, reply });
                 self.draft = Rename::new("", true).holding(super::MAX_DRAFT);
                 Next::Given
             }
@@ -158,8 +168,7 @@ impl Pilot {
     }
 
     fn review(&mut self, now: Instant) -> Next {
-        let text = self.payload();
-        if text.is_empty() || self.third.is_some() {
+        if self.payload().is_empty() || self.third.is_some() {
             return Next::Nothing;
         }
         let to = match self.to() {
@@ -170,7 +179,10 @@ impl Pilot {
         };
         // From here on it is meant for this one, whoever comes or goes.
         self.chosen = Some(to.clone());
-        self.step = Step::Review(Review { text, to, since: now, refused: None, top: 0, px: 0.0 });
+        // New ones each time it is shown: what was shown before is not sent.
+        let refs = Slot::ALL.map(|slot| self.target(slot).map(|_| Ref::fresh()));
+        let text = compose_with(&self.draft.text, self.targets(), &refs);
+        self.step = Step::Review(Review { text, refs, to, since: now, refused: None, top: 0, px: 0.0 });
         Next::Review
     }
 
@@ -202,7 +214,22 @@ impl Pilot {
     /// The agent that has the draft in its prompt.
     pub fn given(&self) -> Option<&Dest> {
         match &self.step {
-            Step::Given(dest, _) => Some(dest),
+            Step::Given(given) => Some(&given.to),
+            _ => None,
+        }
+    }
+
+    /// What came back from that agent.
+    pub fn reply(&self) -> Option<&Reply> {
+        match &self.step {
+            Step::Given(given) => Some(&given.reply),
+            _ => None,
+        }
+    }
+
+    pub fn reply_mut(&mut self) -> Option<&mut Reply> {
+        match &mut self.step {
+            Step::Given(given) => Some(&mut given.reply),
             _ => None,
         }
     }
@@ -210,7 +237,7 @@ impl Pilot {
     /// Whether a Return pressed now is one too many for inserting the draft:
     /// the pane that has the keys again is not to get it.
     pub fn bounced(&self, now: Instant) -> bool {
-        matches!(self.step, Step::Given(_, at) if now.duration_since(at) < UNREAD)
+        matches!(&self.step, Step::Given(given) if now.duration_since(given.at) < UNREAD)
     }
 
     /// Whether a click picks what is under the pointer.

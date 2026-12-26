@@ -7,6 +7,7 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::reply::Ref;
 use super::target::{Excerpt, Slot, Target};
 
 /// Most of an instruction, in characters.
@@ -37,17 +38,25 @@ impl std::fmt::Debug for Payload {
     }
 }
 
-/// `ask`, and what it is about.
+/// `ask`, and what it is about, for whoever it is copied to. It gives no
+/// access to NyX.
 pub fn compose<'a>(ask: &str, targets: impl Iterator<Item = (Slot, &'a Target)>) -> Payload {
+    compose_with(ask, targets, &[None, None])
+}
+
+/// The same for an agent, which can point back at each target with the
+/// reference `refs` has for its slot.
+pub fn compose_with<'a>(ask: &str, targets: impl Iterator<Item = (Slot, &'a Target)>, refs: &[Option<Ref>; 2]) -> Payload {
     let ask = clean(ask);
     let (ask, cut) = bounded(ask.trim(), ASK, usize::MAX);
     let ask = [Some(ask.to_string()), cut].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
-    let parts: Vec<String> = Some(ask).filter(|a| !a.is_empty()).into_iter().chain(targets.map(|(slot, target)| part(slot, target))).collect();
+    let parts: Vec<String> = Some(ask).filter(|a| !a.is_empty()).into_iter().chain(targets.map(|(slot, target)| part(slot, target, refs[slot.index()].as_ref()))).collect();
     Payload(parts.join("\n\n"))
 }
 
-/// A target: what it is, its text, and what is to be said of that.
-fn part(slot: Slot, target: &Target) -> String {
+/// A target: what it is, its text, what is to be said of that, and how to
+/// point back at it.
+fn part(slot: Slot, target: &Target, back: Option<&Ref>) -> String {
     let label = crate::status::clean(&target.label);
     let head = format!("Target {} · {}", slot.letter(), target.source.kind());
     let mut lines = vec![if label.is_empty() { head } else { format!("{head} · {label}") }];
@@ -55,8 +64,7 @@ fn part(slot: Slot, target: &Target) -> String {
     lines.extend(text.lines().map(|line| format!("> {line}").trim_end().to_string()));
     // Without the mark of a quote: this is NyX's own word.
     lines.extend(note);
-    // How an agent points back at the target is to be its last line, here,
-    // and only in what is inserted: what is copied gives no access to NyX.
+    lines.extend(back.map(|back| format!("To highlight {} while explaining, run nyx pilot point {} \"short label\"", slot.letter(), back.as_str())));
     lines.join("\n")
 }
 

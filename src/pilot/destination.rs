@@ -128,6 +128,23 @@ pub fn job_in(pty: &Pty) -> Option<Job> {
     })
 }
 
+/// Whether `job` is over: it ended, or the shell has the terminal of `pty`
+/// again. What it starts there itself, such as an editor, does not end it.
+pub fn is_over(pty: &Pty, job: Job) -> bool {
+    let runs = || !nyx_pty::is_zombie(job.pid) && nyx_pty::process_started(job.pid) == Some(job.started);
+    pty.live_shell_pid().is_none() || job_in(pty) != Some(job) && (pty.shell_in_foreground() || !runs())
+}
+
+/// Whether process `pid` was started in the terminal of `pty`, by its shell or
+/// by what that runs.
+pub fn is_in(pty: &Pty, pid: i32) -> bool {
+    let Some(shell) = pty.live_shell_pid().and_then(|p| i32::try_from(p).ok()) else {
+        return false;
+    };
+    // Deeper than any command is nested; and 1 is the parent of all.
+    std::iter::successors(Some(pid), |&p| nyx_pty::process_parent(p).filter(|&p| p > 1)).take(64).any(|p| p == shell)
+}
+
 /// Programs that an agent opens for a person to write or read in, in its own
 /// process group: they have the keys then.
 const EDITORS: [&str; 12] = ["vi", "vim", "nvim", "view", "emacs", "nano", "pico", "hx", "helix", "micro", "less", "more"];

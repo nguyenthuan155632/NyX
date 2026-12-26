@@ -1,11 +1,13 @@
 //! Pilot in a window: opening and closing it, the keys and presses it gets,
 //! and where what it points at is now. The rules are in `crate::pilot`, and
-//! `ui::pilotbar` draws it. How a draft gets to an agent is in `delivery`.
+//! `ui::pilotbar` draws it. How a draft gets to an agent is in `delivery`,
+//! and how that agent points back in `pointing`.
 
 pub(super) mod delivery;
+pub(super) mod pointing;
 
 use super::*;
-use crate::pilot::{Edit, KeyUse, Keys, Lends, Picked, Pilot, Slot, Source, Target, key_use, lends, terminal};
+use crate::pilot::{Edit, KeyUse, Keys, Lends, Picked, Pilot, Slot, Source, Stand, Target, key_use, lends, terminal};
 use ui::pilotbar::{Chip, Outline, PilotView, Share};
 
 /// ⇧⌘P, and what it gives the keys to.
@@ -342,6 +344,8 @@ impl App {
     /// now.
     pub(super) fn pilot_view(&self, win: &Win) -> Option<PilotView> {
         let pilot = win.pilot.as_ref()?;
+        let before = win.chrome.as_ref().and_then(|(key, _)| key.pilot.as_ref());
+        let now = Instant::now();
         let mut view = PilotView {
             draft: pilot.draft().view(),
             keys: win.taker(false) == held::Taker::Pilot && pilot.changing().is_none(),
@@ -354,11 +358,7 @@ impl App {
             full: pilot.targets().next().is_some() || !pilot.draft().view().text.trim().is_empty(),
             ..PilotView::default()
         };
-        for (slot, target) in pilot.targets() {
-            let (gone, outline) = self.outline_of(win, target, slot);
-            view.outlines.extend(outline);
-            view.chips[slot.index()] = Some(Chip { label: target.label.clone(), lines: target.excerpt.lines(), around: target.around(), gone });
-        }
+        place_targets(&mut view, pilot, &self.panes, &win.rects, win.metrics, before, now);
         Some(view)
     }
 
@@ -435,6 +435,34 @@ pub(super) fn over_in(pilot: &Pilot, pane: &Pane, area: Rect, metrics: CellMetri
         return None;
     }
     outline(pane, area, metrics, &terminal::shown(&guard.term, &found), None)
+}
+
+/// Puts the targets of `pilot` in `view` where they are now: their chips, and
+/// the outlines of those that show in one of `rects`. `before` is what was
+/// shown last.
+pub(super) fn place_targets(view: &mut PilotView, pilot: &Pilot, panes: &HashMap<u64, Pane>, rects: &[(u64, Rect)], metrics: CellMetrics, before: Option<&PilotView>, now: Instant) {
+    for (slot, target) in pilot.targets() {
+        let pane = panes.get(&target.pane());
+        let area = rects.iter().find(|(id, _)| *id == target.pane()).map(|(_, r)| *r);
+        let last = before.filter(|_| stands_in(pane, target, now) == Stand::Changing).and_then(|v| {
+            // Its pane keeps its last frame, and what is drawn on it stays too.
+            let chip = v.chips[slot.index()].as_ref().filter(|c| c.label == target.label)?;
+            Some((chip.gone, v.outlines.iter().find(|o| o.slot == Some(slot) && Some(o.pane) == area).cloned()))
+        });
+        let (gone, outline) = last.unwrap_or_else(|| look_in(pane, target, slot, area, metrics));
+        view.outlines.extend(outline);
+        view.chips[slot.index()] = Some(Chip { label: target.label.clone(), lines: target.excerpt.lines(), around: target.around(), gone });
+    }
+}
+
+/// What has become of `target` in `pane`. Each kind of source has its own way
+/// to tell, as it has to say where it is (`look_in`).
+pub(super) fn stands_in(pane: Option<&Pane>, target: &Target, now: Instant) -> Stand {
+    let Some(pane) = pane else {
+        return Stand::Gone;
+    };
+    let Source::Terminal(anchor) = &target.source;
+    terminal::stands(&pane.term.lock().term, anchor, now)
 }
 
 /// Whether `target` is gone from `pane`, and its outline while it is in

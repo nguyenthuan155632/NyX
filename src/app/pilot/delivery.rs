@@ -94,6 +94,7 @@ impl App {
         match next_in(pilot, &self.panes, now, shown) {
             Next::Choose => self.open_popup(wid, Hit::PilotButton(Button::To)),
             Next::Given => {
+                self.replace_requests(wid);
                 // The keys and the mouse are the panes' again.
                 self.pilot_icon(wid);
                 self.update_link_hover(wid);
@@ -285,4 +286,4 @@ pub(in crate::app) fn deliver(pane: Option<&Pane>, to: Agent, text: &Payload) ->
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -486,6 +486,7 @@ impl App {
     pub(super) fn update_chrome(&mut self, wid: WindowId) {
         self.refresh_popup(wid);
         self.see_agents(wid);
+        self.see_marks(wid);
         let tip = self.windows.get(&wid).is_some_and(|w| w.tips.shown().is_some() || w.shares());
         let views = if tip { self.native_views(wid) } else { Vec::new() };
         let Some(win) = self.windows.get(&wid) else {
