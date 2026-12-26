@@ -97,7 +97,7 @@ pub const TABLE: &[Command] = &[
     command(Action::ToggleSidebar, "Show sidebar", "⌘B", Group::View),
     command(Action::FocusSidebar, "Keys to the sidebar", "⇧⌘E", Group::View),
     command(Action::TogglePreview, "Show preview", "⇧⌘V", Group::View),
-    command(Action::TogglePilot, "Point and ask with Pilot", "⇧⌘P", Group::View),
+    chip("Pilot", command(Action::TogglePilot, "Point and ask with Pilot", "⇧⌘P", Group::View)),
     command(Action::ToggleVoice, "Turn voice typing on", "⇧⌘M", Group::View),
     command(Action::ClearScrollback, "Clear scrollback", "⇧⌘K", Group::View),
     command(Action::FontBigger, "Larger terminal text", "⌘=", Group::View),
@@ -249,6 +249,7 @@ fn tip_of(hit: Hit) -> Option<Tip> {
         Hit::HistoryButton => Does(Action::ToggleHistory),
         Hit::GitButton => Does(Action::ToggleGit),
         Hit::WebButton => Does(Action::ToggleWebPanes),
+        Hit::PilotToggle => Does(Action::TogglePilot),
         Hit::NewTab => Does(Action::NewTab),
         Hit::NewWebTab => Does(Action::WebPage),
         Hit::TabClose(_) => Says("Close tab"),
@@ -386,6 +387,7 @@ mod tests {
             watermark: true,
             fullscreen: true,
             voice: true,
+            pilot: true,
             ..Now::default()
         };
         let off = Now::default();
@@ -403,6 +405,7 @@ mod tests {
             (Action::TogglePreview, "Show preview", "Show source"),
             (Action::ToggleFullscreen, "Enter full screen", "Leave full screen"),
             (Action::ToggleVoice, "Turn voice typing on", "Turn voice typing off"),
+            (Action::TogglePilot, "Point and ask with Pilot", "Close Pilot"),
             (Action::NewTab, "New tab", "New tab"),
         ] {
             assert_eq!((name(&off, action).as_str(), name(&on, action).as_str()), (is_off, is_on));
@@ -436,6 +439,13 @@ mod tests {
         assert!(!on(PageNow { driven: true, ..PageNow::default() }).acts(Action::Inspect));
         assert!(!on(PageNow { private: true, ..PageNow::default() }).acts(Action::PageSource));
         assert!(Now { hand_back: true, ..Now::default() }.acts(Action::HandBack));
+    }
+
+    #[test]
+    fn the_button_of_pilot_says_what_it_does_and_its_keys() {
+        let off = Now::default();
+        assert_eq!(tip(Hit::PilotToggle, &off), Some(("Point and ask with Pilot".into(), "⇧⌘P")));
+        assert_eq!(tip(Hit::PilotToggle, &Now { pilot: true, ..off }), Some(("Close Pilot".into(), "⇧⌘P")));
     }
 
     #[test]

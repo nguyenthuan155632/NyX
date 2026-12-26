@@ -343,6 +343,8 @@ pub enum Hit {
     GitButton,
     /// The "Web ⇧⌘L" chip: shows or hides the web pages of the tab.
     WebButton,
+    /// The "Pilot ⇧⌘P" chip: opens Pilot, or closes it.
+    PilotToggle,
     /// Opens the menu of commands.
     MenuButton,
     /// The language of voice typing, in the status bar: opens its menu.

@@ -231,6 +231,17 @@ fn pilot_has_a_key_of_its_own_everywhere() {
     assert!(!sidebar_ignores(Action::TogglePilot));
 }
 
+/// A press on its button in the title bar only closes it, whatever is under
+/// the pointer.
+#[test]
+fn a_click_on_the_button_of_pilot_is_no_pick() {
+    let mut captured = Capture::default();
+    for open in [true, false] {
+        assert_eq!(press(open, Hit::PilotToggle, Some(1), 0, &mut captured), Press::Nowhere);
+        assert_eq!(captured.pane, None);
+    }
+}
+
 #[test]
 fn pilot_lends_the_keys_to_what_is_clicked_for_them() {
     for (hit, to) in [
@@ -242,6 +253,7 @@ fn pilot_lends_the_keys_to_what_is_clicked_for_them() {
         (Hit::Tab(1), Lends::Nothing),
         (Hit::MenuButton, Lends::Nothing),
         (Hit::TitleBar, Lends::Nothing),
+        (Hit::PilotToggle, Lends::Nothing),
     ] {
         assert_eq!(click_lends(hit), to, "{hit:?}");
     }

@@ -46,9 +46,10 @@ words. The × in the strip puts all of it away.
 
 ## Opening it
 
-⇧⌘P, or **Point and ask with Pilot** in the menu, opens Pilot in the window. The
-strip has the text field, and what you type goes there. The finder, the history,
-a menu and the glass controls close, as the panes are what you point at.
+⇧⌘P, the **Pilot** ⇧⌘P chip in the title bar, or **Point and ask with Pilot** in
+the menu opens Pilot in the window. The strip has the text field, and what you type
+goes there. The finder, the history, a menu and the glass controls close, as the
+panes are what you point at.
 
 While it is open, a click in a pane picks what is under the pointer, which has an
 outline, and does nothing else: the program there, the editor, git and the page
@@ -58,7 +59,13 @@ keys, and ⇧⌘P or a click in the strip's field takes them back.
 
 ⇧⌘P closes Pilot when its field has the keys, and Esc does when there is nothing
 else to go back from. The draft is gone then. Once a draft is with an agent, ⇧⌘P
-begins another one.
+begins another one. The chip is lit while Pilot is open in the window, and a click on
+it then always closes it. In a narrow window it is the first chip to go: the keys and
+the menu are always there.
+
+⇧⌘P is NyX's everywhere, also in a web page, unless that has the whole screen. An
+app in a page that has a use of its own for it, as some editors do for their list of
+commands, does not get it: use that app's menu or its other keys.
 
 ## Pointing
 

@@ -16,9 +16,9 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let cy = bar.h / 2.0;
 
     // Right cluster from the right edge: menu, glass, split, watermark, then
-    // the Files, History, Git and Web chips. Their words show only while all of
-    // them fit beside the tabs, and go first. Then the last three chips go, the
-    // Web chip first, as soon as the tabs would show less beside them. In a
+    // the Files, History, Git, Web and Pilot chips. Their words show only while
+    // all of them fit beside the tabs, and go first. Then the last four chips go,
+    // the Pilot chip first, as soon as the tabs would show less beside them. In a
     // narrow window the ones that would reach the tabs' start are left out, from
     // the Files chip on; so are more of them while the tabs left would not even
     // show the active tab and "+N".
@@ -32,6 +32,7 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
         (Action::ToggleHistory, Hit::HistoryButton, Some(st.history.is_some())),
         (Action::ToggleGit, Hit::GitButton, Some(st.git.is_some())),
         (Action::ToggleWebPanes, Hit::WebButton, st.web),
+        (Action::TogglePilot, Hit::PilotToggle, Some(st.pilot.is_some())),
     ];
     let mut chips = |words: bool| {
         let mut next = Rect::new(mark.x, cy - 13.0 * s, 0.0, 26.0 * s);
@@ -42,7 +43,7 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
         })
     };
     let (worded, plain) = (chips(true), chips(false));
-    let row = |chips: &[Chip; 4]| [menu, glass, split, mark, chips[0].rect, chips[1].rect, chips[2].rect, chips[3].rect];
+    let row = |chips: &[Chip; 5]| [menu, glass, split, mark, chips[0].rect, chips[1].rect, chips[2].rect, chips[3].rect, chips[4].rect];
     let fits = |r: &Rect| r.x >= TABS_X * s;
     let tabs = tabbar::TabBar::new(ui, st);
     let room = |buttons: &[Rect]| buttons.iter().map(|r| r.x).fold(st.width, f32::min) - 14.0 * s - TABS_X * s;
@@ -53,7 +54,7 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let (chips, buttons) = if words { (worded, buttons) } else { (plain, row(&plain)) };
     let mut shown = buttons.iter().take_while(|r| fits(r)).count();
     let mut plan = tabs.plan(ui, room(&buttons[..shown]));
-    // The last three chips never take room from the tabs: they show only in
+    // The last four chips never take room from the tabs: they show only in
     // room the tabs leave, when they look the same without them.
     while shown > 5 && !plan.same(&base) {
         shown -= 1;

@@ -378,12 +378,13 @@ impl App {
             return true;
         };
         // A click anywhere else gives the keys back to the pane.
-        // The menu says who has them, and may give them back itself.
-        if win.sidebar.focused && !matches!(hit, Hit::MenuButton | Hit::VoiceLanguage | Hit::Sidebar | Hit::SidebarRow(_) | Hit::SidebarEdge | Hit::SidebarField) {
+        // The menu says who has them, and may give them back itself; closing
+        // Pilot gives them back to who had them.
+        if win.sidebar.focused && !matches!(hit, Hit::MenuButton | Hit::PilotToggle | Hit::VoiceLanguage | Hit::Sidebar | Hit::SidebarRow(_) | Hit::SidebarEdge | Hit::SidebarField) {
             win.sidebar.focused = false;
             win.window.request_redraw();
         }
-        if win.git.focused && !on_git(hit) && !matches!(hit, Hit::GitButton | Hit::MenuButton | Hit::VoiceLanguage) {
+        if win.git.focused && !on_git(hit) && !matches!(hit, Hit::GitButton | Hit::MenuButton | Hit::PilotToggle | Hit::VoiceLanguage) {
             win.window.request_redraw();
             let sidebar = matches!(hit, Hit::Sidebar | Hit::SidebarRow(_) | Hit::SidebarEdge | Hit::SidebarField);
             self.git_lets_go(wid, !sidebar);
@@ -499,6 +500,8 @@ impl App {
             Hit::SidebarEdge => win.drag = Some(Drag::Sidebar),
             Hit::GitButton => self.toggle_git(wid),
             Hit::WebButton => self.run(event_loop, wid, Action::ToggleWebPanes),
+            // Lit, it closes Pilot, also while something else has the keys.
+            Hit::PilotToggle => self.choose(event_loop, wid, Action::TogglePilot),
             Hit::MenuButton | Hit::VoiceLanguage | Hit::WebEngine(_) => self.open_popup(wid, hit),
             Hit::Pilot | Hit::PilotField | Hit::PilotChip(_) | Hit::PilotAround(_) | Hit::PilotRemove(_) | Hit::PilotCancel | Hit::PilotTalk | Hit::PilotHush | Hit::PilotButton(_) | Hit::PilotLine(_) => {}
             Hit::Finder | Hit::History | Hit::Glass | Hit::Find | Hit::Rename | Hit::SidebarField | Hit::SidebarNote | Hit::Menu | Hit::MenuItem(_) => {}

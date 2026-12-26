@@ -89,7 +89,9 @@ The line under the page says whether it is loading and who drives it.
 
 In a web pane with the focus, also while its address is edited. What NyX
 does not take goes to the page, such as ⌘C, ⌘V and ⌘Z. ⌘F is NyX's, so a
-page's own search opens only from the page.
+page's own search opens only from the page. So is ⇧⌘P, for [Pilot](pilot.md): an
+app in a page that uses it, as some editors do for their list of commands, does
+not get it.
 
 | Keys | Action |
 |---|---|

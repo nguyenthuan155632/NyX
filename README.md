@@ -258,7 +258,7 @@ How these were measured, and how to run them yourself:
   itself off after a minute without words. See [docs/voice.md](docs/voice.md).
 
 **Point at it and ask**
-- ⇧⌘P opens Pilot: click a line in a terminal, in the editor or in a diff, or
+- ⇧⌘P, or **Pilot** in the title bar, opens Pilot: click a line in a terminal, in the editor or in a diff, or
   an element of a web page, and a second one if you need two. Then type or
   say what you want, such as "make A look like B".
 - You see all that is shared before it goes. Return puts it in the prompt of
