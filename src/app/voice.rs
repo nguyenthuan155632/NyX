@@ -122,7 +122,9 @@ impl App {
             }
             Do::Stop => {
                 self.voice_session = None;
-                // Nothing was meant to be said.
+                // Nothing was meant to be said. A draft that was taken back took
+                // the words with it, and then there is nothing to delete.
+                self.pilots_went();
                 self.retype("");
                 self.voice_live = None;
             }
