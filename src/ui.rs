@@ -357,6 +357,11 @@ pub enum Hit {
     PilotAround(crate::pilot::Slot),
     /// Takes a target out.
     PilotRemove(crate::pilot::Slot),
+    /// Delivers the draft, or ends a change of what is shared.
+    PilotButton(pilotbar::Button),
+    /// A row of the text that is changed, by the byte it ends at: the caret
+    /// goes there.
+    PilotLine(usize),
     /// As Esc: drops the pick that waits, else closes Pilot.
     PilotCancel,
     /// Anywhere on the Git panel that is not a control.
@@ -443,6 +448,8 @@ pub struct Layout {
     /// The caret of a tab being renamed or of the sidebar's field, for
     /// the input method's window.
     pub caret: Option<Rect>,
+    /// The rows of Pilot's review, and how many of them show, while it does.
+    pub pilot_rows: Option<pilotbar::Rows>,
 }
 
 impl Layout {
@@ -635,7 +642,8 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         drop_covered_labels(&mut ui, git_from, git_to, &tops);
     }
     let to = ui.over.len();
-    if let Some(r) = state.pilot.and_then(|pilot| pilotbar::share(&mut ui, state, pilot)) {
+    let panel = state.pilot.and_then(|pilot| pilotbar::over(&mut ui, state, pilot));
+    if let Some((r, _)) = panel {
         drop_covered_labels(&mut ui, 0, to, &[r]);
     }
     let to = ui.over.len();
@@ -651,6 +659,7 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         blur_track,
         tab_scroll,
         caret: pilot_caret.or(ui.caret),
+        pilot_rows: panel.and_then(|(_, rows)| rows),
     }
 }
 

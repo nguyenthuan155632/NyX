@@ -1,6 +1,8 @@
 //! The strip and the outlines of Pilot, laid out without a window.
 
 use super::*;
+use crate::gitpanel::textarea::TextArea;
+use crate::pilot::AgentKind;
 use crate::scene::FakeMeasure;
 
 fn state<'a>(w: f32, status: &'a StatusInfo, pilot: Option<&'a PilotView>, hover: Hit) -> UiState<'a> {
@@ -207,7 +209,7 @@ fn a_pilot_letter_does_not_show_through_a_palette() {
 #[test]
 fn the_pilot_shows_exactly_what_would_be_shared() {
     let text = format!("FAILED here\n  left: 1\n{}", "x".repeat(300));
-    let share = Share { slot: Slot::A, text: text.clone(), cut: false, around: Some(false), views: Vec::new() };
+    let share = Share { slot: Slot::A, text: text.clone(), note: None, around: Some(false), views: Vec::new() };
     let mut v = PilotView { share: Some(share), ..both() };
     let l = built(1200.0, &v, Hit::PilotChip(Slot::A));
     let shown = texts(&l.over);
@@ -228,4 +230,144 @@ fn the_pilot_shows_exactly_what_would_be_shared() {
     assert!(head(vec![Rect::new(0.0, 46.0, 500.0, 802.0)]).unwrap() > 500.0);
     // Where a page is everywhere it is not shown at all.
     assert_eq!(head(vec![Rect::new(0.0, 46.0, 1200.0, 802.0)]), None);
+}
+
+// ----- what delivers it -----------------------------------------------------
+
+const TO: Hit = Hit::PilotButton(Button::To);
+const INSERT: Hit = Hit::PilotButton(Button::Insert);
+const COPY: Hit = Hit::PilotButton(Button::Copy);
+
+fn to_claude() -> Goes {
+    Goes::To(AgentKind::Claude, "Claude · api".into())
+}
+
+fn full(goes: Goes) -> PilotView {
+    PilotView { goes, full: true, ..both() }
+}
+
+fn review(text: &str, refused: Option<(&'static str, bool)>, top: usize) -> Option<Panel> {
+    Some(Panel::Review { text: text.into(), kind: AgentKind::Claude, to: "Claude · api".into(), refused, top })
+}
+
+#[test]
+fn the_pilot_strip_says_where_the_draft_goes() {
+    let l = built(1200.0, &full(to_claude()), Hit::None);
+    assert!(says(&l, "→ Claude · api") && says(&l, "Insert…"));
+    for hit in [TO, INSERT, COPY] {
+        let (x, y) = center(rect_of(&l, hit).unwrap_or_else(|| panic!("no {hit:?}")));
+        assert_eq!(l.hit(x, y), hit);
+    }
+    // Several: the person is asked. None, or gone: it can only be copied.
+    let l = built(1200.0, &full(Goes::Ask), Hit::None);
+    assert!(says(&l, "→ Which agent?") && rect_of(&l, TO).is_some());
+    let l = built(1200.0, &full(Goes::Nobody), Hit::None);
+    assert!(says(&l, "No agent runs") && rect_of(&l, TO).is_none() && rect_of(&l, INSERT).is_none() && rect_of(&l, COPY).is_some());
+    let l = built(1200.0, &full(Goes::Gone("Claude · api".into())), Hit::None);
+    assert!(says(&l, "→ Claude · api has ended") && rect_of(&l, TO).is_some() && rect_of(&l, INSERT).is_none() && rect_of(&l, COPY).is_some());
+    // With nothing to share there is nothing to do with it.
+    let l = built(1200.0, &PilotView { goes: to_claude(), ..PilotView::default() }, Hit::None);
+    assert!(rect_of(&l, INSERT).is_none() && rect_of(&l, COPY).is_none());
+}
+
+#[test]
+fn what_delivers_a_pilot_draft_leaves_room_for_the_rest() {
+    let changing = Panel::Change { slot: Slot::A, field: Default::default(), changed: true };
+    let views = [
+        full(to_claude()),
+        full(Goes::Ask),
+        full(Goes::Gone("Claude · a project with a long name".into())),
+        PilotView { panel: Some(changing), ..full(to_claude()) },
+        full(Goes::Given(AgentKind::Codex, "Codex · api".into())),
+    ];
+    for (n, v) in views.iter().enumerate() {
+        for w in (60..1600).step_by(3) {
+            let l = built(w as f32, v, Hit::None);
+            let bar = rect_of(&l, Hit::Pilot).unwrap();
+            let on_strip = |h: &Hit| matches!(h, Hit::PilotField | Hit::PilotChip(_) | Hit::PilotCancel | Hit::PilotButton(_));
+            let mut pieces: Vec<Rect> = l.hits.iter().filter(|(_, h)| on_strip(h)).map(|(r, _)| *r).collect();
+            pieces.sort_by(|a, b| a.x.total_cmp(&b.x));
+            for pair in pieces.windows(2) {
+                assert!(pair[0].x + pair[0].w <= pair[1].x + 0.01, "{n} {w}: {pair:?}");
+            }
+            assert!(pieces.iter().all(|r| r.w > 0.0 && r.x >= bar.x && r.x + r.w <= bar.x + bar.w), "{n} {w}: {pieces:?}");
+            assert!(w < 240 || rect_of(&l, Hit::PilotCancel).is_some(), "{n} {w}");
+            assert!(w < 420 || Slot::ALL.iter().all(|s| rect_of(&l, Hit::PilotChip(*s)).is_some()), "{n} {w}");
+        }
+    }
+}
+
+#[test]
+fn the_pilot_review_shows_all_that_goes_and_to_whom() {
+    let text = format!("Why?\n\nTarget A · terminal · x\n> {}\n>\n> end", "long ".repeat(60));
+    let v = PilotView { panel: review(&text, None, 0), ..full(to_claude()) };
+    let l = built(1200.0, &v, Hit::None);
+    let shown = texts(&l.over);
+    assert!(shown[0].contains("Claude · api") && shown[1].contains('↩'), "{shown:?}");
+    assert_eq!(shown[2..].concat(), text.replace('\n', ""));
+    assert!(says(&l, "Insert ↩"));
+    let (all, fit) = l.pilot_rows.expect("it is on screen");
+    assert!(all == fit && all > 6);
+    // A click on it picks nothing under it.
+    let r = l.hits.iter().rev().find(|(_, h)| *h == Hit::Pilot).unwrap().0;
+    assert_eq!(l.hit(r.x + 20.0, r.y + 20.0), Hit::Pilot);
+    // What was refused says why, and can still be copied.
+    let v = PilotView { panel: review(&text, Some(("has ended", false)), 0), ..full(Goes::Gone("Claude · api".into())) };
+    let l = built(1200.0, &v, Hit::None);
+    assert!(texts(&l.over)[0].contains("Not inserted: Claude · api has ended") && texts(&l.over)[1].contains("Copy it"));
+    assert!(rect_of(&l, COPY).is_some());
+}
+
+#[test]
+fn a_pilot_review_that_does_not_fit_says_so_and_scrolls() {
+    let text = (1..=200).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    let at = |top| {
+        let v = PilotView { panel: review(&text, None, top), ..full(to_claude()) };
+        let l = built(1200.0, &v, Hit::None);
+        let r = l.hits.iter().rev().find(|(_, h)| *h == Hit::Pilot).unwrap().0;
+        assert!(r.y >= 0.0 && r.y + r.h <= 900.0, "{r:?}");
+        (texts(&l.over).into_iter().map(String::from).collect::<Vec<_>>(), l.pilot_rows.unwrap())
+    };
+    let (shown, (all, fit)) = at(0);
+    assert!(all == 200 && fit < 60 && shown[2] == "line 1", "{fit} {shown:?}");
+    assert_eq!(shown.last().unwrap(), &format!("Lines 1 to {fit} of 200: scroll to read the rest"));
+    let (shown, _) = at(200 - fit);
+    assert_eq!(shown[shown.len() - 2], "line 200");
+    // Past its end there is nothing more.
+    assert_eq!(at(9999).0, shown);
+}
+
+#[test]
+fn a_pilot_review_under_a_palette_is_not_on_screen() {
+    let (status, v) = (StatusInfo::default(), PilotView { panel: review("why?", None, 0), ..full(to_claude()) });
+    let st = UiState { glass: Some(&GlassView { fill: 0.5, blur: 0.5 }), ..state(1200.0, &status, Some(&v), Hit::None) };
+    assert_eq!(build(&st, &mut FakeMeasure).pilot_rows, None);
+    assert!(built(1200.0, &v, Hit::None).pilot_rows.is_some());
+}
+
+#[test]
+fn the_text_of_a_pilot_target_is_changed_where_it_shows() {
+    let field = TextArea { text: "token=abc\nretry".into(), cursor: 5, ..TextArea::default() };
+    let v = PilotView { keys: false, panel: Some(Panel::Change { slot: Slot::A, field, changed: true }), ..full(to_claude()) };
+    let l = built(1200.0, &v, Hit::None);
+    let shown = texts(&l.over);
+    assert_eq!(shown[2..], ["token=abc", "retry"]);
+    let line = |end: usize| rect_of(&l, Hit::PilotLine(end)).unwrap_or_else(|| panic!("no row to {end}"));
+    let (first, caret) = (line("token=abc".len()), l.caret.expect("a caret"));
+    assert!(caret.x > first.x && caret.y >= first.y - 1.0 && caret.y + caret.h <= first.y + first.h + 1.0, "{caret:?} {first:?}");
+    let (x, y) = center(line("token=abc\nretry".len()));
+    assert_eq!(l.hit(x, y), Hit::PilotLine("token=abc\nretry".len()));
+    // Instead of what delivers it: it is not done yet.
+    assert!(rect_of(&l, Hit::PilotButton(Button::Done)).is_some() && rect_of(&l, Hit::PilotButton(Button::Restore)).is_some());
+    assert!(rect_of(&l, INSERT).is_none() && l.pilot_rows.is_none());
+}
+
+#[test]
+fn after_the_draft_went_the_pilot_strip_only_says_so() {
+    let v = PilotView { keys: false, ..full(Goes::Given(AgentKind::Claude, "Claude · api".into())) };
+    let l = built(1200.0, &v, Hit::None);
+    assert!(texts(&l.under).iter().any(|t| t.starts_with("In the prompt of Claude · api")), "{:?}", texts(&l.under));
+    let left: Vec<Hit> = l.hits.iter().map(|(_, h)| *h).filter(|h| matches!(h, Hit::PilotButton(_) | Hit::PilotField | Hit::PilotRemove(_) | Hit::PilotAround(_) | Hit::PilotCancel)).collect();
+    assert_eq!((left, l.caret), (vec![Hit::PilotCancel], None));
+    assert!(says(&l, "test_login … failed"), "the targets stay");
 }

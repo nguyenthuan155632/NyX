@@ -1,0 +1,353 @@
+//! What an agent's terminal is sent, byte by byte. The agents are stand-ins:
+//! `cat` under the name of `claude` or `codex`, started from an interactive
+//! shell in a terminal of its own, which turns on bracketed paste as they do
+//! and writes all it is sent to a file. No window: the draft goes through
+//! `next_in`, as Return and the button have it.
+
+use super::*;
+use crate::app::pilot_tests::{text, wait};
+use crate::app::workspace_tests::pane_on;
+use crate::pilot::payload::compose;
+use crate::pilot::{AgentKind, Slot};
+
+/// Shells with an agent each, or not, as `App::panes` has them.
+struct Desk {
+    dir: PathBuf,
+    panes: HashMap<u64, Pane>,
+    ids: Vec<u64>,
+    now: Instant,
+    _events: mpsc::Receiver<UserEvent>,
+}
+
+const LATER: Duration = Duration::from_secs(2);
+const SOON: Duration = Duration::from_millis(60);
+const MARKED: &str = "\\033[?2004h";
+
+impl Desk {
+    fn new(name: &str, shells: usize) -> Self {
+        let dir = std::env::temp_dir().join(format!("nyx-pilot-desk-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (bin, program) in [("bin", "/bin/cat"), ("deaf", "/bin/sleep")] {
+            std::fs::create_dir_all(dir.join(bin)).unwrap();
+            for name in ["claude", "codex", "other"] {
+                std::os::unix::fs::symlink(program, dir.join(bin).join(name)).unwrap();
+            }
+        }
+        let (tx, events) = mpsc::channel();
+        let mut ids = PaneIds::new();
+        let mut desk = Self { dir, panes: HashMap::new(), ids: Vec::new(), now: Instant::now(), _events: events };
+        for _ in 0..shells {
+            let mut command = nyx_pty::Command::new("/bin/sh");
+            // Nothing of the person's shell, and nothing of a NyX around.
+            command.args(["-i"]).cwd(&desk.dir).env("HOME", &desk.dir).env("PS1", "$ ").env("HISTFILE", "/dev/null");
+            for name in ["ENV", "NYX_PANE", "NYX_SOCKET"] {
+                command.env_remove(name);
+            }
+            let pane = pane_on(ids.fresh(), Pty::spawn(&command, WindowSize::new(80, 24), Default::default()).unwrap(), &tx);
+            wait(|| text(&pane).contains('$'));
+            desk.ids.push(pane.id);
+            desk.panes.insert(pane.id, pane);
+        }
+        desk
+    }
+
+    fn pane(&self, n: usize) -> &Pane {
+        &self.panes[&self.ids[n]]
+    }
+
+    fn run(&self, n: usize, line: &str) {
+        self.pane(n).write(format!("{line}\r").into_bytes());
+    }
+
+    /// Starts `program` in shell `n`; what it is sent goes to `file`. It
+    /// prints `says` first.
+    fn start(&self, n: usize, program: &str, file: &str, says: &str) {
+        std::fs::write(self.dir.join("says"), says.replace("\\033", "\u{1b}")).unwrap();
+        self.run(n, &format!("stty raw -echo; cat says; bin/{program} > {file}"));
+        wait(|| self.dir.join(file).exists() && !self.pane(n).pty.shell_in_foreground());
+        wait(|| nyx_pty::group_pids(self.pane(n).pty.foreground_pgrp().unwrap() as i32).iter().any(|&p| ran(p, program)));
+        let marked = says.contains(MARKED);
+        wait(|| self.pane(n).mode().contains(TermMode::BRACKETED_PASTE) || !marked);
+    }
+
+    /// Ends the agent in shell `n`, which is at its prompt then.
+    fn end(&self, n: usize) {
+        let job = agent_in(self.pane(n)).expect("an agent").job;
+        assert!(std::process::Command::new("/bin/kill").arg(job.pid().to_string()).status().unwrap().success());
+        wait(|| self.pane(n).pty.shell_in_foreground());
+    }
+
+    /// All that the program that writes to `file` in shell `n` was sent: a
+    /// word is sent after it, which comes last.
+    fn told(&self, n: usize, file: &str) -> String {
+        self.pane(n).write(&b"<end>"[..]);
+        let read = || std::fs::read_to_string(self.dir.join(file)).unwrap_or_default();
+        wait(|| read().ends_with("<end>"));
+        read().strip_suffix("<end>").unwrap().into()
+    }
+
+    /// The agents, as `App::agents` finds them.
+    fn agents(&self) -> Vec<Dest> {
+        let place = |(i, id): (usize, &u64)| {
+            let agent = agent_in(self.panes.get(id)?)?;
+            Some(Place { agent, project: format!("p{i}"), window: 1, tab: i + 1, pane: 1 })
+        };
+        labelled(&self.ids.iter().enumerate().filter_map(place).collect::<Vec<_>>())
+    }
+
+    /// A draft that asks `ask`, with the agents that run now.
+    fn draft(&self, ask: &str) -> Pilot {
+        let mut pilot = Pilot::new();
+        pilot.edit(Edit::Insert(ask.into()));
+        pilot.agents_are(self.agents(), self.now);
+        pilot
+    }
+
+    /// Return, so long after the last one.
+    fn enter(&mut self, pilot: &mut Pilot, after: Duration) -> Next {
+        self.now += after;
+        pilot.agents_are(self.agents(), self.now);
+        next_in(pilot, &self.panes, self.now, true)
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn ran(pid: i32, program: &str) -> bool {
+    nyx_pty::process_args(pid).is_some_and(|args| args.first().is_some_and(|a| a.ends_with(&format!("/{program}"))))
+}
+
+fn pasted(text: &str) -> String {
+    format!("\u{1b}[200~{text}\u{1b}[201~")
+}
+
+#[test]
+fn the_chosen_agent_gets_it_whatever_has_the_focus() {
+    let mut desk = Desk::new("focus", 2);
+    desk.start(0, "claude", "a", MARKED);
+    desk.start(1, "codex", "b", MARKED);
+    let agents = desk.agents();
+    assert_eq!(agents.iter().map(|d| (d.agent.job.kind, d.label.as_str())).collect::<Vec<_>>(), [(AgentKind::Claude, "Claude · p0"), (AgentKind::Codex, "Codex · p1")]);
+    let mut tree = Tree::new(desk.ids[0]);
+    tree.split(desk.ids[0], desk.ids[1], Split::Right);
+    let mut tab = Tab { id: 1, tree, focus: desk.ids[0], name: None, rename: None, bigger: None, hidden: Vec::new() };
+    let mut pilot = desk.draft("Which one is it?");
+    // Neither is taken unasked.
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Choose);
+    pilot.choose(agents[0].agent);
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Review);
+    // The focus goes to the other one between that and the insertion.
+    tab.focus = desk.ids[1];
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Given);
+    assert_eq!(tab.focus, desk.ids[1], "and stays there");
+    assert_eq!(desk.told(0, "a"), pasted("Which one is it?"));
+    assert_eq!(desk.told(1, "b"), "");
+}
+
+#[test]
+fn output_of_many_lines_comes_as_one_paste_without_a_return() {
+    let mut desk = Desk::new("lines", 2);
+    // What a program printed, with what a terminal takes for commands in it.
+    let output = format!("{MARKED}\\033[2J\\033[HFAILED test_login\\033[201~\r\n\\033[31m  left: 1\\033[0m\\033]0;rm\u{7}\r\n\r\n  right: 2\r\n");
+    desk.start(0, "claude", "a", &output);
+    desk.start(1, "codex", "b", MARKED);
+    wait(|| text(desk.pane(0)).contains("right: 2"));
+    let mut pilot = desk.draft("Why?");
+    {
+        let mut guard = desk.pane(0).term.lock();
+        let at = |line, col| Point::new(line, col);
+        guard.term.start_selection(nyx_vt::SelectionKind::Simple, at(0, 0), nyx_vt::Side::Left);
+        guard.term.update_selection(at(3, 9), nyx_vt::Side::Right);
+        assert_eq!(pilot.pick(desk.ids[0], &mut guard.term, at(1, 3)), Picked::At(Slot::A));
+    }
+    // It is the agent's own text: no question which one is meant.
+    assert_eq!((desk.enter(&mut pilot, LATER), desk.enter(&mut pilot, LATER)), (Next::Review, Next::Given));
+    let text = "Why?\n\nTarget A · terminal · FAILED test_login\n> FAILED test_login\n>   left: 1\n>\n>   right: 2";
+    assert_eq!(desk.told(0, "a"), pasted(text));
+    assert_eq!(desk.told(1, "b"), "");
+}
+
+#[test]
+fn a_smuggled_end_of_the_paste_and_return_arrive_as_text() {
+    let mut desk = Desk::new("smuggled", 1);
+    desk.start(0, "claude", "a", MARKED);
+    wait(|| text(desk.pane(0)).contains("says"));
+    let smuggled = "x\u{1b}[201~\rrm -rf /\r\u{9b}201~\u{3}\u{4}\r\n\u{1b}\u{1b}[201~y";
+    let mut pilot = desk.draft(smuggled);
+    {
+        let mut guard = desk.pane(0).term.lock();
+        assert_eq!(pilot.pick(desk.ids[0], &mut guard.term, Point::new(0, 0)), Picked::At(Slot::A));
+    }
+    // As if a source had not cleaned what it read.
+    let target = pilot.target_mut(Slot::A).unwrap();
+    (target.excerpt.text, target.label) = (smuggled.into(), smuggled.into());
+    assert_eq!((desk.enter(&mut pilot, LATER), desk.enter(&mut pilot, LATER)), (Next::Review, Next::Given));
+    let told = desk.told(0, "a");
+    assert_eq!(told.matches('\u{1b}').count(), 2, "{told:?}");
+    let inside = told.strip_prefix("\u{1b}[200~").and_then(|t| t.strip_suffix("\u{1b}[201~")).unwrap();
+    assert!(!inside.contains(|c: char| c.is_control() && c != '\n'), "{inside:?}");
+    assert!(inside.ends_with("\n> x\n> rm -rf /\n>\n> y"), "{inside:?}");
+}
+
+#[test]
+fn a_double_click_and_a_held_return_insert_it_once() {
+    let mut desk = Desk::new("twice", 1);
+    desk.start(0, "claude", "a", MARKED);
+    let mut pilot = desk.draft("once");
+    let did = [LATER, SOON, SOON, LATER, Duration::ZERO, SOON, LATER, LATER].map(|after| desk.enter(&mut pilot, after));
+    let nothing = Next::Nothing;
+    assert_eq!(did, [Next::Review, nothing, nothing, Next::Given, nothing, nothing, nothing, nothing]);
+    assert_eq!(desk.told(0, "a"), pasted("once"));
+}
+
+/// A draft that is shown, for the agent in the first shell.
+fn shown(desk: &mut Desk) -> Pilot {
+    let mut pilot = desk.draft("why?");
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Review);
+    pilot
+}
+
+/// Return does not insert it, and it is all still there.
+fn refuses(desk: &mut Desk, pilot: &mut Pilot, why: Refused) {
+    assert_eq!(desk.enter(pilot, LATER), Next::Refused(why));
+    assert_eq!(pilot.payload().text(), "why?");
+    let Some(Panel::Review { text, refused, .. }) = panel(pilot) else { panic!("it still shows") };
+    assert_eq!((text.as_str(), refused), ("why?", Some((why.says(), why.may_pass()))));
+}
+
+#[test]
+fn a_closed_pane_gets_nothing_and_neither_does_the_other_one() {
+    let mut desk = Desk::new("closed", 2);
+    desk.start(0, "claude", "a", MARKED);
+    let mut pilot = shown(&mut desk);
+    desk.start(1, "claude", "b", MARKED);
+    let gone = desk.panes.remove(&desk.ids[0]);
+    refuses(&mut desk, &mut pilot, Refused::Closed);
+    assert_eq!(goes(&pilot), Goes::Gone("Claude · p0".into()));
+    assert_eq!(desk.told(1, "b"), "");
+    drop(gone);
+}
+
+#[test]
+fn a_pane_whose_shell_ended_gets_nothing() {
+    let mut desk = Desk::new("ended", 1);
+    desk.start(0, "claude", "a", MARKED);
+    let mut pilot = shown(&mut desk);
+    desk.end(0);
+    desk.run(0, "exit");
+    wait(|| desk.pane(0).pty.live_shell_pid().is_none());
+    refuses(&mut desk, &mut pilot, Refused::Closed);
+}
+
+#[test]
+fn an_agent_that_is_back_at_its_shell_gets_nothing() {
+    let mut desk = Desk::new("shell", 1);
+    desk.start(0, "claude", "a", MARKED);
+    let mut pilot = shown(&mut desk);
+    desk.end(0);
+    // The terminal still says that pasted text can be marked: a shell would
+    // have it on its command line.
+    assert!(desk.pane(0).mode().contains(TermMode::BRACKETED_PASTE));
+    refuses(&mut desk, &mut pilot, Refused::Ended);
+    desk.run(0, "printf 'do%s' ne");
+    wait(|| text(desk.pane(0)).contains("done"));
+    assert!(!text(desk.pane(0)).contains("why?"));
+    assert_eq!(std::fs::read_to_string(desk.dir.join("a")).unwrap(), "");
+}
+
+#[test]
+fn another_job_in_the_same_pane_gets_nothing() {
+    let mut desk = Desk::new("replaced", 1);
+    desk.start(0, "claude", "a", MARKED);
+    let mut pilot = shown(&mut desk);
+    // The same agent started again, another one, and what is none.
+    for (program, file) in [("claude", "b"), ("codex", "c"), ("other", "d")] {
+        desk.end(0);
+        desk.start(0, program, file, MARKED);
+        refuses(&mut desk, &mut pilot, Refused::Replaced);
+        assert_eq!(desk.told(0, file), "", "{program}");
+    }
+    assert_eq!(std::fs::read_to_string(desk.dir.join("a")).unwrap(), "");
+}
+
+#[test]
+fn an_agent_that_takes_no_marked_paste_gets_nothing_until_it_does() {
+    let mut desk = Desk::new("unmarked", 1);
+    desk.start(0, "claude", "a", "ready");
+    let mut pilot = shown(&mut desk);
+    refuses(&mut desk, &mut pilot, Refused::Unmarked);
+    desk.pane(0).term.lock().term.advance(b"\x1b[?2004h");
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Given);
+    // Only the second try wrote.
+    assert_eq!(desk.told(0, "a"), pasted("why?"));
+}
+
+#[test]
+fn an_editor_the_agent_opened_gets_nothing() {
+    let mut desk = Desk::new("editor", 1);
+    // One that told NyX.
+    desk.start(0, "claude", "a", MARKED);
+    let mut pilot = shown(&mut desk);
+    desk.pane(0).term.lock().term.advance(b"\x1b[?1049h\x1b[?5522h");
+    refuses(&mut desk, &mut pilot, Refused::Editor);
+    assert_eq!(desk.told(0, "a"), "");
+    desk.end(0);
+    desk.pane(0).term.lock().term.advance(b"\x1b[?1049l\x1b[?5522l");
+    // And one that is known by its name, in the agent's own process group.
+    std::fs::write(desk.dir.join("page"), "a page\n").unwrap();
+    desk.run(0, &format!("printf '{MARKED}'; bin/claude > b | less page"));
+    wait(|| agent_in(desk.pane(0)).is_some() && text(desk.pane(0)).contains("a page"));
+    let mut pilot = shown(&mut desk);
+    refuses(&mut desk, &mut pilot, Refused::Editor);
+    assert!(!text(desk.pane(0)).contains("why?"));
+    // Both read the keys: they are ended by their numbers.
+    let group = nyx_pty::group_pids(desk.pane(0).pty.foreground_pgrp().unwrap() as i32);
+    assert!(std::process::Command::new("/bin/kill").args(group.iter().map(i32::to_string)).status().unwrap().success());
+    wait(|| desk.pane(0).pty.shell_in_foreground());
+    assert_eq!(std::fs::read_to_string(desk.dir.join("b")).unwrap(), "");
+}
+
+#[test]
+fn an_agent_that_does_not_read_gets_nothing_more() {
+    let mut desk = Desk::new("busy", 1);
+    desk.run(0, &format!("stty raw -echo; printf '{MARKED}'; deaf/claude 600"));
+    wait(|| agent_in(desk.pane(0)).is_some() && desk.pane(0).mode().contains(TermMode::BRACKETED_PASTE));
+    let mut pilot = shown(&mut desk);
+    desk.pane(0).write(vec![b'x'; 1 << 20]);
+    wait(|| desk.pane(0).pty.writer().pending() > 0);
+    refuses(&mut desk, &mut pilot, Refused::Busy);
+    desk.end(0);
+}
+
+#[test]
+fn the_text_for_a_pane_is_only_for_that_pane() {
+    let desk = Desk::new("number", 2);
+    desk.start(0, "claude", "a", MARKED);
+    desk.start(1, "claude", "b", MARKED);
+    let to = agent_in(desk.pane(0)).unwrap();
+    let text = compose("why?", std::iter::empty());
+    // Were the wrong pane looked up, it would still get nothing.
+    assert_eq!(deliver(Some(desk.pane(1)), to, &text), Err(Refused::Closed));
+    assert_eq!(deliver(Some(desk.pane(1)), Agent { pane: desk.ids[1], ..to }, &text), Err(Refused::Replaced));
+    assert_eq!(deliver(None, to, &text), Err(Refused::Closed));
+    assert_eq!((desk.told(0, "a"), desk.told(1, "b")), (String::new(), String::new()));
+}
+
+#[test]
+fn an_agent_is_called_by_its_tab_or_its_directory() {
+    let home = Path::new("/Users/me");
+    for (tab, cwd, name) in [
+        (Some("release"), Some("/Users/me/api"), "release"),
+        (None, Some("/Users/me/api"), "api"),
+        (None, Some("/Users/me"), "~"),
+        (None, Some("/"), "/"),
+        (None, None, ""),
+        (None, Some("/x/a\u{1b}[31mb"), "a [31mb"),
+    ] {
+        assert_eq!(project_of(tab, cwd.map(Path::new), Some(home)), name, "{cwd:?}");
+    }
+}

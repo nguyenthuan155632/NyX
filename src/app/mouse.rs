@@ -43,8 +43,8 @@ impl App {
             (Hit::None, Some(d), _) if d.split == Split::Right => CursorIcon::ColResize,
             (Hit::None, Some(_), _) => CursorIcon::RowResize,
             // A click picks what is there.
-            (Hit::None, None, Some(_)) if win.pilot.is_some() => CursorIcon::Crosshair,
-            (Hit::None, None, Some(_)) | (Hit::Rename | Hit::SidebarField | Hit::PilotField | Hit::WebAddress(_), _, _) => CursorIcon::Text,
+            (Hit::None, None, Some(_)) if win.picks() => CursorIcon::Crosshair,
+            (Hit::None, None, Some(_)) | (Hit::Rename | Hit::SidebarField | Hit::PilotField | Hit::PilotLine(_) | Hit::WebAddress(_), _, _) => CursorIcon::Text,
             (Hit::WebExtra(_, ui::webextras::Hit::FindField | ui::webextras::Hit::ListFilter | ui::webextras::Hit::DialogField), _, _) => CursorIcon::Text,
             (Hit::GitLink(_), _, _) => CursorIcon::Pointer,
             _ => CursorIcon::Default,
@@ -58,7 +58,7 @@ impl App {
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
-        if let Some(id) = crate::pilot::motion(win.pilot.is_some(), hit, over_pane, win.captured.pane) {
+        if let Some(id) = crate::pilot::motion(win.picks(), hit, over_pane, win.captured.pane) {
             self.pane_motion(wid, id);
         }
     }
@@ -74,7 +74,7 @@ impl App {
             && win.cursor_in
             && win.drag.is_none()
             && win.captured.pane.is_none()
-            && win.pilot.is_none()
+            && !win.picks()
             && win.hit(x, y) == Hit::None
         {
             win.pane_at(x, y)
@@ -285,7 +285,7 @@ impl App {
         };
         let target = if pressed {
             let (hit, under) = (win.hit(x, y), win.pane_at(x, y));
-            match crate::pilot::press(win.pilot.is_some(), hit, under, code, &mut win.captured) {
+            match crate::pilot::press(win.picks(), hit, under, code, &mut win.captured) {
                 crate::pilot::Press::Nowhere => return,
                 crate::pilot::Press::Pick(id) => return self.pilot_pick(wid, id),
                 crate::pilot::Press::Pane(id) => Some(id),
@@ -476,7 +476,7 @@ impl App {
             Hit::GitButton => self.toggle_git(wid),
             Hit::WebButton => self.run(event_loop, wid, Action::ToggleWebPanes),
             Hit::MenuButton | Hit::VoiceLanguage | Hit::WebEngine(_) => self.open_popup(wid, hit),
-            Hit::Pilot | Hit::PilotField | Hit::PilotChip(_) | Hit::PilotAround(_) | Hit::PilotRemove(_) | Hit::PilotCancel => {}
+            Hit::Pilot | Hit::PilotField | Hit::PilotChip(_) | Hit::PilotAround(_) | Hit::PilotRemove(_) | Hit::PilotCancel | Hit::PilotButton(_) | Hit::PilotLine(_) => {}
             Hit::Finder | Hit::History | Hit::Glass | Hit::Find | Hit::Rename | Hit::SidebarField | Hit::SidebarNote | Hit::Menu | Hit::MenuItem(_) => {}
             Hit::Git
             | Hit::GitSection(_)
@@ -722,6 +722,12 @@ impl App {
             }
             return;
         }
+        if matches!(hit, Hit::Pilot | Hit::PilotLine(_)) && self.pilot_wheel(wid, delta) {
+            return;
+        }
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
         if let Some(finder) = win.finder.as_mut() {
             // The finder is modal: the wheel scrolls its list or nothing.
             if matches!(hit, Hit::Finder | Hit::FinderItem(_)) {

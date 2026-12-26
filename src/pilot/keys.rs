@@ -38,12 +38,20 @@ pub enum KeyUse {
     Paste,
     /// What is selected of the instruction goes to the clipboard.
     Copy,
-    /// The pick that waits is dropped, else the whole draft.
+    /// What lies over the panes closes, or the pick that waits is dropped,
+    /// else the whole draft.
     Cancel,
+    /// Return: all of the draft is shown, and once it is, inserted.
+    Next,
+    /// The review moves by so many rows.
+    Scroll(isize),
     /// A shortcut of NyX's, which does what it does anywhere.
     Run(Action),
     Nothing,
 }
+
+/// Rows ⇞ and ⇟ move the review by.
+const PAGE: isize = 12;
 
 /// What `key` does, with the shortcut `action` it is while ⌘ is held and the
 /// `text` it types. Nothing goes on to the pane underneath.
@@ -53,6 +61,7 @@ pub fn key_use(key: &Key, mods: ModifiersState, action: Option<Action>, text: Op
             (Key::Named(NamedKey::ArrowLeft), _) => KeyUse::Edit(Edit::Home),
             (Key::Named(NamedKey::ArrowRight), _) => KeyUse::Edit(Edit::End),
             (Key::Named(NamedKey::Backspace), _) => KeyUse::Edit(Edit::DeleteToStart),
+            (Key::Named(NamedKey::Enter), _) => KeyUse::Next,
             (_, Some(Action::Paste)) => KeyUse::Paste,
             (_, Some(Action::Copy)) => KeyUse::Copy,
             (_, Some(Action::SelectAll)) => KeyUse::Edit(Edit::SelectAll),
@@ -63,8 +72,13 @@ pub fn key_use(key: &Key, mods: ModifiersState, action: Option<Action>, text: Op
     let ctrl = mods.control_key();
     let edit = match key {
         Key::Named(NamedKey::Escape) => return KeyUse::Cancel,
-        // There is nowhere to send it yet, and Return never sends.
+        // It never submits anything: the person does that in the agent.
+        Key::Named(NamedKey::Enter) if mods.is_empty() => return KeyUse::Next,
         Key::Named(NamedKey::Enter | NamedKey::Tab) => return KeyUse::Nothing,
+        Key::Named(NamedKey::ArrowUp) => return KeyUse::Scroll(-1),
+        Key::Named(NamedKey::ArrowDown) => return KeyUse::Scroll(1),
+        Key::Named(NamedKey::PageUp) => return KeyUse::Scroll(-PAGE),
+        Key::Named(NamedKey::PageDown) => return KeyUse::Scroll(PAGE),
         Key::Named(NamedKey::ArrowLeft) => Edit::Left,
         Key::Named(NamedKey::ArrowRight) => Edit::Right,
         Key::Named(NamedKey::Home) => Edit::Home,

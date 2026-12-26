@@ -3,19 +3,28 @@
 //! agent: `app::pilot` gives it keys, presses and terminals, and
 //! `ui::pilotbar` draws it.
 //!
-//! What it holds is in memory only: it is never saved, logged or sent.
+//! What it holds is in memory only: it is never saved or logged, and goes to
+//! an agent or the clipboard only when the person says so (see `steps`).
 
+pub mod destination;
 mod keys;
+pub mod payload;
 mod routing;
+mod steps;
 mod target;
 pub mod terminal;
 #[cfg(test)]
 mod tests;
 
+use std::time::Instant;
+
 use winit::event::Ime;
 
+pub use destination::{Agent, AgentKind, Dest, Refused, To};
 pub use keys::{Edit, KeyUse, Keys, Lends, key_use, lends};
+pub use payload::Payload;
 pub use routing::{Press, motion, press};
+pub use steps::{Next, TextUse};
 pub use target::{Slot, Source, Target};
 
 use crate::tabs::Rename;
@@ -32,6 +41,13 @@ pub struct Pilot {
     /// Picked while both were taken: it waits for the slot it is to have.
     third: Option<Target>,
     keys: Keys,
+    step: steps::Step,
+    /// The agents that ran when they were looked for last, and when that was.
+    live: Vec<Dest>,
+    looked: Option<Instant>,
+    /// The agent the draft is for: the person chose it, or was shown it with
+    /// the text.
+    chosen: Option<Dest>,
 }
 
 /// What a pick did.
@@ -44,12 +60,21 @@ pub enum Picked {
     At(Slot),
     /// Both slots are taken: which one is it to replace? With the pick that
     /// waited for this before, which is dropped.
-    Asks(Option<Target>),
+    Asks(Option<Box<Target>>),
 }
 
 impl Pilot {
     pub fn new() -> Self {
-        Self { draft: Rename::new("", true).holding(MAX_DRAFT), pins: [None, None], third: None, keys: Keys::Held }
+        Self {
+            draft: Rename::new("", true).holding(MAX_DRAFT),
+            pins: [None, None],
+            third: None,
+            keys: Keys::Held,
+            step: steps::Step::default(),
+            live: Vec::new(),
+            looked: None,
+            chosen: None,
+        }
     }
 
     /// The instruction, as a field.
@@ -62,6 +87,7 @@ impl Pilot {
     }
 
     pub fn target_mut(&mut self, slot: Slot) -> Option<&mut Target> {
+        self.written();
         self.pins[slot.index()].as_mut()
     }
 
@@ -94,12 +120,13 @@ impl Pilot {
 
     /// Pins `target`, wherever it is from.
     pub fn pin(&mut self, target: Target) -> Picked {
+        self.written();
         match Slot::ALL.into_iter().find(|slot| self.target(*slot).is_none()) {
             Some(slot) => {
                 self.pins[slot.index()] = Some(target);
                 Picked::At(slot)
             }
-            None => Picked::Asks(self.third.replace(target)),
+            None => Picked::Asks(self.third.replace(target).map(Box::new)),
         }
     }
 
@@ -107,12 +134,14 @@ impl Pilot {
     /// happens while none waits.
     pub fn replace(&mut self, slot: Slot) -> Option<Target> {
         let third = self.third.take()?;
+        self.written();
         self.pins[slot.index()].replace(third)
     }
 
     /// Takes the target in `slot` out. The other one keeps its letter, and a
     /// pick that waited for a slot gets this one.
     pub fn remove(&mut self, slot: Slot) -> Option<Target> {
+        self.written();
         let third = self.third.take();
         std::mem::replace(&mut self.pins[slot.index()], third)
     }
@@ -129,9 +158,10 @@ impl Pilot {
     }
 
     pub fn edit(&mut self, edit: Edit) {
+        self.written();
         let d = &mut self.draft;
         match edit {
-            Edit::Insert(text) => d.insert(&one_line(&text)),
+            Edit::Insert(text) => d.insert(&one_line(&payload::clean(&text))),
             Edit::Left => d.left(),
             Edit::Right => d.right(),
             Edit::Home => d.home(),
@@ -146,8 +176,25 @@ impl Pilot {
     /// What an input method composes or has composed; whether it changed
     /// anything.
     pub fn ime(&mut self, ime: &Ime) -> bool {
+        if self.changing().is_some() {
+            match ime {
+                Ime::Preedit(text, _) => self.with_text(|field| field.preedit.clone_from(text)),
+                Ime::Commit(text) => {
+                    self.with_text(|field| field.preedit.clear());
+                    self.insert_text(text);
+                }
+                Ime::Disabled => return self.end_composition(),
+                Ime::Enabled => return false,
+            }
+            return true;
+        }
         match ime {
-            Ime::Preedit(text, _) => self.draft.preedit.clone_from(text),
+            Ime::Preedit(text, _) => {
+                if !text.is_empty() {
+                    self.written();
+                }
+                self.draft.preedit.clone_from(text);
+            }
             Ime::Commit(text) => {
                 self.draft.preedit.clear();
                 self.edit(Edit::Insert(text.clone()));
@@ -160,13 +207,19 @@ impl Pilot {
 
     /// Drops what is being composed; whether there was something.
     pub fn end_composition(&mut self) -> bool {
-        !std::mem::take(&mut self.draft.preedit).is_empty()
+        let composing = self.composing();
+        self.with_text(|field| field.preedit.clear());
+        self.draft.preedit.clear();
+        composing
     }
 
     /// Whether what is typed goes to the instruction. `beside` tells whether
     /// the search field, the sidebar or the Git panel would have the keys
     /// without Pilot.
     pub fn has_keys(&self, beside: bool) -> bool {
+        if self.given().is_some() {
+            return false;
+        }
         match self.keys {
             Keys::Held => true,
             Keys::Beside => !beside,

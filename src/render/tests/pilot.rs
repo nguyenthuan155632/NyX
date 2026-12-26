@@ -1,8 +1,9 @@
 //! Pictures of Pilot, to be looked at.
 
 use super::*;
-use crate::pilot::{Pilot, Slot, terminal};
-use crate::ui::pilotbar::{Chip, Outline, PilotView, Share};
+use crate::gitpanel::textarea::TextArea;
+use crate::pilot::{AgentKind, Pilot, Slot, payload, terminal};
+use crate::ui::pilotbar::{Chip, Goes, Outline, Panel, PilotView, Share};
 use crate::ui::{self, Hit};
 
 const LOG: &str = "$ cargo test\r\n   Compiling nyx\r\n\x1b[31merror[E0308]\x1b[0m: mismatched types in tests/login.rs, expected `Session` \
@@ -24,6 +25,11 @@ fn pictures_of_pilot() {
         ("pilot-third", 1200.0, 1.0, 3, "compare them", Hit::PilotChip(Slot::A)),
         ("pilot-shared", 1200.0, 2.0, 2, "", Hit::PilotChip(Slot::A)),
         ("pilot-narrow", 420.0, 2.0, 2, "why?", Hit::None),
+        ("pilot-review", 1200.0, 2.0, 2, "why does this fail after the change?", Hit::None),
+        ("pilot-refused", 1200.0, 1.0, 2, "why?", Hit::None),
+        ("pilot-change", 1200.0, 2.0, 2, "why?", Hit::None),
+        ("pilot-ask", 760.0, 2.0, 1, "why?", Hit::None),
+        ("pilot-given", 1200.0, 2.0, 2, "", Hit::None),
     ] {
         let (pw, ph) = (w * s, 420.0 * s);
         let metrics = CellMetrics::new(&mut gpu, "Menlo", 14.0, s.into());
@@ -66,8 +72,23 @@ fn pictures_of_pilot() {
         }
         view.asks = pilot.third().is_some();
         if let (Hit::PilotChip(slot), false) = (hover, view.asks) {
-            let excerpt = &pilot.target(slot).unwrap().excerpt;
-            view.share = Some(Share { slot, text: excerpt.text.clone(), cut: excerpt.cut, around: Some(false), views: Vec::new() });
+            let (text, note) = payload::quoted(&pilot.target(slot).unwrap().excerpt);
+            view.share = Some(Share { slot, text, note, around: Some(false), views: Vec::new() });
+        }
+        let to = String::from("Claude · api");
+        (view.full, view.goes) = (picks > 0, if picks > 0 { Goes::To(AgentKind::Claude, to.clone()) } else { Goes::Nobody });
+        let review = |refused| Some(Panel::Review { text: pilot.payload().text().into(), kind: AgentKind::Claude, to: to.clone(), refused, top: 0 });
+        match name {
+            "pilot-review" => view.panel = review(None),
+            "pilot-refused" => (view.panel, view.goes) = (review(Some(("has ended", false))), Goes::Gone(to.clone())),
+            "pilot-change" => {
+                let text = "error[E0308]: mismatched types\n  left: 1".to_string();
+                (view.keys, view.over) = (false, None);
+                view.panel = Some(Panel::Change { slot: Slot::A, field: TextArea { cursor: 13, text, ..TextArea::default() }, changed: true });
+            }
+            "pilot-ask" => view.goes = Goes::Ask,
+            "pilot-given" => (view.keys, view.over, view.goes) = (false, None, Goes::Given(AgentKind::Claude, to.clone())),
+            _ => {}
         }
         let (status, tabs) = (ui::StatusInfo::default(), [ui::TabInfo { title: "~/workspaces/nyx".into(), active: true, ..Default::default() }]);
         let panes = [ui::PaneChrome { rect: area, focused: true, chip: None, web: None }];

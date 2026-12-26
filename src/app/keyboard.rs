@@ -56,7 +56,7 @@ impl App {
         // From anywhere in the window: taking a page over cannot wait for a
         // field to be closed, voice types into the field, and Pilot points at
         // what is behind one.
-        if self.any_page_key(wid, &event, mods) || self.voice_key(&event, mods) || self.pilot_shortcut(wid, &event, mods) {
+        if self.any_page_key(wid, &event, mods) || self.voice_key(&event, mods) || self.pilot_shortcut(wid, &event, mods) || self.pilot_bounce(wid, &event) {
             return;
         }
         let Some(win) = self.windows.get(&wid) else {

@@ -371,10 +371,12 @@ fn keys_write_the_instruction_or_are_nyx_shortcuts() {
         (typed("v"), cmd, Some(Action::Paste), None, KeyUse::Paste),
         (typed("c"), cmd, Some(Action::Copy), None, KeyUse::Copy),
         (typed("p"), cmd, Some(Action::ToggleFinder), None, KeyUse::Run(Action::ToggleFinder)),
-        // Return never sends.
-        (named(NamedKey::Enter), none, None, Some("\r"), KeyUse::Nothing),
+        // Return is for Pilot, and never written.
+        (named(NamedKey::Enter), none, None, Some("\r"), KeyUse::Next),
+        (named(NamedKey::Enter), cmd, None, None, KeyUse::Next),
+        (named(NamedKey::Enter), ModifiersState::SHIFT, None, Some("\r"), KeyUse::Nothing),
         (named(NamedKey::Tab), none, None, Some("\t"), KeyUse::Nothing),
-        (named(NamedKey::ArrowUp), none, None, None, KeyUse::Nothing),
+        (named(NamedKey::ArrowUp), none, None, None, KeyUse::Scroll(-1)),
         (named(NamedKey::Escape), none, None, Some("\u{1b}"), KeyUse::Cancel),
     ] {
         assert_eq!(key_use(&key, mods, action, text), does, "{key:?} {mods:?}");

@@ -1,0 +1,279 @@
+//! A draft on its way to an agent, with nothing that runs: what `send` is
+//! given stands for the bytes. `app::pilot::delivery` has real programs.
+
+use nyx_vt::{Config, Point, Terminal};
+use winit::event::Ime;
+
+use super::super::{AgentKind, Picked, Source, terminal};
+use super::*;
+use crate::pilot::destination::Job;
+use crate::popup::{Does, Row};
+
+const PANE: u64 = 7;
+
+fn dest(pane: u64) -> Dest {
+    Dest { agent: Agent { pane, job: Job::stand_in(AgentKind::Claude, pane as i32) }, label: format!("Claude · {pane}") }
+}
+
+/// Pilot with "why?" in it and two lines of a terminal, and the agents that
+/// run.
+struct Draft {
+    pilot: Pilot,
+    term: Terminal,
+    now: Instant,
+    sent: Vec<(u64, String)>,
+}
+
+impl Draft {
+    fn new(live: &[Dest]) -> Self {
+        let mut term = Terminal::new(60, 8, Config::default());
+        term.advance(b"first error\r\nsecond error\r\nthird error\r\n");
+        let (mut pilot, now) = (Pilot::new(), Instant::now());
+        pilot.edit(Edit::Insert("why?".into()));
+        for line in 0..2 {
+            pilot.pick(PANE, &mut term, Point::new(line, 0));
+        }
+        pilot.agents_are(live.to_vec(), now);
+        Self { pilot, term, now, sent: Vec::new() }
+    }
+
+    /// Return, so long after what was before it.
+    fn enter(&mut self, after: Duration) -> Next {
+        self.enter_with(after, true, Ok(()))
+    }
+
+    fn enter_with(&mut self, after: Duration, shown: bool, does: Result<(), Refused>) -> Next {
+        self.now += after;
+        let sent = &mut self.sent;
+        self.pilot.next(self.now, shown, |to, text| {
+            does?;
+            sent.push((to.agent.pane, text.text().into()));
+            Ok(())
+        })
+    }
+}
+
+const SOON: Duration = Duration::from_millis(80);
+const LATER: Duration = Duration::from_secs(2);
+
+#[test]
+fn it_is_shown_first_and_then_goes_exactly_as_shown() {
+    let mut d = Draft::new(&[dest(1)]);
+    assert_eq!(d.enter(LATER), Next::Review);
+    assert!(d.sent.is_empty() && d.pilot.covers());
+    let review = d.pilot.reviewed().unwrap();
+    let shown = review.text().text().to_string();
+    assert_eq!((review.to().label.as_str(), &shown), ("Claude · 1", &d.pilot.payload().text().to_string()));
+    assert!(shown.starts_with("why?\n\nTarget A · terminal · first error\n> first error\n\nTarget B"));
+    assert_eq!(d.enter(LATER), Next::Given);
+    assert_eq!(d.sent, [(1, shown)]);
+}
+
+#[test]
+fn presses_that_come_twice_insert_once() {
+    let mut d = Draft::new(&[dest(1)]);
+    // Both clicks of a double-click, on the button that shows it.
+    assert_eq!((d.enter(LATER), d.enter(SOON)), (Next::Review, Next::Nothing));
+    // And again, on the one that inserts it: three more for good measure.
+    assert_eq!(d.enter(LATER), Next::Given);
+    assert!(d.pilot.bounced(d.now + SOON) && !d.pilot.bounced(d.now + LATER));
+    for after in [Duration::ZERO, SOON, LATER] {
+        assert_eq!(d.enter(after), Next::Nothing);
+    }
+    assert_eq!(d.sent.len(), 1);
+}
+
+#[test]
+fn what_is_not_on_screen_does_not_go() {
+    let mut d = Draft::new(&[dest(1)]);
+    d.enter(LATER);
+    assert_eq!(d.enter_with(LATER, false, Ok(())), Next::Nothing);
+    assert!(d.sent.is_empty() && d.pilot.reviewed().is_some());
+}
+
+#[test]
+fn whatever_changes_the_draft_has_it_shown_again() {
+    let changes: [fn(&mut Draft); 6] = [
+        |d| d.pilot.edit(Edit::Insert(" now".into())),
+        |d| drop(d.pilot.remove(Slot::B)),
+        |d| assert!(matches!(d.pilot.pick(PANE, &mut d.term, Point::new(2, 0)), Picked::Asks(None))),
+        |d| assert!(terminal::turn_around(&mut d.term, d.pilot.target_mut(Slot::A).unwrap())),
+        |d| assert!(d.pilot.ime(&Ime::Preedit("ế".into(), None))),
+        |d| d.pilot.choose(dest(2).agent),
+    ];
+    for (i, change) in changes.into_iter().enumerate() {
+        let mut d = Draft::new(&[dest(1), dest(2)]);
+        d.pilot.choose(dest(1).agent);
+        assert_eq!(d.enter(LATER), Next::Review);
+        change(&mut d);
+        assert!(d.pilot.reviewed().is_none(), "{i}");
+        d.enter(LATER);
+        assert!(d.sent.is_empty(), "{i}: it was not shown as it is now");
+    }
+}
+
+#[test]
+fn between_several_agents_the_person_chooses() {
+    let mut d = Draft::new(&[dest(1), dest(2)]);
+    for _ in 0..3 {
+        assert_eq!(d.enter(LATER), Next::Choose);
+    }
+    d.pilot.choose(dest(2).agent);
+    assert_eq!(d.enter(LATER), Next::Review);
+    // One that comes or goes meanwhile changes nothing.
+    d.pilot.agents_are(vec![dest(1), dest(2), dest(3)], d.now);
+    assert_eq!(d.enter(LATER), Next::Given);
+    assert_eq!(d.sent[0].0, 2);
+}
+
+#[test]
+fn the_menu_has_every_agent_and_ticks_the_one_it_is_for() {
+    let rows = |d: &Draft| {
+        let row = |r: &Row| match r {
+            Row::Item(i) => (i.name.clone(), i.ticked, matches!(i.does, Does::Tell(_))),
+            Row::Note(says) => (says.to_string(), None, false),
+            _ => panic!("nothing else is in it"),
+        };
+        d.pilot.menu().entries.iter().map(row).collect::<Vec<_>>()
+    };
+    let mut d = Draft::new(&[dest(1), dest(2)]);
+    assert_eq!(rows(&d), [("Claude · 1".into(), Some(false), true), ("Claude · 2".into(), Some(false), true)]);
+    d.pilot.choose(dest(2).agent);
+    assert_eq!(rows(&d).iter().map(|r| r.1).collect::<Vec<_>>(), [Some(false), Some(true)]);
+    d.pilot.agents_are(Vec::new(), d.now);
+    assert_eq!(rows(&d), [("No Claude Code or Codex runs in NyX".into(), None, false)]);
+}
+
+#[test]
+fn the_agent_a_target_is_from_is_meant() {
+    let mut d = Draft::new(&[dest(1), dest(PANE)]);
+    assert_eq!(d.pilot.to(), To::One(&dest(PANE)));
+    assert_eq!((d.enter(LATER), d.enter(LATER)), (Next::Review, Next::Given));
+    assert_eq!(d.sent[0].0, PANE);
+}
+
+#[test]
+fn one_that_was_shown_is_not_swapped_for_another() {
+    let mut d = Draft::new(&[dest(1)]);
+    assert_eq!(d.enter(LATER), Next::Review);
+    d.pilot.agents_are(vec![dest(2)], d.now);
+    assert_eq!(d.enter_with(LATER, true, Err(Refused::Ended)), Next::Refused(Refused::Ended));
+    // Back at the draft, with one agent left, it still asks.
+    d.pilot.uncover();
+    assert_eq!(d.pilot.to(), To::Gone(&dest(1)));
+    assert_eq!(d.enter(LATER), Next::Choose);
+    // With none there is nothing to ask.
+    d.pilot.agents_are(Vec::new(), d.now);
+    assert_eq!(d.enter(LATER), Next::Nothing);
+    assert!(d.sent.is_empty());
+}
+
+#[test]
+fn what_is_refused_is_kept_and_can_go_later() {
+    for why in [Refused::Closed, Refused::Ended, Refused::Replaced, Refused::Editor, Refused::Unmarked, Refused::Busy] {
+        let mut d = Draft::new(&[dest(1)]);
+        let text = d.pilot.payload();
+        d.enter(LATER);
+        assert_eq!(d.enter_with(LATER, true, Err(why)), Next::Refused(why));
+        assert_eq!(d.pilot.reviewed().unwrap().refused(), Some(why));
+        assert!(d.pilot.payload() == text && d.pilot.targets().count() == 2 && !why.says().is_empty());
+        assert_eq!(d.enter(LATER), Next::Given);
+        assert_eq!(d.sent.len(), 1);
+    }
+}
+
+#[test]
+fn nothing_goes_without_an_agent_or_anything_to_say() {
+    let mut d = Draft::new(&[]);
+    assert_eq!((d.enter(LATER), d.pilot.to()), (Next::Nothing, To::Nobody));
+    let mut d = Draft::new(&[dest(1)]);
+    // A pick waits for its slot first.
+    d.pilot.pick(PANE, &mut d.term, Point::new(2, 0));
+    assert_eq!(d.enter(LATER), Next::Nothing);
+    let mut empty = Pilot::new();
+    empty.edit(Edit::Insert("  ".into()));
+    empty.agents_are(vec![dest(1)], d.now);
+    assert_eq!(empty.next(d.now, true, |_, _| panic!("nothing to send")), Next::Nothing);
+}
+
+#[test]
+fn once_it_went_the_targets_stay_and_the_keys_and_clicks_do_not() {
+    let mut d = Draft::new(&[dest(1)]);
+    assert!(d.pilot.has_keys(false) && d.pilot.picks());
+    assert_eq!((d.enter(LATER), d.enter(LATER)), (Next::Review, Next::Given));
+    assert_eq!(d.pilot.given(), Some(&dest(1)));
+    assert!(!d.pilot.has_keys(false) && !d.pilot.picks() && !d.pilot.covers());
+    assert_eq!(d.pilot.draft().text, "");
+    // Where they are is still known, for the agent to point back.
+    for (slot, target) in d.pilot.targets() {
+        let Source::Terminal(anchor) = &target.source;
+        assert!(matches!(terminal::look(&d.term, anchor), terminal::Look::Shown(_)), "{slot:?}");
+    }
+    assert_eq!(d.pilot.targets().count(), 2);
+    // Nothing brings it back to be inserted again.
+    d.pilot.change(Slot::A);
+    assert!(!d.pilot.uncover() && d.pilot.given().is_some());
+}
+
+#[test]
+fn the_review_scrolls_and_stops_at_its_ends() {
+    let mut d = Draft::new(&[dest(1)]);
+    assert!(!d.pilot.scroll(1, (30, 10)), "nothing shows");
+    d.enter(LATER);
+    let top = |d: &Draft| d.pilot.reviewed().unwrap().top();
+    assert!(d.pilot.scroll(12, (30, 10)) && top(&d) == 12);
+    assert!(d.pilot.scroll(12, (30, 10)) && top(&d) == 20);
+    assert!(!d.pilot.scroll(1, (30, 10)));
+    assert!(d.pilot.scroll(-99, (30, 10)) && top(&d) == 0);
+    assert!(!d.pilot.scroll(5, (4, 4)));
+}
+
+#[test]
+fn what_is_taken_out_of_a_target_is_not_shared() {
+    let (cmd, none) = (Mods { cmd: true, ..Mods::default() }, Mods::default());
+    let mut d = Draft::new(&[dest(1)]);
+    d.pilot.change(Slot::A);
+    assert_eq!(d.pilot.changing().map(|(slot, field)| (slot, field.text.as_str())), Some((Slot::A, "first error")));
+    assert_eq!(d.enter(LATER), Next::Nothing, "Return is a line of the text");
+    d.pilot.put_caret("first".len());
+    assert_eq!(d.pilot.text_key(&Key::Backspace, cmd), TextUse::Changed);
+    assert_eq!(d.pilot.text_key(&Key::Char("an".into()), none), TextUse::Changed);
+    d.pilot.insert_text("\u{1b}[31mother\u{1b}[201~\r\n");
+    assert_eq!((d.pilot.text_key(&Key::Char("v".into()), cmd), d.pilot.text_key(&Key::Tab, none)), (TextUse::Paste, TextUse::Pass));
+    // It counts as it is written, whatever closes the field.
+    assert!(d.pilot.uncover());
+    assert!(!d.pilot.payload().text().contains("first"));
+    assert_eq!((d.enter(LATER), d.enter(LATER)), (Next::Review, Next::Given));
+    assert!(d.sent[0].1.contains("Target A · terminal · another\n> another\n>  error\n\nTarget B · terminal · second error"), "{}", d.sent[0].1);
+}
+
+#[test]
+fn what_was_picked_can_be_shared_after_all() {
+    let mut d = Draft::new(&[dest(1)]);
+    let before = d.pilot.payload();
+    d.pilot.change(Slot::A);
+    d.pilot.put_caret("first".len());
+    d.pilot.text_key(&Key::Backspace, Mods { cmd: true, ..Mods::default() });
+    assert!(d.pilot.target(Slot::A).unwrap().changed() && d.pilot.payload() != before);
+    // The lines around it would bring back what was taken out.
+    assert_eq!(d.pilot.target(Slot::A).unwrap().around(), None);
+    assert!(!terminal::turn_around(&mut d.term, d.pilot.target_mut(Slot::A).unwrap()));
+    d.pilot.change(Slot::A);
+    d.pilot.restore();
+    assert_eq!(d.pilot.changing().unwrap().1.text, "first error");
+    assert!(d.pilot.payload() == before && !d.pilot.target(Slot::A).unwrap().changed());
+}
+
+#[test]
+fn a_word_that_is_composed_counts_when_a_button_is_clicked() {
+    let mut d = Draft::new(&[dest(1)]);
+    d.pilot.ime(&Ime::Preedit(" lỗi".into(), None));
+    assert!(d.pilot.composing() && d.pilot.settle() && !d.pilot.composing());
+    assert!(d.pilot.payload().text().starts_with("why? lỗi\n"));
+    // In the text of a target too.
+    d.pilot.change(Slot::B);
+    d.pilot.ime(&Ime::Preedit("sửa ".into(), None));
+    assert!(d.pilot.composing() && d.pilot.settle());
+    assert!(d.pilot.payload().text().ends_with("> sửa second error"));
+    assert!(!d.pilot.settle());
+}

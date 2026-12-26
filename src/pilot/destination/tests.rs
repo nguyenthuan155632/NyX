@@ -1,0 +1,91 @@
+//! Which programs are agents, and which of them is meant.
+
+use super::*;
+
+fn args(words: &[&str]) -> Vec<String> {
+    words.iter().map(|w| w.to_string()).collect()
+}
+
+fn dest(pane: u64, kind: AgentKind) -> Dest {
+    Dest { agent: Agent { pane, job: Job::stand_in(kind, pane as i32) }, label: format!("{} {pane}", kind.name()) }
+}
+
+#[test]
+fn an_agent_is_known_by_its_program_and_no_other_word() {
+    use AgentKind::*;
+    for (name, words, kind) in [
+        (Some("claude"), &["claude"][..], Some(Claude)),
+        (Some("codex"), &["codex", "resume"], Some(Codex)),
+        // A link, or a file named after its version.
+        (Some("2.1.0"), &["/Users/me/.local/bin/claude", "-c"], Some(Claude)),
+        (Some("node"), &["node", "/opt/homebrew/bin/codex"], Some(Codex)),
+        (Some("node"), &["/usr/local/bin/node", "--no-warnings", "/x/codex.js"], Some(Codex)),
+        (Some("bun"), &["bun", "/x/claude"], Some(Claude)),
+        // One that is only told of it, or named much like it.
+        (Some("vim"), &["vim", "claude"], None),
+        (Some("node"), &["node", "server.js", "claude"], None),
+        (Some("claude-helper"), &["claude-helper"], None),
+        (Some("zsh"), &["-zsh"], None),
+        (None, &[], None),
+    ] {
+        assert_eq!(kind_of(name, &args(words)), kind, "{words:?}");
+    }
+}
+
+#[test]
+fn a_draft_goes_to_the_agent_it_is_about_or_the_only_one() {
+    let (a, b) = (dest(1, AgentKind::Claude), dest(2, AgentKind::Codex));
+    let both = [a.clone(), b.clone()];
+    let to = |live: &[Dest], chosen: Option<&Dest>, origins: &[u64]| match super::to(live, chosen, origins.iter().copied()) {
+        To::Nobody => "nobody".to_string(),
+        To::Ask => "ask".into(),
+        To::One(d) => d.label.clone(),
+        To::Gone(d) => format!("gone {}", d.label),
+    };
+    assert_eq!(to(&[], None, &[1]), "nobody");
+    assert_eq!(to(&both[..1], None, &[]), "Claude 1");
+    // Several, and nothing says which.
+    assert_eq!(to(&both, None, &[]), "ask");
+    assert_eq!(to(&both, None, &[9]), "ask");
+    // The one a target is from; from both, the person says.
+    assert_eq!(to(&both, None, &[2, 2]), "Codex 2");
+    assert_eq!(to(&both, None, &[9, 1]), "Claude 1");
+    assert_eq!(to(&both, None, &[1, 2]), "ask");
+    // What was chosen stays, also when it is gone and another is there.
+    assert_eq!(to(&both, Some(&b), &[1]), "Codex 2");
+    assert_eq!(to(&both[..1], Some(&b), &[1]), "gone Codex 2");
+}
+
+#[test]
+fn another_job_in_the_same_pane_is_not_the_one_chosen() {
+    let chosen = dest(1, AgentKind::Claude);
+    for other in [Job::stand_in(AgentKind::Claude, 7), Job::stand_in(AgentKind::Codex, 1), Job { started: (2, 0), ..chosen.agent.job }] {
+        let now = [Dest { agent: Agent { pane: 1, job: other }, label: String::new() }];
+        assert_eq!(to(&now, Some(&chosen), [1].into_iter()), To::Gone(&chosen));
+    }
+}
+
+#[test]
+fn agents_that_would_be_called_the_same_are_told_apart() {
+    let place = |project: &str, (window, tab, pane): (usize, usize, usize), kind| Place {
+        agent: Agent { pane: (window * 100 + tab * 10 + pane) as u64, job: Job::stand_in(kind, 1) },
+        project: project.into(),
+        window,
+        tab,
+        pane,
+    };
+    use AgentKind::*;
+    let places = [
+        place("api", (1, 1, 1), Claude),
+        place("api", (1, 1, 2), Codex),
+        place("web", (1, 2, 1), Claude),
+        place("web", (1, 3, 1), Claude),
+        place("web", (1, 3, 2), Claude),
+        place("", (2, 1, 1), Claude),
+    ];
+    let labels: Vec<String> = labelled(&places).into_iter().map(|d| d.label).collect();
+    assert_eq!(
+        labels,
+        ["Claude · api", "Codex · api", "Claude · web · tab 2", "Claude · web · window 1, tab 3, pane 1", "Claude · web · window 1, tab 3, pane 2", "Claude"]
+    );
+}

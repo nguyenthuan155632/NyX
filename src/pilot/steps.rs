@@ -1,0 +1,324 @@
+//! How a draft gets to an agent: it is written, all of it is shown as it
+//! would arrive, and then it is inserted, once. What is inserted is what was
+//! shown: whatever changes the draft ends the review.
+
+use std::time::{Duration, Instant};
+
+use super::destination::{self, Agent, Dest, Refused, To};
+use super::payload::{Payload, compose};
+use super::{Edit, Pilot, Slot};
+use crate::gitpanel::textarea::{self, TextArea};
+use crate::gitpanel::{Key, Mods};
+use crate::popup::Popup;
+use crate::tabs::Rename;
+
+/// How far a draft is.
+#[derive(Default)]
+pub(super) enum Step {
+    #[default]
+    Write,
+    /// The text of a target is changed. Each change counts at once: closing
+    /// the field brings nothing back that was taken out.
+    Change(Slot, TextArea),
+    Review(Review),
+    /// It is in an agent's prompt. The targets stay, with their marks, for as
+    /// long as the person leaves them there.
+    Given(Dest, Instant),
+}
+
+/// All that is shared, as it is shown before it goes.
+pub struct Review {
+    text: Payload,
+    to: Dest,
+    since: Instant,
+    refused: Option<Refused>,
+    /// The first row shown, when they do not all fit.
+    top: usize,
+    /// Scrolling not yet worth a row, in pixels.
+    px: f64,
+}
+
+impl Review {
+    pub fn text(&self) -> &Payload {
+        &self.text
+    }
+
+    pub fn to(&self) -> &Dest {
+        &self.to
+    }
+
+    pub fn refused(&self) -> Option<Refused> {
+        self.refused
+    }
+
+    pub fn top(&self) -> usize {
+        self.top
+    }
+}
+
+/// For so long after the text shows nobody has read it: the second click of
+/// a double-click, or a Return that bounced, does not insert it. Nor does
+/// one send it that comes so soon after it was inserted.
+const UNREAD: Duration = Duration::from_millis(500);
+/// How long what was seen of the agents is taken for what is there, for the
+/// strip only.
+const SEEN: Duration = Duration::from_millis(500);
+
+/// What `Pilot::next` did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    Nothing,
+    /// The person is to say which agent.
+    Choose,
+    Review,
+    Refused(Refused),
+    Given,
+}
+
+/// What a key did in the field of a target's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextUse {
+    Changed,
+    /// The clipboard goes in with `insert_text`.
+    Paste,
+    /// Not for the field.
+    Pass,
+}
+
+/// The agents.
+impl Pilot {
+    /// Whether the agents are to be looked for again.
+    pub fn agents_stale(&self, now: Instant) -> bool {
+        self.looked.is_none_or(|at| now.duration_since(at) >= SEEN)
+    }
+
+    /// The agents that run now.
+    pub fn agents_are(&mut self, live: Vec<Dest>, now: Instant) {
+        (self.live, self.looked) = (live, Some(now));
+    }
+
+    /// Where the draft goes.
+    pub fn to(&self) -> To<'_> {
+        destination::to(&self.live, self.chosen.as_ref(), self.targets().map(|(_, t)| t.origin()))
+    }
+
+    /// The menu to choose one from.
+    pub fn menu(&self) -> Popup {
+        let current = match self.to() {
+            To::One(dest) => Some(dest.agent),
+            _ => None,
+        };
+        Popup::agents(&self.live, current, (0.0, 0.0))
+    }
+
+    /// The person chose `agent`.
+    pub fn choose(&mut self, agent: Agent) {
+        if let Some(dest) = self.live.iter().find(|d| d.agent == agent).cloned() {
+            self.written();
+            self.chosen = Some(dest);
+        }
+    }
+}
+
+/// From the draft to the agent.
+impl Pilot {
+    /// All of the draft as it would be shared.
+    pub fn payload(&self) -> Payload {
+        compose(&self.draft.text, self.targets())
+    }
+
+    /// The draft changed, or is about to: what was shown is not it any more.
+    pub(super) fn written(&mut self) {
+        if self.picks() {
+            self.step = Step::Write;
+        }
+    }
+
+    /// The person asked for the draft to go: first it is shown, and the next
+    /// time `send` inserts it, if it is on screen (`shown`). It can go only
+    /// once, and what does not go is kept.
+    pub fn next(&mut self, now: Instant, shown: bool, send: impl FnOnce(&Dest, &Payload) -> Result<(), Refused>) -> Next {
+        match &mut self.step {
+            Step::Given(..) | Step::Change(..) => Next::Nothing,
+            Step::Write => self.review(now),
+            Step::Review(review) => {
+                if !shown || now.duration_since(review.since) < UNREAD {
+                    return Next::Nothing;
+                }
+                if let Err(why) = send(&review.to, &review.text) {
+                    review.refused = Some(why);
+                    return Next::Refused(why);
+                }
+                let to = review.to.clone();
+                self.step = Step::Given(to, now);
+                self.draft = Rename::new("", true).holding(super::MAX_DRAFT);
+                Next::Given
+            }
+        }
+    }
+
+    fn review(&mut self, now: Instant) -> Next {
+        let text = self.payload();
+        if text.is_empty() || self.third.is_some() {
+            return Next::Nothing;
+        }
+        let to = match self.to() {
+            To::One(dest) => dest.clone(),
+            To::Ask => return Next::Choose,
+            To::Gone(_) if !self.live.is_empty() => return Next::Choose,
+            To::Nobody | To::Gone(_) => return Next::Nothing,
+        };
+        // From here on it is meant for this one, whoever comes or goes.
+        self.chosen = Some(to.clone());
+        self.step = Step::Review(Review { text, to, since: now, refused: None, top: 0, px: 0.0 });
+        Next::Review
+    }
+
+    pub fn reviewed(&self) -> Option<&Review> {
+        match &self.step {
+            Step::Review(review) => Some(review),
+            _ => None,
+        }
+    }
+
+    /// The rows of the review move by `by`; `room` is how many there are and
+    /// how many of them fit. Whether they moved.
+    pub fn scroll(&mut self, by: isize, room: (usize, usize)) -> bool {
+        let Step::Review(review) = &mut self.step else {
+            return false;
+        };
+        let to = review.top.saturating_add_signed(by).min(room.0.saturating_sub(room.1));
+        std::mem::replace(&mut review.top, to) != to
+    }
+
+    /// What `Review::px` holds; `None` without a review.
+    pub fn wheel(&mut self) -> Option<&mut f64> {
+        match &mut self.step {
+            Step::Review(review) => Some(&mut review.px),
+            _ => None,
+        }
+    }
+
+    /// The agent that has the draft in its prompt.
+    pub fn given(&self) -> Option<&Dest> {
+        match &self.step {
+            Step::Given(dest, _) => Some(dest),
+            _ => None,
+        }
+    }
+
+    /// Whether a Return pressed now is one too many for inserting the draft:
+    /// the pane that has the keys again is not to get it.
+    pub fn bounced(&self, now: Instant) -> bool {
+        matches!(self.step, Step::Given(_, at) if now.duration_since(at) < UNREAD)
+    }
+
+    /// Whether a click picks what is under the pointer.
+    pub fn picks(&self) -> bool {
+        self.given().is_none()
+    }
+
+    /// Something of it lies over the panes: the review, or the field of a
+    /// target's text.
+    pub fn covers(&self) -> bool {
+        matches!(self.step, Step::Review(_) | Step::Change(..))
+    }
+
+    /// Back to the draft from what lies over the panes; whether something
+    /// did.
+    pub fn uncover(&mut self) -> bool {
+        let covers = self.covers();
+        self.written();
+        covers
+    }
+}
+
+/// The text of a target, changed before it is shared.
+impl Pilot {
+    /// Opens the field with the text of the target in `slot`.
+    pub fn change(&mut self, slot: Slot) {
+        let Some(target) = self.target(slot).filter(|t| t.excerpt.withheld.is_none() && self.picks()) else {
+            return;
+        };
+        let text = target.excerpt.text.clone();
+        self.step = Step::Change(slot, TextArea { text, ..TextArea::default() });
+    }
+
+    pub fn changing(&self) -> Option<(Slot, &TextArea)> {
+        match &self.step {
+            Step::Change(slot, field) => Some((*slot, field)),
+            _ => None,
+        }
+    }
+
+    /// Does something to the field, and to what is shared with it.
+    pub(super) fn with_text(&mut self, change: impl FnOnce(&mut TextArea)) {
+        if let Step::Change(slot, field) = &mut self.step {
+            change(field);
+            if let Some(target) = self.pins[slot.index()].as_mut() {
+                target.rewrite(&field.text);
+            }
+        }
+    }
+
+    /// What was picked is shared again.
+    pub fn restore(&mut self) {
+        if let Step::Change(slot, field) = &mut self.step
+            && let Some(target) = self.pins[slot.index()].as_mut()
+        {
+            target.restore();
+            *field = TextArea { text: target.excerpt.text.clone(), ..TextArea::default() };
+        }
+    }
+
+    /// The caret goes to byte `at` of the text.
+    pub fn put_caret(&mut self, at: usize) {
+        self.with_text(|field| {
+            if field.text.is_char_boundary(at) {
+                (field.cursor, field.all) = (at, false);
+            }
+        });
+    }
+
+    pub fn insert_text(&mut self, text: &str) {
+        self.with_text(|field| field.insert(&super::payload::clean(text)));
+    }
+
+    /// A key while the field has them.
+    pub fn text_key(&mut self, key: &Key, mods: Mods) -> TextUse {
+        let mut does = textarea::Edit::Ignored;
+        self.with_text(|field| does = field.key(key, mods));
+        match does {
+            textarea::Edit::Handled => TextUse::Changed,
+            textarea::Edit::Paste => TextUse::Paste,
+            textarea::Edit::Ignored => TextUse::Pass,
+        }
+    }
+}
+
+/// What is composed.
+impl Pilot {
+    /// What an input method composes is in a field of Pilot.
+    pub fn composing(&self) -> bool {
+        let field = self.changing().is_some_and(|(_, field)| !field.preedit.is_empty());
+        field || !self.draft.preedit.is_empty()
+    }
+
+    /// What is composed counts as written: a click on a button does not wait
+    /// for the word to be finished. Whether something was.
+    pub fn settle(&mut self) -> bool {
+        let composing = self.composing();
+        self.with_text(|field| {
+            let text = std::mem::take(&mut field.preedit);
+            field.insert(&text);
+        });
+        let text = std::mem::take(&mut self.draft.preedit);
+        if !text.is_empty() {
+            self.edit(Edit::Insert(text));
+        }
+        composing
+    }
+}
+
+#[cfg(test)]
+mod tests;

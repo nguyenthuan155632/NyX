@@ -1,8 +1,14 @@
 //! NyX Pilot's strip, and what it draws over the panes. The strip has the
 //! place of the status bar: no pane is under it, so it never covers what is
-//! pointed at, and the panes keep their size.
+//! pointed at, and the panes keep their size. What delivers the draft is in
+//! `controls`, and what is shown of it over the panes in `panel`.
 
-use unicode_segmentation::UnicodeSegmentation;
+mod controls;
+mod panel;
+
+pub use controls::{Button, Goes};
+pub(super) use panel::over;
+pub use panel::{LINE, Panel, Rows, Share};
 
 use super::statusbar::bar_rect;
 use super::titlebar::close_icon;
@@ -30,6 +36,12 @@ pub struct PilotView {
     /// The target whose text is shown as it would be shared: the one whose
     /// chip is under the pointer.
     pub share: Option<Share>,
+    /// What lies over the panes until it is closed.
+    pub panel: Option<Panel>,
+    /// The agent the draft goes to.
+    pub goes: Goes,
+    /// There is something to share.
+    pub full: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -55,18 +67,6 @@ pub struct Outline {
     pub pane: Rect,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Share {
-    pub slot: Slot,
-    pub text: String,
-    /// It is part of a longer text.
-    pub cut: bool,
-    /// See `Chip::around`.
-    pub around: Option<bool>,
-    /// The native views it keeps off: they would hide it.
-    pub views: Vec<Rect>,
-}
-
 /// Height of the chips and the field in the bar.
 const PIECE_H: f32 = 26.0;
 /// Between the pieces of the strip.
@@ -80,11 +80,6 @@ const LABEL_W: f32 = 250.0;
 const LABEL_LEAST: f32 = 40.0;
 /// A small button in a chip.
 const BUTTON: f32 = 20.0;
-/// The panel that shows what is shared.
-const SHARE_W: f32 = 680.0;
-const SHARE_PAD: f32 = 12.0;
-const SHARE_LINE: f32 = 17.0;
-const SHARE_SIZE: f32 = 12.0;
 
 fn color(slot: Slot) -> Rgba {
     match slot {
@@ -107,13 +102,14 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &PilotView) -> Option<Rect> {
     let cy = bar.y + bar.h / 2.0;
     let (mut x, mut end) = (bar.x + 14.0 * s, bar.x + bar.w - 8.0 * s);
 
-    // From the right. What delivers the draft goes here, before Cancel.
+    // From the right.
     let cancel = Rect::new(end - PIECE_H * s, cy - PIECE_H * s / 2.0, PIECE_H * s, PIECE_H * s);
     if cancel.x > x {
         button(ui, cancel, Hit::PilotCancel);
         close_icon(&mut ui.under, cancel, s, if ui.hover == Hit::PilotCancel { BRIGHT } else { BAR_MUTED });
         end = cancel.x - GAP * s;
     }
+    end = controls::draw(ui, v, (x, end), cy);
 
     let room = (end - x).max(0.0);
     let field_w = (FIELD * room).max(FIELD_LEAST * s).min(room);
@@ -126,16 +122,23 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &PilotView) -> Option<Rect> {
         Some(says) => x += word(ui, says, (x, cy), BAR_TEXT, left - x),
         None => {
             x += word(ui, if v.asks { "Replace which?" } else { "Pilot" }, (x, cy), if v.asks { ORANGE } else { BAR_MINT }, left - x);
-            let free = v.chips.iter().position(Option::is_none);
+            // With an agent, there is nothing more to point at.
+            let given = matches!(v.goes, Goes::Given(..));
+            let free = v.chips.iter().position(Option::is_none).filter(|_| !given);
             for slot in Slot::ALL {
                 let rest = Slot::ALL.len() - slot.index();
                 let most = ((left - x) / rest as f32 - GAP * s).max(0.0);
                 x += match &v.chips[slot.index()] {
-                    Some(c) => chip(ui, slot, c, v.asks, (x, cy), most),
+                    Some(c) => chip(ui, slot, c, (v.asks, given), (x, cy), most),
+                    None if given => 0.0,
                     None => vacant(ui, slot, free == Some(slot.index()), (x, cy), most),
                 };
             }
         }
+    }
+    if let Goes::Given(kind, to) = &v.goes {
+        controls::given(ui, (x, end), cy, *kind, to);
+        return None;
     }
     let field = Rect::new(x, cy - PIECE_H * s / 2.0, end - x, PIECE_H * s);
     draft(ui, v, field)
@@ -168,7 +171,11 @@ fn draft(ui: &mut Ui, v: &PilotView, r: Rect) -> Option<Rect> {
     if r.w < 24.0 * s {
         return None;
     }
-    let hint = if v.keys { "Ask about it…" } else { "⇧⌘P to type here" };
+    let hint = match (&v.panel, v.keys) {
+        (Some(Panel::Change { .. }), _) => "Click to type here",
+        (_, true) => "Ask about it…",
+        (_, false) => "⇧⌘P to type here",
+    };
     let words = (Font::Ui, 13.0 * s, DIM);
     let mut caret = None;
     if v.keys {
@@ -215,11 +222,12 @@ fn vacant(ui: &mut Ui, slot: Slot, next: bool, (x, cy): (f32, f32), most: f32) -
 }
 
 /// A target: its letter, what it is, and what can be done with it. While a
-/// third pick waits, all of it is a button that has it replaced.
-fn chip(ui: &mut Ui, slot: Slot, c: &Chip, asks: bool, (x, cy): (f32, f32), most: f32) -> f32 {
+/// third pick waits, all of it is a button that has it replaced. Once the
+/// draft was `given` to an agent it only says what the agent was told of.
+fn chip(ui: &mut Ui, slot: Slot, c: &Chip, (asks, given): (bool, bool), (x, cy): (f32, f32), most: f32) -> f32 {
     let (s, size) = (ui.s, 12.0 * ui.s);
     let (letter, pad) = (24.0 * s, 8.0 * s);
-    let buttons = if asks { 0.0 } else { BUTTON * s * (1.0 + c.around.is_some() as u8 as f32) };
+    let buttons = if asks || given { 0.0 } else { BUTTON * s * (1.0 + c.around.is_some() as u8 as f32) };
     let note = match (c.gone, c.lines) {
         (true, _) => "gone".to_string(),
         (_, n) if n > 1 => format!("{n} lines"),
@@ -328,73 +336,6 @@ fn tag_place(frame: Rect, pane: Rect, s: f32) -> Rect {
     let x = (right - w).min(pane.x + pane.w - w);
     let y = if frame.y - h >= pane.y { frame.y - h } else { frame.y + frame.h };
     Rect::new(x, y, w, h)
-}
-
-/// Draws the text of a target as it would be shared, over its chip; where.
-pub(super) fn share(ui: &mut Ui, st: &UiState, v: &PilotView) -> Option<Rect> {
-    let sh = v.share.as_ref()?;
-    let s = ui.s;
-    let chip = ui.hits.iter().rev().find(|(_, hit)| *hit == Hit::PilotChip(sh.slot))?.0;
-    let area = content_rect(st.width, st.height, s);
-    let (pad, line, size) = (SHARE_PAD * s, SHARE_LINE * s, SHARE_SIZE * s);
-    let w = (SHARE_W * s).min(area.w - 2.0 * pad);
-    let most = ((area.h - 3.0 * pad - line) / line) as usize;
-    if w <= 2.0 * pad || most < 2 {
-        return None;
-    }
-    let mut rows = wrapped(ui, &sh.text, size, w - 2.0 * pad, most);
-    if rows.len() > most {
-        // One more than fits: the last row says so.
-        rows.truncate(most - 1);
-        rows.push("… and more, which does not fit here".into());
-    }
-    let h = 2.0 * pad + line * (rows.len() + 1) as f32;
-    let y = chip.y - 10.0 * s - h;
-    // Over its chip, or over a pane where no page would hide it.
-    let place = |x: f32| Rect::new(x.min(st.width - pad - w).max(pad), y, w, h);
-    let starts = std::iter::once(chip.x).chain(st.panes.iter().map(|p| p.rect.x + pad)).chain(st.panes.iter().map(|p| p.rect.x + p.rect.w - w));
-    let r = starts.map(place).find(|r| !sh.views.iter().any(|view| overlaps(view, r)))?;
-    framed(&mut ui.over, r, 10.0 * s, rgb(0x141823, 0.98), faint(color(sh.slot), 0.6), ui.hair);
-    let cut = if sh.cut { ", part of a longer text" } else { "" };
-    let around = match sh.around {
-        Some(false) => " · ± adds the lines around it",
-        Some(true) => " · ± leaves only its line",
-        None => "",
-    };
-    let head = format!("{} · shared exactly like this{cut}{around}", sh.slot.letter());
-    let mut cy = r.y + pad + line / 2.0;
-    let head = ellipsize(ui, &head, Font::UiMedium, 11.5 * s, w - 2.0 * pad);
-    label(&mut ui.over, r.x + pad, cy, head, (Font::UiMedium, 11.5 * s, color(sh.slot)), Some(w - 2.0 * pad));
-    for row in rows {
-        cy += line;
-        label(&mut ui.over, r.x + pad, cy, row, (Font::Mono, size, TEXT), Some(w - 2.0 * pad));
-    }
-    Some(r)
-}
-
-/// `text` in rows no wider than `max`, one more than `most` at most: nothing
-/// of a long line is left out, as it is shared too.
-fn wrapped(ui: &mut Ui, text: &str, size: f32, max: f32, most: usize) -> Vec<String> {
-    /// More characters than any row has.
-    const ROW: usize = 512;
-    let mut rows = Vec::new();
-    for line in text.lines() {
-        let mut rest = line;
-        loop {
-            if rows.len() > most {
-                return rows;
-            }
-            let ends: Vec<usize> = rest.grapheme_indices(true).take(ROW).map(|(i, g)| i + g.len()).collect();
-            let fit = ends.partition_point(|&end| ui.width(&rest[..end], Font::Mono, size) <= max).max(1);
-            let end = ends.get(fit - 1).copied().unwrap_or(0);
-            rows.push(rest[..end].to_string());
-            rest = &rest[end..];
-            if rest.is_empty() {
-                break;
-            }
-        }
-    }
-    rows
 }
 
 #[cfg(test)]

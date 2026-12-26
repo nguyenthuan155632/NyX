@@ -1,11 +1,13 @@
 //! The menus NyX opens from its own buttons: the commands, from the title
-//! bar, which engine shows a page, from its address row, and the language of
-//! voice typing, from the status bar. What their rows are and what typing leaves of them; the highlight, the
+//! bar, which engine shows a page, from its address row, the language of
+//! voice typing, from the status bar, and the agents Pilot can tell, from its
+//! strip. What their rows are and what typing leaves of them; the highlight, the
 //! scrolling and the place in the window are `sidebar_menu`'s.
 
 use crate::actions::Action;
 use crate::browsing::Engine;
 use crate::commands::{self, Group, Now};
+use crate::pilot::{Agent, Dest};
 use crate::sidebar_menu::{self, ITEM_H, Menu, SEP_H};
 use crate::voice::language;
 
@@ -20,6 +22,8 @@ pub enum Does {
     /// It goes on expecting the language that is set, one of the config that
     /// is not offered.
     KeepLanguage,
+    /// What Pilot shares goes to this agent.
+    Tell(Agent),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +72,8 @@ pub enum Kind {
     Engines,
     /// Which language voice expects.
     Languages,
+    /// Which agent gets what Pilot shares.
+    Agents,
 }
 
 pub type Popup = Menu<Kind, Row>;
@@ -76,6 +82,7 @@ pub type Popup = Menu<Kind, Row>;
 const NONE: &str = "No command with that name";
 const AGAIN: &str = "It loads again with other logins";
 const ONLY: &str = "Private pages show in WebKit only";
+const NOBODY: &str = "No Claude Code or Codex runs in NyX";
 /// Most characters of a filter: no name is as long.
 const FILTER: usize = 40;
 
@@ -107,6 +114,13 @@ impl Popup {
         let mut popup = Self::open(Kind::Languages, entries, at);
         popup.highlight = holds.unwrap_or(popup.highlight);
         popup
+    }
+
+    /// The agents that run now, the `current` one ticked.
+    pub fn agents(live: &[Dest], current: Option<Agent>, at: (f32, f32)) -> Popup {
+        let item = |d: &Dest| Row::Item(Item { does: Does::Tell(d.agent), name: d.label.clone(), keys: "", dim: false, ticked: Some(current == Some(d.agent)) });
+        let entries = if live.is_empty() { vec![Row::Note(NOBODY)] } else { live.iter().map(item).collect() };
+        Self::open(Kind::Agents, entries, at)
     }
 
     fn open(target: Kind, entries: Vec<Row>, at: (f32, f32)) -> Popup {
@@ -154,7 +168,8 @@ impl Popup {
             }
             // A pane keeps its engine: another one takes its place.
             // The language changes only through its menu, which closes then.
-            Kind::Engines | Kind::Languages => return false,
+            // An agent that went is refused once it is chosen.
+            Kind::Engines | Kind::Languages | Kind::Agents => return false,
         };
         if entries == self.entries {
             return false;

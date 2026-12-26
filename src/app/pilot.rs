@@ -1,6 +1,8 @@
 //! Pilot in a window: opening and closing it, the keys and presses it gets,
 //! and where what it points at is now. The rules are in `crate::pilot`, and
-//! `ui::pilotbar` draws it.
+//! `ui::pilotbar` draws it. How a draft gets to an agent is in `delivery`.
+
+pub(super) mod delivery;
 
 use super::*;
 use crate::pilot::{Edit, KeyUse, Keys, Lends, Picked, Pilot, Slot, Source, Target, key_use, lends, terminal};
@@ -28,13 +30,14 @@ impl App {
             Lends::Beside if !beside => return,
             _ => pilot.set_keys(if beside { Keys::Beside } else { Keys::Pane }),
         }
+        pilot.uncover();
         win.window.request_redraw();
         self.end_pilot_composition(wid);
     }
 
     /// What is composed in the instruction does not go on elsewhere.
     fn end_pilot_composition(&mut self, wid: WindowId) {
-        if self.windows.get(&wid).and_then(|w| w.pilot.as_ref()).is_some_and(|p| !p.draft().preedit.is_empty()) {
+        if self.windows.get(&wid).and_then(|w| w.pilot.as_ref()).is_some_and(Pilot::composing) {
             self.end_composition(wid, None);
         }
     }
@@ -53,7 +56,8 @@ impl App {
 
     /// Open Pilot, or close it. While something else has the keys it takes
     /// them first: the draft is not lost by asking for it. What lies over the
-    /// panes closes, as they are what is pointed at.
+    /// panes closes, as they are what is pointed at. After a draft that is
+    /// with an agent it begins another.
     pub(super) fn toggle_pilot(&mut self, wid: WindowId) {
         let Some(win) = self.windows.get(&wid) else {
             return;
@@ -62,6 +66,12 @@ impl App {
             self.close_pilot(wid);
             return;
         }
+        if win.pilot.is_some() && !win.picks() {
+            self.close_pilot(wid);
+        }
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
         if win.tabs.iter().any(|t| t.rename.is_some()) {
             self.end_rename(wid, true);
         }
@@ -100,7 +110,7 @@ impl App {
     /// rests.
     fn pilot_icon(&mut self, wid: WindowId) {
         if let Some(win) = self.windows.get_mut(&wid) {
-            match (win.icon, win.pilot.is_some()) {
+            match (win.icon, win.picks()) {
                 (CursorIcon::Text, true) if win.hover == Hit::None => set_icon(win, CursorIcon::Crosshair),
                 (CursorIcon::Crosshair, false) => set_icon(win, CursorIcon::Text),
                 _ => {}
@@ -128,6 +138,9 @@ impl App {
             self.send_to_editor(wid, bytes);
             return;
         }
+        if self.pilot_text_key(event_loop, wid, event, mods) {
+            return;
+        }
         let action = if mods.super_key() { cmd_action(event, mods) } else { None };
         match key_use(&event.logical_key, mods, action, event.text.as_deref()) {
             KeyUse::Edit(edit) => self.edit_pilot(wid, edit),
@@ -135,6 +148,8 @@ impl App {
                 let text = self.clipboard_text();
                 self.edit_pilot(wid, Edit::Insert(text));
             }
+            // All of it, while all of it shows.
+            KeyUse::Copy if self.pilot(wid).is_some_and(|p| p.reviewed().is_some()) => self.copy_pilot(wid),
             KeyUse::Copy => {
                 let text = self.pilot(wid).and_then(|p| p.draft().selection().map(String::from));
                 if let Some(text) = text.filter(|t| !t.is_empty()) {
@@ -142,6 +157,10 @@ impl App {
                 }
             }
             KeyUse::Cancel => self.cancel_pilot(wid),
+            // Held down, it does no more than pressed.
+            KeyUse::Next if event.repeat => {}
+            KeyUse::Next => self.pilot_next(wid),
+            KeyUse::Scroll(by) => self.scroll_pilot(wid, by),
             KeyUse::Run(action) => self.run(event_loop, wid, action),
             KeyUse::Nothing => {}
         }
@@ -158,8 +177,14 @@ impl App {
         }
     }
 
-    /// Esc: the pick that waits for a slot goes, else Pilot does.
+    /// Esc: what lies over the panes goes, or the pick that waits for a slot,
+    /// else Pilot does.
     fn cancel_pilot(&mut self, wid: WindowId) {
+        if self.pilot(wid).is_some_and(Pilot::uncover) {
+            self.end_pilot_composition(wid);
+            self.redraw(wid);
+            return;
+        }
         match self.pilot(wid).and_then(Pilot::back) {
             Some(third) => {
                 self.forget_target(&third);
@@ -196,13 +221,36 @@ impl App {
     /// is for something else of NyX's.
     pub(super) fn pilot_click(&mut self, wid: WindowId, hit: Hit, (x, y): (f32, f32)) -> Option<bool> {
         let win = self.windows.get(&wid).filter(|w| w.pilot.is_some())?;
+        if !win.picks() {
+            // The draft is with an agent: it can only be put away.
+            return match hit {
+                Hit::PilotCancel => {
+                    self.close_pilot(wid);
+                    Some(true)
+                }
+                Hit::Pilot | Hit::PilotChip(_) | Hit::PilotAround(_) | Hit::PilotRemove(_) => Some(true),
+                _ => None,
+            };
+        }
         match hit {
             Hit::None => return win.divider_at(x, y).is_none().then_some(false),
-            Hit::Pilot | Hit::PilotField => {}
-            Hit::PilotChip(slot) => {
+            Hit::Pilot => {}
+            Hit::PilotField => {
+                if self.pilot(wid)?.changing().is_some() {
+                    self.settle_pilot(wid);
+                    self.pilot(wid)?.uncover();
+                }
+            }
+            Hit::PilotChip(slot) if self.pilot(wid)?.third().is_some() => {
                 let old = self.pilot(wid)?.replace(slot);
                 old.iter().for_each(|t| self.forget_target(t));
             }
+            Hit::PilotChip(slot) => {
+                self.settle_pilot(wid);
+                self.pilot(wid)?.change(slot);
+            }
+            Hit::PilotButton(button) => self.pilot_button(wid, button),
+            Hit::PilotLine(at) => self.pilot(wid)?.put_caret(at),
             Hit::PilotRemove(slot) => {
                 let old = self.pilot(wid)?.remove(slot);
                 old.iter().for_each(|t| self.forget_target(t));
@@ -216,7 +264,9 @@ impl App {
                 let to = click_lends(hit);
                 if to != Lends::Nothing {
                     self.end_pilot_composition(wid);
-                    self.pilot(wid)?.set_keys(if to == Lends::Beside { Keys::Beside } else { Keys::Pane });
+                    let pilot = self.pilot(wid)?;
+                    pilot.uncover();
+                    pilot.set_keys(if to == Lends::Beside { Keys::Beside } else { Keys::Pane });
                 }
                 return None;
             }
@@ -232,6 +282,7 @@ impl App {
     }
 
     fn turn_around(&mut self, wid: WindowId, slot: Slot) {
+        self.settle_pilot(wid);
         let Some(target) = self.windows.get_mut(&wid).and_then(|w| w.pilot.as_mut()).and_then(|p| p.target_mut(slot)) else {
             return;
         };
@@ -263,7 +314,7 @@ impl App {
 
     /// The pointer moved, or left: what a click would pick is outlined.
     pub(super) fn pilot_hover(&mut self, wid: WindowId) {
-        let Some(win) = self.windows.get(&wid).filter(|w| w.pilot.is_some()) else {
+        let Some(win) = self.windows.get(&wid).filter(|w| w.picks()) else {
             return;
         };
         let drawn = win.chrome.as_ref().and_then(|(key, _)| key.pilot.as_ref()).and_then(|p| p.over.as_ref());
@@ -277,7 +328,7 @@ impl App {
 impl App {
     /// What a click would pick in `win` now.
     fn pilot_over(&self, win: &Win) -> Option<Outline> {
-        let pilot = win.pilot.as_ref()?;
+        let pilot = win.pilot.as_ref().filter(|p| p.picks())?;
         let (x, y) = win.pos();
         let covered = win.menu_open() || win.finder.is_some() || win.history.is_some() || win.glass_open;
         if !win.cursor_in || covered || win.drag.is_some() || win.captured.pane.is_some() || win.hit(x, y) != Hit::None || win.divider_at(x, y).is_some() {
@@ -293,14 +344,14 @@ impl App {
         let pilot = win.pilot.as_ref()?;
         let mut view = PilotView {
             draft: pilot.draft().view(),
-            keys: win.taker(false) == held::Taker::Pilot,
+            keys: win.taker(false) == held::Taker::Pilot && pilot.changing().is_none(),
             asks: pilot.third().is_some(),
             waits: pilot.third().and_then(|third| Some(Outline { slot: None, ..self.outline_of(win, third, Slot::A).1? })),
             over: self.pilot_over(win),
-            share: win.shares_of().and_then(|slot| {
-                let target = pilot.target(slot)?;
-                Some(Share { slot, text: target.excerpt.text.clone(), cut: target.excerpt.cut, around: target.around(), views: Vec::new() })
-            }),
+            share: win.shares_of().and_then(|slot| Some(delivery::share(slot, pilot.target(slot)?))),
+            panel: delivery::panel(pilot),
+            goes: delivery::goes(pilot),
+            full: pilot.targets().next().is_some() || !pilot.draft().view().text.trim().is_empty(),
             ..PilotView::default()
         };
         for (slot, target) in pilot.targets() {
@@ -324,7 +375,7 @@ impl Win {
         let (Hit::PilotChip(slot) | Hit::PilotAround(slot)) = self.hover else {
             return None;
         };
-        self.pilot.as_ref()?.target(slot).map(|_| slot)
+        self.pilot.as_ref().filter(|p| !p.covers())?.target(slot).map(|_| slot)
     }
 
     pub(super) fn shares(&self) -> bool {

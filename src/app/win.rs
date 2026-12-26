@@ -228,6 +228,11 @@ impl Win {
         self.pilot.as_ref().is_some_and(|p| p.has_keys(self.beside_keys()))
     }
 
+    /// Pilot is open and a click on a pane picks.
+    pub(super) fn picks(&self) -> bool {
+        self.pilot.as_ref().is_some_and(crate::pilot::Pilot::picks)
+    }
+
     /// A menu is open: the sidebar's, or one of the title bar or a page's
     /// address row.
     pub(super) fn menu_open(&self) -> bool {
@@ -276,7 +281,8 @@ impl Win {
 
     /// The same, but for the Git panel over the panes' right side only.
     pub(super) fn all_covered(&self) -> bool {
-        let over = self.finder.is_some() || self.history.is_some() || self.menu_open();
+        let pilot = self.pilot.as_ref().is_some_and(crate::pilot::Pilot::covers);
+        let over = self.finder.is_some() || self.history.is_some() || self.menu_open() || pilot;
         let git = self.git.open && self.git.mode() == ui::git::Mode::Full;
         !previewing::shown(true, over || git, self.glass_open, self.occluded)
     }

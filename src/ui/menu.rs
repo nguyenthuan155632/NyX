@@ -142,6 +142,7 @@ fn of_popup(p: &Popup) -> Menu<'_> {
         popup::Kind::Commands { filter, .. } => (("menu", "Type to filter"), Some(filter.as_str()), COMMANDS_W),
         popup::Kind::Engines => (("page", "show this one in"), None, sidebar_menu::WIDTH),
         popup::Kind::Languages => (("voice", "language"), None, sidebar_menu::WIDTH),
+        popup::Kind::Agents => (("pilot", "insert it for"), None, COMMANDS_W),
     };
     Menu { head, typed, width, lines, highlight: p.highlight, at: p.at, top: p.top, by_hand: p.by_hand }
 }
@@ -171,7 +172,7 @@ pub fn popup_at(r: Rect, width: f32, popup_width: f32, s: f32) -> (f32, f32) {
 
 /// The widths of `popup`'s menus, in points.
 pub fn popup_width(kind: &popup::Kind) -> f32 {
-    if matches!(kind, popup::Kind::Commands { .. }) { COMMANDS_W } else { sidebar_menu::WIDTH }
+    if matches!(kind, popup::Kind::Commands { .. } | popup::Kind::Agents) { COMMANDS_W } else { sidebar_menu::WIDTH }
 }
 
 /// Where the menu may go, in pixels: the window between the title bar and

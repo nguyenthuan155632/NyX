@@ -2,6 +2,7 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::payload::clean;
 use super::terminal::Anchor;
 
 /// The letter a target is called by.
@@ -26,15 +27,49 @@ impl Slot {
     }
 }
 
-/// Exactly what would be shared of a target.
+/// Exactly what would be shared of a target (see `payload::quoted` for the
+/// most there can be of it).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Excerpt {
     pub text: String,
     /// There was more than is taken of one target.
     pub cut: bool,
+    /// Nothing of it is shared, and `text` is empty.
+    pub withheld: Option<Withheld>,
+}
+
+/// Why a source gives no text of what was picked. A source decides it before
+/// it reads the text: what is withheld is never in an `Excerpt`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code, reason = "a terminal has none of them: they are for the pages"))]
+pub enum Withheld {
+    PrivatePage,
+    Password,
+    /// A value the page keeps out of sight.
+    HiddenValue,
+}
+
+impl Withheld {
+    pub fn says(self) -> &'static str {
+        match self {
+            Withheld::PrivatePage => "a private page",
+            Withheld::Password => "a password field",
+            Withheld::HiddenValue => "a hidden value",
+        }
+    }
 }
 
 impl Excerpt {
+    pub fn new(text: &str, cut: bool) -> Self {
+        Self { text: clean(text), cut, withheld: None }
+    }
+
+    /// Of what a source gives no text of.
+    #[cfg_attr(not(test), expect(dead_code, reason = "see `Withheld`"))]
+    pub fn withheld(why: Withheld) -> Self {
+        Self { text: String::new(), cut: false, withheld: Some(why) }
+    }
+
     pub fn lines(&self) -> usize {
         self.text.lines().count()
     }
@@ -48,8 +83,20 @@ pub enum Source {
     Terminal(Anchor),
 }
 
+impl Source {
+    /// What kind of place it is, in a word for the agent.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Source::Terminal(_) => "terminal",
+        }
+    }
+}
+
+/// What a target is called once the person took all its text out.
+const EMPTY: &str = "text removed";
+
 /// Something pinned. The excerpt is as it was when it was picked, whatever
-/// becomes of the text in the pane.
+/// becomes of the text in the pane, until the person changes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     /// Its first words, for the chip.
@@ -60,6 +107,8 @@ pub struct Target {
     pub(super) line: bool,
     /// While it is: what is shared of the line alone.
     pub(super) alone: Option<(Excerpt, Source)>,
+    /// The person changed what is shared: what it was before, and its label.
+    pub(super) picked: Option<(Excerpt, String)>,
 }
 
 impl Target {
@@ -68,10 +117,52 @@ impl Target {
         anchor.pane
     }
 
+    /// The terminal pane whose program it is from, when that is an agent.
+    /// A page is from the one that drives it.
+    pub fn origin(&self) -> u64 {
+        self.pane()
+    }
+
     /// Whether the lines around it are shared too; `None` when that is no
-    /// question.
+    /// question: also once its text was changed, which reading it anew would
+    /// undo.
     pub fn around(&self) -> Option<bool> {
-        self.line.then_some(self.alone.is_some())
+        self.line.then_some(self.alone.is_some()).filter(|_| !self.changed())
+    }
+
+    /// The person changed its text.
+    pub fn changed(&self) -> bool {
+        self.picked.is_some()
+    }
+
+    /// `text` is shared of it from now on. The label goes with what it was
+    /// made of: what was taken out is not in it either.
+    pub fn rewrite(&mut self, text: &str) {
+        if self.excerpt.withheld.is_some() {
+            return;
+        }
+        let text = clean(text);
+        let (excerpt, name) = self.picked.take().unwrap_or_else(|| (self.excerpt.clone(), self.label.clone()));
+        if text == excerpt.text {
+            (self.excerpt, self.label) = (excerpt, name);
+            return;
+        }
+        self.label = if text.trim().is_empty() {
+            EMPTY.into()
+        } else if text.lines().any(|line| label(line) == name) {
+            name.clone()
+        } else {
+            label(&text)
+        };
+        self.excerpt.text = text;
+        self.picked = Some((excerpt, name));
+    }
+
+    /// What was picked is shared again.
+    pub fn restore(&mut self) {
+        if let Some((excerpt, name)) = self.picked.take() {
+            (self.excerpt, self.label) = (excerpt, name);
+        }
     }
 }
 

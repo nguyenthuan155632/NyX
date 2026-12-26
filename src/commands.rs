@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use crate::actions::Action;
 use crate::browsing::Engine;
 use crate::ui::webextras::ListKind;
-use crate::ui::{Hit, webextras};
+use crate::ui::{Hit, pilotbar, webextras};
 
 /// The menu's groups, in its order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,6 +261,9 @@ fn tip_of(hit: Hit) -> Option<Tip> {
         Hit::VoiceLanguage => Says("Voice language"),
         Hit::PilotRemove(_) => Says("Take this out"),
         Hit::PilotCancel => Says("Cancel: Esc"),
+        Hit::PilotButton(pilotbar::Button::To) => Says("The agent this is for"),
+        Hit::PilotButton(pilotbar::Button::Insert) => Says("Shows all of it, then puts it in the prompt: ↩"),
+        Hit::PilotButton(pilotbar::Button::Copy) => Says("Copy all of it as plain text"),
         Hit::WebExtra(_, webextras::Hit::Star) => Does(Action::Bookmark),
         Hit::WebExtra(_, webextras::Hit::Bigger) => Does(Action::Bigger),
         Hit::WebExtra(_, webextras::Hit::Shield) => Says("Block ads here, or let them through"),
