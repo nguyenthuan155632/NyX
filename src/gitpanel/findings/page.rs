@@ -174,8 +174,8 @@ impl Rows {
         self.part("Suggestion", f.suggestion.as_deref(), width, mono);
     }
 
-    fn note(&mut self, icon: Icon, tone: Tone, text: &str, button: Option<ActionView>) {
-        self.push(26.0, 0.0, PullKind::Note { icon, tone, text: text.into(), button });
+    fn note(&mut self, icon: Icon, tone: Tone, text: &str, buttons: impl IntoIterator<Item = ActionView>) {
+        self.push(26.0, 0.0, PullKind::Note { icon, tone, text: text.into(), buttons: buttons.into_iter().collect() });
     }
 }
 
@@ -284,7 +284,7 @@ impl Findings {
     }
 
     /// The status of `item` and whether it was checked, who said so, and
-    /// where to change it.
+    /// where to change it or to ask for a fix.
     fn how_it_stands(&self, v: &mut Rows, review: &Review, item: &Item, width: f32) {
         let who = |by: By| if by == By::Person { "you".to_string() } else { review.name(by).to_string() };
         let (mut icon, mut tone, word) = status::status(item.status());
@@ -298,8 +298,9 @@ impl Findings {
                 format!("the check by {} failed", who(check.by))
             }
         };
+        let fix = ActionView { button: button("Fix…", ButtonKind::Ghost, "⇧F"), action: ACT_REPAIR };
         let button = ActionView { button: button("Status", ButtonKind::Ghost, "s"), action: ACT_STATUS };
-        v.note(icon, tone, &format!("{word}{to}{by} · {checked}"), Some(button));
+        v.note(icon, tone, &format!("{word}{to}{by} · {checked}"), [fix, button]);
         let notes = [&item.standing.note, &item.verification.as_ref().and_then(|c| c.note.clone())].into_iter().flatten().cloned().collect::<Vec<_>>();
         for note in notes {
             for text in markdown::wrap_plain(&format!("“{note}”"), 12.5, width - 22.0) {
@@ -410,7 +411,7 @@ impl Findings {
         if self.showing(item).is_some() {
             tools.push(ActionView { button: button("Open in editor", ButtonKind::Default, "o"), action: ACT_EDIT });
         }
-        footer.extend([Hint::new(&["s"], "status"), Hint::new(&["c"], "copy request"), Hint::new(&["?"], "shortcuts"), Hint::new(&["Esc"], "back")]);
+        footer.extend([Hint::new(&["s"], "status"), Hint::new(&["⇧F"], "fix"), Hint::new(&["c"], "copy request"), Hint::new(&["?"], "shortcuts"), Hint::new(&["Esc"], "back")]);
         if self.has_menu() {
             footer = Findings::menu_hints();
         }

@@ -195,8 +195,9 @@ How these were measured, and how to run them yourself:
   stale instead of pointing at the wrong lines.
 - Several agents can review together. What two of them found is one row, with
   what each says of it.
-- Acknowledge, assign, resolve or dismiss each with one key, and copy a request
-  to repair the ones you picked. It all stays on this Mac, in memory. See
+- Acknowledge, assign, resolve or dismiss each with one key, and put a request
+  to repair the ones you picked into Pilot's draft with ⇧F, or copy it. Nothing
+  is repaired before you send that. It all stays on this Mac, in memory. See
   [docs/review.md](docs/review.md).
 - What failed in a run of browser tests can be a finding too. It counts as
   repaired once the same check passes on a new build, and the first failure

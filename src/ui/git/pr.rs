@@ -415,8 +415,8 @@ pub enum PullKind {
     /// A changed file: status letter in its tone, the path, its counts.
     File { letter: String, tone: Tone, path: String, added: u32, removed: u32 },
     /// A line of state inside the page ("Loading the pull request…", an
-    /// error), with an icon and a button.
-    Note { icon: Icon, tone: Tone, text: String, button: Option<ActionView> },
+    /// error), with an icon and its buttons, the last at the right edge.
+    Note { icon: Icon, tone: Tone, text: String, buttons: Vec<ActionView> },
     /// A line of a comment's or the description's body as GitHub renders
     /// it (`rich`), with the stop of its links and folds that is selected.
     Rich { line: super::rich::RichLine, focus: Option<u32> },

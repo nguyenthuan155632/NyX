@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 
-use nyx_review::repair::{self, Pick};
+use nyx_review::repair::{self, Pick, Repair};
 use nyx_review::{Change, FindingId, Service, Status};
 
 use super::*;
@@ -55,11 +55,12 @@ enum Entry {
     Status(Status),
     Checked(bool),
     Apart(bool),
+    Repair,
     Copy,
 }
 
 impl Entry {
-    const ALL: [Entry; 10] = [
+    const ALL: [Entry; 11] = [
         Entry::Status(Status::Open),
         Entry::Status(Status::Acknowledged),
         Entry::Status(Status::Assigned),
@@ -69,6 +70,7 @@ impl Entry {
         Entry::Checked(false),
         Entry::Apart(true),
         Entry::Apart(false),
+        Entry::Repair,
         Entry::Copy,
     ];
 
@@ -232,18 +234,39 @@ impl Findings {
         ask(by_review(&vec![(review, i)]), Say::Apart(!apart))
     }
 
-    /// The text that asks for a repair, for the clipboard: of the finding
-    /// whose page shows, or of all that a key in the list is about.
-    fn copy_request(&self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Reply {
+    /// The text that asks for a repair, and what of: the finding whose page
+    /// shows, or all that a key in the list is about.
+    fn request<'a>(&self, page: &Page, row: Option<usize>, ctx: &Ctx<'a>) -> Option<(Meant<'a>, Repair)> {
         let of = match page {
             Page::Detail(id) => find(id, ctx).into_iter().collect(),
             Page::List => self.meant(page, row, ctx),
         };
-        if of.is_empty() {
-            return Reply::Handled;
-        }
         let picks: Vec<Pick> = of.iter().map(|(review, item)| Pick { review, item: *item, places: self.places(review, *item) }).collect();
-        let made = repair::request(&picks);
+        let made = (!picks.is_empty()).then(|| repair::request(&picks))?;
+        Some((of, made))
+    }
+
+    /// It goes in a draft of Pilot, for the person to send to an agent.
+    fn ask_repair(&self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Reply {
+        let Some((of, made)) = self.request(page, row, ctx) else {
+            return Reply::Handled;
+        };
+        // Reviewers who found the same are one row, and so one thing to fix.
+        let several = *page == Page::List && self.marked(ctx).len() > 1;
+        let title = of.first().map(|(review, i)| review.items[*i].finding.title.clone()).filter(|_| !several);
+        let what = title.unwrap_or_else(|| findings(made.asked));
+        Reply::Command(Command::Review(Ask::Repair { what, text: made.text }))
+    }
+
+    pub(super) fn repair_clicked(&self, page: &Page, ctx: &Ctx) -> Reply {
+        self.ask_repair(page, ctx.selected, ctx)
+    }
+
+    /// It goes to the clipboard.
+    fn copy_request(&self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Reply {
+        let Some((_, made)) = self.request(page, row, ctx) else {
+            return Reply::Handled;
+        };
         let left = if made.left > 0 { format!("; {} more did not fit", made.left) } else { String::new() };
         Reply::Command(Command::CopyLines(made.text, format!("the request to repair {}{left}.", findings(made.asked))))
     }
@@ -258,6 +281,7 @@ impl Findings {
             "v" => Status::Resolved,
             "y" => return Some(self.say_checked(&of(self), true)),
             "c" => return Some(self.copy_request(page, row, ctx)),
+            "F" => return Some(self.ask_repair(page, row, ctx)),
             "s" => return Some(self.toggle_menu(page, row, ctx)),
             " " if *page == Page::List => return Some(self.mark_row(row, ctx)),
             "b" => {
@@ -299,7 +323,7 @@ impl Findings {
                 entries.push((Entry::Apart(true), false));
             }
         }
-        entries.push((Entry::Copy, false));
+        entries.extend([(Entry::Repair, false), (Entry::Copy, false)]);
         entries
     }
 
@@ -374,6 +398,7 @@ impl Findings {
             (Some((Entry::Status(status), now)), _) if !now || status == Status::Assigned => self.say_status(&of, status),
             (Some((Entry::Checked(passed), _)), _) => self.say_checked(&of, passed),
             (Some((Entry::Apart(_), _)), Page::Detail(id)) => self.turn_apart(id, ctx),
+            (Some((Entry::Repair, _)), _) => self.ask_repair(page, row, ctx),
             (Some((Entry::Copy, _)), _) => self.copy_request(page, row, ctx),
             _ => Reply::Handled,
         }
@@ -394,6 +419,7 @@ impl Findings {
                 Entry::Checked(false) => ("Check failed", ""),
                 Entry::Apart(true) => ("Not a duplicate", "b"),
                 Entry::Apart(false) => ("May be a duplicate", "b"),
+                Entry::Repair => ("Ask an agent to fix it", "⇧F"),
                 Entry::Copy => ("Copy repair request", "c"),
             };
             let keys = Some(if entry == on { "↩" } else { key }).filter(|k| !k.is_empty()).map(String::from);
@@ -418,6 +444,7 @@ impl Findings {
         }
         let button = |label: &str, kind, keys: &str, action| ActionView { button: page::button(label, kind, keys), action };
         let buttons = vec![
+            button("Fix…", ButtonKind::Default, "⇧F", ACT_REPAIR),
             button("Copy repair request", ButtonKind::Default, "c", ACT_COPY),
             button("Status", ButtonKind::Default, "s", ACT_STATUS),
             button("Clear", ButtonKind::Ghost, "Esc", ACT_CLEAR),

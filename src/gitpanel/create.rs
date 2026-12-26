@@ -389,7 +389,7 @@ impl Create {
             Pushed::Yes { behind: 0 } => (Icon::Check, Tone::Mint, format!("{} is on GitHub.", p.remote), None),
             Pushed::Yes { behind } => (Icon::Pull, Tone::Amber, format!("{} has {behind} commit{} you have not pulled; they go in too.", p.remote, if *behind == 1 { "" } else { "s" }), None),
         };
-        rows.push(PullRow { height: 30.0, kind: PullKind::Note { icon, tone, text: said, button }, ..PullRow::default() });
+        rows.push(PullRow { height: 30.0, kind: PullKind::Note { icon, tone, text: said, buttons: button.into_iter().collect() }, ..PullRow::default() });
         // Why Create is off, whole: wrapped, not cut beside the button.
         let why = self.why_not(ctx);
         if let Some((_, long)) = &why {
@@ -399,10 +399,10 @@ impl Create {
         }
         if let Some(pr) = self.existing(ctx) {
             let open = ActionView { button: btn(&format!("Open #{}", pr.number), Some("o"), ButtonKind::Default), action: OPEN };
-            rows.push(PullRow { height: 30.0, kind: PullKind::Note { icon: Icon::PullRequest, tone: Tone::Text2, text: format!("#{} is open.", pr.number), button: Some(open) }, ..PullRow::default() });
+            rows.push(PullRow { height: 30.0, kind: PullKind::Note { icon: Icon::PullRequest, tone: Tone::Text2, text: format!("#{} is open.", pr.number), buttons: vec![open] }, ..PullRow::default() });
         }
         if p.template.is_some() {
-            rows.push(PullRow { height: 24.0, kind: PullKind::Note { icon: Icon::Comment, tone: Tone::Dim, text: "The description starts from the repository's template.".into(), button: None }, ..PullRow::default() });
+            rows.push(PullRow { height: 24.0, kind: PullKind::Note { icon: Icon::Comment, tone: Tone::Dim, text: "The description starts from the repository's template.".into(), buttons: Vec::new() }, ..PullRow::default() });
         }
         // The commits, as the form on GitHub lists them.
         if !p.commits.is_empty() {

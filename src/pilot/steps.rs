@@ -8,9 +8,9 @@
 use std::time::{Duration, Instant};
 
 use super::destination::{self, Agent, Dest, Refused, To};
-use super::payload::{Payload, compose, compose_with};
+use super::payload::Payload;
 use super::reply::{Ref, Reply};
-use super::{Edit, Pilot, Slot};
+use super::{Edit, Part, Pilot, Slot};
 use crate::gitpanel::textarea::{self, TextArea};
 use crate::gitpanel::{Key, Mods};
 use crate::popup::Popup;
@@ -21,9 +21,9 @@ use crate::tabs::Rename;
 pub(super) enum Step {
     #[default]
     Write,
-    /// The text of a target is changed. Each change counts at once: closing
-    /// the field brings nothing back that was taken out.
-    Change(Slot, TextArea),
+    /// The text of a target or of the request is changed. Each change counts at
+    /// once: closing the field brings nothing back that was taken out.
+    Change(Part, TextArea),
     Review(Review),
     /// It is in an agent's prompt. The targets stay, with their marks, for as
     /// long as the person leaves them there.
@@ -183,11 +183,6 @@ impl Pilot {
 
 /// From the draft to the agent.
 impl Pilot {
-    /// All of the draft as it is copied: without a reference.
-    pub fn payload(&self) -> Payload {
-        compose(&self.asks(), self.targets())
-    }
-
     /// The draft changed, or is about to: what was shown is not it any more.
     pub(super) fn written(&mut self) {
         if self.picks() && !self.goes() {
@@ -270,7 +265,7 @@ impl Pilot {
         self.chosen = Some(to.clone());
         // New ones each time it is shown: what was shown before is not sent.
         let refs = Slot::ALL.map(|slot| self.target(slot).map(|_| Ref::fresh()));
-        let text = compose_with(&self.asks(), self.targets(), &refs);
+        let text = self.composed(&refs);
         self.step = Step::Review(Review { text, refs, to, since: now, refused: None, way: None, moved: false, top: 0, px: 0.0 });
         Next::Review
     }
@@ -354,41 +349,56 @@ impl Pilot {
     }
 }
 
-/// The text of a target, changed before it is shared.
+/// The text of a target or of the request, changed before it is shared.
 impl Pilot {
-    /// Opens the field with the text of the target in `slot`.
-    pub fn change(&mut self, slot: Slot) {
-        let Some(target) = self.target(slot).filter(|t| t.excerpt.withheld.is_none() && self.picks() && !self.goes()) else {
-            return;
+    /// Opens the field with the text of `part`.
+    pub fn change(&mut self, part: impl Into<Part>) {
+        let part = part.into();
+        let text = match part {
+            Part::Target(slot) => self.target(slot).filter(|t| t.excerpt.withheld.is_none()).map(|t| &t.excerpt.text),
+            Part::Request => self.request.as_ref().map(|r| &r.text),
         };
-        let text = target.excerpt.text.clone();
-        self.step = Step::Change(slot, TextArea { text, ..TextArea::default() });
+        if let Some(text) = text.filter(|_| self.picks() && !self.goes()).cloned() {
+            self.step = Step::Change(part, TextArea { text, ..TextArea::default() });
+        }
     }
 
-    pub fn changing(&self) -> Option<(Slot, &TextArea)> {
+    pub fn changing(&self) -> Option<(Part, &TextArea)> {
         match &self.step {
-            Step::Change(slot, field) => Some((*slot, field)),
+            Step::Change(part, field) => Some((*part, field)),
             _ => None,
         }
     }
 
     /// Does something to the field, and to what is shared with it.
     pub(super) fn with_text(&mut self, change: impl FnOnce(&mut TextArea)) {
-        if let Step::Change(slot, field) = &mut self.step {
-            change(field);
-            if let Some(target) = self.pins[slot.index()].as_mut() {
-                target.rewrite(&field.text);
-            }
+        let Step::Change(part, field) = &mut self.step else {
+            return;
+        };
+        change(field);
+        match part {
+            Part::Target(slot) => self.pins[slot.index()].iter_mut().for_each(|target| target.rewrite(&field.text)),
+            Part::Request => self.request.iter_mut().for_each(|request| request.rewrite(&field.text)),
         }
     }
 
-    /// What was picked is shared again.
+    /// What was picked, or the request as it was made, is shared again.
     pub fn restore(&mut self) {
-        if let Step::Change(slot, field) = &mut self.step
-            && let Some(target) = self.pins[slot.index()].as_mut()
-        {
-            target.restore();
-            *field = TextArea { text: target.excerpt.text.clone(), ..TextArea::default() };
+        let Step::Change(part, field) = &mut self.step else {
+            return;
+        };
+        let text = match part {
+            Part::Target(slot) => self.pins[slot.index()].as_mut().map(|target| {
+                target.restore();
+                &target.excerpt.text
+            }),
+            Part::Request => self.request.as_mut().map(|request| {
+                request.restore();
+                &request.text
+            }),
+        };
+        if let Some(text) = text.cloned() {
+            *field = TextArea { text, ..TextArea::default() };
         }
     }
 

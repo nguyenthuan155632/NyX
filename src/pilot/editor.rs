@@ -218,25 +218,42 @@ pub fn look(term: &Terminal, anchor: &Anchor, now: Instant) -> target::Look<Vec<
     if anchor.gone {
         return Look::Gone;
     }
+    seen(term, &anchor.key, now, |view| match anchor.part(view) {
+        _ if view.seq < anchor.since => Look::Changing,
+        Some(part) => Look::Shown(part.cells),
+        None => Look::Gone,
+    })
+}
+
+/// Where the lines of a review are at `now` that the editor `key` has marked:
+/// it says so for as long as they are as they were reviewed, saved or not.
+pub fn marked(term: &Terminal, key: &str, now: Instant) -> target::Look<Vec<Span>> {
+    use target::Look;
+    seen(term, key, now, |view| view.mark().map_or(Look::Gone, |part| Look::Shown(part.cells)))
+}
+
+/// Where the cells are that `of` finds in what the editor `key` says it shows.
+fn seen(term: &Terminal, key: &str, now: Instant, of: impl FnOnce(&View) -> target::Look<Option<Cells>>) -> target::Look<Vec<Span>> {
+    use target::Look;
     if term.sync_deadline().is_some_and(|at| at > now) {
         return Look::Changing;
     }
     // It left, or another one is there.
-    let Some(view) = term.editor_view().and_then(View::parse).filter(|view| view.key == anchor.key) else {
+    let Some(view) = term.editor_view().and_then(View::parse).filter(|view| view.key == key) else {
         return Look::Gone;
     };
-    if view.seq < anchor.since {
-        return Look::Changing;
-    }
-    let Some(part) = anchor.part(&view) else {
-        return Look::Gone;
+    let cells = match of(&view) {
+        Look::Shown(cells) => cells,
+        Look::Away => return Look::Away,
+        Look::Changing => return Look::Changing,
+        Look::Gone => return Look::Gone,
     };
     // Until it has drawn for the size the screen has now, nothing is where
     // it says.
     if view.size != (term.cols(), term.lines()) {
         return Look::Away;
     }
-    match spans(term, &view, part.cells) {
+    match spans(term, &view, cells) {
         spans if spans.is_empty() => Look::Away,
         spans => Look::Shown(spans),
     }

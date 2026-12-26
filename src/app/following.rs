@@ -42,6 +42,20 @@ struct Shown {
     lines: Reviewed,
     /// Its answer, once it came.
     same: Option<bool>,
+    /// The editor that gave it, as it names itself: whichever comes to the pane
+    /// after it has not said so.
+    by: Option<String>,
+    /// Counts what was asked: the last one has the mark.
+    turn: u64,
+}
+
+/// The lines of a place in an editor that says it has them as reviewed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::app) struct Marked<'a> {
+    pub(in crate::app) at: &'a At,
+    pub(in crate::app) pane: u64,
+    /// The editor, as it names itself.
+    pub(in crate::app) by: &'a str,
 }
 
 /// See the module.
@@ -50,6 +64,7 @@ pub(crate) struct Following {
     trail: Vec<From>,
     /// By pane.
     shown: HashMap<u64, Shown>,
+    turns: u64,
 }
 
 impl Following {
@@ -67,16 +82,20 @@ impl Following {
     }
 
     /// The editor in `pane` shows another place now, or `None` it can mark.
-    fn asked(&mut self, pane: u64, at: At, lines: Option<Reviewed>) {
+    pub(in crate::app) fn asked(&mut self, pane: u64, at: At, lines: Option<Reviewed>) {
         match lines {
-            Some(lines) => drop(self.shown.insert(pane, Shown { at, lines, same: None })),
+            Some(lines) => {
+                self.turns += 1;
+                self.shown.insert(pane, Shown { at, lines, same: None, by: None, turn: self.turns });
+            }
             None => drop(self.shown.remove(&pane)),
         }
     }
 
-    /// The editor in `pane` answered: what became of the lines asked for, or
-    /// nothing, once it has none to mark any more. Whether that is new.
-    fn said(&mut self, pane: u64, answer: &str) -> bool {
+    /// The editor in `pane`, which names itself `by`, answered: what became of
+    /// the lines asked for, or nothing, once it has none to mark any more.
+    /// Whether that is new.
+    pub(in crate::app) fn said(&mut self, pane: u64, by: Option<&str>, answer: &str) -> bool {
         if answer.is_empty() {
             return self.shown.remove(&pane).is_some();
         }
@@ -84,7 +103,19 @@ impl Following {
             return false;
         };
         // An answer about the lines asked for before these is late.
-        said.asked == shown.lines && shown.same.replace(said.same) != Some(said.same)
+        if said.asked != shown.lines {
+            return false;
+        }
+        shown.by = by.map(String::from);
+        shown.same.replace(said.same) != Some(said.same)
+    }
+
+    /// The lines that the editors of the panes `in_view` have as reviewed, the
+    /// ones asked for last first.
+    pub(in crate::app) fn marked(&self, in_view: impl Fn(u64) -> bool) -> Vec<Marked<'_>> {
+        let mut all: Vec<_> = self.shown.iter().filter(|(pane, s)| s.same == Some(true) && in_view(**pane)).collect();
+        all.sort_by_key(|(_, s)| std::cmp::Reverse(s.turn));
+        all.into_iter().filter_map(|(pane, s)| Some(Marked { at: &s.at, pane: *pane, by: s.by.as_deref()? })).collect()
     }
 
     /// The panes whose lines are of a place that is `over`; nothing is known
@@ -114,7 +145,7 @@ impl Following {
 
 /// What to ask an editor that has the file open already: the lines, if they
 /// can be marked, or else only where they are.
-fn show_of(to: &Edit) -> Show {
+pub(in crate::app) fn show_of(to: &Edit) -> Show {
     to.lines.map_or(Show::At(to.line, 1), Show::Lines)
 }
 
@@ -149,6 +180,7 @@ impl App {
                 Ok(change) => self.reviews_changed(&change),
                 Err(why) => self.say_in_git(wid, "Not moved:", &format!("{why}.")),
             },
+            Ask::Repair { what, text } => self.ask_repair(wid, &what, &text),
             Ask::Say(of, say) => {
                 for (review, findings) in of {
                     match say.tell(&mut self.reviews, &review, &findings) {
@@ -290,7 +322,8 @@ impl App {
 
     /// The editor in pane `id`, NyX's own, says what became of the lines.
     pub(super) fn editor_said(&mut self, id: u64, answer: &str) {
-        if self.following.said(id, answer) {
+        let by = self.panes.get(&id).and_then(|p| p.edit_door.as_ref()).map(|door| door.key.clone());
+        if self.following.said(id, by.as_deref(), answer) {
             self.tell_panels();
         }
     }

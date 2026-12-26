@@ -68,6 +68,11 @@ impl Bench {
         Bench { top: None, _temp: Some(t), work, panel: Watched::new(p) }
     }
 
+    /// The window of `panel`, which is of the repository at `work`.
+    pub(crate) fn of(work: &Path, panel: Panel) -> Bench {
+        Bench { top: None, _temp: None, work: work.into(), panel: Watched::new(panel) }
+    }
+
     pub(crate) fn git(&self, args: &[&str]) -> String {
         git(&self.work, args)
     }

@@ -241,7 +241,7 @@ fn what_is_taken_out_of_a_target_is_not_shared() {
     let (cmd, none) = (Mods { cmd: true, ..Mods::default() }, Mods::default());
     let mut d = Draft::new(&[dest(1)]);
     d.pilot.change(Slot::A);
-    assert_eq!(d.pilot.changing().map(|(slot, field)| (slot, field.text.as_str())), Some((Slot::A, "first error")));
+    assert_eq!(d.pilot.changing().map(|(part, field)| (part, field.text.as_str())), Some((Part::Target(Slot::A), "first error")));
     assert_eq!(d.enter(LATER), Next::Nothing, "Return is a line of the text");
     d.pilot.put_caret("first".len());
     assert_eq!(d.pilot.text_key(&Key::Backspace, cmd), TextUse::Changed);

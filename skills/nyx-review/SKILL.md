@@ -94,9 +94,11 @@ repository.
 
 ## Repairing
 
-`nyx review request r_1` prints what is to be repaired, each with its lines and when
-it is done; the person may also paste such a text to you, for some of them. Change
-only what it asks for. When a finding is wrong, say so instead of changing the code.
+Repair nothing before the person asks for it. Publishing a finding is no such request,
+and neither is a finding that is open: when the review is done, say so and stop. The
+person asks in your prompt, or sends you a text with the heading "# Repair", for
+the findings they chose. `nyx review request r_1` prints the same for all that are left, each
+with its lines and when it is done. Change only what is asked for. When a finding is wrong, say so instead of changing the code.
 Then, for each:
 
 ```sh

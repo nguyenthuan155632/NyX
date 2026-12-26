@@ -30,6 +30,9 @@ pub enum Ask {
     Move(At, Location),
     /// What the person makes of findings, each of its review.
     Say(Vec<(ReviewId, Vec<FindingId>)>, Say),
+    /// An agent is to be asked to repair findings: what they are, in a few
+    /// words, and the text that asks for it.
+    Repair { what: String, text: String },
 }
 
 /// A place to show in the editor.

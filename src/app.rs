@@ -54,7 +54,7 @@ pub(crate) use pane::*;
 pub(crate) use pilot::pages::PageAsk;
 pub(crate) use pilot::sources::Came;
 #[cfg(test)]
-pub(crate) use pilot::{pointing::tests::scenarios::Panes as PanesOfPilot, sources::tests::{pictured, pictured_diff}};
+pub(crate) use pilot::{found::tests::marked_in, pointing::tests::scenarios::Panes as PanesOfPilot, sources::tests::{pictured, pictured_diff}};
 pub(crate) use pointer::*;
 pub(crate) use saving::*;
 pub(crate) use shortcuts::*;

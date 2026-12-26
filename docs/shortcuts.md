@@ -151,6 +151,7 @@ In [Review](review.md#keys), what your agents found:
 | `a` / `t` / `v` / `x` | Acknowledged / assigned / resolved / dismissed (again: open) |
 | `y` | Verified (again: not checked) |
 | Space | Select the row, or not; the keys are then about all selected |
+| ⇧F | Ask an agent to fix it, with a draft of [Pilot](pilot.md#a-request-to-repair-findings) |
 | `c` | Copy a request to repair it |
 | `u` | Use the lines offered for those that moved |
 | `d` / `e` | Unified or split / all of its words or the diff |

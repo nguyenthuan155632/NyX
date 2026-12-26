@@ -233,17 +233,28 @@ fn cut_place(ui: &mut Ui, place: &str, size: f32, max: f32) -> String {
     widgets::cut_middle(ui, name, Font::Mono, size, left) + lines
 }
 
+/// Where the words of the page `v` are in `area`, at `s` pixels to a point.
+fn top(area: Rect, v: &FindingView, s: f32) -> Rect {
+    Rect { h: (v.room * s).min(area.h), ..area }
+}
+
+/// Where what is under them is.
+pub fn below(area: Rect, v: &FindingView, s: f32) -> Rect {
+    let top = top(area, v, s);
+    let y = top.y + top.h + SPLIT_GAP * s;
+    Rect::new(area.x, y, area.w, (area.y + area.h - y).max(0.0))
+}
+
 /// Draw the page `v` in `area`.
 pub(super) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, area: Rect, v: &FindingView) {
     let (s, hair) = (ui.s, ui.hair);
-    let top = Rect { h: (v.room * s).min(area.h), ..area };
     // A page as a pull request's has the rows partly in view cut.
-    pr::draw_pull(ui, out, top, &PullView { rows: v.words.clone(), ..PullView::default() });
+    pr::draw_pull(ui, out, top(area, v, s), &PullView { rows: v.words.clone(), ..PullView::default() });
     let Some(under) = &v.under else {
         return;
     };
-    let y = top.y + top.h + SPLIT_GAP * s;
-    let below = Rect::new(area.x, y, area.w, (area.y + area.h - y).max(0.0));
+    let below = below(area, v, s);
+    let y = below.y;
     quad(out, Rect::new(area.x, y - (SPLIT_GAP * s / 2.0).round(), area.w, hair), 0.0, BORDER);
     match under {
         Under::Diff(d) => diff::draw(ui, out, below, d),

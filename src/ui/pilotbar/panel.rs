@@ -41,8 +41,8 @@ pub enum Panel {
         /// The first row shown.
         top: usize,
     },
-    /// The text of a target.
-    Change { slot: Slot, field: TextArea, changed: bool },
+    /// The text of a target, or of the request.
+    Change { part: Part, field: TextArea, changed: bool },
 }
 
 const WIDTH: f32 = 680.0;
@@ -61,7 +61,7 @@ pub(in crate::ui) fn over(ui: &mut Ui, st: &UiState, v: &PilotView) -> Option<(R
         // A menu or a palette is over it, and closes first.
         Some(_) if menu::open(st).is_some() || st.palette() => None,
         Some(Panel::Review { text, kind, to, refused, goes, top }) => review(ui, st, text, (*kind, to, *goes), *refused, *top).map(|(r, rows)| (r, Some(rows))),
-        Some(Panel::Change { slot, field, .. }) => change(ui, st, *slot, field).map(|r| (r, None)),
+        Some(Panel::Change { part, field, .. }) => change(ui, st, *part, field).map(|r| (r, None)),
         None => share(ui, st, v).map(|r| (r, None)),
     }
 }
@@ -133,12 +133,12 @@ fn review(ui: &mut Ui, st: &UiState, text: &str, (kind, to, goes): (AgentKind, &
     Some((r, (rows.len(), shown)))
 }
 
-/// The text of a target as a field, over its chip.
-fn change(ui: &mut Ui, st: &UiState, slot: Slot, field: &TextArea) -> Option<Rect> {
+/// The text of a target or of the request as a field, over its chip.
+fn change(ui: &mut Ui, st: &UiState, part: Part, field: &TextArea) -> Option<Rect> {
     let s = ui.s;
-    let tint = color(slot);
+    let (sign, tint) = sign(part);
     let heads = [
-        (format!("{} · only this is shared of it. Take out or change what you like", slot.letter()), tint),
+        (format!("{sign} · only this is shared of it. Take out or change what you like"), tint),
         ("Esc or ⌘↩ when it is as it should be. ⌘⌫ takes a line out up to the caret".into(), DIM),
     ];
     let (w, most) = room(st, s, heads.len())?;
@@ -150,7 +150,7 @@ fn change(ui: &mut Ui, st: &UiState, slot: Slot, field: &TextArea) -> Option<Rec
     let on = rows.iter().rposition(|row| row.start <= caret).unwrap_or(0);
     let shown = rows.len().min(most);
     let top = (on + 1).saturating_sub(shown);
-    let r = frame(st, s, chip_at(ui, slot).map_or(0.0, |c| c.x), w, heads.len() + shown);
+    let r = frame(st, s, chip_at(ui, chip_hits(part).0).map_or(0.0, |c| c.x), w, heads.len() + shown);
     let (x, mut cy) = head(ui, r, tint, &heads);
     ui.hits.push((r, Hit::Pilot));
     for (i, row) in rows.iter().enumerate().skip(top).take(shown) {
@@ -178,8 +178,8 @@ fn change(ui: &mut Ui, st: &UiState, slot: Slot, field: &TextArea) -> Option<Rec
     Some(r)
 }
 
-fn chip_at(ui: &Ui, slot: Slot) -> Option<Rect> {
-    ui.hits.iter().rev().find(|(_, hit)| *hit == Hit::PilotChip(slot)).map(|(r, _)| *r)
+fn chip_at(ui: &Ui, chip: Hit) -> Option<Rect> {
+    ui.hits.iter().rev().find(|(_, hit)| *hit == chip).map(|(r, _)| *r)
 }
 
 /// The text of the target under the pointer, over its chip. It is gone once
@@ -187,7 +187,7 @@ fn chip_at(ui: &Ui, slot: Slot) -> Option<Rect> {
 fn share(ui: &mut Ui, st: &UiState, v: &PilotView) -> Option<Rect> {
     let sh = v.share.as_ref()?;
     let s = ui.s;
-    let chip = chip_at(ui, sh.slot)?;
+    let chip = chip_at(ui, Hit::PilotChip(sh.slot))?;
     let (w, most) = room(st, s, 1)?;
     let mut rows: Vec<String> = wrapped(ui, &sh.text, SIZE * s, w, most).into_iter().map(|row| sh.text[row].to_string()).collect();
     if sh.text.is_empty() {

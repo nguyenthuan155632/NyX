@@ -34,6 +34,11 @@ impl Editor {
         }
     }
 
+    /// The chars of the lines marked, without the last line break.
+    pub(crate) fn marked_chars(&self) -> Option<Range<usize>> {
+        self.mark.as_ref()?.at().cloned()
+    }
+
     /// The lines marked, from 0.
     pub fn marked(&self) -> Option<Range<usize>> {
         let at = self.mark.as_ref()?.at()?;

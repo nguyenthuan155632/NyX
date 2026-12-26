@@ -25,13 +25,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use nyx_git::Diff;
-use nyx_review::DiffPlace;
+use nyx_review::{DiffPlace, Side};
 
 use super::{Key, Mods};
 use crate::ui::git::diff::{self, DiffLayout, LINE_H};
 use crate::ui::git::split::{self, Mode};
 use crate::ui::git::DiffView;
 use crate::ui::git::lines::{self, Piece, Scale};
+use crate::ui::git::review::Column;
 use crate::scene::Rect;
 
 /// A diff laid out: how, and where the lines marked in it are then.
@@ -107,6 +108,18 @@ impl DiffPane {
     /// point.
     pub fn lines(&self, area: Rect, top: f32, s: f32, mono: f32) -> Vec<Piece> {
         lines::whole(&self.diff, &self.layout(area.w / s, mono), area, top, Scale::new(s, mono))
+    }
+
+    /// Those of the marked lines that show in `area`, on the side they are of.
+    pub fn marked_lines(&self, area: Rect, s: f32, mono: f32) -> Vec<Piece> {
+        let Some(mark) = &self.mark else {
+            return Vec::new();
+        };
+        let half = if mark.side == Side::Old { Column::Left } else { Column::Right };
+        let line = |p: &Piece| self.diff.files.get(p.file)?.hunks.get(p.hunk)?.lines.get(p.line);
+        let of_mark = |p: &Piece| (p.file, p.hunk) == (mark.file, mark.hunk) && p.half.is_none_or(|h| h == half) && line(p).is_some_and(|l| mark.has(l));
+        let top = self.top_in(&self.laid(area.w / s, mono));
+        self.lines(area, top, s, mono).into_iter().filter(of_mark).collect()
     }
 
     /// The diff has no file in it, and nothing was cut: nothing changed.

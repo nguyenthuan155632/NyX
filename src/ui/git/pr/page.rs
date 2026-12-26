@@ -526,11 +526,11 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow, boxed: boo
                 text(out, x, cy, name.to_string(), (Font::Mono, 12.5 * s, TEXT), None);
             }
         }
-        PullKind::Note { icon: i, tone: t, text: note, button } => {
+        PullKind::Note { icon: i, tone: t, text: note, buttons } => {
             icon(out, *i, c.x, cy - 7.0 * s, 14.0 * s, tone(*t));
             let at = c.x + 22.0 * s;
             let mut end = right;
-            if let Some(b) = button {
+            for b in buttons.iter().rev() {
                 let size = if c.h >= 28.0 * s { ButtonSize::Regular } else { ButtonSize::Toolbar };
                 let w = widgets::button_width(ui, &b.button, size);
                 if end - w > at + 40.0 * s {

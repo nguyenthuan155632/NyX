@@ -371,7 +371,7 @@ impl Pull {
                 if !matches!(self.reply, Some(Target::Comment)) {
                     st.space(12.0, None, Rail::None);
                     let b = ActionView { button: button("Write a comment", Some("r"), ButtonKind::Primary), action: COMPOSE };
-                    let kind = PullKind::Note { icon: Icon::Comment, tone: Tone::Text2, text: "Add to the conversation".into(), button: Some(b) };
+                    let kind = PullKind::Note { icon: Icon::Comment, tone: Tone::Text2, text: "Add to the conversation".into(), buttons: vec![b] };
                     st.push(PullRow { height: 32.0, kind, ..PullRow::default() });
                 }
             }
@@ -417,7 +417,7 @@ impl Pull {
                 }
                 (None, Some(e)) => {
                     let retry = ActionView { button: button("Retry", None, ButtonKind::Default), action: RETRY };
-                    st.push(PullRow { height: 28.0, kind: PullKind::Note { icon: Icon::Warning, tone: Tone::Danger, text: e.to_string(), button: Some(retry) }, ..PullRow::default() });
+                    st.push(PullRow { height: 28.0, kind: PullKind::Note { icon: Icon::Warning, tone: Tone::Danger, text: e.to_string(), buttons: vec![retry] }, ..PullRow::default() });
                 }
                 (None, None) => {
                     st.push(PullRow { height: 28.0, kind: note(Icon::Clock, Tone::Dim, "Reading the changed files…"), ..PullRow::default() });
@@ -439,5 +439,5 @@ pub(super) fn item_hit(k: usize) -> Option<u8> {
 }
 
 pub(super) fn note(icon: Icon, tone: Tone, text: &str) -> PullKind {
-    PullKind::Note { icon, tone, text: text.into(), button: None }
+    PullKind::Note { icon, tone, text: text.into(), buttons: Vec::new() }
 }

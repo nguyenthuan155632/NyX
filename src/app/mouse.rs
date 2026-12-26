@@ -511,7 +511,7 @@ impl App {
             // Lit, it closes Pilot, also while something else has the keys.
             Hit::PilotToggle => self.choose(event_loop, wid, Action::TogglePilot),
             Hit::MenuButton | Hit::VoiceLanguage | Hit::WebEngine(_) => self.open_popup(wid, hit),
-            Hit::Pilot | Hit::PilotField | Hit::PilotChip(_) | Hit::PilotAround(_) | Hit::PilotRemove(_) | Hit::PilotCancel | Hit::PilotTalk | Hit::PilotHush | Hit::PilotButton(_) | Hit::PilotLine(_) => {}
+            Hit::Pilot | Hit::PilotField | Hit::PilotChip(_) | Hit::PilotAround(_) | Hit::PilotRemove(_) | Hit::PilotRequest | Hit::PilotDropRequest | Hit::PilotCancel | Hit::PilotTalk | Hit::PilotHush | Hit::PilotButton(_) | Hit::PilotLine(_) => {}
             Hit::Finder | Hit::History | Hit::Swarm | Hit::Glass | Hit::Find | Hit::Rename | Hit::SidebarField | Hit::SidebarNote | Hit::Menu | Hit::MenuItem(_) => {}
             Hit::Git
             | Hit::GitSection(_)

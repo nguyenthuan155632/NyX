@@ -7,7 +7,8 @@
 //! (`Screen::diff`): a file of the Overview, the commit of Commits, and the
 //! review of a pull request. A page with a dialog, a menu or a sheet over it
 //! has no diff to point at, and the page of a finding (`findings`) says of
-//! none: a click there does what it does without Pilot.
+//! none: a click there does what it does without Pilot. What that page is
+//! about has a mark of its own (`Screen::lit`).
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use std::sync::Arc;
 
 use nyx_git::{Diff, FileChange, Group, LineKind};
 
+use super::findings::Lit;
 use super::list::Page;
 use super::screen::Ctx;
 use super::{Panel, Watched, ctx, width};
@@ -149,8 +151,8 @@ pub struct Frame<'a> {
 /// The size of a window in pixels, and how many of them are a point.
 type Size = ((f32, f32), f32);
 
-/// What `Watched` keeps of the last `Shown`, and what it was told for.
-pub(super) type Kept = RefCell<Option<((u64, Size), Option<Rc<Shown>>)>>;
+/// What `Watched` keeps of what was told last, and what it was told for.
+pub(super) type Kept<T> = RefCell<Option<((u64, Size), Option<Rc<T>>)>>;
 
 /// The panel as one window shows it.
 #[derive(Clone, Copy)]
@@ -165,14 +167,23 @@ impl InWindow<'_> {
     /// The diff that shows now. It is worked out once for each change of the
     /// panel.
     pub fn shown(&self) -> Option<Rc<Shown>> {
+        self.kept(&self.panel.shown, || self.panel.diff_in(self.size, self.scale))
+    }
+
+    /// The place of a finding that shows now, worked out as often.
+    pub fn lit(&self) -> Option<Rc<Lit>> {
+        self.kept(&self.panel.lit, || self.panel.lit_in(self.size, self.scale))
+    }
+
+    fn kept<T>(&self, kept: &Kept<T>, now: impl FnOnce() -> Option<T>) -> Option<Rc<T>> {
         let key = (self.panel.rev, (self.size, self.scale));
-        let mut kept = self.panel.shown.borrow_mut();
+        let mut kept = kept.borrow_mut();
         match kept.as_ref() {
-            Some((of, shown)) if *of == key => shown.clone(),
+            Some((of, told)) if *of == key => told.clone(),
             _ => {
-                let shown = self.panel.diff_in(self.size, self.scale).map(Rc::new);
-                *kept = Some((key, shown.clone()));
-                shown
+                let told = now().map(Rc::new);
+                *kept = Some((key, told.clone()));
+                told
             }
         }
     }
@@ -206,25 +217,59 @@ impl InWindow<'_> {
 impl Panel {
     /// The diff that shows in a window of `size` pixels at `scale`.
     fn diff_in(&self, size: (f32, f32), scale: f32) -> Option<Shown> {
-        if !self.open || self.dialog.is_some() || self.sheet.is_some() || self.bar_more {
+        if !self.open || self.is_covered() {
             return None;
         }
+        self.framed(size, scale, |i, page, frame, ctx| {
+            let shown = self.screens[i].diff(page, frame, ctx)?;
+            Some(match notice(frame) {
+                Some(over) => shown.under(over),
+                None => shown,
+            })
+        })
+    }
+
+    /// The place of a finding that shows there. With something over the page
+    /// it is the same one, but none of its lines is in view.
+    pub(crate) fn lit_in(&self, size: (f32, f32), scale: f32) -> Option<Lit> {
+        if !self.open {
+            return None;
+        }
+        self.framed(size, scale, |i, page, frame, ctx| {
+            let mut lit = self.screens[i].lit(page, frame, ctx)?;
+            if self.is_covered() {
+                lit.rows.clear();
+            }
+            Some(match notice(frame) {
+                Some(over) => lit.under(over),
+                None => lit,
+            })
+        })
+    }
+
+    /// Whether a dialog, a sheet or a menu lies over the page.
+    fn is_covered(&self) -> bool {
+        let i = self.section.index();
+        self.dialog.is_some() || self.sheet.is_some() || self.bar_more || self.screens[i].menu_open(&self.stacks[i].top().page)
+    }
+
+    /// What `told` tells of the page that shows, as it is drawn: with the
+    /// number of its screen.
+    fn framed<T>(&self, size: (f32, f32), scale: f32, told: impl FnOnce(usize, &Page, &Frame, &Ctx) -> Option<T>) -> Option<T> {
         let i = self.section.index();
         let frame = self.stacks[i].top();
         let page: &Page = &frame.page;
-        if self.screens[i].menu_open(page) {
-            return None;
-        }
         let view = self.screen_view();
         let panel = git::rect_in(size, scale, self.mode(), (width(self.window.0) * scale).round());
         let areas = git::areas(panel, &view, scale);
         let c: Ctx = ctx(&self.env, self.filter_of(i, page), self.narrow(), &frame.list, self.body_size());
-        let shown = self.screens[i].diff(page, &Frame { view: &view, areas: &areas, s: scale }, &c)?;
-        Some(match &view.notice {
-            Some(_) => shown.under(git::notice_rect(&areas, &view, scale)),
-            None => shown,
-        })
+        told(i, page, &Frame { view: &view, areas: &areas, s: scale }, &c)
     }
+}
+
+/// Where the notice of the page lies over it, while there is one.
+fn notice(frame: &Frame) -> Option<Rect> {
+    frame.view.notice.as_ref().map(|_| git::notice_rect(frame.areas, frame.view, frame.s))
 }
 
 #[cfg(test)]

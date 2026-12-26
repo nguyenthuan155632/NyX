@@ -211,7 +211,7 @@ fn the_menu_has_every_status() {
     p.key(&ch("s"), NONE);
     assert_eq!(menu(&p).unwrap().anchor, Hit::GitRow(p.view(1.0).selected.unwrap()));
     let names: Vec<String> = labels(&p).into_iter().map(|l| l.0).collect();
-    assert_eq!(names, ["Open", "Acknowledged", "Assigned…", "Resolved", "Dismissed", "Verified", "Check failed", "Copy repair request"]);
+    assert_eq!(names, ["Open", "Acknowledged", "Assigned…", "Resolved", "Dismissed", "Verified", "Check failed", "Ask an agent to fix it", "Copy repair request"]);
     assert_eq!(labels(&p)[0], ("Open".into(), true, true));
     let was = selected(&p);
     for key in ["j", "j", "j", "k", "j"] {

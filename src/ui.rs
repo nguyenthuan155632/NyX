@@ -281,6 +281,8 @@ pub struct UiState<'a> {
     pub tip: Option<&'a TipView>,
     /// Pilot, while it is open: its strip is drawn in place of the status bar.
     pub pilot: Option<&'a pilotbar::PilotView>,
+    /// The place of a finding that has a mark, with Pilot open or closed.
+    pub found: Option<&'a pilotbar::Found>,
 }
 
 impl UiState<'_> {
@@ -391,6 +393,9 @@ pub enum Hit {
     PilotAround(crate::pilot::Slot),
     /// Takes a target out.
     PilotRemove(crate::pilot::Slot),
+    /// The request to repair findings, and taking it out.
+    PilotRequest,
+    PilotDropRequest,
     /// Delivers the draft, or ends a change of what is shared.
     PilotButton(pilotbar::Button),
     /// A row of the text that is changed, by the byte it ends at: the caret
@@ -652,11 +657,9 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     let git_over = state.git.filter(|g| g.mode != git::Mode::Docked).map(|g| git::rect(state, g));
     let clear = |r: Rect| covered.is_none_or(|m| !overlaps(&m, &r)) && git_over.is_none_or(|g| !overlaps(&g, &r));
     pane_chrome(&mut ui, state, &clear);
-    if let Some(pilot) = state.pilot {
-        let palette = state.palette();
-        let find = state.find.map(|f| find_field_rect(f.pane, s));
-        pilotbar::outlines(&mut ui, pilot, pilotbar::Layer::Panes, &|r| !palette && clear(r) && find.is_none_or(|f| !overlaps(&f, &r)));
-    }
+    let palette = state.palette();
+    let find = state.find.map(|f| find_field_rect(f.pane, s));
+    pointed(&mut ui, state, pilotbar::Layer::Panes, &|r| !palette && clear(r) && find.is_none_or(|f| !overlaps(&f, &r)));
     if let Some(v) = state.sidebar {
         sidebar::draw(&mut ui, state, v);
     }
@@ -666,10 +669,7 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     let git_from = ui.over.len();
     if let Some(g) = state.git {
         git::draw(&mut ui, state, g);
-        if let Some(pilot) = state.pilot {
-            let palette = state.palette();
-            pilotbar::outlines(&mut ui, pilot, pilotbar::Layer::Git, &|r| !palette && covered.is_none_or(|m| !overlaps(&m, &r)));
-        }
+        pointed(&mut ui, state, pilotbar::Layer::Git, &|r| !palette && covered.is_none_or(|m| !overlaps(&m, &r)));
     }
     let git_to = ui.over.len();
     if let Some(f) = state.finder {
@@ -716,6 +716,15 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         workers_room: workers.map_or(f32::MAX, |(_, room)| room),
         pilot_rows: panel.and_then(|(_, rows)| rows),
         pilot_pages,
+    }
+}
+
+/// Draws what is pointed at on `layer`: by Pilot, and by the finding before the
+/// person.
+fn pointed(ui: &mut Ui, state: &UiState, layer: pilotbar::Layer, clear: &dyn Fn(Rect) -> bool) {
+    let tags = state.pilot.map(|pilot| pilotbar::outlines(ui, pilot, layer, clear)).unwrap_or_default();
+    if let Some(found) = state.found {
+        pilotbar::mark(ui, found, state.pilot, layer, &tags, clear);
     }
 }
 

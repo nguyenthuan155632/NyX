@@ -125,6 +125,7 @@ fn state<'a>(w: f32, scale: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) ->
         popup: None,
         tip: None,
         pilot: None,
+        found: None,
     }
 }
 

@@ -257,6 +257,11 @@ fn in_pane(on: Surfaces, id: u64, look: impl FnOnce(&Pane) -> Look<Vec<Span>>) -
     }
 }
 
+/// Where the lines of a review are that the editor `key` in pane `id` marks.
+pub(in crate::app) fn marked(on: Surfaces, id: u64, key: &str, now: Instant) -> Look<Outline> {
+    in_pane(on, id, |pane| editor::marked(&pane.term.lock().term, key, now))
+}
+
 /// What the Git panel tells of the lines of `anchor`, in pixels.
 fn in_git(on: Surfaces, anchor: &diff::Anchor) -> Look<Outline> {
     let Some(git) = on.git else {
@@ -281,7 +286,7 @@ fn has_left(git: InWindow, anchor: &diff::Anchor) -> bool {
 
 /// Lines of the diff that shows in `area`: the text of each piece, and the
 /// room of its row, which is half of it where two are side by side.
-fn in_panel(area: Rect, rows: &[(Rect, Rect)]) -> Option<Outline> {
+pub(in crate::app) fn in_panel(area: Rect, rows: &[(Rect, Rect)]) -> Option<Outline> {
     let (left, right) = rows.iter().fold((f32::MAX, f32::MIN), |(left, right), (_, row)| (left.min(row.x), right.max(row.x + row.w)));
     let pane = Rect::new(left, area.y, right - left, area.h);
     (!rows.is_empty()).then(|| Outline { slot: None, rows: rows.iter().map(|(text, _)| *text).collect(), pane, on: Layer::Git })
