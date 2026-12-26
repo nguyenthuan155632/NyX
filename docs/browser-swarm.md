@@ -385,6 +385,10 @@ nothing is changed. An attempt that fails again later, on a build that was not k
 opens a finding that was resolved or verified. What you said yourself stays. The first
 failure stays as it was.
 
+A check stands only as long as all the attempts say the same. When the results of
+another engine come in later and it had failed there too, the finding is not verified
+any more until it holds there on the new build as well. The import says so.
+
 A commit is no proof, and neither is `--build` alone. Have the helper read the build from the
 page and say it with `report build`. NyX does not compare the `--data` of two attempts, nor the
 size of a page for which none was asked: a retry has the same, a new run has what you give it.
