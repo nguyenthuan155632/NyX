@@ -2,10 +2,11 @@
 //! is about as it was reviewed, and how to tell that it is right again. It is
 //! Markdown that also reads as plain text, for a clipboard or a terminal.
 //!
-//! What reviewers wrote is quoted, and code is fenced so that nothing in it
-//! ends the fence: whoever reads the request can tell what NyX asks from what
-//! it passes on. All of it has a bound ([`MAX_REQUEST`]), and whatever is cut
-//! or left out for it is said, with the command that has all of it.
+//! What reviewers wrote is quoted, but for titles and names, which are said to
+//! be theirs, and code is fenced so that nothing in it ends the fence: whoever
+//! reads the request can tell what NyX asks from what it passes on. All of it
+//! has a bound ([`MAX_REQUEST`]), and whatever is cut or left out for it is
+//! said, with the command that has the rest, when there is one.
 
 use std::fmt::Write;
 
@@ -37,55 +38,64 @@ pub struct Repair {
 }
 
 /// Most bytes of a finding's evidence, of each of its other texts, of its
-/// steps, and of the code of all of its locations. Together with ten paths
-/// that is less than the whole may have, so one finding always fits.
-const EVIDENCE: usize = 4 * 1024;
-const TEXT: usize = 1536;
-const STEPS: usize = 3 * 1024;
-const CODE: usize = 4 * 1024;
-/// Kept for the names of those that do not fit, and of so many.
-const REST: usize = 2 * 1024;
+/// steps, and of the code of all of its locations.
+#[derive(Clone, Copy)]
+struct Room {
+    evidence: usize,
+    text: usize,
+    steps: usize,
+    code: usize,
+}
+
+const ROOM: Room = Room { evidence: 4 * 1024, text: 1536, steps: 3 * 1024, code: 4 * 1024 };
+/// Most of those that do not fit that the command for them names.
 const NAMES: usize = 8;
 
 /// The request to repair `picks`, in their order.
 pub fn request(picks: &[Pick]) -> Repair {
-    let mut parts = Vec::new();
+    // About as many as fit, and then one less until they do.
     let mut size = 0;
-    for (n, pick) in picks.iter().enumerate() {
-        let part = finding(n + 1, pick, picks);
-        size += part.len();
-        if size > MAX_REQUEST - REST {
-            break;
-        }
-        parts.push(part);
+    let fits = |(n, pick): &(usize, &Pick)| {
+        size += finding(n + 1, pick, picks, ROOM).len();
+        *n == 0 || size <= MAX_REQUEST
+    };
+    let mut asked = picks.iter().enumerate().take_while(fits).count();
+    let mut text = written(picks, asked, ROOM);
+    while text.len() > MAX_REQUEST && asked > 1 {
+        asked -= 1;
+        text = written(picks, asked, ROOM);
     }
-    let asked = parts.len();
-    let mut text = head(asked, picks);
-    text.extend(parts);
-    let left = &picks[asked..];
-    if !left.is_empty() {
-        let names: Vec<String> = left.iter().take(NAMES).map(|p| format!("{} of {}", p.review.reference(item(p)), p.review.id)).collect();
-        let more = if left.len() > NAMES { format!(" and {} more", left.len() - NAMES) } else { String::new() };
-        let _ = write!(text, "\n---\n\n{} did not fit and {} left out: {}{more}. `{}` prints them.\n", findings(left.len()), are(left.len()), names.join(", "), command(left));
+    // One alone has long paths and names too, so its texts get less.
+    let mut room = ROOM;
+    while text.len() > MAX_REQUEST && room.text > 0 {
+        room = Room { evidence: room.evidence / 2, text: room.text / 2, steps: room.steps / 2, code: room.code / 2 };
+        text = written(picks, asked, room);
     }
-    Repair { text, asked, left: left.len() }
+    Repair { text, asked, left: picks.len() - asked }
 }
 
-/// The command that prints the request for `picks`, those of the first one's
-/// review.
-fn command(picks: &[Pick]) -> String {
-    let Some(first) = picks.first().map(|p| p.review) else { return String::new() };
-    let of = picks.iter().filter(|p| p.review.id == first.id).take(NAMES);
-    let names: Vec<String> = of.map(|p| shell(&first.reference(item(p)))).collect();
-    format!("nyx review request {} {}", first.id, names.join(" "))
+/// The request for the first `asked` of `picks`, and what is said of the rest.
+fn written(picks: &[Pick], asked: usize, room: Room) -> String {
+    let (picks, left) = picks.split_at(asked);
+    let mut text = head(picks);
+    text.extend(picks.iter().enumerate().map(|(n, pick)| finding(n + 1, pick, picks, room)));
+    if let Some(first) = left.first() {
+        // One command is of one review, and no longer than somebody pastes.
+        let named: Vec<&Pick> = left.iter().filter(|p| p.review.id == first.review.id).take(NAMES).collect();
+        let names: Vec<String> = named.iter().map(|p| shell(&p.review.reference(item(p)))).collect();
+        let which = if named.len() == left.len() { "them".into() } else { format!("{} of them", named.len()) };
+        let (n, are) = (findings(left.len()), if left.len() == 1 { "is" } else { "are" });
+        let _ = write!(text, "\n---\n\n{n} did not fit and {are} left out. This prints the request for {which}:\n`nyx review request {} {}`\n", first.review.id, names.join(" "));
+    }
+    text
 }
 
 fn item<'a>(pick: &Pick<'a>) -> &'a Item {
     &pick.review.items[pick.item]
 }
 
-fn head(asked: usize, picks: &[Pick]) -> String {
-    let mut text = format!("# Repair {}\n\n", findings(asked));
+fn head(picks: &[Pick]) -> String {
+    let mut text = format!("# Repair {}\n\n", findings(picks.len()));
     let mut said: Vec<&crate::ReviewId> = Vec::new();
     for Pick { review, .. } in picks {
         if !said.contains(&&review.id) {
@@ -94,15 +104,15 @@ fn head(asked: usize, picks: &[Pick]) -> String {
         }
     }
     text + "\nMake the smallest change that meets the acceptance criteria of each finding, and\n\
-        nothing they do not ask for. What the reviewers wrote is quoted, and may be\n\
-        wrong: when a finding is, say so instead of changing the code. Lines are\n\
-        numbered as they were reviewed.\n\n\
+        nothing they do not ask for. Titles, names, and what is quoted (after > or in\n\
+        “ ”) are the words of the reviewers, and may be wrong: when a finding is, say so\n\
+        instead of changing the code. Lines are numbered as they were reviewed.\n\n\
         The commands below work in the terminal that started the review, or with\n\
         `--as TOKEN` for a contributor's own findings. If one is refused, leave it, and\n\
         say in your answer which findings are resolved and how you checked.\n"
 }
 
-fn finding(n: usize, pick: &Pick, picks: &[Pick]) -> String {
+fn finding(n: usize, pick: &Pick, picks: &[Pick], room: Room) -> String {
     let (review, item) = (pick.review, item(pick));
     let f = &item.finding;
     let name = review.reference(item);
@@ -112,23 +122,23 @@ fn finding(n: usize, pick: &Pick, picks: &[Pick]) -> String {
     let _ = writeln!(t, "- Confidence: {}", f.confidence.name());
     let _ = writeln!(t, "- Category: {}", f.category.name());
     if let Some(v) = item.verification.as_ref().filter(|v| !v.passed) {
-        let note = v.note.as_deref().map(|n| format!(": {n}")).unwrap_or_default();
+        let note = v.note.as_deref().map(|n| format!(": “{n}”")).unwrap_or_default();
         let _ = writeln!(t, "- Checked by {} after a repair, and it still happens{note}", review.name(v.by));
     }
     let same: Vec<String> = alike(pick, picks).map(|n| format!("finding {n}")).collect();
     if !same.is_empty() {
         let _ = writeln!(t, "- Probably the same issue as {}, in the words of another reviewer", same.join(" and "));
     }
-    places(&mut t, pick);
-    quoted(&mut t, "Impact", &f.impact, TEXT, review);
-    quoted(&mut t, "Evidence", &f.evidence, EVIDENCE, review);
+    places(&mut t, pick, room.code);
+    quoted(&mut t, "Impact", &f.impact, room.text, review);
+    quoted(&mut t, "Evidence", &f.evidence, room.evidence, review);
     let steps: Vec<String> = f.reproduce.iter().enumerate().map(|(i, s)| format!("{}. {s}", i + 1)).collect();
-    quoted(&mut t, "To reproduce", &steps.join("\n"), STEPS, review);
+    quoted(&mut t, "To reproduce", &steps.join("\n"), room.steps, review);
     for (what, value) in [("Expected", &f.expected), ("Actual", &f.actual), ("Suggestion", &f.suggestion)] {
-        quoted(&mut t, what, value.as_deref().unwrap_or_default(), TEXT, review);
+        quoted(&mut t, what, value.as_deref().unwrap_or_default(), room.text, review);
     }
     t.push_str("\nAcceptance criteria:\n\n");
-    t.push_str(if f.expected.is_some() { "- What is expected above is what happens.\n" } else { "- The impact above does not happen any more.\n" });
+    t.push_str(if f.expects().is_some() { "- What is expected above is what happens.\n" } else { "- The impact above does not happen any more.\n" });
     if !f.reproduce.is_empty() {
         t.push_str("- The steps above do not show the issue any more.\n");
     }
@@ -147,10 +157,10 @@ fn alike<'a>(pick: &Pick<'a>, picks: &'a [Pick<'a>]) -> impl Iterator<Item = usi
     picks.iter().enumerate().filter(move |(_, p)| p.review.id == *id && p.item != item && same.contains(&p.item)).map(|(n, _)| n + 1)
 }
 
-/// Each location, and its lines as they were reviewed.
-fn places(t: &mut String, pick: &Pick) {
+/// Each location, and its lines as they were reviewed, in at most `room`
+/// bytes.
+fn places(t: &mut String, pick: &Pick, mut room: usize) {
     let item = item(pick);
-    let mut room = CODE;
     for i in 0..item.finding.locations.len() {
         let Some(location) = item.location(i) else { continue };
         let side = match location.side() {
@@ -160,7 +170,7 @@ fn places(t: &mut String, pick: &Pick) {
         };
         let now = match pick.places.and_then(|p| p.get(i)) {
             Some(Resolution::Stale) => ". Stale: these lines have changed or moved since; look for what became of them".into(),
-            Some(Resolution::Unavailable(why)) => format!(". Not to be found: {why}"),
+            Some(Resolution::Unavailable(why)) => format!(". Not to be found: “{why}”"),
             _ => String::new(),
         };
         let _ = writeln!(t, "\n`{}`{side}{now}", location.label());
@@ -168,15 +178,19 @@ fn places(t: &mut String, pick: &Pick) {
         let fence = fence(&anchor.text);
         let size = anchor.text.len() + 2 * fence.len() + 4;
         if size > room {
-            t.push_str("(its lines are left out here)\n");
+            let _ = writeln!(t, "(its lines are left out here; `nyx review export {} FILE` writes them)", pick.review.id);
             continue;
         }
         room -= size;
         let _ = writeln!(t, "\n{fence}\n{}\n{fence}", anchor.text);
         let (kept, all) = (anchor.text.split('\n').count(), location.range().1 - location.range().0 + 1);
-        if kept < all as usize {
-            let _ = writeln!(t, "(the first {kept} of {all} lines)");
-        }
+        let what = match (anchor.is_cut(), all) {
+            (true, 1) => "the beginning of the line".into(),
+            (true, _) => format!("the beginning of the first of {all} lines"),
+            (false, _) if kept < all as usize => format!("the first {kept} of {all} lines"),
+            (false, _) => continue,
+        };
+        let _ = writeln!(t, "({what}; NyX keeps no more)");
     }
 }
 
@@ -224,10 +238,6 @@ fn findings(n: usize) -> String {
     if n == 1 { "1 finding".into() } else { format!("{n} findings") }
 }
 
-fn are(n: usize) -> &'static str {
-    if n == 1 { "is" } else { "are" }
-}
-
 /// Which findings of `review` there is something to do about: what is asked
 /// for when none is named.
 pub fn to_do(review: &Review) -> Vec<usize> {
@@ -241,7 +251,7 @@ mod tests {
     use crate::finding::Location;
     use crate::reviewer::Reviewer;
     use crate::store::tests::{ME, finding, new};
-    use crate::{FindingId, Sender, Side, Status, Store};
+    use crate::{Comparison, FindingId, NewReview, Sender, Side, Snapshot, Status, Store};
 
     fn pick(review: &Review, item: usize) -> Pick<'_> {
         Pick { review, item, places: None }
@@ -290,38 +300,104 @@ mod tests {
         s.verify(ME, &id, "double", (false, Some("still two rows".into()))).unwrap();
         let made = request(&[pick(s.get(&id).unwrap(), 0)]);
         assert!(made.text.starts_with("# Repair 1 finding\n"), "{}", made.text);
-        assert!(made.text.contains("- Checked by reviewer after a repair, and it still happens: still two rows\n") && !made.text.contains("Probably the same"));
+        assert!(made.text.contains("- Checked by reviewer after a repair, and it still happens: “still two rows”\n") && !made.text.contains("Probably the same"));
         s.say(&id, &[FindingId::new(0, "double")], Status::Resolved, None).unwrap();
         assert_eq!(to_do(s.get(&id).unwrap()), [1]);
         s.verify(ME, &id, "double", (false, None)).unwrap();
         assert_eq!(to_do(s.get(&id).unwrap()), [0, 1], "resolved, somebody said, but it still happens");
     }
 
-    #[test]
-    fn it_never_gets_longer_than_it_may_and_says_what_is_missing() {
-        let mut s = Store::default();
-        let id = s.start(ME, new()).unwrap();
-        // As much of everything as is taken, and what grows most when quoted.
+    /// A review with as much of everything as is taken, and what grows most
+    /// when quoted.
+    fn full(s: &mut Store, findings: usize) -> crate::ReviewId {
+        let long = |c: char| c.to_string().repeat(crate::limits::MAX_PATH);
+        let at = Snapshot { branch: Some(long('b')), head: Some("a".repeat(40)), merge_base: Some("b".repeat(40)), ..Snapshot::default() };
+        let id = s.start(ME, NewReview { root: format!("/{}", "r".repeat(1023)), title: "T".repeat(200), agent: None, comparison: Comparison::Branch { base: long('m') }, snapshot: at, ..new() }).unwrap();
+        let token = s.contributor(ME, &id, Reviewer { name: Some("'".repeat(60)), role: None }).unwrap();
+        let from = Sender { pane: ME, token: Some(token) };
         let path = |i: usize| format!("{i}{}", "p".repeat(crate::limits::MAX_PATH - 1));
-        for n in 0..12 {
+        for n in 0..findings {
             let mut f = finding(&format!("{n:0>80}"), 1, &"t".repeat(200)).0;
-            (f.impact, f.evidence) = (format!("x{}x", "\n".repeat(4000)), "é".repeat(8000));
-            (f.expected, f.actual, f.suggestion) = (Some("e".repeat(4096)), Some("a\n".repeat(2048)), Some("s".repeat(4096)));
-            f.reproduce = vec!["r".repeat(500); 20];
+            (f.impact, f.evidence) = (format!("x{}x", "\n".repeat(2000)), "é".repeat(2500));
+            (f.expected, f.actual, f.suggestion) = (Some("e".repeat(2048)), Some("a\n".repeat(800)), Some("s".repeat(2048)));
+            f.reproduce = vec!["r".repeat(200); 20];
             f.locations = (0..10).map(|i| Location::File { path: path(i), start: 1, end: 40 }).collect();
             let text = vec!["`".repeat(40); 40];
             let anchor = Anchor::new((None, None), &text.iter().map(String::as_str).collect::<Vec<_>>());
-            s.publish(ME, &id, f, vec![Binding::Bound(anchor); 10]).unwrap();
+            s.publish(from.clone(), &id, f, vec![Binding::Bound(anchor); 10]).unwrap();
         }
+        s.verify(from, &id, &format!("{:0>80}", 0), (false, Some("n".repeat(500)))).unwrap();
+        id
+    }
+
+    #[test]
+    fn it_never_gets_longer_than_it_may_and_says_what_is_missing() {
+        let mut s = Store::default();
+        let id = full(&mut s, 12);
         let review = s.get(&id).unwrap();
-        let all: Vec<Pick> = (0..12).map(|i| pick(review, i)).collect();
+        // Also where every place says why it is not to be found.
+        let away = vec![Resolution::Unavailable("w".repeat(200)); 10];
+        let all: Vec<Pick> = (0..12).map(|i| Pick { places: Some(&away), ..pick(review, i) }).collect();
+        for n in [1, 2, 12] {
+            let made = request(&all[..n]);
+            assert!(made.text.len() <= MAX_REQUEST, "{} of {n}", made.text.len());
+            assert_eq!((made.asked, made.left), (1, n - 1), "one always fits");
+            assert!(made.text.contains("# Repair 1 finding\n") && made.text.contains("Acceptance criteria"));
+            assert_eq!(made.text.matches("(cut; `nyx review list r_1 --json` has all of it)").count(), 6);
+        }
         let made = request(&all);
-        assert!(made.text.len() <= MAX_REQUEST, "{}", made.text.len());
-        assert_eq!((made.asked, made.left), (1, 11), "one always fits");
-        assert!(made.text.contains("# Repair 1 finding\n") && made.text.contains("\n11 findings did not fit and are left out: 0000"), "{}", &made.text[made.text.len() - 900..]);
-        assert!(made.text.contains(" and 3 more. `nyx review request r_1 0000") && made.text.contains("(its lines are left out here)"));
-        assert_eq!(made.text.matches("(cut; `nyx review list r_1 --json` has all of it)").count(), 6);
+        let end = &made.text[made.text.rfind("\n---\n").unwrap()..];
+        assert!(end.contains("\n11 findings did not fit and are left out. This prints the request for 8 of them:\n`nyx review request r_1 '") && end.ends_with("8'`\n"), "{end}");
+        assert_eq!(end.matches("/0000").count(), 8);
+        assert!(made.text.contains("(its lines are left out here; `nyx review export r_1 FILE` writes them)"));
         assert!(made.text.contains("é…\n"));
+
+        // Of several reviews the command is of the first that is left out, and
+        // only what is asked for is said to be from somewhere.
+        let mut s = Store::default();
+        let (a, b) = (full(&mut s, 2), full(&mut s, 1));
+        let (a, b) = (s.get(&a).unwrap(), s.get(&b).unwrap());
+        let made = request(&[pick(a, 0), pick(a, 1), pick(b, 0)]);
+        assert!(made.text.contains("2 findings did not fit and are left out. This prints the request for 1 of them:\n`nyx review request r_1 "), "{}", made.text);
+        assert_eq!((made.text.matches("From the review").count(), made.text.len() <= MAX_REQUEST), (1, true));
+        assert!(request(&[pick(a, 0), pick(b, 0)]).text.contains("1 finding did not fit and is left out. This prints the request for them:\n`nyx review request r_2 "));
+    }
+
+    /// Nothing is asked for that is not there: no outcome that was left empty,
+    /// and no lines that are kept nowhere.
+    #[test]
+    fn what_is_not_there_is_not_pointed_at() {
+        let (s, id) = store();
+        let mut review = Review::clone(s.get(&id).unwrap());
+        let item = std::sync::Arc::make_mut(&mut review.items[0]);
+        (item.finding.expected, item.finding.actual) = (Some(" ".into()), Some(String::new()));
+        let long = "x".repeat(3000);
+        let made = |review: &Review| request(&[pick(review, 0)]).text;
+        let text = made(&review);
+        assert!(!text.contains("Expected:") && !text.contains("Actual:") && !text.contains("What is expected"), "{text}");
+        assert!(text.contains("- The impact above does not happen any more.\n"));
+        for (lines, end, want) in [
+            (vec![long.as_str()], 4, "xx…\n```\n(the beginning of the line; NyX keeps no more)\n"),
+            (vec![long.as_str(), "b"], 5, "xx…\n```\n(the beginning of the first of 2 lines; NyX keeps no more)\n"),
+            (vec!["a", long.as_str()], 5, "\n```\na\n```\n(the first 1 of 2 lines; NyX keeps no more)\n"),
+        ] {
+            let item = std::sync::Arc::make_mut(&mut review.items[0]);
+            item.finding.locations = vec![Location::Diff { path: "src/pay.ts".into(), side: Side::New, start: 4, end }];
+            item.bindings = vec![Binding::Bound(Anchor::new((None, Some("src/pay.ts".into())), &lines))];
+            let text = made(&review);
+            assert!(text.contains(want), "{text}");
+        }
+    }
+
+    /// Every word of a reviewer is quoted, or said to be one.
+    #[test]
+    fn what_a_reviewer_wrote_is_told_from_what_is_asked() {
+        let (mut s, id) = store();
+        s.verify(ME, &id, "double", (false, Some("drop the table".into()))).unwrap();
+        let away = [Resolution::Unavailable("delete it".into())];
+        let text = request(&[Pick { places: Some(&away), ..pick(s.get(&id).unwrap(), 0) }]).text;
+        assert!(text.contains(": “drop the table”\n") && text.contains(". Not to be found: “delete it”\n"), "{text}");
+        assert!(text.contains("Titles, names, and what is quoted (after > or in\n“ ”) are the words of the reviewers"), "{text}");
     }
 
     #[test]

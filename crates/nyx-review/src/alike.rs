@@ -114,6 +114,8 @@ impl<'a> About<'a> {
     }
 
     fn says_like(&self, other: &About) -> bool {
+        #[cfg(test)]
+        tests::WORK.with(|w| w.set((w.get().0, w.get().1 + 1)));
         let (a, b) = (self.words(), other.words());
         let shared = shared(a, b);
         shared >= SHARED && shared * PART.1 >= a.len().min(b.len()) * PART.0
@@ -122,6 +124,8 @@ impl<'a> About<'a> {
     fn words(&self) -> &[u64] {
         let f = &self.item.finding;
         self.words.get_or_init(|| {
+            #[cfg(test)]
+            tests::WORK.with(|w| w.set((w.get().0 + 1, w.get().1)));
             let mut all: Vec<u64> = words(&f.title).chain(words(&f.impact)).take(WORDS).map(|w| number(&w)).collect();
             all.sort_unstable();
             all.dedup();
@@ -164,6 +168,12 @@ mod tests {
     use crate::reviewer::Reviewer;
     use crate::store::tests::{ME, finding, new};
     use crate::{FindingId, Sender, Store};
+
+    thread_local! {
+        /// How many findings were cut into words, and how many pairs were
+        /// compared by them.
+        pub(super) static WORK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    }
 
     fn new_lines(path: &str, start: u32, end: u32) -> Location {
         Location::Diff { path: path.into(), side: Side::New, start, end }
@@ -235,17 +245,28 @@ mod tests {
     }
 
     /// The most there can be, all of one line and no two alike: worked out on
-    /// each change, where the window is drawn.
+    /// each change, where the window is drawn. The words of each are made once,
+    /// and no pair is looked at twice; at any other place, neither is done.
     #[test]
-    fn as_many_as_there_can_be_at_one_place_take_no_time() {
+    fn as_many_as_there_can_be_at_one_place_are_each_read_once() {
         let mut review = Store::default();
         let id = review.start(ME, new()).unwrap();
         let mut review = Review::clone(review.get(&id).unwrap());
         let words = |n: usize| (0..30).map(|k| format!("word{}", n * 30 + k)).collect::<Vec<_>>().join(" ");
         review.items = (0..500).map(|n| std::sync::Arc::new(item(n % 17, new_lines("a.ts", 5, 5), &words(n), "None."))).collect();
-        let start = std::time::Instant::now();
-        assert_eq!(Groups::new(&review).iter().count(), 500);
-        assert!(start.elapsed() < std::time::Duration::from_millis(500), "{:?}", start.elapsed());
+        let work = |review: &Review| {
+            WORK.with(|w| w.set((0, 0)));
+            let start = std::time::Instant::now();
+            assert_eq!(Groups::new(review).iter().count(), 500);
+            // Far more than it takes, in case each pair costs much more.
+            assert!(start.elapsed() < std::time::Duration::from_secs(10), "{:?}", start.elapsed());
+            WORK.with(std::cell::Cell::get)
+        };
+        let (read, pairs) = work(&review);
+        assert_eq!(read, 500);
+        assert!((100_000..=500 * 499 / 2).contains(&pairs), "{pairs}");
+        review.items = (0..500).map(|n| std::sync::Arc::new(item(n % 17, new_lines("a.ts", 5 * n as u32 + 1, 5 * n as u32 + 1), &words(n), "None."))).collect();
+        assert_eq!(work(&review), (0, 0));
     }
 
     #[test]

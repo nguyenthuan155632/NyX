@@ -225,6 +225,11 @@ impl Finding {
         self.locations.iter().enumerate().try_for_each(|(i, l)| l.check(&format!("locations[{i}]")))
     }
 
+    /// What is expected instead, when that is said.
+    pub fn expects(&self) -> Option<&str> {
+        self.expected.as_deref().filter(|e| !e.trim().is_empty())
+    }
+
     /// The location that stands for the finding: the first one in the diff,
     /// else the first one.
     pub fn primary(&self) -> Option<usize> {

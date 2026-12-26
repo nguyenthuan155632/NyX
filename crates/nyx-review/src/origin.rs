@@ -160,7 +160,7 @@ mod tests {
         let mut f = finding("a", 1, "It fails!").0;
         f.impact = "Many\nwords ".repeat(80);
         let text = says(&f);
-        assert!(text.starts_with("high, reproduced: It fails! Many words Many") && text.ends_with("words…") || text.ends_with("Many…"), "{text}");
+        assert!(text.starts_with("high, reproduced: It fails! Many words Many") && (text.ends_with("words…") || text.ends_with("Many…")), "{text}");
         assert!(text.chars().count() <= SAYS + 1 && !text.contains('\n'));
     }
 
