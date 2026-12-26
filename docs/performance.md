@@ -48,6 +48,15 @@ most it lists, for a few queries (ASCII and not), on all threads and on one:
 cargo test --release --bin nyx finder_speed -- --ignored --nocapture
 ```
 
+What [Pilot](pilot.md) adds to a move of the pointer, closed and open over a
+terminal with a full scrollback, over a diff of 3,000 lines and over a page
+(without what the page does itself), and to a frame while an agent's marks
+rest. While nothing happens it does nothing: no timer runs and no frame is drawn.
+
+```sh
+cargo test --release --bin nyx pilot_pointer_speed -- --ignored --nocapture
+```
+
 How `nyx web read --find` copes with the two kinds of page that once took it
 seconds: a line of marks that are never closed (up to 20,000), and one letter
 with a pile of accents (up to 60,000 pairs).

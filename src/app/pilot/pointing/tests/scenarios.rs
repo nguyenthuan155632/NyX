@@ -12,7 +12,7 @@
 //! what its methods are made of, in the order these do; which event of the
 //! window calls which of them is not tested here.
 
-use super::super::super::sources::tests::{at, cells as spots};
+use super::super::super::sources::{pick, tests::{at, cells as spots}};
 use super::super::super::voice::{heard_in, lock_in};
 use super::hunks::{FILE, HUNK};
 use super::*;
@@ -174,6 +174,28 @@ fn pilot_scenario_a_failure_and_its_change() {
     assert_eq!(rest(&mut pilots[0], &mut desk), 0);
     let bench = desk.git.as_ref().unwrap();
     assert_eq!(bench.git(&["status", "--porcelain"]).trim_end(), format!(" M {FILE}"), "the repository is as it was");
+}
+
+/// What `docs/pilot.md` has the reader try gives what it says: its command in
+/// a real shell, the line it says to click, and the text that comes of it.
+#[test]
+fn pilot_scenario_the_demo_of_the_guide() {
+    let guide = include_str!("../../../../../docs/pilot.md");
+    let demo = guide.split("## Try it").nth(1).unwrap().split("\n## ").next().unwrap();
+    let block = |kind: &str| demo.split(&format!("```{kind}\n")).nth(1).unwrap().split("```").next().unwrap().trim_end();
+    let line = demo.split("Click the line `").nth(1).unwrap().split('`').next().unwrap();
+    let mut desk = Desk::new("guide", 2);
+    desk.start(0, "claude", "a", MARKED);
+    desk.run(1, block("sh"));
+    let row = |desk: &Desk| crate::app::pilot_tests::text(desk.pane(1)).lines().position(|row| row.trim_end() == line);
+    wait(|| row(&desk).is_some());
+    let mut pilot = desk.draft("Why does this test fail?");
+    let pos = at(1, 3, row(&desk).unwrap());
+    assert_eq!(pick(&mut pilot, desk.on(), Place::Pane(desk.ids[1]), pos), Picked::At(Slot::A));
+    assert_eq!(desk.enter(&mut pilot, LATER), Next::Review);
+    let says: String = block("text").lines().map(|line| format!("{}\n", line.strip_prefix("   ").unwrap_or(line))).collect();
+    let text = pilot.reviewed().unwrap().text().text().to_string();
+    assert_eq!(references(&text).1, references(says.trim_end()).1);
 }
 
 /// The panes beside a real page: the agent in shell 0, and a web pane of the

@@ -17,7 +17,7 @@ on the status bar's language button, for half a second and a small tip says what
 | Keys | Action |
 |---|---|
 | ⌘P | Find a file and open it in a new tab ([finder](finder.md)) |
-| ⇧⌘P | Open Pilot: click text in a terminal, a line in NyX's [editor](editor.md#pointing-at-lines), one of a diff in the [Git panel](git.md#pointing-at-lines-of-a-diff) or an element of a [page](browser.md#pointing-at-elements) to point at it (A, then B) and write what to ask Claude Code or Codex about it. ↩ shows all that is shared, and ↩ again puts it in the prompt of that agent, where you send it. Esc goes back, then closes it |
+| ⇧⌘P | Open [Pilot](pilot.md): click something in a pane to point at it and write what to ask Claude Code or Codex about it. Again closes it (see [below](#in-pilot)) |
 | ⌘B | Show or hide the [sidebar](sidebar.md) |
 | ⌘⇧E | Keys to the sidebar and back (arrows, ↩, letters; Esc returns them) |
 | Right-click in the sidebar | The file or folder's menu ([sidebar](sidebar.md#right-click)) |
@@ -286,6 +286,33 @@ the history, a tab's name) or the sidebar does, only ⌘S, ⌘W, ⌘F and ⌘G c
 to the editor. ⌘A selects in the field where it can, and ⌘C, ⌘X and ⌘Z do
 nothing: they never cut, undo or select in the document behind it.
 
+## In Pilot
+
+While [Pilot](pilot.md) is open and its field has the keys, nothing typed reaches the
+pane under it:
+
+| Keys | Action |
+|---|---|
+| ↩ or ⌘↩ | Show all that is shared; and, once it shows, put it in the agent's prompt. While you speak it waits for the last words first. Pressed again within half a second it does nothing, so a double press inserts nothing unread and sends nothing |
+| Esc | The first of these that there is: drop what is being said; close what lies over the panes (all that is shared, or the text of a target); drop the third pick that waits; close Pilot |
+| ⇧⌘P | Close Pilot. When something else has the keys: take them back. When the draft is with an agent: begin another |
+| Fn held alone | [Speak](voice.md#in-nyx-pilot) into the draft, and with nothing pinned yet point at what is under the pointer first |
+| ⇧⌘M | Voice for the draft on or off, hands-free |
+| ↑ ↓ / PageUp PageDown | Scroll what is shown of the draft by a line / by 12 |
+| ← →, Home End, ⌘← ⌘→, ⌃A ⌃E | Move in the field |
+| ⌫ / ⌦ / ⌘⌫ or ⌃U | Delete before / after the caret / to the start |
+| ⌘A / ⌘V | Select all of the field / paste into it, as one line |
+| ⌘C | Copy what is selected in the field; all of the text, while it shows |
+
+Tab and ⇧↩ do nothing. The other shortcuts work as usual: one that opens a pane, a
+search or a page gives that the keys, and in NyX's editor ⌘S, ⌘W, ⌘F and ⌘G go on to
+the editor.
+
+A click on A or B opens its text. There ↩ makes a new line, the arrows, ⌘ with them, ⌫,
+⌥⌫ and ⌘⌫ do what they do in any text, ⌘A and ⌘V select and paste, and Esc or ⌘↩ closes it.
+
+Once the draft is with an agent, the keys are the pane's again, and Esc with them: the
+× in the strip puts the marks away.
 
 ## ⌘-click
 

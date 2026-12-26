@@ -624,7 +624,7 @@ edited; the bar shows what it will be told before you do.
 
 ## Pointing at elements
 
-With NyX Pilot open (⇧⌘P), the element under the pointer in a page is
+With [NyX Pilot](pilot.md) open (⇧⌘P), the element under the pointer in a page is
 outlined, and a click points at it. The page gets nothing of that, in either
 engine: no press, no release, no click, no menu, no focus and no pointer over
 it. A link, a button that sends a form or a check box does nothing. The wheel

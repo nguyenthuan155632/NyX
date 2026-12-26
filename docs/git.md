@@ -748,7 +748,7 @@ keeps up by itself, and `f` brings what the remote has.
 
 ## Pointing at lines of a diff
 
-With NyX Pilot open (⇧⌘P), a click on a line of a diff points at it: in a
+With [NyX Pilot](pilot.md) open (⇧⌘P), a click on a line of a diff points at it: in a
 file of the Overview (staged, unstaged or untracked), in the commit of
 Commits and in the review of a pull request. In a review it is all of the
 range you chose with ⇧J or a ⇧-click when the pointer is in that. Picking

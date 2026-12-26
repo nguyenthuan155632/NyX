@@ -101,7 +101,7 @@ In other terminals, which keep ⌘ for themselves, ⌃S saves, ⌃Q or ⌃W clos
 
 ## Pointing at lines
 
-With NyX Pilot open (⇧⌘P), a click in the editor points at the line under
+With [NyX Pilot](pilot.md) open (⇧⌘P), a click in the editor points at the line under
 the pointer, or at the selection when the pointer is in it. The editor is
 told nothing of that click: the cursor, the selection and the text stay as
 they are.

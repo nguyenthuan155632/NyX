@@ -95,20 +95,21 @@ on:
   dropped, and the status bar says that voice types into a terminal. The same
   happens while another app is in front. If you hold Fn there, NyX does
   not listen, and says so when you let go.
-- The draft of NyX Pilot, while Pilot is open and has the keys: see below.
+- The draft of [NyX Pilot](pilot.md), while Pilot is open and has the keys: see below.
 
 A word that an input method is still composing in the terminal is typed first.
 
 ## In NyX Pilot
 
-While Pilot (⇧⌘P) is open and its field has the keys, what you say goes into
+While [Pilot](pilot.md) (⇧⌘P) is open and its field has the keys, what you say goes into
 its draft, where the caret is, and nowhere else. No terminal, page or other
 field gets any of it.
 
 - **Fn.** Hold it, or hold the `Hold Fn` button in the strip, speak, and let
-  go. When nothing is pinned yet and the pointer is over some text that a click
-  would pick, that text becomes target A as voice starts, without a click. What
-  is pinned already stays as it is. Over anything else, NyX only listens.
+  go. When nothing is pinned yet and the pointer is over something that a click
+  would pick (text, a line of a file or a diff, an element of a page), that becomes
+  target A as voice starts, without a click. What is pinned already stays as it is.
+  Over anything else, NyX only listens.
 - **⇧⌘M** turns voice on for the draft, hands-free, and off again. It pins
   nothing. If hands-free voice was on for a terminal as Pilot opened, it goes
   on for the draft: the terminal keeps what was typed there until then, and
