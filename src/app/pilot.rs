@@ -118,6 +118,8 @@ impl App {
         if let Some(win) = self.windows.get_mut(&wid) {
             match (win.icon, win.picks()) {
                 (CursorIcon::Text, true) if win.hover == Hit::None => set_icon(win, CursorIcon::Crosshair),
+                (CursorIcon::Default | CursorIcon::Pointer, true) if win.cursor_in && win.picks_in_diff(win.hovered(win.pos()), win.pos()) => set_icon(win, CursorIcon::Crosshair),
+                (CursorIcon::Crosshair, false) if on_git(win.hovered(win.pos())) => set_icon(win, CursorIcon::Default),
                 (CursorIcon::Crosshair, false) => set_icon(win, CursorIcon::Text),
                 _ => {}
             }
@@ -241,6 +243,12 @@ impl App {
                 _ => None,
             };
         }
+        if let Some(place) = sources::takes(win.surfaces(&self.panes), hit, (x, y)) {
+            if !self.pilot_pick(wid, place) && hit != Hit::Git {
+                self.say(crate::pilot::diff::BUTTONS.into());
+            }
+            return Some(true);
+        }
         match hit {
             Hit::None => return win.divider_at(x, y).is_none().then_some(false),
             Hit::Pilot => {}
@@ -306,23 +314,26 @@ impl App {
     }
 
     /// A press on `place` picks what is under the pointer. The focus stays
-    /// where it is: a program is told of a change of it.
-    pub(super) fn pilot_pick(&mut self, wid: WindowId, place: Place) {
+    /// where it is: a program is told of a change of it. False when there is
+    /// nothing.
+    pub(super) fn pilot_pick(&mut self, wid: WindowId, place: Place) -> bool {
         let had = win_has(self.windows.get(&wid), held::Taker::Pilot);
         let Some(win) = self.windows.get_mut(&wid) else {
-            return;
+            return false;
         };
         let pos = win.pos();
         let Some((pilot, on)) = win.pointing(&self.panes) else {
-            return;
+            return false;
         };
         let picked = sources::pick(pilot, on, place, pos);
+        let some = picked != Picked::Nothing;
         self.after_pick(wid, picked);
         if !had {
             let focus = self.focused_pane(wid);
             self.end_composition(wid, focus);
         }
         self.redraw(wid);
+        some
     }
 
     /// What a pick leaves to do.
@@ -387,7 +398,14 @@ impl App {
         win.pilot.as_ref().filter(|p| p.picks())?;
         let (x, y) = win.pos();
         let covered = win.menu_open() || win.finder.is_some() || win.history.is_some() || win.glass_open;
-        if !win.cursor_in || covered || win.drag.is_some() || win.captured.pane.is_some() || win.hit(x, y) != Hit::None || win.divider_at(x, y).is_some() {
+        if !win.cursor_in || covered || win.drag.is_some() || win.captured.pane.is_some() {
+            return None;
+        }
+        let hit = win.hit(x, y);
+        if let Some(place) = sources::takes(win.surfaces(&self.panes), hit, (x, y)) {
+            return Some(place);
+        }
+        if hit != Hit::None || win.divider_at(x, y).is_some() {
             return None;
         }
         win.rects.iter().find(|(_, r)| r.contains(x, y)).map(|(id, _)| Place::Pane(*id))

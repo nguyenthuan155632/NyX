@@ -19,6 +19,7 @@ mod cursor;
 mod files;
 mod keys;
 mod load;
+mod pointing;
 mod view;
 mod write;
 

@@ -2,6 +2,7 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::diff;
 use super::editor;
 use super::payload::clean;
 use super::terminal::Anchor;
@@ -85,6 +86,7 @@ impl Excerpt {
 pub enum Source {
     Terminal(Anchor),
     Editor(editor::Anchor),
+    Diff(diff::Anchor),
 }
 
 impl Source {
@@ -93,6 +95,7 @@ impl Source {
         match self {
             Source::Terminal(_) => "terminal",
             Source::Editor(_) => "editor",
+            Source::Diff(_) => "git diff",
         }
     }
 
@@ -100,6 +103,7 @@ impl Source {
         match self {
             Source::Terminal(anchor) => Place::Pane(anchor.pane),
             Source::Editor(anchor) => Place::Pane(anchor.pane),
+            Source::Diff(_) => Place::Git,
         }
     }
 
@@ -108,7 +112,7 @@ impl Source {
     fn has_name(&self) -> bool {
         match self {
             Source::Terminal(_) => false,
-            Source::Editor(_) => true,
+            Source::Editor(_) | Source::Diff(_) => true,
         }
     }
 
@@ -117,6 +121,7 @@ impl Source {
     pub(super) fn is_same(&self, other: &Source) -> bool {
         match (self, other) {
             (Source::Editor(one), Source::Editor(other)) => one.is_same(other),
+            (Source::Diff(one), Source::Diff(other)) => one.is_same(other),
             _ => false,
         }
     }
@@ -126,6 +131,8 @@ impl Source {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Pane(u64),
+    /// The diff in the Git panel of the window.
+    Git,
 }
 
 impl Place {
@@ -133,6 +140,7 @@ impl Place {
     pub fn pane(self) -> Option<u64> {
         match self {
             Place::Pane(id) => Some(id),
+            Place::Git => None,
         }
     }
 }

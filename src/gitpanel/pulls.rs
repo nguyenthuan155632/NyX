@@ -14,6 +14,7 @@ use nyx_git::github::{Cached, CheckState, GitHub, PrCounts, PrFilter, PrPage, Pr
 
 use super::github::{Access, CACHE_LANE, COUNTS_LANE, LIST_LANE};
 use super::list::Page;
+use super::pointing::{Frame, Shown};
 use super::pull::{self, Pull};
 use super::create::{self, Create};
 use super::review::{self, Review};
@@ -942,6 +943,10 @@ fn read_list(gh: &GitHub, f: PrFilter, sort: PrSort, cache: Option<&std::path::P
 }
 
 impl Screen for Pulls {
+    fn diff(&self, page: &Page, frame: &Frame, ctx: &Ctx) -> Option<Shown> {
+        self.full(page).then(|| self.review.shown_diff(self.pull.detail_ref(), frame, ctx))?
+    }
+
     fn view(&self, page: &Page, ctx: &Ctx) -> ScreenView {
         match page {
             Page::List => self.list_view(ctx),
@@ -1480,7 +1485,7 @@ fn is_review(id: &str) -> bool {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod review_tests;
+pub(super) mod review_tests;
 #[cfg(test)]
 mod conversation_tests;
 #[cfg(test)]

@@ -310,8 +310,7 @@ impl Win {
     /// anew), and a drag ends where the hover was not followed.
     pub(super) fn refresh_hover(&mut self) {
         let hit = if self.cursor_in && self.drag.is_none() {
-            let (x, y) = self.pos();
-            self.hit(x, y)
+            self.hovered(self.pos())
         } else if self.cursor_in {
             self.hover
         } else {

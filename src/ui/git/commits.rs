@@ -180,6 +180,23 @@ pub fn diff_size(width: f32, below: f32, rows: usize, field: bool, error: bool) 
     (w, h)
 }
 
+/// The card of the detail in `area`, the screen's room under its toolbar.
+fn card_rect(area: Rect, c: &CommitsView, s: f32) -> Option<Rect> {
+    let list = (area.h - c.below * s).max(0.0);
+    (c.below > GAP).then(|| Rect::new(area.x, area.y + list + GAP * s, area.w, ((c.below - GAP) * s).max(0.0)))
+}
+
+/// Where the diff of the detail is drawn in `area`, when there is room for
+/// it (see `draw_detail`).
+pub fn diff_rect(area: Rect, c: &CommitsView, s: f32) -> Option<Rect> {
+    let (d, card) = (c.detail.as_ref()?, card_rect(area, c, s)?);
+    let inner = card.inset(CARD_PAD * s);
+    let error = d.field.as_ref().is_some_and(|f| f.error.is_some());
+    let y = inner.y + above_diff(d.file_rows(), d.field.is_some(), error) * s;
+    let r = Rect::new(inner.x, y, inner.w, (inner.y + inner.h - y).max(0.0));
+    (r.h >= 20.0 * s).then_some(r)
+}
+
 /// The Commits screen's body.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommitsView {
@@ -249,10 +266,7 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, area: Rect, v: &GitV
     if v.screen.stale {
         super::fade(&mut out[start..]);
     }
-    if let Some(d) = &c.detail
-        && c.below > GAP
-    {
-        let r = Rect::new(area.x, list.y + list.h + GAP * s, area.w, ((c.below - GAP) * s).max(0.0));
+    if let Some((d, r)) = c.detail.as_ref().zip(card_rect(area, c, s)) {
         draw_detail(ui, out, r, d);
     }
 }

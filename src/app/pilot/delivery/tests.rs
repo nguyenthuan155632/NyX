@@ -7,6 +7,7 @@
 use super::*;
 use crate::app::pilot_tests::{text, wait};
 use crate::app::workspace_tests::pane_on;
+use crate::gitpanel::pointing::tests::Bench;
 use crate::pilot::payload::compose;
 use crate::pilot::{AgentKind, Slot};
 
@@ -18,6 +19,8 @@ pub(in crate::app) struct Desk {
     /// Where each is in the window: beside each other.
     pub(in crate::app) rects: Vec<(u64, Rect)>,
     pub(in crate::app) now: Instant,
+    /// The Git panel of the window, when it has one open.
+    pub(in crate::app) git: Option<Bench>,
     _events: mpsc::Receiver<UserEvent>,
 }
 
@@ -43,7 +46,7 @@ impl Desk {
         }
         let (tx, events) = mpsc::channel();
         let mut ids = PaneIds::new();
-        let mut desk = Self { dir, panes: HashMap::new(), ids: Vec::new(), rects: Vec::new(), now: Instant::now(), _events: events };
+        let mut desk = Self { dir, panes: HashMap::new(), ids: Vec::new(), rects: Vec::new(), now: Instant::now(), git: None, _events: events };
         for n in 0..shells {
             let mut command = nyx_pty::Command::new("/bin/sh");
             // Nothing of the person's shell, and nothing of a NyX around.
@@ -67,7 +70,7 @@ impl Desk {
 
     /// The shells as what is pointed into.
     pub(in crate::app) fn on(&self) -> Surfaces<'_> {
-        Surfaces { panes: &self.panes, rects: &self.rects, metrics: M }
+        Surfaces { panes: &self.panes, rects: &self.rects, metrics: M, git: self.git.as_ref().map(Bench::window) }
     }
 
     pub(in crate::app) fn run(&self, n: usize, line: &str) {

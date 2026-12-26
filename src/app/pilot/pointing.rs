@@ -173,7 +173,7 @@ pub(in crate::app) fn show(view: &mut PilotView, pilot: &Pilot, now: Instant) {
     for (slot, words) in reply.marks() {
         // Out of view it is not drawn anywhere else instead.
         if let Some(at) = view.outlines.iter().find(|o| o.slot == Some(slot)) {
-            view.ghosts.push(Ghost { slot, kind, words: words.into(), rows: at.rows.clone(), pane: at.pane });
+            view.ghosts.push(Ghost { slot, kind, words: words.into(), rows: at.rows.clone(), pane: at.pane, panel: at.panel });
         }
     }
     view.pointer = reply.pointer(now).map(|(at, from)| Pointer { at, from });

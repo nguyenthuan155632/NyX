@@ -14,7 +14,7 @@ impl App {
             self.drag_to(wid, x, y);
             return;
         }
-        let hit = win.hit(x, y);
+        let hit = win.hovered((x, y));
         win.tip_over(hit);
         if hit != win.hover {
             win.hover = hit;
@@ -44,6 +44,7 @@ impl App {
             (Hit::None, Some(_), _) => CursorIcon::RowResize,
             // A click picks what is there.
             (Hit::None, None, Some(_)) if win.picks() => CursorIcon::Crosshair,
+            (Hit::Git, ..) if win.picks_in_diff(hit, (x, y)) => CursorIcon::Crosshair,
             (Hit::None, None, Some(_)) | (Hit::Rename | Hit::SidebarField | Hit::PilotField | Hit::PilotLine(_) | Hit::WebAddress(_), _, _) => CursorIcon::Text,
             (Hit::WebExtra(_, ui::webextras::Hit::FindField | ui::webextras::Hit::ListFilter | ui::webextras::Hit::DialogField), _, _) => CursorIcon::Text,
             (Hit::GitLink(_), _, _) => CursorIcon::Pointer,
@@ -289,7 +290,10 @@ impl App {
             let (hit, under) = (win.hit(x, y), win.pane_at(x, y));
             match crate::pilot::press(win.picks(), hit, under, code, &mut win.captured) {
                 crate::pilot::Press::Nowhere => return,
-                crate::pilot::Press::Pick(id) => return self.pilot_pick(wid, crate::pilot::Place::Pane(id)),
+                crate::pilot::Press::Pick(id) => {
+                    self.pilot_pick(wid, crate::pilot::Place::Pane(id));
+                    return;
+                }
                 crate::pilot::Press::Pane(id) => Some(id),
             }
         } else {

@@ -75,6 +75,9 @@ pub struct Outline {
     pub rows: Vec<Rect>,
     /// The pane it is in.
     pub pane: Rect,
+    /// That is not a pane but a part of the Git panel, which is drawn after
+    /// the panes and may lie over them.
+    pub panel: bool,
 }
 
 /// Height of the chips and the field in the bar.
@@ -294,18 +297,19 @@ fn chip(ui: &mut Ui, slot: Slot, c: &Chip, (asks, given): (bool, bool), (x, cy):
     w + GAP * s
 }
 
-/// Draws what is pointed at. It takes no clicks: they pick. The letters are
-/// left out where `clear` refuses them, as what is drawn there later would
-/// have them show through.
-pub(super) fn outlines(ui: &mut Ui, v: &PilotView, clear: &dyn Fn(Rect) -> bool) {
+/// Draws what is pointed at, in the panes or in the Git `panel`: each after
+/// what it is on. It takes no clicks: they pick. The letters are left out
+/// where `clear` refuses them, as what is drawn there later would have them
+/// show through.
+pub(super) fn outlines(ui: &mut Ui, v: &PilotView, panel: bool, clear: &dyn Fn(Rect) -> bool) {
     let candidate = (white(0.07), white(0.5), ui.hair);
     let pinned = |c: Rgba| (faint(c, 0.16), faint(c, 0.95), 1.5 * ui.s);
     let picked = v.outlines.iter().map(|o| (o, o.slot.map_or(candidate, |slot| pinned(color(slot)))));
     let all: Vec<_> = v.over.iter().map(|o| (o, candidate)).chain(v.waits.iter().map(|o| (o, pinned(ORANGE)))).chain(picked).collect();
-    for (o, look) in all {
+    for (o, look) in all.into_iter().filter(|(o, _)| o.panel == panel) {
         outline(ui, o, look, clear);
     }
-    ghost::draw(ui, v, clear);
+    ghost::draw(ui, v, panel, clear);
 }
 
 /// Draws one, in its fill, its border and the width of that.
@@ -323,6 +327,9 @@ fn outline(ui: &mut Ui, o: &Outline, (fill, border, width): (Rgba, Rgba, f32), c
     };
     let tag = tag_place(frame, o.pane, s);
     if clear(tag) {
+        if o.panel {
+            cut_covered_labels(ui, ui.over.len(), &[tag]);
+        }
         let size = 10.5 * s;
         let tw = ui.width(slot.letter(), Font::UiBold, size);
         quad(&mut ui.over, tag, 4.0 * s, color(slot));

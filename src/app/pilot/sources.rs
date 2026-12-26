@@ -7,11 +7,16 @@
 //! rules in a module of its own; what it looks at is one more field of
 //! `Surfaces`.
 //!
+//! One that is not in a pane, where NyX has clicks of its own, is told those
+//! that pick first (`takes`).
+//!
 //! A source that has to ask another process for what was picked says so
 //! (`Picked::Waits`), and has an arm in `ask` too.
 
 use super::*;
+use crate::gitpanel::pointing::InWindow;
 use crate::pilot::destination::is_under;
+use crate::pilot::diff;
 use crate::pilot::editor::{self, Process};
 use crate::pilot::terminal::{self, Span};
 use crate::pilot::Question;
@@ -31,6 +36,8 @@ pub(in crate::app) struct Surfaces<'a> {
     /// Where those are that the window shows.
     pub(in crate::app) rects: &'a [(u64, Rect)],
     pub(in crate::app) metrics: CellMetrics,
+    /// The Git panel of the window.
+    pub(in crate::app) git: Option<InWindow<'a>>,
 }
 
 impl Surfaces<'_> {
@@ -38,18 +45,45 @@ impl Surfaces<'_> {
     fn area(&self, place: Place) -> Option<Rect> {
         match place {
             Place::Pane(id) => self.rects.iter().find(|(at, _)| *at == id).map(|(_, rect)| *rect),
+            Place::Git => self.git?.shown().map(|shown| shown.rows),
         }
     }
 }
 
+/// What a press at `pos` picks in before it goes to what `hit` says is there:
+/// the diff of the Git panel, with its buttons. A pane is what it picks in
+/// when there is nothing else (see `crate::pilot::press`).
+pub(in crate::app) fn takes(on: Surfaces, hit: Hit, pos: (f32, f32)) -> Option<Place> {
+    on.git.filter(|git| git.is_on_diff(hit, pos)).map(|_| Place::Git)
+}
+
 impl Win {
     pub(in crate::app) fn surfaces<'a>(&'a self, panes: &'a HashMap<u64, Pane>) -> Surfaces<'a> {
-        Surfaces { panes, rects: &self.rects, metrics: self.metrics }
+        Surfaces { panes, rects: &self.rects, metrics: self.metrics, git: Some(self.git_shown()) }
+    }
+
+    fn git_shown(&self) -> InWindow<'_> {
+        InWindow { panel: &self.git, size: (self.size.width as f32, self.size.height as f32), scale: self.scale() }
+    }
+
+    /// Whether a click at `pos` picks in the diff of the Git panel, whatever
+    /// of the panel is there.
+    pub(in crate::app) fn picks_in_diff(&self, hit: Hit, pos: (f32, f32)) -> bool {
+        self.picks() && self.git_shown().is_on_diff(hit, pos)
+    }
+
+    /// What is under the pointer at `pos`, for the light and the tip it
+    /// gets: a button of a diff gets none while a click there picks.
+    pub(in crate::app) fn hovered(&self, pos: (f32, f32)) -> Hit {
+        let hit = self.hit(pos.0, pos.1);
+        if self.picks_in_diff(hit, pos) { Hit::Git } else { hit }
     }
 
     /// Its draft, and what that points into.
     pub(in crate::app) fn pointing<'a>(&'a mut self, panes: &'a HashMap<u64, Pane>) -> Option<(&'a mut Pilot, Surfaces<'a>)> {
-        Some((self.pilot.as_mut()?, Surfaces { panes, rects: &self.rects, metrics: self.metrics }))
+        let (size, scale) = ((self.size.width as f32, self.size.height as f32), self.window.scale_factor() as f32);
+        let git = Some(InWindow { panel: &self.git, size, scale });
+        Some((self.pilot.as_mut()?, Surfaces { panes, rects: &self.rects, metrics: self.metrics, git }))
     }
 }
 
@@ -71,6 +105,10 @@ pub(in crate::app) fn over(pilot: &Pilot, on: Surfaces, place: Place, pos: (f32,
             };
             if pinned { None } else { outline(pane, area, on.metrics, &spans) }
         }
+        Place::Git => {
+            let found = diff::find(&on.git?.shown()?, pos)?;
+            if pilot.pointed().any(|t| found.is(t)) { None } else { in_panel(area, &found.rows()) }
+        }
     }
 }
 
@@ -88,6 +126,14 @@ pub(in crate::app) fn pick(pilot: &mut Pilot, on: Surfaces, place: Place, pos: (
             }
             pilot.pick(id, &mut guard.term, at)
         }
+        Place::Git => {
+            let found = on.git.and_then(|git| Some((git, diff::find(&git.shown()?, pos)?)));
+            match found {
+                None => Picked::Nothing,
+                Some((git, found)) if has_left(git, &found.anchor) => Picked::Cannot(diff::CHANGED),
+                Some((_, found)) => diff::pick(pilot, found),
+            }
+        }
     }
 }
 
@@ -99,6 +145,7 @@ pub(in crate::app) fn look(on: Surfaces, target: &Target, now: Instant) -> Look<
         // One that was killed says nothing of it, and leaves its screen.
         Source::Editor(anchor) if !anchor.runs.lives() => Look::Gone,
         Source::Editor(anchor) => in_pane(on, anchor.pane, |pane| editor::look(&pane.term.lock().term, anchor, now)),
+        Source::Diff(anchor) => in_git(on, anchor),
     }
 }
 
@@ -120,6 +167,8 @@ fn follow(on: Surfaces, target: &mut Target, now: Instant) -> bool {
                 None => editor::lose(target),
             }
         }
+        // Its numbers are what they were, or it is gone.
+        Source::Diff(_) => look(on, target, now) == Look::Gone && diff::lose(target),
     }
 }
 
@@ -136,6 +185,8 @@ pub(in crate::app) fn forget(on: Surfaces, target: &Target) {
                 editor::forget(door, anchor);
             }
         }
+        // Nothing is kept for it but in the target.
+        Source::Diff(_) => {}
     }
 }
 
@@ -186,6 +237,36 @@ fn in_pane(on: Surfaces, id: u64, look: impl FnOnce(&Pane) -> Look<Vec<Span>>) -
     }
 }
 
+/// What the Git panel tells of the lines of `anchor`, in pixels.
+fn in_git(on: Surfaces, anchor: &diff::Anchor) -> Look<Outline> {
+    let Some(git) = on.git else {
+        return Look::Away;
+    };
+    if has_left(git, anchor) {
+        return Look::Gone;
+    }
+    let shown = git.shown();
+    match diff::look(shown.as_deref(), anchor) {
+        Look::Shown(rows) => shown.and_then(|shown| in_panel(shown.rows, &rows)).map_or(Look::Away, Look::Shown),
+        Look::Away => Look::Away,
+        Look::Changing => Look::Changing,
+        Look::Gone => Look::Gone,
+    }
+}
+
+/// Whether the file of `anchor` is known to be in no such diff any more.
+fn has_left(git: InWindow, anchor: &diff::Anchor) -> bool {
+    git.has_left(anchor.root(), anchor.of(), anchor.path())
+}
+
+/// Lines of the diff that shows in `area`: the text of each piece, and the
+/// room of its row, which is half of it where two are side by side.
+fn in_panel(area: Rect, rows: &[(Rect, Rect)]) -> Option<Outline> {
+    let (left, right) = rows.iter().fold((f32::MAX, f32::MIN), |(left, right), (_, row)| (left.min(row.x), right.max(row.x + row.w)));
+    let pane = Rect::new(left, area.y, right - left, area.h);
+    (!rows.is_empty()).then(|| Outline { slot: None, rows: rows.iter().map(|(text, _)| *text).collect(), pane, panel: true })
+}
+
 /// Whether the text of the terminal in `pane` is what the pane shows.
 fn shows_text(pane: &Pane) -> bool {
     pane.web.is_none() && pane.preview.is_none()
@@ -205,7 +286,7 @@ fn outline(pane: &Pane, area: Rect, m: CellMetrics, spans: &[Span]) -> Option<Ou
     let cells = |s: &Span| {
         Rect::new(pane.rect.x + s.from as f32 * m.cell_w, pane.rect.y + s.row as f32 * m.cell_h, (s.to + 1 - s.from) as f32 * m.cell_w, m.cell_h)
     };
-    (!spans.is_empty()).then(|| Outline { slot: None, rows: spans.iter().map(cells).collect(), pane: area })
+    (!spans.is_empty()).then(|| Outline { slot: None, rows: spans.iter().map(cells).collect(), pane: area, panel: false })
 }
 
 #[cfg(test)]

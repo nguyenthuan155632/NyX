@@ -8,6 +8,7 @@
 
 mod asked;
 pub mod destination;
+pub mod diff;
 pub mod editor;
 mod keys;
 pub mod payload;

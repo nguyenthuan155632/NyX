@@ -617,7 +617,7 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     if let Some(pilot) = state.pilot {
         let palette = state.finder.is_some() || state.history.is_some() || state.glass.is_some();
         let find = state.find.map(|f| find_field_rect(f.pane, s));
-        pilotbar::outlines(&mut ui, pilot, &|r| !palette && clear(r) && find.is_none_or(|f| !overlaps(&f, &r)));
+        pilotbar::outlines(&mut ui, pilot, false, &|r| !palette && clear(r) && find.is_none_or(|f| !overlaps(&f, &r)));
     }
     if let Some(v) = state.sidebar {
         sidebar::draw(&mut ui, state, v);
@@ -628,6 +628,10 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     let git_from = ui.over.len();
     if let Some(g) = state.git {
         git::draw(&mut ui, state, g);
+        if let Some(pilot) = state.pilot {
+            let palette = state.finder.is_some() || state.history.is_some() || state.glass.is_some();
+            pilotbar::outlines(&mut ui, pilot, true, &|r| !palette && covered.is_none_or(|m| !overlaps(&m, &r)));
+        }
     }
     let git_to = ui.over.len();
     if let Some(f) = state.finder {
@@ -689,6 +693,29 @@ fn drop_covered_labels(ui: &mut Ui, from: usize, to: usize, tops: &[Rect]) {
         let r = Rect::new(l.x, l.y - l.size / 2.0, w, l.size);
         !tops.iter().any(|t| overlaps(t, &r))
     });
+}
+
+/// Of the labels in `over[..to]` that one of `tops` covers a part, only what
+/// is beside that is left: the line of a diff a word lies on is still read.
+fn cut_covered_labels(ui: &mut Ui, to: usize, tops: &[Rect]) {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut rest = Vec::new();
+    for top in tops {
+        for l in ui.over[..to].iter_mut().filter_map(|p| if let Prim::Label(l) = p { Some(l) } else { None }) {
+            let whole = ui.m.text_width(&l.text, l.font, l.size);
+            let w = whole.min(l.max_width.unwrap_or(f32::MAX));
+            if !overlaps(top, &Rect::new(l.x, l.y - l.size / 2.0, w, l.size)) {
+                continue;
+            }
+            let end = top.x + top.w - l.x;
+            let after = l.text.grapheme_indices(true).map(|(i, _)| (i, ui.m.text_width(&l.text[..i], l.font, l.size))).find(|(_, x)| *x >= end);
+            if let Some((i, x)) = after.filter(|(_, x)| *x < w) {
+                rest.push(Prim::Label(Label { x: l.x + x, text: l.text[i..].into(), max_width: l.max_width.map(|w| w - x), ..l.clone() }));
+            }
+            l.max_width = Some((top.x - l.x).max(0.0));
+        }
+    }
+    ui.over.extend(rest);
 }
 
 struct Ui<'a> {

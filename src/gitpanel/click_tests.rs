@@ -18,6 +18,7 @@ use super::screen::Repo;
 use super::shared::Loaded;
 use super::{Control, Key, Mods, Outcome, Panel, Section};
 use crate::scene::{Prim, Rect};
+use crate::ui::pilotbar::PilotView;
 use crate::ui::{Hit, Layout, StatusInfo, UiState, build};
 
 use crate::scene::FakeMeasure as Fake;
@@ -26,7 +27,12 @@ use crate::scene::FakeMeasure as Fake;
 const WINDOWS: [(f32, f32); 2] = [(1440.0, super::WIDTH), (1100.0, super::NARROW_WIDTH)];
 const SCALE: f32 = 2.0;
 
-fn layout_with(p: &Panel, hover: Hit) -> Layout {
+pub(super) fn layout_with(p: &Panel, hover: Hit) -> Layout {
+    layout_under(p, hover, None)
+}
+
+/// The same with Pilot open.
+pub(super) fn layout_under(p: &Panel, hover: Hit, pilot: Option<&PilotView>) -> Layout {
     let v = p.view(SCALE);
     let status = StatusInfo::default();
     let st = UiState {
@@ -51,7 +57,7 @@ fn layout_with(p: &Panel, hover: Hit) -> Layout {
         web: Some(false),
         popup: None,
         tip: None,
-        pilot: None,
+        pilot,
     };
     build(&st, &mut Fake)
 }
@@ -69,7 +75,7 @@ fn rect_of(l: &Layout, hit: Hit) -> Option<Rect> {
 }
 
 /// The text drawn inside `r`, to name a control in a message.
-fn words_in(l: &Layout, r: Rect) -> String {
+pub(super) fn words_in(l: &Layout, r: Rect) -> String {
     l.under
         .iter()
         .chain(&l.over)
@@ -171,7 +177,7 @@ fn repo(name: &str) -> (PathBuf, PathBuf) {
     (top, work)
 }
 
-fn on_disk(work: &Path, window: f32, section: Section) -> Panel {
+pub(super) fn on_disk(work: &Path, window: f32, section: Section) -> Panel {
     let mut p = Panel::default();
     p.set_window(window, 900.0);
     p.toggle();

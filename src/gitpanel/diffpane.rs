@@ -27,6 +27,8 @@ use nyx_git::Diff;
 use super::{Key, Mods};
 use crate::ui::git::diff::{self, DiffLayout, LINE_H};
 use crate::ui::git::DiffView;
+use crate::ui::git::lines::{self, Piece, Scale};
+use crate::scene::Rect;
 
 #[derive(Debug, Default)]
 pub struct DiffPane {
@@ -49,6 +51,16 @@ impl DiffPane {
             self.diff = diff;
             self.layout.replace(None);
         }
+    }
+
+    pub fn diff(&self) -> &Arc<Diff> {
+        &self.diff
+    }
+
+    /// The lines that show in `area`, drawn from `top` at `s` pixels to a
+    /// point.
+    pub fn lines(&self, area: Rect, top: f32, s: f32, mono: f32) -> Vec<Piece> {
+        lines::whole(&self.diff, &self.layout(area.w / s, mono), area, top, Scale::new(s, mono))
     }
 
     /// The diff has no file in it, and nothing was cut: nothing changed.

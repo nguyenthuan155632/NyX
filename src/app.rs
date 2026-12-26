@@ -44,7 +44,7 @@ pub(crate) use palettes::*;
 pub(crate) use pane::*;
 pub(crate) use pilot::sources::Came;
 #[cfg(test)]
-pub(crate) use pilot::sources::tests::pictured;
+pub(crate) use pilot::sources::tests::{pictured, pictured_diff};
 pub(crate) use pointer::*;
 pub(crate) use saving::*;
 pub(crate) use shortcuts::*;

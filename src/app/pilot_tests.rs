@@ -63,7 +63,7 @@ impl Two {
     }
 
     pub(super) fn on(&self) -> Surfaces<'_> {
-        Surfaces { panes: &self.panes, rects: &self.rects, metrics: M }
+        Surfaces { panes: &self.panes, rects: &self.rects, metrics: M, git: None }
     }
 
     fn drag(&self, pilot: &mut Option<Pilot>, code: u8, from: (f32, f32), to: (f32, f32)) -> Option<Picked> {

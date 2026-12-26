@@ -63,6 +63,7 @@ fn pictures_of_pilot() {
                     .map(|c| Rect::new(rect.x + c.from as f32 * metrics.cell_w, rect.y + c.row as f32 * metrics.cell_h, (c.to + 1 - c.from) as f32 * metrics.cell_w, metrics.cell_h))
                     .collect(),
                 pane: area,
+                panel: false,
             };
             for (slot, target) in pilot.targets() {
                 if let crate::pilot::Source::Terminal(anchor) = &target.source
@@ -110,7 +111,7 @@ fn pictures_of_pilot() {
                 }
                 (view.keys, view.over, view.asks) = (false, None, false);
                 (view.goes, view.told) = (Goes::Given(kind, to), Told::Points([true, true]));
-                view.ghosts = view.outlines.iter().zip(words).map(|(o, words)| Ghost { slot: o.slot.unwrap(), kind, words: words.into(), rows: o.rows.clone(), pane: o.pane }).collect();
+                view.ghosts = view.outlines.iter().zip(words).map(|(o, words)| Ghost { slot: o.slot.unwrap(), kind, words: words.into(), rows: o.rows.clone(), pane: o.pane, panel: o.panel }).collect();
                 view.pointer = Some(Pointer { at: Slot::B, from: name.ends_with("way").then_some((Slot::A, 0.6)) });
             }
             _ => {}
@@ -133,7 +134,7 @@ fn pictures_of_pilot() {
             pilot.listen(1, crate::voice::Mode::Held);
             pilot.hear(1, nyx_voice::Event::Stopped(nyx_voice::Reason::MicDenied), std::time::Instant::now()).unwrap().says.unwrap()
         });
-        paint(&mut gpu, &dir.join(format!("{name}.ppm")), (pw, ph, s), (&theme, metrics), &term, (rect, area), &view, hover, says);
+        paint(&mut gpu, &dir.join(format!("{name}.ppm")), (pw, ph, s), (&theme, metrics), &term, (rect, area), (&view, None), hover, says);
     }
 }
 
@@ -155,7 +156,40 @@ fn pictures_of_pilot_over_the_editor() {
         if name.ends_with("review") {
             view.panel = Some(Panel::Review { text, kind: AgentKind::Claude, to: "Claude · api".into(), refused: None, top: 0 });
         }
-        paint(&mut gpu, &dir.join(format!("{name}.ppm")), (pw, ph, s), (&theme, metrics), &term, (rect, area), &view, hover, None);
+        paint(&mut gpu, &dir.join(format!("{name}.ppm")), (pw, ph, s), (&theme, metrics), &term, (rect, area), (&view, None), hover, None);
+    }
+}
+
+/// The same with a line of a diff in the Git panel: a failure in the terminal
+/// and the change beside it, while they are picked and once the agent points
+/// at them; with the panel over the terminal; and both halves of a review.
+#[test]
+#[ignore = "draws pictures; run with NYX_PICTURES=folder and --ignored"]
+fn pictures_of_pilot_over_a_diff() {
+    let dir = std::path::PathBuf::from(std::env::var_os("NYX_PICTURES").expect("NYX_PICTURES"));
+    let mut gpu = headless_gpu();
+    let theme = crate::config::Colors::default().theme();
+    let mono = crate::scene::Measure::text_width(&mut gpu, "0", crate::scene::Font::Mono, 100.0) / 100.0;
+    for (name, w, alone, points) in [
+        ("pilot-diff", 1440.0, false, false),
+        ("pilot-diff-points", 1440.0, false, true),
+        ("pilot-diff-narrow", 760.0, false, true),
+        ("pilot-diff-review", 1440.0, true, true),
+    ] {
+        let (s, h) = (2.0, 620.0);
+        let metrics = CellMetrics::new(&mut gpu, "Menlo", 14.0, s.into());
+        let shown = crate::app::pictured_diff((w, h), metrics, mono, alone);
+        let mut view = shown.view.clone();
+        let to = String::from("Claude · api");
+        view.goes = Goes::To(AgentKind::Claude, to.clone());
+        if points {
+            (view.keys, view.over, view.full) = (false, None, false);
+            (view.goes, view.told) = (Goes::Given(AgentKind::Claude, to), Told::Points([true, true]));
+            let words = if alone { ["This gave back 0 or 1", "Now a wide letter takes two"] } else { ["It still wants `line_42`", "It was renamed to `long` here"] };
+            view.ghosts = view.outlines.iter().zip(words).map(|(o, words)| Ghost { slot: o.slot.unwrap(), kind: AgentKind::Claude, words: words.into(), rows: o.rows.clone(), pane: o.pane, panel: o.panel }).collect();
+            view.pointer = Some(Pointer { at: Slot::B, from: None });
+        }
+        paint(&mut gpu, &dir.join(format!("{name}.ppm")), (w * s, h * s, s), (&theme, metrics), &shown.term, shown.places, (&view, Some(&shown.git)), Hit::None, None);
     }
 }
 
@@ -168,7 +202,7 @@ fn paint(
     (theme, metrics): (&Theme, CellMetrics),
     term: &SharedTerm,
     (rect, area): (Rect, Rect),
-    view: &PilotView,
+    (view, git): (&PilotView, Option<&ui::git::GitView>),
     hover: Hit,
     says: Option<String>,
 ) {
@@ -189,7 +223,7 @@ fn paint(
             find: None,
             watermark: false,
             sidebar: None,
-            git: None,
+            git,
             hover,
             tab_scroll: 0,
             reveal_active: true,

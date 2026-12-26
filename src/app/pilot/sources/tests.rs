@@ -14,6 +14,9 @@ use crate::app::pilot_tests::{text, wait};
 use crate::pilot::{Next, payload};
 use nyx_edit::pointing::{DOOR_VAR, Door, View};
 
+mod diff;
+pub(crate) use diff::pictured as pictured_diff;
+
 const PATIENCE: Duration = Duration::from_secs(20);
 const SAVE: &[u8] = b"\x1b[115;9u";
 const CLOSE: &[u8] = b"\x1b[119;9u";

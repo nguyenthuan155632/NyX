@@ -19,6 +19,7 @@ pub struct Ghost {
     /// As in `Outline`.
     pub rows: Vec<Rect>,
     pub pane: Rect,
+    pub panel: bool,
 }
 
 /// The agent's pointer: at one target, and for a moment on its way there from
@@ -69,9 +70,9 @@ struct Place {
     lines: Vec<String>,
 }
 
-/// Draws them, but for what `clear` refuses: what is drawn there later would
-/// have the words show through.
-pub(super) fn draw(ui: &mut Ui, v: &PilotView, clear: &dyn Fn(Rect) -> bool) {
+/// Draws those in the panes or in the Git `panel`, but for what `clear`
+/// refuses: what is drawn there later would have the words show through.
+pub(super) fn draw(ui: &mut Ui, v: &PilotView, panel: bool, clear: &dyn Fn(Rect) -> bool) {
     let under = ui.over.len();
     // The one the pointer is at has the first choice of a place.
     let mut ghosts: Vec<&Ghost> = v.ghosts.iter().collect();
@@ -83,16 +84,25 @@ pub(super) fn draw(ui: &mut Ui, v: &PilotView, clear: &dyn Fn(Rect) -> bool) {
             continue;
         };
         let tint = agent_color(ghost.kind.program());
-        framed(&mut ui.over, place.frame, 2.0 * ui.s, NONE, tint, (2.0 * ui.s).round());
         tips[ghost.slot.index()] = Some((place.tip, place.over, tint));
+        if ghost.panel != panel {
+            continue;
+        }
+        framed(&mut ui.over, place.frame, 2.0 * ui.s, NONE, tint, (2.0 * ui.s).round());
         if clear(place.tag) && !tags.iter().any(|t| overlaps(t, &place.tag)) {
             tag(ui, ghost, &place, tint);
             tags.push(place.tag);
         }
     }
     // Every label is drawn after every quad: those under the words go.
-    drop_covered_labels(ui, 0, under, &tags);
-    let Some(pointer) = v.pointer else {
+    if panel {
+        cut_covered_labels(ui, under, &tags);
+    } else {
+        drop_covered_labels(ui, 0, under, &tags);
+    }
+    // It is drawn once, over all it goes across.
+    let across = |p: &Pointer| [Some(p.at), p.from.map(|(slot, _)| slot)].into_iter().flatten().any(|slot| v.ghosts.iter().any(|g| g.slot == slot && g.panel));
+    let Some(pointer) = v.pointer.filter(|p| across(p) == panel) else {
         return;
     };
     let Some((mut tip, over, tint)) = tips[pointer.at.index()] else {
@@ -104,7 +114,11 @@ pub(super) fn draw(ui: &mut Ui, v: &PilotView, clear: &dyn Fn(Rect) -> bool) {
         let between = |a: f32, b: f32| a + (b - a) * part.clamp(0.0, 1.0);
         tip = (between(start.0, tip.0), between(start.1, tip.1));
     }
-    if clear(arrow_rect(tip, over, ui.s)) {
+    let place = arrow_rect(tip, over, ui.s);
+    if clear(place) {
+        if panel {
+            cut_covered_labels(ui, under, &[place]);
+        }
         arrow(ui, tip, over, tint);
     }
 }
