@@ -72,7 +72,12 @@ fn page(r: &Request, port: u16) -> (String, String) {
             <input class=at id=faint aria-label=Faint value=hunter6x style="left:40px;top:260px;width:200px;height:30px;opacity:0">
             <input class=at id=plain aria-label=City value=hunter7x style="left:40px;top:310px;width:200px;height:30px">
             <div class=at id=box style="left:40px;top:360px;width:400px;height:60px">Sum <input value=hunter8x style="width:80px"><span style="display:none">hunter9x</span>
-            <span style="visibility:hidden">hunter10x</span><input type=hidden value=hunter11x><select><option>hunter12x</select></div>"#
+            <span style="visibility:hidden">hunter10x</span><input type=hidden value=hunter11x><select><option>hunter12x</select></div>
+            <label class=at style="left:500px;top:40px">PIN <span style="-webkit-text-security:disc">hunter13x</span><input id=pin style="width:200px;height:30px"></label>
+            <p class=at id=by style="left:500px;top:90px">Card number <b style="-webkit-text-security:circle">hunter14x</b></p>
+            <input class=at id=number aria-labelledby=by style="left:500px;top:120px;width:200px;height:30px">
+            <input class=at id=key type=button value=hunter15x style="left:500px;top:170px;width:200px;height:30px;-webkit-text-security:square">
+            <button class=at id=show style="left:500px;top:220px;width:300px;height:30px">Copy <i style="-webkit-text-security:disc">hunter16x</i></button>"#
         }
         "/moves" => {
             r#"<div style="height:3000px"></div><button class=at id=it style="left:300px;top:200px;width:160px;height:40px">Move me</button>
@@ -211,6 +216,11 @@ fn secrets(rig: &mut dyn Picks) {
         ("#faint", "textbox “Faint”", Some(Withheld::HiddenValue)),
         ("#plain", "textbox “City”", None),
         ("#box", "div “Sum”", None),
+        // What names it is beside it, and drawn as dots in part.
+        ("#pin", "textbox “PIN”", None),
+        ("#number", "textbox “Card number”", None),
+        ("#key", "button", Some(Withheld::HiddenValue)),
+        ("#show", "button", Some(Withheld::HiddenValue)),
     ] {
         // On its left edge: what is in the box is another element.
         let [x, y, _, h] = desk.at(name, 1.0);

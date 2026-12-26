@@ -376,8 +376,9 @@
 
   // The words an element shows, without the values of fields inside it.
   // `names`: it is there to name another, which it does hidden as well.
-  // `most`: about how many characters are enough.
-  const words = (el, names = false, most = 4 * MOST_NAME) => {
+  // `most`: about how many characters are enough. `leaves`: what has such a style
+  // is left out, with all in it.
+  const words = (el, names = false, most = 4 * MOST_NAME, leaves = null) => {
     let out = '';
     const all = names && styleOf(el).visibility !== 'visible';
     // `shows`: whether text right here is visible.
@@ -392,7 +393,7 @@
       if (SILENT.has(name) || CONTROLS.has(name)) return;
       if (node !== el && (isEditor(node) || attr(node, 'aria-hidden') === 'true')) return;
       const style = styleOf(node);
-      if (style.display === 'none' && !(names && node === el)) return;
+      if (leaves?.(style) || (style.display === 'none' && !(names && node === el))) return;
       shows = all || style.visibility === 'visible';
       if (name === 'img') {
         if (shows) out += ` ${attr(node, 'alt') ?? ''} `;
@@ -439,21 +440,23 @@
     return `link to ${cut(url.search ? `${place}…` : place, MOST_PLACE).replace(/…+$/, '…')}`;
   };
 
-  const nameOf = (el) => {
+  const nameOf = (el) => nameBy(el, words);
+  // The same with what `say` makes of an element, as `words` does.
+  const nameBy = (el, say) => {
     const name = tag(el);
     const kind = kindOf(el);
     const tries = [
       () => attr(el, 'aria-label'),
       () => (attr(el, 'aria-labelledby') ?? '').split(/\s+/).filter(Boolean).slice(0, 8)
-        .map((id) => byId(ownerDocument(el), id)).filter(Boolean).map((by) => words(by, true)).join(' '),
-      () => (CONTROLS.has(name) ? [...(el.labels ?? [])].map((by) => words(by, true)).join(' ') : ''),
+        .map((id) => byId(ownerDocument(el), id)).filter(Boolean).map((by) => say(by, true)).join(' '),
+      () => (CONTROLS.has(name) ? [...(el.labels ?? [])].map((by) => say(by, true)).join(' ') : ''),
       () => {
         if (name === 'input' && kind === 'button') {
           const type = typeOf(el);
           if (type === 'image') return attr(el, 'alt');
           return el.value || { submit: 'Submit', reset: 'Reset' }[type];
         }
-        return CONTROLS.has(name) || isEditor(el) || roleOf(el) === 'textbox' ? '' : words(el);
+        return CONTROLS.has(name) || isEditor(el) || roleOf(el) === 'textbox' ? '' : say(el);
       },
       () => attr(el, 'placeholder') ?? attr(el, 'aria-placeholder'),
       () => attr(el, 'title'),
@@ -4028,7 +4031,7 @@
     mouseAt, point, focusAt, viewOf, watchStir, watchNet, textNow, clear, endWait, drawMark, numbersFrom,
   });
   const pilot = pilotWith({
-    hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameOf, leadsTo, words, secret,
+    hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameBy, leadsTo, words, secret,
     seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, isHtml, isElement, tag, attr, box,
     localName, nodeType, parentNode, isConnected, ownerDocument, shadowRoot, textIn, createRange, bodyOf, root, SILENT, CONTROLS,
   });

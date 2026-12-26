@@ -9,7 +9,7 @@
 globalThis.__nyxPilot = (page) => {
   'use strict';
   const {
-    hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameOf, leadsTo, words, secret,
+    hit, boxHere, originOf, roomOf, shownPart, cross, uncovered, visible, inPage, isPage, kindOf, roleOf, nameBy, leadsTo, words, secret,
     seenField, opacityOf, styleOf, tidy, childrenOf, parentOf, frameAround, viewOf, isEditor, isHtml, isElement, tag, attr, box,
     localName, nodeType, parentNode, isConnected, ownerDocument, shadowRoot, textIn, createRange, bodyOf, root, SILENT, CONTROLS,
   } = page;
@@ -112,9 +112,10 @@ globalThis.__nyxPilot = (page) => {
     return /^[a-z][a-z0-9-]{0,30}$/.test(localName(el)) ? localName(el) : 'element';
   };
 
-  // What it is called. Where a link leads is no name of it.
+  // What it is called. Where a link leads is no name of it, and what is drawn as
+  // dots is no part of one, wherever that comes from.
   const nameNow = (el) => {
-    const name = nameOf(el);
+    const name = nameBy(el, (by, names) => words(by, names, undefined, dotted));
     return kindOf(el) === 'link' && name === leadsTo(el) ? '' : name;
   };
 
@@ -361,7 +362,8 @@ globalThis.__nyxPilot = (page) => {
     } else {
       const field = CONTROLS.has(tag(el));
       const seen = field ? null : wordsSeen(el, MOST_SAID);
-      let kept = seen?.kept ? 'hidden' : null;
+      // The words on a button that is a field are drawn as dots too.
+      let kept = seen?.kept || (field && kindOf(el) === 'button' && dotted(styleOf(el))) ? 'hidden' : null;
       // What is drawn as dots is not said by its name either.
       const name = kept ? tidy(attr(el, 'aria-label') ?? '') : nameNow(el);
       if (field && secret(el)) kept = el.type === 'password' ? 'password' : 'hidden';
