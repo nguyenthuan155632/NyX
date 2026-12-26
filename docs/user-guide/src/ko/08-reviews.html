@@ -1,0 +1,93 @@
+<section class="chapter">
+<h1>코딩 에이전트의 리뷰</h1>
+<p class="lede">코딩 에이전트는 귀하의 코드를 읽고 무엇이 잘못되었는지 알려줄 수 있습니다. 이 장에서는 그 결과가 어떻게 Git 패널에 도달하는지, 각각의 내용이 무엇인지, 그리고 결과가 수리가 되는 방법을 설명합니다. 단, 요청한 경우에만 가능합니다.</p>
+
+<div class="glance"><p class="glance-title">이 장의 내용</p>
+<ul><li>리뷰를 요청하는 방법 및 표시되는 위치</li><li>결과의 내용 및 신뢰도</li><li>검색 결과의 수명(공개부터 검증까지)</li><li>수리를 요청하는 방법 및 보관 내용</li></ul></div>
+
+<h2>리뷰는 어떻게 이루어지나요</h2>
+<p><span class="term">코딩 에이전트</span>는 터미널에서 실행되고 요청 시 코드에서 작동하는 Claude Code 또는 Codex와 같은 프로그램입니다. 리뷰를 요청하면 답변은 일반적으로 터미널에 긴 텍스트로 표시되며 코드에서 각 위치를 직접 찾아야 합니다. NyX는 상담원이 답변할 수 있는 더 나은 장소인 <a class="xref" href="#ch07">Git 패널</a>을 제공합니다. 여기서 모든 발언은 해당 행 위에 놓입니다.</p>
+<p>저장소 터미널의 에이전트 프롬프트에서 일반 문장으로 시작합니다.</p>
+<div class="example"><p class="example-title">해 보세요</p>
+<pre>Review this branch and show me what needs improvement.</pre>
+<ol class="steps"><li>에이전트에 이를 입력하고 작동시키세요.</li><li>제목 표시줄을 살펴보세요. 첫 번째 결과가 나오면 <span class="ui">Review</span>라는 칩이 숫자와 함께 나타납니다. 즉, 여전히 필요한 결과입니다.</li><li>칩을 클릭하세요. 리뷰는 Git 패널에서 열리며 에이전트가 진행되는 동안 점점 커집니다.</li></ol></div>
+<p>이 뒤에는 <code>nyx review</code>라는 명령이 있습니다. 직접 입력하지 마세요. 대리인이 그렇습니다. 검토를 시작하고, 무엇을 무엇과 비교하는지 말하고, 각 <span class="term">발견</span>이 발견되는 즉시 게시합니다. 이 명령은 Git만 읽습니다. 파일이나 분기가 변경되지 않습니다.</p>
+<aside class="note"><p class="callout-title">참고</p><p>에이전트는 이 명령을 알고 있어야 합니다. NyX 소스와 함께 제공되는 지침 페이지인 <code>nyx-review</code> 스킬이 이를 가르칩니다. 스킬이 없으면 에이전트에게 <code>nyx review help</code>를 먼저 실행하라고 지시하세요.</p></aside>
+<p>결과가 도착하는 동안 계속 작업할 수 있습니다. 당신을 읽고 있는 내용에서 결코 멀어지게 하지 않습니다:</p>
+<blockquote class="principle"><p>에이전트가 게시하는 어떤 것도 귀하의 선택, 스크롤 또는 키를 이동시키지 않으며 귀하가 요청하기 전에는 아무것도 복구되지 않습니다.</p><footer>NyX 문서, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>결과가 알려주는 것</h2>
+<p>리뷰는 제목, 비교 대상, 결과가 아래에 포함된 카드입니다. 각 결과는 제목, 파일 및 해당 행이 포함된 하나의 행입니다. 그것을 열면 아래에 코드가 있는 상담원의 말을 읽고 올바른 위치로 스크롤하여 표시합니다.</p>
+
+<figure class="pair shot"><div class="pair-row"><img src="screenshots/review.png" alt=""><img src="screenshots/review-finding.png" alt=""></div><figcaption>왼쪽에는 5개 행이 있는 리뷰 1개가 있습니다. 일부는 안정되고 흐릿하며, 하나는 Kim에게 할당되고, 하나는 해결되었다고 호출되었지만 확인에 실패했습니다. 오른쪽에는 첫 번째 행이 열렸습니다. 누가 말한 것인지, 얼마나 나쁜 것인지, 증거와 가장자리에 노란색으로 표시된 선이 표시됩니다.</figcaption></figure>
+
+<p>연속된 두 단어는 쉽게 혼동될 수 있으므로 NyX는 두 단어를 구분합니다.</p>
+<div class="cards">
+<div class="card amber"><p class="card-title">상태가 얼마나 심각한지</p><p>심각, 높음, 중간 또는 낮음. 이런 일이 발생하면 피해를 입게 됩니다.</p></div>
+<div class="card violet"><p class="card-title">에이전트가 얼마나 확실한지</p><p>재현 가능성, 가능성 또는 가능 여부. '복제됨'은 상담사가 제작했다는 의미입니다.</p></div>
+<div class="card mint"><p class="card-title">보여주는 것</p><p>증거: 상담원이 본 것. 종종 단계, 예상했던 사항 및 제안 사항도 표시됩니다.</p></div>
+</div>
+<p>중요한 발견은 추측일 수도 있고 작은 발견도 증명될 수 있습니다. 제목을 믿기 전에 증거를 읽어보세요.</p>
+<p>검색 결과에서 NyX 편집기에서 해당 행을 열 수 있으며 해당 행도 표시되어 있습니다. <kbd>⌘</kbd><kbd>[</kbd>는 원래의 결과로 다시 돌아옵니다.</p>
+
+<h3>코드가 변경된 경우</h3>
+<p>코드는 작업하는 동안 움직이며 행 번호만으로는 곧 잘못된 위치를 가리킬 것입니다. 따라서 NyX는 결과를 해당 행의 텍스트에 연결합니다. 해당 텍스트가 그대로 남아 있는 한 표시됩니다. 그렇지 않은 경우 결과를 <span class="term">stale</span>이라고 합니다. 아무 것도 표시되지 않으며 페이지에는 발견 당시의 줄이 표시됩니다. 이제 동일한 텍스트가 파일의 정확히 다른 한 위치에 있으면 NyX가 해당 위치를 제공하고 이를 선택할지 여부를 결정합니다.</p>
+
+<h3>여러 리뷰어, 한 행</h3>
+<p>에이전트는 다른 사람이 자신의 이름으로 검토에 참여하도록 할 수 있습니다. 예를 들어 오류를 찾는 사람과 느린 코드를 찾는 사람이 있습니다. 그 중 두 사람은 종종 같은 것을 발견합니다. 그들의 결과가 같은 종류이고, 같은 줄에 있고, 충분한 단어를 공유하면 NyX는 이를 "2명의 리뷰어"와 함께 한 행으로 표시합니다. 아무것도 병합되지 않습니다. 페이지에는 각 사람이 말하는 내용과 각 사람이 얼마나 나쁘고 얼마나 확신하는지 나열되어 있습니다. 결국 두 가지 다른 문제인 경우 행에서 하나를 제외할 수 있습니다.</p>
+
+<h2>발견의 삶</h2>
+<p>다른 사람이 달리 말할 때까지 조사 결과는 공개되지 않습니다. 그때부터 두 가지 사실이 전달됩니다. 첫 번째는 <b>상태</b>, 즉 이에 대해 수행되는 작업입니다. 두 번째는 수리를 <b>확인</b>한 사람이 있는지 여부입니다. '고쳤습니다'와 '없어졌습니다'는 같은 표현이 아니기 때문에 별개입니다.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>열기</b>에이전트가 게시했습니다. 누구도 판단하지 않았습니다.</li>
+<li><span class="step">2</span><b>확인 또는 할당</b>문제라는 점에 동의하거나 해당 문제를 담당하는 사람을 기록해 두세요.</li>
+<li><span class="step">3</span><b>해결됨</b>누군가 수리가 되었다고 합니다.</li>
+<li><span class="step">4</span><b>확인</b>누군가가 다시 살펴보니 없어졌습니다. 아니면 확인이 실패했습니다.</li>
+</ol></div>
+<figcaption>일반적인 검색 방법입니다. 단계를 건너뛸 수 있습니다. 언제든지 취소할 수도 있습니다. 아무 작업도 수행할 필요가 없으며 마음이 바뀔 경우를 대비해 해당 행은 목록에 희미하게 유지됩니다.</figcaption></figure>
+
+<p>결과를 할당하려면 이름, 사람 또는 대리인의 이름을 적어주세요. NyX는 아무에게도 말하지 않습니다. 해결되었지만 확인에 실패한 결과는 다시 귀하가 필요한 결과로 간주됩니다.</p>
+<p>상담원도 이에 대해 보고할 수 있지만 모든 내용을 보고할 수는 없습니다. 표에는 누가 발언권을 갖고 있는지 표시되어 있습니다.</p>
+<table><thead><tr><th>내용</th><th>당신</th><th>시작한 상담원</th><th>다른 검토자</th></tr></thead><tbody>
+<tr><td>공개, 할당, 해결됨</td><td>모든 결과</td><td>리뷰의 모든 항목</td><td>자체</td></tr>
+<tr><td>확인, 무시</td><td>발견 사항</td><td>아니요</td><td>아니요</td></tr>
+<tr><td>확인됨, 확인 실패</td><td>모든 결과</td><td>리뷰에 있는 모든 항목</td><td>자체</td></tr>
+</tbody></table>
+<p>당신의 말은 그들의 말보다 더 중요합니다. 상담원은 귀하가 무시하거나 해결한 사항을 변경할 수 없습니다.</p>
+<blockquote><p>결과가 전혀 문제인지 여부는 귀하가 판단하는 것입니다.</p><footer>NyX 문서, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>수리 요청</h2>
+<p>중요한 결과를 선택하면 상담원에게 수리를 요청할 수 있습니다. NyX가 귀하를 대신하여 요청을 작성합니다. 여기에는 올바른 주문에 필요한 모든 것이 포함되어 있습니다. 무엇이 잘못되었는지, 어디에 있는지, 검토된 대사, 증거, 작업이 완료되었을 때 무엇이 ​​사실이어야 하는지 등이 있습니다. 발견 항목 옆에 있는 <span class="ui">Fix…</span>를 클릭하거나 먼저 여러 행을 선택하세요.</p>
+<p>요청이 아직 에이전트에게 전달되지 않았습니다. 에이전트에게 물건을 전달하는 NyX의 일부인 Pilot의 초안에 들어갑니다(<a class="xref" href="#ch12">12장</a> 참조).</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>수정</b>수정…을 선택하면 요청이 초안에 들어갑니다.</li>
+<li><span class="step">2</span><b>읽어보세요</b>변경하거나 직접 한 줄을 추가하세요.</li>
+<li><span class="step">3</span><b>삽입</b>이름이 표시된 에이전트의 프롬프트가 표시됩니다.</li>
+<li><span class="step">4</span><b>여기서 Return 키를 누르세요</b>그런 다음에야 에이전트가 시작됩니다.</li>
+</ol></div>
+<figcaption>수리 경로. 각 단계는 귀하의 것이며 어느 단계에서나 멈출 수 있습니다.</figcaption></figure>
+
+<p>요청을 보내도 결과에는 아무런 변화가 없습니다. 에이전트나 귀하가 어떻게 되었는지 말할 때까지 열려 있습니다. 이슈 등 다른 곳에 요청을 붙여넣고 싶다면 대신 복사하면 됩니다.</p>
+
+<h2>브라우저 테스트 실패</h2>
+<p>결과는 웹페이지에서도 나올 수 있습니다. 에이전트가 <a class="xref" href="#ch11">Browser Swarm</a>으로 앱을 테스트할 때 실패한 각 검사를 검토할 수 있습니다. 단계, 예상했던 내용, 페이지 내용과 함께 도착하며 페이지를 닫은 후에도 계속 읽을 수 있습니다.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/review-swarm.png" alt="">
+<span class="pin" style="left:44.6%;top:42.4%">1</span><span class="pin" style="left:38%;top:50.8%">2</span><span class="pin" style="left:80.6%;top:26.3%">3</span><span class="pin" style="left:67.5%;top:29.1%">4</span><span class="pin" style="left:84%;top:46.7%">5</span></div>
+<ol class="legend"><li><b>행.</b> 검토된 대로 편집기에 표시됩니다.</li><li><b>누가 그렇게 말합니까.</b> 검토자의 이름과 조사 결과의 제목.</li><li><b>얼마나 나빴는지, 얼마나 확실한지.</b> 중간, 테스트를 통해 재현됨.</li><li><b>현재 위치.</b> 열려 있으며 확인되지 않음 누구나.</li><li><b>증거.</b> 한 주문이 예상되었지만 두 주문이 발견되었습니다.</li></ol>
+<figcaption>실패한 브라우저 테스트 결과, 옆에 열려 있는 코드가 있을 수 있습니다.</figcaption></figure>
+
+<p>웹페이지에서는 어떤 코드 줄에 문제가 있는지 밝히지 않습니다. 그러한 결과는 에이전트나 개인이 코드를 읽고 이름을 지정할 때까지 코드에 존재하지 않습니다. 이름이 붙은 원인은 추측으로 표시됩니다.</p>
+<p>여기서 수리가 입증될 수 있습니다. 에이전트는 앱의 새 빌드에서 동일한 테스트를 다시 실행하고 NyX에게 확인을 요청합니다. NyX는 자신의 말을 받아들이지 않습니다. 통과한 새 빌드에서 동일한 테스트를 나중에 시도합니다. 하나도 없으면 거절하고 그 이유를 말합니다.</p>
+<figure class="shot"><img src="screenshots/review-verified.png" alt=""><figcaption>수리 후에도 동일한 결과. 터미널에서는 테스트가 다시 실행되지 않았기 때문에 첫 번째 검사가 거부되었습니다. 새 빌드를 전달한 후 결과가 확인되고 이를 표시하는 시도의 이름이 지정됩니다. 또한 줄이 바뀌었기 때문에 오래되었습니다.</figcaption></figure>
+
+<h2>보관되는 내용</h2>
+<p>NyX는 귀하가 종료할 때까지 마지막 20개의 리뷰를 메모리에 보관합니다. 더 오래 보관하려면 에이전트에게 <code>nyx review export</code>를 사용하여 파일로 내보내도록 요청하세요. 나중에 동일한 파일을 다시 표시할 수 있습니다. 파일에는 귀하의 코드가 포함되어 있으므로 코드를 다룰 때와 동일하게 다루십시오.</p>
+<aside class="privacy"><p class="callout-title">개인정보 보호</p><p>리뷰 중 어떤 것도 디스크에 저절로 기록되지 않으며 GitHub나 다른 누구에게도 전달되지 않습니다. 이는 GitHub에 직접 제출하는 풀 요청 검토와는 별개입니다. 에이전트는 또 다른 문제입니다. 에이전트가 읽은 내용을 항상 그렇듯이 자체 서비스로 보냅니다. NyX는 에이전트가 게시한 내용에서 비밀을 찾지 않습니다.</p></aside>
+
+<p class="sources"><b>소스</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review-agents.md"><code>docs/review-agents.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

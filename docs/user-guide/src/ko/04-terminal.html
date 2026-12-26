@@ -1,0 +1,66 @@
+<section class="chapter">
+<h1>터미널에서 작업</h1>
+<p class="lede">터미널은 아래쪽부터 작성되는 긴 페이지입니다. 이 장에서는 NyX가 해당 페이지로 돌아가는 길을 찾고, 페이지에 있는 내용을 재사용하고, 프롬프트에서 더 긴 텍스트를 작성하는 데 어떻게 도움이 되는지 보여줍니다.</p>
+
+<div class="glance"><p class="glance-title">이 장의 내용</p>
+<ul><li>인쇄된 내용 확인 및 검색</li><li>프롬프트에서 프롬프트로 이동</li><li>클릭할 수 있는 링크 및 파일 이름</li><li>이전 명령을 다시 사용할 수 있음</li><li>상담원에게 모든 언어로 쓰기</li></ul></div>
+
+<h2>뒤돌아보기</h2>
+<p>터미널이 가득 차면 줄이 위로 이동하여 보이지 않게 되지만 사라지지는 않습니다. NyX는 <span class="term">스크롤백</span>이라고 하는 각 터미널의 마지막 10,000줄을 유지합니다. 다른 문서에서와 마찬가지로 트랙패드나 마우스 휠을 사용하여 이동할 수 있습니다. 설정을 통해 더 많거나 적은 줄을 유지할 수 있습니다.</p>
+<p>마지막 한두 페이지는 스크롤해도 괜찮습니다. 1만 줄에서 한 단어를 찾으려면 <kbd>⌘</kbd><kbd>F</kbd>를 누르세요. 창의 오른쪽 상단에 작은 필드가 열립니다. 입력할 때 NyX는 화면과 스크롤백에서 텍스트가 나타나는 모든 위치를 표시하고 그 중 하나인 현재 위치를 더 밝게 표시합니다. 검색은 최신 줄부터 시작하여 위로 올라갑니다. 왜냐하면 터미널에서 검색하는 내용은 일반적으로 몇 분 전에 발생했기 때문입니다. 대문자, 소문자를 구분하지 않으며, 긴 줄이 둘로 나누어진 곳에서도 단어를 찾아줍니다.</p>
+
+<h3>프롬프트에서 프롬프트로</h3>
+<p>종종 단어를 찾지 않고 장소를 찾는 경우가 많습니다. 마지막 명령의 출력이 어디서 시작되었습니까? 쉘에서 프롬프트를 표시하면 NyX가 해당 위치로 이동할 수 있습니다. <kbd>⌘</kbd><kbd>↑</kbd>는 이전 프롬프트를 창 상단에 배치하고 <kbd>⌘</kbd><kbd>↓</kbd>는 다음 프롬프트를 배치합니다. 400줄의 테스트 실행이 한 단계가 됩니다.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane"><span class="prompt">❯</span> git pull<br><span class="dim">3f1c2ab..9d07e14 업데이트 중<br>14개 파일 변경됨</span><br><br><span class="prompt">❯</span> npm test<br><span class="dim">… 400줄 출력 ...<br>12개 통과, 1개 실패</span><br><br><span class="prompt">❯</span></div>
+<div class="mock-pane"><span class="lbl">두 단계 위로</span><span class="dim">풀과 변경 사항</span><br><br><br><span class="lbl">한 단계 위로</span><span class="dim">테스트 실행 시작, 창 상단</span><br><br><br><span class="lbl">현재 위치</span></div></div>
+</div><figcaption>각 프롬프트는 북마크입니다. 길이에 관계없이 둘 사이의 출력을 넘어갑니다.</figcaption></figure>
+
+<p>표시는 프롬프트가 표시될 때와 명령이 시작되고 끝날 때 쉘이 보내는 보이지 않는 기호입니다. 일부 쉘은 이미 이를 보냅니다. zsh의 경우 <code>nyx setup zsh</code>는 이를 한 번에 추가합니다. 그것들은 가질 가치가 있습니다. 동일한 표시는 상태 표시줄에 마지막 명령이 어떻게 끝났는지, 얼마나 오래 걸렸는지 알려주고, 이전 출력에서 이름을 클릭하면 NyX가 올바른 파일을 찾는 데 도움이 됩니다.</p>
+
+<h2>링크 및 파일 이름</h2>
+<p>프로그램은 열려고 하는 두 가지 항목, 즉 웹 주소와 파일 이름을 인쇄합니다. <kbd>⌘</kbd>를 누른 상태에서 포인터를 텍스트 위로 이동합니다. 열 수 있는 항목에는 밑줄이 그어져 있으며 클릭하면 열립니다. <kbd>⌘</kbd>가 없으면 아무것도 변경되지 않으므로 언제나처럼 마우스로 텍스트를 선택할 수 있습니다.</p>
+
+<div class="cards">
+<div class="card violet"><p class="card-title">웹 또는 메일 주소</p><p>브라우저 또는 메일 앱에서 열립니다. 대신 설정에 따라 NyX의 페이지로 웹 링크가 전송됩니다.</p></div>
+<div class="card mint"><p class="card-title">파일</p><p>새 탭의 NyX 편집기에서 텍스트 이름이 지정된 경우 행과 열에서 열립니다.</p></div>
+<div class="card amber"><p class="card-title">폴더</p><p>해당 폴더에 이미 있는 셸이 있는 새 탭으로 열립니다.</p></div>
+</div>
+
+<p>둘 중 파일 이름이 더 유용합니다. 실수를 찾아내는 컴파일러, 코드 검색, 변경 사항 목록 등 모두 파일 이름을 인쇄하며 종종 뒤에 줄 번호가 표시됩니다. 아래 메시지에서 밑줄 친 부분을 클릭하면 파일의 83행으로 이동하고 커서는 12열에 있습니다.</p>
+<pre>$ cargo build
+error[E0425]: cannot find value `nam` in this scope
+  --> <span class="o"><u>src/tabs.rs:83:12</u></span></pre>
+<p>NyX는 추측하지 않습니다. 해당 이름을 가진 파일이나 폴더가 실제로 존재하는 경우에만 이름에 밑줄을 긋습니다. 명령이 실행된 폴더에서 검색되므로 쉘이 위에 설명된 표시를 전송하는 경우 이후 다른 폴더로 이동한 후에도 클릭하면 파일을 찾을 수 있습니다. 파일이 이미 탭에 열려 있는 경우 NyX는 파일을 두 번 여는 대신 해당 탭으로 이동합니다.</p>
+
+<aside class="note"><p class="callout-title">참고</p><p>예를 들어 <code>ssh</code>를 사용하여 다른 컴퓨터에 연결되어 있거나 컨테이너 내부에서 작업하는 동안 파일 이름은 링크가 아닙니다. 해당 파일은 Mac에 없으며 여기에 동일한 이름의 파일이 있으면 잘못된 파일이 됩니다. 웹 주소는 여전히 작동합니다.</p></aside>
+
+<h2>과거 명령</h2>
+<p>쉘은 실행하는 명령을 기록하지만 한 번에 하나씩 표시합니다. NyX는 이를 목록으로 표시합니다. <kbd>⇧</kbd><kbd>⌘</kbd><kbd>H</kbd>를 누르거나 제목 표시줄에서 <span class="ui">History</span>를 클릭하면 이전 명령이 창 위에 열리고 최신 명령이 맨 위에 표시됩니다. 20번 실행한 명령은 마지막으로 실행한 위치에 한 번만 나타납니다.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/history.png" alt="">
+<span class="pin" style="left:62%;top:27%">1</span><span class="pin" style="left:57%;top:35.8%">2</span><span class="pin" style="left:76.5%;top:42.7%">3</span><span class="pin" style="left:60%;top:77.3%">4</span></div>
+<ol class="legend">
+<li><b>검색.</b> 명령의 일부를 순서에 관계없이 입력하세요.</li>
+<li><b>선택한 명령.</b> 돌아가거나 다른 행을 클릭하면 프롬프트에 표시됩니다.</li>
+<li><b>나이.</b> 쉘이 시간을 기록하는 경우 실행된 기간입니다.</li>
+<li><b>소스.</b> 목록을 읽은 기록 파일과 그 안에 있는 명령 수입니다.</li>
+</ol>
+<figcaption>터미널을 통한 명령 기록. 선택하면 목록이 닫히고 그 뒤에 있는 터미널은 왼쪽과 같습니다.</figcaption></figure>
+
+<p>목록 범위를 좁히려면 기억나는 내용을 입력하세요. 폴더를 서버에 복사하는 명령의 경우 <code>server rsync</code>이면 충분합니다. 각 단어는 어딘가에 나타나야 하며 순서는 중요하지 않습니다. 그런 다음 중요한 부분이 나옵니다. NyX는 프롬프트에 명령을 입력하고 거기서 중지합니다.</p>
+
+<blockquote class="principle"><p>Return은 선택한 명령을 실행하지 않고 초점이 맞춰진 창의 프롬프트에 넣기 때문에 사용자가 직접 변경하고 Return을 누를 수 있습니다.</p><footer>NyX 문서, <cite>Command history</cite></footer></blockquote>
+<p>목록은 열 때마다 zsh, bash 또는 fish의 기록 파일에서 읽혀지며 NyX는 자체 목록을 유지하지 않습니다. 1분 전의 명령이 누락된 경우 쉘이 아직 해당 명령을 기록하지 않은 것입니다. 일부 셸은 종료될 때만 이를 수행하며 설정에 따라 이를 변경할 수 있습니다.</p>
+
+<h2>프롬프트에 쓰기</h2>
+<p>한 줄로 이동하기 위한 키는 모든 Mac 텍스트 필드의 키입니다. <kbd>⌥</kbd>를 사용하면 화살표가 단어 단위로 이동하고 <kbd>⌘</kbd>를 사용하면 줄 끝으로 이동합니다. 터미널에 대한 두 번째 세트를 배울 필요는 없습니다.</p>
+<p>셸은 한 번에 한 줄씩 취하고 <kbd>↩</kbd>는 이를 보냅니다. 코딩 에이전트의 경우 문장 몇 개, 목록, 예 등 더 많은 내용을 작성하고 싶은 경우가 많습니다. <kbd>⇧</kbd><kbd>↩</kbd>는 Claude Code 및 유사한 도구에서 작성한 내용을 보내지 않고 새 줄을 시작합니다. 일반 셸에서는 Return 키와 동일한 키가 수행됩니다.</p>
+<p>자신의 언어로 작성할 수 있습니다. 여러 키 입력으로 베트남어, 일본어, 중국어 및 기타 문자를 작성하는 macOS의 도우미인 입력 방법은 터미널과 NyX의 검색 필드에서도 작동합니다. 이러한 언어로 된 텍스트는 필요한 공간을 차지하며 이모티콘은 컬러로 표시됩니다. 입력하는 것보다 말하는 것이 더 낫다면 <a class="xref" href="#ch13">13장</a>을 참조하세요.</p>
+
+<h3>줄 사이의 사진</h3>
+<p>일부 프로그램에서는 차트나 사진의 작은 보기와 같은 그림을 터미널에 그릴 수 있습니다. NyX는 이를 텍스트 사이의 해당 위치에 표시하고 주변 선과 함께 스크롤합니다. 아무것도 켤 필요가 없습니다. 프로그램은 사진을 보내는 터미널 kitty와 iTerm2의 이름을 딴 두 가지 일반적인 사진 전송 방법 중 하나를 사용해야 합니다. Mac에서 사진 파일을 보려면 이러한 프로그램이 필요하지 않습니다. <a class="xref" href="#ch06">6장</a>에서 설명하는 것처럼 NyX가 해당 파일을 자동으로 엽니다.</p>
+
+<p class="sources"><b>소스</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/history.md"><code>docs/history.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

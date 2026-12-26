@@ -1,0 +1,102 @@
+<section class="chapter">
+<h1>Quando algo dá errado</h1>
+<p class="lede">A maioria das surpresas tem uma breve explicação. Descubra o que você vê neste capítulo, leia por que isso acontece e faça o que diz a última linha da entrada.</p>
+
+<div class="glance"><p class="glance-title">Neste capítulo</p>
+<ul><li>Onde NyX diz o que está errado</li><li>Recursos que precisam de outro programa ou chave</li><li>Dezesseis coisas que as pessoas conhecem, por recurso</li></ul></div>
+
+<h2>Onde procurar primeiro</h2>
+<p>O NyX não abre um alerta para todos os problemas. Diz o que aconteceu perto de onde aconteceu, em uma linha e, muitas vezes, apenas por alguns segundos. Portanto, dê uma olhada antes de pesquisar mais.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">A barra de status</p><p>Por que a digitação por voz parou e outras notícias da própria NyX. Permanece por seis segundos.</p></div>
+<div class="card amber"><p class="card-title">Em uma página da web</p><p>Qual página foi recusada e por que algo em que você clicou não abriu.</p></div>
+<div class="card violet"><p class="card-title">No painel do Git</p><p>Um banner com o motivo dado pelo Git ou GitHub, geralmente com <span class="ui">Retry</span>.</p></div>
+<div class="card grey"><p class="card-title">O primeiro painel</p><p>No início do NyX: configurações que ele não pôde usar.</p></div>
+</div>
+
+<p>Em seguida, verifique se o recurso tem o que precisa. Algumas partes do NyX funcionam com algo que não faz parte do NyX e não existem sem ele.</p>
+
+<table><thead><tr><th>Recurso</th><th>O que é necessário</th><th>Sem ele</th></tr></thead><tbody>
+<tr><td>Solicitações pull</td><td>Programa <code>gh</code> do GitHub, conectado</td><td>A seção diz como instalá-lo ou fazer login. O restante do painel do Git funciona</td></tr>
+<tr><td>Páginas do Chrome</td><td>Google Chrome, Chromium ou Edge neste Mac</td><td>Páginas abertas apenas no WebKit. Um agente que solicita o Chrome é informado disso</td></tr>
+<tr><td>Digitação por voz</td><td>Uma chave ElevenLabs com a permissão <b>Speech to Text</b> e uma conexão de rede</td><td>A voz para imediatamente e a barra de status diz o motivo</td></tr>
+<tr><td>Agentes na barra de status</td><td><code>nyx setup</code>, executado uma vez, e o programa <code>jq</code></td><td>A barra mostra apenas os itens próprios do NyX</td></tr>
+</tbody></table>
+
+<h2>O aplicativo, suas configurações e a barra de status</h2>
+
+<h3>Você instalou uma nova versão, mas nada mudou</h3>
+<p><b>Por que.</b> Um NyX em execução continua com a versão com a qual foi iniciado. O novo só toma o seu lugar na próxima partida.</p>
+<p><b>O que fazer.</b> Saia com <kbd>⌘</kbd><kbd>Q</kbd> e abra o NyX novamente. Suas janelas e guias voltam. Em seguida, execute <code>nyx setup</code> mais uma vez, se você usá-lo, para atualizar seus scripts. O macOS pode perguntar novamente se o NyX pode usar o microfone.</p>
+
+<h3>Uma configuração não tem efeito</h3>
+<p><b>Por que.</b> NyX lê o arquivo de configurações quando ele é iniciado, portanto, uma alteração feita desde então ainda não é vista. Ou o nome está escrito incorretamente ou o valor é do tipo errado e NyX o ignorou.</p>
+<p><b>O que fazer.</b> Inicie o NyX novamente e leia o topo do primeiro painel. Se algo foi ignorado, será nomeado ali com o motivo. O <a class="xref" href="#ch15">Capítulo 15</a> mostra essa nota.</p>
+
+<h3>O shell diz que não conhece <code>nyx</code></h3>
+<p><b>Por que.</b> O comando está dentro do aplicativo e seu shell não aparece lá.</p>
+<p><b>O que fazer.</b> Execute <code>/Applications/NyX.app/Contents/MacOS/nyx setup path</code> uma vez. Se avisar que a pasta do link não está no seu <code>PATH</code>, adicione a linha que mostra ao arquivo de inicialização do seu shell e abra uma nova aba.</p>
+
+<h3>A barra de status nunca indica como o último comando terminou</h3>
+<p><b>Por que.</b> NyX vê texto, não comandos. O shell precisa marcar onde um comando começa e termina, e a maioria dos shells não faz isso sozinho.</p>
+<p><b>O que fazer.</b> Com zsh, execute <code>nyx setup zsh</code> e abra uma nova guia. As mesmas marcas permitem pular de prompt em prompt e manter o painel do Git atualizado após cada comando.</p>
+
+<h2>Digitação por voz</h2>
+
+<h3>Soltar <kbd>Fn</kbd> abre a janela de emoji ou muda o teclado</h3>
+<p><b>Por que.</b> O macOS tem uma ação própria para essa chave e o NyX não pode impedi-la.</p>
+<p><b>O que fazer.</b> Nas configurações do sistema, abra o Teclado e defina “Pressione a tecla 🌐 para” como “Não fazer nada”. Ou deixe a chave em paz e use a voz em viva-voz, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>.</p>
+
+<h3>Na primeira vez que você segura <kbd>Fn</kbd>, nada é digitado</h3>
+<p><b>Por quê.</b> O macOS pergunta se o NyX pode usar o microfone. Sua pergunta pega o teclado, e para NyX isso é o mesmo que soltar a tecla.</p>
+<p><b>O que fazer.</b> Permita e segure <kbd>Fn</kbd> novamente. Se você disse não, ative o NyX nas configurações do sistema, em Privacidade e segurança, Microfone.</p>
+
+<h3>A barra de status diz que não há chave</h3>
+<p><b>Por que.</b> O Voice precisa da sua chave ElevenLabs na variável <code>ELEVENLABS_API_KEY</code>. NyX solicita isso ao seu shell de login, e o shell não o possui.</p>
+<p><b>O que fazer.</b> Coloque a linha <code>export</code> no arquivo de inicialização do seu shell, conforme descrito no <a class="xref" href="#ch13">Capítulo 13</a>, e ative a voz novamente. Uma chave que está lá, mas foi recusada, pode não ter a permissão Speech to Text.</p>
+
+<h2>Git e arquivos</h2>
+
+<h3>O painel Git não mostra solicitações pull</h3>
+<p><b>Por que.</b> O painel lê o GitHub por meio do <code>gh</code>. Ele não está instalado, você não está conectado ou o repositório não possui controle remoto no GitHub.</p>
+<p><b>O que fazer.</b> A seção diz qual destes é. Instale o programa com <code>brew install gh</code>. Para entrar, pressione o botão: ele escreve <code>gh auth login</code> no seu prompt e você pressiona Return lá. Em seguida, escolha <span class="ui">Retry</span>.</p>
+
+<h3>Os números ao lado da ramificação parecem antigos</h3>
+<p><b>Por quê.</b> O quanto você está à frente ou atrás é medido em relação à sua última busca, e o painel não busca sozinho. Um branch que foi excluído do GitHub parece ativo pelo mesmo motivo.</p>
+<p><b>O que fazer.</b> Clique na linha abaixo do nome do branch, que indica quando você fez a última busca. Se você acabou de mudar para outra pasta, espere um segundo: o painel pode mostrar a pasta antiga por tanto tempo.</p>
+
+<h3>O painel Git cobre o final das suas linhas</h3>
+<p><b>Por que.</b> Em uma janela com menos de 1.000 pontos de largura, não há espaço ao lado dos painéis, então o painel fica sobre eles. A documentação diz o seguinte: “É assim que a sobreposição deve funcionar; é considerada uma falha.”</p>
+<p><b>O que fazer.</b> Aumente a janela e os painéis se movam para o lado do painel. Ou oculte-o com <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> quando terminar.</p>
+
+<h3>O editor diz “Arquivo alterado no disco”</h3>
+<p><b>Por que.</b> Outro programa gravou o arquivo enquanto você tinha alterações que não foram salvas. Mudar para outro branch também faz isso, e o painel do Git não avisa sobre arquivos não salvos antes de mudar.</p>
+<p><b>O que fazer.</b> Nada está perdido ainda. Pressione <kbd>⌘</kbd><kbd>S</kbd> e o editor perguntará: guarde seu texto e escreva sobre o arquivo ou leia o arquivo novamente e descarte suas alterações. Salve seus arquivos antes de mudar de branch.</p>
+
+<aside class="note"><p class="callout-title">Nota</p><p>O painel do Git não faz tudo o que o GitHub faz. Rótulos, destinatários e o marco de uma solicitação pull não podem ser alterados a partir dele, e uma solicitação pull de uma bifurcação para seu pai não pode ser feita. Use a própria página do GitHub para isso. A lista de lacunas conhecidas, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, acrescenta: “Nada listado aqui perde trabalho ou atua no GitHub sem pedir.”</p></aside>
+
+<h2>Páginas da Web e agentes</h2>
+
+<h3>Um site não funciona ou uma parte dele fica vazia</h3>
+<p><b>Por que.</b> NyX não carrega nada de cerca de 600 hosts conhecidos por anúncios e rastreamento. Alguns sites precisam de um deles.</p>
+<p><b>O que fazer.</b> Clique no escudo na linha de endereço. A página carrega novamente sem bloqueio, e NyX lembra disso para este site.</p>
+
+<h3>Um site solicita que você faça login novamente após reiniciar</h3>
+<p><b>Por que.</b> Alguns sites mantêm um login apenas até o navegador fechar, e sair do NyX conta como isso.</p>
+<p><b>O que fazer.</b> Marque “Mantenha-me conectado” no site, se houver essa caixa.</p>
+
+<h3>A única resposta que lhe é oferecida é <span class="ui">Don’t allow</span></h3>
+<p><b>Por que.</b> Um agente quer fazer algo e o painel é muito pequeno para mostrar tudo: o endereço inteiro, cada campo do formulário ou cada arquivo. NyX não permite que você permita o que você não pode ler.</p>
+<p><b>O que fazer.</b> Aumente o painel. As outras respostas aparecem.</p>
+
+<h3>Um agente não consegue passar de uma página de login</h3>
+<p><b>Por que.</b> Algumas dessas páginas enviam um formulário sozinhas, sem que alguém tenha pressionado um botão. Enquanto um agente dirige, NyX interrompe esse formulário e informa o agente.</p>
+<p><b>O que fazer.</b> Assuma o controle com <kbd>⌘</kbd><kbd>.</kbd>, passe pela página você mesmo e devolva-a com <kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd>. Se o site recusar uma página do Chrome, experimente no WebKit: alguns sites recusam um Chrome que roda sem janela.</p>
+
+<h3>Um trabalhador do navegador está na fila ou bloqueado</h3>
+<p><b>Por que.</b> <span class="ui">Queued</span> é normal: uma execução leva quatro páginas ao mesmo tempo, a menos que seu agente escolha outro número, e todas as execuções juntas são no máximo oito. Um trabalhador bloqueado não pode ser iniciado porque um teste do qual ele depende não foi aprovado ou porque o mecanismo do navegador não pode ser usado.</p>
+<p><b>O que fazer.</b> Abra a lista no chip <span class="ui">Swarm</span>. A segunda linha de cada trabalhador dá o motivo. Um que diz que <span class="ui">Needs you</span> aguarda uma resposta sua e os outros continuam enquanto isso.</p>
+
+<p class="sources"><b>Fontes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

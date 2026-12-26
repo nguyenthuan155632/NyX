@@ -1,0 +1,74 @@
+<section class="chapter">
+<h1>Browser Swarm</h1>
+<p class="lede">One agent can test several web pages at the same time. This chapter explains how NyX keeps them apart, lets them take turns and shows you what each is doing.</p>
+
+<div class="glance"><p class="glance-title">In this chapter</p>
+<ul><li>Runs, sessions and helpers</li><li>Why two pages can be signed in as two people</li><li>Taking turns, watching and stepping in</li><li>What is kept of a run, what it saves and what it costs</li></ul></div>
+
+<h2>One page for each test</h2>
+<p>In <a class="xref" href="#ch10">Chapter 10</a> an agent drives one page. That is enough for one task. When you ask it to test signing in, searching and paying, it has to do them one after the other. With a swarm it can have them done side by side.</p>
+<p>The work is divided like this. Your agent makes the plan. It starts a <span class="term">run</span>, which has a name and a tab of its own, and makes a <span class="term">session</span> for each test. A session is one task with one page. The agent then starts <span class="term">helpers</span>, agents of its own that are also called subagents, and gives each of them one session. No helper can click in the page of another, because each has only the secret name of its own session.</p>
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Plan</b>The agent says what to test, and what has to be true in the end.</li>
+<li><span class="step">2</span><b>Sessions</b>Each test gets a session, and each session a helper.</li>
+<li><span class="step">3</span><b>Tests</b>The helpers drive their pages, some at once, others in turn.</li>
+<li><span class="step">4</span><b>Results</b>NyX keeps what was expected and what was found.</li>
+</ol></div>
+<figcaption>The way of a run. The plan and the helpers belong to the agent: NyX starts none. NyX gives each session its page, holds back what is too much at once, and keeps what is reported.</figcaption></figure>
+
+<p>You type none of this. Ask your agent to test several things in parallel; it learns how from the skill in <a class="xref" href="#ch10">Chapter 10</a>. The pages open behind the tab you are in, and your keys stay where they are.</p>
+
+<h2>Logins that do not mix</h2>
+<p>Two tabs of a usual browser share their cookies, so both are signed in as the same person. Sessions share nothing. Each begins signed in nowhere, with none of your logins, and what it signs in to no other page sees. All of it is kept in memory, never on disk, and is gone when the session closes.</p>
+<p>What NyX keeps apart is what is in the browser. It cannot divide what a site has on its server. Two sessions signed in as the same user have one cart there, and a test that deletes an order deletes it for both. So each test that changes something needs an account of its own.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Each session has its own</p><p>Its page, its cookies and logins, and all that a site stores in the browser.</p></div>
+<div class="card violet"><p class="card-title">Shared if the plan says so</p><p>One login for the sessions of a run that ask for it. It lasts until the run closes.</p></div>
+<div class="card amber"><p class="card-title">The same for all</p><p>What is on the server of the site: accounts, carts, orders and settings.</p></div>
+</div>
+
+<figure class="shot"><img src="screenshots/swarm-inspect.png" alt=""><figcaption>Two sessions of one run, side by side in the tab of the run. Look at the upper right corner of each page: the same shop has Ada signed in on the left and Grace on the right.</figcaption></figure>
+
+<h2>Taking turns</h2>
+<p>A run has four pages at work at once unless the agent asks for another number, and eight at the most. Eight is also the limit for all runs of NyX together. The other sessions wait in line. When a page is free, the one that asked first goes next. A test can also wait for another one: “pay” begins once “sign in” has passed. If “sign in” fails, “pay” is not tried and is marked as blocked.</p>
+<p>Any end of a task makes room at once. Each task has a time limit too, ten minutes if nothing else was said, so a helper that is stuck cannot hold a place for ever.</p>
+<p>Behind your tab the pages work as if you saw them. In WebKit the questions of <a class="xref" href="#ch10">Chapter 10</a> stay: a form or a password in any of the pages waits for your answer, and the others go on meanwhile. Sessions are in WebKit unless Chrome was asked for. In Chrome nothing is asked.</p>
+
+<h2>Watching and stepping in</h2>
+<p>While a run is open, the title bar has a <span class="ui">Swarm</span> chip. It counts the helpers by colour: <span class="dot amber"></span>orange waits for you, <span class="dot mint"></span>mint is running, <span class="dot"></span>grey waits for a turn, <span class="dot red"></span>red has failed. Click it to open the list. Nothing else opens it.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/swarm.png" alt="">
+<span class="pin" style="left:85.7%;top:9.5%">1</span><span class="pin" style="left:48%;top:9.5%">2</span><span class="pin" style="left:69%;top:22.2%">3</span><span class="pin" style="left:69%;top:36.3%">4</span><span class="pin" style="left:87.5%;top:43.2%">5</span></div>
+<ol class="legend"><li><b>The Swarm chip.</b> Two are running and two wait. When room is short, a small robot stands for its name.</li><li><b>The tab of the run.</b> It says who drives or needs you.</li><li><b>The chosen row.</b> What the helper reported last, its engine, its checks and its time.</li><li><b>A queued task.</b> It has no page yet, and the row says why.</li><li><b>The buttons.</b> They act on the chosen row, or on its run.</li></ol>
+<figcaption>The list of browser workers over a terminal. Four tests of one run, two at a time.</figcaption></figure>
+
+<p><span class="ui">Inspect</span> shows the page of the chosen row. It is live, and its helper goes on while you look. <span class="ui">Take over</span> gives you that page and no other. Its helper is told to wait, and <span class="ui">Hand back</span> lets it go on. <span class="ui">Pause queue</span> lets the pages at work finish and starts no new ones, which is useful while you restart a server.</p>
+<p><span class="ui">Cancel task</span> ends one test. <span class="ui">Stop run</span> ends all of them: every page of the run closes, and its logins go with it. It asks you first while tasks still go on. A page that you have taken over stays, and is yours.</p>
+
+<aside class="important"><p class="callout-title">What cannot be undone</p><p>Neither you nor the agent can take back a click or an order that has reached the page. If a test was cut off in the middle of one, its result says what it was and whether it had been sent.</p></aside>
+
+<blockquote class="principle"><p>NyX never sends a command a second time by itself.</p><footer>NyX documentation, <cite>Browser Swarm</cite></footer></blockquote>
+
+<h2>What is left of a run</h2>
+<p>A helper does not decide alone that its test went well. At the start each test is given the things that have to be true in the end. The helper reports for each what was expected and what it found. A test has passed only when every one of them was reported and holds. If one is missing, the test is incomplete, and that never counts as a pass. The page of a passed test closes at once. Those of failed ones, the last four of a run, stay for you to look at until the run closes.</p>
+<p>The results can still be read when the pages are gone, by the same terminal and until NyX quits. The agent can also save them to a file. Values given to a test as a password or a token are hidden in them. Pictures that a helper took lie in a folder only you can read, and are removed after a week.</p>
+<p>A failure need not end there. Your agent can hand the results to the Git panel, where each check that failed becomes a <span class="term">finding</span>: what was expected, what was found, the steps, and later the lines of code it may come from. After a repair the same test is run again on the new build. Only if it passes there does the finding count as verified. <a class="xref" href="#ch08">Chapter 8</a> explains findings and what becomes of them.</p>
+
+<h2>What it saves, and what it costs</h2>
+<p>NyX was measured with sixteen small tests of a shop on the same Mac, played by scripts and without any model, on an Apple M4 Pro. The shop waited 300 ms before each answer.</p>
+
+<table><thead><tr><th>Pages at once</th><th>WebKit, time</th><th>WebKit, memory</th><th>Chrome, time</th><th>Chrome, memory</th></tr></thead><tbody>
+<tr><td>1</td><td>41.6 s</td><td>482 MB</td><td>41.3 s</td><td>1313 MB</td></tr>
+<tr><td>4</td><td>11.3 s</td><td>633 MB</td><td>12.3 s</td><td>1812 MB</td></tr>
+<tr><td>8</td><td>7.7 s</td><td>819 MB</td><td>8.9 s</td><td>2405 MB</td></tr>
+</tbody></table>
+
+<p>Every run found the same, however many went on at once. In WebKit the tests set the limit: the longest one alone takes 4.5 of the 7.7 seconds. Chrome is limited by itself, because one process has the windows, the keys and the mouse of all its pages. Eight at once are faster than four, but by less, and need more memory. So four is the usual number.</p>
+<p>With real helpers most of the time belongs to the model that reads and decides. Eight of these tests took Claude Code 319 seconds with one helper at a time and 97 seconds with four. This was one run of each, and in the second the helpers were quicker by themselves. Had they taken as long in both, it would be about twice as fast. The cost was nearly the same, $0.39 and $0.37.</p>
+
+<p>If the server you test is slow, or works on one request at a time, tell your agent to run only one or two tests at once.</p>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm-benchmark.md"><code>docs/browser-swarm-benchmark.md</code></a></p>
+</section>

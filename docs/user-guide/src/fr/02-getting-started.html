@@ -1,0 +1,69 @@
+<section class="chapter">
+<h1>Démarrer</h1>
+<p class="lede">Vous construisez NyX sur votre propre Mac avec une seule commande. Ce chapitre vous fait passer d'un dossier vide à une fenêtre dans laquelle vous pouvez travailler, et vous fait découvrir vos cinq premières minutes.</p>
+
+<div class="glance"><p class="glance-title">Dans ce chapitre</p>
+<ul><li>Ce dont votre Mac a besoin</li><li>Installer NyX et l'ouvrir</li><li>Les deux commandes de configuration et ce qu'elles changent</li><li>Vos cinq premières minutes</li></ul></div>
+
+<h2>Ce dont vous avez besoin</h2>
+<p>NyX nécessite macOS 13 ou version ultérieure. Il est livré sous forme de code source, le texte écrit par ses programmeurs, et votre Mac transforme ce texte en application. Deux outils effectuent ce travail. Le premier concerne les outils de ligne de commande d’Apple, que vous obtenez en tapant <code>xcode-select --install</code> dans n’importe quel terminal. La seconde est une chaîne d'outils Rust, le compilateur pour le langage dans lequel NyX est écrit.</p>
+<p>Vous avez besoin de ces outils pour créer NyX, et encore lorsque vous souhaitez créer une version plus récente. L'application terminée ne les utilise pas.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Récupérer la source</b>Git la copie dans un dossier nommé NyX.</li>
+<li><span class="step">2</span><b>Créer et installer</b>Un script crée l'application et la place dans Applications.</li>
+<li><span class="step">3</span><b>Nommez la commande</b>Le mot <code>nyx</code> fonctionne dans tous les shells.</li>
+<li><span class="step">4</span><b>Informez vos agents</b>Claude Code et Codex signalent la barre d'état.</li>
+</ol></div>
+<figcaption>La voie vers une installation complète. NyX est prêt à être utilisé après la deuxième étape ; les deux derniers sont facultatifs.</figcaption></figure>
+
+<h2>Installer et ouvrir NyX</h2>
+<p>Ouvrez le terminal que vous utilisez maintenant et tapez les trois lignes ci-dessous. Le premier copie la source sur votre Mac, le second va dans son dossier et le troisième crée l'application.</p>
+<pre>git clone https://github.com/nguyenthuan155632/NyX.git
+cd NyX
+scripts/bundle.sh --install    <span class="c"># builds NyX.app and copies it to /Applications</span></pre>
+<p>Lorsque le script se termine, <span class="ui">NyX</span> se trouve dans votre dossier Applications. Conservez le dossier avec la source : le même script, exécuté à nouveau sur une source plus récente, remplace l'application par la version la plus récente.</p>
+
+<aside class="note"><p class="callout-title">Remarque</p><p>L'application est signée ad hoc et n'est pas notariée. En termes simples : il porte une signature faite sur votre propre Mac, et Apple ne l'a pas vérifiée. C'est habituel pour une application que vous créez vous-même.</p></aside>
+
+<p>Ouvrez NyX comme vous ouvrez n'importe quelle application. Vous voyez une fenêtre avec un onglet, et dans celle-ci un terminal qui exécute votre <span class="term">shell</span>, le programme qui lit vos commandes. NyX utilise le shell utilisé par votre compte, avec vos propres paramètres, de sorte que votre invite, vos raccourcis et votre historique de commandes sont ceux que vous connaissez. Il n'y a pas d'écran de bienvenue et rien à remplir.</p>
+
+<h2>Les deux commandes de configuration</h2>
+<p>L'application est aussi une commande. Avec lui, vous pouvez ouvrir un dossier dans NyX, modifier un fichier ou afficher un aperçu depuis n'importe quel shell. Pour cela, le shell doit trouver le mot <code>nyx</code>, qu'il recherche dans une liste de dossiers appelée <span class="term">PATH</span>. La première commande de configuration y place un lien, dans <code>~/.local/bin</code>. La première fois, vous l'appelez par son adresse complète :</p>
+<pre>/Applications/NyX.app/Contents/MacOS/nyx setup path   <span class="c"># once</span>
+nyx ~/work/project                                    <span class="c"># from now on: open a folder in NyX</span></pre>
+<p>Si <code>~/.local/bin</code> ne figure pas dans la liste recherchée par votre shell, la commande l'indique.</p>
+
+<p>La deuxième commande, <code>nyx setup</code>, est destinée aux personnes qui utilisent Claude Code ou Codex. Il leur apprend à faire rapport à NyX, afin que la barre d'état puisse montrer au modèle, à quel point sa mémoire de conversation est pleine, le coût et les limites. NyX installe trois petits scripts dans <code>~/.config/nyx/scripts</code> et ajoute quelques lignes aux paramètres des deux programmes. Si l’un d’eux n’est pas sur votre Mac, il est ignoré. Les scripts utilisent un petit outil nommé <code>jq</code>, et NyX vous indique s'il est manquant. Le <a class="xref" href="#ch14">Chapitre 14</a> montre ce que vous obtenez.</p>
+
+<blockquote class="principle"><p>L'installation peut être réexécutée en toute sécurité : ce qui est déjà en place est laissé tel quel.</p><footer>Documentation NyX, <cite>Status bar</cite></footer></blockquote>
+
+<p>Vous pouvez regarder avant de vous décider. <code>nyx setup --dry-run</code> imprime ce qui changerait et ne change rien, et <code>nyx setup --remove</code> supprime tout. Avant que NyX ne modifie un fichier, il en place une copie à côté, avec la date dans son nom. Votre propre ligne d'état pour Claude Code est conservée, sauf si vous demandez au programme d'installation de la remplacer.</p>
+
+<aside class="tip"><p class="callout-title">Astuce</p><p>Si votre shell est zsh, exécutez également <code>nyx setup zsh</code>. Il ne fait pas partie du simple <code>nyx setup</code>, car il ajoute quelques lignes à votre <code>~/.zshrc</code>. Grâce à eux, NyX sait où commence et où se termine chaque commande, ce que le <a class="xref" href="#ch04">Chapitre 4</a> met à profit.</p></aside>
+
+<h3>Extras optionnels</h3>
+<p>Trois fonctionnalités utilisent quelque chose que NyX n'apporte pas. Sans cela, cette fonctionnalité n'existe pas et tout le reste fonctionne comme décrit.</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">Demandes d'extraction</p><p>Le panneau Git les lit avec <code>gh</code>, la propre commande de GitHub. Installez-le et connectez-vous. Voir le <a class="xref" href="#ch07">Chapitre 7</a>.</p></div>
+<div class="card violet"><p class="card-title">Les pages Chrome</p><p>Les pages Web fonctionnent sans. Pour les pages Chrome, vous avez besoin de Google Chrome, Chromium ou Edge. Voir le <a class="xref" href="#ch09">Chapitre 9</a>.</p></div>
+<div class="card amber"><p class="card-title">Saisie vocale</p><p>Vous avez besoin d'une clé d'ElevenLabs avec l'autorisation Speech to Text, dans <code>ELEVENLABS_API_KEY</code>. Voir le <a class="xref" href="#ch13">Chapitre 13</a>.</p></div>
+</div>
+
+<h2>Vos cinq premières minutes</h2>
+<p>La meilleure façon de comprendre NyX est d'y faire un petit travail réel. Choisissez un projet que vous connaissez et suivez les étapes ci-dessous. Chacun d'eux est expliqué dans l'un des quatre chapitres suivants.</p>
+
+<div class="example"><p class="example-title">Essayez-le</p>
+<ol class="steps">
+<li><b>Accédez à votre projet.</b> Tapez <code>cd</code> et le chemin de son dossier. L'onglet prend le nom du dossier, et s'il s'agit d'un dépôt Git, la branche apparaît dans la barre d'état.</li>
+<li><b>Rechercher un fichier.</b> Appuyez sur <kbd>⌘</kbd><kbd>P</kbd>, saisissez quelques lettres du nom d'un fichier et appuyez sur <kbd>↩</kbd>. Le fichier s'ouvre dans l'éditeur de NyX, dans un nouvel onglet. Cet onglet se trouve dans un groupe à part, à droite de votre terminal.</li>
+<li><b>Fermez-le.</b> Appuyez sur <kbd>⌘</kbd><kbd>W</kbd>. Si vous avez modifié quelque chose, l'éditeur vous demande quoi en faire. Vous êtes ensuite de retour dans votre terminal.</li>
+<li><b>Faites de la place pour une deuxième coque.</b> Appuyez sur <kbd>⌘</kbd><kbd>D</kbd>. L'onglet se divise en deux et le nouveau shell démarre dans le même dossier. Commencez quelque chose de long dans une moitié et continuez à travailler dans l'autre.</li>
+<li><b>Partez et revenez.</b> Appuyez sur <kbd>⌘</kbd><kbd>Q</kbd>, puis ouvrez à nouveau NyX. La fenêtre, l'onglet, les deux volets et leur dossier sont de retour.</li>
+</ol></div>
+
+<p>C'est le rythme de NyX : un seul endroit pour le projet, de nouvelles choses qui s'ouvrent à côté ou derrière ce que vous faisiez, et plus rien à arranger le lendemain matin. Lorsque vous recherchez quelque chose qui ne figure pas dans ce chapitre, ouvrez le menu, le bouton à trois lignes à l'extrémité droite de la barre de titre. Placez le pointeur sur n'importe quel autre bouton pendant une demi-seconde et une petite astuce indique ce qu'il fait.</p>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <code>scripts/bundle.sh</code></p>
+</section>

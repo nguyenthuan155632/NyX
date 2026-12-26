@@ -1,0 +1,98 @@
+<section class="chapter">
+<h1>El panel Git</h1>
+<p class="lede">El panel Git muestra el proyecto en el que estás trabajando junto al terminal en el que estás trabajando. Este capítulo explica cómo te sigue, qué hace en tu nombre y qué pregunta antes de hacerlo.</p>
+
+<div class="glance"><p class="glance-title">En este capítulo</p>
+<ul><li>Cómo sabe el panel qué proyecto mostrar</li><li>La forma de realizar un cambio, desde un archivo editado hasta el remoto</li><li>Historial de lectura, ramas y solicitudes de extracción</li><li>Las preguntas que hace el panel antes de actuar</li></ul></div>
+
+<h2>Un panel que te sigue</h2>
+<p>Git es el programa que registra el historial de un proyecto. La carpeta que cuida se llama <span class="term">repositorio</span>. Puedes trabajar con Git escribiendo comandos, y en NyX aún puedes hacerlo. El panel es una segunda forma de hacer el mismo trabajo: ejecuta Git en segundo plano y le muestra la respuesta en forma de listas, botones y líneas de colores.</p>
+<p>Presione <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> o haga clic en <span class="ui">Git</span> en la barra de título. El panel se abre en el lado derecho de la ventana. Los paneles se mueven para hacer espacio y recuperan su espacio cuando los vuelves a ocultar.</p>
+<p>Nunca le dices al panel qué repositorio abrir. Mira el panel que tiene sus claves, toma la carpeta en la que se encuentra ese panel y encuentra el repositorio al que pertenece esa carpeta. Cuando haces clic en un panel que funciona en otro proyecto, el panel cambia contigo. Para ver otro repositorio, vaya a su carpeta en la terminal con <code>cd</code>. En una carpeta que no pertenece a ningún repositorio, el panel lo dice y ofrece iniciar uno allí.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/git.png" alt="">
+<span class="pin" style="left:28.5%;top:37%">1</span><span class="pin" style="left:51.4%;top:14.4%">2</span><span class="pin" style="left:53.2%;top:44%">3</span><span class="pin" style="left:82.7%;top:32.3%">4</span><span class="pin" style="left:73.9%;top:54.9%">5</span><span class="pin" style="left:87.2%;top:14.4%">6</span></div>
+<ol class="legend"><li><b>El panel enfocado.</b> Su carpeta decide qué repositorio ve.</li><li><b>Encabezado.</b> El repositorio, la rama y qué tan lejos está del control remoto.</li><li><b>Carril.</b> Un ícono para cada sección. Las confirmaciones están abiertas aquí.</li><li><b>Historial.</b> La confirmación más reciente está en la parte superior, con el gráfico a la izquierda.</li><li><b>La confirmación elegida.</b> Quién lo hizo y las líneas que cambió.</li><li><b>Difusión.</b> Le da al panel toda la ventana y viceversa.</li></ol>
+<figcaption>El panel Git al lado de una terminal. Ambos muestran las mismas seis confirmaciones: la terminal como texto, el panel como un historial que puedes abrir.</figcaption></figure>
+
+<p>El panel tiene cinco secciones, una para cada tipo de pregunta que puedas tener:</p>
+<ul>
+<li><b>Descripción general:</b> ¿qué he cambiado? ¿Ya está guardado en Git?</li>
+<li><b>Solicitudes de extracción:</b> ¿qué espera en GitHub?</li>
+<li><b>Commits:</b> ¿qué pasó antes y quién lo hizo?</li>
+<li><b>Sucursales:</b> ¿qué líneas de trabajo existen, aquí y a distancia?</li>
+<li><b>Revisión:</b> ¿qué encontraron mis agentes codificadores en este código? Esta sección tiene un capítulo propio, <a class="xref" href="#ch08">Capítulo 8</a>.</li>
+</ul>
+<p>Cuando el panel parece estrecho, el botón en la parte superior derecha lo extiende por toda la ventana. Los paneles permanecen como están debajo y el mismo botón los devuelve.</p>
+
+<h3>Cuando lee el repositorio</h3>
+<p>No esperas a Git. El panel muestra lo último que leyó, de una vez, y lo reemplaza cuando llega la nueva respuesta. Lee nuevamente cuando se abre, cuando regresa a la ventana, después de cualquier cosa que haga en el panel y cuando NyX ve que un comando en la terminal ha cambiado algo. Mientras el panel está oculto no lee nada.</p>
+<p>Lo que leyó por última vez también se conserva en su Mac, por lo que el panel no queda vacío después de reiniciar. Dicha copia se muestra desvaída hasta que llega la respuesta real y no se puede comprometer, presionar ni retirar de ella.</p>
+
+<h2>De un cambio a un compromiso</h2>
+<p>Los archivos tal como están en su disco se denominan <span class="term">árbol de trabajo</span>. Cuando guarda un archivo, el árbol de trabajo cambia, pero Git aún no ha registrado nada. En el medio hay dos pasos. Primero, <span class="term">presenta</span> los cambios que desea mantener juntos, lo que significa que los coloca en el siguiente paquete. Luego <span class="term">comprometer</span>: el paquete se cierra, recibe un mensaje y pasa a formar parte del historial.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Cambiado</b>Guardaste un archivo. Sólo tu disco lo sabe.</li>
+<li><span class="step">2</span><b>En preparación</b>Lo elegiste para la siguiente confirmación.</li>
+<li><span class="step">3</span><b>Confirmado</b>Está en el historial de esta Mac.</li>
+<li><span class="step">4</span><b>Empujado</b>El control remoto lo tiene y otros pueden obtenerlo.</li>
+</ol></div>
+<figcaption>El camino de un cambio. La descripción general muestra cuántos archivos hay en los dos primeros pasos y el encabezado cuenta las confirmaciones que esperan el último.</figcaption></figure>
+
+<p>La descripción general se presenta a lo largo de este camino. En lo alto está la rama. Debajo, el árbol de trabajo enumera sus archivos en tres grupos: preparados, no preparados y sin seguimiento, que son archivos nuevos que Git aún no conoce. Cada archivo muestra cuántas líneas se agregaron y eliminaron. Abra un archivo para ver el cambio en sí, con las líneas eliminadas en rojo, las líneas agregadas en verde y las palabras que difieren en un tono más brillante.</p>
+
+<div class="example"><p class="example-title">Pruébalo</p>
+<ol class="steps">
+<li>Cambie un archivo de un proyecto y guárdelo. Abra el panel en ese proyecto y elija <span class="ui">Overview</span>.</li>
+<li>Señale el archivo en la lista y haga clic en <span class="ui">Stage</span>. Pasa al grupo en escena.</li>
+<li>Haga clic en <span class="ui">Commit…</span> y escriba lo que cambió. Return inicia una nueva línea, por lo que un mensaje puede ser tan largo como necesites.</li>
+<li>Haga clic en el botón <span class="ui">Commit</span>. El archivo sale de la lista y la confirmación se encuentra en la parte superior de <span class="ui">Commits</span>.</li>
+</ol></div>
+
+<p>Si el botón está desactivado, indica el motivo: no hay nada preparado o el mensaje está vacío. Un mensaje que dejas sin terminar no se pierde. Cada repositorio conserva el suyo hasta que lo confirme o salga de NyX.</p>
+
+<h2>Empujar, tirar y buscar</h2>
+<p>Una confirmación solo está disponible en tu Mac. La mayoría de los proyectos también tienen una copia en un servidor, llamado <span class="term">remoto</span>, y su sucursal tiene un socio allí, su <span class="term">upstream</span>. La línea del encabezado compara los dos. " ↑ 2 adelante ↓ 1 detrás " significa que tienes dos confirmaciones que le faltan al control remoto y que a ti le falta una.</p>
+<p><b>buscar</b> es preguntar al control remoto qué hay de nuevo, para que estos números sean correctos. <b>pull</b> trae sus confirmaciones a su rama. Para <b>empujar</b> envía el tuyo allí. Los tres se ejecutan en segundo plano, y cuando uno ha funcionado, los números cambian y no se dice nada más. Si su sucursal aún no tiene upstream, el primer empujón genera uno.</p>
+<p>A veces el control remoto rechaza una inserción porque tiene confirmaciones que usted no tiene. Luego, el panel pregunta si desea <span class="term">forzar el envío</span>, lo que reemplaza la rama remota por la suya. La pregunta nombra esa rama y enumera las confirmaciones que perdería. La opción llamada “Con arrendamiento” se selecciona primero: se detiene si alguien cambió la sucursal desde su última recuperación. En la mayoría de los casos, la mejor respuesta es cancelar, tirar y volver a empujar.</p>
+
+<h2>Historia y ramas</h2>
+<p><span class="ui">Commits</span> muestra el historial, lo más nuevo primero. Las líneas de la izquierda son el gráfico: cada rama es una línea de su propio color, cada confirmación es un punto y una combinación de dos ramas es un cuadrado. El anillo marca dónde estás ahora. Elija una confirmación y sus archivos y cambios aparecerán debajo de la lista. También puedes iniciar una nueva rama desde cualquier confirmación que encuentres allí.</p>
+<p><span class="ui">Branches</span> enumera las ramas de esta Mac y luego las de cada control remoto. Cada uno muestra cuánto está por delante o por detrás y cuándo cambió por última vez. Dos palabras te ayudarán a ordenar. Una rama <b>fusionada</b> ya forma parte de la rama base, por lo que no se pierde nada al eliminarla. Una rama <b>obsoleta</b> no ha tenido confirmación durante tres meses.</p>
+<p>Cambiar a una rama es <span class="term">comprobarlo</span>: los archivos de su disco se convierten en los de esa rama. Cuando esto sobrescribe tus cambios, Git se niega, el panel dice qué archivos están en el camino y nada cambia.</p>
+<aside class="important"><p class="callout-title">Importante</p><p>Guarde sus archivos antes de cambiar de rama. El panel no le advierte sobre archivos abiertos en el editor de NyX con cambios no guardados.</p></aside>
+
+<h2>Solicitudes de extracción</h2>
+<p>Una <span class="term">solicitud de extracción</span> es una propuesta en GitHub para fusionar una rama con otra. Para estos, el panel utiliza el programa de línea de comandos propio de GitHub, <code>gh</code>. Lo instalas una vez e inicias sesión con él, y el panel funciona a través de ese inicio de sesión.</p>
+<blockquote><p>NyX no guarda ningún token propio.</p><footer>Documentación de NyX, <cite>Git panel</cite></footer></blockquote>
+<p>La sección enumera las solicitudes de extracción del repositorio. Puede limitar la lista a los suyos propios, a aquellos que esperan su revisión, a borradores o a los fusionados. La descripción general también tiene una tarjeta breve, <span class="ui">Needs your attention</span>, cuando se le solicita una revisión o cuando falla una verificación de su propio trabajo.</p>
+<p>Abra una solicitud de extracción para leerla como en GitHub: la descripción, la conversación, sus confirmaciones, sus comprobaciones y sus archivos. Puede responder, solicitar una revisión y fusionarse desde aquí. Lo que escribes se nota enseguida. Si GitHub lo rechaza, el panel vuelve a poner todo como estaba y dice por qué, y su texto vuelve al campo. También puedes abrir una nueva solicitud de extracción para la sucursal en la que te encuentras. Las imágenes de una descripción no se cargan; En su lugar hay una pequeña etiqueta.</p>
+
+<h3>Revisando los archivos modificados</h3>
+<p>Cuando eliges <span class="ui">Review</span> en una solicitud de extracción, el panel se extiende sobre la ventana por sí solo, porque el código necesita ancho. Los archivos están a la izquierda y el cambio a la derecha, ya sea en una columna o con los antiguos y los nuevos uno al lado del otro. Al cerrar la reseña, el panel vuelve al ancho que tenía.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip">#418</span><span class="dim">3 archivos · 1 visto</span><span class="mock-grow"></span><span class="mock-chip on">Unified</span><span class="mock-chip">Split</span></div>
+<div class="mock-body"><div class="mock-side"><span class="lbl">Archivos modificados</span><span class="dim"> ✓ README.md</span><br>☐ src/login.rs<br>☐ src/token.rs</div>
+<div class="mock-pane mint"><span class="lbl">src/login.rs</span><span class="dim">40</span> let usuario = find(nombre);<br><span class="dim">41 −</span> if usuario.old { return; }<br><span class="dim">41 +</span> if usuario.expired() { return rechazar(); }<br><br><span class="lbl">Tu comentario</span><span class="dim">Pendiente: solo tú puedes verlo</span></div></div>
+<div class="mock-status"><span>Pendiente de revisión · 1 comentario en 1 archivo</span><span class="mock-grow"></span><span class="dim">Comentario</span><span class="dim">Solicitar cambios</span><span>Aprobar</span></div>
+</div><figcaption>Un esquema de una revisión. Las marcas de la izquierda muestran con qué archivos ha terminado y la barra en la parte inferior contiene sus comentarios hasta que los envíe.</figcaption></figure>
+
+<p>Se guardan dos cosas mientras lees. El primero es lo que has <b>visto</b>. Marca un archivo como visto y el panel pasa al siguiente que no has visto. La marca está almacenada en GitHub, por lo que seguirá allí mañana. El segundo son tus comentarios. Se reúnen en una <span class="term">revisión pendiente</span> que solo usted puede ver. El autor los lee cuando envías la reseña como comentario, aprobación o solicitud de cambios.</p>
+<p>Sin una conexión, las confirmaciones, las ramas y el árbol de trabajo siguen funcionando, y la última lista de solicitudes de extracción se muestra descolorida por la edad.</p>
+
+<h2>Qué te pregunta primero</h2>
+<blockquote class="principle"><p>Una acción que pierde trabajo o que otros verán pregunta primero, sobre el panel.</p><footer>Documentación de NyX, <cite>Git panel</cite></footer></blockquote>
+<p>Cada pregunta dice lo que sucederá en este caso, no en general. Para empezar, siempre se elige Cancelar, por lo que un Regreso presionado por el hábito no hace daño. Para continuar, haga clic en la acción en sí o presione sus propias teclas, que se muestran en ella.</p>
+<table><thead><tr><th>Antes de...</th><th>La pregunta te lo dice</th></tr></thead><tbody>
+<tr><td>Elimina una rama</td><td>Si las confirmaciones no están en ninguna otra rama y se perderían</td></tr>
+<tr><td>Forzar empujes</td><td>Qué rama remota se escribe y qué confirmaciones se perdería</td></tr>
+<tr><td>Fusiona una solicitud de extracción</td><td>Qué solicitud de extracción, mediante qué método, en qué rama</td></tr>
+<tr><td>Envía una reseña</td><td>Qué respuesta das y en qué solicitud de extracción</td></tr>
+</tbody></table>
+<p>Si la solicitud de extracción obtiene nuevas confirmaciones mientras la pregunta está abierta, el panel no se fusiona. Dice lo que cambió y lee la solicitud de extracción nuevamente. Un push, un pull y un commit no se cuestionan: tú los pediste y ninguno pierde nada.</p>
+
+<p class="sources"><b>Fuentes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

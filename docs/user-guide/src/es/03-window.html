@@ -1,0 +1,75 @@
+<section class="chapter">
+<h1>La ventana, pestañas y paneles</h1>
+<p class="lede">Las pestañas mantienen separadas las diferentes piezas de trabajo y los paneles colocan las partes de una pieza una al lado de la otra. Este capítulo explica cómo NyX los clasifica, dónde va tu escritura y por qué todo sigue ahí mañana.</p>
+
+<div class="glance"><p class="glance-title">En este capítulo</p>
+<ul><li>Tres grupos de pestañas</li><li>División de una pestaña y el panel que tiene las teclas</li><li>Qué vuelve después de reiniciar</li><li>El fondo de cristal</li><li>Cómo NyX evita que cierres algo por error</li></ul></div>
+
+<h2>Tres grupos de pestañas</h2>
+<p>En la mayoría de los programas, las pestañas están en el orden en que las abrió y, después de una hora, se mezclan un terminal, dos archivos y una página web. NyX los clasifica por usted. La barra de título tiene tres grupos, cada uno en un marco propio llamado <span class="term">bandeja</span>, y una nueva pestaña siempre va al final del grupo al que pertenece.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>tienda</span><span class="mock-chip"><span class="dot amber"></span>api</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip"><span class="dim">TS</span> cart.ts</span><span class="mock-chip"><span class="dim">MD</span> README.md</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip">Shop, checkout</span><span class="dim">+</span><span class="mock-grow"></span></div>
+<div class="mock-body" style="min-height:18mm"><div class="mock-pane"><span class="lbl">Sesiones</span><span class="dim">Terminales. El + abre uno nuevo.</span></div>
+<div class="mock-pane"><span class="lbl">Archivos</span><span class="dim">Archivos que abrió en el editor. El + abre el buscador.</span></div>
+<div class="mock-pane"><span class="lbl">Páginas web</span><span class="dim">Páginas en una pestaña propia. El + abre una página vacía.</span></div></div>
+</div><figcaption>Un dibujo de la barra de título. El punto menta dice que el último comando de la pestaña salió bien, el naranja que falló.</figcaption></figure>
+
+<p>Una pestaña de terminal se llama <span class="term">sesión</span>. Su punto es perfecto y se vuelve naranja cuando falla el último comando, por lo que puede ver desde otra pestaña que las pruebas no pasaron. Una pestaña de archivo muestra el tipo de archivo y un punto gris cuando el archivo tiene cambios que no ha guardado. Las bandejas de archivos y páginas web aparecen sólo cuando hay algo en ellas.</p>
+<p>Cuando la ventana se vuelve demasiado estrecha para todas las pestañas, los grupos que no estás utilizando se pliegan en un pequeño chip con un símbolo, un número y un nombre. Nada está cerrado: un clic en el chip te lleva de vuelta a la última pestaña que usaste en ese grupo.</p>
+
+<h3>Nombres que siguen tu trabajo</h3>
+<p>No es necesario nombrar una pestaña. Se llama a una sesión después de la carpeta en la que se encuentra y lo sigue cuando cambia a otra. Una pestaña de archivo tiene el nombre de su archivo y una página web su título. Mientras que un programa como vim o una conexión ssh establece un título, la pestaña lo muestra en su lugar.</p>
+<p>Si guardas varios terminales en la misma carpeta, un nombre propio ayuda. Haga doble clic en la pestaña, escriba un nombre como <code>server</code> y presione <kbd>↩</kbd>. Ese nombre permanece, también después de reiniciar, hasta que vuelvas a vaciar el campo.</p>
+
+<h2>Paneles y el que tiene las llaves</h2>
+<p>Una pestaña comienza con un panel que la llena. Presione <kbd>⌘</kbd><kbd>D</kbd>, o el botón con el cuadrado dividido en la barra de título, y se dividirá en dos, uno al lado del otro. Con <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd>, el nuevo panel va debajo. Cada mitad se puede dividir nuevamente, con la profundidad que desee, y puede arrastrar la línea entre dos paneles. Un nuevo panel, como una nueva pestaña, comienza en la carpeta del panel de donde proviene.</p>
+<p>Puede haber varios paneles a la vista, pero el teclado solo puede mostrar uno de ellos. Esta guía lo llama <em>el panel que tiene las claves</em>; otros libros dicen que tiene el foco. Un clic en un panel le da las claves. NyX le muestra cuál es de dos maneras: los otros paneles están atenuados y su cursor es un contorno en lugar de un bloque relleno.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>comprar</span><span class="mock-grow"></span><span class="mock-chip">Files</span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Tiene las claves</span><span class="prompt">❯</span> git status<br><span class="dim">En pago en sucursal</span></div>
+<div class="mock-col"><div class="mock-pane"><span class="lbl">Se ejecuta solo</span><span class="dim">npm run dev<br>Listo en el puerto 3000</span></div>
+<div class="mock-pane"><span class="lbl">Se ejecuta solo</span><span class="dim">prueba npm -- --watch<br>12 aprobadas</span></div></div></div>
+<div class="mock-status"><span>pagar</span><span class="dim">3 paneles</span><span class="mock-grow"></span></div>
+</div><figcaption>Una tarea en tres paneles. El marco alrededor del panel izquierdo se agrega aquí para marcarlo; en NyX los paneles de la derecha estarían atenuados.</figcaption></figure>
+
+<p>Este panel decide más que dónde van las letras. La barra de estado habla de ello. El buscador de archivos busca su carpeta, la barra lateral muestra su proyecto y el panel Git su repositorio. Si uno de ellos muestra un proyecto que no esperabas, mira primero qué panel tiene las claves.</p>
+<p>Las divisiones y tabulaciones responden a diferentes preguntas. Divida una pestaña cuando desee ver dos cosas a la vez, como un servidor y las solicitudes que le envía. Abre una nueva pestaña cuando pases a otra cosa.</p>
+
+<h2>Qué vuelve después de un reinicio</h2>
+<p>NyX recuerda cómo lo dejaste. Poco después de cada cambio, y una vez más al salir, anota qué ventanas están abiertas, dónde se encuentran y qué hay en ellas. La próxima vez que lo inicies, todo el arreglo volverá a estar ahí. Esto está activado desde el principio y una línea en la configuración lo desactiva.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Vuelve como estaba</p><p>Windows con su tamaño y ubicación, pestañas con sus nombres y divisiones.</p><p>Archivos en el editor de NyX, en la línea en la que estabas. Vistas previas y páginas web con hasta dónde se ha desplazado.</p></div>
+<div class="card amber"><p class="card-title">Comienza de nuevo</p><p>Cada terminal obtiene un nuevo shell, en la carpeta en la que estaba el anterior.</p><p>Una carpeta que ya no existe le proporciona su carpeta de inicio.</p></div>
+<div class="card grey"><p class="card-title">No vuelve</p><p>Programas que estaban ejecutándose.</p><p>Páginas web privadas, que no dejan nada atrás.</p></div>
+</div>
+<p>Hay una forma de empezar con un escritorio limpio: cierra todas las ventanas tú mismo. NyX lo toma como el final de la sesión y el siguiente inicio abre una nueva ventana. El registro se guarda en su carpeta Biblioteca, en un archivo que solo su cuenta de usuario puede leer.</p>
+
+<h2>El fondo de cristal</h2>
+<p>La ventana de NyX deja pasar una pequeña parte del escritorio, suavizada para que no perturbe el texto. Cuánto es cuestión de gustos y de tu fondo de pantalla, así que lo fijas a ojo. Presione <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd>, o el círculo medio lleno en la barra de título, y se abrirán dos controles deslizantes sobre la ventana.</p>
+
+<figure class="shot"><img src="screenshots/glass.png" alt=""><figcaption>Los controles de vidrio, abiertos sobre un panel. Cada movimiento de un control deslizante se muestra a la vez, para que puedas juzgar el resultado detrás de tu propio texto.</figcaption></figure>
+
+<p><span class="ui">Fill</span> así de sólido es el fondo: en el extremo derecho nada brilla. <span class="ui">Blur</span> es cuánto se suaviza la imagen detrás. Los cambios cuentan para cada ventana de inmediato y NyX los escribe en su archivo de configuración. La débil marca NyX en el medio de la ventana también pertenece al fondo. El botón con una N en la barra de título lo quita y lo trae de vuelta.</p>
+
+<h2>Cerrar sin perder trabajo</h2>
+<p>El cierre va de pequeño a grande. <kbd>⌘</kbd><kbd>W</kbd> cierra el panel que tiene las claves. Cuando era el único panel, su pestaña va con él y con la última pestaña la ventana. <kbd>⌘</kbd><kbd>Q</kbd> sale de NyX. Un shell que espera su indicación no tiene nada que perder y se cierra de inmediato. Para todo lo demás, NyX pregunta primero.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Sales</b>O cierras un panel, una pestaña o una ventana.</li>
+<li><span class="step">2</span><b>Programas</b>Si uno se está ejecutando, NyX lo nombra y pregunta.</li>
+<li><span class="step">3</span><b>Archivos no guardados</b>Cada editor pasa al frente y pregunta qué hacer.</li>
+<li><span class="step">4</span><b>NyX se cierra</b>Solo cuando se responden todas las preguntas.</li>
+</ol></div>
+<figcaption>Qué sucede entre tu deseo de dejar de fumar y el final. Cancele en cualquier paso y todo permanecerá abierto.</figcaption></figure>
+
+<p>La pregunta dice lo que está en juego, por ejemplo, "claude se está ejecutando en este panel". Con varios los cuenta y nombra los primeros. Un editor con cambios no guardados ofrece guardarlos, descartarlos o cancelarlos, y uno cancela el cierre completo.</p>
+
+<blockquote><p>No es necesario saberlos de memoria.</p><footer>Documentación de NyX, <cite>Shortcuts</cite></footer></blockquote>
+<p>Esa frase abre la lista de todas las claves y también es válida para este capítulo. Todo lo que se menciona aquí está en el menú en el extremo derecho de la barra de título, con sus teclas al lado.</p>
+
+<p class="sources"><b>Fuentes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

@@ -1,0 +1,98 @@
+<section class="chapter">
+<h1>Bảng Git</h1>
+<p class="lede">Bảng điều khiển Git hiển thị dự án bạn đang thực hiện bên cạnh terminal mà bạn đang làm việc. Chương này giải thích cách nó theo dõi bạn, những gì nó làm thay mặt bạn và những gì nó yêu cầu trước khi thực hiện.</p>
+
+<div class="glance"><p class="glance-title">Trong chương này</p>
+<ul><li>Làm thế nào hội đồng biết dự án nào sẽ hiển thị</li><li>Cách thay đổi, từ tập tin đã chỉnh sửa sang điều khiển từ xa</li><li>Đọc lịch sử, nhánh và yêu cầu kéo</li><li>Những câu hỏi mà ban hội thẩm đặt ra trước khi hành động</li></ul></div>
+
+<h2>Theo dõi kho mã đang làm việc</h2>
+<p>Git là chương trình ghi lại lịch sử của một dự án. Một thư mục mà nó quản lý được gọi là<span class="term">kho lưu trữ</span>. Bạn có thể làm việc với Git bằng cách gõ lệnh và trong NyX bạn vẫn có thể làm được. Bảng điều khiển là cách thứ hai để thực hiện công việc tương tự: nó chạy Git cho bạn ở chế độ nền và hiển thị cho bạn câu trả lời dưới dạng danh sách, nút và dòng màu.</p>
+<p>Nhấn <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> hoặc nhấp vào <span class="ui">Git</span> trên thanh tiêu đề. Bảng điều khiển mở ra ở phía bên phải của cửa sổ. Các ô của bạn di chuyển tới để nhường chỗ và chúng sẽ lấy lại không gian khi bạn ẩn nó lại.</p>
+<p>Bạn không bao giờ nói cho bảng điều khiển biết nên mở kho lưu trữ nào. Nó nhìn vào khung đang nhận thao tác bàn phím, lấy thư mục chứa khung đó và tìm kho lưu trữ mà thư mục đó thuộc về. Khi bạn nhấp vào một khung hoạt động trong dự án khác, bảng đó sẽ thay đổi theo bạn. Để xem kho lưu trữ khác, hãy đi tới thư mục của nó trong terminal với <code>cd</code>. Trong một thư mục không thuộc kho lưu trữ nào, bảng điều khiển sẽ thông báo như vậy và đề nghị bắt đầu một thư mục ở đó.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/git.png" alt="">
+<span class="pin" style="left:28.5%;top:37%">1</span><span class="pin" style="left:51.4%;top:14.4%">2</span><span class="pin" style="left:53.2%;top:44%">3</span><span class="pin" style="left:82.7%;top:32.3%">4</span><span class="pin" style="left:73.9%;top:54.9%">5</span><span class="pin" style="left:87.2%;top:14.4%">6</span></div>
+
+<ol class="legend"><li><b>Khung có tiêu điểm.</b> Thư mục của nó quyết định bạn nhìn thấy kho lưu trữ nào.</li><li><b>Tiêu đề.</b> Kho lưu trữ, nhánh và khoảng cách từ nó đến điều khiển từ xa.</li><li><b>Rail.</b> Một biểu tượng cho mỗi phần. Các cam kết được mở ở đây.</li><li><b>Lịch sử.</b> Cam kết mới nhất nằm ở trên cùng, với biểu đồ ở bên trái.</li><li><b>Cam kết đã chọn.</b> Ai đã thực hiện nó và các dòng mà nó đã thay đổi.</li><li><b>Lan truyền.</b> Cung cấp cho bảng điều khiển toàn bộ cửa sổ và ngược lại.</li></ol>
+<figcaption>Bảng Git bên cạnh terminal. Cả hai đều hiển thị sáu cam kết giống nhau: terminal ở dạng văn bản, bảng điều khiển là lịch sử bạn có thể mở.</figcaption></figure>
+
+<p>Bảng này có năm phần, mỗi phần dành cho mỗi loại câu hỏi mà bạn có thể có:</p>
+<ul>
+<li><b>Tổng quan:</b> tôi đã thay đổi những gì và nó đã được lưu trong Git chưa?</li>
+<li><b>Yêu cầu kéo:</b> điều gì đang chờ đợi trên GitHub?</li>
+<li><b>Cam kết:</b> chuyện gì đã xảy ra trước đây và ai đã thực hiện việc đó?</li>
+<li><b>Chi nhánh:</b> những dòng công việc nào tồn tại, ở đây và từ xa?</li>
+<li><b>Đánh giá:</b> nhân viên lập trình của tôi đã tìm thấy gì trong mã này? Phần này có một chương riêng, <a class="xref" href="#ch08">Chương 8</a>.</li>
+</ul>
+<p>Khi bảng điều khiển có cảm giác hẹp, nút ở trên cùng bên phải sẽ trải rộng bảng điều khiển ra toàn bộ cửa sổ. Các khung vẫn giữ nguyên như cũ và nút tương tự sẽ đưa chúng trở lại.</p>
+
+<h3>Khi nó đọc kho lưu trữ</h3>
+<p>Bạn không đợi Git. Bảng điều khiển hiển thị những gì nó đọc cuối cùng cùng một lúc và thay thế nó khi có câu trả lời mới. Nó sẽ đọc lại khi mở ra, khi bạn quay lại cửa sổ, sau bất kỳ thao tác nào bạn thực hiện trong bảng điều khiển và khi NyX thấy rằng một lệnh trong terminal đã thay đổi điều gì đó. Trong khi bảng điều khiển bị ẩn, nó không đọc được gì.</p>
+<p>Những gì nó đọc cuối cùng cũng được lưu giữ trên máy Mac của bạn, do đó bảng điều khiển sẽ không trống sau khi khởi động lại. Bản sao như vậy sẽ bị mờ đi cho đến khi có câu trả lời thực sự và bạn không thể cam kết, đẩy hoặc rút khỏi nó.</p>
+
+<h2>Từ thay đổi đến commit</h2>
+<p>Các tệp trên đĩa của bạn được gọi là <span class="term">cây làm việc</span>. Khi bạn lưu một tập tin, cây làm việc sẽ thay đổi nhưng Git vẫn chưa ghi gì cả. Hai bước nằm ở giữa. Trước tiên, bạn <span class="term">phân giai đoạn</span> những thay đổi mà bạn muốn giữ nguyên, nghĩa là bạn đặt chúng vào gói tiếp theo. Sau đó, bạn <span class="term">cam kết</span>: bưu kiện đã được đóng, nhận được tin nhắn và trở thành một phần của lịch sử.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Đã thay đổi</b>Bạn đã lưu một tệp. Chỉ có đĩa của bạn mới biết.</li>
+<li><span class="step">2</span><b>Được dàn dựng</b>Bạn đã chọn nó cho lần xác nhận tiếp theo.</li>
+<li><span class="step">3</span><b>Đã cam kết</b>Nó đã có trong lịch sử trên máy Mac này.</li>
+<li><span class="step">4</span><b>Đã đẩy</b>Điều khiển từ xa có nó và những người khác có thể lấy nó.</li>
+</ol></div>
+<figcaption>Con đường của sự thay đổi. Phần Tổng quan cho biết có bao nhiêu tệp ở hai bước đầu tiên và tiêu đề đếm số lần xác nhận chờ bước cuối cùng.</figcaption></figure>
+
+<p>Tổng quan được trình bày dọc theo đường dẫn này. Trên cùng là nhánh. Bên dưới nó, cây làm việc liệt kê các tệp của bạn theo ba nhóm: được phân loại, không phân loại và không được theo dõi, đây là các tệp mới mà Git chưa biết. Mỗi tệp hiển thị số dòng đã được thêm và xóa. Hãy mở một tệp để xem sự thay đổi, với các dòng bị xóa màu đỏ, các dòng được thêm vào màu xanh lục và các từ có màu sáng hơn.</p>
+
+<div class="example"><p class="example-title">Hãy thử</p>
+<ol class="steps">
+<li>Thay đổi tệp của dự án và lưu nó. Mở bảng trong dự án đó và chọn <span class="ui">Overview</span>.</li>
+<li>Trỏ vào tệp trong danh sách và nhấp vào <span class="ui">Stage</span>. Nó di chuyển đến nhóm dàn dựng.</li>
+<li>Nhấp vào <span class="ui">Commit…</span> và viết những gì bạn đã thay đổi. Return bắt đầu một dòng mới, vì vậy tin nhắn có thể dài bao nhiêu tùy ý bạn.</li>
+<li>Nhấp vào nút <span class="ui">Commit</span>. Tệp rời khỏi danh sách và cam kết nằm ở đầu <span class="ui">Commits</span>.</li>
+</ol></div>
+<p>Nếu nút này tắt, nó sẽ cho biết lý do: không có gì được dàn dựng hoặc thông báo trống. Một tin nhắn bạn để lại chưa hoàn thành sẽ không bị mất. Mỗi kho lưu trữ sẽ giữ một kho lưu trữ riêng cho đến khi bạn cam kết hoặc thoát khỏi NyX.</p>
+
+<h2>Push, pull và fetch</h2>
+<p>Cam kết chỉ có trên máy Mac của bạn. Hầu hết các dự án cũng có một bản sao trên máy chủ, được gọi là <span class="term">từ xa</span> và chi nhánh của bạn có một đối tác ở đó, <span class="term">ngược dòng</span> của nó. Dòng trong tiêu đề so sánh hai. “↑2 phía trước ↓1 phía sau” có nghĩa là bạn có hai cam kết thiếu điều khiển từ xa và nó có một cam kết bạn thiếu.</p>
+<p>Để <b>tìm nạp</b> là hỏi điều khiển từ xa có gì mới để những con số này đúng. Để <b>pull</b> đưa các cam kết của nó vào nhánh của bạn. Để <b>push</b> gửi của bạn tới đó. Cả ba đều chạy ở chế độ nền và khi một cái hoạt động xong, các con số sẽ thay đổi và không có gì được nói thêm. Nếu nhánh của bạn chưa có thượng nguồn, lần đẩy đầu tiên sẽ tạo thành một nhánh.</p>
+<p>Đôi khi điều khiển từ xa từ chối một lần đẩy vì nó có những cam kết mà bạn không có. Sau đó, bảng điều khiển sẽ hỏi xem có nên <span class="term">buộc đẩy</span> hay không, thay thế nhánh từ xa bằng nhánh của bạn. Câu hỏi đặt tên cho nhánh đó và liệt kê các cam kết mà nó sẽ mất. Lựa chọn có tên “Với hợp đồng thuê” được chọn trước tiên: nó sẽ dừng nếu ai đó thay đổi chi nhánh kể từ lần tìm nạp cuối cùng của bạn. Trong hầu hết các trường hợp, câu trả lời tốt hơn là hủy, kéo và đẩy lại.</p>
+
+<h2>Lịch sử và nhánh</h2>
+<p><span class="ui">Commits</span> hiển thị lịch sử, mới nhất trước tiên. Các dòng ở bên trái là biểu đồ: mỗi nhánh là một dòng có màu riêng, mỗi nhánh là một dấu chấm và sự hợp nhất của hai nhánh là một hình vuông. Chiếc nhẫn đánh dấu vị trí hiện tại của bạn. Chọn một cam kết, các tệp của nó và các thay đổi của nó sẽ xuất hiện trong danh sách. Bạn cũng có thể bắt đầu một nhánh mới từ bất kỳ cam kết nào bạn tìm thấy ở đó.</p>
+<p><span class="ui">Branches</span> liệt kê các nhánh trên máy Mac này, sau đó là các nhánh trên mỗi điều khiển từ xa. Mỗi cái đều cho thấy nó tiến hay lùi bao xa và lần cuối cùng nó thay đổi là khi nào. Hai từ giúp bạn dọn dẹp. Nhánh <b>đã hợp nhất</b> đã là một phần của nhánh cơ sở nên không bị mất gì khi bạn xóa nó. Một nhánh <b>cũ</b> không có cam kết nào trong ba tháng.</p>
+<p>Chuyển sang một nhánh là phải <span class="term">kiểm tra</span>: các tệp trên đĩa của bạn sẽ trở thành tệp của nhánh đó. Khi thao tác này ghi đè các thay đổi của bạn, Git từ chối, bảng điều khiển sẽ cho biết tệp nào đang bị cản trở và không có gì thay đổi.</p>
+<aside class="important"><p class="callout-title">Quan trọng</p><p>Lưu tệp của bạn trước khi chuyển nhánh. Bảng điều khiển không cảnh báo bạn về các tệp đang mở trong trình chỉnh sửa của NyX với những thay đổi chưa được lưu.</p></aside>
+
+<h2>Pull request</h2>
+<p><span class="term">yêu cầu kéo</span> là một đề xuất trên GitHub để hợp nhất nhánh này với nhánh khác. Đối với những điều này, bảng điều khiển sử dụng chương trình dòng lệnh riêng của GitHub, <code>gh</code>. Bạn cài đặt nó một lần và đăng nhập bằng nó và bảng điều khiển sẽ hoạt động thông qua thông tin đăng nhập đó.</p>
+<blockquote><p>NyX không giữ token riêng.</p><footer>Tài liệu của NyX, <cite>Git panel</cite></footer></blockquote>
+<p>Phần liệt kê các yêu cầu kéo của kho lưu trữ. Bạn có thể thu hẹp danh sách thành danh sách của riêng bạn, danh sách chờ bạn xem xét, bản nháp hoặc danh sách đã hợp nhất. Tổng quan cũng có một thẻ ngắn, <span class="ui">Needs your attention</span>, khi bạn được yêu cầu đánh giá hoặc khi công việc của bạn không được kiểm tra.</p>
+<p>Mở một yêu cầu kéo để đọc nó như trên GitHub: mô tả, cuộc hội thoại, cam kết, kiểm tra và các tệp trong đó. Bạn có thể trả lời, yêu cầu đánh giá và hợp nhất từ ​​đây. Những gì bạn viết hiển thị cùng một lúc. Nếu GitHub từ chối, bảng điều khiển sẽ đưa mọi thứ trở lại như cũ và cho biết lý do, đồng thời văn bản của bạn sẽ quay trở lại trường. Bạn cũng có thể mở một yêu cầu kéo mới cho nhánh bạn đang ở. Hình ảnh trong mô tả không được tải; một nhãn nhỏ đứng ở vị trí của chúng.</p>
+
+<h3>Xem lại các tập tin đã thay đổi</h3>
+<p>Khi bạn chọn <span class="ui">Review</span> theo yêu cầu kéo, bảng điều khiển sẽ tự trải rộng trên cửa sổ vì mã cần có chiều rộng. Các tập tin ở bên trái và thay đổi ở bên phải, trong một cột hoặc cũ và mới cạnh nhau. Khi bạn đóng bài đánh giá, bảng điều khiển sẽ quay trở lại chiều rộng ban đầu.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip">#418</span><span class="dim">3 tệp · 1 lượt xem</span><span class="mock-grow"></span><span class="mock-chip on">Unified</span><span class="mock-chip">Split</span></div>
+<div class="mock-body"><div class="mock-side"><span class="lbl">Các tệp đã thay đổi</span><span class="dim"> ✓ README.md</span><br>☐ src/login.rs<br>☐ src/token.rs</div>
+<div class="mock-pane mint"><span class="lbl">src/login.rs</span><span class="dim">40</span> let user = find(name);<br><span class="dim">41 −</span> if user.old { return; <br><span class="dim">41 +</span> if user.expired() { return chối(); <br><br><span class="lbl">Nhận xét của bạn</span><span class="dim">Đang chờ xử lý: chỉ bạn mới có thể xem nhận xét đó</span></div></div>
+<div class="mock-status"><span>Đang chờ xem xét · 1 nhận xét trên 1 tệp</span><span class="mock-grow"></span><span class="dim">Nhận xét</span><span class="dim">Yêu cầu thay đổi</span><span>Phê duyệt</span></div>
+</div><figcaption>Sơ đồ đánh giá. Dấu tích ở bên trái hiển thị những tệp bạn đã hoàn thành và thanh ở phía dưới chứa nhận xét của bạn cho đến khi bạn gửi chúng.</figcaption></figure>
+
+<p>Có hai điều được lưu giữ khi bạn đọc. Đầu tiên là những gì bạn đã <b>đã xem</b>. Đánh dấu một tập tin là đã xem và bảng điều khiển sẽ chuyển sang tập tin tiếp theo mà bạn chưa xem. Dấu được lưu trữ trên GitHub nên ngày mai nó vẫn còn ở đó. Thứ hai là ý kiến ​​của bạn. Họ tập hợp lại thành một <span class="term">đang chờ xem xét</span> mà chỉ bạn mới có thể xem. Tác giả sẽ đọc chúng khi bạn gửi bài đánh giá dưới dạng nhận xét, phê duyệt hoặc yêu cầu thay đổi.</p>
+<p>Nếu không có kết nối, các cam kết, nhánh và cây đang làm việc sẽ tiếp tục hoạt động và danh sách yêu cầu kéo cuối cùng được hiển thị mờ dần theo tuổi của nó.</p>
+
+<h2>Xác nhận trước khi thực hiện</h2>
+<blockquote class="principle"><p>Một hành động mất việc hoặc hành động mà người khác sẽ nhìn thấy sẽ hỏi trước tiên, trên bảng điều khiển.</p><footer>Tài liệu NyX, <cite>Git panel</cite></footer></blockquote>
+<p>Mỗi câu hỏi đều nói lên điều gì sẽ xảy ra trong trường hợp này chứ không phải nói chung chung. Việc hủy bỏ luôn được chọn để bắt đầu, do đó việc quay lại do thói quen ép buộc không có hại gì. Để tiếp tục, bạn nhấp vào chính hành động đó hoặc nhấn các phím riêng được hiển thị trên đó.</p>
+<table><thead><tr><th>Trước nó…</th><th>Câu hỏi cho bạn biết</th></tr></thead><tbody>
+<tr><td>Xóa một nhánh</td><td>Liệu các cam kết không có ở nhánh nào khác và sẽ bị mất</td></tr>
+<tr><td>Lực đẩy</td><td>Nhánh từ xa nào được viết và cam kết nào sẽ bị mất</td></tr>
+<tr><td>Hợp nhất một yêu cầu kéo</td><td>Yêu cầu kéo nào, bằng phương thức nào, vào nhánh nào</td></tr>
+<tr><td>Gửi đánh giá</td><td>Bạn đưa ra câu trả lời nào và yêu cầu kéo nào</td></tr>
+</tbody></table>
+<p>Nếu yêu cầu kéo nhận được các cam kết mới trong khi câu hỏi đang mở, bảng sẽ không hợp nhất. Nó cho biết những gì đã thay đổi và đọc lại yêu cầu kéo. Đẩy, kéo và cam kết không bị nghi ngờ: bạn đã yêu cầu chúng và không ai trong số chúng mất gì cả.</p>
+
+<p class="sources"><b>Nguồn</b><a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

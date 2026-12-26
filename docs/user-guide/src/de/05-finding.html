@@ -1,0 +1,72 @@
+<section class="chapter">
+<h1>Dateien und Text suchen</h1>
+<p class="lede">Es gibt drei Möglichkeiten, eine Datei in NyX zu finden: über ihren Namen, über ein Wort, das darin steht, und über ihren Platz im Projekt. In diesem Kapitel wird erklärt, wie jeder von ihnen aussieht und was er auslässt.</p>
+
+<div class="glance"><p class="glance-title">In diesem Kapitel</p>
+<ul><li>Welche der drei Möglichkeiten wählen</li><li>Wie ein paar Buchstaben eine Datei finden</li><li>Den Text eines ganzen Projekts durchsuchen</li><li>Die Seitenleiste und das Ändern von Dateien darin</li></ul></div>
+
+<h2>Drei Wege zu einer Datei</h2>
+<p>Wenn Sie wissen, wie eine Datei heißt, verwenden Sie den <span class="term">Finder</span>. Wenn Sie nur wissen, was darin steht, durchsuchen Sie den Text. Wenn Sie sich umsehen oder etwas erstellen, umbenennen oder entfernen möchten, öffnen Sie die <span class="term">Seitenleiste</span>. Alle drei öffnen eine Datei auf die gleiche Weise: in einem neuen Tab zwischen Ihren Dateien oder, wenn die Datei bereits geöffnet ist, indem Sie zu ihrem Tab weitergeleitet werden.</p>
+
+<table>
+<thead><tr><th></th><th>Finder</th><th>Textsuche</th><th>Seitenleiste</th></tr></thead>
+<tbody>
+<tr><td>Sie wissen</td><td>Teil des Namens oder Pfads</td><td>Ein Wort in der Datei</td><td>Wo es ist</td></tr>
+<tr><td>Es sucht in</td><td>Der Ordner, in dem sich Ihr Terminal befindet, und alles darunter</td><td>Die gleichen Dateien wie der Finder</td><td>Das gesamte Git-Repository oder der Ordner, falls keiner vorhanden ist</td></tr>
+<tr><td>Die Datei wird geöffnet</td><td>Am Anfang</td><td>In der von Ihnen gewählten Zeile</td><td>Am Anfang</td></tr>
+</tbody></table>
+
+<p>Die zweite Reihe ist einen zweiten Blick wert. Der Finder startet im Ordner des Bereichs, der die Schlüssel enthält. Wenn Sie mit <code>cd</code> tief in ein Projekt eingestiegen sind, wird nur das aufgelistet, was sich unterhalb dieses Punktes befindet, was bei einem großen Projekt nützlich und überraschend ist, wenn Sie es nicht erwarten. Der Fuß des Finders benennt immer den Ordner, den er durchsucht.</p>
+
+<h3>Was weggelassen wird</h3>
+<p>Ein Projektordner enthält viele Dateien, die niemand von Hand geschrieben hat: heruntergeladene Bibliotheken, Ergebnisse eines Builds, temporäre Kopien. Entwickler listen sie in einer Datei namens <code>.gitignore</code> auf, sodass Git sie übergeht. NyX liest die gleichen Listen und lässt diese Dateien an allen drei Stellen weg. Dateien, deren Name mit einem Punkt beginnt, den der Finder von macOS ausblendet, werden angezeigt, da ein Entwickler sie benötigt. Nur Gits eigener Ordner <code>.git</code> wird nie angezeigt.</p>
+<p>Wenn eine Datei, die Sie erwarten, nicht angezeigt wird, überprüfen Sie zunächst Folgendes: Hat sie den Namen <code>.gitignore</code>?</p>
+
+<h2>Der Finder</h2>
+<p>Drücken Sie <kbd>⌘</kbd><kbd>P</kbd> oder klicken Sie in der Titelleiste auf <span class="ui">Files</span>. Über Ihren Fenstern öffnet sich ein Panel mit einer Zeile zum Eingeben und einer Liste darunter. Bevor Sie etwas eingeben, werden die zuletzt geöffneten Dateien zuerst angezeigt, die letzte ganz oben. Also bringt <kbd>⌘</kbd><kbd>P</kbd> gefolgt von <kbd>↩</kbd> die Datei zurück, die Sie gerade hatten.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/finder.png" alt="">
+<span class="pin" style="left:37%;top:27.6%">1</span><span class="pin" style="left:67%;top:27.6%">2</span><span class="pin" style="left:77%;top:36.7%">3</span><span class="pin" style="left:45%;top:57.7%">4</span><span class="pin" style="left:74.5%;top:72%">5</span></div>
+<ol class="legend">
+<li><b>Was Sie eingegeben haben.</b> Die Liste ändert sich mit jedem Buchstaben.</li>
+<li><b>Dateien oder Text.</b> Das gleiche Panel durchsucht Namen oder Inhalte.</li>
+<li><b>Die beste Übereinstimmung.</b> Return öffnet es.</li>
+<li><b>Getrennt gefundene Buchstaben.</b> Sie zählen auch, haben aber einen niedrigeren Rang.</li>
+<li><b>Anzahl.</b> Übereinstimmende Dateien aus allen aufgelisteten Dateien.</li>
+</ol>
+<figcaption>Der Finder mit einem eingegebenen Wort. Die übereinstimmenden Buchstaben sind farbig, sodass Sie sehen können, warum sich die einzelnen Dateien in der Liste befinden.</figcaption></figure>
+
+<h3>Wie ein paar Buchstaben ausreichen</h3>
+<p>Sie müssen einen Namen weder vom Anfang noch ohne Lücken eingeben. Die Regel ist kurz:</p>
+<blockquote><p>Die von Ihnen eingegebenen Buchstaben müssen im Pfad in dieser Reihenfolge erscheinen, nicht unbedingt nebeneinander: <code>fmain</code> findet <code>src/finder/main.rs</code>.</p><footer>NyX-Dokumentation, <cite>File finder</cite></footer></blockquote>
+<p>Viele Dateien können einer so losen Regel entsprechen, daher kommt es auf ihre Reihenfolge in der Liste an. NyX stellt diejenigen an die erste Stelle, die eine Person meinen würde: Buchstaben am Anfang eines Wortes zählen mehr als Buchstaben in der Mitte, Buchstaben, die zusammenstehen, mehr als verstreute, und der Name der Datei mehr als die Ordner, in denen sie sich befindet. Eine Datei, die Sie kürzlich geöffnet haben, übertrifft eine andere, die ebenfalls passt. Groß- und Kleinbuchstaben werden gleich behandelt. Buchstaben mit Akzent sind nicht: <code>e</code> findet <code>é</code> nicht.</p>
+<p>In der Praxis geben Sie die ersten Buchstaben von zwei oder drei Teilen des Pfads ein, schauen Sie sich die oberste Zeile an und drücken Sie <kbd>↩</kbd>. Wenn es die oberste Zeile nicht ist, klärt normalerweise ein weiterer Buchstabe die Sache.</p>
+
+<h2>Suche im Text</h2>
+<p>Drücken Sie <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd> oder wählen Sie <span class="ui">Text</span> im geöffneten Finder. Jetzt schaut NyX in die Dateien. Jede Zeile der Liste ist eine Zeile, in der Ihre Wörter gefunden wurden, mit der Zeilennummer links und dem Namen der Datei unten. <kbd>↩</kbd> öffnet die Datei genau in dieser Zeile.</p>
+
+<figure class="shot half"><img src="screenshots/search.png" alt=""><figcaption>Jeder Ort, an dem <code>clean_name</code> verwendet wird, in einer Liste. Der Fuß gibt an, wie viele es sind und in wie vielen Dateien.</figcaption></figure>
+
+<p>Die Suche beginnt, sobald Sie zwei Zeichen eingegeben haben, und beginnt mit jedem weiteren erneut. Ihre Eingabe wird als reiner Text übernommen. Großbuchstaben sind nur wichtig, wenn Sie einen verwenden: <code>error</code> findet auch <code>Error</code>, <code>Error</code> findet jedoch nur sich selbst. Drei kleine Schalter neben dem Feld machen die Suche strenger oder allgemeiner: genaue Großbuchstaben, nur ganze Wörter und Muster, die Programmierer reguläre Ausdrücke nennen.</p>
+<p>Dateien, die keinen Text enthalten, wie zum Beispiel Bilder und Programme, werden übergangen, ebenso Dateien, die größer als 16 MB sind. Eine Suche, die zu viel findet, stoppt bei 5.000 Zeilen und zeigt Ihnen dies an. Dann ist ein längeres Wort eine bessere Antwort als eine längere Liste.</p>
+
+<h2>Die Seitenleiste</h2>
+<p>Drücken Sie <kbd>⌘</kbd><kbd>B</kbd> oder klicken Sie auf die Schaltfläche links neben Ihren Registerkarten. Die Dateien des Projekts werden am linken Rand angezeigt und die Bereiche werden verschoben, um Platz zu schaffen. Ein Klick öffnet einen Ordner in der Liste oder eine Datei in einem neuen Tab. Drücken Sie die gleichen Tasten noch einmal und die Scheiben haben wieder ihren Platz. Das Bild am Anfang von <a class="xref" href="#ch06">Kapitel 6</a> zeigt die Seitenleiste neben einer geöffneten Datei.</p>
+<p>Die Liste gehört immer zu dem Bereich, der die Schlüssel enthält. Wenn sich dieser Bereich in einem anderen Projekt befindet, wird in der Seitenleiste dieses Projekt angezeigt. Wenn Sie zurückkommen, ist der erste Ordner so, wie Sie ihn verlassen haben, mit denselben geöffneten Ordnern.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-side"><span class="lbl">SHOP</span><span class="dim">docs</span><br><span class="dot amber"></span>src<br>   <span class="dot amber"></span>cart.ts<br>   <span class="dot mint"></span>coupon.ts<br><span class="dim">package.json</span></div>
+<div class="mock-pane mint"><span class="lbl">Hat die Schlüssel im Projektshop</span><span class="prompt">❯</span> npm test</div>
+<div class="mock-pane"><span class="lbl">Im Projektblog</span><span class="prompt">❯</span> npm run build<br><br><span class="dim">Klicken Sie hier und die Seitenleiste zeigt Blog.</span></div></div>
+</div><figcaption>Die Seitenleiste folgt dem Bereich. Die Punkte in dieser Zeichnung stehen für die Farben, die NyX benennt: Eine geänderte Datei und der Ordner, in dem sie sich befindet, werden gelb; Eine neue Datei wird grün.</figcaption></figure>
+
+<p>Die Farben stammen von Git und beantworten eine häufig gestellte Frage ohne Befehl: Was habe ich seit meinem letzten Commit berührt? Die Liste bleibt auch von selbst aktuell. Wenn ein Programm eine Datei in einem geöffneten Ordner erstellt oder entfernt, wird die Änderung nach etwa zwei Sekunden sichtbar.</p>
+
+<h3>Erstellen, Umbenennen und Entfernen</h3>
+<p>Klicken Sie mit der rechten Maustaste auf eine Datei oder einen Ordner, um ein Menü mit den möglichen Aktionen anzuzeigen. Dort erstellen Sie eine neue Datei oder einen neuen Ordner, geben sich einen anderen Namen, kopieren den Pfad, zeigen ihn im Finder von macOS an oder öffnen ein Terminal in einem Ordner. Ein neuer Name wird direkt in die Liste eingegeben und es passiert nichts, bis Sie <kbd>↩</kbd> drücken.</p>
+<p>NyX ist hier vorsichtig, da es sich um Ihre echten Dateien handelt. Wenn der von Ihnen eingegebene Name vergeben wird, lehnt NyX ab und gibt unter dem Feld den Grund an: Es wird nie etwas überschrieben. <span class="ui">Move to Trash</span> fragt nach, bevor es handelt, und die Eingabetaste allein bestätigt dies nicht, sodass eine Gewohnheit der Finger einen Ordner nicht entfernen kann. Was Sie entfernen, landet im Papierkorb Ihres Mac und Sie können es von dort aus wieder ablegen.</p>
+
+<aside class="important"><p class="callout-title">Wichtig</p><p>Wenn Sie eine im Editor geöffnete Datei umbenennen, schließen Sie deren Registerkarte und öffnen Sie die Datei erneut. Der geöffnete Editor kennt den neuen Namen nicht und speichert weiterhin unter dem alten.</p></aside>
+
+<p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/finder.md"><code>docs/finder.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/sidebar.md"><code>docs/sidebar.md</code></a></p>
+</section>

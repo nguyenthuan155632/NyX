@@ -1,0 +1,84 @@
+<section class="chapter">
+<h1>Pilot</h1>
+<p class="lede">Zeigen Sie auf etwas auf dem Bildschirm, sagen Sie, was Sie darüber wissen möchten oder was Sie getan haben, und geben Sie beides an Ihren Programmierer weiter. In diesem Kapitel wird erklärt, was beim Zeigen aufgenommen wird, was Sie sehen, bevor es geht, und wie der Agent zurückzeigen kann.</p>
+
+<div class="glance"><p class="glance-title">In diesem Kapitel</p>
+<ul><li>Auf eine oder zwei Dinge zeigen</li><li>Alles lesen, was geteilt wird, bevor es geht</li><li>Welcher Agent es erhält und warum Sie es selbst senden</li><li>Wie der Agent mit einer Markierung auf dem Bildschirm antwortet</li></ul></div>
+
+<h2>Die Idee</h2>
+<p>Wenn Sie neben einer anderen Person arbeiten, sagen Sie: „Warum scheitert diese Zeile hier?“ Ein Codieragent in einem Terminal kann Ihren Finger nicht sehen. Sie müssen den Text kopieren, angeben, woher er stammt, und den Rest in Worten beschreiben. Pilot erledigt diesen Teil für Sie.</p>
+<p>Drücken Sie <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> oder klicken Sie in der Titelleiste auf <span class="ui">Pilot</span>. Ein Streifen ersetzt die Statusleiste. Von nun an führt ein Klick in einen Bereich nicht mehr dazu, dass dort etwas gedrückt, geöffnet oder ausgewählt wird. Es wählt aus, was sich unter dem Zeiger befindet, und nichts anderes. Sie können auf eine Schaltfläche auf einer Webseite zeigen und sicherstellen, dass diese nicht gedrückt wird.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Sie zeigen</b>Ein Klick wählt ein Ding aus und gibt ihm einen Buchstaben.</li>
+<li><span class="step">2</span><b>Sie fragen</b>Geben Sie Ihre Anfrage in den Streifen ein oder sagen Sie sie.</li>
+<li><span class="step">3</span><b>Sie überprüfen</b>NyX zeigt den gesamten Text an, der gehen würde.</li>
+<li><span class="step">4</span><b>Sie senden</b>Es landet in der Eingabeaufforderung des Agenten. Dort drücken Sie die Eingabetaste.</li>
+</ol></div>
+<figcaption>Der Pfad einer Anfrage. Nichts verlässt Pilot vor dem dritten Schritt und der Agent beginnt nicht vor dem vierten.</figcaption></figure>
+
+<h2>Zeigt auf A und B</h2>
+<p>Das erste, auf das Sie klicken, heißt <b>A</b>, das zweite <b>B</b>. Jeder erhält einen Umriss, wo er sich befindet, und einen Chip im Streifen mit seinem Buchstaben. Die Buchstaben sind für Ihren Satz da. Sie können schreiben: „Lass A wie B aussehen“, und der Agent weiß genau, was was ist. Ein Ziel reicht oft aus, Sie können aber auch Wörter ohne Ziel senden.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/pilot.png" alt="">
+<span class="pin" style="left:38.6%;top:18.4%">1</span><span class="pin" style="left:29.6%;top:27.6%">2</span><span class="pin" style="left:24.5%;top:84%">3</span><span class="pin" style="left:55.7%;top:84%">4</span><span class="pin" style="left:79.3%;top:84%">5</span><span class="pin" style="left:88.5%;top:84%">6</span></div>
+<ol class="legend"><li><b>Ziel A.</b> Sieben Zeilen des Terminals.</li><li><b>Ziel B.</b> Eine dieser Zeilen, für sich.</li><li><b>Chips.</b> Wie jedes Ziel heißt. Klicken Sie auf einen, um den Text zu lesen oder zu ändern.</li><li><b>Ihre Anfrage.</b> Es nennt beide Buchstaben.</li><li><b>Der Agent.</b> Wohin die Anfrage gehen soll.</li><li><b>Einfügen.</b> Zeigt alles an, bevor es geht.</li></ol>
+<figcaption>Pilot mit zwei Zielen in einem Terminal. Der Streifen unten zeigt den gesamten Pilot: was Sie ausgewählt haben, was Sie fragen und wer gefragt wird.</figcaption></figure>
+
+<p>Sie können auf vier Arten von Dingen zeigen und diese mischen. A kann ein Fehler in einem Terminal sein und B die Codezeile, die Sie vermuten.</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">Terminal</p><p>Die Zeile, auf die Sie klicken, oder der Text, den Sie ausgewählt haben.</p></div>
+<div class="card violet"><p class="card-title">Editor</p><p>Die Zeile oder die Auswahl im NyX-Editor, auch wenn sie nicht gespeichert wird.</p></div>
+<div class="card amber"><p class="card-title">Diff</p><p>Eine geänderte Zeile im Git-Bedienfeld, mit den Linien darum herum.</p></div>
+<div class="card grey"><p class="card-title">Webseite</p><p>Eine Schaltfläche, ein Feld, ein Absatz: das Element unter dem Zeiger.</p></div>
+</div>
+<p>Was Sie ausgewählt haben, bleibt so im Gedächtnis, wie es in diesem Moment war. Sein Umriss folgt ihm, wenn das Fenster scrollt. Wenn das Ding selbst verschwindet, weil die Zeile bearbeitet oder die Seite erneut geladen wurde, sagt der Chip <span class="ui">gone</span>. Sie können den Text weiterhin teilen, aber NyX ersetzt ihn nie durch etwas anderes.</p>
+<p>Eine dritte Art von Inhalten kann dem Entwurf beitreten. Wenn Sie in einer Rezension eine Reparatur anfordern (siehe <a class="xref" href="#ch08">Kapitel 8</a>), erscheint die Anfrage als Chip mit der Bezeichnung <span class="ui">Fix</span> vor A und B.</p>
+<p>Sie können Ihre Anfrage sprechen, anstatt sie einzutippen. Während das Feld des Piloten über die Schlüssel verfügt, gehen Ihre Worte in den Entwurf ein und nirgendwo sonst; <a class="xref" href="#ch13">Kapitel 13</a> erklärt die Stimme.</p>
+
+<h2>Was geteilt wird</h2>
+<p>Wenn Sie die Eingabetaste drücken oder auf <span class="ui">Insert…</span> klicken, sendet NyX nichts. Es zeigt Ihnen den gesamten Text über den Fenstern. Der Agent erhält genau diesen Text und nichts daneben. Für eine Zeile eines fehlgeschlagenen Tests sieht es so aus:</p>
+<pre>Why does this test fail?
+
+<span class="o">Target A · terminal · one_day_later: expected … got 32 Jan</span>
+&gt; one_day_later: expected 1 Feb, got 32 Jan
+<span class="c">To highlight A while explaining, run nyx pilot point p_4k9v0c2m7x1qhd3t "short label"</span></pre>
+<p>Zuerst kommt Ihre Anfrage. Dann kommt jedes Ziel: sein Buchstabe, die Art des Ortes, wie es heißt und sein Text. Die letzte Zeile teilt dem Agenten mit, wie er zurückzeigen soll, was im Folgenden erläutert wird. Wenn beide Ziele Teile einer Webseite sind, werden ihre Größe, Farben und Abstände addiert, damit der Agent erkennen kann, wie sie sich unterscheiden.</p>
+<p>Wenn der Text etwas enthält, das nicht passen sollte, kehren Sie zum Entwurf zurück und klicken Sie auf das Chip. Sie können die geteilten Inhalte ausschneiden oder ändern, und nach jeder Änderung sehen Sie wieder den gesamten Text.</p>
+<p>Manche Dinge werden von Anfang an weggelassen. Was Sie in ein Feld einer Webseite eingegeben haben, wird nicht geteilt, weder ein Passwort noch irgendetwas von einer privaten Seite, außer dass Sie darauf gezeigt haben. Der Text sagt es an dieser Stelle, zum Beispiel <code>[not shared: a password field]</code>. Text, den eine Seite vor Ihnen verbirgt, wird ebenfalls weggelassen, sodass einer Seite nicht die Agentenwörter entgehen können, die Sie nicht gesehen haben. Lange Texte werden ausgeschnitten und der Schnitt markiert.</p>
+<aside class="important"><p class="callout-title">Wichtig</p><p>NyX kann nicht jedes Geheimnis erkennen. Ein in einem Protokoll abgedruckter Schlüssel ist nur Text dazu. Lesen Sie, was angezeigt wird, bevor Sie es einfügen.</p></aside>
+
+<h2>Wo es hingeht</h2>
+<p>NyX sucht in den Bereichen aller Ihrer Fenster nach Claude Code und Codex. Wenn einer läuft, ist Ihre Anfrage für diesen bestimmt. Wenn Sie auf die eigene Ausgabe eines Agenten gezeigt haben, wird dieser Agent ausgewählt. Sind es mehrere und nichts unterscheidet sie, fragt NyX Sie. Der Streifen zeigt immer den Namen an und ein Klick darauf wählt einen anderen.</p>
+<p>Fügen Sie den Text ein und er erscheint in der Eingabeaufforderung des Agenten so, als ob Sie ihn eingefügt hätten. Da wartet es.</p>
+<blockquote class="principle"><p>NyX drückt dort nie auf „Zurück“: Sie senden es an die eigene Eingabeaufforderung des Agenten, wo Sie es noch ändern können.</p><footer>NyX-Dokumentation, <cite>Pilot</cite></footer></blockquote>
+<p>Unmittelbar bevor es eingefügt wird, schaut sich NyX diesen Bereich noch einmal an. Wenn der Agent beendet wurde oder dort gerade ein Editor geöffnet ist, wird nichts geschrieben, Sie erfahren den Grund dafür und Ihr Entwurf bleibt erhalten. Dies ist wichtig, da ein für einen Agenten gedachter Text von einer Shell als Befehl gelesen werden könnte.</p>
+<p>Verwenden Sie für jedes andere Programm <span class="ui">Copy</span> und fügen Sie den Text an der gewünschten Stelle ein. Dies ist auch der Weg zu einem Agenten innerhalb von tmux oder auf einer anderen Maschine, den NyX nicht finden kann.</p>
+
+<h2>Wie der Agent zurückweist</h2>
+<p>Eine Erklärung ist leichter zu verstehen, wenn man sieht, worum es geht. Jedes von Ihnen freigegebene Ziel verfügt über eine <span class="term">Referenz</span>, den Code, der mit <code>p_</code> beginnt. Damit kann der Agent das Ziel markieren: einen Umriss in seiner eigenen Farbe, mit seinem Namen und ein paar Wörtern.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">tests</span><span class="mock-grow"></span><span class="mock-chip on">Pilot</span></div>
+<div class="mock-body"><div class="mock-pane"><span class="lbl">Ihr Terminal</span><span class="dim">führt 2 Tests aus<br>Test einen Tag später ... FEHLGESCHLAGEN</span><br><br><span class="mock-chip on">one_day_later: expected 1 Feb, got 32 Jan</span><br><span class="dot amber"></span>Claude: „Januar hat 31 Tage“<br><br><span class="dim">1 vergangen; 1 fehlgeschlagen</span></div>
+<div class="mock-pane"><span class="lbl">Claude Code</span><span class="prompt">❯</span> Why does this test fail?<br><br><span class="dim">Der Test fügt einen Tag zum 31. Januar hinzu und der Code zählt den Tag nur hoch. Ich habe die Zeile markiert.</span></div></div>
+</div><figcaption>Ein Schema einer Antwort. Der Agent erklärt dies in seinem eigenen Bereich und markiert die Zeile, nach der Sie gefragt haben, in Ihrem.</figcaption></figure>
+
+<p>Eine Referenz ist eine eingeschränkte Erlaubnis. Der Agent kann eine kurze Textzeile auf diesem einen Ziel platzieren, es ändern und entfernen. Es kann damit nichts lesen, klicken, tippen, scrollen oder eine Datei öffnen. Die Markierungen werden nur gezeichnet, sodass Ihre eigenen Klicks durch sie hindurchgehen. Kein anderes Programm kann die Referenz verwenden: NyX prüft, welcher Prozess fragt.</p>
+<p>Referenzen enden, wenn Sie Pilot schließen, wenn Sie eine andere Anfrage starten, wenn der Agent endet oder wenn das Ziel nicht mehr vorhanden ist. In jedem Fall enden sie nach 30 Minuten. Ob ein Agent zurückzeigt, liegt beim Agenten; NyX sagt nur wie.</p>
+
+<div class="example"><p class="example-title">Probieren Sie es aus</p>
+<ol class="steps">
+<li>Starten Sie <code>claude</code> oder <code>codex</code> in einem Bereich. Führen Sie in einem zweiten Bereich einen beliebigen Befehl aus, der einen Fehler ausgibt.</li>
+<li>Drücken Sie <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> und klicken Sie auf die Zeile mit dem Fehler. Es ist jetzt A.</li>
+<li>Geben Sie „Warum schlägt das fehl?“ ein. und drücken Sie die Eingabetaste. Lesen Sie, was angezeigt wird.</li>
+<li>Drücken Sie erneut die Eingabetaste. Der Text befindet sich in der Eingabeaufforderung des Agenten.</li>
+<li>Klicken Sie auf den Bereich des Agenten und drücken Sie dort die Eingabetaste. Jetzt wird es gesendet.</li>
+</ol></div>
+
+<h2>Was privat bleibt</h2>
+<aside class="privacy"><p class="callout-title">Datenschutz</p><p>Zeigen sendet nichts. Entwürfe, Ziele und Markierungen existieren nur im Speicher: Sie werden nicht mit Ihrer Sitzung gespeichert und nicht in ein Protokoll geschrieben, und sie sind verschwunden, wenn Sie Pilot schließen. Es werden keine Bilder gemacht. Sobald Sie eine Anfrage gesendet haben, gehört sie dem Agenten, der sie dorthin sendet, wo er alle Ihre Eingabeaufforderungen sendet.</p></aside>
+
+<p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

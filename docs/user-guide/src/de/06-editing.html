@@ -1,0 +1,76 @@
+<section class="chapter">
+<h1>Dateien bearbeiten und in der Vorschau anzeigen</h1>
+<p class="lede">NyX öffnet Texte in einem eigenen Editor und zeigt Dokumente, Tabellen und Bilder so an, wie sie angezeigt werden sollen. In diesem Kapitel wird erklärt, wie beide Ihre Dateien verwalten.</p>
+
+<div class="glance"><p class="glance-title">In diesem Kapitel</p>
+<ul><li>Was für ein Editor es ist</li><li>Wie Speichern, Rückgängigmachen und lange Zeilen funktionieren</li><li>Was passiert, wenn ein anderes Programm Ihre Datei ändert</li><li>Vorschauen und was eine Vorschau nicht tun darf</li></ul></div>
+
+<h2>Ein Editor in einem Bereich</h2>
+<p>Sie starten den Editor selten selbst. Sie wählen eine Datei im Finder oder in der Seitenleiste aus oder klicken in einem Terminal auf ihren Namen, und die Datei wird in einer eigenen Registerkarte geöffnet. In einer Shell können Sie auch <code>nyx edit</code> und den Namen einer Datei eingeben. Dann wird der Editor im selben Bereich geöffnet und die Shell ist wieder da, wenn Sie sie schließen. Wenn die Datei nicht vorhanden ist, wird sie beim ersten Speichern erstellt.</p>
+<p>Wenn Sie schon einmal einen Terminal-Editor verwendet haben, müssen Sie zunächst die Befehle erlernen. Hier gibt es nichts zu lernen:</p>
+
+<blockquote><p>Es ist ein einfacher Editor wie TextEdit: keine Modi, die erwarteten Mac-Tasten und Syntaxhervorhebung für gängige Sprachen.</p><footer>NyX-Dokumentation, <cite>Editor</cite></footer></blockquote>
+
+<p>Sie klicken auf die Stelle, an der Sie schreiben möchten, und schreiben. <kbd>⌘</kbd><kbd>S</kbd> speichert, <kbd>⌘</kbd><kbd>Z</kbd> macht den Vorgang rückgängig, <kbd>⌘</kbd><kbd>F</kbd> sucht in der Datei und <kbd>⌘</kbd><kbd>W</kbd> schließt sie. <span class="term">Syntaxhervorhebung</span> bedeutet, dass die Wörter einer Programmiersprache entsprechend ihrer Bedeutung, beispielsweise einem Schlüsselwort, einer Zahl oder einem Kommentar, gefärbt werden. Es erleichtert das Lesen des Codes und ändert nichts an der Datei.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/editor.png" alt="">
+<span class="pin" style="left:76.6%;top:9.8%">1</span><span class="pin" style="left:17%;top:49%">2</span><span class="pin" style="left:57%;top:16%">3</span><span class="pin" style="left:85%;top:52%">4</span><span class="pin" style="left:54%;top:75.5%">5</span></div>
+<ol class="legend">
+<li><b>Dateiregisterkarten.</b> Drei geöffnete Dateien, rechts von zwei Terminals.</li>
+<li><b>Seitenleiste.</b> Das Projekt. Gelb hat sich verändert, Grün ist neu.</li>
+<li><b>Oberste Zeile.</b> Die Datei, ihr Ordner und ihre Sprache.</li>
+<li><b>Text.</b> Mit der Nummer jeder Zeile links.</li>
+<li><b>Fazit:</b> Wo sich der Cursor befindet, wie die Datei geschrieben wird und Meldungen wie „Gespeichert“.</li>
+</ol>
+<figcaption>Eine Quelldatei im Editor mit geöffneter Seitenleiste. Der Editor verwendet die Schriftart und den Glashintergrund Ihres Terminals.</figcaption></figure>
+
+<h2>Speichern, Rückgängigmachen und lange Zeilen</h2>
+<p>Während eine Datei Änderungen aufweist, die nicht gespeichert werden, steht in der obersten Zeile des Editors und auf der Registerkarte ein Punkt. Mit „Rückgängig“ gehen Sie Schritt für Schritt zurück, und was Sie auf einmal eingegeben haben, ist ein Schritt. Wenn Sie eine Datei mit nicht gespeicherten Änderungen schließen, werden Sie vom Editor gefragt, ob Sie diese speichern, verwerfen oder mit der Arbeit fortfahren möchten.</p>
+<p>Speichern klingt einfach, aber es ist der Moment, in dem eine Datei am meisten gefährdet ist. Wenn ein Programm eine Datei überschreibt und auf halbem Weg gestoppt wird, bleibt eine halbe Datei übrig. NyX geht einen anderen Weg.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Schauen Sie nach</b>Hat ein anderes Programm die Datei seitdem geändert? Dann fragt zuerst der Redakteur.</li>
+<li><span class="step">2</span><b>Daneben schreiben</b>Der neue Text wird in eine neue Datei neben dem alten verschoben.</li>
+<li><span class="step">3</span><b>Exchange</b>Wenn es fertig ist, übernimmt es den Platz und den Namen der alten Datei.</li>
+</ol></div>
+<figcaption>Wie eine Datei gespeichert wird. Bis zum letzten Schritt bleibt die alte Version unberührt, so dass bei einem Absturz nie eine halbe Datei zurückbleibt. Einige Dateien, beispielsweise solche, die einem anderen Benutzer gehören, werden stattdessen an Ort und Stelle geschrieben.</figcaption></figure>
+
+<p>Der Editor lässt auch das, was Sie nicht geändert haben, in Ruhe. Die Art und Weise, wie Zeilen enden, die zwischen Mac und Windows unterschiedlich ist, bleibt unverändert, ebenso wie die Berechtigungen der Datei und ihrer Finder-Tags. Neue Zeilen werden so eingerückt, wie es die Datei bereits tut.</p>
+<p>Lange Schlangen werden entsprechend behandelt. In einem Brief, einer Notiz oder einem Markdown-Dokument wird eine zu lange Zeile in der nächsten Zeile unterbrochen und zwischen zwei Wörtern fortgesetzt. Im Code ist dies nicht der Fall, da dort die Form der Linien eine Bedeutung hat und sich die Ansicht stattdessen mit dem Cursor seitwärts bewegt. <kbd>⌥</kbd><kbd>Z</kbd> ändert dies für die Datei, in der Sie sich befinden.</p>
+
+<h2>Wenn ein anderes Programm die Datei ändert</h2>
+<p>Ihr Editor ist nicht der Einzige, der in Ihre Dateien schreibt. Ein Codierungsagent ändert sie, Git ersetzt sie, wenn Sie zu einem anderen Zweig wechseln, und ein Formatierer räumt sie auf. NyX schaut sich die geöffnete Datei etwa einmal pro Sekunde an, sodass Sie nicht unbemerkt an einer alten Version weiterarbeiten. Was es dann tut, hängt von Ihnen ab.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Sie haben nichts geändert</p><p>Die neue Version wird sofort gelesen und Ihr Cursor behält seine Position. Unterm Strich steht „Reloaded“. Rückgängig machen bringt zurück, was vorher da war.</p></div>
+<div class="card amber"><p class="card-title">Sie haben nicht gespeicherte Änderungen</p><p>Sie werden in Ruhe gelassen. In der unteren Zeile steht „Datei auf Datenträger geändert“. Beim Speichern haben Sie die Wahl: Überschreiben Sie die Datei oder lesen Sie sie erneut.</p></div>
+<div class="card grey"><p class="card-title">Die Datei wurde gelöscht</p><p>Ihr Text bleibt geöffnet und gilt als nicht gespeichert. Speichern Sie es und die Datei ist wieder da.</p></div>
+</div>
+
+<p>Das ergibt ein gutes Paar mit einem Agenten. Öffnen Sie die Datei, die bearbeitet wird, in einem Tab, und Sie können beobachten, wie sich der Text ändert, während der Agent schreibt. Wenn Sie zum ersten Mal selbst etwas eingeben, ersetzt NyX den Text nicht mehr und fragt nach, bevor sich eine Version gegen die andere durchsetzt.</p>
+
+<aside class="note"><p class="callout-title">Hinweis</p><p>Wenn der Editor beendet wird, während er nicht gespeicherte Änderungen enthält, beispielsweise weil NyX abgestürzt ist, schreibt er diese in eine Wiederherstellungskopie neben der Datei mit einem Namen, der auf <code>.nyx-recover</code> endet. Wenn Sie die Datei das nächste Mal öffnen, erfahren Sie in der unteren Zeile, wo sich die Kopie befindet. Nehmen Sie daraus, was Sie brauchen, und löschen Sie es dann selbst. Nur ein Programm, das direkt vom System getötet wird, hat dafür keine Zeit.</p></aside>
+
+<h2>Vorschauen</h2>
+<p>Einige Dateien werden in einer Form geschrieben und in einer anderen gelesen. Eine Markdown-Datei ist voller kleiner Zeichen und eine als CSV gespeicherte Tabelle ist ein Feld voller Kommas. Für diese verfügt NyX über eine <span class="term">Vorschau</span>: dieselbe Datei, im selben Bereich, so angezeigt, wie ein Leser sie sehen würde. Es kennt vier Arten: Markdown-Dokumente, Tabellen in CSV-Dateien, Webseiten in HTML und Bilder.</p>
+<figure class="pair shot"><div class="pair-row"><img src="screenshots/preview-markdown.png" alt=""><img src="screenshots/preview-csv.png" alt=""></div><figcaption>Ein Markdown-Dokument mit Überschriften und einer Tabelle sowie eine CSV-Datei mit nummerierten Zeilen. In einer langen Tabelle bleibt die Kopfzeile sichtbar, während die Zeilen verschoben werden. Der Chip <span class="ui">Source</span> oben rechts führt zurück zum Text.</figcaption></figure>
+
+<p>Eine Markdown-, HTML- oder CSV-Datei wird zunächst im Editor geöffnet. <kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd> oder der Chip <span class="ui">Preview</span> oben rechts im Fenster drehen es auf die andere Seite und mit denselben Tasten wird es zurückgedreht. Ein Bild hat keinen zu bearbeitenden Text und wird daher sofort als Vorschau geöffnet, nicht größer als es tatsächlich ist, mit Name und Größe unten. Wenn Sie mehr lesen als schreiben, öffnet eine Einstellung alle vier Arten als Vorschau.</p>
+
+<figure class="pair shot"><div class="pair-row"><img src="screenshots/preview-html.png" alt=""><img src="screenshots/preview-image.png" alt=""></div><figcaption>Ein HTML-Bericht, der so angezeigt wird, wie ein Browser ihn anzeigen würde, und ein in den Bereich eingepasstes Bild. Ein Klick auf ein Bild wechselt zwischen dieser Ansicht und seiner tatsächlichen Größe.</figcaption></figure>
+
+<p>Eine Vorschau folgt auf die Datei. Wenn Sie den Text speichern oder ein Agent dies tut, zeigt die Vorschau innerhalb einer Sekunde die neue Version an und bleibt dort, wo Sie gescrollt haben. Während eine Vorschau in Sicht ist, gehören Ihre Tasten dazu: Sie können scrollen, vergrößern und daraus kopieren, aber Sie können die Datei nicht versehentlich ändern.</p>
+
+<h2>Was eine Vorschau bewirken kann</h2>
+<p>Dateien kommen von überall her: von einem Kollegen, von einem Download, von einem Projekt, das Sie gerade erst ausprobieren. Ein Dokument, das wie eine Webseite angezeigt wird, könnte versuchen, sich wie eine solche zu verhalten und beim Öffnen „Home“ anzuzeigen. NyX lässt es nicht zu.</p>
+
+<blockquote class="principle"><p>Nur Dateien auf diesem Mac werden gelesen und nur die im Ordner der Datei und darunter.</p><footer>NyX-Dokumentation, <cite>Preview</cite></footer></blockquote>
+
+<p>Es wird nichts aus dem Internet geladen, nicht einmal ein Bild, auf das sich das Dokument bezieht. Aus diesem Grund fehlt möglicherweise ein Bild in einer README-Datei in der Vorschau: Es befindet sich auf einem Server und nicht im Ordner. Markdown, CSV und Bildvorschau führen überhaupt keine Programme aus. Eine HTML-Datei führt ihre eigenen Skripte aus, denn ohne sie würden viele Berichte leer bleiben, aber sie sind eingesperrt: Sie können keine Fenster öffnen, keine Downloads starten oder nach Ihrer Kamera, Ihrem Mikrofon oder Ihrem Standort fragen.</p>
+<p>Ein Link, auf den Sie selbst klicken, funktioniert. Eine Webadresse wird in Ihrem Browser geöffnet und ein Link in einem Markdown-Dokument zu einer anderen Datei im selben Ordner öffnet diese Datei in NyX. Eine Seite, die versucht, einem Link ohne Ihren Klick zu folgen, kommt nicht weiter.</p>
+
+<aside class="privacy"><p class="callout-title">Datenschutz</p><p>Durch das Öffnen einer Vorschau erfährt niemand, dass Sie sie geöffnet haben. Wenn Sie Ihren HTML-Dateien vertrauen und möchten, dass diese Bilder und Skripte aus dem Internet laden, gibt es eine Zeile in den Einstellungen, die dies nur für HTML-Dateien zulässt. Siehe <a class="xref" href="#ch15">Kapitel 15</a>.</p></aside>
+
+<p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/preview.md"><code>docs/preview.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
+</section>

@@ -1,0 +1,75 @@
+<section class="chapter">
+<h1>Das Fenster, die Registerkarten und Bereiche</h1>
+<p class="lede">Tabs halten verschiedene Teile eines Werks auseinander und Fenster ordnen die Teile eines Teils nebeneinander an. In diesem Kapitel wird erklärt, wie NyX sie sortiert, wohin Ihre Eingaben gehen und warum auch morgen noch alles da ist.</p>
+
+<div class="glance"><p class="glance-title">In diesem Kapitel</p>
+<ul><li>Drei Gruppen von Registerkarten</li><li>Aufteilen einer Registerkarte und des Bereichs mit den Tasten</li><li>Was nach einem Neustart zurückkommt</li><li>Der Glashintergrund</li><li>Wie NyX Sie davon abhält, versehentlich etwas zu schließen</li></ul></div>
+
+<h2>Drei Gruppen von Registerkarten</h2>
+<p>In den meisten Programmen stehen die Registerkarten in der Reihenfolge, in der Sie sie geöffnet haben, und nach einer Stunde werden ein Terminal, zwei Dateien und eine Webseite zusammengefügt. NyX sortiert sie für Sie. Die Titelleiste besteht aus drei Gruppen, jede in einem eigenen Rahmen, der als <span class="term">Tray</span> bezeichnet wird, und eine neue Registerkarte befindet sich immer am Ende der Gruppe, zu der sie gehört.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-chip"><span class="dot amber"></span>api</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip"><span class="dim">TS</span> cart.ts</span><span class="mock-chip"><span class="dim">MD</span> README.md</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip">Shop, checkout</span><span class="dim">+</span><span class="mock-grow"></span></div>
+<div class="mock-body" style="min-height:18mm"><div class="mock-pane"><span class="lbl">Sitzungen</span><span class="dim">Terminals. Das + öffnet ein neues.</span></div>
+<div class="mock-pane"><span class="lbl">Dateien</span><span class="dim">Dateien, die Sie im Editor geöffnet haben. Das + öffnet den Finder.</span></div>
+<div class="mock-pane"><span class="lbl">Webseiten</span><span class="dim">Seiten in einer eigenen Registerkarte. Das + öffnet eine leere Seite.</span></div></div>
+</div><figcaption>Eine Zeichnung der Titelleiste. Der Mint-Punkt sagt, dass der letzte Befehl in der Registerkarte gut funktioniert hat, der orangefarbene, dass er fehlgeschlagen ist.</figcaption></figure>
+
+<p>Eine Terminal-Registerkarte wird als <span class="term">Sitzung</span> bezeichnet. Sein Punkt ist mintfarben und wird orange, wenn der letzte Befehl darin fehlgeschlagen ist, sodass Sie auf einer anderen Registerkarte sehen können, dass die Tests nicht bestanden wurden. Auf einer Dateiregisterkarte wird der Dateityp angezeigt. Wenn die Datei Änderungen enthält, die Sie nicht gespeichert haben, wird ein grauer Punkt angezeigt. Die Ablagen für Dateien und Webseiten werden nur angezeigt, wenn sich etwas darin befindet.</p>
+<p>Wenn das Fenster für alle Registerkarten zu eng wird, falten sich die Gruppen, die Sie nicht verwenden, zu einem kleinen Chip mit einem Symbol, einer Zahl und einem Namen zusammen. Nichts ist geschlossen: Ein Klick auf den Chip bringt Sie zurück zum letzten Tab, den Sie in dieser Gruppe verwendet haben.</p>
+
+<h3>Namen, die Ihrer Arbeit folgen</h3>
+<p>Sie müssen einer Registerkarte keinen Namen geben. Eine Sitzung wird nach dem Ordner aufgerufen, in dem sie sich befindet, und folgt Ihnen, wenn Sie zu einem anderen wechseln. Eine Dateiregisterkarte hat den Namen ihrer Datei und eine Webseite ihren Titel. Während ein Programm wie vim oder eine SSH-Verbindung einen Titel festlegt, wird auf der Registerkarte stattdessen dieser angezeigt.</p>
+<p>Wenn Sie mehrere Terminals im selben Ordner aufbewahren, hilft ein eigener Name. Doppelklicken Sie auf die Registerkarte, geben Sie einen Namen wie <code>server</code> ein und drücken Sie <kbd>↩</kbd>. Dieser Name bleibt auch nach einem Neustart bestehen, bis Sie das Feld erneut leeren.</p>
+
+<h2>Fenster und derjenige, der die Schlüssel hat</h2>
+<p>Eine Registerkarte beginnt mit einem Bereich, der sie ausfüllt. Drücken Sie <kbd>⌘</kbd><kbd>D</kbd> oder die Schaltfläche mit dem geteilten Quadrat in der Titelleiste, und es wird nebeneinander in zwei Teile geteilt. Bei <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd> wird der neue Bereich stattdessen unten angezeigt. Jede Hälfte kann noch einmal so tief geteilt werden, wie Sie möchten, und Sie können die Linie zwischen zwei Bereichen ziehen. Ein neuer Bereich, wie ein neuer Tab, beginnt im Ordner des Bereichs, aus dem Sie kamen.</p>
+<p>Es können mehrere Bereiche sichtbar sein, aber Ihre Tastatur kann nur einen davon bedienen. In dieser Anleitung wird es als <em>der Bereich mit den Tasten</em> bezeichnet. Andere Bücher sagen, dass es den Fokus hat. Ein Klick in einen Bereich gibt ihm die Schlüssel. NyX zeigt Ihnen auf zwei Arten an, um welches es sich handelt: Die anderen Bereiche sind abgeblendet und ihr Cursor ist ein Umriss statt eines gefüllten Blocks.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-grow"></span><span class="mock-chip">Files</span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Hat die Schlüssel</span><span class="prompt">❯</span> git status<br><span class="dim">Beim Auschecken in der Filiale</span></div>
+<div class="mock-col"><div class="mock-pane"><span class="lbl">Läuft selbstständig weiter</span><span class="dim">npm run dev<br>Bereit auf Port 3000</span></div>
+<div class="mock-pane"><span class="lbl">Läuft selbstständig weiter</span><span class="dim">npm test -- --watch<br>12 bestanden</span></div></div></div>
+<div class="mock-status"><span>checkout</span><span class="dim">3 Bereiche</span><span class="mock-grow"></span></div>
+</div><figcaption>Eine Aufgabe in drei Bereichen. Der Rahmen um den linken Bereich wird hier hinzugefügt, um ihn zu markieren; In NyX wären die Fenster auf der rechten Seite abgeblendet.</figcaption></figure>
+
+<p>Dieser Bereich entscheidet mehr als nur darüber, wohin die Buchstaben gehen. Die Statusleiste spricht darüber. Der Dateifinder durchsucht seinen Ordner, die Seitenleiste zeigt sein Projekt und das Git-Bedienfeld sein Repository. Wenn einer von ihnen ein Projekt anzeigt, mit dem Sie nicht gerechnet haben, schauen Sie sich zunächst an, in welchem Bereich sich die Tasten befinden.</p>
+<p>Splits und Tabs beantworten unterschiedliche Fragen. Teilen Sie eine Registerkarte, wenn Sie zwei Dinge gleichzeitig sehen möchten, beispielsweise einen Server und die Anfragen, die Sie an ihn senden. Öffnen Sie einen neuen Tab, wenn Sie sich etwas anderem zuwenden.</p>
+
+<h2>Was nach einem Neustart zurückkommt</h2>
+<p>NyX merkt sich, wie Sie es verlassen haben. Kurz nach jeder Änderung und noch einmal beim Beenden wird notiert, welche Fenster geöffnet sind, wo sie sich befinden und was sich darin befindet. Beim nächsten Start ist die gesamte Anordnung wieder da. Dies ist von Anfang an aktiviert und wird in einer Zeile in den Einstellungen deaktiviert.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Kommt so zurück, wie es war</p><p>Fenster mit ihrer Größe und Position, Tabulatoren mit ihren Namen und Teilungen.</p><p>Dateien im NyX-Editor, in der Zeile, in der Sie waren. Vorschauen und Webseiten mit Angabe, wie weit Sie gescrollt haben.</p></div>
+<div class="card amber"><p class="card-title">Fängt von vorne an</p><p>Jedes Terminal erhält eine neue Shell in dem Ordner, in dem sich das alte befand.</p><p>Ein Ordner, der nicht mehr vorhanden ist, gibt Ihnen Ihren Home-Ordner.</p></div>
+<div class="card grey"><p class="card-title">Kommt nicht zurück</p><p>Programme, die ausgeführt wurden.</p><p>Private Webseiten, die nichts zurücklassen.</p></div>
+</div>
+<p>Es gibt einen Weg, mit einem sauberen Schreibtisch zu beginnen: Schließen Sie jedes Fenster selbst. NyX betrachtet dies als Ende der Sitzung und beim nächsten Start öffnet sich ein einzelnes neues Fenster. Der Datensatz wird in Ihrem Bibliotheksordner in einer Datei gespeichert, die nur Ihr Benutzerkonto lesen kann.</p>
+
+<h2>Der Glashintergrund</h2>
+<p>Das Fenster von NyX lässt einen kleinen Teil des Desktops durchscheinen, abgeschwächt, damit es den Text nicht stört. Wie viel ist eine Frage des Geschmacks und Ihrer Tapete, also legen Sie es nach Augenmaß fest. Drücken Sie <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd> oder den halbgefüllten Kreis in der Titelleiste. Über dem Fenster werden zwei Schieberegler geöffnet.</p>
+
+<figure class="shot"><img src="screenshots/glass.png" alt=""><figcaption>Die Glassteuerungen öffnen sich über einer Scheibe. Jede Bewegung eines Schiebereglers wird sofort angezeigt, sodass Sie das Ergebnis hinter Ihrem eigenen Text beurteilen können.</figcaption></figure>
+
+<p><span class="ui">Fill</span> zeigt, wie solide der Hintergrund ist: Am rechten Ende scheint nichts durch. <span class="ui">Blur</span> gibt an, wie stark das Bild dahinter weicher wird. Änderungen zählen sofort für jedes Fenster und NyX schreibt sie für Sie in seine Einstellungsdatei. Zum Hintergrund gehört auch die schwache NyX-Markierung in der Mitte des Fensters. Der Button mit einem N in der Titelleiste nimmt es weg und bringt es zurück.</p>
+
+<h2>Abschluss ohne Arbeitsverlust</h2>
+<p>Der Abschluss geht von klein nach groß. <kbd>⌘</kbd><kbd>W</kbd> schließt den Bereich mit den Schlüsseln. Wenn es sich um das einzige Fenster handelte, wird die entsprechende Registerkarte mitgeliefert, und mit der letzten Registerkarte das Fenster. <kbd>⌘</kbd><kbd>Q</kbd> beendet NyX. Eine Shell, die auf ihre Eingabeaufforderung wartet, hat nichts zu verlieren und wird sofort geschlossen. Für alles andere fragt NyX zuerst.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Sie beenden</b>Oder Sie schließen einen Bereich, eine Registerkarte oder ein Fenster.</li>
+<li><span class="step">2</span><b>Programme</b>Wenn eines läuft, benennt NyX es und fragt nach.</li>
+<li><span class="step">3</span><b>Nicht gespeicherte Dateien</b>Jeder Editor kommt nach vorne und fragt, was zu tun ist.</li>
+<li><span class="step">4</span><b>NyX wird geschlossen</b>Nur wenn jede Frage beantwortet ist.</li>
+</ol></div>
+<figcaption>Was passiert zwischen Ihrem Wunsch aufzuhören und dem Ende? Wenn Sie jederzeit abbrechen, bleibt alles geöffnet.</figcaption></figure>
+
+<p>Die Frage sagt, worum es geht, zum Beispiel „Claude läuft in diesem Bereich.“ Bei mehreren zählt es diese und nennt die ersten. Ein Editor mit nicht gespeicherten Änderungen bietet an, sie zu speichern, zu verwerfen oder abzubrechen, und ein Abbruch ruft den gesamten Abschluss auf.</p>
+
+<blockquote><p>Sie müssen diese nicht auswendig kennen.</p><footer>NyX-Dokumentation, <cite>Shortcuts</cite></footer></blockquote>
+<p>Dieser Satz öffnet die Liste aller Schlüssel und gilt auch für dieses Kapitel. Alles, was hier genannt wird, befindet sich im Menü am rechten Ende der Titelleiste, mit den Tasten daneben.</p>
+
+<p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

@@ -1,0 +1,68 @@
+<section class="chapter">
+<h1>术语表</h1>
+<p class="lede">本指南使用的词语具有其自身的含义，按字母顺序排列。</p>
+
+<p>其中一些词很常见，但 NyX 的意思是准确的。其中一些，例如“会话”和“提示”，具有多种含义，该条目说明了如何区分它们。如果章节完整地解释了该问题，则该条目以其编号结尾。</p>
+
+<h2>A 到 F</h2>
+<dl class="glossary">
+<dt>批量</dt><dd>代理在一个命令中发送的网页上的多个步骤。它们一个接一个地运行，并且每个都遵循与单独发送的步骤相同的规则。</dd>
+<dt>Chip</dt><dd>一个带有标签的小按钮，例如标题栏中的 <span class="ui">Pilot</span>。它会打开一个功能，并在该功能显示时点亮。</dd>
+<dt>Chrome 页面</dt><dd>NyX 在 Google Chrome、Chromium 或 Edge（而不是 WebKit）的帮助下显示的网页。特工们不会因任何问题而停下脚步。 <a class="xref" href="#ch09">第 9 章</a></dd>
+<dt>编码代理</dt><dd>在终端中运行的程序，例如 Claude Code 或 Codex，以简单语言接收请求并处理您的代码。 NyX 不包含一个；它适用于您使用的那个。</dd>
+<dt>配置文件</dt><dd>文本文件<code>~/.config/nyx/config.toml</code>，其中保存您更改的设置。 <a class="xref" href="#ch15">第 15 章</a></dd>
+<dt>驾驶</dt><dd>成为在网页上进行操作的人。无论您驱动页面还是代理驱动，窗格的轮廓都会显示：薄荷色代表您，紫色代表代理，橙色代表等待您。</dd>
+<dt>Finder</dt><dd>在窗格中打开的列表，用于通过文件名的几个字母或文件内的文本查找文件。它是 NyX 自己的，而不是 macOS 的 Finder。 <a class="xref" href="#ch05">第 5 章</a></dd>
+<dt>发现</dt><dd>编码代理在审查您的代码时注意到的一件事，与它所涉及的行相关。它说明了事情的严重程度以及代理人的确定程度。 <a class="xref" href="#ch08">第 8 章</a></dd>
+<dt>流程</dt><dd>网页上有效的步骤并以某个名称保存，以便代理可以使用一个命令再次执行这些步骤。</dd>
+<dt>焦点</dt><dd>具有焦点的窗格是具有按键的窗格：您键入的内容将显示在那里。单击窗格即可获得焦点。</dd>
+</dl>
+
+<h2>G 到 P</h2>
+<dl class="glossary">
+<dt>计量表</dt><dd>状态栏中的短栏，显示百分比，例如使用了多少限制。它从 75% 变成橙色。</dd>
+<dt>Git 面板</dt><dd>窗口右侧的面板，显示您所在窗格的存储库：更改的文件、提交、分支、拉取请求和评论。 <a class="xref" href="#ch07">第 7 章</a></dd>
+<dt>玻璃</dt><dd>窗口的半透明背景。它的填充说明了它有多么坚固，而它的模糊说明了它后面的东西看起来有多么柔软。</dd>
+<dt>交还</dt><dd>在您接管后再次将网页交给代理。代理会被告知您更改了哪些字段。</dd>
+<dt>免提</dt><dd>无需按住按键即可持续进行语音输入。每段演讲都会有短暂的停顿。 <a class="xref" href="#ch13">第 13 章</a></dd>
+<dt>窗格</dt><dd>选项卡的一部分，其中包含终端、文件或网页。选项卡只有一个窗格，直到您将其拆分为止。 <a class="xref" href="#ch03">第三章</a></dd>
+<dt>Pilot</dt><dd>此功能可让您指向窗格中的某些内容，写下或说出您想要的内容，然后将两者放入编码代理的提示中。 <a class="xref" href="#ch12">第 12 章</a></dd>
+<dt>预览</dt><dd>文件按其应有的方式显示：Markdown 文件作为页面，CSV 文件作为表格，图像作为图像。 <a class="xref" href="#ch06">第 6 章</a></dd>
+<dt>私人标签</dt><dd>NyX 未记录任何内容的网页。它不在历史记录中，当最后一个私人选项卡关闭时，它的登录信息就会消失。</dd>
+<dt>提示</dt><dd>shell 或编码代理等待您键入的地方。在有关网页的章节中，它也可能是 NyX 向您询问的问题，并带有允许或不允许某些操作的按钮。</dd>
+<dt>拉取请求</dt><dd>GitHub 上的一项提案，将一个分支的提交合并到另一个分支，并提供一个讨论和审查它们的地方。</dd>
+</dl>
+
+<h2>R 到 S</h2>
+<dl class="glossary">
+<dt>参考</dt><dd>网页上某事物的简称，例如按钮的 <code>e14</code>。代理使用它来说出所点击的内容，并且您会看到相同的名称。 Pilot 也给了代理参考，它只能指向。 <a class="xref" href="#ch10">第 10 章</a></dd>
+<dt>审阅者</dt><dd>将发现添加到审阅中的代理之一。在拉取请求中，要求一个人查看更改。</dd>
+<dt>运行</dt><dd>一个终端作为集群一起启动的所有浏览器测试。一次运行有一个名称、一个选项卡和一次任务限制。</dd>
+<dt>回滚</dt><dd>已滚动到终端顶部但仍保留的行。 NyX 会保留其中的 10,000 个，除非您设置另一个数字。 <a class="xref" href="#ch04">第 4 章</a></dd>
+<dt>段</dt><dd>程序填充的状态栏的一部分，例如编码代理的模型和成本。 <a class="xref" href="#ch14">第 14 章</a></dd>
+<dt>会话</dt><dd>选项卡：其中带有终端的选项卡。应用程序的：NyX 保存的窗口、选项卡和拆分。群体的：一个任务有自己的页面。</dd>
+<dt>会话恢复</dt><dd>NyX 在启动时所做的事情：它会带回您拥有的窗口、选项卡、拆分和文件夹，并在每个终端中提供一个新的 shell。</dd>
+<dt>Shell</dt><dd>终端中读取命令并运行它们的程序，例如 zsh。</dd>
+<dt>屏蔽</dt><dd>地址行中的按钮，用于指示是否在此网站上屏蔽广告和跟踪器，以及将其关闭或打开。</dd>
+<dt>侧边栏</dt><dd>窗口左侧的项目文件树。 <a class="xref" href="#ch05">第 5 章</a></dd>
+<dt>技能</dt><dd>包含书面说明的文件夹，用于教授编码代理一些知识，例如如何使用 NyX 的命令。</dd>
+<dt>分割</dt><dd>将窗格一分为二，并排或一个在另一个之上。该词也用于表示结果。</dd>
+<dt>语音命令</dt><dd>当您单独说出这些命令时会起作用的几个单词之一，例如“发送”，按下回车键。在较长的句子中，它们的输入方式与其他句子一样。</dd>
+<dt>陈旧</dt><dd>表示自审查以来其行文本已更改的发现。然后，NyX 不会标记任何行，而是标记错误的行。</dd>
+<dt>状态栏</dt><dd>窗口底部的状态栏。它告诉您有关所在窗格的信息：它的分支、它的程序、最后一个命令是如何结束的。 <a class="xref" href="#ch14">第 14 章</a></dd>
+<dt>Swarm</dt><dd>从一个终端同时驱动多个网页，每个网页都有自己的助手。 <a class="xref" href="#ch11">第 11 章</a></dd>
+</dl>
+
+<h2>从头到尾</h2>
+<dl class="glossary">
+<dt>选项卡组</dt><dd>标题栏保留选项卡的三个组之一：终端会话、文件和网页。</dd>
+<dt>接管</dt><dd>从驱动它的代理处获取网页。代理立即停止，该页面就是您的，直到您将其交还为止。</dd>
+<dt>目标</dt><dd>你用Pilot指向的东西。第一个称为 A，第二个称为 B。</dd>
+<dt>上游</dt><dd>与您的分支进行比较的远程分支。 Git 面板显示您在其之前和之后有多少次提交。</dd>
+<dt>WebKit</dt><dd>macOS 中显示网页的部分，也是 Safari 的引擎。 NyX 将其用于网页，除非您选择 Chrome。</dd>
+<dt>Worker</dt><dd>集群的一次会话，如您在 <span class="ui">Swarm</span> 芯片下的列表中看到的那样，以及它现在正在执行的操作。</dd>
+<dt>工作树</dt><dd>存储库中的文件现在在磁盘上，以及您尚未提交的更改。</dd>
+</dl>
+
+<p class="sources"><b>来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<code>skills/README.md</code></p>
+</section>

@@ -1,0 +1,92 @@
+<section class="chapter">
+<h1>隐私和安全</h1>
+<p class="lede">终端可以看到您的代码、命令和密码。本章将 NyX 在您的 Mac 上保留的内容、离开的内容以及何时离开，以及 NyX 在没有询问您的情况下绝不会做的事情集中在一个地方。</p>
+
+<div class="glance"><p class="glance-title">在本章中</p>
+<ul><li>什么留下，什么去哪里</li><li>NyX 在事情发生之前提出的问题</li><li>为什么 Chrome 页面不同</li><li>预览可能加载什么内容，以及 Pilot 共享什么内容</li></ul></div>
+
+<h2>Mac 上保留的内容</h2>
+<p>大多数 NyX 无需网络即可工作。终端、查找器、编辑器、预览、命令历史记录以及文件、提交和分支的 Git 面板视图都会读取磁盘上的内容。</p>
+<p>What NyX has to remember, it keeps in its data folder, <code>~/Library/Application Support/Nyx</code>.保存的会话、网页历史记录、书签、下载列表以及每个网站允许的内容都是只有您的用户才能打开的文件。 Git 面板保留了上次从 GitHub 读取的内容的副本，以便下次立即显示列表； a copy older than 30 days is removed.</p>
+<p>Some things are not written down at all.您的编码代理在审查中发现的内容将保留在内存中，直到 NyX 退出，除非您将其导出到文件。你在 Pilot 中写的草稿也是如此。 The documentation says of reviews:</p>
+
+<blockquote class="principle"><p>它们中的任何内容都不在磁盘上，也没有任何内容发送到 GitHub 或其他任何人</p><footer>NyX 文档，<cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>什么时候离开它？</h2>
+<p>有些功能需要别人的计算机才能完成工作。每个人都有自己的场合，除了这个场合之外，没有什么可以去的。</p>
+
+<table><thead><tr><th>什么</th><th>它去哪里</th><th>什么时候</th></tr></thead><tbody>
+<tr><td>你麦克风的声音</td><td>ElevenLabs，使用您自己的密钥</td><td>当语音开启时。不是 Pilot 中的草稿，也不是您指出的任何内容</td></tr>
+
+<tr><td>拉取请求以及您在请求上编写的内容</td><td>GitHub，通过程序 <code>gh</code></td><td>显示 Git 面板时以及您在其中执行操作时。永远不会在隐藏时</td></tr>
+<tr><td>您的提交</td><td>存储库的远程</td><td>当您推送时</td></tr>
+<tr><td>您在网页上执行的操作</td><td>该页面的网站</td><td>当您或代理使用该页面时</td></tr>
+<tr><td>地址行中非地址的单词</td><td>您设置中的搜索引擎，首先是 DuckDuckGo</td><td>当您按 Return 时</td></tr>
+<tr><td>您用Pilot指向的内容</td><td>您选择的代理的提示</td><td>当您插入它时，在您看到所有内容后</td></tr>
+<tr><td>向已知广告和跟踪主机发出请求</td><td>无处</td><td>NyX 不会发出请求，除非您关闭屏蔽</td></tr>
+</tbody></table>
+
+<p>语音输入是一项可以发送您未输入的内容的功能。 NyX 对此做出了狭隘的承诺：</p>
+
+<blockquote class="principle"><p>当语音打开时，麦克风的声音会传到 ElevenLabs，而不是其他地方。当它关闭时，NyX 不会监听。</p><footer>NyX 文档，<cite>Voice typing</cite></footer></blockquote>
+
+<p>NyX 启动时语音始终处于关闭状态，一分钟后无任何语音会自行关闭。 NyX 不会将您的密钥或您所说的内容写入日志或文件。与任何命令一样，您说出然后运行的命令都在您的 shell 自己的历史记录中。</p>
+<p>对于 GitHub，NyX 不保留自己的密码或令牌。它询问您自己登录的 GitHub 程序 <code>gh</code>。拉取请求中的图片未加载；您会看到它们的描述，然后单击即可打开它们。</p>
+
+<h2>NyX 首先询问您什么</h2>
+<p>NyX 在可能会丢失工作、其他人会看到或以您的名义发送某些内容的步骤之前进行询问。问题总是说明将要发生的事情：仍在运行的程序、页面将转到的地址、表单的每个字段。</p>
+
+<div class="cards">
+<div class="card grey"><p class="card-title">当您关闭</p><p>程序仍在运行的窗格、选项卡或窗口并退出 NyX 时。该问题命名了程序。包含未保存更改的文件要求保存。</p></div>
+<div class="card violet"><p class="card-title">当代理执行操作时</p><p>在页面上：打开另一个站点、提交表单、在密码字段中输入、下载文件、为页面提供文件。</p></div>
+</div>
+<div class="cards">
+<div class="card amber"><p class="card-title">当页面需要某些内容时</p><p>您的相机、麦克风、您的位置或您未点击的进一步下载。发送通知的请求始终被拒绝。</p></div>
+<div class="card red"><p class="card-title">无法撤消时</p><p>在 Git 面板中：强制推送、删除分支、合并、提交评论。在侧边栏中：将文件移至废纸篓。</p></div>
+</div>
+
+<p>提出这些问题是为了让习惯无法回答它们。在 Git 面板中，首先选择 <span class="ui">Cancel</span>，并且普通的 Return 永远不会合并或删除。在网页上，当窗格太小而无法显示代理想要发送的所有内容时，提供的唯一答案是 <span class="ui">Don’t allow</span>，直到您将窗格放大为止。</p>
+
+<h3>代理在没有问题的情况下可以做什么</h3>
+<p>了解对方也很有帮助。不会询问代理打开的第一个站点，也不会询问您自己的 Mac 上的页面。阅读页面永远不会被询问，也不会提交任何内容且不会导致任何新站点的点击。这很重要，因为第二个事实：</p>
+
+<blockquote><p>代理打开的页面有您的登录信息。</p><footer>NyX 文档，<cite>Browser</cite></footer></blockquote>
+
+<p>在您登录的网站上，代理就是您。它可以读取您在那里可以读取的内容。如果这不是您想要的，请退出该站点，或在设置中使用 <code>agent_profile = "separate"</code> 为代理提供自己的登录名。浏览器群的页面两者都没有：每个会话开始时都没有登录，并且在关闭时登录的内容就会消失，除非运行的会话是共享登录的。</p>
+<p>表单的检查也有限制。 NyX 不会提交在您被询问时更改的表单，但页面仍然可以更改它在最后一刻发送的内容，并且 NyX 无法看到页面自己的脚本在后台发送的内容。最安全的规则是让代理在可接受错误的站点上工作，并在出现问题时用 <kbd>⌘</kbd><kbd>.</kbd> 接管该页面。</p>
+
+<h2>Chrome 页面和私有标签</h2>
+<p>以上有关代理的所有内容都适用于 WebKit 显示的页面，除非您另外选择，否则 NyX 使用 WebKit。 Chrome 显示的页面遵循不同的规则，您在登录之前应该了解这些规则。</p>
+
+<table><thead><tr><th></th><th>WebKit 页面</th><th>Chrome 页面</th></tr></thead><tbody>
+<tr><td>代理打开站点，发送表单，输入密码，移动文件</td><td>系统询问您</td><td>没有问题；没有问题；页面上方的栏是这么说的</td></tr>
+<tr><td>摄像头、麦克风、位置</td><td>有人询问你</td><td>总是拒绝，对你来说也是如此</td></tr>
+<tr><td>代理拥有谁的登录信息</td><td>您的登录信息，或者您设置的单独登录信息</td><td>NyX 自己的 Chrome 个人资料的登录信息，而不是您的 Chrome 的登录信息</td></tr>
+<tr><td>接管并交还</td><td>是</td><td>是</td></tr>
+</tbody></table>
+
+<aside class="warning"><p class="callout-title">警告</p><p>Chrome 页面的 cookie 未使用您的钥匙串加密，您运行的任何程序都可以读取它们。该文档的说明很简单：“请勿使用有价值的帐户（例如您的邮件或银行）登录。”</p></aside>
+
+<p><span class="term">私有选项卡</span>用于满足相反的需求：在 NyX 中不留下任何痕迹的页面。它开始在任何地方登录，它不在历史记录或保存的会话中，并且当最后一个私人选项卡关闭时，它的 cookie 就会消失。没有代理人打开一个。您下载的文件或添加的书签将被保留，因为您要求这样做。而且它仅在您的 Mac 上是私有的：“私有选项卡不会对网站本身或您的网络隐藏任何内容。”</p>
+
+<h2>预览和试点</h2>
+<p>您预览的文件可能来自陌生人，因此预览与网络保持隔离。它只读取该文件所在文件夹及其下面的文件。 Markdown、CSV 和图像预览不运行脚本。 HTML 文件确实会运行自己的文件，但在页面内部：它无法打开窗口、下载或请求您的相机。如果您信任您的 HTML 文件并希望它们从网络加载，则可以通过设置进行允许。</p>
+
+<blockquote class="principle"><p>不会从互联网加载任何内容：图像、字体、脚本、跟踪像素或 WebSocket。</p><footer>NyX 文档，<cite>Preview</cite></footer></blockquote>
+
+<p>Pilot 是将事情交给编码代理的功能，因此它会向您展示它的手。指向什么也不发送。在发生任何事情之前，NyX 将整个文本放在窗格上，就像代理将得到的一样。您将其放入代理提示符中，然后自己按 Return 键。从那时起，它就是代理的，代理会将其发送到发送提示的地方。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>你指点</b>没有发送任何内容。草稿仅存于记忆中。</li>
+<li><span class="step">2</span><b>你读完了全部</b>全文显示。您可以更改它或返回。</li>
+<li><span class="step">3</span><b>你插入它</b>是在代理提示里，还没发送。</li>
+<li><span class="step">4</span><b>你按回车键</b>现在代理才开始。</li>
+</ol></div>
+<figcaption>您仍然可以停止三次：在插入之前、在代理提示中以及通过关闭 Pilot。</figcaption></figure>
+
+<aside class="privacy"><p class="callout-title">隐私</p><p>Pilot 从不共享网页字段中的内容、密码或私人页面的内容。它无法知道日志的一行包含秘密，例如令牌。阅读文本时寻找其中一个，然后点击目标芯片将其取出。</p></aside>
+
+
+<p class="sources"><b>来源</b><a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/preview.md"><code>docs/preview.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/sidebar.md"><code>docs/sidebar.md</code></a></p>
+</section>

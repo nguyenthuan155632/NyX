@@ -1,0 +1,72 @@
+<section class="chapter">
+<h1>ステータスバー</h1>
+<p class="lede">ウィンドウの下部にあるバーには、現在どこにいるか、何が実行されているか、最後のコマンドがどのように終了したかが表示されます。この章では、各部分がどこから来たのか、コーディング エージェントや独自のスクリプトがどのように追加できるのかについて説明します。</p>
+
+<div class="glance"><p class="glance-title">この章の内容</p>
+<ul><li>バーに表示されるものと省略されるもの</li><li>バー内のクロード コードとコーデックス、および <code>nyx setup</code> による変更</li><li>独自の部分を追加する</li><li>同じ色のプロンプト</li></ul></div>
+
+<h2>バーを読む</h2>
+<p>バーはおよそ 1 つのペインであり、キーが含まれるペインです。別のペインに移動すると、バーも変わります。言いたいことがあるときだけ作品を見せる。 Git のないフォルダーにはブランチは存在せず、何も実行されない間はプログラムは存在しません。 NyX はギャップを残し、ダッシュやゼロで埋めません。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">フォーカスされたペイン</span><span class="prompt">❯</span> クロード<br><span class="dim">下のバーはこのペインに関するものです。</span></div>
+<div class="mock-pane"><span class="lbl">別のペイン</span><span class="prompt">❯</span> <span class="dim">ここをクリックすると、このペインに関するバーが表示されます。</span></div></div>
+<div class="mock-status"><span class="dim">NyX</span><span class="mock-chip on">メイン ±3</span><span><span class="dot amber"></span>クロード</span><span>2 ペイン</span><span>Opus · ctx 8%</span><span class="mock-grow"></span><span class="dim">77×42</span><span class="dim">1.51 ms</span><span>音声EN</span></div>
+</div><figcaption>バーの概略図。左から: 3 つの変更されたファイルを含むブランチ、実行中のプログラム、ペインの数、およびクロード コードがレポートする内容。右端には読み上げと音声ボタンがあります。</figcaption></figure>
+
+<p>ピースは 3 つの場所から来ており、次の順序で立っています。</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">NyX が認識する内容</p><p>Git ブランチ、変更されたファイルの数、実行中のプログラム、最後のコマンドがどのように終了したか、どのくらい時間がかかったのか、ペインの数。</p></div>
+<div class="card violet"><p class="card-title">プログラムのレポート</p><p>Claude Code、Codex、または独自のスクリプトがこのペインに設定したセグメント。</p></div>
+<div class="card grey"><p class="card-title">右端</p><p>列と行のペインのサイズ、NyX がフレームに要した時間、および音声入力の言語。</p></div>
+</div>
+
+<p>NyX は、ペインが何かを印刷するときに、多くても 1 秒に 1 回、ブランチとプログラムを調べます。ペインで何も起こらない場合、バーも機能しません。</p>
+<p><span class="ui">✓ 1.2s</span> や <span class="ui">✗ 127 · 3m 05s</span> などの最後のコマンドの結果には、シェルからの少しの助けが必要です。これは、コマンドの開始位置と終了位置を知っているのはシェルだけであるためです。コマンド <code>nyx setup zsh</code> は、それを <code>~/.zshrc</code> に追加します。また、ペインの幅が変更されたときにもプロンプトが完全に維持されます。</p>
+<p>右端のボタン (<span class="ui">Voice EN</span> など) には、音声入力で期待される言語が表示され、クリックすると別の言語が選択されます。音声がオンになっている間、バーには、NyX が聞いていることと、これまでに聞いたことも表示されます。 <a class="xref" href="#ch13">第 13 章</a>では音声について説明します。</p>
+<aside class="note"><p class="callout-title">注</p><p>変更されたファイルをカウントするには、NyX で Git を実行する必要があります。また、独自のプログラムを開始するようにリポジトリを設定できます。このようなリポジトリでは、NyX はブランチのみを表示するため、単に入力したフォルダーは Mac 上で何も実行できません。</p></aside>
+
+<h3>ゲージと狭い窓</h3>
+<p>プログラムがパーセンテージを報告すると、NyX はそれをゲージ、つまり名前、塗りつぶす小さなバー、および値として描画します。 75% からゲージはオレンジ色に変わるため、限界に達する前に限界に気づきます。</p>
+<p>狭い窓では、バーは段階的に道を譲ります。ゲージは最初にバーを失い、その数値を維持します。その後、長いテキストはカットされます。最終的には、ブランチ、セグメントの名前、およびその割合が残ります。</p>
+
+<h2>バーのクロード コードとコーデックス</h2>
+<p>コーディング エージェントには、会話の内容、セッションの費用、お小遣いの使用量など、作業中に忘れがちな制限があります。 NyX はこれらをブランチの横に表示できます。 1 回のコマンドで実行できます。</p>
+<pre>nyx setup              <span class="c"># Claude Code and Codex in the status bar</span>
+nyx setup --dry-run    <span class="c"># only show what would change</span>
+nyx setup --remove     <span class="c"># undo it</span></pre>
+<p>Claude Code の場合、セグメントにはモデル、そのコンテキストの使用法、セッションのコストが含まれ、サブスクライバーの場合は 5 時間と 7 日の制限がどの程度使用されるかが含まれます。 Codex の場合、モデル、コンテキスト、制限が含まれます。セグメントはセッションが終了すると削除されます。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>エージェント</b>クロード コードまたはコーデックスは、そのモデル、そのコンテキスト、およびその限界を知っています。</li>
+<li><span class="step">2</span><b>小さなスクリプト</b>エージェントが実行します。数値を抽出します。</li>
+<li><span class="step">3</span><b>NyX</b>スクリプトはそれらをこのペインのアプリに渡します。</li>
+<li><span class="step">4</span><b>バー</b>ペインにキーがある間、バーが表示されます。</li>
+</ol></div>
+<figcaption>フィギュアがエージェントからバーに移動する様子。 NyX はエージェントに何も要求しません。エージェントは自ら報告します。</figcaption></figure>
+
+<p>スクリプトは NyX の一部です。 <code>nyx setup</code> はそれらを <code>~/.config/nyx/scripts</code> に配置し、クロード コードとコーデックスの設定にいくつかのエントリを追加して、これらが実行できるようにします。これらのファイルのその他の部分は何も変更されません。ファイルに書き込む前に、セットアップは古いファイルのコピーをファイルの横に置きます。クロード コードに独自のステータス行がすでにある場合、特に指定しない限り、それは保持されます。所有していないエージェントはスキップされます。</p>
+<blockquote class="principle"><p>セットアップを再度実行しても安全です。すでに配置されているものはそのまま残されます。</p><footer>NyX ドキュメント、<cite>Status bar</cite></footer></blockquote>
+<p>NyX を更新した後に再度実行すると、スクリプトも最新の状態になります。</p>
+<aside class="tip"><p class="callout-title">何も表示されない場合</p><p>スクリプトには <code>jq</code> プログラムが必要です。それが見つからない場合、セットアップは警告を出します。 Codex は、<code>codex features list</code> が示すように、フック機能がオンになっている場合にのみそれらを実行します。</p></aside>
+
+<h2>あなた自身のセグメント</h2>
+<p>どのスクリプトでもバーに短いテキストを挿入できます。これは、ビルドなど、時間がかかり、監視し続けたくないものに便利です。セグメントに名前とテキストを付けます。名前だけで再びクリアされます。</p>
+<pre>nyx segment build 'build · tests 40%'   <span class="c"># show it</span>
+nyx segment build                       <span class="c"># take it away</span></pre>
+<p>セグメントは、それが設定されているペインに属します。そのペインにキーがある間はセグメントが表示され、ペインが閉じると消えます。シェルが <code>nyx setup zsh</code> で設定されている場合、コマンドの実行中に設定されたセグメントは、そのコマンドの終了時にも削除されるため、古いニュースが残ることはありません。テキスト内の <code>·</code> の後に <code>tests 40%</code> と書かれたパーセンテージがゲージになります。 NyX の外ではコマンドは何も行わないため、このコマンドを使用するスクリプトはどこでも機能します。</p>
+
+<h2>一致するプロンプト</h2>
+<p><span class="term">プロンプト</span>は、入力する行です。 NyX の一部のように見えるかもしれませんが、そうではありません。</p>
+<blockquote><p>NyX はシェルのプロンプトを描画しません。シェルが描画します。</p><footer>NyX ドキュメント、<cite>Prompt</cite></footer></blockquote>
+<p>ステータス バーの色を使用したい場合は、NyX に <b>Starship</b> の構成が付属しています。これは、任意のシェルのプロンプトを描画する無料プログラムです。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane"><span class="mock-chip">NyX</span> <span class="mock-chip on">…/shop</span> <span class="mock-chip">main</span> <span class="mock-chip">✘ 1</span><br><br><span class="prompt">❯</span> カーゴテスト</div></div>
+</div><figcaption>一致するプロンプトの概略図。最初の行にはフォルダー、ブランチ、および失敗したコマンドの後の終了コードが含まれます。時刻は右端にあります。 2 行目に入力します。</figcaption></figure>
+
+<p>これには 2 つのものが必要です。Starship 自体と、NyX のフォントとして設定された追加の記号を含む書体である <span class="term">Nerd Font</span> です。次に、1 つのファイルを所定の場所にコピーし、シェルから Starship を起動します。 <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/prompt.md"><code>docs/prompt.md</code></a> ページには正確な行が記載されており、このプロンプトを NyX のみで使用し、別のプロンプトを他の場所に保持する方法も示されています。</p>
+
+<p class="sources"><b>ソース</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/prompt.md"><code>docs/prompt.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a></p>
+</section>

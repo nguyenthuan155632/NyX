@@ -1,0 +1,90 @@
+<section class="chapter">
+<h1>Quyền riêng tư và an toàn</h1>
+<p class="lede">Terminal sẽ nhìn thấy mã, lệnh và mật khẩu của bạn. Chương này tập hợp ở một nơi những gì NyX lưu giữ trên máy Mac của bạn, những gì rời khỏi nó và khi nào cũng như những gì NyX không bao giờ làm mà không hỏi bạn.</p>
+
+<div class="glance"><p class="glance-title">Trong chương này</p>
+<ul><li>Cái gì ở lại, cái gì đi đâu</li><li>Những câu hỏi mà NyX đặt ra trước khi điều gì đó xảy ra</li><li>Tại sao trang Chrome lại khác</li><li>Nội dung bản xem trước có thể tải và nội dung Pilot chia sẻ</li></ul></div>
+
+<h2>Dữ liệu lưu trên máy Mac</h2>
+<p>Hầu hết NyX hoạt động mà không cần mạng. Terminal, công cụ tìm, trình soạn thảo, bản xem trước, lịch sử lệnh và chế độ xem các tệp, cam kết và nhánh của bảng Git đều đọc những gì có trên đĩa của bạn.</p>
+<p>Những gì NyX phải nhớ, nó sẽ lưu trong thư mục dữ liệu của nó, <code>~/Library/Application Support/Nyx</code>. Phiên đã lưu, lịch sử các trang web, dấu trang của bạn, danh sách tải xuống và những gì bạn cho phép trên mỗi trang web là những tệp mà chỉ người dùng của bạn mới có thể mở. Bảng điều khiển Git giữ các bản sao ở đó của những gì nó đọc lần cuối từ GitHub, để danh sách hiển thị ngay vào lần tiếp theo; bản sao cũ hơn 30 ngày sẽ bị xóa.</p>
+<p>Một số điều không được viết ra chút nào. Những gì trợ lý lập trình của bạn tìm thấy trong bài đánh giá sẽ được lưu giữ trong bộ nhớ cho đến khi NyX thoát, trừ khi bạn xuất nó thành một tệp. Những bản nháp bạn viết trong Pilot cũng vậy. Các tài liệu nói về đánh giá:</p>
+
+<blockquote class="principle"><p>Không có gì trong số đó có trên đĩa và không có gì được chuyển đến GitHub hoặc bất kỳ ai khác</p><footer>Tài liệu NyX, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>Dữ liệu truyền ra ngoài</h2>
+<p>Một số tính năng cần máy tính của người khác thực hiện công việc của mình. Mỗi người đều có dịp riêng của mình, và không có gì xảy ra ngoài nó.</p>
+
+<table><thead><tr><th>Cái gì</th><th>Nó đi đâu</th><th>Khi</th></tr></thead><tbody>
+<tr><td>Âm thanh của micrô của bạn</td><td>ElevenLabs, với chìa khóa của riêng bạn</td><td>Trong khi giọng nói được bật. Không phải bản nháp trong Pilot và không có gì bạn chỉ vào</td></tr>
+
+<tr><td>Lấy yêu cầu và nội dung bạn viết trên đó</td><td>GitHub, thông qua chương trình <code>gh</code></td><td>Trong khi bảng Git hiển thị và khi bạn hành động trong đó. Không bao giờ khi nó bị ẩn</td></tr>
+<tr><td>Cam kết của bạn</td><td>Điều khiển từ xa kho lưu trữ của bạn</td><td>Khi bạn đẩy</td></tr>
+<tr><td>Bạn làm gì trên một trang web</td><td>Trang web của trang đó</td><td>Trong khi bạn hoặc người đại diện sử dụng trang đó</td></tr>
+<tr><td>Các từ trong hàng địa chỉ không phải là địa chỉ</td><td>Công cụ tìm kiếm trong cài đặt của bạn, DuckDuckGo lúc đầu</td><td>Khi bạn nhấn Return</td></tr>
+<tr><td>Những gì bạn chỉ ra với Pilot</td><td>Lời nhắc của nhân viên bạn đã chọn</td><td>Khi bạn chèn nó, sau khi bạn đã xem tất cả</td></tr>
+<tr><td>Yêu cầu đối với các máy chủ theo dõi và quảng cáo đã biết</td><td>Không nơi nào</td><td>NyX không thực hiện chúng, trừ khi bạn tắt tấm chắn</td></tr>
+</tbody></table>
+
+<p>Nhập bằng giọng nói là một tính năng gửi nội dung bạn không nhập. NyX đưa ra một lời hứa hạn hẹp về điều đó:</p>
+
+<blockquote class="principle"><p>Khi giọng nói được bật, âm thanh micrô của bạn sẽ chuyển đến ElevenLabs chứ không chuyển đến nơi nào khác. Khi tắt, NyX không nghe.</p><footer>Tài liệu của NyX, <cite>Voice typing</cite></footer></blockquote>
+
+<p>Giọng nói luôn tắt khi NyX khởi động và tự tắt sau một phút không có lời nói. NyX không ghi khóa của bạn cũng như những gì bạn nói vào nhật ký hoặc tệp. Lệnh bạn nói rồi chạy sẽ nằm trong lịch sử của shell của bạn, giống như bất kỳ lệnh nào.</p>
+<p>Đối với GitHub, NyX không giữ mật khẩu hoặc mã thông báo riêng. Nó hỏi chương trình GitHub <code>gh</code> mà bạn đã tự đăng nhập. Hình ảnh trong yêu cầu kéo không được tải; bạn nhìn thấy mô tả của chúng và nhấp chuột sẽ mở chúng.</p>
+
+<h2>Các thao tác cần xác nhận</h2>
+<p>NyX hỏi trước một bước sẽ mất công việc mà người khác sẽ nhìn thấy hoặc gửi nội dung nào đó dưới tên của bạn. Câu hỏi luôn cho biết điều gì sắp xảy ra: chương trình vẫn đang chạy, địa chỉ mà một trang sẽ truy cập, mọi trường của biểu mẫu.</p>
+
+<div class="cards">
+<div class="card grey"><p class="card-title">Khi bạn đóng</p><p>Một khung, tab hoặc cửa sổ có chương trình vẫn đang chạy và thoát NyX. Câu hỏi đặt tên cho chương trình. Tệp có các thay đổi chưa được lưu sẽ yêu cầu được lưu.</p></div>
+<div class="card violet"><p class="card-title">Khi một trợ lý hành động</p><p>Trên một trang: mở một trang web khác, gửi biểu mẫu, nhập vào trường mật khẩu, tải xuống tệp, cung cấp cho trang một tệp.</p></div>
+</div>
+<div class="cards">
+<div class="card amber"><p class="card-title">Khi một trang muốn thứ gì đó</p><p>Máy ảnh, micrô, vị trí của bạn hoặc nội dung tải xuống khác mà bạn không nhấp vào. Yêu cầu gửi thông báo luôn bị từ chối.</p></div>
+<div class="card red"><p class="card-title">Khi không thể hoàn tác</p><p>Trong bảng Git: đẩy mạnh, xóa một nhánh, hợp nhất, gửi đánh giá. Trong thanh bên: di chuyển tệp vào Thùng rác.</p></div>
+</div>
+
+<p>Các câu hỏi được đặt ra để thói quen không trả lời được. Trong bảng Git, <span class="ui">Cancel</span> được chọn để bắt đầu và Return đơn giản không bao giờ hợp nhất hoặc xóa. Trên một trang web, khi khung quá nhỏ để hiển thị mọi thứ mà nhân viên hỗ trợ muốn gửi, câu trả lời duy nhất được đưa ra là <span class="ui">Don’t allow</span>, cho đến khi bạn làm cho khung này lớn hơn.</p>
+
+<h3>Người đại diện có thể làm gì nếu không có câu hỏi</h3>
+<p>Việc hiểu biết về đối phương cũng giúp ích. Trang web đầu tiên mà nhân viên mở ra sẽ không được hỏi và các trang trên máy Mac của bạn cũng vậy. Việc đọc một trang không bao giờ được yêu cầu, cũng như một cú nhấp chuột không gửi được gì và dẫn đến không có trang web mới. Điều này quan trọng vì thực tế thứ hai:</p>
+
+<blockquote><p>Một trang mà trợ lý mở có thông tin đăng nhập của bạn.</p><footer>Tài liệu NyX, <cite>Browser</cite></footer></blockquote>
+
+<p>Trên trang web nơi bạn đăng nhập, người đại diện chính là bạn. Nó có thể đọc những gì bạn có thể đọc ở đó. Nếu đó không phải là điều bạn muốn, hãy đăng xuất khỏi trang web hoặc cấp cho trợ lý thông tin đăng nhập của riêng họ bằng <code>agent_profile = "separate"</code> trong cài đặt. Các trang của Nhóm trình duyệt không có: mỗi phiên bắt đầu không đăng nhập và những gì nó đăng nhập sẽ biến mất khi nó đóng, trừ khi các phiên chạy được thực hiện để chia sẻ thông tin đăng nhập.</p>
+<p>Việc kiểm tra biểu mẫu cũng có giới hạn. NyX không gửi biểu mẫu đã thay đổi khi bạn được yêu cầu, nhưng một trang vẫn có thể thay đổi nội dung nó gửi vào phút cuối và NyX không thể xem tập lệnh của chính trang đó gửi gì trong nền. Quy tắc an toàn nhất là để các nhân viên làm việc trên các trang web có thể chấp nhận được sai sót và xử lý trang đó bằng <kbd>⌘</kbd><kbd>.</kbd> khi có điều gì đó không ổn.</p>
+
+<h2>Trang Chrome và tab riêng tư</h2>
+<p>Mọi điều ở trên về trợ lý đều đúng với các trang do WebKit hiển thị, đây là những gì NyX sử dụng trừ khi bạn chọn khác. Một trang do Chrome hiển thị tuân theo các quy tắc khác nhau và bạn nên biết các quy tắc đó trước khi đăng nhập vào đó.</p>
+
+<table><thead><tr><th></th><th>Trang WebKit</th><th>Trang Chrome</th></tr></thead><tbody>
+<tr><td>Một trợ lý mở một trang web, gửi biểu mẫu, nhập mật khẩu, di chuyển tệp</td><td>Bạn được hỏi</td><td>Không có câu hỏi nào; thanh phía trên trang nói như vậy</td></tr>
+<tr><td>Camera, micrô, vị trí</td><td>Bạn được đề nghị</td><td>Luôn luôn bị từ chối, đối với bạn</td></tr>
+<tr><td>Nhân viên có thông tin đăng nhập của ai</td><td>Thông tin đăng nhập của bạn hoặc thông tin đăng nhập riêng nếu bạn đặt</td><td>Thông tin đăng nhập của chính hồ sơ Chrome của NyX, không bao giờ là thông tin đăng nhập của Chrome của bạn</td></tr>
+<tr><td>Nhận và giao lại</td><td>Có</td><td>Có</td></tr>
+</tbody></table>
+
+<aside class="warning"><p class="callout-title">Cảnh báo</p><p>Cookie của các trang Chrome không được lập trình bằng chuỗi khóa của bạn và bất kỳ chương trình nào bạn chạy đều có thể đọc chúng. Tài liệu rất rõ ràng về điều đó: “Không đăng nhập vào đó bằng các tài khoản có giá trị, chẳng hạn như thư tín hoặc ngân hàng của bạn.”</p></aside>
+
+<p>Một <span class="term">tab riêng tư</span> dành cho nhu cầu ngược lại: một trang không để lại dấu vết trong NyX. Nó bắt đầu đăng nhập ở đâu đó, không có trong lịch sử hoặc phiên đã lưu và cookie của nó sẽ biến mất khi tab riêng tư cuối cùng đóng lại. Không có trợ lý mở một. Tệp bạn tải xuống hoặc dấu trang bạn thêm vào đó sẽ được lưu giữ vì bạn đã yêu cầu. Và nó chỉ ở chế độ riêng tư trên máy Mac của bạn: “Tab riêng tư không ẩn gì khỏi chính các trang web hoặc khỏi mạng của bạn.”</p>
+
+<h2>Bản xem trước và Pilot</h2>
+<p>Tệp bạn xem trước có thể đến từ người lạ, vì vậy bản xem trước sẽ được tách biệt khỏi mạng. Nó chỉ đọc các tập tin trong thư mục của tập tin và bên dưới nó. Bản xem trước Markdown, CSV và ảnh không chạy tập lệnh. Tệp HTML tự chạy nhưng bên trong trang: nó không thể mở cửa sổ, tải xuống hoặc yêu cầu máy ảnh của bạn. Nếu bạn tin tưởng các tệp HTML của mình và muốn tải chúng từ mạng thì cài đặt sẽ cho phép điều đó.</p>
+
+<blockquote class="principle"><p>Không có gì được tải từ internet: không phải ảnh, phông chữ, tập lệnh, pixel theo dõi hay WebSocket.</p><footer>Tài liệu NyX, <cite>Preview</cite></footer></blockquote>
+
+<p>Thí điểm là tính năng giao mọi thứ cho trợ lý lập trình, do đó, nó sẽ cho bạn thấy bàn tay của nó. Chỉ tay không gửi được gì. Trước khi mọi việc diễn ra, NyX đặt toàn bộ văn bản lên các ô, chính xác như những gì nhân viên sẽ nhận được. Bạn đặt nó vào dấu nhắc của nhân viên và bạn tự nhấn Return ở đó. Từ đó trở đi, nó thuộc về trợ lý, sẽ gửi nó đến nơi nó gửi dấu nhắc của bạn.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Bạn trỏ</b>Không có gì được gửi. Bản nháp chỉ có trong bộ nhớ.</li>
+<li><span class="step">2</span><b>Bạn đã đọc hết</b>Toàn văn hiển thị. Bạn có thể thay đổi hoặc quay lại.</li>
+<li><span class="step">3</span><b>Bạn chèn nó vào</b>Nó có trong dấu nhắc của nhân viên, chưa được gửi.</li>
+<li><span class="step">4</span><b>Bạn nhấn Return</b>Chỉ bây giờ nhân viên mới bắt đầu.</li>
+</ol></div>
+<figcaption>Bạn vẫn có thể dừng ba lần: trước khi chèn, trong dấu nhắc của nhân viên hỗ trợ và bằng cách đóng Pilot.</figcaption></figure>
+
+<aside class="privacy"><p class="callout-title">Quyền riêng tư</p><p>Pilot không bao giờ chia sẻ nội dung trong một trường của trang web, mật khẩu hoặc nội dung của trang riêng tư. Nó không thể biết rằng một dòng nhật ký chứa một bí mật, chẳng hạn như mã thông báo. Hãy tìm một cái trong khi bạn đọc văn bản và lấy nó ra bằng một cú nhấp chuột vào con chip của mục tiêu.</p></aside>
+<p class="sources"><b>Nguồn</b><a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/preview.md"><code>docs/preview.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/sidebar.md"><code>docs/sidebar.md</code></a></p>
+</section>

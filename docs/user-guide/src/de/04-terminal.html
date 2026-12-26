@@ -1,0 +1,66 @@
+<section class="chapter">
+<h1>Arbeiten im Terminal</h1>
+<p class="lede">Ein Terminal ist eine lange Seite, die von unten geschrieben wird. In diesem Kapitel wird gezeigt, wie NyX Ihnen hilft, den Weg zurück auf dieser Seite zu finden, den Inhalt wiederzuverwenden und nach Eingabeaufforderung längere Texte zu schreiben.</p>
+
+<div class="glance"><p class="glance-title">In diesem Kapitel</p>
+<ul><li>Rückblicken und durchsuchen, was gedruckt wurde</li><li>Von Eingabeaufforderung zu Eingabeaufforderung wechseln</li><li>Links und Dateinamen, die Sie anklicken können</li><li>Vergangene Befehle, wieder einsatzbereit</li><li>An einen Agenten schreiben, in jeder Sprache</li></ul></div>
+
+<h2>Rückblick</h2>
+<p>Wenn ein Terminal voll ist, bewegen sich seine Leitungen nach oben und außer Sicht, verschwinden aber nicht. NyX behält die letzten 10.000 Zeilen jedes Terminals, was als <span class="term">Scrollback</span> bezeichnet wird. Sie bewegen sich darin wie in jedem Dokument mit dem Trackpad oder dem Mausrad. Mit den Einstellungen können Sie mehr oder weniger Zeilen behalten.</p>
+<p>Scrollen ist für die letzten ein oder zwei Seiten in Ordnung. Um ein Wort in zehntausend Zeilen zu finden, drücken Sie <kbd>⌘</kbd><kbd>F</kbd>. In der oberen rechten Ecke des Fensters öffnet sich ein kleines Feld. Während Sie tippen, markiert NyX jede Stelle, an der der Text vorkommt, auf dem Bildschirm und im Scrollback, und zeigt eine davon heller an: die aktuelle. Die Suche beginnt bei der neuesten Zeile und geht weiter, denn in einem Terminal ist das, wonach Sie suchen, normalerweise gerade erst passiert. Es stört weder Groß- noch Kleinschreibung und findet ein Wort auch dann, wenn eine lange Zeile in zwei Teile geteilt wurde.</p>
+
+<h3>Von Eingabeaufforderung zu Eingabeaufforderung</h3>
+<p>Oft sucht man nicht nach einem Wort, sondern nach einem Ort: Wo begann die Ausgabe des letzten Befehls? Wenn Ihre Shell ihre Eingabeaufforderungen markiert, kann NyX Sie dorthin bringen. <kbd>⌘</kbd><kbd>↑</kbd> platziert die vorherige Eingabeaufforderung oben im Bereich und <kbd>⌘</kbd><kbd>↓</kbd> die nächste. Ein Testlauf von vierhundert Zeilen wird zu einem Schritt.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane"><span class="prompt">❯</span> git pull<br><span class="dim">Aktualisierung von 3f1c2ab..9d07e14<br>14 Dateien geändert</span><br><br><span class="prompt">❯</span> npm test<br><span class="dim">… 400 Zeilen Ausgabe …<br>12 bestanden, 1 nicht bestanden</span><br><br><span class="prompt">❯</span></div>
+<div class="mock-pane"><span class="lbl">Zwei Schritte nach oben</span><span class="dim">Die Anziehungskraft und was sie verändert hat</span><br><br><br><span class="lbl">Ein Schritt nach oben</span><span class="dim">Der Beginn des Testlaufs oben im Bereich</span><br><br><br><span class="lbl">Sie sind hier</span></div></div>
+</div><figcaption>Jede Eingabeaufforderung ist ein Lesezeichen. Sie überqueren den Ausgang dazwischen, egal wie lang er ist.</figcaption></figure>
+
+<p>Die Markierungen sind unsichtbare Zeichen, die die Shell sendet, wenn sie eine Eingabeaufforderung anzeigt und wenn ein Befehl beginnt und endet. Einige Granaten senden sie bereits. Für zsh fügt <code>nyx setup zsh</code> sie ein für alle Mal hinzu. Es lohnt sich, sie zu haben: Dieselben Markierungen zeigen in der Statusleiste an, wie der letzte Befehl endete und wie lange er gedauert hat, und sie helfen NyX, die richtige Datei zu finden, wenn Sie in der alten Ausgabe auf einen Namen klicken.</p>
+
+<h2>Links und Dateinamen</h2>
+<p>Programme drucken zwei Arten von Dingen aus, die Sie öffnen möchten: Webadressen und Dateinamen. Halten Sie <kbd>⌘</kbd> gedrückt und bewegen Sie den Zeiger über den Text. Was geöffnet werden kann, ist unterstrichen und kann per Klick geöffnet werden. Ohne <kbd>⌘</kbd> ändert sich nichts, Sie können also wie immer Text mit der Maus auswählen.</p>
+
+<div class="cards">
+<div class="card violet"><p class="card-title">Eine Web- oder E-Mail-Adresse</p><p>Wird in Ihrem Browser oder Ihrer E-Mail-App geöffnet. Eine Einstellung sendet stattdessen Weblinks zu einer Seite in NyX.</p></div>
+<div class="card mint"><p class="card-title">Eine Datei</p><p>Wird im NyX-Editor in einem neuen Tab geöffnet, in der Zeile und Spalte, sofern sie im Text benannt sind.</p></div>
+<div class="card amber"><p class="card-title">Ein Ordner</p><p>Wird als neuer Tab mit einer Shell geöffnet, die sich bereits in diesem Ordner befindet.</p></div>
+</div>
+
+<p>Dateinamen sind die nützlicheren von beiden. Ein Compiler, der einen Fehler findet, eine Suche in Ihrem Code, eine Liste von Änderungen: Sie alle geben Namen von Dateien aus, oft mit einer Zeilennummer dahinter. Wenn Sie in der Meldung unten auf den unterstrichenen Teil klicken, gelangen Sie zu Zeile 83 der Datei, wobei sich der Cursor in Spalte 12 befindet.</p>
+<pre>$ cargo build
+error[E0425]: cannot find value `nam` in this scope
+  --> <span class="o"><u>src/tabs.rs:83:12</u></span></pre>
+<p>NyX rät nicht. Es unterstreicht einen Namen nur, wenn tatsächlich eine Datei oder ein Ordner mit diesem Namen existiert. Die Suche erfolgt in dem Ordner, in dem der Befehl ausgeführt wurde, sodass ein Klick die Datei immer noch findet, wenn Sie seitdem zu einem anderen Ordner gewechselt sind, vorausgesetzt, Ihre Shell sendet die oben beschriebenen Markierungen. Wenn die Datei bereits in einem Tab geöffnet ist, führt NyX Sie zu diesem Tab, anstatt ihn zweimal zu öffnen.</p>
+
+<aside class="note"><p class="callout-title">Hinweis</p><p>Während Sie mit einem anderen Computer verbunden sind, beispielsweise mit <code>ssh</code>, oder in einem Container arbeiten, sind Dateinamen keine Links. Diese Dateien befinden sich nicht auf Ihrem Mac und eine Datei mit demselben Namen wäre hier falsch. Webadressen funktionieren weiterhin.</p></aside>
+
+<h2>Vergangene Befehle</h2>
+<p>Ihre Shell schreibt die von Ihnen ausgeführten Befehle auf, zeigt sie jedoch einzeln an. NyX zeigt sie als Liste an. Drücken Sie <kbd>⇧</kbd><kbd>⌘</kbd><kbd>H</kbd> oder klicken Sie in der Titelleiste auf <span class="ui">History</span>. Ihre früheren Befehle werden im Fenster geöffnet, wobei der neueste oben angezeigt wird. Ein Befehl, den Sie zwanzig Mal ausgeführt haben, befindet sich einmal an der Stelle, an der er zuletzt ausgeführt wurde.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/history.png" alt="">
+<span class="pin" style="left:62%;top:27%">1</span><span class="pin" style="left:57%;top:35.8%">2</span><span class="pin" style="left:76.5%;top:42.7%">3</span><span class="pin" style="left:60%;top:77.3%">4</span></div>
+<ol class="legend">
+<li><b>Suchen.</b> Geben Sie Teile des Befehls in beliebiger Reihenfolge ein.</li>
+<li><b>Der ausgewählte Befehl.</b> Return oder ein Klick auf eine andere Zeile fügt ihn an der Eingabeaufforderung ein.</li>
+<li><b>Alter.</b> Gibt an, wie lange es her ist, wenn Ihre Shell die Zeit notiert.</li>
+<li><b>Quelle.</b> Die Verlaufsdatei, aus der die Liste gelesen wurde, und wie viele Befehle darin enthalten sind.</li>
+</ol>
+<figcaption>Der Befehlsverlauf über ein Terminal. Die Liste wird geschlossen, wenn Sie auswählen, und das Terminal dahinter ist so, wie Sie es verlassen haben.</figcaption></figure>
+
+<p>Um die Liste einzugrenzen, geben Sie ein, woran Sie sich erinnern. Für einen Befehl, der einen Ordner auf einen Server kopiert, reicht <code>server rsync</code>: Jedes Wort muss irgendwo vorkommen und die Reihenfolge spielt keine Rolle. Dann kommt der wichtige Teil. NyX gibt den Befehl an Ihrer Eingabeaufforderung aus und stoppt dort.</p>
+
+<blockquote class="principle"><p>Eingabetaste fügt den ausgewählten Befehl an der Eingabeaufforderung des fokussierten Bereichs ein, ohne ihn auszuführen, sodass Sie ihn ändern und selbst die Eingabetaste drücken können.</p><footer>NyX-Dokumentation, <cite>Command history</cite></footer></blockquote>
+<p>Die Liste wird bei jedem Öffnen aus der Verlaufsdatei von zsh, bash oder fish gelesen und NyX führt keine eigene Liste. Wenn ein Befehl von vor einer Minute fehlt, hat Ihre Shell ihn noch nicht aufgeschrieben. Einige Shells tun dies erst, wenn sie beendet werden, und ihre Einstellungen können dies ändern.</p>
+
+<h2>Schreiben nach Aufforderung</h2>
+<p>Die Tasten zum Bewegen in einer Zeile sind die von jedem Mac-Textfeld: Bei <kbd>⌥</kbd> gehen die Pfeile wortweise, bei <kbd>⌘</kbd> zu den Zeilenenden. Sie müssen keinen zweiten Satz für das Terminal lernen.</p>
+<p>Eine Shell nimmt jeweils eine Zeile entgegen und <kbd>↩</kbd> sendet sie. Für einen Programmieragenten möchte man oft mehr schreiben: ein paar Sätze, eine Liste, ein Beispiel. Dort beginnt <kbd>⇧</kbd><kbd>↩</kbd> eine neue Zeile, ohne zu senden, was Sie geschrieben haben, in Claude Code und ähnlichen Tools. In einer einfachen Shell erledigen dieselben Tasten das, was Return tut.</p>
+<p>Sie können in Ihrer eigenen Sprache schreiben. Eingabemethoden, die Helfer von macOS, die aus mehreren Tastendrücken vietnamesische, japanische, chinesische und andere Buchstaben bilden, funktionieren in Terminals und auch in den Suchfeldern von NyX. Texte in diesen Sprachen nehmen den Raum ein, den sie brauchen, und Emojis erscheinen in Farbe. Wenn Sie lieber sprechen als tippen möchten, lesen Sie <a class="xref" href="#ch13">Kapitel 13</a>.</p>
+
+<h3>Bilder zwischen den Zeilen</h3>
+<p>Einige Programme können ein Bild in das Terminal zeichnen, beispielsweise ein Diagramm oder eine kleine Ansicht eines Fotos. NyX zeigt es an seiner Stelle im Text an und scrollt mit den Zeilen um es herum weg. Es muss nichts eingeschaltet werden. Das Programm muss eine von zwei gängigen Methoden zum Senden von Bildern verwenden, benannt nach den Terminals kitty und iTerm2, die sie eingeführt haben. Um eine Bilddatei auf Ihrem Mac anzusehen, benötigen Sie kein solches Programm: NyX öffnet es selbst, wie <a class="xref" href="#ch06">Kapitel 6</a> erklärt.</p>
+
+<p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/history.md"><code>docs/history.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

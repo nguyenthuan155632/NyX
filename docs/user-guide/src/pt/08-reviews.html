@@ -1,0 +1,93 @@
+<section class="chapter">
+<h1>Avaliações de seus agentes de codificação</h1>
+<p class="lede">Um agente de codificação pode ler seu código e dizer o que há de errado com ele. Este capítulo explica como suas descobertas chegam ao painel do Git, o que cada uma delas diz e como uma descoberta se torna um reparo, mas apenas quando você solicita.</p>
+
+<div class="glance"><p class="glance-title">Neste capítulo</p>
+<ul><li>Como solicitar uma revisão e onde ela aparece</li><li>O que uma descoberta traz e até que ponto confiar nela</li><li>A vida de uma descoberta, desde aberta até verificada</li><li>Como você solicita um reparo e o que é mantido</li></ul></div>
+
+<h2>Como surge uma avaliação</h2>
+<p>Um <span class="term">agente de codificação</span> é um programa como Claude Code ou Codex que roda em um terminal e funciona em seu código quando você solicita. Quando você solicita uma revisão, a resposta geralmente é um texto longo no terminal, e você mesmo deve encontrar cada local no código. NyX oferece ao agente um lugar melhor para responder: o <a class="xref" href="#ch07">painel Git</a>, onde cada comentário fica além das linhas a que se refere.</p>
+<p>Você inicia com uma frase simples no prompt do agente, em um terminal do repositório:</p>
+<div class="example"><p class="example-title">Experimente</p>
+<pre>Review this branch and show me what needs improvement.</pre>
+<ol class="steps"><li>Digite isso para seu agente e deixe-o trabalhar.</li><li>Observe a barra de título. Quando a primeira descoberta chega, um chip chamado <span class="ui">Review</span> aparece com um número: as descobertas que ainda precisam de você.</li><li>Clique no chip. A revisão é aberta no painel do Git e cresce à medida que o agente avança.</li></ol></div>
+<p>Por trás disso está um comando, <code>nyx review</code>. Você não digita; o agente faz. Ele inicia uma revisão, diz o que é comparado com o quê e publica cada <span class="term">descoberta</span> assim que tiver uma. O comando lê apenas Git. Não altera nenhum arquivo e nenhuma ramificação.</p>
+<aside class="note"><p class="callout-title">Nota</p><p>O agente deve conhecer este comando. A habilidade <code>nyx-review</code>, uma página de instruções que vem com a fonte do NyX, ensina isso. Sem a habilidade, diga ao agente para executar <code>nyx review help</code> primeiro.</p></aside>
+<p>Você pode continuar trabalhando enquanto as descobertas chegam. Eles nunca afastam você do que você está lendo:</p>
+<blockquote class="principle"><p>Nada que um agente publica move sua seleção, sua rolagem ou as teclas, e nada é reparado antes que você pergunte.</p><footer>Documentação NyX, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>O que uma descoberta diz a você</h2>
+<p>Uma avaliação é um cartão com um título, o que foi comparado e suas conclusões abaixo. Cada descoberta é uma linha, com um título, um arquivo e suas linhas. Abra-o e você lerá as palavras do agente com o código abaixo delas, roladas para o lugar certo e marcadas.</p>
+
+<figure class="pair shot"><div class="pair-row"><img src="screenshots/review.png" alt=""><img src="screenshots/review-finding.png" alt=""></div><figcaption>À esquerda, uma revisão com cinco linhas: algumas estão resolvidas e obscuras, uma é atribuída a Kim e uma foi chamada de resolvida, mas falhou na verificação. À direita, abriu-se a primeira linha: quem diz, quão ruim é, as evidências e as linhas marcadas em amarelo na borda.</figcaption></figure>
+
+<p>Duas palavras seguidas são facilmente confundidas, então NyX as mantém separadas:</p>
+<div class="cards">
+<div class="card amber"><p class="card-title">Quão ruim é</p><p>Crítico, Alto, Médio ou Baixo. Este é o dano se isso acontecer.</p></div>
+<div class="card violet"><p class="card-title">Qual a certeza do agente</p><p>Reproduzido, provável ou possível. “Reproduzido” significa que o agente fez acontecer.</p></div>
+<div class="card mint"><p class="card-title">O que mostra</p><p>A evidência: o que o agente viu. Muitas vezes também as etapas, o que era esperado e uma sugestão.</p></div>
+</div>
+<p>Uma descoberta crítica pode ser uma suposição, e uma descoberta pequena pode ser provada. Leia as evidências antes de acreditar no título.</p>
+<p>A partir de uma descoberta você pode abrir as linhas no editor do NyX, onde elas também estão marcadas. <kbd>⌘</kbd><kbd>[</kbd> traz você de volta à descoberta de onde veio.</p>
+
+<h3>Quando o código mudou</h3>
+<p>O código se move enquanto você trabalha nele, e apenas um número de linha logo apontaria para o lugar errado. NyX, portanto, vincula uma descoberta ao texto de suas linhas. Enquanto esse texto ainda estiver lá, ele estará marcado. Quando não está, a descoberta é chamada de <span class="term">obsoleto</span>: nada é marcado e a página mostra as linhas como estavam quando foram encontradas. Se o mesmo texto estiver agora exatamente em outro local do arquivo, NyX oferece esse local e você decide se deseja aceitá-lo.</p>
+
+<h3>Vários revisores, uma linha</h3>
+<p>Um agente pode permitir que outros participem de sua revisão, cada um com um nome próprio: por exemplo, um que procura erros e outro que procura código lento. Dois deles frequentemente encontram a mesma coisa. Quando suas descobertas são do mesmo tipo, seguem as mesmas linhas e compartilham palavras suficientes, NyX as mostra como uma linha com “2 revisores”. Nada é mesclado. A página lista o que cada um diz, o quão ruim e com que certeza cada um acha isso. Se, afinal, são dois problemas diferentes, você pode retirar um da lista.</p>
+
+<h2>A vida de uma descoberta</h2>
+<p>Uma descoberta fica aberta até que alguém diga o contrário. A partir daí carrega dois fatos. A primeira é o seu <b>status</b>: o que está sendo feito a respeito. A segunda é se alguém <b>verificou</b> o reparo. Eles são separados porque “eu consertei” e “desapareceu” não são a mesma afirmação.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Aberto</b>Um agente o publicou. Ninguém julgou isso.</li>
+<li><span class="step">2</span><b>Reconhecido ou atribuído</b>Você concorda que se trata de um problema ou indica quem trabalha nele.</li>
+<li><span class="step">3</span><b>Resolvido</b>Alguém diz que foi consertado.</li>
+<li><span class="step">4</span><b>Verificado</b>Alguém olhou novamente e desapareceu. Ou a verificação falhou.</li>
+</ol></div>
+<figcaption>A maneira usual de encontrar. Você pode pular etapas. A qualquer momento você também pode descartá-la: nada pode ser feito e a linha permanece na lista, apagada, caso você mude de ideia.</figcaption></figure>
+
+<p>Para atribuir uma descoberta, escreva um nome, de uma pessoa ou de um agente. NyX não conta a ninguém. Uma descoberta que foi resolvida, mas cuja verificação falhou, conta novamente como uma descoberta que precisa de você.</p>
+<p>Os agentes também podem relatar isso, mas não tudo. A tabela mostra quem tem uma palavra a dizer.</p>
+<table><thead><tr><th>O que é dito</th><th>Você</th><th>O agente que iniciou</th><th>Outro revisor</th></tr></thead><tbody>
+<tr><td>Aberto, atribuído, resolvido</td><td>Qualquer descoberta</td><td>Qualquer na revisão</td><td>Seu próprio</td></tr>
+<tr><td>Reconhecido, rejeitado</td><td>Qualquer conclusão</td><td>Não</td><td>Não</td></tr>
+<tr><td>Verificado, verificação falhou</td><td>Qualquer descoberta</td><td>Qualquer na revisão</td><td>Seu próprio</td></tr>
+</tbody></table>
+<p>Sua palavra também está acima da deles. Um agente não pode alterar o que você dispensou ou resolveu.</p>
+<blockquote><p>Se uma descoberta é um problema cabe a você dizer.</p><footer>Documentação da NyX, <cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>Solicitando um reparo</h2>
+<p>Depois de escolher as descobertas importantes, você pode pedir a um agente para repará-las. NyX escreve a solicitação para você. Tem tudo o que uma boa ordem precisa: o que está errado, onde, as linhas conforme foram revisadas, as evidências e o que deve ser verdade quando o trabalho estiver concluído. Clique em <span class="ui">Fix…</span> ao lado de uma descoberta ou selecione várias linhas primeiro.</p>
+<p>A solicitação ainda não foi enviada ao agente. Ele entra em um rascunho no Pilot, a parte da NyX que entrega as coisas aos agentes (veja o <a class="xref" href="#ch12">Capítulo 12</a>).</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Você escolhe</b>Corrigir… coloca a solicitação em rascunho.</li>
+<li><span class="step">2</span><b>Você leu</b>Altere ou adicione sua própria linha.</li>
+<li><span class="step">3</span><b>Você o insere</b>Ele chega ao prompt do agente que você vê nomeado.</li>
+<li><span class="step">4</span><b>Você pressiona Return lá</b>Só então o agente começa.</li>
+</ol></div>
+<figcaption>O caminho de um reparo. Cada etapa é sua e você pode parar em qualquer uma delas.</figcaption></figure>
+
+<p>O envio de uma solicitação não altera nada na descoberta. Ele permanece aberto até que o agente, ou você, diga o que aconteceu com ele. Se preferir colar a solicitação em outro lugar, como em um problema, você pode copiá-la.</p>
+
+<h2>Falhas nos testes do navegador</h2>
+<p>Uma descoberta também pode vir de uma página da web. Quando um agente testa seu aplicativo com o <a class="xref" href="#ch11">Browser Swarm</a>, cada verificação que falha pode ser analisada. Ele chega com as etapas, o que era esperado e o que a página dizia, e permanece legível após o fechamento da página.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/review-swarm.png" alt="">
+<span class="pin" style="left:44.6%;top:42.4%">1</span><span class="pin" style="left:38%;top:50.8%">2</span><span class="pin" style="left:80.6%;top:26.3%">3</span><span class="pin" style="left:67.5%;top:29.1%">4</span><span class="pin" style="left:84%;top:46.7%">5</span></div>
+<ol class="legend"><li><b>As linhas.</b> Marcadas no editor, conforme foram revisadas.</li><li><b>Quem diz isso.</b> O nome do revisor e o título da descoberta.</li><li><b>Quão ruim, quão certo.</b> Médio e reproduzido pelo teste.</li><li><b>Onde está.</b> Aberto e não verificado por ninguém.</li><li><b>Evidência.</b> Um pedido era esperado e dois foram encontrados.</li></ol>
+<figcaption>Uma falha no teste do navegador como descoberta, com o código que pode vir aberto ao lado dele.</figcaption></figure>
+
+<p>Uma página da web não revela qual linha de código está com defeito. Tal descoberta não tem lugar no código até que um agente ou pessoa tenha lido o código e nomeie um. Uma causa nomeada com ele é mostrada como uma estimativa.</p>
+<p>Aqui um reparo pode ser comprovado. O agente executa o mesmo teste novamente em uma nova versão do aplicativo e pede ao NyX para verificar. NyX não acredita apenas na sua palavra: procura uma tentativa posterior do mesmo teste, na nova compilação, que passou. Sem ele, ele recusa e diz o porquê.</p>
+<figure class="shot"><img src="screenshots/review-verified.png" alt=""><figcaption>A mesma descoberta após o reparo. No terminal, a primeira verificação foi recusada porque o teste não foi executado novamente. Depois de passar na nova construção, a descoberta é verificada e nomeia a tentativa que a mostra. Também está obsoleto, pois as linhas mudaram.</figcaption></figure>
+
+<h2>O que é mantido</h2>
+<p>O NyX mantém as últimas 20 avaliações na memória até você sair. Para manter um por mais tempo, peça ao agente para exportá-lo para um arquivo com <code>nyx review export</code>; o mesmo arquivo pode ser mostrado novamente mais tarde. O arquivo contém seu código, então trate-o como você trata o código.</p>
+<aside class="privacy"><p class="callout-title">Privacidade</p><p>Nada de uma revisão é gravado no disco por si só, e nada disso vai para o GitHub ou para qualquer outra pessoa. É separado da revisão de uma solicitação pull, que você mesmo envia ao GitHub. O agente é outra questão: o que ele lê, ele envia para o seu próprio serviço, como sempre faz. NyX não procura segredos no que um agente publica.</p></aside>
+
+<p class="sources"><b>Fontes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review-agents.md"><code>docs/review-agents.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

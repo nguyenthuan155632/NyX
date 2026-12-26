@@ -1,0 +1,76 @@
+<section class="chapter">
+<h1>编辑和预览文件</h1>
+<p class="lede">NyX 在自己的编辑器中打开文本，并以应有的方式显示文档、表格和图片。本章介绍两者如何处理您的文件。</p>
+
+<div class="glance"><p class="glance-title">本章内容</p>
+<ul><li>它是什么样的编辑器</li><li>保存、撤消和长行如何工作</li><li>当另一个程序更改您的文件时会发生什么</li><li>预览以及预览不允许执行的操作</li></ul></div>
+
+<h2>窗格内的编辑器</h2>
+<p>您很少自己启动编辑器。您在查找器或侧边栏中选择一个文件，或者在终端中单击其名称，该文件就会在其自己的选项卡中打开。在 shell 中，您还可以键入 <code>nyx edit</code> 和文件名。然后，编辑器会在同一窗格中打开，当您关闭它时，外壳又会回来。如果该文件不存在，则在您首次保存时创建该文件。</p>
+<p>如果您以前使用过终端编辑器，您可能希望首先学习命令。这里没有什么可学的：</p>
+
+<blockquote><p>它是一个简单的编辑器，就像 TextEdit 一样：没有模式、您期望的 Mac 键以及流行语言的语法突出显示。</p><footer>NyX 文档、<cite>Editor</cite></footer></blockquote>
+
+<p>单击要写入的位置，然后进行写入。 <kbd>⌘</kbd><kbd>S</kbd> 保存，<kbd>⌘</kbd><kbd>Z</kbd> 撤消，<kbd>⌘</kbd><kbd>F</kbd> 在文件中搜索，<kbd>⌘</kbd><kbd>W</kbd> 关闭它。 <span class="term">语法高亮</span>意味着编程语言的单词根据它们的内容来着色，例如关键字、数字或注释。它使代码更易于阅读并且不会更改文件中的任何内容。</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/editor.png" alt="">
+<span class="pin" style="left:76.6%;top:9.8%">1</span><span class="pin" style="left:17%;top:49%">2</span><span class="pin" style="left:57%;top:16%">3</span><span class="pin" style="left:85%;top:52%">4</span><span class="pin" style="left:54%;top:75.5%">5</span></div>
+<ol class="legend">
+<li><b>文件选项卡。</b>三个打开的文件，位于两个终端的右侧。</li>
+<li><b>侧边栏。</b> 项目。黄色已经改变，绿色是新的。</li>
+<li><b>顶行。</b>文件、其文件夹及其语言。</li>
+<li><b>文本。</b>左侧为每行的编号。</li>
+<li><b>底线。</b>光标所在位置、文件写入方式以及“已保存”等消息。</li>
+</ol>
+<figcaption>编辑器中的源文件，侧边栏打开。编辑器使用终端的字体和玻璃背景。</figcaption></figure>
+
+<h2>保存、撤消和长行</h2>
+<p>当文件有未保存的更改时，编辑器和选项卡上的顶行会出现一个点。撤消是一步步后退，一口气输入的就是一步。当您关闭包含未保存更改的文件时，编辑器会询问是否保存它们、放弃它们或继续工作。</p>
+<p>保存听起来很简单，但这是文件面临最大风险的时刻。如果程序写入一个文件并中途停止，则会留下一半文件。 NyX 走的是另一条路。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>看看</b>此后是否有其他程序更改了该文件？那么编辑先问。</li>
+<li><span class="step">2</span><b>在旁边书写</b>新文本将放入旧文件旁边的新文件中。</li>
+<li><span class="step">3</span><b>交换</b>完成后，它将取代旧文件的位置和名称。</li>
+</ol></div>
+<figcaption>文件是如何保存的。直到最后一步，旧版本都保持不变，因此崩溃永远不会留下半个文件。一些文件，例如属于其他用户的文件，则被写入到位。</figcaption></figure>
+
+<p>编辑器也保留了你没有改变的内容。 Mac 和 Windows 之间的行结束方式有所不同，但文件及其 Finder 标签的权限也保持不变。新行按照文件已有的方式缩进。</p>
+<p>长行按其本来面目对待。在信件、笔记或 Markdown 文档中，太长的一行会出现在下一行中，并在两个单词之间断开。在代码中则不然，因为线条的形状具有意义，并且视图会随着光标向侧面移动。 <kbd>⌥</kbd><kbd>Z</kbd> 为您所在的文件更改此设置。</p>
+
+<h2>当另一个程序更改文件时</h2>
+<p>您的编辑器并不是唯一写入您的文件的编辑器。编码代理会更改它们，当您转到另一个分支时，Git 会替换它们，格式化程序会整理它们。 NyX 大约每秒查看一次打开的文件，这样您就不会在不知情的情况下继续处理旧版本。然后它做什么取决于你。</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">您没有进行任何更改</p><p>立即读取新版本，并且您的光标保持在原来的位置。底线写着“重装上阵”。撤消会恢复之前的内容。</p></div>
+<div class="card amber"><p class="card-title">您有未保存的更改</p><p>它们不会被保留。最后一行显示“磁盘上的文件已更改”。保存时，您可以选择：覆盖文件，或再次读取。</p></div>
+<div class="card grey"><p class="card-title">文件已删除</p><p>您的文本保持打开状态并视为未保存。保存它，文件就又出现了。</p></div>
+</div>
+
+<p>这与代理是很好的搭档。在选项卡中打开它处理的文件，您可以在代理写入时观察文本变化。当您第一次自己输入内容时，NyX 会停止替换文本并在一个版本胜过另一个版本之前进行询问。</p>
+
+<aside class="note"><p class="callout-title">注意</p><p>如果编辑器在保存未保存的更改时结束，例如因为 NyX 崩溃，它会将它们写入文件旁边的恢复副本，名称以 <code>.nyx-recover</code> 结尾。下次打开文件时，底行会告诉您副本的位置。从中获取您需要的内容，然后自行删除。只有被系统彻底杀死的程序才没有时间这样做。</p></aside>
+
+<h2>预览</h2>
+<p>有些文件以一种形式写入并以另一种形式读取。 Markdown 文件充满了小符号，保存为 CSV 的表格是逗号字段。对于这些 NyX 有一个<span class="term">预览</span>：同一文件，在同一窗格中，以读者看到的方式显示。它知道四种：Markdown 文档、CSV 文件中的表格、HTML 中的网页和图片。</p>
+<figure class="pair shot"><div class="pair-row"><img src="screenshots/preview-markdown.png" alt=""><img src="screenshots/preview-csv.png" alt=""></div><figcaption>包含标题和表格的 Markdown 文档以及包含编号行的 CSV 文件。在长表格中，当行移动时，标题仍然在视线中。右上角的芯片<span class="ui">Source</span>引回正文。</figcaption></figure>
+
+<p>首先在编辑器中打开 Markdown、HTML 或 CSV 文件。 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd>，或窗格右上角的芯片 <span class="ui">Preview</span>，将其翻转到另一侧，并使用相同的键将其返回。图片没有要编辑的文本，因此它会立即以预览形式打开，不会比实际大小大，其名称和大小如下。如果您阅读的内容多于编写的内容，则设置会打开所有四种类型作为预览。</p>
+
+<figure class="pair shot"><div class="pair-row"><img src="screenshots/preview-html.png" alt=""><img src="screenshots/preview-image.png" alt=""></div><figcaption>浏览器显示的 HTML 报告，以及适合其窗格的图片。单击图片即可在此视图与其实际大小之间切换。</figcaption></figure>
+
+<p>预览跟随其文件。当您保存文本或代理保存文本时，预览会在一秒钟内显示新版本并停留在您滚动到的位置。当预览在眼前时，你的钥匙就属于它：你可以滚动、放大它并从中复制，但你不能意外地更改文件。</p>
+
+<h2>预览可以做什么</h2>
+<p>文件来自任何地方：来自同事、来自下载、来自您刚刚尝试的项目。像网页一样显示的文档可以尝试表现得像网页一样，并在您打开它时打电话回家。 NyX 不允许这样做。</p>
+
+<blockquote class="principle"><p>仅读取此 Mac 上的文件，以及文件所在文件夹及其下方的文件。</p><footer>NyX 文档，<cite>Preview</cite></footer></blockquote>
+
+<p>没有从互联网上加载任何内容，甚至没有加载文档引用的图片。这就是为什么预览中可能会丢失自述文件中的图片的原因：它位于服务器上，而不是文件夹中。 Markdown、CSV 和图片预览根本不运行任何程序。 HTML 文件运行自己的脚本，因为如果没有它们，许多报告将保持空白，但它们会被关闭：它们无法打开窗口、开始下载或询问您的相机、麦克风或您的位置。</p>
+<p>您自己点击的链接确实有效。浏览器中会打开一个网址，Markdown 文档中指向同一文件夹中另一个文件的链接会在 NyX 中打开该文件。如果页面在没有您点击的情况下尝试访问链接，则不会有任何结果。</p>
+
+<aside class="privacy"><p class="callout-title">隐私</p><p>打开预览会告诉任何人您打开了它。如果您信任您的 HTML 文件并希望它们从 Internet 加载图片和脚本，则设置中的一行允许这样做，仅适用于 HTML 文件。请参阅<a class="xref" href="#ch15">第 15 章</a>。</p></aside>
+
+<p class="sources"><b>来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/preview.md"><code>docs/preview.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
+</section>

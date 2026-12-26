@@ -1,0 +1,79 @@
+<section class="chapter">
+<h1>Voice typing</h1>
+<p class="lede">Hold a key, say what you want, let go: your words are typed at the prompt. This chapter explains the way they take, why NyX never sends them for you, and what the speech service hears and costs.</p>
+
+<div class="glance"><p class="glance-title">In this chapter</p>
+<ul><li>What happens between your voice and the prompt</li><li>Holding a key, or keeping your hands free</li><li>Where the words go, and where they do not</li><li>The few words that act instead of being typed</li><li>The language, the key you need, and what leaves your Mac</li></ul></div>
+
+<h2>From your voice to the prompt</h2>
+<p>Voice typing is another way to fill in the line you would otherwise type. It works at a shell prompt, and in programs that run in the terminal, such as Claude Code and Codex, where a request is often a long sentence. The words arrive there as if you had pasted them.</p>
+<p>NyX does not turn speech into text itself. While voice is on, the sound of your microphone goes to a service on the internet, ElevenLabs, and text comes back. NyX types that text while you are still speaking. The service may hear a word differently a moment later. NyX then deletes it and types the new one, until that piece of speech ends.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>You speak</b>The microphone is open only while voice is on.</li>
+<li><span class="step">2</span><b>Sound becomes text</b>ElevenLabs hears the sound and sends words back.</li>
+<li><span class="step">3</span><b>NyX types</b>The words appear at the prompt, and may still change.</li>
+<li><span class="step">4</span><b>You send</b>Read the line, then say “send” or press Return.</li>
+</ol></div>
+<figcaption>The way of a spoken sentence. The last step is always yours.</figcaption></figure>
+
+<p>The status bar at the foot of the window tells you what voice is doing. <span class="ui">Voice…</span> means that it is starting, or that the last words are still on their way. <span class="ui">● Listening</span> means that it hears you. When voice stops by itself, the reason stands there for six seconds, such as a missing key or no connection.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Claude Code</span><span class="dim">an agent, ready for a request</span><br><br><span class="prompt">❯</span> add a test for the empty cart and run it</div>
+<div class="mock-pane"><span class="lbl">Shell</span><span class="prompt">❯</span><br><span class="dim">This pane does not have the keys, so it gets nothing.</span></div></div>
+<div class="mock-status"><span>main</span><span class="prompt">● Listening</span><span class="mock-grow"></span><span>Voice EN</span></div>
+</div><figcaption>A drawing of the window while you speak. The words appear in the pane that has the keys. The status bar shows that NyX is listening and, at its right end, the language it expects.</figcaption></figure>
+
+<h2>Two ways to talk</h2>
+<p>You decide when voice begins and when a piece of speech ends. There are two ways to do it.</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">Hold to talk</p><p>Hold <kbd>Fn</kbd> (the 🌐 key) alone, speak, and let go. Letting go ends the piece.</p><p>If the window of NyX loses the keys meanwhile, that counts as letting go.</p></div>
+<div class="card violet"><p class="card-title">Hands-free</p><p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> turns voice on, and later off. A short pause in your speech ends each piece.</p><p>How long the pause has to be can be set in the config file.</p></div>
+</div>
+<p>Voice starts once <kbd>Fn</kbd> has been down alone for a quarter of a second. Wait for <span class="ui">● Listening</span> before your first word. If you press another key together with <kbd>Fn</kbd>, such as an arrow, it does what it always did and nothing is typed by voice.</p>
+<p>After you let go, the last words take a moment to come. You need not wait for them. Hold the key again, and voice listens at once. The pieces are typed in the order you said them.</p>
+<aside class="tip"><p class="callout-title">Tip</p><p>macOS has an action of its own for the 🌐 key, such as changing the input source, and NyX cannot hold that back. Open System Settings, choose Keyboard, and set “Press 🌐 key to” to “Do Nothing”. On a keyboard without this key, use hands-free voice.</p></aside>
+
+<h2>Where the words go</h2>
+<p>Your words go to whatever has the keys when they arrive, not to the place where you turned voice on. If you click another pane while you speak, the next words are typed there.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">A terminal</p><p>Typed at the prompt, or into the program that runs there, with a space after each piece.</p></div>
+<div class="card violet"><p class="card-title">A field of NyX</p><p>Added to its text: the file finder, a search, the name of a tab. The draft of Pilot takes words too (<a class="xref" href="#ch12">Chapter 12</a>).</p></div>
+<div class="card grey"><p class="card-title">Nowhere</p><p>A web page, a preview or a list takes no spoken words, nor does another app. They are dropped, and the status bar says so.</p></div>
+</div>
+
+<h2>Words that act</h2>
+<p>A few words do something instead of being typed. NyX takes them as commands only when you say them alone: in one hold of the key, or with a pause before and after. Inside a longer sentence they are words like any others, so “send the report to Ada” is typed as you said it.</p>
+
+<table><thead><tr><th>Said alone</th><th>What happens</th></tr></thead><tbody>
+<tr><td>“send”, or “gửi” in Vietnamese</td><td>Return is pressed, and the line goes to the shell or the agent</td></tr>
+<tr><td>“clear”, or “xoá”</td><td>The line is cleared, and you can begin again</td></tr>
+<tr><td>“stop listening”, or “tắt mic”</td><td>Voice is turned off</td></tr>
+</tbody></table>
+
+<p>A service that hears you can mishear a word, and a command that has run cannot be taken back. So NyX types a sentence and then waits, however long the pause.</p>
+
+<blockquote class="principle"><p>Voice never presses Return by itself.</p><footer>NyX documentation, <cite>Voice typing</cite></footer></blockquote>
+
+<p>“Send” and “clear” belong to the pane you said them to. If another pane has the keys by the time the word arrives, or it took longer than five seconds, NyX drops the command and tells you so in the status bar.</p>
+
+<div class="example"><p class="example-title">Try it</p>
+<ol class="steps"><li>Click a terminal pane, so that it has the keys.</li><li>Hold <kbd>Fn</kbd> and wait for <span class="ui">● Listening</span>. The first time, macOS asks for the microphone, and that ends the hold. Allow it, then hold <kbd>Fn</kbd> again.</li><li>Say a few words, such as “git status”, and let go.</li><li>Read the line. If it is wrong, hold <kbd>Fn</kbd> and say “clear”.</li><li>If it is right, hold <kbd>Fn</kbd> and say “send”.</li></ol></div>
+
+<h2>The language you speak</h2>
+<p>The button at the right end of the status bar, such as <span class="ui">Voice EN</span>, shows the language voice expects. Click it to choose another. With <span class="ui">Auto</span> the service finds the language out from what you say. Otherwise you name one of ten: Tiếng Việt, English, 日本語, 中文, 한국어, Français, Deutsch, Español, Português or Русский. Naming it helps with short phrases, where there is little to go by. NyX remembers your choice.</p>
+
+<h2>The key, the cost and your privacy</h2>
+<p>You use ElevenLabs with an account of your own, and NyX needs its key. The key must have the permission called Speech to Text. Put it in the startup file of your shell:</p>
+<pre>export ELEVENLABS_API_KEY="..."</pre>
+<p>NyX asks your shell for this key the first time you turn voice on, so that can take a moment. NyX writes the key neither to a file nor to a log.</p>
+<p>ElevenLabs bills by the second, and silence counts too. A microphone that was forgotten would go on costing you money. For this reason voice turns itself off after 60 seconds without words. It is also always off when NyX starts. Voice needs a network connection: without one there is no voice typing.</p>
+
+<aside class="privacy"><p class="callout-title">What leaves your Mac</p><p>While voice is on, the sound of your microphone goes to ElevenLabs, and nowhere else. While it is off, NyX does not listen. NyX keeps no record of what you said. What is typed into a shell is in that shell’s history once you run it, as with anything you type.</p></aside>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
+</section>

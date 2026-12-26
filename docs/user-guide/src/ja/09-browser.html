@@ -1,0 +1,74 @@
+<section class="chapter">
+<h1>ウェブブラウザ</h1>
+<p class="lede">NyX は Web ページを独自のウィンドウ、タブ、または端末の横に表示します。この章では、ページがどのようにしてそこに到達するか、NyX がそのページについて何を覚えているか、ページが最初に何を尋ねなければならないかについて説明します。</p>
+
+<div class="glance"><p class="glance-title">この章では</p>
+<ul><li>独自のタブ内のページ、またはターミナルの隣のページ</li><li>住所行に入力した単語はどうなるか</li><li>ある日から次の日まで残るもの、そしてプライベートタブが忘れるもの</li><li>ダウンロード、ブロックされた広告、カメラと位置情報に関する質問</li><li>代わりに Chrome でページを表示する</li></ul></div>
+
+<h2>ページはペインです</h2>
+<p>ターミナルでの作業では、図書館のマニュアルや構築中のサイトなど、ターミナルの隣に Web ページが必要になることがよくあります。 NyX では、そのページは別のアプリ内に存在しません。それは、 <span class="term">ウェブペイン</span>、別のペインがシェルを保持するページを保持するウィンドウの一部。 (ペインとタブについては、 <a class="xref" href="#ch03">第3章</a>.) 他のブラウザと同じように閲覧します。読んで、リンクをたどり、フォームに記入して、戻ってください。</p>
+<p>NyX はページ自体を描画しません。アドレスを与えるのは、 <span class="term">ウェブキット</span>、macOSに属し、Safariでも使用されているブラウザエンジン。エンジンは、サイトが送信した内容を表示するページに変換するブラウザーの一部です。</p>
+<p>ページは 2 か所に立つことができます。 <kbd>⌘</kbd><kbd>L</kbd> 独自のタブで開き、入力できる空のアドレス行が表示されます。 <span class="ui">Web</span> タイトル バーのチップを選択すると、作業しているペインの右側の同じタブにチップが開きます。チップをもう一度クリックすると、ページは邪魔になりません。もう一度クリックすると、ページは同じサイズで元の場所に戻ります。非表示ページは閉じられたページではありません。見えない間にも走り続けます。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span><span class="mock-chip on">Web</span></div>
+<div class="mock-body"><div class="mock-pane"><span class="lbl">ターミナル</span><span class="prompt">❯</span> npm run dev<br><span class="dim">あなたのサーバーはここで動作します</span></div>
+<div class="mock-pane mint"><span class="lbl">ウェブページ</span><span class="mock-chip">localhost:3000</span><br><br><span class="dim">あなたが構築しているサイト、ライブ</span></div></div>
+<div class="mock-status"><span>メイン</span><span class="dim">2ペイン</span><span class="mock-grow"></span></div>
+</div><figcaption>端末の横のページはそのタブを共有します。 Web チップはページを非表示にして端末にそのスペースを与え、その後ページを元に戻します。</figcaption></figure>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/browser.png" alt="">
+<span class="pin" style="left:50%;top:13.8%">1</span><span class="pin" style="left:82.4%;top:13.8%">2</span><span class="pin" style="left:50%;top:18.7%">3</span><span class="pin" style="left:10.8%;top:52%">4</span><span class="pin" style="left:62%;top:78.9%">5</span><span class="pin" style="left:50%;top:84.5%">6</span></div>
+<ol class="legend"><li><b>住所行。</b> 戻る、進む、リロード、ページを描画するエンジン、およびアドレス。</li><li><b>盾と星。</b> ここで広告がブロックされているかどうか、およびページがブックマークであるかどうか。その後、大きなペイン、デフォルトのブラウザが表示され、閉じられます。</li><li><b>誰が運転しているのか。</b> このバーは、プログラムがそのページを使用した場合にのみ表示されます。</li><li><b>ページ。</b> WebKitで描いたもの。</li><li><b>最後のステップ。</b> また、プログラムが使用したページのみです。</li><li><b>ステータス行。</b> ページが読み込まれているかどうか、および誰がページを読み込んでいるか。</li></ol>
+<figcaption>ウィンドウ全体に広がるページ。コーディングエージェントが開けてその人が引き取ったので、バーとステップがそこにあるのです。自分で開いたページにはそのどちらもありません。 <a class="xref" href="#ch10">第10章</a> それらを説明します。</figcaption></figure>
+
+<h2>アドレスからページへ</h2>
+<p>住所行には複数の住所を入力できます。アドレス全体、またはサイトの名前 (例: <code>docs.rs/wgpu</code>、そのサイトが開きます。 <code>localhost:3000</code> 自分の Mac のそのポートで実行されるサーバーを開きます。それ以外のものはすべて検索対象の単語とみなされ、NyX はそれらの単語を使用して Web 検索を開きます。入力している間、ブックマークと履歴の一致するページがその行の下に表示されるため、訪問したページは数文字先に表示されます。</p>
+<p>住所の前にある小さな標識に、何に接続されているかが示されています。ロックは、Mac が信頼する証明書を使用した安全な接続を介してページが送信されたことを意味します。サーバーとは、ページがこの Mac からのものであることを意味します。地球儀は他のものを表します。サイトの名前は太字で表示され、行が短くなるとその名前の末尾が残ります。これは、末尾にそのサイトが誰のサイトであるかを示すためです。サイトが誰であるかを証明できない場合、NyX はそのサイトを開かず、そのページにある唯一のボタンは <span class="ui">Go back</span>.</p>
+<p>プログラムが端末に出力するリンクも開くことができます:hold <kbd>⌘</kbd> をクリックしてください。最初に、そのようなリンクはデフォルトのブラウザに移動します。 NyX で使用したい場合は、次のように書いてください。 <code>links = "nyx"</code> 下 <code>[browser]</code> 構成ファイル内 (<a class="xref" href="#ch15">第15章</a>).</p>
+
+<h2>NyX があなたに残してくれるもの</h2>
+<p>サイトはあなたを次のように認識します。 <span class="term">クッキー</span>、小さなメモがブラウザに残ります。 NyX はそれらを保持するため、次回起動してもサインインしたままになります。これらは NyX 独自のものであり、他のブラウザから取得されたものではないため、ここで各サイトにもう一度サインインします。サイトが「ブラウザを閉じるまで」のみ存続することを意味するログインは、NyX が終了すると終了します。多くのサイトには、そのために「サインインしたままにする」などのボックスがあります。</p>
+<p>NyX は、あなたがどこに行ったかも記録します。履歴には、過去 20,000 ページが日ごとにリストされ、エージェントが開いたページがマークされます。アドレス行の星をクリックするとページがブックマークになり、2 回目のクリックでブックマークが再び削除されます。どちらのリストも、ユーザーのみが読み取ることができる Mac 上のファイルです。 <span class="ui">Clear…</span> 履歴では、履歴、Cookie、保存されているページのコピーなど、何を削除するかを尋ねられます。</p>
+<p>再起動後、ページが元の場所に再び読み込まれます。前後のページとスクロールした距離も表示されます。</p>
+<p>これらのどれも必要ない場合は、 <span class="term">プライベートタブ</span> タイトルバーのメニューから。それはどこにも署名されずに始まり、NyX はそれについて何も書き留めません。</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">普通のページ</p><p>ログイン情報はそのまま残ります。ページは履歴にあり、再起動すると元に戻ります。</p></div>
+<div class="card violet"><p class="card-title">プライベートタブ</p><p>最後のプライベート タブを閉じると、その Cookie は消去されます。履歴に残らず、再起動しても元に戻りません。</p></div>
+<div class="card amber"><p class="card-title">両方から保管されています</p><p>あなたが追加したブックマークとダウンロードしたファイルは、あなたが要求したためです。</p></div>
+</div>
+
+<blockquote><p>プライベート タブは、サイト自体やネットワークから何も隠しません。</p><footer>NyX ドキュメント、 <cite>Browser</cite></footer></blockquote>
+
+<h2>テキストの検索とファイルの保存</h2>
+<p><kbd>⌘</kbd><kbd>F</kbd> 住所行の下に検索フィールドが開きます。 NyX は、入力時に一致をマークし、可能な限りカウントして、次から次へと表示します。フィールドを閉じるとマークが削除され、元の場所に戻ります。</p>
+<p>ダウンロードしたファイルは、ダウンロード フォルダーに直接保存されます。ページの下のバンドは距離を示し、次のことを提供します。 <span class="ui">Show in Finder</span> ファイルがそこにあると。その間タブを閉じても、ダウンロードは続行されます。 NyX を終了すると、NyX が停止し、到着した部分が削除されます。</p>
+
+<blockquote class="principle"><p>そこで名前を取得すると、次のように番号が付けられます。 <code>report (2).pdf</code>;何も上書きされることはありません。</p><footer>NyX ドキュメント、 <cite>Browser</cite></footer></blockquote>
+
+<p>NyX は、ファイルがどのように始まるかを監視します。クリックしなくても、ページから 1 つのファイルが送信される場合があります。もう 1 つについては、ページが単独でフォルダーを埋めることができないように尋ねられます。</p>
+
+<div class="example"><p class="example-title">試してみてください: 仕事の傍らにあるマニュアル</p>
+<ol class="steps"><li>ターミナル ペインをクリックし、 <span class="ui">Web</span> タイトルバーのチップ。右側に空のページが開きます。</li><li>種類 <code>docs.rs/wgpu</code> そしてReturnを押します。</li><li>プレス <kbd>⌘</kbd><kbd>F</kbd> 探している単語を入力します。</li><li>星をクリックします。次回、アドレスを数文字入力すると、このページが表示されます。</li><li>クリック <span class="ui">Web</span> またまた。ターミナルにはタブ全体があり、マニュアルはその後ろにあります。</li></ol></div>
+
+<h2>ページ自体では実行できないこと</h2>
+<p>多くのサイトは、ホストと呼ばれる他のコンピューターから広告と追跡を読み込みます。 NyX はこれらのホストのうち約 600 を知っており、彼らに何も要求しません。これはリクエストのみを停止します。広告が配置されるはずの場所に空きスペースが残り、サイト自体が配信する広告が表示されたままになる場合があります。サイトが機能しない場合は、盾をクリックしてください。ページはブロックされずに再度読み込まれ、NyX はこのサイトのことを記憶します。</p>
+<p>ページがカメラ、マイク、位置情報を必要とするときは、待たなければなりません。ページ上に質問が表示され、3 つの回答のうち 1 つを入力します。 macOS も同様に、NyX 自体がそれらのいずれかを初めて使用するときに尋ねます。</p>
+
+<div class="cards">
+<div class="card red"><p class="card-title">許可しないでください</p><p>ページは拒否され、別のページに移動するまで再度質問することはできません。何も保存されていません。</p></div>
+<div class="card amber"><p class="card-title">一度許可する</p><p>この 1 つのリクエストは許可されます。次はまた問われます。</p></div>
+<div class="card mint"><p class="card-title">このサイトを常に許可する</p><p>NyX は、サイトの内容と、再起動後もその内容を記憶します。</p></div>
+</div>
+
+<aside class="privacy"><p class="callout-title">プライバシー</p><p>「常に」という回答は、エージェントが後で同じサイトを開く場合にもカウントされます。プライベート タブには毎回質問があり、「常に」というものはありません。通知の送信を求めるページは問答無用で拒否されます。</p></aside>
+
+<h2>代わりに Chrome でページを表示する</h2>
+<p>一部のサイトでは Google Chrome が必要です。 Chrome、Chromium、または Edge が Mac にインストールされている場合、NyX はそれを使用してページを描画できます。名前をクリックしてください <span class="ui">WebKit</span> アドレス行で他のエンジンを選択します。 NyX はウィンドウなしで独自の Chrome を起動し、その画像をペインに表示します。アドレスが最初から再度ロードされるため、ページに入力した内容は失われます。</p>
+<p>この Chrome には独自のプロファイルがあります。 WebKit ページのログイン情報も、毎日使用している Chrome のログイン情報も知りません。また、いくつかの欠点もあります。印刷やプライベート タブがなく、再起動後にページが履歴なしで戻ってきます。そこにサインインする前に、Chrome に関する部分をお読みください。 <a class="xref" href="#ch10">第10章</a>。他のルールがそのエージェントに適用され、その Cookie は十分に保護されていません。</p>
+
+<aside class="note"><p class="callout-title">知っておいてよかった</p><p>NyX はパスワードを保存せず、何も入力しません。ページを閉じるときに、入力したテキストについて尋ねられることはありません。</p></aside>
+
+<p class="sources"><b>情報源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

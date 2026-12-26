@@ -1,0 +1,93 @@
+<section class="chapter">
+<h1>您的编码代理的评论</h1>
+<p class="lede">编码代理可以读取您的代码并告诉您它出了什么问题。本章解释了它的发现如何到达 Git 面板、每个发现告诉你什么，以及发现如何成为修复，但只有当你要求它时。</p>
+
+<div class="glance"><p class="glance-title">本章内容</p>
+<ul><li>如何要求审查，以及审查出现的位置</li><li>发现的内容以及信任程度</li><li>发现的生命周期，从开放到验证</li><li>如何要求维修，以及保留什么</li></ul></div>
+
+<h2>评论是如何形成的</h2>
+<p><span class="term">编码代理</span>是一种程序，例如 Claude Code 或 Codex，它在终端中运行，并在您要求时处理您的代码。当你要求审查时，它的答案通常是终端中的一长串文本，你必须自己找到代码中的每个位置。 NyX 为代理提供了更好的回答位置：<a class="xref" href="#ch07">Git 面板</a>，其中每条评论都位于其相关行中。</p>
+<p>您可以在存储库终端中的代理提示下用一个简单的句子来启动它：</p>
+<div class="example"><p class="example-title">尝试一下</p>
+<pre>Review this branch and show me what needs improvement.</pre>
+<ol class="steps"><li>将此内容输入给您的代理并让它工作。</li><li>观看标题栏。当第一个发现出现时，会出现一个名为 <span class="ui">Review</span> 的芯片，上面有一个数字：仍然需要您的发现。</li><li>单击该芯片。评论会在 Git 面板中打开，并且随着代理的继续进行而不断增长。</li></ol></div>
+<p>这后面是一条命令，<code>nyx review</code>。您无需输入；代理确实如此。它会开始审查，说出与什么进行比较，并在有发现后立即发布每一个<span class="term">发现</span>。该命令仅读取 Git。它不更改任何文件，也不更改分支。</p>
+<aside class="note"><p class="callout-title">注意</p><p>代理必须知道此命令。技能 <code>nyx-review</code> 是 NyX 源代码附带的一页说明，可以教授该技能。如果没有技能，请让代理先运行 <code>nyx review help</code>。</p></aside>
+<p>在调查结果到来之前，您可以继续工作。他们永远不会让你离开正在阅读的内容：</p>
+<blockquote class="principle"><p>代理发布的任何内容都不会移动您的选择、滚动或按键，并且在您询问之前不会修复任何内容。</p><footer>NyX 文档，<cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>调查结果告诉您什么</h2>
+<p>评论是一张卡片，上面有标题、比较内容以及下面的结果。每个发现都是一行，包含标题、文件及其行。打开它，您会阅读代理的文字及其下方的代码，滚动到正确的位置并进行标记。</p>
+
+<figure class="pair shot"><div class="pair-row"><img src="screenshots/review.png" alt=""><img src="screenshots/review-finding.png" alt=""></div><figcaption>左边是一篇包含五行的评论：有些已经解决并且暗淡，一个分配给 Kim，还有一个被称为已解决但未通过检查。右边，第一行打开：谁说的，有多糟糕，证据，以及边缘用黄色标记的线。</figcaption></figure>
+
+<p>连续的两个单词很容易混淆，因此 NyX 将它们分开：</p>
+<div class="cards">
+<div class="card amber"><p class="card-title">有多糟糕</p><p>严重、高、中或低。如果发生的话，这就是危害。</p></div>
+<div class="card violet"><p class="card-title">代理的确定性如何</p><p>复制，可能或可能。 “已复制”意味着代理使其发生。</p></div>
+<div class="card mint"><p class="card-title">显示内容</p><p>证据：特工看到的内容。通常还有步骤、预期内容和建议。</p></div>
+</div>
+<p>一个重要的发现可以是一个猜测，一个小的发现可以被证明。在相信标题之前先阅读证据。</p>
+<p>根据发现，您可以在 NyX 的编辑器中打开这些行，它们也被标记。 <kbd>⌘</kbd><kbd>[</kbd> 带您回到原来的发现。</p>
+
+<h3>当代码更改时</h3>
+<p>代码在您处理时会移动，仅行号很快就会指向错误的位置。因此，NyX 将一项发现与其行的文本联系起来。只要该文本仍然存在，它就会被标记。如果不是，则该发现称为 <span class="term">stale</span>：没有任何标记，页面显示的行与发现时的状态相同。如果相同的文本现在正好位于文件中的另一个位置，NyX 会提供该位置，然后您决定是否接受它。</p>
+
+<h3>几个审稿人，一行</h3>
+<p>代理可以让其他人加入其审查，每个代理都有自己的名称：例如，一个查找错误，一个查找慢速代码。他们两个经常发现同样的事情。当他们的发现属于同一类、位于同一行并共享足够多的单词时，NyX 将它们显示为与“2 个审稿人”排成一排。没有任何内容被合并。该页面列出了每个人都说了些什么，以及每个人认为这些话有多糟糕以及有多确定。如果它们毕竟是两个不同的问题，您可以从该行中删除一个。</p>
+
+<h2>发现的生命周期</h2>
+<p>调查结果是开放的，直到有人另有说法为止。从那时起，它就承载了两个事实。第一个是它的<b>状态</b>：正在采取什么措施。第二个问题是是否有人<b>检查过</b>修复情况。它们是分开的，因为“我修好了它”和“它消失了”不是同一个语句。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>打开</b>代理已发布它。没有人对此做出评判。</li>
+<li><span class="step">2</span><b>已确认或已分配</b>您同意这是一个问题，或注明谁在处理该问题。</li>
+<li><span class="step">3</span><b>已解决</b>有人说已修复。</li>
+<li><span class="step">4</span><b>已验证</b>有人再次查看，但它已经消失了。或者检查失败。</li>
+</ol></div>
+<figcaption>通常的发现方式。您可以跳过步骤。您也可以随时忽略它：无需执行任何操作，该行仍保留在列表中，呈暗色，以防您改变主意。</figcaption></figure>
+
+<p>要分配调查结果，请写下姓名、个人或代理人的姓名。 NyX 没有告诉任何人。已解决但检查失败的发现将再次算作需要您的发现。</p>
+<p>特工也可以报告此事，但不是所有事情。该表显示了谁有发言权。</p>
+<table><thead><tr><th>所说内容</th><th>您</th><th>启动它的代理</th><th>另一位审阅者</th></tr></thead><tbody>
+<tr><td>开放、分配、解决</td><td>任何发现</td><td>评论中的任何内容</td><td>自己的</td></tr>
+<tr><td>承认，驳回</td><td>任何发现</td><td>否</td><td>否</td></tr>
+<tr><td>已验证，检查失败</td><td>任何发现</td><td>评论中的任何内容</td><td>自己的</td></tr>
+</tbody></table>
+<p>你的话也高于他们的话。代理无法更改您驳回或解决的内容。</p>
+<blockquote><p>某个发现是否是一个问题由您自己决定。</p><footer>NyX 文档，<cite>Reviews by your agents</cite></footer></blockquote>
+
+<h2>请求维修</h2>
+<p>当您选择了重要的发现后，您可以让代理修复它们。 NyX 为您写下请求。它拥有良好订单所需的一切：哪里出了问题、哪里出了问题、审查时的台词、证据以及工作完成后必须是真实的内容。单击结果旁边的 <span class="ui">Fix…</span>，或先选择几行。</p>
+<p>请求尚未发送给代理。它被纳入 Pilot 的草案中，Pilot 是 NyX 的一部分，负责将事务交给代理（请参阅<a class="xref" href="#ch12">第 12 章</a>）。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>您选择</b>修复...将请求放入草稿中。</li>
+<li><span class="step">2</span><b>您已阅读</b>更改它，或添加您自己的一行。</li>
+<li><span class="step">3</span><b>您插入它</b>它会出现在您看到指定的代理的提示中。</li>
+<li><span class="step">4</span><b>您按 Return 键</b>只有这样代理才会开始。</li>
+</ol></div>
+<figcaption>修复的路径。每一步都是你的，你可以在其中任何一步停止。</figcaption></figure>
+
+<p>发送请求不会改变调查结果。它会一直保持开放状态，直到代理人或您说出事情的经过为止。如果您想将请求粘贴到其他地方（例如问题中），则可以复制它。</p>
+
+<h2>浏览器测试失败</h2>
+<p>结果也可以来自网页。当代理使用<a class="xref" href="#ch11">Browser Swarm</a>测试您的应用时，每项失败的检查都可以进行审核。它带有步骤、预期内容以及页面内容，并且在页面关闭后仍保持可读。</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/review-swarm.png" alt="">
+<span class="pin" style="left:44.6%;top:42.4%">1</span><span class="pin" style="left:38%;top:50.8%">2</span><span class="pin" style="left:80.6%;top:26.3%">3</span><span class="pin" style="left:67.5%;top:29.1%">4</span><span class="pin" style="left:84%;top:46.7%">5</span></div>
+<ol class="legend"><li><b>线条。</b>在编辑器中进行标记，因为它们被审查。</li><li><b>谁这么说的。</b>审查者的姓名和发现的标题。</li><li><b>有多糟糕，有多确定。</b>中等，并由测试重现。</li><li><b>它所在的位置。</b>打开，未经检查任何人。</li><li><b>证据。</b>预期有一份订单，但发现了两份。</li></ol>
+<figcaption>发现浏览器测试失败，旁边可能带有打开的代码。</figcaption></figure>
+
+<p>网页不会显示哪一行代码有问题。在代理人或个人阅读代码并命名之前，这样的发现在代码中没有位置。用它命名的原因显示为猜测。</p>
+<p>这里可以证明修复。代理在新版本的应用程序上再次运行相同的测试，并要求 NyX 进行检查。 NyX 并不相信它的话：它会在新版本上寻找相同测试的后续尝试，并通过。如果没有，它会拒绝并说明原因。</p>
+<figure class="shot"><img src="screenshots/review-verified.png" alt=""><figcaption>修复后的结果相同。在终端中，第一次检查被拒绝，因为测试尚未再次运行。在新版本通过后，结果将得到验证，并命名显示它的尝试。它也已经过时了，因为线条已经改变了。</figcaption></figure>
+
+<h2>保留什么</h2>
+<p>NyX 会在内存中保留最后 20 条评论，直到您退出为止。要保留更长时间，请要求代理将其导出到带有 <code>nyx review export</code> 的文件；稍后可以再次显示相同的文件。该文件包含您的代码，因此请像对待代码一样对待它。</p>
+<aside class="privacy"><p class="callout-title">隐私</p><p>评论本身不会写入磁盘，也不会发送给 GitHub 或其他任何人。它与您自己提交到 GitHub 的拉取请求的审核分开。代理则是另一回事：它读取的内容会像往常一样发送到自己的服务。 NyX 不会在代理发布的内容中寻找秘密。</p></aside>
+
+<p class="sources"><b>来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review-agents.md"><code>docs/review-agents.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

@@ -1,0 +1,84 @@
+<section class="chapter">
+<h1>Piloto</h1>
+<p class="lede">Aponte para algo na tela, diga o que você quer saber ou o que fez sobre isso e entregue ambos ao seu agente de codificação. Este capítulo explica o que é capturado quando você aponta, o que você vê antes de apontar e como o agente pode apontar de volta.</p>
+
+<div class="glance"><p class="glance-title">Neste capítulo</p>
+<ul><li>Apontar para uma ou duas coisas</li><li>Ler tudo o que é compartilhado antes de ser enviado</li><li>Qual agente recebe e por que você mesmo envia</li><li>Como o agente responde com uma marca na tela</li></ul></div>
+
+<h2>A ideia</h2>
+<p>Quando você trabalha ao lado de outra pessoa, você aponta: “essa linha aqui, por que ela falha?” Um agente de codificação em um terminal não consegue ver seu dedo. Você tem que copiar o texto, dizer de onde veio e descrever o resto em palavras. O Pilot faz essa parte para você.</p>
+<p>Pressione <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> ou clique em <span class="ui">Pilot</span> na barra de título. Uma faixa substitui a barra de status. De agora em diante, um clique em um painel não pressiona, abre ou seleciona nada ali. Ele escolhe o que está sob o ponteiro e nada mais. Você pode apontar para um botão em uma página da Web e ter certeza de que ele não está pressionado.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Você aponta</b>Um clique escolhe uma coisa e lhe dá uma letra.</li>
+<li><span class="step">2</span><b>Você pergunta</b>Digite sua solicitação na faixa ou diga-a.</li>
+<li><span class="step">3</span><b>Você verifica</b>NyX mostra todo o texto que iria.</li>
+<li><span class="step">4</span><b>Você envia</b>Ele chega ao prompt do agente. Você pressiona Return lá.</li>
+</ol></div>
+<figcaption>O caminho de uma solicitação. Nada sai do Piloto antes da terceira etapa, e o agente não começa antes da quarta.</figcaption></figure>
+
+<h2>Apontando para A e B</h2>
+<p>A primeira coisa em que você clica é chamada de <b>A</b>, a segunda é chamada de <b>B</b>. Cada um recebe um contorno onde está e uma ficha na tira com sua letra. As letras estão aí para sua frase. Você pode escrever “Faça A parecer B” e o agente saberá exatamente qual é qual. Muitas vezes, um alvo é suficiente, e você também pode enviar palavras sem nenhum.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/pilot.png" alt="">
+<span class="pin" style="left:38.6%;top:18.4%">1</span><span class="pin" style="left:29.6%;top:27.6%">2</span><span class="pin" style="left:24.5%;top:84%">3</span><span class="pin" style="left:55.7%;top:84%">4</span><span class="pin" style="left:79.3%;top:84%">5</span><span class="pin" style="left:88.5%;top:84%">6</span></div>
+<ol class="legend"><li><b>Alvo A.</b> Sete linhas do terminal.</li><li><b>Alvo B.</b> Uma dessas linhas, por si só.</li><li><b>Chips.</b> Como cada alvo é chamado. Clique em uma para ler ou alterar seu texto.</li><li><b>Sua solicitação.</b> Ele nomeia as duas letras.</li><li><b>O agente.</b> Para onde a solicitação irá.</li><li><b>Inserir.</b> Mostra tudo antes de ir.</li></ol>
+<figcaption>Piloto com dois alvos em um terminal. A faixa na parte inferior mostra o Piloto inteiro: o que você escolheu, o que você pergunta e a quem é perguntado.</figcaption></figure>
+
+<p>Você pode apontar quatro tipos de coisas e misturá-las. A pode ser um erro em um terminal e B a linha de código que você suspeita.</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">Terminal</p><p>A linha em que você clica ou o texto que você selecionou.</p></div>
+<div class="card violet"><p class="card-title">Editor</p><p>A linha ou a seleção no editor do NyX, mesmo que não esteja salva.</p></div>
+<div class="card amber"><p class="card-title">Diff</p><p>Uma linha alterada no painel Git, com as linhas ao seu redor.</p></div>
+<div class="card grey"><p class="card-title">Página da Web</p><p>Um botão, um campo, um parágrafo: o elemento sob o ponteiro.</p></div>
+</div>
+<p>O que você escolheu será lembrado como era naquele momento. Seu contorno segue quando o painel rola. Se a coisa desaparecer porque a linha foi editada ou a página foi carregada novamente, o chip diz <span class="ui">gone</span>. Você ainda pode compartilhar o texto, mas o NyX nunca coloca outra coisa em seu lugar.</p>
+<p>Um terceiro tipo de conteúdo pode ser adicionado ao rascunho. Quando você solicita um reparo em uma revisão (consulte o <a class="xref" href="#ch08">Capítulo 8</a>), a solicitação aparece como um chip chamado <span class="ui">Fix</span>, antes de A e B.</p>
+<p>Você pode falar sua solicitação em vez de digitá-la. Embora o campo do Piloto tenha as chaves, suas palavras vão para o rascunho e em nenhum outro lugar; O <a class="xref" href="#ch13">Capítulo 13</a> explica a voz.</p>
+
+<h2>O que é compartilhado</h2>
+<p>Quando você pressiona Return ou clica em <span class="ui">Insert…</span>, NyX não envia nada. Ele mostra o texto inteiro sobre os painéis. O agente recebe exatamente este texto e nada além dele. Para uma linha de um teste com falha, fica assim:</p>
+<pre>Why does this test fail?
+
+<span class="o">Target A · terminal · one_day_later: expected … got 32 Jan</span>
+&gt; one_day_later: expected 1 Feb, got 32 Jan
+<span class="c">To highlight A while explaining, run nyx pilot point p_4k9v0c2m7x1qhd3t "short label"</span></pre>
+<p>Primeiro vem o seu pedido. Depois vem cada alvo: sua letra, o tipo de lugar, como se chama e seu texto. A última linha informa ao agente como apontar para trás, o que é explicado a seguir. Quando ambos os alvos fazem parte de uma página web, seu tamanho, cores e espaçamento são adicionados, para que o agente possa saber como eles diferem.</p>
+<p>Se o texto tiver algo que não deveria ir, volte ao rascunho e clique na ficha. Você pode cortar ou alterar o que foi compartilhado e, após qualquer alteração, você verá o texto inteiro novamente.</p>
+<p>Algumas coisas ficam de fora desde o início. O que você digitou em um campo de uma página da web não é compartilhado, nem uma senha, nem nada de uma página privada, exceto que você apontou para ela. O texto diz isso naquele local, por exemplo <code>[not shared: a password field]</code>. O texto que uma página oculta de você também é deixado de fora, portanto, uma página não pode ocultar as palavras do agente que você não viu. Textos longos são cortados e o corte é marcado.</p>
+<aside class="important"><p class="callout-title">Importante</p><p>NyX não consegue reconhecer todos os segredos. Uma chave impressa em um log é apenas um texto para ele. Leia o que é mostrado antes de inseri-lo.</p></aside>
+
+<h2>Para onde vai</h2>
+<p>NyX procura Claude Code e Codex nos painéis de todas as suas janelas. Se um estiver em execução, sua solicitação se destina a esse. Se você apontou para a saída do próprio agente, esse agente será escolhido. Se houver vários e nada os diferenciar, NyX pergunta a você. A faixa sempre mostra o nome, e um clique nela escolhe outro.</p>
+<p>Insira o texto e ele aparecerá no prompt do agente como se você o tivesse colado. Aí ele espera.</p>
+<blockquote class="principle"><p>NyX nunca pressiona Return lá: você envia, no prompt do próprio agente, onde ainda pode alterá-lo.</p><footer>Documentação do NyX, <cite>Pilot</cite></footer></blockquote>
+<p>Logo antes de ser inserido, NyX olha para aquele painel mais uma vez. Se o agente terminou, ou um editor está aberto lá agora, nada é escrito, você é informado do porquê e seu rascunho é mantido. Isso é importante porque um texto destinado a um agente pode ser lido como comandos por um shell.</p>
+<p>Para qualquer outro programa, use <span class="ui">Copy</span> e cole o texto onde desejar. Este também é o caminho para um agente dentro do tmux ou em outra máquina, que o NyX não consegue encontrar.</p>
+
+<h2>Como o agente aponta de volta</h2>
+<p>Uma explicação é mais fácil de seguir quando você vê do que se trata. Cada alvo que você compartilha tem uma <span class="term">referência</span>, o código que começa com <code>p_</code>. Com ele o agente pode colocar uma marca naquele alvo: um contorno na sua própria cor, com o seu nome e algumas palavras.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">tests</span><span class="mock-grow"></span><span class="mock-chip on">Pilot</span></div>
+<div class="mock-body"><div class="mock-pane"><span class="lbl">Seu terminal</span><span class="dim">executando 2 testes<br>teste one_day_later ... FAILED</span><br><br><span class="mock-chip on">one_day_later: expected 1 Feb, got 32 Jan</span><br><span class="dot amber"></span>Claude: “Janeiro tem 31 dias”<br><br><span class="dim">1 passou; 1 falha</span></div>
+<div class="mock-pane"><span class="lbl">Código Claude</span><span class="prompt">❯</span> Why does this test fail?<br><br><span class="dim">O teste adiciona um dia a 31 de janeiro e o código conta apenas o dia. Eu marquei a linha.</span></div></div>
+</div><figcaption>Um esquema de uma resposta. O agente explica em seu próprio painel e marca a linha que você perguntou no seu.</figcaption></figure>
+
+<p>Uma referência é uma permissão restrita. O agente pode colocar uma pequena linha de texto naquele alvo, alterá-lo e retirá-lo. Ele não pode ler nada, clicar, digitar, rolar ou abrir um arquivo. As marcas são apenas desenhadas, então seus próprios cliques passam por elas. Nenhum outro programa pode usar a referência: NyX verifica qual processo solicita.</p>
+<p>As referências terminam quando você fecha o Pilot, quando inicia outra solicitação, quando o agente termina ou quando o alvo desaparece. Em qualquer caso, terminam após 30 minutos. Se um agente aponta de volta depende do agente; NyX apenas diz como.</p>
+
+<div class="example"><p class="example-title">Experimente</p>
+<ol class="steps">
+<li>Inicie <code>claude</code> ou <code>codex</code> em um painel. Em um segundo painel, execute qualquer comando que imprima um erro.</li>
+<li>Pressione <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> e clique na linha com o erro. Agora é A.</li>
+<li>Digite “Por que isso falha?” e pressione Retornar. Leia o que é mostrado.</li>
+<li>Pressione Return novamente. O texto está no prompt do agente.</li>
+<li>Clique no painel do agente e pressione Retornar. Agora foi enviado.</li>
+</ol></div>
+
+<h2>O que permanece privado</h2>
+<aside class="privacy"><p class="callout-title">Privacidade</p><p>Apontar não envia nada. Rascunhos, alvos e marcas existem apenas na memória: eles não são salvos com sua sessão e não são gravados em um log, e desaparecem quando você fecha o Pilot. Nenhuma foto é tirada. Depois de enviar uma solicitação, ela pertence ao agente, que a envia para onde envia todos os seus prompts.</p></aside>
+
+<p class="sources"><b>Fontes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

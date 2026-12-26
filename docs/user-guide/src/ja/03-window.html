@@ -1,0 +1,76 @@
+<section class="chapter">
+<h1>ウィンドウ、タブ、ペイン</h1>
+<p class="lede">タブはさまざまな作業を分離し、ペインは 1 つの作業の部分を並べて配置します。この章では、NyX がそれらをどのように分類するか、入力がどこに行くか、そしてなぜ明日もすべてがそこに存在するのかについて説明します。</p>
+
+<div class="glance"><p class="glance-title">この章では</p>
+<ul><li>3 つのタブのグループ</li><li>タブとキーを含むペインの分割</li><li>再起動後に何が戻ってくるか</li><li>ガラスの背景</li><li>NyX が誤って何かを閉じないようにする方法</li></ul></div>
+
+<h2>3 つのタブのグループ</h2>
+<p>ほとんどのプログラムでは、タブは開いた順に並び、1 時間後にはターミナル、2 つのファイル、および Web ページが混在します。 NyX がそれらを分類します。タイトル バーには 3 つのグループがあり、それぞれが「 <span class="term">トレイ</span>、新しいタブは常に、それが属するグループの最後に移動します。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>ショップ</span><span class="mock-chip"><span class="dot amber"></span>API</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip"><span class="dim">TS</span> カート.TS</span><span class="mock-chip"><span class="dim">MD</span> README.md</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip">Shop, checkout</span><span class="dim">+</span><span class="mock-grow"></span></div>
+<div class="mock-body" style="min-height:18mm"><div class="mock-pane"><span class="lbl">セッション</span><span class="dim">端子。 + で新しいものが開きます。</span></div>
+<div class="mock-pane"><span class="lbl">ファイル</span><span class="dim">エディターで開いたファイル。 + でファインダーが開きます。</span></div>
+<div class="mock-pane"><span class="lbl">ウェブページ</span><span class="dim">独自のタブ内のページ。 + をクリックすると空のページが開きます。</span></div></div>
+</div><figcaption>タイトルバーの図。ミントのドットはタブ内の最後のコマンドが成功したことを示し、オレンジ色のドットは失敗したことを示します。</figcaption></figure>
+
+<p>ターミナルタブは <span class="term">セッション</span>。そのドットはミント色で、最後のコマンドが失敗するとオレンジ色に変わります。そのため、別のタブからテストが不合格であることがわかります。ファイル タブにはファイルの種類が表示され、ファイルに保存していない変更がある場合は灰色の点が表示されます。ファイルと Web ページのトレイは、そこに何かがある場合にのみ表示されます。</p>
+<p>ウィンドウがすべてのタブに対して狭くなりすぎると、使用していないグループが、記号、番号、名前の付いた小さなチップに折りたたまれます。何も閉じられていません。チップをクリックすると、そのグループで最後に使用したタブに戻ります。</p>
+
+<h3>あなたの作品にちなんだ名前</h3>
+<p>タブに名前を付ける必要はありません。セッションは、そのフォルダーが存在するフォルダーの後に呼び出され、別のフォルダーに変更すると追跡されます。ファイル タブにはファイルの名前が表示され、Web ページにはタイトルが表示されます。 vim や ssh 接続などのプログラムがタイトルを設定している間、タブにはその代わりにタイトルが表示されます。</p>
+<p>複数の端末を同じフォルダーに保存する場合は、独自の名前を付けると便利です。タブをダブルクリックし、次のような名前を入力します。 <code>server</code>を押して、 <kbd>↩</kbd>。この名前は、再起動後も、フィールドを再度空にするまで残ります。</p>
+
+<h2>ペインとキーのあるペイン</h2>
+<p>タブは、タブを埋める 1 つのペインから始まります。プレス <kbd>⌘</kbd><kbd>D</kbd>、またはタイトル バーに分割された四角形のボタンがあり、横に 2 つに分割されます。と <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd> 代わりに、新しいペインがその下に表示されます。それぞれの半分を好きな深さに再度分割したり、2 つのペイン間の線をドラッグしたりできます。新しいペインは、新しいタブと同様に、元のペインのフォルダーから始まります。</p>
+<p>複数のペインが表示される場合がありますが、キーボードで使用できるのはそのうちの 1 つだけです。このガイドではそれを次のように呼んでいます <em>キーのあるペイン</em>;他の本ではそこに焦点を当てていると書かれています。ペインをクリックするとキーが与えられます。 NyX は、どちらであるかを 2 つの方法で示します。他のペインは淡色表示され、カーソルは塗りつぶされたブロックではなく輪郭になります。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>ショップ</span><span class="mock-grow"></span><span class="mock-chip">Files</span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">鍵はあります</span><span class="prompt">❯</span> git status<br><span class="dim">支店チェックアウト時</span></div>
+<div class="mock-col"><div class="mock-pane"><span class="lbl">単独で実行します</span><span class="dim">npm 実行開発<br>ポート 3000 で準備完了</span></div>
+<div class="mock-pane"><span class="lbl">単独で実行します</span><span class="dim">npm テスト -- --watch<br>12 合格</span></div></div></div>
+<div class="mock-status"><span>チェックアウト</span><span class="dim">3 ペイン</span><span class="mock-grow"></span></div>
+</div><figcaption>3 つのペインに 1 つのタスク。左ペインの周囲のフレームは、それをマークするためにここに追加されます。 NyX では、右側のペインが淡色表示になります。</figcaption></figure>
+
+<p>このペインは、文字がどこに配置されるかを決定するだけではありません。ステータスバーがそれを物語ります。ファイル ファインダーはそのフォルダーを検索し、サイドバーにはそのプロジェクトが表示され、Git パネルにはそのリポジトリが表示されます。そのうちの 1 つに予期しないプロジェクトが表示されている場合は、まずどのペインにキーがあるかを確認します。</p>
+<p>分割とタブはさまざまな質問に答えます。サーバーとサーバーに送信するリクエストなど、2 つの内容を一度に表示したい場合は、タブを分割します。他の項目に移動するときは、新しいタブを開きます。</p>
+
+<h2>再起動後に何が戻ってくるか</h2>
+<p>NyX はあなたがどのように離れたかを覚えています。各変更の直後、および終了時にもう一度、どのウィンドウが開いているか、どこに立っているか、その中に何があるかを記録します。次回それを開始するとき、全体の配置が再びそこにあります。これは最初からオンになっており、設定の 1 行でオフになります。</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">元通りに戻ってくる</p><p>ウィンドウとそのサイズと位置、タブとその名前、そして分割。</p><p>NyX のエディターの、あなたがいた行にあるファイル。プレビュー、およびスクロールした距離を示す Web ページ。</p></div>
+<div class="card amber"><p class="card-title">新たに始める</p><p>各端末は、古いシェルが入っていたフォルダー内に新しいシェルを取得します。</p><p>フォルダーがなくなると、ホームフォルダーが得られます。</p></div>
+<div class="card grey"><p class="card-title">戻ってこない</p><p>実行されていたプログラム。</p><p>何も残さないプライベートなウェブページ。</p></div>
+</div>
+
+<p>机をきれいにする方法が 1 つあります。それは、すべての窓を自分で閉めることです。 NyX はそれをセッションの終了とみなし、次回の開始時に単一の新しいウィンドウを開きます。記録はライブラリ フォルダーに保存され、ユーザー アカウントだけが読み取ることができるファイルに保存されます。</p>
+
+<h2>ガラスの背景</h2>
+<p>NyX のウィンドウはデスクトップの一部を透過させ、テキストを邪魔しないように柔らかくします。どのくらいにするかは好みと壁紙の問題なので、目で見て設定します。プレス <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd>、またはタイトル バーの半分塗りつぶされた円、および 2 つのスライダーがウィンドウ上に開きます。</p>
+
+<figure class="shot"><img src="screenshots/glass.png" alt=""><figcaption>ガラス コントロールは、窓ガラスの上に開きます。スライダーのすべての動きが一度に表示されるため、独自のテキストの結果を判断できます。</figcaption></figure>
+
+<p><span class="ui">Fill</span> 背景がどれだけしっかりしているかがわかります。右端では何も光っていません。 <span class="ui">Blur</span> 後ろの写真がどれだけ柔らかくされるかです。すべてのウィンドウの変更がすぐにカウントされ、NyX が設定ファイルに変更を書き込みます。ウィンドウの中央にあるうっすらとした NyX マークも背景に属します。タイトルバーにある「N」の付いたボタンを押すと、それを削除したり、元に戻したりできます。</p>
+
+<h2>作業を失わずに終了する</h2>
+<p>クロージングは小さなものから大きなものへと進みます。 <kbd>⌘</kbd><kbd>W</kbd> キーを含むペインを閉じます。それが唯一のペインの場合、そのタブはそのペインに付随し、最後のタブはウィンドウに付随します。 <kbd>⌘</kbd><kbd>Q</kbd> NyXを辞めます。プロンプトを待っているシェルには失うものは何もなく、すぐに閉じます。その他すべてについては、NyX が最初に尋ねます。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>あなたは辞めました</b>または、ペイン、タブ、またはウィンドウを閉じます。</li>
+<li><span class="step">2</span><b>プログラム</b>実行中のものがあれば、NyX はその名前を指定して尋ねます。</li>
+<li><span class="step">3</span><b>未保存のファイル</b>各編集者が前に出てきて、何をすべきかを尋ねます。</li>
+<li><span class="step">4</span><b>NyXが閉店</b>すべての質問に答えた場合のみ。</li>
+</ol></div>
+<figcaption>辞めたいと思ってから最後までの間に何が起こるのか。どの段階でもキャンセルすれば、すべてが開いたままになります。</figcaption></figure>
+
+<p>質問には、何が問題になっているかが示されています。たとえば、「クロードはこのペインで実行されています」などです。複数ある場合は、それらを数えて最初のものに名前を付けます。保存されていない変更がある編集者は、変更を保存するか、破棄するか、キャンセルするかを提案し、1 回キャンセルすると全体が終了します。</p>
+
+<blockquote><p>これらを暗記する必要はありません。</p><footer>NyX ドキュメント、 <cite>Shortcuts</cite></footer></blockquote>
+<p>この文はすべてのキーのリストを開きますが、それはこの章にも当てはまります。ここで指定したものはすべて、タイトル バーの右端のメニューにあり、その横にキーが表示されます。</p>
+
+<p class="sources"><b>情報源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

@@ -1,0 +1,69 @@
+<section class="chapter">
+<h1>はじめに</h1>
+<p class="lede">1 つのコマンドで自分の Mac 上に NyX を構築します。この章では、空のフォルダーから作業できるウィンドウに移動し、最初の 5 分間を説明します。</p>
+
+<div class="glance"><p class="glance-title">この章では</p>
+<ul><li>Mac に必要なもの</li><li>NyXをインストールして開く</li><li>2 つのセットアップ コマンドとその変更点</li><li>最初の 5 分間</li></ul></div>
+
+<h2>必要なもの</h2>
+<p>NyX には macOS 13 以降が必要です。それはソースコード、つまりプログラマーが書いたテキストとして提供され、Mac がそのテキストをアプリに変換します。この作業を行うツールは 2 つあります。 1 つ目は Apple のコマンド ライン ツールで、次のように入力すると入手できます。 <code>xcode-select --install</code> どの端末でも。 2 つ目は Rust ツールチェーンで、NyX が書かれている言語のコンパイラです。</p>
+<p>これらのツールは、NyX をビルドする場合と、新しいバージョンをビルドする場合に必要になります。完成したアプリではそれらは使用されません。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>ソースを取得する</b>Git はそれを NyX という名前のフォルダーにコピーします。</li>
+<li><span class="step">2</span><b>ビルドしてインストールする</b>1 つのスクリプトでアプリを作成し、それをアプリケーションに配置します。</li>
+<li><span class="step">3</span><b>コマンドに名前を付けます</b>言葉 <code>nyx</code> すべてのシェルで動作します。</li>
+<li><span class="step">4</span><b>エージェントに伝えてください</b>Claude Code と Codex はステータス バーにレポートします。</li>
+</ol></div>
+<figcaption>完全なインストールへの道。 NyX は 2 番目のステップ後に使用できるようになります。最後の 2 つはオプションです。</figcaption></figure>
+
+<h2>NyX をインストールして開く</h2>
+<p>現在使用しているターミナルを開き、以下の 3 行を入力します。 1 つ目はソースを Mac にコピーし、2 つ目はそのフォルダーに移動し、3 つ目はアプリをビルドします。</p>
+<pre>git clone https://github.com/nguyenthuan155632/NyX.git
+cd NyX
+scripts/bundle.sh --install    <span class="c"># builds NyX.app and copies it to /Applications</span></pre>
+<p>スクリプトが終了すると、 <span class="ui">NyX</span> はアプリケーションフォルダーにあります。フォルダーをソースとともに保持します。同じスクリプトを新しいソースで再度実行し、アプリを新しいバージョンに置き換えます。</p>
+
+<aside class="note"><p class="callout-title">注記</p><p>アプリはアドホックに署名されており、公証されていません。平たく言えば、あなた自身の Mac で作成された署名が含まれており、Apple はそれをチェックしていません。自分で作成したアプリではこれが一般的です。</p></aside>
+
+<p>アプリを開くときと同じように、NyX を開きます。 1 つのタブを持つ 1 つのウィンドウが表示され、その中に、 <span class="term">シェル</span>、コマンドを読み取るプログラム。 NyX は、アカウントが使用するシェルをユーザー独自の設定で取得するため、プロンプト、ショートカット、コマンド履歴はユーザーが知っているものになります。ようこそ画面はなく、何も入力する必要はありません。</p>
+
+<h2>2 つのセットアップ コマンド</h2>
+<p>アプリもコマンドです。これを使用すると、NyX でフォルダーを開いたり、ファイルを編集したり、任意のシェルからプレビューを表示したりできます。そのためには、シェルが単語を見つける必要があります。 <code>nyx</code>と呼ばれるフォルダーのリストで検索します。 <span class="term">パス</span>。最初のセットアップ コマンドは、そこにリンクを配置します。 <code>~/.local/bin</code>。初めて、完全なアドレスで呼び出します。</p>
+<pre>/Applications/NyX.app/Contents/MacOS/nyx setup path   <span class="c"># once</span>
+nyx ~/work/project                                    <span class="c"># from now on: open a folder in NyX</span></pre>
+<p>もし <code>~/.local/bin</code> シェルが検索するリストにない場合、コマンドはそのように指示します。</p>
+
+<p>2番目のコマンドは、 <code>nyx setup</code>, クロードコードまたはコーデックスを使用する人向けです。これは、ステータス バーにモデル、会話のメモリがどの程度満たされているか、コストと制限を表示できるように、NyX に報告することを生徒に教えます。 NyX は 3 つの小さなスクリプトをインストールします <code>~/.config/nyx/scripts</code> 2 つのプログラムの設定に数行を追加します。そのうちの 1 つが Mac 上にない場合、それはスキップされます。スクリプトは、という名前の小さなツールを使用します。 <code>jq</code>、NyX はそれが見つからないかどうかを教えてくれます。 <a class="xref" href="#ch14">第14章</a> あなたが得るものを示します。</p>
+
+<blockquote class="principle"><p>セットアップを再度実行しても安全です。すでに配置されているものはそのまま残されます。</p><footer>NyX ドキュメント、 <cite>Status bar</cite></footer></blockquote>
+
+<p>決める前に見ることができます。 <code>nyx setup --dry-run</code> 変更される内容を出力し、何も変更しません。 <code>nyx setup --remove</code> すべてを元に戻します。 NyX はファイルを変更する前に、名前に日付を入れたコピーをファイルの隣に置きます。クロード コード用の独自のステータス行は、セットアップに置き換えるように指示しない限り、保持されます。</p>
+
+<aside class="tip"><p class="callout-title">ヒント</p><p>シェルが zsh の場合は、次も実行します。 <code>nyx setup zsh</code>。平野の一部ではありません <code>nyx setup</code>に数行追加するため、 <code>~/.zshrc</code>。これらを使用すると、NyX は各コマンドがどこで始まり、どこで終わるのかを認識します。 <a class="xref" href="#ch04">第4章</a> 有効に活用します。</p></aside>
+
+<h3>オプションの追加物</h3>
+<p>3 つの機能は、NyX が提供していないものを使用しています。これがなければその機能は存在せず、残りはすべて説明どおりに機能します。</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">プルリクエスト</p><p>Git パネルはそれらを次のように読み取ります。 <code>gh</code>, GitHub 独自のコマンド。インストールしてサインインします。 を参照してください。 <a class="xref" href="#ch07">第7章</a>.</p></div>
+<div class="card violet"><p class="card-title">Chrome ページ</p><p>Web ページはそれなしでも機能します。 Chrome のページには、Google Chrome、Chromium、または Edge が必要です。参照 <a class="xref" href="#ch09">第9章</a>.</p></div>
+<div class="card amber"><p class="card-title">音声入力</p><p>Speech to Text 権限を持つ EventLabs からのキーが必要です。 <code>ELEVENLABS_API_KEY</code>。参照 <a class="xref" href="#ch13">第13章</a>.</p></div>
+</div>
+
+<h2>最初の 5 分間</h2>
+<p>NyX を理解する最良の方法は、実際の作業を 1 回小さなラウンドで実行することです。知っているプロジェクトを選択し、以下の手順に従ってください。それぞれについては、次の 4 つの章のいずれかで説明します。</p>
+
+<div class="example"><p class="example-title">試してみてください</p>
+<ol class="steps">
+<li><b>プロジェクトに移動します。</b> 種類 <code>cd</code> とそのフォルダーのパス。タブにはフォルダーの名前が付けられ、Git リポジトリの場合はステータス バーにブランチが表示されます。</li>
+<li><b>ファイルを見つけます。</b> プレス <kbd>⌘</kbd><kbd>P</kbd>、ファイル名の数文字を入力して、 を押します。 <kbd>↩</kbd>。ファイルが NyX のエディタの新しいタブで開きます。このタブは、ターミナルの右側に独自のグループとして表示されます。</li>
+<li><b>もう一度閉じてください。</b> プレス <kbd>⌘</kbd><kbd>W</kbd>。何かを変更した場合、編集者はそれをどうするかを尋ねます。その後、ターミナルに戻ります。</li>
+<li><b>2 番目のシェル用のスペースを確保します。</b> プレス <kbd>⌘</kbd><kbd>D</kbd>。タブが 2 つに分割され、同じフォルダー内で新しいシェルが起動します。半分で長い何かを始めて、もう半分で作業を続けます。</li>
+<li><b>去って戻ってきてください。</b> プレス <kbd>⌘</kbd><kbd>Q</kbd>、NyXを再度開きます。ウィンドウ、タブ、両方のペイン、およびそれらのフォルダーが元に戻ります。</li>
+</ol></div>
+
+<p>それが NyX のリズムです。プロジェクトの場所は 1 か所で、あなたが行っていたことの横または後ろで新しいことが始まり、翌朝再び手配するものは何もありません。この章にない内容を探したい場合は、タイトル バーの右端にある 3 本線のボタンからメニューを開いてください。ポインタを他のボタンの上に 0.5 秒間置くと、小さなヒントがその機能を示します。</p>
+
+<p class="sources"><b>情報源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <code>scripts/bundle.sh</code></p>
+</section>

@@ -1,0 +1,98 @@
+<section class="chapter">
+<h1>Git 面板</h1>
+<p class="lede">Git 面板在您正在使用的终端旁边显示您正在使用的项目。本章介绍了它如何跟踪您、它代表您做什么以及在执行操作之前会询问什么。</p>
+
+<div class="glance"><p class="glance-title">本章内容</p>
+<ul><li>面板如何知道要显示哪个项目</li><li>更改的方式，从编辑的文件到远程</li><li>读取历史记录、分支和拉取请求</li><li>面板在操作之前提出的问题</li></ul></div>
+
+<h2>跟随您的面板</h2>
+<p>Git 是记录项目历史的程序。它所管理的文件夹称为<span class="term">存储库</span>。您可以通过键入命令来使用 Git，在 NyX 中您仍然可以。该面板是完成相同工作的第二种方法：它在后台为您运行 Git，并以列表、按钮和彩色线条的形式向您显示答案。</p>
+<p>按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd>，或单击标题栏中的 <span class="ui">Git</span>。该面板在窗口右侧打开。您的窗格会移动以腾出空间，当您再次隐藏它时，它们会恢复原来的空间。</p>
+<p>您永远不会告诉面板要打开哪个存储库。它会查看包含您的密钥的窗格，获取该窗格所在的文件夹，并查找该文件夹所属的存储库。当您单击在另一个项目中工作的窗格时，该面板会随您而变化。要查看另一个存储库，请使用 <code>cd</code> 转到终端中的文件夹。在不属于任何存储库的文件夹中，面板会这样说并建议从那里启动一个。</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/git.png" alt="">
+<span class="pin" style="left:28.5%;top:37%">1</span><span class="pin" style="left:51.4%;top:14.4%">2</span><span class="pin" style="left:53.2%;top:44%">3</span><span class="pin" style="left:82.7%;top:32.3%">4</span><span class="pin" style="left:73.9%;top:54.9%">5</span><span class="pin" style="left:87.2%;top:14.4%">6</span></div>
+<ol class="legend"><li><b>聚焦窗格。</b>它的文件夹决定您看到哪个存储库。</li><li><b>标题。</b>存储库、分支以及距远程的距离。</li><li><b>Rail。</b>每个部分一个图标。提交在此处打开。</li><li><b>历史记录。</b>最新的提交位于顶部，图表位于左侧。</li><li><b>所选的提交。</b>谁创建了它，以及它更改的行。</li><li><b>展开。</b>为面板提供整个窗口，然后返回。</li></ol>
+<figcaption>终端旁边的 Git 面板。两者都显示相同的六个提交：终端作为文本，面板作为您可以打开的历史记录。</figcaption></figure>
+
+<p>该面板有五个部分，每个部分对应您可能遇到的每一类问题：</p>
+<ul>
+<li><b>概述：</b>我更改了什么，它是否已保存在 Git 中？</li>
+<li><b>拉取请求：</b>GitHub 上正在等待什么？</li>
+<li><b>提交：</b>之前发生了什么，是谁干的？</li>
+<li><b>分支：</b>这里和远程存在哪些工作线？</li>
+<li><b>回顾：</b>我的编码代理在这段代码中发现了什么？本节有自己的一章，<a class="xref" href="#ch08">第 8 章</a>。</li>
+</ul>
+<p>当面板感觉很窄时，右上角的按钮会将其扩展到整个窗口。窗格保持在其下方，并且相同的按钮可将它们恢复。</p>
+
+<h3>当它读取存储库时</h3>
+<p>您无需等待 Git。面板立即显示最后读取的内容，并在新答案到达时替换它。当它打开时、当您返回窗口时、在面板中执行任何操作后以及当 NyX 看到终端中的命令已更改某些内容时，它会再次读取。当面板隐藏时，它不会读取任何内容。</p>
+<p>最后读取的内容也会保留在您的 Mac 上，因此重新启动后面板不会为空。这样的副本会显示为淡色，直到真正的答案出现，并且您无法对其进行提交、推送或拉取。</p>
+
+<h2>从更改到提交</h2>
+<p>磁盘上的文件称为<span class="term">工作树</span>。当您保存文件时，工作树会发生变化，但 Git 尚未记录任何内容。中间有两级台阶。首先，您<span class="term">暂存</span>您想要保留在一起的更改，这意味着您将它们放在下一个包中。然后您<span class="term">提交</span>：包裹被关闭，收到一条消息，并成为历史记录的一部分。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>已更改</b>您保存了文件。只有您的磁盘知道。</li>
+<li><span class="step">2</span><b>已暂存</b>您选择将其用于下一次提交。</li>
+<li><span class="step">3</span><b>承诺</b>它已载入这台 Mac 的历史记录。</li>
+<li><span class="step">4</span><b>推送</b>遥控器有，其他人也能拿到。</li>
+</ol></div>
+<figcaption>改变的方式。概述显示前两步有多少个文件，标头计算等待最后一步的提交。</figcaption></figure>
+
+<p>概述就是沿着这条路径展开的。顶部是分支。在其下方，工作树将文件分为三组：已暂存、未暂存和未跟踪，这些是 Git 尚不知道的新文件。每个文件显示添加和删除的行数。打开文件以查看更改本身，删除的行为红色，添加的行为绿色，不同的单词以更亮的阴影显示。</p>
+
+<div class="example"><p class="example-title">尝试一下</p>
+<ol class="steps">
+<li>更改项目文件并保存。打开该项目中的面板并选择 <span class="ui">Overview</span>。</li>
+<li>指向列表中的文件并单击 <span class="ui">Stage</span>。它移动到暂存组。</li>
+<li>点击 <span class="ui">Commit…</span> 并写下您更改的内容。 Return 开始一个新行，因此消息的长度可以根据您的需要而定。</li>
+<li>单击 <span class="ui">Commit</span> 按钮。文件离开列表，提交位于 <span class="ui">Commits</span> 的顶部。</li>
+</ol></div>
+
+<p>如果按钮关闭，它会说明原因：没有任何内容上演，或者消息为空。您未完成的消息不会丢失。每个存储库都会保留自己的存储库，直到您提交它或退出 NyX。</p>
+
+<h2>推、拉和获取</h2>
+<p>提交仅在您的 Mac 上进行。大多数项目还在服务器上有一个副本，称为<span class="term">远程</span>，并且您的分支机构在那里有一个合作伙伴，即它的<span class="term">上游</span>。标题中的行对两者进行了比较。 “↑2 领先 ↓1 落后”意味着您有两个远程提交缺少，并且它也有一个您缺少。</p>
+<p><b>fetch</b> 是询问遥控器有什么新内容，以便这些数字是正确的。 <b>pull</b> 将其提交引入到您的分支中。要<b>推送</b>，请将您的发送到那里。这三者都在后台运行，当其中一个起作用时，数字就会发生变化，并且不再多说。如果您的分支还没有上游，则第一次推送会产生一个。</p>
+<p>有时远程会拒绝推送，因为它有您没有的提交。然后，面板会询问是否<span class="term">强制推送</span>，这会将远程分支替换为您的分支。该问题命名了该分支并列出了它将丢失的提交。首先选择名为“With Lease”的选项：如果自上次获取以来有人更改了分支，它将停止。在大多数情况下，更好的答案是取消、拉动并再次推送。</p>
+
+<h2>历史和分支</h2>
+<p><span class="ui">Commits</span> 显示历史，最新的在前。左边的线是图表：每个分支都是一条有自己颜色的线，每个提交是一个点，两个分支的合并是一个正方形。戒指标记了您现在所在的位置。选择一个提交，其文件及其更改将显示在列表下。您还可以从在那里找到的任何提交开始一个新分支。</p>
+<p><span class="ui">Branches</span> 列出了此 Mac 上的分支，然后列出了每个遥控器上的分支。每一个都显示了它领先或落后的距离以及最后一次改变的时间。两个字帮你收拾。 <b>合并</b>分支已经是基础分支的一部分，因此删除它时不会丢失任何内容。 <b>陈旧</b>分支已经三个月没有提交。</p>
+<p>切换到分支就是<span class="term">检查它</span>：磁盘上的文件将成为该分支的文件。当这会覆盖您的更改时，Git 会拒绝，面板会显示哪些文件妨碍了操作，但没有任何变化。</p>
+<aside class="important"><p class="callout-title">重要</p><p>在切换分支之前保存文件。该面板不会警告您在 NyX 编辑器中打开且未保存更改的文件。</p></aside>
+
+<h2>拉取请求</h2>
+<p><span class="term">拉取请求</span>是 GitHub 上的一项将一个分支合并到另一个分支的提案。对于这些，面板使用 GitHub 自己的命令行程序 <code>gh</code>。您安装一次并使用它登录，面板就可以通过该登录进行工作。</p>
+<blockquote><p>NyX 不保留自己的令牌。</p><footer>NyX 文档，<cite>Git panel</cite></footer></blockquote>
+<p>该部分列出了存储库的拉取请求。您可以将列表范围缩小到您自己的、等待您审阅的列表、草稿或合并的列表。当要求您进行评审或您自己的工作检查失败时，概述还有一张短卡，<span class="ui">Needs your attention</span>。</p>
+<p>打开拉取请求以在 GitHub 上读取它：描述、对话、提交、检查和文件。您可以从这里回答、请求审核和合并。你写的东西立刻就会显示出来。如果 GitHub 拒绝，面板会将所有内容恢复原样并说明原因，然后您的文本将返回到该字段。您还可以为您所在的分支打开一个新的拉取请求。描述中的图片未加载；一个小标签代替了它们。</p>
+
+<h3>查看更改的文件</h3>
+<p>当您在拉取请求上选择 <span class="ui">Review</span> 时，面板会自行在窗口上展开，因为代码需要宽度。文件位于左侧，更改位于右侧，可以在一列中，也可以新旧并排。当您关闭评论时，面板将恢复到原来的宽度。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip">#418</span><span class="dim">3 个文件 · 1 个已查看</span><span class="mock-grow"></span><span class="mock-chip on">Unified</span><span class="mock-chip">Split</span></div>
+<div class="mock-body"><div class="mock-side"><span class="lbl">更改的文件</span><span class="dim">✓ README.md</span><br>ð src/login.rs<br>ð src/token.rs</div>
+<div class="mock-pane mint"><span class="lbl">src/login.rs</span><span class="dim">40</span> let user = find(name);<br><span class="dim">41 -</span> if user.old { return; }<br><span class="dim">41 +</span> if user.expired() { return拒绝(); }<br><br><span class="lbl">您的评论</span><span class="dim">待处理：只有您可以看到</span></div></div>
+<div class="mock-status"><span>待审核·1 个文件有 1 条评论</span><span class="mock-grow"></span><span class="dim">评论</span><span class="dim">请求更改</span><span>批准</span></div>
+</div><figcaption>评论示意图。左侧的勾号显示您已完成哪些文件，底部的栏会保存您的评论，直到您提交为止。</figcaption></figure>
+
+<p>当你阅读时，有两件事会被保留。第一个是您<b>查看过</b>的内容。将文件标记为已查看，面板将继续显示您未见过的下一个文件。该标记存储在 GitHub 上，因此明天它仍然存在。第二个是你的评论。它们聚集在只有您可以看到的<span class="term">待审核</span>中。当您将评论作为评论、批准或更改请求提交时，作者会阅读这些内容。</p>
+<p>没有连接，提交、分支和工作树会继续工作，最后的拉取请求列表会随着时间的推移而褪色。</p>
+
+<h2>它首先询问您什么</h2>
+<blockquote class="principle"><p>丢失工作或其他人将首先在面板上看到请求的操作。</p><footer>NyX 文档，<cite>Git panel</cite></footer></blockquote>
+<p>每个问题都说明了在这种情况下会发生什么，而不是一般情况。一开始总是选择“取消”，因此按习惯按下“返回”并没有什么坏处。要继续，您可以单击该操作本身或按其上显示的其自己的键。</p>
+<table><thead><tr><th>之前...</th><th>问题告诉你</th></tr></thead><tbody>
+<tr><td>删除分支</td><td>提交是否不在其他分支上并且会丢失</td></tr>
+<tr><td>强制推送</td><td>哪个远程分支被写入，哪个提交会丢失</td></tr>
+<tr><td>合并拉取请求</td><td>哪个拉取请求，通过哪种方法，合并到哪个分支</td></tr>
+<tr><td>提交评论</td><td>您给出哪个答案以及哪个拉取请求</td></tr>
+</tbody></table>
+<p>如果在问题开放时拉取请求获得新的提交，则面板不会合并。它会说明发生了什么变化并再次读取拉取请求。推、拉和提交都不受质疑：您要求它们，它们都不会丢失任何东西。</p>
+
+<p class="sources"><b>来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

@@ -1,0 +1,75 @@
+<section class="chapter">
+<h1>창, 탭 및 창</h1>
+<p class="lede">탭은 서로 다른 작업 부분을 분리하고, 창은 한 작업의 부분을 나란히 배치합니다. 이 장에서는 NyX가 항목을 정렬하는 방법, 입력 위치, 모든 항목이 내일까지 남아 있는 이유를 설명합니다.</p>
+
+<div class="glance"><p class="glance-title">이 장의 내용</p>
+<ul><li>세 개의 탭 그룹</li><li>탭 분할과 키가 있는 창</li><li>다시 시작한 후 나타나는 내용</li><li>유리 배경</li><li>NyX가 실수로 무언가를 닫는 것을 방지하는 방법</li></ul></div>
+
+<h2>세 개의 탭 그룹</h2>
+<p>대부분의 프로그램 탭은 열린 순서대로 표시되며, 한 시간 후에 터미널, 두 개의 파일과 웹 페이지가 함께 혼합됩니다. NyX가 당신을 위해 그것들을 분류합니다. 제목 표시줄에는 세 개의 그룹이 있으며 각 그룹은 <span class="term">트레이</span>라는 자체 프레임에 있으며 새 탭은 항상 자신이 속한 그룹의 끝으로 이동합니다.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-chip"><span class="dot amber"></span>api</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip"><span class="dim">TS</span> cart.ts</span><span class="mock-chip"><span class="dim">MD</span> README.md</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip">Shop, checkout</span><span class="dim">+</span><span class="mock-grow"></span></div>
+<div class="mock-body" style="min-height:18mm"><div class="mock-pane"><span class="lbl">세션</span><span class="dim">터미널. +를 누르면 새 항목이 열립니다.</span></div>
+<div class="mock-pane"><span class="lbl">파일</span><span class="dim">편집기에서 연 파일. +를 누르면 파인더가 열립니다.</span></div>
+<div class="mock-pane"><span class="lbl">웹페이지</span><span class="dim">자체 탭에 있는 페이지. +는 빈 페이지를 엽니다.</span></div></div>
+</div><figcaption>제목 표시줄 그림. 민트색 점은 탭의 마지막 명령이 잘 수행되었음을 나타내고, 주황색 점은 실패했음을 나타냅니다.</figcaption></figure>
+
+<p>터미널 탭을 <span class="term">세션</span>이라고 합니다. 점은 민트색이며 마지막 명령이 실패하면 주황색으로 변하므로 다른 탭에서 테스트가 통과하지 못했음을 확인할 수 있습니다. 파일 탭에는 파일 유형이 표시되며 파일에 저장하지 않은 변경 사항이 있는 동안에는 회색 점이 표시됩니다. 파일 및 웹페이지 트레이는 그 안에 내용이 있을 때만 나타납니다.</p>
+<p>창이 모든 탭을 표시하기에 너무 좁아지면 사용하지 않는 그룹이 기호, 숫자, 이름이 포함된 작은 칩으로 함께 접혀집니다. 아무 것도 닫히지 않습니다. 칩을 클릭하면 해당 그룹에서 마지막으로 사용한 탭으로 돌아갑니다.</p>
+
+<h3>당신의 작업을 따르는 이름</h3>
+<p>탭 이름을 지정할 필요는 없습니다. 세션은 해당 폴더 다음에 호출되며 다른 폴더로 변경할 때 따라갑니다. 파일 탭에는 파일 이름이 있고 웹 페이지에는 제목이 있습니다. vim이나 SSH 연결과 같은 프로그램이 제목을 설정하는 동안 탭에는 제목이 대신 표시됩니다.</p>
+<p>동일한 폴더에 여러 터미널을 보관하는 경우 자신만의 이름을 사용하는 것이 도움이 됩니다. 탭을 두 번 클릭하고 <code>server</code>와 같은 이름을 입력한 다음 <kbd>↩</kbd>를 누릅니다. 해당 이름은 다시 시작한 후에도 필드를 다시 비울 때까지 유지됩니다.</p>
+
+<h2>창 및 키가 있는 창</h2>
+<p>탭은 탭을 채우는 하나의 창으로 시작됩니다. <kbd>⌘</kbd><kbd>D</kbd>를 누르거나 제목 표시줄에 사각형이 나누어져 있는 버튼을 누르면 나란히 2개로 분할됩니다. <kbd>⇧</kbd>Z<kbd>⌘</kbd><kbd>D</kbd>를 사용하면 새 창이 대신 아래로 이동합니다. 각 절반을 원하는 만큼 다시 분할할 수 있으며 두 창 사이에 선을 드래그할 수 있습니다. 새 탭과 같은 새 창은 원래 창의 폴더에서 시작됩니다.</p>
+<p>여러 창을 볼 수 있지만 키보드는 그 중 하나만 사용할 수 있습니다. 이 가이드에서는 이를 <em>키가 있는 창</em>이라고 부릅니다. 다른 책에서는 초점이 있다고 말합니다. 창을 클릭하면 키가 제공됩니다. NyX는 두 가지 방법으로 어느 창인지 보여줍니다. 다른 창은 흐리게 표시되고 커서는 채워진 블록 대신 윤곽선으로 표시됩니다.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-grow"></span><span class="mock-chip">Files</span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">키 있음</span><span class="prompt">❯</span> git status<br><span class="dim">지점 결제 시</span></div>
+<div class="mock-col"><div class="mock-pane"><span class="lbl">스스로 실행</span><span class="dim">npm run dev<br>포트 3000에서 준비됨</span></div>
+<div class="mock-pane"><span class="lbl">스스로 실행</span><span class="dim">npm test -- --watch<br>12 통과</span></div></div></div>
+<div class="mock-status"><span>결제</span><span class="dim">창 3개</span><span class="mock-grow"></span></div>
+</div><figcaption>세 개의 창에 하나의 작업이 있습니다. 이를 표시하기 위해 왼쪽 창 주위의 프레임이 여기에 추가됩니다. NyX에서는 오른쪽 창이 흐리게 표시됩니다.</figcaption></figure>
+
+<p>이 창은 문자의 위치보다 더 많은 것을 결정합니다. 상태 표시줄에 이에 대한 내용이 나와 있습니다. 파일 찾기는 해당 폴더를 검색하고, 사이드바에는 해당 프로젝트가 표시되며, Git 패널에는 해당 저장소가 표시됩니다. 그 중 하나에 예상하지 못한 프로젝트가 표시되면 먼저 어느 창에 키가 있는지 살펴보세요.</p>
+<p>분할과 탭은 다양한 질문에 답합니다. 서버와 서버에 보내는 요청 등 두 가지 항목을 한 번에 확인하려면 탭을 분할하세요. 다른 것을 하다가 새 탭을 여세요.</p>
+
+<h2>다시 시작한 후 다시 나타나는 내용</h2>
+<p>NyX는 당신이 어떻게 떠났는지 기억합니다. 각 변경 직후, 그리고 종료할 때 다시 한번 어떤 창이 열려 있는지, 어디에 있는지, 그 안에 무엇이 있는지 기록합니다. 다음에 시작할 때 전체 배열이 다시 거기에 있습니다. 처음부터 켜져 있으며 설정의 한 줄에서 꺼집니다.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">원래대로 돌아옵니다</p><p>창의 크기와 위치, 탭의 이름, 분할.</p><p>NyX 편집기의 파일, 현재 있던 줄. 스크롤한 정도를 보여주는 미리보기 및 웹페이지.</p></div>
+<div class="card amber"><p class="card-title">새로 시작합니다</p><p>각 터미널은 이전 터미널이 있던 폴더에 새 셸을 갖습니다.</p><p>사라진 폴더는 홈 폴더가 됩니다.</p></div>
+<div class="card grey"><p class="card-title">돌아오지 않습니다</p><p>실행 중이던 프로그램.</p><p>아무것도 남기지 않는 비공개 웹페이지.</p></div>
+</div>
+<p>깨끗한 책상으로 시작하는 한 가지 방법이 있습니다. 모든 창문을 직접 닫는 것입니다. NyX는 이를 세션 종료로 간주하고 다음 시작 시 단일 새 창을 엽니다. 기록은 귀하의 사용자 계정만 읽을 수 있는 파일로 귀하의 라이브러리 폴더에 보관됩니다.</p>
+
+<h2>유리 배경</h2>
+<p>NyX의 창은 텍스트를 방해하지 않도록 데스크탑의 일부를 부드럽게 비춰줍니다. 취향과 배경화면이 얼마나 중요한지 눈으로 직접 설정하세요. <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd>를 누르거나 제목 표시줄에 반만 채워진 원을 누르면 창 위에 두 개의 슬라이더가 열립니다.</p>
+
+<figure class="shot"><img src="screenshots/glass.png" alt=""><figcaption>창 너머로 열리는 유리 컨트롤. 슬라이더의 모든 움직임이 동시에 표시되므로 텍스트 뒤의 결과를 판단할 수 있습니다.</figcaption></figure>
+
+<p><span class="ui">Fill</span>는 배경이 얼마나 견고한지 보여줍니다. 오른쪽 끝에서는 아무것도 빛나지 않습니다. <span class="ui">Blur</span>는 뒤의 사진이 얼마나 부드러워졌는지입니다. 모든 창의 변경 사항은 즉시 계산되며 NyX는 이를 설정 파일에 기록합니다. 창 중앙의 희미한 NyX 표시도 배경에 속합니다. 제목 표시줄에 N이 있는 버튼을 누르면 해당 항목이 사라졌다가 다시 나타납니다.</p>
+
+<h2>작업 손실 없이 종료</h2>
+<p>결산은 소규모에서 대규모로 진행됩니다. <kbd>⌘</kbd><kbd>W</kbd>는 키가 있는 창을 닫습니다. 유일한 창일 때는 해당 탭이 창과 함께 가고 마지막 탭에는 창이 함께 갑니다. <kbd>⌘</kbd><kbd>Q</kbd>가 NyX를 종료합니다. 프롬프트에 따라 기다리는 쉘은 잃을 것이 없으며 즉시 닫힙니다. 그 밖의 모든 사항에 대해서는 NyX가 먼저 요청합니다.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>종료</b>또는 창, 탭 또는 창을 닫습니다.</li>
+<li><span class="step">2</span><b>프로그램</b>실행 중인 경우 NyX가 이름을 지정하고 묻습니다.</li>
+<li><span class="step">3</span><b>저장되지 않은 파일</b>각 편집자가 앞으로 나와 무엇을 해야 할지 묻습니다.</li>
+<li><span class="step">4</span><b>NyX는 모든 질문에 답변한 경우에만</b>종료됩니다.</li>
+</ol></div>
+<figcaption>그만두려는 마음과 끝나는 사이에 무슨 일이 일어나는지. 어느 단계에서든 취소하면 모든 것이 그대로 유지됩니다.</figcaption></figure>
+
+<p>질문은 "클로드가 이 창에서 실행 중입니다."와 같이 무엇이 위태로운지 알려줍니다. 여러 개를 사용하면 개수를 세고 첫 번째 항목의 이름을 지정합니다. 저장되지 않은 변경사항이 있는 편집자는 해당 변경사항을 저장하거나, 삭제하거나, 취소할 것을 제안하며, 한 번의 취소로 전체 종료가 취소됩니다.</p>
+
+<blockquote><p>이를 외울 필요는 없습니다.</p><footer>NyX 문서, <cite>Shortcuts</cite></footer></blockquote>
+<p>그 문장은 모든 열쇠의 목록을 열어주며, 이 장에도 적용됩니다. 여기에 이름이 지정된 모든 항목은 제목 표시줄 오른쪽 끝에 있는 메뉴에 있으며 그 옆에 키가 있습니다.</p>
+
+<p class="sources"><b>소스</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

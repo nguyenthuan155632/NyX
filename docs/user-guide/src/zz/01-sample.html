@@ -1,0 +1,60 @@
+<section class="chapter">
+<h1>Voice typing</h1>
+<p class="lede">Hold a key, say what you want, let go. This chapter explains where your words travel and why NyX never sends a command for you.</p>
+
+<div class="glance"><p class="glance-title">In this chapter</p>
+<ul><li>What happens between your voice and the prompt</li><li>The two ways to talk</li><li>What leaves your Mac</li></ul></div>
+
+<h2>How it works</h2>
+<p>When you hold <kbd>Fn</kbd>, NyX opens the microphone and starts a <span class="term">session</span>. See <a class="xref" href="#ch01">Chapter 1</a>. Type <code>nyx setup</code> to begin.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>You speak</b>The microphone is open only while voice is on.</li>
+<li><span class="step">2</span><b>Speech becomes text</b>The sound goes to the speech service.</li>
+<li><span class="step">3</span><b>NyX types it</b>The words land in the pane that has the keys.</li>
+<li><span class="step">4</span><b>You send it</b>Say “send” or press Return.</li>
+</ol></div>
+<figcaption>The path of a spoken sentence.</figcaption></figure>
+
+<blockquote class="principle"><p>Voice never presses Return by itself.</p><footer>NyX documentation, <cite>Voice typing</cite></footer></blockquote>
+
+<h3>Two ways to talk</h3>
+<div class="cards">
+<div class="card mint"><p class="card-title">Hold to talk</p><p>Hold <kbd>Fn</kbd>, speak, let go.</p></div>
+<div class="card violet"><p class="card-title">Hands-free</p><p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> keeps voice on. A short pause ends each piece.</p></div>
+<div class="card amber"><p class="card-title">Spoken commands</p><p>Said alone, “send” presses Return.</p></div>
+</div>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/splits.png" alt="">
+<span class="pin" style="left:8%;top:3%">1</span><span class="pin" style="left:50%;top:50%">2</span><span class="pin" style="left:90%;top:97.5%">3</span></div>
+<ol class="legend"><li><b>Title bar.</b> Tabs in three groups.</li><li><b>Panes.</b> Each runs its own shell.</li><li><b>Status bar.</b> The voice button sits at its right end.</li></ol>
+<figcaption>The NyX window with two panes.</figcaption></figure>
+
+<aside class="tip"><p class="callout-title">Tip</p><p>Naming the language you speak helps with short phrases.</p></aside>
+<aside class="important"><p class="callout-title">Important</p><p>The speech service bills by the second.</p></aside>
+<aside class="privacy"><p class="callout-title">Privacy</p><p>The sound of your microphone goes to the service while voice is on, and nowhere else.</p></aside>
+<aside class="note"><p class="callout-title">Note</p><p>A plain note.</p></aside>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">zsh</span><span class="mock-chip">main.rs</span><span class="mock-grow"></span><span class="mock-chip">Pilot</span></div>
+<div class="mock-body"><div class="mock-side"><span class="lbl">Sidebar</span><span class="dim">src/<br>docs/</span></div>
+<div class="mock-pane mint"><span class="lbl">Terminal</span><span class="prompt">❯</span> cargo test</div>
+<div class="mock-pane violet"><span class="lbl">Web page</span><span class="dim">driven by an agent</span></div></div>
+<div class="mock-status"><span>main</span><span class="dim">2 panes</span><span class="mock-grow"></span><span>Voice VI</span></div>
+</div><figcaption>A schematic of the window.</figcaption></figure>
+
+<div class="example"><p class="example-title">Try it</p>
+<ol class="steps"><li>Click a terminal pane.</li><li>Hold <kbd>Fn</kbd> and say “list files”.</li><li>Let go, read it, then say “send”.</li></ol>
+<pre><span class="c"># put nyx on your PATH</span>
+nyx setup path
+<span class="o">✓ nyx is on your PATH</span></pre></div>
+
+<table><thead><tr><th>You say</th><th>What happens</th></tr></thead><tbody>
+<tr><td>“send”, “gửi”</td><td>Presses Return</td></tr><tr><td>“clear”, “xoá”</td><td>Clears the line</td></tr></tbody></table>
+
+<figure class="pair shot"><div class="pair-row"><img src="screenshots/finder.png" alt=""><img src="screenshots/search.png" alt=""></div><figcaption>Two pictures side by side.</figcaption></figure>
+
+<dl class="glossary"><dt>Pane</dt><dd>One terminal, file or page inside a tab.</dd></dl>
+<p class="sources"><b>Sources</b> <code>docs/voice.md</code>, <code>docs/configuration.md</code></p>
+</section>

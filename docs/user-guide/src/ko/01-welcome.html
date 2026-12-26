@@ -1,0 +1,67 @@
+<section class="chapter">
+<h1>NyX를 만나보세요</h1>
+<p class="lede">NyX는 파일, Git 저장소, 웹페이지 및 코딩 에이전트를 보관하는 Mac용 터미널입니다. 이 장에서는 창과 그 뒤에 숨겨진 아이디어를 보여줍니다.</p>
+
+<div class="glance"><p class="glance-title">이 장의 내용</p>
+<ul><li>하나의 창에 그렇게 많은 것이 들어 있는 이유</li><li>창 둘러보기</li><li>측정된 숫자로 NyX를 빠르게 만드는 이유</li><li>누구를 위한 것이며 무엇을 하지 않는지</li></ul></div>
+
+<h2>전체 작업을 위한 하나의 창</h2>
+<p>터미널은 명령을 입력하고 인쇄된 내용을 읽는 창입니다. 그 안에 남아있는 작업은 거의 없습니다. 테스트를 실행하고, 실패한 파일을 열고, 어제 이후 변경된 내용을 살펴보고, 문서 페이지를 읽고, 돌아와서 다시 테스트를 실행합니다. 일반적으로 이러한 각 단계는 또 다른 앱이며 각 앱에는 현재 작업 중인 프로젝트가 무엇인지 다시 알려주어야 합니다.</p>
+<p>NyX는 이러한 단계를 하나의 창에 보관합니다. 터미널은 중앙에 있습니다. 그 주변에는 파일 찾기, 프로젝트 파일 목록, 텍스트 편집기, 문서 및 그림 미리 보기, Git 패널 및 웹 브라우저가 있습니다. 모두 같은 위치, 즉 터미널이 작동하는 폴더에서 시작됩니다. 터미널에서 다른 프로젝트로 이동하면 Finder, 파일 목록, Git 패널이 함께 이동됩니다.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">shop</span><span class="mock-chip">cart.ts</span><span class="mock-grow"></span><span class="mock-chip">Web</span><span class="mock-chip">Git</span><span class="mock-chip">History</span><span class="mock-chip">Files</span></div>
+<div class="mock-body"><div class="mock-side"><span class="lbl">내 파일</span><span class="dim">docs/<br>src/<br>tests/<br>package.json</span></div>
+<div class="mock-pane mint"><span class="lbl">단말기</span><span class="prompt">❯</span> npm test<br><span class="dim">12개 통과, 1개 실패</span><br><span class="prompt">❯</span></div>
+<div class="mock-pane violet"><span class="lbl">웹페이지</span><span class="dim">당신이 짓고 있는 상점, 이를 운영하는 터미널 옆에 열려 있음</span></div></div>
+<div class="mock-status"><span>기본 ±2</span><span class="dim">창 2개</span><span class="mock-grow"></span><span class="dim">음성 자동</span></div>
+</div><figcaption>하나의 그림에 담긴 NyX 아이디어: 터미널 주변의 모든 것은 터미널이 속한 프로젝트에 속합니다.</figcaption></figure>
+
+<p>NyX는 <span class="term">코딩 에이전트</span>로 작업하는 사람들을 위해 만들어졌습니다. 그것은 터미널에서 실행되는 Claude Code 또는 Codex와 같은 프로그램으로, 프로젝트를 읽고 요청하면 변경합니다. NyX는 상태 표시줄에 에이전트가 수행 중인 작업을 표시합니다. 이는 에이전트에게 사용자가 볼 수 있는 웹 페이지, 코드에서 찾은 내용을 표시하는 장소, 무언가를 가리키고 이에 대해 질문할 수 있는 방법을 제공합니다. 입력하는 대신 말을 할 수도 있습니다. NyX를 터미널로 사용하는 데는 이 중 어느 것도 필요하지 않으며 나중에 남겨두어도 됩니다.</p>
+
+<h2>창 둘러보기</h2>
+<p>아래 그림은 두 개의 터미널이 나란히 있는 창을 보여줍니다. 세 부분은 항상 같은 위치에 있습니다. 상단의 제목 표시줄, 중앙의 창, 하단의 상태 표시줄입니다.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/splits.png" alt="">
+<span class="pin" style="left:31.6%;top:11%">1</span><span class="pin" style="left:72%;top:11%">2</span><span class="pin" style="left:30%;top:66%">3</span><span class="pin" style="left:72%;top:66%">4</span><span class="pin" style="left:69.5%;top:81.5%">5</span></div>
+<ol class="legend">
+<li><b>탭.</b> 각 탭은 하나의 작업입니다. 이 이름은 해당 폴더가 속한 폴더의 이름을 따서 명명되었습니다.</li>
+<li><b>버튼.</b> 파일 찾기, 배경의 표시, 새로운 분할 및 유리 컨트롤.</li>
+<li><b>키가 있는 창.</b> 커서가 채워져 있습니다. 입력한 내용이 여기에 표시됩니다.</li>
+<li><b>또 다른 창.</b> 동일한 탭에 있는 두 번째 셸입니다. 커서는 윤곽선입니다.</li>
+<li><b>상태 표시줄.</b> Git 분기, 창 수, Claude Code가 보고하는 내용, 오른쪽에는 창 크기가 표시됩니다.</li>
+</ol>
+<figcaption>두 개의 창으로 구성된 탭 1개. 동일한 색상, 글꼴 및 둥근 모양이 전체 창에 표시됩니다. NyX가 창 자체를 모두 그리기 때문입니다.</figcaption></figure>
+
+<p><span class="term">창</span>은 터미널, 파일 또는 웹페이지 등 탭의 한 영역입니다. 탭에는 하나의 창 또는 여러 창이 포함될 수 있습니다. <a class="xref" href="#ch03">3장</a>에서는 탭과 창이 함께 작동하는 방식을 설명합니다.</p>
+<p>제목 표시줄에 이보다 더 많은 내용이 표시될 수 있습니다. 넓은 창에는 <span class="ui">Web</span>, <span class="ui">Git</span>, <span class="ui">History</span> 및 <span class="ui">Files</span>와 같이 단어가 있는 칩이 버튼 옆에 서 있으며, 각 칩에는 이를 여는 키가 있습니다. 좁은 창에는 탭을 위한 공간이 마련되어 있습니다. 맨 오른쪽에 세 줄이 있는 버튼은 메뉴입니다. NyX의 명령을 그룹으로 나열하고 클릭하면 하나가 실행됩니다. 이번 투어에서 단 한 가지만 기억난다면 바로 그 버튼을 꼽아주세요.</p>
+
+<h2>빠른 이유</h2>
+<p>터미널에서 보내는 대부분의 시간은 터미널을 기다리며 보내는데, 너무 작아서 하나씩 알아차릴 수 없습니다. NyX는 이를 제거하기 위해 만들어졌습니다. 이를 열면 창이 존재하기 전에 셸을 시작하고 표시하기 전에 첫 번째 그림을 그립니다. 창이 보일 때쯤이면 메시지가 표시된 것입니다.</p>
+<p>아래 수치는 Mac용 다른 터미널인 Ghostty 1.3.1 옆에 동일한 크기의 Windows에서 macOS 26이 설치된 Apple M4 Pro에서 측정되었습니다. 비교해 보세요. Mac에서는 다른 값을 제공합니다.</p>
+
+<table>
+<thead><tr><th>측정됨</th><th>NyX</th><th>유령</th></tr></thead>
+<tbody>
+<tr><td>첫 번째 프롬프트로 실행</td><td>19ms</td><td>204ms</td></tr>
+<tr><td>일반 텍스트 50MB 인쇄</td><td>0.21초</td><td>0.47초</td></tr>
+<tr><td>30MB의 텍스트를 풀 컬러로 인쇄</td><td>0.15초</td><td>0.44초</td></tr>
+<tr><td>새 창의 메모리</td><td>100MB</td><td>122MB</td></tr>
+</tbody></table>
+
+<p>두 번째 종류의 절약은 NyX가 아무것도 하지 않을 때 하는 것입니다. 1초마다 변경 사항을 찾지 않으며 백그라운드에서 커서를 깜박이지도 않으므로 하루 종일 열어둔 창은 그대로 유지되기 위해 배터리를 사용하지 않습니다.</p>
+
+<blockquote><p>폴링, 깜박임, 백그라운드 작업이 없습니다. 유휴 NyX는 CPU를 0% 사용합니다.</p><footer>NyX 문서, <cite>README</cite></footer></blockquote>
+
+<h2>누구를 위한 것이며 무엇을 위한 것이 아닌지</h2>
+<p>NyX는 Mac의 터미널에서 하루를 보내고 주변 항목, 파일, 차이점 및 작성 중인 페이지를 설정하지 않고도 가까이에 두기를 원하는 경우에 적합합니다. 추가할 사항은 없습니다. <a class="xref" href="#ch02">2장</a>에 나열된 다른 프로그램이나 사용자 고유의 키를 사용하는 몇 가지 기능을 제외하고 이 가이드에서 설명하는 내용은 설치 후에 제공됩니다.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">NyX 소개</p><p>vim, tmux, htop 및 기타 기능이 작동하는 전체 터미널.</p><p>자체 파인더, 편집기, Git 패널 및 브라우저가 포함된 하나의 앱.</p><p>절대 필요하지 않은 짧은 설정 파일 하나.</p></div>
+<div class="card grey"><p class="card-title">NyX가 아닌 것</p><p>Linux나 Windows용이 아닙니다.</p><p>플러그인도 없고 스크립팅 언어도 없습니다.</p><p>편집기는 일반 편집기이지 대규모 개발 환경을 대체하는 것이 아닙니다.</p></div>
+</div>
+
+<p>오른쪽에 있는 것 중 하나가 필요한 경우 오늘은 다른 터미널을 선택하는 것이 더 좋습니다. 그렇지 않은 경우 다음 장에서는 NyX를 설치하고 처음 5분 동안 안내합니다.</p>
+
+<p class="sources"><b>소스</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/performance.md"><code>docs/performance.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a></p>
+</section>

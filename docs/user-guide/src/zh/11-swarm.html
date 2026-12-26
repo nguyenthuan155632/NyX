@@ -1,0 +1,71 @@
+<section class="chapter">
+<h1>浏览器群</h1>
+<p class="lede">一个代理可以同时测试多个网页，每个网页由一个具有自己页面的助手进行测试。本章解释了 NyX 如何将他们分开，让他们轮流，并向您展示每个人在做什么。</p>
+
+<div class="glance"><p class="glance-title">本章内容</p>
+<ul><li>跑步、会话和助手</li><li>为什么两个页面可以两个人登录</li><li>当太多人时谁先走</li><li>观看、介入和停止</li><li>跑步会保留什么、节省什么以及花费什么</li></ul></div>
+
+<h2>每个测试一页</h2>
+<p>在<a class="xref" href="#ch10">第10章</a>中，代理驱动一页。对于一项任务来说这已经足够了。当你要求它测试登录、搜索和支付时，它必须一个接一个地执行这些操作。通过集群，它们可以并排完成。</p>
+<p>工作是这样划分的。你的代理人制定计划。它启动一个<span class="term">运行</span>，它有自己的名称和一个选项卡，并为每个测试创建一个<span class="term">会话</span>。会话是一页的一项任务。然后，代理启动 <span class="term">helpers</span>（它们是自己的较小代理），并为每个代理提供一个会话。没有帮助者可以点击另一个帮助者的页面，因为每个帮助者都只有自己会话的秘密名称。</p>
+<p>NyX 不启动任何助手，也不制定任何计划。它为每个会话提供自己的页面，一次阻止太多内容，并保留助手报告的内容。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>计划</b>代理说明要测试什么，以及最终必须是真实的。</li>
+<li><span class="step">2</span><b>会话</b>每个测试都有一个会话，每个会话都有一个助手。</li>
+<li><span class="step">3</span><b>测试</b>助手驱动他们的页面，有些是同时驱动，有些是依次驱动。</li>
+<li><span class="step">4</span><b>结果</b>NyX 保留了预期内容和发现内容。</li>
+</ol></div>
+<figcaption>跑步的方式。计划和帮手属于代理人。页数、回合和结果属于 NyX。</figcaption></figure>
+
+<p>您无需输入任何内容。用你自己的话要求你的代理人并行测试几件事。它从<a class="xref" href="#ch10">第 10 章</a>中指定的技能中学习如何操作。页面在运行的选项卡中打开，位于您所在的选项卡后面，并且您的密钥保留在原来的位置。</p>
+
+<h2>不混合的登录名</h2>
+<p>普通浏览器的两个选项卡共享它们的 cookie，因此两者都以同一个人身份登录。会话不共享任何内容。每个都开始在任何地方登录，没有您的登录，并且它登录到其他页面也看不到。所有这些都保存在内存中，而不是磁盘上，并且在会话关闭时消失。如果计划需要，一次运行的会话可以共享一次登录。</p>
+
+<figure class="shot"><img src="screenshots/swarm-inspect.png" alt=""><figcaption>一次运行的两个会话，并排在运行选项卡中。看每一页的右上角：同一家商店，左边是Ada登录，右边是Grace。</figcaption></figure>
+
+<p>NyX 所区分的是浏览器中的内容。一个网站在其服务器上拥有的内容对于所有网站来说都是相同的。以同一用户登录的两个会话有一个购物车，删除订单的测试会同时删除两个会话。因此，给每个测试一个自己的帐户，它会改变一些东西。</p>
+
+<h2>轮流</h2>
+<p>一次运行同时有四个页面在工作，除非代理要求另一个号码，最多八个。八也是 NyX 所有运行的极限。其他场次都在排队等候。当某个页面空闲时，第一个请求的页面将转到下一个页面。测试也可以等待另一个测试：一旦“登录”通过，“付款”就开始。如果“登录”失败，则不会尝试“付款”并被标记为已阻止。</p>
+<p>任务的任何结束都会立即腾出空间。每个任务也是有时间限制的，不出意外的话就是十分钟，所以一个被卡住的助手不可能永远保住位置。</p>
+<p>在您的选项卡后面，页面的工作方式就像您看到它们一样。在 WebKit 中，<a class="xref" href="#ch10">第 10 章</a> 的问题仍然存在：任何页面中的表单或密码都在等待您的答案，而其他页面同时继续。除非要求使用 Chrome，否则会话都在 WebKit 中。在 Chrome 中，不会询问任何内容。</p>
+
+<h2>观察并介入</h2>
+<p>当运行打开时，标题栏有一个 <span class="ui">Swarm</span> 芯片。它按颜色对助手进行计数：<span class="dot amber"></span>橙色等待你，<span class="dot mint"></span>薄荷正在运行，<span class="dot"></span>灰色等待轮到，<span class="dot red"></span>红色失败。单击它可打开列表。没有其他东西可以打开它。</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/swarm.png" alt="">
+<span class="pin" style="left:85.2%;top:9.5%">1</span><span class="pin" style="left:42%;top:9.5%">2</span><span class="pin" style="left:69%;top:22.2%">3</span><span class="pin" style="left:69%;top:26.8%">4</span><span class="pin" style="left:87.5%;top:43.2%">5</span></div>
+<ol class="legend"><li><b>Swarm 芯片。</b> 两个正在运行，两个正在等待。在一个狭窄的标题栏中，它显示了一个小机器人代替了它的名字。</li><li><b>跑步的选项卡。</b>它说明了谁开车，或者谁需要你。</li><li><b>选择的行。</b>助手最后报告的内容，它的引擎，它的检查和它的时间。</li><li><b>排队的任务。</b>它还没有页面，该行说明了原因。</li><li><b>The按钮。</b>它们作用于所选行或其运行。</li></ol>
+<figcaption>终端上的浏览器工作人员列表。一次运行四次测试，一次两次。</figcaption></figure>
+
+<p><span class="ui">Inspect</span> 显示所选行的页面。它是实时的，当您观看时，它的助手会继续工作。 <span class="ui">Take over</span> 为您提供该页面，而不是其他页面。它的助手被告知等待，<span class="ui">Hand back</span> 让它继续。 <span class="ui">Pause queue</span> 让正在工作的页面完成并且不启动新页面，这在您重新启动服务器时很有用。</p>
+<p><span class="ui">Cancel task</span> 结束一项测试。 <span class="ui">Stop run</span> 结束了所有这些：运行的每个页面都关闭，其登录也随之关闭。当任务仍在继续时，它会首先询问您。您接管的页面会保留下来，并且属于您。</p>
+
+<aside class="important"><p class="callout-title">无法撤消的操作</p><p>您和代理都无法收回已到达页面的点击或订单。如果测试在中间被中断，其结果会说明它是什么以及是否已发送。</p></aside>
+
+<blockquote class="principle"><p>NyX 绝不会自行再次发送命令。</p><footer>NyX 文档，<cite>Browser Swarm</cite></footer></blockquote>
+
+<h2>跑步还剩下什么</h2>
+<p>助手不会单独决定其测试是否顺利。在开始时，每个测试都会给出最终必须正确的内容。帮助者报告每个预期的结果和发现的结果。只有当其中每一个都被报告并成立时，测试才通过。如果缺少一项，则测试不完整，并且永远不会算作通过。通过测试的页面立即关闭。失败的页面会保留给您查看，直到运行结束。</p>
+<p>当页面消失时，仍然可以通过同一终端读取结果，直到 NyX 退出。代理还可以将它们保存到文件中。作为密码或令牌提供给测试的值隐藏在其中。助手拍摄的照片位于只有您可以阅读的文件夹中，并在一周后被删除。</p>
+<p>失败不一定就此结束。您的代理可以将结果交给 Git 面板，其中每个失败的检查都会成为一个<span class="term">发现</span>：预期内容、发现内容、步骤以及随后可能来自的代码行。修复后，在新版本上再次运行相同的测试。只有通过了，调查结果才被视为已验证。 <a class="xref" href="#ch08">第 8 章</a>解释了研究结果及其结果。</p>
+
+<h2>它节省了什么，以及它的成本</h2>
+<p>NyX 是在同一台 Mac 上通过 16 个商店小测试进行测量的，在 Apple M4 Pro 上通过脚本运行且没有任何模型。商店在每个答复之前等待了 300 毫秒。</p>
+
+<table><thead><tr><th>一次页面</th><th>WebKit，时间</th><th>WebKit，内存</th><th>Chrome，时间</th><th>Chrome，内存</th></tr></thead><tbody>
+<tr><td>1</td><td>41.6 秒</td><td>482 MB</td><td>41.3 秒</td><td>1313 MB</td></tr>
+<tr><td>4</td><td>11.3 秒</td><td>633 MB</td><td>12.3 秒</td><td>1812 MB</td></tr>
+<tr><td>8</td><td>7.7 秒</td><td>819 MB</td><td>8.9 秒</td><td>2405 MB</td></tr>
+</tbody></table>
+
+<p>每次运行都发现相同的结果，但许多次同时进行。在 WebKit 中，测试设置了限制：最长的测试需要 7.7 秒中的 4.5 秒。 Chrome 受到自身的限制，因为一个进程拥有其所有页面的窗口、按键和鼠标。这就是为什么默认情况下 WebKit 中存在会话，并且通常是一次四个会话。</p>
+<p>真正的帮助者大多数时候都属于阅读和决定的模型。其中 8 项测试，克劳德·科德 (Claude Code) 在一名助手的帮助下一次耗时 319 秒，在四名助手的帮助下一次耗时 97 秒。文档给出了每一次的运行结果，并表示增益的一部分是机会：如果助手两次都同样快，那么速度大约会是两倍。这两种情况下的模型都是付费的，NyX 没有添加任何内容。</p>
+
+<aside class="tip"><p class="callout-title">提示</p><p>如果您测试的服务器速度很慢，或者一次只能处理一个请求，请告诉您的代理一次运行一到两个测试。</p></aside>
+
+<p class="sources"><b>来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm-benchmark.md"><code>docs/browser-swarm-benchmark.md</code></a></p>
+</section>

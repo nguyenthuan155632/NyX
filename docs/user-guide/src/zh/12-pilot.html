@@ -1,0 +1,84 @@
+<section class="chapter">
+<h1>试点</h1>
+<p class="lede">指向屏幕上的某些内容，说出您想了解的内容或对此所做的操作，并将两者提供给您的编码代理。本章解释了当您指向时会采取什么、在它消失之前您会看到什么以及代理如何返回。</p>
+
+<div class="glance"><p class="glance-title">本章内容</p>
+<ul><li>指向一件事或两件事</li><li>在发送之前阅读共享的所有内容</li><li>哪个代理收到它，以及为什么您自己发送它</li><li>代理如何在屏幕上通过标记进行回答</li></ul></div>
+
+<h2>想法</h2>
+<p>当你和另一个人一起工作时，你指着：“这里这条线，为什么会失败？”终端中的编码代理无法看到您的手指。你必须复制文本，说出它的来源，并用文字描述其余部分。 Pilot 会为您完成这部分工作。</p>
+<p>按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>，或单击标题栏中的 <span class="ui">Pilot</span>。条形图取代了状态栏。从现在开始，单击窗格不会按下、打开或选择其中的任何内容。它选择指针下方的内容，而不选择其他内容。您可以指向网页上的按钮并确定它没有被按下。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>您点击</b>单击即可选择一个事物并为其提供一个字母。</li>
+<li><span class="step">2</span><b>您提出请求</b>在条中输入您的请求，或说出您的请求。</li>
+<li><span class="step">3</span><b>您检查</b>NyX 显示了要显示的整个文本。</li>
+<li><span class="step">4</span><b>您发送</b>它出现在代理的提示中。你按回车键。</li>
+</ol></div>
+<figcaption>请求的路径。在第三步之前没有任何东西离开 Pilot，并且代理在第四步之前不会开始。</figcaption></figure>
+
+<h2>指向A和B</h2>
+<p>您点击的第一个内容称为<b>A</b>，第二个内容称为<b>B</b>。每个都在其所在位置有一个轮廓，并且条带上有一个带有其字母的芯片。这些字母是为你的句子准备的。你可以写“让 A 看起来像 B”，代理就能准确地知道哪个是哪个。通常一个目标就足够了，您也可以发送没有任何目标的文字。</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/pilot.png" alt="">
+<span class="pin" style="left:38.6%;top:18.4%">1</span><span class="pin" style="left:29.6%;top:27.6%">2</span><span class="pin" style="left:24.5%;top:84%">3</span><span class="pin" style="left:55.7%;top:84%">4</span><span class="pin" style="left:79.3%;top:84%">5</span><span class="pin" style="left:88.5%;top:84%">6</span></div>
+<ol class="legend"><li><b>目标 A。</b> 终端的七行。</li><li><b>目标 B。</b> 其中一行，单独存在。</li><li><b>Chips。</b> 每个目标的名称。单击其中一个即可阅读或更改其文本。</li><li><b>您的请求。</b>它命名了两个字母。</li><li><b>代理。</b>请求将发送到何处。</li><li><b>插入。</b>在发送之前显示所有内容。</li></ol>
+<figcaption>终端中有两个目标的飞行员。底部的条带是整个 Pilot：你选择了什么，你问什么，以及谁被问到。</figcaption></figure>
+
+<p>你可以指出四种事物，然后将它们混合起来。 A 可能是终端中的错误，B 可能是您怀疑的代码行。</p>
+<div class="cards">
+<div class="card mint"><p class="card-title">终端</p><p>您单击的行或您选择的文本。</p></div>
+<div class="card violet"><p class="card-title">编辑器</p><p>NyX 编辑器中的行或选择，即使未保存。</p></div>
+<div class="card amber"><p class="card-title">差异</p><p>Git 面板中更改的行及其周围的行。</p></div>
+<div class="card grey"><p class="card-title">网页</p><p>按钮、字段、段落：指针下方的元素。</p></div>
+</div>
+<p>您选择的内容会按当时的样子被记住。当窗格滚动时，其轮廓随之移动。如果该东西本身消失，因为该行被编辑或页面被再次加载，芯片会显示<span class="ui">gone</span>。您仍然可以共享其文本，但 NyX 绝不会在其位置上放置其他内容。</p>
+<p>第三种内容可以加入草稿。当您在评论中请求维修时（请参阅<a class="xref" href="#ch08">第 8 章</a>），该请求将显示为名为 <span class="ui">Fix</span> 的芯片，位于 A 和 B 之前。</p>
+<p>您可以说出您的请求，而无需键入。虽然飞行员的领域有钥匙，但你的话只会进入选秀，而不会出现在其他地方； <a class="xref" href="#ch13">第 13 章</a>解释了语音。</p>
+
+<h2>共享内容</h2>
+<p>当您按 Return 键或单击 <span class="ui">Insert…</span> 时，NyX 不会发送任何内容。它会在窗格上向您显示整个文本。代理准确地得到了这个文本，除此之外什么也没有。对于失败的测试的一行，它看起来像这样：</p>
+<pre>Why does this test fail?
+
+<span class="o">Target A · terminal · one_day_later: expected … got 32 Jan</span>
+&gt; one_day_later: expected 1 Feb, got 32 Jan
+<span class="c">To highlight A while explaining, run nyx pilot point p_4k9v0c2m7x1qhd3t "short label"</span></pre>
+<p>首先是您的请求。然后是每个目标：它的字母、地点的类型、它的名称和它的文本。最后一行告诉代理如何向后指，这将在下面解释。当两个目标都是网页的一部分时，它们的大小、颜色和间距都会被添加，以便代理可以区分它们有何不同。</p>
+<p>如果文本中有不应该出现的内容，请返回草稿并单击碎片。您可以剪切或更改共享的内容，进行任何更改后，您将再次看到整个文本。</p>
+<p>有些事情从一开始就被遗漏了。您在网页字段中输入的内容不会共享，也不会共享密码，也不会共享任何私人页面，除非您指向它。文本在那个地方是这样说的，例如<code>[not shared: a password field]</code>。页面向您隐藏的文本也会被省略，因此页面无法隐藏您没有看到的代理文字。长文本被剪切，并且剪切被标记。</p>
+<aside class="important"><p class="callout-title">重要</p><p>NyX 无法识别每个秘密。日志中打印的密钥只是文本。插入之前请阅读显示的内容。</p></aside>
+
+<h2>它去哪里</h2>
+<p>NyX 在所有窗口的窗格中查找 Claude Code 和 Codex。如果其中一台正在运行，那么您的请求就是针对该一台的。如果您指向代理自己的输出，则会选择该代理。如果有多个且无法区分它们，NyX 会询问您。该条始终显示名称，单击它即可选择另一个名称。</p>
+<p>插入文本，它就会出现在代理的提示中，就像您已粘贴它一样。它在那里等待。</p>
+<blockquote class="principle"><p>NyX 永远不会在此处按下 Return 键：您可以在代理自己的提示中发送它，您仍然可以在其中更改它。</p><footer>NyX 文档，<cite>Pilot</cite></footer></blockquote>
+<p>就在插入之前，NyX 再次查看该窗格。如果代理已经结束，或者编辑现在在那里，则不会写任何内容，您会被告知原因，并且您的草稿将被保留。这很重要，因为用于代理的文本可以被 shell 读取为命令。</p>
+<p>对于任何其他程序，请使用 <span class="ui">Copy</span> 并将文本粘贴到您喜欢的位置。这也是 tmux 内部或另一台机器上的代理的方式，NyX 无法找到该代理。</p>
+
+<h2>代理如何返回</h2>
+<p>当您了解解释的内容时，会更容易理解它。您共享的每个目标都有一个<span class="term">参考</span>，即以 <code>p_</code> 开头的代码。有了它，特工可以在该目标上做一个标记：用自己的颜色画出一个轮廓，并写上它的名字和几个单词。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">tests</span><span class="mock-grow"></span><span class="mock-chip on">Pilot</span></div>
+<div class="mock-body"><div class="mock-pane"><span class="lbl">您的终端</span><span class="dim">运行 2 个测试<br>测试 one_day_later ... 失败</span><br><br><span class="mock-chip on">one_day_later: expected 1 Feb, got 32 Jan</span><br><span class="dot amber"></span>克劳德：“一月有 31 天”<br><br><span class="dim">1 过去了； 1 失败</span></div>
+<div class="mock-pane"><span class="lbl">Claude 代码</span><span class="prompt">❯</span> Why does this test fail?<br><br><span class="dim">该测试在 1 月 31 日的基础上增加了一天，而代码只计算了这一天。我已经标记了这条线。</span></div></div>
+</div><figcaption>答案的示意图。代理在自己的窗格中进行解释，并在您的窗格中标记您询问的行。</figcaption></figure>
+
+<p>引用是一种狭义的权限。代理可以在该目标上放置一小行文本，更改它，然后将其删除。它无法用它读取任何内容、单击、键入、滚动或打开文件。这些标记只是绘制出来的，因此您自己的点击会穿过它们。没有其他程序可以使用该引用：NyX 检查哪个进程请求。</p>
+<p>当您关闭 Pilot、开始另一个请求、代理结束或目标消失时，引用就会结束。无论如何，他们会在 30 分钟后结束。代理人是否回指由代理人决定； NyX 只告诉它如何做。</p>
+
+<div class="example"><p class="example-title">尝试一下</p>
+<ol class="steps">
+<li>在一个窗格中启动 <code>claude</code> 或 <code>codex</code>。在第二个窗格中，运行任何打印错误的命令。</li>
+<li>按 <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd> 并单击出现错误的行。现在是A。</li>
+<li>输入“为什么会失败？”并按回车键。阅读所显示的内容。</li>
+<li>再次按回车键。该文本位于代理的提示中。</li>
+<li>单击代理的窗格并按 Return 键。现在已发送。</li>
+</ol></div>
+
+<h2>什么是私密的</h2>
+<aside class="privacy"><p class="callout-title">隐私</p><p>指向不会发送任何内容。草稿、目标和标记仅存在于内存中：它们不会与您的会话一起保存，也不会写入日志，并且当您关闭 Pilot 时它们就会消失。没有拍照。一旦您发送了请求，该请求就属于代理，代理将其发送到发送所有提示的位置。</p></aside>
+
+<p class="sources"><b>来源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>、<a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

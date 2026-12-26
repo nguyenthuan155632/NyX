@@ -1,0 +1,78 @@
+<section class="chapter">
+<h1>음성 입력</h1>
+<p class="lede">키를 누른 채 원하는 것을 말하고 놓으면 프롬프트에 단어가 입력됩니다. 이 장에서는 NyX가 전송하는 방식, 왜 전송하지 않는지, 음성 서비스가 듣고 비용을 지불하는 방법에 대해 설명합니다.</p>
+
+<div class="glance"><p class="glance-title">이 장의 내용</p>
+<ul><li>음성과 프롬프트 사이에서 일어나는 일</li><li>키를 누르거나 손을 자유롭게 유지</li><li>단어가 가는 곳과 가지 않는 곳</li><li>입력하는 대신 작동하는 몇 가지 단어</li><li>언어, 필요한 키, Mac에서 나가는 것</li></ul></div>
+
+<h2>목소리부터 메시지까지</h2>
+<p>음성 입력은 다른 방법으로 입력할 줄을 채우는 또 다른 방법입니다. 이는 쉘 프롬프트와 Claude Code 및 Codex와 같이 요청이 긴 문장인 터미널에서 실행되는 프로그램에서 작동합니다. 단어는 붙여넣기처럼 터미널에 도착하므로 프로그램은 음성에 대해 아무것도 알 필요가 없습니다.</p>
+<p>NyX는 음성을 텍스트 자체로 바꾸지 않습니다. 음성이 켜져 있는 동안 마이크 소리는 인터넷 서비스인 ElevenLabs로 전달되고 문자가 다시 수신됩니다. NyX가 해당 텍스트를 입력합니다. 서비스는 문장을 더 많이 말할수록 문장을 더 잘 이해하기 때문에 단어에 대한 마음이 바뀔 수 있습니다. 그런 다음 NyX는 해당 단어를 삭제하고 더 나은 단어를 입력합니다. 이는 열쇠를 놓을 때까지 계속됩니다.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>말합니다</b>음성이 켜져 있는 동안에만 마이크가 열립니다.</li>
+<li><span class="step">2</span><b>소리가 텍스트가 됩니다</b>ElevenLabs는 소리를 듣고 단어를 다시 보냅니다.</li>
+<li><span class="step">3</span><b>NyX 유형</b>단어가 프롬프트에 표시되며 계속 변경될 수 있습니다.</li>
+<li><span class="step">4</span><b>보내기</b>행을 읽은 다음 "보내기"라고 말하거나 Return 키를 누르세요.</li>
+</ol></div>
+<figcaption>말하는 문장의 방식. 마지막 단계는 언제나 당신의 몫입니다.</figcaption></figure>
+
+<p>창 아래에 있는 상태 표시줄을 통해 음성이 수행 중인 작업을 알 수 있습니다. <span class="ui">Voice…</span>는 시작 중이거나 마지막 단어가 아직 진행 중이라는 의미입니다. <span class="ui">● Listening</span>는 당신의 말을 듣는다는 뜻입니다. 음성이 저절로 멈추면 키가 없거나 연결이 안 되는 등의 이유가 6초 동안 그 자리에 머물러 있습니다.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Claude Code</span><span class="dim">무엇을 하시겠습니까?</span><br><br><span class="prompt">❯</span> add a test for the empty cart and run it</div>
+<div class="mock-pane"><span class="lbl">셸</span><span class="prompt">❯</span><br><span class="dim">이 창에는 키가 없으므로 아무것도 얻지 못합니다.</span></div></div>
+<div class="mock-status"><span>main</span><span class="prompt">● Listening</span><span class="mock-grow"></span><span>음성 EN</span></div>
+</div><figcaption>말하는 동안 창 그림. 키가 있는 창에 단어가 나타납니다. 상태 표시줄에는 NyX가 듣고 있고 오른쪽 끝에 기대하는 언어가 표시되어 있습니다.</figcaption></figure>
+
+<h2>대화하는 두 가지 방법</h2>
+<div class="cards">
+<div class="card mint"><p class="card-title">길게 눌러 말하기</p><p><kbd>Fn</kbd>(🌐 키)를 혼자 잡고 말하고 손을 떼세요. 손을 놓으면 작품이 끝납니다.</p><p>명령이나 요청의 경우.</p></div>
+<div class="card violet"><p class="card-title">핸즈프리</p><p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>는 음성을 켜고 나중에 끕니다. 연설을 잠시 멈추면 각 부분이 끝납니다.</p><p>더 길게 이야기하려면.</p></div>
+</div>
+<p><kbd>Fn</kbd>가 1/4초 동안 혼자 다운되면 음성이 시작됩니다. 첫 번째 단어 전에 <span class="ui">● Listening</span>를 기다리십시오. 화살표 등 <kbd>Fn</kbd>와 함께 다른 키를 누르면 항상 하던 대로 작동하며 음성으로는 아무것도 입력되지 않습니다.</p>
+<p>손을 뗀 후 마지막 말이 나올 때까지 잠시 시간이 걸립니다. 당신은 그들을 기다릴 필요가 없습니다. 키를 다시 누르고 있으면 음성이 즉시 들립니다. 말씀하신 순서대로 내용이 입력되었습니다.</p>
+<aside class="tip"><p class="callout-title">팁</p><p>macOS에는 입력 소스 변경과 같은 🌐 키에 대한 자체 작업이 있으며 NyX는 이를 억제할 수 없습니다. 시스템 설정을 열고 키보드를 선택한 다음 "🌐 키 누르기"를 "아무 작업도 하지 않음"으로 설정합니다. 이 키가 없는 키보드에서는 핸즈프리 음성을 사용하세요.</p></aside>
+
+<h2>말은 어디로 가는가</h2>
+<p>당신의 말은 당신이 음성을 켠 곳이 아닌 열쇠가 있는 곳으로 전달됩니다. 말하는 동안 다른 창을 클릭하면 다음 단어가 거기에 입력됩니다.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">터미널</p><p>프롬프트에 입력하거나 거기에서 실행되는 프로그램에 각 조각 뒤에 공백을 넣어 입력합니다.</p></div>
+<div class="card violet"><p class="card-title">NyX의 필드</p><p>텍스트에 추가됨: 파일 찾기, 검색, 탭 이름. Pilot의 초안에도 단어가 사용됩니다(<a class="xref" href="#ch12">12장</a>).</p></div>
+<div class="card grey"><p class="card-title">아무데도</p><p>웹페이지, 미리보기 또는 목록에는 음성이 포함되지 않으며 다른 앱도 마찬가지입니다. 삭제되었으며 상태 표시줄에 그렇게 표시됩니다.</p></div>
+</div>
+
+<h2>행동하는 단어</h2>
+<p>입력하는 대신 몇 개의 단어로 작업을 수행할 수 있습니다. NyX는 키를 한 번 누르거나 전후에 잠시 멈춘 상태에서 단독으로 말할 때만 해당 명령을 명령으로 받아들입니다. 긴 문장 안에는 다른 단어들과 마찬가지로 'Send the Report to Ada'라고 입력한 대로 입력됩니다.</p>
+
+<table><thead><tr><th>혼자서 말함</th><th>무슨 일이 일어나는지</th></tr></thead><tbody>
+<tr><td>베트남어로 "send" 또는 "gửi"</td><td>Return을 누르면 해당 줄이 쉘이나 에이전트로 이동합니다</td></tr>
+<tr><td>“clear” 또는 “xoá”</td><td>줄이 지워지고 다시 시작할 수 있습니다</td></tr>
+<tr><td>'듣지 마세요' 또는 'tắt mic'</td><td>음성이 꺼졌습니다</td></tr>
+</tbody></table>
+
+<p>셸의 명령으로 파일을 삭제할 수 있으며, 에이전트에 대한 요청으로 한 시간의 작업이 시작될 수 있습니다. 당신의 말을 듣는 서비스는 단어를 잘못 들을 수도 있습니다. 따라서 문장이 끝났기 때문에 문장이 전송되지 않습니다.</p>
+
+<blockquote class="principle"><p>음성은 절대로 Return 키를 누르지 않습니다. 입력한 내용을 읽은 다음 "보내기"라고 말하거나 ↩를 누르세요.</p><footer>NyX 문서, <cite>Voice typing</cite></footer></blockquote>
+
+<p>'보내기'와 '지우기'는 귀하가 말한 창에 속합니다. 단어가 도착할 때 다른 창에 키가 있거나 5초 이상 걸린 경우 NyX는 명령을 삭제하고 상태 표시줄에 이를 알려줍니다.</p>
+
+<div class="example"><p class="example-title">해 보세요</p>
+<ol class="steps"><li>키가 있도록 터미널 창을 클릭하세요.</li><li><kbd>Fn</kbd>를 누른 채 <span class="ui">● Listening</span>를 기다립니다. 처음으로 macOS에서 마이크를 요청하면 보류가 종료됩니다. 허용한 다음 <kbd>Fn</kbd>를 다시 길게 누르세요.</li><li>"git status"와 같은 몇 단어를 말한 후 손을 뗍니다.</li><li>줄을 읽으세요. 틀리면 <kbd>Fn</kbd>를 누르고 "삭제"라고 말하세요.</li><li>맞다면 <kbd>Fn</kbd>를 누르고 "보내기"라고 말하세요.</li></ol></div>
+
+<h2>귀하가 사용하는 언어</h2>
+<p><span class="ui">Voice EN</span>와 같이 상태 표시줄 오른쪽 끝에 있는 버튼은 음성이 기대하는 언어를 보여줍니다. 다른 것을 선택하려면 클릭하세요. <span class="ui">Auto</span>를 사용하면 이 서비스는 사용자가 말하는 내용에서 언어를 찾아냅니다. 그렇지 않으면 Tiếng Viđet, English, 日本語, 中文, English, Français, Deutsch, Español, Português 또는 Русский 열 가지 중 하나를 지정합니다. 이름을 지정하는 것은 지나갈 것이 거의 없는 짧은 문구에 도움이 됩니다. NyX는 귀하의 선택을 기억합니다.</p>
+
+<h2>키, 비용 및 개인 정보 보호</h2>
+<p>ElevenLabs를 자신의 계정으로 사용하려면 NyX에 해당 키가 필요합니다. 키에는 Speech to Text라는 권한이 있어야 합니다. 셸의 시작 파일에 넣으세요:</p>
+<pre>export ELEVENLABS_API_KEY="..."</pre>
+<p>NyX는 음성을 처음 켤 때 쉘에 이 키를 요청하므로 잠시 시간이 걸릴 수 있습니다. NyX의 구성 파일이나 로그에는 기록되지 않습니다.</p>
+<p>ElevenLabs는 초 단위로 요금을 청구하며 침묵도 중요합니다. 잊혀진 마이크에는 계속해서 돈이 들게 됩니다. 이러한 이유로 NyX가 시작되면 음성은 항상 꺼지고, 말이 없으면 60초 후에 자동으로 꺼집니다. 또한 네트워크 연결이 필요합니다. 연결이 없으면 음성 입력이 불가능합니다.</p>
+
+<aside class="privacy"><p class="callout-title">Mac의 기능</p><p>음성이 켜져 있는 동안 마이크 소리는 ElevenLabs로 전달되며 다른 곳으로는 전달되지 않습니다. 꺼져 있는 동안 NyX는 듣지 않습니다. NyX는 귀하가 말한 내용을 기록하지 않습니다. 셸에 입력한 내용은 입력한 모든 항목과 마찬가지로 일단 실행하면 해당 셸의 기록에 남습니다.</p></aside>
+
+<p class="sources"><b>소스</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
+</section>

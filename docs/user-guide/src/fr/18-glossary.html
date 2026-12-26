@@ -1,0 +1,68 @@
+<section class="chapter">
+<h1>Glossaire</h1>
+<p class="lede">Les mots utilisés dans ce guide dans un sens qui leur est propre, par ordre alphabétique.</p>
+
+<p>Certains de ces mots sont courants, mais NyX signifie quelque chose d'exact par eux. Quelques-uns, tels que « session » et « invite », ont plus d'une signification, et l'entrée indique comment les distinguer. Lorsqu'un chapitre explique le sujet dans son intégralité, l'entrée se termine par son numéro.</p>
+
+<h2>A à F</h2>
+<dl class="glossary">
+<dt>Lot</dt><dd>Plusieurs étapes sur une page Web qu'un agent envoie en une seule commande. Ils courent les uns après les autres, et chacun est soumis aux mêmes règles qu'un pas envoyé seul.</dd>
+<dt>Chip</dt><dd>Un petit bouton étiqueté, tel que <span class="ui">Pilot</span> dans la barre de titre. Il ouvre une fonctionnalité et est allumé pendant que cette fonctionnalité s'affiche.</dd>
+<dt>Page Chrome</dt><dd>Une page Web que NyX affiche à l'aide de Google Chrome, Chromium ou Edge au lieu de WebKit. Les agents ne sont arrêtés par aucune question. <a class="xref" href="#ch09">Chapitre 9</a></dd>
+<dt>Agent de codage</dt><dd>Un programme tel que Claude Code ou Codex qui s'exécute dans un terminal, prend les requêtes en langage clair et travaille sur votre code. NyX n'en contient pas ; cela fonctionne avec celui que vous utilisez.</dd>
+<dt>Fichier de configuration</dt><dd>Le fichier texte <code>~/.config/nyx/config.toml</code>, qui contient les paramètres que vous avez modifiés. <a class="xref" href="#ch15">Chapitre 15</a></dd>
+<dt>Conduire</dt><dd>Être celui qui agit sur une page Web. Soit vous conduisez une page, soit un agent le fait, et le contour du volet indique lequel : menthe pour vous, violet pour l'agent, orange pendant qu'il vous attend.</dd>
+<dt>Finder</dt><dd>La liste qui s'ouvre sur les volets pour rechercher un fichier par quelques lettres de son nom, ou un texte à l'intérieur des fichiers. Il s'agit de celui de NyX et non du Finder de macOS. <a class="xref" href="#ch05">Chapitre 5</a></dd>
+<dt>Découverte</dt><dd>Une chose qu'un agent de codage a remarquée lors d'une révision de votre code, liée aux lignes dont il s'agit. Il indique à quel point la situation est grave et à quel point l'agent est sûr. <a class="xref" href="#ch08">Chapitre 8</a></dd>
+<dt>Flux</dt><dd>Les étapes d'une page Web qui ont fonctionné et ont été enregistrées sous un nom, afin qu'un agent puisse les refaire avec une seule commande.</dd>
+<dt>Focus</dt><dd>Le volet avec le focus est celui qui possède les touches : ce que vous tapez y va. Un clic dans un volet lui donne le focus.</dd>
+</dl>
+
+<h2>G à P</h2>
+<dl class="glossary">
+<dt>Jauge</dt><dd>Une courte barre dans la barre d'état qui affiche un pourcentage, par exemple la quantité d'une limite utilisée. Il devient orange à partir de 75 %.</dd>
+<dt>Panneau Git</dt><dd>Le panneau à droite de la fenêtre qui affiche le référentiel du volet dans lequel vous vous trouvez : fichiers modifiés, commits, branches, demandes d'extraction et révisions. <a class="xref" href="#ch07">Chapitre 7</a></dd>
+<dt>Verre</dt><dd>Le fond translucide de la fenêtre. Son remplissage indique à quel point il est solide, et son flou montre à quel point les choses derrière lui semblent douces.</dd>
+<dt>Rendre</dt><dd>Pour redonner une page Web à l'agent après l'avoir reprise. L'agent est informé des champs que vous avez modifiés.</dd>
+<dt>Mains libres</dt><dd>Saisie vocale qui reste activée sans qu'une touche soit enfoncée. Une courte pause termine chaque morceau de discours. <a class="xref" href="#ch13">Chapitre 13</a></dd>
+<dt>Volet</dt><dd>Une partie d'un onglet, contenant un terminal, un fichier ou une page Web. Un onglet comporte un volet jusqu'à ce que vous le divisiez. <a class="xref" href="#ch03">Chapitre 3</a></dd>
+<dt>Pilote</dt><dd>Fonctionnalité avec laquelle vous pointez sur quelque chose dans un volet, écrivez ou dites ce que vous voulez, et placez les deux dans l'invite d'un agent de codage. <a class="xref" href="#ch12">Chapitre 12</a></dd>
+<dt>Aperçu</dt><dd>Un fichier présenté tel qu'il est censé être vu : un fichier Markdown sous forme de page, un fichier CSV sous forme de tableau, une image sous forme d'image. <a class="xref" href="#ch06">Chapitre 6</a></dd>
+<dt>Onglet Privé</dt><dd>Une page Web dont NyX n'écrit rien. Il n'est pas dans l'historique et ses connexions ont disparu à la fermeture du dernier onglet privé.</dd>
+<dt>Invite</dt><dd>L'endroit où un shell ou un agent de codage attend que vous tapiez. Dans les chapitres sur les pages Web, il peut aussi s'agir d'une question que NyX vous pose, avec des boutons pour autoriser ou non quelque chose.</dd>
+<dt>Pull request</dt><dd>Une proposition sur GitHub pour fusionner les commits d'une branche dans une autre, avec un endroit pour en discuter et les examiner.</dd>
+</dl>
+
+<h2>R à S</h2>
+<dl class="glossary">
+<dt>Référence</dt><dd>Nom court pour un élément sur une page Web, tel que <code>e14</code> pour un bouton. Un agent l'utilise pour dire sur quoi il clique, et vous voyez le même nom. Pilot donne également à un agent des références, avec lesquelles il ne peut que pointer. <a class="xref" href="#ch10">Chapitre 10</a></dd>
+<dt>Réviseur</dt><dd>Un des agents qui ajoutent des résultats à une révision. Dans une pull request, c'est une personne qui a été invitée à examiner les modifications.</dd>
+<dt>Exécuter</dt><dd>Tous les tests du navigateur qu'un terminal a démarrés ensemble en essaim. Une exécution a un nom, un onglet et une limite de tâches à la fois.</dd>
+<dt>Défilement</dt><dd>Les lignes qui ont défilé depuis le haut d'un terminal et qui sont toujours conservées. NyX en conserve 10 000, sauf si vous définissez un autre nombre. <a class="xref" href="#ch04">Chapitre 4</a></dd>
+<dt>Segment</dt><dd>Un élément de la barre d'état qu'un programme remplit, tel que le modèle et le coût d'un agent de codage. <a class="xref" href="#ch14">Chapitre 14</a></dd>
+<dt>Session</dt><dd>Des onglets : un avec un terminal dedans. De l'application : les fenêtres, onglets et fractionnements que NyX enregistre. D'un essaim : une tâche avec sa propre page.</dd>
+<dt>Restauration de session</dt><dd>Ce que NyX fait à son démarrage : il rétablit les fenêtres, onglets, divisions et dossiers que vous aviez, avec un nouveau shell dans chaque terminal.</dd>
+<dt>Shell</dt><dd>Programme dans un terminal qui lit vos commandes et les exécute, tel que zsh.</dd>
+<dt>Bouclier</dt><dd>Le bouton dans la ligne d'adresse qui indique si les publicités et les trackers sont bloqués sur ce site et qui active ou désactive ce blocage.</dd>
+<dt>Barre latérale</dt><dd>L'arborescence des fichiers de votre projet à gauche de la fenêtre. <a class="xref" href="#ch05">Chapitre 5</a></dd>
+<dt>Compétence</dt><dd>Un dossier d'instructions écrites qui enseigne quelque chose à un agent de codage, par exemple comment utiliser les commandes de NyX.</dd>
+<dt>Diviser</dt><dd>Pour diviser un volet en deux, côte à côte ou l'un au-dessus de l'autre. Le mot est également utilisé pour le résultat.</dd>
+<dt>Commande parlée</dt><dd>L'un des rares mots qui agissent lorsque vous les prononcez seuls, comme « envoyer », qui appuie sur Retour. Dans une phrase plus longue, ils sont tapés comme les autres.</dd>
+<dt>Obsolète</dt><dd>Se dit d'une constatation lorsque le texte de ses lignes a changé depuis la révision. NyX ne marque alors aucune ligne plutôt que les mauvaises.</dd>
+<dt>Barre d'état</dt><dd>La barre située en bas de la fenêtre. Il vous indique le volet dans lequel vous vous trouvez : sa branche, son programme, comment s'est terminée la dernière commande. <a class="xref" href="#ch14">Chapitre 14</a></dd>
+<dt>Swarm</dt><dd>Plusieurs pages Web pilotées en même temps depuis un seul terminal, chacune par son propre assistant. <a class="xref" href="#ch11">Chapitre 11</a></dd>
+</dl>
+
+<h2>T à Z</h2>
+<dl class="glossary">
+<dt>Groupe d'onglets</dt><dd>L'un des trois ensembles dans lesquels la barre de titre garde vos onglets : sessions de terminal, fichiers et pages Web.</dd>
+<dt>Reprendre</dt><dd>Pour reprendre une page Web à l'agent qui la pilote. L'agent s'arrête immédiatement et la page vous appartient jusqu'à ce que vous la rendiez.</dd>
+<dt>Cible</dt><dd>Quelque chose que vous avez pointé avec Pilot. Le premier s'appelle A et le second B.</dd>
+<dt>En amont</dt><dd>La branche sur une télécommande à laquelle une de vos branches est comparée. Le panneau Git indique le nombre de commits que vous avez en avance et en retard.</dd>
+<dt>WebKit</dt><dd>La partie de macOS qui affiche les pages Web et le moteur de Safari. NyX l'utilise pour les pages Web, sauf si vous choisissez Chrome.</dd>
+<dt>Travailleur</dt><dd>Une session d'un essaim tel que vous le voyez dans la liste sous la puce <span class="ui">Swarm</span>, avec ce qu'il fait actuellement.</dd>
+<dt>Arborescence de travail</dt><dd>Les fichiers de votre référentiel tels qu'ils se trouvent actuellement sur le disque, avec les modifications que vous n'avez pas validées.</dd>
+</dl>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/review.md"><code>docs/review.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/pilot.md"><code>docs/pilot.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <code>skills/README.md</code></p>
+</section>

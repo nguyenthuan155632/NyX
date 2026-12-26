@@ -1,0 +1,79 @@
+<section class="chapter">
+<h1>Nhập liệu bằng giọng nói</h1>
+<p class="lede">Giữ một phím, nói những gì bạn muốn, buông ra: lời nói của bạn được gõ theo dấu nhắc. Chương này giải thích cách họ thực hiện, tại sao NyX không bao giờ gửi chúng cho bạn cũng như những gì dịch vụ phát ngôn nghe được và chi phí.</p>
+
+<div class="glance"><p class="glance-title">Trong chương này</p>
+<ul><li>Điều gì xảy ra giữa giọng nói của bạn và dấu nhắc</li><li>Giữ chìa khóa hoặc để tay bạn rảnh</li><li>Lời nói đi đến đâu và không ở đâu</li><li>Một số từ hoạt động thay vì được gõ</li><li>Ngôn ngữ, khóa bạn cần và những gì còn lại trên máy Mac của bạn</li></ul></div>
+
+<h2>Từ giọng nói đến dấu nhắc lệnh</h2>
+<p>Nhập bằng giọng nói là một cách khác để điền vào dòng mà bạn thường gõ. Nó hoạt động ở dấu nhắc shell và trong các chương trình chạy trong terminal, chẳng hạn như Claude Code và Codex, trong đó yêu cầu thường là một câu dài. Các từ đến terminal dưới dạng dán, vì vậy chương trình ở đó không cần biết gì về giọng nói.</p>
+<p>NyX không tự biến lời nói thành văn bản. Khi giọng nói được bật, âm thanh micrô của bạn sẽ truyền tới một dịch vụ trên internet, ElevenLabs và văn bản sẽ quay trở lại. NyX gõ văn bản đó cho bạn. Bởi vì dịch vụ hiểu một câu tốt hơn khi nó được nói nhiều hơn nên nó có thể thay đổi suy nghĩ về một từ. NyX sau đó xóa từ đó và gõ từ tốt hơn. Điều này tiếp tục cho đến khi bạn buông chìa khóa.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Bạn nói</b>Micrô chỉ mở khi giọng nói được bật.</li>
+<li><span class="step">2</span><b>Âm thanh trở thành văn bản</b>ElevenLabs nghe thấy âm thanh và gửi lại lời nói.</li>
+<li><span class="step">3</span><b>các loại NyX</b>Các từ xuất hiện tại dấu nhắc và vẫn có thể thay đổi.</li>
+<li><span class="step">4</span><b>Bạn gửi</b>Đọc dòng này rồi nói “gửi” hoặc nhấn Return.</li>
+</ol></div>
+<figcaption>Cách của một câu nói. Bước cuối cùng luôn là của bạn.</figcaption></figure>
+
+<p>Thanh trạng thái ở cuối cửa sổ cho bạn biết giọng nói đang làm gì. <span class="ui">Voice…</span> có nghĩa là nó đang bắt đầu hoặc những lời cuối cùng vẫn đang trên đường đến. <span class="ui">● Listening</span> có nghĩa là nó nghe thấy bạn. Khi giọng nói tự dừng, nguyên nhân sẽ tồn tại trong sáu giây, chẳng hạn như thiếu phím hoặc không có kết nối.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Mã Claude</span><span class="dim">Bạn muốn làm gì?</span><br><br><span class="prompt">❯</span> add a test for the empty cart and run it</div>
+<div class="mock-pane"><span class="lbl">Vỏ bọc</span><span class="prompt">❯</span><br><span class="dim">Khung này không đang nhận thao tác bàn phím nên không nhận được gì cả.</span></div></div>
+<div class="mock-status"><span>chủ yếu</span><span class="prompt">● Listening</span><span class="mock-grow"></span><span>Giọng nói VN</span></div>
+</div><figcaption>Một bản vẽ của cửa sổ trong khi bạn nói. Các từ xuất hiện trong khung có các phím. Thanh trạng thái cho biết NyX đang lắng nghe và ở đầu bên phải hiển thị ngôn ngữ mà nó mong đợi.</figcaption></figure>
+
+<h2>Hai chế độ nhập liệu</h2>
+<div class="cards">
+
+<div class="card mint"><p class="card-title">Giữ để nói</p><p>Giữ <kbd>Fn</kbd> (phím 🌐) một mình, nói và thả ra. Buông tay là xong tác phẩm.</p><p>Đối với một mệnh lệnh hoặc một yêu cầu.</p></div>
+<div class="card violet"><p class="card-title">Rảnh tay</p><p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> bật giọng nói rồi tắt sau. Một khoảng dừng ngắn trong bài phát biểu của bạn sẽ kết thúc mỗi phần.</p><p>Để nói lâu hơn.</p></div>
+</div>
+<p>Giọng nói bắt đầu khi <kbd>Fn</kbd> ngừng hoạt động trong 1/4 giây. Đợi <span class="ui">● Listening</span> trước từ đầu tiên của bạn. Nếu bạn nhấn một phím khác cùng với <kbd>Fn</kbd>, chẳng hạn như mũi tên, nó sẽ thực hiện như mọi khi và không có gì được nhập bằng giọng nói.</p>
+<p>Sau khi buông tay, những lời cuối cùng phải mất một lúc mới đến. Bạn không cần phải chờ đợi họ. Giữ phím lần nữa và giọng nói sẽ được nghe ngay lập tức. Các phần được gõ theo thứ tự bạn nói.</p>
+<aside class="tip"><p class="callout-title">Mẹo</p><p>macOS có hành động riêng đối với phím 🌐, chẳng hạn như thay đổi nguồn đầu vào và NyX không thể cản trở việc đó. Mở Cài đặt hệ thống, chọn Bàn phím và đặt “Nhấn phím 🌐 thành” thành “Không làm gì cả”. Trên bàn phím không đang nhận thao tác bàn phím này, hãy sử dụng giọng nói rảnh tay.</p></aside>
+
+<h2>Đích đến của văn bản</h2>
+<p>Lời nói của bạn sẽ đi tới bất cứ thứ gì có chìa khóa khi chúng đến, chứ không phải đến nơi bạn bật giọng nói. Nếu bạn nhấp vào một khung khác trong khi nói, các từ tiếp theo sẽ được nhập vào đó.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Một terminal</p><p>Được nhập tại dấu nhắc hoặc vào chương trình chạy ở đó, có khoảng trắng sau mỗi phần.</p></div>
+<div class="card violet"><p class="card-title">Một trường NyX</p><p>Đã thêm vào văn bản của nó: công cụ tìm tệp, tìm kiếm, tên của tab. Bản thảo của Pilot cũng cần có chữ (<a class="xref" href="#ch12">Chương 12</a>).</p></div>
+<div class="card grey"><p class="card-title">Không ở đâu cả</p><p>Một trang web, bản xem trước hoặc danh sách không cần lời nói, ứng dụng khác cũng vậy. Chúng bị loại bỏ và thanh trạng thái cho biết như vậy.</p></div>
+</div>
+
+<h2>Lệnh bằng giọng nói</h2>
+<p>Một vài từ có tác dụng gì đó thay vì phải gõ. NyX chỉ coi chúng là lệnh khi bạn nói chúng một mình: trong một lần giữ phím hoặc tạm dừng trước và sau. Trong một câu dài hơn, chúng là những từ giống như bất kỳ từ nào khác, vì vậy “gửi báo cáo cho Ada” sẽ được gõ như bạn đã nói.</p>
+
+<table><thead><tr><th>Đã nói một mình</th><th>Chuyện gì xảy ra</th></tr></thead><tbody>
+<tr><td>“send”, hoặc “gửi” trong tiếng Việt</td><td>Nhấn Return và dòng đi tới shell hoặc trợ lý</td></tr>
+<tr><td>“clear”, hoặc “xoá”</td><td>Dòng này đã bị xóa và bạn có thể bắt đầu lại</td></tr>
+<tr><td>“ngưng nghe” hoặc “tắt mic”</td><td>Giọng nói bị tắt</td></tr>
+</tbody></table>
+
+<p>Một lệnh trong shell có thể xóa một tập tin và một yêu cầu tới tổng đài viên có thể bắt đầu một giờ làm việc. Một dịch vụ nghe thấy bạn có thể nghe nhầm một từ. Vì thế một câu không bao giờ được gửi đi vì nó đã kết thúc.</p>
+
+<blockquote class="principle"><p>Giọng nói không bao giờ tự nhấn Quay lại: đọc nội dung nó đã nhập, sau đó nói “gửi” hoặc nhấn ↩.</p><footer>Tài liệu NyX, <cite>Voice typing</cite></footer></blockquote>
+
+<p>“Gửi” và “xóa” thuộc về khung mà bạn đã yêu cầu. Nếu một khung khác có các phím vào thời điểm từ đó xuất hiện hoặc mất hơn năm giây, NyX sẽ bỏ lệnh và thông báo cho bạn điều đó trên thanh trạng thái.</p>
+
+<div class="example"><p class="example-title">Hãy thử</p>
+<ol class="steps"><li>Nhấp vào khung terminal để nó có các phím.</li><li>Giữ <kbd>Fn</kbd> và đợi <span class="ui">● Listening</span>. Lần đầu tiên, macOS yêu cầu micrô và thao tác này sẽ kết thúc quá trình giữ. Cho phép, sau đó giữ lại <kbd>Fn</kbd>.</li><li>Nói một vài từ, chẳng hạn như “git status” và thả ra.</li><li>Đọc dòng. Nếu sai, hãy giữ <kbd>Fn</kbd> và nói “xóa”.</li><li>Nếu đúng, hãy giữ <kbd>Fn</kbd> và nói “gửi”.</li></ol></div>
+
+<h2>Ngôn ngữ nhận dạng</h2>
+<p>Nút ở cuối bên phải của thanh trạng thái, chẳng hạn như <span class="ui">Voice EN</span>, hiển thị giọng nói ngôn ngữ mong đợi. Bấm vào nó để chọn cái khác. Với <span class="ui">Auto</span>, dịch vụ sẽ tìm ra ngôn ngữ từ những gì bạn nói. Nếu không, bạn đặt tên một trong mười: Tiếng Việt, tiếng Anh, 日本語, 中文, 한국어, Français, Deutsch, Español, Português hoặc Русский. Việc đặt tên sẽ giúp ích cho những cụm từ ngắn, nơi có rất ít thông tin để diễn đạt. NyX ghi nhớ sự lựa chọn của bạn.</p>
+
+<h2>Khóa API, chi phí và quyền riêng tư</h2>
+<p>Bạn sử dụng ElevenLabs bằng tài khoản của riêng mình và NyX cần đang nhận thao tác bàn phím của tài khoản đó. Khóa phải có quyền gọi là Chuyển giọng nói thành văn bản. Đặt nó vào tệp khởi động của shell của bạn:</p>
+<pre>export ELEVENLABS_API_KEY="..."</pre>
+<p>NyX yêu cầu trình bao của bạn cung cấp phím này vào lần đầu tiên bạn bật giọng nói, vì vậy quá trình này có thể mất một chút thời gian. Nó không được ghi vào tệp cấu hình của NyX cũng như không được ghi vào nhật ký.</p>
+<p>ElevenLabs tính phí theo từng giây và sự im lặng cũng được tính. Một chiếc micro bị bỏ quên sẽ tiếp tục khiến bạn tốn tiền. Vì lý do này, giọng nói luôn tắt khi NyX khởi động và tự tắt sau 60 giây không có lời nói. Nó cũng cần có kết nối mạng: không có kết nối mạng thì không thể nhập liệu bằng giọng nói.</p>
+
+<aside class="privacy"><p class="callout-title">Những gì còn lại trên máy Mac của bạn</p><p>Khi giọng nói được bật, âm thanh micrô của bạn sẽ chuyển đến ElevenLabs chứ không phải nơi nào khác. Khi tắt, NyX không nghe. NyX không lưu giữ những gì bạn nói. Nội dung được nhập vào shell sẽ nằm trong lịch sử của shell đó khi bạn chạy nó, cũng như bất kỳ thứ gì bạn nhập.</p></aside>
+
+<p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
+</section>

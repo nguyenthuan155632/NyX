@@ -1,0 +1,106 @@
+<section class="chapter">
+<h1>Pages your coding agent can drive</h1>
+<p class="lede">A program in your terminal can open a web page beside it, read it and use it while you watch. This chapter explains how it does that, what it has to ask you, and how you take the page from it.</p>
+
+<div class="glance"><p class="glance-title">In this chapter</p>
+<ul><li>How an agent reads a page and acts on it</li><li>How you see who is driving, and what was done</li><li>The questions NyX asks before a step that matters</li><li>Taking the page over and handing it back</li><li>Why pages in Chrome are different</li></ul></div>
+
+<h2>How an agent uses a page</h2>
+<p>A <span class="term">coding agent</span> is a program such as Claude Code or Codex that works in a terminal on a task you gave it. Some tasks need a web page: to look something up, to try the site it is changing, to fill in a form. NyX gives such a program one command for this, <code>nyx web</code>. With it the agent opens a page to the right of its own terminal. You see the same page, at the same moment, and the keys of your keyboard stay with the terminal.</p>
+<p>The agent does not look at the page as you do. NyX gives it the page as text. In that text everything that can be used, such as a link, a button or a field, has a short name in brackets: <code>[e14 Sign in]</code>. This name is called a <span class="term">reference</span>. To press the button, the agent says <code>click e14</code>. You and the agent use the same names, because NyX shows them to you as well.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Open</b>The page appears beside the agent’s terminal.</li>
+<li><span class="step">2</span><b>Read</b>NyX gives the page as text, with a reference for each thing.</li>
+<li><span class="step">3</span><b>Act</b>The agent clicks, types or presses a key. NyX may ask you first.</li>
+<li><span class="step">4</span><b>Wait</b>NyX answers when the page has done what the step started.</li>
+</ol></div>
+<figcaption>One round of work. The agent then reads again, only what changed if it likes, and goes on.</figcaption></figure>
+
+<p>Before a click lands, NyX waits up to two seconds until a person could do the same: the button is in view, not covered, not disabled, and stands still. If a reference has come to mean something else since the agent read the page, nothing is clicked and the agent is told to read again.</p>
+
+<h3>A short example</h3>
+<p>Here an agent signs in to a shop on this Mac. The lines in green are the answers of NyX.</p>
+<pre><span class="c"># read the main part of the page</span>
+nyx web read --main
+<span class="o">ok  1 form, text 1
+# Sign in
+User
+[e12 field User]
+Password
+[e13 field Password]
+[e14 Sign in]</span>
+<span class="c"># type into the field called e12</span>
+nyx web type e12 ada
+<span class="o">ok</span>
+<span class="c"># a password field: NyX asks you before anything is typed</span>
+nyx web type e13 ada-code
+<span class="o">needs-permission p1  type into a password field</span></pre>
+<p>At the last line the agent has to stop. The picture below shows what you see at that moment.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/web-agent.png" alt="">
+<span class="pin" style="left:36.4%;top:57.1%">1</span><span class="pin" style="left:28.2%;top:9.4%">2</span><span class="pin" style="left:78.4%;top:18.7%">3</span><span class="pin" style="left:79.5%;top:25.6%">4</span><span class="pin" style="left:62.5%;top:70.1%">5</span><span class="pin" style="left:79.5%;top:78.9%">6</span></div>
+<ol class="legend"><li><b>The command.</b> The agent wants to type into <code>e13</code>.</li><li><b>The tab.</b> It says that this tab needs you.</li><li><b>The bar.</b> Who is driving, the last step and the next one.</li><li><b>The question.</b> What would be done, and on which site.</li><li><b>The mark.</b> The field it is about, outlined on the page.</li><li><b>The last steps.</b> With the time, and how each ended.</li></ol>
+<figcaption>NyX asks before an agent types into a password field. You see how many characters it would type and where, but not the characters.</figcaption></figure>
+
+<h2>Who is driving</h2>
+<p>A page is driven by one of you at a time. The outline of the pane tells you by whom, and the tab says it too, so you also know it when you work elsewhere.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body">
+<div class="mock-pane violet"><span class="lbl">Purple: an agent drives</span><span class="dim">The bar names the program, its last step and what it does now. The tab shows the program’s name.</span></div>
+<div class="mock-pane amber"><span class="lbl">Orange: it waits for you</span><span class="dim">A question is open, and the agent can do nothing else on the page. The tab says “Needs you”.</span></div>
+<div class="mock-pane mint"><span class="lbl">Mint: you drive</span><span class="dim">The page is yours. The agent is told that you took over. The tab says “You”.</span></div></div>
+</div><figcaption>The three colours of a web pane and what the tab says with each.</figcaption></figure>
+
+<p>What the agent clicks is outlined on the page for a moment and labelled, as in <code>Click e14</code>. It can also point at something for you, such as where to sign in, with an arrow and words that begin with “Agent:”. These marks are a convenience only. They are drawn on the page, and a page could draw something that looks the same.</p>
+
+<blockquote class="principle"><p>The bars of NyX, above and under the page, are what to trust, as no page can draw there.</p><footer>NyX documentation, <cite>Browser</cite></footer></blockquote>
+
+<h2>What it has to ask you</h2>
+<p>Some steps reach further than the page: they send something out, or bring something in. In a WebKit page the agent cannot do these alone. NyX holds the step back and shows you what would happen.</p>
+
+<table><thead><tr><th>The step</th><th>The question shows you</th></tr></thead><tbody>
+<tr><td>Open a new site</td><td>The whole address, and the link it follows</td></tr>
+<tr><td>Submit a form</td><td>Where the form is sent, and every field with its value, hidden ones too. A password is named, never shown</td></tr>
+<tr><td>Type into a password field</td><td>How many characters, into which field, on which site</td></tr>
+<tr><td>Download a file</td><td>The name of the file and the site it comes from</td></tr>
+<tr><td>Give the page a file</td><td>The whole path of the file, and the site that gets it</td></tr>
+</tbody></table>
+
+<p><span class="ui">Don’t allow</span> drops the step and tells the agent. <span class="ui">Allow once</span> lets this one step go on. For a new site there is a third answer, <span class="ui">Always allow this site</span>, which holds until NyX quits. Forms, passwords and files are asked about every time. The question stays until you answer it or take over.</p>
+<p>Read an address before you allow it. The part after the <code>?</code> can carry text from the page or from the terminal to that site.</p>
+
+<aside class="important"><p class="callout-title">What is not asked</p><p>A page an agent opens has your logins. The first site it opens is not asked about, nor are pages on this Mac. Reading a page is never asked about, and neither is a click that does none of the things in the table. On a site where you are signed in, the agent can read what you can read. Let agents work where that is acceptable, or give them logins of their own with <code>agent_profile = "separate"</code> in the config file.</p></aside>
+
+<h2>Taking over and handing back</h2>
+<p>You can have the page at any moment. <span class="ui">Take over</span>, or <kbd>⌘</kbd><kbd>.</kbd>, stops the agent at once. A command that has not reached the page is dropped, and an open question goes with it. A click that is already under way may or may not have been done, and the agent is told so. From then on each of its commands is answered with the word <code>paused</code>.</p>
+<p><span class="ui">Hand back</span> returns the page. The agent learns which fields you edited, and the bar shows you beforehand what it will be told. This is the way through a sign-in you want to do yourself.</p>
+
+<div class="example"><p class="example-title">Try it: sign in yourself, then let the agent go on</p>
+<ol class="steps"><li>Ask your agent to open your site with <code>nyx web</code>. The page appears with a purple outline.</li><li>Click <span class="ui">Take over</span>. The outline turns mint.</li><li>Sign in as you always do. NyX does not ask about your own forms and passwords.</li><li>Click <span class="ui">Hand back</span>. The outline is purple again, and the agent goes on from the page you left.</li></ol></div>
+
+<h2>Chrome pages: no questions</h2>
+<p>A page can be drawn by Google Chrome instead of WebKit (<a class="xref" href="#ch09">Chapter 9</a>). An agent gets such a page when it asks for Chrome, or when you have set Chrome as the engine for agents. For you there is one great difference.</p>
+
+<aside class="warning"><p class="callout-title">Warning</p><p>“In a Chrome page an agent opens any site, submits forms, types passwords, downloads files and gives files to a page without a prompt.” This is how the documentation puts it, and it is meant literally. The bar under the address says so while the agent drives.</p></aside>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">In a WebKit page</p><p>Every question stays, whatever engine is set for agents.</p><p>The agent has your WebKit logins, or its own if you set that.</p><p>Camera, microphone and location are asked about.</p></div>
+<div class="card red"><p class="card-title">In a Chrome page</p><p>Nothing is asked. <b>Take over</b> and <b>Hand back</b> work as ever.</p><p>You and all agents share one Chrome profile, with all its logins.</p><p>Camera, microphone and location are refused, for you too.</p></div>
+</div>
+
+<p>Some limits hold in Chrome without a question. Only what the agent’s own command causes counts: a download that the page starts by itself is refused. A page gets only the files the agent named. Nothing in your Downloads folder is overwritten, and only web addresses open.</p>
+<p>The profile is NyX’s own. It is never that of the Chrome you use every day, and nothing is copied from there. Its cookies are not encrypted with your keychain, so any program you run can read them. For this reason the documentation gives a plain rule.</p>
+
+<blockquote class="principle"><p>Do not sign in there with accounts of value, such as your mail or your bank.</p><footer>NyX documentation, <cite>Browser</cite></footer></blockquote>
+
+<h2>Reading less, and learning more</h2>
+<p>All that an agent reads has a cost, and a picture costs it far more than text. So <code>nyx web</code> lets it ask for less than a whole page: the lines around a word, only the main content, or only what changed since it last looked. If words exist only in a picture, NyX can recognise them, and that happens on this Mac. In NyX’s own comparison, played by scripts without a model, finding one fact in a long page took 16 looks at screenshots, or one command that gave a few lines of text. The reverse happens too: where a page draws its words in a picture, screenshots needed fewer steps.</p>
+<p><b>Batches.</b> An agent can send up to 20 steps in one command. They run one after the other, and each is held to the same rules as a single one. The batch ends at the first step that fails or needs your answer. The steps after it are not run later by themselves.</p>
+<p><b>Saved flows.</b> Steps that worked can be kept under a name and run again in one command, such as a search that is needed every day. A flow keeps the steps and what tells each button from the others, but not what was typed. It holds no permission either, so in a WebKit page you are asked the same questions each time. If a button is not there, or is there twice, the flow stops and guesses nothing.</p>
+<p><b>Skills.</b> An agent has to know that the command exists. The source folder of NyX holds <span class="term">skills</span>: folders of plain instructions that teach Claude Code, Codex and Cursor to use it. You link one into the place where your agent looks for skills. One skill teaches <code>nyx web</code>. Another has the agent keep a guide to your site and correct it after every run. The page <code>skills/README.md</code> says how to install them.</p>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-benchmark.md"><code>docs/browser-benchmark.md</code></a>, <code>skills/README.md</code></p>
+</section>

@@ -1,0 +1,102 @@
+<section class="chapter">
+<h1>When something goes wrong</h1>
+<p class="lede">Most surprises have a short explanation. Find what you see in this chapter, read why it happens, and do what the last line of the entry says.</p>
+
+<div class="glance"><p class="glance-title">In this chapter</p>
+<ul><li>Where NyX says what is wrong, and what its features need</li><li>Sixteen things people meet, grouped by feature</li></ul></div>
+
+<h2>Where to look first</h2>
+<p>NyX says what happened close to where it happened, often only for a few seconds. Look there first.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">The status bar</p><p>Why voice typing stopped, and other news, for six seconds.</p></div>
+<div class="card amber"><p class="card-title">Under a web page</p><p>What the page was refused, or why a link did not open.</p></div>
+<div class="card violet"><p class="card-title">In the Git panel</p><p>A banner with the reason, often with <span class="ui">Retry</span>.</p></div>
+<div class="card grey"><p class="card-title">The first pane</p><p>As NyX starts: settings it could not use.</p></div>
+</div>
+
+<p>Then check that the feature has what it needs. A few parts of NyX rely on something outside it.</p>
+
+<table><thead><tr><th>Feature</th><th>What it needs</th><th>Without it</th></tr></thead><tbody>
+<tr><td>Pull requests</td><td>GitHub’s program <code>gh</code>, signed in</td><td>The section says how to install it or sign in. The rest of the Git panel works</td></tr>
+<tr><td>Chrome pages</td><td>Google Chrome, Chromium or Edge on this Mac</td><td>Pages open in WebKit only. An agent that asks for Chrome is told so</td></tr>
+<tr><td>Voice typing</td><td>An ElevenLabs key with the <b>Speech to Text</b> permission, and a network connection</td><td>Voice does not start, and the status bar says why</td></tr>
+<tr><td>Agents in the status bar</td><td><code>nyx setup</code>, run once, and the program <code>jq</code></td><td>The bar shows NyX’s own items only</td></tr>
+</tbody></table>
+
+<h2>The app, its settings and the status bar</h2>
+
+<h3>You installed a new version, but nothing changed</h3>
+<p><b>Why.</b> A NyX that is running goes on as the version it was started as. The new one takes its place only at the next start.</p>
+<p><b>What to do.</b> Quit with <kbd>⌘</kbd><kbd>Q</kbd> and open NyX again. Your windows and tabs come back. Then run <code>nyx setup</code> once more if you use it, to update its scripts. macOS may ask again whether NyX may use the microphone.</p>
+
+<h3>A setting has no effect</h3>
+<p><b>Why.</b> NyX reads the settings file as it starts, so a change made since then is not seen yet. Or the name is misspelt, or the value is of the wrong kind, and NyX skipped it.</p>
+<p><b>What to do.</b> Start NyX again and read the top of the first pane. If something was skipped, it is named there with the reason. <a class="xref" href="#ch15">Chapter 15</a> shows such a note.</p>
+
+<h3>The shell says that it does not know <code>nyx</code></h3>
+<p><b>Why.</b> The command is inside the app, and your shell does not look there.</p>
+<p><b>What to do.</b> Run <code>/Applications/NyX.app/Contents/MacOS/nyx setup path</code> once. If it warns that the folder of the link is not on your <code>PATH</code>, add the line it shows to your shell’s startup file and open a new tab.</p>
+
+<h3>The status bar never says how the last command ended</h3>
+<p><b>Why.</b> To NyX, what a shell prints is only text. The shell has to mark where a command begins and ends, and it does so only once it is set up for that.</p>
+<p><b>What to do.</b> With zsh, run <code>nyx setup zsh</code> and open a new tab. The same marks let you jump from prompt to prompt and keep the Git panel up to date after each command.</p>
+
+<h2>Voice typing</h2>
+
+<h3>Letting go of <kbd>Fn</kbd> opens the emoji window or changes the keyboard</h3>
+<p><b>Why.</b> macOS has an action of its own for this key, and NyX cannot hold it back.</p>
+<p><b>What to do.</b> In System Settings, open Keyboard and choose “Do Nothing” for what happens when the globe key, which is <kbd>Fn</kbd>, is pressed. Or leave the key alone and use hands-free voice, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>.</p>
+
+<h3>The first time you hold <kbd>Fn</kbd>, nothing is typed</h3>
+<p><b>Why.</b> macOS asks whether NyX may use the microphone. Its question takes the keyboard, and for NyX that is the same as letting go of the key.</p>
+<p><b>What to do.</b> Allow it, then hold <kbd>Fn</kbd> again. If you said no, turn NyX on in System Settings, under Privacy &amp; Security, Microphone.</p>
+
+<h3>The status bar says that there is no key</h3>
+<p><b>Why.</b> Voice needs your ElevenLabs key in the variable <code>ELEVENLABS_API_KEY</code>. NyX asks your login shell for it, and the shell did not have it.</p>
+<p><b>What to do.</b> Put the <code>export</code> line in your shell’s startup file, as <a class="xref" href="#ch13">Chapter 13</a> describes, and turn voice on again. A key that is there but refused may lack the Speech to Text permission.</p>
+
+<h2>Git and files</h2>
+
+<h3>The Git panel shows no pull requests</h3>
+<p><b>Why.</b> The panel reads GitHub through <code>gh</code>. It is not installed, you are not signed in, or the repository has no remote on GitHub.</p>
+<p><b>What to do.</b> The section says which of these it is. Install the program with <code>brew install gh</code>. To sign in, press the button: it writes <code>gh auth login</code> at your prompt, and you press Return there. Then choose <span class="ui">Retry</span>.</p>
+
+<h3>The numbers beside the branch look old</h3>
+<p><b>Why.</b> How far you are ahead or behind is measured against your last fetch, and the panel does not fetch by itself. A branch that was deleted on GitHub looks alive for the same reason.</p>
+<p><b>What to do.</b> Click the line under the branch’s name, which says when you last fetched. That click fetches again.</p>
+
+<h3>The Git panel covers the end of your lines</h3>
+<p><b>Why.</b> In a window less than 1,000 points wide there is no room beside the panes, so the panel lies over them. It is meant to work this way.</p>
+<p><b>What to do.</b> Make the window wider, and the panes move aside for the panel. Or hide it with <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> when you are done.</p>
+
+<h3>The editor says “File changed on disk”</h3>
+<p><b>Why.</b> Another program wrote the file while you had changes that were not saved. Switching to another branch does this too, and the Git panel does not warn you of unsaved files before it switches.</p>
+<p><b>What to do.</b> Nothing is lost yet. Press <kbd>⌘</kbd><kbd>S</kbd>, and the editor asks: keep your text and write over the file, or read the file again and drop your changes. Save your files before you switch branches.</p>
+
+<aside class="note"><p class="callout-title">Note</p><p>The Git panel does not do everything GitHub does. Labels, assignees and the milestone of a pull request cannot be changed from it, and a pull request from a fork to its parent cannot be made. Use GitHub’s own page for these. Of its list of such gaps the documentation says: “Nothing listed here loses work or acts on GitHub without asking.”</p></aside>
+
+<h2>Web pages and agents</h2>
+
+<h3>A site does not work, or a part of it stays empty</h3>
+<p><b>Why.</b> NyX does not load anything from some 600 hosts known for ads and tracking. Some sites need one of them.</p>
+<p><b>What to do.</b> Click the shield in the address row. The page loads again without blocking, and NyX remembers that for this site.</p>
+
+<h3>A site asks you to sign in again after a restart</h3>
+<p><b>Why.</b> Some sites keep a login only until the browser closes, and quitting NyX counts as that.</p>
+<p><b>What to do.</b> Tick “Keep me signed in” on the site, if it has such a box.</p>
+
+<h3>The only answer you are offered is <span class="ui">Don’t allow</span></h3>
+<p><b>Why.</b> An agent wants to do something, and the pane is too small to show all of it: the whole address, every field of the form, or every file. NyX does not let you allow what you cannot read.</p>
+<p><b>What to do.</b> Make the pane bigger. The other answers appear.</p>
+
+<h3>An agent cannot get past a sign-in page</h3>
+<p><b>Why.</b> Some of these pages send a form by themselves, without a button anyone pressed. While an agent drives, NyX stops such a form and tells the agent.</p>
+<p><b>What to do.</b> Take over with <kbd>⌘</kbd><kbd>.</kbd>, get through the page yourself, and hand it back with <kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd>.</p>
+
+<h3>A browser worker is queued or blocked</h3>
+<p><b>Why.</b> <span class="ui">Queued</span> is normal: a run drives four pages at once unless its agent chose another number, and all runs together at most eight. <span class="ui">Blocked</span> means that a test could not be done, for example because one it depends on did not pass or because its browser engine cannot be used.</p>
+<p><b>What to do.</b> Open the list under the <span class="ui">Swarm</span> chip. The second line of each worker gives the reason. One that says <span class="ui">Needs you</span> waits for an answer from you, and the others go on meanwhile.</p>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

@@ -1,0 +1,106 @@
+<section class="chapter">
+<h1>コーディングエージェントが駆動できるページ</h1>
+<p class="lede">端末内のプログラムは、Web ページを横に開き、閲覧しながら使用できます。この章では、それがどのように行われるか、何を尋ねられるか、そしてどのようにページを取得するかについて説明します。</p>
+
+<div class="glance"><p class="glance-title">この章では</p>
+<ul><li>エージェントがページを読み取って操作する方法</li><li>誰が運転しているのか、何が行われたのかをどのように確認するか</li><li>重要なステップの前に NyX が尋ねる質問</li><li>ページを引き取って返す</li><li>Chrome のページが異なる理由</li></ul></div>
+
+<h2>エージェントがページを使用する方法</h2>
+<p>あ <span class="term">コーディングエージェント</span> Claude Code や Codex など、与えられたタスクを端末で実行するプログラムです。何かを調べる、変更中のサイトを試す、フォームに記入するなど、一部のタスクには Web ページが必要です。 NyX は、そのようなプログラムにこのための 1 つのコマンドを与えます。 <code>nyx web</code>。これにより、エージェントは自身の端末の右側にページを開きます。同じ瞬間に同じページが表示され、キーボードのキーは端末から離れたままになります。</p>
+<p>エージェントはあなたと違ってページを見ません。 NyX はページをテキストとして提供します。このテキストでは、リンク、ボタン、フィールドなど、使用できるすべてのものに括弧で囲まれた短い名前が付けられています。 <code>[e14 Sign in]</code>。この名前は と呼ばれます <span class="term">参照</span>。ボタンを押すとエージェントはこう言います <code>click e14</code>。 NyX からも同じ名前が表示されるため、あなたとエージェントは同じ名前を使用します。</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>開く</b>このページはエージェントの端末の横に表示されます。</li>
+<li><span class="step">2</span><b>読む</b>NyX はページをテキストとして提供し、それぞれの参照を付けます。</li>
+<li><span class="step">3</span><b>行為</b>エージェントはキーをクリック、入力、または押します。 NyX が最初に尋ねるかもしれません。</li>
+<li><span class="step">4</span><b>待ってください</b>ページが開始したステップを完了すると、NyX は応答します。</li>
+</ol></div>
+<figcaption>作業は一周。その後、エージェントは必要に応じて変更された部分のみを再度読み取り、続行します。</figcaption></figure>
+
+<p>クリックが着地する前に、NyX は人間が同じ操作を行えるようになるまで最大 2 秒待機します。つまり、ボタンが表示され、覆われておらず、無効になっておらず、静止している状態になります。エージェントがページを読んだ後に参照が別の意味になった場合、何もクリックされず、エージェントはもう一度読むように指示されます。</p>
+
+<h3>短い例</h3>
+<p>ここでは、エージェントがこの Mac でショップにサインインしています。緑色の線がNyXの回答です。</p>
+<pre><span class="c"># read the main part of the page</span>
+nyx web read --main
+<span class="o">ok  1 form, text 1
+# Sign in
+User
+[e12 field User]
+Password
+[e13 field Password]
+[e14 Sign in]</span>
+<span class="c"># type into the field called e12</span>
+nyx web type e12 ada
+<span class="o">ok</span>
+<span class="c"># a password field: NyX asks you before anything is typed</span>
+nyx web type e13 ada-code
+<span class="o">needs-permission p1  type into a password field</span></pre>
+<p>最後の行でエージェントは停止する必要があります。下の写真はその瞬間に見えるものです。</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/web-agent.png" alt="">
+<span class="pin" style="left:36.4%;top:57.1%">1</span><span class="pin" style="left:28.2%;top:9.4%">2</span><span class="pin" style="left:78.4%;top:18.7%">3</span><span class="pin" style="left:79.5%;top:25.6%">4</span><span class="pin" style="left:62.5%;top:70.1%">5</span><span class="pin" style="left:79.5%;top:78.9%">6</span></div>
+<ol class="legend"><li><b>コマンド。</b> エージェントが入力したいのは、 <code>e13</code>.</li><li><b>タブ。</b> このタブにはあなたが必要だというメッセージが表示されます。</li><li><b>バー。</b> 誰が運転するのか、最後のステップと次のステップ。</li><li><b>質問です。</b> 何が行われるのか、どのサイトで行われるのか。</li><li><b>マーク。</b> 対象となるフィールドの概要がページ上に示されています。</li><li><b>最後のステップ。</b> 時間とともに、それぞれがどのように終わったか。</li></ol>
+<figcaption>NyX は、エージェントがパスワード フィールドに入力する前に質問します。入力される文字の数と場所は表示されますが、文字は表示されません。</figcaption></figure>
+
+<h2>誰が運転しているのか</h2>
+<p>ページは一度に 1 人のユーザーによって作成されます。ペインの概要で誰が作成したかがわかり、タブにもそれが表示されるため、他の場所で作業しているときにもそれがわかります。</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body">
+<div class="mock-pane violet"><span class="lbl">紫: エージェントが運転</span><span class="dim">バーは、プログラム、その最後のステップ、および現在の動作の名前を示します。タブにはプログラムの名前が表示されます。</span></div>
+<div class="mock-pane amber"><span class="lbl">オレンジ：あなたを待っています</span><span class="dim">質問は未解決のままであり、エージェントはページ上でそれ以外のことはできません。タブには「あなたが必要です」と表示されます。</span></div>
+<div class="mock-pane mint"><span class="lbl">ミント: あなたが運転します</span><span class="dim">そのページはあなたのものです。エージェントはあなたが引き継いだと言われます。タブには「あなた」と書かれています。</span></div></div>
+</div><figcaption>Web ペインの 3 つの色と、それぞれのタブに表示される内容。</figcaption></figure>
+
+<p>エージェントがクリックした内容は、ページ上でしばらく概要が示され、次のようにラベルが付けられます。 <code>Click e14</code>。また、サインインする場所など、矢印と「Agent:」で始まる単語で何かを示すこともできます。これらのマークは便宜上のみ使用されます。それらはページ上に描かれており、ページには同じように見えるものを描くことができます。</p>
+
+<blockquote class="principle"><p>ページの上下にある NyX のバーは、そこに描画できるページがないため、信頼できるものです。</p><footer>NyX ドキュメント、 <cite>Browser</cite></footer></blockquote>
+
+<h2>あなたに尋ねるべきこと</h2>
+<p>一部のステップはページの外に到達します。つまり、何かを送信したり、何かを取り込んだりします。WebKit ページでは、エージェントがこれらを単独で実行することはできません。 NyX は一歩下がって、何が起こるかを示します。</p>
+
+<table><thead><tr><th>エージェントが望んでいるのは、</th><th>質問はあなたに示します</th></tr></thead><tbody>
+<tr><td>新しいサイトを開く</td><td>アドレス全体とそれに続くリンク</td></tr>
+<tr><td>フォームを送信する</td><td>フォームの送信先と、その値を含むすべてのフィールド (非表示のフィールドも)。パスワードには名前が付けられ、決して表示されません</td></tr>
+<tr><td>パスワードフィールドに入力します</td><td>どのサイトのどのフィールドに何文字入れるか</td></tr>
+<tr><td>ファイルをダウンロードする</td><td>ファイルの名前とその提供元のサイト</td></tr>
+<tr><td>ページにファイルを与える</td><td>ファイルの完全なパスとそれを取得するサイト</td></tr>
+</tbody></table>
+
+<p><span class="ui">Don’t allow</span> ステップを削除してエージェントに伝えます。 <span class="ui">Allow once</span> この一歩を続けましょう。新しいサイトの場合は 3 番目の答えがあります。 <span class="ui">Always allow this site</span>、NyX が終了するまで保持されます。フォーム、パスワード、ファイルについては毎回尋ねられます。質問は、あなたが答えるか引き継ぐまで残ります。</p>
+<p>許可する前にアドレスを読んでください。の後の部分 <code>?</code> ページまたは端末からそのサイトにテキストを送信できます。</p>
+
+<aside class="important"><p class="callout-title">問われないこと</p><p>エージェントが開くページにはログイン情報が含まれています。最初に開くサイトについては尋ねられず、この Mac 上のページについても尋ねられません。ページを読むかどうかは決して問われませんし、クリックしても表内の何も実行されないということもありません。あなたがサインインしているサイトでは、エージェントはあなたが読めるものを読むことができます。それが許容される場合はエージェントに作業を許可するか、次のようにしてエージェントに独自のログインを与えます。 <code>agent_profile = "separate"</code> 設定ファイルにあります。</p></aside>
+
+<h2>引き継ぎと返却</h2>
+<p>いつでもページを持つことができます。 <span class="ui">Take over</span>、 または <kbd>⌘</kbd><kbd>.</kbd>、エージェントをすぐに停止します。ページに到達していないコマンドは削除され、未解決の質問が表示されます。すでに行われているクリックは行われた場合と行われていない場合があり、エージェントにはそのように伝えられます。それ以降、そのコマンドのそれぞれは次の言葉で応答されます。 <code>paused</code>.</p>
+<p><span class="ui">Hand back</span> ページを返します。エージェントはどのフィールドを編集したかを学習し、バーには何を指示されるかが事前に表示されます。これは、自分で行うサインインの方法です。</p>
+
+<div class="example"><p class="example-title">試してみてください: 自分でサインインし、エージェントを続行させます</p>
+<ol class="steps"><li>エージェントにサイトを開くように依頼してください <code>nyx web</code>。ページが紫色の輪郭で表示されます。</li><li>クリック <span class="ui">Take over</span>。輪郭がミントに変わります。</li><li>いつものようにサインインします。あなたが運転している間、誰もあなたに何も尋ねません。</li><li>クリック <span class="ui">Hand back</span>。輪郭が再び紫色になり、エージェントは離れたページから続行します。</li></ol></div>
+
+<h2>Chrome ページ: 質問はありません</h2>
+<p>ページは WebKit の代わりに Google Chrome で描画できます (<a class="xref" href="#ch09">第9章</a>）。エージェントが Chrome を要求したとき、またはエージェントのエンジンとして Chrome を設定したときに、エージェントはこのようなページを取得します。あなたにとって、大きな違いが 1 つあります。</p>
+
+<aside class="warning"><p class="callout-title">警告</p><p>「Chrome ページでは、エージェントは任意のサイトを開き、フォームを送信し、パスワードを入力し、ファイルをダウンロードし、プロンプトを表示せずにページにファイルを提供します。」走行中は住所の下のバーがその旨を示します。 (NyX ドキュメント、ブラウザ)</p></aside>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">WebKit ページ内</p><p>エージェントにどのようなエンジンが設定されていても、すべての質問は残ります。</p><p>エージェントは WebKit ログインを持っているか、設定している場合は独自の WebKit ログインを持っています。</p><p>カメラ、マイク、場所について尋ねられます。</p></div>
+<div class="card red"><p class="card-title">Chrome ページ内</p><p>何も問われません。 <b>引き継ぐ</b> そして <b>手を戻します</b> これまで通りに働きます。</p><p>あなたとすべてのエージェントは、すべてのログイン情報を含む 1 つの Chrome プロファイルを共有します。</p><p>カメラ、マイク、位置情報も拒否されます。</p></div>
+</div>
+
+<p>Chrome にはいくつかの制限が疑問の余地なく適用されます。エージェント自身のコマンドが引き起こすもののみが重要です。ページが自動的に開始するダウンロードは拒否されます。ページは、エージェントが指定したファイルのみを取得します。ダウンロード フォルダー内の内容は上書きされず、Web アドレスのみが開きます。</p>
+<p>プロフィールは NyX 自身のものです。これは、あなたが毎日使用している Chrome のものでは決してなく、そこから何もコピーされません。その Cookie はキーチェーンで暗号化されていないため、実行するどのプログラムでも Cookie を読み取ることができます。このため、ドキュメントには明確なルールが記載されています。</p>
+
+<blockquote class="principle"><p>郵便物や銀行などの貴重な口座を使用してサインインしないでください。</p><footer>NyX ドキュメント、 <cite>Browser</cite></footer></blockquote>
+
+<h2>読書を減らして、より多くのことを学ぶ</h2>
+<p>エージェントは読む分すべてに料金を支払いますが、画像はテキストよりもはるかに高額です。それで <code>nyx web</code> ページ全体よりも少ない情報、つまり単語の周囲の行、メインコンテンツのみ、または最後に表示されてから変更された内容のみを要求します。単語が写真の中にのみ存在する場合、NyX はそれらを認識できます。それがこの Mac で起こります。 NyX 自身の比較では、長いページから 1 つの事実を見つけるには、スクリーンショットを 16 回見るか、数行のテキストを与える 1 つのコマンドが必要でした。逆も同様です。ページが画像内に文字を描画する場合、スクリーンショットの必要な手順は少なくなります。</p>
+<p><b>バッチ。</b> エージェントは 1 つのコマンドで最大 20 のステップを送信できます。それらは次々と実行され、それぞれが単一のルールと同じルールに保たれます。バッチは、失敗したか、回答が必要な最初のステップで終了します。それ以降のステップは、後で単独で実行されることはありません。</p>
+<p><b>保存されたフロー。</b> 機能したステップは名前を付けて保存し、毎日必要な検索など、1 つのコマンドで再実行できます。フローはステップと各ボタンを他のボタンから伝える内容を保持しますが、入力された内容は保持しません。権限も保持していないため、WebKit ページでは毎回同じ質問が表示されます。ボタンが存在しないか、ボタンが 2 回存在する場合、フローは停止し、何も推測されません。</p>
+<p><b>スキル。</b> エージェントはコマンドが存在することを知っている必要があります。 NyXには付属しています <span class="term">スキル</span>、クロード コード、コーデックス、およびカーソルの使用方法を教える単純な説明のフォルダー。エージェントがスキルを検索する場所にフォルダーを 1 回リンクします。一つのスキルが教えてくれる <code>nyx web</code>。もう 1 つは、エージェントがサイトへのガイドを保持し、実行のたびに修正するというものです。ページ <code>skills/README.md</code> それらをインストールする方法を述べています。</p>
+
+<p class="sources"><b>情報源</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-benchmark.md"><code>docs/browser-benchmark.md</code></a>, <code>skills/README.md</code></p>
+</section>

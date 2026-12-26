@@ -1,0 +1,93 @@
+<section class="chapter">
+<h1>The Git panel</h1>
+<p class="lede">The Git panel shows the project you are working in beside the terminal you are working in. This chapter explains how it follows you, what it does on your behalf, and what it asks before it does it.</p>
+
+<div class="glance"><p class="glance-title">In this chapter</p>
+<ul><li>How the panel knows which project to show</li><li>The way of a change, from an edited file to the remote</li><li>Reading history, branches and pull requests</li><li>The questions the panel asks before it acts</li></ul></div>
+
+<h2>A panel that follows you</h2>
+<p>Git is the program that records the history of a project. A folder it looks after is called a <span class="term">repository</span>. You can work with it by typing commands, and in NyX you still can. The panel is a second way to do the same work: it runs Git for you in the background and shows the answer as lists, buttons and coloured lines.</p>
+<p>Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd>, or click <span class="ui">Git</span> in the title bar. The panel opens at the right of the window. Your panes make room for it and get their space back when you hide it.</p>
+<p>You never tell the panel which repository to open. It takes the folder of the pane that has your keys and finds the repository that folder belongs to. When you click a pane that works in another project, the panel changes with you. To see another repository, go to its folder in the terminal with <code>cd</code>. In a folder that belongs to none, the panel says so and offers to start one.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/git.png" alt="">
+<span class="pin" style="left:28.5%;top:37%">1</span><span class="pin" style="left:51.4%;top:14.4%">2</span><span class="pin" style="left:53.2%;top:44%">3</span><span class="pin" style="left:82.7%;top:32.3%">4</span><span class="pin" style="left:73.9%;top:54.9%">5</span><span class="pin" style="left:86.2%;top:14.4%">6</span></div>
+<ol class="legend"><li><b>The focused pane.</b> Its folder decides which repository you see.</li><li><b>Header.</b> The repository, the branch, and how far it is from the remote.</li><li><b>Rail.</b> An icon for each section. Commits is open here.</li><li><b>History.</b> The newest commit is at the top, with the graph at the left.</li><li><b>The chosen commit.</b> Who made it, and the lines it changed.</li><li><b>Spread.</b> Gives the panel the whole window, and back.</li></ol>
+<figcaption>The Git panel beside a terminal. Both show the same history: the terminal as text, the panel as a list you can open.</figcaption></figure>
+
+<p>The panel has five sections. Each answers one kind of question:</p>
+<ul>
+<li><b>Overview:</b> what have I changed, and is it saved in Git yet?</li>
+<li><b>Pull requests:</b> what is waiting on GitHub?</li>
+<li><b>Commits:</b> what happened before, and who did it?</li>
+<li><b>Branches:</b> which lines of work exist, here and on the remote?</li>
+<li><b>Review:</b> what did my coding agents find in this code? See <a class="xref" href="#ch08">Chapter 8</a>.</li>
+</ul>
+<p>When you need more width, the button at the top right spreads the panel over the whole window. The panes stay as they are underneath, and the same button brings them back.</p>
+
+<p>You do not wait for Git. The panel shows at once what it read last, and replaces it when the new answer arrives. It reads again when it opens, when you come back to the window, after anything you do in the panel, and when NyX sees that a command in the terminal has changed files. While it is hidden it reads nothing.</p>
+
+<h2>From a change to a commit</h2>
+<p>The files as they are on your disk are called the <span class="term">working tree</span>. When you save a file, the working tree changes, but Git has recorded nothing yet. Two steps follow. First you <span class="term">stage</span> the changes that belong together, as if you put them in a parcel. Then you <span class="term">commit</span>: the parcel is closed, gets a message, and becomes part of the history.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Changed</b>You saved a file. Only your disk knows.</li>
+<li><span class="step">2</span><b>Staged</b>You chose it for the next commit.</li>
+<li><span class="step">3</span><b>Committed</b>It is in the history on this Mac.</li>
+<li><span class="step">4</span><b>Pushed</b>The remote has it, and others can get it.</li>
+</ol></div>
+<figcaption>The way of a change. The Overview shows how many files are at the first two steps, and the header counts the commits that wait for the last one.</figcaption></figure>
+
+<p>The Overview is laid out along this path. At the top is the branch. Below it, the working tree lists your files in three groups: staged, unstaged, and untracked, which are new files that Git does not know yet. Open a file to see the change itself, with removed lines in red, added lines in green, and the words that differ in a brighter shade.</p>
+
+<div class="example"><p class="example-title">Try it</p>
+<ol class="steps">
+<li>Change a file of a project and save it. Open the panel in that project and choose <span class="ui">Overview</span>.</li>
+<li>Point at the file in the list and click <span class="ui">Stage</span>. It moves to the staged group.</li>
+<li>Click <span class="ui">Commit…</span> and write what you changed. Return starts a new line.</li>
+<li>Click the <span class="ui">Commit</span> button. The file leaves the list, and the commit is at the top of <span class="ui">Commits</span>.</li>
+</ol></div>
+
+<p>If the button is off, it says why: nothing is staged, or the message is empty. A message you leave unfinished is not lost. Each repository keeps its own until you commit it or quit NyX.</p>
+
+<h2>Push, pull and fetch</h2>
+<p>A commit is on your Mac only. Most projects also have a copy on a server, called the <span class="term">remote</span>, and your branch has a partner there, its <span class="term">upstream</span>. The line in the header compares the two. “↑2 ahead ↓1 behind” means that you have two commits the remote lacks, and that it has one you lack.</p>
+<p><b>Fetch</b> asks the remote what is new, so that these numbers are right. <b>Pull</b> brings its commits into your branch, and <b>push</b> sends yours there. All three run in the background, and when one has worked, the numbers change and nothing more is said. A pull only moves your branch forward: when both sides have new commits, it stops and says so. If your branch has no upstream yet, the first push makes one.</p>
+<p>Sometimes the remote refuses a push because it has commits that you do not have. The panel then asks whether to <span class="term">force push</span>, which replaces the remote branch with yours. The question names that branch and lists the commits it would lose. The choice called “With lease” is selected first: it stops if somebody changed the branch since your last fetch. If you cancel, nothing is pushed.</p>
+
+<h2>History and branches</h2>
+<p><span class="ui">Commits</span> shows the history, newest first. The lines at the left are the graph: each branch is a line in its own colour, each commit is a dot, and a merge of two branches is a square. The ring marks where you are now. Choose a commit, and its files and its changes appear under the list.</p>
+<p><span class="ui">Branches</span> lists the branches on this Mac, then those on each remote. Every one shows how far it is ahead or behind and when it last changed. Two words help you to tidy up. A <b>merged</b> branch is already part of the base branch, so nothing is lost when you delete it. A <b>stale</b> branch has had no commit for three months.</p>
+<p>To switch to a branch is to <span class="term">check it out</span>: the files on your disk become those of that branch. When this would overwrite your changes, Git refuses, the panel says which files are in the way, and nothing changes.</p>
+<aside class="important"><p class="callout-title">Important</p><p>Save your files before you switch branches. The panel does not warn you about files that are open in NyX’s editor with unsaved changes.</p></aside>
+
+<h2>Pull requests</h2>
+<p>A <span class="term">pull request</span> is a proposal on GitHub to merge one branch into another. For these, the panel uses GitHub’s own command line program, <code>gh</code>. You install it once and sign in, and the panel works through that login. NyX keeps no token of its own.</p>
+<p>The section lists the pull requests of the repository, and you can narrow the list, for example to your own or to those that wait for your review. The Overview also has a short card, <span class="ui">Needs your attention</span>, when a review is asked of you or a check fails on your own work.</p>
+<p>Open a pull request to read it as on GitHub: the description, the conversation, its commits, its checks and its files. You can answer, ask for a review, and merge from here, or open a new pull request for the branch you are on. What you write shows at once. If GitHub refuses it, the panel says why and puts your text back in the field.</p>
+
+<h3>Reviewing the changed files</h3>
+<p>When you choose <span class="ui">Review</span> on a pull request, the panel spreads over the window by itself, because code needs width. The files are at the left and the change is at the right, in one column or with old and new side by side. When you close the review, the panel goes back to the width it had.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip">#418</span><span class="dim">3 files · 1 viewed</span><span class="mock-grow"></span><span class="mock-chip on">Unified</span><span class="mock-chip">Split</span></div>
+<div class="mock-body"><div class="mock-side"><span class="lbl">Changed files</span><span class="dim">✓ README.md</span><br>☐ src/login.rs<br>☐ src/token.rs</div>
+<div class="mock-pane mint"><span class="lbl">src/login.rs</span><span class="dim">40</span>  let user = find(name);<br><span class="dim">41 −</span> if user.old { return; }<br><span class="dim">41 +</span> if user.expired() { return refuse(); }<br><br><span class="lbl">Your comment</span><span class="dim">Pending: only you can see it</span></div></div>
+<div class="mock-status"><span>Pending review · 1 comment on 1 file</span><span class="mock-grow"></span><span class="dim">Comment</span><span class="dim">Request changes</span><span>Approve</span></div>
+</div><figcaption>A schematic of a review. The ticks at the left show which files you have finished with, and the bar at the bottom holds your comments until you submit them.</figcaption></figure>
+
+<p>Two things are kept while you read. The first is what you have <b>viewed</b>. Mark a file as viewed and the panel goes on to the next one you have not seen. The mark is stored on GitHub, so it is still there when you come back. The second is your comments. They gather in a <span class="term">pending review</span> that only you can see. The author reads them when you submit the review as a comment, an approval, or a request for changes.</p>
+
+<h2>What it asks you first</h2>
+<blockquote class="principle"><p>An action that loses work or that others will see asks first, over the panel.</p><footer>NyX documentation, <cite>Git panel</cite></footer></blockquote>
+<p>Each question says what will happen in this case, not in general. Cancel is always chosen to begin with, so a Return pressed by habit does no harm. To go ahead you click the action itself or press its own keys.</p>
+<table><thead><tr><th>Before it…</th><th>The question tells you</th></tr></thead><tbody>
+<tr><td>Deletes a branch</td><td>Whether commits are on no other branch and would be lost</td></tr>
+<tr><td>Force pushes</td><td>Which remote branch is written, and which commits it would lose</td></tr>
+<tr><td>Merges a pull request</td><td>Which pull request, by which method, into which branch. If new commits arrive meanwhile, it does not merge</td></tr>
+<tr><td>Submits a review</td><td>Which answer you give, and on which pull request</td></tr>
+</tbody></table>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

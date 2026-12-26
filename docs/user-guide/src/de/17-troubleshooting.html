@@ -1,0 +1,102 @@
+<section class="chapter">
+<h1>Wenn etwas schief geht</h1>
+<p class="lede">Für die meisten Überraschungen gibt es eine kurze Erklärung. Finden Sie heraus, was Sie in diesem Kapitel sehen, lesen Sie, warum es passiert, und tun Sie, was in der letzten Zeile des Eintrags steht.</p>
+
+<div class="glance"><p class="glance-title">In diesem Kapitel</p>
+<ul><li>Wo NyX sagt, was falsch ist</li><li>Funktionen, die ein anderes Programm oder einen Schlüssel erfordern</li><li>Sechzehn Dinge, denen Menschen begegnen, nach Funktion</li></ul></div>
+
+<h2>Wo Sie zuerst suchen sollten</h2>
+<p>NyX öffnet nicht bei jedem Problem eine Warnung. Es sagt, was in der Nähe des Ortes passiert ist, in einer Zeile und oft nur für ein paar Sekunden. Schauen Sie also dort nach, bevor Sie weiter suchen.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Die Statusleiste</p><p>Warum die Spracheingabe aufgehört hat und andere Neuigkeiten von NyX selbst. Es bleibt sechs Sekunden lang.</p></div>
+<div class="card amber"><p class="card-title">Unter einer Webseite</p><p>Warum die Seite abgelehnt wurde und warum etwas, auf das Sie geklickt haben, nicht geöffnet wurde.</p></div>
+<div class="card violet"><p class="card-title">Im Git-Bedienfeld</p><p>Ein Banner mit dem von Git oder GitHub angegebenen Grund, oft mit <span class="ui">Retry</span>.</p></div>
+<div class="card grey"><p class="card-title">Der erste Bereich</p><p>Beim Start von NyX: Einstellungen konnten nicht verwendet werden.</p></div>
+</div>
+
+<p>Überprüfen Sie dann, ob die Funktion alles hat, was sie benötigt. Einige Teile von NyX arbeiten mit etwas, das nicht Teil von NyX ist, und sind ohne es nicht da.</p>
+
+<table><thead><tr><th>Feature</th><th>Was es braucht</th><th>Ohne es</th></tr></thead><tbody>
+<tr><td>Pull-Anfragen</td><td>GitHubs Programm <code>gh</code>, angemeldet</td><td>Der Abschnitt sagt, wie man es installiert oder sich anmeldet. Der Rest des Git-Panels funktioniert</td></tr>
+<tr><td>Chrome-Seiten</td><td>Google Chrome, Chromium oder Edge auf diesem Mac</td><td>Seiten werden nur in WebKit geöffnet. Einem Agenten, der nach Chrome fragt, wird dies mitgeteilt</td></tr>
+<tr><td>Spracheingabe</td><td>Eine ElevenLabs-Taste mit der Berechtigung <b>Speech to Text</b> und eine Netzwerkverbindung</td><td>Die Spracheingabe stoppt sofort und in der Statusleiste wird der Grund angezeigt</td></tr>
+<tr><td>Agenten in der Statusleiste</td><td><code>nyx setup</code>, einmal ausführen, und das Programm <code>jq</code></td><td>Die Leiste zeigt nur NyXs eigene Elemente</td></tr>
+</tbody></table>
+
+<h2>Die App, ihre Einstellungen und die Statusleiste</h2>
+
+<h3>Sie haben eine neue Version installiert, aber es hat sich nichts geändert</h3>
+<p><b>Warum.</b> Eine laufende NyX-Version bleibt in der Version bestehen, mit der sie gestartet wurde. Das Neue tritt erst beim nächsten Start an seine Stelle.</p>
+<p><b>Was zu tun ist.</b> Beenden Sie mit <kbd>⌘</kbd><kbd>Q</kbd> und öffnen Sie NyX erneut. Ihre Fenster und Tabs kommen zurück. Führen Sie dann <code>nyx setup</code> noch einmal aus, wenn Sie es verwenden, um seine Skripte zu aktualisieren. Möglicherweise fragt macOS erneut, ob NyX das Mikrofon verwenden darf.</p>
+
+<h3>Eine Einstellung hat keine Auswirkung</h3>
+<p><b>Warum.</b> NyX liest die Einstellungsdatei beim Start, sodass eine seitdem vorgenommene Änderung noch nicht sichtbar ist. Oder der Name ist falsch geschrieben oder der Wert ist vom falschen Typ und NyX hat ihn übersprungen.</p>
+<p><b>Was zu tun ist.</b> Starten Sie NyX erneut und lesen Sie den oberen Teil des ersten Bereichs. Wenn etwas übersprungen wurde, wird es dort mit dem Grund benannt. <a class="xref" href="#ch15">Kapitel 15</a> zeigt einen solchen Hinweis.</p>
+
+<h3>Die Shell sagt, dass sie <code>nyx</code> nicht kennt</h3>
+<p><b>Warum.</b> Der Befehl befindet sich in der App und Ihre Shell sucht dort nicht.</p>
+<p><b>Was zu tun ist.</b> Führen Sie <code>/Applications/NyX.app/Contents/MacOS/nyx setup path</code> einmal aus. Wenn Sie eine Warnung erhalten, dass sich der Ordner mit dem Link nicht auf Ihrem <code>PATH</code> befindet, fügen Sie die angezeigte Zeile zur Startdatei Ihrer Shell hinzu und öffnen Sie einen neuen Tab.</p>
+
+<h3>In der Statusleiste wird nie angezeigt, wie der letzte Befehl endete</h3>
+<p><b>Warum.</b> NyX sieht Text, keine Befehle. Die Shell muss markieren, wo ein Befehl beginnt und endet, und die meisten Shells tun dies nicht selbst.</p>
+<p><b>Was zu tun ist.</b> Führen Sie mit zsh <code>nyx setup zsh</code> aus und öffnen Sie einen neuen Tab. Mit denselben Markierungen können Sie von Eingabeaufforderung zu Eingabeaufforderung springen und das Git-Bedienfeld nach jedem Befehl auf dem neuesten Stand halten.</p>
+
+<h2>Spracheingabe</h2>
+
+<h3>Wenn Sie <kbd>Fn</kbd> loslassen, wird das Emoji-Fenster geöffnet oder die Tastatur geändert</h3>
+<p><b>Warum.</b> macOS hat eine eigene Aktion für diesen Schlüssel, und NyX kann sie nicht zurückhalten.</p>
+<p><b>Was zu tun ist.</b> Öffnen Sie in den Systemeinstellungen die Tastatur und stellen Sie „Taste 🌐 drücken, um“ auf „Nichts tun“ ein. Oder lassen Sie die Taste in Ruhe und nutzen Sie die Freisprech-Sprachsteuerung <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>.</p>
+
+<h3>Wenn Sie <kbd>Fn</kbd> zum ersten Mal gedrückt halten, wird nichts eingegeben</h3>
+<p><b>Warum.</b> macOS fragt, ob NyX das Mikrofon verwenden darf. Seine Frage beansprucht die Tastatur, und für NyX ist das dasselbe wie das Loslassen der Taste.</p>
+<p><b>Was zu tun ist.</b> Lassen Sie es zu und halten Sie dann <kbd>Fn</kbd> erneut gedrückt. Wenn Sie Nein gesagt haben, schalten Sie NyX in den Systemeinstellungen unter Datenschutz und Sicherheit, Mikrofon ein.</p>
+
+<h3>In der Statusleiste wird angezeigt, dass kein Schlüssel vorhanden ist</h3>
+<p><b>Warum.</b> Voice benötigt Ihren ElevenLabs-Schlüssel in der Variablen <code>ELEVENLABS_API_KEY</code>. NyX fragt Ihre Login-Shell danach, und die Shell hatte es nicht.</p>
+<p><b>Was zu tun ist.</b> Fügen Sie die Zeile <code>export</code> in die Startdatei Ihrer Shell ein, wie in <a class="xref" href="#ch13">Kapitel 13</a> beschrieben, und schalten Sie die Sprachausgabe wieder ein. Einem Schlüssel, der vorhanden ist, aber abgelehnt wird, fehlt möglicherweise die Berechtigung „Sprache in Text umwandeln“.</p>
+
+<h2>Git und Dateien</h2>
+
+<h3>Das Git-Panel zeigt keine Pull-Anfragen an</h3>
+<p><b>Warum.</b> Das Panel liest GitHub bis <code>gh</code>. Es ist nicht installiert, Sie sind nicht angemeldet oder das Repository verfügt über kein Remote auf GitHub.</p>
+<p><b>Was zu tun ist.</b> Der Abschnitt sagt, um welche davon es sich handelt. Installieren Sie das Programm mit <code>brew install gh</code>. Um sich anzumelden, drücken Sie die Taste: Auf Ihre Eingabeaufforderung hin wird <code>gh auth login</code> geschrieben, und Sie drücken dort die Eingabetaste. Wählen Sie dann <span class="ui">Retry</span>.</p>
+
+<h3>Die Zahlen neben dem Zweig sehen alt aus</h3>
+<p><b>Warum.</b> Wie weit Sie vorne oder hinten liegen, wird anhand Ihres letzten Abrufs gemessen, und das Panel holt sich nicht von selbst. Ein Zweig, der auf GitHub gelöscht wurde, sieht aus demselben Grund lebendig aus.</p>
+<p><b>Was zu tun ist.</b> Klicken Sie auf die Zeile unter dem Namen des Zweigs, der angibt, wann Sie das letzte Mal abgerufen haben. Wenn Sie gerade zu einem anderen Ordner gewechselt haben, warten Sie einen Moment: Das Panel kann noch so lange den alten Ordner anzeigen.</p>
+
+<h3>Das Git-Bedienfeld deckt das Ende Ihrer Zeilen ab</h3>
+<p><b>Warum.</b> In einem Fenster mit einer Breite von weniger als 1.000 Punkt ist neben den Scheiben kein Platz, daher liegt das Paneel darüber. In der Dokumentation heißt es dazu: „So soll das Overlay funktionieren; es liest sich als Fehler.“</p>
+<p><b>Was zu tun ist.</b> Machen Sie das Fenster breiter und schieben Sie die Scheiben für das Bedienfeld zur Seite. Oder verstecken Sie es mit <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd>, wenn Sie fertig sind.</p>
+
+<h3>Der Editor meldet „Datei auf Datenträger geändert“</h3>
+<p><b>Warum.</b> Ein anderes Programm hat die Datei geschrieben, während Sie Änderungen hatten, die nicht gespeichert wurden. Dies geschieht auch, wenn Sie zu einem anderen Zweig wechseln, und das Git-Bedienfeld warnt Sie vor dem Wechsel nicht vor nicht gespeicherten Dateien.</p>
+<p><b>Was zu tun ist.</b> Es ist noch nichts verloren. Drücken Sie <kbd>⌘</kbd><kbd>S</kbd>, und der Editor fragt: Behalten Sie Ihren Text und überschreiben Sie die Datei, oder lesen Sie die Datei erneut und verwerfen Sie Ihre Änderungen. Speichern Sie Ihre Dateien, bevor Sie den Zweig wechseln.</p>
+
+<aside class="note"><p class="callout-title">Hinweis</p><p>Das Git-Panel macht nicht alles, was GitHub macht. Beschriftungen, Beauftragte und der Meilenstein eines Pull-Requests können von dort aus nicht geändert werden, und ein Pull-Request von einem Fork an seinen übergeordneten Fork kann nicht gestellt werden. Nutzen Sie hierfür die eigene Seite von GitHub. Die Liste bekannter Lücken, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, fügt hinzu: „Nichts, was hier aufgeführt ist, verliert Arbeit oder wirkt auf GitHub, ohne zu fragen.“</p></aside>
+
+<h2>Webseiten und Agenten</h2>
+
+<h3>Eine Site funktioniert nicht oder ein Teil davon bleibt leer</h3>
+<p><b>Warum.</b> NyX lädt nichts von etwa 600 Hosts, die für Werbung und Tracking bekannt sind. Einige Websites benötigen eine davon.</p>
+<p><b>Was zu tun ist.</b> Klicken Sie auf das Schild in der Adresszeile. Die Seite wird ohne Blockierung erneut geladen, und NyX merkt sich das für diese Site.</p>
+
+<h3>Eine Website fordert Sie auf, sich nach einem Neustart erneut anzumelden</h3>
+<p><b>Warum.</b> Einige Websites behalten ihre Anmeldung nur so lange bei, bis der Browser geschlossen wird, und das Beenden von NyX zählt dazu.</p>
+<p><b>Was zu tun ist.</b> Markieren Sie „Angemeldet bleiben“ auf der Website, wenn es ein solches Kästchen gibt.</p>
+
+<h3>Die einzige Antwort, die Ihnen angeboten wird, ist <span class="ui">Don’t allow</span></h3>
+<p><b>Warum.</b> Ein Agent möchte etwas tun, und der Bereich ist zu klein, um alles anzuzeigen: die gesamte Adresse, jedes Feld des Formulars oder jede Datei. Mit NyX können Sie nicht zulassen, was Sie nicht lesen können.</p>
+<p><b>Was zu tun ist.</b> Vergrößern Sie den Bereich. Die anderen Antworten werden angezeigt.</p>
+
+<h3>Ein Agent kommt nicht an einer Anmeldeseite vorbei</h3>
+<p><b>Warum.</b> Einige dieser Seiten senden selbst ein Formular, ohne dass jemand einen Knopf gedrückt hat. Während ein Agent fährt, stoppt NyX ein solches Formular und teilt es dem Agenten mit.</p>
+<p><b>Was zu tun ist.</b> Übernehmen Sie mit <kbd>⌘</kbd><kbd>.</kbd>, gehen Sie die Seite selbst durch und geben Sie sie mit <kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd> zurück. Wenn die Website eine Chrome-Seite ablehnt, versuchen Sie es in WebKit: Einige Websites lehnen Chrome ab, das ohne Fenster ausgeführt wird.</p>
+
+<h3>Ein Browser-Worker steht in der Warteschlange oder ist blockiert</h3>
+<p><b>Warum.</b> <span class="ui">Queued</span> ist normal: Ein Lauf führt vier Seiten gleichzeitig aus, es sei denn, sein Agent hat eine andere Zahl gewählt, und alle Läufe zusammen werden höchstens acht Seiten ausgeführt. Ein blockierter Worker kann nicht starten, weil ein Test, von dem er abhängt, nicht bestanden wurde oder weil seine Browser-Engine nicht verwendet werden kann.</p>
+<p><b>Was zu tun ist.</b> Öffnen Sie die Liste unter dem <span class="ui">Swarm</span>-Chip. Die zweite Zeile jedes Arbeiters gibt den Grund an. Einer mit der Aufschrift „<span class="ui">Needs you</span> wartet auf eine Antwort von Ihnen“ und die anderen machen in der Zwischenzeit weiter.</p>
+
+<p class="sources"><b>Quellen</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git-known-issues.md"><code>docs/git-known-issues.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/git.md"><code>docs/git.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/voice.md"><code>docs/voice.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser-swarm.md"><code>docs/browser-swarm.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/command-line.md"><code>docs/command-line.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

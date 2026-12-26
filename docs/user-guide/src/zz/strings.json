@@ -1,0 +1,13 @@
+{
+  "language_name": "English",
+  "pdf_title": "NyX User Guide",
+  "running": "NyX User Guide",
+  "title": "User Guide",
+  "tagline": "How the fast terminal for macOS works: its window, its files, Git, the web, your voice and your coding agents.",
+  "edition": "First edition, December 2026",
+  "for_version": "For NyX 0.1 on macOS 13 or later",
+  "also_in": "Also in Tiếng Việt, 日本語, 中文, 한국어, Français, Deutsch, Español, Português and Русский",
+  "chapter": "Chapter",
+  "figure": "Figure {n}",
+  "contents": "Contents"
+}

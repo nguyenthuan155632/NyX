@@ -1,0 +1,66 @@
+<section class="chapter">
+<h1>Làm việc trong terminal</h1>
+<p class="lede">Terminal là một trang dài được viết từ dưới lên. Chương này cho thấy cách NyX giúp bạn tìm đường quay lại trang đó, sử dụng lại nội dung trên đó và viết văn bản dài hơn khi có dấu nhắc.</p>
+
+<div class="glance"><p class="glance-title">Trong chương này</p>
+<ul><li>Nhìn lại và tìm kiếm những gì đã được in</li><li>Chuyển từ dấu nhắc này sang dấu nhắc khác</li><li>Bạn có thể nhấp vào các liên kết và tên tệp</li><li>Các lệnh trước đây, sẵn sàng để sử dụng lại</li><li>Viết cho nhân viên, bằng bất kỳ ngôn ngữ nào</li></ul></div>
+
+<h2>Xem lại kết quả trước đó</h2>
+<p>Khi một terminal đầy, các đường của nó di chuyển lên trên và khuất tầm nhìn, nhưng chúng không biến mất. NyX giữ 10.000 dòng cuối cùng của mỗi terminal, được gọi là <span class="term">cuộn ngược</span>. Bạn di chuyển qua nó bằng bàn di chuột hoặc con lăn chuột, như trong bất kỳ tài liệu nào. Cài đặt cho phép bạn giữ nhiều hoặc ít dòng hơn.</p>
+<p>Có thể cuộn một hoặc hai trang cuối cùng. Để tìm một từ trong mười nghìn dòng, hãy nhấn <kbd>⌘</kbd><kbd>F</kbd>. Một trường nhỏ mở ra ở góc trên bên phải của khung. Khi bạn nhập, NyX đánh dấu mọi vị trí xuất hiện văn bản, trên màn hình và trong cuộn lùi, đồng thời hiển thị một trong số chúng sáng hơn: vị trí hiện tại. Việc tìm kiếm bắt đầu ở dòng mới nhất và đi lên, bởi vì trong một terminal, điều bạn tìm kiếm thường đã xảy ra cách đây một lúc. Nó không phân biệt chữ in hoa hay chữ nhỏ, và nó cũng tìm thấy một từ có một dòng dài bị ngắt làm đôi.</p>
+
+<h3>Từ dấu nhắc này đến dấu nhắc khác</h3>
+<p>Thường thì bạn không tìm một từ mà tìm một địa điểm: kết quả của lệnh cuối cùng đó bắt đầu từ đâu? Nếu shell của bạn đánh dấu dấu nhắc của nó, NyX có thể đưa bạn đến đó. <kbd>⌘</kbd><kbd>↑</kbd> đặt dấu nhắc trước đó ở đầu khung và <kbd>⌘</kbd><kbd>↓</kbd> đặt dấu nhắc tiếp theo. Chạy thử bốn trăm dòng sẽ trở thành một bước.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-pane"><span class="prompt">❯</span> git pull<br><span class="dim">Đang cập nhật 3f1c2ab..9d07e14<br>14 tệp đã được thay đổi</span><br><br><span class="prompt">❯</span> npm test<br><span class="dim">… 400 dòng kết quả …<br>12 đạt, 1 trượt</span><br><br><span class="prompt">❯</span></div>
+<div class="mock-pane"><span class="lbl">Tiến lên hai bước</span><span class="dim">Sự kéo và những gì nó đã thay đổi</span><br><br><br><span class="lbl">Tiến lên một bước</span><span class="dim">Bước bắt đầu chạy thử nghiệm, ở đầu bảng</span><br><br><br><span class="lbl">Bạn đang ở đây</span></div></div>
+</div><figcaption>Mỗi dấu nhắc là một dấu trang. Bạn bước qua kết quả giữa chúng, cho dù nó dài bao nhiêu.</figcaption></figure>
+
+<p>Các dấu hiệu là các dấu hiệu vô hình mà shell gửi khi nó hiển thị dấu nhắc cũng như khi một lệnh bắt đầu và kết thúc. Một số vỏ đã gửi chúng rồi. Đối với zsh, <code>nyx setup zsh</code> thêm chúng một lần và mãi mãi. Chúng đáng có: các dấu giống nhau cho thanh trạng thái biết lệnh cuối cùng đã kết thúc như thế nào và mất bao lâu, đồng thời chúng giúp NyX tìm đúng tệp khi bạn nhấp vào tên trong kết quả cũ.</p>
+
+<h2>Liên kết và đường dẫn tệp</h2>
+<p>Chương trình in hai loại nội dung bạn muốn mở: địa chỉ web và tên tệp. Giữ <kbd>⌘</kbd> và di chuyển con trỏ qua văn bản. Những gì có thể mở được sẽ được gạch chân và một cú nhấp chuột sẽ mở ra nó. Nếu không có <kbd>⌘</kbd> thì không có gì thay đổi nên bạn có thể chọn văn bản bằng chuột như mọi khi.</p>
+
+<div class="cards">
+<div class="card violet"><p class="card-title">Địa chỉ web hoặc thư</p><p>Mở trong trình duyệt hoặc ứng dụng thư của bạn. Thay vào đó, cài đặt sẽ gửi liên kết web đến một trang trong NyX.</p></div>
+<div class="card mint"><p class="card-title">Một tệp</p><p>Mở trong trình chỉnh sửa của NyX trong một tab mới, tại dòng và cột nếu văn bản đặt tên cho chúng.</p></div>
+<div class="card amber"><p class="card-title">Một thư mục</p><p>Mở dưới dạng tab mới, với shell đã có trong thư mục đó.</p></div>
+</div>
+
+<p>Tên tệp hữu ích hơn cả hai. Một trình biên dịch tìm ra lỗi, tìm kiếm trong mã của bạn, một danh sách các thay đổi: tất cả chúng đều in tên tệp, thường có số dòng phía sau. Trong thông báo bên dưới, nhấp chuột vào phần được gạch chân sẽ đưa bạn đến dòng 83 của tệp, với con trỏ ở cột 12.</p>
+<pre>$ cargo build
+error[E0425]: cannot find value `nam` in this scope
+  --> <span class="o"><u>src/tabs.rs:83:12</u></span></pre>
+<p>NyX không đoán được. Nó chỉ gạch chân một tên khi tệp hoặc thư mục có tên đó thực sự tồn tại. Nó tìm từ thư mục mà lệnh đã chạy, do đó, một cú nhấp chuột vẫn tìm thấy tệp khi bạn đi đến một thư mục khác, miễn là shell của bạn gửi các dấu được mô tả ở trên. Nếu tệp đã được mở trong một tab, NyX sẽ đưa bạn đến tab đó thay vì mở hai lần.</p>
+
+<aside class="note"><p class="callout-title">Lưu ý</p><p>Trong khi bạn kết nối với một máy tính khác, chẳng hạn như với <code>ssh</code> hoặc làm việc bên trong một vùng chứa, tên tệp không phải là liên kết. Những tệp đó không có trên máy Mac của bạn và tệp có cùng tên ở đây sẽ là tệp sai. Địa chỉ web vẫn hoạt động.</p></aside>
+
+<h2>Lịch sử lệnh</h2>
+<p>Shell của bạn ghi lại các lệnh bạn chạy, nhưng nó hiển thị từng lệnh một. NyX hiển thị chúng dưới dạng danh sách. Nhấn <kbd>⇧</kbd><kbd>⌘</kbd><kbd>H</kbd> hoặc nhấp vào <span class="ui">History</span> trên thanh tiêu đề và các lệnh trước đây của bạn sẽ mở trên khung, với lệnh mới nhất ở trên cùng. Một lệnh bạn đã chạy hai mươi lần sẽ có một lần ở vị trí nó chạy lần cuối.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/history.png" alt="">
+<span class="pin" style="left:62%;top:27%">1</span><span class="pin" style="left:57%;top:35.8%">2</span><span class="pin" style="left:76.5%;top:42.7%">3</span><span class="pin" style="left:60%;top:77.3%">4</span></div>
+<ol class="legend">
+<li><b>Tìm kiếm.</b> Nhập các phần của lệnh, theo thứ tự bất kỳ.</li>
+<li><b>Lệnh đã chọn.</b> Quay lại hoặc nhấp chuột vào hàng khác, đặt lệnh đó tại dấu nhắc.</li>
+<li><b>Tuổi.</b> Nó đã chạy được bao lâu rồi, nếu vỏ của bạn ghi lại thời gian.</li>
+<li><b>Nguồn.</b> Tệp lịch sử mà danh sách được đọc từ đó và có bao nhiêu lệnh trong đó.</li>
+</ol>
+<figcaption>Lịch sử lệnh qua terminal. Danh sách sẽ đóng khi bạn chọn và terminal đằng sau danh sách đó vẫn như cũ.</figcaption></figure>
+
+<p>Để thu hẹp danh sách, hãy nhập những gì bạn nhớ. Đối với lệnh sao chép thư mục vào máy chủ, <code>server rsync</code> là đủ: mỗi từ phải xuất hiện ở đâu đó và thứ tự không quan trọng. Sau đó đến phần quan trọng. NyX đặt lệnh tại dấu nhắc của bạn và dừng ở đó.</p>
+
+<blockquote class="principle"><p>Return đặt lệnh đã chọn tại dấu nhắc của khung được tập trung mà không cần chạy lệnh đó, vì vậy bạn có thể thay đổi lệnh đó và tự nhấn Return.</p><footer>Tài liệu NyX, <cite>Command history</cite></footer></blockquote>
+<p>Danh sách được đọc từ tệp lịch sử của zsh, bash hoặc cá mỗi khi bạn mở nó và NyX không giữ danh sách riêng. Nếu lệnh từ một phút trước bị thiếu, shell của bạn vẫn chưa ghi nó ra. Một số shell chỉ làm như vậy khi chúng kết thúc và cài đặt của chúng có thể thay đổi điều đó.</p>
+
+<h2>Nhập lệnh tại dấu nhắc</h2>
+<p>Các phím để di chuyển trong một dòng là các phím của mọi trường văn bản trên máy Mac: với <kbd>⌥</kbd> các mũi tên đi theo từ, với <kbd>⌘</kbd> ở cuối dòng. Bạn không cần phải học bộ thứ hai cho terminal.</p>
+<p>Một shell lấy một dòng mỗi lần và <kbd>↩</kbd> sẽ gửi nó. Đối với một trợ lý lập trình, bạn thường muốn viết nhiều hơn: một vài câu, một danh sách, một ví dụ. Ở đó <kbd>⇧</kbd><kbd>↩</kbd> bắt đầu một dòng mới mà không gửi những gì bạn đã viết, bằng Mã Claude và các công cụ tương tự. Trong một trình bao đơn giản, các phím giống nhau sẽ thực hiện chức năng của Return.</p>
+<p>Bạn có thể viết bằng ngôn ngữ của riêng bạn. Các phương thức nhập liệu, công cụ trợ giúp của macOS xây dựng các chữ cái tiếng Việt, tiếng Nhật, tiếng Trung và các chữ cái khác từ một số lần nhấn phím, hoạt động trong các terminal cũng như trong các trường tìm kiếm của NyX. Văn bản bằng những ngôn ngữ này chiếm đủ không gian cần thiết và biểu tượng cảm xúc xuất hiện đầy màu sắc. Nếu bạn muốn nói hơn là gõ, hãy xem <a class="xref" href="#ch13">Chương 13</a>.</p>
+
+<h3>Hình ảnh giữa các dòng</h3>
+<p>Một số chương trình có thể vẽ ảnh vào terminal, chẳng hạn như biểu đồ hoặc chế độ xem nhỏ của ảnh. NyX hiển thị nó ở vị trí của nó trong văn bản và nó cuộn đi cùng với các dòng xung quanh nó. Không có gì cần phải được bật. Chương trình phải sử dụng một trong hai cách gửi ảnh phổ biến, được đặt tên theo terminal kitty và iTerm2 đã giới thiệu chúng. Để xem tệp ảnh trên máy Mac, bạn không cần chương trình như vậy: NyX tự mở tệp đó, như <a class="xref" href="#ch06">Chương 6</a> giải thích.</p>
+
+<p class="sources"><b>Nguồn</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/history.md"><code>docs/history.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/status-bar.md"><code>docs/status-bar.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

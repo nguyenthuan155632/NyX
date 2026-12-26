@@ -1,0 +1,77 @@
+<section class="chapter">
+<h1>Editing and previewing files</h1>
+<p class="lede">NyX opens text in an editor of its own, and shows documents, tables and pictures the way they are meant to be seen. This chapter explains how both take care of your files.</p>
+
+<div class="glance"><p class="glance-title">In this chapter</p>
+<ul><li>What kind of editor it is</li><li>How saving, undo and long lines work</li><li>What happens when another program changes your file</li><li>Previews, and what a preview is not allowed to do</li></ul></div>
+
+<h2>An editor inside a pane</h2>
+<p>You rarely start the editor yourself. You choose a file in the finder or the sidebar, or click its name in a terminal, and the file opens in a tab of its own. In a shell you can also type <code>nyx edit</code> and the name of a file. Then the editor opens in that same pane, and the shell is back when you close it. If the file does not exist, it is made when you first save.</p>
+<p>If you have used a terminal editor before, you may expect to learn commands first. Here there is nothing to learn:</p>
+
+<blockquote><p>It is a plain editor, like TextEdit: no modes, the Mac keys you expect, and syntax highlighting for popular languages.</p><footer>NyX documentation, <cite>Editor</cite></footer></blockquote>
+
+<p>You click where you want to write, and write. <kbd>⌘</kbd><kbd>S</kbd> saves, <kbd>⌘</kbd><kbd>Z</kbd> undoes, <kbd>⌘</kbd><kbd>F</kbd> searches in the file and <kbd>⌘</kbd><kbd>W</kbd> closes it. <span class="term">Syntax highlighting</span> means that the words of a programming language are coloured by what they are, such as a keyword, a number or a comment. It changes nothing in the file.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/editor.png" alt="">
+<span class="pin" style="left:76.6%;top:9.8%">1</span><span class="pin" style="left:17%;top:49%">2</span><span class="pin" style="left:84%;top:16%">3</span><span class="pin" style="left:85%;top:52%">4</span><span class="pin" style="left:54%;top:75.5%">5</span></div>
+<ol class="legend">
+<li><b>File tabs.</b> Three open files, to the right of two terminals.</li>
+<li><b>Sidebar.</b> The project. Yellow has changed, green is new.</li>
+<li><b>Top line.</b> The file, its folder and its language.</li>
+<li><b>Text.</b> With the number of each line at the left.</li>
+<li><b>Bottom line.</b> Where the cursor is, how the file is written, and messages such as “Saved”.</li>
+</ol>
+<figcaption>A source file in the editor, with the sidebar open. The editor uses the font and the glass background of your terminal.</figcaption></figure>
+
+<h2>Saving, undo and long lines</h2>
+<p>While a file has changes that are not saved, a dot stands in the top line of the editor and on the tab. Undo goes back step by step, and what you typed in one go is one step. When you close a file with unsaved changes, the editor asks whether to save them, to discard them or to go on working.</p>
+<p>Saving is the moment when a file is most at risk. If a program writes over a file and is stopped halfway, half a file is left. NyX goes another way.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>Look</b>Has another program changed the file since? Then the editor asks first.</li>
+<li><span class="step">2</span><b>Write beside it</b>The new text goes into a new file next to the old one.</li>
+<li><span class="step">3</span><b>Exchange</b>When it is complete, it takes the place and the name of the old file.</li>
+</ol></div>
+<figcaption>How a file is saved. Until the last step the old version is untouched, so a crash never leaves half a file. A few files, such as those that belong to another user, are written in place instead.</figcaption></figure>
+
+<p>The editor also leaves alone what you did not change. The way lines end, which differs between Mac and Windows, stays as it was, and so do the permissions of the file and its Finder tags. New lines are indented in the way the file already does it.</p>
+<p>Long lines are treated by what they are. In a letter, a note or a Markdown document, a line that is too long goes on in the next row, broken between two words. In code it does not, because there the shape of the lines carries meaning, and the view moves sideways with your cursor instead. <kbd>⌥</kbd><kbd>Z</kbd> changes this for the file you are in.</p>
+
+<h2>When another program changes the file</h2>
+<p>Your editor is not the only one that writes to your files. A coding agent changes them, Git replaces them when you go to another branch, and a formatter tidies them up. NyX looks at the open file about once a second. What it does then depends on you.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">You changed nothing</p><p>The new version is read at once, and your cursor keeps its place. The bottom line says “Reloaded”. Undo brings back what was there before.</p></div>
+<div class="card amber"><p class="card-title">You have unsaved changes</p><p>They are left alone. The bottom line says “File changed on disk”. When you save, you choose: write over the file, or read it again.</p></div>
+<div class="card grey"><p class="card-title">The file was deleted</p><p>Your text stays open and counts as unsaved. Save it, and the file is there again.</p></div>
+</div>
+
+<p>So you can open a file an agent works on, and watch the text change. Once you type something yourself, NyX stops replacing the text and asks before one version wins over the other.</p>
+
+<aside class="note"><p class="callout-title">Note</p><p>If the editor is ended while it holds unsaved changes, for example because NyX crashed, it writes them to a recovery copy next to the file, with a name that ends in <code>.nyx-recover</code>. The next time you open the file, the bottom line tells you where the copy is. Take from it what you need, then delete it yourself. Only an editor that is killed by force has no time for this.</p></aside>
+
+<h2>Previews</h2>
+<p>Some files are written in one form and read in another. A Markdown file is full of small signs, and a table saved as CSV is a field of commas. A <span class="term">preview</span> shows the same file, in the same pane, as a reader would see it. NyX makes them of Markdown documents, tables in CSV files, web pages in HTML, and pictures.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/preview-markdown.png" alt=""></div><div><img src="screenshots/preview-csv.png" alt=""></div></div><figcaption>A Markdown document with headings and a table, and a CSV file with numbered rows. In a long table the header stays in sight while the rows move. The chip <span class="ui">Source</span> at the top right leads back to the text.</figcaption></figure>
+
+<p>A Markdown, HTML or CSV file opens in the editor first. <kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd>, or the chip <span class="ui">Preview</span> at the top right of the pane, turns it over to its other side, and the same keys turn it back. A picture has no text to edit, so it opens as a preview right away, no larger than it really is, with its name and size below. If you read more than you write, a setting opens the other kinds as previews too.</p>
+
+<figure class="pair shot"><div class="pair-row"><div><img src="screenshots/preview-html.png" alt=""></div><div><img src="screenshots/preview-image.png" alt=""></div></div><figcaption>An HTML report, shown as a browser would show it, and a picture fitted to its pane. A click on a picture switches between this view and its actual size.</figcaption></figure>
+
+<p>A preview follows its file. When you save the text, or an agent does, the preview shows the new version within a second and stays where you had scrolled to. While a preview is in sight, your keys belong to it: you can scroll, enlarge it and copy from it, but you cannot change the file by accident.</p>
+
+<h2>What a preview may do</h2>
+<p>Files come from everywhere: from a colleague, a download, a project you are only trying out. A document that is shown like a web page could try to behave like one, and call home when you open it. NyX does not let it.</p>
+
+<blockquote class="principle"><p>Only files on this Mac are read, and only those in the file’s folder and below it.</p><footer>NyX documentation, <cite>Preview</cite></footer></blockquote>
+
+<p>Nothing is loaded from the internet, not even a picture that the document refers to. That is why a picture in a README may be missing in the preview: it lives on a server, not in the folder. Markdown, CSV and picture previews run no programs at all. An HTML file runs its own scripts, because without them many reports would stay empty, but they are shut in: they cannot open windows, start downloads, or ask for your camera, your microphone or your location.</p>
+<p>A link that you click yourself does work. A web address opens in your browser, and a link in a Markdown document to another file in the same folder opens that file in NyX. A page that tries to follow a link without your click gets nowhere.</p>
+
+<aside class="privacy"><p class="callout-title">Privacy</p><p>Opening a preview tells nobody that you opened it. If you trust your HTML files and want them to load pictures and scripts from the internet, one line in the settings allows it, for HTML files only. See <a class="xref" href="#ch15">Chapter 15</a>.</p></aside>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/preview.md"><code>docs/preview.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a></p>
+</section>

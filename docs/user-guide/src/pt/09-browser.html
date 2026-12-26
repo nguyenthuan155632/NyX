@@ -1,0 +1,73 @@
+<section class="chapter">
+<h1>O navegador da web</h1>
+<p class="lede">NyX mostra páginas da web em sua própria janela, em uma aba ou ao lado do seu terminal. Este capítulo explica como uma página chega lá, o que o NyX lembra dela e o que a página deve perguntar primeiro.</p>
+
+<div class="glance"><p class="glance-title">Neste capítulo</p>
+<ul><li>Uma página em uma guia própria ou ao lado do terminal</li><li>O que acontece com as palavras que você digita na linha de endereço</li><li>O que permanece de um dia para o outro e o que uma guia privada esquece</li><li>Downloads, anúncios bloqueados e perguntas sobre sua câmera e localização</li><li>Mostrar uma página no Chrome</li></ul></div>
+
+<h2>Uma página é um painel</h2>
+<p>Trabalhar em um terminal geralmente precisa de uma página da web próxima: o manual de uma biblioteca ou o site que você está construindo. No NyX, essa página não reside em outro aplicativo. Ele é mostrado em um <span class="term">painel da web</span>, uma parte da janela que contém uma página onde outro painel contém um shell. (Painéis e guias são explicados no <a class="xref" href="#ch03">Capítulo 3</a>.) Você navega nele como em qualquer navegador: você lê, segue links, preenche formulários e volta.</p>
+<p>NyX não desenha a página em si. Ele fornece o endereço do <span class="term">WebKit</span>, o mecanismo do navegador que pertence ao macOS e que o Safari também usa. Um mecanismo é a parte de um navegador que transforma o que um site envia na página que você vê.</p>
+<p>Uma página pode ficar em dois lugares. <kbd>⌘</kbd><kbd>L</kbd> abre em uma guia própria, com uma linha de endereço vazia pronta para você digitar. O chip <span class="ui">Web</span> na barra de título abre à direita do painel em que você está trabalhando, na mesma guia. Clique novamente no chip e a página sai do caminho; clique nele mais uma vez e a página voltará onde estava, no mesmo tamanho. Uma página oculta não é uma página fechada. Ele continua funcionando enquanto você não o vê.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on">~/shop</span><span class="mock-grow"></span><span class="mock-chip on">Web</span></div>
+<div class="mock-body"><div class="mock-pane"><span class="lbl">Terminal</span><span class="prompt">❯</span> npm run dev<br><span class="dim">seu servidor entra aqui</span></div>
+<div class="mock-pane mint"><span class="lbl">Página da Web</span><span class="mock-chip">localhost:3000</span><br><br><span class="dim">o site que você está construindo, ativo</span></div></div>
+<div class="mock-status"><span>principal</span><span class="dim">2 painéis</span><span class="mock-grow"></span></div>
+</div><figcaption>Uma página ao lado de um terminal compartilha sua aba. O chip da Web esconde a página e dá espaço ao terminal, depois a traz de volta.</figcaption></figure>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/browser.png" alt="">
+<span class="pin" style="left:50%;top:13.8%">1</span><span class="pin" style="left:82.4%;top:13.8%">2</span><span class="pin" style="left:50%;top:18.7%">3</span><span class="pin" style="left:10.8%;top:52%">4</span><span class="pin" style="left:62%;top:78.9%">5</span><span class="pin" style="left:50%;top:84.5%">6</span></div>
+<ol class="legend"><li><b>Linha de endereço.</b> Voltar, avançar e recarregar, o mecanismo que desenha a página e o endereço.</li><li><b>Escudo e estrela.</b> Se os anúncios estão bloqueados aqui e se a página é um marcador. Depois deles, vem um painel maior, seu navegador padrão, e fecha.</li><li><b>Quem está dirigindo.</b> Esta barra só aparece quando um programa usa a página.</li><li><b>A página.</b> Desenhada pelo WebKit.</li><li><b>As últimas etapas.</b> Também apenas em uma página que um programa usou.</li><li><b>Linha de status.</b> Se a página está carregando e quem dirige. isso.</li></ol>
+<figcaption>Uma página espalhada por toda a janela. Um agente de codificação abriu e a pessoa assumiu o controle, por isso a barra e as etapas estão lá. Uma página que você mesmo abre não tem nenhum dos dois. O <a class="xref" href="#ch10">Capítulo 10</a> os explica.</figcaption></figure>
+
+<h2>De um endereço para uma página</h2>
+<p>A linha de endereço aceita mais de endereços. Um endereço completo ou o nome de um site como <code>docs.rs/wgpu</code> abre esse site. <code>localhost:3000</code> abre o servidor que roda naquela porta do seu próprio Mac. Qualquer outra coisa é considerada palavras a serem procuradas, e NyX abre uma pesquisa na web com elas. Enquanto você digita, as páginas correspondentes dos seus favoritos e do seu histórico aparecem abaixo da linha, portanto, a página que você visitou está a algumas letras de distância.</p>
+<p>Uma pequena placa na frente do endereço indica a que você está conectado. Um bloqueio significa que a página veio através de uma conexão segura com um certificado em que seu Mac confia. Um servidor significa que a página vem deste Mac. Um globo representa qualquer outra coisa. O nome do site está em negrito, e quando a linha fica curta, o final desse nome permanece, pois o final diz de quem é o site. Quando um site não consegue provar quem é, o NyX não o abre e o único botão nessa página é <span class="ui">Go back</span>.</p>
+<p>Links que um programa imprime em um terminal também podem ser abertos: segure <kbd>⌘</kbd> e clique em um. A princípio, esse link vai para o seu navegador padrão. Se você preferir em NyX, escreva <code>links = "nyx"</code> em <code>[browser]</code> no arquivo de configuração (<a class="xref" href="#ch15">Capítulo 15</a>).</p>
+
+<h2>O que NyX guarda para você</h2>
+<p>Um site reconhece você pelos <span class="term">cookies</span>, pequenas notas que ele deixa no navegador. NyX os mantém, então você ainda estará conectado na próxima vez que for iniciado. Eles são do próprio NyX e não são obtidos de outros navegadores, então você faz login em cada site mais uma vez aqui. Um login que um site pretende durar apenas “até o navegador fechar” termina quando o NyX é encerrado. Muitos sites têm uma caixa como “Mantenha-me conectado” para isso.</p>
+<p>NyX também anota onde você esteve. O histórico lista as últimas 20.000 páginas por dia e marca aquelas que um agente abriu. Um clique na estrela na linha de endereço torna a página um marcador e um segundo clique a remove novamente. Ambas as listas são arquivos no seu Mac que somente o usuário pode ler. <span class="ui">Clear…</span> no histórico pergunta o que você deseja remover: o histórico, os cookies ou as cópias armazenadas das páginas.</p>
+<p>Depois de reiniciar, suas páginas são carregadas novamente onde estavam, com as páginas atrás e à frente delas e o quanto você rolou.</p>
+<p>Quando você não quiser nada disso, abra uma <span class="term">guia privada</span> no menu da barra de título. Ele começa assinado em lugar nenhum e NyX não anota nada.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Uma página comum</p><p>Seus logins permanecem. A página está no histórico e retorna após uma reinicialização.</p></div>
+<div class="card violet"><p class="card-title">Uma guia privada</p><p>Seus cookies desaparecem quando a última guia privada é fechada. Não está no histórico e não volta após uma reinicialização.</p></div>
+<div class="card amber"><p class="card-title">Mantido de ambos</p><p>Um favorito que você adiciona e um arquivo que você baixa, porque você os solicitou.</p></div>
+</div>
+
+<blockquote><p>Uma guia privada não esconde nada dos próprios sites ou da sua rede.</p><footer>Documentação do NyX, <cite>Browser</cite></footer></blockquote>
+
+<h2>Encontrar texto e salvar arquivos</h2>
+<p><kbd>⌘</kbd><kbd>F</kbd> abre um campo de pesquisa na linha de endereço. NyX marca as correspondências enquanto você digita, conta-as onde pode e leva você de uma para a outra. Fechar o campo remove as marcas e deixa você onde estava.</p>
+<p>O arquivo baixado vai direto para a pasta Downloads. Uma faixa abaixo da página mostra a distância e oferece <span class="ui">Show in Finder</span> quando o arquivo estiver lá. Enquanto isso, você pode fechar a guia e o download continua. Sair do NyX o interrompe e remove a parte que chegou.</p>
+
+<blockquote class="principle"><p>Se seu nome for colocado ali, ele recebe um número, como em <code>report (2).pdf</code>; nada é sobrescrito.</p><footer>Documentação NyX, <cite>Browser</cite></footer></blockquote>
+
+<p>NyX também observa como os arquivos começam. Uma página pode enviar um arquivo sem um clique seu. Para outro você será solicitado, para que uma página não possa preencher sua pasta sozinha.</p>
+
+<div class="example"><p class="example-title">Experimente: um manual ao lado do seu trabalho</p>
+<ol class="steps"><li>Clique em um painel de terminal e depois no chip <span class="ui">Web</span> na barra de título. Uma página vazia será aberta à direita.</li><li>Digite <code>docs.rs/wgpu</code> e pressione Return.</li><li>Pressione <kbd>⌘</kbd><kbd>F</kbd> e digite a palavra que você está procurando.</li><li>Clique na estrela. Na próxima vez, algumas letras do endereço lhe oferecerão esta página.</li><li>Clique em <span class="ui">Web</span> novamente. O terminal possui a guia inteira e o manual aguarda atrás dela.</li></ol></div>
+
+<h2>O que uma página não pode fazer sozinha</h2>
+<p>Muitos sites carregam publicidade e rastreamento de outros computadores, chamados hosts. NyX conhece cerca de 600 desses hosts e não lhes pede nada. Isso apenas interrompe as solicitações. Um espaço vazio pode ficar onde um anúncio estaria, e os anúncios veiculados por um site ainda serão exibidos. Se um site não funcionar, clique no escudo. A página carrega novamente sem bloqueio, e NyX lembra disso para este site.</p>
+<p>Quando uma página deseja sua câmera, seu microfone ou sua localização, ela precisa esperar. Uma pergunta aparece na página e você dá uma das três respostas. O macOS também pergunta, na primeira vez que o próprio NyX usa um deles.</p>
+
+<div class="cards">
+<div class="card red"><p class="card-title">Não permitir</p><p>A página é recusada e não pode perguntar novamente até que vá para outra página. Nada é armazenado.</p></div>
+<div class="card amber"><p class="card-title">Permitir uma vez</p><p>Esta solicitação é permitida. O próximo é questionado novamente.</p></div>
+<div class="card mint"><p class="card-title">Sempre permitir este site</p><p>NyX se lembra dele pelo site e pelo que ele pediu, também após uma reinicialização.</p></div>
+</div>
+<aside class="privacy"><p class="callout-title">Privacidade</p><p>Uma resposta “sempre” também conta para um agente que abre o mesmo site posteriormente. Uma aba privada pergunta sempre e não tem “sempre”. Uma página que solicita o envio de notificações é recusada sem questionamentos.</p></aside>
+
+<h2>Mostrar uma página no Chrome</h2>
+<p>Alguns sites querem o Google Chrome. Se o Chrome, Chromium ou Edge estiver instalado no seu Mac, o NyX poderá usá-lo para desenhar uma página. Clique no nome <span class="ui">WebKit</span> na linha de endereço e escolha o outro mecanismo lá. NyX inicia seu próprio Chrome, sem janela, e mostra sua imagem no painel. O endereço é carregado novamente desde o início, então o que você digitou na página desaparece.</p>
+<p>Este Chrome tem um perfil próprio. Ele não conhece nenhum dos logins das suas páginas do WebKit e nenhum do Chrome que você usa todos os dias. Também faltam algumas coisas: não há impressão e nem aba privada, e uma página volta após uma reinicialização sem seu histórico. Antes de fazer login em qualquer coisa, leia a parte sobre o Chrome no <a class="xref" href="#ch10">Capítulo 10</a>. Outras regras se aplicam aos agentes nele, e seus cookies são menos protegidos.</p>
+
+<aside class="note"><p class="callout-title">É bom saber</p><p>NyX não salva senhas e não preenche nenhuma para você. Fechar uma página não pergunta sobre o texto que você digitou nela.</p></aside>
+
+<p class="sources"><b>Fontes</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>

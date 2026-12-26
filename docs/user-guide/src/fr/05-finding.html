@@ -1,0 +1,72 @@
+<section class="chapter">
+<h1>Recherche de fichiers et de texte</h1>
+<p class="lede">Il existe trois manières d'accéder à un fichier dans NyX : par son nom, par un mot qui s'y trouve et par sa place dans le projet. Ce chapitre explique à quoi ressemble chacun d'eux et ce qu'il laisse de côté.</p>
+
+<div class="glance"><p class="glance-title">Dans ce chapitre</p>
+<ul><li>Laquelle des trois façons de choisir</li><li>Comment quelques lettres trouvent un fichier</li><li>Rechercher dans le texte d'un projet entier</li><li>La barre latérale et y modifier des fichiers</li></ul></div>
+
+<h2>Trois façons d'accéder à un fichier</h2>
+<p>Si vous savez comment s'appelle un fichier, utilisez le <span class="term">finder</span>. Si vous savez seulement ce que cela dit, recherchez le texte. Si vous souhaitez regarder autour de vous, créer, renommer ou supprimer quelque chose, ouvrez la <span class="term">barre latérale</span>. Tous les trois ouvrent un fichier de la même manière : dans un nouvel onglet parmi vos fichiers, ou, si le fichier est déjà ouvert, en vous dirigeant vers son onglet.</p>
+
+<table>
+<thead><tr><th></th><th>Finder</th><th>Recherche de texte</th><th>Barre latérale</th></tr></thead>
+<tbody>
+<tr><td>Vous savez</td><td>Une partie du nom ou du chemin</td><td>Un mot à l'intérieur du fichier</td><td>Où il se trouve</td></tr>
+<tr><td>Il recherche</td><td>Le dossier dans lequel se trouve votre terminal et tout ce qui se trouve en dessous</td><td>Les mêmes fichiers que le Finder</td><td>L'ensemble du référentiel Git, ou le dossier s'il n'y en a pas</td></tr>
+<tr><td>Le fichier s'ouvre</td><td>À son début</td><td>À la ligne que vous avez choisie</td><td>À son début</td></tr>
+</tbody></table>
+
+<p>La deuxième ligne mérite un second regard. Le chercheur démarre dans le dossier du volet contenant les clés. Si vous avez approfondi un projet avec <code>cd</code>, il répertorie uniquement ce qui se trouve en dessous de ce point, ce qui est utile dans un grand projet et surprenant si vous ne vous y attendez pas. Le pied du chercheur nomme toujours le dossier dans lequel il recherche.</p>
+
+<h3>Ce qui est laissé de côté</h3>
+<p>Un dossier de projet contient de nombreux fichiers que personne n'a écrits à la main : bibliothèques téléchargées, résultats d'un build, copies temporaires. Les développeurs les répertorient dans un fichier nommé <code>.gitignore</code>, afin que Git les transmette. NyX lit les mêmes listes et laisse ces fichiers de côté, aux trois endroits. Les fichiers dont le nom commence par un point, que le Finder de macOS cache, sont affichés, car un développeur en a besoin. Seul le dossier propre à Git, <code>.git</code>, n'apparaît jamais.</p>
+<p>Si un fichier attendu n'apparaît pas, c'est la première chose à vérifier : est-il nommé en <code>.gitignore</code> ?</p>
+
+<h2>Le chercheur</h2>
+<p>Appuyez sur <kbd>⌘</kbd><kbd>P</kbd> ou cliquez sur <span class="ui">Files</span> dans la barre de titre. Un panneau s'ouvre sur vos volets avec une ligne à saisir et une liste en dessous. Avant de taper quoi que ce soit, les fichiers que vous avez ouverts récemment viennent en premier, le dernier étant en haut. Ainsi, <kbd>⌘</kbd><kbd>P</kbd> suivi de <kbd>↩</kbd> ramène le fichier que vous aviez il y a un instant.</p>
+
+<figure class="shot"><div class="shot-wrap"><img src="screenshots/finder.png" alt="">
+<span class="pin" style="left:37%;top:27.6%">1</span><span class="pin" style="left:67%;top:27.6%">2</span><span class="pin" style="left:77%;top:36.7%">3</span><span class="pin" style="left:45%;top:57.7%">4</span><span class="pin" style="left:74.5%;top:72%">5</span></div>
+<ol class="legend">
+<li><b>Ce que vous avez tapé.</b> La liste change à chaque lettre.</li>
+<li><b>Fichiers ou texte.</b> Le même panneau recherche les noms ou le contenu.</li>
+<li><b>La meilleure correspondance.</b> Retour l'ouvre.</li>
+<li><b>Lettres trouvées à part.</b> Elles comptent aussi, mais ont un rang inférieur.</li>
+<li><b>Nombre.</b> Fichiers correspondants, parmi tous les fichiers répertoriés.</li>
+</ol>
+<figcaption>Le chercheur avec un seul mot tapé. Les lettres qui correspondent sont colorées, afin que vous puissiez voir pourquoi chaque fichier est dans la liste.</figcaption></figure>
+
+<h3>Comment quelques lettres suffisent</h3>
+<p>Vous n'êtes pas obligé de saisir un nom depuis le début, ni sans espaces. La règle est courte :</p>
+<blockquote><p>Les lettres que vous tapez doivent apparaître dans le chemin dans cet ordre, pas nécessairement les unes à côté des autres : <code>fmain</code> trouve <code>src/finder/main.rs</code>.</p><footer>Documentation NyX, <cite>File finder</cite></footer></blockquote>
+<p>De nombreux fichiers peuvent correspondre à une règle aussi vague, ce qui compte donc c'est leur ordre dans la liste. NyX donne la priorité à celles qu'une personne voudrait vouloir dire : les lettres au début d'un mot comptent plus que les lettres au milieu, les lettres qui se tiennent ensemble plus que celles dispersées, et le nom du fichier plus que les dossiers dans lesquels il se trouve. Un fichier que vous avez ouvert récemment l'emporte sur un autre qui s'adapte également. Les majuscules et les minuscules sont traitées de la même manière. Les lettres accentuées ne le sont pas : <code>e</code> ne trouve pas <code>é</code>.</p>
+<p>En pratique, tapez les premières lettres de deux ou trois parties du chemin, regardez la ligne du haut et appuyez sur <kbd>↩</kbd>. Si la ligne du haut ne l'est pas, une lettre supplémentaire règle généralement le problème.</p>
+
+<h2>Recherche dans le texte</h2>
+<p>Appuyez sur <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd> ou choisissez <span class="ui">Text</span> dans le Finder ouvert. NyX regarde maintenant à l'intérieur des fichiers. Chaque ligne de la liste est une ligne dans laquelle vos mots ont été trouvés, avec son numéro de ligne à gauche et le nom du fichier en dessous. <kbd>↩</kbd> ouvre le fichier à cette même ligne.</p>
+
+<figure class="shot half"><img src="screenshots/search.png" alt=""><figcaption>Chaque endroit où <code>clean_name</code> est utilisé, dans une seule liste. Le pied indique combien il y en a et dans combien de fichiers.</figcaption></figure>
+
+<p>La recherche commence dès que vous avez tapé deux caractères et recommence à chaque nouveau caractère. Ce que vous tapez est considéré comme du texte brut. Les majuscules n'ont d'importance que si vous en utilisez une : <code>error</code> trouve également <code>Error</code>, mais <code>Error</code> ne trouve que lui-même. Trois petits boutons à côté du champ rendent la recherche plus stricte ou plus générale : majuscules exactes, mots entiers uniquement et modèles, que les programmeurs appellent expressions régulières.</p>
+<p>Les fichiers ne contenant aucun texte, tels que les images et les programmes, sont ignorés, tout comme les fichiers de plus de 16 Mo. Une recherche qui en trouve trop s'arrête à 5 000 lignes et vous l'indique. Alors un mot plus long est une meilleure réponse qu'une liste plus longue.</p>
+
+<h2>La barre latérale</h2>
+<p>Appuyez sur <kbd>⌘</kbd><kbd>B</kbd> ou cliquez sur le bouton à gauche de vos onglets. Les fichiers du projet apparaissent le long du bord gauche et les volets se déplacent pour faire de la place. Un clic ouvre un dossier dans la liste, ou un fichier dans un nouvel onglet. Appuyez à nouveau sur les mêmes touches et les volets retrouvent leur espace. L'image au début du <a class="xref" href="#ch06">Chapitre 6</a> montre la barre latérale à côté d'un fichier ouvert.</p>
+<p>La liste appartient toujours au volet qui contient les clés. Si ce volet se trouve dans un autre projet, la barre latérale affiche ce projet. Lorsque vous revenez, le premier est tel que vous l'avez laissé, avec les mêmes dossiers ouverts.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-body"><div class="mock-side"><span class="lbl">SHOP</span><span class="dim">docs</span><br><span class="dot amber"></span>src<br>   <span class="dot amber"></span>cart.ts<br>   <span class="dot mint"></span>coupon.ts<br><span class="dim">package.json</span></div>
+<div class="mock-pane mint"><span class="lbl">A les clés, dans la boutique du projet</span><span class="prompt">❯</span> npm test</div>
+<div class="mock-pane"><span class="lbl">Dans le blog du projet</span><span class="prompt">❯</span> npm run build<br><br><span class="dim">Cliquez ici et la barre latérale affiche le blog.</span></div></div>
+</div><figcaption>La barre latérale suit le volet. Les points dans ce dessin représentent les couleurs que NyX donne aux noms : un fichier modifié et le dossier dans lequel il se trouve deviennent jaunes ; un nouveau fichier devient vert.</figcaption></figure>
+
+<p>Les couleurs viennent de Git et répondent à une question courante sans commande : qu'ai-je touché depuis mon dernier commit ? La liste reste également à jour d'elle-même. Lorsqu'un programme crée ou supprime un fichier dans un dossier ouvert, la modification s'affiche après environ deux secondes.</p>
+
+<h3>Créer, renommer et supprimer</h3>
+<p>Cliquez sur un fichier ou un dossier avec le bouton droit de la souris pour afficher un menu indiquant ce qui peut être fait avec celui-ci. Là, vous créez un nouveau fichier ou dossier, vous vous donnez un autre nom, copiez son chemin, l'affichez dans le Finder de macOS ou ouvrez un terminal dans un dossier. Un nouveau nom est saisi directement dans la liste et rien ne se passe jusqu'à ce que vous appuyiez sur <kbd>↩</kbd>.</p>
+<p>NyX est prudent ici, car ce sont vos vrais fichiers. Si le nom que vous tapez est pris, NyX refuse et indique pourquoi sous le champ : rien n'est jamais écrasé. <span class="ui">Move to Trash</span> demande avant d'agir, et la touche Retour seule ne le confirme pas, donc une habitude des doigts ne peut pas supprimer un dossier. Ce que vous supprimez va dans la corbeille de votre Mac et vous pouvez le remettre à partir de là.</p>
+
+<aside class="important"><p class="callout-title">Important</p><p>Si vous renommez un fichier ouvert dans l'éditeur, fermez son onglet et rouvrez le fichier. L'éditeur ouvert ne connaît pas le nouveau nom et continue à enregistrer sous l'ancien.</p></aside>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/finder.md"><code>docs/finder.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/sidebar.md"><code>docs/sidebar.md</code></a></p>
+</section>

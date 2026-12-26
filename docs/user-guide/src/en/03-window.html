@@ -1,0 +1,76 @@
+<section class="chapter">
+<h1>The window, tabs and panes</h1>
+<p class="lede">Tabs keep different pieces of work apart, and panes put the parts of one piece side by side. This chapter explains how NyX sorts them, where your typing goes, and why everything is still there tomorrow.</p>
+
+<div class="glance"><p class="glance-title">In this chapter</p>
+<ul><li>Three groups of tabs</li><li>Splitting a tab, and the pane that has the keys</li><li>What comes back after a restart</li><li>How NyX keeps you from closing something by mistake</li><li>The glass background</li></ul></div>
+
+<h2>Three groups of tabs</h2>
+<p>In most programs tabs stand in the order in which you opened them, and soon terminals, files and web pages are mixed. NyX sorts them for you. The title bar has three groups, each in a frame of its own called a <span class="term">tray</span>, and a new tab always goes to the end of the group it belongs to.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-chip"><span class="dot amber"></span>api</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip"><span class="dim">TS</span> cart.ts</span><span class="mock-chip"><span class="dim">MD</span> README.md</span><span class="dim">+</span><span class="dim">|</span><span class="mock-chip">Shop, checkout</span><span class="dim">+</span><span class="mock-grow"></span></div>
+<div class="mock-body" style="min-height:18mm"><div class="mock-pane"><span class="lbl">Sessions</span><span class="dim">Terminals. The + opens a new one.</span></div>
+<div class="mock-pane"><span class="lbl">Files</span><span class="dim">Files you opened in the editor. The + opens the finder.</span></div>
+<div class="mock-pane"><span class="lbl">Web pages</span><span class="dim">Pages in a tab of their own. The + opens an empty page.</span></div></div>
+</div><figcaption>A drawing of the title bar. The mint dot says that the last command in the tab went well, the orange one that it failed.</figcaption></figure>
+
+<p>A terminal tab is called a <span class="term">session</span>. Its dot is mint, and turns orange when the last command in it failed, so you can see from another tab that the tests did not pass. For this your shell has to mark its commands, as <a class="xref" href="#ch04">Chapter 4</a> explains. A file tab shows the type of the file, and a grey dot while the file has changes you have not saved. The trays for files and web pages appear only when there is something in them.</p>
+<p>When the window becomes too narrow for all tabs, the groups you are not using fold together into a small chip with a symbol, a number and a name. Nothing is closed: a click on the chip takes you back to the last tab you used in that group.</p>
+
+<h3>Names that follow your work</h3>
+<p>You do not have to name a tab. A session is called after the folder it is in and follows you when you change to another one. A file tab has the name of its file, and a web page its title. While a program such as vim or an ssh connection sets a title, the tab shows that instead.</p>
+<p>If you keep several terminals in the same folder, a name of your own helps. Double-click the tab, type a name such as <code>server</code>, and press <kbd>↩</kbd>. That name stays, also after a restart, until you empty the field again.</p>
+
+<h2>Panes, and the one that has the keys</h2>
+<p>A tab begins with one pane that fills it. Press <kbd>⌘</kbd><kbd>D</kbd>, or the button with the divided square in the title bar, and it is split in two, side by side. With <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd> the new pane goes below instead. Each half can be split again, as deep as you like, and you can drag the line between two panes. A new pane, like a new tab, starts in the folder of the pane you came from.</p>
+<p>Several panes can be in sight, but your keyboard can serve only one of them. This guide calls it <em>the pane that has the keys</em>. A click in a pane gives it the keys. NyX shows you which one it is in two ways: the other panes are dimmed, and their cursor is an outline instead of a filled block.</p>
+
+<figure class="diagram-fig"><div class="mock">
+<div class="mock-bar"><span class="lights"><i></i><i></i><i></i></span><span class="mock-chip on"><span class="dot mint"></span>shop</span><span class="mock-grow"></span><span class="mock-chip">Files</span></div>
+<div class="mock-body"><div class="mock-pane mint"><span class="lbl">Has the keys</span><span class="prompt">❯</span> git status<br><span class="dim">On branch checkout</span></div>
+<div class="mock-col"><div class="mock-pane"><span class="lbl">Runs on by itself</span><span class="dim">npm run dev<br>Ready on port 3000</span></div>
+<div class="mock-pane"><span class="lbl">Runs on by itself</span><span class="dim">npm test -- --watch<br>12 passed</span></div></div></div>
+<div class="mock-status"><span>checkout</span><span class="dim">3 panes</span><span class="mock-grow"></span></div>
+</div><figcaption>One task in three panes. The frame around the left pane is added here to mark it; in NyX the panes on the right would be dimmed.</figcaption></figure>
+
+<p>This pane decides more than where letters go. The status bar speaks about it. The file finder searches its folder, the sidebar shows its project, and the Git panel its repository. If one of them shows a project you did not expect, look first at which pane has the keys.</p>
+<p>Splits and tabs answer different questions. Split a tab when you want to see two things at once, such as a server and the requests you send to it. Open a new tab when you turn to something else.</p>
+
+<h2>What comes back after a restart</h2>
+<p>NyX remembers how you left it. Shortly after each change, and once more when you quit, it writes down which windows are open, where they stand, and what is in them. The next time you start it, the whole arrangement is there again. This is on from the beginning, and one line in the settings turns it off.</p>
+
+<div class="cards">
+<div class="card mint"><p class="card-title">Comes back as it was</p><p>Windows with their size and place, tabs with their names, and splits.</p><p>Files in NyX’s editor, at the line you were on. Previews, and web pages with how far you had scrolled.</p></div>
+<div class="card amber"><p class="card-title">Starts afresh</p><p>Each terminal gets a new shell, in the folder the old one was in.</p><p>A folder that is gone gives you your home folder.</p></div>
+<div class="card grey"><p class="card-title">Does not come back</p><p>Programs that were running.</p><p>Private web pages, which leave nothing behind.</p></div>
+</div>
+
+<p>There is one way to begin with a clean desk: close every window yourself. NyX takes that as the end of the session, and the next start opens a single new window. The record is kept in your Library folder, in a file that only your user account can read.</p>
+
+<h2>Closing without losing work</h2>
+<p>Closing goes from small to large. <kbd>⌘</kbd><kbd>W</kbd> closes the pane that has the keys. When it was the only pane, its tab goes with it, and with the last tab the window. <kbd>⌘</kbd><kbd>Q</kbd> quits NyX. A shell that waits at its prompt has nothing to lose and closes at once. For everything else NyX asks first.</p>
+
+<figure class="diagram-fig"><div class="diagram">
+<ol class="flow">
+<li><span class="step">1</span><b>You quit</b>Or you close a pane, a tab or a window.</li>
+<li><span class="step">2</span><b>Programs</b>If one is running, NyX names it and asks.</li>
+<li><span class="step">3</span><b>Unsaved files</b>Each editor comes to the front and asks what to do.</li>
+<li><span class="step">4</span><b>NyX closes</b>Only when every question is answered.</li>
+</ol></div>
+<figcaption>What happens between your wish to quit and the end. Cancel at any step, and everything stays open.</figcaption></figure>
+
+<p>The question says what is at stake, for example “claude is running in this pane.” With several it counts them and names the first ones. An editor with unsaved changes offers to save them, to discard them or to cancel, and one cancel calls off the whole closing.</p>
+
+<h2>The glass background</h2>
+<p>The window lets a little of the desktop shine through, softened so that it does not disturb the text. How much is a matter of taste, so you set it by eye. Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd>, or the half-filled circle in the title bar, and two sliders open over the window.</p>
+
+<figure class="shot"><img src="screenshots/glass.png" alt=""><figcaption>The glass controls, open over a pane. Every movement of a slider shows at once, so you can judge the result behind your own text.</figcaption></figure>
+
+<p><span class="ui">Fill</span> is how solid the background is: at the right end nothing shines through. <span class="ui">Blur</span> is how much the picture behind is softened. Changes count for every window right away, and NyX writes them into its settings file for you. The faint NyX mark in the middle of the window belongs to the background too. The button with an N in the title bar takes it away and brings it back.</p>
+
+<blockquote><p>There is no need to know these by heart.</p><footer>NyX documentation, <cite>Shortcuts</cite></footer></blockquote>
+<p>That sentence opens the list of all keys. New tabs, splits, names, the glass controls: all of them are in the menu at the right end of the title bar, with their keys beside them.</p>
+
+<p class="sources"><b>Sources</b> <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/shortcuts.md"><code>docs/shortcuts.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/configuration.md"><code>docs/configuration.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/editor.md"><code>docs/editor.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/docs/browser.md"><code>docs/browser.md</code></a>, <a href="https://github.com/nguyenthuan155632/NyX/blob/main/README.md"><code>README.md</code></a></p>
+</section>
