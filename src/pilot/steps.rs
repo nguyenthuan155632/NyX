@@ -171,7 +171,7 @@ impl Pilot {
     }
 
     fn review(&mut self, now: Instant) -> Next {
-        if self.payload().is_empty() || self.third.is_some() {
+        if self.payload().is_empty() || self.third.is_some() || self.waits() {
             return Next::Nothing;
         }
         let to = match self.to() {

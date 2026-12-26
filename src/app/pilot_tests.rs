@@ -53,11 +53,6 @@ impl Two {
         two
     }
 
-    /// The pane at `x`, as `Win::pane_at` finds it.
-    fn at(&self, (x, y): (f32, f32)) -> Option<&Pane> {
-        self.panes.values().find(|p| p.rect.contains(x, y))
-    }
-
     pub(super) fn pane(&self, n: usize) -> &Pane {
         &self.panes[&self.ids[n]]
     }
@@ -71,28 +66,8 @@ impl Two {
         Surfaces { panes: &self.panes, rects: &self.rects, metrics: M }
     }
 
-    /// The pointer does what `App::mouse_input` and `App::cursor_moved` do
-    /// with it over the panes: pressed at `from`, moved to `to`, let go.
     fn drag(&self, pilot: &mut Option<Pilot>, code: u8, from: (f32, f32), to: (f32, f32)) -> Option<Picked> {
-        let (mut captured, mut picked) = (Capture::default(), None);
-        let id = |pos| self.at(pos).map(|p| p.id);
-        let report = |id: u64, button: u8, pressed: bool, pos: (f32, f32)| {
-            let pane = &self.panes[&id];
-            let (col, row, _) = pane.mouse_cell(M, pos.0, pos.1);
-            pane.report(button, pressed, (col, row), pos, ModifiersState::empty());
-        };
-        match press(pilot.is_some(), Hit::None, id(from), code, &mut captured) {
-            Press::Nowhere => {}
-            Press::Pick(id) => picked = Some(pick(pilot.as_mut().unwrap(), self.on(), Place::Pane(id), from)),
-            Press::Pane(id) => report(id, code, true, from),
-        }
-        if let Some(id) = motion(pilot.is_some(), Hit::None, id(to), captured.pane) {
-            report(id, code + 32, true, to);
-        }
-        if let Some(id) = captured.release(code) {
-            report(id, code, false, to);
-        }
-        picked
+        drag_in(self.on(), pilot, code, from, to)
     }
 
     /// Everything each program was told: a word is sent after it, which
@@ -114,6 +89,31 @@ impl Drop for Two {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+/// The pointer does what `App::mouse_input` and `App::cursor_moved` do with it
+/// over the panes `on` has: pressed at `from`, moved to `to`, let go.
+pub(super) fn drag_in(on: Surfaces, pilot: &mut Option<Pilot>, code: u8, from: (f32, f32), to: (f32, f32)) -> Option<Picked> {
+    let (mut captured, mut picked) = (Capture::default(), None);
+    // As `Win::pane_at` finds it.
+    let id = |(x, y)| on.panes.values().find(|p| p.rect.contains(x, y)).map(|p| p.id);
+    let report = |id: u64, button: u8, pressed: bool, pos: (f32, f32)| {
+        let pane = &on.panes[&id];
+        let (col, row, _) = pane.mouse_cell(M, pos.0, pos.1);
+        pane.report(button, pressed, (col, row), pos, ModifiersState::empty());
+    };
+    match press(pilot.is_some(), Hit::None, id(from), code, &mut captured) {
+        Press::Nowhere => {}
+        Press::Pick(id) => picked = Some(pick(pilot.as_mut().unwrap(), on, Place::Pane(id), from)),
+        Press::Pane(id) => report(id, code, true, from),
+    }
+    if let Some(id) = motion(pilot.is_some(), Hit::None, id(to), captured.pane) {
+        report(id, code + 32, true, to);
+    }
+    if let Some(id) = captured.release(code) {
+        report(id, code, false, to);
+    }
+    picked
 }
 
 pub(super) fn area(n: usize) -> Rect {

@@ -109,7 +109,9 @@ fn letters(text: &str) -> String {
 /// Whether `target` is what was found in pane `pane`.
 pub fn is_on(term: &Terminal, pane: u64, target: &Target, found: &Found) -> bool {
     let on = |source: &Source| {
-        let Source::Terminal(anchor) = source;
+        let Source::Terminal(anchor) = source else {
+            return false;
+        };
         let near = |range: &SelectionRange| spans(term, range, true);
         anchor.pane == pane && place(term, anchor).is_some_and(|r| near(&r) == near(&found.range))
     };
@@ -151,8 +153,9 @@ pub fn look(term: &Terminal, anchor: &Anchor) -> Look {
 /// Lets go of a target: its marks go.
 pub fn forget(term: &mut Terminal, target: &Target) {
     for source in [Some(&target.source), target.alone.as_ref().map(|(_, source)| source)].into_iter().flatten() {
-        let Source::Terminal(anchor) = source;
-        term.remove_mark(anchor.mark);
+        if let Source::Terminal(anchor) = source {
+            term.remove_mark(anchor.mark);
+        }
     }
 }
 
@@ -163,13 +166,14 @@ pub fn turn_around(term: &mut Terminal, target: &mut Target) -> bool {
     if target.changed() {
         return false;
     }
+    let Source::Terminal(anchor) = &target.source else {
+        return false;
+    };
     if let Some((excerpt, source)) = target.alone.take() {
-        let Source::Terminal(wide) = &target.source;
-        term.remove_mark(wide.mark);
+        term.remove_mark(anchor.mark);
         (target.excerpt, target.source) = (excerpt, source);
         return true;
     }
-    let Source::Terminal(anchor) = &target.source;
     let pane = anchor.pane;
     let Some(range) = place(term, anchor).filter(|_| target.line) else {
         return false;
@@ -207,16 +211,22 @@ fn spans(term: &Terminal, range: &SelectionRange, all: bool) -> Vec<Span> {
     let last = if all { term.lines() as i32 } else { term.lines() as i32 - offset } - 1;
     let lines = range.start.line.max(-offset)..=range.end.line.min(last);
     let text = |line: i32| {
-        let cells = term.row(line).map(|r| r.cells()).unwrap_or_default();
-        let mut on = cells.iter().enumerate().filter(|(col, cell)| {
-            let blank = matches!(cell.ch, ' ' | '\t' | '\0') && !cell.flags.contains(Flags::WIDE_SPACER);
-            !blank && range.contains(Point::new(line, *col))
-        });
-        let from = on.next()?.0;
-        let to = on.next_back().map_or(from, |(col, _)| col);
+        let (from, to) = on_row(term, line, |col| range.contains(Point::new(line, col)))?;
         Some(Span { row: (line + offset) as usize, from, to })
     };
     lines.filter_map(text).collect()
+}
+
+/// The first cell with text on it and the last, of those of line `line` that
+/// are `in_it`.
+pub(super) fn on_row(term: &Terminal, line: i32, in_it: impl Fn(usize) -> bool) -> Option<(usize, usize)> {
+    let cells = term.row(line).map(|r| r.cells()).unwrap_or_default();
+    let mut on = cells.iter().enumerate().filter(|(col, cell)| {
+        let blank = matches!(cell.ch, ' ' | '\t' | '\0') && !cell.flags.contains(Flags::WIDE_SPACER);
+        !blank && in_it(*col)
+    });
+    let from = on.next()?.0;
+    Some((from, on.next_back().map_or(from, |(col, _)| col)))
 }
 
 /// Where what was found is in view.

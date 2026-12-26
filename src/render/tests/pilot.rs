@@ -65,8 +65,9 @@ fn pictures_of_pilot() {
                 pane: area,
             };
             for (slot, target) in pilot.targets() {
-                let crate::pilot::Source::Terminal(anchor) = &target.source;
-                if let terminal::Look::Shown(spans) = terminal::look(&guard.term, anchor) {
+                if let crate::pilot::Source::Terminal(anchor) = &target.source
+                    && let terminal::Look::Shown(spans) = terminal::look(&guard.term, anchor)
+                {
                     view.outlines.push(outline(Some(slot), spans));
                 }
                 view.chips[slot.index()] = Some(Chip { label: target.label.clone(), lines: target.excerpt.lines(), around: target.around(), gone: false });
@@ -132,41 +133,79 @@ fn pictures_of_pilot() {
             pilot.listen(1, crate::voice::Mode::Held);
             pilot.hear(1, nyx_voice::Event::Stopped(nyx_voice::Reason::MicDenied), std::time::Instant::now()).unwrap().says.unwrap()
         });
-        let (status, tabs) = (ui::StatusInfo { says, ..Default::default() }, [ui::TabInfo { title: "~/workspaces/nyx".into(), active: true, ..Default::default() }]);
-        let panes = [ui::PaneChrome { rect: area, focused: true, chip: None, web: None }];
-        let layout = ui::build(
-            &ui::UiState {
-                width: pw,
-                height: ph,
-                scale: s,
-                window_focused: true,
-                tabs: &tabs,
-                status: &status,
-                panes: &panes,
-                finder: None,
-                history: None,
-                glass: None,
-                find: None,
-                watermark: false,
-                sidebar: None,
-                git: None,
-                hover,
-                tab_scroll: 0,
-                reveal_active: true,
-                recent: Default::default(),
-                web: Some(false),
-                popup: None,
-                tip: None,
-                pilot: Some(&view),
-            },
-            &mut gpu,
-        );
-        let mut scene = scene(&theme, metrics, &term, (rect, area), "");
-        scene.clear[3] = 1.0;
-        (scene.under, scene.over) = (&layout.under, &layout.over);
-        let px = Surface::offscreen(&gpu, pw as u32, ph as u32).pixels(&mut gpu, &scene);
-        let mut out = format!("P6 {} {} 255\n", px.w, px.h).into_bytes();
-        out.extend(px.px.iter().flat_map(|p| [p[0], p[1], p[2]]));
-        std::fs::write(dir.join(format!("{name}.ppm")), out).expect("the picture is written");
+        paint(&mut gpu, &dir.join(format!("{name}.ppm")), (pw, ph, s), (&theme, metrics), &term, (rect, area), &view, hover, says);
     }
+}
+
+/// The same over the editor: a line that wraps, and a selection in a file
+/// that is not saved.
+#[test]
+#[ignore = "draws pictures; run with NYX_PICTURES=folder and --ignored"]
+fn pictures_of_pilot_over_the_editor() {
+    let dir = std::path::PathBuf::from(std::env::var_os("NYX_PICTURES").expect("NYX_PICTURES"));
+    let mut gpu = headless_gpu();
+    let theme = crate::config::Colors::default().theme();
+    for (name, w, s, hover) in [("pilot-editor", 1200.0, 2.0, Hit::None), ("pilot-editor-review", 1200.0, 2.0, Hit::None), ("pilot-editor-narrow", 520.0, 1.0, Hit::None)] {
+        let (pw, ph) = (w * s, 420.0 * s);
+        let metrics = CellMetrics::new(&mut gpu, "Menlo", 14.0, s.into());
+        let area = ui::content_rect(pw, ph, s);
+        let rect = Rect::new(area.x + 12.0 * s, area.y + 8.0 * s, area.w - 24.0 * s, area.h - 16.0 * s);
+        let (_desk, term, mut view, text) = crate::app::pictured((rect, area), metrics);
+        view.goes = Goes::To(AgentKind::Claude, "Claude · api".into());
+        if name.ends_with("review") {
+            view.panel = Some(Panel::Review { text, kind: AgentKind::Claude, to: "Claude · api".into(), refused: None, top: 0 });
+        }
+        paint(&mut gpu, &dir.join(format!("{name}.ppm")), (pw, ph, s), (&theme, metrics), &term, (rect, area), &view, hover, None);
+    }
+}
+
+/// Draws a window with `view` over `term` into `file`.
+#[expect(clippy::too_many_arguments, reason = "all that a window shows")]
+fn paint(
+    gpu: &mut Gpu,
+    file: &std::path::Path,
+    (pw, ph, s): (f32, f32, f32),
+    (theme, metrics): (&Theme, CellMetrics),
+    term: &SharedTerm,
+    (rect, area): (Rect, Rect),
+    view: &PilotView,
+    hover: Hit,
+    says: Option<String>,
+) {
+    let (status, tabs) = (ui::StatusInfo { says, ..Default::default() }, [ui::TabInfo { title: "~/workspaces/nyx".into(), active: true, ..Default::default() }]);
+    let panes = [ui::PaneChrome { rect: area, focused: true, chip: None, web: None }];
+    let layout = ui::build(
+        &ui::UiState {
+            width: pw,
+            height: ph,
+            scale: s,
+            window_focused: true,
+            tabs: &tabs,
+            status: &status,
+            panes: &panes,
+            finder: None,
+            history: None,
+            glass: None,
+            find: None,
+            watermark: false,
+            sidebar: None,
+            git: None,
+            hover,
+            tab_scroll: 0,
+            reveal_active: true,
+            recent: Default::default(),
+            web: Some(false),
+            popup: None,
+            tip: None,
+            pilot: Some(view),
+        },
+        gpu,
+    );
+    let mut scene = scene(theme, metrics, term, (rect, area), "");
+    scene.clear[3] = 1.0;
+    (scene.under, scene.over) = (&layout.under, &layout.over);
+    let px = Surface::offscreen(gpu, pw as u32, ph as u32).pixels(gpu, &scene);
+    let mut out = format!("P6 {} {} 255\n", px.w, px.h).into_bytes();
+    out.extend(px.px.iter().flat_map(|p| [p[0], p[1], p[2]]));
+    std::fs::write(file, out).expect("the picture is written");
 }

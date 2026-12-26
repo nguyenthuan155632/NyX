@@ -110,6 +110,7 @@ pub(super) fn forget_editor(pane: &mut Pane) {
     pane.asking = false;
     pane.edit_file = None;
     pane.edit_pos = None;
+    pane.edit_door = None;
     pane.modified = false;
     pane.own_editor = None;
 }

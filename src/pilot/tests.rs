@@ -29,7 +29,7 @@ fn text(pilot: &Pilot, slot: Slot) -> &str {
 }
 
 fn place(term: &Terminal, target: &Target) -> Look {
-    let Source::Terminal(anchor) = &target.source;
+    let Source::Terminal(anchor) = &target.source else { panic!("it is of a terminal") };
     look(term, anchor)
 }
 
@@ -297,7 +297,7 @@ fn cancelling_lets_go_of_every_mark() {
         forget(&mut term, target);
         assert_eq!(place(&term, target), Look::Gone);
     }
-    let Source::Terminal(anchor) = &alone;
+    let Source::Terminal(anchor) = &alone else { panic!("it is of a terminal") };
     assert_eq!(look(&term, anchor), Look::Gone);
     // It opens empty again.
     let pilot = Pilot::new();

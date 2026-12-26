@@ -138,7 +138,13 @@ pub fn is_over(pty: &Pty, job: Job) -> bool {
 /// Whether process `pid` was started in the terminal of `pty`, by its shell or
 /// by what that runs.
 pub fn is_in(pty: &Pty, pid: i32) -> bool {
-    let Some(shell) = pty.live_shell_pid().and_then(|p| i32::try_from(p).ok()) else {
+    pty.live_shell_pid().is_some_and(|shell| is_under(shell, pid))
+}
+
+/// Whether process `pid` was started by `shell`, or by what that runs, or is
+/// it.
+pub fn is_under(shell: u32, pid: i32) -> bool {
+    let Ok(shell) = i32::try_from(shell) else {
         return false;
     };
     // Deeper than any command is nested; and 1 is the parent of all.

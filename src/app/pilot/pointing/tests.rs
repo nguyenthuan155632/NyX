@@ -22,30 +22,14 @@ use instance::pilot::Order;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const SOON: Duration = Duration::from_millis(400);
-const M: CellMetrics = CellMetrics { font_px: 14.0, cell_w: 10.0, cell_h: 20.0 };
 
 // ----- the desk ----------------------------------------------------------------
 
-/// Where shell `n` is in the window.
-fn area(n: usize) -> Rect {
-    Rect::new(20.0 + 820.0 * n as f32, 60.0, 800.0, 24.0 * M.cell_h)
-}
-
 /// Shells beside each other. The last one has the text that is pointed at.
 fn desk(name: &str, shells: usize) -> Desk {
-    let mut desk = Desk::new(name, shells);
-    for (n, id) in desk.ids.iter().enumerate() {
-        desk.panes.get_mut(id).unwrap().rect = area(n);
-    }
+    let desk = Desk::new(name, shells);
     print(&desk, shells - 1, "\x1b[2J\x1b[3J\x1b[H$ cargo test\r\ntest_login failed\r\nfn login()\r\nok");
     desk
-}
-
-impl Desk {
-    /// The shells as what a request points into.
-    fn on(&self) -> Surfaces<'_> {
-        Surfaces { panes: &self.panes, rects: &[], metrics: M }
-    }
 }
 
 fn print(desk: &Desk, n: usize, text: &str) {
@@ -85,9 +69,8 @@ fn answer(pilots: &mut [Pilot], desk: &Desk, ask: &Ask) -> Answered {
 
 /// What the window shows of `pilot`, as `App::pilot_view` puts it together.
 fn view(pilot: &Pilot, desk: &Desk, before: Option<&PilotView>) -> PilotView {
-    let rects: Vec<(u64, Rect)> = desk.ids.iter().enumerate().map(|(n, id)| (*id, area(n))).collect();
     let mut view = PilotView { goes: delivery::goes(pilot), ..PilotView::default() };
-    place_targets(&mut view, pilot, Surfaces { rects: &rects, ..desk.on() }, before, desk.now);
+    place_targets(&mut view, pilot, desk.on(), before, desk.now);
     show(&mut view, pilot, desk.now);
     view
 }
@@ -601,6 +584,8 @@ fn the_pointer_moves_from_target_to_target_and_then_rests() {
     assert!(point(&desk, &b, false) > 10);
     assert_eq!(point(&desk, &a, true), 0, "less motion was asked for");
 }
+
+mod pairs;
 
 #[test]
 fn whether_less_motion_was_asked_for_can_be_read() {

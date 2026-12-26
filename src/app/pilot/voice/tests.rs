@@ -306,7 +306,7 @@ fn voice_that_is_on_hands_free_goes_over_to_pilot() {
     let old = room.toggle().unwrap();
     room.hear(old, Event::Listening);
     room.partial(old, "git sta");
-    wait(|| !text(&room.two.pane(0)).is_empty());
+    wait(|| !text(room.two.pane(0)).is_empty());
     room.toggle_pilot('A');
     // It is on for the draft now, and the pane keeps what it was typed.
     let new = room.mic.expect("it still listens");

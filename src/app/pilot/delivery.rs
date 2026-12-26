@@ -92,10 +92,10 @@ impl App {
             return;
         };
         let shown = win.chrome.as_ref().is_some_and(|(_, layout)| layout.pilot_rows.is_some());
-        let Some(pilot) = win.pilot.as_mut() else {
+        let Some((pilot, on)) = win.pointing(&self.panes) else {
             return;
         };
-        match next_in(pilot, &self.panes, now, shown) {
+        match next_in(pilot, on, now, shown) {
             Next::Choose => self.open_popup(wid, Hit::PilotButton(Button::To)),
             Next::Given => {
                 self.replace_requests(wid);
@@ -118,6 +118,9 @@ impl App {
     /// All of the draft goes to the clipboard, and stays.
     pub(super) fn copy_pilot(&mut self, wid: WindowId) {
         self.settle_pilot(wid);
+        if let Some((pilot, on)) = self.windows.get_mut(&wid).and_then(|w| w.pointing(&self.panes)) {
+            sources::follow_in(pilot, on, Instant::now());
+        }
         let Some(text) = self.pilot(wid).map(|p| p.payload()).filter(|t| !t.is_empty()) else {
             return;
         };
@@ -259,9 +262,11 @@ pub(in crate::app) fn agent_in(pane: &Pane) -> Option<Agent> {
 }
 
 /// What Return does with the draft of `pilot`: whichever pane has the focus,
-/// the one the draft is for gets it.
-pub(in crate::app) fn next_in(pilot: &mut Pilot, panes: &HashMap<u64, Pane>, now: Instant, shown: bool) -> Next {
-    pilot.next(now, shown, |to, text| deliver(panes.get(&to.agent.pane), to.agent, text))
+/// the one the draft is for gets it. What it points at may have moved since
+/// it was shown: then it shows again.
+pub(in crate::app) fn next_in(pilot: &mut Pilot, on: Surfaces, now: Instant, shown: bool) -> Next {
+    sources::follow_in(pilot, on, now);
+    pilot.next(now, shown, |to, text| deliver(on.panes.get(&to.agent.pane), to.agent, text))
 }
 
 /// Puts `text` in the prompt of the agent `to`, wherever the focus is: as one

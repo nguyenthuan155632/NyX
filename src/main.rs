@@ -143,6 +143,8 @@ enum UserEvent {
     Web(instance::Web, mpsc::SyncSender<instance::Answer>, Instant),
     /// `nyx pilot` was run in one of this app's panes: the same.
     Pilot(instance::pilot::Ask, mpsc::SyncSender<instance::Answer>, Instant),
+    /// What was picked for question `.1` of the draft in this window.
+    PilotAnswer(WindowId, u64, app::Came),
     /// The page for pane `.0`'s preview, made for its render `.1`.
     PreviewPage(u64, u64, String),
     /// What the sidebar's menu asked of AppKit in this window is done.
@@ -219,6 +221,8 @@ struct Pane {
     /// session.
     edit_file: Option<PathBuf>,
     edit_pos: Option<(usize, usize)>,
+    /// Where that editor is asked for the lines Pilot points at.
+    edit_door: Option<nyx_edit::pointing::Door>,
     /// NyX's own editor in the pane reported unsaved changes
     /// (`session::MODIFIED_VAR`), for the dot on a file's tab.
     modified: bool,

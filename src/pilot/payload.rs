@@ -13,8 +13,8 @@ use super::target::{Excerpt, Slot, Target};
 /// Most of an instruction, in characters.
 const ASK: usize = 4_000;
 /// Most of the text of one target. What is left out is said in the text.
-const TEXT: usize = 6_000;
-const LINES: usize = 60;
+pub const TEXT: usize = 6_000;
+pub const LINES: usize = 60;
 
 /// What is shared. Only `compose` makes one, so it has no control character
 /// but line breaks and tabs.
@@ -57,7 +57,7 @@ pub fn compose_with<'a>(ask: &str, targets: impl Iterator<Item = (Slot, &'a Targ
 /// A target: what it is, its text, what is to be said of that, and how to
 /// point back at it.
 fn part(slot: Slot, target: &Target, back: Option<&Ref>) -> String {
-    let label = crate::status::clean(&target.label);
+    let label = target.head();
     let head = format!("Target {} · {}", slot.letter(), target.source.kind());
     let mut lines = vec![if label.is_empty() { head } else { format!("{head} · {label}") }];
     let (text, note) = quoted(&target.excerpt);
@@ -122,7 +122,7 @@ pub fn clean(text: &str) -> String {
 /// Characters that show nothing or turn the order of what is around them:
 /// the tags of plane 14 can hold whole sentences. The joiners stay, which
 /// emoji and some scripts are written with.
-fn unseen(c: char) -> bool {
+pub(super) fn unseen(c: char) -> bool {
     matches!(c as u32, 0x200B | 0x202A..=0x202E | 0x2060..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB | 0xE0000..=0xE0FFF)
 }
 

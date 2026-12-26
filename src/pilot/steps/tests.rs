@@ -214,7 +214,7 @@ fn once_it_went_the_targets_stay_and_the_keys_and_clicks_do_not() {
     assert_eq!(d.pilot.draft().text, "");
     // Where they are is still known, for the agent to point back.
     for (slot, target) in d.pilot.targets() {
-        let Source::Terminal(anchor) = &target.source;
+        let Source::Terminal(anchor) = &target.source else { panic!("it is of a terminal") };
         assert!(matches!(terminal::look(&d.term, anchor), terminal::Look::Shown(_)), "{slot:?}");
     }
     assert_eq!(d.pilot.targets().count(), 2);

@@ -537,6 +537,7 @@ impl Pane {
             path: None,
             edit_file: None,
             edit_pos: None,
+            edit_door: None,
             modified: false,
             own_editor: None,
             preview: None,

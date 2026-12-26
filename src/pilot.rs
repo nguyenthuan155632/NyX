@@ -6,7 +6,9 @@
 //! What it holds is in memory only: it is never saved or logged, and goes to
 //! an agent or the clipboard only when the person says so (see `steps`).
 
+mod asked;
 pub mod destination;
+pub mod editor;
 mod keys;
 pub mod payload;
 pub mod reply;
@@ -22,6 +24,7 @@ use std::time::Instant;
 
 use winit::event::Ime;
 
+pub use asked::{Asked, Question};
 pub use destination::{Agent, AgentKind, Dest, Refused, To};
 pub use keys::{Edit, KeyUse, Keys, Lends, key_use, lends};
 pub use payload::Payload;
@@ -43,6 +46,8 @@ pub struct Pilot {
     pins: [Option<Target>; 2],
     /// Picked while both were taken: it waits for the slot it is to have.
     third: Option<Target>,
+    /// Picked, and not known yet what it is.
+    turns: asked::Turns,
     keys: Keys,
     step: steps::Step,
     /// The agents that ran when they were looked for last, and when that was.
@@ -66,6 +71,11 @@ pub enum Picked {
     /// Both slots are taken: which one is it to replace? With the pick that
     /// waited for this before, which is dropped.
     Asks(Option<Box<Target>>),
+    /// It is not there yet: this has to be asked first, or what was picked
+    /// before it is.
+    Waits(Option<Asked>),
+    /// What is there cannot be picked, and why that is.
+    Cannot(&'static str),
 }
 
 impl Pilot {
@@ -74,6 +84,7 @@ impl Pilot {
             draft: Rename::new("", true).holding(MAX_DRAFT),
             pins: [None, None],
             third: None,
+            turns: asked::Turns::default(),
             keys: Keys::Held,
             step: steps::Step::default(),
             live: Vec::new(),
@@ -119,9 +130,11 @@ impl Pilot {
             return Picked::Nothing;
         };
         self.keys = Keys::Held;
-        let same = self.targets().find(|(_, t)| terminal::is_on(term, pane, t, &found)).map(|(slot, _)| slot);
-        if let Some(slot) = same {
+        if let Some(slot) = self.already(|t| terminal::is_on(term, pane, t, &found)) {
             return Picked::Already(slot);
+        }
+        if self.turns.targets().any(|t| terminal::is_on(term, pane, t, &found)) {
+            return Picked::Waits(None);
         }
         match terminal::take(term, pane, &found) {
             Some(target) => self.pin(target),
@@ -129,8 +142,21 @@ impl Pilot {
         }
     }
 
-    /// Pins `target`, wherever it is from.
+    /// The slot of the target that `is` what was found.
+    fn already(&self, is: impl Fn(&Target) -> bool) -> Option<Slot> {
+        self.targets().find(|(_, t)| is(t)).map(|(slot, _)| slot)
+    }
+
+    /// Pins `target`, wherever it is from, after what was picked before it.
     pub fn pin(&mut self, target: Target) -> Picked {
+        if self.waits() {
+            self.turns.queue(target);
+            return Picked::Waits(None);
+        }
+        self.seat(target)
+    }
+
+    fn seat(&mut self, target: Target) -> Picked {
         self.written();
         match Slot::ALL.into_iter().find(|slot| self.target(*slot).is_none()) {
             Some(slot) => {
@@ -165,7 +191,17 @@ impl Pilot {
 
     /// Everything it points at, to let go of.
     pub fn into_targets(self) -> impl Iterator<Item = Target> {
-        self.pins.into_iter().flatten().chain(self.third)
+        self.pins.into_iter().flatten().chain(self.third).chain(self.turns.into_targets())
+    }
+
+    /// What is pointed at may be elsewhere now: `says` has the label of a
+    /// target say so, and tells whether it did. What was shown of the draft
+    /// is not it any more then.
+    pub fn follow(&mut self, says: impl FnMut(&mut Target) -> bool) {
+        let news = self.pins.iter_mut().flatten().chain(&mut self.third).map(says).fold(false, |news, one| news | one);
+        if news && self.reviewed().is_some() {
+            self.written();
+        }
     }
 
     pub fn edit(&mut self, edit: Edit) {

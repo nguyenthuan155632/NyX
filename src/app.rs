@@ -42,6 +42,9 @@ use menus::*;
 pub(crate) use native::*;
 pub(crate) use palettes::*;
 pub(crate) use pane::*;
+pub(crate) use pilot::sources::Came;
+#[cfg(test)]
+pub(crate) use pilot::sources::tests::pictured;
 pub(crate) use pointer::*;
 pub(crate) use saving::*;
 pub(crate) use shortcuts::*;
@@ -166,6 +169,7 @@ impl ApplicationHandler<UserEvent> for App {
                 };
                 let _ = reply.try_send(answer);
             }
+            UserEvent::PilotAnswer(wid, ticket, came) => self.pilot_answer(wid, ticket, came),
             UserEvent::Pilot(ask, reply, asked) => {
                 let late = instance::too_late(asked, Instant::now());
                 let _ = reply.try_send(if late { Err(instance::BUSY.into()) } else { self.pilot_request(&ask) });

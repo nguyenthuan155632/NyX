@@ -15,6 +15,8 @@ pub(in crate::app) struct Desk {
     pub(in crate::app) dir: PathBuf,
     pub(in crate::app) panes: HashMap<u64, Pane>,
     pub(in crate::app) ids: Vec<u64>,
+    /// Where each is in the window: beside each other.
+    pub(in crate::app) rects: Vec<(u64, Rect)>,
     pub(in crate::app) now: Instant,
     _events: mpsc::Receiver<UserEvent>,
 }
@@ -22,6 +24,12 @@ pub(in crate::app) struct Desk {
 pub(in crate::app) const LATER: Duration = Duration::from_secs(2);
 const SOON: Duration = Duration::from_millis(60);
 pub(in crate::app) const MARKED: &str = "\\033[?2004h";
+pub(in crate::app) const M: CellMetrics = CellMetrics { font_px: 14.0, cell_w: 10.0, cell_h: 20.0 };
+
+/// Where shell `n` is in the window.
+pub(in crate::app) fn area(n: usize) -> Rect {
+    Rect::new(20.0 + 820.0 * n as f32, 60.0, 800.0, 24.0 * M.cell_h)
+}
 
 impl Desk {
     pub(in crate::app) fn new(name: &str, shells: usize) -> Self {
@@ -35,17 +43,19 @@ impl Desk {
         }
         let (tx, events) = mpsc::channel();
         let mut ids = PaneIds::new();
-        let mut desk = Self { dir, panes: HashMap::new(), ids: Vec::new(), now: Instant::now(), _events: events };
-        for _ in 0..shells {
+        let mut desk = Self { dir, panes: HashMap::new(), ids: Vec::new(), rects: Vec::new(), now: Instant::now(), _events: events };
+        for n in 0..shells {
             let mut command = nyx_pty::Command::new("/bin/sh");
             // Nothing of the person's shell, and nothing of a NyX around.
             command.args(["-i"]).cwd(&desk.dir).env("HOME", &desk.dir).env("PS1", "$ ").env("HISTFILE", "/dev/null");
             for name in ["ENV", "NYX_PANE", "NYX_SOCKET"] {
                 command.env_remove(name);
             }
-            let pane = pane_on(ids.fresh(), Pty::spawn(&command, WindowSize::new(80, 24), Default::default()).unwrap(), &tx);
+            let mut pane = pane_on(ids.fresh(), Pty::spawn(&command, WindowSize::new(80, 24), Default::default()).unwrap(), &tx);
             wait(|| text(&pane).contains('$'));
+            pane.rect = area(n);
             desk.ids.push(pane.id);
+            desk.rects.push((pane.id, area(n)));
             desk.panes.insert(pane.id, pane);
         }
         desk
@@ -53,6 +63,11 @@ impl Desk {
 
     pub(in crate::app) fn pane(&self, n: usize) -> &Pane {
         &self.panes[&self.ids[n]]
+    }
+
+    /// The shells as what is pointed into.
+    pub(in crate::app) fn on(&self) -> Surfaces<'_> {
+        Surfaces { panes: &self.panes, rects: &self.rects, metrics: M }
     }
 
     pub(in crate::app) fn run(&self, n: usize, line: &str) {
@@ -107,13 +122,25 @@ impl Desk {
     pub(in crate::app) fn enter(&mut self, pilot: &mut Pilot, after: Duration) -> Next {
         self.now += after;
         pilot.agents_are(self.agents(), self.now);
-        next_in(pilot, &self.panes, self.now, true)
+        next_in(pilot, self.on(), self.now, true)
     }
 }
 
 impl Drop for Desk {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        // An editor that is hung up keeps what was not saved, in the folder:
+        // that goes once it has left. One that was killed left its socket.
+        let editors: Vec<&Pane> = self.panes.values().filter(|p| input::editor_mode(p.mode())).collect();
+        let pids: Vec<i32> = editors.iter().filter_map(|p| p.pty.foreground_pgrp()).flat_map(|group| nyx_pty::group_pids(group as i32)).collect();
+        let doors: Vec<PathBuf> = self.panes.values().filter_map(|p| p.edit_door.as_ref()?.path().parent().map(PathBuf::from)).collect();
+        self.panes.clear();
+        let start = Instant::now();
+        while start.elapsed() < LATER && pids.iter().any(|&pid| nyx_pty::process_started(pid).is_some() && !nyx_pty::is_zombie(pid)) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for dir in doors.iter().chain([&self.dir]) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }
 

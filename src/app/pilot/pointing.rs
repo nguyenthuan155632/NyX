@@ -64,10 +64,12 @@ impl App {
     }
 
     /// Before the marks of `wid` are drawn: what is gone from its source is
-    /// pointed at no more.
+    /// pointed at no more, and the labels say where the rest is.
     pub(in crate::app) fn see_marks(&mut self, wid: WindowId) {
+        let now = Instant::now();
         if let Some((pilot, on)) = self.windows.get_mut(&wid).and_then(|w| w.pointing(&self.panes)) {
-            lose_in(pilot, on, Instant::now());
+            sources::follow_in(pilot, on, now);
+            lose_in(pilot, on, now);
         }
     }
 

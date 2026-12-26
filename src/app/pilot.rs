@@ -10,7 +10,7 @@ pub(super) mod sources;
 pub(super) mod voice;
 
 use super::*;
-use crate::pilot::{Edit, Heard, KeyUse, Keys, Lends, Look, Picked, Pilot, Place, Slot, Source, Target, key_use, lends, terminal};
+use crate::pilot::{Asked, Edit, Heard, KeyUse, Keys, Lends, Look, Picked, Pilot, Place, Slot, Source, Target, key_use, lends, terminal};
 use sources::Surfaces;
 use ui::pilotbar::{Chip, Outline, PilotView, Share};
 
@@ -327,9 +327,40 @@ impl App {
 
     /// What a pick leaves to do.
     fn after_pick(&mut self, wid: WindowId, picked: Picked) {
-        if let Picked::Asks(Some(old)) = picked {
-            self.forget_target(wid, &old);
+        match picked {
+            Picked::Asks(Some(old)) => self.forget_target(wid, &old),
+            Picked::Waits(Some(Asked { ticket, what })) => {
+                let Some(win) = self.windows.get(&wid) else {
+                    return;
+                };
+                let proxy = self.proxy.clone();
+                let tell = move |came| drop(proxy.send_event(UserEvent::PilotAnswer(wid, ticket, came)));
+                if !sources::ask(win.surfaces(&self.panes), what, tell) {
+                    self.pilot_answer(wid, ticket, Err(crate::pilot::editor::MUTE));
+                }
+            }
+            Picked::Cannot(why) => self.say(why.into()),
+            _ => {}
         }
+    }
+
+    /// What was picked is known now, or why it is not. The draft it was
+    /// picked for may be closed.
+    pub(super) fn pilot_answer(&mut self, wid: WindowId, ticket: u64, came: sources::Came) {
+        let (target, why) = match came {
+            Ok(target) => (target.map(|target| *target), None),
+            Err(why) => (None, Some(why)),
+        };
+        let Some(pilot) = self.pilot(wid) else {
+            target.iter().for_each(|target| self.forget_target(wid, target));
+            return;
+        };
+        let spare = pilot.arrive(ticket, target);
+        spare.iter().for_each(|target| self.forget_target(wid, target));
+        if let Some(why) = why {
+            self.say(why.into());
+        }
+        self.redraw(wid);
     }
 
     /// The pointer moved, or left: what a click would pick is outlined.
@@ -431,12 +462,12 @@ pub(super) fn place_targets(view: &mut PilotView, pilot: &Pilot, on: Surfaces, b
             Look::Changing => before.and_then(|v| last_place(v, slot, target)).unwrap_or_default(),
         };
         view.outlines.extend(outline);
-        view.chips[slot.index()] = Some(Chip { label: target.label.clone(), lines: target.excerpt.lines(), around: target.around(), gone });
+        view.chips[slot.index()] = Some(Chip { label: target.short(), lines: target.excerpt.lines(), around: target.around(), gone });
     }
 }
 
 /// Whether `target` was gone from `view`, and its outline there.
 fn last_place(view: &PilotView, slot: Slot, target: &Target) -> Option<(bool, Option<Outline>)> {
-    let chip = view.chips[slot.index()].as_ref().filter(|c| c.label == target.label)?;
+    let chip = view.chips[slot.index()].as_ref().filter(|c| c.label == target.short())?;
     Some((chip.gone, view.outlines.iter().find(|o| o.slot == Some(slot)).cloned()))
 }

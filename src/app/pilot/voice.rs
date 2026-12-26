@@ -237,7 +237,7 @@ pub(in crate::app) fn heard_in<'a, K>(mut drafts: impl Iterator<Item = (K, &'a m
 /// Pins what is at `pos` in `place`, if a click there would and nothing is
 /// pinned yet.
 pub(in crate::app) fn lock_in(pilot: &mut Pilot, on: Surfaces, place: Place, pos: (f32, f32)) -> Option<Picked> {
-    if pilot.targets().next().is_some() {
+    if pilot.targets().next().is_some() || pilot.waits() {
         return None;
     }
     sources::over(pilot, on, place, pos)?;

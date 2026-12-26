@@ -2,6 +2,7 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::editor;
 use super::payload::clean;
 use super::terminal::Anchor;
 
@@ -83,6 +84,7 @@ impl Excerpt {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
     Terminal(Anchor),
+    Editor(editor::Anchor),
 }
 
 impl Source {
@@ -90,12 +92,32 @@ impl Source {
     pub fn kind(&self) -> &'static str {
         match self {
             Source::Terminal(_) => "terminal",
+            Source::Editor(_) => "editor",
         }
     }
 
     pub fn place(&self) -> Place {
         match self {
             Source::Terminal(anchor) => Place::Pane(anchor.pane),
+            Source::Editor(anchor) => Place::Pane(anchor.pane),
+        }
+    }
+
+    /// Whether a target of it is called by where it is, a file and its lines,
+    /// rather than by its first words.
+    fn has_name(&self) -> bool {
+        match self {
+            Source::Terminal(_) => false,
+            Source::Editor(_) => true,
+        }
+    }
+
+    /// Whether both are the same, picked twice before the first was there. A
+    /// terminal is asked nothing: there it is seen at the pick.
+    pub(super) fn is_same(&self, other: &Source) -> bool {
+        match (self, other) {
+            (Source::Editor(one), Source::Editor(other)) => one.is_same(other),
+            _ => false,
         }
     }
 }
@@ -137,7 +159,7 @@ const EMPTY: &str = "text removed";
 /// becomes of the text in the pane, until the person changes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
-    /// Its first words, for the chip.
+    /// Its first words, or where it is (see `Source::has_name`).
     pub label: String,
     pub excerpt: Excerpt,
     pub source: Source,
@@ -184,7 +206,9 @@ impl Target {
             (self.excerpt, self.label) = (excerpt, name);
             return;
         }
-        self.label = if text.trim().is_empty() {
+        self.label = if self.source.has_name() {
+            name.clone()
+        } else if text.trim().is_empty() {
             EMPTY.into()
         } else if text.lines().any(|line| label(line) == name) {
             name.clone()
@@ -193,6 +217,29 @@ impl Target {
         };
         self.excerpt.text = text;
         self.picked = Some((excerpt, name));
+    }
+
+    /// It is called `label` from now on, also with the text that was picked.
+    /// Whether that is another name.
+    pub(super) fn rename(&mut self, label: String) -> bool {
+        if let Some((_, name)) = &mut self.picked {
+            name.clone_from(&label);
+        }
+        std::mem::replace(&mut self.label, label) != self.label
+    }
+
+    /// What it is called for the agent. The name of a file is all there, and
+    /// as it is.
+    pub fn head(&self) -> String {
+        if self.source.has_name() { self.label.clone() } else { crate::status::clean(&self.label) }
+    }
+
+    /// What its chip calls it: of a long path the end, which tells more.
+    pub fn short(&self) -> String {
+        match self.label.rsplit_once('/').filter(|_| self.source.has_name() && self.label.graphemes(true).count() > LABEL) {
+            Some((_, end)) => format!("…/{end}"),
+            None => self.label.clone(),
+        }
     }
 
     /// What was picked is shared again.

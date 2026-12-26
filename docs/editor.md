@@ -99,6 +99,32 @@ text (⌘W closes the editor from them).
 In other terminals, which keep ⌘ for themselves, ⌃S saves, ⌃Q or ⌃W closes,
 ⌃F finds, ⌃G goes to a line and ⌃Z / ⌃Y undo and redo.
 
+## Pointing at lines
+
+With NyX Pilot open (⇧⌘P), a click in the editor points at the line under
+the pointer, or at the selection when the pointer is in it. The editor is
+told nothing of that click: the cursor, the selection and the text stay as
+they are.
+
+What is shared is the text as the editor has it, saved or not: a line that
+wraps is one line, one that is scrolled sideways is whole, and tabs are
+tabs. Above it is said where it is, as `src/login.rs:41-43 · unsaved`: the
+path from the root of the repository the pane is in, or, for a file
+elsewhere, from your home directory (`~/…`) or in full. Of a selection of
+more than 60 lines or 6,000 characters the lines around the pointer are
+shared, and the numbers are of those.
+
+The outline follows the lines as you scroll, and is hidden while they are
+out of view. An edit above them moves them, and the numbers with them; what
+was being shown before it goes to an agent is then shown again. Once one of
+the lines is changed, or the editor closes, the target is gone: it says
+where it was, and an agent can point at it no more. Undoing the change does
+not bring it back, so point at the lines again.
+
+An editor that was started before NyX had this does not say which lines it
+shows, and nothing can be pointed at in it: close the file and open it
+again.
+
 ## The file changed on disk
 
 The editor looks at the file about once a second (one `stat`), when its

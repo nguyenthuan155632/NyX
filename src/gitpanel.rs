@@ -215,7 +215,7 @@ fn ctx<'a>(env: &'a Env, filter: &'a str, narrow: bool, list: &ListState, size: 
 }
 
 /// The repository `dir` is in, if any.
-fn root_of(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn root_of(dir: &Path) -> Option<PathBuf> {
     let root = crate::sidebar::project_root(dir);
     root.join(".git").exists().then_some(root)
 }

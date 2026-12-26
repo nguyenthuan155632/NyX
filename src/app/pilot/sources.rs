@@ -1,13 +1,27 @@
 //! What Pilot points into, for the adapters in `crate::pilot` that know the
-//! rules of each kind of source. All that is asked of a source is asked here,
-//! by the four functions below: what is under the pointer (`over`), to take
-//! it (`pick`), where it is now (`look`) and to let go of it (`forget`). The
-//! first two know the place the pointer is over, the others the source of the
-//! target. A new kind has an arm in each of them, and its rules in a module
-//! of its own; what it looks at is one more field of `Surfaces`.
+//! rules of each kind of source. All that is asked of a source is asked here:
+//! what is under the pointer (`over`), to take it (`pick`), where it is now
+//! (`look`), what its label is to say of that (`follow`) and to let go of it
+//! (`forget`). The first two know the place the pointer is over, the others
+//! the source of the target. A new kind has an arm in each of them, and its
+//! rules in a module of its own; what it looks at is one more field of
+//! `Surfaces`.
+//!
+//! A source that has to ask another process for what was picked says so
+//! (`Picked::Waits`), and has an arm in `ask` too.
 
 use super::*;
+use crate::pilot::destination::is_under;
+use crate::pilot::editor::{self, Process};
 use crate::pilot::terminal::{self, Span};
+use crate::pilot::Question;
+use nyx_edit::pointing::Got;
+
+/// How long another process may take to say what was picked.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// What came of a question: what was picked, nothing, or why it is not known.
+pub(crate) type Came = Result<Option<Box<Target>>, &'static str>;
 
 /// What a window has that can be pointed at, and what is behind it.
 #[derive(Clone, Copy)]
@@ -46,11 +60,16 @@ pub(in crate::app) fn over(pilot: &Pilot, on: Surfaces, place: Place, pos: (f32,
         Place::Pane(id) => {
             let pane = on.panes.get(&id).filter(|p| shows_text(p))?;
             let guard = pane.term.lock();
-            let found = terminal::find(&guard.term, point_in(pane, &guard.term, on.metrics, pos))?;
-            if pilot.pointed().any(|t| terminal::is_on(&guard.term, id, t, &found)) {
-                return None;
-            }
-            outline(pane, area, on.metrics, &terminal::shown(&guard.term, &found))
+            let (term, at) = (&guard.term, point_in(pane, &guard.term, on.metrics, pos));
+            let (spans, pinned) = if input::editor_mode(term.mode()) {
+                let found = editor::find(term, pane.edit_door.as_ref(), at)?;
+                let pinned = pilot.pointed().any(|t| editor::is_on(term, id, t, &found));
+                (found.spans, pinned)
+            } else {
+                let found = terminal::find(term, at)?;
+                (terminal::shown(term, &found), pilot.pointed().any(|t| terminal::is_on(term, id, t, &found)))
+            };
+            if pinned { None } else { outline(pane, area, on.metrics, &spans) }
         }
     }
 }
@@ -64,6 +83,9 @@ pub(in crate::app) fn pick(pilot: &mut Pilot, on: Surfaces, place: Place, pos: (
             };
             let mut guard = pane.term.lock();
             let at = point_in(pane, &guard.term, on.metrics, pos);
+            if input::editor_mode(guard.term.mode()) {
+                return editor::pick(pilot, id, &guard.term, pane.edit_door.as_ref(), at);
+            }
             pilot.pick(id, &mut guard.term, at)
         }
     }
@@ -74,6 +96,30 @@ pub(in crate::app) fn pick(pilot: &mut Pilot, on: Surfaces, place: Place, pos: (
 pub(in crate::app) fn look(on: Surfaces, target: &Target, now: Instant) -> Look<Outline> {
     match &target.source {
         Source::Terminal(anchor) => in_pane(on, anchor.pane, |pane| terminal::look_at(&pane.term.lock().term, anchor, now)),
+        // One that was killed says nothing of it, and leaves its screen.
+        Source::Editor(anchor) if !anchor.runs.lives() => Look::Gone,
+        Source::Editor(anchor) => in_pane(on, anchor.pane, |pane| editor::look(&pane.term.lock().term, anchor, now)),
+    }
+}
+
+/// Has the labels of `pilot` say what is so at `now`: called before they are
+/// shown, and before they are sent.
+pub(in crate::app) fn follow_in(pilot: &mut Pilot, on: Surfaces, now: Instant) {
+    pilot.follow(|target| follow(on, target, now));
+}
+
+/// Has the label of `target` say what is so at `now`; whether that is news.
+fn follow(on: Surfaces, target: &mut Target, now: Instant) -> bool {
+    match &target.source {
+        // Its words, which are what they were.
+        Source::Terminal(_) => false,
+        Source::Editor(anchor) => {
+            let pane = on.panes.get(&anchor.pane);
+            match pane.filter(|_| look(on, target, now) != Look::Gone) {
+                Some(pane) => editor::follow(&pane.term.lock().term, target),
+                None => editor::lose(target),
+            }
+        }
     }
 }
 
@@ -84,6 +130,42 @@ pub(in crate::app) fn forget(on: Surfaces, target: &Target) {
             if let Some(pane) = on.panes.get(&anchor.pane) {
                 terminal::forget(&mut pane.term.lock().term, target);
             }
+        }
+        Source::Editor(anchor) => {
+            if let Some(door) = on.panes.get(&anchor.pane).and_then(|pane| pane.edit_door.as_ref()) {
+                editor::forget(door, anchor);
+            }
+        }
+    }
+}
+
+/// Asks what `question` says, on a thread of its own; `tell` gets what came
+/// of it. False when it cannot be asked: then `tell` is not called.
+pub(in crate::app) fn ask(on: Surfaces, question: Question, tell: impl FnOnce(Came) + Send + 'static) -> bool {
+    match question {
+        Question::Editor(question) => {
+            let Some(pane) = on.panes.get(&question.pane) else {
+                return false;
+            };
+            let (Some(door), Some(shell)) = (pane.edit_door.clone(), pane.pty.live_shell_pid()) else {
+                return false;
+            };
+            let dir = pane.pty.shell_cwd().or_else(|| pane.cwd.clone());
+            let asks = move || {
+                let (got, pid) = door.take(&question.take, PATIENCE).map_err(|_| editor::MUTE)?;
+                let taken = match got {
+                    Got::Taken(taken) => taken,
+                    Got::Moved => return Err(editor::MOVED),
+                    Got::Nothing => return Ok(None),
+                };
+                // It is what runs in the pane that answered, and NyX's own.
+                let own = own_exe().is_some_and(|own| pane::runs_own_exe(&[(pid as u32, nyx_pty::process_path(pid))], own));
+                let runs = Process::of(pid).filter(|_| own && is_under(shell, pid)).ok_or(editor::MUTE)?;
+                let root = dir.and_then(|dir| gitpanel::root_of(&dir.canonicalize().ok()?));
+                let file = editor::called(&taken.file, root.as_deref(), tabs::home());
+                Ok(Some(Box::new(question.target(taken, runs, file))))
+            };
+            std::thread::Builder::new().name("nyx-pilot-ask".into()).spawn(move || tell(asks())).is_ok()
         }
     }
 }
@@ -125,3 +207,6 @@ fn outline(pane: &Pane, area: Rect, m: CellMetrics, spans: &[Span]) -> Option<Ou
     };
     (!spans.is_empty()).then(|| Outline { slot: None, rows: spans.iter().map(cells).collect(), pane: area })
 }
+
+#[cfg(test)]
+pub(in crate::app) mod tests;
