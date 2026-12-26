@@ -367,6 +367,14 @@ fn taken_over(rig: &mut dyn Picks) {
 /// found again in one that looks the same.
 fn leaves(rig: &mut dyn Picks) {
     let (server, mut desk) = open(rig, "/controls");
+    // A page that only says that it is left stays.
+    desk.pick("#count");
+    desk.js("dispatchEvent(new Event('pagehide')) + document.dispatchEvent(new Event('pagehide', { bubbles: true }))");
+    desk.moves(900.0, 650.0);
+    assert!(!desk.is_gone(Slot::A));
+    desk.is_on(Slot::A, "#count", 1.0);
+    desk.pilot.remove(Slot::A);
+    desk.settle();
     for way in ["reload", "navigate", "back"] {
         let (from, to) = if way == "back" { ("/next", "/controls") } else { ("/controls", if way == "reload" { "/controls" } else { "/next" }) };
         assert_eq!(desk.js("location.pathname"), from, "{way}");

@@ -291,7 +291,8 @@ globalThis.__nyxPilot = (page) => {
       hears = true;
       addEventListener('scroll', () => follow(), { capture: true, passive: true });
       addEventListener('resize', () => follow(), true);
-      addEventListener('pagehide', () => {
+      addEventListener('pagehide', (event) => {
+        if (!event.isTrusted) return; // The page only says so.
         turn++;
         [doc, at, said] = [fresh(), null, ''];
         pins.clear();
