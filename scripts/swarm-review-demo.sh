@@ -40,6 +40,8 @@ serve() {
     if [ -n "$shop" ]; then
         kill "$shop" 2>/dev/null || true
         wait "$shop" 2>/dev/null || true
+        # It is over: at the end its number can be somebody else's.
+        others=$(printf %s " $others " | sed "s/ $shop / /")
     fi
     : > "$dir/out/shop.at"
     PYTHONDONTWRITEBYTECODE=1 "$PYTHON" "$repo/shop/server.py" "$port" --log "$dir/out/shop" --build "$1" > "$dir/out/shop.at" 2>&1 &
