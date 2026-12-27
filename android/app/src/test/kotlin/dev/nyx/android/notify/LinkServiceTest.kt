@@ -64,8 +64,10 @@ class LinkServiceTest {
 
     private val StatusBarNotification.title get() = notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
 
-    private fun press(label: String, typed: String? = null) {
-        val action = checkNotNull(up()).notification.actions.first { it.title.toString() == label }
+    private fun press(label: String, typed: String? = null) =
+        press(checkNotNull(up()).notification.actions.first { it.title.toString() == label }, typed)
+
+    private fun press(action: Notification.Action, typed: String?) {
         val intent = shadowOf(action.actionIntent).savedIntent
         if (typed != null) {
             val inputs = arrayOf(RemoteInput.Builder(NoticeLinks.ReplyKey).build())
@@ -199,6 +201,36 @@ class LinkServiceTest {
         // Somebody answered at the Mac.
         link.show(Scene.NothingWaiting)
         pass(FakeLink.CHANGE_MS + 1_000)
+        assertNull(up())
+        assertEquals("Only on my branch", container.outbox.agent(CLAUDE).draft.text)
+    }
+
+    @Test
+    fun `an answer typed to a question that has gone meanwhile is kept, and goes nowhere by itself`() {
+        link.show(Scene.AgentWaiting)
+        service = Robolectric.buildService(LinkService::class.java).create().startCommand(0, 1)
+        pass(LinkService.SETTLE_MS + 50)
+        val action = checkNotNull(up()).notification.actions.first { it.title.toString() == "Reply" }
+        // Somebody answers at the Mac while it is typed.
+        link.show(Scene.NothingWaiting)
+        pass(FakeLink.CHANGE_MS + 1_000)
+        press(action, typed = "Only on my branch")
+        assertNull(up())
+        assertEquals("Only on my branch", container.outbox.agent(CLAUDE).draft.text)
+    }
+
+    @Test
+    fun `an answer that is sent again as its question goes is kept once`() {
+        link.show(Scene.AgentWaiting)
+        service = Robolectric.buildService(LinkService::class.java).create().startCommand(0, 1)
+        pass(LinkService.SETTLE_MS + 50)
+        link.show(Scene.Reconnecting)
+        pass()
+        press("Reply", typed = "Only on my branch")
+        val again = checkNotNull(up()).notification.actions.first { it.title.toString() == "Send again" }
+        link.show(Scene.NothingWaiting)
+        press(again, typed = null)
+        pass(1_000)
         assertNull(up())
         assertEquals("Only on my branch", container.outbox.agent(CLAUDE).draft.text)
     }

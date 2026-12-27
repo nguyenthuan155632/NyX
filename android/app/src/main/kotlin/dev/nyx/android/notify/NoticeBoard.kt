@@ -150,7 +150,13 @@ class NoticeBoard(
     /** Sends an answer given on a notification, and shows how it goes there. */
     suspend fun answer(pane: Long, questionKey: String, answer: NoticeAction.Answer) {
         val notice = snapshot().answerable(pane, questionKey)
-        if (notice == null) return showCurrent(pane)
+        if (notice == null) {
+            // Whoever typed it began before the question went, or the app was started for it and knows of none yet.
+            val typed = (answer.gives as? Gives.Text)?.text
+            // One that failed before is kept as its notice goes.
+            if (typed != null && (posted[pane]?.phase as? Phase.Failed)?.answer?.gives != answer.gives) keep(pane, typed, false)
+            return showCurrent(pane)
+        }
         if (link.state.value !is LinkState.Connected) {
             put(Posted(notice, Phase.Failed(answer)), alert = true)
             return link.retry()

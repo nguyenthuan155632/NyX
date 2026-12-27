@@ -24,6 +24,8 @@ import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
 import dev.nyx.android.design.ReplyField
 import dev.nyx.android.design.ReplyLabels
+import dev.nyx.android.design.rememberTyping
+import dev.nyx.android.design.restsHere
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.OptionRow
 import dev.nyx.android.diff.joined
@@ -58,6 +60,7 @@ fun AskSheet(
         asked.agents.forEach {
             OptionRow(it.name, it.note, selected = it == agent, onSelect = { chosen = it.key })
         }
+        val typing = rememberTyping(resting = true)
         ReplyField(
             note,
             { note = it },
@@ -68,8 +71,10 @@ fun AskSheet(
                 stringResource(R.string.main_answer_send),
             ),
             ::send,
+            Modifier.restsHere(typing),
             onSpeak = { speaking = true },
             canSend = agent != null && online && note.isNotBlank(),
+            typing = typing,
         )
         if (speaking) VoiceSheet({ note = joined(note, it) }, { speaking = false })
         asked.text?.let { text ->
