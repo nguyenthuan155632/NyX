@@ -134,6 +134,8 @@ twice, not a guard.
 
 Several questions can wait at once, when the agent calls tools side by side.
 They are answered in their order; each is taken away by the end of its own call.
+One that is answered in the terminal says nothing of that, but its hook is gone: when it
+has not asked NyX for 11 seconds while the hook of another one does, that one is next.
 
 ## Answering
 

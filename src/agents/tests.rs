@@ -100,6 +100,31 @@ fn a_question_answered_at_the_mac_ends_the_hook() {
     assert_eq!((pane.polls(&id), pane.status()), (Told::Gone, &Status::Stopped));
 }
 
+/// Two subagents ask at once, and the first is answered at the Mac: its hook is
+/// killed, and nothing says so.
+#[test]
+fn a_question_whose_hook_is_gone_makes_way_for_the_next() {
+    let mut pane = Pane::new();
+    let first = pane.asks();
+    let second = pane.asks();
+    let current = |pane: &Pane| pane.agents.of(7).unwrap().state.ask.as_ref().unwrap().id.clone();
+    // Both wait: the first stays the first, however long that is.
+    for _ in 0..100 {
+        pane.later(300);
+        assert_eq!((pane.polls(&first), pane.polls(&second)), (Told::Pending(first.clone()), Told::Pending(second.clone())));
+    }
+    assert_eq!(current(&pane), first);
+    pane.later(LEFT.as_millis() as u64 - 1);
+    assert_eq!((pane.agents.result(7, &second, pane.now, pane.at), current(&pane)), ((Told::Pending(second.clone()), false), first.clone()));
+    pane.later(1);
+    assert_eq!(pane.agents.result(7, &second, pane.now, pane.at), (Told::Pending(second.clone()), true), "the phones are shown it");
+    assert_eq!((current(&pane), pane.status()), (second.clone(), &Status::Waiting));
+    let (reply, _went) = reply();
+    assert_eq!(pane.answers(&second, Decision::Approve, &reply), Ok(How::Fetched));
+    assert_eq!(pane.polls(&first), Told::Gone);
+    assert!(matches!(pane.polls(&second), Told::Decision(_)));
+}
+
 #[test]
 fn an_answer_that_no_hook_fetches_is_given_up() {
     let mut pane = Pane::new();

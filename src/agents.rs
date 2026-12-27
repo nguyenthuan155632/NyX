@@ -26,6 +26,9 @@ use crate::pilot::destination::AgentKind;
 /// A hook that did not ask for this long does not wait any more. It asks every
 /// 300 ms.
 const LISTENS: Duration = Duration::from_millis(2500);
+/// One that did not for this long is gone, as it gives up on NyX by then itself:
+/// the question was answered at the Mac.
+const LEFT: Duration = Duration::from_secs(11);
 /// How long an answer is kept for the hook to fetch it.
 const FETCHES: Duration = Duration::from_millis(2500);
 /// Codex shows its question only when its hook is over. Keys typed before are
@@ -117,6 +120,17 @@ impl Known {
         self.heard && !self.over
     }
 
+    /// Takes back the question before `id` when its hook is gone. An agent that
+    /// asks several things at once says of none that it was answered at the Mac,
+    /// and the next one would wait behind it for good. Whether there was one.
+    fn drop_left(&mut self, id: &str, now: u64, at: Instant) -> bool {
+        let first = self.state.ask.as_ref().map(|ask| ask.id.clone()).filter(|first| first != id);
+        let left = first.filter(|first| self.waits.iter().any(|(waits, last)| waits == first && at.saturating_duration_since(*last) >= LEFT));
+        let Some(first) = left else { return false };
+        self.waits.retain(|(waits, _)| *waits != first);
+        self.state.withdraw(&first, now).any()
+    }
+
     fn end(&mut self, now: u64) {
         self.over = true;
         self.state.ended(now);
@@ -177,7 +191,7 @@ impl Agents {
     }
 
     /// A hook asks what became of question `id`. What it is told, and whether
-    /// that changed anything: it got the answer.
+    /// that changed anything: it got the answer, or it is its turn now.
     pub fn result(&mut self, pane: u64, id: &str, now: u64, at: Instant) -> (Told, bool) {
         let kept = self.kept.contains(&pane);
         let Some(known) = self.panes.get_mut(&pane) else { return (Told::Gone, false) };
@@ -195,7 +209,7 @@ impl Agents {
             Some((_, last)) => *last = at,
             None => known.waits.push((id.into(), at)),
         }
-        (Told::Pending(id.into()), false)
+        (Told::Pending(id.into()), known.drop_left(id, now, at))
     }
 
     /// What a text is that a phone says in `pane`: the answer to the question it
