@@ -33,6 +33,11 @@ class TeamTest {
     }
 
     @Test
+    fun `one that the Mac says twice is there once`() {
+        assertEquals(listOf("a", "b"), order(listOf(step("a", State.Running), step("b", State.Running), step("a", State.Running))))
+    }
+
+    @Test
     fun `those that the Mac counts beyond the ones to be seen are counted, but not in a closed pane`() {
         val seen = listOf(SubAgent(name = "a"), SubAgent(name = "b", state = State.Done))
         assertEquals(TeamCount(3, 1, 0), TeamCount.of(seen, running = 3, closed = false))

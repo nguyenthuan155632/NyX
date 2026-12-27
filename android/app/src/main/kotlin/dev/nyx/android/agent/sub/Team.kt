@@ -26,6 +26,8 @@ fun teamOf(items: List<AgentItem>, asking: String?): List<Member> =
                 .thenBy { (at, it) -> if (it.agent.state == State.Running) at else -at },
         )
         .map { it.value }
+        // What the Mac says twice is one all the same: a list takes no two rows of one name.
+        .distinctBy { it.step.id }
 
 /** How many work, are done and have failed. [closed] is over: nothing works there. */
 data class TeamCount(val working: Int, val done: Int, val failed: Int) {

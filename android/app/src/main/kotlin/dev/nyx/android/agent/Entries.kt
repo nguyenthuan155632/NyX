@@ -63,7 +63,8 @@ fun entriesOf(items: List<AgentItem>, keys: StepKeys): List<Entry> {
         steps.clear()
     }
 
-    for (item in items) {
+    // What the Mac says twice is one all the same: a list takes no two rows of one name.
+    for (item in items.distinctBy { it.id }) {
         when (item) {
             is Step -> {
                 if (agents != (item.agent != null)) endSteps()

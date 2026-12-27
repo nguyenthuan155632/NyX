@@ -187,6 +187,14 @@ class AgentPageTest {
     }
 
     @Test
+    fun `items that the Mac says twice do not end the app`() {
+        val twice = SampleSubAgents.items(SINCE).let { it + Message("m", "Hm") + it }
+        open(view(AgentStatus.Working(), twice).copy(agentsRunning = 1))
+        openTeam(0)
+        compose.onNodeWithContentDescription("More about Read the cart").assertIsDisplayed()
+    }
+
+    @Test
     fun `nothing is said to work while the Mac is not reached`() {
         open(view(AgentStatus.ReadOnly(AgentStatus.Working()), withAgents).copy(agentsRunning = 1))
         misses("1 agent working")
