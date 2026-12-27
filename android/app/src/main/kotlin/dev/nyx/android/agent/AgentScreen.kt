@@ -1,5 +1,7 @@
 package dev.nyx.android.agent
 
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,6 +30,15 @@ import dev.nyx.android.main.currentTime
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 
+/** The link tells on its own thread, where the person may be writing into the same field at that moment. */
+private fun Sent.onMain() = Sent({ onMain(done) }) { onMain { failed(it) } }
+
+private val main = Handler(Looper.getMainLooper())
+
+private fun onMain(what: () -> Unit) {
+    if (Looper.myLooper() == main.looper) what() else main.post(what)
+}
+
 /** Keeps the conversation open while the phone is turned, and closes it with the screen. */
 private class OpenConversation(agents: AgentLink, pane: Long) : ViewModel() {
     val session: AgentSession = agents.open(pane)
@@ -37,9 +48,13 @@ private class OpenConversation(agents: AgentLink, pane: Long) : ViewModel() {
     private val _menus = Channel<Boolean>(Channel.CONFLATED)
     val menus = _menus.receiveAsFlow()
 
-    fun replyForMenu(text: String, leaves: Boolean, sent: Sent?) = session.reply(text, sent?.failed) {
-        sent?.done?.invoke()
-        _menus.trySend(leaves)
+    fun reply(text: String, sent: Sent?) = sent?.onMain().let { session.reply(text, it?.failed, it?.done ?: {}) }
+
+    fun replyForMenu(text: String, leaves: Boolean, sent: Sent?) = sent?.onMain().let {
+        session.reply(text, it?.failed) {
+            it?.done?.invoke()
+            _menus.trySend(leaves)
+        }
     }
 
     val pictures = PictureStore { item, picture, side -> agents.picture(pane, item, picture, side) }
@@ -90,7 +105,7 @@ fun AgentScreen(
         AgentActions(
             back = onBack,
             openTerminal = onTerminal,
-            reply = { text, sent -> session.reply(text, sent?.failed, sent?.done ?: {}) },
+            reply = open::reply,
             replyForMenu = open::replyForMenu,
             approve = session::approve,
             deny = session::deny,
