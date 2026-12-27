@@ -1,5 +1,7 @@
 package dev.nyx.android.settings
 
+import androidx.annotation.StringRes
+import dev.nyx.android.R
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -24,10 +26,10 @@ data class Settings(
     val askedToNotify: Boolean = false,
 )
 
-enum class ThemeChoice(val label: String) {
-    System("Same as phone"),
-    Light("Light"),
-    Dark("Dark"),
+enum class ThemeChoice(@StringRes val label: Int) {
+    System(R.string.settings_same_as_phone),
+    Light(R.string.settings_light),
+    Dark(R.string.settings_dark),
 }
 
 /** How the text of a terminal looks. */
@@ -45,12 +47,12 @@ data class TerminalText(
     }
 }
 
-enum class TerminalColours(val label: String) {
-    Dark("Dark"),
-    Light("Light"),
+enum class TerminalColours(@StringRes val label: Int) {
+    Dark(R.string.settings_dark),
+    Light(R.string.settings_light),
 
     /** Light or dark, whichever the app is. */
-    FollowTheme("Follow theme"),
+    FollowTheme(R.string.settings_follow_theme),
     ;
 
     fun isDark(appIsDark: Boolean): Boolean = when (this) {
@@ -60,12 +62,12 @@ enum class TerminalColours(val label: String) {
     }
 }
 
-enum class TerminalFont(val label: String) {
-    JetBrainsMono("JetBrains Mono"),
+enum class TerminalFont(@StringRes val label: Int) {
+    JetBrainsMono(R.string.settings_font_jetbrains),
 
     /** The font set in NyX on the Mac, when the phone has it. JetBrains Mono when it has not. */
-    SameAsMac("Same as on the Mac"),
-    RobotoMono("Roboto Mono"),
+    SameAsMac(R.string.settings_font_mac),
+    RobotoMono(R.string.settings_font_roboto),
 }
 
 /** The keys above the keyboard. */
@@ -97,9 +99,9 @@ data class NotificationChoices(
 }
 
 /** What happens to the size of a pane when it is opened on the phone. */
-enum class PaneSize(val label: String, val note: String) {
-    FitPhone("Fit it to the phone", "The pane gets narrower on the Mac too"),
-    KeepMac("Keep the Mac’s size", "Scroll sideways to read long lines"),
+enum class PaneSize(@StringRes val label: Int, @StringRes val note: Int) {
+    FitPhone(R.string.settings_fit_phone, R.string.settings_fit_phone_note),
+    KeepMac(R.string.settings_keep_mac, R.string.settings_keep_mac_note),
 }
 
 /** Keeps keys by name and leaves out names this version does not know. */

@@ -16,14 +16,15 @@ import dev.nyx.android.screens.PHONE_LANDSCAPE
 import dev.nyx.android.screens.TABLET
 import dev.nyx.android.screens.capture
 import dev.nyx.android.screens.show
+import dev.nyx.android.words.phoneWords
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.ParameterizedRobolectricTestRunner.Parameters
 import org.robolectric.annotation.Config
-import java.time.ZoneId
-import java.time.ZonedDateTime
 
 private val Zone = ZoneId.systemDefault()
 private val Now = ZonedDateTime.of(2026, 12, 17, 14, 40, 0, 0, Zone).toEpochSecond()
@@ -68,7 +69,7 @@ class SettingsScreenshots(private val theme: String) {
     fun voiceMissing() = home(
         "settings-error-voice-language-missing",
         connected,
-        voiceStatus("ja-JP", "en-US", VoiceOffer(ready = listOf("en-US"), downloadable = listOf("ja-JP"))),
+        voiceStatus("ja-JP", "en-US", VoiceOffer(ready = listOf("en-US"), downloadable = listOf("ja-JP")), phoneWords()),
         waiting = 1,
     )
 

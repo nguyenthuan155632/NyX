@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -26,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.nyx.android.R
 import dev.nyx.android.design.KeyCap
 import dev.nyx.android.design.KeyLine
 import dev.nyx.android.design.KeyPad
@@ -80,10 +82,12 @@ private fun ExtraKey(
 ) {
     val on = hold != Hold.Off
     val press = if (repeats) Modifier.repeating(enabled, onPress) else Modifier.clickable(enabled) { onPress(false) }
+    val name = stringResource(key.spoken)
+    val held = stringResource(if (hold == Hold.Locked) R.string.terminal_key_locked else R.string.terminal_key_held)
     val spoken = Modifier.semantics {
         role = Role.Button
-        contentDescription = key.spoken
-        if (on) stateDescription = if (hold == Hold.Locked) "Locked" else "Held for the next key"
+        contentDescription = name
+        if (on) stateDescription = held
     }
     KeyCap(modifier, press.then(spoken), held = on) { ink ->
         KeyFace(key, 14.5.sp, ink, inRow = true)

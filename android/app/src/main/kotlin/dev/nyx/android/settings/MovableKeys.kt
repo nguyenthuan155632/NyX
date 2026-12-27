@@ -33,6 +33,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import dev.nyx.android.R
 import dev.nyx.android.design.CardShape
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
@@ -114,6 +116,7 @@ internal fun MovableKeys(keys: List<Key>, onMove: (Key, Int) -> Unit, onTap: (Ke
                     )
                     val target = held?.let { (it.finger - Offset(cellWidth - gap, cellHeight - gap) / 2f).round() } ?: home
                     val place by animateIntOffsetAsState(target, if (held != null) snap() else spring(), label = "key")
+                    val spoken = stringResource(item.spoken)
                     KeyCap(
                         Modifier
                             .offset { place }
@@ -121,8 +124,8 @@ internal fun MovableKeys(keys: List<Key>, onMove: (Key, Int) -> Unit, onTap: (Ke
                             .width(keyWidth)
                             .shadow(if (held != null) 8.dp else 0.dp, KeyShape),
                         Modifier
-                            .clickable(role = Role.Button, onClickLabel = "Move or take out") { onTap(item) }
-                            .semantics { contentDescription = item.spoken },
+                            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.settings_key_touch)) { onTap(item) }
+                            .semantics { contentDescription = spoken },
                         held = held != null,
                     ) { ink -> KeyFace(item, 14.5.sp, ink, inRow = true) }
                 }

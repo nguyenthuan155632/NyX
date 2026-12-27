@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
@@ -26,39 +28,39 @@ fun NotificationChoicesScreen(
     onBack: () -> Unit,
     onAllow: () -> Unit,
     onChange: ((NotificationChoices) -> NotificationChoices) -> Unit,
-) = SettingsPage("Notifications", bottom, onBack) {
+) = SettingsPage(stringResource(R.string.settings_notifications), bottom, onBack) {
     if (!allowed) {
         NyxCard(Modifier.fillMaxWidth()) {
-            Text("Android doesn’t let NyX notify you yet.", style = NyxType.listTitle)
-            NyxButton("Allow notifications", onAllow, Modifier.fillMaxWidth(), ButtonLook.Tinted)
+            Text(stringResource(R.string.settings_notify_blocked), style = NyxType.listTitle)
+            NyxButton(stringResource(R.string.allow_notifications), onAllow, Modifier.fillMaxWidth(), ButtonLook.Tinted)
         }
     }
-    SettingsGroup("Tell me when") {
-        SwitchRow("An agent needs an answer", "Sound and pop-up", choices.needsAnswer) { on ->
+    SettingsGroup(stringResource(R.string.settings_tell_when)) {
+        SwitchRow(stringResource(R.string.settings_needs_answer), stringResource(R.string.settings_needs_answer_note), choices.needsAnswer) { on ->
             onChange { it.copy(needsAnswer = on) }
         }
         RowDivider()
-        SwitchRow("An agent finishes", "Silent", choices.finishes) { on -> onChange { it.copy(finishes = on) } }
+        SwitchRow(stringResource(R.string.settings_finishes), stringResource(R.string.settings_finishes_note), choices.finishes) { on -> onChange { it.copy(finishes = on) } }
         RowDivider()
-        SwitchRow("An agent stops with an error", "Sound", choices.stopsWithError) { on ->
+        SwitchRow(stringResource(R.string.settings_error), stringResource(R.string.settings_error_note), choices.stopsWithError) { on ->
             onChange { it.copy(stopsWithError = on) }
         }
         RowDivider()
-        SwitchRow("A long command ends", "Over 1 minute", choices.longCommand) { on ->
+        SwitchRow(stringResource(R.string.settings_long_command), stringResource(R.string.settings_long_command_note), choices.longCommand) { on ->
             onChange { it.copy(longCommand = on) }
         }
     }
-    SettingsGroup("Safety") {
-        SwitchRow("Answer from the notification", "Approve and Deny buttons", choices.answerFromNotification) { on ->
+    SettingsGroup(stringResource(R.string.settings_safety)) {
+        SwitchRow(stringResource(R.string.settings_answer_there), stringResource(R.string.settings_answer_there_note), choices.answerFromNotification) { on ->
             onChange { it.copy(answerFromNotification = on) }
         }
         RowDivider()
         SwitchRow(
-            "Show questions on the lock screen",
+            stringResource(R.string.settings_lock_screen),
             if (choices.questionsOnLockScreen) {
-                "On: anyone who sees the phone can read them"
+                stringResource(R.string.settings_lock_screen_on)
             } else {
-                "Off: only “An agent needs an answer”"
+                stringResource(R.string.settings_lock_screen_off)
             },
             choices.questionsOnLockScreen,
         ) { on -> onChange { it.copy(questionsOnLockScreen = on) } }
@@ -67,8 +69,7 @@ fun NotificationChoicesScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GlyphIcon(Glyphs.QuestionThin, 21.dp, Nyx.colors.muted)
             Text(
-                "The small “Connected” notification keeps the link open. " +
-                    "Android needs it, so it can’t be turned off, but it stays silent.",
+                stringResource(R.string.settings_link_notice),
                 Modifier.weight(1f),
                 style = NyxType.rowText,
                 color = Nyx.colors.muted,

@@ -12,10 +12,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
@@ -25,6 +27,7 @@ import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.RowDivider
+import dev.nyx.android.words.rememberWords
 
 /** Where the rows of the settings lead. */
 class SettingsActions(
@@ -50,35 +53,36 @@ fun SettingsScreen(
     bottom: Dp,
     actions: SettingsActions,
 ) = SettingsColumn(bottom, spacing = 12.dp, top = 8.dp) {
+    val words = rememberWords()
     Text(
-        "Settings",
+        stringResource(R.string.main_settings),
         Modifier.padding(start = 4.dp, end = 4.dp, bottom = 2.dp).semantics { heading() },
         style = NyxType.headline,
     )
-    SettingsGroup("Paired Macs") { MacRows(mac, now, actions) }
-    SettingsGroup("Look") {
-        ListRow("Theme", note = settings.theme.label, glyph = Glyphs.Moon, onClick = actions.theme)
+    SettingsGroup(stringResource(R.string.settings_paired_macs)) { MacRows(mac, now, actions) }
+    SettingsGroup(stringResource(R.string.settings_look)) {
+        ListRow(stringResource(R.string.settings_theme), note = stringResource(settings.theme.label), glyph = Glyphs.Moon, onClick = actions.theme)
         RowDivider(afterGlyph = true)
         ListRow(
-            "Terminal text",
-            note = terminalLine(settings.terminal),
+            stringResource(R.string.settings_terminal_text),
+            note = terminalLine(settings.terminal, words),
             glyph = Glyphs.Letters,
             onClick = actions.terminalText,
         )
         RowDivider(afterGlyph = true)
-        ListRow("Key row", note = keyRowLine(settings.keyRow), glyph = Glyphs.Prompt, onClick = actions.keyRow)
+        ListRow(stringResource(R.string.settings_key_row), note = keyRowLine(settings.keyRow, words), glyph = Glyphs.Prompt, onClick = actions.keyRow)
     }
     // The design leaves these out while there is no Mac to hear from.
     if (mac is MacStatus.Connected || mac is MacStatus.Connecting) {
-        SettingsGroup("Agents") {
+        SettingsGroup(stringResource(R.string.settings_agents)) {
             ListRow(
-                "Notifications",
-                note = notificationsLine(settings.notifications, notificationsAllowed),
+                stringResource(R.string.settings_notifications),
+                note = notificationsLine(settings.notifications, notificationsAllowed, words),
                 glyph = Glyphs.Bell,
                 onClick = actions.notifications,
             )
             RowDivider(afterGlyph = true)
-            ListRow("Voice language", note = voice.line, glyph = Glyphs.Microphone, onClick = actions.voiceLanguage)
+            ListRow(stringResource(R.string.settings_voice_language), note = voice.line, glyph = Glyphs.Microphone, onClick = actions.voiceLanguage)
             if (voice.missing) MissingVoice(voice, actions)
         }
     }
@@ -86,9 +90,9 @@ fun SettingsScreen(
 
 @Composable
 private fun ColumnScope.MacRows(mac: MacStatus, now: Long, actions: SettingsActions) {
-    val line = macLine(mac, now)
+    val line = macLine(mac, now, rememberWords())
     when (mac) {
-        MacStatus.None -> ListRow("Pair a Mac", note = line, glyph = Glyphs.Plus, onClick = actions.pair)
+        MacStatus.None -> ListRow(stringResource(R.string.pair_a_mac), note = line, glyph = Glyphs.Plus, onClick = actions.pair)
         is MacStatus.Connecting -> ListRow(
             mac.name,
             note = line,
@@ -99,7 +103,7 @@ private fun ColumnScope.MacRows(mac: MacStatus, now: Long, actions: SettingsActi
         is MacStatus.Connected -> {
             ListRow(mac.name, note = line, glyph = Glyphs.Laptop, onClick = actions.openMac)
             RowDivider(afterGlyph = true)
-            ListRow("Pair another Mac", glyph = Glyphs.Plus, onClick = actions.pair)
+            ListRow(stringResource(R.string.settings_pair_another), glyph = Glyphs.Plus, onClick = actions.pair)
         }
         is MacStatus.Offline -> {
             ListRow(mac.name, note = line, glyph = Glyphs.Laptop, onClick = actions.openMac)
@@ -111,13 +115,13 @@ private fun ColumnScope.MacRows(mac: MacStatus, now: Long, actions: SettingsActi
             ) {
                 GlyphIcon(Glyphs.Globe, 22.dp, Nyx.colors.onTint)
                 Text(
-                    "Check that Tailscale is on, on both the phone and the Mac.",
+                    stringResource(R.string.settings_check_tailscale),
                     Modifier.weight(1f),
                     style = NyxType.rowText,
                 )
             }
             RowDivider(afterGlyph = true)
-            ListRow("Try again", glyph = Glyphs.Refresh, onClick = actions.retry)
+            ListRow(stringResource(R.string.try_again), glyph = Glyphs.Refresh, onClick = actions.retry)
         }
     }
 }
@@ -127,9 +131,9 @@ private fun MissingVoice(voice: VoiceStatus, actions: SettingsActions) = Row(
     Modifier.padding(start = 17.dp, end = 17.dp, top = 4.dp, bottom = 12.dp),
     horizontalArrangement = Arrangement.spacedBy(10.dp),
 ) {
-    NyxButton("Use English", actions.useEnglish, Modifier.weight(1f), ButtonLook.Outlined)
+    NyxButton(stringResource(R.string.settings_use_english), actions.useEnglish, Modifier.weight(1f), ButtonLook.Outlined)
     NyxButton(
-        if (voice.downloading) "Downloading" else "Download",
+        if (voice.downloading) stringResource(R.string.settings_downloading) else stringResource(R.string.settings_download),
         actions.downloadVoice,
         Modifier.weight(1f),
         ButtonLook.Tinted,
@@ -139,11 +143,11 @@ private fun MissingVoice(voice: VoiceStatus, actions: SettingsActions) = Row(
 
 @Composable
 fun ThemeSheet(theme: ThemeChoice, onChoose: (ThemeChoice) -> Unit, onDismiss: () -> Unit) = NyxSheet(onDismiss) {
-    Text("Theme", Modifier.semantics { heading() }, style = NyxType.question)
+    Text(stringResource(R.string.settings_theme), Modifier.semantics { heading() }, style = NyxType.question)
     SettingsGroup(null, Modifier.selectableGroup()) {
         for (choice in ThemeChoice.entries) {
             if (choice.ordinal > 0) RowDivider()
-            ChoiceRow(choice.label, chosen = choice == theme) { onChoose(choice) }
+            ChoiceRow(stringResource(choice.label), chosen = choice == theme) { onChoose(choice) }
         }
     }
 }
@@ -151,14 +155,14 @@ fun ThemeSheet(theme: ThemeChoice, onChoose: (ThemeChoice) -> Unit, onDismiss: (
 /** The link holds one Mac, so another one has to take its place. */
 @Composable
 fun OneMacSheet(macName: String, onOpenMac: () -> Unit, onDismiss: () -> Unit) = NyxSheet(onDismiss) { close ->
-    Text("One Mac at a time", Modifier.semantics { heading() }, style = NyxType.question)
+    Text(stringResource(R.string.settings_one_mac), Modifier.semantics { heading() }, style = NyxType.question)
     Text(
-        "This phone is paired with $macName. Unpair it first, then pair the other Mac with its code.",
+        stringResource(R.string.settings_one_mac_text, macName),
         style = NyxType.note,
         color = Nyx.colors.muted,
     )
     Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        NyxButton("Show $macName", { close(onOpenMac) }, Modifier.fillMaxWidth())
-        NyxButton("Not now", { close {} }, Modifier.fillMaxWidth(), ButtonLook.Outlined)
+        NyxButton(stringResource(R.string.settings_show_mac, macName), { close(onOpenMac) }, Modifier.fillMaxWidth())
+        NyxButton(stringResource(R.string.not_now), { close {} }, Modifier.fillMaxWidth(), ButtonLook.Outlined)
     }
 }

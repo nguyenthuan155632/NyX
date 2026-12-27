@@ -16,6 +16,7 @@ import dev.nyx.android.AppContainer
 import dev.nyx.android.main.SettingsRoute
 import dev.nyx.android.main.currentTime
 import dev.nyx.android.notify.rememberNotificationAccess
+import dev.nyx.android.words.rememberWords
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -106,7 +107,7 @@ private fun SettingsHome(nav: NavHostController, container: AppContainer, bottom
     var anotherMac by rememberSaveable { mutableStateOf(false) }
     val now = currentTime(link to triedAt)
     val mac = macStatus(link, info, now, triedAt)
-    val voice = voiceStatus(settings.voiceLanguage, phoneLanguage(), offer)
+    val voice = voiceStatus(settings.voiceLanguage, phoneLanguage(), offer, rememberWords())
     LaunchedEffect(Unit) { container.voices.refresh() }
 
     SettingsScreen(

@@ -1,5 +1,7 @@
 package dev.nyx.android.settings
 
+import dev.nyx.android.R
+import dev.nyx.android.words.Words
 import java.util.Locale
 
 /** The language spoken when typing by voice, against what the recogniser offers. */
@@ -12,7 +14,7 @@ data class VoiceStatus(
 )
 
 /** [phone] is the language of the phone, which counts while nothing is chosen. */
-fun voiceStatus(chosen: String?, phone: String, offer: VoiceOffer?): VoiceStatus {
+fun voiceStatus(chosen: String?, phone: String, offer: VoiceOffer?, words: Words): VoiceStatus {
     val tag = chosen ?: phone
     val name = languageName(tag)
     // Nothing is missing while the recogniser has not said what it has.
@@ -22,7 +24,7 @@ fun voiceStatus(chosen: String?, phone: String, offer: VoiceOffer?): VoiceStatus
     if (offer.ready.any { sameLanguage(it, tag) }) return VoiceStatus(tag, name)
     val downloading = offer.downloading.any { sameLanguage(it, tag) }
     val language = Locale.forLanguageTag(tag).getDisplayLanguage(Locale.ENGLISH)
-    return VoiceStatus(tag, "$language isn’t on this phone yet", missing = true, downloading = downloading)
+    return VoiceStatus(tag, words.text(R.string.settings_voice_missing_named, language), missing = true, downloading = downloading)
 }
 
 /** The tag to download so that [tag] can be spoken. */

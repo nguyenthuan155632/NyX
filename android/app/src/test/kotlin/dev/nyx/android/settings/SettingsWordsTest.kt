@@ -2,13 +2,20 @@ package dev.nyx.android.settings
 
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.MacInfo
+import dev.nyx.android.words.phoneWords
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.ZoneOffset
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class SettingsWordsTest {
+    private val words = phoneWords()
     private val now = 1_797_604_320L // 18 December 2026, 14:32 UTC
     private val info = MacInfo("Mac", "mac", "100.64.0.12", MacInfo.Route.Tailscale, now, lastSeen = null)
 
@@ -28,7 +35,7 @@ class SettingsWordsTest {
 
     @Test
     fun `the lines about the Mac`() {
-        fun line(status: MacStatus) = macLine(status, now, ZoneOffset.UTC)
+        fun line(status: MacStatus) = macLine(status, now, words, ZoneOffset.UTC)
         assertEquals("Connected through Tailscale", line(macStatus(LinkState.Connected("Mac"), info, now)))
         assertEquals("Offline since 14:32", line(MacStatus.Offline("Mac", now)))
         assertEquals("Offline since 17 December, 14:32", line(MacStatus.Offline("Mac", now - 86_400)))
@@ -38,9 +45,10 @@ class SettingsWordsTest {
 
     @Test
     fun `the lines about the look`() {
-        assertEquals("JetBrains Mono, 12.5 pt, dark", terminalLine(TerminalText()))
-        assertEquals("13 pt", points(13f))
-        assertEquals("14 keys", keyRowLine(KeyRow()))
+        assertEquals("JetBrains Mono, 12.5 pt, dark", terminalLine(TerminalText(), words))
+        assertEquals("13 pt", points(13f, words))
+        assertEquals("14 keys", keyRowLine(KeyRow(), words))
+        assertEquals("1 key", keyRowLine(KeyRow(listOf(Key.Esc)), words))
         assertEquals(51, columns(412f, 12.5f))
         assertEquals(39, columns(412f, 12.5f, fontScale = 1.3f))
     }
@@ -48,25 +56,25 @@ class SettingsWordsTest {
     @Test
     fun `the line about notifications`() {
         val choices = NotificationChoices()
-        assertEquals("Answers and finished work", notificationsLine(choices, true))
-        assertEquals("Not allowed on this phone", notificationsLine(choices, false))
+        assertEquals("Answers and finished work", notificationsLine(choices, true, words))
+        assertEquals("Not allowed on this phone", notificationsLine(choices, false, words))
         val answers = choices.copy(finishes = false, stopsWithError = false)
-        assertEquals("Answers only", notificationsLine(answers, true))
-        assertEquals("Finished work only", notificationsLine(choices.copy(needsAnswer = false), true))
-        assertEquals("Off", notificationsLine(answers.copy(needsAnswer = false), true))
+        assertEquals("Answers only", notificationsLine(answers, true, words))
+        assertEquals("Finished work only", notificationsLine(choices.copy(needsAnswer = false), true, words))
+        assertEquals("Off", notificationsLine(answers.copy(needsAnswer = false), true, words))
     }
 
     @Test
     fun `a voice language is missing only when the recogniser says so`() {
         val offer = VoiceOffer(ready = listOf("en-GB"), downloadable = listOf("ja-JP"))
-        assertEquals(VoiceStatus("en-US", "English (US)"), voiceStatus(null, "en-US", null))
-        assertFalse(voiceStatus("ja-JP", "en-US", VoiceOffer()).missing)
-        assertFalse(voiceStatus("en-VN", "en-US", offer).missing)
-        val missing = voiceStatus("ja-JP", "en-US", offer)
+        assertEquals(VoiceStatus("en-US", "English (US)"), voiceStatus(null, "en-US", null, words))
+        assertFalse(voiceStatus("ja-JP", "en-US", VoiceOffer(), words).missing)
+        assertFalse(voiceStatus("en-VN", "en-US", offer, words).missing)
+        val missing = voiceStatus("ja-JP", "en-US", offer, words)
         assertEquals("Japanese isn’t on this phone yet", missing.line)
         assertTrue(missing.missing)
         val coming = offer.copy(downloadable = emptyList(), downloading = listOf("ja-JP"))
-        assertTrue(voiceStatus("ja-JP", "en-US", coming).downloading)
+        assertTrue(voiceStatus("ja-JP", "en-US", coming, words).downloading)
     }
 
     @Test

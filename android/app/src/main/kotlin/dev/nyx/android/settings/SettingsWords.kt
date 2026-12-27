@@ -1,7 +1,9 @@
 package dev.nyx.android.settings
 
+import dev.nyx.android.R
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.MacInfo
+import dev.nyx.android.words.Words
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -38,16 +40,16 @@ fun macStatus(link: LinkState, info: MacInfo?, now: Long, triedAt: Long? = null)
     else -> MacStatus.None
 }
 
-fun macLine(status: MacStatus, now: Long, zone: ZoneId = ZoneId.systemDefault()): String = when (status) {
-    MacStatus.None -> "None paired yet"
-    is MacStatus.Connecting -> "Connecting"
+fun macLine(status: MacStatus, now: Long, words: Words, zone: ZoneId = ZoneId.systemDefault()): String = when (status) {
+    MacStatus.None -> words.text(R.string.settings_mac_none)
+    is MacStatus.Connecting -> words.text(R.string.settings_mac_connecting)
     is MacStatus.Connected -> when (status.route) {
-        MacInfo.Route.Tailscale -> "Connected through Tailscale"
-        MacInfo.Route.LocalNetwork -> "Connected on this network"
-        null -> "Connected"
+        MacInfo.Route.Tailscale -> words.text(R.string.settings_mac_tailscale)
+        MacInfo.Route.LocalNetwork -> words.text(R.string.settings_mac_network)
+        null -> words.text(R.string.settings_mac_connected)
     }
     is MacStatus.Offline ->
-        if (status.since == null) "Offline" else "Offline since ${moment(status.since, now, zone)}"
+        if (status.since == null) words.text(R.string.settings_mac_offline) else words.text(R.string.settings_mac_offline_since, moment(status.since, now, zone))
 }
 
 /** "14:32" today, "26 December, 14:32" on another day. */
@@ -64,27 +66,29 @@ private val Clock = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 private val DayAndClock = DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale.ENGLISH)
 private val Day = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
 
-fun terminalLine(text: TerminalText): String {
+fun terminalLine(text: TerminalText, words: Words): String {
     val colours = when (text.colours) {
-        TerminalColours.FollowTheme -> "follows the theme"
-        else -> text.colours.label.lowercase()
+        TerminalColours.FollowTheme -> words.text(R.string.settings_follows_theme)
+        else -> words.text(text.colours.label).lowercase()
     }
-    return "${text.font.label}, ${points(text.size)}, $colours"
+    return words.text(R.string.settings_terminal_line, words.text(text.font.label), points(text.size, words), colours)
 }
 
 /** "12.5 pt", "13 pt". */
-fun points(size: Float): String = (if (size % 1f == 0f) "${size.toInt()}" else "$size") + " pt"
+fun points(size: Float, words: Words): String =
+    words.text(R.string.settings_points, if (size % 1f == 0f) "${size.toInt()}" else "$size")
 
-fun keyRowLine(row: KeyRow): String = if (row.keys.size == 1) "1 key" else "${row.keys.size} keys"
+fun keyRowLine(row: KeyRow, words: Words): String =
+    words.plural(R.plurals.settings_keys, row.keys.size, row.keys.size)
 
-fun notificationsLine(choices: NotificationChoices, allowed: Boolean): String {
+fun notificationsLine(choices: NotificationChoices, allowed: Boolean, words: Words): String {
     val done = choices.finishes || choices.stopsWithError || choices.longCommand
     return when {
-        !allowed -> "Not allowed on this phone"
-        choices.needsAnswer && done -> "Answers and finished work"
-        choices.needsAnswer -> "Answers only"
-        done -> "Finished work only"
-        else -> "Off"
+        !allowed -> words.text(R.string.settings_notify_not_allowed)
+        choices.needsAnswer && done -> words.text(R.string.settings_notify_all)
+        choices.needsAnswer -> words.text(R.string.settings_notify_answers)
+        done -> words.text(R.string.settings_notify_finished)
+        else -> words.text(R.string.settings_notify_off)
     }
 }
 

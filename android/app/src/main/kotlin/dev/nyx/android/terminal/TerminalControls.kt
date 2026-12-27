@@ -17,14 +17,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.settings.points
+import dev.nyx.android.words.rememberWords
 
 /** An outlined button on the background of the terminal, which may be dark in a light app. */
 @Composable
@@ -55,8 +59,8 @@ fun SizeIndicator(size: Float, columns: Int, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         GlyphIcon(Glyphs.Letters, 20.dp, colors.onTint)
-        Text(TextSizes.label(size), style = TerminalType.indicator)
-        Text("$columns columns", style = TerminalType.note, color = colors.muted)
+        Text(points(size, rememberWords()), style = TerminalType.indicator)
+        Text(stringResource(R.string.terminal_columns, columns), style = TerminalType.note, color = colors.muted)
     }
 }
 

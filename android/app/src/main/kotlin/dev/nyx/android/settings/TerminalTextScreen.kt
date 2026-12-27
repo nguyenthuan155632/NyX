@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -32,10 +33,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.nyx.android.R
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxCard
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.RowDivider
+import dev.nyx.android.words.rememberWords
 import kotlin.math.roundToInt
 
 @Composable
@@ -44,17 +47,17 @@ fun TerminalTextScreen(
     bottom: Dp,
     onBack: () -> Unit,
     onChange: ((TerminalText) -> TerminalText) -> Unit,
-) = SettingsPage("Terminal text", bottom, onBack, spacing = 16.dp) {
+) = SettingsPage(stringResource(R.string.settings_terminal_text), bottom, onBack, spacing = 16.dp) {
     TerminalPreview(text)
     SizeCard(text) { size -> onChange { it.copy(size = size) } }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Colours", Modifier.padding(horizontal = 4.dp), style = NyxType.label, color = Nyx.colors.muted)
+        Text(stringResource(R.string.settings_colours), Modifier.padding(horizontal = 4.dp), style = NyxType.label, color = Nyx.colors.muted)
         ColoursChoice(text.colours) { colours -> onChange { it.copy(colours = colours) } }
     }
-    SettingsGroup("Font", Modifier.selectableGroup()) {
+    SettingsGroup(stringResource(R.string.settings_font), Modifier.selectableGroup()) {
         for (font in TerminalFont.entries) {
             if (font.ordinal > 0) RowDivider()
-            ChoiceRow(font.label, chosen = font == text.font) { onChange { it.copy(font = font) } }
+            ChoiceRow(stringResource(font.label), chosen = font == text.font) { onChange { it.copy(font = font) } }
         }
     }
 }
@@ -63,25 +66,30 @@ fun TerminalTextScreen(
 private fun SizeCard(text: TerminalText, onSize: (Float) -> Unit) = NyxCard(Modifier.fillMaxWidth(), spacing = 8.dp) {
     val density = LocalDensity.current
     val width = with(density) { LocalWindowInfo.current.containerSize.width.toDp().value }
-    val measure = "${points(text.size)}, ${columns(width, text.size, density.fontScale)} columns"
+    val measure = stringResource(
+        R.string.settings_size_measure,
+        points(text.size, rememberWords()),
+        columns(width, text.size, density.fontScale),
+    )
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Size", Modifier.weight(1f), style = NyxType.listTitle)
+        Text(stringResource(R.string.settings_size), Modifier.weight(1f), style = NyxType.listTitle)
         Text(measure, style = NyxType.path.copy(fontSize = 13.5.sp, lineHeight = 20.sp), color = Nyx.colors.muted)
     }
     SizeSlider(text.size, measure, onSize)
-    Text("You can also pinch in the terminal.", style = NyxType.small, color = Nyx.colors.muted)
+    Text(stringResource(R.string.settings_pinch), style = NyxType.small, color = Nyx.colors.muted)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SizeSlider(size: Float, measure: String, onSize: (Float) -> Unit) {
     val colors = Nyx.colors
+    val name = stringResource(R.string.settings_text_size)
     val range = TerminalText.Smallest..TerminalText.Largest
     Slider(
         value = size,
         onValueChange = { onSize((it / TerminalText.Step).roundToInt() * TerminalText.Step) },
         modifier = Modifier.fillMaxWidth().semantics {
-            contentDescription = "Text size"
+            contentDescription = name
             stateDescription = measure
         },
         valueRange = range,
@@ -125,7 +133,7 @@ private fun ColoursChoice(chosen: TerminalColours, onChoose: (TerminalColours) -
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    choice.label,
+                    stringResource(choice.label),
                     style = NyxType.button.copy(fontSize = 15.sp),
                     color = if (on) colors.ink else colors.muted,
                     textAlign = TextAlign.Center,

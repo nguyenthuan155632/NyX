@@ -1,7 +1,5 @@
 package dev.nyx.android.words
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.link.Layout
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Pane.Kind
@@ -24,7 +22,7 @@ private const val HOUR = 60 * MINUTE
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class WordingTest {
-    private val words = ResourceWords(ApplicationProvider.getApplicationContext<Context>().resources)
+    private val words = phoneWords()
 
     private fun status(kind: Kind, state: State, detail: String? = null, minutes: Long? = null) =
         paneStatus(Pane(1, "x", kind, state, detail, minutes?.let { NOW - it * MINUTE }), NOW, words)

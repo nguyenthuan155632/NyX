@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -47,6 +48,7 @@ const val TerminalLineHeight = 1.52f
 /** A piece of a terminal, drawn with [text] as it will be. */
 @Composable
 internal fun TerminalPreview(text: TerminalText) {
+    val what = stringResource(R.string.settings_preview)
     val colours = TerminalColors.of(text.colours.isDark(Nyx.colors.isDark))
     Box(
         Modifier
@@ -56,7 +58,7 @@ internal fun TerminalPreview(text: TerminalText) {
             .background(colours.background)
             .border(1.dp, colours.edge, CardShape)
             .padding(horizontal = 15.dp, vertical = 13.dp)
-            .clearAndSetSemantics { contentDescription = "How the terminal will look" },
+            .clearAndSetSemantics { contentDescription = what },
     ) {
         Text(
             sample(colours),

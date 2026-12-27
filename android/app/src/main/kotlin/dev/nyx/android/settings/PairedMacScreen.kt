@@ -19,11 +19,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.nyx.android.R
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
@@ -34,6 +36,7 @@ import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.RowDivider
 import dev.nyx.android.link.MacInfo
+import dev.nyx.android.words.rememberWords
 
 @Composable
 fun PairedMacScreen(
@@ -52,9 +55,9 @@ fun PairedMacScreen(
     SettingsPage("", bottom, onBack) {
         MacHeading(macName, status, now)
         val rows = listOfNotNull(
-            info?.pairedAt?.let { "Paired on" to day(it) },
-            listOfNotNull(info?.host, info?.address).joinToString().ifEmpty { null }?.let { "Address" to it },
-            info?.lastSeen?.let { "Last seen" to moment(it, now) },
+            info?.pairedAt?.let { stringResource(R.string.settings_paired_on) to day(it) },
+            listOfNotNull(info?.host, info?.address).joinToString().ifEmpty { null }?.let { stringResource(R.string.settings_address) to it },
+            info?.lastSeen?.let { stringResource(R.string.settings_last_seen) to moment(it, now) },
         )
         if (rows.isNotEmpty()) {
             SettingsGroup(null) {
@@ -64,13 +67,13 @@ fun PairedMacScreen(
                 }
             }
         }
-        if (paneSize != null) SettingsGroup("When I open a pane", Modifier.selectableGroup()) {
+        if (paneSize != null) SettingsGroup(stringResource(R.string.settings_open_pane), Modifier.selectableGroup()) {
             for (size in PaneSize.entries) {
                 if (size.ordinal > 0) RowDivider()
-                ChoiceRow(size.label, size.note, size == paneSize) { onPaneSize(size) }
+                ChoiceRow(stringResource(size.label), stringResource(size.note), size == paneSize) { onPaneSize(size) }
             }
         }
-        DangerButton("Unpair this Mac") { unpairing = true }
+        DangerButton(stringResource(R.string.settings_unpair_this)) { unpairing = true }
     }
     if (unpairing) UnpairSheet(macName, onUnpair, onDismiss = { unpairing = false })
 }
@@ -94,7 +97,7 @@ private fun MacHeading(macName: String, status: MacStatus, now: Long) = Column(
         }
         Box(Modifier.size(8.dp).background(dot, CircleShape))
         Text(
-            macLine(status, now),
+            macLine(status, now, rememberWords()),
             style = NyxType.note.copy(fontSize = 15.sp, lineHeight = 21.sp),
             color = colors.muted,
         )
@@ -104,16 +107,15 @@ private fun MacHeading(macName: String, status: MacStatus, now: Long) = Column(
 @Composable
 private fun UnpairSheet(macName: String, onUnpair: () -> Unit, onDismiss: () -> Unit) = NyxSheet(onDismiss) { close ->
     Text(
-        "Unpair $macName?",
+        stringResource(R.string.settings_unpair_ask, macName),
         Modifier.semantics { heading() },
         style = NyxType.stateTitle,
     )
     Text(
-        "This phone loses access at once. Your tabs and agents keep running on the Mac. " +
-            "To come back you’ll need a new code.",
+        stringResource(R.string.settings_unpair_text),
         style = NyxType.note.copy(lineHeight = 24.sp),
         color = Nyx.colors.muted,
     )
-    DangerButton("Unpair") { close(onUnpair) }
-    NyxButton("Keep it", { close {} }, Modifier.fillMaxWidth(), ButtonLook.Outlined)
+    DangerButton(stringResource(R.string.settings_unpair)) { close(onUnpair) }
+    NyxButton(stringResource(R.string.keep_it), { close {} }, Modifier.fillMaxWidth(), ButtonLook.Outlined)
 }

@@ -14,8 +14,6 @@ object TextSizes {
 
     /** 12.5 has lines of 19 and 13.5 has lines of 21. */
     fun lineHeight(size: Float): Int = (size * TerminalLineHeight).roundToInt()
-
-    fun label(size: Float): String = (if (size % 1f == 0f) "${size.toInt()}" else "$size") + " pt"
 }
 
 /** The cells of the terminal on the view, in pixels. */
