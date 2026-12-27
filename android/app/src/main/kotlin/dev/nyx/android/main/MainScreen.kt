@@ -282,12 +282,16 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
             composable<SubAgentRoute> { entry ->
                 val route = entry.toRoute<SubAgentRoute>()
                 TellOpenPane(container.notices, route.pane)
+                workspace.pane(route.pane)?.takeIf { it.isKept }?.let {
+                    return@composable KeptPane(it, bottom, onBack = nav.backFrom(entry))
+                }
                 SubAgentScreen(
                     agents = container.agents,
                     pane = route.pane,
                     parent = route.parent,
                     item = route.item,
                     name = route.name,
+                    closed = workspace != null && workspace.pane(route.pane) == null,
                     bottom = bottom,
                     onBack = nav.backFrom(entry),
                     onRetry = link::retry,

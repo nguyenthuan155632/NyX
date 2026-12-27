@@ -12,8 +12,9 @@ import dev.nyx.android.words.Words
 
 // The words of a subagent. Pure functions.
 
-/** What it is and has done: "Explore · Haiku 5.5 · 3 steps · 45 s". */
-fun SubAgent.facts(now: Long, words: Words): String? = joined(listOf(type, model, stepCount(words), time(now, words)), words)
+/** What it is and has done: "Explore · Haiku 5.5 · 3 steps · 45 s". Of one whose pane is [closed], no time runs. */
+fun SubAgent.facts(now: Long, words: Words, closed: Boolean = false): String? =
+    joined(listOf(type, model, stepCount(words), time(now, words).takeUnless { closed && state == State.Running }), words)
 
 fun SubAgent.stateWord(words: Words): String = words.text(
     when (state) {
@@ -23,9 +24,13 @@ fun SubAgent.stateWord(words: Words): String = words.text(
     },
 )
 
-/** Under its name: "Working · 3 steps · 45 s". What the step says goes before the [status] of the conversation. */
-fun subStatusLine(agent: SubAgent?, status: AgentStatus, now: Long, words: Words): StatusLine = when {
+/**
+ * Under its name: "Working · 3 steps · 45 s". What the step says goes before the [status] of the conversation. When its
+ * pane is [closed], nobody hears any more how it ends.
+ */
+fun subStatusLine(agent: SubAgent?, status: AgentStatus, now: Long, words: Words, closed: Boolean = false): StatusLine = when {
     status is AgentStatus.ReadOnly -> StatusLine(words.text(R.string.agent_not_connected), StatusTone.Quiet)
+    closed && (agent == null || agent.state == State.Running) -> StatusLine(words.text(R.string.agent_closed), StatusTone.Quiet)
     status == AgentStatus.Waiting -> StatusLine(words.text(R.string.agent_waiting), StatusTone.Waiting)
     agent == null && status == AgentStatus.Unavailable -> StatusLine(words.text(R.string.agent_sub_nothing), StatusTone.Quiet)
     agent == null -> statusLine(status, null, words)

@@ -28,6 +28,14 @@ class SubWordsTest {
     }
 
     @Test
+    fun `nothing runs on in a closed pane`() {
+        assertEquals("Explore · Haiku 5.5 · 3 steps", agent.facts(145, words, closed = true))
+        assertEquals("Explore · Haiku 5.5 · 3 steps · 25 s", agent.copy(state = SubAgent.State.Done, ended = 125).facts(145, words, closed = true))
+        assertEquals(StatusLine("Closed", StatusTone.Quiet), subStatusLine(agent, AgentStatus.Working(), 145, words, closed = true))
+        assertEquals("Done · 3 steps · 25 s", subStatusLine(agent.copy(state = SubAgent.State.Done, ended = 125), AgentStatus.Finished, 145, words, closed = true).text)
+    }
+
+    @Test
     fun `the line under its name`() {
         fun line(status: AgentStatus, of: SubAgent? = agent) = subStatusLine(of, status, 145, words)
         assertEquals(StatusLine("Working · 3 steps · 45 s", StatusTone.Working), line(AgentStatus.Working()))

@@ -38,13 +38,17 @@ import dev.nyx.android.link.SubAgent
 import dev.nyx.android.words.rememberWords
 import kotlinx.coroutines.delay
 
-/** An agent that the agent started: what for, how it does, and the way to its conversation. */
+/**
+ * An agent that the agent started: what for, how it does, and the way to its conversation. With its pane [closed] it
+ * works no more.
+ */
 @Composable
-internal fun SubAgentCard(agent: SubAgent, now: Long, online: Boolean, onOpen: () -> Unit) {
+internal fun SubAgentCard(agent: SubAgent, now: Long, online: Boolean, closed: Boolean, onOpen: () -> Unit) {
     val colors = Nyx.colors
     val words = rememberWords()
-    val time by seconds(now, runs = online && agent.state == SubAgent.State.Running)
-    val state = agent.stateWord(words)
+    val ended = closed && agent.state == SubAgent.State.Running
+    val time by seconds(now, runs = online && !closed && agent.state == SubAgent.State.Running)
+    val state = if (ended) stringResource(R.string.agent_closed) else agent.stateWord(words)
     Row(
         Modifier
             .fillMaxWidth()
@@ -60,14 +64,14 @@ internal fun SubAgentCard(agent: SubAgent, now: Long, online: Boolean, onOpen: (
     ) {
         Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
             when (agent.state) {
-                SubAgent.State.Running -> WorkingDots(20.dp)
+                SubAgent.State.Running -> if (ended) GlyphIcon(Glyphs.Idle, 18.dp, colors.muted) else WorkingDots(20.dp)
                 SubAgent.State.Done -> GlyphIcon(Glyphs.Finished, 18.dp, colors.finished)
                 SubAgent.State.Failed -> GlyphIcon(Glyphs.Failed, 18.dp, colors.problem)
             }
         }
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Text(agent.name, style = NyxType.paneName, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            agent.facts(time, words)?.let {
+            agent.facts(time, words, closed)?.let {
                 Text(it, style = AgentType.statusQuiet, color = colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }

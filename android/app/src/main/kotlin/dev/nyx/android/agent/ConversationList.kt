@@ -168,7 +168,7 @@ fun ConversationList(
                 InColumn(line.space) {
                     when (val content = line.content) {
                         is Line.Content.Part -> Part(content, answer, taps.message)
-                        is Line.Content.Whole -> Whole(content.entry, line.key in open, pictures, online, now, taps, onToggle)
+                        is Line.Content.Whole -> Whole(content.entry, line.key in open, pictures, online, end.closed, now, taps, onToggle)
                     }
                 }
             }
@@ -229,6 +229,7 @@ private fun Whole(
     open: Boolean,
     pictures: Pictures,
     online: Boolean,
+    closed: Boolean,
     now: Long,
     taps: ConversationTaps,
     onToggle: (String) -> Unit,
@@ -240,7 +241,7 @@ private fun Whole(
             PictureRow(entry.shots, pictures, online, taps.picture, Modifier.padding(top = Space.s4, bottom = Space.s8))
         }
     }
-    is Entry.Agent -> SubAgentCard(entry.agent, now, online) { taps.agent(entry.step) }
+    is Entry.Agent -> SubAgentCard(entry.agent, now, online, closed) { taps.agent(entry.step) }
     is Entry.Answer -> Unit
 }
 

@@ -28,6 +28,8 @@ import dev.nyx.android.agent.ReadingSkeleton
 import dev.nyx.android.agent.markdown.MarkdownText
 import dev.nyx.android.agent.pictures.Pictures
 import dev.nyx.android.agent.rememberOpened
+import dev.nyx.android.agent.steps.isMissing
+import dev.nyx.android.agent.steps.missing
 import dev.nyx.android.design.EmptyState
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
@@ -39,6 +41,7 @@ import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.StepDetail
+import dev.nyx.android.link.SubAgent
 import dev.nyx.android.words.rememberWords
 
 /** A subagent as its page shows it. */
@@ -54,6 +57,8 @@ data class SubAgentView(
     val refusal: String? = null,
     val now: Long = System.currentTimeMillis() / 1000,
     val readingOlder: Boolean = false,
+    /** The pane of the agent that started it is no longer there. */
+    val closed: Boolean = false,
 )
 
 class SubAgentActions(
@@ -78,12 +83,12 @@ fun SubAgentPage(view: SubAgentView, pictures: Pictures, bottom: Dp, actions: Su
     var showsReport by rememberSaveable { mutableStateOf(false) }
     val opened = rememberOpened(actions.open)
     val onReport = if (agent?.report == true) ({ showsReport = true }) else null
-    val time by seconds(view.now, runs = online && agent?.ended == null)
+    val time by seconds(view.now, runs = online && !view.closed && agent?.state == SubAgent.State.Running)
 
     Column(modifier.fillMaxSize()) {
         AgentTopBar(
             name = view.name,
-            status = subStatusLine(agent, view.status, time, rememberWords()),
+            status = subStatusLine(agent, view.status, time, rememberWords(), view.closed),
             side = AgentSide.Chat,
             onBack = actions.back,
             onSwitch = null,
@@ -97,13 +102,14 @@ fun SubAgentPage(view: SubAgentView, pictures: Pictures, bottom: Dp, actions: Su
             view.items.isNotEmpty() -> ConversationList(
                 agent = view.name,
                 items = view.items,
-                working = view.status as? AgentStatus.Working,
+                working = (view.status as? AgentStatus.Working).takeUnless { view.closed },
                 online = online,
                 pictures = pictures,
                 bottom = { bottom },
                 end = ConversationEnd(
-                    question = view.ask?.question,
+                    question = view.ask?.question?.takeUnless { view.closed },
                     onQuestion = actions.answer,
+                    closed = view.closed,
                     onReport = onReport,
                 ),
                 taps = opened.taps,
@@ -131,13 +137,13 @@ fun SubAgentPage(view: SubAgentView, pictures: Pictures, bottom: Dp, actions: Su
 
 @Composable
 private fun ReportSheet(detail: StepDetail?, online: Boolean, onRead: () -> Unit, onDismiss: () -> Unit) {
-    if (detail == null && online) LaunchedEffect(Unit) { onRead() }
+    if (detail.isMissing && online) LaunchedEffect(Unit) { onRead() }
     NyxSheet(onDismiss, stringResource(R.string.agent_report)) {
         if (detail is StepDetail.Output) {
             MarkdownText(detail.text, Modifier.padding(bottom = 8.dp))
         } else {
             Text(
-                stringResource(if (online) R.string.agent_report_reading else R.string.agent_step_offline),
+                detail.missing(online, R.string.agent_report_reading),
                 style = NyxType.small,
                 color = Nyx.colors.muted,
             )

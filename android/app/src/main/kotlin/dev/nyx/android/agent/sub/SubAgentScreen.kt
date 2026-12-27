@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.nyx.android.agent.pictures.PictureStore
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentLink
+import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.main.currentTime
 
 /** Keeps it open while the screen exists, and the one that started it, whose step says how it does. */
@@ -35,6 +36,7 @@ fun SubAgentScreen(
     parent: String?,
     item: String,
     name: String,
+    closed: Boolean,
     bottom: Dp,
     onBack: () -> Unit,
     onRetry: () -> Unit,
@@ -55,7 +57,7 @@ fun SubAgentScreen(
         SubAgentActions(onBack, onRetry, session::detail, session::older, { open.parent.detail(item) }, onOpen, onAnswer)
     }
     SubAgentPage(
-        SubAgentView(step?.agent?.name ?: name, step, status, items, ask, info, refusal, currentTime(items), readingOlder),
+        SubAgentView(step?.agent?.name ?: name, step, status, items, ask, info, refusal, currentTime(items), readingOlder, closed && status !is AgentStatus.ReadOnly),
         open.pictures,
         bottom,
         actions,
