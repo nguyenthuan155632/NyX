@@ -34,6 +34,7 @@ import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxColors
 import dev.nyx.android.design.Space
+import dev.nyx.android.words.plainSymbols
 
 /** How far each list is set in. */
 private val Step = 22.dp
@@ -116,10 +117,10 @@ private fun styled(spans: List<Span>, colors: NyxColors): AnnotatedString = buil
         }
         val link = span.link
         if (link == null) {
-            withStyle(look) { append(span.text) }
+            withStyle(look) { append(plainSymbols(span.text)) }
         } else {
             val shown = look.merge(SpanStyle(colors.onTint, textDecoration = TextDecoration.Underline))
-            withLink(LinkAnnotation.Url(link, TextLinkStyles(shown))) { append(span.text) }
+            withLink(LinkAnnotation.Url(link, TextLinkStyles(shown))) { append(plainSymbols(span.text)) }
         }
     }
 }

@@ -1,5 +1,6 @@
 package dev.nyx.android.link
 
+import dev.nyx.android.words.ShownText
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.SerialName
@@ -115,8 +116,8 @@ enum class LookWay {
 @Serializable
 data class PhoneNote(
     val id: Long,
-    val title: String,
-    val text: String? = null,
+    val title: ShownText,
+    val text: ShownText? = null,
     /** Where it comes from. */
     val pane: Long? = null,
     /** In Unix seconds. */

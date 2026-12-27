@@ -41,19 +41,21 @@ import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
 import dev.nyx.android.design.Space
+import dev.nyx.android.words.plainSymbols
 
 private val BubbleShape = RoundedCornerShape(22.dp)
 
 /** How much of a long prompt is shown at first. */
 private const val FOLDED_LINES = 8
 
-/** What the person said, at the right, with their pictures above it. */
+/** What the person said, at the right, with their pictures above it and what they pointed at below. */
 @Composable
-internal fun Said(entry: Entry.Said, pictures: Pictures, online: Boolean, onPicture: (Shot) -> Unit, onHold: () -> Unit) =
+internal fun Said(entry: Entry.Said, pictures: Pictures, online: Boolean, onPicture: (Shot) -> Unit, onPointed: (at: Int) -> Unit, onHold: () -> Unit) =
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Column(Modifier.fillMaxWidth(0.85f), Arrangement.spacedBy(Space.s8), Alignment.End) {
             if (entry.shots.isNotEmpty()) PictureRow(entry.shots, pictures, online, onPicture)
-            if (entry.prompt.said.isNotBlank()) Bubble(entry.prompt.said, onHold)
+            if (entry.words.isNotBlank()) Bubble(entry.words, onHold)
+            entry.pointed.forEachIndexed { at, target -> PointedChip(target) { onPointed(at) } }
         }
     }
 
@@ -63,7 +65,7 @@ private fun Bubble(text: String, onHold: () -> Unit) {
     var long by remember(text) { mutableStateOf(false) }
     Column(Modifier.background(Nyx.colors.said, BubbleShape).padding(horizontal = Space.s16, vertical = 10.dp)) {
         Text(
-            text,
+            remember(text) { plainSymbols(text) },
             Modifier.held({ text }, onHold),
             style = AgentType.reading,
             maxLines = if (whole) Int.MAX_VALUE else FOLDED_LINES,

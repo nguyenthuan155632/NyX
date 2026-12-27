@@ -3,6 +3,7 @@ package dev.nyx.android.agent.markdown
 import android.util.LruCache
 import androidx.compose.ui.text.AnnotatedString
 import dev.nyx.android.design.TerminalColors
+import dev.nyx.android.words.plainSymbols
 
 /**
  * The answers as they were read last, and their code with its colours. Both take long for a long answer, so they are
@@ -25,7 +26,7 @@ object Documents {
 
     fun code(text: String, language: String?, dark: Boolean): AnnotatedString {
         val key = Code(text, language, dark)
-        return codes[key] ?: coloured(text, language, TerminalColors.of(dark)).also { codes.put(key, it) }
+        return codes[key] ?: coloured(plainSymbols(text), language, TerminalColors.of(dark)).also { codes.put(key, it) }
     }
 
     /** How much of [texts] was not read yet, in characters. */

@@ -79,4 +79,22 @@ export function startRefresh(token: Token) {
 ---
 
 More is in [the guide to sessions](https://example.com/sessions)."""
+
+    /** Prompts that came through Pilot, and the signs of a terminal between the words. */
+    fun pointed(): List<AgentItem> = listOf(
+        Prompt(
+            "o1",
+            "hello\n\nTarget A · terminal · ⏺ Hello! What do you want to work on?\n> ⏺ Hello! What do you want to work on?\n" +
+                "To highlight A while explaining, run nyx pilot point p_4k9v0c2m7x1qhd3t \"short label\"",
+        ),
+        Message("o2", "⏺ Hello again. ⏸ and ⏹ are signs of a terminal, ✔ and ⚠ too, and 😀 is a picture.\n\n```\n⏺ Ran 13 tests\n```"),
+        Prompt(
+            "o3",
+            "Does this come from that? 😀\n\nTarget A · terminal · 1 failed, 12 passed\n> 1 failed, 12 passed\n>   ⏵ session is refreshed\n" +
+                "To highlight A while explaining, run nyx pilot point p_4k9v0c2m7x1qhd3t \"short label\"\n\n" +
+                "Target B · editor · src/auth/session.ts:41-42 · unsaved\n>   const now = Date.now()\n>   return session.expires <= now\n" +
+                "To highlight B while explaining, run nyx pilot point p_8w3n5r0z6bjf2csy \"short label\"",
+        ),
+        Message("o4", "Yes. The test reads the clock before the session is made."),
+    )
 }

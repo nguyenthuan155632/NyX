@@ -151,6 +151,19 @@ class AgentScreenshots(private val theme: String) {
     }
 
     @Test
+    fun pointedAt() = picture("agent-pointed-at") { Page(view(AgentStatus.Finished, SampleAnswers.pointed())) }
+
+    @Test
+    fun pointedAtOpened() = picture("agent-pointed-at-opened", taps = listOf("1 failed, 12 passed")) {
+        Page(view(AgentStatus.Finished, SampleAnswers.pointed()))
+    }
+
+    @Test
+    fun pointedAtLarge() = picture("agent-pointed-at-large-font", fontScale = 2f) {
+        Page(view(AgentStatus.Finished, SampleAnswers.pointed()))
+    }
+
+    @Test
     fun nothingAsked() = picture("agent-empty") { Page(view(AgentStatus.Ready, emptyList())) }
 
     @Test

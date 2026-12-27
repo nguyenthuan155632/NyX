@@ -1,5 +1,6 @@
 package dev.nyx.android.link
 
+import dev.nyx.android.words.ShownText
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -14,7 +15,7 @@ data class Window(val id: Long, val number: Int, val tabs: List<Tab>)
 @Serializable
 data class Tab(
     val id: Long,
-    val title: String,
+    val title: ShownText,
     val folder: String?,
     val branch: String?,
     val layout: Layout,
@@ -45,15 +46,15 @@ sealed interface Layout {
 @Serializable
 data class Pane(
     val id: Long,
-    val name: String,
+    val name: ShownText,
     val kind: Kind,
     val state: State,
     /** For example "pnpm dev" or "all passed". */
-    val detail: String? = null,
+    val detail: ShownText? = null,
     /** Unix seconds when the state began. */
     val since: Long? = null,
     /** What a waiting agent asks, when known. */
-    val question: String? = null,
+    val question: ShownText? = null,
     /** The same in detail, when the Mac knows more than the words. */
     val ask: AgentAsk? = null,
 ) {

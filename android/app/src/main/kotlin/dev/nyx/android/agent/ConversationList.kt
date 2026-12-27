@@ -87,6 +87,8 @@ class ConversationTaps(
     val step: (AgentItem.Step) -> Unit,
     val picture: (Shot) -> Unit,
     val message: (id: String) -> Unit,
+    /** What the person pointed at in the prompt with this id. */
+    val pointed: (id: String, at: Int) -> Unit,
 )
 
 /**
@@ -221,7 +223,7 @@ private fun Whole(
     taps: ConversationTaps,
     onToggle: (String) -> Unit,
 ) = when (entry) {
-    is Entry.Said -> Said(entry, pictures, online, taps.picture) { taps.message(entry.prompt.id) }
+    is Entry.Said -> Said(entry, pictures, online, taps.picture, { taps.pointed(entry.prompt.id, it) }) { taps.message(entry.prompt.id) }
     is Entry.Steps -> Column {
         StepGroup(entry.steps, open, { onToggle(entry.key) }, taps.step)
         if (entry.shots.isNotEmpty()) {

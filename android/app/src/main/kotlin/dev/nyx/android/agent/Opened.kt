@@ -22,12 +22,14 @@ internal class Opened(private val get: () -> String?, private val set: (String?)
         step = { set(STEP + it.id) },
         picture = { set(PICTURE + it.key) },
         message = { set(MESSAGE + it) },
+        pointed = { id, at -> set("$POINTED$at $id") },
     )
 
     companion object {
         const val STEP = "step "
         const val PICTURE = "picture "
         const val MESSAGE = "message "
+        const val POINTED = "pointed "
     }
 }
 
@@ -46,10 +48,14 @@ internal fun OpenedOverPage(opened: Opened, items: List<AgentItem>, pictures: Pi
     }
     opened.of(Opened.MESSAGE)?.let { id ->
         when (val item = items.find { it.id == id }) {
-            is AgentItem.Prompt -> MessageSheet(item.said, isMarkdown = false, opened::close)
+            is AgentItem.Prompt -> MessageSheet(Entry.Said(item).words, isMarkdown = false, opened::close)
             is AgentItem.Message -> MessageSheet(item.markdown, isMarkdown = true, opened::close)
             else -> Unit
         }
+    }
+    opened.of(Opened.POINTED)?.let { what ->
+        val prompt = items.find { it.id == what.substringAfter(' ') } as? AgentItem.Prompt ?: return@let
+        Entry.Said(prompt).pointed.getOrNull(what.substringBefore(' ').toInt())?.let { PointedSheet(it, opened::close) }
     }
     opened.of(Opened.PICTURE)?.let { key ->
         val shots = shotsOf(items)

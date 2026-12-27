@@ -4,6 +4,7 @@ import dev.nyx.android.agent.pictures.Shot
 import dev.nyx.android.agent.pictures.shotsOf
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Step
+import dev.nyx.android.link.PilotPrompt
 
 // What the page makes of the items: messages, and steps folded together. Pure functions.
 
@@ -13,6 +14,9 @@ sealed interface Entry {
     data class Said(val prompt: AgentItem.Prompt) : Entry {
         override val key get() = prompt.id
         val shots: List<Shot> = shotsOf(listOf(prompt))
+        private val pilot = PilotPrompt.of(prompt.said)
+        val words: String = pilot?.words ?: prompt.said
+        val pointed: List<PilotPrompt.Target> = pilot?.targets.orEmpty()
     }
 
     data class Answer(val message: AgentItem.Message) : Entry {

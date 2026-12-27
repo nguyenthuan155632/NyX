@@ -6,6 +6,7 @@ import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Prompt
 import dev.nyx.android.link.AgentItem.Step
 import dev.nyx.android.words.phoneWords
+import dev.nyx.android.link.fake.SampleAnswers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -81,5 +82,12 @@ class EntriesTest {
     fun `a title is what was done, and to what`() {
         assertEquals("Ran" to "pnpm test auth", targetOf("Ran pnpm test auth"))
         assertNull(targetOf("Thinking"))
+    }
+
+    @Test
+    fun `a prompt of Pilot is the words of the person, and what they pointed at`() {
+        val said = entriesOf(SampleAnswers.pointed(), StepKeys()).filterIsInstance<Entry.Said>()
+        assertEquals(listOf("hello", "Does this come from that? 😀"), said.map { it.words })
+        assertEquals(listOf("A", "AB"), said.map { of -> of.pointed.joinToString("") { "${it.letter}" } })
     }
 }

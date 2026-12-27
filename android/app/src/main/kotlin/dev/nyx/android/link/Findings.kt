@@ -1,5 +1,6 @@
 package dev.nyx.android.link
 
+import dev.nyx.android.words.ShownText
 import kotlinx.serialization.Serializable
 
 /** One review by one agent or several. */
@@ -31,8 +32,8 @@ data class Finding(
     val id: String,
     val reviewer: String,
     val severity: Severity,
-    val title: String,
-    val text: String,
+    val title: ShownText,
+    val text: ShownText,
     val path: String,
     val start: Int,
     val end: Int,

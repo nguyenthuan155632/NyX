@@ -1,5 +1,6 @@
 package dev.nyx.android.link
 
+import dev.nyx.android.words.ShownText
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -20,7 +21,7 @@ sealed interface AgentStatus {
     /** [activity] is what it does at this moment, such as "Editing timeout.test.ts". */
     @Serializable
     @SerialName("working")
-    data class Working(val activity: String? = null) : AgentStatus
+    data class Working(val activity: ShownText? = null) : AgentStatus
 
     @Serializable
     @SerialName("waiting")
@@ -33,7 +34,7 @@ sealed interface AgentStatus {
     /** Its process ended. [reason] is one or two whole sentences. */
     @Serializable
     @SerialName("stopped")
-    data class Stopped(val reason: String? = null) : AgentStatus
+    data class Stopped(val reason: ShownText? = null) : AgentStatus
 
     /** The link is down. [last] is what the agent was doing when it dropped. */
     @Serializable
@@ -72,18 +73,18 @@ sealed interface AgentItem {
         override val id: String,
         val kind: Kind,
         /** For example "Read 3 files". */
-        val title: String,
+        val title: ShownText,
         /** For example the folder of the files. */
-        val note: String? = null,
+        val note: ShownText? = null,
         val added: Int? = null,
         val removed: Int? = null,
         /** How a command ended, in a word or two: "1 failed". */
-        val result: String? = null,
+        val result: ShownText? = null,
         val failed: Boolean = false,
         /** It runs, or waits for the person. A Mac that does not say so tells it by the title alone. */
         val pending: Boolean = false,
         /** The few lines of output that matter, shown without being asked for. May carry colour codes. */
-        val excerpt: String? = null,
+        val excerpt: ShownText? = null,
         /** Null until [AgentSession.detail] has asked for it. */
         val detail: StepDetail? = null,
         /** What it saw: a file it read, a screenshot it took. */
@@ -103,12 +104,12 @@ sealed interface StepDetail {
     /** What a command printed. May carry the colour codes of a terminal. */
     @Serializable
     @SerialName("output")
-    data class Output(val text: String) : StepDetail
+    data class Output(val text: ShownText) : StepDetail
 }
 
 /** One line of an edit. [number] is its line in the new file, or in the old one when it was removed. */
 @Serializable
-data class EditLine(val kind: Kind, val text: String, val number: Int? = null) {
+data class EditLine(val kind: Kind, val text: ShownText, val number: Int? = null) {
     @Serializable
     enum class Kind { Same, Added, Removed, Gap }
 }
@@ -127,10 +128,10 @@ sealed interface AgentAsk {
     @SerialName("permission")
     data class Permission(
         override val id: String,
-        override val question: String,
+        override val question: ShownText,
         /** The tool it wants to use, by the name the agent gives it: "Bash". */
         val tool: String,
-        val command: String? = null,
+        val command: ShownText? = null,
         val folder: String? = null,
         val branch: String? = null,
         /** What it does can't be undone. */
@@ -148,13 +149,13 @@ sealed interface AgentAsk {
     @SerialName("choice")
     data class Choice(
         override val id: String,
-        override val question: String,
+        override val question: ShownText,
         val options: List<Option>,
         override val since: Long? = null,
     ) : AgentAsk
 
     @Serializable
-    data class Option(val label: String, val note: String? = null)
+    data class Option(val label: ShownText, val note: ShownText? = null)
 }
 
 /** Reads and writes the parts of a conversation. A newer Mac may send fields this app does not know yet. */
