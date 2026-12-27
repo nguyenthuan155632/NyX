@@ -19,7 +19,8 @@ pub fn message(root: &str) -> String {
         "{MESSAGE}{root}. Read it with `git diff --cached`, and `git log -n 15` for the style of \
          the messages here: follow that.\n\n\
          Do not commit, and do not change or stage anything. Answer with the message alone, in one fenced code block: \
-         NyX puts what is in it in the commit field."
+         NyX puts what is in it in the commit field. What you think of the change goes below the block, and a line such as \
+         `Co-Authored-By` goes nowhere unless the other messages have it."
     )
 }
 
@@ -52,7 +53,8 @@ pub fn mend(root: &str, refusal: &GitRefusal) -> String {
     let words = end_of(refusal.words.trim(), MAX_WORDS);
     let fence = fence(words);
     let said = if words.is_empty() { String::new() } else { format!("\n\nThis is what was printed:\n\n{fence}\n{words}\n{fence}") };
-    format!("A commit in {root} did not work: {}{said}\n\nFix what it reports, and nothing else. Do not commit: say when it is done, and I commit it again.", line(&refusal.what))
+    format!("A commit in {root} did not work: {}{said}\n\nFix what it reports, and nothing else. \
+         Stage the fix with `git add`, as only what is staged is committed. Do not commit: say when it is done, and I commit it again.", line(&refusal.what))
 }
 
 /// A review of what changed where the agent is.

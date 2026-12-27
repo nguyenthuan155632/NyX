@@ -183,15 +183,20 @@ impl Desk {
         let end = Instant::now() + self.patience;
         while !is(self) {
             assert!(Instant::now() < end, "{what} never came: {:#?}\n{:#?}", self.seen, self.view);
-            match self.session.next_event(Duration::from_millis(200)) {
-                Some(Event::Workspace { workspace }) => self.seen = pane(&workspace, self.pane),
-                Some(Event::Agent { pane, view, reset }) if pane == self.pane => {
-                    self.view = view;
-                    self.resets += usize::from(reset);
-                }
-                Some(Event::Closed { reason }) => panic!("{what}: closed, {reason}"),
-                _ => {}
+            self.hears(what);
+        }
+    }
+
+    /// Takes in what comes next, if it comes soon.
+    fn hears(&mut self, what: &str) {
+        match self.session.next_event(Duration::from_millis(200)) {
+            Some(Event::Workspace { workspace }) => self.seen = pane(&workspace, self.pane),
+            Some(Event::Agent { pane, view, reset }) if pane == self.pane => {
+                self.view = view;
+                self.resets += usize::from(reset);
             }
+            Some(Event::Closed { reason }) => panic!("{what}: closed, {reason}"),
+            _ => {}
         }
     }
 

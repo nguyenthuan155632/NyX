@@ -2,6 +2,8 @@
 //! with `NYX_CLAUDE`, the command that starts it in a pane: with the hooks that
 //! `nyx setup claude` adds, and with nothing that allows tools unasked.
 
+use nyx_remote::{CommitAnswer, FindingStatus, ReviewState};
+
 use super::*;
 
 const NOTES: &str = "one\ntwo\nthree\n";
@@ -56,9 +58,10 @@ impl Desk {
         });
     }
 
+    /// The second has to come soon after the first.
     fn leaves(&self) {
         for _ in 0..2 {
-            std::thread::sleep(SECS(1));
+            std::thread::sleep(Duration::from_millis(400));
             self.session.term_type(self.pane, "\x03", WAIT).unwrap();
         }
     }
@@ -142,6 +145,131 @@ fn the_real_claude_is_answered_from_a_phone() {
     told(&["remote", "remove", &paired.device_id.to_string()]);
 }
 
+impl Desk {
+    /// Allows what the agent asks for until `done`, each tool as a person would.
+    fn allows_until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
+        let (end, mut allowed) = (Instant::now() + SECS(240), Vec::new());
+        while !done(self) {
+            assert!(Instant::now() < end, "{what} never came:\n{}", self.shown());
+            self.hears(what);
+            if let Some(AgentAsk::Permission(ask)) = self.view.ask.clone().filter(|ask| matches!(ask, AgentAsk::Permission(ask) if !allowed.contains(&ask.id))) {
+                println!("allowed: {:?} {:?}", ask.question, ask.command);
+                let _ = self.session.agent_approve(self.pane, &ask.id, WAIT);
+                allowed.push(ask.id);
+            }
+        }
+    }
+
+    /// The agent has read the last request and is done with it.
+    fn does(&mut self, what: &str) {
+        self.state_is(State::Working);
+        self.allows_until(what, |desk| matches!(desk.seen.as_ref().map(|pane| pane.state), Some(State::Finished | State::Idle)) && desk.view.ask.is_none());
+        // Its last words are in the transcript a little after the hook.
+        let end = Instant::now() + SECS(1);
+        while Instant::now() < end {
+            self.hears(what);
+        }
+        if let Some(AgentItem::Message { markdown, .. }) = self.view.items.iter().rev().find(|item| matches!(item, AgentItem::Message { .. })) {
+            println!("< {markdown}");
+        }
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let out = Command::new("git").arg("-C").arg(&self.transcript).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
+}
+
+const SHOP: &str = "def total(prices):\n    return sum(prices)\n";
+/// With two bugs for a review to find, and a word that the hook refuses.
+const CHANGED: &str = "def total(prices):\n    # FIXME name the currency\n    return sum(prices)\n\n\ndef mean(prices):\n    return total(prices) / len(prices)\n\n\ndef last(prices):\n    return prices[len(prices)]\n";
+const HOOK: &str = "#!/bin/sh\nif git diff --cached | grep -q '^+.*FIXME'; then echo 'lint: shop.py: FIXME comments are not allowed, remove them' >&2; exit 1; fi\n";
+
+#[test]
+#[ignore = "talks to the real Claude Code; see the top of the file"]
+fn the_real_claude_does_what_a_phone_asks_of_it_in_a_repository() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Ok(start) = std::env::var("NYX_CLAUDE") else { return println!("skipped: no NYX_CLAUDE") };
+    let (addr, paired) = paired("Working phone");
+    let (session, id) = in_a_new_tab(&addr, &paired);
+    let mut desk = Desk::real(session, id, &start);
+    desk.opens();
+    let write = |desk: &Desk, text: &str| std::fs::write(desk.transcript.join("shop.py"), text).unwrap();
+    write(&desk, SHOP);
+    for args in [&["config", "user.name", "Tester"][..], &["config", "user.email", "t@example.com"], &["add", "."], &["commit", "-qm", "Add up the prices"]] {
+        desk.git(args);
+    }
+    let first = desk.git(&["rev-parse", "HEAD"]);
+    write(&desk, CHANGED);
+    let hook = desk.transcript.join(".git/hooks/pre-commit");
+    std::fs::write(&hook, HOOK).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let name = format!("work-{id}");
+    let repo = desk.session.git_repos(WAIT).unwrap().into_iter().find(|repo| repo.name == name && repo.agent.is_some()).unwrap().id;
+    desk.session.git_stage(&repo, &["shop.py".into()], WAIT).unwrap();
+
+    // The message, asked for on another connection, as that waits.
+    let other = Session::connect(&addr, &paired.credentials(), "test", SECS(5)).unwrap();
+    let asking = { let repo = repo.clone(); std::thread::spawn(move || other.git_write_message(&repo, SECS(240))) };
+    desk.allows_until("the message", |_| asking.is_finished());
+    let message = asking.join().unwrap().unwrap_or_else(|why| panic!("{why}: {:#?}\n{:#?}\n{}", desk.seen, desk.view, desk.shown()));
+    println!("the message: {message:?}");
+    assert!(!message.contains("```") && message.lines().next().is_some_and(|line| (5..90).contains(&line.len())), "{message}");
+    assert_eq!(desk.git(&["rev-parse", "HEAD"]), first, "it does not commit");
+    assert!(!message.to_lowercase().contains("co-authored-by"), "no other message has that");
+    desk.state_is(State::Finished);
+
+    // The hook refuses it, and the agent mends that and no more.
+    let CommitAnswer::Refused(refusal) = desk.session.git_commit(&repo, &message, WAIT).unwrap() else { panic!("it was done") };
+    desk.session.git_ask_to_mend(&repo, &refusal, WAIT).unwrap();
+    desk.does("the repair");
+    let mended = std::fs::read_to_string(desk.transcript.join("shop.py")).unwrap();
+    println!("{mended}");
+    assert!(!mended.contains("FIXME") && mended.contains("prices[len(prices)]"));
+    assert_eq!(desk.git(&["rev-parse", "HEAD"]), first, "it does not commit");
+    assert_eq!(desk.git(&["diff", "--name-only"]), "", "it is staged, for the commit to have it");
+
+    // A review of that, in the Git panel.
+    let reviews = |desk: &Desk| desk.session.findings_reviews(WAIT).unwrap().into_iter().filter(|review| review.repo.as_deref() == Some(&repo)).collect::<Vec<_>>();
+    desk.session.findings_ask_review(Some(id), Some("Only shop.py, and only what is plainly wrong."), WAIT).unwrap();
+    desk.does("the review");
+    let [review] = &reviews(&desk)[..] else { panic!("{:?}", reviews(&desk)) };
+    println!("{review:#?}");
+    let found = review.findings.iter().find(|finding| finding.path == "shop.py").expect("a finding");
+    assert!(desk.session.findings_lines(&found.id, WAIT).is_ok());
+    assert_eq!(std::fs::read_to_string(desk.transcript.join("shop.py")).unwrap(), mended, "it changes nothing");
+
+    // Its lines are others now, and it is asked to look again.
+    write(&desk, &mended.replace("prices[len(prices)]", "prices[-1]").replace("/ len(prices)", "/ max(len(prices), 1)"));
+    let end = Instant::now() + SECS(20);
+    while !reviews(&desk)[0].findings.iter().any(|finding| finding.stale) {
+        assert!(Instant::now() < end, "nothing is stale");
+        std::thread::sleep(SECS(1));
+        let _ = desk.session.findings_refresh(WAIT);
+    }
+    let stale = reviews(&desk)[0].findings.iter().find(|finding| finding.stale).unwrap().id.clone();
+    desk.session.findings_review_again(&stale, WAIT).unwrap();
+    desk.does("the second look");
+    println!("{:#?}", reviews(&desk));
+    let again = reviews(&desk)[0].findings.iter().find(|finding| finding.id == stale).unwrap().clone();
+    assert_ne!(again.status, FindingStatus::Open, "it was mended");
+
+    // One that it began and did not finish.
+    desk.says("Run exactly this one shell command, nothing else, then stop: nyx review start --title Unfinished --agent claude");
+    desk.does("the start");
+    let open = reviews(&desk).into_iter().find(|review| review.title == "Unfinished").unwrap();
+    println!("{open:#?}");
+    desk.session.findings_continue_review(&open.id, WAIT).unwrap();
+    desk.does("the rest");
+    println!("{:#?}", reviews(&desk));
+    let done = reviews(&desk).into_iter().find(|review| review.id == open.id).unwrap();
+    assert_eq!((open.state, done.state), (ReviewState::Running, ReviewState::Finished), "it is finished");
+    desk.leaves();
+    told(&["remote", "remove", &paired.device_id.to_string()]);
+}
+
 #[test]
 #[ignore = "talks to the real Claude Code; see the top of the file"]
 fn the_real_claude_is_kept_on_the_mac() {
@@ -151,7 +279,7 @@ fn the_real_claude_is_kept_on_the_mac() {
     let (session, other) = in_a_new_tab(&addr, &paired);
     let mut desk = Desk::real(session, other, &start);
     desk.leaves();
-    desk.pane_is("its end", |pane| pane.state != State::Working && pane.state != State::Waiting);
+    desk.pane_is("its end", |pane| pane.kind != Kind::Agent);
     let kept = |w: &Workspace| w.windows.iter().flat_map(|w| &w.tabs).find(|tab| tab.title.contains("kept")).map(|tab| tab.panes[0].id);
     desk.session.request(Request::Watch, SECS(5)).unwrap().outcome().unwrap();
     let id = until(&desk.session, "the tab", kept);
@@ -172,8 +300,9 @@ fn the_real_claude_is_kept_on_the_mac() {
     desk.state_is(State::Finished);
     assert!(desk.made("secret.txt") && desk.view.items.is_empty());
     for _ in 0..2 {
-        std::thread::sleep(SECS(1));
+        std::thread::sleep(Duration::from_millis(400));
         desk.hands("\x03");
     }
+    desk.pane_is("its end", |pane| pane.kind != Kind::Agent);
     told(&["remote", "remove", &paired.device_id.to_string()]);
 }
