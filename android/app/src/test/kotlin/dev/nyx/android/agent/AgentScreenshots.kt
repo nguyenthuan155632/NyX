@@ -255,6 +255,25 @@ class AgentScreenshots(private val theme: String) {
     @Test
     fun begunLarge() = begun("agent-begun-large-font", fontScale = 2f)
 
+    /** Commands of the shell and of the agent itself, with what they printed. */
+    @Test
+    fun shell() = picture("agent-shell") {
+        val items = listOf(
+            AgentItem.Prompt("1", "! ls -a"), AgentItem.Message("2", "```\n.\n..\n.git\nCargo.toml\nREADME.md\nsrc\n```"),
+            AgentItem.Prompt("3", "! git status --short"), AgentItem.Message("4", "M src/auth/session.ts"),
+            AgentItem.Prompt("5", "/compact keep the names"), AgentItem.Message("6", "Compacted."),
+            AgentItem.Prompt("7", "! pnpm test auth", queued = true),
+        )
+        Page(view(AgentStatus.Working("Reading"), items))
+    }
+
+    /** One was told something more while it works. */
+    @Test
+    fun subAgentTold() = picture("agent-subagent-told") {
+        val said = sub(SampleSubAgents.RUNNING)
+        SubPage(said.copy(items = said.items + AgentItem.Prompt("t1", "Look at the guest cart too.") + AgentItem.Prompt("t2", "And say in which unit.", queued = true)))
+    }
+
     /** What was sent from here, from its first moment on, and one that waits at the Mac. */
     @Test
     fun echoes() {

@@ -74,6 +74,35 @@ class ReconcileTest {
     }
 
     @Test
+    fun `the pictures stay while it is queued with their labels only`() {
+        val echo = echoes.add("look", listOf(Attached(4, Attached.State.There("u"))))
+        fun row(prompt: Prompt): Prompt {
+            val all = before + prompt
+            val found = placesOf(all, echoes.all, echoes.places)
+            // In the frame in which it comes, and in those after it.
+            val first = withEchoes(all, echoes.all, found, echoes.told).last()
+            echoes.tell(all, found)
+            assertEquals(first, withEchoes(all, echoes.all, echoes.places, echoes.told).last())
+            return first as Prompt
+        }
+        val waits = row(Prompt("queued:1", "[Image #1] look", queued = true))
+        assertEquals(listOf(echo, "look", true, listOf("local 4")), listOf(waits.id, waits.text, waits.queued, waits.pictures.map { it.id }))
+        val read = row(Prompt("queued:1", "[Image #1] look", listOf(PictureRef("x"))))
+        assertEquals(listOf(echo, false, listOf("x")), listOf(read.id, read.queued, read.pictures.map { it.id }))
+    }
+
+    @Test
+    fun `one that waits and is taken back at the Mac goes, and does not come back`() {
+        sent("Also run the linter")
+        val waits = Prompt("queued:1", "Also run the linter", queued = true)
+        assertEquals(1, told(waits).size)
+        // The Mac tells all of it anew.
+        assertEquals(emptyList<Any>(), told())
+        assertEquals(emptyList<Any>(), settle(idle = true))
+        assertEquals(listOf("m2"), told(Message("m2", "Done.")).map { it.first })
+    }
+
+    @Test
     fun `two in a row keep their order, also with the same words`() {
         val (first, second) = listOf(sent("again"), sent("again"))
         assertEquals(listOf(first to "again", second to "again"), told())

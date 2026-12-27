@@ -68,7 +68,8 @@ class Echoes {
         private set
 
     /** Those that were told, for their pictures: those of the Mac have to be read first. */
-    private var told = emptyList<Echo>()
+    internal var told = emptyList<Echo>()
+        private set
     private var known = emptySet<String>()
     private var read: List<AgentItem>? = null
     private var last = 0

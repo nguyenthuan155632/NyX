@@ -48,7 +48,7 @@ internal fun rememberEchoed(outgoing: Outgoing?, view: AgentView, pictures: Pict
     return remember(view.items, all, places, shown) {
         shown.names = places.entries.associate { (prompt, echo) -> echo to prompt }
         shown.order = if (places.isEmpty()) emptyMap() else view.items.filterIsInstance<AgentItem.Prompt>().filter { it.id in places }.associate { places.getValue(it.id) to it.pictures.map { of -> of.id } }
-        Echoed(withEchoes(view.items, all, places), all.associate { it.id to it.state }, shown)
+        Echoed(withEchoes(view.items, all, places, echoes.told), all.associate { it.id to it.state }, shown)
     }
 }
 

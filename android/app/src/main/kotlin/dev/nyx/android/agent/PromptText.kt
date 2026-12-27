@@ -6,8 +6,19 @@ import dev.nyx.android.link.AgentItem
 private val Marker = Regex("""\[Image #\d+]""")
 private val Gaps = Regex("[ \t]{2,}")
 
-/** What the person said. The pictures stand above it, so what stands for them in the text says nothing more. */
-internal val AgentItem.Prompt.said: String get() = if (pictures.isEmpty()) text else withoutMarkers(text)
+private val Path = Regex("""@/\S.*""")
+
+/**
+ * What the person said. The pictures stand above it, so what stands for them in the text says nothing more. While it is
+ * queued the Mac has only what stands for them, and the paths of files: they are shown only when there is nothing else.
+ */
+internal val AgentItem.Prompt.said: String
+    get() = when {
+        queued -> withoutMarkers(text).lines().filterNot { Path.matches(it.trim()) }.joinToString("\n").trim()
+            .ifEmpty { if (pictures.isEmpty() && files.isEmpty()) text else "" }
+        pictures.isEmpty() -> text
+        else -> withoutMarkers(text)
+    }
 
 internal fun withoutMarkers(text: String): String {
     if (!Marker.containsMatchIn(text)) return text

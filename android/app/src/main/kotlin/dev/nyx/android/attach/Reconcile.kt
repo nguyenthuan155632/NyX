@@ -29,10 +29,18 @@ internal fun placesOf(items: List<AgentItem>, echoes: List<Echo>, places: Map<St
     return found
 }
 
-/** The [items] with what was sent here: a prompt keeps the name of the echo it took the place of, so its row stays the same. */
-internal fun withEchoes(items: List<AgentItem>, echoes: List<Echo>, places: Map<String, String>): List<AgentItem> {
+/**
+ * The [items] with what was sent here: a prompt keeps the name of the echo it took the place of, so its row stays the same.
+ * One that is queued has only the labels of its pictures, so what went with its echo, one of [echoes] or [told], stays.
+ */
+internal fun withEchoes(items: List<AgentItem>, echoes: List<Echo>, places: Map<String, String>, told: List<Echo> = emptyList()): List<AgentItem> {
     val taken = places.values.toSet()
-    val there = if (places.isEmpty()) items else items.map { item -> if (item is Prompt) places[item.id]?.let { item.copy(id = it) } ?: item else item }
+    fun placed(item: Prompt, id: String): Prompt {
+        val sent = if (item.queued) (echoes + told).find { it.id == id }?.prompt else null
+        val less = sent != null && (item.pictures.size < sent.pictures.size || item.files.size < sent.files.size)
+        return if (less) sent.copy(queued = true) else item.copy(id = id)
+    }
+    val there = if (places.isEmpty()) items else items.map { item -> if (item is Prompt) places[item.id]?.let { placed(item, it) } ?: item else item }
     return there + echoes.filter { it.id !in taken }.map { it.prompt }
 }
 
