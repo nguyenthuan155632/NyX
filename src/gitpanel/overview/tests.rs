@@ -302,8 +302,9 @@ fn stage_and_unstage_by_mouse() {
     let (staged, unstaged) = (row_of("src/palette/history.rs"), row_of("src/palette/mod.rs"));
     let w = window(&p);
     let at = |r: usize| one(&rows[r - w.first]);
-    assert_eq!(at(staged).button.map(|b| (b.button.label, b.action)), Some(("Unstage".to_string(), ACT_UNSTAGE)));
-    assert_eq!(at(unstaged).button.map(|b| (b.button.label, b.action)), Some(("Stage".to_string(), ACT_STAGE)));
+    let buttons = |all: Vec<RowButton>| all.into_iter().map(|b| (b.button.label, b.action)).collect::<Vec<_>>();
+    assert_eq!(buttons(at(staged).buttons), [("Unstage".to_string(), ACT_UNSTAGE)]);
+    assert_eq!(buttons(at(unstaged).buttons), [("Discard…".to_string(), ACT_DISCARD), ("Stage".to_string(), ACT_STAGE)]);
     // A click on a row's Stage: that row is selected and staged.
     assert_eq!(p.press(Hit::GitRowAction(unstaged, ACT_STAGE), t), Outcome::Handled);
     assert_eq!(selected(&p), Some(unstaged));
@@ -322,7 +323,7 @@ fn stage_and_unstage_by_mouse() {
     p.env.git.running.clear();
     give_diff(&mut p);
     match view(&p).body {
-        Body::Diff(d) => assert_eq!(d.button.map(|b| b.action), Some(ACT_STAGE)),
+        Body::Diff(d) => assert_eq!(buttons(d.buttons), [("Discard…".to_string(), ACT_DISCARD), ("Stage".to_string(), ACT_STAGE)]),
         other => panic!("{other:?}"),
     }
     assert_eq!(p.press(Hit::GitAction(ACT_STAGE), t), Outcome::Handled);

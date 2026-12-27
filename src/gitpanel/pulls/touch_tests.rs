@@ -172,6 +172,8 @@ fn every_write_says_what_it_touches() {
         ("stage", all(n, n, n, n, y, n)),
         ("unstage", all(n, n, n, n, y, n)),
         ("stage_all", all(n, n, n, n, y, n)),
+        ("discard", all(n, n, n, n, y, n)),
+        ("undo_discard", all(n, n, n, n, y, n)),
         ("commit", all(n, n, n, n, y, y)),
         ("checkout", all(n, n, n, n, y, y)),
         ("fetch", all(n, n, n, n, y, y)),

@@ -243,9 +243,9 @@ pub struct OneLine {
     /// The last span of `text` is kept whole and the ones before it are
     /// cut first: a path's folder goes before its file name does.
     pub keep_last: bool,
-    /// A button shown under the pointer ("Unstage u"), in place of the
-    /// hints.
-    pub button: Option<RowButton>,
+    /// Buttons shown under the pointer ("Unstage u"), in place of the hints.
+    /// The last ones stay where they do not all fit.
+    pub buttons: Vec<RowButton>,
 }
 
 /// A button a row shows while the pointer is over it: a click selects the
@@ -259,9 +259,9 @@ pub struct RowButton {
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowView {
     One(OneLine),
-    /// A section label inside the list ("STAGED 2"); the selection passes
-    /// over it.
-    Label { text: String, count: Option<usize> },
+    /// A section label inside the list ("STAGED 2"), with a button for all of
+    /// it at the right; the selection passes over it.
+    Label { text: String, count: Option<usize>, button: Option<ActionView> },
     /// Something of its own height that is not an item (a card's head, a
     /// form); the selection passes over it.
     Block(BlockView),
@@ -442,6 +442,8 @@ pub struct ScreenView {
     /// The `/` field above the list, with this placeholder.
     pub filter: Option<String>,
     pub banner: Option<BannerView>,
+    /// The banner tells of something that was done, not of a problem.
+    pub banner_done: bool,
     /// A word for a moment (why a key or click did nothing, what a write
     /// said): a strip over the top of the list, taking no room, so the page
     /// never moves for it.
@@ -650,7 +652,7 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &GitView) {
             widgets::hard_shadow(&mut out, r, 9.0 * s, s);
             quad(&mut out, r, 9.0 * s, SURFACE_1);
             let hover = ui.hover;
-            widgets::banner(ui, &mut out, r, n, hover);
+            widgets::banner(ui, &mut out, r, n, false, hover);
             ui.hits.push((r, Hit::GitPopover));
             cover_labels(ui, &mut out, under, r, None);
         }
@@ -950,7 +952,7 @@ fn body(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
         && a.banner.h > 0.0
     {
         let hover = ui.hover;
-        widgets::banner(ui, out, a.banner, b, hover);
+        widgets::banner(ui, out, a.banner, b, sv.banner_done, hover);
     }
     let list = a.list;
     match &sv.body {
@@ -1051,22 +1053,22 @@ fn list_row_at(ui: &mut Ui, out: &mut Vec<Prim>, list: Rect, v: &GitView, i: usi
     // so the buttons, chips and fields drawn on it take their own clicks.
     ui.hits.push((Rect { h: h + ROW_GAP * s, ..r }, hit));
     let start = out.len();
-    let button = draw_row(ui, out, r, row, sel, hov);
+    let buttons = draw_row(ui, out, r, row, sel, hov);
     if sel && !v.focused {
         unfocus(&mut out[start..], r, ui.s);
     }
-    if let Some((b, action)) = button {
+    for (b, action) in buttons {
         ui.hits.push((b, Hit::GitRowAction(i, action)));
     }
 }
 
-/// Draw `row` in `r`; the rect of the button it shows under the pointer,
-/// with the button's action.
-fn draw_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &RowView, sel: bool, hov: bool) -> Option<(Rect, u8)> {
+/// Draw `row` in `r`; the rects of the buttons it shows under the pointer,
+/// each with its action.
+fn draw_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &RowView, sel: bool, hov: bool) -> Vec<(Rect, u8)> {
     let s = ui.s;
     match row {
-        RowView::One(o) => return widgets::one_line_row(ui, out, r, o, sel, hov).zip(o.button.as_ref().map(|b| b.action)),
-        RowView::Label { text, count } => widgets::label_row(ui, out, r, text, *count),
+        RowView::One(o) => return widgets::one_line_row(ui, out, r, o, sel, hov),
+        RowView::Label { text, count, button } => widgets::label_row(ui, out, r, text, *count, button.as_ref()),
         RowView::Block(b) => cards::block(ui, out, r, b),
         RowView::InCard { row, part } => {
             // The card reaches over the gap under the row, but for its end.
@@ -1079,11 +1081,11 @@ fn draw_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &RowView, sel: bool,
             let hov = if matches!(**row, RowView::One(_) | RowView::Finding(_)) { hov } else { hov && !sel };
             return draw_row(ui, out, inner, row, sel, hov);
         }
-        RowView::Branch(l) => return branchrow::draw(ui, out, r, l, sel, hov),
+        RowView::Branch(l) => return branchrow::draw(ui, out, r, l, sel, hov).into_iter().collect(),
         RowView::Pr(l) => pr::draw_line(ui, out, r, l, sel, hov),
-        RowView::Finding(l) => return finding::draw_line(ui, out, r, l, sel, hov),
+        RowView::Finding(l) => return finding::draw_line(ui, out, r, l, sel, hov).into_iter().collect(),
     }
-    None
+    Vec::new()
 }
 
 /// The selection's bar while the panel does not hold the keys: grey, so
@@ -1320,10 +1322,11 @@ mod tests {
         let (t, status) = (Vec::new(), StatusInfo::default());
         let mut v = view(Mode::Docked);
         let b = RowButton { button: ButtonView { label: "Stage".into(), keys: Some("s".into()), ..ButtonView::default() }, action: 7 };
-        v.screen.body = Body::Rows((0..3).map(|_| RowView::One(OneLine { text: vec![Span::plain("a")], button: Some(b.clone()), ..OneLine::default() })).collect());
+        let other = RowButton { button: ButtonView { label: "Discard…".into(), keys: Some("⌫".into()), ..ButtonView::default() }, action: 8 };
+        v.screen.body = Body::Rows((0..3).map(|_| RowView::One(OneLine { text: vec![Span::plain("a")], buttons: vec![other.clone(), b.clone()], ..OneLine::default() })).collect());
         let l = build(&state(2880.0, 1800.0, &t, &status, Some(&v)), &mut Fake);
         assert!(!l.hits.iter().any(|(_, h)| matches!(h, Hit::GitRowAction(..))), "no pointer, no button");
-        for hover in [Hit::GitRow(1), Hit::GitRowAction(1, 7)] {
+        for hover in [Hit::GitRow(1), Hit::GitRowAction(1, 7), Hit::GitRowAction(1, 8)] {
             let mut st = state(2880.0, 1800.0, &t, &status, Some(&v));
             st.hover = hover;
             let l = build(&st, &mut Fake);
@@ -1331,8 +1334,25 @@ mod tests {
             assert_eq!(l.hit(centre(r).0, centre(r).1), Hit::GitRowAction(1, 7), "{hover:?}");
             let row = rect_of(&l, Hit::GitRow(1));
             assert_eq!(l.hit(row.x + 4.0, centre(row).1), Hit::GitRow(1));
-            assert_eq!(l.hits.iter().filter(|(_, h)| matches!(h, Hit::GitRowAction(..))).count(), 1, "only the row under the pointer");
+            let left = rect_of(&l, Hit::GitRowAction(1, 8));
+            assert_eq!(l.hit(centre(left).0, centre(left).1), Hit::GitRowAction(1, 8), "{hover:?}");
+            assert!(left.x + left.w < r.x, "in their order");
+            assert_eq!(l.hits.iter().filter(|(_, h)| matches!(h, Hit::GitRowAction(..))).count(), 2, "only the row under the pointer");
         }
+    }
+
+    /// The button for all of a group is on its label, always there.
+    #[test]
+    fn a_labels_button_is_at_its_right() {
+        let (t, status) = (Vec::new(), StatusInfo::default());
+        let mut v = view(Mode::Docked);
+        let all = ActionView { button: ButtonView { label: "Discard all…".into(), kind: ButtonKind::Ghost, ..ButtonView::default() }, action: 9 };
+        let label = |button| RowView::Label { text: "Unstaged".into(), count: Some(2), button };
+        v.screen.body = Body::Rows(vec![label(Some(all)), label(None)]);
+        let l = build(&state(2880.0, 1800.0, &t, &status, Some(&v)), &mut Fake);
+        let r = rect_of(&l, Hit::GitAction(9));
+        assert_eq!(l.hit(centre(r).0, centre(r).1), Hit::GitAction(9));
+        assert_eq!(l.hits.iter().filter(|(_, h)| matches!(h, Hit::GitAction(9))).count(), 1, "one label has it");
     }
 
     /// Rows are where the list maths says; one partly in the list is drawn

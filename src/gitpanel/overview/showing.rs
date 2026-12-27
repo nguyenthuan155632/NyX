@@ -89,7 +89,7 @@ impl Overview {
                     Group::Unstaged => "Unstaged",
                     Group::Untracked => "Untracked",
                 };
-                RowView::Label { text: text.into(), count: Some(files(st, g).len()) }.in_card()
+                RowView::Label { text: text.into(), count: Some(files(st, g).len()), button: discarding::discard_all_button(st, g) }.in_card()
             }
             Item::File(g, i) => match files(st, g).get(i) {
                 Some(f) => RowView::One(file_row(g, f)).in_card(),
@@ -156,7 +156,7 @@ impl Overview {
             let clean = Self::status(ctx).is_some_and(|st| st.staged.is_empty() && st.unstaged.is_empty() && st.untracked.is_empty());
             let mut v = vec![Hint::new(&["j", "k"], "move")];
             if !clean {
-                v.extend([Hint::new(&["↩"], "diff"), Hint::new(&["s"], "stage"), Hint::new(&["u"], "unstage")]);
+                v.extend([Hint::new(&["↩"], "diff"), Hint::new(&["s"], "stage"), Hint::new(&["u"], "unstage"), Hint::new(&["⌫"], "discard")]);
             }
             v.extend([Hint::new(&["c"], "commit"), Hint::new(&["?"], "shortcuts")]);
             v
@@ -178,7 +178,7 @@ impl Overview {
             (None, None) => screen::loading("Reading the working tree…", Icon::Grid),
             (Some(st), _) => {
                 // Kept from last time, read again now: faded until then.
-                let mut v = ScreenView { banner: self.banner(ctx), footer, stale: ctx.git.kept, ..ScreenView::default() };
+                let mut v = ScreenView { banner: self.banner(ctx), banner_done: self.tells_of_discard(ctx), footer, stale: ctx.git.kept, ..ScreenView::default() };
                 v.body = Body::Window(self.window(st, ctx, &v));
                 return v;
             }
@@ -191,7 +191,13 @@ impl Overview {
         if let Some(p) = &self.problem {
             return Some(BannerView { strong: p.strong.clone(), text: p.text.clone(), action: p.retry.map(|_| retry(true)) });
         }
-        ctx.git.error.as_ref().map(|e| BannerView { strong: "Could not read the status.".into(), text: format!("{e} Showing what was read before."), action: Some(retry(true)) })
+        let unread = ctx.git.error.as_ref().map(|e| BannerView { strong: "Could not read the status.".into(), text: format!("{e} Showing what was read before."), action: Some(retry(true)) });
+        unread.or_else(|| self.discarded_banner())
+    }
+
+    /// The banner is the one with Undo, and not of something that went wrong.
+    pub(super) fn tells_of_discard(&self, ctx: &Ctx) -> bool {
+        self.problem.is_none() && ctx.git.error.is_none() && self.detail.error.is_none() && self.discarded_banner().is_some()
     }
 
     /// The rows near the view, with every row's height.
@@ -211,12 +217,14 @@ impl Overview {
 
     pub(super) fn detail_view(&self, ctx: &Ctx) -> ScreenView {
         let d = &self.detail;
-        let footer = vec![Hint::new(&["j", "k"], "scroll"), Hint::new(&["s"], "stage"), Hint::new(&["u"], "unstage"), Hint::new(&["Esc"], "back")];
+        let footer = vec![Hint::new(&["j", "k"], "scroll"), Hint::new(&["s"], "stage"), Hint::new(&["u"], "unstage"), Hint::new(&["⌫"], "discard"), Hint::new(&["Esc"], "back")];
         let mut v = ScreenView { footer, back: Some(screen::back_button("← Overview", ACT_BACK)), ..ScreenView::default() };
         if let Some(e) = &d.error {
             v.banner = Some(BannerView { strong: "Could not read the diff.".into(), text: e.to_string(), action: Some(ButtonView { label: "Retry".into(), kind: ButtonKind::Default, icon: None, keys: Some("r".into()), disabled: false }) });
         } else if let Some(p) = &self.problem {
             v.banner = Some(BannerView { strong: p.strong.clone(), text: p.text.clone(), action: None });
+        } else if self.tells_of_discard(ctx) {
+            (v.banner, v.banner_done) = (self.discarded_banner(), true);
         }
         let name = d.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         v.body = if d.gone {
@@ -230,8 +238,8 @@ impl Overview {
         } else if let Some(p) = &d.pane {
             let room = (ctx.room - if v.banner.is_some() { BANNER_H + GAP } else { 0.0 }).max(0.0);
             let mut diff = p.view(ctx.width, room, ctx.mono);
-            // Its header stages or unstages the file, as `s` and `u` do.
-            diff.button = d.group.map(stage_button);
+            // Its header stages, unstages or discards the file, as the keys do.
+            diff.buttons = d.group.zip(d.change.as_ref()).map(|(g, f)| file_buttons(g, f)).unwrap_or_default();
             Body::Diff(diff)
         } else if d.error.is_some() {
             screen::read_failed("The diff could not be read.")
@@ -242,7 +250,7 @@ impl Overview {
     }
 
     pub(super) fn detail_room(&self, ctx: &Ctx) -> f32 {
-        let banner = self.detail.error.is_some() || self.problem.is_some();
+        let banner = self.detail.error.is_some() || self.problem.is_some() || self.tells_of_discard(ctx);
         (ctx.room - if banner { BANNER_H + GAP } else { 0.0 }).max(0.0)
     }
 }

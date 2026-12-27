@@ -855,8 +855,8 @@ fn inlines_width(ui: &mut Ui, items: &[Inline]) -> f32 {
 
 /// A one-line row (28pt): a status letter or icon, the text (a path's
 /// folder dim, its name bright), and right-aligned items. Under the
-/// pointer its button shows in place of the hints: its rect.
-pub(in crate::ui) fn one_line_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &OneLine, selected: bool, hover: bool) -> Option<Rect> {
+/// pointer its buttons show in place of the hints: their rects and actions.
+pub(in crate::ui) fn one_line_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &OneLine, selected: bool, hover: bool) -> Vec<(Rect, u8)> {
     let s = ui.s;
     row_fill(ui, out, r, selected, hover, false);
     let cy = r.y + r.h / 2.0;
@@ -874,18 +874,19 @@ pub(in crate::ui) fn one_line_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row
         inlines(ui, out, right - rw, cy, right, &row.right, (selected, hover));
     }
     let mut end = right - rw - if row.right.is_empty() { 0.0 } else { 10.0 * s };
-    let mut shown = None;
-    if let Some(b) = row.button.as_ref().filter(|_| hover) {
+    let mut shown = Vec::new();
+    for b in row.buttons.iter().rev().filter(|_| hover) {
         let bw = button_width(ui, &b.button, ButtonSize::Toolbar);
-        if end - bw - 10.0 * s > x + 120.0 * s {
-            let on = matches!(ui.hover, Hit::GitRowAction(_, a) if a == b.action);
-            shown = Some(button(ui, out, end - bw, cy, &b.button, ButtonSize::Toolbar, on));
-            end -= bw + 10.0 * s;
+        if end - bw - 10.0 * s <= x + 120.0 * s {
+            break;
         }
+        let on = matches!(ui.hover, Hit::GitRowAction(_, a) if a == b.action);
+        shown.push((button(ui, out, end - bw, cy, &b.button, ButtonSize::Toolbar, on), b.action));
+        end -= bw + if shown.len() < row.buttons.len() { 6.0 } else { 10.0 } * s;
     }
     // The hints of a selected row, left of the right-hand items, while the
     // text keeps room.
-    if selected && shown.is_none() && !row.hints.is_empty() {
+    if selected && shown.is_empty() && !row.hints.is_empty() {
         let hw = hints_width(ui, &row.hints);
         if end - hw - 10.0 * s > x + 120.0 * s {
             hints(ui, out, end - hw, cy, &row.hints);
@@ -940,10 +941,20 @@ fn hints_width(ui: &mut Ui, hs: &[super::Hint]) -> f32 {
     w
 }
 
-/// A label row inside a list: the section label and its count.
-pub(in crate::ui) fn label_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, label: &str, count: Option<usize>) {
+/// A label row inside a list: the section label and its count, and the button
+/// for all of it at the right.
+pub(in crate::ui) fn label_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, label: &str, count: Option<usize>, all: Option<&super::ActionView>) {
     let s = ui.s;
-    section_label(ui, out, r.x + 8.0 * s, r.y + r.h - 11.0 * s, label, count);
+    let end = r.x + 8.0 * s + section_label(ui, out, r.x + 8.0 * s, r.y + r.h - 11.0 * s, label, count);
+    if let Some(a) = all {
+        let (w, hit) = (button_width(ui, &a.button, ButtonSize::Toolbar), Hit::GitAction(a.action));
+        let x = r.x + r.w - 8.0 * s - w;
+        if x > end + 10.0 * s {
+            let hover = ui.hover == hit;
+            let b = button(ui, out, x, r.y + r.h - 12.0 * s, &a.button, ButtonSize::Toolbar, hover);
+            ui.hits.push((b, hit));
+        }
+    }
 }
 
 // Surfaces ------------------------------------------------------------------
@@ -1170,12 +1181,14 @@ pub(in crate::ui) fn notice(ui: &mut Ui, out: &mut Vec<Prim>, area: Rect, n: &No
 }
 
 /// The amber banner over cached content, in `r` (`BANNER_H` tall): the
-/// offline icon, what happened in bold, what is shown, and Retry.
-pub(in crate::ui) fn banner(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BannerView, hover: crate::ui::Hit) {
+/// offline icon, what happened in bold, what is shown, and Retry. One that
+/// tells of something `done` has a tick and no amber.
+pub(in crate::ui) fn banner(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BannerView, done: bool, hover: crate::ui::Hit) {
     let (s, hair) = (ui.s, ui.hair);
-    framed(out, r, 9.0 * s, AMBER_FILL, AMBER_BORDER, hair);
+    let (fill, border, mark, tint) = if done { (SURFACE_2, BORDER, Icon::Check, MINT) } else { (AMBER_FILL, AMBER_BORDER, Icon::Offline, AMBER) };
+    framed(out, r, 9.0 * s, fill, border, hair);
     let cy = r.y + r.h / 2.0;
-    icon(out, Icon::Offline, r.x + 10.0 * s, cy - 7.5 * s, 15.0 * s, AMBER);
+    icon(out, mark, r.x + 10.0 * s, cy - 7.5 * s, 15.0 * s, tint);
     let mut right = r.x + r.w - 10.0 * s;
     if let Some(a) = &b.action {
         let w = button_width(ui, a, ButtonSize::Toolbar);
@@ -1629,7 +1642,7 @@ mod tests {
                     right: vec![Inline::Counts(a, r)],
                     hints: Vec::new(),
                     keep_last: true,
-                    button: None,
+                    buttons: Vec::new(),
                 };
                 for s in [1.0, 2.0] {
                     let mut u = ui(&mut m, s);

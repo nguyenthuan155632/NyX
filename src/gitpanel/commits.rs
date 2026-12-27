@@ -580,7 +580,7 @@ impl Commits {
                     right.push(Inline::Chip(ChipView { text: "shown".into(), style: ChipStyle::Pill, tone: Tone::Blue, icon: Some(Icon::Check), ..ChipView::default() }));
                 }
                 let text = if c == Choice::All { vec![Span::plain(&name)] } else { vec![Span::mono(&name)] };
-                RowView::One(OneLine { lead: Lead::None, text, right, hints: vec![Hint::new(&["↩"], "show")], keep_last: true, button: None })
+                RowView::One(OneLine { lead: Lead::None, text, right, hints: vec![Hint::new(&["↩"], "show")], keep_last: true, buttons: Vec::new() })
             })
             .collect();
         v.body = match &self.names {

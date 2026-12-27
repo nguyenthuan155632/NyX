@@ -73,6 +73,8 @@ pub const WRITES: &[(&str, Touches)] = &[
     ("stage", t(false, false, false, false, true, false)),
     ("unstage", t(false, false, false, false, true, false)),
     ("stage_all", t(false, false, false, false, true, false)),
+    ("discard", t(false, false, false, false, true, false)),
+    ("undo_discard", t(false, false, false, false, true, false)),
     ("commit", t(false, false, false, false, true, true)),
     ("checkout", t(false, false, false, false, true, true)),
     // The remote: what a pull request's head is, and the branch chips.

@@ -4,6 +4,7 @@
 //! from it. Everything it shows comes from the status the panel shares
 //! (`Ctx::git`); what it does runs as jobs on the panel's lanes.
 
+mod discarding;
 mod doing;
 mod pointing;
 mod rows;
@@ -51,6 +52,11 @@ pub const ACT_OPEN_PR: u8 = 9;
 pub const ACT_NEW_PR: u8 = 10;
 /// The file's page: back to the Overview.
 pub const ACT_BACK: u8 = 11;
+/// Ask to discard the file of the row, or of the page (`⌫`).
+pub const ACT_DISCARD: u8 = 12;
+/// The same for all files that are not staged, and for all new ones.
+pub const ACT_DISCARD_UNSTAGED: u8 = 13;
+pub const ACT_DISCARD_UNTRACKED: u8 = 14;
 
 /// Room under the branch card, before the working tree's card.
 const CARD_GAP: f32 = 10.0;
@@ -185,6 +191,7 @@ pub struct Overview {
     pushed: Option<String>,
     /// A commit is asked and not answered yet.
     committing: bool,
+    discarding: discarding::Discarding,
 }
 
 /// The force push a refused push offers.
@@ -288,6 +295,8 @@ impl Screen for Overview {
             return match key {
                 Key::Char(c) if c == "s" => self.stage_file(true, g, &path, ctx),
                 Key::Char(c) if c == "u" => self.stage_file(false, g, &path, ctx),
+                Key::Backspace if !m.shift && !self.detail.gone => self.ask_discard(g, &path, ctx),
+                Key::Char(c) if c == "z" => self.undo_discard(ctx),
                 Key::Char(c) if c == "r" => {
                     self.detail.error = None;
                     self.load_diff(ctx);
@@ -310,14 +319,24 @@ impl Screen for Overview {
                 "P" => self.try_sync(Op::Pull, ctx),
                 "f" => self.try_sync(Op::Fetch, ctx),
                 "v" => self.open_pr(ctx),
+                "z" => self.undo_discard(ctx),
                 "r" => match self.problem.take().and_then(|p| p.retry) {
                     Some(op) => self.try_sync(op, ctx),
                     None => Reply::Command(Command::Retry),
                 },
                 _ => Reply::Handled,
             },
+            Key::Backspace => match file {
+                Some((g, _)) if m.shift => self.ask_discard_all(g, ctx),
+                Some((g, f)) => self.ask_discard(g, &f.path, ctx),
+                None => Reply::Handled,
+            },
             _ => Reply::Handled,
         }
+    }
+
+    fn escape(&mut self, page: &Page) -> bool {
+        *page == Page::List && self.hide_discarded()
     }
 
     fn action(&mut self, page: &Page, index: u8, ctx: &Ctx) -> Reply {
@@ -336,6 +355,9 @@ impl Screen for Overview {
                 self.load_diff(ctx);
                 return Reply::Handled;
             }
+            if self.tells_of_discard(ctx) {
+                return self.undo_discard(ctx);
+            }
             return match self.problem.take().and_then(|p| p.retry) {
                 Some(op) => self.try_sync(op, ctx),
                 None => Reply::Command(Command::Retry),
@@ -348,6 +370,12 @@ impl Screen for Overview {
             ACT_COMMIT_FIELD | ACT_FIELD => self.open_field(),
             ACT_COMMIT => self.commit(ctx),
             ACT_OPEN_PR | ACT_NEW_PR => self.open_pr(ctx),
+            ACT_DISCARD_UNSTAGED => self.ask_discard_all(Group::Unstaged, ctx),
+            ACT_DISCARD_UNTRACKED => self.ask_discard_all(Group::Untracked, ctx),
+            ACT_DISCARD => match page {
+                Page::Detail(_) => self.key(page, None, &Key::Backspace, Mods::default(), ctx),
+                Page::List => self.key(page, ctx.selected, &Key::Backspace, Mods::default(), ctx),
+            },
             ACT_STAGE | ACT_UNSTAGE => {
                 let stage = index == ACT_STAGE;
                 match page {
@@ -369,6 +397,11 @@ impl Screen for Overview {
     }
 
     fn confirmed(&mut self, tag: &str, _check: bool, radio: usize, _text: &str, ctx: &Ctx) -> Reply {
+        match tag {
+            discarding::DISCARD => return self.discard(ctx),
+            discarding::COPY_PLACE => return self.copy_place(),
+            _ => {}
+        }
         // The branch the dialog named, even if HEAD moved since.
         if let ("force_push", Some(Force::Asking { branch, target })) = (tag, self.force.take()) {
             self.problem = None;
@@ -381,6 +414,8 @@ impl Screen for Overview {
 
     fn done(&mut self, done: Done, ctx: &Ctx) -> Reply {
         match done.tag {
+            discarding::DISCARD => self.discarded(done, ctx),
+            discarding::UNDO => self.discard_undone(done),
             "file_diff" => {
                 match done.take::<Arc<Diff>>() {
                     Ok(diff) => {
@@ -492,6 +527,7 @@ impl Screen for Overview {
         self.force = None;
         self.pushed = None;
         self.committing = false;
+        self.discarding = Default::default();
         self.field = false;
         self.end_field();
     }
@@ -555,6 +591,9 @@ impl Screen for Overview {
             k(&["s"], "Stage file"),
             k(&["u"], "Unstage file"),
             k(&["⇧S"], "Stage all"),
+            k(&["⌫"], "Discard the file's changes…"),
+            k(&["⇧⌫"], "Discard all of its group…"),
+            k(&["z"], "Undo the last discard"),
             k(&["c"], "Commit…"),
             k(&["⌘↩"], "Commit (in message field)"),
             k(&["↩"], "The file's diff"),

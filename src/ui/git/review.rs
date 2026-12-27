@@ -315,7 +315,7 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, v: &Revi
     quad(out, Rect::new(body.x, rule - ui.hair, body.w, ui.hair), 0.0, BORDER);
     if let (Some(b), Some(r)) = (&v.banner, g.banner) {
         let hover = ui.hover;
-        widgets::banner(ui, out, at(r), b, hover);
+        widgets::banner(ui, out, at(r), b, false, hover);
     }
     let tree_r = at(g.tree);
     quad(out, Rect::new(tree_r.x + tree_r.w - ui.hair, tree_r.y, ui.hair, tree_r.h), 0.0, BORDER);

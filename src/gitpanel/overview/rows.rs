@@ -227,6 +227,12 @@ pub fn stage_button(g: Group) -> RowButton {
     RowButton { button: ButtonView { label: label.into(), kind: ButtonKind::Default, icon: None, keys: Some(keys.into()), disabled: false }, action }
 }
 
+/// What a click does with file `f` of group `g`: Discard… when it can be, and
+/// Stage or Unstage.
+pub fn file_buttons(g: Group, f: &FileChange) -> Vec<RowButton> {
+    discarding::discard_button(g, f).into_iter().chain([stage_button(g)]).collect()
+}
+
 /// The row of file `f` in group `g`; a rename shows where it came from
 /// ("old → new").
 pub fn file_row(g: Group, f: &FileChange) -> OneLine {
@@ -255,7 +261,7 @@ pub fn file_row(g: Group, f: &FileChange) -> OneLine {
         text.push(Span::mono(dir).tone(Tone::Dim));
     }
     text.push(Span::mono(name));
-    OneLine { lead: Lead::Status(Letter::of(f.status)), text, right, hints, keep_last: true, button: Some(stage_button(g)) }
+    OneLine { lead: Lead::Status(Letter::of(f.status)), text, right, hints, keep_last: true, buttons: file_buttons(g, f) }
 }
 
 /// The rows for `st` with "Needs your attention" under the branch's

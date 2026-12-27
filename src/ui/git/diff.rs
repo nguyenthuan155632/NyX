@@ -410,7 +410,7 @@ impl DiffLayout {
             let marked = mark.and_then(|m| self.marked(i, diff, m));
             rows.push(DiffRowView { y: self.tops[i] - top, h: row.part.height(), card: self.card(i), marked, kind });
         }
-        DiffView { rows, top, total: self.total, button: None }
+        DiffView { rows, top, total: self.total, buttons: Vec::new() }
     }
 }
 
@@ -480,9 +480,9 @@ pub struct DiffView {
     /// Scrolled this far, and the whole height, in points.
     pub top: f32,
     pub total: f32,
-    /// A button on the first file's header (a working-tree file's Stage or
-    /// Unstage): the screen's action.
-    pub button: Option<super::RowButton>,
+    /// Buttons on the first file's header (a working-tree file's Stage or
+    /// Unstage, and Discard…): the screen's actions.
+    pub buttons: Vec<super::RowButton>,
 }
 
 /// Draw `v` in `area`.
@@ -491,7 +491,7 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, area: Rect, v: &Diff
     let size = SIZE * s;
     // Mono advance at the diff's size: what the layout counted columns in.
     let adv = ui.width("0000000000", Font::Mono, size) / 10.0;
-    let mut button = v.button.as_ref();
+    let mut buttons = v.buttons.as_slice();
     for row in &v.rows {
         let r = Rect::new(area.x, area.y + row.y * s, area.w, row.h * s);
         if r.y < area.y - 0.5 || r.y + r.h > area.y + area.h + 0.5 {
@@ -513,7 +513,7 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, area: Rect, v: &Diff
                 let cw = widgets::draw_counts(ui, out, right, cy, *added, *removed);
                 let mut x = r.x + 38.0 * s;
                 let mut end = right - cw - 12.0 * s;
-                if let Some(b) = button.take() {
+                for b in std::mem::take(&mut buttons).iter().rev() {
                     let bw = widgets::button_width(ui, &b.button, widgets::ButtonSize::Toolbar);
                     if end - bw - 10.0 * s > x + 80.0 * s {
                         let hit = crate::ui::Hit::GitAction(b.action);
