@@ -8,6 +8,7 @@ import dev.nyx.android.link.NotTaken
 import dev.nyx.android.link.NotTaken.Why
 import dev.nyx.android.link.OnlyRun
 import dev.nyx.android.link.Run
+import dev.nyx.android.link.Unsent
 import dev.nyx.android.link.UploadLink
 import dev.nyx.android.link.isStill
 import kotlinx.coroutines.CoroutineScope
@@ -107,6 +108,20 @@ class Outgoing(
         used = true
         gone = false
         tooMany = !pictures.add(sources)
+    }
+
+    /**
+     * A reply without files came back. It goes above what was written since. One for an earlier run of NyX is put aside, as
+     * somebody else may be in the pane now.
+     */
+    fun giveBack(unsent: Unsent) {
+        val now = written
+        if (unsent.run != null && now != null && unsent.run != now) {
+            left = Left(listOfNotNull(left?.text?.ifEmpty { null }, unsent.text).joinToString("\n"), left?.files == true)
+            return
+        }
+        draft.text = listOf(unsent.text, draft.text).filter { it.isNotBlank() }.joinToString("\n")
+        unsent.unsure?.let(::doubt)
     }
 
     /** A text without files got no answer, and is back in the field. It may have arrived, as [message] says. */

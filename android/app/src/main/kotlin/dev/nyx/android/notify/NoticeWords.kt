@@ -125,7 +125,7 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words
             NoticeText(
                 askTitle(name, ask, words),
                 question,
-                offered.mapIndexed { index, it -> NoticeAction.Answer(it.label, Gives.Choice(index)) } + open,
+                offered.mapIndexed { index, it -> NoticeAction.Answer(it.shown, Gives.Choice(index)) } + open,
                 remark = if (answers) moreAnswers(ask.options.size - offered.size, words) else null,
             )
         }
@@ -161,10 +161,16 @@ fun Notice.publicWords(words: Words): NoticeText = when (says) {
 fun sendingWords(label: String, question: String?, words: Words) =
     NoticeText(words.text(R.string.notice_sending, label), question, emptyList())
 
+/** One that may have arrived is not offered to be sent again: first the person has to look. */
 fun failedWords(name: String, question: String?, failed: Phase.Failed, words: Words) = NoticeText(
     words.text(if (failed.unsure) R.string.notice_not_sure else R.string.notice_not_sent),
-    failed.why ?: if (question == null) words.text(R.string.notice_still_waiting, name) else words.text(R.string.notice_still_waiting_for, name, question),
-    listOf(NoticeAction.SendAgain(failed.answer), NoticeAction.Open()),
+    when {
+        failed.unsure -> words.text(R.string.notice_look_first, name)
+        failed.why != null -> failed.why
+        question == null -> words.text(R.string.notice_still_waiting, name)
+        else -> words.text(R.string.notice_still_waiting_for, name, question)
+    },
+    if (failed.unsure) listOf(NoticeAction.Open()) else listOf(NoticeAction.SendAgain(failed.answer), NoticeAction.Open()),
     // What was typed is nowhere else.
     remark = (failed.answer.gives as? Gives.Text)?.let { words.text(R.string.notice_your_answer, it.text) },
 )

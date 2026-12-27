@@ -60,23 +60,23 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
 
     /** Without reading the conversation. A Mac that has none to give takes a line of text. */
     override fun answers(pane: Long): AskAnswers = object : AskAnswers {
-        override fun approve(ask: String, refused: (String) -> Unit) = send(Request.AgentApprove(pane, ask), "Yes", refused)
+        override fun approve(ask: String, refused: (String, Boolean) -> Unit) = send(Request.AgentApprove(pane, ask), "Yes", refused)
 
-        override fun deny(ask: String, refused: (String) -> Unit) = send(Request.AgentDeny(pane, ask), "No", refused)
+        override fun deny(ask: String, refused: (String, Boolean) -> Unit) = send(Request.AgentDeny(pane, ask), "No", refused)
 
-        override fun choose(ask: String, index: Int, refused: (String) -> Unit) {
+        override fun choose(ask: String, index: Int, refused: (String, Boolean) -> Unit) {
             val asked = wire.workspace.value.pane(pane)?.ask as? AgentAsk.Choice
             send(Request.AgentChoose(pane, ask, index), asked?.takeIf { it.id == ask }?.options?.getOrNull(index)?.label, refused)
         }
 
-        private fun send(request: Request, text: String?, refused: (String) -> Unit) {
+        private fun send(request: Request, text: String?, refused: (String, Boolean) -> Unit) {
             wire.scope.launch {
                 val structured = wire.session.value?.features.orEmpty().contains(AGENT)
                 val plain = text?.let { Request.Answer(pane, it) }
                 wire.act("send the answer", if (structured || plain == null) request else plain)
                     .onFailure {
                         wire.tell(it.message.orEmpty())
-                        refused(it.message.orEmpty())
+                        refused(it.message.orEmpty(), (it as? NotDone)?.unsure == true)
                     }
             }
         }
@@ -219,10 +219,13 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             }
         }
 
-        override fun reply(text: String, done: () -> Unit) = act("send the reply", Request.AgentReply(pane, text), done = done) { failure ->
-            val unsure = failure.why.takeIf { failure.unsure }
-            // Another one may have failed just before, and not be taken yet.
-            _unsent.update { if (it == null) Unsent(text, unsure) else Unsent("${it.text}\n$text", it.unsure ?: unsure) }
+        override fun reply(text: String, done: () -> Unit) {
+            val run = wire.session.value?.run
+            act("send the reply", Request.AgentReply(pane, text), done = done) { failure ->
+                val unsure = failure.why.takeIf { failure.unsure }
+                // Another one may have failed just before, and not be taken yet.
+                _unsent.update { if (it == null) Unsent(text, unsure, run) else Unsent("${it.text}\n$text", it.unsure ?: unsure, it.run ?: run) }
+            }
         }
 
         /** A Mac that refuses, or does not know the request, has none to offer. */
@@ -240,15 +243,15 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             _unsent.value = null
         }
 
-        override fun approve(ask: String, refused: (String) -> Unit) = answer(ask, Request.AgentApprove(pane, ask), refused)
+        override fun approve(ask: String, refused: (String, Boolean) -> Unit) = answer(ask, Request.AgentApprove(pane, ask), refused)
 
-        override fun deny(ask: String, refused: (String) -> Unit) = answer(ask, Request.AgentDeny(pane, ask), refused)
+        override fun deny(ask: String, refused: (String, Boolean) -> Unit) = answer(ask, Request.AgentDeny(pane, ask), refused)
 
-        override fun choose(ask: String, index: Int, refused: (String) -> Unit) =
+        override fun choose(ask: String, index: Int, refused: (String, Boolean) -> Unit) =
             answer(ask, Request.AgentChoose(pane, ask, index), refused)
 
         /** An answer the Mac does not take was given to something that is no longer asked, so it is asked for anew. */
-        private fun answer(ask: String, request: Request, refused: (String) -> Unit) {
+        private fun answer(ask: String, request: Request, refused: (String, Boolean) -> Unit) {
             wire.scope.launch {
                 answered = ask
                 draw()
@@ -257,7 +260,7 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
                 answered = null
                 draw()
                 again()
-                refused(failure.why)
+                refused(failure.why, failure.unsure)
             }
         }
 

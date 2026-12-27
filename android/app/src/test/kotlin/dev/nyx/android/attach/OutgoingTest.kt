@@ -4,6 +4,7 @@ import dev.nyx.android.attach.Attached.State
 import dev.nyx.android.attach.Outgoing.Stage
 import dev.nyx.android.link.NotTaken.Why
 import dev.nyx.android.link.Run
+import dev.nyx.android.link.Unsent
 import dev.nyx.android.link.Upload
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -270,6 +271,16 @@ class OutgoingTest {
         assertNull(out.left)
         pass(5_000)
         assertTrue(mac.handed.isEmpty())
+    }
+
+    @Test
+    fun `a reply that comes back from an earlier run of NyX is put aside, and one of this run is not`() = with { out ->
+        out.runs("b")
+        out.draft.text = "newer"
+        out.giveBack(Unsent("first", run = "b"))
+        assertEquals("first\nnewer" to null, out.draft.text to out.left)
+        out.giveBack(Unsent("for the one before", "It may have arrived.", run = "a"))
+        assertEquals("first\nnewer" to Left("for the one before", files = false), out.draft.text to out.left)
     }
 
     @Test

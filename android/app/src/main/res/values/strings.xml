@@ -577,7 +577,8 @@
     <string name="notice_type_answer">Type an answer</string>
     <string name="notice_sending">Sending “%1$s”</string>
     <string name="notice_not_sent">Your answer didn’t arrive</string>
-    <string name="notice_not_sure">Your answer may not have arrived</string>
+    <string name="notice_not_sure">Your answer may have been sent</string>
+    <string name="notice_look_first">The Mac did not confirm it. Look at %1$s before you answer again.</string>
     <string name="notice_still_waiting">%1$s is still waiting.</string>
     <string name="notice_still_waiting_for">%1$s is still waiting: %2$s</string>
     <string name="notice_offline">Mac offline while %1$s waits</string>

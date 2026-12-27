@@ -50,9 +50,9 @@ class FakeAgentLink(
         playing[pane]?.hand(text, pictures, files) ?: true
 
     override fun answers(pane: Long): AskAnswers = playing[pane] ?: object : AskAnswers {
-        override fun approve(ask: String, refused: (String) -> Unit) = Unit
-        override fun deny(ask: String, refused: (String) -> Unit) = Unit
-        override fun choose(ask: String, index: Int, refused: (String) -> Unit) = Unit
+        override fun approve(ask: String, refused: (String, Boolean) -> Unit) = Unit
+        override fun deny(ask: String, refused: (String, Boolean) -> Unit) = Unit
+        override fun choose(ask: String, index: Int, refused: (String, Boolean) -> Unit) = Unit
     }
 
     private companion object {

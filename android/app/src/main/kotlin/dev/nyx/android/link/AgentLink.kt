@@ -29,17 +29,23 @@ interface AgentLink {
  * moved on, or after somebody answered at the Mac, must do nothing: it was given to another question.
  */
 interface AskAnswers {
-    /** [refused] gets the reason, as a sentence for the user, when the Mac does not take the answer. */
-    fun approve(ask: String, refused: (why: String) -> Unit = {})
+    /**
+     * [refused] gets the reason, as a sentence for the user, when the Mac does not take the answer. It is unsure when no word
+     * came back: the answer may have arrived all the same.
+     */
+    fun approve(ask: String, refused: (why: String, unsure: Boolean) -> Unit = { _, _ -> })
 
-    fun deny(ask: String, refused: (why: String) -> Unit = {})
+    fun deny(ask: String, refused: (why: String, unsure: Boolean) -> Unit = { _, _ -> })
 
     /** Takes the option at [index], from 0, of a choice. */
-    fun choose(ask: String, index: Int, refused: (why: String) -> Unit = {})
+    fun choose(ask: String, index: Int, refused: (why: String, unsure: Boolean) -> Unit = { _, _ -> })
 }
 
-/** The [text] of a reply that got no "done" from the Mac. With [unsure], a sentence for the user, it may have arrived. */
-data class Unsent(val text: String, val unsure: String? = null)
+/**
+ * The [text] of a reply that got no "done" from the Mac. With [unsure], a sentence for the user, it may have arrived.
+ * [run] is what the Mac called its run then: after another one somebody else may be in the pane.
+ */
+data class Unsent(val text: String, val unsure: String? = null, val run: String? = null)
 
 /** The conversation of one agent. Every call returns at once; the flows tell what came of it. */
 interface AgentSession : AskAnswers {

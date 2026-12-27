@@ -25,9 +25,9 @@ internal class FakeSubSession(item: String, now: Long) : AgentSession {
     }
 
     override fun reply(text: String, done: () -> Unit) = Unit
-    override fun approve(ask: String, refused: (String) -> Unit) = Unit
-    override fun deny(ask: String, refused: (String) -> Unit) = Unit
-    override fun choose(ask: String, index: Int, refused: (String) -> Unit) = Unit
+    override fun approve(ask: String, refused: (String, Boolean) -> Unit) = Unit
+    override fun deny(ask: String, refused: (String, Boolean) -> Unit) = Unit
+    override fun choose(ask: String, index: Int, refused: (String, Boolean) -> Unit) = Unit
     override fun restart() = Unit
     override fun close() = Unit
 }

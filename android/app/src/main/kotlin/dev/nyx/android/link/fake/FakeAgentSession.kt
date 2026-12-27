@@ -158,11 +158,14 @@ class FakeAgentSession(
     /** What the Mac says to the next approval, in place of taking it. */
     var refuses: String? = null
 
-    override fun approve(ask: String, refused: (String) -> Unit) {
+    /** Whether it is not known if the refused answer arrived. */
+    var unsure = false
+
+    override fun approve(ask: String, refused: (String, Boolean) -> Unit) {
         val asked = _ask.value as? AgentAsk.Permission ?: return
         refuses?.let {
             refuses = null
-            return refused(it)
+            return refused(it, unsure)
         }
         if (!online || asked.id != ask) return
         goOn("Yes", "Running ${asked.command}") {
@@ -171,12 +174,12 @@ class FakeAgentSession(
         }
     }
 
-    override fun deny(ask: String, refused: (String) -> Unit) {
+    override fun deny(ask: String, refused: (String, Boolean) -> Unit) {
         if (!online || _ask.value?.id != ask) return
         goOn("No", "Thinking") { add(Message(id(), "All right, I won’t run it. The fix stays on this branch.")) }
     }
 
-    override fun choose(ask: String, index: Int, refused: (String) -> Unit) {
+    override fun choose(ask: String, index: Int, refused: (String, Boolean) -> Unit) {
         val asked = _ask.value as? AgentAsk.Choice ?: return
         if (!online || asked.id != ask) return
         val option = asked.options.getOrNull(index) ?: return

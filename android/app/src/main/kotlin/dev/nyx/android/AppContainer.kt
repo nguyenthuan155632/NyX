@@ -106,7 +106,12 @@ class AppContainer(app: Application) {
     val voice = Voice(Dictation(AndroidRecognisers(app), scope, SystemClock::elapsedRealtime)) {
         spokenLanguage(settings.settings.value.voiceLanguage)
     }
-    val notices = NoticeBoard(app, link, asks, settings) { pane, text -> outbox.agent(pane).draft.add(text) }
+    val notices = NoticeBoard(app, link, asks, settings) { pane, text, unsure ->
+        outbox.agent(pane).run {
+            draft.add(text)
+            if (unsure) doubt(app.getString(R.string.agent_answer_may_be_there))
+        }
+    }
     val service = LinkServiceControl(app, link, scope)
 
     /** A text that should be a pairing link, scanned, pasted, shared or opened, until the user has decided on it. */

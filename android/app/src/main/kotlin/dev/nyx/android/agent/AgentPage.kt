@@ -184,8 +184,8 @@ private fun Chat(
     LaunchedEffect(view.unsent) {
         val unsent = view.unsent ?: return@LaunchedEffect
         // What was written meanwhile stays, below it.
-        draft.text = below(unsent.text, draft.text)
-        unsent.unsure?.let { attaching?.outgoing?.doubt(it) }
+        val outgoing = attaching?.outgoing
+        if (outgoing != null) outgoing.giveBack(unsent) else draft.text = below(unsent.text, draft.text)
         actions.takeUnsent()
     }
     // What is typed while the agent asks is the answer.

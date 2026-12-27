@@ -515,7 +515,7 @@ class InsideTest {
         assertEquals("ask 1", session.ask.value?.id)
         mac.requestMs = 50
         val reasons = mutableListOf<String>()
-        session.approve("ask 1") { reasons += it }
+        session.approve("ask 1") { why, _ -> reasons += why }
         runCurrent()
         assertNull("the answer is on its way", session.ask.value)
         pass(1_000)
@@ -561,7 +561,7 @@ class InsideTest {
         assertEquals(Request.AgentApprove(7, "ask 1"), mac.requests.last())
         mac.replies = { no("it asks something else now") }
         val reasons = mutableListOf<String>()
-        agents.answers(7).approve("ask 1") { reasons += it }
+        agents.answers(7).approve("ask 1") { why, _ -> reasons += why }
         pass()
         assertEquals(listOf("Couldn’t send the answer: it asks something else now."), reasons)
         mac.replies = { ok("null") }

@@ -30,8 +30,8 @@ class NoticeBoard(
     private val link: NyxLink,
     private val asks: WaitingAsks,
     private val settings: SettingsStore,
-    /** Takes an answer that was typed on a notification, did not arrive, and has no question any more. */
-    private val keep: (pane: Long, text: String) -> Unit = { _, _ -> },
+    /** Takes an answer that was typed on a notification, did not arrive, and has no question any more. Unsure is that it did not. */
+    private val keep: (pane: Long, text: String, unsure: Boolean) -> Unit = { _, _, _ -> },
 ) {
     private val compat = NotificationManagerCompat.from(context)
     private val manager = checkNotNull(context.getSystemService<NotificationManager>())
@@ -85,8 +85,9 @@ class NoticeBoard(
     }
 
     private fun rescue(item: Posted) {
-        val typed = (item.phase as? Phase.Failed)?.answer?.gives as? Gives.Text ?: return
-        keep(item.notice.pane, typed.text)
+        val failed = item.phase as? Phase.Failed ?: return
+        val typed = failed.answer.gives as? Gives.Text ?: return
+        keep(item.notice.pane, typed.text, failed.unsure)
     }
 
     fun clearAll() {
@@ -150,8 +151,8 @@ class NoticeBoard(
             return link.retry()
         }
         put(Posted(notice, Phase.Sending(answer.label)), alert = false)
-        val refusal = MutableStateFlow<String?>(null)
-        send(notice, answer.gives) { refusal.value = it }.onFailure { why ->
+        val refusal = MutableStateFlow<Refusal?>(null)
+        send(notice, answer.gives) { why, unsure -> refusal.value = Refusal(why, unsure) }.onFailure { why ->
             if (posted[pane]?.phase is Phase.Sending) put(Posted(notice, Phase.Failed(answer, why.message, unsure = (why as? NotDone)?.unsure == true)), alert = true)
             return
         }
@@ -167,11 +168,13 @@ class NoticeBoard(
         }
         // Another change may have taken the place of the notice meanwhile, and that one counts.
         if (posted[pane]?.phase !is Phase.Sending) return
-        if (arrived == true) clear(pane) else put(Posted(notice, Phase.Failed(answer, refusal.value, unsure = refusal.value == null)), alert = true)
+        if (arrived == true) clear(pane) else put(Posted(notice, Phase.Failed(answer, refusal.value?.why, unsure = refusal.value?.unsure != false)), alert = true)
     }
 
+    private class Refusal(val why: String, val unsure: Boolean)
+
     /** Through the conversation, by the id of the ask. A question that is only known by its words gets a line of text. */
-    private suspend fun send(notice: Notice, gives: Gives, refused: (String) -> Unit): Result<Unit> {
+    private suspend fun send(notice: Notice, gives: Gives, refused: (String, Boolean) -> Unit): Result<Unit> {
         val ask = (notice.says as? Says.Asks)?.ask
         val answers = asks.answers(notice.pane)
         when (gives) {

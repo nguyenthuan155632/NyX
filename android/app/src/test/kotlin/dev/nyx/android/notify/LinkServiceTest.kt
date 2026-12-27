@@ -189,6 +189,18 @@ class LinkServiceTest {
     }
 
     @Test
+    fun `an answer that got no word from the Mac may have been sent, whatever the reason says`() {
+        start(Scene.AgentWaiting)
+        val talk = container.agents.open(CLAUDE) as FakeAgentSession
+        talk.refuses = "Couldn’t send the answer: the Mac took too long."
+        talk.unsure = true
+        press("Approve")
+        assertEquals("Your answer may have been sent", up()?.title)
+        assertEquals(listOf("Open"), up()?.notification?.actions?.map { it.title.toString() })
+        talk.close()
+    }
+
+    @Test
     fun `after the phone was started the link is kept once Android allows it`() {
         link.show(Scene.NothingWaiting)
         pass()
@@ -211,7 +223,8 @@ class LinkServiceTest {
         deliver(approve)
         link.show(Scene.Reconnecting)
         pass(100)
-        assertEquals("Your answer may not have arrived", up()?.title)
+        assertEquals("Your answer may have been sent", up()?.title)
+        assertEquals("not to be sent again unseen", listOf("Open"), up()?.notification?.actions?.map { it.title.toString() })
     }
 
     @Test
