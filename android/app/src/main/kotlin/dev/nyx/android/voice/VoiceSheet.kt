@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -37,7 +38,7 @@ fun VoiceSheet(
     val state by speech.state.collectAsStateWithLifecycle()
     val language = voice.language()
     // What the recogniser said for a text before this one is still there until it starts.
-    var begun by remember { mutableStateOf(false) }
+    var begun by rememberSaveable { mutableStateOf(false) }
     var stopped by remember { mutableStateOf(false) }
     var given by remember { mutableStateOf(false) }
     val result by rememberUpdatedState(onResult)
@@ -58,6 +59,8 @@ fun VoiceSheet(
             Microphone.Access.Denied -> Unit
         }
     }
+    // The page came back from a turn of the phone with what was heard, or from the end of the app without it.
+    LaunchedEffect(Unit) { if (begun && !speech.state.value.isOpen && speech.state.value.text.isBlank()) dismiss() }
     DisposableEffect(speech) { onDispose { speech.stop() } }
     // The microphone never stays open behind another app.
     LifecycleStartEffect(speech) {

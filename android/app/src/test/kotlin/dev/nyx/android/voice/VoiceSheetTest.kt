@@ -5,6 +5,7 @@ import android.app.Application
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -93,6 +94,38 @@ class VoiceSheetTest {
         assertEquals(emptyList<String>(), typed)
         tap("Type it")
         assertEquals(listOf("git status"), typed)
+    }
+
+    @Test
+    fun `a command that was heard is still there after the phone was turned`() {
+        // The voice outlives the activity, and the sheet is made anew.
+        val turned = StateRestorationTester(compose)
+        val voice = speech.voice()
+        turned.setContent {
+            NyxTheme { if (dismissed == 0) VoiceSheet({ typed += it }, { dismissed++ }, command = true, voice = voice) }
+        }
+        compose.waitForIdle()
+        says("git status")
+        turned.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        assertEquals(0, dismissed)
+        assertFalse(speech.state.value.isOpen)
+        tap("Type it")
+        assertEquals(listOf("git status"), typed)
+    }
+
+    @Test
+    fun `a sheet that is brought back without what was heard goes`() {
+        val turned = StateRestorationTester(compose)
+        val voice = speech.voice()
+        turned.setContent {
+            NyxTheme { if (dismissed == 0) VoiceSheet({ typed += it }, { dismissed++ }, command = true, voice = voice) }
+        }
+        compose.waitForIdle()
+        turned.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        assertEquals(1, dismissed)
+        assertEquals(emptyList<String>(), typed)
     }
 
     @Test

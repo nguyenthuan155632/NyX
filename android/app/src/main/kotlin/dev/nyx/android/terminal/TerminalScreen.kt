@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -211,6 +212,8 @@ private fun PaneTerminal(
     }
     var pinching by remember { mutableStateOf<Float?>(null) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
+    // What was said is still to be read over when the phone was turned.
+    var speaking by rememberSaveable { mutableStateOf(false) }
     val currentPlace by rememberUpdatedState(place)
 
     LaunchedEffect(Unit) { session.screen.collect { if (it != null) terminal.show(it) } }
@@ -254,7 +257,7 @@ private fun PaneTerminal(
             retry = link::retry,
             newTab = onNewTab,
             closePane = { closePane(force = false) },
-            key = { key, again -> keys.extra(key.action, again, onSpeak = { sheet = Sheet.Voice }) },
+            key = { key, again -> keys.extra(key.action, again, onSpeak = { speaking = true }) },
             surface = SurfaceActions(
                 pinch = { pinching = it },
                 pinched = {
@@ -294,19 +297,13 @@ private fun PaneTerminal(
             onClose = { closePane(force = true) },
             onDismiss = { sheet = null },
         )
-        Sheet.Voice -> VoiceSheet(
-            onResult = { keys.type(it) },
-            onDismiss = { sheet = null },
-            hint = R.string.voice_say,
-            command = true,
-        )
     }
+    if (speaking) VoiceSheet({ keys.type(it) }, { speaking = false }, hint = R.string.voice_say, command = true)
 }
 
 private sealed interface Sheet {
     data object Panes : Sheet
     data class Close(val command: String?) : Sheet
-    data object Voice : Sheet
 }
 
 /** Tells the Mac how many cells there is room for, once the view and the text size have settled. */
