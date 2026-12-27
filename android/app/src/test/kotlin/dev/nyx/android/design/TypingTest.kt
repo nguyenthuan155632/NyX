@@ -42,6 +42,25 @@ class TypingTest {
     }
 
     @Test
+    fun `a tap in the field while the keyboard still goes after a message is not undone by that`() {
+        typing.keyboard(up = true)
+        typing.putAway()
+        assertEquals(1, left)
+        // The person is in the field again before the keyboard is gone.
+        typing.keyboard(up = false)
+        assertEquals(1, left)
+        typing.keyboard(up = true)
+        typing.keyboard(up = false)
+        assertEquals("with Back", 2, left)
+
+        typing.keyboard(up = true)
+        typing.putAway()
+        typing.stayed()
+        typing.keyboard(up = false)
+        assertEquals("it came back before it was gone, and goes with Back later", 4, left)
+    }
+
+    @Test
     fun `the keyboard of another field is none of its business`() {
         typing.inField = false
         typing.keyboard(up = true)
