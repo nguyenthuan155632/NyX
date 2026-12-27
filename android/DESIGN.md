@@ -93,7 +93,7 @@ switch to the terminal are theirs. The rest reads as a chat:
 - What the person said is a bubble at the right in `said`, up to 85 % of the width. After 8 lines it folds.
 - What the agent says has no frame: a document in `AgentType.reading`, with headings, lists, quotes, tables and code. A
   table and code scroll sideways in their own box and never widen the page.
-- Steps between two messages are one line in words. Pictures stand below that line, never inside it. What the agent does
+- Steps between two messages are one line in words. Those that were denied, and those that are not done yet, are counted apart. Pictures stand below that line, never inside it. What the agent does
   now is the last line, with `WorkingDots`.
 - The reply field floats over the end of the conversation, which fades out below it. From the field down to the keyboard
   there is only the ground. Under the bar at the top the text fades out too. When the agent asks, the sheet with the

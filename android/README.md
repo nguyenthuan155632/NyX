@@ -32,6 +32,11 @@ its place.
 | Pictures for the Mac (`upload`) | **+** beside the reply takes up to 4 from the library, the camera or the clipboard; other apps, the keyboard and a drag bring them too. In a terminal the picture key pastes the path of one | nothing offers it |
 | Notifications | buttons for what an agent asks | the plain question, with a text field |
 
+While the app is in front it asks the Mac for a sign of life every ten seconds and says "Mac not
+answering" when none comes; the connection is given up only much later. A Mac that dropped the
+pairing is asked again only when somebody opens the app or presses a button: the page offers to
+pair again.
+
 When the connection is lost, all of them keep what they showed last and go on as soon as
 it is back. What was typed meanwhile is not sent later.
 

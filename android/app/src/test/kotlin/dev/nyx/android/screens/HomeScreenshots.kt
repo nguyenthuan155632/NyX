@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.agent.pictures.PictureStore
 import dev.nyx.android.home.HomeActions
+import dev.nyx.android.home.NotAnswering
 import dev.nyx.android.home.WorkspaceScreen
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AskAnswers
@@ -63,6 +64,12 @@ class HomeScreenshots(private val theme: String) {
 
     @Test
     fun anAgentIsWaiting() = home("home-an-agent-is-waiting", waiting)
+
+    @Test
+    fun theMacDoesNotAnswer() {
+        show { Home(waiting, online = true, notice = { NotAnswering() }) }
+        capture("home-not-answering-$theme")
+    }
 
     @Test
     fun anAgentIsKeptOnTheMac() = home("home-an-agent-is-kept", SampleWorkspace.kept(NOW))
@@ -228,8 +235,8 @@ class HomeScreenshots(private val theme: String) {
 }
 
 @Composable
-private fun Home(workspace: Workspace?, online: Boolean, mismatch: LinkState.VersionMismatch? = null, look: LookEntry? = null, connecting: Boolean = false) {
-    MainFrame(Destination.Workspace, workspace?.waitingPanes().orEmpty().size, {}) { bottom ->
+private fun Home(workspace: Workspace?, online: Boolean, mismatch: LinkState.VersionMismatch? = null, look: LookEntry? = null, connecting: Boolean = false, notice: (@Composable () -> Unit)? = null) {
+    MainFrame(Destination.Workspace, workspace?.waitingPanes().orEmpty().size, {}, notice = notice) { bottom ->
         WorkspaceScreen(
             macName = "MacBook Pro",
             online = online,
