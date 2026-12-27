@@ -14,6 +14,7 @@ import androidx.core.app.RemoteInput
 import dev.nyx.android.R
 import dev.nyx.android.design.DarkColors
 import dev.nyx.android.design.LightColors
+import dev.nyx.android.link.LinkState
 import dev.nyx.android.settings.NotificationChoices
 import dev.nyx.android.words.ResourceWords
 import dev.nyx.android.words.Words
@@ -32,9 +33,9 @@ sealed interface Phase {
 
 fun Notice.words(phase: Phase, choices: NotificationChoices, words: Words): NoticeText = when (phase) {
     Phase.Plain -> words(choices, words)
-    is Phase.Sending -> sendingWords(phase.label, question)
-    is Phase.Failed -> failedWords(name, question, phase.answer)
-    Phase.Offline -> offlineWords(name)
+    is Phase.Sending -> sendingWords(phase.label, question, words)
+    is Phase.Failed -> failedWords(name, question, phase.answer, words)
+    Phase.Offline -> offlineWords(name, words)
 }
 
 private val Notice.question: String? get() = (says as? Says.Asks)?.question
@@ -52,7 +53,7 @@ class NoticeBuilder(private val context: Context) {
         alert: Boolean = true,
         hidden: Boolean = false,
     ): Notification {
-        val public = compose(notice, notice.publicWords())
+        val public = compose(notice, notice.publicWords(words))
         val shown = if (hidden) public else compose(notice, notice.words(phase, choices, words)).setSubText(notice.place)
         if (!hidden && phase is Phase.Sending) shown.setProgress(0, 0, true)
         val lockScreen =
@@ -61,18 +62,18 @@ class NoticeBuilder(private val context: Context) {
             .setGroup(group(macName))
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setVisibility(lockScreen)
-            .setPublicVersion(compose(notice, notice.publicWords()).build())
+            .setPublicVersion(compose(notice, notice.publicWords(words)).build())
             .setOnlyAlertOnce(!alert)
             .setSilent(!notice.hasSound)
             .setAutoCancel(notice.says !is Says.Asks)
             .build()
     }
 
-    private fun compose(notice: Notice, words: NoticeText): NotificationCompat.Builder {
+    private fun compose(notice: Notice, says: NoticeText): NotificationCompat.Builder {
         val builder = base(notice.channel)
             .setColor(if (notice.says is Says.Asks) colors.accent.toArgb() else colors.muted.toArgb())
-            .setContentTitle(words.title)
-            .setContentText(words.text)
+            .setContentTitle(says.title)
+            .setContentText(says.text)
             .setContentIntent(NoticeLinks.open(context, notice.target))
             .setDeleteIntent(NoticeLinks.dismissed(context, notice.pane))
             .setAllowSystemGeneratedContextualActions(false)
@@ -83,9 +84,9 @@ class NoticeBuilder(private val context: Context) {
                     else -> NotificationCompat.CATEGORY_STATUS
                 },
             )
-        if (words.text != null) builder.setStyle(NotificationCompat.BigTextStyle().bigText(words.whole()))
+        if (says.text != null) builder.setStyle(NotificationCompat.BigTextStyle().bigText(says.whole()))
         if (notice.since != null) builder.setWhen(notice.since * 1000).setShowWhen(true)
-        for (action in words.actions) builder.addAction(button(notice, action))
+        for (action in says.actions) builder.addAction(button(notice, action))
         return builder
     }
 
@@ -98,13 +99,13 @@ class NoticeBuilder(private val context: Context) {
             NoticeAction.Reply -> NoticeLinks.reply(context, notice)
             NoticeAction.CheckNow -> NoticeLinks.checkNow(context)
         }
-        val button = NotificationCompat.Action.Builder(0, action.label, intent).setAllowGeneratedReplies(false)
+        val button = NotificationCompat.Action.Builder(0, action.label(words), intent).setAllowGeneratedReplies(false)
         // An answer makes something happen on the Mac, so a locked phone asks to be unlocked first.
         if (action is NoticeAction.Answer || action is NoticeAction.SendAgain || action is NoticeAction.Reply) {
             button.setAuthenticationRequired(true)
         }
         if (action is NoticeAction.Reply) {
-            button.addRemoteInput(RemoteInput.Builder(NoticeLinks.ReplyKey).setLabel("Type an answer").build())
+            button.addRemoteInput(RemoteInput.Builder(NoticeLinks.ReplyKey).setLabel(words.text(R.string.notice_type_answer)).build())
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
         }
         return button.build()
@@ -114,7 +115,7 @@ class NoticeBuilder(private val context: Context) {
     fun summary(macName: String, notices: Collection<Notice>): Notification =
         base(if (notices.any { it.says is Says.Asks }) Channels.Answer else Channels.Finished)
             .setColor(colors.accent.toArgb())
-            .setContentTitle("NyX")
+            .setContentTitle(words.text(R.string.app_name))
             .setSubText(macName)
             .setGroup(group(macName))
             .setGroupSummary(true)
@@ -122,15 +123,15 @@ class NoticeBuilder(private val context: Context) {
             .setOnlyAlertOnce(true)
             .setContentIntent(NoticeLinks.app(context))
             .setAutoCancel(false)
-            .setPublicVersion(base(Channels.Finished).setContentTitle("NyX").build())
+            .setPublicVersion(base(Channels.Finished).setContentTitle(words.text(R.string.app_name)).build())
             .build()
 
     /** The one that has to be there while the link is kept open. */
-    fun connection(macName: String?, word: String): Notification {
+    fun connection(link: LinkState): Notification {
         return base(Channels.Connection)
             .setColor(colors.muted.toArgb())
-            .setContentTitle(if (macName == null) word else "$word to $macName")
-            .setPublicVersion(base(Channels.Connection).setContentTitle(word).build())
+            .setContentTitle(link.connectionLine(link.pairedMac, words))
+            .setPublicVersion(base(Channels.Connection).setContentTitle(link.connectionLine(null, words)).build())
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)

@@ -395,4 +395,47 @@
         <item quantity="one">%1$d more line</item>
         <item quantity="other">%1$d more lines</item>
     </plurals>
+
+    <!-- Notifications -->
+    <string name="notice_finished">%1$s finished</string>
+    <string name="notice_error">%1$s stopped with an error</string>
+    <string name="notice_failed">%1$s failed</string>
+    <string name="notice_ended">%1$s ended</string>
+    <string name="notice_needs_answer">%1$s needs an answer</string>
+    <string name="notice_cut">The command is too long to be shown, so it can’t be approved from here.</string>
+    <string name="notice_grave">This can’t be undone, so it can’t be approved from here.</string>
+    <string name="notice_third_answer">A third answer is in the app.</string>
+    <string name="notice_more_answers">%1$s more answers are in the app.</string>
+    <string name="notice_public_question">Unlock to see the question</string>
+    <string name="notice_public_finished">An agent finished</string>
+    <string name="notice_public_error">An agent stopped with an error</string>
+    <string name="notice_public_ended">A command ended</string>
+    <string name="notice_open_to_answer">Open to answer</string>
+    <string name="notice_unlock">Unlock and open</string>
+    <string name="notice_see_changes">See changes</string>
+    <string name="notice_send_again">Send again</string>
+    <string name="notice_check_now">Check now</string>
+    <string name="notice_type_answer">Type an answer</string>
+    <string name="notice_sending">Sending “%1$s”</string>
+    <string name="notice_not_sent">Your answer didn’t arrive</string>
+    <string name="notice_still_waiting">%1$s is still waiting.</string>
+    <string name="notice_still_waiting_for">%1$s is still waiting: %2$s</string>
+    <string name="notice_offline">Mac offline while %1$s waits</string>
+    <string name="notice_offline_text">Open it when your Mac is back. Nothing was approved.</string>
+    <string name="notice_reconnecting">Reconnecting</string>
+    <string name="notice_reconnecting_to">Reconnecting to %1$s</string>
+    <string name="notice_not_connected_to">Not connected to %1$s</string>
+    <string name="notice_connected_to">Connected to %1$s</string>
+    <string name="notice_channel_answer">Agent needs an answer</string>
+    <string name="notice_channel_answer_text">An agent has a question and waits for you.</string>
+    <string name="notice_channel_finished">Agent finished</string>
+    <string name="notice_channel_finished_text">An agent finished or stopped with an error, or a long command ended.</string>
+    <string name="notice_channel_link">Connection</string>
+    <string name="notice_channel_link_text">Keeps the link to your Mac open.</string>
+    <string name="time_now">now</string>
+    <string name="time_ago">%1$s ago</string>
+    <string name="notice_allow">Hear when an agent needs you</string>
+    <string name="notice_allow_text">NyX sends two kinds: an agent needs an answer, or it finished.</string>
+    <!-- "NyX  api-server, 2 min ago" -->
+    <string name="notice_card_top">NyX\u0020\u0020%1$s, %2$s</string>
 </resources>

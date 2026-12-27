@@ -3,6 +3,7 @@ package dev.nyx.android.notify
 import android.content.Context
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationManagerCompat
+import dev.nyx.android.R
 
 object Channels {
     const val Answer = "answer"
@@ -15,20 +16,20 @@ object Channels {
             channel(
                 Answer,
                 NotificationManagerCompat.IMPORTANCE_HIGH,
-                "Agent needs an answer",
-                "An agent has a question and waits for you.",
+                context.getString(R.string.notice_channel_answer),
+                context.getString(R.string.notice_channel_answer_text),
             ),
             channel(
                 Finished,
                 NotificationManagerCompat.IMPORTANCE_DEFAULT,
-                "Agent finished",
-                "An agent finished or stopped with an error, or a long command ended.",
+                context.getString(R.string.notice_channel_finished),
+                context.getString(R.string.notice_channel_finished_text),
             ),
             channel(
                 Connection,
                 NotificationManagerCompat.IMPORTANCE_MIN,
-                "Connection",
-                "Keeps the link to your Mac open.",
+                context.getString(R.string.notice_channel_link),
+                context.getString(R.string.notice_channel_link_text),
                 badge = false,
             ),
         ),

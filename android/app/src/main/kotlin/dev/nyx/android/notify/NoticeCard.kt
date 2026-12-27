@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -73,7 +74,11 @@ fun NoticeCard(item: Posted, now: Long, modifier: Modifier = Modifier, onAction:
                 // Sending and failing have just happened. Only an absent Mac has a past.
                 val ago = item.notice.since?.let { elapsed(it, now, language) }?.takeIf { item.phase == Phase.Offline }
                 Text(
-                    "NyX  ${item.notice.place}, ${if (ago == null) "now" else "$ago ago"}",
+                    stringResource(
+                        R.string.notice_card_top,
+                        item.notice.place,
+                        if (ago == null) stringResource(R.string.time_now) else stringResource(R.string.time_ago, ago),
+                    ),
                     style = NyxType.destination.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal),
                     color = colors.muted,
                 )
@@ -96,7 +101,7 @@ fun NoticeCard(item: Posted, now: Long, modifier: Modifier = Modifier, onAction:
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 words.actions.forEachIndexed { index, action ->
                     NyxButton(
-                        action.label,
+                        action.label(language),
                         { onAction(action) },
                         Modifier.weight(1f),
                         if (index == 0) ButtonLook.Tinted else ButtonLook.Neutral,

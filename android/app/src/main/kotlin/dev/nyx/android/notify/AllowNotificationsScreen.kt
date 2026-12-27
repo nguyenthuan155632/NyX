@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import dev.nyx.android.R
 import dev.nyx.android.design.EmptyState
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
@@ -27,10 +29,10 @@ fun AllowNotificationsScreen(onAllow: () -> Unit, onNotNow: () -> Unit) = Box(
 ) {
     EmptyState(
         Glyphs.Bell,
-        "Hear when an agent needs you",
-        "NyX sends two kinds: an agent needs an answer, or it finished.",
+        stringResource(R.string.notice_allow),
+        stringResource(R.string.notice_allow_text),
     ) {
-        NyxButton("Allow notifications", onAllow, Modifier.fillMaxWidth())
-        QuietButton("Not now", onNotNow, Modifier.fillMaxWidth())
+        NyxButton(stringResource(R.string.allow_notifications), onAllow, Modifier.fillMaxWidth())
+        QuietButton(stringResource(R.string.not_now), onNotNow, Modifier.fillMaxWidth())
     }
 }

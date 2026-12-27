@@ -110,7 +110,7 @@ class LinkService : Service() {
 
     private fun goForeground() {
         val state = container.link.state.value
-        val notification = NoticeBuilder(this).connection(state.pairedMac, state.connectionWord)
+        val notification = NoticeBuilder(this).connection(state)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         } else {
@@ -130,13 +130,6 @@ class LinkService : Service() {
         const val SETTLE_MS = 100L
     }
 }
-
-private val LinkState.connectionWord: String
-    get() = when (this) {
-        is LinkState.Reconnecting -> "Reconnecting"
-        is LinkState.VersionMismatch, is LinkState.NotKnown -> "Not connected"
-        else -> "Connected"
-    }
 
 /** The name of the paired Mac, or null while there is none. */
 val LinkState.pairedMac: String?

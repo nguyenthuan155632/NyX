@@ -1,7 +1,10 @@
 package dev.nyx.android.notify
 
+import androidx.annotation.StringRes
+import dev.nyx.android.R
 import dev.nyx.android.agent.askTitle
 import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.LinkState
 import dev.nyx.android.settings.NotificationChoices
 import dev.nyx.android.words.Words
 import dev.nyx.android.words.countWord
@@ -20,21 +23,35 @@ sealed interface Gives {
 
 /** A button of a notice. */
 sealed interface NoticeAction {
-    val label: String
+    fun label(words: Words): String
 
     /** Opens the pane. */
-    data class Open(override val label: String = "Open") : NoticeAction
-    data object SeeChanges : NoticeAction { override val label = "See changes" }
+    data class Open(@StringRes val says: Int = R.string.open) : NoticeAction {
+        override fun label(words: Words) = words.text(says)
+    }
+
+    data object SeeChanges : NoticeAction {
+        override fun label(words: Words) = words.text(R.string.notice_see_changes)
+    }
 
     /** Answers the agent. */
-    data class Answer(override val label: String, val gives: Gives) : NoticeAction
+    data class Answer(val label: String, val gives: Gives) : NoticeAction {
+        override fun label(words: Words) = label
+    }
 
     /** Sends an [answer] that did not arrive once more. */
-    data class SendAgain(val answer: Answer) : NoticeAction { override val label = "Send again" }
+    data class SendAgain(val answer: Answer) : NoticeAction {
+        override fun label(words: Words) = words.text(R.string.notice_send_again)
+    }
 
     /** Lets the user type an answer. */
-    data object Reply : NoticeAction { override val label = "Reply" }
-    data object CheckNow : NoticeAction { override val label = "Check now" }
+    data object Reply : NoticeAction {
+        override fun label(words: Words) = words.text(R.string.agent_reply)
+    }
+
+    data object CheckNow : NoticeAction {
+        override fun label(words: Words) = words.text(R.string.notice_check_now)
+    }
 }
 
 /** What stands on a notice. */
@@ -51,13 +68,13 @@ data class NoticeText(
 fun Notice.words(choices: NotificationChoices, words: Words): NoticeText = when (says) {
     is Says.Asks -> asking(name, says, choices.answerFromNotification, words)
     is Says.Finished -> NoticeText(
-        "$name finished",
+        words.text(R.string.notice_finished, name),
         says.detail,
         listOf(NoticeAction.Open(), NoticeAction.SeeChanges),
     )
-    is Says.StoppedWithError -> NoticeText("$name stopped with an error", says.detail, listOf(NoticeAction.Open()))
+    is Says.StoppedWithError -> NoticeText(words.text(R.string.notice_error, name), says.detail, listOf(NoticeAction.Open()))
     is Says.CommandEnded -> NoticeText(
-        if (says.failed) "$name failed" else "$name ended",
+        if (says.failed) words.text(R.string.notice_failed, name) else words.text(R.string.notice_ended, name),
         says.detail,
         listOf(NoticeAction.Open()),
     )
@@ -65,22 +82,26 @@ fun Notice.words(choices: NotificationChoices, words: Words): NoticeText = when 
 
 private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words): NoticeText {
     val open = NoticeAction.Open()
-    val question = says.question ?: "It needs an answer from you"
+    val question = says.question ?: words.text(R.string.home_question_unknown)
     return when (val ask = says.ask) {
         is AgentAsk.Permission -> {
-            val title = if (ask.isGrave) askTitle(name, ask, words) else "$name needs an answer"
+            val title = if (ask.isGrave) askTitle(name, ask, words) else words.text(R.string.notice_needs_answer, name)
             when {
                 ask.isGrave -> NoticeText(
                     title,
                     ask.command?.take(MOST_COMMAND) ?: question,
-                    listOf(NoticeAction.Open("Open to answer")),
-                    remark = if (ask.isCut) CUT else "This can’t be undone, so it can’t be approved from here.",
+                    listOf(NoticeAction.Open(R.string.notice_open_to_answer)),
+                    remark = words.text(if (ask.isCut) R.string.notice_cut else R.string.notice_grave),
                 )
                 !answers -> NoticeText(title, question, listOf(open), ask.command)
                 else -> NoticeText(
                     title,
                     question,
-                    listOf(NoticeAction.Answer("Approve", Gives.Approval), NoticeAction.Answer("Deny", Gives.Denial), open),
+                    listOf(
+                        NoticeAction.Answer(words.text(R.string.home_approve), Gives.Approval),
+                        NoticeAction.Answer(words.text(R.string.home_deny), Gives.Denial),
+                        open,
+                    ),
                     ask.command,
                 )
             }
@@ -96,7 +117,7 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words
             )
         }
         null -> NoticeText(
-            "$name needs an answer",
+            words.text(R.string.notice_needs_answer, name),
             question,
             if (answers) listOf(NoticeAction.Reply, open) else listOf(open),
         )
@@ -105,36 +126,46 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words
 
 /** What a notification has room for, many times over. */
 private const val MOST_COMMAND = 1_000
-private const val CUT = "The command is too long to be shown, so it can’t be approved from here."
 
 private fun moreAnswers(more: Int, words: Words): String? = when {
     more <= 0 -> null
-    more == 1 -> "A third answer is in the app."
-    else -> "${countWord(more, words)} more answers are in the app."
+    more == 1 -> words.text(R.string.notice_third_answer)
+    else -> words.text(R.string.notice_more_answers, countWord(more, words))
 }
 
 /** What a locked phone shows instead: that something happened, not what. */
-fun Notice.publicWords(): NoticeText = when (says) {
+fun Notice.publicWords(words: Words): NoticeText = when (says) {
     is Says.Asks -> NoticeText(
-        "An agent needs an answer",
-        "Unlock to see the question",
-        listOf(NoticeAction.Open("Unlock and open")),
+        words.text(R.string.settings_needs_answer),
+        words.text(R.string.notice_public_question),
+        listOf(NoticeAction.Open(R.string.notice_unlock)),
     )
-    is Says.Finished -> NoticeText("An agent finished", null, emptyList())
-    is Says.StoppedWithError -> NoticeText("An agent stopped with an error", null, emptyList())
-    is Says.CommandEnded -> NoticeText("A command ended", null, emptyList())
+    is Says.Finished -> NoticeText(words.text(R.string.notice_public_finished), null, emptyList())
+    is Says.StoppedWithError -> NoticeText(words.text(R.string.notice_public_error), null, emptyList())
+    is Says.CommandEnded -> NoticeText(words.text(R.string.notice_public_ended), null, emptyList())
 }
 
-fun sendingWords(label: String, question: String?) = NoticeText("Sending “$label”", question, emptyList())
+fun sendingWords(label: String, question: String?, words: Words) =
+    NoticeText(words.text(R.string.notice_sending, label), question, emptyList())
 
-fun failedWords(name: String, question: String?, again: NoticeAction.Answer) = NoticeText(
-    "Your answer didn’t arrive",
-    if (question == null) "$name is still waiting." else "$name is still waiting: $question",
+fun failedWords(name: String, question: String?, again: NoticeAction.Answer, words: Words) = NoticeText(
+    words.text(R.string.notice_not_sent),
+    if (question == null) words.text(R.string.notice_still_waiting, name) else words.text(R.string.notice_still_waiting_for, name, question),
     listOf(NoticeAction.SendAgain(again), NoticeAction.Open()),
 )
 
-fun offlineWords(name: String) = NoticeText(
-    "Mac offline while $name waits",
-    "Open it when your Mac is back. Nothing was approved.",
+fun offlineWords(name: String, words: Words) = NoticeText(
+    words.text(R.string.notice_offline, name),
+    words.text(R.string.notice_offline_text),
     listOf(NoticeAction.CheckNow, NoticeAction.Open()),
 )
+
+/** What the notice of the open link says. Without the name of the [mac] it is what a locked phone may tell. */
+fun LinkState.connectionLine(mac: String?, words: Words): String {
+    val (alone, named) = when (this) {
+        is LinkState.Reconnecting -> R.string.notice_reconnecting to R.string.notice_reconnecting_to
+        is LinkState.VersionMismatch, is LinkState.NotKnown -> R.string.agent_not_connected to R.string.notice_not_connected_to
+        else -> R.string.settings_mac_connected to R.string.notice_connected_to
+    }
+    return if (mac == null) words.text(alone) else words.text(named, mac)
+}

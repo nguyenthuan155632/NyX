@@ -6,6 +6,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.settings.NotificationChoices
 import org.junit.Assert.assertEquals
@@ -168,15 +169,15 @@ class NoticeBuilderTest {
         val summary = builder.summary("MacBook Pro", listOf(notice(Says.Finished(null))))
         assertEquals(build(Says.Asks("A?")).group, summary.group)
         assertTrue(NotificationCompat.isGroupSummary(summary))
-        assertFalse(builder.connection("MacBook Pro", "Connected").group == summary.group)
+        assertFalse(builder.connection(LinkState.Connected("MacBook Pro")).group == summary.group)
     }
 
     @Test
     fun `the connection`() {
-        val up = builder.connection("MacBook Pro", "Connected")
+        val up = builder.connection(LinkState.Connected("MacBook Pro"))
         assertEquals("Connected to MacBook Pro", up.title)
         assertEquals("Connected", up.publicVersion.title)
-        assertEquals("Reconnecting to MacBook Pro", builder.connection("MacBook Pro", "Reconnecting").title)
+        assertEquals("Reconnecting to MacBook Pro", builder.connection(LinkState.Reconnecting("MacBook Pro")).title)
         assertTrue(up.flags and Notification.FLAG_ONGOING_EVENT != 0)
         assertNull(up.actions)
         assertNotNull(up.contentIntent)
