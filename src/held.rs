@@ -14,6 +14,7 @@ pub enum Taker {
     History,
     /// The list of browser workers.
     Workers,
+    Phone,
     /// The glass controls, which take only Esc.
     Glass,
     /// The instruction of Pilot.
@@ -137,6 +138,7 @@ mod tests {
             Taker::Finder,
             Taker::History,
             Taker::Workers,
+            Taker::Phone,
             Taker::Glass,
             Taker::Pilot,
             Taker::Git,

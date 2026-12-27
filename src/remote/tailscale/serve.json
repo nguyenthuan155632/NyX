@@ -1,0 +1,29 @@
+{
+  "TCP": {
+    "443": {
+      "HTTPS": true
+    },
+    "7443": {
+      "HTTPS": true
+    },
+    "47600": {
+      "TCPForward": "127.0.0.1:47600"
+    }
+  },
+  "Web": {
+    "studio.tail1234.ts.net:443": {
+      "Handlers": {
+        "/events": {
+          "Proxy": "http://127.0.0.1:8069/events"
+        }
+      }
+    },
+    "studio.tail1234.ts.net:7443": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://127.0.0.1:17581"
+        }
+      }
+    }
+  }
+}

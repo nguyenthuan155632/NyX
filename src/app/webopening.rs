@@ -376,6 +376,7 @@ impl App {
 
     /// What pane `id` shows around its page changed.
     pub(super) fn web_redraw(&mut self, id: u64) {
+        self.remote_changed();
         let Some(pane) = self.panes.get_mut(&id) else {
             return;
         };

@@ -87,6 +87,7 @@ fn the_chip_of_the_workers_outlasts_the_other_chips() {
         Hit::GitButton,
         Hit::WebButton,
         Hit::PilotToggle,
+        Hit::PhoneButton,
     ];
     let mut seen = std::collections::BTreeSet::new();
     for w in 200..1600 {
@@ -102,7 +103,7 @@ fn the_chip_of_the_workers_outlasts_the_other_chips() {
         }
         seen.insert(shown);
     }
-    assert!((4..=10).all(|n| seen.contains(&n)), "each at its own width: {seen:?}");
+    assert!((4..=11).all(|n| seen.contains(&n)), "each at its own width: {seen:?}");
 }
 
 #[test]

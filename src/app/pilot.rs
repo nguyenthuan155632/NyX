@@ -95,7 +95,7 @@ impl App {
         self.drop_menus(wid);
         self.close_finder(wid);
         self.close_history(wid);
-        self.close_workers(wid);
+        self.close_lists(wid);
         // Composing goes to the pane or the instruction, not across.
         let focus = self.focused_pane(wid);
         self.end_composition(wid, focus);
@@ -444,7 +444,7 @@ impl App {
     pub(super) fn pilot_place(&self, win: &Win) -> Option<Place> {
         win.pilot.as_ref().filter(|p| p.picks())?;
         let (x, y) = win.pos();
-        let covered = win.menu_open() || win.finder.is_some() || win.history.is_some() || win.workers.open || win.glass_open;
+        let covered = win.menu_open() || win.finder.is_some() || win.history.is_some() || win.list_open() || win.glass_open;
         if !win.cursor_in || covered || win.drag.is_some() || win.captured.pane.is_some() {
             return None;
         }

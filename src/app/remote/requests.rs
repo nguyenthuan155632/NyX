@@ -1,0 +1,143 @@
+//! What a phone asks for: a tab, and an answer for the program in a pane. The
+//! answer is typed as a draft of Pilot is (see `app::pilot::delivery`), with a
+//! Return after it once the agent has read it.
+
+use super::*;
+use crate::app::pilot::delivery::deliver;
+use crate::pilot::destination::{Agent, Held, Refused, recheck};
+use crate::pilot::payload::Payload;
+use crate::pilot::Way;
+use crate::remote::host::{Reply, TYPING, too_late};
+
+/// How long after an agent read a text Return is pressed: one that comes with
+/// the text may be taken for a part of it.
+const THEN: Duration = Duration::from_millis(150);
+
+/// An answer on its way to an agent.
+pub(super) struct Typing {
+    to: Agent,
+    way: Way,
+    /// When Return is pressed, once the text was read.
+    press: Option<Instant>,
+    asked: Instant,
+    reply: Reply,
+}
+
+const LATE: &str = "the answer is in the prompt of the agent, but was not sent: that took too long";
+
+impl App {
+    pub(super) fn tab_for_phone(&mut self, window: u64, asked: Instant) -> Result<(), String> {
+        if too_late(asked, instance::ANSWER_WAIT, Instant::now()) {
+            return Err(instance::BUSY.into());
+        }
+        let is = |win: &&Win| listed_number(&win.window).is_some_and(|number| number as u64 == window);
+        let wid = self.windows.values().find(is).map(|win| win.window.id()).ok_or("this window is closed")?;
+        let cwd = self.focused_pane(wid).and_then(|pane| self.pane_cwd(pane));
+        self.add_tab(wid, cwd).map_err(|error| format!("no tab could be opened: {error}"))
+    }
+
+    /// Types `text` in pane `id` and presses Return. Whoever waits for `reply`
+    /// hears when that is done, or why it is not.
+    pub(super) fn answer_from_phone(&mut self, id: u64, text: &str, asked: Instant, reply: Reply) {
+        if too_late(asked, TYPING, Instant::now()) {
+            let _ = reply.try_send(Err(instance::BUSY.into()));
+            return;
+        }
+        let text = Payload::plain(text);
+        let agent = match self.agent_to_answer(id) {
+            Ok(agent) => agent,
+            Err(why) => return drop(reply.try_send(Err(why))),
+        };
+        // What was said to it before does not go after this, or send it.
+        self.end_words_to(id);
+        let Some(to) = agent else {
+            return drop(reply.try_send(self.type_line(id, &text)));
+        };
+        if text.is_empty() {
+            return drop(reply.try_send(self.press_return(to)));
+        }
+        let proxy = self.proxy.clone();
+        let told = move || drop(proxy.send_event(UserEvent::Remote(Event::Went)));
+        match deliver(self.panes.get(&id), to, &text, told) {
+            Ok(way) => {
+                self.remote.typing.push(Typing { to, way, press: None, asked, reply });
+                self.typed();
+                if let Some(pane) = self.panes.get(&id) {
+                    self.redraw(pane.window);
+                }
+            }
+            Err(why) => drop(reply.try_send(Err(refused(to, why)))),
+        }
+    }
+
+    /// The agent that has the terminal of pane `id`; `None` when that is a shell
+    /// or another program, and an error when nothing is to be typed there.
+    fn agent_to_answer(&self, id: u64) -> Result<Option<Agent>, String> {
+        let pane = self.panes.get(&id).ok_or("this pane is closed")?;
+        if pane.web.is_some() {
+            return Err("this pane shows a web page, which takes no answer".into());
+        }
+        if pane.ended {
+            return Err("the program in this pane has ended".into());
+        }
+        if pane.preview.is_some() {
+            return Err("this pane shows a preview, which takes no answer".into());
+        }
+        if pane.editing || pane.editor.is_some() {
+            return Err("this pane has an editor open, which takes no answer".into());
+        }
+        Ok(Held::of(&pane.pty).and_then(Held::job).map(|job| Agent { pane: id, job }))
+    }
+
+    /// Types `text` and Return for a shell, or for what it runs, in one piece.
+    fn type_line(&mut self, id: u64, text: &Payload) -> Result<(), String> {
+        let pane = self.panes.get(&id).ok_or("this pane is closed")?;
+        let mut bytes = Vec::new();
+        if !text.is_empty() {
+            bytes = input::paste(text.text(), pane.term.lock().term.mode());
+        }
+        bytes.push(b'\r');
+        pane.pty.write(bytes).map_err(|_| "the program in this pane does not read what is typed")?;
+        pane.term.lock().term.scroll_display(nyx_vt::Scroll::Bottom);
+        self.redraw(pane.window);
+        Ok(())
+    }
+
+    /// Presses Return for the agent `to`, if it is still the one that reads it.
+    fn press_return(&self, to: Agent) -> Result<(), String> {
+        let pane = self.panes.get(&to.pane).filter(|pane| !pane.ended).ok_or_else(|| refused(to, Refused::Closed))?;
+        recheck(&pane.pty, to.job).map_err(|why| refused(to, why))?;
+        pane.pty.write(&b"\r"[..]).map_err(|_| refused(to, Refused::Busy))
+    }
+
+    /// It is known of an answer whether the agent read it.
+    pub(super) fn typed(&mut self) {
+        let now = Instant::now();
+        self.remote.typing.retain_mut(|typing| match typing.way.came() {
+            Some(Ok(())) => {
+                typing.press.get_or_insert(now + THEN);
+                true
+            }
+            Some(Err(why)) => {
+                let _ = typing.reply.try_send(Err(refused(typing.to, why)));
+                false
+            }
+            None => true,
+        });
+    }
+
+    /// Presses Return where it is time to. When it is next.
+    pub(super) fn typing_due(&mut self, now: Instant) -> Option<Instant> {
+        let due = |typing: &mut Typing| typing.press.is_some_and(|at| at <= now);
+        for typing in self.remote.typing.extract_if(.., due).collect::<Vec<_>>() {
+            // The phone was told that it did not work, and may say it again.
+            let late = too_late(typing.asked, TYPING, now);
+            let _ = typing.reply.try_send(if late { Err(LATE.into()) } else { self.press_return(typing.to) });
+        }
+        self.remote.typing.iter().filter_map(|typing| typing.press).min()
+    }
+}
+
+fn refused(to: Agent, why: Refused) -> String {
+    format!("{} {}", to.job.kind.name(), why.says())
+}

@@ -8,7 +8,7 @@ impl App {
         self.drop_menus(wid);
         self.close_finder(wid);
         self.close_history(wid);
-        self.close_workers(wid);
+        self.close_lists(wid);
         self.end_composition(wid, focus);
         let Some(win) = self.windows.get(&wid) else {
             return;

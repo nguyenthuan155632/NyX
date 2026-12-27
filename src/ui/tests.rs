@@ -3,6 +3,7 @@ use super::*;
 use crate::scene::FakeMeasure as Fake;
 
 mod palette;
+mod phone;
 mod statusbar;
 mod titlebar;
 mod workers;
@@ -81,6 +82,7 @@ fn state<'a>(w: f32, h: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) -> UiS
         glass: None,
         find: None,
         workers: None,
+        phone: None,
         watermark: true,
         sidebar: None,
         git: None,

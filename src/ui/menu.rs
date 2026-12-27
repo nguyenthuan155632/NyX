@@ -500,6 +500,7 @@ mod tests {
             glass: None,
             find: None,
             workers: None,
+            phone: None,
             watermark: true,
             sidebar: None,
             git: None,

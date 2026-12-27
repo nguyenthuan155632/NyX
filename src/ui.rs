@@ -11,6 +11,7 @@ pub mod git;
 mod menu;
 mod overlays;
 mod palette;
+mod phone;
 pub mod pilotbar;
 mod sidebar;
 mod statusbar;
@@ -250,6 +251,8 @@ pub struct UiState<'a> {
     /// The browser workers of the window's runs, while it has any or their list
     /// is open.
     pub workers: Option<&'a WorkersView<'a>>,
+    /// The panel that pairs a phone, while it is open.
+    pub phone: Option<&'a (crate::remote::panel::Panel, crate::remote::panel::Shown)>,
     /// Show the NyX mark behind the panes.
     pub watermark: bool,
     /// The file tree on the left, when shown; the panes are beside it.
@@ -287,10 +290,10 @@ pub struct UiState<'a> {
 
 impl UiState<'_> {
     /// Whether a list or the glass controls lie over the panes: the finder, the
-    /// history or the browser workers.
+    /// history, the browser workers or the phones.
     pub(crate) fn palette(&self) -> bool {
         let workers = self.workers.is_some_and(|w| w.list.is_some());
-        self.finder.is_some() || self.history.is_some() || workers || self.glass.is_some()
+        self.finder.is_some() || self.history.is_some() || workers || self.phone.is_some() || self.glass.is_some()
     }
 }
 
@@ -342,6 +345,12 @@ pub enum Hit {
     SwarmDo(crate::swarmlist::Deed),
     /// Anywhere else on that list.
     Swarm,
+    /// The "Phone ⇧⌘I" chip: opens the panel that pairs a phone.
+    PhoneButton,
+    /// A button of it, for what it does.
+    PhoneDo(crate::remote::panel::Deed),
+    /// Anywhere else on that panel.
+    Phone,
     FillSlider,
     BlurSlider,
     /// Anywhere on the glass popover that is not a slider.
@@ -684,10 +693,11 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     };
     let under_workers = ui.over.len();
     let workers = state.workers.and_then(|w| w.list.as_ref()).map(|list| workers::list(&mut ui, state, list));
+    let phone = state.phone.map(|(panel, shown)| phone::panel(&mut ui, state, *panel, shown));
     if let Some(m) = &menu {
         menu::draw(&mut ui, state, m);
     }
-    if let Some((panel, _)) = workers {
+    if let Some(panel) = workers.map(|(panel, _)| panel).or(phone) {
         // The panel's labels are among them.
         drop_covered_labels(&mut ui, 0, under_workers, &[panel]);
     } else if git_to > git_from {

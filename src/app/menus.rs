@@ -54,7 +54,7 @@ impl App {
     pub(super) fn open_popup(&mut self, wid: WindowId, hit: Hit) {
         self.close_finder(wid);
         self.close_history(wid);
-        self.close_workers(wid);
+        self.close_lists(wid);
         self.drop_menus(wid);
         let focus = self.focused_pane(wid);
         self.end_composition(wid, focus);
@@ -209,12 +209,12 @@ impl App {
         }
         // A palette or popover over the panes closes first, as for any
         // click outside it.
-        if win.finder.is_some() || win.history.is_some() || win.workers.open || win.glass_open {
+        if win.finder.is_some() || win.history.is_some() || win.list_open() || win.glass_open {
             win.glass_open = false;
             win.window.request_redraw();
             self.close_finder(wid);
             self.close_history(wid);
-            self.close_workers(wid);
+            self.close_lists(wid);
             return true;
         }
         self.open_menu(wid, hit, (x, y));

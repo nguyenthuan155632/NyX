@@ -222,6 +222,7 @@ fn paint(
             glass: None,
             find: None,
             workers: None,
+            phone: None,
             watermark: false,
             sidebar: None,
             git,

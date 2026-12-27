@@ -34,6 +34,8 @@ pub enum Action {
     ToggleHistory,
     /// Open or close the list of browser workers.
     ToggleSwarm,
+    /// Open or close the panel that pairs a phone.
+    TogglePhone,
     Quit,
     /// Select the focused pane's scrollback and screen.
     SelectAll,
@@ -180,6 +182,7 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         ("l", false) => Action::WebPage,
         ("l", true) => Action::ToggleWebPanes,
         ("s", true) => Action::ToggleSwarm,
+        ("i", true) => Action::TogglePhone,
         ("e", true) => Action::FocusSidebar,
         ("=" | "+", _) => Action::FontBigger,
         ("-" | "_", _) => Action::FontSmaller,

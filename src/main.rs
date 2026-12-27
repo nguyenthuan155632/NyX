@@ -27,6 +27,7 @@ mod pagescript;
 mod panes;
 mod paths;
 mod pilot;
+mod remote;
 mod popup;
 mod preview;
 mod previewing;
@@ -151,6 +152,8 @@ enum UserEvent {
     Review(Box<nyx_review::wire::Message>, mpsc::SyncSender<instance::Answer>, Instant),
     /// `nyx pilot` was run in one of this app's panes: the same.
     Pilot(instance::pilot::Ask, mpsc::SyncSender<instance::Answer>, Instant),
+    /// Something for the phones that are paired, or from one.
+    Remote(remote::Event),
     /// What was picked for question `.1` of the draft in this window.
     PilotAnswer(WindowId, u64, app::Came),
     /// The agents that look `.1` for the draft in this window found.
@@ -245,6 +248,8 @@ struct Pane {
     preview: Option<Shown>,
     /// The pane shows a web page; its program only waits (`nyx web-pane`).
     web: Option<Web>,
+    /// What the phones are told of it.
+    kept: remote::Kept,
 }
 
 /// A web pane's page, and what the app keeps beside it. Its view is in
@@ -389,6 +394,8 @@ struct ChromeKey {
     glass: Option<(f32, f32)>,
     /// The workers of the window's runs, while it has any.
     workers: Option<SwarmKey>,
+    /// The panel that pairs a phone, while it is open.
+    phone: Option<(remote::panel::Panel, remote::panel::Shown)>,
     watermark: bool,
     /// Search field: the searched pane's area, the displayed query, the count.
     find: Option<(Rect, String, String)>,
@@ -481,6 +488,8 @@ struct Win {
     glass_open: bool,
     /// The list of browser workers (⇧⌘S).
     workers: swarmlist::List,
+    /// The panel that pairs a phone (⇧⌘I).
+    phone: remote::panel::Panel,
     /// The tab and the pane the person looked at before a page of a run.
     came_from: Option<(u64, u64)>,
     /// The open search field (⌘F) and its matches. Keys go to it while it
@@ -639,6 +648,8 @@ struct App {
     talk_pressed: bool,
     /// What Pilot asked of pages and has no answer to yet.
     page_asks: Vec<app::PageAsk>,
+    /// The server of the phones, and what the panel shows of it.
+    remote: app::Remote,
 }
 
 /// A preview's web view.
@@ -743,6 +754,7 @@ fn main() {
         Ok(cli::Cli::Web { words, timeout, session }) => std::process::exit(cli::web(words, timeout, session, |name| std::env::var_os(name))),
         Ok(cli::Cli::Review(command)) => std::process::exit(review::run(command, |name| std::env::var_os(name))),
         Ok(cli::Cli::Pilot(order)) => std::process::exit(cli::pilot::run(&order, |name| std::env::var_os(name))),
+        Ok(cli::Cli::Remote(command)) => std::process::exit(cli::remote::run(&command)),
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
             Ok(env) => setup::run(&args, &env, &mut std::io::stdout()),
             Err(err) => {
@@ -879,6 +891,7 @@ fn main() {
         fn_hold: Default::default(),
         talk_pressed: false,
         page_asks: Vec::new(),
+        remote: Default::default(),
     };
     // Neither loads WebKit: the first page does.
     let proxy = event_loop.create_proxy();
@@ -895,7 +908,7 @@ fn main() {
         let server = listener.and_then(|listener| {
             listener
                 .serve(move |request| {
-                    // `tabs`, `tab`, `web`, `review` and `pilot` are answered by
+                    // `tabs`, `tab`, `web`, `review`, `pilot`, `remote` are answered by
                     // the event loop, on a channel that goes with the request;
                     // the others are only handed over.
                     let (event, answer) = match request {
@@ -930,6 +943,11 @@ fn main() {
                             let (reply, answer) = mpsc::sync_channel(1);
                             let asked = ask.sent_to(pid)?;
                             (UserEvent::Pilot(ask, reply, asked), Some(answer))
+                        }
+                        instance::Request::Remote(ask) => {
+                            let (reply, answer) = mpsc::sync_channel(1);
+                            let asked = ask.timing.asked(Instant::now(), instance::uptime());
+                            (UserEvent::Remote(remote::Event::Command(ask.order, reply, asked)), Some(answer))
                         }
                     };
                     proxy

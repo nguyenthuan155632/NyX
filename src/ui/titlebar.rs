@@ -19,9 +19,9 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
 
     // Right cluster from the right edge: menu, glass, split, watermark, the
     // browser workers' chip while there are any, then the Files, History, Git,
-    // Web and Pilot chips. Their words show only while all of them fit beside the
-    // tabs, and go first, down to a letter each. Then the last four chips go, the
-    // Pilot chip first, as soon as the tabs would show less beside them. In a
+    // Web, Pilot and Phone chips. Their words show only while all of them fit beside
+    // the tabs, and go first, down to a letter each. Then the last five chips go, the
+    // Phone chip first, as soon as the tabs would show less beside them. In a
     // narrow window the ones that would reach the tabs' start are left out, from
     // the Files chip on; so are more of them while the tabs left would not even
     // show the active tab and "+N".
@@ -36,6 +36,7 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
         (Action::ToggleGit, Hit::GitButton, Some(st.git.is_some())),
         (Action::ToggleWebPanes, Hit::WebButton, st.web),
         (Action::TogglePilot, Hit::PilotToggle, Some(st.pilot.is_some())),
+        (Action::TogglePhone, Hit::PhoneButton, Some(st.phone.is_some())),
     ];
     let mut chips = |form: Form| {
         let mut next = Rect::new(mark.x, cy - 13.0 * s, 0.0, 26.0 * s);
@@ -49,9 +50,9 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
         (workers, chips)
     };
     let (worded, lettered, plain) = (chips(Form::Word), chips(Form::Letter), chips(Form::Keys));
-    // Those before the five chips.
+    // Those before the six chips.
     let first = 4 + usize::from(st.workers.is_some());
-    let row = |(workers, chips): &(Option<workers::Chip>, [Chip; 5])| -> Vec<Rect> {
+    let row = |(workers, chips): &(Option<workers::Chip>, [Chip; 6])| -> Vec<Rect> {
         [menu, glass, split, mark].into_iter().chain(workers.iter().map(|c| c.rect)).chain(chips.iter().map(|c| c.rect)).collect()
     };
     let fits = |r: &Rect| r.x >= TABS_X * s;
@@ -72,7 +73,7 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     };
     let mut shown = buttons.iter().take_while(|r| fits(r)).count();
     let mut plan = tabs.plan(ui, room(&buttons[..shown]));
-    // The last four chips never take room from the tabs: they show only in
+    // The last five chips never take room from the tabs: they show only in
     // room the tabs leave, when they look the same without them.
     while shown > first + 1 && !plan.same(&base) {
         shown -= 1;
@@ -84,7 +85,7 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     }
     // The Review chip comes and goes with the reviews, so nothing moves for
     // it: it is left of the others, in room the tabs leave. Without that one
-    // of the last four goes for it, as it tells of something new. While findings
+    // of the last five goes for it, as it tells of something new. While findings
     // are open that is more than any shortcut says, and the Files chip goes for it
     // too.
     let mut review = None;
@@ -161,6 +162,8 @@ impl Chip {
         let word = chip_word(action);
         let word = match form {
             Form::Word => word,
+            // Pilot has the P.
+            Form::Letter if action == Action::TogglePhone => &word[..2],
             Form::Letter => &word[..1],
             Form::Keys => "",
         };

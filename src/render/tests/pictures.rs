@@ -38,6 +38,7 @@ fn picture_with(gpu: &mut Gpu, name: &str, panel: &Panel, (w, h): (f32, f32), ho
         glass: None,
         find: None,
         workers: None,
+        phone: None,
         watermark: false,
         sidebar: None,
         git: panel.open.then_some(&v),

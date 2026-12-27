@@ -11,7 +11,7 @@ impl App {
         }
         // One field over the panes at a time.
         self.close_history(wid);
-        self.close_workers(wid);
+        self.close_lists(wid);
         self.drop_menus(wid);
         // Composing goes to the pane or the finder, not across.
         let focus = self.focused_pane(wid);
@@ -165,7 +165,7 @@ impl App {
         if self.windows.get(&wid).is_some_and(|w| w.finder.is_some()) {
             self.close_finder(wid);
         }
-        self.close_workers(wid);
+        self.close_lists(wid);
         self.drop_menus(wid);
         // Composing goes to the pane or the palette, not across.
         let focus = self.focused_pane(wid);
@@ -435,7 +435,7 @@ pub(crate) fn file_badge(name: &str) -> String {
 }
 
 /// `path` with the home directory written `~`.
-fn tilde(path: &Path) -> String {
+pub(super) fn tilde(path: &Path) -> String {
     match dirs::home_dir().and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf)) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~/{}", rest.display()),

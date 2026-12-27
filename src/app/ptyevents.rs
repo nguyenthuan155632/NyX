@@ -57,6 +57,7 @@ impl App {
                         let wid = pane.window;
                         self.redraw(wid);
                         self.terminal_ended(id);
+                        self.remote_changed();
                     }
                     _ => self.close_pane(event_loop, id),
                 }
@@ -141,6 +142,7 @@ impl App {
                 nyx_vt::Event::CommandStarted { abs_row } => {
                     if let Some(pane) = self.panes.get_mut(&id) {
                         pane.commands.started(Instant::now());
+                        pane.kept = Default::default();
                         forget_editor(pane);
                         let finished = last_finish.is_some_and(|f| f > i);
                         let cwd = pane.pty.shell_cwd();
@@ -155,10 +157,12 @@ impl App {
                             pane.blocks.saw_remote();
                         }
                     }
+                    self.remote_command(id, true);
                 }
                 nyx_vt::Event::CommandFinished { exit } => {
                     if let Some(pane) = self.panes.get_mut(&id) {
                         pane.commands.finished(exit, Instant::now());
+                        pane.kept = Default::default();
                         forget_editor(pane);
                         let remote = pane.pty.live_shell_pid().is_some_and(git::foreground_remote);
                         pane.blocks.ended(remote);
@@ -167,6 +171,7 @@ impl App {
                             self.tab_title_changed(id);
                         }
                     }
+                    self.remote_command(id, false);
                     read_cwd = true;
                     // Back at the prompt: what the command did shows in the
                     // Git panel.
@@ -289,6 +294,7 @@ impl App {
     /// Something a tab title is made of changed in pane `id`: when the pane
     /// names its tab, redraw the tab strip and update the window title.
     fn tab_title_changed(&mut self, id: u64) {
+        self.remote_changed();
         let Some(wid) = self.panes.get(&id).map(|p| p.window) else {
             return;
         };
@@ -363,6 +369,8 @@ impl App {
         let cwd = info.cwd.clone();
         let files_changed = pane.git.files != info.files;
         pane.git = info;
+        self.remote_changed();
+        let Some(pane) = self.panes.get(&id) else { return };
         let wid = pane.window;
         if moved {
             self.mark_session();

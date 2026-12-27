@@ -109,6 +109,7 @@ impl App {
             }
             if let Some(id) = now {
                 self.request_git(id, git::Ask::Now);
+                self.looked_at(wid, id);
             }
         }
         self.update_ime_area(wid);
@@ -383,6 +384,7 @@ impl App {
             history: win.history.as_ref().map(|h| (h.rev, h.selected, h.scroll)),
             glass: win.glass_open.then_some((self.glass.fill, self.glass.blur)),
             workers: self.swarm_key(win),
+            phone: self.phone_key(win),
             watermark: self.glass.watermark,
             find: win.find.as_ref().and_then(|f| {
                 let (_, rect) = win.rects.iter().find(|(id, _)| *id == f.pane)?;
@@ -570,6 +572,7 @@ impl App {
             glass: glass.as_ref(),
             find: find.as_ref(),
             workers: workers.as_ref(),
+            phone: key.phone.as_ref(),
             watermark: key.watermark,
             sidebar: key.sidebar.as_ref(),
             git: git.as_ref(),

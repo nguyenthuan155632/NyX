@@ -205,6 +205,7 @@ impl App {
                 history: None,
                 glass_open: false,
                 workers: Default::default(),
+                phone: Default::default(),
                 came_from: None,
                 find: None,
                 pilot: None,
@@ -547,6 +548,7 @@ impl Pane {
             own_editor: None,
             preview: None,
             web: None,
+            kept: Default::default(),
         })
     }
 }

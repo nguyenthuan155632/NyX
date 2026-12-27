@@ -19,12 +19,17 @@ const ASK: usize = 4_000;
 pub const TEXT: usize = 6_000;
 pub const LINES: usize = 60;
 
-/// What is shared. Only `compose_all` makes one, so it has no control character
-/// but line breaks and tabs.
+/// What is shared. `compose_all` makes one of a draft, and `plain` of what was
+/// written on a phone: so it has no control character but line breaks and tabs.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Payload(String);
 
 impl Payload {
+    /// `text` alone, for an agent that asked something.
+    pub fn plain(text: &str) -> Self {
+        Self(clean(text))
+    }
+
     pub fn text(&self) -> &str {
         &self.0
     }

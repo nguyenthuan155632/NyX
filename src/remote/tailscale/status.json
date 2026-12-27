@@ -1,0 +1,21 @@
+{
+  "Version": "1.106.7-t6e0a772fa",
+  "TUN": true,
+  "BackendState": "Running",
+  "HaveNodeKey": true,
+  "AuthURL": "",
+  "TailscaleIPs": ["100.101.102.103", "fd7a:115c:a1e0::5"],
+  "Self": {
+    "ID": "nExample1CNTRL",
+    "HostName": "Studio",
+    "DNSName": "studio.tail1234.ts.net.",
+    "OS": "macOS",
+    "TailscaleIPs": ["100.101.102.103", "fd7a:115c:a1e0::5"],
+    "Online": true
+  },
+  "Health": [],
+  "MagicDNSSuffix": "tail1234.ts.net",
+  "CurrentTailnet": { "Name": "someone@example.com", "MagicDNSSuffix": "tail1234.ts.net", "MagicDNSEnabled": true },
+  "Peer": null,
+  "User": null
+}

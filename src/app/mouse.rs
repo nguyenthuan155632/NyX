@@ -363,6 +363,10 @@ impl App {
             self.close_workers(wid);
             return true;
         }
+        if win.phone.open && !matches!(hit, Hit::Phone | Hit::PhoneDo(_) | Hit::PhoneButton) {
+            self.close_phone(wid);
+            return true;
+        }
         if win.glass_open
             && !matches!(
                 hit,
@@ -508,11 +512,13 @@ impl App {
             Hit::SwarmButton => self.run(event_loop, wid, Action::ToggleSwarm),
             Hit::SwarmRow(lit) => self.workers_click(wid, lit),
             Hit::SwarmDo(deed) => self.swarm_deed(wid, deed),
+            Hit::PhoneButton => self.run(event_loop, wid, Action::TogglePhone),
+            Hit::PhoneDo(deed) => self.phone_deed(wid, deed),
             // Lit, it closes Pilot, also while something else has the keys.
             Hit::PilotToggle => self.choose(event_loop, wid, Action::TogglePilot),
             Hit::MenuButton | Hit::VoiceLanguage | Hit::WebEngine(_) => self.open_popup(wid, hit),
             Hit::Pilot | Hit::PilotField | Hit::PilotChip(_) | Hit::PilotAround(_) | Hit::PilotRemove(_) | Hit::PilotRequest | Hit::PilotDropRequest | Hit::PilotCancel | Hit::PilotTalk | Hit::PilotHush | Hit::PilotButton(_) | Hit::PilotLine(_) => {}
-            Hit::Finder | Hit::History | Hit::Swarm | Hit::Glass | Hit::Find | Hit::Rename | Hit::SidebarField | Hit::SidebarNote | Hit::Menu | Hit::MenuItem(_) => {}
+            Hit::Finder | Hit::History | Hit::Swarm | Hit::Phone | Hit::Glass | Hit::Find | Hit::Rename | Hit::SidebarField | Hit::SidebarNote | Hit::Menu | Hit::MenuItem(_) => {}
             Hit::Git
             | Hit::GitSection(_)
             | Hit::GitHelp
@@ -805,6 +811,10 @@ impl App {
                     win.window.request_redraw();
                 }
             }
+            return;
+        }
+        if win.phone.open {
+            // All of it shows.
             return;
         }
         if win.workers.open {

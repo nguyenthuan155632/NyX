@@ -1,0 +1,308 @@
+//! The phones that are paired with NyX: runs the server of `nyx_remote`, and
+//! does here, on the thread of the windows, what it asks for (see
+//! `crate::remote::host`). `snapshot` is what a phone is shown, `watch` finds
+//! out what runs in the panes, `requests` does what a phone asks for, `shown`
+//! is the panel and `command` is `nyx remote`.
+
+mod command;
+mod requests;
+mod shown;
+mod snapshot;
+mod watch;
+
+use std::sync::Arc;
+
+use nyx_remote::{Notice, Options, Server};
+
+use super::*;
+use crate::remote::panel::{Shown, Status};
+use crate::remote::route::{Route, Way};
+use crate::remote::{Event, Link};
+
+/// What the app keeps of the phones.
+#[derive(Default)]
+pub(crate) struct Remote {
+    running: Option<Running>,
+    /// It is to be on and is not: why.
+    failed: Option<String>,
+    watch: watch::Watch,
+    /// Answers on their way to an agent.
+    typing: Vec<requests::Typing>,
+    /// A pairing that `nyx remote pair` waits for.
+    ticket: Option<command::Ticket>,
+    tickets: u64,
+    /// What the panel shows, made anew when something of it changed.
+    shown: Shown,
+    said: Option<String>,
+    qr: shown::Drawn,
+    /// When the panel counts down next.
+    tick: Option<Instant>,
+    /// The way through Tailscale, from when it was needed first.
+    route: Option<Route>,
+    way: Way,
+    /// When it is seen whether that is still there.
+    again: Option<Instant>,
+    /// The time by both clocks when this was looked at last: only one of them
+    /// goes on while the Mac sleeps.
+    awake: Option<(Instant, SystemTime)>,
+}
+
+/// How often it is seen whether the way through Tailscale is still there, how
+/// often while it is not, and how often while the panel says so.
+const SEES: [Duration; 3] = [Duration::from_secs(300), Duration::from_secs(30), Duration::from_secs(3)];
+/// The clocks are this much apart after a sleep that counts.
+const SLEPT: Duration = Duration::from_secs(20);
+
+struct Running {
+    server: Server,
+    link: Arc<Link>,
+    mac: String,
+    /// Phones can pair now.
+    pairing: bool,
+}
+
+impl Running {
+    fn start(port: u16, proxy: EventLoopProxy<UserEvent>) -> Result<Self, String> {
+        let state = instance::state_dir().ok_or("this Mac has no folder for the state of NyX")?;
+        let link = Arc::new(Link::new(move |event| proxy.send_event(UserEvent::Remote(event)).is_ok()));
+        let mac = crate::remote::mac_name();
+        let options = Options { port, store: state.join(crate::remote::STORE), mac_name: mac.clone(), nyx_version: env!("CARGO_PKG_VERSION").into() };
+        // Tailscale brings the phones here: no network reaches the port.
+        let server = Server::start_on_loopback(options, link.clone()).map_err(|error| why(port, &error))?;
+        Ok(Self { server, link, mac, pairing: false })
+    }
+}
+
+/// Dropping the server waits for what it asks the app, which may be the thread
+/// that drops it.
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.link.end();
+        self.server.stop();
+    }
+}
+
+fn why(port: u16, error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::AddrInUse => format!("Port {port} is in use by another program. Set another port under [remote] in the config file."),
+        _ => format!("Phones cannot reach NyX: {error}"),
+    }
+}
+
+impl App {
+    /// The windows are there: from now on phones are let in, if they are to be.
+    pub(in crate::app) fn remote_ready(&mut self) {
+        if self.config.remote.on() && self.remote.running.is_none() && self.remote.failed.is_none() {
+            self.start_remote();
+        }
+    }
+
+    /// Whether this NyX is the one that has the session, and so the phones. Two
+    /// would write one list of them.
+    fn has_phones(&self) -> bool {
+        self._instance.is_some()
+    }
+
+    fn start_remote(&mut self) {
+        if self.remote.running.is_some() || !self.has_phones() {
+            return;
+        }
+        match Running::start(self.config.remote.port, self.proxy.clone()) {
+            Ok(running) => {
+                self.remote.running = Some(running);
+                self.remote.failed = None;
+                self.see_way();
+            }
+            Err(why) => {
+                eprintln!("nyx: {why}");
+                self.remote.failed = Some(why);
+            }
+        }
+    }
+
+    /// Has the way through Tailscale made, or seen to be there. What comes of
+    /// it is told with `Event::Way`.
+    fn see_way(&mut self) {
+        let Some(running) = &self.remote.running else { return };
+        let proxy = &self.proxy;
+        let route = self.remote.route.get_or_insert_with(|| {
+            let proxy = proxy.clone();
+            Route::new(move |way| drop(proxy.send_event(UserEvent::Remote(Event::Way(way)))))
+        });
+        route.open(running.server.port());
+        self.remote.again = Some(Instant::now() + SEES[1]);
+    }
+
+    fn way_seen(&mut self, way: Way) {
+        // The remote was turned off since.
+        if self.remote.running.is_none() {
+            return;
+        }
+        let every = match way {
+            Way::Open(_) => SEES[0],
+            _ if self.windows.values().any(|win| win.phone.open) => SEES[2],
+            _ => SEES[1],
+        };
+        self.remote.again = Some(Instant::now() + every);
+        self.remote.way = way;
+        self.sync_pairing(Instant::now());
+        self.show_phones();
+    }
+
+    /// Sees after the way when it is time to, and after the Mac slept.
+    fn way_due(&mut self, now: Instant) -> Option<Instant> {
+        let clock = SystemTime::now();
+        let slept = self.remote.awake.replace((now, clock)).is_some_and(|(then, by)| {
+            clock.duration_since(by).unwrap_or_default() > now.saturating_duration_since(then) + SLEPT
+        });
+        if self.remote.again? <= now || slept {
+            self.see_way();
+        }
+        self.remote.again
+    }
+
+    /// Lets phones reach NyX, now and after the next start.
+    fn turn_remote_on(&mut self) -> Result<(), String> {
+        if !self.has_phones() {
+            return Err("another NyX runs, which has the phones".into());
+        }
+        if !self.config.remote.on() {
+            self.config.remote.enabled = Some(true);
+            self.save_remote(true);
+        }
+        self.start_remote();
+        self.remote.failed.clone().map_or(Ok(()), Err)
+    }
+
+    fn turn_remote_off(&mut self) {
+        self.config.remote.enabled = Some(false);
+        self.save_remote(false);
+        self.stop_remote();
+        self.remote.failed = None;
+    }
+
+    fn save_remote(&mut self, on: bool) {
+        if let Err(why) = config::save_remote(on) {
+            eprintln!("nyx: cannot save whether phones can reach NyX: {why}");
+            self.say(format!("Phones can{} reach NyX until it quits: the config file was not changed", if on { "" } else { "not" }));
+        }
+    }
+
+    fn stop_remote(&mut self) {
+        // Those who wait for an answer hear that there is none.
+        self.remote.typing.clear();
+        self.remote.running = None;
+        self.remote.ticket = None;
+        self.remote.watch = Default::default();
+        self.remote.way = Way::default();
+        self.remote.again = None;
+        if let Some(route) = &self.remote.route {
+            route.close();
+        }
+    }
+
+    /// NyX quits: no phone gets here any more. `leave_tailscale` waits for the
+    /// rest.
+    pub(in crate::app) fn end_remote(&mut self) {
+        self.stop_remote();
+    }
+
+    pub(in crate::app) fn leave_tailscale(&mut self) {
+        if let Some(route) = self.remote.route.take() {
+            route.quit();
+        }
+    }
+
+    fn remote_status(&self) -> Status {
+        match (&self.remote.running, &self.remote.failed) {
+            (Some(_), _) => match &self.remote.way {
+                Way::Asking => Status::Asking,
+                Way::Open(_) => Status::On,
+                Way::Closed(why) => Status::Waiting(why.clone()),
+            },
+            _ if !self.has_phones() => Status::Elsewhere,
+            (None, Some(why)) => Status::Failed(why.clone()),
+            (None, None) => Status::Off,
+        }
+    }
+
+    /// Something that a phone is shown may be different now. Costs next to
+    /// nothing: the server asks for the rest, when a phone watches.
+    pub(in crate::app) fn remote_changed(&self) {
+        if let Some(running) = &self.remote.running {
+            running.server.changed();
+        }
+    }
+
+    /// The person went to pane `id`: how its last command ended is no news.
+    pub(in crate::app) fn looked_at(&mut self, wid: WindowId, id: u64) {
+        if self.windows.get(&wid).is_some_and(|win| win.focused)
+            && let Some(pane) = self.panes.get_mut(&id)
+            && !std::mem::replace(&mut pane.kept.looked, true)
+        {
+            self.remote_changed();
+        }
+    }
+
+    pub(in crate::app) fn remote_event(&mut self, event: Event) {
+        match event {
+            Event::Workspace(reply) => drop(reply.try_send(self.remote_workspace())),
+            Event::NewTab { window, asked, reply } => {
+                let _ = reply.try_send(self.tab_for_phone(window, asked));
+            }
+            Event::Answer { pane, text, asked, reply } => self.answer_from_phone(pane, &text, asked, reply),
+            Event::Notice(what) => self.remote_notice(what),
+            Event::Looked(looks) => self.fronts_seen(looks),
+            Event::Went => self.typed(),
+            Event::Way(way) => self.way_seen(way),
+            Event::Command(order, reply, asked) => {
+                let late = instance::too_late(asked, Instant::now());
+                let _ = reply.try_send(if late { Err(instance::BUSY.into()) } else { self.remote_command_asks(order) });
+            }
+        }
+    }
+
+    fn remote_notice(&mut self, what: Notice) {
+        // From a server that was stopped since.
+        if self.remote.running.is_none() {
+            return;
+        }
+        match what {
+            Notice::Paired { device } => {
+                let said = format!("Paired with {}", device.name);
+                if let Some(ticket) = &mut self.remote.ticket {
+                    ticket.paired = Some(device.name);
+                }
+                self.say(said.clone());
+                self.remote.said = Some(said);
+            }
+            Notice::PeersChanged => self.phones_came_or_went(),
+            Notice::DevicesChanged | Notice::CodeChanged => {}
+        }
+        self.show_phones();
+    }
+
+    /// What of the remote is due: when to look again.
+    pub(in crate::app) fn remote_due(&mut self, now: Instant) -> Option<Instant> {
+        self.sync_pairing(now);
+        let ticket = self.remote.ticket.as_ref().and_then(|ticket| ticket.ends(now));
+        let way = self.way_due(now);
+        [ticket, way, self.panel_due(now), self.watch_due(now), self.typing_due(now)].into_iter().flatten().min()
+    }
+
+    /// Phones can pair exactly while a panel is open or `nyx remote pair` waits,
+    /// and there is a way for them to come.
+    fn sync_pairing(&mut self, now: Instant) {
+        let open = self.windows.values().any(|win| win.phone.open) || self.remote.ticket.as_ref().is_some_and(|ticket| ticket.ends(now).is_some());
+        let Some(running) = &self.remote.running else { return };
+        let open = open && matches!(self.remote.way, Way::Open(_));
+        match (open, running.pairing) {
+            (true, false) => drop(running.server.open_pairing()),
+            (false, true) => running.server.close_pairing(),
+            _ => return,
+        }
+        if let Some(running) = &mut self.remote.running {
+            running.pairing = open;
+        }
+    }
+}

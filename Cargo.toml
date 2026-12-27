@@ -24,6 +24,7 @@ nyx-edit = { path = "crates/nyx-edit" }
 nyx-git = { path = "crates/nyx-git" }
 nyx-images = { path = "crates/nyx-images" }
 nyx-pty = { path = "crates/nyx-pty" }
+nyx-remote = { path = "crates/nyx-remote" }
 nyx-review = { path = "crates/nyx-review" }
 nyx-sight = { path = "crates/nyx-sight" }
 nyx-voice = { path = "crates/nyx-voice" }
@@ -32,6 +33,8 @@ objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["NSColor", "NSWindow", "NSView", "NSResponder"] }
 pollster = "1.0.3"
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+# The code a phone scans to pair, as squares: nothing that makes a picture of it.
+qrcode = { version = "0.15", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sys-locale = "0.3"
@@ -49,6 +52,11 @@ path = "tests/event_loop.rs"
 [[test]]
 name = "review_cli"
 path = "tests/review_cli.rs"
+
+# A phone and a NyX that runs: only when asked for, see the file.
+[[test]]
+name = "remote_live"
+path = "tests/remote_live.rs"
 
 # A real WKWebView, which needs the main thread: only when asked for, with
 # `cargo test -p nyx --test webkit -- --ignored`.

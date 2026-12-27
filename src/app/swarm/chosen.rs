@@ -16,6 +16,7 @@ impl App {
         // One thing over the panes at a time.
         self.close_finder(wid);
         self.close_history(wid);
+        self.close_phone(wid);
         self.drop_menus(wid);
         let focus = self.focused_pane(wid);
         self.end_composition(wid, focus);

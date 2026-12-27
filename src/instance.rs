@@ -69,6 +69,10 @@
 //!   that is unknown, over or another pane's. What counts is the reference,
 //!   and that the process that sent it runs in the pane the reference was
 //!   given to, which the system tells (see `pilot::sender`).
+//! - `nyx 1 remote sent=<ms>` and a newline, then a JSON array of strings: the
+//!   words of `nyx remote` (see `remote`). The answer to `["pair"]` begins with
+//!   a ticket, and the client asks what became of it with `["wait","<ticket>"]`,
+//!   over a new connection each time: a phone can pair for as long as it does.
 //!
 //! The app answers `tabs` and `tab` once the event loop has done the work,
 //! or with `error NyX is busy` when it has not within `ANSWER_WAIT`.
@@ -84,6 +88,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub mod pilot;
+pub mod remote;
 
 const HEADER: &str = "nyx 1 open ";
 const SEGMENT_HEADER: &str = "nyx 1 segment ";
@@ -226,6 +231,7 @@ pub enum Request {
     Web(Web),
     Review(Box<nyx_review::wire::Message>),
     Pilot(pilot::Ask),
+    Remote(remote::Ask),
 }
 
 /// What the app makes of a request: the text after the `ok` line (empty
@@ -430,6 +436,9 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, String> {
     }
     if bytes.starts_with(pilot::HEADER.as_bytes()) {
         return pilot::decode(bytes).map(Request::Pilot);
+    }
+    if bytes.starts_with(remote::HEADER.as_bytes()) {
+        return remote::decode(bytes).map(Request::Remote);
     }
     if bytes.starts_with(TABS_LINE.as_bytes()) || bytes.starts_with(TAB_HEADER.as_bytes()) {
         let newline = bytes.iter().position(|&b| b == b'\n').ok_or("no request line")?;
@@ -768,7 +777,7 @@ fn exchange(mut stream: UnixStream, request: &[u8]) -> io::Result<String> {
 }
 
 /// Ask the app listening on `socket` for `request` (an encoded `tabs`,
-/// `tab`, `web`, `review` or `pilot` request) and return its answer. Never
+/// `tab`, `web`, `review`, `pilot` or `remote` request) and return its answer. Never
 /// starts an app.
 pub fn ask(socket: &Path, request: &[u8]) -> io::Result<String> {
     let stream = UnixStream::connect(socket).map_err(|err| {

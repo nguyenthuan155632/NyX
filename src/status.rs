@@ -7,7 +7,7 @@
 //! with an empty value. Segments are shown ordered by key.
 
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// User variables with this prefix are status segments.
 pub const PREFIX: &str = "nyx_status_";
@@ -150,6 +150,9 @@ impl Finished {
 pub struct Commands {
     started: Option<Instant>,
     pub last: Option<Finished>,
+    /// When that began: the command that runs, or how the last one ended. By
+    /// the clock on the wall, as a phone is told it.
+    pub since: Option<SystemTime>,
 }
 
 impl Commands {
@@ -167,6 +170,7 @@ impl Commands {
     pub fn started(&mut self, now: Instant) {
         self.started = Some(now);
         self.last = None;
+        self.since = Some(SystemTime::now());
     }
 
     /// A `D` without a `C` before it (an empty command line) changes nothing.
@@ -176,6 +180,7 @@ impl Commands {
                 exit,
                 took: now.saturating_duration_since(at),
             });
+            self.since = Some(SystemTime::now());
         }
     }
 }

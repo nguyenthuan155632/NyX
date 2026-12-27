@@ -324,7 +324,7 @@ fn scroll_start(text: &str, caret: usize, mut fits: impl FnMut(&str) -> bool) ->
 
 /// `text` in lines at most `max` wide, at most `lines` of them, the last
 /// cut with "…" when there is more.
-fn wrap(ui: &mut Ui, text: &str, font: Font, size: f32, max: f32, lines: usize) -> Vec<String> {
+pub(super) fn wrap(ui: &mut Ui, text: &str, font: Font, size: f32, max: f32, lines: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut line = String::new();
     // A word wider than a line (a long file name) is broken where it fits.
@@ -462,6 +462,7 @@ mod tests {
             glass: None,
             find: None,
             workers: None,
+            phone: None,
             watermark: true,
             sidebar: sb,
             git: None,
@@ -983,6 +984,7 @@ mod tests {
                         }
                         let st = UiState {
                             workers: None,
+                            phone: None,
                             width: w as f32 * scale, height: 600.0 * scale, scale, window_focused: true, tabs: &tabs, status: &status,
                             panes: &[], finder: None, history: None, glass: None, find: None, watermark: true, sidebar: None, git: None, hover: Hit::None,
                             tab_scroll: 0, reveal_active: true, recent: Default::default(), web: Some(false), review: None, popup: None, tip: None, pilot: None, found: None,

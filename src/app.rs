@@ -15,6 +15,7 @@ mod pilot;
 #[cfg(test)]
 mod pilot_tests;
 mod pointer;
+mod remote;
 mod previews;
 mod ptyevents;
 mod reviews;
@@ -56,6 +57,7 @@ pub(crate) use pilot::sources::Came;
 #[cfg(test)]
 pub(crate) use pilot::{pointing::tests::scenarios::Panes as PanesOfPilot, sources::tests::{pictured, pictured_diff}};
 pub(crate) use pointer::*;
+pub(crate) use remote::Remote;
 pub(crate) use saving::*;
 pub(crate) use shortcuts::*;
 pub(crate) use swarm::{Line, RunShares, Shots, Showing, SwarmKey};
@@ -103,6 +105,7 @@ impl ApplicationHandler<UserEvent> for App {
         for open in std::mem::take(&mut self.pending_open) {
             self.open_request(event_loop, open);
         }
+        self.remote_ready();
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
@@ -188,6 +191,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Review(message, reply, asked) => {
                 let _ = reply.try_send(self.review_request(*message, asked));
             }
+            UserEvent::Remote(event) => self.remote_event(event),
             UserEvent::PilotAnswer(wid, ticket, came) => self.pilot_answer(wid, ticket, came),
             UserEvent::PilotAgents(wid, look, places) => self.agents_came(wid, look, &places),
             UserEvent::PilotWent(wid) => self.pilot_went(wid),
@@ -243,7 +247,7 @@ impl ApplicationHandler<UserEvent> for App {
             // The pointer has rested on a button: its tip, unless something
             // lies over the panes or another window is in use.
             let (tip, at) = win.tips.poll(now);
-            if tip && win.focused && !win.menu_open() && !win.glass_open && !win.workers.open && win.finder.is_none() && win.history.is_none() {
+            if tip && win.focused && !win.menu_open() && !win.glass_open && !win.list_open() && win.finder.is_none() && win.history.is_none() {
                 win.window.request_redraw();
             } else if tip {
                 win.tips.put_away();
@@ -288,7 +292,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         // Fn is held, and may be to talk; or the last words are to come. Or an
         // agent's pointer moves, or a page does not answer.
-        for at in [self.dictation_due(now), self.fn_due(now), self.voice_due(now), self.pilot_due(now), self.pages_due(now)].into_iter().flatten() {
+        for at in [self.dictation_due(now), self.fn_due(now), self.voice_due(now), self.pilot_due(now), self.pages_due(now), self.remote_due(now)].into_iter().flatten() {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
         // Whatever moved the keys outside a window's own events (a pane
@@ -330,6 +334,7 @@ impl ApplicationHandler<UserEvent> for App {
     /// Quitting (also at logout or restart): keep the windows still open.
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         self.voice_session = None;
+        self.end_remote();
         self.save_session();
         if !self.config.restore_session {
             // Of the sessions before that was turned off.
@@ -338,6 +343,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.end_downloads();
         self.stores.save_now(webstores::WAITS);
         webview::chrome::quit();
+        self.leave_tailscale();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: WindowEvent) {
@@ -440,6 +446,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 if focused {
                     self.fn_look();
+                    if let Some(id) = self.focused_pane(wid) {
+                        self.looked_at(wid, id);
+                    }
                 }
             }
             WindowEvent::Occluded(occluded) => {

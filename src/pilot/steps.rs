@@ -104,6 +104,11 @@ impl Way {
         Self { came: Box::new(came), part: Box::new(|| false) }
     }
 
+    /// What became of it, `None` while that is not known.
+    pub fn came(&self) -> Option<Result<(), Refused>> {
+        (self.came)()
+    }
+
     /// `part` is asked once it came back.
     pub fn leaving(self, part: impl Fn() -> bool + 'static) -> Self {
         Self { part: Box::new(part), ..self }

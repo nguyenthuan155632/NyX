@@ -4,6 +4,7 @@ use super::*;
 impl App {
     /// Something worth saving changed; save a little later, once.
     pub(super) fn mark_session(&mut self) {
+        self.remote_changed();
         if self.config.restore_session && self.session_due.is_none() {
             self.session_due = Some(Instant::now() + SESSION_DELAY);
         }

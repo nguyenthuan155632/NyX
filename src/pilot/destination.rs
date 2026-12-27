@@ -162,6 +162,17 @@ impl Held {
         })
     }
 
+    /// The name of what has the terminal, as `Pty::foreground_name` has it;
+    /// `None` when that is the shell.
+    pub fn program(self) -> Option<String> {
+        if self.group == self.shell { None } else { nyx_pty::group_name(self.group) }
+    }
+
+    #[cfg(test)]
+    pub fn stand_in(shell: i32, group: i32) -> Self {
+        Self { shell, group }
+    }
+
     /// Where that works, as `Pty::foreground_cwd` has it.
     pub fn cwd(self) -> Option<std::path::PathBuf> {
         nyx_pty::group_pids(self.group).into_iter().find_map(nyx_pty::process_cwd).or_else(|| nyx_pty::process_cwd(self.shell))

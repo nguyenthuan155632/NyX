@@ -22,6 +22,7 @@ use crate::webflow;
 use crate::webflowrun;
 
 pub mod pilot;
+pub mod remote;
 
 /// Internal: run as the app and open this request once the session is
 /// restored. Passed by the CLI when it starts the app.
@@ -42,6 +43,7 @@ Usage:
   nyx web COMMAND [ARGS...] [--timeout SECONDS]
   nyx review COMMAND [ARGS...]
   nyx pilot point REFERENCE LABEL | clear REFERENCE
+  nyx remote [pair | remove PHONE]
   nyx --help | --version
 
 Opening:
@@ -74,6 +76,8 @@ Commands:
            agent running in a pane (nyx review help)
   pilot    show the person which of the things they shared with NyX Pilot
            an agent talks about, from that agent (nyx pilot help)
+  remote   say which phones are paired with NyX, pair another or remove one
+           (nyx remote help)
 
 Options:
   --window     open a new window (the default)
@@ -335,6 +339,8 @@ pub enum Cli {
     Review(crate::review::Command),
     /// Point at a target that Pilot gave an agent.
     Pilot(instance::pilot::Order),
+    /// The phones that are paired with the app.
+    Remote(remote::Command),
     Help(&'static str),
     Version,
 }
@@ -421,6 +427,9 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     }
     if first.as_os_str() == "pilot" {
         return pilot::parse(&args[1..]);
+    }
+    if first.as_os_str() == "remote" {
+        return remote::parse(&args[1..]);
     }
     if args.iter().map(|a| a.as_os_str()).eq(WEB_PANE.iter().map(std::ffi::OsStr::new)) {
         return Ok(Cli::WebPane);

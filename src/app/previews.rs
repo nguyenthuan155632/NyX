@@ -169,7 +169,7 @@ impl App {
         let Some(content) = content_view(&win.window) else {
             return;
         };
-        let over = win.finder.is_some() || win.history.is_some() || win.workers.open || win.menu_open();
+        let over = win.finder.is_some() || win.history.is_some() || win.list_open() || win.menu_open();
         let open = previewing::shown(true, over, win.glass_open, win.occluded);
         let scale = win.scale();
         let now = Instant::now();

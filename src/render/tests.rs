@@ -3,6 +3,7 @@ use super::*;
 use crate::scene::Rect;
 use crate::terminal::{PaneTerm, SharedTerm};
 
+mod phone;
 mod pictures;
 mod pilot;
 mod text;
@@ -590,6 +591,7 @@ fn pictures_of_the_menu() {
             glass: None,
             find: None,
             workers: None,
+            phone: None,
             watermark: true,
             sidebar: None,
             git: None,
