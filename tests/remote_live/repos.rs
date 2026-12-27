@@ -87,7 +87,9 @@ fn a_repository_is_read_staged_and_committed() {
     println!("{refused:?}");
     let CommitAnswer::Refused(refusal) = refused else { panic!("it was done") };
     assert_eq!((refusal.what.as_str(), refusal.words.as_str()), ("A hook refused the commit.", "lint: a.txt has four lines"));
-    assert!(session.git_ask_to_mend(&repo, &refusal, WAIT).is_err() && session.git_write_message(&repo, WAIT).is_err(), "NyX has neither");
+    for why in [session.git_ask_to_mend(&repo, &refusal, WAIT), session.git_write_message(&repo, WAIT).map(drop)] {
+        assert!(why.unwrap_err().to_string().contains("no agent runs in this repository"));
+    }
     std::fs::remove_file(&hook).unwrap();
 
     let CommitAnswer::Done(done) = session.git_commit(&repo, "Say four\n\nAs asked.", WAIT).unwrap() else { panic!("it was refused") };
@@ -186,6 +188,19 @@ fn a_review_is_read_answered_and_sent_to_an_agent() {
     assert!(read.starts_with("<esc>[200~Gently, please.\n\n") && read.ends_with("<esc>[201~<return>"), "{read}");
     assert_eq!(read.trim_start_matches("<esc>[200~Gently, please.\n\n").trim_end_matches("<esc>[201~<return>").trim_end(), text.trim_end());
 
+    // It goes on with its own review, which is not finished, and looks at a finding again.
+    let asked = |what: &str| {
+        std::thread::sleep(Duration::from_millis(500));
+        let read = std::fs::read_to_string(home("repair.txt")).unwrap().replace('|', "");
+        let last = read.rsplit("<esc>[200~").next().unwrap().to_string();
+        println!("--- it was asked:\n{last}\n---");
+        assert!(last.contains(what) && last.ends_with("<esc>[201~<return>"), "{last}");
+    };
+    session.findings_continue_review(&review.id, WAIT).unwrap();
+    asked("nyx review finish");
+    session.findings_review_again(id, WAIT).unwrap();
+    asked("loud resolved");
+
     // The agent ends, and the lines are changed.
     answer(&session, pane, "bye").unwrap();
     std::thread::sleep(SECS(1));
@@ -196,7 +211,7 @@ fn a_review_is_read_answered_and_sent_to_an_agent() {
     println!("{then:?}\n{now:?}");
     assert!(then.stale && then.hunk.lines.iter().any(|line| line.text == "TWO"));
     assert!(now.hunk.lines.iter().any(|line| line.text == "Two"));
-    for refused in [session.findings_repair_diff(id, WAIT).map(drop), session.findings_review_again(id, WAIT), session.findings_continue_review(&review.id, WAIT), session.findings_ask_review(Some(pane), None, WAIT)] {
+    for refused in [session.findings_repair_diff(id, WAIT).map(drop), session.findings_review_again(id, WAIT), session.findings_continue_review(&review.id, WAIT), session.findings_ask_review(Some(pane), None, WAIT), session.findings_ask_review(None, None, WAIT)] {
         println!("{}", refused.unwrap_err());
     }
     told(&["remote", "remove", &paired.device_id.to_string()]);

@@ -70,14 +70,25 @@ fn screen_name(screen: &MonitorHandle) -> Option<String> {
     webview::ns_text(&name).filter(|name| !name.trim().is_empty())
 }
 
+/// The page of pane `id`, if a phone may see it.
+fn page_of(panes: &HashMap<u64, Pane>, id: u64) -> Result<&Web, &'static str> {
+    let web = panes.get(&id).ok_or(NOT_THERE)?.web.as_ref().ok_or("This pane shows no web page")?;
+    if web.private() { Err(PRIVATE) } else { Ok(web) }
+}
+
+/// Whether a page among `panes` is private: whatever shows them shows its title at
+/// least.
+fn is_private<'a>(mut panes: impl Iterator<Item = &'a Pane>) -> bool {
+    panes.any(|pane| pane.web.as_ref().is_some_and(Web::private))
+}
+
 impl App {
     /// The pages, the windows and the screens. A private page is none of them.
     pub(super) fn look_offers(&self, event_loop: &ActiveEventLoop) -> Vec<LookOffer> {
         let mut windows: Vec<(i64, &Win)> = self.windows.values().filter_map(|win| Some((listed_number(&win.window)?, win))).collect();
         windows.sort_by_key(|(id, _)| *id);
         let panes = windows.iter().flat_map(|(_, win)| &win.tabs).flat_map(|tab| tab.tree.ids());
-        let page = |id| Some((id, self.web(id).filter(|web| !web.private())?));
-        let mut offers: Vec<LookOffer> = panes.filter_map(page).map(|(id, web)| LookOffer::Pane { id, title: web.title(), kind: "web".into() }).collect();
+        let mut offers: Vec<LookOffer> = panes.filter_map(|id| Some((id, page_of(&self.panes, id).ok()?))).map(|(id, web)| LookOffer::Pane { id, title: web.title(), kind: "web".into() }).collect();
         offers.extend(windows.iter().map(|(id, win)| {
             let title = win.tabs.get(win.active).map(|tab| self.listed_title(tab)).unwrap_or_default();
             LookOffer::Window { id: *id as u64, title }
@@ -107,7 +118,7 @@ impl App {
                     return Err(SCREEN_OFF.into());
                 }
                 let screen = event_loop.available_monitors().find(|screen| u64::from(screen.native_id()) == target.id).ok_or("This screen is not connected any more")?;
-                if self.panes.values().any(|pane| pane.web.as_ref().is_some_and(Web::private)) {
+                if is_private(self.panes.values()) {
                     return Err(PRIVATE_ON.into());
                 }
                 Ok(Sight::Screen { id: screen.native_id(), width: screen.size().width, height: screen.size().height })
@@ -120,13 +131,10 @@ impl App {
         if !self.config.remote.show_pages {
             return Err(PAGES_OFF.into());
         }
-        let pane = self.panes.get(&id).ok_or(NOT_THERE)?;
-        let web = pane.web.as_ref().ok_or("This pane shows no web page")?;
-        if web.private() {
-            return Err(PRIVATE.into());
-        }
-        let wid = pane.window;
-        if !self.browsers.contains_key(&id) {
+        page_of(&self.panes, id)?;
+        if !self.browsers.contains_key(&id)
+            && let Some(wid) = self.panes.get(&id).map(|pane| pane.window)
+        {
             self.wake_page(wid, id);
         }
         match self.web(id).map(|web| web.page.view().shown.clone()) {
@@ -170,7 +178,7 @@ impl App {
         let win = self.windows.values().find(is).ok_or(NOT_THERE)?;
         let wid = win.window.id();
         // Its title is in the tabs too, also while another tab shows.
-        if self.panes.values().any(|pane| pane.window == wid && pane.web.as_ref().is_some_and(Web::private)) {
+        if is_private(self.panes.values().filter(|pane| pane.window == wid)) {
             return Err(PRIVATE_IN.into());
         }
         let shown: Vec<u64> = win.rects.iter().map(|(id, _)| *id).collect();
@@ -216,15 +224,21 @@ impl App {
         let there = self.page_for_phone(id);
         if let LookAct::Nav(nav) = act {
             // One that did not load can be loaded again.
-            let failed = self.config.remote.show_pages && self.web(id).is_some_and(|web| !web.private() && matches!(web.page.view().shown, browsing::Shown::Failed { .. }));
+            let failed = self.config.remote.show_pages && page_of(&self.panes, id).is_ok_and(|web| matches!(web.page.view().shown, browsing::Shown::Failed { .. }));
             if !failed {
                 there?;
             }
+            let driven = self.web(id).is_some_and(|web| matches!(web.page.view().driver, browsing::Driver::Agent(_)));
             self.on_page(id, |page, _| match nav {
                 LookNav::Back => page.back(),
                 LookNav::Forward => page.forward(),
                 LookNav::Reload => page.reload(),
             });
+            // That took the page from its agent, and a phone has no button that gives
+            // it back: the agent would wait for somebody at the Mac.
+            if driven {
+                self.on_page(id, browsing::Page::hand_back);
+            }
             let _ = reply.try_send(Ok(()));
             self.page_looks_different(id);
             return Ok(());
@@ -253,7 +267,7 @@ impl App {
     pub(in crate::app) fn page_drawn(&mut self, id: u64, tag: u64, taken: Option<Taken>) {
         // Dropped without a word it is one that is not to be seen.
         if let Some(What::Shot(send)) = self.remote.asks.take(id, tag)
-            && self.web(id).is_some_and(|web| !web.private())
+            && page_of(&self.panes, id).is_ok()
         {
             let _ = send.try_send(taken);
         }
@@ -273,7 +287,7 @@ impl App {
     /// What each phone looks at now, as the panel says it.
     pub(super) fn looked_at_by(&self, looks: &[(nyx_remote::DeviceId, LookTarget)], phone: nyx_remote::DeviceId) -> Option<String> {
         let named = |target: &LookTarget| match target.kind {
-            LookKind::Pane => self.web(target.id).filter(|web| !web.private()).map_or("a page".into(), |web| format!("the page “{}”", web.title())),
+            LookKind::Pane => page_of(&self.panes, target.id).map_or("a page".into(), |web| format!("the page “{}”", web.title())),
             LookKind::Window => "a window of NyX".into(),
             LookKind::Screen => {
                 let screens = self.windows.values().next().map(|win| win.window.available_monitors().collect::<Vec<_>>()).unwrap_or_default();
@@ -289,6 +303,22 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::teardown_tests::Held;
+    use browsing::Profile;
+
+    #[test]
+    fn a_private_page_is_seen_by_no_phone_and_nothing_that_shows_it_is() {
+        let mut held = Held::new();
+        let terminal = held.terminal();
+        let (own, agents) = (held.page(Profile::Person, None), held.page(Profile::Agent, Some(terminal)));
+        assert!(page_of(&held.panes, own).is_ok() && page_of(&held.panes, agents).is_ok());
+        assert_eq!(page_of(&held.panes, terminal).err(), Some("This pane shows no web page"));
+        assert_eq!(page_of(&held.panes, 999).err(), Some(NOT_THERE));
+        assert!(!is_private(held.panes.values()));
+        let private = held.page(Profile::Private, None);
+        assert_eq!(page_of(&held.panes, private).err(), Some(PRIVATE));
+        assert!(is_private(held.panes.values()));
+    }
 
     #[test]
     fn a_page_answers_once_and_only_for_its_own() {

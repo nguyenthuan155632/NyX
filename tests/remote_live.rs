@@ -21,6 +21,8 @@
 
 #[path = "remote_live/agents.rs"]
 mod agents;
+#[path = "remote_live/look.rs"]
+mod look;
 #[path = "remote_live/repos.rs"]
 mod repos;
 

@@ -88,7 +88,7 @@ pub fn again(review: &Review, item: &Item, own: bool) -> String {
 /// `review` stopped before it was finished.
 pub fn go_on(review: &Review, own: bool) -> String {
     let title = line(&review.title);
-    let what = format!("The review “{title}” of {} stopped before it was finished. Go on with it: look at what was not looked at yet.", line(&review.comparison.label(&review.snapshot)));
+    let what = format!("The review “{title}” ({}) stopped before it was finished. Go on with it: look at what was not looked at yet.", line(&review.comparison.label(&review.snapshot)));
     if own {
         let id = &review.id;
         return format!(

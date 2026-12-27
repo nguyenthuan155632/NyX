@@ -113,7 +113,10 @@ impl App {
             let seen = self.looked_at_by(&looks, phone.id).filter(|_| phone.connected);
             panel::Phone { seen: seen.unwrap_or(row.seen), ..row }
         };
-        let phones = running.server.devices().iter().map(row).collect();
+        let mut devices = running.server.devices();
+        // One that looks at something shows, however many there are.
+        devices.sort_by_key(|phone| !looks.iter().any(|(who, _)| *who == phone.id));
+        let phones = devices.iter().map(row).collect();
         let sights = Sights { pages: self.config.remote.show_pages, screen: self.config.remote.show_screen };
         Shown { status, code, place: panel::place(hosts, port), phones, talk: None, sights, said: self.remote.said.clone() }
     }

@@ -120,14 +120,13 @@ impl App {
     /// chosen on the phone is the person's word for it. With `rests` one that is
     /// at work does not get it.
     pub(super) fn request_from_phone(&mut self, id: u64, text: &str, rests: bool, asked: Instant, reply: Reply) {
+        let status = self.agents.of(id).map(|known| &known.state.status);
         let refused = if too_late(asked, crate::remote::host::TYPING, Instant::now()) {
             Some(instance::BUSY.to_string())
-        } else if self.agents.of(id).is_some_and(|known| known.state.status == nyx_agents::Status::Waiting) {
-            Some(WAITS.into())
-        } else if rests && self.agents.of(id).is_some_and(|known| matches!(known.state.status, nyx_agents::Status::Working { .. })) {
-            Some(works("the agent"))
         } else {
             match self.agent_to_answer(id) {
+                Ok(Some(_)) if status == Some(&nyx_agents::Status::Waiting) => Some(WAITS.into()),
+                Ok(Some(agent)) if rests && matches!(status, Some(nyx_agents::Status::Working { .. })) => Some(works(agent.job.kind.name())),
                 Ok(Some(_)) => None,
                 // A shell would run it.
                 Ok(None) => Some(NO_AGENT.into()),
