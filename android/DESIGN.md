@@ -102,10 +102,13 @@ switch to the terminal are theirs. The rest reads as a chat:
 - Subagents started one after the other are one row between the lines of steps, "3 agents · 2 working · 1 done", which
   unfolds to a line for each: its state, its name, cut in the middle, and its time. A single one is only its line.
 - All of them are in the sheet "Agents": who asks first, then who works, then who was the last to end, each with its
-  type, model, steps and time, and a way back to where it was started. The count beside the state of the agent opens it,
+  type, model, steps and time, and a way back to where it was started. The action with their number in the bar opens it,
   also when all are done, and so does the line over the field, which is there while one works and the Mac is reached.
 - A subagent opens its conversation, which looks the same and has no field, as nobody writes to a subagent.
-- Under the name stands in one quiet line what the agent runs with. Only a mode that is not the usual one gets a tag.
+- The bar has two lines: the name, with a quiet tag only for a mode that is not the usual one, and the state with the
+  essentials, "Finished · Opus 5.6 · 14 %". The state is never cut; a long model is, in its middle. A tap shows the rest.
+  The subagents are an action at the right with their number, coloured while one works. On a narrow phone, or with a large
+  font, that one and the picture of the work are behind the three dots.
 - The reply field floats over the end of the conversation, which fades out below it. From the field down to the keyboard
   there is only the ground. Under the bar at the top the text fades out too. When the agent asks, the sheet with the
   answers takes the place of the field, and its last row leads to the field.

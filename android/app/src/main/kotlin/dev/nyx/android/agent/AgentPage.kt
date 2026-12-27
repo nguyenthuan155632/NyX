@@ -47,7 +47,6 @@ import dev.nyx.android.agent.pictures.Pictures
 import dev.nyx.android.agent.sub.TeamBar
 import dev.nyx.android.agent.sub.TeamCount
 import dev.nyx.android.agent.sub.TeamLook
-import dev.nyx.android.agent.sub.TeamPill
 import dev.nyx.android.agent.sub.TeamSheet
 import dev.nyx.android.agent.sub.teamOf
 import dev.nyx.android.attach.AttachFieldSheet
@@ -222,16 +221,10 @@ private fun Chat(
             name = view.name,
             status = if (view.closed) {
                 StatusLine(stringResource(R.string.agent_closed), StatusTone.Quiet)
+            } else if (view.info?.shortLine(rememberWords()) != null) {
+                shortStatusLine(view.status, rememberWords())
             } else {
-                // Its place gives way to the subagents: there is one line.
-                statusLine(view.status, view.place.takeIf { count.all == 0 }, rememberWords(), view.since, view.now)
-                    .let { line ->
-                        when {
-                            count.all == 0 -> line
-                            view.status == AgentStatus.Waiting -> line.copy(text = stringResource(R.string.agent_waiting_short))
-                            else -> line.copy(glyphOnly = view.status == AgentStatus.Finished && count.working > 0)
-                        }
-                    }
+                statusLine(view.status, view.place, rememberWords(), view.since, view.now)
             },
             side = AgentSide.Chat,
             onBack = actions.back.takeIf { switch },
@@ -240,7 +233,7 @@ private fun Chat(
             info = view.info,
             onInfo = { showsInfo = true },
             onLook = (if (switch) actions.look else actions.lookBeside).takeUnless { view.closed },
-            team = if (count.all > 0) ({ TeamPill(count, short = view.status != AgentStatus.Finished, { showsTeam = true }, it) }) else null,
+            team = if (count.all > 0) TeamAction(count, live = online) { showsTeam = true } else null,
         )
     }
     val opened = rememberOpened(actions.openSub)

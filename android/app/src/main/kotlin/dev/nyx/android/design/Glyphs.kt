@@ -74,6 +74,11 @@ object Glyphs {
 
     /** All of the width between two edges. */
     val FitWidth = Glyph(24f, 1.7f) { line("M4 5 v14 M20 5 v14 M7.5 12 h9 M10 9.5 L7.5 12 l2.5 2.5 M14 9.5 l2.5 2.5 l-2.5 2.5") }
+    /** Several that work side by side, one behind the other. */
+    val Agents = Glyph(24f, 1.7f) {
+        circle(8.2f, 12f, 4.7f)
+        line("M12.6 7.6 a4.7 4.7 0 0 1 0 8.8 M17 7.6 a4.7 4.7 0 0 1 0 8.8")
+    }
     val More = Glyph(24f, 1.7f) {
         circle(12f, 5.5f, 0.9f)
         circle(12f, 12f, 0.9f)

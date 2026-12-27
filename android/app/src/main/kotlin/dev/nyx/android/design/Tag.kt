@@ -25,16 +25,16 @@ fun Tag(text: String, tone: Tone, modifier: Modifier = Modifier) {
     ) { Text(text, style = NyxType.tag, color = tone.content, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
-/** A number on an icon: how many wait there. */
+/** A number on an icon: how many wait there. A [quiet] one only counts. */
 @Composable
-fun CountBadge(count: Int, modifier: Modifier = Modifier) {
+fun CountBadge(count: Int, modifier: Modifier = Modifier, quiet: Boolean = false) {
     Box(
         modifier
             .sizeIn(minWidth = 18.dp, minHeight = 18.dp)
-            .background(Nyx.colors.accent, CircleShape)
+            .background(if (quiet) Nyx.colors.sunken else Nyx.colors.accent, CircleShape)
             .padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center,
-    ) { CappedFontScale { Text(countLabel(count), style = NyxType.badge, color = Nyx.colors.onAccent) } }
+    ) { CappedFontScale { Text(countLabel(count), style = NyxType.badge, color = if (quiet) Nyx.colors.muted else Nyx.colors.onAccent) } }
 }
 
 internal fun countLabel(count: Int): String = if (count > 99) "99+" else "$count"

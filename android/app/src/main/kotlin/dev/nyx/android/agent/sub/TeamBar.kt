@@ -25,28 +25,6 @@ import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.KeyShape
 import dev.nyx.android.design.Nyx
-import dev.nyx.android.design.TagShape
-import dev.nyx.android.words.rememberWords
-
-/** In the bar at the top: how many subagents there are, and the way to all of them. */
-@Composable
-internal fun TeamPill(count: TeamCount, short: Boolean, onOpen: () -> Unit, modifier: Modifier = Modifier) {
-    val text = count.label(short, rememberWords()) ?: return
-    val colors = Nyx.colors
-    Row(
-        modifier
-            .clip(TagShape)
-            .background(colors.sunken)
-            .clickable(onClickLabel = stringResource(R.string.agent_subs_show), role = Role.Button, onClick = onOpen)
-            .heightIn(min = 26.dp)
-            .padding(start = 8.dp, end = 6.dp),
-        Arrangement.spacedBy(5.dp),
-        Alignment.CenterVertically,
-    ) {
-        Text(text, Modifier.weight(1f, fill = false), style = AgentType.status, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        GlyphIcon(Glyphs.Forward, 11.dp, colors.muted)
-    }
-}
 
 /** Over the field, while [working] of them do: the way to all of them from wherever the conversation is. */
 @Composable

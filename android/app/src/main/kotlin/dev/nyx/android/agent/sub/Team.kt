@@ -43,9 +43,10 @@ data class TeamCount(val working: Int, val done: Int, val failed: Int) {
     }
 }
 
-/** On the way to all of them, in the bar at the top: [short] where the state beside it says the rest. Null when there are none. */
-fun TeamCount.label(short: Boolean, words: Words): String? = when {
-    working > 0 -> words.plural(if (short) R.plurals.agent_subs else R.plurals.agent_subs_still, working, working)
+/** What the way to all of them says, in the bar at the top. Null when there are none. */
+fun TeamCount.label(words: Words, live: Boolean = true): String? = when {
+    working > 0 && !live -> words.plural(R.plurals.agent_subs, all, all)
+    working > 0 -> words.plural(R.plurals.agent_subs_at_work, working, working)
     all == 0 -> null
     failed > 0 -> joined(listOf(words.plural(R.plurals.agent_subs, all, all), words.text(R.string.agent_subs_failed, failed)), words)
     else -> words.plural(R.plurals.agent_subs_done, all, all)

@@ -48,11 +48,11 @@ class TeamTest {
 
     @Test
     fun `the way to them says how many, also when all are done`() {
-        assertEquals("3 agents", TeamCount(3, 1, 0).label(short = true, words))
-        assertEquals("1 agent still working", TeamCount(1, 1, 0).label(short = false, words))
-        assertEquals("3 agents done", TeamCount(0, 3, 0).label(short = false, words))
-        assertEquals("3 agents · 1 failed", TeamCount(0, 2, 1).label(short = false, words))
-        assertEquals(null, TeamCount(0, 0, 0).label(short = true, words))
+        assertEquals("3 agents working", TeamCount(3, 1, 0).label(words))
+        assertEquals("1 agent working", TeamCount(1, 1, 0).label(words))
+        assertEquals("3 agents done", TeamCount(0, 3, 0).label(words))
+        assertEquals("3 agents · 1 failed", TeamCount(0, 2, 1).label(words))
+        assertEquals(null, TeamCount(0, 0, 0).label(words))
     }
 
     @Test

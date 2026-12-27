@@ -36,6 +36,10 @@ import dev.nyx.android.agent.commands.CommandBook
 import dev.nyx.android.agent.pictures.NoPictures
 import dev.nyx.android.agent.sub.SubAgentActions
 import dev.nyx.android.agent.sub.SubAgentPage
+import androidx.compose.foundation.background
+import androidx.compose.ui.Modifier
+import dev.nyx.android.agent.sub.TeamCount
+import dev.nyx.android.design.Nyx
 import dev.nyx.android.agent.sub.SubAgentView
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Step
@@ -226,7 +230,7 @@ class AgentScreenshots(private val theme: String) {
     }
 
     @Test
-    fun infoOpened() = picture("agent-info-opened", taps = listOf("Opus 5.6 · high · 14 % · $0.32")) {
+    fun infoOpened() = picture("agent-info-opened", taps = listOf("Finished")) {
         Page(view(AgentStatus.Finished, sample.finished, info = sample.info))
     }
 
@@ -264,6 +268,34 @@ class AgentScreenshots(private val theme: String) {
     }
 
     private val agents = SampleSubAgents.items(SINCE)
+
+    private fun header(name: String, fontScale: Float = 1f) = picture(name, fontScale) {
+        val info = sample.info.copy(mode = null)
+        val busy = TeamAction(TeamCount(2, 1, 0)) {}
+        val done = TeamAction(TeamCount(0, 3, 0)) {}
+        Column(Modifier.background(Nyx.colors.background)) {
+            for ((status, shown, team) in listOf(
+                Triple(AgentStatus.Finished, info, null),
+                Triple(AgentStatus.Finished, info.copy(mode = "accept edits"), done),
+                Triple(AgentStatus.Working(), info.copy(mode = "bypass permissions"), busy),
+                Triple(AgentStatus.Waiting, info.copy(model = "Claude Opus 5.6 with a very long name"), null),
+                Triple(AgentStatus.Stopped(), null, busy),
+            )) {
+                AgentTopBar("claude", shortStatusLine(status, rememberWords()), AgentSide.Chat, {}, {}, info = shown, onLook = {}, team = team)
+            }
+            AgentTopBar("an agent with quite a long name", shortStatusLine(AgentStatus.Working(), rememberWords()), AgentSide.Chat, {}, {}, info = info.copy(mode = "plan"), onLook = {}, team = busy)
+        }
+    }
+
+    @Test
+    fun header() = header("agent-header")
+
+    @Test
+    fun headerLarge() = header("agent-header-large-font", fontScale = 2f)
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi")
+    fun headerNarrow() = header("agent-header-narrow")
 
     @Test
     fun subAgents() = picture("agent-subagents") {

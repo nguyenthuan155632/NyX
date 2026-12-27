@@ -62,6 +62,7 @@ class Calls {
         retry = { made += "retry" },
         replyForMenu = { text, leaves -> made += "reply $text, then ${if (leaves) "to the terminal" else "stay"}" },
         openSub = { made += "open ${it.id}" },
+        look = { made += "look" },
     )
 }
 

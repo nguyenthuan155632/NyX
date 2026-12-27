@@ -345,12 +345,7 @@
         <item quantity="one">%1$d agent</item>
         <item quantity="other">%1$d agents</item>
     </plurals>
-    <!-- "Finished · 1 agent still working" -->
-    <plurals name="agent_subs_still">
-        <item quantity="one">%1$d agent still working</item>
-        <item quantity="other">%1$d agents still working</item>
-    </plurals>
-    <!-- In place of "Waiting for you", where the count of its agents stands beside it -->
+    <!-- In place of "Waiting for you", where what it runs with follows -->
     <string name="agent_waiting_short">Waiting</string>
     <plurals name="agent_subs_done">
         <item quantity="one">%1$d agent done</item>
@@ -365,6 +360,7 @@
     <string name="agent_subs_done">%1$d done</string>
     <string name="agent_subs_failed">%1$d failed</string>
     <string name="agent_subs_title">Agents</string>
+    <string name="agent_more">show more</string>
     <string name="agent_subs_show">show them</string>
     <!-- Those that are not in the list: the Mac only counts them -->
     <plurals name="agent_subs_elsewhere">
@@ -406,6 +402,8 @@
     <string name="agent_file_on_mac">This file is on the Mac. It can’t be opened from the phone.</string>
     <!-- What the agent runs with: "Opus 5.6 · high · 14 % · $0.32" -->
     <string name="agent_info_and">%1$s · %2$s</string>
+    <!-- What follows the state: "Finished · Opus 5.6 · 14 %" -->
+    <string name="agent_info_more">" · %1$s"</string>
     <string name="agent_info_percent">%1$d %%</string>
     <string name="agent_info_open">Show what it runs with</string>
     <string name="agent_info_title">What %1$s runs with</string>

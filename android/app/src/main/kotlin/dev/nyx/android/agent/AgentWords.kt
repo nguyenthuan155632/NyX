@@ -12,8 +12,8 @@ import dev.nyx.android.words.elapsed
 
 enum class StatusTone { Quiet, Working, Waiting, Finished, Stopped }
 
-/** The line under the name of the agent. With [glyphOnly] its text is only read aloud, as what is beside it says more. */
-data class StatusLine(val text: String, val tone: StatusTone, val glyphOnly: Boolean = false)
+/** How the agent does, under its name. */
+data class StatusLine(val text: String, val tone: StatusTone)
 
 /** [place] is the title of the tab the agent is in. While it works, it says for how long, if [since] is known. */
 fun statusLine(status: AgentStatus, place: String?, words: Words, since: Long? = null, now: Long = 0): StatusLine = when (status) {
@@ -30,6 +30,10 @@ fun statusLine(status: AgentStatus, place: String?, words: Words, since: Long? =
     is AgentStatus.ReadOnly -> StatusLine(lastSeen(status.last, words), StatusTone.Quiet)
     AgentStatus.Unavailable -> StatusLine(words.text(R.string.agent_only_terminal), StatusTone.Quiet)
 }
+
+/** The same in a word or two, where what the agent runs with follows it. */
+fun shortStatusLine(status: AgentStatus, words: Words): StatusLine =
+    statusLine(status, null, words).let { if (status == AgentStatus.Waiting) it.copy(text = words.text(R.string.agent_waiting_short)) else it }
 
 /** The same line over the terminal of the agent in [pane], where only the state of the pane is known. */
 fun statusLine(pane: Pane, place: String?, online: Boolean, words: Words): StatusLine {

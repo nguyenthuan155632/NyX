@@ -171,19 +171,37 @@ class AgentPageTest {
         open(view(AgentStatus.Working(), withAgents).copy(agentsRunning = 1))
         change(view(AgentStatus.Finished, done))
         misses("1 agent working")
-        compose.onAllNodesWithText("3 agents done")[0].assertIsDisplayed()
+        compose.onNodeWithContentDescription("3 agents done").assertIsDisplayed()
         compose.onAllNodes(hasClickLabel("show them")).assertCountEquals(1)
         // The room it took is given back, and the last message is still in view.
         sees("Message number 90")
     }
 
-    /** Beside the buttons of the bar there is no room for both in words. */
     @Test
-    fun `that others go on after the agent is said in full, and its own end by a tick`() {
-        open(view(AgentStatus.Finished, withAgents).copy(agentsRunning = 1))
-        sees("1 agent still working")
-        misses("Finished")
-        compose.onNodeWithContentDescription("Finished").assertIsDisplayed()
+    fun `the bar says the state and the essentials, and its agents are an action of their own`() {
+        open(view(AgentStatus.Finished, withAgents, info = SampleConversation.info).copy(agentsRunning = 1))
+        sees("Finished")
+        sees(" · Opus 5.6")
+        misses(" · $0.32")
+        compose.onNodeWithContentDescription("1 agent working").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Look at what it works on").assertIsDisplayed()
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Finished").performClick()
+        compose.waitForIdle()
+        sees("$0.32")
+    }
+
+    @Test
+    @Config(qualifiers = "w340dp-h700dp-xhdpi")
+    fun `on a narrow phone the actions go behind the dots before the switch is squeezed`() {
+        open(view(AgentStatus.Finished, withAgents, info = SampleConversation.info).copy(agentsRunning = 1))
+        sees("Finished")
+        compose.onNodeWithContentDescription("Terminal").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Look at what it works on").assertDoesNotExist()
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithContentDescription("1 agent working").performClick()
+        compose.waitForIdle()
+        sees("Look at what it works on")
     }
 
     @Test
@@ -198,7 +216,7 @@ class AgentPageTest {
     fun `nothing is said to work while the Mac is not reached`() {
         open(view(AgentStatus.ReadOnly(AgentStatus.Working()), withAgents).copy(agentsRunning = 1))
         misses("1 agent working")
-        sees("1 agent")
+        compose.onNodeWithContentDescription("3 agents").assertIsDisplayed()
     }
 
     private fun type(text: String) {

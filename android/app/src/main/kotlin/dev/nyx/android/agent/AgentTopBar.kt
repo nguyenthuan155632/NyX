@@ -2,6 +2,7 @@ package dev.nyx.android.agent
 
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,19 +10,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.design.GlyphButton
@@ -29,12 +24,8 @@ import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.KeyShape
 import dev.nyx.android.design.Nyx
-import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.Segment
 import dev.nyx.android.design.Segments
-import dev.nyx.android.design.Space
-import dev.nyx.android.design.Tag
-import dev.nyx.android.design.Tone
 import dev.nyx.android.design.described
 import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.words.rememberWords
@@ -55,89 +46,46 @@ fun AgentTopBar(
     onSwitch: ((AgentSide) -> Unit)?,
     modifier: Modifier = Modifier,
     onHoldTitle: (() -> Unit)? = null,
-    /** What it runs with, on a line of its own. A tap on the title shows all of it, with [onInfo]. */
+    /** What it runs with: the essentials follow the state. A tap on the title shows all of it, with [onInfo]. */
     info: AgentInfo? = null,
     onInfo: () -> Unit = {},
     /** To a picture of what the agent works on. */
     onLook: (() -> Unit)? = null,
-    /** Beside the status: the way to its subagents. */
-    team: (@Composable (Modifier) -> Unit)? = null,
+    /** The way to its subagents. */
+    team: TeamAction? = null,
 ) {
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (onBack != null) GlyphButton(Glyphs.Back, stringResource(R.string.back), onBack) else Spacer(Modifier.width(12.dp))
-        val line = info?.line(rememberWords())
-        val mode = info?.unusualMode
-        Column(
-            Modifier
-                .weight(1f)
-                .clip(KeyShape)
-                .titleTaps(onInfo.takeIf { line != null || mode != null }, onHoldTitle)
-                // The round corners cut what lies in them: the first letter of the last line.
-                .padding(4.dp),
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val beside = (if (onBack != null) 48.dp else 12.dp) + (if (onSwitch != null) SWITCH else 0.dp) + 22.dp
+        val both = bothFit(maxWidth - beside, LocalDensity.current.fontScale)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    name,
-                    Modifier.semantics { heading() },
-                    style = NyxType.cardTitle,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                // The name comes first: what is cut of the mode is in the sheet.
-                if (mode != null) Tag(mode, Tone.Accent, Modifier.weight(1f, fill = false))
+            if (onBack != null) GlyphButton(Glyphs.Back, stringResource(R.string.back), onBack) else Spacer(Modifier.width(12.dp))
+            val mode = info?.unusualMode
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clip(KeyShape)
+                    .titleTaps(onInfo.takeIf { mode != null || info?.line(rememberWords()) != null }, onHoldTitle)
+                    // The round corners cut what lies in them: the first letter of the last line.
+                    .padding(4.dp),
+                Arrangement.spacedBy(3.dp),
+            ) {
+                NameLine(name, mode)
+                StateLine(status, info)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalAlignment = Alignment.CenterVertically) {
-                Status(status, Modifier.weight(1f, fill = false))
-                team?.invoke(Modifier)
+            TopActions(onLook, team, both)
+            if (onSwitch != null) {
+                Spacer(Modifier.width(4.dp))
+                SideSwitch(side, onSwitch)
             }
-            if (line != null) Text(line, style = AgentType.info, color = Nyx.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (onLook != null) GlyphButton(Glyphs.Read, stringResource(R.string.look_from_here), onLook)
-        if (onSwitch != null) {
-            Spacer(Modifier.width(4.dp))
-            SideSwitch(side, onSwitch)
         }
     }
 }
 
-@Composable
-private fun Status(line: StatusLine, modifier: Modifier = Modifier) {
-    val colors = Nyx.colors
-    Row(
-        modifier.semantics {
-            liveRegion = LiveRegionMode.Polite
-            if (line.glyphOnly) contentDescription = line.text
-        },
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        when (line.tone) {
-            StatusTone.Quiet -> Unit
-            StatusTone.Working -> WorkingDots(14.dp)
-            StatusTone.Waiting -> GlyphIcon(Glyphs.Waiting, 14.dp, colors.accent, onTop = colors.onAccent)
-            StatusTone.Finished -> GlyphIcon(Glyphs.Finished, 14.dp, colors.good)
-            StatusTone.Stopped -> GlyphIcon(Glyphs.Cross, 14.dp, colors.bad)
-        }
-        if (!line.glyphOnly) Text(
-            line.text,
-            style = when (line.tone) {
-                StatusTone.Quiet -> AgentType.statusQuiet
-                StatusTone.Working, StatusTone.Finished -> AgentType.status
-                StatusTone.Waiting, StatusTone.Stopped -> AgentType.statusStrong
-            },
-            color = when (line.tone) {
-                StatusTone.Waiting -> colors.onTint
-                StatusTone.Stopped -> colors.bad
-                else -> colors.muted
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
+/** The switch and the space before it. */
+private val SWITCH = 101.dp
 
 @Composable
 internal fun SideSwitch(side: AgentSide, onSwitch: (AgentSide) -> Unit) = Segments {
