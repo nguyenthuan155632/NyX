@@ -305,6 +305,15 @@ How these were measured, and how to run them yourself:
   <img src="docs/screenshots/pilot.png" width="820" alt="Pilot's strip under a terminal: two targets picked in its text, A over seven lines and B over one of them, a question that names both, the agent it goes to, and the buttons to copy it or put it in that agent's prompt">
 </p>
 
+**Follow your agents from a phone**
+- **Phone** in the title bar (⇧⌘I) pairs a phone with a short code or a QR code. It
+  shows your windows, tabs and panes with what runs in each, opens a tab, and
+  types an answer for an agent.
+- It reaches your Mac through [Tailscale](https://tailscale.com), which both need,
+  encrypted, with no account and no server of ours. Nothing listens until you
+  open the panel first, and never on a network: only Tailscale leads there. See
+  [docs/remote.md](docs/remote.md).
+
 **A command for your scripts**
 - `nyx DIR` opens a directory from any shell, `nyx edit FILE:LINE` edits a
   file in the terminal and `nyx preview FILE` shows one as a preview.
@@ -375,6 +384,7 @@ ElevenLabs key with the Speech to Text permission.
 | [Driving a page](docs/browser-benchmark.md) | What `nyx web` saves an agent beside whole screenshots, measured, and where it does not |
 | [Voice typing](docs/voice.md) | Hold Fn, speak, let go (or ⇧⌘M): the spoken commands, the language button, the key it needs |
 | [Pilot](docs/pilot.md) | ⇧⌘P: point at text, lines or parts of a page, ask Claude Code or Codex about them, and what is shared |
+| [Phones](docs/remote.md) | ⇧⌘I: pair a phone, what it is told and what it can do, and how the two talk |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |
 | [Prompt](docs/prompt.md) | A Starship prompt in the status bar's colours, and how to set it up |

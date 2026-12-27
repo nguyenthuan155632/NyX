@@ -47,6 +47,7 @@ on the status bar's language button, for half a second and a small tip says what
 | ⌘Y / ⇧⌘B | The [history](browser.md#history) of web pages / your [bookmarks](browser.md#bookmarks), in the tab's web pane or a new one; again closes the list |
 | ⇧⌘J | The [downloads](browser.md#downloads), in the same way |
 | ⇧⌘S | The [browser workers](browser-swarm.md#the-list-of-workers) of this window's terminals: what each is at, and what you can do about it |
+| ⇧⌘I | [Pair a phone](remote.md#on-the-mac), and see and remove those that are paired |
 | ⌘. / ⇧⌘. | Take a web page over from the agent that drives it / hand it back |
 | ⌥⌘. | Go to the web page that waits for your answer |
 | ⌘A | Select all: the focused pane's scrollback and screen |

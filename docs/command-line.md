@@ -11,6 +11,7 @@ nyx edit FILE[:LINE]   # edit a file in this terminal
 nyx preview FILE       # show a file as a preview in a new tab
 nyx web open URL       # open a web page beside this terminal
 nyx review start       # show the findings of a code review in the Git panel
+nyx remote pair        # pair a phone, to follow and answer agents from it
 ```
 
 Run as `/Applications/NyX.app/Contents/MacOS/nyx setup path` the first time.
@@ -1021,6 +1022,41 @@ It ends with 0 and prints `ok`, or says on standard error what is wrong:
 | 1 | `NyX is not running (…)` | Nothing listens there, or a sandbox does not let the command open the socket |
 | 2 | What is wrong, and the usage | No such command, no reference or label, a label that is empty, longer than 80 characters or of more than one line |
 
+## Phones
+
+`nyx remote` is what the [Phone panel](remote.md#on-the-mac) (⇧⌘I) does, from a
+terminal. NyX has to be running.
+
+```sh
+nyx remote                      # is it on, where, and which phones are paired
+nyx remote pair                 # let a phone pair for two minutes
+nyx remote remove "Pixel 9"     # unpair one, by its name or its id
+```
+
+`nyx remote` prints a line for each thing it has to say, its parts separated by tabs:
+
+```
+remote	on
+name	Studio
+port	47600
+address	studio.tail1234.ts.net
+address	100.101.102.103
+phone	3f0c…	Pixel 9	Connected
+```
+
+`remote	off` stands alone, or with the reason when it should be on. `remote	waiting` and
+why means that there is no [way through Tailscale](remote.md#the-way-through-tailscale);
+`nyx remote pair` ends with 1 then. A phone has its
+id, its name, and `Connected` or when it was last here.
+
+`nyx remote pair` turns the remote on if it is off, prints the code and the link that
+the QR code has, which can be sent to the phone, and waits. When the code is used up by wrong tries it prints the next
+one. It ends with 0 once a phone paired, and with 1 when none did in two minutes. When
+you stop it, no phone can pair any more a few seconds later, unless the panel is open.
+
+`nyx remote remove` takes the name, the id, or at least the first four digits of the id.
+A name that two phones have is refused.
+
 ## Requests over the socket
 
 The same requests go straight over `nyx.sock`, one per connection: write the
@@ -1034,6 +1070,7 @@ request, shut down the writing side, read the answer to the end.
 | `nyx 1 web <pane>\n` then the words after `nyx web` as a JSON array of strings | `ok\n` then the reply, `ok\npending <ticket>`, or for a session that waits for its turn `ok\nqueued <ticket>` |
 | `nyx 1 review <pane>\n` then a JSON object, see [the messages of `nyx review`](review-agents.md#between-the-command-and-nyx) | `ok\n` then a JSON object |
 | `nyx 1 pilot <pane>\n` then the words after `nyx pilot` as a JSON array of strings | `ok\n` |
+| `nyx 1 remote sent=<ms>\n` then `["status"]`, `["pair"]`, `["wait","<ticket>"]` or `["remove","<phone>"]` | `ok\n` then what `nyx remote` prints; for `pair` and `wait` a line `asks` and ticket while Tailscale is asked, `open`, ticket, code and link, or `paired` and the name, or `over`, separated by tabs |
 
 `batch` and `flow` are no requests: `nyx web` sends their steps one by one.
 

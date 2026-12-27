@@ -2,21 +2,135 @@
 
 NyX for Android is a remote for the NyX on your Mac. It shows the windows, their
 tabs and what each pane is doing, opens a tab, and answers an agent that waits
-for you. It reaches the Mac over [Tailscale](https://tailscale.com) or the local
-network, and nothing in between: there is no account and no server of ours.
+for you. It reaches the Mac through [Tailscale](https://tailscale.com), which has to be
+on at both ends, at home too, with MagicDNS. There is no account and no server of ours.
 
 Both ends are in `crates/nyx-remote`. NyX runs the `Server` and is its `Host`,
 the part that knows the panes. The phone calls `pair` once, keeps what it gets,
 and opens a `Session` with it from then on. The crate has threads and no async
 runtime, and is the same code on macOS and Android.
 
+- [On the Mac](#on-the-mac)
+- [The way through Tailscale](#the-way-through-tailscale)
 - [The rules](#the-rules)
 - [Pairing](#pairing)
 - [Wire format](#wire-format)
 - [Messages](#messages)
 - [Limits and times](#limits-and-times)
 - [Where the paired phones are stored](#where-the-paired-phones-are-stored)
+- [How NyX uses it](#how-nyx-uses-it)
 - [Where to change what](#where-to-change-what)
+
+## On the Mac
+
+**Phone** in the title bar (⇧⌘I, also in the menu) opens the panel that pairs a
+phone. It shows the code in large letters with the time it is still good for, and
+a QR code that says the same and where this Mac is. Turn on Tailscale on the phone,
+and type or scan it there.
+A phone can pair only while the panel is open in one of the windows, or while
+`nyx remote pair` waits.
+
+The first time you open it turns the remote on, and NyX remembers that: until then
+nothing listens. **Turn off** in the panel closes the port and every connection,
+and stays that way until you turn it on again.
+
+Under the code is the address of this Mac, for a phone that cannot scan, and **Copy link**
+(⌘C): the link of the QR code, to send to the phone with any messenger. It pairs a phone for
+as long as the code is good.
+
+Below are the phones that are paired: a green dot for one that is
+connected, else when it was last here. **Remove** asks once, in the row, and then
+cuts the phone off at once; it has to pair again. ↑ ↓ go through the phones, ⌘⌫ asks
+to remove the lit one, ↩ removes it and Esc keeps it. Esc closes the panel.
+
+When the remote cannot be on, the panel says why:
+
+- The port is taken. NyX does not take another by itself, as your phones would not
+  find it: set `port` under `[remote]`.
+- The file with the paired phones cannot be read. NyX leaves it as it is.
+- Another NyX runs. Only the one that has the session has the phones.
+- Tailscale is not there, or not on. NyX sees by itself when it is: within half a minute, or
+  a few seconds while the panel is open.
+- Tailscale passes the port on to something else already. NyX leaves that as it is: set
+  another `port`.
+
+```toml
+[remote]
+enabled = true    # written when you open the panel first, or turn it on or off there
+port = 47600
+```
+
+`nyx remote` does the same from a terminal: see
+[the command line](command-line.md#phones).
+
+### What a phone is told
+
+The windows are in the order of their numbers, which stay the same while they are
+open. Of a tab it is the title, the folder and the branch of the pane that has
+the focus, and how the panes share its room. Of a pane:
+
+| What is in it | Name | State |
+| --- | --- | --- |
+| A shell at its prompt | `shell` | Idle |
+| A command | The program that has the terminal, such as `cargo` | Running |
+| A command that ended | The same, or `shell` for one that was too short to be seen | Finished with how long it took, or Failed with its exit code |
+| Claude Code or Codex | `claude` or `codex` | Working while it has the terminal |
+| A file in an editor | The name of the file | Idle |
+| A web page | Its title | Idle |
+| A private web page | `Private`, and nothing else of it leaves NyX | Idle |
+
+How a command ended is told until the next one starts there or you go to the pane:
+it gets the focus, or its window does. One that ends in the pane you are in is told
+too, as you may have left the Mac. NyX knows how a command ended when the shell says
+so, which [`nyx setup zsh`](status-bar.md) has it do. Without that a pane goes from
+Running to Idle.
+
+NyX tells that an agent has the terminal, and not yet whether it waits for you.
+
+### What a phone can do
+
+- **Open a tab** in one of the windows, in the folder of its active tab.
+- **Answer.** The text is typed in the pane, and then Return is pressed. For Claude
+  Code and Codex it goes the way a draft of [Pilot](pilot.md) does: as one pasted text,
+  to that program and no other, and Return only once it was read. When the agent has
+  ended, has an editor open or does not take pasted text, nothing is typed and the phone
+  is told why. For a shell, or another program that runs in it, text and Return go in one piece.
+  Control characters are taken out first.
+- A web page, a preview, an editor and a pane whose program has ended take no answer.
+
+## The way through Tailscale
+
+NyX listens on `127.0.0.1` alone. It never opens a port on a network: nobody on the local
+network reaches it, and macOS has no reason to ask about the firewall. The phones come
+through [Tailscale Serve](https://tailscale.com/kb/1312/serve), for which NyX runs
+
+```sh
+tailscale serve --bg --tcp=47600 tcp://127.0.0.1:47600
+```
+
+with the port of the config. From then on port 47600 of this Mac's address in Tailscale
+leads to NyX, for the devices of your Tailscale network that its rules let through. What gets
+there still has to pair.
+
+- NyX first asks `tailscale status --json` whether Tailscale is on and how this Mac is called
+  there, and `tailscale serve status --json` who has the port. When it leads to NyX already
+  nothing is done. When it leads anywhere else, or Funnel opens it to the internet, NyX
+  changes nothing and says so. It never touches another route.
+- It looks again every 5 minutes, after the Mac slept, and when the panel opens; every 30 seconds
+  while there is no way.
+- When you turn the remote off or quit NyX, it runs `tailscale serve --tcp=47600 off`, which takes
+  away that route alone. After a crash the route stays. It leads nowhere then, and the next
+  NyX finds it and goes on with it.
+
+To see the route, and to take it away by hand:
+
+```sh
+tailscale serve status
+tailscale serve --tcp=47600 off
+```
+
+`tailscale` is in `/Applications/Tailscale.app/Contents/MacOS/Tailscale` when your shell
+does not know it.
 
 ## The rules
 
@@ -29,6 +143,8 @@ These hold whatever a phone, or something that says it is one, sends.
   `169.254.0.0/16`, `fe80::/10`, `fc00::/7`) and Tailscale (`100.64.0.0/10`, and
   its IPv6 addresses, which are in `fc00::/7`). Any other is dropped before a
   byte of it is read.
+- NyX starts the server with `Server::start_on_loopback`, so all of its peers are this Mac:
+  Tailscale has the connection of the phone and passes on what it says.
 - A phone gets in with a pairing code once, and with the key it got for it from
   then on. There is no other way.
 - A phone is paired only while pairing is open on the Mac.
@@ -234,7 +350,50 @@ file, no phone is paired.
 The phone stores its own half: the id and the key of `Paired`, the name of the Mac
 and where it answered.
 
+## How NyX uses it
+
+`Remote` in [`src/app/remote.rs`](../src/app/remote.rs) has the server while the
+remote is on. What needs no window is in [`src/remote/`](../src/remote), where it is tested.
+
+- **Threads.** The server calls its `Host` on threads of its own. That is `Link` in
+  [`src/remote/host.rs`](../src/remote/host.rs): it sends an event to the thread of
+  the windows and waits for the answer, 2 seconds, or 6 for an answer to an agent.
+  The thread of the windows never waits for the server while that waits for
+  it: before the server is stopped, `Link::end` has all of them give up. What was asked
+  too long ago is not done any more, as the phone was told that it failed.
+- **The route** in Tailscale is made and taken away by one thread
+  ([`src/remote/route.rs`](../src/remote/route.rs)), which runs `tailscale` with 5 seconds for each
+  answer. NyX waits for it only as it quits, for at most 2 seconds.
+- **The workspace** is made when the server asks for it
+  ([`src/app/remote/snapshot.rs`](../src/app/remote/snapshot.rs)), from what NyX knows
+  already. `App::remote_changed` tells the server that something may be different. It is
+  called where a tab, a title, a folder, a branch, a page or the focus changes and
+  where a command starts or ends, not for output. The server asks at most five times a
+  second, and only while a phone watches.
+- **What runs in the panes** is looked at every 2 seconds and a quarter of a second
+  after a command started or ended, on a thread of its own, while a phone is
+  connected ([`src/app/remote/watch.rs`](../src/app/remote/watch.rs)). With none connected
+  nothing is looked at.
+- **An agent can say how it is** with an `AgentNote`
+  ([`src/remote/facts.rs`](../src/remote/facts.rs)) in `Pane::kept`: its state, what it
+  asks and since when. A note goes before what is seen from outside, and ends with the
+  command. Nothing sets one yet.
+
+`tests/remote_live.rs` runs a phone against a NyX that runs; how is said at its top.
+
 ## Where to change what
+
+In NyX:
+
+| Task | Start at | Rule | Test |
+| --- | --- | --- | --- |
+| Tell more of a pane | `Facts` and `told` in [`src/remote/facts.rs`](../src/remote/facts.rs), filled by `App::facts` in [`src/app/remote/snapshot.rs`](../src/app/remote/snapshot.rs) | Of a private page only `Private`. The snapshot does not wait for the system or the disk | `cargo test --locked -p nyx --bin nyx remote::` |
+| Do something for a phone | An `Event` in [`src/remote/host.rs`](../src/remote/host.rs), done in [`src/app/remote/requests.rs`](../src/app/remote/requests.rs) | `too_late` first. What goes to an agent goes through `deliver` | The same, and `tests/remote_live.rs` |
+| Change the panel | `Panel` and `Shown` in [`src/remote/panel.rs`](../src/remote/panel.rs), drawn by [`src/ui/phone.rs`](../src/ui/phone.rs), gathered and carried out in [`src/app/remote/shown.rs`](../src/app/remote/shown.rs) | It asks before it removes. The squares of the QR code are whole pixels | `cargo test --locked -p nyx --bin nyx phone` |
+| Change when phones can pair | `App::sync_pairing` in [`src/app/remote.rs`](../src/app/remote.rs) | Only while a panel is open or `nyx remote pair` asks | `a_command_that_stops_asking_ends_its_pairing` |
+| Change what is done with Tailscale | `make` and `remove` in [`src/remote/route.rs`](../src/remote/route.rs); what Tailscale says is read in [`src/remote/tailscale.rs`](../src/remote/tailscale.rs) | Only the route of NyX is made or taken away. What is not understood changes nothing | `cargo test --locked -p nyx --bin nyx remote::` |
+
+In the crate:
 
 | Task | Start at | Rule | Test |
 | --- | --- | --- | --- |

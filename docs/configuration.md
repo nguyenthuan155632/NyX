@@ -49,6 +49,10 @@ watermark = true      # the NyX mark behind the text
 # pause = 0.8         # with ⇧⌘M: seconds of silence that end a piece of speech, 0.3 - 3.0
 # idle = 60           # seconds without words until voice turns itself off, 5 - 3600
 
+# [remote]
+# enabled = true      # paired phones can reach NyX; the Phone panel (⇧⌘I) writes this
+# port = 47600        # where they do
+
 # [colors]
 # foreground = "#DDE3F0"
 # background = "#0A0E1C"
@@ -126,6 +130,12 @@ as `"vi"` or `"en"`; the button at the right end of the status bar changes it
 here, and writes `""` for Auto. `pause` and `idle` outside their ranges are moved to the
 nearer end. The key of the service is not in the config: it is the
 `ELEVENLABS_API_KEY` variable of your shell.
+
+`[remote]` is about [phones](remote.md#on-the-mac) that follow and answer your agents, through
+Tailscale.
+Without `enabled` nothing listens until you open the Phone panel, which writes `true`;
+**Turn off** in the panel writes `false`. Another `port`, for NyX and for Tailscale, is for when 47600 is taken: pair
+your phones again after you change it.
 
 `wrap` in `[editor]` says whether NyX's editor wraps long lines: `"auto"`
 wraps Markdown, plain text and other prose but not code, `"on"` and `"off"`
