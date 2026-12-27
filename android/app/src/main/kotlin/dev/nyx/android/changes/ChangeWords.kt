@@ -17,6 +17,9 @@ import java.time.format.DateTimeFormatter
 data class FileGroups(val staged: List<ChangedFile>, val unstaged: List<ChangedFile>) {
     /** Every file in the order that Next file goes through them. */
     val all: List<ChangedFile> get() = staged + unstaged
+
+    /** What one tap stages. For git a staged file is a solved one, so each file in conflict is staged by itself. */
+    val stageable: List<ChangedFile> get() = unstaged.filter { it.kind != Kind.Conflicted }
 }
 
 /** Keeps the order of git, but a conflict comes first: nothing can be committed before it is gone. */

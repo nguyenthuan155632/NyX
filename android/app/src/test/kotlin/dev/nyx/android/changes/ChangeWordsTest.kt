@@ -30,6 +30,7 @@ class ChangeWordsTest {
     @Test
     fun `a conflict comes first`() {
         val status = GitStatus(listOf(file("a", false), file("b", false, Kind.Conflicted), file("c", false)))
+        assertEquals(listOf("a", "c"), fileGroups(status).stageable.map { it.path })
         assertEquals(listOf("b", "a", "c"), fileGroups(status).unstaged.map { it.path })
     }
 

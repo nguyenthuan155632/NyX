@@ -73,8 +73,8 @@ fun FileList(
         contentPadding = padding,
     ) {
         above()
-        group(words.text(R.string.changes_staged), words.text(R.string.changes_unstage), words.text(R.string.changes_unstage_all), groups.staged, online, narrow, selected, onOpen, onMove)
-        group(words.text(R.string.changes_not_staged), words.text(R.string.changes_stage), words.text(R.string.changes_stage_all), groups.unstaged, online, narrow, selected, onOpen, onMove)
+        group(words.text(R.string.changes_staged), words.text(R.string.changes_unstage), words.text(R.string.changes_unstage_all), groups.staged, groups.staged, online, narrow, selected, onOpen, onMove)
+        group(words.text(R.string.changes_not_staged), words.text(R.string.changes_stage), words.text(R.string.changes_stage_all), groups.unstaged, groups.stageable, online, narrow, selected, onOpen, onMove)
         below()
         item { Spacer(Modifier.height(16.dp)) }
     }
@@ -85,6 +85,8 @@ private fun LazyListScope.group(
     action: String,
     all: String,
     files: List<ChangedFile>,
+    /** Those that [all] moves. */
+    together: List<ChangedFile>,
     online: Boolean,
     narrow: Boolean,
     selected: FileKey?,
@@ -100,7 +102,7 @@ private fun LazyListScope.group(
         ) {
             Text(title, Modifier.semantics { heading() }, style = NyxType.rowTitle)
             Text("${files.size}", Modifier.weight(1f), style = DiffType.count, color = Nyx.colors.muted)
-            QuietButton(all, { onMove(files) }, enabled = online)
+            if (together.isNotEmpty()) QuietButton(all, { onMove(together) }, enabled = online)
         }
     }
     itemsIndexed(files, key = { _, it -> "$title ${it.path}" }, contentType = { _, _ -> "file" }) { index, file ->
