@@ -152,7 +152,7 @@ waits for the phone, and prints what `claude_output(ask, decision)` gives:
 | `Approve` | `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}` |
 | `Deny` | `… "decision":{"behavior":"deny","message":"…"}`, with a message of its own when none was given |
 | `Choose`, `Reply` on a question | `… "decision":{"behavior":"allow","updatedInput":{…}}`: what the tool was given, and `answers` with the question's text for its key and the label or the text for its value |
-| `Reply` on a permission | A `deny` with the text for its message: the agent reads it and does that instead |
+| `Reply` on a permission | A `deny` whose message says that the tool was rejected and what the user said instead, in the words Claude Code has for an answer typed at its own prompt: a bare text would be taken for output of the tool |
 
 `Approve` of a plan (`ExitPlanMode`) gives the input back as `updatedInput`.
 An answer that does not fit is refused (`Refused`): a label that is no option, an

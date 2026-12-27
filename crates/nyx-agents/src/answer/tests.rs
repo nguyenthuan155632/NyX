@@ -48,9 +48,10 @@ fn a_denial_always_says_why() {
         let printed: serde_json::Value = serde_json::from_str(&claude_output(&bash, &decision).unwrap()).unwrap();
         assert_eq!(printed["hookSpecificOutput"]["decision"], json!({ "behavior": "deny", "message": DENIED }));
     }
-    // Words instead of a yes are a no that says what to do.
-    let printed: serde_json::Value = serde_json::from_str(&claude_output(&bash, &Decision::Reply { text: "use pnpm".into() }).unwrap()).unwrap();
-    assert_eq!(printed["hookSpecificOutput"]["decision"], json!({ "behavior": "deny", "message": "use pnpm" }));
+    // Words instead of a yes are a no that says what to do, and whose words they are.
+    let printed: serde_json::Value = serde_json::from_str(&claude_output(&bash, &Decision::Reply { text: " use pnpm\n".into() }).unwrap()).unwrap();
+    assert_eq!(printed["hookSpecificOutput"]["decision"], json!({ "behavior": "deny", "message": format!("{INSTEAD}use pnpm") }));
+    assert!(INSTEAD.ends_with("the user said:\n"));
 }
 
 #[test]

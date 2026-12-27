@@ -55,6 +55,11 @@ impl std::error::Error for Refused {}
 /// What the agent is told when a denial says nothing.
 pub const DENIED: &str = "The person denied this from their phone.";
 
+/// What stands before the words of a person who says what to do instead. A bare
+/// text would be taken for what the tool gave back, and not for an instruction:
+/// these are the words that Claude Code itself writes for one typed at its prompt.
+pub(crate) const INSTEAD: &str = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:\n";
+
 /// Whether the ask with this id is what `state` waits for right now: the one
 /// that is shown, and that a typed answer would go to.
 pub fn is_current(state: &AgentState, ask_id: &str) -> bool {
@@ -84,7 +89,7 @@ pub fn claude_output(ask: &Ask, decision: &Decision) -> Result<String, Refused> 
         // A plan is only taken as approved with what the tool was given.
         (AskKind::Permission { tool, .. }, Decision::Approve) => allowed((tool == PLAN).then(|| ask.input.clone())),
         (AskKind::Permission { .. }, Decision::Reply { text }) if text.trim().is_empty() => return Err(Refused::Empty),
-        (AskKind::Permission { .. }, Decision::Reply { text }) => denied(Some(text)),
+        (AskKind::Permission { .. }, Decision::Reply { text }) => denied(Some(&format!("{INSTEAD}{}", text.trim()))),
         (AskKind::Choice { options }, Decision::Choose { label }) if options.iter().any(|option| option.label == *label) => allowed(Some(answered(ask, label))),
         (AskKind::Choice { .. }, Decision::Choose { .. }) => return Err(Refused::NoSuchOption),
         (AskKind::Choice { .. }, Decision::Reply { text }) if text.trim().is_empty() => return Err(Refused::Empty),
