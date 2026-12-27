@@ -77,7 +77,7 @@ internal data class Paired(
 }
 
 @Serializable
-internal data class Session(val handle: Long, val mac: String, val features: List<String> = emptyList(), val limits: Limits? = null)
+internal data class Session(val handle: Long, val mac: String, val features: List<String> = emptyList(), val limits: Limits? = null, val run: String? = null)
 
 /** [file] is the word for a file that is on the Mac now. */
 @Serializable

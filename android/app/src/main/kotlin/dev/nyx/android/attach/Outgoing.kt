@@ -40,6 +40,9 @@ class Draft {
     }
 }
 
+/** A text that was not sent, or empty, and whether there were [files] with it, which are gone. */
+data class Left(val text: String, val files: Boolean)
+
 /** Why what was sent did not get through. */
 data class Problem(val message: String, val why: Why)
 
@@ -80,6 +83,14 @@ class Outgoing(
     var tooMany by mutableStateOf(false)
         private set
     private var job: Job? = null
+
+    /** What was left when NyX was started again. Somebody else may be in the pane, so it goes nowhere by itself. */
+    var left by mutableStateOf<Left?>(null)
+        private set
+
+    /** What the Mac calls the run of NyX that all of this was written for. */
+    var written: String? = null
+        private set
 
     /** The run of NyX in which it was sent. Another one may have another agent in this pane. */
     private var meant = 0
@@ -141,10 +152,43 @@ class Outgoing(
         stage = Stage.Writing
     }
 
+    /** The Mac calls its run [word]. After another one the pictures and files go, and the text is put aside. */
+    fun runs(word: String) {
+        val before = written
+        written = word
+        if (before == null || before == word) return
+        val text = draft.text.trim()
+        val files = pictures.all.value.isNotEmpty()
+        val earlier = left
+        forget()
+        val texts = listOfNotNull(earlier?.text?.ifEmpty { null }, text.ifEmpty { null })
+        if (texts.isNotEmpty() || files || earlier != null) left = Left(texts.joinToString("\n"), files || earlier?.files == true)
+    }
+
+    /** What the system kept of it while the app was gone. */
+    fun restore(text: String, word: String?, aside: String) {
+        val now = written
+        if (!draft.touched && text.isNotEmpty()) {
+            draft.text = text
+            written = word ?: now
+            if (now != null) runs(now)
+        }
+        if (left == null && aside.isNotEmpty()) left = Left(aside, files = false)
+    }
+
+    /** Puts the text that was left back into the field. */
+    fun takeLeft() {
+        val text = left?.text.orEmpty()
+        left = null
+        if (text.isNotEmpty()) draft.text = if (draft.text.isBlank()) text else "$text\n${draft.text}"
+    }
+
     fun forget() {
         job?.cancel()
         stage = Stage.Writing
         problem = null
+        left = null
+        tooMany = false
         draft.text = ""
         pictures.clear()
     }

@@ -121,6 +121,16 @@ class AttachScreenshots(private val theme: String) {
     }
 
     @Test
+    fun restarted() {
+        outgoing.runs("a")
+        outgoing.add(listOf(drawn("a")))
+        outgoing.draft.text = "Why is this so slow since yesterday?"
+        outgoing.runs("b")
+        pass(100)
+        picture("attach-restarted") { Page(ready, attaching = attaching) }
+    }
+
+    @Test
     fun filesSent() = picture("attach-files-sent") {
         val figures = SentFile("quarterly-figures-of-the-api-server-2026.csv", 48_000)
         val prompts = listOf(

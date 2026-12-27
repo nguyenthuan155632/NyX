@@ -45,6 +45,9 @@ internal fun rememberTerminalPictures(outbox: Outbox?, link: NyxLink, pane: Long
             Toast.makeText(context, said, Toast.LENGTH_LONG).show()
         }
     }
+    LaunchedEffect(pasting) {
+        pasting.dropped.collect { Toast.makeText(context, R.string.attach_dropped, Toast.LENGTH_LONG).show() }
+    }
     AttachSheet(
         1,
         outbox.files,

@@ -242,6 +242,42 @@ class OutgoingTest {
     }
 
     @Test
+    fun `in another run the files go and the text waits beside the field`() = with { out ->
+        out.runs("a")
+        out.add(listOf(picture("a")))
+        out.draft.text = "look at this"
+        pass(500)
+        out.runs("a")
+        assertNull(out.left)
+        out.sendAfterAnswer()
+        out.runs("b")
+        pass(5_000)
+        assertTrue(mac.handed.isEmpty())
+        assertTrue(out.states.isEmpty())
+        assertEquals("", out.draft.text)
+        assertEquals(Note.Restarted(Left("look at this", files = true)), noteOf(out.stage, out.problem, emptyList(), left = out.left))
+        out.draft.text = "hello"
+        out.takeLeft()
+        assertEquals("look at this\nhello", out.draft.text)
+        assertNull(out.left)
+        pass(5_000)
+        assertTrue(mac.handed.isEmpty())
+    }
+
+    @Test
+    fun `what the system kept is for the run it was written in`() = with { out ->
+        out.runs("b")
+        out.restore("from before", "a", aside = "")
+        assertEquals("" to Left("from before", files = false), out.draft.text to out.left)
+        val later = Outgoing(8, backgroundScope, out.pictures, { mac }, asked)
+        later.restore("from before", "a", aside = "")
+        later.runs("a")
+        assertEquals("from before" to null, later.draft.text to later.left)
+        later.runs("b")
+        assertEquals("" to Left("from before", files = false), later.draft.text to later.left)
+    }
+
+    @Test
     fun `after a lost connection to the same run it goes on by itself`() = with { out ->
         out.add(listOf(picture("a")))
         out.send(asks = false)

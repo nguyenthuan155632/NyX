@@ -8,8 +8,14 @@ import kotlinx.coroutines.flow.first
  * One run of NyX on the Mac. A pane has its number for as long as that: when NyX is started again it counts from 1
  * once more, and what was meant for one agent would reach another. After a lost connection it is not [sure] that it
  * is still the same run, until the Mac has said what there is.
+ *
+ * [word] is what the Mac itself calls the run. One from before there was such a word leaves it out, and then the number is
+ * a good guess.
  */
-data class Run(val number: Int = 0, val sure: Boolean = true)
+data class Run(val number: Int = 0, val sure: Boolean = true, val word: String? = null) {
+    /** The Mac is there and calls its run [now]. */
+    fun of(now: String): Run = Run(if (word == null || word == now) number else number + 1, sure = true, now)
+}
 
 /** For a Mac that never ends. */
 val OnlyRun: StateFlow<Run> = MutableStateFlow(Run())

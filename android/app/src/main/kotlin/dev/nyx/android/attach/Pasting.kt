@@ -38,6 +38,12 @@ class Pasting(
     /** Each time a path is in the terminal. Nobody hears it later. */
     val pasted: Flow<Upload.Kind> = _pasted
 
+    private var written: String? = null
+    private val _dropped = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Each time one is given up because NyX was started again. */
+    val dropped: Flow<Unit> = _dropped
+
     /** In the place of one that is still on its way. */
     fun send(source: Source) {
         cancel()
@@ -52,6 +58,15 @@ class Pasting(
         pictures.again()
         job?.cancel()
         job = scope.launch { paste() }
+    }
+
+    /** NyX was started again: another terminal may have the number of this one. */
+    fun runs(word: String) {
+        val before = written
+        written = word
+        if (before == null || before == word || pictures.all.value.isEmpty()) return
+        cancel()
+        _dropped.tryEmit(Unit)
     }
 
     fun cancel() {

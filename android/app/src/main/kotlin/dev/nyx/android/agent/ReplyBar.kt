@@ -58,7 +58,7 @@ fun ReplyBar(
 ) {
     val pictures = attach?.outgoing?.pictures?.all?.collectAsStateWithLifecycle()?.value.orEmpty()
     val stage = attach?.outgoing?.stage ?: Outgoing.Stage.Writing
-    val note = attach?.outgoing?.let { noteOf(it.stage, it.problem, pictures, it.tooMany) }
+    val note = attach?.outgoing?.let { noteOf(it.stage, it.problem, pictures, it.tooMany, it.left) }
     // What the Mac is just giving to the agent does not change any more.
     val handing = stage == Outgoing.Stage.Handing
     val canAdd = enabled && !handing && pictures.size < MOST_PICTURES

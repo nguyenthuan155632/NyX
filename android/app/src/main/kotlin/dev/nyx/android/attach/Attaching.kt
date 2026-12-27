@@ -16,14 +16,23 @@ import dev.nyx.android.link.MOST_PICTURES
 /** What a page needs to send pictures and [files] with its text. [takes] is false while the Mac would take neither. */
 class Attaching(val outgoing: Outgoing, val outbox: Outbox, val takes: Boolean, val files: Boolean = false)
 
-/** What was written comes back when the system had to end the app. */
+/** What was written comes back when the system had to end the app, with the run of NyX it was written for. */
 @Composable
-fun rememberDraft(given: Draft?): Draft {
-    var backup by rememberSaveable { mutableStateOf("") }
-    val draft = remember(given) {
-        (given ?: Draft()).also { if (!it.touched && backup.isNotEmpty()) it.text = backup }
+fun rememberDraft(outgoing: Outgoing?): Draft {
+    var text by rememberSaveable { mutableStateOf("") }
+    var word by rememberSaveable { mutableStateOf<String?>(null) }
+    var aside by rememberSaveable { mutableStateOf("") }
+    val draft = remember(outgoing) {
+        outgoing?.restore(text, word, aside)
+        outgoing?.draft ?: Draft().also { if (text.isNotEmpty()) it.text = text }
     }
-    LaunchedEffect(draft) { snapshotFlow { draft.text }.collect { backup = it } }
+    LaunchedEffect(draft) {
+        snapshotFlow { draft.text to outgoing?.left }.collect { (now, left) ->
+            text = now
+            word = outgoing?.written
+            aside = left?.text.orEmpty()
+        }
+    }
     return draft
 }
 

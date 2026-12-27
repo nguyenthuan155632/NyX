@@ -24,6 +24,8 @@ internal class ScriptedMac : Core {
     var refusal: CoreError? = null
     var pairMs = 100L
     var requestMs = 0L
+    /** What it calls its run. */
+    var run: String? = null
     var features = listOf("term", "agent", "git", "findings", "look", "upload", "upload_files")
 
     /** What it says to a request. */
@@ -78,7 +80,7 @@ internal class ScriptedMac : Core {
         if (credentials.deviceId !in devices) return failed(CoreError.UNPAIRED)
         open[++last] = Channel(Channel.UNLIMITED)
         owners[last] = credentials.deviceId
-        return Answer.Ok(Session(last, name, features))
+        return Answer.Ok(Session(last, name, features, run = run))
     }
 
     override suspend fun request(handle: Long, request: Request, timeoutMs: Long): Answer<JsonElement> {

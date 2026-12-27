@@ -166,7 +166,7 @@ private fun Chat(
 ) {
     val ask = view.ask.takeUnless { view.closed }
     val online = view.status !is AgentStatus.ReadOnly
-    val draft = rememberDraft(attaching?.outgoing?.draft)
+    val draft = rememberDraft(attaching?.outgoing)
     val attach = rememberAttachField(attaching)
     val typing = rememberTyping()
     var speaking by remember { mutableStateOf(false) }
@@ -309,6 +309,7 @@ private fun Chat(
                         writingTo = null
                     },
                     stop = { attach?.outgoing?.stop() },
+                    takeLeft = { attach?.outgoing?.takeLeft() },
                 ),
             )
         }

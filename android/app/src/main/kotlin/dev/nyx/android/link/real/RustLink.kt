@@ -331,6 +331,14 @@ internal class RustLink(
             seen()
             _features.value = Feature.entries.filter { it.id in session.features }.toSet()
             _limits.value = (session.limits ?: Limits()).let { if (Feature.UploadFiles.id in session.features) it else it.copy(file = null) }
+            _run.update { was ->
+                when (val word = session.run) {
+                    // It was another NyX that had one.
+                    null -> if (was.word == null) was else Run(was.number + 1)
+                    // NyX was changed for a newer one since.
+                    else -> if (was.word == null && _workspace.value != null) Run(was.number + 1, word = word) else was.of(word)
+                }
+            }
             move(Move.Up(pairing.mac))
             describe()
             wire.up(session)
@@ -347,7 +355,7 @@ internal class RustLink(
             val before = _workspace.value
             _run.update {
                 val same = it.sure || before == null || sameRun(before, now)
-                Run(if (same) it.number else it.number + 1)
+                it.copy(number = if (same) it.number else it.number + 1, sure = true)
             }
             _workspace.value = now
         }

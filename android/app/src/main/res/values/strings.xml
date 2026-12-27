@@ -175,6 +175,9 @@
     <!-- The same for one as for many. -->
     <string name="main_waiting" tools:ignore="PluralsCandidate">%1$d waiting</string>
     <string name="main_findings_left" tools:ignore="PluralsCandidate">%1$d left</string>
+    <!-- On a wide screen, beside the list of tabs -->
+    <string name="home_pane_closed">This pane was closed</string>
+    <string name="home_pane_closed_text">Choose another one from the list.</string>
     <string name="kept_title">Kept on the Mac</string>
     <string name="kept_text">You chose to keep this pane on the Mac, so its terminal and its conversation are not shown here. To change that, choose “Let phones see it” in the Phone panel of NyX.</string>
     <string name="kept_question">It needs an answer on the Mac, where this pane is kept</string>
@@ -899,6 +902,12 @@
     <string name="attach_remove">Remove %1$s</string>
     <string name="attach_preparing">Preparing the picture</string>
     <string name="attach_preparing_file">Copying the file</string>
+    <!-- "NyX was started again on the Mac, so this may be another agent. Not sent: “Fix the login”" -->
+    <string name="attach_left_text">NyX was started again on the Mac, so this may be another agent. Not sent: “%1$s”</string>
+    <string name="attach_left_both">NyX was started again on the Mac, so this may be another agent. The pictures and files are gone. Not sent: “%1$s”</string>
+    <string name="attach_left_files">NyX was started again on the Mac, so this may be another agent. The pictures and files were not sent.</string>
+    <string name="attach_left_take">Put it back</string>
+    <string name="attach_dropped">NyX was started again on the Mac, so nothing was pasted.</string>
     <string name="attach_waiting">Waiting for the Mac</string>
     <string name="attach_sending">%1$d%% sent</string>
     <string name="attach_there">On the Mac</string>

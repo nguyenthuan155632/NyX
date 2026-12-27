@@ -9,6 +9,7 @@ import dev.nyx.android.link.pane
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 
 /** What is on its way to each pane of the Mac, for as long as the app runs. */
@@ -21,19 +22,28 @@ class Outbox(
 ) {
     private val agents = mutableMapOf<Long, Outgoing>()
     private val terminals = mutableMapOf<Long, Pasting>()
+    /** What the Mac calls its run. */
+    private var run: String? = null
     private val online = link.state.map { it is LinkState.Connected }.distinctUntilChanged()
 
     init {
         // The panes of the next Mac have the same numbers.
+        scope.launch {
+            link.run.mapNotNull { it.word }.distinctUntilChanged().collect { word ->
+                run = word
+                agents.values.forEach { it.runs(word) }
+                terminals.values.forEach { it.runs(word) }
+            }
+        }
         scope.launch { link.state.collect { if (it is LinkState.Unpaired || it is LinkState.JustPaired) forget() } }
     }
 
     fun agent(pane: Long): Outgoing = agents.getOrPut(pane) {
         val asked = link.workspace.map { it.pane(pane)?.state == Pane.State.Waiting }.distinctUntilChanged()
-        Outgoing(pane, scope, attachments(), uploads, asked, run = link.run)
+        Outgoing(pane, scope, attachments(), uploads, asked, run = link.run).also { new -> run?.let(new::runs) }
     }
 
-    fun terminal(pane: Long): Pasting = terminals.getOrPut(pane) { Pasting(pane, scope, attachments(), link.run, uploads) }
+    fun terminal(pane: Long): Pasting = terminals.getOrPut(pane) { Pasting(pane, scope, attachments(), link.run, uploads).also { new -> run?.let(new::runs) } }
 
     fun source(uri: Uri, after: () -> Unit = {}): Source = preparer.source(uri, after)
 

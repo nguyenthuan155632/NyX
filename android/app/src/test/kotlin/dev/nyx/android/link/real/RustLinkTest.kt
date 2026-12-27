@@ -420,6 +420,29 @@ class RustLinkTest {
         assertEquals("while it is there it is one run", Run(first.number + 1), link.run.value)
     }
 
+    @Test
+    fun `the Mac says itself which run it is`() = runTest {
+        paired()
+        mac.workspace = workspace(100)
+        mac.run = "5f0c"
+        val link = connected()
+        val first = link.run.value
+        assertEquals("5f0c" to true, first.word to first.sure)
+        fun back(word: String?, now: Workspace) {
+            mac.vanish()
+            runCurrent()
+            assertFalse(link.run.value.sure)
+            mac.run = word
+            mac.workspace = now
+            mac.addrs = setOf(NAME)
+            pass(15_000)
+        }
+        back("5f0c", workspace(900))
+        assertEquals("nothing is as it was, and it is the same run", first, link.run.value)
+        back("77aa", workspace(900))
+        assertEquals("all is as it was, and it is another", Run(first.number + 1, word = "77aa"), link.run.value)
+    }
+
     private fun RustLink.lastSeen() = (state.value as LinkState.Reconnecting).lastSeen!! - NOW
 
     @Test

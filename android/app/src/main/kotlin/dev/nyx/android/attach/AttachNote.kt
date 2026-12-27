@@ -16,6 +16,7 @@ class NoteActions(
     val openTerminal: () -> Unit,
     val sendAfterAnswer: () -> Unit,
     val stop: () -> Unit,
+    val takeLeft: () -> Unit = {},
 )
 
 /** What the page says over the field about the pictures and files. At most one thing, the one that matters most. */
@@ -31,11 +32,15 @@ internal sealed interface Note {
     /** It may be in the prompt. The Mac says in [message] what happened. */
     data class MayBeThere(val message: String) : Note
     data class Failed(val message: String, val again: Boolean) : Note
+
+    /** NyX was started again before it was sent. */
+    data class Restarted(val left: Left) : Note
 }
 
-internal fun noteOf(stage: Outgoing.Stage, problem: Problem?, pictures: List<Attached>, tooMany: Boolean = false): Note? {
+internal fun noteOf(stage: Outgoing.Stage, problem: Problem?, pictures: List<Attached>, tooMany: Boolean = false, left: Left? = null): Note? {
     val failed = pictures.firstNotNullOfOrNull { picture -> (picture.state as? Attached.State.Failed)?.let { Note.Failed(it.message, picture.again) } }
     return when {
+        left != null -> Note.Restarted(left)
         stage == Outgoing.Stage.AfterAnswer -> Note.AfterAnswer
         stage == Outgoing.Stage.Handing -> Note.Handing
         problem?.why == Why.Asks -> Note.Asks
@@ -66,6 +71,18 @@ internal fun AttachNote(note: Note, actions: NoteActions, modifier: Modifier = M
         stringResource(R.string.attach_open_terminal),
         actions.openTerminal,
     )
+    is Note.Restarted -> Banner(
+        when {
+            note.left.text.isEmpty() -> stringResource(R.string.attach_left_files)
+            note.left.files -> stringResource(R.string.attach_left_both, note.left.text.shortened())
+            else -> stringResource(R.string.attach_left_text, note.left.text.shortened())
+        },
+        Glyphs.Risk,
+        Tone.Problem,
+        modifier,
+        stringResource(if (note.left.text.isEmpty()) R.string.close else R.string.attach_left_take),
+        actions.takeLeft,
+    )
     is Note.Failed -> Banner(
         note.message,
         Glyphs.Risk,
@@ -79,3 +96,8 @@ internal fun AttachNote(note: Note, actions: NoteActions, modifier: Modifier = M
 @Composable
 private fun Line(text: Int, glyph: Glyph, tone: Tone, modifier: Modifier, action: Int? = null, onAction: () -> Unit = {}) =
     Banner(stringResource(text), glyph, tone, modifier, action?.let { stringResource(it) }, onAction)
+
+/** Enough of a text to know it again. */
+private fun String.shortened(): String = replace('\n', ' ').let { if (it.length <= SHOWN) it else it.take(SHOWN).trimEnd() + "…" }
+
+private const val SHOWN = 80
