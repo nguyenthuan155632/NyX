@@ -103,7 +103,7 @@ impl Host for Fake {
     }
 
     fn look_targets(&self) -> Result<Vec<LookOffer>, String> {
-        Ok(vec![LookOffer::Pane { id: 7, title: "Shop".into(), kind: "web".into() }, LookOffer::Screen { id: 1, name: "Built-in".into(), width: 3024, height: 1964 }])
+        Ok(vec![LookOffer::Pane { id: 7, title: "Shop".into(), kind: "web".into(), url: None }, LookOffer::Screen { id: 1, name: "Built-in".into(), width: 3024, height: 1964 }])
     }
 
     fn look_shot(&self, _: LookTarget, max: u32) -> Result<Shot, String> {
