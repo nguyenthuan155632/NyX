@@ -149,10 +149,10 @@ class ReadAloudTest {
         )
     }
 
-    private fun showChanges() = show {
-        PanelHost(Destination.Changes) { bottom, actions ->
-            ChangesScreen(changes, FindingsModel(FakeFindingsLink(mainScope()) { PANEL_NOW }), WrapStore(ApplicationProvider.getApplicationContext()), PANEL_NOW, true, bottom, actions)
-        }
+    private fun showChanges() {
+        val findings = FindingsModel(FakeFindingsLink(mainScope()) { PANEL_NOW })
+        val wraps = WrapStore(ApplicationProvider.getApplicationContext())
+        show { PanelHost(Destination.Changes) { bottom, actions -> ChangesScreen(changes, findings, wraps, PANEL_NOW, true, bottom, actions) } }
     }
 
     @Test
