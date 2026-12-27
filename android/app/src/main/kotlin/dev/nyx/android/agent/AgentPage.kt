@@ -26,10 +26,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.nyx.android.R
 import dev.nyx.android.agent.ask.AskActions
 import dev.nyx.android.agent.ask.AskPanel
 import dev.nyx.android.agent.ask.DockShape
@@ -46,6 +48,7 @@ import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.voice.Microphone
 import dev.nyx.android.voice.MicrophoneDenied
 import dev.nyx.android.voice.rememberMicrophone
+import dev.nyx.android.words.rememberWords
 
 /** One agent as the page shows it. [place] is the title of its tab. */
 data class AgentView(
@@ -171,7 +174,7 @@ private fun Chat(
     val top: @Composable () -> Unit = {
         AgentTopBar(
             name = view.name,
-            status = statusLine(view.status, view.place),
+            status = statusLine(view.status, view.place, rememberWords()),
             side = AgentSide.Chat,
             onBack = actions.back.takeIf { switch },
             onSwitch = if (switch) ({ actions.openTerminal() }) else null,
@@ -210,7 +213,7 @@ private fun Chat(
             Dock.Field -> ReplyBar(
                 text = draft,
                 onChange = { draft = it },
-                hint = if (view.status == AgentStatus.Ready) "Ask ${view.name}" else "Reply to ${view.name}",
+                hint = if (view.status == AgentStatus.Ready) stringResource(R.string.agent_ask, view.name) else stringResource(R.string.agent_reply_to, view.name),
                 enabled = view.status.takesReplies(),
                 line = view.status.takesReplies() && view.items.isNotEmpty(),
                 focus = writing,

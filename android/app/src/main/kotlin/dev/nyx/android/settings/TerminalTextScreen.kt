@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -66,10 +67,11 @@ fun TerminalTextScreen(
 private fun SizeCard(text: TerminalText, onSize: (Float) -> Unit) = NyxCard(Modifier.fillMaxWidth(), spacing = 8.dp) {
     val density = LocalDensity.current
     val width = with(density) { LocalWindowInfo.current.containerSize.width.toDp().value }
+    val columns = columns(width, text.size, density.fontScale)
     val measure = stringResource(
         R.string.settings_size_measure,
         points(text.size, rememberWords()),
-        columns(width, text.size, density.fontScale),
+        pluralStringResource(R.plurals.terminal_columns, columns, columns),
     )
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.settings_size), Modifier.weight(1f), style = NyxType.listTitle)

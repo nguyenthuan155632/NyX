@@ -18,8 +18,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.agent.AgentType
 import dev.nyx.android.agent.askTitle
 import dev.nyx.android.design.ButtonLook
@@ -28,6 +30,7 @@ import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.words.rememberWords
 
 @Composable
 internal fun ChoiceAsk(agent: String, ask: AgentAsk.Choice, gate: TapGate, shape: DockShape, actions: AskActions) =
@@ -35,7 +38,7 @@ internal fun ChoiceAsk(agent: String, ask: AgentAsk.Choice, gate: TapGate, shape
         shape,
         answers = {
             NyxButton(
-                "Reply with something else",
+                stringResource(R.string.agent_reply_else),
                 { gate.pass(actions.replyInstead) },
                 Modifier.fillMaxWidth(),
                 ButtonLook.Text,
@@ -44,7 +47,7 @@ internal fun ChoiceAsk(agent: String, ask: AgentAsk.Choice, gate: TapGate, shape
             )
         },
     ) {
-        AskHeader(askTitle(agent, ask))
+        AskHeader(askTitle(agent, ask, rememberWords()))
         AskQuestion(ask.question, shape)
         Options(ask.options, enabled = !gate.answered) { index -> gate.answer { actions.choose(ask.id, index) } }
     }

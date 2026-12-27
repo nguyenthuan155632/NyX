@@ -17,8 +17,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.agent.AgentType
 import dev.nyx.android.agent.askTitle
 import dev.nyx.android.design.ButtonLook
@@ -31,6 +33,7 @@ import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.link.AgentAsk.Permission
+import dev.nyx.android.words.rememberWords
 
 /** Asks whether the agent may do something. What can't be undone is asked twice. */
 @Composable
@@ -44,30 +47,30 @@ internal fun PermissionAsk(agent: String, ask: Permission, gate: TapGate, shape:
         shape,
         answers = {
             if (confirming) {
-                // "Go back" is where "Approve once" was, so that a double tap approves nothing.
+                // stringResource(R.string.agent_go_back) is where stringResource(R.string.agent_approve_once) was, so that a double tap approves nothing.
                 Answers(
                     shape,
-                    first = { AnswerButton("Go back", { confirming = false }, it, ButtonLook.Outlined, shape) },
+                    first = { AnswerButton(stringResource(R.string.agent_go_back), { confirming = false }, it, ButtonLook.Outlined, shape) },
                     second = {
-                        val yes = "Yes, approve once"
+                        val yes = stringResource(R.string.agent_approve_yes)
                         AnswerButton(yes, approve, it, ButtonLook.Grave, shape, enabled = !gate.answered)
                     },
                 )
-                NyxButton("Deny", deny, Modifier.fillMaxWidth(), ButtonLook.Text, ButtonSize.Small, enabled = !gate.answered)
+                NyxButton(stringResource(R.string.home_deny), deny, Modifier.fillMaxWidth(), ButtonLook.Text, ButtonSize.Small, enabled = !gate.answered)
             } else {
                 Answers(
                     shape,
                     first = {
                         val onApprove = { if (ask.isGrave) gate.pass { confirming = true } else approve() }
                         val look = if (ask.isGrave) ButtonLook.Outlined else ButtonLook.Primary
-                        AnswerButton("Approve once", onApprove, it, look, shape, Glyphs.Yes, !gate.answered)
+                        AnswerButton(stringResource(R.string.agent_approve_once), onApprove, it, look, shape, Glyphs.Yes, !gate.answered)
                     },
                     second = {
-                        AnswerButton("Deny", deny, it, ButtonLook.Outlined, shape, Glyphs.No, !gate.answered)
+                        AnswerButton(stringResource(R.string.home_deny), deny, it, ButtonLook.Outlined, shape, Glyphs.No, !gate.answered)
                     },
                 )
                 NyxButton(
-                    "Reply with something else",
+                    stringResource(R.string.agent_reply_else),
                     { gate.pass(actions.replyInstead) },
                     Modifier.fillMaxWidth(),
                     ButtonLook.Text,
@@ -77,18 +80,18 @@ internal fun PermissionAsk(agent: String, ask: Permission, gate: TapGate, shape:
             }
         },
     ) {
-        AskHeader(askTitle(agent, ask))
+        AskHeader(askTitle(agent, ask, rememberWords()))
         AskQuestion(when {
                 !confirming -> ask.question
-                ask.isCut -> "Approve it without having seen all of it?"
-                else -> "Approve it, although it can’t be undone?"
+                ask.isCut -> stringResource(R.string.agent_approve_unseen)
+                else -> stringResource(R.string.agent_approve_grave)
             }, shape)
         ask.command?.let { Command(if (ask.isCut) it.take(MOST_SHOWN) + "…" else it, shape) }
         Place(ask, shape)
         if (!confirming && ask.isCut) {
-            RiskNote("This is only the beginning of the command. Read the rest in the terminal.")
+            RiskNote(stringResource(R.string.agent_command_cut))
         } else if (!confirming && ask.risky) {
-            RiskNote("This can’t be undone.")
+            RiskNote(stringResource(R.string.agent_no_undo))
         }
     }
 }
@@ -151,8 +154,8 @@ private fun Place(ask: Permission, shape: DockShape) {
         verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        ask.folder?.let { PlaceName(Glyphs.Folder, 16.dp, "Folder", it) }
-        branch?.let { PlaceName(Glyphs.Branch, 15.dp, "Branch", it) }
+        ask.folder?.let { PlaceName(Glyphs.Folder, 16.dp, stringResource(R.string.agent_folder), it) }
+        branch?.let { PlaceName(Glyphs.Branch, 15.dp, stringResource(R.string.home_branch), it) }
     }
 }
 

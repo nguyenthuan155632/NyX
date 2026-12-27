@@ -12,13 +12,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
@@ -26,6 +27,7 @@ import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.Segment
 import dev.nyx.android.design.Segments
+import dev.nyx.android.design.described
 
 /** The two ways to look at the pane of an agent. */
 enum class AgentSide { Chat, Terminal }
@@ -49,7 +51,7 @@ fun AgentTopBar(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBack != null) GlyphButton(Glyphs.Back, "Back", onBack) else Spacer(Modifier.width(12.dp))
+        if (onBack != null) GlyphButton(Glyphs.Back, stringResource(R.string.back), onBack) else Spacer(Modifier.width(12.dp))
         Column(titleModifier.weight(1f)) {
             Text(
                 name,
@@ -101,13 +103,13 @@ private fun Status(line: StatusLine) {
 internal fun SideSwitch(side: AgentSide, onSwitch: (AgentSide) -> Unit) = Segments {
     for ((each, glyph, name) in Sides) {
         val chosen = side == each
-        Segment(chosen, { if (!chosen) onSwitch(each) }, Modifier.width(44.dp).semantics { contentDescription = name }) {
+        Segment(chosen, { if (!chosen) onSwitch(each) }, Modifier.width(44.dp).described(stringResource(name))) {
             GlyphIcon(glyph, 21.dp, if (chosen) Nyx.colors.onTint else it)
         }
     }
 }
 
 private val Sides = listOf(
-    Triple(AgentSide.Chat, Glyphs.Chat, "Chat"),
-    Triple(AgentSide.Terminal, Glyphs.Prompt, "Terminal"),
+    Triple(AgentSide.Chat, Glyphs.Chat, R.string.agent_chat),
+    Triple(AgentSide.Terminal, Glyphs.Prompt, R.string.agent_terminal),
 )

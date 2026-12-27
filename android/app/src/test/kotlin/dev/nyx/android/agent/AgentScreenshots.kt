@@ -10,6 +10,7 @@ import dev.nyx.android.agent.ask.TapGate
 import dev.nyx.android.agent.voice.FakeVoiceSource
 import dev.nyx.android.link.AgentItem.Step
 import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.words.rememberWords
 import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.main.MainFrame
 import dev.nyx.android.screens.PHONE
@@ -121,7 +122,7 @@ class AgentScreenshots(private val theme: String) {
     fun rawTerminal() = picture("agent-raw-terminal") {
         MainFrame(null, 0, {}) {
             Column {
-                AgentTopBar("claude", statusLine(AgentStatus.Waiting, null), AgentSide.Terminal, {}, {})
+                AgentTopBar("claude", statusLine(AgentStatus.Waiting, null, rememberWords()), AgentSide.Terminal, {}, {})
                 TerminalStandIn()
             }
         }

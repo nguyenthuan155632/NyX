@@ -19,10 +19,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.agent.AgentType
 import dev.nyx.android.agent.ask.DockShape
 import dev.nyx.android.agent.ask.Panel
@@ -56,9 +58,9 @@ fun VoicePanel(
         gap = 16.dp,
         answers = {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                NyxButton("Cancel", onCancel, Modifier.weight(1f), ButtonLook.Outlined)
+                NyxButton(stringResource(R.string.cancel), onCancel, Modifier.weight(1f), ButtonLook.Outlined)
                 NyxButton(
-                    "Send reply",
+                    stringResource(R.string.agent_send_reply),
                     onSend,
                     Modifier.weight(1f),
                     enabled = canSend && state.transcript.isNotBlank(),
@@ -69,7 +71,7 @@ fun VoicePanel(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).background(if (state.listening) colors.accent else colors.line, CircleShape))
             Text(
-                if (state.listening) "Listening" else "Not listening",
+                if (state.listening) stringResource(R.string.voice_listening) else stringResource(R.string.voice_not_listening),
                 Modifier.weight(1f),
                 style = AgentType.optionNumber,
                 color = if (state.listening) colors.onTint else colors.muted,
@@ -77,12 +79,12 @@ fun VoicePanel(
             if (state.listening) {
                 Text(state.language, style = NyxType.rowText, color = colors.muted)
             } else {
-                QuietButton("Speak again", onAgain)
+                QuietButton(stringResource(R.string.voice_again), onAgain)
             }
         }
         val silent = state.transcript.isBlank()
         Text(
-            if (silent) state.problem ?: "Say your reply" else state.transcript,
+            if (silent) state.problem ?: stringResource(R.string.agent_say_reply) else state.transcript,
             Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
             style = AgentType.spoken,
             color = if (silent) colors.muted else colors.ink,

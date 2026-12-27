@@ -33,9 +33,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.agent.markdown.MarkdownText
 import dev.nyx.android.agent.steps.StepCard
 import dev.nyx.android.design.GlyphIcon
@@ -172,7 +174,7 @@ private fun QuestionStrip(question: String, onClick: () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(colors.tint)
-            .clickable(onClickLabel = "Show the answers", role = Role.Button, onClick = onClick)
+            .clickable(onClickLabel = stringResource(R.string.agent_show_answers), role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -199,6 +201,6 @@ private fun NewMessages(onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         GlyphIcon(Glyphs.ToBottom, 18.dp, colors.onTint)
-        Text("New messages", style = NyxType.label, color = colors.onTint)
+        Text(stringResource(R.string.agent_new_messages), style = NyxType.label, color = colors.onTint)
     }
 }

@@ -9,10 +9,17 @@ import dev.nyx.android.link.EditLine.Kind.Added
 import dev.nyx.android.link.EditLine.Kind.Gap
 import dev.nyx.android.link.EditLine.Kind.Removed
 import dev.nyx.android.link.EditLine.Kind.Same
+import dev.nyx.android.words.phoneWords
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class EditRowsTest {
+    private val words = phoneWords()
     @Test
     fun `an edit has the colours of its language, each side its own`() {
         val rows = editRows(
@@ -23,6 +30,7 @@ class EditRowsTest {
                 EditLine(Same, "return", 9),
             ),
             Language.Script,
+            words,
         )
         val lines = rows.filterIsInstance<DiffRow.Line>()
         assertEquals(listOf(DiffLine.Kind.Removed, DiffLine.Kind.Added, DiffLine.Kind.Context), lines.map { it.kind })
@@ -34,7 +42,7 @@ class EditRowsTest {
 
     @Test
     fun `a long edit ends with how much more there is`() {
-        val rows = editRows(List(121) { EditLine(Added, "x", it) }, language = null)
+        val rows = editRows(List(121) { EditLine(Added, "x", it) }, language = null, words)
         assertEquals(121, rows.size)
         assertEquals(DiffRow.Notice("1 more line"), rows.last())
     }

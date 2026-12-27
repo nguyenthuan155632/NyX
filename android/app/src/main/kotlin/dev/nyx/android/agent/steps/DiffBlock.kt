@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.diff.DiffLines
 import dev.nyx.android.diff.DiffRow
@@ -20,7 +21,8 @@ import dev.nyx.android.diff.languageOf
 import dev.nyx.android.diff.shownText
 import dev.nyx.android.link.DiffLine
 import dev.nyx.android.link.EditLine
-import dev.nyx.android.words.plural
+import dev.nyx.android.words.Words
+import dev.nyx.android.words.rememberWords
 
 private const val MOST_LINES = 120
 
@@ -29,14 +31,15 @@ private const val MOST_LINES = 120
 fun DiffBlock(lines: List<EditLine>, file: String, modifier: Modifier = Modifier) {
     val colors = Nyx.colors
     val shape = RoundedCornerShape(10.dp)
+    val words = rememberWords()
     DiffLines(
-        remember(lines, file) { editRows(lines, languageOf(file)) },
+        remember(lines, file, words) { editRows(lines, languageOf(file), words) },
         modifier.fillMaxWidth().clip(shape).background(colors.background).border(1.dp, colors.line, shape)
             .padding(vertical = 6.dp),
     )
 }
 
-internal fun editRows(lines: List<EditLine>, language: Language?): List<DiffRow> = buildList {
+internal fun editRows(lines: List<EditLine>, language: Language?, words: Words): List<DiffRow> = buildList {
     // The two sides are two texts, as in a whole diff.
     var old: Stretch? = null
     var new: Stretch? = null
@@ -59,5 +62,5 @@ internal fun editRows(lines: List<EditLine>, language: Language?): List<DiffRow>
         add(DiffRow.Line(kind, line.number, text, coloured?.spans.orEmpty(), marked = false))
     }
     val more = lines.size - MOST_LINES
-    if (more > 0) add(DiffRow.Notice("$more more ${plural(more, "line", "lines")}"))
+    if (more > 0) add(DiffRow.Notice(words.plural(R.plurals.agent_lines_more, more, more)))
 }

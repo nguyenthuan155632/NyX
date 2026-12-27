@@ -13,8 +13,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.agent.ask.aboveSystem
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
@@ -46,14 +48,14 @@ fun ReplyBar(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (line) Divider()
-        if (onAnswers != null) NyxButton("Back to the answers", onAnswers, Modifier.padding(top = 4.dp), ButtonLook.Text, ButtonSize.Small)
+        if (onAnswers != null) NyxButton(stringResource(R.string.agent_back_to_answers), onAnswers, Modifier.padding(top = 4.dp), ButtonLook.Text, ButtonSize.Small)
         val requester = remember { FocusRequester() }
         if (focus) LaunchedEffect(Unit) { requester.requestFocus() }
         ReplyField(
             text,
             onChange,
             hint,
-            ReplyLabels("Reply", "Speak", "Send"),
+            ReplyLabels(stringResource(R.string.agent_reply), stringResource(R.string.speak), stringResource(R.string.main_answer_send)),
             onSend,
             Modifier
                 // As wide as the conversation above, which has the same margins.

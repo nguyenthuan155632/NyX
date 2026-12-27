@@ -17,7 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -60,7 +60,7 @@ fun SizeIndicator(size: Float, columns: Int, modifier: Modifier = Modifier) {
     ) {
         GlyphIcon(Glyphs.Letters, 20.dp, colors.onTint)
         Text(points(size, rememberWords()), style = TerminalType.indicator)
-        Text(stringResource(R.string.terminal_columns, columns), style = TerminalType.note, color = colors.muted)
+        Text(pluralStringResource(R.plurals.terminal_columns, columns, columns), style = TerminalType.note, color = colors.muted)
     }
 }
 

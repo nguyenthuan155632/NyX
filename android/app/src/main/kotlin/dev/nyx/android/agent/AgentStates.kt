@@ -17,10 +17,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.Banner
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
@@ -33,19 +34,21 @@ import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.SkeletonBar
 import dev.nyx.android.design.Tone
 import dev.nyx.android.design.UnderBar
+import dev.nyx.android.design.described
 import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.words.rememberWords
 
 /** Above the conversation while the link is down. */
 @Composable
 fun OfflineBanner(onRetry: () -> Unit) =
-    Banner("Mac offline. Answers can’t be sent now.", Glyphs.Offline, Tone.Problem, UnderBar, "Retry", onRetry)
+    Banner(stringResource(R.string.agent_offline), Glyphs.Offline, Tone.Problem, UnderBar, stringResource(R.string.retry), onRetry)
 
 /** The shape of a conversation while it is being read. */
 @Composable
 fun ReadingSkeleton(modifier: Modifier = Modifier) = Column(
     modifier
         .fillMaxSize()
-        .semantics { contentDescription = "Reading the conversation" }
+        .described(stringResource(R.string.agent_reading))
         .padding(horizontal = 16.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
 ) {
@@ -63,17 +66,17 @@ private const val CARD = -1f
 
 @Composable
 fun NothingAsked(agent: String, folder: String?, modifier: Modifier = Modifier) =
-    EmptyState(Glyphs.Chat, "Nothing here yet", emptyNote(agent, folder), modifier)
+    EmptyState(Glyphs.Chat, stringResource(R.string.agent_nothing), emptyNote(agent, folder, rememberWords()), modifier)
 
 /** The conversation can't be shown, but the terminal can. */
 @Composable
 fun NoConversation(agent: String, onTerminal: () -> Unit, modifier: Modifier = Modifier) = EmptyState(
     Glyphs.Prompt,
-    "Can’t read this conversation",
-    "The terminal shows everything $agent says, and takes your answers too.",
+    stringResource(R.string.agent_unreadable),
+    stringResource(R.string.agent_unreadable_text, agent),
     modifier,
 ) {
-    NyxButton("See terminal", onTerminal, Modifier.padding(top = 6.dp))
+    NyxButton(stringResource(R.string.home_see_terminal), onTerminal, Modifier.padding(top = 6.dp))
 }
 
 /** At the end of the conversation of an agent whose process ended. */
@@ -90,13 +93,13 @@ fun StoppedCard(agent: String, stopped: AgentStatus.Stopped, onTerminal: () -> U
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
             GlyphIcon(Glyphs.Cross, 19.dp, colors.bad)
-            Text("$agent stopped by itself", Modifier.semantics { heading() }, style = AgentType.sectionTitle)
+            Text(stringResource(R.string.agent_stopped_itself, agent), Modifier.semantics { heading() }, style = AgentType.sectionTitle)
         }
         stopped.reason?.let { Text(it, style = AgentType.activity, color = colors.muted) }
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val each = Modifier.weight(1f).fillMaxHeight()
-            NyxButton("See terminal", onTerminal, each, ButtonLook.Outlined, ButtonSize.Small, inset = 8.dp)
-            NyxButton("Start again", onRestart, each, size = ButtonSize.Small, inset = 8.dp)
+            NyxButton(stringResource(R.string.home_see_terminal), onTerminal, each, ButtonLook.Outlined, ButtonSize.Small, inset = 8.dp)
+            NyxButton(stringResource(R.string.agent_start_again), onRestart, each, size = ButtonSize.Small, inset = 8.dp)
         }
     }
 }

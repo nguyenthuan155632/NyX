@@ -2,12 +2,19 @@ package dev.nyx.android.agent
 
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.words.phoneWords
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class AgentWordsTest {
-    private fun status(status: AgentStatus, place: String? = "api-server") = statusLine(status, place)
+    private val words = phoneWords()
+    private fun status(status: AgentStatus, place: String? = "api-server") = statusLine(status, place, words)
 
     @Test
     fun `every status has its words`() {
@@ -35,7 +42,7 @@ class AgentWordsTest {
     }
 
     private fun permission(tool: String, command: String? = null) =
-        askTitle("claude", AgentAsk.Permission("1", "Go on?", tool, command))
+        askTitle("claude", AgentAsk.Permission("1", "Go on?", tool, command), words)
 
     @Test
     fun `an ask says what it is about`() {
@@ -45,13 +52,13 @@ class AgentWordsTest {
         assertEquals("claude wants to use the web", permission("WebFetch"))
         assertEquals("claude wants to use mcp__db__query", permission("mcp__db__query"))
         assertEquals("claude wants to do something", permission(""))
-        assertEquals("codex asks you to choose", askTitle("codex", AgentAsk.Choice("1", "Which?", emptyList())))
+        assertEquals("codex asks you to choose", askTitle("codex", AgentAsk.Choice("1", "Which?", emptyList()), words))
     }
 
     @Test
     fun `a missed ask says since when`() {
-        assertEquals("claude was waiting at 14:32", missedAskTitle("claude", "14:32"))
-        assertEquals("claude was waiting", missedAskTitle("claude", null))
+        assertEquals("claude was waiting at 14:32", missedAskTitle("claude", "14:32", words))
+        assertEquals("claude was waiting", missedAskTitle("claude", null, words))
         val time = 1_800_000_000L
         assertEquals("17:00", clockTime(time, ZoneId.of("Asia/Tokyo"), hours24 = true))
         assertEquals("5:00 PM", clockTime(time, ZoneId.of("Asia/Tokyo"), hours24 = false))

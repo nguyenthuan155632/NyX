@@ -2,10 +2,12 @@ package dev.nyx.android.agent
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.nyx.android.R
 import dev.nyx.android.agent.debug.AgentDebugMenu
 import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.link.AgentLink
@@ -40,7 +42,7 @@ fun AgentScreen(
     AgentDebugMenu(session) { gesture ->
         AgentPage(
             view = AgentView(
-                name = tab?.panes?.find { it.id == pane }?.name ?: "Agent",
+                name = tab?.panes?.find { it.id == pane }?.name ?: stringResource(R.string.agent_unnamed),
                 place = tab?.title,
                 folder = tab?.folder,
                 status = status,

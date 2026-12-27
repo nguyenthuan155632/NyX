@@ -19,10 +19,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.ChangeCount
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
@@ -51,7 +53,7 @@ fun StepCard(step: Step, open: Boolean, online: Boolean, onToggle: () -> Unit, o
             open && detail is StepDetail.Output -> CodeBlock(detail.text, inside)
             step.excerpt != null -> CodeBlock(step.excerpt, inside)
             open -> Text(
-                if (online) "Reading…" else "Can’t be read while your Mac is offline.",
+                if (online) stringResource(R.string.agent_step_reading) else stringResource(R.string.agent_step_offline),
                 inside,
                 style = NyxType.small,
                 color = colors.muted,
@@ -64,12 +66,13 @@ fun StepCard(step: Step, open: Boolean, online: Boolean, onToggle: () -> Unit, o
 private fun Header(step: Step, open: Boolean, onToggle: () -> Unit) {
     val colors = Nyx.colors
     val turn by animateFloatAsState(if (open) 90f else 0f, label = "turn")
+    val state = stringResource(if (open) R.string.agent_step_open else R.string.agent_step_closed)
     val below = if (open || step.excerpt != null) 8.dp else 13.dp
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = if (open) "Close" else "Open", onClick = onToggle)
-            .semantics { stateDescription = if (open) "Open" else "Closed" }
+            .clickable(onClickLabel = if (open) stringResource(R.string.close) else stringResource(R.string.open), onClick = onToggle)
+            .semantics { stateDescription = state }
             // The border lies inside the card, so its width comes on top.
             .padding(start = 15.dp, end = 13.dp, top = 13.dp, bottom = below),
         horizontalArrangement = Arrangement.spacedBy(10.dp),

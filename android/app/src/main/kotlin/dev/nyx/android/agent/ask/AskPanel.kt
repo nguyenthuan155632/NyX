@@ -14,12 +14,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.agent.AgentType
 import dev.nyx.android.agent.clockTime
 import dev.nyx.android.agent.missedAskNote
@@ -31,6 +33,7 @@ import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.words.rememberWords
 import java.time.ZoneId
 import kotlinx.coroutines.delay
 
@@ -126,12 +129,12 @@ private fun MissedAsk(agent: String, ask: AgentAsk, shape: DockShape) {
         shape,
         answers = {
             if (ask is AgentAsk.Permission) {
-                for (answer in listOf("Approve once", "Deny")) {
+                for (answer in listOf(stringResource(R.string.agent_approve_once), stringResource(R.string.home_deny))) {
                     NyxButton(answer, {}, Modifier.fillMaxWidth(), size = ButtonSize.Answer, enabled = false)
                 }
             }
             Text(
-                missedAskNote(ask),
+                missedAskNote(ask, rememberWords()),
                 Modifier.fillMaxWidth(),
                 style = NyxType.rowText,
                 color = Nyx.colors.muted,
@@ -139,7 +142,7 @@ private fun MissedAsk(agent: String, ask: AgentAsk, shape: DockShape) {
             )
         },
     ) {
-        AskHeader(missedAskTitle(agent, time))
+        AskHeader(missedAskTitle(agent, time, rememberWords()))
         AskQuestion(ask.question, shape)
         if (ask is AgentAsk.Choice) Options(ask.options, enabled = false) {}
     }

@@ -262,7 +262,8 @@
     <string name="settings_font_mac">Same as on the Mac</string>
     <string name="settings_size">Size</string>
     <string name="settings_text_size">Text size</string>
-    <string name="settings_size_measure">%1$s, %2$d columns</string>
+    <!-- "12.5 pt, 51 columns" -->
+    <string name="settings_size_measure">%1$s, %2$s</string>
     <string name="settings_pinch">You can also pinch in the terminal.</string>
     <string name="settings_preview">How the terminal will look</string>
     <string name="settings_find_language">Find a language</string>
@@ -316,5 +317,82 @@
     <!-- The terminal -->
     <string name="terminal_key_locked">Locked</string>
     <string name="terminal_key_held">Held for the next key</string>
-    <string name="terminal_columns">%1$d columns</string>
+    <plurals name="terminal_columns">
+        <item quantity="one">%1$d column</item>
+        <item quantity="other">%1$d columns</item>
+    </plurals>
+
+    <!-- The conversation of an agent -->
+    <string name="agent_ask">Ask %1$s</string>
+    <string name="agent_reply_to">Reply to %1$s</string>
+    <string name="agent_unnamed">Agent</string>
+    <string name="agent_offline">Mac offline. Answers can’t be sent now.</string>
+    <string name="agent_reading">Reading the conversation</string>
+    <string name="agent_nothing">Nothing here yet</string>
+    <string name="agent_unreadable">Can’t read this conversation</string>
+    <string name="agent_unreadable_text">The terminal shows everything %1$s says, and takes your answers too.</string>
+    <string name="agent_stopped_itself">%1$s stopped by itself</string>
+    <string name="agent_start_again">Start again</string>
+    <string name="agent_opening">Opening</string>
+    <string name="agent_ready">Ready</string>
+    <string name="agent_ready_in">Ready in %1$s</string>
+    <string name="agent_working_in">Working in %1$s</string>
+    <string name="agent_waiting">Waiting for you</string>
+    <string name="agent_stopped">Stopped</string>
+    <string name="agent_only_terminal">Only the terminal can be shown</string>
+    <string name="agent_last_ready">Last seen ready</string>
+    <string name="agent_last_working">Last seen working</string>
+    <string name="agent_last_waiting">Last seen waiting for you</string>
+    <string name="agent_last_finished">Last seen finished</string>
+    <string name="agent_last_stopped">Last seen stopped</string>
+    <string name="agent_not_connected">Not connected</string>
+    <string name="agent_asks_choice">%1$s asks you to choose</string>
+    <string name="agent_wants_push">%1$s wants to push</string>
+    <string name="agent_wants_command">%1$s wants to run a command</string>
+    <string name="agent_wants_change">%1$s wants to change a file</string>
+    <string name="agent_wants_read">%1$s wants to read a file</string>
+    <string name="agent_wants_web">%1$s wants to use the web</string>
+    <string name="agent_wants_something">%1$s wants to do something</string>
+    <string name="agent_wants_tool">%1$s wants to use %2$s</string>
+    <string name="agent_was_waiting">%1$s was waiting</string>
+    <string name="agent_was_waiting_at">%1$s was waiting at %2$s</string>
+    <string name="agent_nothing_approved">It is still waiting. Nothing was approved.</string>
+    <string name="agent_nothing_chosen">It is still waiting. Nothing was chosen.</string>
+    <string name="agent_empty_mac">Tell %1$s what to do. It works on your Mac.</string>
+    <string name="agent_empty_folder">Tell %1$s what to do. It works in %2$s on your Mac.</string>
+    <string name="agent_show_answers">Show the answers</string>
+    <string name="agent_new_messages">New messages</string>
+    <string name="agent_back_to_answers">Back to the answers</string>
+    <string name="agent_reply">Reply</string>
+    <string name="speak">Speak</string>
+    <string name="agent_chat">Chat</string>
+    <string name="agent_terminal">Terminal</string>
+    <string name="agent_approve_once">Approve once</string>
+    <string name="agent_reply_else">Reply with something else</string>
+    <string name="agent_go_back">Go back</string>
+    <string name="agent_approve_yes">Yes, approve once</string>
+    <string name="agent_approve_unseen">Approve it without having seen all of it?</string>
+    <string name="agent_approve_grave">Approve it, although it can’t be undone?</string>
+    <string name="agent_command_cut">This is only the beginning of the command. Read the rest in the terminal.</string>
+    <string name="agent_no_undo">This can’t be undone.</string>
+    <string name="agent_folder">Folder</string>
+    <string name="agent_step_reading">Reading…</string>
+    <string name="agent_step_offline">Can’t be read while your Mac is offline.</string>
+    <string name="agent_step_open">Open</string>
+    <string name="agent_step_closed">Closed</string>
+    <string name="open">Open</string>
+    <string name="close">Close</string>
+    <string name="agent_send_reply">Send reply</string>
+    <string name="voice_listening">Listening</string>
+    <string name="voice_not_listening">Not listening</string>
+    <string name="voice_again">Speak again</string>
+    <string name="agent_say_reply">Say your reply</string>
+    <plurals name="agent_lines_earlier">
+        <item quantity="one">%1$d earlier line is in the terminal</item>
+        <item quantity="other">%1$d earlier lines are in the terminal</item>
+    </plurals>
+    <plurals name="agent_lines_more">
+        <item quantity="one">%1$d more line</item>
+        <item quantity="other">%1$d more lines</item>
+    </plurals>
 </resources>

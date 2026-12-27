@@ -12,15 +12,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.TerminalColors
-import dev.nyx.android.words.plural
 
 /** The most lines shown here. The terminal has the rest. */
 private const val MOST_LINES = 120
@@ -38,7 +39,7 @@ fun CodeBlock(text: String, modifier: Modifier = Modifier) {
     ) {
         if (hidden > 0) {
             Text(
-                "$hidden earlier ${plural(hidden, "line is", "lines are")} in the terminal",
+                pluralStringResource(R.plurals.agent_lines_earlier, hidden, hidden),
                 Modifier.padding(horizontal = 12.dp),
                 style = NyxType.path,
                 color = TerminalColors.Dark.brightBlack,

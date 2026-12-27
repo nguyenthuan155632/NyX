@@ -42,6 +42,7 @@ import dev.nyx.android.design.SplitSize
 import dev.nyx.android.home.LayoutMiniature
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.TermStatus
+import dev.nyx.android.words.rememberWords
 
 /**
  * The tab and its branch, with everything that can be done to the pane behind the three dots. An agent has the bar
@@ -51,7 +52,7 @@ import dev.nyx.android.link.TermStatus
 fun TerminalBar(place: TerminalPlace, status: TermStatus, actions: FrameActions) {
     val agent = place.current?.takeIf { it.kind == Pane.Kind.Agent }
     if (agent != null && actions.conversation != null) {
-        val line = statusLine(agent, place.tab?.title, online = status !is TermStatus.ReadOnly)
+        val line = statusLine(agent, place.tab?.title, online = status !is TermStatus.ReadOnly, rememberWords())
         AgentTopBar(agent.name, line, AgentSide.Terminal, actions.back, { actions.conversation.invoke() })
         return
     }

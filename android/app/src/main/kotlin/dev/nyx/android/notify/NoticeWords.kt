@@ -68,7 +68,7 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words
     val question = says.question ?: "It needs an answer from you"
     return when (val ask = says.ask) {
         is AgentAsk.Permission -> {
-            val title = if (ask.isGrave) askTitle(name, ask) else "$name needs an answer"
+            val title = if (ask.isGrave) askTitle(name, ask, words) else "$name needs an answer"
             when {
                 ask.isGrave -> NoticeText(
                     title,
@@ -89,7 +89,7 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words
             // Android shows three buttons at most, and one of them opens the app.
             val offered = if (answers) ask.options.take(2) else emptyList()
             NoticeText(
-                askTitle(name, ask),
+                askTitle(name, ask, words),
                 question,
                 offered.mapIndexed { index, it -> NoticeAction.Answer(it.label, Gives.Choice(index)) } + open,
                 remark = if (answers) moreAnswers(ask.options.size - offered.size, words) else null,
