@@ -11,11 +11,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.Banner
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
-import dev.nyx.android.diff.Banner
+import dev.nyx.android.design.Tone
+import dev.nyx.android.design.UnderBar
 import dev.nyx.android.diff.DiffRow
 import dev.nyx.android.diff.DiffView
 import dev.nyx.android.diff.FileBar
@@ -57,10 +59,10 @@ fun FindingPage(
         offline()
         if (finding.standing == Standing.Stale) {
             Banner(
-                Glyphs.QuestionThin,
                 "These lines changed after the review. The finding may no longer apply.",
-                Nyx.colors.busySoft,
-                Nyx.colors.busy,
+                Glyphs.QuestionThin,
+                Tone.Working,
+                UnderBar,
             )
         }
         Divider()

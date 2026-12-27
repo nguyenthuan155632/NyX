@@ -106,7 +106,7 @@ private fun UnpairSheet(macName: String, onUnpair: () -> Unit, onDismiss: () -> 
     Text(
         "Unpair $macName?",
         Modifier.semantics { heading() },
-        style = NyxType.title.copy(fontSize = 28.sp, lineHeight = 32.sp),
+        style = NyxType.stateTitle,
     )
     Text(
         "This phone loses access at once. Your tabs and agents keep running on the Mac. " +

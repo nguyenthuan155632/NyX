@@ -20,7 +20,6 @@ object DiffType {
     val letter = NyxType.path.at(13f, 20f, FontWeight.SemiBold)
     val printed = NyxType.path.at(12.5f, 20f)
 
-    val sheetTitle = NyxType.title.at(28f, 32f)
     val findingTitle = NyxType.question.at(23f, 27f)
 
     val fileName = NyxType.rowText.at(15.5f, 21f, FontWeight.Medium)
@@ -29,7 +28,5 @@ object DiffType {
     val count = NyxType.rowText.at(15f, 21f)
     val finding = NyxType.rowText.at(15.5f, 23f)
     val explanation = NyxType.rowText.at(16f, 24f)
-    val banner = NyxType.small.at(14f, 19f, FontWeight.Medium)
-    val chip = NyxType.badge.at(12.5f, 16f)
 
 }

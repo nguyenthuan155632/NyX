@@ -27,9 +27,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.nyx.android.design.Banner
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
-import dev.nyx.android.diff.Banner
+import dev.nyx.android.design.Tone
+import dev.nyx.android.design.UnderBar
 import dev.nyx.android.diff.PageLayout
 import dev.nyx.android.diff.PassingNote
 import dev.nyx.android.diff.mark
@@ -72,14 +74,8 @@ fun ChangesScreen(
 
         val offline: @Composable () -> Unit = {
             if (!connected) {
-                Banner(
-                    Glyphs.Offline,
-                    offlineText(status?.readAt),
-                    Nyx.colors.badSoft,
-                    Nyx.colors.bad,
-                    action = "Retry",
-                    onAction = actions.retry,
-                )
+                val text = offlineText(status?.readAt)
+                Banner(text, Glyphs.Offline, Tone.Problem, UnderBar, "Retry", actions.retry)
             }
         }
         val listPage: @Composable (Modifier) -> Unit = { modifier ->

@@ -24,10 +24,10 @@ import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.OptionRow
-import dev.nyx.android.diff.PanelSheet
 import dev.nyx.android.link.Repo
 
 /** The repository that is shown and its branch. The name opens a list of those of the open tabs. */
@@ -80,7 +80,7 @@ fun RepoChooser(repo: Repo, repos: List<Repo>, modifier: Modifier = Modifier, on
     }
 
     if (choosing) {
-        PanelSheet("Which repository?", { choosing = false }) { close ->
+        NyxSheet({ choosing = false }, "Which repository?") { close ->
             for (it in repos) {
                 OptionRow(it.name, listOfNotNull(it.folder, it.branch).joinToString(), it.id == repo.id) {
                     close { onChoose(it.id) }

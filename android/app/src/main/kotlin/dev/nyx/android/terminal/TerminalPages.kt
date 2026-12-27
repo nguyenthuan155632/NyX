@@ -18,14 +18,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.nyx.android.design.Banner
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.GlyphIcon
@@ -33,7 +32,8 @@ import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
-import dev.nyx.android.design.QuietButton
+import dev.nyx.android.design.Tone
+import dev.nyx.android.design.UnderBar
 import java.util.Date
 
 /** Bars where the first lines will be. */
@@ -115,24 +115,9 @@ fun FailedPanel(onClosePane: () -> Unit, onNewTab: () -> Unit) {
 fun OfflineBanner(since: Long?, onRetry: () -> Unit) {
     val context = LocalContext.current
     val time = since?.let { DateFormat.getTimeFormat(context).format(Date(it * 1000)) }
-    Row(
-        Modifier
-            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp)
-            .fillMaxWidth()
-            .background(Nyx.colors.badSoft, RoundedCornerShape(16.dp))
-            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
-            .semantics { liveRegion = LiveRegionMode.Polite },
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GlyphIcon(Glyphs.Offline, 21.dp, Nyx.colors.bad)
-        Text(
-            if (time == null) "Mac offline. This is how it was last." else "Mac offline. This is how it was at $time.",
-            Modifier.weight(1f),
-            style = TerminalType.banner,
-        )
-        QuietButton("Retry", onRetry, Modifier.padding(horizontal = 6.dp), color = Nyx.colors.bad)
-    }
+    val text =
+        if (time == null) "Mac offline. This is how it was last." else "Mac offline. This is how it was at $time."
+    Banner(text, Glyphs.Offline, Tone.Problem, UnderBar, "Retry", onRetry)
 }
 
 @Composable

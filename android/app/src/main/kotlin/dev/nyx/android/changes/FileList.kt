@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -38,7 +39,7 @@ import dev.nyx.android.design.NyxCard
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
 import dev.nyx.android.design.RoundButton
-import dev.nyx.android.diff.Bone
+import dev.nyx.android.design.SkeletonBar
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.LineCounts
 import dev.nyx.android.diff.bones
@@ -194,7 +195,7 @@ private fun KindLetter(kind: Kind) {
 fun FileBones(modifier: Modifier = Modifier) {
     Column(modifier.bones("Reading the changes"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for ((title, shares) in listOf(90.dp to listOf(0.6f, 0.48f), 110.dp to listOf(0.66f, 0.42f, 0.55f))) {
-            Bone(title, 15.dp, Modifier.padding(start = 4.dp, top = 16.dp, bottom = 4.dp))
+            SkeletonBar(15.dp, Modifier.padding(start = 4.dp, top = 16.dp, bottom = 4.dp).width(title))
             NyxCard(spacing = 22.dp) {
                 for (share in shares) {
                     Row(
@@ -202,12 +203,12 @@ fun FileBones(modifier: Modifier = Modifier) {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Bone(26.dp, 26.dp, radius = 8.dp)
+                        SkeletonBar(26.dp, Modifier.width(26.dp), corner = 8.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Bone(share, 14.dp)
-                            Bone(0.3f, 11.dp)
+                            SkeletonBar(14.dp, Modifier.fillMaxWidth(share))
+                            SkeletonBar(11.dp, Modifier.fillMaxWidth(0.3f))
                         }
-                        Bone(54.dp, 13.dp)
+                        SkeletonBar(13.dp, Modifier.width(54.dp))
                     }
                 }
             }

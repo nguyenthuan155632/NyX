@@ -69,6 +69,7 @@ fun EmptyState(
                 Column(
                     Modifier.fillMaxWidth().padding(top = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     content = actions,
                 )
             }

@@ -32,8 +32,8 @@ import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
+import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
-import dev.nyx.android.diff.PanelSheet
 import dev.nyx.android.diff.SpeakButton
 import dev.nyx.android.diff.joined
 import dev.nyx.android.link.Repo
@@ -46,7 +46,7 @@ fun CommitSheet(model: ChangesModel, repo: Repo, online: Boolean, onDismiss: () 
     val focus = remember { FocusRequester() }
     val before = remember { model.answers }
 
-    PanelSheet("Commit", onDismiss, handle = false) { close ->
+    NyxSheet(onDismiss, "Commit") { close ->
         LaunchedEffect(Unit) { focus.requestFocus() }
         LaunchedEffect(model.answers) { if (model.answers != before) close {} }
 

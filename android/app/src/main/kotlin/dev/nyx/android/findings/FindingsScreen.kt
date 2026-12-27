@@ -26,14 +26,16 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.Banner
 import dev.nyx.android.design.ButtonLook
+import dev.nyx.android.design.EmptyState
 import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
-import dev.nyx.android.diff.Banner
-import dev.nyx.android.diff.MiddleMessage
+import dev.nyx.android.design.Tone
+import dev.nyx.android.design.UnderBar
 import dev.nyx.android.diff.PageLayout
 import dev.nyx.android.diff.PassingNote
 import dev.nyx.android.diff.pageLayout
@@ -139,14 +141,8 @@ private fun Detail(
 }
 
 @Composable
-private fun OfflineBanner(onRetry: () -> Unit) = Banner(
-    Glyphs.Offline,
-    "Mac offline. You can read, but not repair.",
-    Nyx.colors.badSoft,
-    Nyx.colors.bad,
-    action = "Retry",
-    onAction = onRetry,
-)
+private fun OfflineBanner(onRetry: () -> Unit) =
+    Banner("Mac offline. You can read, but not repair.", Glyphs.Offline, Tone.Problem, UnderBar, "Retry", onRetry)
 
 @Composable
 private fun Title(layout: PageLayout, onLeave: () -> Unit) {
@@ -175,31 +171,23 @@ private fun Title(layout: PageLayout, onLeave: () -> Unit) {
 /** What stands in place of the list: nothing yet, nothing at all, or a review that did not finish. */
 @Composable
 private fun WithoutList(model: FindingsModel, stopped: Review?, online: Boolean) {
-    val colors = Nyx.colors
     when (val read = model.reviews) {
         Loaded.Loading -> FindingBones(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         is Loaded.Failed ->
-            MiddleMessage(Glyphs.Refresh, Nyx.colors.badSoft, colors.bad, "Can’t read the findings", read.message) {
+            EmptyState(Glyphs.Refresh, "Can’t read the findings", read.message, tone = Tone.Problem) {
                 NyxButton("Try again", model::refresh, Modifier.fillMaxWidth(), enabled = online)
             }
         is Loaded.Ready -> if (stopped != null) {
-            MiddleMessage(
-                Glyphs.Refresh,
-                Nyx.colors.badSoft,
-                colors.bad,
-                "The review stopped early",
-                stoppedNote(stopped),
-            ) {
+            EmptyState(Glyphs.Refresh, "The review stopped early", stoppedNote(stopped), tone = Tone.Problem) {
                 NyxButton("Continue the review", { model.continueReview(stopped) }, Modifier.fillMaxWidth(), enabled = online)
                 NyxButton("See what it found", { model.see(stopped) }, Modifier.fillMaxWidth(), ButtonLook.Outlined)
             }
         } else {
-            MiddleMessage(
+            EmptyState(
                 Glyphs.Findings,
-                Nyx.colors.goodSoft,
-                colors.good,
                 "No findings",
                 "When an agent reviews your changes, what it finds shows up here.",
+                tone = Tone.Finished,
             ) { NyxButton("Ask for a review", model::askReview, Modifier.fillMaxWidth(), enabled = online) }
         }
     }

@@ -19,6 +19,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
+/** Where a [Banner] stands: under the bar of a page, over what the page shows. */
+val UnderBar = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+
 /** A line over the content that says what is not as usual, and what can be done about it. */
 @Composable
 fun Banner(

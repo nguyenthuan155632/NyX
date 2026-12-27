@@ -15,7 +15,6 @@ object TerminalType {
     val chip = NyxType.smallMedium.copy(fontSize = 14.5.sp)
     val heldNote = NyxType.smallMedium
     val note = NyxType.small.copy(fontSize = 14.5.sp)
-    val banner = NyxType.smallMedium.copy(lineHeight = 19.sp)
     val cardStatus = NyxType.smallMedium.copy(fontSize = 13.5.sp, lineHeight = 19.sp)
     val bubble = NyxType.label.copy(fontSize = 15.sp)
     val indicator = NyxType.button.copy(lineHeight = 22.sp)

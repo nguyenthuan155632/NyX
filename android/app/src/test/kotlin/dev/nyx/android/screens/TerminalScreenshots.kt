@@ -7,6 +7,7 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.test.core.app.ApplicationProvider
+import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.link.CloseAnswer
 import dev.nyx.android.link.TermScreen
 import dev.nyx.android.link.TermStatus
@@ -29,7 +30,6 @@ import dev.nyx.android.terminal.Spot
 import dev.nyx.android.terminal.TerminalFrame
 import dev.nyx.android.terminal.TerminalState
 import dev.nyx.android.terminal.place
-import dev.nyx.android.voice.CardSheet
 import dev.nyx.android.voice.MicrophoneDenied
 import dev.nyx.android.voice.SpeechState
 import dev.nyx.android.voice.VoiceContent
@@ -198,7 +198,7 @@ class TerminalScreenshots(private val theme: String) {
 
     @Test
     fun voiceDenied() = sheet("voice-typing-denied") {
-        CardSheet({}, dims = false) { MicrophoneDenied({}, {}) }
+        NyxSheet({}, dims = false) { MicrophoneDenied({}, {}) }
     }
 
     /** The clock runs by itself here: a sheet needs its window laid out before it slides in. */
@@ -225,7 +225,7 @@ class TerminalScreenshots(private val theme: String) {
         ).map { (it - 6) / 58f }
 
         @Composable
-        private fun VoiceSample(state: SpeechState) = CardSheet({}, dims = false) {
+        private fun VoiceSample(state: SpeechState) = NyxSheet({}, dims = false) {
             VoiceContent(state, "English (US)", ::spokenToTyped, "Type it", "It is typed, not run. Press ↵ yourself.", {}, {}, {})
         }
 

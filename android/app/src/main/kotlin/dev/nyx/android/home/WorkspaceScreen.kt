@@ -19,6 +19,7 @@ import dev.nyx.android.design.Banner
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.Tone
+import dev.nyx.android.design.UnderBar
 import dev.nyx.android.design.WindowShape
 import dev.nyx.android.design.windowShape
 import dev.nyx.android.home.wide.DetailSlots
@@ -72,11 +73,9 @@ fun WorkspaceScreen(
 @Composable
 private fun WholeScreen(home: HomeView, content: @Composable () -> Unit) = Column(Modifier.fillMaxSize()) {
     HomeHeader(home.macName, home.linked, home.actions.openSettings)
-    if (!home.linked) OfflineBanner(home, UnderHeader)
+    if (!home.linked) OfflineBanner(home, UnderBar)
     content()
 }
-
-private val UnderHeader = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
 
 @Composable
 internal fun OfflineBanner(
@@ -100,7 +99,7 @@ internal fun OfflineBanner(
 internal fun HomeColumn(home: HomeView, modifier: Modifier = Modifier, columns: Int = 1) = Column(modifier) {
     val loading = home.workspace == null
     HomeHeader(home.macName, home.online, home.actions.openSettings)
-    if (!home.online) OfflineBanner(home, UnderHeader)
+    if (!home.online) OfflineBanner(home, UnderBar)
     LazyColumn(
         Modifier.fillMaxSize().fadedUnless(home.online),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp + home.bottom),

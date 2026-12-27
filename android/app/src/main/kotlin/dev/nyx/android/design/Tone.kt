@@ -15,7 +15,10 @@ enum class Tone {
     Finished,
     Running,
     Working,
-    Problem;
+    Problem,
+
+    /** The worst there is, on the full colour instead of the soft one. */
+    Grave;
 
     /** The soft colour behind. */
     val fill: Color
@@ -27,6 +30,7 @@ enum class Tone {
                 Running -> it.runningSoft
                 Working -> it.workingSoft
                 Problem -> it.problemSoft
+                Grave -> it.problem
             }
         }
 
@@ -41,6 +45,7 @@ enum class Tone {
                 Running -> it.running
                 Working -> it.working
                 Problem -> it.problem
+                Grave -> it.background
             }
         }
 }

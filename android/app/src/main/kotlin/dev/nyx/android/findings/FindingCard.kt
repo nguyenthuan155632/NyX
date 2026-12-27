@@ -24,7 +24,8 @@ import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
-import dev.nyx.android.diff.Chip
+import dev.nyx.android.design.Tag
+import dev.nyx.android.design.Tone
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Finding.Severity
@@ -33,10 +34,10 @@ import dev.nyx.android.link.Finding.Severity
 fun SeverityChip(severity: Severity) {
     val colors = Nyx.colors
     when (severity) {
-        Severity.Critical -> Chip(severity.name, colors.bad, colors.background)
-        Severity.High -> Chip(severity.name, Nyx.colors.badSoft, colors.bad)
-        Severity.Medium -> Chip(severity.name, Nyx.colors.busySoft, colors.busy)
-        Severity.Low -> Chip(severity.name, Nyx.colors.runningSoft, colors.running)
+        Severity.Critical -> Tag(severity.name, Tone.Grave)
+        Severity.High -> Tag(severity.name, Tone.Problem)
+        Severity.Medium -> Tag(severity.name, Tone.Working)
+        Severity.Low -> Tag(severity.name, Tone.Running)
     }
 }
 
@@ -44,12 +45,12 @@ fun SeverityChip(severity: Severity) {
 fun StandingChip(finding: Finding) {
     val colors = Nyx.colors
     when (val standing = finding.standing) {
-        Standing.Open, Standing.Acknowledged -> Chip(standing.label, colors.sunken, colors.ink)
+        Standing.Open, Standing.Acknowledged -> Tag(standing.label, Tone.Neutral)
         Standing.Assigned ->
-            Chip(finding.assignee?.let { "$it has it" } ?: standing.label, Nyx.colors.busySoft, colors.busy)
-        Standing.Failed -> Chip(standing.label, Nyx.colors.badSoft, colors.bad)
-        Standing.Repaired -> Chip(standing.label, Nyx.colors.goodSoft, colors.good)
-        Standing.Stale, Standing.Dismissed -> Chip(standing.label, colors.sunken, colors.muted)
+            Tag(finding.assignee?.let { "$it has it" } ?: standing.label, Tone.Working)
+        Standing.Failed -> Tag(standing.label, Tone.Problem)
+        Standing.Repaired -> Tag(standing.label, Tone.Finished)
+        Standing.Stale, Standing.Dismissed -> Tag(standing.label, Tone.Quiet)
     }
 }
 

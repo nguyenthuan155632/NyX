@@ -23,18 +23,6 @@ import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 
-/** A word on a soft ground, such as how bad a finding is. */
-@Composable
-fun Chip(text: String, ground: Color, color: Color, modifier: Modifier = Modifier) {
-    Box(
-        modifier
-            .heightIn(min = 24.dp)
-            .background(ground, RoundedCornerShape(8.dp))
-            .padding(horizontal = 9.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, style = DiffType.chip, color = color, maxLines = 1) }
-}
-
 /** One of a few, in a row that scrolls when it is longer than the screen. */
 @Composable
 fun <T> FilterRow(options: List<Pair<T, String>>, selected: T, modifier: Modifier = Modifier, onSelect: (T) -> Unit) {

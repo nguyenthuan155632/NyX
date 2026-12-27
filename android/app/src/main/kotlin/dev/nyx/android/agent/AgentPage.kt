@@ -38,11 +38,11 @@ import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.agent.voice.VoiceState
 import dev.nyx.android.design.LowBelow
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.WideFrom
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
-import dev.nyx.android.voice.CardSheet
 import dev.nyx.android.voice.Microphone
 import dev.nyx.android.voice.MicrophoneDenied
 import dev.nyx.android.voice.rememberMicrophone
@@ -233,7 +233,7 @@ private fun Chat(
     }
 
     if (wantsToSpeak && microphone.access == Microphone.Access.Denied) {
-        CardSheet(onDismiss = { wantsToSpeak = false }, dims = false) { close ->
+        NyxSheet(onDismiss = { wantsToSpeak = false }, dims = false) { close ->
             MicrophoneDenied(onCancel = { close {} }, onAllow = microphone::askAgain)
         }
     }

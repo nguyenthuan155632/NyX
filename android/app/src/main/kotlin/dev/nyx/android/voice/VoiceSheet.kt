@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.nyx.android.design.NyxSheet
 import java.util.Locale
 
 /**
@@ -35,7 +36,7 @@ fun VoiceSheet(
     DisposableEffect(speech) { onDispose { speech.stop() } }
 
     val state by speech.state.collectAsStateWithLifecycle()
-    CardSheet(onDismiss, dims = false) { close ->
+    NyxSheet(onDismiss, dims = false) { close ->
         if (microphone.access == Microphone.Access.Denied) {
             MicrophoneDenied(onCancel = { close {} }, onAllow = microphone::askAgain)
         } else {

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -32,7 +33,7 @@ import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxCard
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
-import dev.nyx.android.diff.Bone
+import dev.nyx.android.design.SkeletonBar
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.FilterRow
 import dev.nyx.android.diff.bones
@@ -178,9 +179,9 @@ fun FindingBones(modifier: Modifier = Modifier) {
         listOf(0.82f, 0.7f, 0.58f).forEachIndexed { index, share ->
             if (index > 0) Divider()
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Bone(56.dp, 22.dp, radius = 8.dp)
-                Bone(share, 15.dp)
-                Bone(0.52f, 12.dp)
+                SkeletonBar(22.dp, Modifier.width(56.dp), corner = 8.dp)
+                SkeletonBar(15.dp, Modifier.fillMaxWidth(share))
+                SkeletonBar(12.dp, Modifier.fillMaxWidth(0.52f))
             }
         }
     }

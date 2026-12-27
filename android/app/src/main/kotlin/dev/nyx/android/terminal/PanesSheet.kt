@@ -31,10 +31,10 @@ import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
+import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.home.StateIcon
 import dev.nyx.android.link.Pane
-import dev.nyx.android.voice.CardSheet
 import dev.nyx.android.words.Words
 import dev.nyx.android.words.paneStatus
 import dev.nyx.android.words.rememberWords
@@ -49,7 +49,7 @@ class PaneActions(
 /** The split of the tab with what each pane does. [enabled] is false while nothing can be changed. */
 @Composable
 fun PanesSheet(place: TerminalPlace, now: Long, enabled: Boolean, actions: PaneActions, onDismiss: () -> Unit) {
-    CardSheet(onDismiss) { close ->
+    NyxSheet(onDismiss) { close ->
         Text(
             "Panes in ${place.title}",
             Modifier.semantics { heading() },
@@ -139,7 +139,7 @@ private fun Action(
 /** Asked when the pane is running [command]. */
 @Composable
 fun ClosePaneSheet(name: String, command: String?, onClose: () -> Unit, onDismiss: () -> Unit) {
-    CardSheet(onDismiss) { close ->
+    NyxSheet(onDismiss) { close ->
         Text("Close $name?", Modifier.semantics { heading() }, style = NyxType.question)
         Text(
             if (command == null || command == name) "It is still running. Closing the pane stops it." else

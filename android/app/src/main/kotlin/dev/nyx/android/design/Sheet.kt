@@ -14,17 +14,29 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-/** A bottom sheet, in the colour of a card: fields on it are filled with the background. [content] gets a function that slides the sheet away and then does what it is given. */
+/**
+ * A bottom sheet, in the colour of a card: fields on it are filled with the background. [dims] darkens what is
+ * behind it. [content] gets a function that slides the sheet away and then does what it is given.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NyxSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.(close: (then: () -> Unit) -> Unit) -> Unit) {
+fun NyxSheet(
+    onDismiss: () -> Unit,
+    title: String? = null,
+    dims: Boolean = true,
+    content: @Composable ColumnScope.(close: (then: () -> Unit) -> Unit) -> Unit,
+) {
     val colors = Nyx.colors
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -35,10 +47,11 @@ fun NyxSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.(close: (th
         shape = SheetShape,
         containerColor = colors.card,
         contentColor = colors.ink,
-        scrimColor = colors.scrim,
+        scrimColor = if (dims) colors.scrim else Color.Transparent,
         dragHandle = { SheetHandle() },
     ) {
         SheetBody {
+            if (title != null) Text(title, Modifier.semantics { heading() }, style = NyxType.sheetTitle)
             content { then ->
                 scope.launch { sheet.hide() }.invokeOnCompletion {
                     onDismiss()

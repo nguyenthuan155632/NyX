@@ -29,12 +29,12 @@ import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
+import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
 import dev.nyx.android.design.RoundButton
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.OptionRow
-import dev.nyx.android.diff.PanelSheet
 import dev.nyx.android.diff.SpeakButton
 import dev.nyx.android.diff.joined
 import dev.nyx.android.link.AgentTarget
@@ -52,7 +52,7 @@ fun AskSheet(
     var reading by rememberSaveable { mutableStateOf(false) }
     val agent = asked.agents.getOrNull(chosen)
 
-    PanelSheet(if (asked.finding == null) "Who should review?" else "Who should repair it?", onDismiss) { close ->
+    NyxSheet(onDismiss, if (asked.finding == null) "Who should review?" else "Who should repair it?") { close ->
         fun send() {
             if (agent != null && online) close { onSend(agent, note) }
         }
