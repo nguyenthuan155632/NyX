@@ -187,6 +187,10 @@ private fun Chat(
     // It is kept by the ask, which is not known for a moment after the app or the connection came back.
     var writingTo by rememberSaveable { mutableStateOf<String?>(null) }
     val writing = ask != null && writingTo == ask.id
+    // That tap is one in the field already, as far as the person can see.
+    var begins by remember { mutableStateOf(false) }
+    // It was for that question, and not for whatever brings the field later.
+    LaunchedEffect(ask?.id) { begins = false }
     // How often something was sent from here.
     var said by remember { mutableIntStateOf(0) }
 
@@ -285,36 +289,42 @@ private fun Chat(
                 shown.ask,
                 online,
                 shape,
-                AskActions(actions.approve, actions.deny, actions.choose, replyInstead = { writingTo = shown.ask.id }),
+                AskActions(actions.approve, actions.deny, actions.choose, replyInstead = { writingTo = shown.ask.id; begins = true }),
             )
-            Dock.Field -> ReplyBar(
-                text = draft.text,
-                onChange = { draft.text = it },
-                hint = if (view.status == AgentStatus.Ready) stringResource(R.string.agent_ask, view.name) else stringResource(R.string.agent_reply_to, view.name),
-                enabled = !view.closed && view.status.takesReplies(),
-                typing = typing,
-                bottom = bottom,
-                onSpeak = { speaking = true },
-                onSend = {
-                    if (send(draft.text.trim())) draft.text = ""
-                },
-                onAnswers = if (ask != null) ({ writingTo = null }) else null,
-                attach = attach,
-                offer = offer,
-                overShown = !teamSeen || view.items.isEmpty(),
-                over = if (online && count.working > 0) ({ TeamBar(count.working, asking != null, { typing.putAway(); showsTeam = true }, it) }) else null,
-                noteActions = NoteActions(
-                    again = { attach?.outgoing?.again() },
-                    openTerminal = actions.openTerminal,
-                    sendAfterAnswer = {
-                        attach?.outgoing?.sendAfterAnswer()
-                        writingTo = null
+            Dock.Field -> {
+                ReplyBar(
+                    text = draft.text,
+                    onChange = { draft.text = it },
+                    hint = if (view.status == AgentStatus.Ready) stringResource(R.string.agent_ask, view.name) else stringResource(R.string.agent_reply_to, view.name),
+                    enabled = !view.closed && view.status.takesReplies(),
+                    typing = typing,
+                    bottom = bottom,
+                    onSpeak = { speaking = true },
+                    onSend = {
+                        if (send(draft.text.trim())) draft.text = ""
                     },
-                    stop = { attach?.outgoing?.stop() },
-                    takeLeft = { attach?.outgoing?.takeLeft() },
-                    knowsGone = { attach?.outgoing?.knowsGone() },
-                ),
-            )
+                    onAnswers = if (ask != null) ({ writingTo = null }) else null,
+                    attach = attach,
+                    offer = offer,
+                    overShown = !teamSeen || view.items.isEmpty(),
+                    over = if (online && count.working > 0) ({ TeamBar(count.working, asking != null, { typing.putAway(); showsTeam = true }, it) }) else null,
+                    noteActions = NoteActions(
+                        again = { attach?.outgoing?.again() },
+                        openTerminal = actions.openTerminal,
+                        sendAfterAnswer = {
+                            attach?.outgoing?.sendAfterAnswer()
+                            writingTo = null
+                        },
+                        stop = { attach?.outgoing?.stop() },
+                        takeLeft = { attach?.outgoing?.takeLeft() },
+                        knowsGone = { attach?.outgoing?.knowsGone() },
+                    ),
+                )
+                LaunchedEffect(begins) {
+                    if (begins) typing.begin()
+                    begins = false
+                }
+            }
         }
     }
 

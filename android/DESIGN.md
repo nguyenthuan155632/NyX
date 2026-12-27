@@ -118,8 +118,9 @@ switch to the terminal are theirs. The rest reads as a chat:
 - The reply field floats over the end of the conversation, which fades out below it. From the field down to the keyboard
   there is only the ground. Under the bar at the top the text fades out too. When the agent asks, the sheet with the
   answers takes the place of the field, and its last row leads to the field.
-- The keyboard comes up only with a tap in a field. It goes when something is sent, when the conversation is dragged,
-  with Back and when the app is left (`Typing`). The same holds for every field that sends; a sheet is not dragged for it.
+- The keyboard comes up only with a tap in a field, or on the row that leads to it from the answers. It goes when
+  something is sent, when the conversation is dragged, with Back and when the app is left (`Typing`). The same holds for
+  every field that sends; a sheet is not dragged for it.
 - The list keeps to its end only while the person is there. Else a round button leads back, with a dot for news.
 - Holding a message offers to copy it or to select its text. What a held finger does is among the actions of a screen
   reader too.

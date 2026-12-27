@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextEquals
@@ -410,6 +411,17 @@ class AgentPageTest {
     }
 
     @Test
+    fun `the row that leads from the answers to the field is a tap in it`() {
+        open(permission)
+        tap("Reply with something else")
+        field().assertIsFocused()
+        tap("Back to the answers")
+        change(risky)
+        change(view(AgentStatus.Finished, sample.tested))
+        field().assertIsNotFocused()
+    }
+
+    @Test
     fun `a reply can be written in place of an answer`() {
         open(permission)
         tap("Reply with something else")
@@ -485,10 +497,11 @@ class AgentPageTest {
     }
 
     @Test
-    fun `only a tap in the field starts the typing`() {
+    fun `only a tap in the field, or on the row that leads to it, starts the typing`() {
         open(permission)
+        field().assertDoesNotExist()
         tap("Reply with something else")
-        field().assertIsNotFocused()
+        field().assertIsFocused()
         typing("Back up first")
         tap("Back to the answers")
         tap("Approve once")
