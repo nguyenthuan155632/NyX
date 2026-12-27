@@ -9,9 +9,9 @@
 //! out of history, cleared, reflowed) in [`Engine::reconcile`].
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use nyx_vt::{DeleteTarget, GraphicsCommand, GraphicsContext, GraphicsProtocol, Terminal};
 
@@ -27,6 +27,7 @@ mod draw;
 mod images;
 mod iterm_file;
 mod place;
+mod placed;
 mod transmit;
 
 use images::reply_text;
@@ -73,6 +74,8 @@ pub(crate) struct Image {
     cancel: Option<Arc<AtomicBool>>,
     bytes: usize,
     used: u64,
+    /// See [`Held::word`](crate::Held::word).
+    word: Arc<OnceLock<String>>,
 }
 
 /// What a placement made here shows; nyx-vt has its position.

@@ -237,6 +237,7 @@ impl Engine {
             cancel,
             bytes,
             used: self.tick,
+            word: Arc::default(),
         };
         self.insert_image(image, out);
 

@@ -46,31 +46,12 @@ impl Engine {
         }
         let store = &self.stores[alt as usize];
         let cell = (self.cell.0 as f32, self.cell.1 as f32);
-        let mut cells = Vec::new();
         for y in 0..term.lines() {
-            let row = term.viewport_row(y);
-            if !row.cells().iter().any(|c| c.ch == placeholder::PLACEHOLDER) {
+            let cells = placeholders(term.viewport_row(y));
+            if cells.is_empty() {
                 continue;
             }
-            cells.clear();
-            for (col, c) in row.cells().iter().enumerate() {
-                if c.ch != placeholder::PLACEHOLDER {
-                    continue;
-                }
-                frame.placeholders.push((y, col));
-                if store.virtuals.is_empty() {
-                    continue;
-                }
-                cells.push(placeholder::Cell {
-                    col,
-                    fg: placeholder::color_id(c.fg),
-                    underline: row
-                        .extra(c)
-                        .and_then(|e| e.underline_color)
-                        .map_or(0, placeholder::color_id),
-                    marks: row.zerowidth(col),
-                });
-            }
+            frame.placeholders.extend(cells.iter().map(|c| (y, c.col)));
             placeholder_row(store, cell, y, &cells, &mut frame.draws);
         }
         frame.draws.sort_by_key(|d| d.z);
@@ -117,6 +98,29 @@ fn placeholder_row(
     if store.virtuals.is_empty() {
         return;
     }
+    runs(cells, |r| placeholder_draw(store, cell, row, &r, out));
+}
+
+/// The placeholder cells of `row`, in column order.
+pub(super) fn placeholders(row: &nyx_vt::Row) -> Vec<placeholder::Cell<'_>> {
+    let cells = row.cells().iter().enumerate();
+    cells
+        .filter(|(_, c)| c.ch == placeholder::PLACEHOLDER)
+        .map(|(col, c)| placeholder::Cell {
+            col,
+            fg: placeholder::color_id(c.fg),
+            underline: row
+                .extra(c)
+                .and_then(|e| e.underline_color)
+                .map_or(0, placeholder::color_id),
+            marks: row.zerowidth(col),
+        })
+        .collect()
+}
+
+/// Tells `each` the runs of `cells`, the placeholder cells of one row in
+/// column order.
+pub(super) fn runs(cells: &[placeholder::Cell<'_>], mut each: impl FnMut(Run)) {
     // The placeholder directly to the left: column, colours, position.
     let mut left: Option<(usize, u32, u32, placeholder::Position)> = None;
     let mut run: Option<Run> = None;
@@ -138,7 +142,7 @@ fn placeholder_row(
             continue;
         }
         if let Some(r) = run.take() {
-            placeholder_draw(store, cell, row, &r, out);
+            each(r);
         }
         run = image.map(|image| Run {
             image,
@@ -150,18 +154,19 @@ fn placeholder_row(
         });
     }
     if let Some(r) = run {
-        placeholder_draw(store, cell, row, &r, out);
+        each(r);
     }
 }
 
+/// The virtual placement that shows `r`, with its place in the list.
+/// Placement 0 means any virtual placement of the image; the latest wins.
+pub(super) fn virtual_of<'a>(store: &'a Store, r: &Run) -> Option<(usize, &'a Virtual)> {
+    let mut newest = store.virtuals.iter().enumerate().rev();
+    newest.find(|(_, v)| v.image == r.image && (r.placement == 0 || v.id == r.placement))
+}
+
 fn placeholder_draw(store: &Store, cell: (f32, f32), row: usize, r: &Run, out: &mut Vec<Draw>) {
-    // Placement 0 means any virtual placement of the image; the latest wins.
-    let Some(v) = store
-        .virtuals
-        .iter()
-        .rev()
-        .find(|v| v.image == r.image && (r.placement == 0 || v.id == r.placement))
-    else {
+    let Some((_, v)) = virtual_of(store, r) else {
         return;
     };
     let Some(image) = store.images.get(&v.image) else {
@@ -194,12 +199,12 @@ fn placeholder_draw(store: &Store, cell: (f32, f32), row: usize, r: &Run, out: &
 
 /// Consecutive placeholder cells showing consecutive columns of one image
 /// row.
-struct Run {
-    image: u32,
-    placement: u32,
+pub(super) struct Run {
+    pub(super) image: u32,
+    pub(super) placement: u32,
     /// Image row and first image column, in cells of the placement box.
-    row: u32,
-    col: u32,
-    screen_col: usize,
-    len: u32,
+    pub(super) row: u32,
+    pub(super) col: u32,
+    pub(super) screen_col: usize,
+    pub(super) len: u32,
 }

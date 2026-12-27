@@ -32,7 +32,8 @@
 //!
 //! See the README for the full wiring guide.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::ops::Range;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use nyx_vt::{GraphicsCommand, GraphicsContext, GraphicsHandler, GraphicsProtocol, Terminal};
 
@@ -120,6 +121,53 @@ impl Frame {
     pub fn hides(&self, row: usize, col: usize) -> bool {
         self.placeholders.binary_search(&(row, col)).is_ok()
     }
+}
+
+/// Cells of a terminal. `line` is an absolute line number; a box can begin above
+/// the first line there ever was, and to the left of the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Area {
+    pub line: i64,
+    pub col: i64,
+    pub rows: u32,
+    pub cols: u32,
+}
+
+/// An image that a terminal keeps, to be read without its lock.
+#[derive(Debug, Clone)]
+pub struct Held {
+    pub pixels: Arc<Pixels>,
+    word: Arc<OnceLock<String>>,
+}
+
+impl Held {
+    /// What the host calls this image: `make` says so once, and it is kept for as
+    /// long as the image is. For a name that takes a while to find, such as a hash.
+    pub fn word(&self, make: impl FnOnce(&Pixels) -> String) -> &str {
+        self.word.get_or_init(|| make(&self.pixels))
+    }
+
+    /// The same, if it was asked for before.
+    pub fn known(&self) -> Option<&str> {
+        self.word.get().map(String::as_str)
+    }
+}
+
+/// An image where it is in the text. See [`Images::placed`].
+#[derive(Debug, Clone)]
+pub struct Placed {
+    pub held: Held,
+    /// The part of the image that is shown, in its pixels (x, y, width, height),
+    /// or `None` for all of it.
+    pub part: Option<[u32; 4]>,
+    /// The cells that the whole of that would cover.
+    pub whole: Area,
+    /// Those of them where it shows. The others were scrolled away or written
+    /// over, or are not among the lines that were asked for.
+    pub shown: Area,
+    /// It fills `whole`, whatever its proportions are. Else it keeps them.
+    pub stretched: bool,
+    pub z: i32,
 }
 
 /// The image store of one terminal, and the handle the host uses on it.
@@ -366,6 +414,21 @@ impl Images {
     /// placements in view and the images shown by placeholder cells.
     pub fn frame(&self, term: &Terminal, out: &mut Frame) {
         self.lock().frame(term, out);
+    }
+
+    // ----- shown elsewhere --------------------------------------------------
+
+    /// The images in the lines `lines` of `term`, by their absolute numbers (see
+    /// [`Terminal::abs_line`]), also in the scrollback, and in the order in which
+    /// they are drawn. Reading them changes nothing: neither what is drawn nor
+    /// which image goes first when there is no room.
+    pub fn placed(&self, term: &Terminal, lines: Range<u64>) -> Vec<Placed> {
+        self.lock().placed(term, lines)
+    }
+
+    /// The images that have a placement of either kind, on both screens.
+    pub fn held(&self) -> Vec<Held> {
+        self.lock().held()
     }
 }
 
