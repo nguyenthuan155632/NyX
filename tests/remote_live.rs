@@ -1,5 +1,5 @@
 //! A phone against a NyX that runs: pairs with it, watches its windows, opens a
-//! tab, types in it and is removed. It types into the NyX it is given, so that
+//! tab, types in it, uses its terminals and is removed. It types into the NyX it is given, so that
 //! is one of its own, in a home folder of its own. Tailscale has to be on:
 //!
 //! ```sh
@@ -13,7 +13,7 @@ use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use nyx_remote::{Event, Kind, Pane, Paired, Request, Session, State, Workspace, pair, parse_pairing_link};
+use nyx_remote::{CloseAnswer, Event, Kind, Pane, Paired, Request, Session, State, TermColor, TermKey, TermLine, TermScreen, TermStatus, Workspace, feature, pair, parse_pairing_link};
 
 const SECS: fn(u64) -> Duration = Duration::from_secs;
 
@@ -182,5 +182,150 @@ fn an_agent_gets_the_answer_as_one_and_return_after_it() {
     let read = std::fs::read_to_string(home("read.txt")).unwrap();
     let pasted = read.strip_suffix("|<return>|").unwrap_or_else(|| panic!("{read}"));
     assert_eq!(pasted.replace('|', ""), "<esc>[200~yes, do it\nand say bye<esc>[201~");
+    told(&["remote", "remove", &paired.device_id.to_string()]);
+}
+
+fn text(line: &TermLine) -> String {
+    line.runs.iter().map(|run| run.text.as_str()).collect()
+}
+
+/// The newest screen of pane `id` for which `is` holds.
+fn screen(session: &Session, id: u64, what: &str, is: impl Fn(&TermScreen) -> bool) -> TermScreen {
+    let (end, mut last) = (Instant::now() + SECS(10), None);
+    while Instant::now() < end {
+        match session.next_event(SECS(1)) {
+            Some(Event::Term { pane, screen }) if pane == id => {
+                if is(&screen) {
+                    return screen;
+                }
+                last = Some(screen);
+            }
+            Some(Event::Closed { reason }) => panic!("{what}: closed, {reason}"),
+            _ => {}
+        }
+    }
+    panic!("{what} never came: {last:#?}");
+}
+
+/// The screen of pane `id`, asked for until it has as many columns as `is` says:
+/// who waits for a workspace meanwhile passes over the screens that are sent.
+fn sized(session: &Session, id: u64, is: impl Fn(u32) -> bool) -> u32 {
+    let end = Instant::now() + SECS(5);
+    loop {
+        let cols = session.term_open(id, SECS(5)).unwrap().cols;
+        if is(cols) {
+            return cols;
+        }
+        assert!(Instant::now() < end, "it still has {cols} columns");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn status(session: &Session, id: u64) -> TermStatus {
+    let end = Instant::now() + SECS(5);
+    let next = || (Instant::now() < end).then(|| session.next_event(SECS(1)));
+    let told = |event| if let Event::TermStatus { pane, status } = event { (pane == id).then_some(status) } else { None };
+    std::iter::from_fn(next).flatten().find_map(told).expect("a status")
+}
+
+#[test]
+#[ignore = "types into a NyX that runs; see the top of the file"]
+fn a_phone_sees_a_terminal_types_in_it_splits_and_closes() {
+    let (addr, paired) = paired("Terminal phone");
+    let (session, id) = in_a_new_tab(&addr, &paired);
+    let wait = SECS(5);
+    assert!(session.welcome().features.iter().any(|name| name == feature::TERM));
+    let first = session.term_open(id, wait).unwrap();
+    println!("{first:#?}");
+    assert!(first.cols > 0 && first.lines.iter().any(|line| text(line).contains('%')), "the prompt");
+
+    let shows = |line: &'static str| move |screen: &TermScreen| screen.lines.iter().any(|l| text(l) == line);
+    session.term_type(id, "echo hi", wait).unwrap();
+    session.term_key(id, TermKey::Enter, false, false, false, wait).unwrap();
+    let hi = screen(&session, id, "hi", shows("hi"));
+    assert!(hi.revision > first.revision);
+    session.term_paste(id, "printf '\\e[31mred\\e[38;5;208mown\\e[0m\\n'", wait).unwrap();
+    session.term_key(id, TermKey::Enter, false, false, false, wait).unwrap();
+    let red = screen(&session, id, "colours", shows("redown"));
+    let runs = &red.lines.iter().find(|line| text(line) == "redown").unwrap().runs;
+    assert_eq!((runs[0].fg, runs[1].fg), (TermColor::Ansi { index: 1 }, TermColor::Rgb { value: 0xFF8700 }));
+
+    // A key with Ctrl: it stops what runs.
+    session.term_type(id, "sleep 60\r", wait).unwrap();
+    until(&session, "sleep", |w| pane(w, id).filter(|p| p.state == State::Running));
+    assert_eq!(session.pane_close(id, false, wait).unwrap(), CloseAnswer::Running { command: Some("sleep".into()) });
+    session.term_key(id, TermKey::Character('c'), true, false, false, wait).unwrap();
+    until(&session, "the end of sleep", |w| pane(w, id).filter(|p| p.state != State::Running));
+
+    session.term_type(id, "clear; seq 1 500\r", wait).unwrap();
+    let end = screen(&session, id, "500", shows("500"));
+    let mut before = end.top;
+    let mut lines = Vec::new();
+    while lines.len() < 450 {
+        let told = session.term_history(id, before, 200, wait).unwrap();
+        assert!(!told.lines.is_empty(), "nothing above {before}");
+        assert_eq!(told.first + told.lines.len() as u64, before, "right above what was read");
+        before = told.first;
+        lines.splice(0..0, told.lines.iter().map(text));
+    }
+    let numbers: Vec<u32> = lines.iter().rev().map_while(|line| line.parse().ok()).collect();
+    let shown = end.lines.iter().find_map(|line| text(line).parse::<u32>().ok()).unwrap();
+    assert!(numbers.len() >= 440 && numbers.iter().zip((1..shown).rev()).all(|(told, is)| *told == is), "{numbers:?}");
+    println!("read {} lines of the history, down to {shown}", numbers.len());
+
+    let refused = session.term_resize(id, 40, 20, wait).unwrap_err().to_string();
+    assert!(refused.contains("the size it has on the Mac"), "{refused}");
+
+    session.pane_split(id, true, wait).unwrap();
+    let new = until(&session, "a new pane", |w| {
+        let tab = w.windows.iter().flat_map(|w| &w.tabs).find(|tab| tab.panes.iter().any(|p| p.id == id))?;
+        tab.panes.iter().find(|p| p.id != id).filter(|p| p.state == State::Idle).map(|p| p.id)
+    });
+    let narrow = sized(&session, id, |cols| cols < end.cols);
+    println!("{} columns, and {narrow} after the split", end.cols);
+    session.term_open(new, wait).unwrap();
+    assert_eq!(session.pane_close(new, false, wait).unwrap(), CloseAnswer::Closed);
+    assert_eq!(status(&session, new), TermStatus::Closed);
+    assert!(session.term_open(new, wait).is_err() && session.term_type(new, "x", wait).is_err());
+
+    // The other pane takes the room, and closes although something runs.
+    sized(&session, id, |cols| cols == end.cols);
+    session.term_type(id, "sleep 60\r", wait).unwrap();
+    until(&session, "sleep", |w| pane(w, id).filter(|p| p.state == State::Running));
+    assert_eq!(session.pane_close(id, true, wait).unwrap(), CloseAnswer::Closed);
+    let left: Vec<u64> = until(&session, "a workspace without it", |w| {
+        let all: Vec<u64> = w.windows.iter().flat_map(|w| &w.tabs).flat_map(|t| &t.panes).map(|p| p.id).collect();
+        (!all.contains(&id)).then_some(all)
+    });
+    // All go but one, with which NyX would.
+    let (last, others) = left.split_last().unwrap();
+    for other in others {
+        assert_eq!(session.pane_close(*other, true, wait).unwrap(), CloseAnswer::Closed);
+    }
+    let refused = session.pane_close(*last, true, wait).unwrap_err().to_string();
+    assert!(refused.contains("last pane"), "{refused}");
+    session.term_open(*last, wait).unwrap();
+    told(&["remote", "remove", &paired.device_id.to_string()]);
+}
+
+#[test]
+#[ignore = "types into a NyX that runs; see the top of the file"]
+fn an_editor_with_unsaved_changes_is_not_closed_unasked() {
+    let (addr, paired) = paired("Editor phone");
+    let (session, id) = in_a_new_tab(&addr, &paired);
+    let wait = SECS(5);
+    std::fs::write(home("kept.txt"), "before\n").unwrap();
+    session.term_open(id, wait).unwrap();
+    let nyx = std::env::var("NYX_LIVE").unwrap();
+    session.term_type(id, &format!("'{nyx}' edit ~/kept.txt\r"), wait).unwrap();
+    screen(&session, id, "the editor", |s| s.lines.iter().any(|line| text(line).contains("before") && !text(line).contains("edit")));
+    session.term_type(id, "new ", wait).unwrap();
+    screen(&session, id, "what was typed", |s| s.lines.iter().any(|line| text(line).contains("new before")));
+    std::thread::sleep(SECS(1));
+    let answer = session.pane_close(id, false, wait).unwrap();
+    println!("{answer:?}");
+    assert_eq!(answer, CloseAnswer::Running { command: Some("the editor, with unsaved changes in kept.txt".into()) });
+    assert_eq!(session.pane_close(id, true, wait).unwrap(), CloseAnswer::Closed);
+    assert_eq!(std::fs::read_to_string(home("kept.txt")).unwrap(), "before\n");
     told(&["remote", "remove", &paired.device_id.to_string()]);
 }

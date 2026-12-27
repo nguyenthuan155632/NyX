@@ -101,6 +101,19 @@ NyX tells that an agent has the terminal, and not yet whether it waits for you.
   is told why. For a shell, or another program that runs in it, text and Return go in one piece.
   Control characters are taken out first.
 - A web page, a preview, an editor and a pane whose program has ended take no answer.
+- **Use a terminal.** The phone shows the screen of a pane as it is on the Mac, wherever
+  you have scrolled to there, and reads the lines above it. It types, pastes and presses
+  keys: Alt is Option with `option_as_alt` on. An editor takes those too. A web page and a
+  preview have no terminal to show.
+- The pane keeps the size it has on the Mac: a phone that asks for another one is told so.
+- **Split a pane.** The new one gets the focus in its window, but the window does not come
+  to the front.
+- **Close a pane.** When something runs in it, or an editor has unsaved changes, the phone is
+  told what, and has to confirm. Nothing is asked on the Mac. The last pane of NyX
+  stays: NyX would quit with it, and nobody would be there to start it again.
+
+A pane whose program failed soon after it began stays on the Mac and says why. The phone
+is sent that screen, and hears then that the pane is over.
 
 ## The way through Tailscale
 
@@ -309,7 +322,7 @@ others, and their replies come when they are done. There can be 4 of them under 
 
 It is the app that lists what it really does, in `Host::features`. A Mac that leaves
 `features` out has none of them, and a phone passes over a name that it does not know.
-All of them are in `crates/nyx-remote`; NyX itself does not take them yet, and names none.
+All of them are in `crates/nyx-remote`. NyX itself has `term` so far, and names no other.
 
 A request that the Mac does not know, or that lacks something, gets a reply with
 an error, and the connection stays. So a newer phone can ask an older Mac and
@@ -660,6 +673,12 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   called where a tab, a title, a folder, a branch, a page or the focus changes and
   where a command starts or ends, not for output. The server asks at most five times a
   second, and only while a phone watches.
+- **The terminals** are read on the threads of the server, from the panes that
+  `App::keep_screens` ([`src/app/remote/terminals.rs`](../src/app/remote/terminals.rs)) lists for
+  them. [`src/remote/screen.rs`](../src/remote/screen.rs) makes runs of the rows, with the
+  terminal locked for that long only, and waits up to 200 ms for a program that draws its
+  screen in one go. `App::screen_changed` is called for all output. A key becomes the bytes that
+  it sends on the Mac in [`src/remote/keys.rs`](../src/remote/keys.rs).
 - **What runs in the panes** is looked at every 2 seconds and a quarter of a second
   after a command started or ended, on a thread of its own, while a phone is
   connected ([`src/app/remote/watch.rs`](../src/app/remote/watch.rs)). With none connected
@@ -678,6 +697,8 @@ In NyX:
 | Task | Start at | Rule | Test |
 | --- | --- | --- | --- |
 | Tell more of a pane | `Facts` and `told` in [`src/remote/facts.rs`](../src/remote/facts.rs), filled by `App::facts` in [`src/app/remote/snapshot.rs`](../src/app/remote/snapshot.rs) | Of a private page only `Private`. The snapshot does not wait for the system or the disk | `cargo test --locked -p nyx --bin nyx remote::` |
+| Change what a phone sees of a terminal | [`src/remote/screen.rs`](../src/remote/screen.rs) | It only reads: the renderer has to find what changed as it was. A pane is off the list before the server hears that it is gone | `cargo test -p nyx --bin nyx remote::screen` |
+| Change what a phone can do in a terminal | [`src/app/remote/terminals.rs`](../src/app/remote/terminals.rs) | Nothing opens a sheet on the Mac: what would be lost is the answer | `tests/remote_live.rs` |
 | Do something for a phone | An `Event` in [`src/remote/host.rs`](../src/remote/host.rs), done in [`src/app/remote/requests.rs`](../src/app/remote/requests.rs) | `too_late` first. What goes to an agent goes through `deliver` | The same, and `tests/remote_live.rs` |
 | Change the panel | `Panel` and `Shown` in [`src/remote/panel.rs`](../src/remote/panel.rs), drawn by [`src/ui/phone.rs`](../src/ui/phone.rs), gathered and carried out in [`src/app/remote/shown.rs`](../src/app/remote/shown.rs) | It asks before it removes. The squares of the QR code are whole pixels | `cargo test --locked -p nyx --bin nyx phone` |
 | Change when phones can pair | `App::sync_pairing` in [`src/app/remote.rs`](../src/app/remote.rs) | Only while a panel is open or `nyx remote pair` asks | `a_command_that_stops_asking_ends_its_pairing` |
