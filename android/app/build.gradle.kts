@@ -79,6 +79,10 @@ kotlin {
     }
 }
 
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf"))
+}
+
 // The Rust library that reaches the Mac: built from android/core, and packed as if it lay in jniLibs.
 val rustCore = tasks.register<RustCoreTask>("buildRustCore") {
     core = layout.projectDirectory.dir("../core")

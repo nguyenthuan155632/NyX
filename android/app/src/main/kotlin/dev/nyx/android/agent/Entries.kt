@@ -24,7 +24,7 @@ sealed interface Entry {
 
     data class Said(val prompt: AgentItem.Prompt) : Entry {
         override val key get() = prompt.id
-        val shots: List<Shot> get() = shotsOf(listOf(prompt))
+        val shots: List<Shot> = shotsOf(listOf(prompt))
     }
 
     data class Answer(val message: AgentItem.Message) : Entry {
@@ -33,7 +33,7 @@ sealed interface Entry {
 
     /** Everything the agent did between two messages. */
     data class Steps(override val key: String, val steps: List<Step>) : Entry {
-        val shots: List<Shot> get() = shotsOf(steps)
+        val shots: List<Shot> = shotsOf(steps)
     }
 }
 

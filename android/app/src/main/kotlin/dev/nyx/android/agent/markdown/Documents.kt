@@ -1,0 +1,43 @@
+package dev.nyx.android.agent.markdown
+
+import android.util.LruCache
+import androidx.compose.ui.text.AnnotatedString
+import dev.nyx.android.design.TerminalColors
+
+/**
+ * The answers as they were read last, and their code with its colours. Both take long for a long answer, so they are
+ * made once, ahead of the list that shows them, and not while it scrolls. Safe to use from any thread.
+ */
+object Documents {
+    /** In characters, all together. */
+    private const val MOST = 2_000_000
+
+    private data class Code(val text: String, val language: String?, val dark: Boolean)
+
+    private val blocks = object : LruCache<String, List<Block>>(MOST) {
+        override fun sizeOf(key: String, value: List<Block>) = key.length + 1
+    }
+    private val codes = object : LruCache<Code, AnnotatedString>(MOST) {
+        override fun sizeOf(key: Code, value: AnnotatedString) = key.text.length + 1
+    }
+
+    fun of(markdown: String): List<Block> = blocks[markdown] ?: parseMarkdown(markdown).also { blocks.put(markdown, it) }
+
+    fun code(text: String, language: String?, dark: Boolean): AnnotatedString {
+        val key = Code(text, language, dark)
+        return codes[key] ?: coloured(text, language, TerminalColors.of(dark)).also { codes.put(key, it) }
+    }
+
+    /** How much of [texts] was not read yet, in characters. */
+    fun unread(texts: List<String>): Int = texts.sumOf { if (blocks[it] == null) it.length else 0 }
+
+    fun read(texts: List<String>, dark: Boolean) = texts.forEach { colour(of(it), dark) }
+
+    private fun colour(blocks: List<Block>, dark: Boolean): Unit = blocks.forEach {
+        when (it) {
+            is Block.Code -> code(it.text, it.language, dark)
+            is Block.Quote -> colour(it.blocks, dark)
+            else -> Unit
+        }
+    }
+}

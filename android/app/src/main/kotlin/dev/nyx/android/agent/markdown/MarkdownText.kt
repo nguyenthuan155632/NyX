@@ -41,13 +41,19 @@ private val Step = 22.dp
 /** An answer as a document. */
 @Composable
 fun MarkdownText(markdown: String, modifier: Modifier = Modifier) {
-    val blocks = remember(markdown) { parseMarkdown(markdown) }
+    val blocks = remember(markdown) { Documents.of(markdown) }
     Column(modifier) { Blocks(blocks, Nyx.colors.ink) }
 }
 
 @Composable
 private fun Blocks(blocks: List<Block>, color: Color): Unit = blocks.forEachIndexed { index, block ->
     if (index > 0) Spacer(Modifier.height(spaceBetween(blocks[index - 1], block)))
+    OneBlock(block, color)
+}
+
+/** One block of an answer. A list shows each in a row of its own, with [spaceBetween] them. */
+@Composable
+internal fun OneBlock(block: Block, color: Color = Nyx.colors.ink) {
     when (block) {
         is Block.Paragraph -> Words(block.spans, AgentType.reading, color, Modifier.setIn(block.depth))
         is Block.Heading -> Words(block.spans, headingStyle(block.level), color, Modifier.semantics { heading() })
@@ -69,7 +75,7 @@ private fun Blocks(blocks: List<Block>, color: Color): Unit = blocks.forEachInde
 
 private fun Modifier.setIn(depth: Int) = padding(start = Step * depth.coerceAtMost(4))
 
-private fun spaceBetween(above: Block, below: Block): Dp = when {
+internal fun spaceBetween(above: Block, below: Block): Dp = when {
     below is Block.Heading -> 22.dp
     above is Block.Heading -> 8.dp
     above is Block.Item && below is Block.Item -> 6.dp

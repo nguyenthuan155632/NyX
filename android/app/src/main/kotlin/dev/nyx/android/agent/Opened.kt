@@ -21,7 +21,7 @@ internal class Opened(private val get: () -> String?, private val set: (String?)
     val taps = ConversationTaps(
         step = { set(STEP + it.id) },
         picture = { set(PICTURE + it.key) },
-        message = { set(MESSAGE + it.id) },
+        message = { set(MESSAGE + it) },
     )
 
     companion object {

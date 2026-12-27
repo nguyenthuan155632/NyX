@@ -2,6 +2,7 @@ package dev.nyx.android.agent
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.ViewModel
@@ -52,6 +53,22 @@ fun AgentScreen(
     val tab = workspace?.windows.orEmpty().flatMap { it.tabs }.find { tab -> tab.panes.any { it.id == pane } }
     val shown = tab?.panes?.find { it.id == pane }
 
+    val actions = remember(session, onBack, onTerminal, onRetry) {
+        AgentActions(
+            back = onBack,
+            openTerminal = onTerminal,
+            reply = session::reply,
+            approve = session::approve,
+            deny = session::deny,
+            choose = session::choose,
+            detail = session::detail,
+            restart = session::restart,
+            retry = onRetry,
+            takeUnsent = session::takeUnsent,
+            older = session::older,
+        )
+    }
+
     AgentDebugMenu(session) { gesture ->
         AgentPage(
             view = AgentView(
@@ -68,21 +85,7 @@ fun AgentScreen(
             ),
             voice = voice,
             bottom = bottom,
-            actions = AgentActions(
-                back = onBack,
-                openTerminal = onTerminal,
-                reply = session::reply,
-                approve = session::approve,
-                deny = session::deny,
-                choose = session::choose,
-                detail = session::detail,
-                restart = session::restart,
-                retry = onRetry,
-                takeUnsent = session::takeUnsent,
-                older = session::older,
-                look = onLook,
-                lookBeside = onLookBeside,
-            ),
+            actions = actions,
             titleModifier = gesture,
             terminal = terminal,
             insteadOfTerminal = insteadOfTerminal,

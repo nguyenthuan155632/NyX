@@ -3,11 +3,10 @@ package dev.nyx.android.agent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
@@ -31,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.agent.markdown.MarkdownText
+import dev.nyx.android.agent.markdown.OneBlock
 import dev.nyx.android.agent.pictures.PictureRow
 import dev.nyx.android.agent.pictures.Pictures
 import dev.nyx.android.agent.pictures.Shot
@@ -50,9 +50,8 @@ private const val FOLDED_LINES = 8
 /** What the person said, at the right, with their pictures above it. */
 @Composable
 internal fun Said(entry: Entry.Said, pictures: Pictures, online: Boolean, onPicture: (Shot) -> Unit, onHold: () -> Unit) =
-    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-        val widest = maxWidth * 0.85f
-        Column(Modifier.widthIn(max = widest), Arrangement.spacedBy(Space.s8), Alignment.End) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Column(Modifier.fillMaxWidth(0.85f), Arrangement.spacedBy(Space.s8), Alignment.End) {
             if (entry.shots.isNotEmpty()) PictureRow(entry.shots, pictures, online, onPicture)
             if (entry.prompt.text.isNotBlank()) Bubble(entry.prompt.text, onHold)
         }
@@ -65,7 +64,7 @@ private fun Bubble(text: String, onHold: () -> Unit) {
     Column(Modifier.background(Nyx.colors.said, BubbleShape).padding(horizontal = Space.s16, vertical = 10.dp)) {
         Text(
             text,
-            Modifier.held(text, onHold),
+            Modifier.held({ text }, onHold),
             style = AgentType.reading,
             maxLines = if (whole) Int.MAX_VALUE else FOLDED_LINES,
             overflow = TextOverflow.Ellipsis,
@@ -77,15 +76,17 @@ private fun Bubble(text: String, onHold: () -> Unit) {
     }
 }
 
-/** What the agent said: no frame, the whole width. */
+/** A block of what the agent said: no frame, the whole width. [answer] gives all that the message says. */
 @Composable
-internal fun Answer(markdown: String, onHold: () -> Unit) = MarkdownText(markdown, Modifier.fillMaxWidth().held(markdown, onHold))
+internal fun Part(part: Line.Content.Part, answer: (id: String) -> String, onHold: (id: String) -> Unit) =
+    Box(Modifier.fillMaxWidth().held({ answer(part.message) }) { onHold(part.message) }) { OneBlock(part.block) }
 
 /** Holding it offers to copy it. A screen reader has the same among its actions. */
 @Composable
-private fun Modifier.held(text: String, onHold: () -> Unit): Modifier {
+private fun Modifier.held(text: () -> String, onHold: () -> Unit): Modifier {
     val touch = LocalHapticFeedback.current
     val hold by rememberUpdatedState(onHold)
+    val whole by rememberUpdatedState(text)
     val copy = rememberCopy()
     val copyLabel = stringResource(R.string.agent_copy)
     val selectLabel = stringResource(R.string.agent_select)
@@ -96,7 +97,7 @@ private fun Modifier.held(text: String, onHold: () -> Unit): Modifier {
         })
     }.semantics {
         customActions = listOf(
-            CustomAccessibilityAction(copyLabel) { copy(text); true },
+            CustomAccessibilityAction(copyLabel) { copy(whole()); true },
             CustomAccessibilityAction(selectLabel) { hold(); true },
         )
     }

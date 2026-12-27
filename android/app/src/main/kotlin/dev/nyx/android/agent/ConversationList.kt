@@ -24,11 +24,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +50,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.agent.pictures.PictureRow
@@ -68,12 +70,11 @@ import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.words.rememberWords
 import java.time.LocalDate
-import java.time.ZoneId
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** What stands at the end of the conversation, below the last item. */
-class ConversationEnd(
+data class ConversationEnd(
     /** The question of the agent, while something else than its answers is in the panel. */
     val question: String? = null,
     val onQuestion: () -> Unit = {},
@@ -86,10 +87,13 @@ class ConversationEnd(
 class ConversationTaps(
     val step: (AgentItem.Step) -> Unit,
     val picture: (Shot) -> Unit,
-    val message: (AgentItem) -> Unit,
+    val message: (id: String) -> Unit,
 )
 
-/** The conversation, oldest first. It keeps to its end while the person is there. [bottom] is what lies over it. */
+/**
+ * The conversation, oldest first. It keeps to its end while the person is there. [bottom] is what lies over it. It is
+ * asked while measuring, as it changes with every frame in which the keyboard moves.
+ */
 @Composable
 fun ConversationList(
     agent: String,
@@ -98,7 +102,7 @@ fun ConversationList(
     online: Boolean,
     today: LocalDate,
     pictures: Pictures,
-    bottom: Dp,
+    bottom: () -> Dp,
     end: ConversationEnd,
     taps: ConversationTaps,
     onOlder: () -> Unit,
@@ -106,17 +110,16 @@ fun ConversationList(
     modifier: Modifier = Modifier,
 ) {
     var open by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    val keys = remember { StepKeys() }
-    val zone = remember { ZoneId.systemDefault() }
-    val entries = remember(items, zone) { entriesOf(items, keys, zone) }
-    val (list, follow) = rememberFollow(items, working?.activity, Triple(end.question, end.stopped, working != null))
+    val shown = rememberLines(items)
+    val lines = shown.lines
+    val (list, follow) = rememberFollow(shown.items, working?.activity, Triple(end.question, end.stopped, working != null))
     val scope = rememberCoroutineScope()
 
     // Each time what was the first item comes near the top, whatever is before it is read.
     val readOlder by rememberUpdatedState(onOlder)
     LaunchedEffect(list, items.firstOrNull()?.id, online) {
         if (!online) return@LaunchedEffect
-        snapshotFlow { list.layoutInfo.totalItemsCount > 0 && list.firstVisibleItemIndex <= 2 }.first { it }
+        snapshotFlow { list.layoutInfo.totalItemsCount > 0 && list.firstVisibleItemIndex <= NEAR_THE_TOP }.first { it }
         readOlder()
     }
 
@@ -143,31 +146,28 @@ fun ConversationList(
         }
     }
 
+    val currentItems by rememberUpdatedState(items)
+    val answer = remember { { id: String -> (currentItems.find { it.id == id } as? AgentItem.Message)?.markdown.orEmpty() } }
+    val currentBottom by rememberUpdatedState(bottom)
+    val around = remember { Room(Space.s20, Space.s8) { currentBottom() + Space.s16 } }
+    val aboveBottom = remember { Room(0.dp, 0.dp) { currentBottom() + Space.s4 } }
+    val currentToggle by rememberUpdatedState(::toggle)
+    val onToggle = remember { { key: String -> currentToggle(key) } }
+
     Box(modifier) {
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            state = list,
-            contentPadding = PaddingValues(start = Space.s20, end = Space.s20, top = Space.s8, bottom = bottom + Space.s16),
-        ) {
-            itemsIndexed(entries, key = { _, entry -> entry.key }, contentType = { _, entry -> entry::class }) { index, entry ->
-                Line(spaceAbove(entries.getOrNull(index - 1), entry)) {
-                    when (entry) {
-                        is Entry.Day -> DayLine(dayName(entry.date, today, rememberWords()))
-                        is Entry.Said -> Said(entry, pictures, online, taps.picture) { taps.message(entry.prompt) }
-                        is Entry.Answer -> Answer(entry.message.markdown) { taps.message(entry.message) }
-                        is Entry.Steps -> Column {
-                            StepGroup(entry.steps, entry.key in open, { toggle(entry.key) }, taps.step)
-                            if (entry.shots.isNotEmpty()) {
-                                PictureRow(entry.shots, pictures, online, taps.picture, Modifier.padding(top = Space.s4, bottom = Space.s8))
-                            }
-                        }
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = around) {
+            items(lines, key = { it.key }, contentType = { it.kind }) { line ->
+                InColumn(line.space) {
+                    when (val content = line.content) {
+                        is Line.Content.Part -> Part(content, answer, taps.message)
+                        is Line.Content.Whole -> Whole(content.entry, line.key in open, today, pictures, online, taps, onToggle)
                     }
                 }
             }
             val space = if (items.isEmpty()) 0.dp else Space.s16
             working?.let {
                 // It goes on from the steps above it.
-                extra("activity", if (entries.lastOrNull() is Entry.Steps) 0.dp else space) { LiveStep(it.activity) }
+                extra("activity", if (items.lastOrNull() is AgentItem.Step) 0.dp else space) { LiveStep(it.activity) }
             }
             end.question?.let { question -> extra("question", space) { QuestionStrip(question, end.onQuestion) } }
             end.stopped?.let { extra("stopped", space) { StoppedCard(agent, it, end.onTerminal, end.onRestart) } }
@@ -177,29 +177,52 @@ fun ConversationList(
         }
         AnimatedVisibility(
             visible = !follow.pinned && follow.isAway,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottom + Space.s4),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(aboveBottom),
             enter = fadeIn(),
             exit = fadeOut(),
         ) { ToLatest(hasNews(items, follow.lastRead)) { scope.launch { follow.toEnd(list, animated = true) } } }
     }
 }
 
-/** Room around what the person said, less between what the agent did and said. */
-private fun spaceAbove(above: Entry?, entry: Entry): Dp = when {
-    above == null -> 0.dp
-    above is Entry.Day || entry is Entry.Day -> Space.s16
-    // The line of the steps has room of its own around its words.
-    above is Entry.Said && entry is Entry.Steps -> Space.s8
-    above is Entry.Said || entry is Entry.Said -> Space.s20
-    else -> Space.s8
+/** How many rows from the top it is that earlier messages are asked for. */
+private const val NEAR_THE_TOP = 6
+
+/** Room at the [sides], the [top] and the [bottom], which is asked for while measuring. */
+@Stable
+private class Room(private val sides: Dp, private val top: Dp, private val bottom: () -> Dp) : PaddingValues {
+    override fun calculateLeftPadding(layoutDirection: LayoutDirection) = sides
+    override fun calculateRightPadding(layoutDirection: LayoutDirection) = sides
+    override fun calculateTopPadding() = top
+    override fun calculateBottomPadding() = bottom()
+}
+
+@Composable
+private fun Whole(
+    entry: Entry,
+    open: Boolean,
+    today: LocalDate,
+    pictures: Pictures,
+    online: Boolean,
+    taps: ConversationTaps,
+    onToggle: (String) -> Unit,
+) = when (entry) {
+    is Entry.Day -> DayLine(dayName(entry.date, today, rememberWords()))
+    is Entry.Said -> Said(entry, pictures, online, taps.picture) { taps.message(entry.prompt.id) }
+    is Entry.Steps -> Column {
+        StepGroup(entry.steps, open, { onToggle(entry.key) }, taps.step)
+        if (entry.shots.isNotEmpty()) {
+            PictureRow(entry.shots, pictures, online, taps.picture, Modifier.padding(top = Space.s4, bottom = Space.s8))
+        }
+    }
+    is Entry.Answer -> Unit
 }
 
 private fun LazyListScope.extra(key: String, space: Dp, content: @Composable () -> Unit) =
-    item(key = "end $key", contentType = key) { Line(space, content) }
+    item(key = "end $key", contentType = key) { InColumn(space, content) }
 
 /** One row, no wider than reads well. */
 @Composable
-private fun Line(space: Dp, content: @Composable () -> Unit) =
+private fun InColumn(space: Dp, content: @Composable () -> Unit) =
     Box(Modifier.fillMaxWidth().padding(top = space), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.widthIn(max = ReadingWidth).fillMaxWidth()) { content() }
     }

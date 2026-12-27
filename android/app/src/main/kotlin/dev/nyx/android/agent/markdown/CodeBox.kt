@@ -50,7 +50,7 @@ internal fun CodeBox(code: String, language: String?, modifier: Modifier = Modif
             copied = false
         }
     }
-    val shown = remember(code, language, colors.isDark) { coloured(code, language, TerminalColors.of(colors.isDark)) }
+    val shown = remember(code, language, colors.isDark) { Documents.code(code, language, colors.isDark) }
     Column(modifier.fillMaxWidth().clip(FieldShape).background(colors.sunken)) {
         Row(Modifier.padding(start = Space.s16, end = Space.s4), verticalAlignment = Alignment.CenterVertically) {
             Text(language ?: stringResource(R.string.agent_code), Modifier.weight(1f), style = NyxType.tag, color = colors.muted)
@@ -81,7 +81,7 @@ private val Endings = mapOf(
     "typescript" to "ts", "javascript" to "js", "kotlin" to "kt", "python" to "py", "rust" to "rs", "shell" to "sh", "console" to "sh",
 )
 
-private fun coloured(code: String, name: String?, colors: TerminalColors): AnnotatedString {
+internal fun coloured(code: String, name: String?, colors: TerminalColors): AnnotatedString {
     val known = name?.lowercase()?.let { languageOf("x." + (Endings[it] ?: it)) } ?: return AnnotatedString(code)
     return buildAnnotatedString {
         var open: Stretch? = null

@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -205,8 +206,13 @@ private fun Chat(
         )
     }
     val opened = rememberOpened()
-    val conversation: @Composable (Dp, Modifier) -> Unit = { covered, place ->
-        Middle(view, online, dock, covered, actions, pictures, opened.taps, onQuestion = { stopSpeaking(); writing = false }, place)
+    val toAnswers by rememberUpdatedState {
+        stopSpeaking()
+        writing = false
+    }
+    val onQuestion = remember { { toAnswers() } }
+    val conversation: @Composable (covered: () -> Dp, Modifier) -> Unit = { covered, place ->
+        Middle(view, online, dock, covered, actions, pictures, opened.taps, onQuestion, place)
     }
     val below: @Composable (Dock) -> Unit = { shown ->
         when (shown) {
@@ -270,7 +276,7 @@ private fun Chat(
             Column(Modifier.weight(1f)) {
                 top()
                 if (!online) OfflineBanner(actions.retry)
-                conversation(bottom, Modifier.weight(1f))
+                conversation({ bottom }, Modifier.weight(1f))
             }
             Box(Modifier.width(420.dp).fillMaxHeight()) { DockContent(dock, below) }
         }
@@ -280,9 +286,11 @@ private fun Chat(
             if (!online) OfflineBanner(actions.retry)
             // The conversation goes on under what floats over its end.
             Box(Modifier.weight(1f)) {
-                var covered by remember { mutableIntStateOf(0) }
-                conversation(with(LocalDensity.current) { covered.toDp() }, Modifier.fillMaxSize())
-                Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { covered = it.height }) { DockContent(dock, below) }
+                var height by remember { mutableIntStateOf(0) }
+                val density = LocalDensity.current
+                val covered = remember(density) { { with(density) { height.toDp() } } }
+                conversation(covered, Modifier.fillMaxSize())
+                Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { height = it.height }) { DockContent(dock, below) }
             }
         }
     }
@@ -305,7 +313,7 @@ private fun Middle(
     view: AgentView,
     online: Boolean,
     dock: Dock,
-    covered: Dp,
+    covered: () -> Dp,
     actions: AgentActions,
     pictures: Pictures,
     taps: ConversationTaps,
@@ -314,9 +322,8 @@ private fun Middle(
 ) {
     val status = view.status
     val last = if (status is AgentStatus.ReadOnly) status.last else status
-    val aside = modifier.padding(bottom = covered)
-    when {
-        view.items.isNotEmpty() -> ConversationList(
+    if (view.items.isNotEmpty()) {
+        return ConversationList(
             agent = view.name,
             items = view.items,
             working = status as? AgentStatus.Working,
@@ -336,8 +343,11 @@ private fun Middle(
             readingOlder = view.readingOlder,
             modifier = modifier.alpha(if (online) 1f else 0.6f),
         )
-        last == null || last == AgentStatus.Loading -> ReadingSkeleton(aside)
-        last == AgentStatus.Unavailable -> NoConversation(view.name, actions.openTerminal, aside)
+    }
+    val aside = modifier.padding(bottom = covered())
+    when (last) {
+        null, AgentStatus.Loading -> ReadingSkeleton(aside)
+        AgentStatus.Unavailable -> NoConversation(view.name, actions.openTerminal, aside)
         else -> NothingAsked(view.name, view.folder, aside)
     }
 }
