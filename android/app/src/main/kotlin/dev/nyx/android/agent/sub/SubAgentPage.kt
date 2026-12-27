@@ -28,7 +28,6 @@ import dev.nyx.android.agent.ReadingSkeleton
 import dev.nyx.android.agent.markdown.MarkdownText
 import dev.nyx.android.agent.pictures.Pictures
 import dev.nyx.android.agent.rememberOpened
-import dev.nyx.android.agent.saying
 import dev.nyx.android.design.EmptyState
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
@@ -103,7 +102,7 @@ fun SubAgentPage(view: SubAgentView, pictures: Pictures, bottom: Dp, actions: Su
                 pictures = pictures,
                 bottom = { bottom },
                 end = ConversationEnd(
-                    question = view.ask?.let { ask -> ask.saying(ask.question, rememberWords()) },
+                    question = view.ask?.question,
                     onQuestion = actions.answer,
                     onReport = onReport,
                 ),

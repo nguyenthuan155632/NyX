@@ -71,6 +71,7 @@ class AgentWordsTest {
         assertEquals("Working · 3 agents", with(AgentStatus.Working(), 3))
         assertEquals("Working · 1 agent", with(AgentStatus.Working(), 1))
         assertEquals("Finished · 1 agent still working", with(AgentStatus.Finished, 1))
+        assertEquals("Waiting for you", with(AgentStatus.Waiting, 1))
         assertEquals("Working in web", with(AgentStatus.Working(), 0))
     }
 
