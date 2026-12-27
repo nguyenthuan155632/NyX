@@ -38,6 +38,7 @@ import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.RowDivider
 
 @Composable
 fun KeyRowScreen(row: KeyRow, bottom: Dp, onBack: () -> Unit, onChange: ((KeyRow) -> KeyRow) -> Unit) {
@@ -69,7 +70,7 @@ fun KeyRowScreen(row: KeyRow, bottom: Dp, onBack: () -> Unit, onChange: ((KeyRow
                         SwitchRow("Repeat arrows while held", on = row.repeatArrows) { on ->
                             onChange { it.copy(repeatArrows = on) }
                         }
-                        RowLine()
+                        RowDivider()
                         SwitchRow("Buzz on key press", on = row.buzz) { on -> onChange { it.copy(buzz = on) } }
                     }
                 }

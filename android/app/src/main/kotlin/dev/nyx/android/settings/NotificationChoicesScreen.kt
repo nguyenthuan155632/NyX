@@ -14,6 +14,8 @@ import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxCard
+import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.RowDivider
 
 /** [allowed] is whether Android lets the app notify at all. */
 @Composable
@@ -27,7 +29,7 @@ fun NotificationChoicesScreen(
 ) = SettingsPage("Notifications", bottom, onBack) {
     if (!allowed) {
         NyxCard(Modifier.fillMaxWidth()) {
-            Text("Android doesn’t let NyX notify you yet.", style = SettingsType.row)
+            Text("Android doesn’t let NyX notify you yet.", style = NyxType.listTitle)
             NyxButton("Allow notifications", onAllow, Modifier.fillMaxWidth(), ButtonLook.Tinted)
         }
     }
@@ -35,13 +37,13 @@ fun NotificationChoicesScreen(
         SwitchRow("An agent needs an answer", "Sound and pop-up", choices.needsAnswer) { on ->
             onChange { it.copy(needsAnswer = on) }
         }
-        RowLine()
+        RowDivider()
         SwitchRow("An agent finishes", "Silent", choices.finishes) { on -> onChange { it.copy(finishes = on) } }
-        RowLine()
+        RowDivider()
         SwitchRow("An agent stops with an error", "Sound", choices.stopsWithError) { on ->
             onChange { it.copy(stopsWithError = on) }
         }
-        RowLine()
+        RowDivider()
         SwitchRow("A long command ends", "Over 1 minute", choices.longCommand) { on ->
             onChange { it.copy(longCommand = on) }
         }
@@ -50,7 +52,7 @@ fun NotificationChoicesScreen(
         SwitchRow("Answer from the notification", "Approve and Deny buttons", choices.answerFromNotification) { on ->
             onChange { it.copy(answerFromNotification = on) }
         }
-        RowLine()
+        RowDivider()
         SwitchRow(
             "Show questions on the lock screen",
             if (choices.questionsOnLockScreen) {
@@ -68,7 +70,7 @@ fun NotificationChoicesScreen(
                 "The small “Connected” notification keeps the link open. " +
                     "Android needs it, so it can’t be turned off, but it stays silent.",
                 Modifier.weight(1f),
-                style = SettingsType.hint,
+                style = NyxType.rowText,
                 color = Nyx.colors.muted,
             )
         }

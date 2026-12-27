@@ -27,10 +27,12 @@ import androidx.compose.ui.unit.sp
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.ListRow
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.RowDivider
 import dev.nyx.android.link.MacInfo
 
 @Composable
@@ -57,14 +59,14 @@ fun PairedMacScreen(
         if (rows.isNotEmpty()) {
             SettingsGroup(null) {
                 rows.forEachIndexed { index, (title, value) ->
-                    if (index > 0) RowLine()
-                    SettingsRow(title, value)
+                    if (index > 0) RowDivider()
+                    ListRow(title, note = value)
                 }
             }
         }
         if (paneSize != null) SettingsGroup("When I open a pane", Modifier.selectableGroup()) {
             for (size in PaneSize.entries) {
-                if (size.ordinal > 0) RowLine()
+                if (size.ordinal > 0) RowDivider()
                 ChoiceRow(size.label, size.note, size == paneSize) { onPaneSize(size) }
             }
         }

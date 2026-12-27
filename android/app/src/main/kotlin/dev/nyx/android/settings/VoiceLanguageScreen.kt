@@ -12,9 +12,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.ListRow
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxField
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.RowDivider
 
 private const val SearchFrom = 12
 
@@ -41,16 +43,16 @@ fun VoiceLanguageScreen(
     SettingsGroup(null, Modifier.selectableGroup()) {
         ChoiceRow("Same as phone", languageName(phone), chosen == null) { onChoose(null) }
         for (tag in ready) {
-            RowLine()
+            RowDivider()
             ChoiceRow(languageName(tag), chosen = tag == chosen) { onChoose(tag) }
         }
     }
     if (missing.isNotEmpty()) {
         SettingsGroup("Not on this phone yet") {
             missing.forEachIndexed { index, tag ->
-                if (index > 0) RowLine()
+                if (index > 0) RowDivider()
                 val coming = tag in offer?.downloading.orEmpty()
-                SettingsRow(languageName(tag), null, onClick = if (coming) null else ({ onDownload(tag) })) {
+                ListRow(languageName(tag), onClick = if (coming) null else ({ onDownload(tag) })) {
                     Text(
                         if (coming) "Downloading" else "Download",
                         style = NyxType.label,
@@ -70,7 +72,7 @@ fun VoiceLanguageScreen(
         Text(
             note,
             Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            style = SettingsType.hint,
+            style = NyxType.rowText,
             color = Nyx.colors.muted,
         )
     }

@@ -19,10 +19,12 @@ import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.ListRow
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.RowDivider
 
 /** Where the rows of the settings lead. */
 class SettingsActions(
@@ -55,28 +57,28 @@ fun SettingsScreen(
     )
     SettingsGroup("Paired Macs") { MacRows(mac, now, actions) }
     SettingsGroup("Look") {
-        SettingsRow("Theme", settings.theme.label, glyph = Glyphs.Moon, onClick = actions.theme)
-        RowLine(indented = true)
-        SettingsRow(
+        ListRow("Theme", note = settings.theme.label, glyph = Glyphs.Moon, onClick = actions.theme)
+        RowDivider(afterGlyph = true)
+        ListRow(
             "Terminal text",
-            terminalLine(settings.terminal),
+            note = terminalLine(settings.terminal),
             glyph = Glyphs.Letters,
             onClick = actions.terminalText,
         )
-        RowLine(indented = true)
-        SettingsRow("Key row", keyRowLine(settings.keyRow), glyph = Glyphs.Prompt, onClick = actions.keyRow)
+        RowDivider(afterGlyph = true)
+        ListRow("Key row", note = keyRowLine(settings.keyRow), glyph = Glyphs.Prompt, onClick = actions.keyRow)
     }
     // The design leaves these out while there is no Mac to hear from.
     if (mac is MacStatus.Connected || mac is MacStatus.Connecting) {
         SettingsGroup("Agents") {
-            SettingsRow(
+            ListRow(
                 "Notifications",
-                notificationsLine(settings.notifications, notificationsAllowed),
+                note = notificationsLine(settings.notifications, notificationsAllowed),
                 glyph = Glyphs.Bell,
                 onClick = actions.notifications,
             )
-            RowLine(indented = true)
-            SettingsRow("Voice language", voice.line, glyph = Glyphs.Microphone, onClick = actions.voiceLanguage)
+            RowDivider(afterGlyph = true)
+            ListRow("Voice language", note = voice.line, glyph = Glyphs.Microphone, onClick = actions.voiceLanguage)
             if (voice.missing) MissingVoice(voice, actions)
         }
     }
@@ -86,22 +88,22 @@ fun SettingsScreen(
 private fun ColumnScope.MacRows(mac: MacStatus, now: Long, actions: SettingsActions) {
     val line = macLine(mac, now)
     when (mac) {
-        MacStatus.None -> SettingsRow("Pair a Mac", line, glyph = Glyphs.Plus, onClick = actions.pair)
-        is MacStatus.Connecting -> SettingsRow(
+        MacStatus.None -> ListRow("Pair a Mac", note = line, glyph = Glyphs.Plus, onClick = actions.pair)
+        is MacStatus.Connecting -> ListRow(
             mac.name,
-            line,
+            note = line,
             glyph = Glyphs.Laptop,
             onClick = actions.openMac,
-            end = { GlyphIcon(Glyphs.Working, 20.dp, Nyx.colors.muted) },
+            trailing = { GlyphIcon(Glyphs.Working, 20.dp, Nyx.colors.muted) },
         )
         is MacStatus.Connected -> {
-            SettingsRow(mac.name, line, glyph = Glyphs.Laptop, onClick = actions.openMac)
-            RowLine(indented = true)
-            SettingsRow("Pair another Mac", null, glyph = Glyphs.Plus, onClick = actions.pair)
+            ListRow(mac.name, note = line, glyph = Glyphs.Laptop, onClick = actions.openMac)
+            RowDivider(afterGlyph = true)
+            ListRow("Pair another Mac", glyph = Glyphs.Plus, onClick = actions.pair)
         }
         is MacStatus.Offline -> {
-            SettingsRow(mac.name, line, glyph = Glyphs.Laptop, onClick = actions.openMac)
-            RowLine(indented = true)
+            ListRow(mac.name, note = line, glyph = Glyphs.Laptop, onClick = actions.openMac)
+            RowDivider(afterGlyph = true)
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 17.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -114,8 +116,8 @@ private fun ColumnScope.MacRows(mac: MacStatus, now: Long, actions: SettingsActi
                     style = NyxType.rowText,
                 )
             }
-            RowLine(indented = true)
-            SettingsRow("Try again", null, glyph = Glyphs.Refresh, onClick = actions.retry)
+            RowDivider(afterGlyph = true)
+            ListRow("Try again", glyph = Glyphs.Refresh, onClick = actions.retry)
         }
     }
 }
@@ -140,7 +142,7 @@ fun ThemeSheet(theme: ThemeChoice, onChoose: (ThemeChoice) -> Unit, onDismiss: (
     Text("Theme", Modifier.semantics { heading() }, style = NyxType.question)
     SettingsGroup(null, Modifier.selectableGroup()) {
         for (choice in ThemeChoice.entries) {
-            if (choice.ordinal > 0) RowLine()
+            if (choice.ordinal > 0) RowDivider()
             ChoiceRow(choice.label, chosen = choice == theme) { onChoose(choice) }
         }
     }

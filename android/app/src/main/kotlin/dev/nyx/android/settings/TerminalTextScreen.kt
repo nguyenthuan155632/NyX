@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxCard
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.RowDivider
 import kotlin.math.roundToInt
 
 @Composable
@@ -52,7 +53,7 @@ fun TerminalTextScreen(
     }
     SettingsGroup("Font", Modifier.selectableGroup()) {
         for (font in TerminalFont.entries) {
-            if (font.ordinal > 0) RowLine()
+            if (font.ordinal > 0) RowDivider()
             ChoiceRow(font.label, chosen = font == text.font) { onChange { it.copy(font = font) } }
         }
     }
@@ -64,7 +65,7 @@ private fun SizeCard(text: TerminalText, onSize: (Float) -> Unit) = NyxCard(Modi
     val width = with(density) { LocalWindowInfo.current.containerSize.width.toDp().value }
     val measure = "${points(text.size)}, ${columns(width, text.size, density.fontScale)} columns"
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Size", Modifier.weight(1f), style = SettingsType.row)
+        Text("Size", Modifier.weight(1f), style = NyxType.listTitle)
         Text(measure, style = NyxType.path.copy(fontSize = 13.5.sp, lineHeight = 20.sp), color = Nyx.colors.muted)
     }
     SizeSlider(text.size, measure, onSize)
