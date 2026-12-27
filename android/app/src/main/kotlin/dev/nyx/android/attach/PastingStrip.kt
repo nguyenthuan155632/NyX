@@ -20,6 +20,7 @@ import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
+import dev.nyx.android.link.NotTaken
 import dev.nyx.android.link.Upload
 
 /** A picture or a file on its way into a terminal, over the keys. */
@@ -42,6 +43,7 @@ fun PastingStrip(state: PastingState, onAgain: () -> Unit, onCancel: () -> Unit)
     if (state.picture.kind == Upload.Kind.Document) FileMark(state.picture, 48.dp) else AttachedThumb(state.picture, stringResource(R.string.attach_one), 48.dp)
     Text(
         when {
+            state.problem?.why == NotTaken.Why.MayBeThere -> stringResource(R.string.attach_may_be_there, state.problem.message)
             state.problem != null -> state.problem.message
             state.picture.state is Attached.State.There -> stringResource(R.string.attach_pasting)
             else -> saidOf(state.picture)
