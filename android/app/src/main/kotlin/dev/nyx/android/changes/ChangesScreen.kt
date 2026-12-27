@@ -83,11 +83,11 @@ fun ChangesScreen(
     }
     WhileShown(model.shown)
     WhileShown(findings.shown)
+    val status = model.status as? Loaded.Ready
+    val connected = online && status?.stale != true
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val layout = pageLayout(maxWidth, maxHeight)
         val width = maxWidth
-        val status = model.status as? Loaded.Ready
-        val connected = online && status?.stale != true
         val groups = model.groups
         val list = rememberLazyListState()
         val fill = layout == PageLayout.Low || layout == PageLayout.One && model.open != null
@@ -130,6 +130,7 @@ fun ChangesScreen(
         }
 
         if (layout == PageLayout.One) {
+            LaunchedEffect(Unit) { model.narrow() }
             AnimatedContent(
                 model.open,
                 transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
@@ -138,7 +139,7 @@ fun ChangesScreen(
             ) { open -> if (open == null) listPage(Modifier.fillMaxSize()) else diffPage(open) }
         } else {
             val first = groups.all.firstOrNull()?.key
-            LaunchedEffect(model.open == null, first) { if (model.open == null && first != null) model.open(first) }
+            LaunchedEffect(model.open == null, first) { if (model.open == null && first != null) model.fill(first) }
             Row(Modifier.fillMaxSize()) {
                 listPage(if (first != null) Modifier.width(layout.listWidth(width)) else Modifier.weight(1f))
                 if (first != null) {
@@ -172,5 +173,5 @@ fun ChangesScreen(
     val repo = model.repo
     if (committing && repo != null) CommitSheet(model, repo, online) { committing = false }
     AskIfAsked(findings, online)
-    DiscardSheets(discarding, online)
+    DiscardSheets(discarding, connected)
 }

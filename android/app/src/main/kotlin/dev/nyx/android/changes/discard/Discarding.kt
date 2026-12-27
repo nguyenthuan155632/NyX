@@ -24,21 +24,23 @@ data class Trouble(val message: String, val undo: Boolean, val unheard: Boolean)
  */
 @Stable
 class Discarding(private val link: GitLink, private val scope: CoroutineScope, private val repo: () -> String?, private val groups: () -> FileGroups) {
-    /** The paths that are asked about, and whether they are all there are. */
+    /** The paths of [repo] that are asked about, and whether they are all there are. */
     private var asked by mutableStateOf<Asked?>(null)
 
-    private data class Asked(val paths: Set<String>, val all: Boolean)
+    private data class Asked(val repo: String, val paths: Set<String>, val all: Boolean)
 
     /** The question for the person. It follows the files: what cannot be discarded any more is not in it. */
     val question: Question?
         get() {
-            val asked = asked ?: return null
+            val asked = asked?.takeIf { it.repo == repo() } ?: return null
             val unstaged = groups().unstaged
-            val files = unstaged.filter { it.path in asked.paths && it.discard != null }
+            val files = asked.of(unstaged)
             if (files.isEmpty()) return null
             val staged = groups().staged.mapTo(mutableSetOf()) { it.path }
-            return Question(files, staged, left = if (asked.all) unstaged.count { it.discard == null } else 0)
+            return Question(asked.repo, files, staged, left = if (asked.all) unstaged.count { it.discard == null } else 0)
         }
+
+    private fun Asked.of(unstaged: List<ChangedFile>) = unstaged.filter { it.path in paths && it.discard != null }
 
     var last by mutableStateOf<LastDiscard?>(null)
         private set
@@ -49,9 +51,12 @@ class Discarding(private val link: GitLink, private val scope: CoroutineScope, p
     var trouble by mutableStateOf<Trouble?>(null)
         private set
 
-    /** The Mac is at it. */
-    var busy by mutableStateOf(false)
+    /** The Mac is at it: at the discard, or at what takes it back when it is [Work.Undo]. */
+    var work by mutableStateOf<Work?>(null)
         private set
+    val busy: Boolean get() = work != null
+
+    enum class Work { Discard, Undo }
 
     fun ask(file: ChangedFile) = ask(listOf(file), all = false)
 
@@ -59,20 +64,32 @@ class Discarding(private val link: GitLink, private val scope: CoroutineScope, p
     fun askAll() = ask(groups().discardable, all = true)
 
     private fun ask(files: List<ChangedFile>, all: Boolean) {
-        if (busy) return
-        asked = Asked(files.filter { it.discard != null }.take(MOST).mapTo(mutableSetOf()) { it.path }, all)
+        // Two rows can be drawn aside at once. What is asked already does not change under a finger.
+        if (busy || question != null) return
+        val repo = repo() ?: return
+        asked = Asked(repo, files.filter { it.discard != null }.take(MOST).mapTo(mutableSetOf()) { it.path }, all)
+    }
+
+    /** The files are others now. What left them is not asked about again when it comes back: nobody would expect it. */
+    fun filesChanged() {
+        val asked = asked ?: return
+        val paths = asked.of(groups().unstaged).mapTo(mutableSetOf()) { it.path }
+        this.asked = asked.copy(paths = paths).takeIf { paths.isNotEmpty() }
     }
 
     fun leaveIt() {
         asked = null
     }
 
-    /** The person said yes to [question]. What came into the list since is not a part of that. */
+    /**
+     * The person said yes to [question]. What came into the list since is not a part of that, and another repository that
+     * took the place of this one has nothing to do with it.
+     */
     fun discard(question: Question) {
         asked = null
-        val repo = repo() ?: return
-        if (busy) return
-        busy = true
+        val repo = question.repo
+        if (busy || repo != repo()) return
+        work = Work.Discard
         scope.launch {
             link.discard(repo, question.files.map { it.path })
                 .onSuccess {
@@ -80,7 +97,7 @@ class Discarding(private val link: GitLink, private val scope: CoroutineScope, p
                     told = false
                 }
                 .onFailure { trouble = Trouble(it.message.orEmpty(), undo = false, unheard = it is Unheard) }
-            busy = false
+            work = null
         }
     }
 
@@ -88,7 +105,7 @@ class Discarding(private val link: GitLink, private val scope: CoroutineScope, p
     fun undo(onDone: () -> Unit) {
         val what = last ?: return
         if (busy) return
-        busy = true
+        work = Work.Undo
         told = true
         scope.launch {
             link.undoDiscard(what.repo, what.done.undo)
@@ -97,7 +114,7 @@ class Discarding(private val link: GitLink, private val scope: CoroutineScope, p
                     onDone()
                 }
                 .onFailure { trouble = Trouble(it.message.orEmpty(), undo = true, unheard = it is Unheard) }
-            busy = false
+            work = null
         }
     }
 

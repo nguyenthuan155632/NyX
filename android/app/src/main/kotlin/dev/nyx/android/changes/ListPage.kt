@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.changes.discard.UndoRow
+import dev.nyx.android.changes.discard.WorkRow
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.EmptyState
@@ -65,8 +66,12 @@ internal fun ListPage(
         model.repo?.let { RepoChooser(it, model.repos, place, model::choose) }
     }
     val discarding = model.discarding
-    val undo: (@Composable (Modifier) -> Unit)? = discarding.last?.takeIf { it.repo == model.repo?.id }?.let { last ->
-        { place -> UndoRow(last, online && !discarding.busy, model::undoDiscard, place) }
+    val last = discarding.last?.takeIf { it.repo == model.repo?.id }
+    val work = discarding.work
+    val undo: (@Composable (Modifier) -> Unit)? = when {
+        work != null -> ({ place -> WorkRow(work, place) })
+        last != null -> ({ place -> UndoRow(last, online, model::undoDiscard, place) })
+        else -> null
     }
     Column(modifier) {
         if (low) {

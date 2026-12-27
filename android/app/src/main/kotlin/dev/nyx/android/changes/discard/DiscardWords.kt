@@ -8,8 +8,8 @@ import dev.nyx.android.words.Words
 
 // What the person is told before anything is discarded. Pure functions.
 
-/** Whether to discard [files]. Of those in [staged] a part is staged. [left] others cannot be discarded. */
-data class Question(val files: List<ChangedFile>, val staged: Set<String>, val left: Int = 0)
+/** Whether to discard [files] of [repo]. Of those in [staged] a part is staged. [left] others cannot be discarded. */
+data class Question(val repo: String, val files: List<ChangedFile>, val staged: Set<String>, val left: Int = 0)
 
 fun Question.title(words: Words): String =
     files.singleOrNull()?.let { words.text(R.string.discard_title_one, it.name) } ?: words.plural(R.plurals.discard_title, files.size, files.size)

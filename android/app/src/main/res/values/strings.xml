@@ -664,6 +664,8 @@
         <item quantity="one">Discarded the changes to %1$d file</item>
         <item quantity="other">Discarded the changes to %1$d files</item>
     </plurals>
+    <string name="discard_doing">Discarding…</string>
+    <string name="discard_undoing">Putting it back…</string>
     <string name="discard_undo">Undo</string>
     <string name="discard_undo_last">Undo last discard</string>
     <plurals name="discard_back">

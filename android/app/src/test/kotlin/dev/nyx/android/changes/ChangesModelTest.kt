@@ -35,6 +35,8 @@ class ChangesModelTest {
     private val words = phoneWords()
     private val dispatcher = StandardTestDispatcher()
     private var away = false
+    private lateinit var mac: FakeGitLink
+    private val asked = mutableListOf<Pair<String, List<String>>>()
 
     @Before
     fun main() = Dispatchers.setMain(dispatcher)
@@ -43,10 +45,12 @@ class ChangesModelTest {
     fun reset() = Dispatchers.resetMain()
 
     private fun test(body: suspend TestScope.(ChangesModel) -> Unit) = runTest(dispatcher) {
-        val fake = FakeGitLink(backgroundScope) { 0 }
+        val fake = FakeGitLink(backgroundScope) { 0 }.also { mac = it }
         val link = object : GitLink by fake {
             override suspend fun diff(repo: String, path: String, staged: Boolean): Result<FileDiff> =
                 if (away) Result.failure(Exception("The Mac is away.")) else fake.diff(repo, path, staged)
+
+            override suspend fun discard(repo: String, paths: List<String>) = fake.discard(repo, paths).also { asked += repo to paths }
         }
         val model = ChangesModel(link)
         settle()
@@ -116,6 +120,65 @@ class ChangesModelTest {
         settle()
         assertEquals(Trouble("test/timeout.test.ts has no changes to discard", undo = false, unheard = false), model.discarding.trouble)
         assertNull(model.discarding.last)
+    }
+
+    @Test
+    fun `a file that left the list while it was asked about is not asked about when it is back`() = test { model ->
+        val file = model.groups.unstaged.first()
+        model.discarding.ask(file)
+        val elsewhere = mac.discard(SampleChanges.API, listOf(file.path)).getOrThrow()
+        settle()
+        assertNull(model.discarding.question)
+        mac.undoDiscard(SampleChanges.API, elsewhere.undo)
+        settle()
+        assertTrue(file.name in model.unstaged())
+        assertNull("nobody asked again", model.discarding.question)
+
+        model.discarding.askAll()
+        val all = model.discarding.question!!.files
+        val again = mac.discard(SampleChanges.API, listOf(file.path)).getOrThrow()
+        settle()
+        assertEquals(all.size - 1, model.discarding.question!!.files.size)
+        mac.undoDiscard(SampleChanges.API, again.undo)
+        settle()
+        assertEquals("what came since is not a part of it", all.size - 1, model.discarding.question!!.files.size)
+    }
+
+    @Test
+    fun `a yes is for the repository it was asked about, and a second question does not take the place of the first`() = test { model ->
+        val (first, second) = model.groups.unstaged
+        model.discarding.ask(first)
+        model.discarding.ask(second)
+        val question = model.discarding.question!!
+        assertEquals(listOf(first), question.files)
+        // The sheet slides away while the repository changes.
+        model.choose(SampleChanges.WEB)
+        model.discarding.discard(question)
+        settle()
+        assertEquals(emptyList<Any>(), asked)
+        assertNull(model.discarding.last)
+
+        model.choose(SampleChanges.API)
+        settle()
+        model.discarding.ask(first)
+        model.discarding.discard(model.discarding.question!!)
+        settle()
+        assertEquals(listOf(SampleChanges.API to listOf(first.path)), asked)
+    }
+
+    @Test
+    fun `a file that only filled the room beside the list goes with that room`() = test { model ->
+        val (first, second) = model.groups.unstaged
+        model.fill(first.key)
+        settle()
+        model.move(listOf(first))
+        settle()
+        model.narrow()
+        assertNull(model.open)
+        model.fill(second.key)
+        model.open(second.key)
+        model.narrow()
+        assertEquals("the person chose it", second.key, model.open)
     }
 
     @Test

@@ -118,9 +118,10 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
         watch = viewModelScope.launch {
             shown.read(link.status(id)) { new ->
                 status = new
+                if (new is Loaded.Ready) discarding.filesChanged()
                 // Committed or taken back somewhere else.
                 if (new is Loaded.Ready && groups.staged.isEmpty()) refusal = null
-                if (new is Loaded.Ready) open?.let { key -> groups.follow(key)?.let { open(it) } ?: close() }
+                if (new is Loaded.Ready) open?.let { key -> groups.follow(key)?.let(::read) ?: close() }
             }
         }
     }
@@ -135,7 +136,26 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
         saved[MESSAGES] = HashMap(messages)
     }
 
+    /** The person did not choose what is open: it fills the room beside the list. */
+    private var fills = false
+
     fun open(key: FileKey) {
+        fills = false
+        read(key)
+    }
+
+    /** Shows [key] beside the list, for as long as there is a list beside it. */
+    fun fill(key: FileKey) {
+        fills = true
+        read(key)
+    }
+
+    /** The page has room for one thing now, which is what the person chose: the list, or a file. */
+    fun narrow() {
+        if (fills) close()
+    }
+
+    private fun read(key: FileKey) {
         val id = repo?.id ?: return
         val before = kept[id to key]
         // The same file again keeps its lines on the screen until the new ones are there.

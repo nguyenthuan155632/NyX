@@ -22,18 +22,18 @@ class DiscardWordsTest {
 
     @Test
     fun `one file is named, and it is said where it goes`() {
-        val one = Question(listOf(file("src/a.ts")), staged = emptySet())
+        val one = Question("r", listOf(file("src/a.ts")), staged = emptySet())
         assertEquals("Discard the changes to a.ts?", one.title(words))
         assertEquals(listOf("src/a.ts"), one.named(words))
         assertEquals(listOf("It goes back to the last commit."), one.says())
         assertEquals(listOf("It goes back to what is staged of it."), one.copy(staged = setOf("src/a.ts")).says())
-        assertEquals(listOf("This new file is removed from the Mac."), Question(listOf(file("b", Discard.Remove)), emptySet()).says())
+        assertEquals(listOf("This new file is removed from the Mac."), Question("r", listOf(file("b", Discard.Remove)), emptySet()).says())
     }
 
     @Test
     fun `of many the first are named, and each kind is counted`() {
         val files = (1..7).map { file("f$it") } + file("new", Discard.Remove)
-        val many = Question(files, staged = setOf("f1", "other"), left = 2)
+        val many = Question("r", files, staged = setOf("f1", "other"), left = 2)
         assertEquals("Discard the changes to 8 files?", many.title(words))
         assertEquals(listOf("f1", "f2", "f3", "f4", "and 4 more"), many.named(words))
         assertEquals("one more is as short as its name", 5, many.copy(files = files.take(5)).named(words).size)

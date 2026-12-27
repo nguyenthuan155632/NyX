@@ -47,6 +47,19 @@ internal fun UndoRow(last: LastDiscard, enabled: Boolean, onUndo: () -> Unit, mo
     QuietButton(stringResource(R.string.discard_undo_last), onUndo, enabled = enabled)
 }
 
+/** In its place while the Mac is at it, which takes a while with many files. */
+@Composable
+internal fun WorkRow(work: Discarding.Work, modifier: Modifier = Modifier) = Row(
+    modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 4.dp, end = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Text(
+        stringResource(if (work == Discarding.Work.Undo) R.string.discard_undoing else R.string.discard_doing),
+        style = NyxType.small,
+        color = Nyx.colors.muted,
+    )
+}
+
 /** Says at the bottom of the page that it is done, long enough to change one's mind. */
 @Composable
 internal fun DiscardedNote(last: LastDiscard, enabled: Boolean, onUndo: () -> Unit, onGone: () -> Unit, modifier: Modifier = Modifier) {
