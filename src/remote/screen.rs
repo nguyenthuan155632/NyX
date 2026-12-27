@@ -40,16 +40,20 @@ impl Screens {
     }
 
     pub fn screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
-        Ok(whole(&*self.of(pane)?, screen))
+        let screen = whole(&*self.of(pane)?, screen);
+        // It may have been kept or closed meanwhile.
+        self.of(pane).map(|_| screen)
     }
 
     pub fn history(&self, pane: u64, before: u64, count: u32) -> Result<TermHistory, String> {
-        let term = self.of(pane).map_err(|gone| match gone {
-            TermGone::Failed(why) => why,
-            _ => "this pane is closed, or has no terminal".into(),
-        })?;
-        let guard = term.lock();
-        Ok(history(&guard.term, before, count))
+        let there = || {
+            self.of(pane).map_err(|gone| match gone {
+                TermGone::Failed(why) => why,
+                _ => "this pane is closed, or has no terminal".into(),
+            })
+        };
+        let history = history(&there()?.lock().term, before, count);
+        there().map(|_| history)
     }
 }
 

@@ -149,6 +149,23 @@ mod tests {
         assert!(!stops(&key(TermKey::Enter, false)) && !stops(&TermInput::Type("y".into())) && !stops(&TermInput::Paste("y".into())));
     }
 
+    /// A program that draws its screen in one go is waited for.
+    #[test]
+    fn a_pane_that_is_kept_while_it_is_read_is_not_shown() {
+        let mut held = Held::new();
+        let id = held.terminal();
+        held.panes[&id].term.lock().term.advance(b"secret\x1b[?2026h");
+        let screens = Screens::default();
+        let keep = |kept: bool| screens.keep(held.panes.iter().map(|(&id, pane)| (id, &pane.term)), |_| kept);
+        keep(false);
+        std::thread::scope(|scope| {
+            let reads = scope.spawn(|| screens.screen(id));
+            std::thread::sleep(Duration::from_millis(50));
+            keep(true);
+            assert_eq!(reads.join().unwrap(), Err(TermGone::Failed(KEPT.into())));
+        });
+    }
+
     #[test]
     fn a_pane_that_is_kept_shows_nothing_and_ends_for_who_has_it_open() {
         let mut held = Held::new();
