@@ -1,6 +1,9 @@
 package dev.nyx.android.home
 
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -12,6 +15,7 @@ import dev.nyx.android.design.NyxTheme
 import dev.nyx.android.home.wide.Chosen
 import dev.nyx.android.home.wide.DetailSlots
 import dev.nyx.android.home.wide.openPane
+import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.link.fake.SampleWorkspace
 import dev.nyx.android.screens.FOLDABLE
@@ -19,6 +23,7 @@ import dev.nyx.android.screens.LARGE_TABLET
 import dev.nyx.android.screens.PHONE
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -40,12 +45,14 @@ class WideHomeTest {
     private val opened = mutableListOf<Long>()
     private val conversations = mutableListOf<Long>()
 
-    private fun show(workspace: Workspace) = compose.setContent {
+    private fun show(workspace: Workspace) = show { workspace }
+
+    private fun show(workspace: () -> Workspace) = compose.setContent {
         NyxTheme(dark = false) {
             WorkspaceScreen(
                 macName = "MacBook Pro",
                 online = true,
-                workspace = workspace,
+                workspace = workspace(),
                 now = NOW,
                 bottom = 0.dp,
                 actions = HomeActions({ _, _, pane -> opened += pane }, {}, {}, {}, { _, _, pane -> conversations += pane }),
@@ -99,6 +106,24 @@ class WideHomeTest {
         compose.onNodeWithText("See terminal").performClick()
         compose.onNodeWithText("single 11").assertExists()
         assertTrue(opened.isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = FOLDABLE)
+    fun `the pane under the fingers stays when another begins to wait`() {
+        val waiting = SampleWorkspace.waiting(NOW)
+        val quiet = Workspace(
+            waiting.windows.map { window ->
+                window.copy(tabs = window.tabs.reversed().map { tab -> tab.copy(panes = tab.panes.map { it.copy(state = Pane.State.Idle, ask = null) }) })
+            },
+        )
+        var now by mutableStateOf(quiet)
+        show { now }
+        val first = checkNotNull(quiet.openPane(null)).pane.id
+        compose.onNodeWithText("single $first").assertExists()
+        assertNotEquals(first, waiting.openPane(null)?.pane?.id)
+        compose.runOnUiThread { now = waiting }
+        compose.onNodeWithText("single $first").assertExists()
     }
 
     @Test

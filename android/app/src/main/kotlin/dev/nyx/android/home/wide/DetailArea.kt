@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
@@ -75,12 +76,16 @@ internal fun Workspace.openPane(chosen: Chosen?): OpenPane? {
     return OpenPane(window, tab, pane)
 }
 
-/** Remembers the choice, and gives the pane to show with the function that chooses another. */
+/** Remembers the choice, the first one too, and gives the pane to show with the function that chooses another. */
 @Composable
 internal fun rememberOpenPane(workspace: Workspace?): Pair<OpenPane?, (tab: Long, pane: Long) -> Unit> {
     var chosen by rememberSaveable(stateSaver = Chosen.Saver) { mutableStateOf(null) }
     val choose = { tab: Long, pane: Long -> chosen = Chosen(tab, pane) }
-    return workspace?.openPane(chosen)?.copy(choose = choose) to choose
+    val open = workspace?.openPane(chosen)
+    // What is shown stays: another pane must not come under the fingers of the user because its agent began to wait.
+    val shown = open?.let { Chosen(it.tab.id, it.pane.id) }
+    SideEffect { if (shown != null) chosen = shown }
+    return open?.copy(choose = choose) to choose
 }
 
 /** The name of a tab and its branch, at the start of the bar over its panes. */
