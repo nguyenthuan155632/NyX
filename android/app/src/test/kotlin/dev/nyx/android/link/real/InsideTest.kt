@@ -20,6 +20,7 @@ import dev.nyx.android.link.TermStatus
 import dev.nyx.android.link.TerminalSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.job
@@ -344,6 +345,27 @@ class InsideTest {
         assertEquals("Do it later", session.unsent.value)
         session.takeUnsent()
         assertNull(session.unsent.value)
+    }
+
+    @Test
+    fun `a picture is asked for in the size it is shown in`() = with { link ->
+        mac.replies = {
+            when {
+                it is Request.AgentPicture && it.picture == "i9:0" -> ok("""{"mime":"image/png","data":"AQID","width":2,"height":1}""")
+                it is Request.AgentPicture && it.picture == "torn" -> ok("""{"mime":"image/png","data":"?"}""")
+                else -> no("the picture is gone")
+            }
+        }
+        pass()
+        val agents = RustAgentLink(link.wire)
+        val read = async { listOf("i9:0", "torn", "gone").map { agents.picture(7, "i9", it, 512) } }
+        pass()
+        val (picture, torn, gone) = read.await()
+        assertEquals(Request.AgentPicture(7, "i9", "i9:0", 512), asked<Request.AgentPicture>().first())
+        assertEquals(listOf<Byte>(1, 2, 3), (picture as Loaded.Ready).value.bytes.toList())
+        assertEquals("image/png", picture.value.mime)
+        assertTrue(torn is Loaded.Failed)
+        assertEquals("Couldn’t read the picture: the picture is gone.", (gone as Loaded.Failed).message)
     }
 
     @Test

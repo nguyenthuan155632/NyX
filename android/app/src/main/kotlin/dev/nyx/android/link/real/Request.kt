@@ -86,6 +86,11 @@ internal sealed interface Request {
     @SerialName("agent_detail")
     data class AgentDetail(val pane: Long, val item: String) : Request
 
+    /** [max] is the most pixels the longest side may have. */
+    @Serializable
+    @SerialName("agent_picture")
+    data class AgentPicture(val pane: Long, val item: String, val picture: String, val max: Int) : Request
+
     @Serializable
     @SerialName("agent_reply")
     data class AgentReply(val pane: Long, val text: String) : Request

@@ -3,10 +3,14 @@ package dev.nyx.android.link.fake
 import dev.nyx.android.link.AgentLink
 import dev.nyx.android.link.AgentSession
 import dev.nyx.android.link.AskAnswers
+import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.Pane
+import dev.nyx.android.link.PictureData
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.pictures
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 
 /** The agents of the Mac behind [link], which are not there either: each plays the conversation of the designs. */
 class FakeAgentLink(
@@ -28,10 +32,20 @@ class FakeAgentLink(
         )
     }.also { it.readers++ }
 
+    override suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int): Loaded<PictureData> {
+        delay(PICTURE_MS)
+        val ref = playing[pane]?.items?.value?.find { it.id == item }?.pictures?.find { it.id == picture }
+        return if (ref == null) Loaded.Failed("This picture is gone.") else Loaded.Ready(FakePictures.read(ref, maxSide))
+    }
+
     override fun answers(pane: Long): AskAnswers = playing[pane] ?: object : AskAnswers {
         override fun approve(ask: String) = Unit
         override fun deny(ask: String) = Unit
         override fun choose(ask: String, index: Int) = Unit
+    }
+
+    private companion object {
+        const val PICTURE_MS = 400L
     }
 }
 

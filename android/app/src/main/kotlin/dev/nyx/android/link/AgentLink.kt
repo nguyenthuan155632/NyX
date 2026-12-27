@@ -10,6 +10,9 @@ interface AgentLink {
 
     /** To answer the agent in [pane] without reading its conversation. */
     fun answers(pane: Long): AskAnswers
+
+    /** Reads one of the pictures of [item], with at most [maxSide] pixels on its longest side. */
+    suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int): Loaded<PictureData>
 }
 
 /**
@@ -49,10 +52,14 @@ interface AgentSession : AskAnswers {
     /** Reads on before the first of [items], if there is more. */
     fun older() = Unit
 
+    /** Whether that is going on. */
+    val readingOlder: StateFlow<Boolean> get() = NotReading
+
     /** Starts an agent that has stopped again, in the same pane. */
     fun restart()
 
     fun close()
 }
 
+private val NotReading: StateFlow<Boolean> = MutableStateFlow(false)
 private val NothingUnsent: StateFlow<String?> = MutableStateFlow(null)

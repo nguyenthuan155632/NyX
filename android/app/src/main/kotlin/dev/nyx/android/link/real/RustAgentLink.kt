@@ -6,6 +6,8 @@ import dev.nyx.android.link.AgentLink
 import dev.nyx.android.link.AgentSession
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.AskAnswers
+import dev.nyx.android.link.Loaded
+import dev.nyx.android.link.PictureData
 import dev.nyx.android.link.StepDetail
 import dev.nyx.android.link.pane
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -65,6 +68,11 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
         }
     }
 
+    override suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int): Loaded<PictureData> =
+        wire.read<Picture>("read the picture", Request.AgentPicture(pane, item, picture, maxSide), PICTURE_TIMEOUT_MS).mapCatching {
+            PictureData(Base64.getDecoder().decode(it.data), it.mime)
+        }.fold({ Loaded.Ready(it) }, { Loaded.Failed(if (it is NotDone) it.message.orEmpty() else "Couldn’t read the picture.") })
+
     /** One of those who read a conversation. */
     private class View(private val talk: Talk) : AgentSession by talk {
         private val left = AtomicBoolean()
@@ -93,7 +101,8 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
         /** Read by scrolling back, or no longer among what the Mac sends. The oldest first. */
         private var older = emptyList<AgentItem>()
         private var allRead = false
-        private var readingOlder = false
+        private val _readingOlder = MutableStateFlow(false)
+        override val readingOlder: StateFlow<Boolean> = _readingOlder.asStateFlow()
         private val details = mutableMapOf<String, StepDetail>()
 
         /** The ask that was answered here, until the Mac says what came of it. */
@@ -202,10 +211,13 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
         override fun older() {
             wire.scope.launch {
                 val first = (older + view.items).firstOrNull()?.id ?: return@launch
-                if (allRead || readingOlder || !isOpen) return@launch
-                readingOlder = true
-                val page = wire.read<Page>("read on", Request.AgentOlder(pane, first, OLDER)).getOrNull()
-                readingOlder = false
+                if (allRead || _readingOlder.value || !isOpen) return@launch
+                _readingOlder.value = true
+                val page = try {
+                    wire.read<Page>("read on", Request.AgentOlder(pane, first, OLDER)).getOrNull()
+                } finally {
+                    _readingOlder.value = false
+                }
                 // Another conversation may have begun meanwhile.
                 if (page == null || (older + view.items).firstOrNull()?.id != first) return@launch
                 val known = (older + view.items).map { it.id }.toSet()
@@ -221,10 +233,16 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
     }
 
     @Serializable
+    private class Picture(val mime: String, val data: String)
+
+    @Serializable
     private class Page(val items: List<AgentItem>, val more: Boolean = false)
 
     private companion object {
         const val AGENT = "agent"
         const val OLDER = 50
+
+        /** The Mac makes it smaller first, and it is large for a slow network. */
+        const val PICTURE_TIMEOUT_MS = 30_000L
     }
 }

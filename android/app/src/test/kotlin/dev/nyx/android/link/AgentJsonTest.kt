@@ -42,7 +42,7 @@ class AgentJsonTest {
     fun `the names are the ones the Mac uses, and new fields are passed over`() {
         val items = AgentJson.decodeFromString<List<AgentItem>>(
             """
-            [{"type":"prompt","id":"1","text":"Fix it","at":5},
+            [{"type":"prompt","id":"1","text":"Fix it","at":5,"mood":"calm"},
              {"type":"message","id":"2","markdown":"**Done**"},
              {"type":"step","id":"3","kind":"Run","title":"Ran tests","result":"1 failed","failed":true,
               "detail":{"type":"output","text":"no"}},
@@ -52,7 +52,7 @@ class AgentJsonTest {
         )
         assertEquals(
             listOf(
-                AgentItem.Prompt("1", "Fix it"),
+                AgentItem.Prompt("1", "Fix it", at = 5),
                 AgentItem.Message("2", "**Done**"),
                 AgentItem.Step(
                     "3", AgentItem.Step.Kind.Run, "Ran tests",

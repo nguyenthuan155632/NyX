@@ -59,6 +59,8 @@ class FakeAgentSession(
         AsksRisky("Asks for something risky"),
         AsksToChoose("Asks to choose"),
         Finished("Finished"),
+        LongAnswer("A long answer"),
+        Pictures("Pictures"),
         Stopped("Stopped"),
         NothingAsked("Nothing asked yet"),
         Loading("Reading the conversation"),
@@ -82,6 +84,8 @@ class FakeAgentSession(
             Scene.AsksRisky -> set(AgentStatus.Waiting, sample.tested, sample.risky(now()))
             Scene.AsksToChoose -> set(AgentStatus.Waiting, sample.edits, sample.choice(now()))
             Scene.Finished -> set(AgentStatus.Finished, sample.finished)
+            Scene.LongAnswer -> set(AgentStatus.Finished, SampleAnswers.long(now()))
+            Scene.Pictures -> set(AgentStatus.Finished, SampleAnswers.pictures(now()))
             Scene.Stopped -> set(AgentStatus.Stopped(sample.STOPPED), sample.edits)
             Scene.NothingAsked -> set(AgentStatus.Ready, emptyList())
             Scene.Loading -> set(AgentStatus.Loading, emptyList())

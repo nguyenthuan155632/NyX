@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use nyx_remote::{
-    AgentAnswer, AgentChange, AgentGone, AgentItem, AgentStatus, AgentStep, AgentView, CloseAnswer, Host, Kind, Layout, Notice, Options, Pane, Server, State,
+    AgentAnswer, AgentChange, AgentGone, AgentItem, AgentStatus, AgentStep, AgentView, CloseAnswer, Host, Kind, Layout, Mime, Notice, Options, Pane, Picture, Server, State,
     StepDetail, Tab, TermGone, TermHistory, TermInput, TermLine, TermRun, TermScreen, TermStatus, Window, Workspace, feature, pairing_link,
 };
 use serde_json::{Value, json};
@@ -88,6 +88,10 @@ impl Host for Fake {
 
     fn agent_detail(&self, _: u64, item: &str) -> Result<StepDetail, String> {
         Ok(StepDetail::Output { text: format!("of {item}") })
+    }
+
+    fn agent_picture(&self, _: u64, item: &str, picture: &str, max: u32) -> Result<Picture, String> {
+        if picture == "gone" { Err(format!("there is no such picture in {item}")) } else { Ok(Picture { mime: Mime::Png, data: vec![1, 2, 3], width: max, height: 1 }) }
     }
 
     fn agent_answer(&self, _: u64, ask: &str, answer: AgentAnswer) -> Result<(), String> {
@@ -347,6 +351,18 @@ fn a_conversation_is_opened_followed_and_answered() {
     let late = read(&calls::request(session, r#"{"t":"agent_approve","pane":7,"ask":"old"}"#, LONG));
     assert_eq!(kind(&late), "refused");
     assert_eq!(late["error"]["text"], "the agent asks something else now");
+    calls::close(session);
+}
+
+#[test]
+fn a_picture_comes_as_base64() {
+    let mac = Mac::new();
+    let session = mac.session();
+    let picture = result(session, json!({ "t": "agent_picture", "pane": 7, "item": "s1", "picture": "s1:0", "max": 512 }));
+    assert_eq!(picture, json!({ "mime": "image/png", "data": "AQID", "width": 512, "height": 1 }));
+    let gone = read(&calls::request(session, r#"{"t":"agent_picture","pane":7,"item":"s1","picture":"gone","max":512}"#, LONG));
+    assert_eq!(kind(&gone), "refused");
+    assert_eq!(gone["error"]["text"], "there is no such picture in s1");
     calls::close(session);
 }
 
