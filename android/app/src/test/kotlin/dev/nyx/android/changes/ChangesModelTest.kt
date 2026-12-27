@@ -260,6 +260,16 @@ class ChangesModelTest {
     }
 
     @Test
+    fun `what is typed while git commits is still there after it`() = test { model ->
+        model.type(SampleChanges.message)
+        model.commit()
+        model.type("For the next one")
+        settle()
+        assertEquals(emptyList<String>(), model.staged())
+        assertEquals("For the next one", model.message)
+    }
+
+    @Test
     fun `a refused commit keeps everything, and can be tried again`() = test { model ->
         model.type("Please refuse this")
         model.commit()

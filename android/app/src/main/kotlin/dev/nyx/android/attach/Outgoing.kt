@@ -192,7 +192,7 @@ class Outgoing(
         tooMany = false
         pictures.remove(id)
         val left = pictures.all.value.map { it.id }
-        if (going?.let(echoes::get)?.attached?.any { it.id !in left } == true || left.isEmpty()) stop()
+        if (going?.let(echoes::get)?.attached?.any { it.id !in left } == true || left.isEmpty() || stage == Stage.AfterAnswer && free.isEmpty()) stop()
     }
 
     fun again() {

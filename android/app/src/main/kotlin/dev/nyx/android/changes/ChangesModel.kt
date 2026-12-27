@@ -207,6 +207,7 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
 
     fun commit() {
         val id = repo?.id ?: return
+        val before = messages[id]
         val message = commitMessage(message) ?: return
         if (committing) return
         committing = true
@@ -214,7 +215,8 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
         viewModelScope.launch {
             link.commit(id, message.text)
                 .onSuccess {
-                    write(id, null)
+                    // What is typed meanwhile is for the next one.
+                    if (messages[id] == before) write(id, null)
                     if (id == repo?.id) refusal = null
                     note = committed(it)
                 }

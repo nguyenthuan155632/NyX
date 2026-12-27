@@ -94,6 +94,7 @@ class LookActions(
     val touched: () -> Unit = {},
     val reconnect: () -> Unit = {},
     val forgetNotDone: () -> Unit = {},
+    val takeUntyped: () -> Unit = {},
 )
 
 /** One target with as much of the screen as there is. On a phone on its side what can be done stands beside it. */
@@ -106,6 +107,7 @@ fun LookPage(view: LookView, bottom: Dp, actions: LookActions, modifier: Modifie
     val end = if (WindowInsets.ime.getBottom(LocalDensity.current) > 0) 0.dp else bottom
     // In a small pane of a split the picture needs the room more than the keys do, until somebody types.
     val small = maxHeight < LowBelow && WindowInsets.ime.getBottom(LocalDensity.current) == 0
+    val back = view.state.untyped?.let { Untyped(it, actions.takeUntyped) }
     val canAct = view.online && view.state.refused == null && !view.state.paused
     if (low) {
         var typing by rememberSaveable { mutableStateOf(false) }
@@ -116,7 +118,7 @@ fun LookPage(view: LookView, bottom: Dp, actions: LookActions, modifier: Modifie
                     Seen(view, end, actions)
                     if (view.state.picture != null) Caption(view, Modifier.align(Alignment.BottomEnd).padding(Space.s12))
                 }
-                if (view.isPage && typing) PageKeys(canAct, actions.act, Modifier.padding(bottom = end), ways = false)
+                if (view.isPage && typing) PageKeys(canAct, actions.act, Modifier.padding(bottom = end), ways = false, back = back)
             }
         }
     } else {
@@ -124,7 +126,7 @@ fun LookPage(view: LookView, bottom: Dp, actions: LookActions, modifier: Modifie
             LookBar(view, actions)
             val under = view.isPage || view.state.picture != null && view.state.refused == null
             Box(Modifier.weight(1f)) { Seen(view, if (under) 0.dp else end, actions) }
-            if (view.isPage) PageKeys(canAct, actions.act, Modifier.padding(bottom = end), keys = !small) else if (under) ViewOnly(end)
+            if (view.isPage) PageKeys(canAct, actions.act, Modifier.padding(bottom = end), keys = !small, back = back) else if (under) ViewOnly(end)
         }
     }
 }

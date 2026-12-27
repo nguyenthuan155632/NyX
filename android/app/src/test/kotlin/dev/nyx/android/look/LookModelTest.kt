@@ -6,6 +6,7 @@ import androidx.core.graphics.createBitmap
 import androidx.lifecycle.ViewModelStore
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.LookAct
+import dev.nyx.android.link.LookKey
 import dev.nyx.android.link.LookLink
 import dev.nyx.android.link.LookNews
 import dev.nyx.android.link.LookOffer
@@ -279,6 +280,15 @@ class LookModelTest {
         pass(1_000)
         assertEquals(1, mac.acts.size)
         assertEquals("This page is private.", model.state.value.notDone)
+        assertEquals("a", model.state.value.untyped)
+        model.act(LookAct.Text("b"))
+        model.act(LookAct.Press(LookKey.Enter))
+        model.act(LookAct.Text("c"))
+        pass(1_000)
+        assertEquals("nothing comes after what was not done", 2, mac.acts.size)
+        assertEquals("a b c", model.state.value.untyped)
+        model.takeUntyped()
+        assertNull(model.state.value.untyped)
         mac.answer = Result.success(Unit)
         model.tap(Offset(0.1f, 0.2f))
         pass(1_000)

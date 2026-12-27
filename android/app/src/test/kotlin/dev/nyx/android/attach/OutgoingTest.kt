@@ -114,6 +114,22 @@ class OutgoingTest {
     }
 
     @Test
+    fun `a text that waits for the answer does so no longer without its last picture`() = with { out ->
+        mac.useFails += Why.MayBeThere
+        out.add(listOf(picture("a")))
+        out.send(asks = false)
+        pass(5_000)
+        assertTrue(out.echoes.all.single().state is Echo.State.Unsure)
+        out.add(listOf(picture("b")))
+        out.draft.text = "and this"
+        out.sendAfterAnswer()
+        assertEquals(Stage.AfterAnswer, out.stage)
+        out.remove(out.free.single().id)
+        assertEquals(Stage.Writing, out.stage)
+        assertEquals("and this", out.draft.text)
+    }
+
+    @Test
     fun `a text that may not have been sent leaves room for four more, and with its own back there are too many`() = with { out ->
         out.add(List(4) { picture("$it") })
         pass(5_000)

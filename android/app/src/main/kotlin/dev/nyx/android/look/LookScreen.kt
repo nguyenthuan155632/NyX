@@ -108,6 +108,7 @@ fun LookScreen(looks: Looks, first: LookTarget, bottom: Dp, onBack: (() -> Unit)
                 touched = model::touched,
                 reconnect = looks.link::retry,
                 forgetNotDone = model::forgetNotDone,
+                takeUntyped = model::takeUntyped,
             )
         },
     )

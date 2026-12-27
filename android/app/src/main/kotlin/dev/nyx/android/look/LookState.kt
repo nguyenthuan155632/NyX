@@ -24,6 +24,8 @@ data class LookState(
     val paused: Boolean = false,
     /** What was done to the page, or asked for, and did not work. */
     val notDone: String? = null,
+    /** A text that did not get into the page. It goes back into the field. */
+    val untyped: String? = null,
     /** What came of asking for a picture just now. */
     val check: Check? = null,
 )

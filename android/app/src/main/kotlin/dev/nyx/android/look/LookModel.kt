@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.nyx.android.agent.pictures.decode
+import dev.nyx.android.diff.joined
 import dev.nyx.android.link.LookAct
 import dev.nyx.android.link.LookLink
 import dev.nyx.android.link.LookNews
@@ -180,8 +181,9 @@ class LookModel(
                 },
                 { error ->
                     // What was meant to come after it makes no sense without it.
+                    val texts = (listOf(act) + acts).filterIsInstance<LookAct.Text>().map { it.text }
                     acts.clear()
-                    _state.update { it.copy(notDone = error.message, loading = false) }
+                    _state.update { it.copy(notDone = error.message, loading = false, untyped = (listOfNotNull(it.untyped) + texts).reduceOrNull(::joined)) }
                 },
             )
             if (act is LookAct.Scroll) delay(SCROLL_MS)
@@ -203,8 +205,11 @@ class LookModel(
     fun forgetPicture() {
         asking?.cancel()
         checking?.cancel()
-        _state.value = LookState()
+        _state.update { LookState(untyped = it.untyped) }
     }
+
+    /** It is in the field again. */
+    fun takeUntyped() = _state.update { it.copy(untyped = null) }
 
     fun forgetNotDone() = _state.update { it.copy(notDone = null, check = it.check.takeUnless { check -> check is Check.Failed }) }
 
