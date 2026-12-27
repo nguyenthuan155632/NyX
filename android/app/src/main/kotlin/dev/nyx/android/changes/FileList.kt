@@ -27,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -110,17 +112,14 @@ private fun LazyListScope.group(
     itemsIndexed(files, key = { _, it -> "$title ${it.path}" }, contentType = { _, _ -> "file" }) { index, file ->
         val first = index == 0
         val last = index == files.lastIndex
-        Column(
-            Modifier
-                .animateItem()
-                .cardRow(first, last)
-                .insideCard(first, last)
-                .padding(top = if (first) 4.dp else 0.dp, bottom = if (last) 4.dp else 0.dp),
-        ) {
-            SwipeRow(action, online, { onMove(listOf(file)) }) {
-                FileRow(file, action, online, narrow, file.key == selected, { onOpen(file.key) }) { onMove(listOf(file)) }
+        val move = { onMove(listOf(file)) }
+        val stage = SwipeAction(action, if (file.staged) Glyphs.Minus else Glyphs.Plus, onAction = move)
+        SwipeRow(stage, null, online, Modifier.animateItem().cardRow(first, last).insideCard(first, last)) {
+            // The room of the card and the line below belong to the row and go with it.
+            Column(Modifier.padding(top = if (first) 4.dp else 0.dp, bottom = if (last) 4.dp else 0.dp)) {
+                FileRow(file, listOf(stage), online, narrow, file.key == selected, { onOpen(file.key) }, move)
+                if (!last) Divider(Modifier.padding(start = 52.dp, end = 4.dp))
             }
-            if (!last) Divider(Modifier.padding(start = 52.dp, end = 4.dp))
         }
     }
 }
@@ -128,7 +127,8 @@ private fun LazyListScope.group(
 @Composable
 private fun FileRow(
     file: ChangedFile,
-    action: String,
+    /** What drawing the row aside does, for a screen reader. */
+    actions: List<SwipeAction>,
     online: Boolean,
     narrow: Boolean,
     selected: Boolean,
@@ -149,7 +149,10 @@ private fun FileRow(
                 .heightIn(min = 60.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .clickable(onClick = onOpen)
-                .semantics { this.selected = selected }
+                .semantics {
+                    this.selected = selected
+                    if (online) customActions = actions.map { CustomAccessibilityAction(it.label) { it.onAction(); true } }
+                }
                 .padding(start = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,

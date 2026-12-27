@@ -74,17 +74,31 @@ class ChangesScreenshots(private val theme: String) {
         take("files")
     }
 
-    /** The last row of a card under a finger, before it counts. */
-    @Test
-    fun rowDrawnAside() {
+    /** A row under a finger that has drawn it [by] so many pixels. */
+    private fun drawn(name: String, file: String, by: Float) {
         show()
-        compose.onNodeWithText("legacy.ts").performTouchInput {
+        compose.onNodeWithText(file).performTouchInput {
             down(center)
-            repeat(6) { moveBy(Offset(-12f, 0f)) }
+            repeat(10) { moveBy(Offset(by / 10, 0f)) }
         }
         compose.settle()
-        take("row-drawn-aside")
+        take(name)
     }
+
+    @Test
+    fun rowHalfToStage() = drawn("row-half-stage", "timeout.test.ts", 150f)
+
+    @Test
+    fun rowReadyToStage() = drawn("row-ready-stage", "timeout.test.ts", 330f)
+
+    @Test
+    fun lastRowReadyToStage() = drawn("row-last-stage", "legacy.ts", 330f)
+
+    @Test
+    fun rowReadyToUnstage() = drawn("row-ready-unstage", "session.ts", 330f)
+
+    @Test
+    fun rowTheOtherWay() = drawn("row-other-way", "legacy.ts", -330f)
 
     @Test
     fun openedWithoutTheMac() {
