@@ -877,3 +877,16 @@ fn a_page_is_shown_as_large_as_its_pane_when_its_tab_comes_to_the_front() {
     let last = sizes(&mut rig, 700).last().copied().unwrap();
     assert!(last.0.abs_diff(1792) < 4 && last.1.abs_diff(1442) < 4, "{last:?}");
 }
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_title_that_a_script_gives_later_is_told() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/second")]);
+    rig.pass(500);
+    for title in ["(1) New message", "Seen"] {
+        rig.eval(&format!("document.title = '{title}'"));
+        assert_eq!(rig.until(Duration::from_secs(3), |rig| (lock(&rig.tab.state).title == title).then_some(())), Some(()), "{title}");
+    }
+}

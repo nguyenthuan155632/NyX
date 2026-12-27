@@ -301,8 +301,6 @@ fn a_private_page_is_not_seen_nor_what_shows_it() {
     told(&["remote", "remove", &paired.device_id.to_string()]);
 }
 
-/// The title that a script gives a Chrome page later is not told, so the agent
-/// reads what became of it.
 #[test]
 #[ignore = "types into a NyX that runs; see the top of the file"]
 fn a_page_in_chrome_does_the_same() {
@@ -331,6 +329,7 @@ fn a_page_in_chrome_does_the_same() {
     is_good(&shot, 600);
     let height = f64::from(shot.of.height);
     session.look_tap(target, 0.3, 45.0 / height, WAIT).unwrap();
+    titled(&session, page, "Pressed 1");
     reads("Pressed 1");
     session.look_tap(target, 0.3, 115.0 / height, WAIT).unwrap();
     session.look_text(target, "Lan", WAIT).unwrap();

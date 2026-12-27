@@ -1817,6 +1817,7 @@ impl Tab {
             shape: Option<String>,
             caret: Option<[f64; 4]>,
             list: Option<List>,
+            titled: bool,
         }
         let Ok(says) = serde_json::from_str::<Says>(payload) else { return };
         if let Some(told) = says.told.filter(|_| frame == self.target()) {
@@ -1827,6 +1828,9 @@ impl Tab {
             } else if let Some(seen) = pagescript::pilot::parse_message(&told) {
                 self.tell(Event::PilotSees { pane: self.pane, seen });
             }
+        }
+        if says.titled && frame == self.target() {
+            self.title();
         }
         if let Some(url) = says.stray.filter(|_| self.strays < MOST_STRAYS) {
             self.strays += 1;

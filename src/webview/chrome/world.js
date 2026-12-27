@@ -72,6 +72,21 @@ globalThis.webkit = { messageHandlers: { nyx: { postMessage: (text) => nyxSays({
   addEventListener('focusin', caret, true);
   addEventListener('input', caret, true);
 
+  // Chrome says nothing when a script gives the page another title, and some do so
+  // all the time.
+  if (window === top) {
+    let soon = 0;
+    const titled = () => {
+      soon ||= setTimeout(() => {
+        soon = 0;
+        nyxSays({ titled: true });
+      }, 200);
+    };
+    addEventListener('DOMContentLoaded', () => {
+      if (document.head) new MutationObserver(titled).observe(document.head, { childList: true, characterData: true, subtree: true });
+    });
+  }
+
   // A list to choose from: Chrome would show it in a window nobody sees.
   let list = null;
   addEventListener('mousedown', (e) => {
