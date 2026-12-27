@@ -35,6 +35,12 @@ internal fun Words.answerMayBeThere(why: String): String = "$why ${text(R.string
 /** The same of anything else that somebody did. */
 internal fun Words.mayBeDone(why: String): String = "$why ${text(R.string.link_may_be_done)}"
 
+/** What is said of something that somebody did and that came to this [error]. */
+internal fun Words.told(error: Throwable): String {
+    val why = error.message.orEmpty()
+    return if ((error as? NotDone)?.unsure == true) mayBeDone(why) else why
+}
+
 /** Why, as the end of a sentence without its full stop. */
 internal fun Words.why(error: CoreError): String = when (error.kind) {
     CoreError.NOT_ANSWERING -> text(R.string.why_not_answering)

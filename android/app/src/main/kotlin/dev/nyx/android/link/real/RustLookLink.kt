@@ -112,7 +112,10 @@ internal class RustLookLink(private val wire: Wire) : LookLink {
     }
 
     override suspend fun clearNotes(): Result<Unit> =
-        wire.act(wire.words.text(R.string.do_clear_them), Request.NotesClear).onSuccess { _notes.value = emptyList() }
+        wire.act(wire.words.text(R.string.do_clear_them), Request.NotesClear)
+            .onSuccess { _notes.value = emptyList() }
+            // The page only has the notes to show, which stay.
+            .onFailure { wire.tell(wire.words.told(it)) }
 
     private suspend inline fun <reified T, R> ask(
         what: String,

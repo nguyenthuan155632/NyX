@@ -38,6 +38,7 @@ class LookLinkTest {
     private val mac = ScriptedMac().apply { devices += "device 1" }
     private val page = LookTarget(Kind.Pane, 7)
     private val screen = LookTarget(Kind.Screen, 1)
+    private val problems = mutableListOf<String>()
 
     private fun with(test: suspend TestScope.(LookLink) -> Unit) = runTest {
         val store = MemoryStore(Pairing(Credentials("device 1", "key"), "Studio", listOf(ScriptedMac.NAME)))
@@ -45,6 +46,7 @@ class LookLinkTest {
             mac, store, ScriptedNetwork(), emptyFlow(), Phone("Pixel", "0.1.0"), phoneWords(), DialRules(local = false),
             backgroundScope, now = { 1_800_000_000L },
         )
+        backgroundScope.launch { link.problems.collect { problems += it } }
         test(RustLookLink(link.wire))
     }
 
@@ -240,6 +242,12 @@ class LookLinkTest {
 
         mac.replies = { ok("""{"mime":"image/gif","data":"AQID","width":3,"height":1}""") }
         assertEquals("image/gif", (look.notePicture(3, 512) as Loaded.Ready).value.mime)
+        val there = look.notes.value
+        mac.replies = { no("they are kept") }
+        look.clearNotes()
+        pass()
+        assertEquals("they stay, and it is said why", there to listOf("Couldn’t clear them: they are kept."), look.notes.value to problems)
+        mac.replies = { ok("null") }
         assertTrue(look.clearNotes().isSuccess)
         assertTrue(look.notes.value.isEmpty())
     }

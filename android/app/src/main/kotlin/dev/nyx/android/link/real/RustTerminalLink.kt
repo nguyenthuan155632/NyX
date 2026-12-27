@@ -160,8 +160,7 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
 
         override suspend fun closePane(force: Boolean): CloseAnswer =
             wire.read<CloseAnswer>(wire.words.text(R.string.do_close_the_pane), Request.PaneClose(pane, force)).getOrElse {
-                val why = it.message.orEmpty()
-                wire.tell(if ((it as? NotDone)?.unsure == true) wire.words.mayBeDone(why) else why)
+                wire.tell(wire.words.told(it))
                 CloseAnswer.Unreachable
             }
 
