@@ -22,3 +22,11 @@ Ldev/nyx/android/home/**;
 Ldev/nyx/android/link/*;
 Ldev/nyx/android/main/**;
 Ldev/nyx/android/terminal/**;
+# The rules of the libraries leave out much of what a long list needs.
+HSPLandroidx/collection/**;->**(**)**
+HSPLandroidx/compose/animation/core/**;->**(**)**
+HSPLandroidx/compose/foundation/**;->**(**)**
+HSPLandroidx/compose/runtime/**;->**(**)**
+HSPLandroidx/compose/ui/**;->**(**)**
+HSPLkotlin/collections/**;->**(**)**
+HSPLkotlinx/coroutines/**;->**(**)**

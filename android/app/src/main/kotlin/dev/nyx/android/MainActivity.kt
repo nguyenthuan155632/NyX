@@ -3,6 +3,7 @@ package dev.nyx.android
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -12,12 +13,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.design.NyxTheme
+import dev.nyx.android.main.FastDisplay
 import dev.nyx.android.main.preferFastDisplay
 import dev.nyx.android.notify.NoticeLinks
 import dev.nyx.android.pair.incomingPairLink
 import dev.nyx.android.settings.ThemeChoice
 
 class MainActivity : ComponentActivity() {
+    private val fastDisplay = FastDisplay { window.preferFastDisplay(it) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val container = (application as NyxApplication).container
@@ -37,9 +41,14 @@ class MainActivity : ComponentActivity() {
                 val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
-            LaunchedEffect(settings.smoothScrolling) { window.preferFastDisplay(settings.smoothScrolling) }
+            LaunchedEffect(settings.smoothScrolling) { fastDisplay.isOn = settings.smoothScrolling }
             NyxTheme(dark) { NyxApp(container) }
         }
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        fastDisplay.touched()
+        return super.dispatchTouchEvent(event)
     }
 
     override fun onNewIntent(intent: Intent) {
