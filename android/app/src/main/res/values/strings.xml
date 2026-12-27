@@ -644,6 +644,7 @@
     <string name="changes_stage">Stage</string>
     <string name="changes_unstage">Unstage</string>
     <!-- Discarding changes that are not staged -->
+    <string name="changes_may_be_committed">Git may have committed all the same. Look at the list before you try again.</string>
     <string name="changes_cut">The Mac tells of no more than %1$,d changed files, so there may be others.</string>
     <string name="discard_ask">Discard…</string>
     <string name="discard_all">Discard all…</string>

@@ -45,8 +45,11 @@ fun rememberWords(): Words {
 /** Why the Mac did not do what it was asked: what it said, if it said something. */
 fun notDone(error: Throwable) = Phrase { error.message ?: it.text(R.string.mac_could_not) }
 
-/** The same for what goes to an agent, which would do it twice. */
-fun notSent(error: Throwable) = Phrase { words ->
+/** The same, and [unsure] behind it when no answer came: then the Mac may have done it. */
+fun notDone(error: Throwable, @StringRes unsure: Int) = Phrase { words ->
     val why = notDone(error).text(words)
-    if ((error as? NotDone)?.unsure == true) "$why ${words.text(R.string.agent_may_have_it)}" else why
+    if ((error as? NotDone)?.unsure == true) "$why ${words.text(unsure)}" else why
 }
+
+/** For what goes to an agent, which would do it twice. */
+fun notSent(error: Throwable) = notDone(error, R.string.agent_may_have_it)

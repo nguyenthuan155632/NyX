@@ -1,10 +1,12 @@
 package dev.nyx.android.changes
 
 import androidx.lifecycle.SavedStateHandle
+import dev.nyx.android.R
 import dev.nyx.android.changes.discard.Discarding
 import dev.nyx.android.changes.discard.outcome
 import dev.nyx.android.changes.discard.Trouble
 import dev.nyx.android.link.ChangedFile
+import dev.nyx.android.link.CommitDone
 import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.GitRefusal
@@ -12,6 +14,7 @@ import dev.nyx.android.link.GitStatus
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.fake.FakeGitLink
 import dev.nyx.android.link.fake.SampleChanges
+import dev.nyx.android.link.real.NotDone
 import dev.nyx.android.words.phoneWords
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -267,6 +270,20 @@ class ChangesModelTest {
         settle()
         assertEquals(emptyList<String>(), model.staged())
         assertEquals("For the next one", model.message)
+    }
+
+    @Test
+    fun `a commit that got no answer may have been made, and its message stays`() = runTest(dispatcher) {
+        val fake = FakeGitLink(backgroundScope) { 0 }
+        val model = ChangesModel(object : GitLink by fake {
+            override suspend fun commit(repo: String, message: String) = Result.failure<CommitDone>(NotDone("Couldn’t commit.", unsure = true))
+        }, SavedStateHandle())
+        settle()
+        model.type("Fix the clock")
+        model.commit()
+        settle()
+        assertEquals("Couldn’t commit. ${words.text(R.string.changes_may_be_committed)}", model.note?.text(words))
+        assertEquals("Fix the clock", model.message)
     }
 
     @Test

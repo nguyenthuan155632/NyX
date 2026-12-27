@@ -782,6 +782,7 @@ class InsideTest {
         assertEquals(why, git.undoDiscard("r1", "x").exceptionOrNull()?.message)
         mac.replies = { Answer.Failed(CoreError(CoreError.CLOSED)) }
         assertTrue(git.discard("r1", listOf("a")).exceptionOrNull() is Unheard)
+        assertEquals("nor is it known of a commit", true, (git.commit("r1", "Fix").exceptionOrNull() as NotDone).unsure)
 
         val sent = asked<Request.GitDiscard>().size
         mac.vanish()

@@ -104,15 +104,17 @@ internal class Wire(
     }
 
     /** The same for a caller that only wants to have it. [what] is what the user wanted, as in "read the diff". */
-    suspend inline fun <reified T> read(what: String, request: Request, timeoutMs: Long = REQUEST_MS): Result<T> =
-        when (val answer = ask(request, timeoutMs)) {
-            is Answer.Failed -> Result.failure(NotDone(words.couldNot(what, answer.error)))
+    suspend inline fun <reified T> read(what: String, request: Request, timeoutMs: Long = REQUEST_MS): Result<T> {
+        val on = session.value
+        return when (val answer = ask(request, timeoutMs, on)) {
+            is Answer.Failed -> Result.failure(NotDone(words.couldNot(what, answer.error), unsure = on != null && answer.error.leavesOpen))
             is Answer.Ok -> try {
                 Result.success(CoreJson.read<T>(answer.value))
             } catch (e: IllegalArgumentException) {
                 Result.failure(NotDone(words.text(R.string.link_not_understood, what)))
             }
         }
+    }
 
     /** For what has no answer but that it was done. */
     suspend fun act(what: String, request: Request, timeoutMs: Long = REQUEST_MS): Result<Unit> {

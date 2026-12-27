@@ -223,7 +223,7 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
                 }
                 .onFailure {
                     val why = (it as? GitRefused)?.refusal
-                    if (why == null) note = notDone(it) else if (id == repo?.id) refusal = why
+                    if (why == null) note = notDone(it, R.string.changes_may_be_committed) else if (id == repo?.id) refusal = why
                 }
             committing = false
             answers++
