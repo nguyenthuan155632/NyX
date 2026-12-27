@@ -31,13 +31,18 @@ pub(crate) struct Record {
     pub key: Key,
     pub paired_at: u64,
     pub last_seen: u64,
+    /// It never came with its key, which may not have arrived. A file that does
+    /// not say so is of before this was kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaited: bool,
 }
 
 impl Record {
     /// What the app may know of it, which is not the key.
     pub(crate) fn device(&self, connected: bool) -> Device {
-        let time = |seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
-        Device { id: self.id, name: self.name.clone(), paired_at: time(self.paired_at), last_seen: time(self.last_seen), connected }
+        // The file may say anything.
+        let time = |seconds| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds)).unwrap_or(SystemTime::UNIX_EPOCH);
+        Device { id: self.id, name: self.name.clone(), paired_at: time(self.paired_at), last_seen: time(self.last_seen), awaited: self.awaited, connected }
     }
 }
 

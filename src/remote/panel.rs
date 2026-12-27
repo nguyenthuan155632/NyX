@@ -191,6 +191,7 @@ pub fn spaced(code: &str) -> String {
 pub fn phone(device: &Device, now: SystemTime, offset: i64) -> Phone {
     let seen = match crate::history::age(super::unix(now), super::unix(device.last_seen), offset) {
         _ if device.connected => "Connected".into(),
+        _ if device.awaited => "Has not connected yet".into(),
         age if age == "now" => "Here just now".into(),
         age if age.ends_with(['m', 'h', 'd']) => format!("Last here {age} ago"),
         day => format!("Last here {day}"),
@@ -263,13 +264,12 @@ mod tests {
         assert_eq!(after(&d, 5), "Here just now");
         assert_eq!(after(&d, 7_200), "Last here 2h ago");
         assert_eq!(after(&d, 30 * 86_400), "Last here 15 Jan");
+        d.awaited = true;
+        assert_eq!(after(&d, 5), "Has not connected yet");
         d.connected = true;
         assert_eq!(after(&d, 7_200), "Connected");
     }
 
-    #[test]
-    fn the_port_is_said_only_when_it_is_another() {
-        let hosts = ["studio.tail1234.ts.net".to_string(), "100.101.102.103".into()];
     #[test]
     fn how_long_pairing_is_paused_is_said_in_minutes() {
         let of = |secs| paused(Duration::from_secs(secs));
@@ -278,6 +278,9 @@ mod tests {
         assert!(of(1).contains("about 1 minute after"));
     }
 
+    #[test]
+    fn the_port_is_said_only_when_it_is_another() {
+        let hosts = ["studio.tail1234.ts.net".to_string(), "100.101.102.103".into()];
         assert_eq!(place(&hosts, 47600), "studio.tail1234.ts.net");
         assert_eq!(place(&hosts, 47601), "studio.tail1234.ts.net:47601");
     }

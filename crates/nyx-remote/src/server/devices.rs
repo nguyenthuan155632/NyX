@@ -4,7 +4,7 @@
 use std::io;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use super::store::{self, Record};
 use crate::id::{DeviceId, Key};
@@ -41,7 +41,7 @@ impl Devices {
     /// file has it.
     pub(crate) fn add(&self, name: &str, now: SystemTime) -> io::Result<Record> {
         let now = seconds(now);
-        let record = Record { id: DeviceId::fresh(), name: limits::name(name, "Phone"), key: Key::fresh(), paired_at: now, last_seen: now };
+        let record = Record { id: DeviceId::fresh(), name: limits::name(name, "Phone"), key: Key::fresh(), paired_at: now, last_seen: now, awaited: true };
         lock(&self.list).push(record.clone());
         match self.save() {
             Ok(()) => Ok(record),
@@ -61,6 +61,25 @@ impl Devices {
         list.len() < before
     }
 
+    /// Unpair those that did not come with their key within `limit`. Whether
+    /// there were any, and how long it is until the next one may have to go.
+    pub(crate) fn drop_awaited(&self, now: SystemTime, limit: Duration) -> (bool, Option<Duration>) {
+        let left = |record: &Record| {
+            let ago = seconds(now).checked_sub(record.paired_at).map(Duration::from_secs);
+            // One that is still to come is of a clock that was set back.
+            record.awaited.then(|| limit.saturating_sub(ago.unwrap_or_default()))
+        };
+        let mut list = lock(&self.list);
+        let before = list.len();
+        list.retain(|record| left(record).is_none_or(|left| !left.is_zero()));
+        let (dropped, next) = (list.len() < before, list.iter().filter_map(left).min());
+        drop(list);
+        if dropped {
+            let _ = self.save();
+        }
+        (dropped, next)
+    }
+
     /// The device connected or went. That the file does not have it is no
     /// reason to turn a phone away, so an error is dropped.
     pub(crate) fn seen(&self, device: &DeviceId, now: SystemTime) {
@@ -68,6 +87,7 @@ impl Devices {
             let mut list = lock(&self.list);
             let Some(record) = list.iter_mut().find(|record| record.id == *device) else { return };
             record.last_seen = seconds(now);
+            record.awaited = false;
         }
         let _ = self.save();
     }

@@ -350,7 +350,9 @@ over.
 | phone | `{"t":"pair","name":"Pixel 9"}` |
 | Mac | `{"t":"paired","device":"<32 hex digits>","key":"<64 hex digits>","mac":"Studio"}`, or `{"t":"refused","error":"…"}` when it could not save the phone |
 
-Then the connection is over. The Mac cuts the name to one line of 64 characters.
+Then the connection is over. The Mac cuts the name to one line of 64 characters. The phone comes
+with its key within ten minutes, or it is not paired any more: the Mac cannot know whether the key
+arrived.
 
 ### In a session
 
@@ -907,6 +909,7 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Pictures of what a phone watches | one in 500 milliseconds at most, in 2 seconds when it does not say. None while no phone watches |
 | Looks at the screen of a pane | at most 30 a second for all phones together, and always one after the last change. None while no phone has it open |
 
+| From pairing to the first connection of a phone | 10 minutes, then it is not paired |
 ## Where the paired phones are stored
 
 In one JSON file, at the path that the app gives as `Options::store`:
@@ -926,7 +929,7 @@ is told its key only once the file has it.
 
 When the file is there and cannot be understood, the server does not start and
 does not touch it: to go on without it would unpair every phone. Without the
-file, no phone is paired.
+file, no phone is paired. A device that did not come with its key yet has `"awaited": true`.
 
 The phone stores its own half: the id and the key of `Paired`, the name of the Mac
 and where it answered.

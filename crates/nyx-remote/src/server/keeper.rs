@@ -1,11 +1,12 @@
 //! The one thread that speaks to the host on the server's own account: it
 //! tells it what changed, asks for the workspace and shows it to the phones,
 //! makes a new pairing code when the time of the last one is up, and forgets the
-//! uploads of which nothing more comes.
+//! uploads of which nothing more comes and the phones that never came.
 
 use std::sync::Arc;
 use std::time::Instant;
 
+use super::Notice;
 use super::desk::Job;
 use super::shared::Shared;
 use crate::limits::MAX_MESSAGE;
@@ -17,7 +18,11 @@ pub(crate) fn run(shared: &Shared) {
         // This alone makes the new code, and leaves the notice of it.
         let left = shared.book(|book, now| book.left(now));
         let idle = shared.uploads.tidy(Instant::now(), shared.timing.upload);
-        match shared.desk.next([left, idle].into_iter().flatten().min()) {
+        let (dropped, awaited) = shared.devices.drop_awaited(shared.timing.clock.now(), shared.timing.awaits);
+        if dropped {
+            shared.desk.tell(Notice::DevicesChanged);
+        }
+        match shared.desk.next([left, idle, awaited].into_iter().flatten().min()) {
             Job::Tell(notice) => shared.host.notice(notice),
             Job::Show => show(shared),
             Job::Look => {}

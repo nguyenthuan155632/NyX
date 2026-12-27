@@ -86,6 +86,9 @@ pub struct Device {
     pub paired_at: SystemTime,
     /// When it last connected or went. In whole seconds.
     pub last_seen: SystemTime,
+    /// It was given its key and has not come with it yet. It may not have got
+    /// it: one that does not come within ten minutes is not paired any more.
+    pub awaited: bool,
     pub connected: bool,
 }
 
@@ -258,15 +261,15 @@ impl Server {
         self.shared.book(|book, _| book.pairing())
     }
 
-    /// Let no more phones pair. The code is void.
-    pub fn close_pairing(&self) {
-        self.shared.book(|book, _| book.close());
     /// For how long nobody can pair, whatever code they type: there were too many
     /// wrong ones. `None` when they can, or could if pairing was open.
     pub fn pairing_pauses(&self) -> Option<Duration> {
         self.shared.book(|book, now| book.pauses(now))
     }
 
+    /// Let no more phones pair. The code is void.
+    pub fn close_pairing(&self) {
+        self.shared.book(|book, _| book.close());
     }
 
     /// The paired devices, in the order they were paired.

@@ -118,7 +118,7 @@ pub mod tests {
     pub fn phone(id: &str, name: &str) -> Device {
         let id = DeviceId::try_from(id.repeat(32 / id.len())).unwrap();
         let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);
-        Device { id, name: name.into(), paired_at: at, last_seen: at, connected: false }
+        Device { id, name: name.into(), paired_at: at, last_seen: at, awaited: false, connected: false }
     }
 
     #[test]

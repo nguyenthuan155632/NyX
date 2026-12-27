@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::mac::{Folder, Mac, times};
 use crate::server::{read_store, write_store};
-use crate::{DeviceId, Key, Options, Server};
+use crate::{DeviceId, Key, Notice, Options, Server};
 
 #[test]
 fn the_devices_are_there_after_a_restart() {
@@ -23,6 +23,30 @@ fn the_devices_are_there_after_a_restart() {
 }
 
 #[test]
+fn a_phone_that_never_came_with_its_key_is_not_paired_for_good() {
+    let mac = Mac::new();
+    let came = mac.pair("Pixel");
+    drop(mac.session(&came));
+    let awaited = mac.pair("Lost");
+    let known = |mac: &Mac| mac.server.devices().into_iter().map(|device| (device.name, device.awaited)).collect::<Vec<_>>();
+    assert_eq!(known(&mac), [("Pixel".to_string(), false), ("Lost".into(), true)]);
+    // It is known also after a restart, and until its time is up.
+    let mac = Mac::at(mac.stop(), times());
+    assert_eq!(known(&mac).len(), 2);
+    mac.clock.forward(599);
+    mac.server.open_pairing();
+    assert!(mac.quiet());
+    mac.clock.forward(2);
+    mac.server.close_pairing();
+    mac.server.open_pairing();
+    while !matches!(mac.notice(), Notice::DevicesChanged) {}
+    assert_eq!(known(&mac), [("Pixel".to_string(), false)]);
+    assert!(mac.connect(&awaited).is_err() && mac.connect(&came).is_ok());
+    let mac = Mac::at(mac.stop(), times());
+    assert_eq!(known(&mac), [("Pixel".to_string(), false)], "nor is it in the file");
+}
+
+#[test]
 fn what_is_written_is_read_again() {
     let folder = Folder::new();
     let path = folder.path().join("a/b/devices.json");
@@ -33,12 +57,22 @@ fn what_is_written_is_read_again() {
     fs::write(&path, &text).unwrap();
     let records = read_store(&path).unwrap();
     assert_eq!((records[0].id, &records[0].key, records[0].name.as_str()), (DeviceId([10; 16]), &Key([11; 32]), "Máy"));
+    assert!(!records[0].awaited, "a file of before that was kept");
     write_store(&path, records.clone()).unwrap();
     assert_eq!(read_store(&path).unwrap(), records);
     let written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(written, serde_json::from_str::<serde_json::Value>(&text).unwrap());
     // Nothing is left beside it.
     assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+}
+
+#[test]
+fn a_time_that_cannot_be_is_no_panic() {
+    let folder = Folder::new();
+    let path = folder.path().join("devices.json");
+    let text = format!(r#"{{"version":1,"devices":[{{"id":"{}","name":"a","key":"{}","paired_at":{max},"last_seen":{max}}}]}}"#, "0a".repeat(16), "0b".repeat(32), max = u64::MAX);
+    fs::write(&path, text).unwrap();
+    assert_eq!(read_store(&path).unwrap()[0].device(false).last_seen, std::time::SystemTime::UNIX_EPOCH);
 }
 
 #[cfg(unix)]
