@@ -66,7 +66,8 @@ class ChangeWordsTest {
 
     @Test
     fun `offline says when it was read`() {
-        assertEquals("Mac offline. This is how it was at 14:32.", offlineText(1_799_937_120, words, ZoneId.of("UTC")))
-        assertEquals("Mac offline. This is how it was last.", offlineText(null, words))
+        assertEquals("Mac offline. This is how it was at 14:32.", offlineText(1_799_937_120, words, hours24 = true, ZoneId.of("UTC")))
+        assertEquals("Mac offline. This is how it was at 2:32 PM.", offlineText(1_799_937_120, words, hours24 = false, ZoneId.of("UTC")))
+        assertEquals("Mac offline", offlineText(null, words, hours24 = true))
     }
 }

@@ -36,6 +36,7 @@ import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.RowDivider
 import dev.nyx.android.link.MacInfo
+import dev.nyx.android.words.hours24
 import dev.nyx.android.words.rememberWords
 
 @Composable
@@ -57,7 +58,7 @@ fun PairedMacScreen(
         val rows = listOfNotNull(
             info?.pairedAt?.let { stringResource(R.string.settings_paired_on) to day(it) },
             listOfNotNull(info?.host, info?.address).joinToString().ifEmpty { null }?.let { stringResource(R.string.settings_address) to it },
-            info?.lastSeen?.let { stringResource(R.string.settings_last_seen) to moment(it, now) },
+            info?.lastSeen?.let { stringResource(R.string.settings_last_seen) to moment(it, now, hours24()) },
         )
         if (rows.isNotEmpty()) {
             SettingsGroup(null) {
@@ -97,7 +98,7 @@ private fun MacHeading(macName: String, status: MacStatus, now: Long) = Column(
         }
         Box(Modifier.size(8.dp).background(dot, CircleShape))
         Text(
-            macLine(status, now, rememberWords()),
+            macLine(status, now, rememberWords(), hours24()),
             style = NyxType.note.copy(fontSize = 15.sp, lineHeight = 21.sp),
             color = colors.muted,
         )

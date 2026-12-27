@@ -19,12 +19,15 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** The repositories of a real Mac. What nobody looks at is not watched. */
 internal class RustGitLink(private val wire: Wire) : GitLink {
-    private val _repos = MutableStateFlow<List<Repo>>(emptyList())
-    override val repos: StateFlow<List<Repo>> = _repos.asStateFlow()
+    private val _repos = MutableStateFlow<List<Repo>?>(null)
+    override val repos: StateFlow<List<Repo>?> = _repos.asStateFlow()
 
     private val list = object : Watched(wire, Request.GitWatch(), Request.GitUnwatch()) {
         override fun lost() = Unit
-        override fun refused(why: String) = wire.tell("Couldn’t read the repositories: ${why.trimEnd('.')}.")
+        override fun refused(why: String) {
+            _repos.compareAndSet(null, emptyList())
+            wire.tell("Couldn’t read the repositories: ${why.trimEnd('.')}.")
+        }
     }
     private val statuses = ConcurrentHashMap<String, Status>()
 
@@ -52,7 +55,7 @@ internal class RustGitLink(private val wire: Wire) : GitLink {
             override fun up() = all().forEach { it.up() }
             override fun down() = all().forEach { it.down() }
             override fun forget() {
-                _repos.value = emptyList()
+                _repos.value = null
                 statuses.values.forEach { it.value.value = Loaded.Loading }
             }
         })

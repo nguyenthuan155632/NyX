@@ -4,8 +4,8 @@ import kotlinx.coroutines.flow.StateFlow
 
 /** The Git panel of the NyX on the Mac. A failure carries words for the person. */
 interface GitLink {
-    /** The repositories of the open tabs. */
-    val repos: StateFlow<List<Repo>>
+    /** The repositories of the open tabs, or null while the Mac has not said which there are. */
+    val repos: StateFlow<List<Repo>?>
 
     fun status(repo: String): StateFlow<Loaded<GitStatus>>
 

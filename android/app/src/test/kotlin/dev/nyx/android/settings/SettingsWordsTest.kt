@@ -35,10 +35,11 @@ class SettingsWordsTest {
 
     @Test
     fun `the lines about the Mac`() {
-        fun line(status: MacStatus) = macLine(status, now, words, ZoneOffset.UTC)
+        fun line(status: MacStatus, hours24: Boolean = true) = macLine(status, now, words, hours24, ZoneOffset.UTC)
         assertEquals("Connected through Tailscale", line(macStatus(LinkState.Connected("Mac"), info, now)))
         assertEquals("Offline since 14:32", line(MacStatus.Offline("Mac", now)))
         assertEquals("Offline since 17 December, 14:32", line(MacStatus.Offline("Mac", now - 86_400)))
+        assertEquals("Offline since 17 December, 2:32 PM", line(MacStatus.Offline("Mac", now - 86_400), hours24 = false))
         assertEquals("None paired yet", line(MacStatus.None))
         assertEquals("18 December 2026", day(now, ZoneOffset.UTC))
     }

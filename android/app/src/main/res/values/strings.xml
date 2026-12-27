@@ -546,6 +546,8 @@
     <string name="changes_no_line">No line of this file changed.</string>
     <string name="changes_reading">Reading the changes</string>
     <string name="changes_commit_later">Commit when the Mac is back</string>
+    <string name="changes_unread">Nothing to show yet</string>
+    <string name="changes_unread_text">The changes appear here once the Mac is back.</string>
     <string name="changes_no_repo">No repository</string>
     <string name="changes_no_repo_text">Open a tab in a folder with a Git repository on your Mac, and its changes show up here.</string>
     <string name="changes_unreadable">Can’t read the changes</string>

@@ -27,6 +27,7 @@ import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.RowDivider
+import dev.nyx.android.words.hours24
 import dev.nyx.android.words.rememberWords
 
 /** Where the rows of the settings lead. */
@@ -108,7 +109,7 @@ fun SettingsScreen(
 
 @Composable
 private fun ColumnScope.MacRows(mac: MacStatus, now: Long, actions: SettingsActions) {
-    val line = macLine(mac, now, rememberWords())
+    val line = macLine(mac, now, rememberWords(), hours24())
     when (mac) {
         MacStatus.None -> ListRow(stringResource(R.string.pair_a_mac), note = line, glyph = Glyphs.Plus, onClick = actions.pair)
         is MacStatus.Connecting -> ListRow(

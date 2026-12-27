@@ -27,7 +27,7 @@ class FakeGitLink(
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) : GitLink {
     private val _repos = MutableStateFlow(SampleChanges.repos)
-    override val repos: StateFlow<List<Repo>> = _repos.asStateFlow()
+    override val repos: StateFlow<List<Repo>?> = _repos.asStateFlow()
 
     private val files = mapOf(
         SampleChanges.API to SampleChanges.apiServer,

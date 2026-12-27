@@ -406,10 +406,11 @@ class InsideTest {
         screen.launch { git.status("api").collect {} }
         pass()
         assertEquals(listOf(Request.GitWatch(), Request.GitWatch("api")), asked<Request.GitWatch>())
+        assertEquals("not known yet, which is not none", null, git.repos.value)
         mac.send(Event.GitRepos(listOf(Repo("api", "api", "~/api", "main"))))
         mac.send(Event.GitChanged("api", Loaded.Ready(GitStatus(emptyList()), readAt = 1)))
         pass()
-        assertEquals("api", git.repos.value.single().id)
+        assertEquals("api", git.repos.value?.single()?.id)
         assertEquals(Loaded.Ready(GitStatus(emptyList()), readAt = 1), git.status("api").value)
         assertTrue(git.refresh("api").isSuccess)
         assertEquals(Loaded.Ready(GitStatus(emptyList()), readAt = NOW), git.status("api").value)

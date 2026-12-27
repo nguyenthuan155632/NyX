@@ -12,10 +12,13 @@ import dev.nyx.android.changes.FileKey
 import dev.nyx.android.changes.WrapStore
 import dev.nyx.android.findings.FindingsModel
 import dev.nyx.android.link.GitLink
+import dev.nyx.android.link.Repo
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeGitLink
 import dev.nyx.android.link.fake.SampleChanges
 import dev.nyx.android.main.Destination
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -32,8 +35,10 @@ class ChangesScreenshots(private val theme: String) {
     val compose = createComposeRule()
 
     private var writes: suspend () -> Result<String> = { Result.success(SampleChanges.message) }
+    private val said = MutableStateFlow<List<Repo>?>(SampleChanges.repos)
     private val model by lazy {
         ChangesModel(object : GitLink by FakeGitLink(mainScope(), { PANEL_NOW }) {
+            override val repos: StateFlow<List<Repo>?> = said
             override suspend fun writeMessage(repo: String) = writes()
         })
     }
@@ -66,6 +71,22 @@ class ChangesScreenshots(private val theme: String) {
     fun files() {
         show()
         take("files")
+    }
+
+    @Test
+    fun openedWithoutTheMac() {
+        said.value = null
+        show(online = false)
+        compose.onNodeWithText("Nothing to show yet").assertExists()
+        compose.onNodeWithText("No repository").assertDoesNotExist()
+        take("never-read")
+    }
+
+    @Test
+    fun withoutRepositories() {
+        said.value = emptyList()
+        show()
+        compose.onNodeWithText("No repository").assertExists()
     }
 
     @Test

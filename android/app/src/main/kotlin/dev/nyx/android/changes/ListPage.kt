@@ -161,6 +161,10 @@ private fun CommitBar(model: ChangesModel, layout: PageLayout, online: Boolean, 
 @Composable
 private fun WithoutFiles(model: ChangesModel, online: Boolean) {
     val repo = model.repo
+    if (repo == null && !model.reposRead) {
+        if (online) return FileBones(Modifier.padding(top = 10.dp))
+        return EmptyState(Glyphs.Folder, stringResource(R.string.changes_unread), stringResource(R.string.changes_unread_text), tone = Tone.Quiet)
+    }
     if (repo == null) {
         EmptyState(
             Glyphs.Folder,

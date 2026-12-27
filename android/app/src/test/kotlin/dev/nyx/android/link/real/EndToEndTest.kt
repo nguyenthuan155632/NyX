@@ -136,7 +136,7 @@ class EndToEndTest {
                 launch { git.repos.collect {} }
                 launch { findings.reviews.collect {} }
             }
-            val repo = git.repos.until { it.isNotEmpty() }.first().id
+            val repo = git.repos.until { !it.isNullOrEmpty() }!!.first().id
             val watching = scope.launch { git.status(repo).collect {} }
             val file = git.status(repo).until { it.valueOrNull() != null }.valueOrNull()!!.files.first { !it.staged }
             git.diff(repo, file.path, staged = false).getOrThrow()

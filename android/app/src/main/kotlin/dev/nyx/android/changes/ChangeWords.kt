@@ -7,9 +7,8 @@ import dev.nyx.android.link.ChangedFile.Kind
 import dev.nyx.android.link.GitStatus
 import dev.nyx.android.link.Repo
 import dev.nyx.android.words.Words
-import java.time.Instant
+import dev.nyx.android.words.clockTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 // How the screen of the changes sorts and words a status. Pure functions.
 
@@ -87,8 +86,8 @@ fun commitContent(repo: Repo, staged: List<ChangedFile>, words: Words): String {
     }
 }
 
-fun offlineText(readAt: Long?, words: Words, zone: ZoneId = ZoneId.systemDefault()): String {
-    if (readAt == null) return words.text(R.string.home_offline_unknown)
-    val time = DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochSecond(readAt).atZone(zone))
-    return words.text(R.string.home_offline_at, time)
+/** Without [readAt] nothing was read before the Mac went. */
+fun offlineText(readAt: Long?, words: Words, hours24: Boolean, zone: ZoneId = ZoneId.systemDefault()): String {
+    if (readAt == null) return words.text(R.string.home_offline)
+    return words.text(R.string.home_offline_at, clockTime(readAt, zone, hours24))
 }

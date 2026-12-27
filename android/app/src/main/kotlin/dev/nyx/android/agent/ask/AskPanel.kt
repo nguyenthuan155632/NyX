@@ -1,6 +1,5 @@
 package dev.nyx.android.agent.ask
 
-import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,7 +20,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -32,7 +30,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.agent.AgentType
-import dev.nyx.android.agent.clockTime
+import dev.nyx.android.words.clockTime
+import dev.nyx.android.words.hours24
 import dev.nyx.android.agent.missedAskNote
 import dev.nyx.android.agent.missedAskTitle
 import dev.nyx.android.design.ButtonSize
@@ -150,8 +149,7 @@ internal fun ReplyInstead(enabled: Boolean, onClick: () -> Unit) {
 /** While the link is down the question can be read, but not answered. */
 @Composable
 private fun MissedAsk(agent: String, ask: AgentAsk, shape: DockShape) {
-    val hours24 = DateFormat.is24HourFormat(LocalContext.current)
-    val time = ask.since?.let { clockTime(it, ZoneId.systemDefault(), hours24) }
+    val time = ask.since?.let { clockTime(it, ZoneId.systemDefault(), hours24()) }
     Panel(
         shape,
         answers = {

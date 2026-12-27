@@ -28,8 +28,12 @@ import kotlinx.coroutines.launch
 class ChangesModel(private val link: GitLink) : ViewModel() {
     val shown = Shown()
 
-    var repos by mutableStateOf(link.repos.value)
-        private set
+    /** Null while the Mac has not said which there are. */
+    private var known by mutableStateOf(link.repos.value)
+    val repos: List<Repo> get() = known.orEmpty()
+
+    /** There is no repository, or none that is known of. */
+    val reposRead: Boolean get() = known != null
 
     /**
      * The chosen repository. While none is chosen or the chosen one is gone it is the first one, and stays that one when
@@ -81,7 +85,7 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
     init {
         viewModelScope.launch {
             shown.read(link.repos) {
-                repos = it
+                known = it
                 follow()
             }
         }

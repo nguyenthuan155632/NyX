@@ -7,10 +7,6 @@ import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.Pane
 import dev.nyx.android.words.Words
 import dev.nyx.android.words.elapsed
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 // The words of the agent view. Pure functions.
 
@@ -91,8 +87,3 @@ private fun wants(agent: String, ask: AgentAsk.Permission, words: Words): String
 fun emptyNote(agent: String, folder: String?, words: Words): String =
     if (folder.isNullOrBlank()) words.text(R.string.agent_empty_mac, agent)
     else words.text(R.string.agent_empty_folder, agent, folder)
-
-/** The time of day of [unix] seconds: "14:32", or "2:32 PM" where that is the custom. */
-fun clockTime(unix: Long, zone: ZoneId, hours24: Boolean): String =
-    DateTimeFormatter.ofPattern(if (hours24) "HH:mm" else "h:mm a", Locale.US)
-        .format(Instant.ofEpochSecond(unix).atZone(zone))

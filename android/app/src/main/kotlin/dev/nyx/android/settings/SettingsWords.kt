@@ -4,6 +4,7 @@ import dev.nyx.android.R
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.MacInfo
 import dev.nyx.android.words.Words
+import dev.nyx.android.words.clockTime
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -40,7 +41,7 @@ fun macStatus(link: LinkState, info: MacInfo?, now: Long, triedAt: Long? = null)
     else -> MacStatus.None
 }
 
-fun macLine(status: MacStatus, now: Long, words: Words, zone: ZoneId = ZoneId.systemDefault()): String = when (status) {
+fun macLine(status: MacStatus, now: Long, words: Words, hours24: Boolean, zone: ZoneId = ZoneId.systemDefault()): String = when (status) {
     MacStatus.None -> words.text(R.string.settings_mac_none)
     is MacStatus.Connecting -> words.text(R.string.settings_mac_connecting)
     is MacStatus.Connected -> when (status.route) {
@@ -49,21 +50,21 @@ fun macLine(status: MacStatus, now: Long, words: Words, zone: ZoneId = ZoneId.sy
         null -> words.text(R.string.settings_mac_connected)
     }
     is MacStatus.Offline ->
-        if (status.since == null) words.text(R.string.settings_mac_offline) else words.text(R.string.settings_mac_offline_since, moment(status.since, now, zone))
+        if (status.since == null) words.text(R.string.settings_mac_offline) else words.text(R.string.settings_mac_offline_since, moment(status.since, now, hours24, zone))
 }
 
 /** "14:32" today, "26 December, 14:32" on another day. */
-fun moment(seconds: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+fun moment(seconds: Long, now: Long, hours24: Boolean, zone: ZoneId = ZoneId.systemDefault()): String {
     val at = Instant.ofEpochSecond(seconds).atZone(zone)
     val today = Instant.ofEpochSecond(now).atZone(zone).toLocalDate()
-    return at.format(if (at.toLocalDate() == today) Clock else DayAndClock)
+    val time = clockTime(seconds, zone, hours24)
+    return if (at.toLocalDate() == today) time else "${at.format(DayAlone)}, $time"
 }
 
 fun day(seconds: Long, zone: ZoneId = ZoneId.systemDefault()): String =
     Instant.ofEpochSecond(seconds).atZone(zone).format(Day)
 
-private val Clock = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
-private val DayAndClock = DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale.ENGLISH)
+private val DayAlone = DateTimeFormatter.ofPattern("d MMMM", Locale.ENGLISH)
 private val Day = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
 
 fun terminalLine(text: TerminalText, words: Words): String {

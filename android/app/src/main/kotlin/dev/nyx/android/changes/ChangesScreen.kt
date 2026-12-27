@@ -47,6 +47,7 @@ import dev.nyx.android.findings.act
 import dev.nyx.android.findings.actionsOf
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.WhileShown
+import dev.nyx.android.words.hours24
 import dev.nyx.android.words.rememberWords
 
 /**
@@ -82,7 +83,7 @@ fun ChangesScreen(
 
         val offline: @Composable () -> Unit = {
             if (!connected) {
-                val text = offlineText(status?.readAt, words)
+                val text = offlineText(status?.readAt, words, hours24())
                 Banner(text, Glyphs.Offline, Tone.Problem, UnderBar, stringResource(R.string.retry), actions.retry)
             }
         }
