@@ -152,6 +152,32 @@ class ReconcileTest {
     }
 
     @Test
+    fun `what may not have been sent and was said again is there once`() {
+        val lost = echoes.add("go on").also { echoes.change(it, Echo.State.Unsure("lost")) }
+        val again = sent("go on")
+        assertEquals("one prompt is that of the second", listOf(again, lost), told(Prompt("p2", "go on")).map { it.first })
+        assertEquals("both arrived", listOf(again, lost), told(Prompt("p2", "go on"), Prompt("p3", "go on")).map { it.first })
+        assertTrue(echoes.all.isEmpty())
+    }
+
+    @Test
+    fun `one that is much like it does not take what may not have been sent away`() {
+        val unsure = echoes.add("fix test a").also { echoes.change(it, Echo.State.Unsure("lost")) }
+        val sending = echoes.add("fix test c")
+        assertEquals(listOf("p2", unsure, sending), told(Prompt("p2", "fix test b")).map { it.first })
+    }
+
+    @Test
+    fun `it does not wait for ever when the conversation went far on while nobody looked`() {
+        val echo = sent("hello there")
+        val far = List(200) { Message("n$it", "Step $it") }
+        echoes.settle(far.take(3), idle = false)
+        assertTrue("it may only just have begun", echoes[echo] != null)
+        echoes.settle(far, idle = false)
+        assertTrue(echoes[echo] == null)
+    }
+
+    @Test
     fun `one that was refused is gone`() {
         val (first, second) = listOf(sent("one"), sent("two"))
         echoes.remove(first)
