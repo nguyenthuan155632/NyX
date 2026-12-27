@@ -29,8 +29,8 @@ fun rememberDraft(outgoing: Outgoing?): Draft {
         outgoing?.draft ?: Draft().also { if (text.isNotEmpty()) it.text = text }
     }
     LaunchedEffect(draft) {
-        // What still waits for its pictures was not sent, so it is not lost with the app either.
-        snapshotFlow { listOfNotNull(outgoing?.waiting, draft.text).filter { it.isNotEmpty() }.joinToString("\n") to outgoing?.left }.collect { (now, left) ->
+        // What still waits for its pictures was not sent, and what is unsure may not have been: neither is lost with the app.
+        snapshotFlow { (outgoing?.unsure.orEmpty() + listOfNotNull(outgoing?.waiting, draft.text)).filter { it.isNotEmpty() }.joinToString("\n") to outgoing?.left }.collect { (now, left) ->
             text = now
             word = outgoing?.written
             aside = left?.text.orEmpty()

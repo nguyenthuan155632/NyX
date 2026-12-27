@@ -395,6 +395,17 @@ class OutgoingTest {
     }
 
     @Test
+    fun `what may not have been sent is among what the system keeps`() = with { out ->
+        val (first, second) = List(2) { out.echoes.add("text $it") }
+        assertEquals(emptyList<String>(), out.unsure)
+        out.giveBack(Unsent("text 0", unsure = "lost", run = null), first)
+        assertEquals(listOf("text 0"), out.unsure)
+        out.echoes.change(second, Echo.State.Sent)
+        out.takeBack(first)
+        assertEquals(emptyList<String>() to "text 0", out.unsure to out.draft.text)
+    }
+
+    @Test
     fun `files that went with the app are missed aloud, until the person knows`() = with { out ->
         out.restore("look at this", null, aside = "", files = true)
         assertEquals("look at this", out.draft.text)

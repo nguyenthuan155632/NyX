@@ -115,6 +115,9 @@ class Outgoing(
     /** Its text while it was not sent. */
     val waiting: String? get() = going?.let(echoes::get)?.takeIf { it.state == Echo.State.Waiting }?.text
 
+    /** The texts that may not have been sent, and wait for a word of the person. The oldest first. */
+    val unsure: List<String> get() = echoes.all.filter { it.state is Echo.State.Unsure }.map { it.text }
+
     /** Whether the picture or file with this [id] is with a text that was sent, and not with the one that is written now. */
     fun isWithEcho(id: Long): Boolean = echoes.all.any { echo -> echo.attached.any { it.id == id } }
 
