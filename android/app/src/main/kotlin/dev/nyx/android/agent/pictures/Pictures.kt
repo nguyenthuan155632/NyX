@@ -87,7 +87,7 @@ private val Sides = listOf(512, 1024, 2560)
 
 internal fun sideFor(side: Int): Int = Sides.find { it >= side } ?: Sides.last()
 
-private fun decode(bytes: ByteArray, side: Int): ImageBitmap? {
+internal fun decode(bytes: ByteArray, side: Int): ImageBitmap? {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     options.inSampleSize = sampleFor(options.outWidth, options.outHeight, side)

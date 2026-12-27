@@ -3,9 +3,6 @@ package dev.nyx.android.agent.pictures
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,8 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -107,26 +102,14 @@ private fun Enlargeable(shot: Shot, pictures: Pictures, online: Boolean, here: B
         when (val now = reading.now) {
             is Loaded.Ready -> {
                 val picture = fitted(now.value.width.toFloat() / now.value.height, view)
-                val middle = Offset(view.width / 2, view.height / 2)
-                val fingers = rememberTransformableState { at, factor, pan, _ ->
-                    zoom = zoom.by(factor, (if (at == Offset.Unspecified) middle else at) - middle, pan, picture, view)
-                }
                 Image(
                     now.value,
                     pictureName(shot),
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(picture, view) {
-                            detectTapGestures(onDoubleTap = { zoom = zoom.toggled(it - middle, picture, view) })
-                        }
                         // At its own size a finger turns to the next picture instead.
-                        .transformable(fingers, canPan = { zoom.isOn })
-                        .graphicsLayer {
-                            scaleX = zoom.scale
-                            scaleY = zoom.scale
-                            translationX = zoom.moved.x
-                            translationY = zoom.moved.y
-                        },
+                        .enlarging(zoom, picture, view, onZoom = { zoom = it })
+                        .enlarged { zoom },
                     contentScale = ContentScale.Fit,
                 )
             }
