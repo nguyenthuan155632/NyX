@@ -231,11 +231,28 @@ fn what_is_asked_is_put_in_words() {
     };
     assert_eq!(ask("Edit", json!({ "file_path": "/work/src/timeout.ts" })), ("Edit timeout.ts?".into(), false));
     assert_eq!(ask("Write", json!({ "file_path": "/work/notes.md" })), ("Write notes.md?".into(), false));
+    assert_eq!(ask("NotebookEdit", json!({ "notebook_path": "/work/sales.ipynb" })), ("Edit sales.ipynb?".into(), false));
+    // Not every tool that is given a file changes it.
+    assert_eq!(ask("Read", json!({ "file_path": "/etc/hosts" })), ("Read hosts?".into(), false));
+    assert_eq!(ask("mcp__scan__file", json!({ "file_path": "/work/a.ts" })), ("Allow mcp__scan__file on a.ts?".into(), false));
+    assert_eq!(ask("", json!({ "file_path": "/work/a.ts" })), ("Allow this?".into(), false));
     assert_eq!(ask("apply_patch", json!({ "command": "*** Begin Patch" })), ("Apply this change to the files?".into(), false));
     assert_eq!(ask("ExitPlanMode", json!({ "plan": "1. Do it" })), ("Go ahead with this plan?".into(), false));
     assert_eq!(ask("mcp__db__query", json!({ "sql": "select 1" })), ("Allow mcp__db__query?".into(), false));
     assert_eq!(ask("", Value::Null), ("Allow this?".into(), false));
     assert!(ask("request_user_input_async", json!({})).1);
+}
+
+#[test]
+fn what_is_done_with_a_file_is_put_in_words() {
+    let does = |tool: &str, input: Value| {
+        let mut state = claude();
+        say(&mut state, &event("PreToolUse", json!({ "tool_name": tool, "tool_input": input })), 1);
+        state.status
+    };
+    for (tool, told) in [("Read", "Reading a.ts"), ("Edit", "Editing a.ts"), ("Write", "Editing a.ts"), ("mcp__scan__file", "Using mcp__scan__file on a.ts"), ("", "Using a tool")] {
+        assert_eq!(does(tool, json!({ "file_path": "/work/a.ts" })), working(told), "{tool}");
+    }
 }
 
 #[test]

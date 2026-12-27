@@ -84,11 +84,12 @@ pub(super) fn of(id: String, tool: &str, input: &Value, folder: Option<&Path>) -
     }
     let field = |key: &str| input.get(key).and_then(Value::as_str).filter(|text| !text.is_empty());
     let command = field("command").filter(|_| is_shell(tool)).map(|command| capped(command, COMMAND));
-    let question = match (tool, field("file_path")) {
+    let question = match (tool, field("file_path").or(field("notebook_path")).map(file_name)) {
         (PLAN, _) => "Go ahead with this plan?".to_string(),
         _ if command.is_some() => "Run this command?".to_string(),
-        ("Write", Some(file)) => format!("Write {}?", file_name(file)),
-        (_, Some(file)) => format!("Edit {}?", file_name(file)),
+        ("Read" | "Write", Some(file)) => format!("{tool} {file}?"),
+        (_, Some(file)) if edits(tool) => format!("Edit {file}?"),
+        (_, Some(file)) if !tool.is_empty() => format!("Allow {tool} on {file}?"),
         ("apply_patch", _) => "Apply this change to the files?".to_string(),
         _ if tool.is_empty() => "Allow this?".to_string(),
         _ => format!("Allow {tool}?"),
@@ -127,13 +128,19 @@ pub(crate) fn is_shell(tool: &str) -> bool {
     matches!(tool, "Bash" | "PowerShell" | "shell" | "exec" | "exec_command" | "local_shell")
 }
 
+/// Whether `tool` changes a part of the file it is given.
+fn edits(tool: &str) -> bool {
+    matches!(tool, "Edit" | "MultiEdit" | "NotebookEdit")
+}
+
 /// What an agent does while `tool` runs, in a few words.
 pub(super) fn activity(tool: &str, input: &Value) -> String {
     let field = |key: &str| input.get(key).and_then(Value::as_str).filter(|text| !text.is_empty());
-    match (field("command").filter(|_| is_shell(tool)), field("file_path")) {
+    match (field("command").filter(|_| is_shell(tool)), field("file_path").or(field("notebook_path")).map(file_name)) {
         (Some(command), _) => format!("Running {}", one_line(command.lines().next().unwrap_or_default(), 60)),
-        (None, Some(file)) if tool == "Read" => format!("Reading {}", file_name(file)),
-        (None, Some(file)) => format!("Editing {}", file_name(file)),
+        (None, Some(file)) if tool == "Read" => format!("Reading {file}"),
+        (None, Some(file)) if tool == "Write" || edits(tool) => format!("Editing {file}"),
+        (None, Some(file)) if !tool.is_empty() => format!("Using {} on {file}", one_line(tool, 40)),
         _ if tool == QUESTIONS => "Asking".to_string(),
         _ if tool.is_empty() => "Using a tool".to_string(),
         _ => format!("Using {}", one_line(tool, 40)),
