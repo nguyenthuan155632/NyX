@@ -184,7 +184,10 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             }
             none = new.status == AgentStatus.Unavailable && none
             if (!none) _refusal.value = null
-            val fewer = new.agentsRunning < view.agentsRunning
+            // One can begin as another ends: the count is the same then.
+            val worked = view.items.filter { it.works }.mapTo(HashSet()) { it.id }
+            val begun = new.items.count { it.works && it.id !in worked }
+            val fewer = new.agentsRunning < view.agentsRunning + begun
             view = new
             if (new.ask?.id != answered) answered = null
             draw()

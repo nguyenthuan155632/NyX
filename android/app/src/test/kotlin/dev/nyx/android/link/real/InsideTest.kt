@@ -460,6 +460,29 @@ class InsideTest {
     }
 
     @Test
+    fun `one that ends as another begins is not missed`() = with { link ->
+        fun team(id: String, state: String) = """{"type":"step","id":"$id","kind":"Other","title":"Agent","agent":{"name":"$id","state":"$state"}}"""
+        var state = "running"
+        mac.replies = {
+            when (it) {
+                is Request.AgentOpen -> ok("""{"status":{"type":"working"},"ask":null,"agents_running":1,"items":[${team("t1", "running")},{"type":"message","id":"m1","markdown":"A"}]}""")
+                is Request.AgentOlder -> ok("""{"items":[${team("t1", state)}],"more":true}""")
+                else -> ok("null")
+            }
+        }
+        val session = conversation(link)
+        fun agent() = (session.items.value.first { it.id == "t1" } as AgentItem.Step).agent?.state
+        val m1 = AgentItem.Message("m1", "A")
+        mac.send(Event.Agent(7, talk(m1).copy(agentsRunning = 1)))
+        pass()
+        assertEquals(SubAgent.State.Running, agent())
+        state = "done"
+        mac.send(Event.Agent(7, talk(m1, CoreJson.read<AgentItem>(kotlinx.serialization.json.Json.parseToJsonElement(team("t2", "running")))).copy(agentsRunning = 1)))
+        pass()
+        assertEquals(SubAgent.State.Done, agent())
+    }
+
+    @Test
     fun `hundreds of subagents that end far above are read by the page`() = with { link ->
         val ended = mutableSetOf<Int>()
         fun team(n: Int) = """{"type":"step","id":"t$n","kind":"Other","title":"Agent","agent":{"name":"$n","state":"${if (n in ended) "done" else "running"}"}}"""
