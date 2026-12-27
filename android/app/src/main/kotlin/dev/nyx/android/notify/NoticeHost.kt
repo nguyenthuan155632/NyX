@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -28,10 +31,14 @@ import kotlinx.coroutines.launch
 fun NoticeHost(container: AppContainer, content: @Composable () -> Unit) {
     val board = container.notices
     val settings by container.settings.settings.collectAsStateWithLifecycle()
-    val access = rememberNotificationAccess { granted ->
+    val access = rememberNotificationAccess {
         container.settings.rememberAskedToNotify()
-        // Questions that came before Android allowed them are still waiting.
-        if (granted) board.redraw(all = true)
+    }
+    // Questions that came before Android allowed them are still waiting, also when that was in its settings.
+    var allowed by remember { mutableStateOf(access.allowed) }
+    LaunchedEffect(access.allowed) {
+        if (access.allowed && !allowed) board.redraw(all = true)
+        allowed = access.allowed
     }
     if (!access.allowed && !settings.askedToNotify) {
         return AllowNotificationsScreen(access.ask, onNotNow = container.settings::rememberAskedToNotify)
