@@ -77,7 +77,7 @@ as in "Pixel 9 sent a picture to claude · 2.0 MB", the panel for ten minutes.
 
 A phone that looks at something comes first in the list and says so, as in
 "Is looking at a window of NyX", also for a few seconds after it took one picture.
-A low window leaves the switches out; they are in the config too.
+A low window leaves the switches out. They are in the config too, but for the one to control the Mac.
 
 When the remote cannot be on, the panel says why:
 
@@ -96,8 +96,9 @@ When the remote cannot be on, the panel says why:
 [remote]
 enabled = true    # written when you open the panel first, or turn it on or off there
 port = 47600
-show_pages = true      # the two switches
+show_pages = true      # the switches, but for the one that lets phones control the Mac
 show_screen = false
+take_pictures = true   # and files
 ```
 
 `nyx remote` does the same from a terminal: see
@@ -1106,7 +1107,7 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Text to type | 4 KiB |
 | A picture from a phone | 12 MiB, in parts of at most 512 KiB |
 | Another file from a phone | 32 MiB, in such parts |
-| Name of one | 80 characters |
+| Name of one, as it is shown | 80 characters, of a picture 64 |
 | Pictures and files under way | 2 for one connection, 4 for all together |
 | Pictures and files with one text for an agent | 4 |
 | Text to paste | 256 KiB |
@@ -1153,8 +1154,8 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
 
 - **Threads.** The server calls its `Host` on threads of its own. That is `Link` in
   [`src/remote/host.rs`](../src/remote/host.rs): it sends an event to the thread of
-  the windows and waits for the answer, 2 seconds, 6 for an answer to an agent, or
-  15 for one with pictures.
+  the windows and waits for the answer, 2 seconds, 6 for an answer to an agent and for a
+  picture of what is looked at, or 15 for an answer with pictures or files.
   The thread of the windows never waits for the server while that waits for
   it: before the server is stopped, `Link::end` has all of them give up. What was asked
   too long ago is not done any more, as the phone was told that it failed.
@@ -1195,7 +1196,7 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   reads it again.
 - **The reviews** ([`src/remote/reviews.rs`](../src/remote/reviews.rs)) are those of the
   Git panel. Whether the lines of a finding are still there takes git, so it is kept until
-  files change, and then looked for after ten times as long as the last look took. Of a pull
+  files change, and then looked for after ten times as long as the last look took, but after 20 seconds at most. Of a pull
   request it is told by the commits that it had when the review began. A review has no
   time in it: NyX tells when it saw the last thing come in. One that is not finished counts
   as stopped once its pane is closed. An agent that can take a request is one that is seen in a pane
