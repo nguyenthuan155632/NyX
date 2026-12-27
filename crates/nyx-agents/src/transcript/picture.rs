@@ -97,7 +97,7 @@ pub fn read_picture(path: &Path, picture: &Picture) -> io::Result<PictureBytes> 
     let bytes = match &picture.place {
         PicturePlace::Inline(place) => {
             small_enough((place.len / 4).saturating_mul(3))?;
-            let mut file = File::open(path)?;
+            let mut file = super::tail::open(path)?;
             let mut text = vec![0; place.len as usize];
             file.seek(SeekFrom::Start(place.offset))?;
             file.read_exact(&mut text)?;

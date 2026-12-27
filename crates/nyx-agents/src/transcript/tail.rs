@@ -44,6 +44,15 @@ pub struct Batch {
     pub skipped: usize,
 }
 
+/// Opens the transcript at `path`. A hook names it, so it may be anything, and a
+/// pipe would hold up whoever opens it until somebody writes to it.
+pub(super) fn open(path: &Path) -> io::Result<File> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the transcript is no file"));
+    }
+    File::open(path)
+}
+
 /// Which file it is, where the system says.
 #[cfg(unix)]
 fn identity(meta: &std::fs::Metadata) -> Option<(u64, u64)> {
@@ -78,7 +87,7 @@ impl Tail {
     /// on, starting with the line that is being written.
     pub fn from_end(path: impl Into<PathBuf>) -> io::Result<Tail> {
         let path = path.into();
-        let mut file = File::open(&path)?;
+        let mut file = open(&path)?;
         let meta = file.metadata()?;
         let len = meta.len();
         let from = len.saturating_sub(LOOK_BACK);
@@ -112,7 +121,7 @@ impl Tail {
     /// when the file cannot be read, as while it is not there; the place is
     /// kept, and a file that comes back as another one starts again.
     pub fn poll(&mut self, budget: usize) -> io::Result<Batch> {
-        let mut file = File::open(&self.path)?;
+        let mut file = open(&self.path)?;
         let meta = file.metadata()?;
         let (len, id) = (meta.len(), identity(&meta));
         let mut batch = Batch::default();
@@ -195,7 +204,7 @@ impl Backward {
         if self.end == 0 {
             return Ok(lines);
         }
-        let mut file = File::open(&self.path)?;
+        let mut file = open(&self.path)?;
         self.end = self.end.min(file.metadata()?.len());
         let start = self.end.saturating_sub(budget.max(LEAST) as u64);
         let mut bytes = vec![0; (self.end - start) as usize];
@@ -231,7 +240,7 @@ pub fn read_at(path: &Path, place: DetailRef) -> io::Result<String> {
     if place.len > limits::DETAIL_LINE {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "the line is too long to read again"));
     }
-    let mut file = File::open(path)?;
+    let mut file = open(path)?;
     let mut bytes = vec![0; place.len as usize];
     file.seek(SeekFrom::Start(place.offset))?;
     file.read_exact(&mut bytes)?;

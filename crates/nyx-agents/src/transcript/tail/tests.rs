@@ -148,3 +148,17 @@ fn a_line_is_read_again_by_its_place() {
     assert!(read_at(&file.0, DetailRef { offset: 8, len: 600 }).is_err(), "past the end");
     assert!(read_at(&file.0, DetailRef { offset: 0, len: limits::DETAIL_LINE + 1 }).is_err());
 }
+
+#[test]
+fn a_pipe_is_no_transcript_and_holds_up_nobody() {
+    let file = Temp::new("pipe", "");
+    fs::remove_file(&file.0).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&file.0).status().unwrap().success());
+    let (done, hears) = std::sync::mpsc::channel();
+    let path = file.0.clone();
+    std::thread::spawn(move || {
+        let place = DetailRef { offset: 0, len: 1 };
+        let _ = done.send([Tail::from_start(&path).poll(1).is_err(), Tail::from_end(&path).is_err(), read_at(&path, place).is_err()]);
+    });
+    assert_eq!(hears.recv_timeout(std::time::Duration::from_secs(5)), Ok([true; 3]));
+}
