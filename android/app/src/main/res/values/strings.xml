@@ -407,6 +407,7 @@
     <string name="agent_echo_sending">Sending</string>
     <string name="agent_echo_queued">Queued</string>
     <string name="agent_echo_unsure">May not have been sent</string>
+    <string name="agent_echo_missed">The Mac took it, but it is not in the conversation.</string>
     <string name="agent_echo_take_back">Put it back in the field</string>
     <string name="agent_answer_may_be_there">This answer may have arrived already. Look before you send it again.</string>
     <!-- A file that went with a message. Tapping it says this. -->

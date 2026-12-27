@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.nyx.android.R
+import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.NotTaken
 import dev.nyx.android.link.NotTaken.Why
 import dev.nyx.android.link.OnlyRun
@@ -133,6 +134,9 @@ class Outgoing(
 
     /** The conversation of the Mac has these: nothing of them is kept here. */
     fun told(echoes: List<Echo>) = echoes.forEach { echo -> echo.attached.forEach { pictures.remove(it.id) } }
+
+    /** The same, and what the Mac took a while ago and says nothing of: see [Echoes.settle]. */
+    fun settle(items: List<AgentItem>, idle: Boolean, long: Boolean = false) = told(echoes.settle(items, idle, long, words.text(R.string.agent_echo_missed)))
 
     /** Puts a text that may not have been sent back into the field, with its pictures and files. Only a tap does. */
     fun takeBack(id: String) {

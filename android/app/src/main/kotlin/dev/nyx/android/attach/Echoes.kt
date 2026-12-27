@@ -19,6 +19,8 @@ data class Echo(
     /** The items that were there before it. */
     val known: Set<String>,
     val state: State,
+    /** Which it was among all that were sent. One that waited for its pictures goes after what was sent meanwhile. */
+    val turn: Int = number,
 ) {
     sealed interface State {
         /** Its pictures and files are not all on the Mac, so it was not sent. */
@@ -72,6 +74,9 @@ class Echoes {
         private set
     private var known = emptySet<String>()
     private var read: List<AgentItem>? = null
+
+    /** When those that have a place were sent. */
+    private var turns = emptyMap<String, Int>()
     private var last = 0
 
     operator fun get(id: String): Echo? = all.find { it.id == id }
@@ -82,7 +87,12 @@ class Echoes {
         return echo.id
     }
 
-    fun change(id: String, state: Echo.State) = replace(id) { it.copy(state = state) }
+    fun change(id: String, state: Echo.State) {
+        val echo = this[id] ?: return
+        if (echo.state != Echo.State.Waiting || state == Echo.State.Waiting) return replace(id) { it.copy(state = state) }
+        // It is sent only now: what came while it waited is not it, and stands before it.
+        all = all.filter { it.id != id } + echo.copy(state = state, known = known, turn = ++last)
+    }
 
     /** They are prepared by now. */
     fun show(id: String, attached: List<Attached>) = replace(id) { it.copy(attached = attached) }
@@ -99,6 +109,7 @@ class Echoes {
         all = emptyList()
         places = emptyMap()
         told = emptyList()
+        turns = emptyMap()
         known = emptySet()
         read = null
     }
@@ -111,16 +122,21 @@ class Echoes {
         val there = found.values.toSet()
         val new = all.filter { it.id in there }
         all = all - new.toSet()
+        turns = turns.filterKeys { it in there } + new.associate { it.id to it.turn }
         told = (told + new.filter { it.attached.isNotEmpty() }).takeLast(KEPT)
         places = found
         return new
     }
 
-    /** After a while: what took the place of an echo without having its words, and what the Mac will never tell. */
-    fun settle(items: List<AgentItem>, idle: Boolean): List<Echo> {
-        val (found, over) = settled(items, all, places, idle)
-        if (over.isNotEmpty()) all = all.filter { it.id !in over }
-        return tell(items, found)
+    /**
+     * After a while: what took the place of an echo without having its words, and what the Mac will never tell. One that the
+     * agent missed says so, with [why]. When the agent has had nothing to do for [long], nothing more is to come.
+     */
+    fun settle(items: List<AgentItem>, idle: Boolean, long: Boolean = false, why: String = ""): List<Echo> {
+        val settled = settled(items, all, places, idle, long, turns)
+        if (settled.over.isNotEmpty()) all = all.filter { it.id !in settled.over }
+        settled.missed.forEach { change(it, Echo.State.Unsure(why)) }
+        return tell(items, settled.places)
     }
 
     /** The pictures on this phone that went with the prompt that is called [id] here. */

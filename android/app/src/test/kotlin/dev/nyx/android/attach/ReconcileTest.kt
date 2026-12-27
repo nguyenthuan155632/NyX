@@ -133,11 +133,12 @@ class ReconcileTest {
     }
 
     @Test
-    fun `after a while the next prompt takes the place, whatever it says`() {
+    fun `once the agent has nothing to do the next prompt takes the place, whatever it says`() {
         val (first, second) = listOf(sent("one two three"), sent("four five six"))
         val other = Prompt("p2", "something else")
         assertEquals(3, told(other).size)
-        assertEquals(listOf(first to "something else", second to "four five six"), settle(other))
+        assertEquals("what is typed at the Mac while the agent works is not it", 3, settle(other).size)
+        assertEquals(listOf(first to "something else", second to "four five six"), settle(other, idle = true))
         assertEquals("the second waits for its own", listOf(second), echoes.all.map { it.id })
     }
 
@@ -175,6 +176,64 @@ class ReconcileTest {
         assertTrue("it may only just have begun", echoes[echo] != null)
         echoes.settle(far, idle = false)
         assertTrue(echoes[echo] == null)
+    }
+
+    @Test
+    fun `a prompt with another word in it is another one`() {
+        val echo = sent("fix test a")
+        assertEquals(listOf("p2" to "fix test b", echo to "fix test a"), told(Prompt("p2", "fix test b")))
+        val path = sent("/etc/hosts/a")
+        assertEquals(listOf("p2", "p3", echo, path), told(Prompt("p2", "fix test b"), Prompt("p3", "/etc/hosts/b")).map { it.first })
+    }
+
+    @Test
+    fun `a command for the shell is known again by the space that the Mac puts into it`() {
+        val echo = sent("!ls -a")
+        assertEquals(listOf(echo to "! ls -a"), told(Prompt("p2", "! ls -a")))
+    }
+
+    @Test
+    fun `what waited for its pictures gives its place to nothing that was typed meanwhile`() {
+        val echo = echoes.add("go on", state = Echo.State.Waiting)
+        val later = sent("and test it")
+        val typed = arrayOf<AgentItem>(Prompt("p2", "go on"), Prompt("p3", "something else"), Prompt("p4", "and test it"))
+        told(*typed)
+        echoes.change(echo, Echo.State.Sending)
+        echoes.change(echo, Echo.State.Sent)
+        val all = listOf("p2" to "go on", "p3" to "something else", later to "and test it", echo to "go on")
+        assertEquals(all, told(*typed))
+        assertEquals(all, settle(*typed, idle = true))
+        assertEquals("nothing that was sent after it was told", Echo.State.Sent, echoes[echo]?.state)
+        assertEquals(all, told(*typed, Prompt("p5", "go on")))
+        assertTrue(echoes.all.isEmpty())
+    }
+
+    @Test
+    fun `what the agent went past says so instead of going without a word`() {
+        val (first, second) = listOf(sent("one two three"), sent("four five six"))
+        val told = Prompt("p2", "four five six")
+        assertEquals(2, settle(told, idle = false).size)
+        assertEquals(Echo.State.Sent, echoes[first]?.state)
+        assertEquals(listOf(second, first), settle(told, idle = true).map { it.first })
+        assertTrue(echoes[first]?.state is Echo.State.Unsure)
+        // It came late.
+        assertEquals(listOf(second, first), told(told, Prompt("p3", "one two three")).map { it.first })
+        assertTrue(echoes.all.isEmpty())
+        val last = sent("seven")
+        echoes.settle(before, idle = true)
+        assertEquals("the agent may only be slow", Echo.State.Sent, echoes[last]?.state)
+        echoes.settle(before, idle = true, long = true)
+        assertTrue(echoes[last]?.state is Echo.State.Unsure)
+    }
+
+    @Test
+    fun `what was put together at the Mac is not there twice`() {
+        sent("one")
+        sent("two")
+        val both = Prompt("p2", "one\ntwo and more")
+        assertEquals(3, told(both).size)
+        assertEquals(2, settle(both).size)
+        assertEquals("the words alone say nothing", listOf("two"), echoes.all.map { it.text })
     }
 
     @Test

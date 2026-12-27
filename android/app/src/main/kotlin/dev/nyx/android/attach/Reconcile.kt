@@ -60,34 +60,56 @@ internal fun strangers(items: List<AgentItem>, echoes: List<Echo>, places: Map<S
     return items.drop(begin).filter { it is Prompt && it.id !in places }.map { it.id }
 }
 
+/** The [places], the echoes that are [over], and those that the agent [missed]: the Mac took them, and they came nowhere. */
+internal class Settled(val places: Map<String, String>, val over: Set<String>, val missed: Set<String>)
+
 /**
- * What becomes of the [echoes] that the Mac has, but did not tell with words that are known again. The oldest gives its place
- * to the first prompt after it. When a later one was told already, or the conversation is another one or so much further that
- * nothing from then is left in it, it goes. So does a command of an agent that has nothing to do, as not every one leaves a
- * trace. Gives the places, and the echoes that are over.
+ * What becomes of the [echoes] that the Mac has, but did not tell with words that are known again. One that stands within a
+ * longer prompt is over. While the agent works the others wait: what was typed at the Mac meanwhile says nothing of them. Once
+ * it is [idle] the oldest gives its place to the first prompt after it. When the conversation is another one, or so much
+ * further that nothing from then is left in it, it goes. So does a command, as not every one leaves a trace. Any other was
+ * missed when one that was sent after it, as [turns] says of those with a place, was told, or when it has been [long].
  */
-internal fun settled(items: List<AgentItem>, echoes: List<Echo>, places: Map<String, String>, idle: Boolean): Pair<Map<String, String>, Set<String>> {
+internal fun settled(
+    items: List<AgentItem>,
+    echoes: List<Echo>,
+    places: Map<String, String>,
+    idle: Boolean,
+    long: Boolean = false,
+    turns: Map<String, Int> = emptyMap(),
+): Settled {
     val found = placesOf(items, echoes, places).toMutableMap()
     val over = mutableSetOf<String>()
-    val latest = found.values.maxOfOrNull { it.substringAfterLast(' ').toInt() } ?: 0
+    val missed = mutableSetOf<String>()
+    val latest = found.values.maxOfOrNull { id -> echoes.find { it.id == id }?.turn ?: turns[id] ?: 0 } ?: 0
     for (echo in echoes.filter { it.state == Echo.State.Sent && it.id !in found.values }) {
         val begin = echo.beginIn(items)
         val other = items.isNotEmpty() && begin == 0 && echo.known.isNotEmpty()
-        val next = items.drop(begin).firstOrNull { it is Prompt && it.id !in found }
+        val after = items.drop(begin).filterIsInstance<Prompt>()
+        val next = after.firstOrNull { it.id !in found }
         when {
-            next != null && !other -> found[next.id] = echo.id
-            echo.number < latest || other && items.size >= FAR || idle && (other || echo.text.startsWith("/")) -> over += echo.id
+            after.any { echo.isWithin(it) } -> over += echo.id
+            other && items.size >= FAR || idle && other -> over += echo.id
+            !idle -> Unit
+            next != null -> found[next.id] = echo.id
+            echo.text.startsWith("/") -> over += echo.id
+            long || echo.turn < latest -> missed += echo.id
         }
     }
-    return found to over
+    return Settled(found, over, missed)
 }
 
 /** Where what is newer than this begins. At the start when nothing is left of what was there before. */
 private fun Echo.beginIn(items: List<AgentItem>): Int = items.indexOfLast { it.id in known } + 1
 
-private fun same(echo: Echo, prompt: Prompt) = plain(echo.text) == plain(prompt.said)
+private fun same(echo: Echo, prompt: Prompt): Boolean {
+    val sent = plain(echo.text)
+    if (sent != plain(prompt.said)) return false
+    // A path alone is nothing without it, and so is every other one.
+    return sent.isNotEmpty() || echo.text.isBlank() || echo.text.trim() in prompt.text
+}
 
-/** Most words are the same, or the Mac tells only the beginning of a long one. */
+/** Some words were left out or put in, or the Mac tells only the beginning of a long one. */
 private fun alike(echo: Echo, prompt: Prompt): Boolean {
     val sent = plain(echo.text)
     val told = plain(prompt.said)
@@ -95,16 +117,36 @@ private fun alike(echo: Echo, prompt: Prompt): Boolean {
     if (told.endsWith("…") && told.length > CUT && sent.startsWith(told.dropLast(1).trimEnd())) return true
     // One that was not sent would be lost without a word to another that is much like it.
     if (echo.state != Echo.State.Sent) return false
-    val (some, others) = sent.split(' ').toSet() to told.split(' ').toSet()
-    return some.intersect(others).size >= ALIKE * maxOf(some.size, others.size)
+    val (few, many) = listOf(sent.words(), told.words()).sortedBy { it.size }
+    return few.isNotEmpty() && few.size >= ALIKE * many.size && few.isIn(many)
+}
+
+/** Whether these are among [others] in the same order. With another word in the place of one it is another text. */
+private fun List<String>.isIn(others: List<String>): Boolean {
+    var at = 0
+    for (word in others) if (at < size && this[at] == word) at++
+    return at == size
+}
+
+private fun String.words() = split(NoWord).filter { it.isNotEmpty() }
+
+/** What waited can be put together at the Mac, and sent as one: then its lines are among those of [prompt]. */
+private fun Echo.isWithin(prompt: Prompt): Boolean {
+    val mine = text.lines().map(::plain).filter { it.isNotEmpty() }
+    val all = prompt.said.lines().map(::plain).filter { it.isNotEmpty() }
+    return mine.isNotEmpty() && all.size > mine.size && all.windowed(mine.size).any { it == mine }
 }
 
 /** Without what an agent or the Mac puts in or takes out: the labels of pictures, lines that are only a path, and spaces. */
 private fun plain(text: String): String =
-    withoutMarkers(text).lines().filterNot { Path.matches(it.trim()) }.joinToString(" ").trim().replace(Spaces, " ")
+    withoutMarkers(text).lines().filterNot { Path.matches(it.trim()) }.joinToString(" ").trim().replace(Spaces, " ").replace(Shell, "!")
 
 private val Spaces = Regex("""\s+""")
 private val Path = Regex("""@\S+|"?/\S+/\S+"?""")
+private val NoWord = Regex("""[^\p{L}\p{M}\p{N}]+""")
+
+/** The Mac tells a command for the shell with a space after its mark. */
+private val Shell = Regex("^! ")
 private const val CUT = 40
 private const val ALIKE = 0.6
 

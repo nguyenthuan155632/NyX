@@ -41,7 +41,10 @@ internal fun rememberEchoed(outgoing: Outgoing?, view: AgentView, pictures: Pict
     LaunchedEffect(sent, strangers, idle) {
         if (sent.isEmpty()) return@LaunchedEffect
         delay(SETTLES_MS)
-        outgoing.told(echoes.settle(items, idle))
+        outgoing.settle(items, idle)
+        if (!idle) return@LaunchedEffect
+        delay(LONG_MS)
+        outgoing.settle(items, idle = true, long = true)
     }
 
     val shown = remember(outgoing, pictures) { EchoPictures(outgoing, pictures) }
@@ -81,5 +84,8 @@ private class EchoPictures(private val outgoing: Outgoing, private val mac: Pict
         if (shot.ref.id.startsWith(Echo.LOCAL)) here(shot)?.let { Loaded.Ready(it) } ?: Loaded.Loading else mac.load(real(shot), side)
 }
 
-/** So long a prompt of the Mac with other words, and an echo that waits for its own, stand beside each other. */
+/** So long the Mac has to tell what it took. */
 internal const val SETTLES_MS = 4_000L
+
+/** An agent that has done nothing for so long after a text was sent did not get it. */
+private const val LONG_MS = 30_000L
