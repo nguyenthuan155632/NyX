@@ -25,6 +25,7 @@ its place.
 | --- | --- | --- |
 | Pairing, the workspace, new tabs | always there | |
 | Terminal (`term`) | live, with its history; it keeps the size of the window on the Mac, so a wide one scrolls sideways | the page says so |
+| Pictures in a terminal (`term_pictures`) | each in its cells, on the screen and in the history, as large as the text is; a tap opens it with the screen for itself. It is read as it comes into view, and once more when the text became much larger. Where the Mac tells of 100 and there are more, **+4 pictures** stands at the place of the next one | its cells are empty |
 | Conversation of an agent (`agent`) | live, with answers and replies; under the name the model, the effort, the context and the cost, and a tap shows the rest. Its subagents are a row where they were started, and one tap away from anywhere: from the bar at the top and, while one works, from a line over the field. Each leads to its own conversation, to read; a question of one says who asks | a line of text answers it, or its terminal opens |
 | Changes (`git`) | live; a row drawn to the right is staged or unstaged | the page says so |
 | Discarding (`git_discard`) | a row drawn to the left, its menu and the page of its diff ask whether to discard it, **Discard all…** is in the menu beside **Stage all**; **Undo** stays until the next change or until the page is left | nothing offers it |
@@ -100,7 +101,7 @@ adb shell cmd package compile -m speed-profile -f dev.nyx.android
 ## Trying it without NyX
 
 `fake_mac` is a stand-in for the Mac: a small workspace with an agent that works and asks
-by itself, terminals that echo what is typed (`help` lists their commands), changed files
+by itself, terminals that echo what is typed (`help` lists their commands, and that of the agent has pictures), changed files
 and a review. A commit message with "refuse" in it is refused. There is a page to look at,
 which changes and can be tapped, scrolled and typed into, its window, and a screen that is
 refused. `note` sends one more note with a picture. With `--bare` it has only the workspace.
@@ -138,7 +139,7 @@ parts together and `main/MainScreen` leads from page to page.
 | `home` | The workspace. `home/wide` is for foldables and tablets |
 | `agent` | The conversation of an agent and its questions. `agent/sub` is that of a subagent, `agent/commands` what is offered after a `/`: a part of a name is completed there and never sent |
 | `attach` | Pictures and files on their way to the Mac. `Preparer` makes a file of what was picked: upright, smaller, without where it was taken; any other file is copied as it is (`Documents`). `Attachments` sends it, `Outgoing` hands it to an agent with the text, `Echoes` keeps what was said until the Mac tells it (`Reconcile`), `Pasting` to a terminal, and `Outbox` keeps both for every pane |
-| `terminal` | A pane as a terminal: drawing, keys, selection |
+| `terminal` | A pane as a terminal: drawing, keys, selection. `terminal/pictures` has the pictures among its text: `Placed` says in which lines each is, `PictureArea` where that is on the view, and `PaneShots` which is read next |
 | `voice` | Speech recognition, and spoken words as typed commands. `Dictation` starts a recogniser again after every pause, until the person stops it; `VoiceSheet` puts the text into the field |
 | `changes`, `findings`, `diff` | The Git panel, the findings of a review, and the lines both show |
 | `look` | Pictures of a page, a window or a screen of the Mac, and what the Mac sent. `LookModel` decides when something is watched |
