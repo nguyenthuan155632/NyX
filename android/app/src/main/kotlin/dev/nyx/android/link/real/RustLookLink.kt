@@ -1,5 +1,6 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.R
 import dev.nyx.android.link.Feature
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.LookAct
@@ -11,6 +12,7 @@ import dev.nyx.android.link.LookTarget
 import dev.nyx.android.link.PhoneNote
 import dev.nyx.android.link.PictureData
 import dev.nyx.android.link.with
+import dev.nyx.android.words.Words
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -68,7 +70,7 @@ internal class RustLookLink(private val wire: Wire) : LookLink {
         ask<List<WireOffer>, _>("read what there is to look at", Request.LookTargets) { offers -> offers.mapNotNull { it.offer() } }
 
     override suspend fun shot(target: LookTarget, maxSide: Int): Result<LookShot> = turns.withPermit {
-        ask<WireShot, _>("take a picture", Request.LookShot(target, maxSide), PICTURE_MS) { it.shot() }
+        ask<WireShot, _>(wire.words.text(R.string.do_take_a_picture), Request.LookShot(target, maxSide), PICTURE_MS) { it.shot() }
     }
 
     override fun watch(target: LookTarget, maxSide: Int, everyMs: Long): Flow<LookNews> = flow {
@@ -90,18 +92,18 @@ internal class RustLookLink(private val wire: Wire) : LookLink {
     override suspend fun act(target: LookTarget, act: LookAct): Result<Unit> {
         for (request in act.requests(target)) {
             val answer = wire.ask(request)
-            if (answer is Answer.Failed) return Result.failure(NotDone(said("do that", answer.error)))
+            if (answer is Answer.Failed) return Result.failure(NotDone(wire.words.said(wire.words.text(R.string.do_do_that), answer.error)))
         }
         return Result.success(Unit)
     }
 
     override suspend fun notePicture(note: Long, maxSide: Int): Loaded<PictureData> = turns.withPermit {
-        ask<WireShot, _>("read the picture", Request.NotePicture(note, maxSide), PICTURE_MS) { it.picture() }
+        ask<WireShot, _>(wire.words.text(R.string.do_read_the_picture), Request.NotePicture(note, maxSide), PICTURE_MS) { it.picture() }
             .fold({ Loaded.Ready(it) }, { Loaded.Failed(it.message.orEmpty()) })
     }
 
     override suspend fun clearNotes(): Result<Unit> =
-        wire.act("clear them", Request.NotesClear).onSuccess { _notes.value = emptyList() }
+        wire.act(wire.words.text(R.string.do_clear_them), Request.NotesClear).onSuccess { _notes.value = emptyList() }
 
     private suspend inline fun <reified T, R> ask(
         what: String,
@@ -109,11 +111,11 @@ internal class RustLookLink(private val wire: Wire) : LookLink {
         timeoutMs: Long = REQUEST_MS,
         read: (T) -> R,
     ): Result<R> = when (val answer = wire.ask(request, timeoutMs)) {
-        is Answer.Failed -> Result.failure(NotDone(said(what, answer.error)))
+        is Answer.Failed -> Result.failure(NotDone(wire.words.said(what, answer.error)))
         is Answer.Ok -> try {
             Result.success(read(CoreJson.read<T>(answer.value)))
         } catch (e: IllegalArgumentException) {
-            Result.failure(NotDone("Couldn’t $what: this app does not understand the answer."))
+            Result.failure(NotDone(wire.words.text(R.string.link_not_understood, what)))
         }
     }
 
@@ -123,9 +125,9 @@ internal class RustLookLink(private val wire: Wire) : LookLink {
 }
 
 /** The Mac's own words when it said no: they tell the person what to do. */
-private fun said(what: String, error: CoreError): String {
-    val words = error.text?.takeIf { error.kind == CoreError.REFUSED && it.isNotBlank() }
-    return words?.sentence() ?: couldNot(what, error)
+private fun Words.said(what: String, error: CoreError): String {
+    val told = error.text?.takeIf { error.kind == CoreError.REFUSED && it.isNotBlank() }
+    return told?.let(::sentence) ?: couldNot(what, error)
 }
 
 /** One target while it is watched. */
@@ -168,12 +170,12 @@ private class Sight(wire: Wire, private val target: LookTarget) : Followed(wire)
     fun shows(shot: WireShot) = try {
         tell(LookNews.Shot(shot.shot()))
     } catch (e: IllegalArgumentException) {
-        tell(LookNews.Refused("This app does not understand the picture."))
+        tell(LookNews.Refused(wire.words.text(R.string.link_picture_not_understood)))
     }
 
     override fun opened(result: JsonElement) = Unit
 
-    public override fun refused(why: String) = tell(LookNews.Refused(why.sentence()))
+    public override fun refused(why: String) = tell(LookNews.Refused(wire.words.sentence(why)))
 
     override fun lost() = tell(LookNews.Lost)
 }

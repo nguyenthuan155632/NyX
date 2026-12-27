@@ -4,6 +4,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.nyx.android.R
 import dev.nyx.android.link.NotTaken
 import dev.nyx.android.link.NotTaken.Why
 import dev.nyx.android.link.OnlyRun
@@ -11,6 +12,7 @@ import dev.nyx.android.link.Run
 import dev.nyx.android.link.Upload
 import dev.nyx.android.link.UploadLink
 import dev.nyx.android.link.isStill
+import dev.nyx.android.words.Words
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +25,7 @@ import kotlinx.coroutines.launch
 class Pasting(
     private val pane: Long,
     private val scope: CoroutineScope,
+    private val words: Words,
     val pictures: Attachments,
     private val run: StateFlow<Run> = OnlyRun,
     private val uploads: () -> UploadLink,
@@ -80,7 +83,7 @@ class Pasting(
         while (true) {
             val file = pictures.files()?.values?.firstOrNull() ?: return
             if (!run.isStill(meant)) {
-                problem = Problem(RESTARTED, Why.Other)
+                problem = Problem(words.text(R.string.attach_other_terminal), Why.Other)
                 return
             }
             val failure = uploads().paste(pane, file).exceptionOrNull()
@@ -98,9 +101,5 @@ class Pasting(
             forgotten = true
             pictures.lost()
         }
-    }
-
-    private companion object {
-        const val RESTARTED = "NyX was started again on the Mac, so this may be another terminal now. Look first, then try again."
     }
 }

@@ -1,5 +1,6 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.R
 import dev.nyx.android.link.AgentTarget
 import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.FindingLines
@@ -23,7 +24,7 @@ internal class RustFindingsLink(private val wire: Wire) : FindingsLink {
         override fun lost() = _reviews.update { it.old() }
 
         override fun refused(why: String) {
-            _reviews.value = Loaded.Failed(why.sentence())
+            _reviews.value = Loaded.Failed(wire.words.sentence(why))
         }
     }
 
@@ -45,39 +46,39 @@ internal class RustFindingsLink(private val wire: Wire) : FindingsLink {
         })
     }
 
-    override suspend fun refresh(): Result<Unit> = wire.act("read the reviews", Request.FindingsRefresh, REFRESH_MS)
+    override suspend fun refresh(): Result<Unit> = wire.act(wire.words.text(R.string.do_read_the_reviews), Request.FindingsRefresh, REFRESH_MS)
         .onSuccess { _reviews.update { it.freshAt(wire.now()) } }
 
     override suspend fun lines(finding: String): Result<FindingLines> =
-        wire.read("read the lines", Request.FindingsLines(finding))
+        wire.read(wire.words.text(R.string.do_read_the_lines), Request.FindingsLines(finding))
 
     override suspend fun linesNow(finding: String): Result<FindingLines> =
-        wire.read("read the lines", Request.FindingsLinesNow(finding))
+        wire.read(wire.words.text(R.string.do_read_the_lines), Request.FindingsLinesNow(finding))
 
     override suspend fun repairDiff(finding: String): Result<FileDiff> =
-        wire.read("read the repair", Request.FindingsRepairDiff(finding))
+        wire.read(wire.words.text(R.string.do_read_the_repair), Request.FindingsRepairDiff(finding))
 
     override suspend fun acknowledge(finding: String) =
-        wire.act("acknowledge the finding", Request.FindingsAcknowledge(finding))
+        wire.act(wire.words.text(R.string.do_acknowledge_the_finding), Request.FindingsAcknowledge(finding))
 
-    override suspend fun dismiss(finding: String) = wire.act("dismiss the finding", Request.FindingsDismiss(finding))
+    override suspend fun dismiss(finding: String) = wire.act(wire.words.text(R.string.do_dismiss_the_finding), Request.FindingsDismiss(finding))
 
-    override suspend fun reopen(finding: String) = wire.act("open the finding again", Request.FindingsReopen(finding))
+    override suspend fun reopen(finding: String) = wire.act(wire.words.text(R.string.do_open_the_finding_again), Request.FindingsReopen(finding))
 
     override suspend fun repairText(findings: List<String>): Result<String> =
-        wire.read("read the request", Request.FindingsRepairText(findings))
+        wire.read(wire.words.text(R.string.do_read_the_request), Request.FindingsRepairText(findings))
 
     override suspend fun askRepair(findings: List<String>, pane: Long?, note: String?) =
-        wire.act("ask for a repair", Request.FindingsAskRepair(findings, pane, note))
+        wire.act(wire.words.text(R.string.do_ask_for_a_repair), Request.FindingsAskRepair(findings, pane, note))
 
     override suspend fun askReview(pane: Long?, note: String?) =
-        wire.act("ask for a review", Request.FindingsAskReview(pane, note))
+        wire.act(wire.words.text(R.string.do_ask_for_a_review), Request.FindingsAskReview(pane, note))
 
     override suspend fun reviewAgain(finding: String) =
-        wire.act("ask the reviewer", Request.FindingsReviewAgain(finding))
+        wire.act(wire.words.text(R.string.do_ask_the_reviewer), Request.FindingsReviewAgain(finding))
 
     override suspend fun continueReview(review: String) =
-        wire.act("go on with the review", Request.FindingsContinueReview(review))
+        wire.act(wire.words.text(R.string.do_go_on_with_the_review), Request.FindingsContinueReview(review))
 
     private companion object {
         const val REFRESH_MS = 60_000L

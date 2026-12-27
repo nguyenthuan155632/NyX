@@ -1059,4 +1059,76 @@
     <string name="settings_picture_large_note">2560 pixels on the longest side</string>
     <string name="settings_picture_medium">Medium</string>
     <string name="settings_picture_medium_note">1600 pixels on the longest side</string>
+
+    <!-- What the link to the Mac says when something did not work. The first %1$s is one of "do_…", the second one of "why_…". -->
+    <string name="link_could_not">Couldn’t %1$s: %2$s.</string>
+    <string name="link_not_understood">Couldn’t %1$s: this app does not understand the answer.</string>
+    <string name="link_no_pairing">Pairing didn’t work: %1$s.</string>
+    <string name="link_not_tailscale">NyX connects through Tailscale. Use your Mac’s Tailscale name.</string>
+    <string name="link_pairing_unreadable">The pairing on this phone can’t be read. Pair it again.</string>
+    <string name="link_type_name">Type your Mac’s Tailscale name.</string>
+    <string name="link_no_address">“%1$s” isn’t a name or an IP address.</string>
+    <string name="link_no_link">That isn’t a pairing link from NyX.</string>
+    <string name="link_no_window">Opening a window is not supported by this Mac yet. Open one there first.</string>
+    <string name="link_not_stored">This phone couldn’t store the pairing, so it lasts until the app is closed.</string>
+    <string name="link_still_listed">Couldn’t reach %1$s, so it still lists this phone. Remove it there.</string>
+    <string name="link_paste_long">That text is too long to paste from here.</string>
+    <string name="link_picture_not_understood">This app does not understand the picture.</string>
+    <string name="link_no_picture">Couldn’t read the picture.</string>
+    <string name="link_not_connected">The Mac is not connected.</string>
+    <string name="link_answer_not_understood">This app does not understand the answer of the Mac.</string>
+    <string name="link_sent_not_understood">This app does not understand what NyX on the Mac sent.</string>
+    <string name="link_wrong">Something went wrong on the Mac.</string>
+    <!-- What was to be done, inside of "Couldn’t …" -->
+    <string name="do_acknowledge_the_finding">acknowledge the finding</string>
+    <string name="do_ask_for_a_repair">ask for a repair</string>
+    <string name="do_ask_for_a_review">ask for a review</string>
+    <string name="do_ask_the_agent">ask the agent</string>
+    <string name="do_ask_the_reviewer">ask the reviewer</string>
+    <string name="do_clear_them">clear them</string>
+    <string name="do_close_the_pane">close the pane</string>
+    <string name="do_commit">commit</string>
+    <string name="do_dismiss_the_finding">dismiss the finding</string>
+    <string name="do_do_that">do that</string>
+    <string name="do_go_on_with_the_review">go on with the review</string>
+    <string name="do_have_a_message_written">have a message written</string>
+    <string name="do_open_a_tab">open a tab</string>
+    <string name="do_open_the_finding_again">open the finding again</string>
+    <string name="do_paste">paste</string>
+    <string name="do_paste_its_path">paste its path</string>
+    <string name="do_read_on">read on</string>
+    <string name="do_read_the_changes">read the changes</string>
+    <string name="do_read_the_diff">read the diff</string>
+    <string name="do_read_the_history">read the history</string>
+    <string name="do_read_the_lines">read the lines</string>
+    <string name="do_read_the_picture">read the picture</string>
+    <string name="do_read_the_repair">read the repair</string>
+    <string name="do_read_the_repositories">read the repositories</string>
+    <string name="do_read_the_request">read the request</string>
+    <string name="do_read_the_reviews">read the reviews</string>
+    <string name="do_read_this_step">read this step</string>
+    <string name="do_send_it">send it</string>
+    <string name="do_send_the_answer">send the answer</string>
+    <string name="do_send_the_file">send the file</string>
+    <string name="do_send_the_picture">send the picture</string>
+    <string name="do_send_the_reply">send the reply</string>
+    <string name="do_split_the_pane">split the pane</string>
+    <string name="do_stage">stage</string>
+    <string name="do_start_the_agent_again">start the agent again</string>
+    <string name="do_take_a_picture">take a picture</string>
+    <string name="do_unstage">unstage</string>
+    <string name="do_press">press %1$s</string>
+    <!-- Why it was not, as the end of a sentence -->
+    <string name="why_not_answering">the Mac isn’t answering</string>
+    <string name="why_version">the app and NyX on the Mac have different versions of the remote. Update both</string>
+    <string name="why_busy">the Mac has too many connections. Try again shortly</string>
+    <string name="why_timed_out">the Mac didn’t reply in time</string>
+    <string name="why_closed">the connection was lost</string>
+    <string name="why_unpaired">the Mac doesn’t know this phone any more</string>
+    <string name="why_unknown">something went wrong</string>
+    <!-- Of pictures and files on their way -->
+    <string name="attach_asks_now">The agent asks something now.</string>
+    <string name="attach_other_agent">NyX was started again on the Mac, so this may be another agent now. Look first, then send it.</string>
+    <string name="attach_other_terminal">NyX was started again on the Mac, so this may be another terminal now. Look first, then try again.</string>
+    <string name="attach_gone_here">This is no longer on the phone. Pick it again.</string>
 </resources>

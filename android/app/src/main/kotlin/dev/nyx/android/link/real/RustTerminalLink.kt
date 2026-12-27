@@ -1,5 +1,6 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.R
 import dev.nyx.android.link.CloseAnswer
 import dev.nyx.android.link.TermKey
 import dev.nyx.android.link.TermLine
@@ -72,7 +73,7 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
 
         override fun refused(why: String) {
             val gone = why == NO_PANE || wire.workspace.value?.let { it.pane(pane) == null } == true
-            _status.value = if (gone) TermStatus.Closed else TermStatus.Failed(why.sentence())
+            _status.value = if (gone) TermStatus.Closed else TermStatus.Failed(wire.words.sentence(why))
         }
 
         override fun lost() {
@@ -105,7 +106,7 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
             var left = count
             while (left > 0) {
                 val most = minOf(left, MOST_LINES)
-                val page = wire.read<History>("read the history", Request.TermHistory(pane, above, most)).getOrNull()
+                val page = wire.read<History>(wire.words.text(R.string.do_read_the_history), Request.TermHistory(pane, above, most)).getOrNull()
                 // Lines that end somewhere else have no place here.
                 if (page == null || page.first + page.lines.size != above) break
                 pages.addFirst(page.lines)
@@ -119,21 +120,21 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
         override fun type(text: String) = typed(text)
 
         override fun key(key: TermKey, ctrl: Boolean, alt: Boolean, shift: Boolean, again: Boolean) =
-            act("press ${key.name}", Request.TermKeyPress(pane, key, ctrl, alt, shift), input = true, again = again)
+            act(wire.words.text(R.string.do_press, key.name), Request.TermKeyPress(pane, key, ctrl, alt, shift), input = true, again = again)
 
         override fun paste(text: String) = when {
-            text.encodeToByteArray().size > MOST_PASTED -> wire.tell("That text is too long to paste from here.")
-            else -> act("paste", Request.TermPaste(pane, text), input = true)
+            text.encodeToByteArray().size > MOST_PASTED -> wire.tell(wire.words.text(R.string.link_paste_long))
+            else -> act(wire.words.text(R.string.do_paste), Request.TermPaste(pane, text), input = true)
         }
 
         override fun typing(text: String) = Request.TermType(pane, text)
 
         override fun resize(cols: Int, rows: Int) = Unit
 
-        override fun split(right: Boolean) = act("split the pane", Request.PaneSplit(pane, right))
+        override fun split(right: Boolean) = act(wire.words.text(R.string.do_split_the_pane), Request.PaneSplit(pane, right))
 
         override suspend fun closePane(force: Boolean): CloseAnswer =
-            wire.read<CloseAnswer>("close the pane", Request.PaneClose(pane, force)).getOrElse {
+            wire.read<CloseAnswer>(wire.words.text(R.string.do_close_the_pane), Request.PaneClose(pane, force)).getOrElse {
                 wire.tell(it.message.orEmpty())
                 CloseAnswer.Unreachable
             }
@@ -153,7 +154,3 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
         const val MOST_PASTED = 256 * 1024
     }
 }
-
-/** What the Mac says begins small and has no full stop. */
-internal fun String.sentence(): String =
-    trim().trimEnd('.').replaceFirstChar { it.uppercase() }.ifEmpty { "Something went wrong on the Mac" } + "."

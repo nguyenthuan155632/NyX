@@ -9,6 +9,7 @@ import dev.nyx.android.link.LookLink
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.TerminalLink
 import dev.nyx.android.link.UploadLink
+import dev.nyx.android.words.ResourceWords
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,6 +33,7 @@ fun realMac(app: Application, phoneName: String, appVersion: String) = RealMac(
         network = SystemNetwork(app),
         wakes = wakes(app),
         phone = Phone(phoneName, appVersion),
+        words = ResourceWords(app.resources),
         rules = DialRules(local = BuildConfig.DEBUG),
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1)),
         inFront = inFront(app),

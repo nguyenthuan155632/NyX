@@ -24,6 +24,7 @@ import dev.nyx.android.link.TermScreen
 import dev.nyx.android.link.TermStatus
 import dev.nyx.android.link.TerminalSession
 import dev.nyx.android.link.Unsent
+import dev.nyx.android.words.phoneWords
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -41,9 +42,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** The terminals, conversations, repositories and reviews of a real Mac, on one session after the other. */
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class InsideTest {
     private val mac = ScriptedMac().apply { devices += "device 1" }
     private val problems = mutableListOf<String>()
@@ -51,7 +57,7 @@ class InsideTest {
     private fun with(test: suspend TestScope.(RustLink) -> Unit) = runTest {
         val store = MemoryStore(Pairing(Credentials("device 1", "key"), "Studio", listOf(ScriptedMac.NAME)))
         val link = RustLink(
-            mac, store, ScriptedNetwork(), emptyFlow(), Phone("Pixel", "0.1.0"), DialRules(local = false),
+            mac, store, ScriptedNetwork(), emptyFlow(), Phone("Pixel", "0.1.0"), phoneWords(), DialRules(local = false),
             backgroundScope, now = { NOW },
         )
         backgroundScope.launch { link.problems.collect { problems += it } }

@@ -4,6 +4,7 @@ import dev.nyx.android.attach.onPhone
 import dev.nyx.android.link.NotTaken
 import dev.nyx.android.link.NotTaken.Why
 import dev.nyx.android.link.Upload
+import dev.nyx.android.words.phoneWords
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.emptyFlow
@@ -14,8 +15,13 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class UploadLinkTest {
     private val mac = ScriptedMac().apply { devices += "device 1" }
     private val picture = Upload(onPhone(400), "image/png", "sketch")
@@ -23,7 +29,7 @@ class UploadLinkTest {
     private fun with(test: suspend TestScope.(RustUploadLink) -> Unit) = runTest {
         val store = MemoryStore(Pairing(Credentials("device 1", "key"), "Studio", listOf(ScriptedMac.NAME)))
         val link = RustLink(
-            mac, store, ScriptedNetwork(), emptyFlow(), Phone("Pixel", "0.1.0"), DialRules(local = false), backgroundScope,
+            mac, store, ScriptedNetwork(), emptyFlow(), Phone("Pixel", "0.1.0"), phoneWords(), DialRules(local = false), backgroundScope,
         )
         pass(100)
         test(RustUploadLink(link.wire))

@@ -54,6 +54,7 @@ import dev.nyx.android.screens.settle
 import dev.nyx.android.screens.show
 import dev.nyx.android.words.rememberWords
 import dev.nyx.android.voice.ScriptedSpeech
+import dev.nyx.android.words.phoneWords
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -233,8 +234,8 @@ class AgentScreenshots(private val theme: String) {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val scope = CoroutineScope(Dispatchers.Main.immediate)
         val files = PictureFiles(app)
-        val outgoing = Outgoing(11, scope, Attachments(scope, { ScriptedUploads() }, flowOf(true)), { ScriptedUploads() }, flowOf(false))
-        return Attaching(outgoing, Outbox(scope, FakeLink(scope), { ScriptedUploads() }, Preparer(app, files, { PictureSize.Large }), files), takes = true)
+        val outgoing = Outgoing(11, scope, phoneWords(), Attachments(scope, phoneWords(), { ScriptedUploads() }, flowOf(true)), { ScriptedUploads() }, flowOf(false))
+        return Attaching(outgoing, Outbox(scope, phoneWords(), FakeLink(scope), { ScriptedUploads() }, Preparer(app, files, { PictureSize.Large }), files), takes = true)
     }
 
     /** Nothing said yet, and the field has the caret: all of the three lines and of the hint is there. */

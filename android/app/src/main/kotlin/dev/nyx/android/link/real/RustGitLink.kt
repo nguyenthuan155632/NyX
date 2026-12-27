@@ -1,5 +1,6 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.R
 import dev.nyx.android.link.CommitDone
 import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.GitLink
@@ -28,7 +29,7 @@ internal class RustGitLink(private val wire: Wire) : GitLink {
         override fun lost() = Unit
         override fun refused(why: String) {
             _repos.compareAndSet(null, emptyList())
-            wire.tell("Couldn’t read the repositories: ${why.trimEnd('.')}.")
+            wire.tell(wire.words.text(R.string.link_could_not, wire.words.text(R.string.do_read_the_repositories), why.trimEnd('.')))
         }
     }
     private val statuses = ConcurrentHashMap<String, Status>()
@@ -39,7 +40,7 @@ internal class RustGitLink(private val wire: Wire) : GitLink {
         override fun lost() = value.update { it.old() }
 
         override fun refused(why: String) {
-            value.value = Loaded.Failed(why.sentence())
+            value.value = Loaded.Failed(wire.words.sentence(why))
         }
     }
 
@@ -71,16 +72,16 @@ internal class RustGitLink(private val wire: Wire) : GitLink {
 
     /** The Mac sends the status only when it is another one, so this is how it is known to be fresh. */
     override suspend fun refresh(repo: String): Result<Unit> =
-        wire.act("read the changes", Request.GitRefresh(repo), SLOW_MS)
+        wire.act(wire.words.text(R.string.do_read_the_changes), Request.GitRefresh(repo), SLOW_MS)
             .onSuccess { statuses[repo]?.value?.update { it.freshAt(wire.now()) } }
 
     override suspend fun diff(repo: String, path: String, staged: Boolean): Result<FileDiff> =
-        wire.read("read the diff", Request.GitDiff(repo, path, staged))
+        wire.read(wire.words.text(R.string.do_read_the_diff), Request.GitDiff(repo, path, staged))
 
-    override suspend fun stage(repo: String, paths: List<String>) = wire.act("stage", Request.GitStage(repo, paths))
+    override suspend fun stage(repo: String, paths: List<String>) = wire.act(wire.words.text(R.string.do_stage), Request.GitStage(repo, paths))
 
     override suspend fun unstage(repo: String, paths: List<String>) =
-        wire.act("unstage", Request.GitUnstage(repo, paths))
+        wire.act(wire.words.text(R.string.do_unstage), Request.GitUnstage(repo, paths))
 
     override suspend fun discard(repo: String, paths: List<String>): Result<GitDiscarded> =
         plainly(Request.GitDiscard(repo, paths)) { CoreJson.read<GitDiscarded>(it) }
@@ -89,17 +90,17 @@ internal class RustGitLink(private val wire: Wire) : GitLink {
 
     /** The Mac says why not in sentences of its own, which are shown as they are. */
     private suspend fun <T> plainly(request: Request, read: (JsonElement) -> T): Result<T> {
-        val on = wire.session.value ?: return Result.failure(NotDone("The Mac is not connected."))
+        val on = wire.session.value ?: return Result.failure(NotDone(wire.words.text(R.string.link_not_connected)))
         return when (val answer = wire.ask(request, SLOWEST_MS, on)) {
-            is Answer.Ok -> runCatching { read(answer.value) }.recoverCatching { throw Unheard("This app does not understand the answer of the Mac.") }
+            is Answer.Ok -> runCatching { read(answer.value) }.recoverCatching { throw Unheard(wire.words.text(R.string.link_answer_not_understood)) }
             is Answer.Failed ->
-                if (answer.error.leavesOpen) Result.failure(Unheard(words(answer.error).sentence()))
-                else Result.failure(NotDone(answer.error.text?.trim()?.ifEmpty { null } ?: words(answer.error).sentence()))
+                if (answer.error.leavesOpen) Result.failure(Unheard(wire.words.sentence(wire.words.why(answer.error))))
+                else Result.failure(NotDone(answer.error.text?.trim()?.ifEmpty { null } ?: wire.words.sentence(wire.words.why(answer.error))))
         }
     }
 
     override suspend fun commit(repo: String, message: String): Result<CommitDone> =
-        wire.read<CommitAnswer>("commit", Request.GitCommit(repo, message), SLOWEST_MS).mapCatching {
+        wire.read<CommitAnswer>(wire.words.text(R.string.do_commit), Request.GitCommit(repo, message), SLOWEST_MS).mapCatching {
             when (it) {
                 is CommitAnswer.Done -> CommitDone(it.id, it.summary, it.files)
                 is CommitAnswer.Refused -> throw GitRefused(GitRefusal(it.what, it.words))
@@ -107,10 +108,10 @@ internal class RustGitLink(private val wire: Wire) : GitLink {
         }
 
     override suspend fun writeMessage(repo: String): Result<String> =
-        wire.read("have a message written", Request.GitWriteMessage(repo), SLOWEST_MS)
+        wire.read(wire.words.text(R.string.do_have_a_message_written), Request.GitWriteMessage(repo), SLOWEST_MS)
 
     override suspend fun askToMend(repo: String, refusal: GitRefusal) =
-        wire.act("ask the agent", Request.GitAskToMend(repo, refusal))
+        wire.act(wire.words.text(R.string.do_ask_the_agent), Request.GitAskToMend(repo, refusal))
 
     @Serializable
     private sealed interface CommitAnswer {

@@ -1,11 +1,13 @@
 package dev.nyx.android.attach
 
+import dev.nyx.android.R
 import dev.nyx.android.attach.Attached.State
 import dev.nyx.android.attach.Outgoing.Stage
 import dev.nyx.android.link.NotTaken.Why
 import dev.nyx.android.link.Run
 import dev.nyx.android.link.Unsent
 import dev.nyx.android.link.Upload
+import dev.nyx.android.words.phoneWords
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,9 +21,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** The pictures of a text, from the moment they are picked until the agent has them. */
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class OutgoingTest {
     private val mac = ScriptedUploads()
     private val online = MutableStateFlow(true)
@@ -29,8 +36,8 @@ class OutgoingTest {
     private val run = MutableStateFlow(Run(1))
 
     private fun with(test: suspend TestScope.(Outgoing) -> Unit) = runTest {
-        val pictures = Attachments(backgroundScope, { mac }, online, StandardTestDispatcher(testScheduler))
-        test(Outgoing(7, backgroundScope, pictures, { mac }, asked, run = run))
+        val pictures = Attachments(backgroundScope, phoneWords(), { mac }, online, StandardTestDispatcher(testScheduler))
+        test(Outgoing(7, backgroundScope, phoneWords(), pictures, { mac }, asked, run = run))
     }
 
     private fun TestScope.pass(ms: Long) {
@@ -242,7 +249,7 @@ class OutgoingTest {
         pass(5_000)
         assertTrue(mac.handed.isEmpty())
         assertEquals(Stage.Writing, out.stage)
-        assertEquals(Problem(Outgoing.RESTARTED, Why.Other), out.problem)
+        assertEquals(Problem(phoneWords().text(R.string.attach_other_agent), Why.Other), out.problem)
         assertEquals("look", out.draft.text)
         assertEquals(1, out.states.size)
         out.send(asks = false)
@@ -288,7 +295,7 @@ class OutgoingTest {
         out.runs("b")
         out.restore("from before", "a", aside = "")
         assertEquals("" to Left("from before", files = false), out.draft.text to out.left)
-        val later = Outgoing(8, backgroundScope, out.pictures, { mac }, asked)
+        val later = Outgoing(8, backgroundScope, phoneWords(), out.pictures, { mac }, asked)
         later.restore("from before", "a", aside = "")
         later.runs("a")
         assertEquals("from before" to null, later.draft.text to later.left)
@@ -306,7 +313,7 @@ class OutgoingTest {
         // The page comes back, and the app was there all the time.
         out.restore("look at this", null, aside = "", files = true)
         assertFalse(out.gone)
-        val later = Outgoing(8, backgroundScope, Attachments(backgroundScope, { mac }, online), { mac }, asked)
+        val later = Outgoing(8, backgroundScope, phoneWords(), Attachments(backgroundScope, phoneWords(), { mac }, online), { mac }, asked)
         later.restore("", null, aside = "", files = true)
         later.knowsGone()
         assertFalse(later.gone)
@@ -329,8 +336,8 @@ class OutgoingTest {
 
     @Test
     fun `a path is not pasted into a terminal of the next run`() = with {
-        val pictures = Attachments(backgroundScope, { mac }, online, StandardTestDispatcher(testScheduler))
-        val pasting = Pasting(9, backgroundScope, pictures, run) { mac }
+        val pictures = Attachments(backgroundScope, phoneWords(), { mac }, online, StandardTestDispatcher(testScheduler))
+        val pasting = Pasting(9, backgroundScope, phoneWords(), pictures, run) { mac }
         pasting.send(picture("a"))
         run.value = Run(2)
         pass(2_000)
@@ -343,8 +350,8 @@ class OutgoingTest {
 
     @Test
     fun `into a terminal goes one picture, whose path is pasted`() = with {
-        val pictures = Attachments(backgroundScope, { mac }, online, StandardTestDispatcher(testScheduler))
-        val pasting = Pasting(9, backgroundScope, pictures) { mac }
+        val pictures = Attachments(backgroundScope, phoneWords(), { mac }, online, StandardTestDispatcher(testScheduler))
+        val pasting = Pasting(9, backgroundScope, phoneWords(), pictures) { mac }
         mac.useFails += Why.Gone
         pasting.send(picture("a"))
         pass(2_000)

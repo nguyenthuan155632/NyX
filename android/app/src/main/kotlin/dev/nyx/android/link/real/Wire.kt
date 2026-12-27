@@ -1,7 +1,9 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.R
 import dev.nyx.android.link.Upload
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.words.Words
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +23,7 @@ internal class Wire(
     val scope: CoroutineScope,
     val workspace: StateFlow<Workspace?>,
     val now: () -> Long,
+    val words: Words,
     /** Shows the user a sentence. */
     val tell: (String) -> Unit,
 ) {
@@ -103,11 +106,11 @@ internal class Wire(
     /** The same for a caller that only wants to have it. [what] is what the user wanted, as in "read the diff". */
     suspend inline fun <reified T> read(what: String, request: Request, timeoutMs: Long = REQUEST_MS): Result<T> =
         when (val answer = ask(request, timeoutMs)) {
-            is Answer.Failed -> Result.failure(NotDone(couldNot(what, answer.error)))
+            is Answer.Failed -> Result.failure(NotDone(words.couldNot(what, answer.error)))
             is Answer.Ok -> try {
                 Result.success(CoreJson.read<T>(answer.value))
             } catch (e: IllegalArgumentException) {
-                Result.failure(NotDone("Couldn’t $what: this app does not understand the answer."))
+                Result.failure(NotDone(words.text(R.string.link_not_understood, what)))
             }
         }
 
@@ -115,7 +118,7 @@ internal class Wire(
     suspend fun act(what: String, request: Request, timeoutMs: Long = REQUEST_MS): Result<Unit> {
         val on = session.value
         return when (val answer = ask(request, timeoutMs, on)) {
-            is Answer.Failed -> Result.failure(NotDone(couldNot(what, answer.error), unsure = on != null && answer.error.leavesOpen))
+            is Answer.Failed -> Result.failure(NotDone(words.couldNot(what, answer.error), unsure = on != null && answer.error.leavesOpen))
             is Answer.Ok -> Result.success(Unit)
         }
     }

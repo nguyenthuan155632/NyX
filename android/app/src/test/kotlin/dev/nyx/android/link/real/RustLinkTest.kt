@@ -15,6 +15,7 @@ import dev.nyx.android.link.real.ScriptedMac.Companion.LAN_LINK
 import dev.nyx.android.link.real.ScriptedMac.Companion.LINK
 import dev.nyx.android.link.real.ScriptedMac.Companion.NAME
 import dev.nyx.android.link.real.ScriptedMac.Companion.TAILSCALE
+import dev.nyx.android.words.phoneWords
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,8 +31,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class RustLinkTest {
     private val mac = ScriptedMac()
     private val network = ScriptedNetwork()
@@ -46,7 +52,7 @@ class RustLinkTest {
 
     private fun TestScope.link(): RustLink {
         val link = RustLink(
-            mac, store, network, wakes, Phone("Pixel", "0.1.0"), DialRules(local = false), backgroundScope, now = { NOW + slept + currentTime / 1000 },
+            mac, store, network, wakes, Phone("Pixel", "0.1.0"), phoneWords(), DialRules(local = false), backgroundScope, now = { NOW + slept + currentTime / 1000 },
             inFront = inFront,
         )
         backgroundScope.launch { link.problems.collect { problems += it } }
@@ -151,7 +157,7 @@ class RustLinkTest {
         link.pairScanned(LAN_LINK)
         pass(100)
         assertEquals(LinkState.Unpaired, link.state.value)
-        assertEquals(listOf("That isn’t a pairing link from NyX.", NOT_TAILSCALE), problems)
+        assertEquals(listOf("That isn’t a pairing link from NyX.", "NyX connects through Tailscale. Use your Mac’s Tailscale name."), problems)
     }
 
     @Test
@@ -161,7 +167,7 @@ class RustLinkTest {
         assertFalse(link.pairAt("my mac", "K7MPQ2"))
         pass(100)
         assertEquals(LinkState.Unpaired, link.state.value)
-        assertEquals(listOf(NOT_TAILSCALE, "“my mac” isn’t a name or an IP address."), problems)
+        assertEquals(listOf("NyX connects through Tailscale. Use your Mac’s Tailscale name.", "“my mac” isn’t a name or an IP address."), problems)
     }
 
     @Test
@@ -331,7 +337,7 @@ class RustLinkTest {
                 forgotten = true
             }
         }
-        val link = RustLink(mac, unreadable, network, wakes, Phone("Pixel", "0.1.0"), DialRules(false), backgroundScope)
+        val link = RustLink(mac, unreadable, network, wakes, Phone("Pixel", "0.1.0"), phoneWords(), DialRules(false), backgroundScope)
         runCurrent()
         assertEquals(LinkState.Unpaired, link.state.value)
         assertTrue(!unreadable.forgotten)

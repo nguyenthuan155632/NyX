@@ -1,5 +1,6 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.R
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentCommand
 import dev.nyx.android.link.AgentInfo
@@ -74,7 +75,7 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             wire.scope.launch {
                 val structured = wire.session.value?.features.orEmpty().contains(AGENT)
                 val plain = text?.let { Request.Answer(pane, it) }
-                wire.act("send the answer", if (structured || plain == null) request else plain)
+                wire.act(wire.words.text(R.string.do_send_the_answer), if (structured || plain == null) request else plain)
                     .onFailure {
                         wire.tell(it.message.orEmpty())
                         refused(it.message.orEmpty(), (it as? NotDone)?.unsure == true)
@@ -84,9 +85,9 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
     }
 
     override suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int, sub: String?): Loaded<PictureData> =
-        wire.read<Picture>("read the picture", Request.AgentPicture(pane, item, picture, maxSide, sub), PICTURE_TIMEOUT_MS).mapCatching {
+        wire.read<Picture>(wire.words.text(R.string.do_read_the_picture), Request.AgentPicture(pane, item, picture, maxSide, sub), PICTURE_TIMEOUT_MS).mapCatching {
             PictureData(Base64.getDecoder().decode(it.data), it.mime)
-        }.fold({ Loaded.Ready(it) }, { Loaded.Failed(if (it is NotDone) it.message.orEmpty() else "Couldn’t read the picture.") })
+        }.fold({ Loaded.Ready(it) }, { Loaded.Failed(if (it is NotDone) it.message.orEmpty() else wire.words.text(R.string.link_no_picture)) })
 
     /** One of those who read a conversation. */
     private class View(private val talk: Talk) : AgentSession by talk {
@@ -198,7 +199,7 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             looking = wire.scope.launch {
                 for (step in older.filter { it.works }) {
                     val after = (older + view.items).let { all -> all.getOrNull(all.indexOfFirst { it.id == step.id } + 1) } ?: continue
-                    val page = wire.read<Page>("read on", Request.AgentOlder(pane, after.id, 1, sub)).getOrNull() ?: continue
+                    val page = wire.read<Page>(wire.words.text(R.string.do_read_on), Request.AgentOlder(pane, after.id, 1, sub)).getOrNull() ?: continue
                     val now = page.items.find { it.id == step.id } ?: continue
                     if (now == step) continue
                     older = older.map { if (it.id == now.id) now else it }
@@ -231,7 +232,7 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
 
         override fun reply(text: String, done: () -> Unit) {
             val run = wire.session.value?.run
-            act("send the reply", Request.AgentReply(pane, text), done = done) { failure ->
+            act(wire.words.text(R.string.do_send_the_reply), Request.AgentReply(pane, text), done = done) { failure ->
                 val unsure = failure.why.takeIf { failure.unsure }
                 // Another one may have failed just before, and not be taken yet.
                 _unsent.update { if (it == null) Unsent(text, unsure, run) else Unsent("${it.text}\n$text", it.unsure ?: unsure, it.run ?: run) }
@@ -266,7 +267,7 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
                 answered = ask
                 draw()
             }
-            act("send the answer", request) { failure ->
+            act(wire.words.text(R.string.do_send_the_answer), request) { failure ->
                 answered = null
                 draw()
                 again()
@@ -280,7 +281,7 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
                     details -= id
                     draw()
                 }
-                wire.read<StepDetail>("read this step", Request.AgentDetail(pane, id, sub))
+                wire.read<StepDetail>(wire.words.text(R.string.do_read_this_step), Request.AgentDetail(pane, id, sub))
                     .onSuccess { details[id] = it }
                     // It is said where it would have been.
                     .onFailure { if (id !in details) details[id] = StepDetail.Unread(it.message.orEmpty()) }
@@ -294,7 +295,7 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
                 if (allRead || _readingOlder.value || !isOpen) return@launch
                 _readingOlder.value = true
                 val page = try {
-                    wire.read<Page>("read on", Request.AgentOlder(pane, first, OLDER, sub)).getOrNull()
+                    wire.read<Page>(wire.words.text(R.string.do_read_on), Request.AgentOlder(pane, first, OLDER, sub)).getOrNull()
                 } finally {
                     _readingOlder.value = false
                 }
@@ -307,7 +308,7 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             }
         }
 
-        override fun restart() = act("start the agent again", Request.AgentRestart(pane))
+        override fun restart() = act(wire.words.text(R.string.do_start_the_agent_again), Request.AgentRestart(pane))
 
         override fun close() = leave()
     }

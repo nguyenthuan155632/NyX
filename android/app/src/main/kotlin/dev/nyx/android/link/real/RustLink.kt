@@ -1,6 +1,7 @@
 package dev.nyx.android.link.real
 
 import android.util.Log
+import dev.nyx.android.R
 import dev.nyx.android.link.Feature
 import dev.nyx.android.link.Limits
 import dev.nyx.android.link.LinkReading
@@ -12,6 +13,7 @@ import dev.nyx.android.link.Once
 import dev.nyx.android.link.Run
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.link.sameRun
+import dev.nyx.android.words.Words
 import java.security.GeneralSecurityException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +54,7 @@ internal class RustLink(
     private val network: PhoneNetwork,
     wakes: Flow<Unit>,
     private val phone: Phone,
+    private val words: Words,
     private val rules: DialRules,
     private val scope: CoroutineScope,
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
@@ -85,7 +88,7 @@ internal class RustLink(
     override val limits: StateFlow<Limits> = _limits.asStateFlow()
 
     /** The session, for what is in the panes. */
-    val wire = Wire(core, scope, workspace, now, ::tell)
+    val wire = Wire(core, scope, workspace, now, words, ::tell)
     private val once = Once(scope)
 
     private var job: Job? = null
@@ -116,7 +119,7 @@ internal class RustLink(
             } else {
                 // It stays where it is: the system may be able to read it another time.
                 move(Move.Forget)
-                tell("The pairing on this phone can’t be read. Pair it again.")
+                tell(words.text(R.string.link_pairing_unreadable))
             }
         }
         scope.launch { wakes.collect { keeper?.wake() } }
@@ -134,7 +137,7 @@ internal class RustLink(
 
     /** A code alone does not say where the Mac is. This tries where it was the last time. */
     override fun pair(code: String) {
-        val address = lastAddress ?: return tell("Type your Mac’s Tailscale name.")
+        val address = lastAddress ?: return tell(words.text(R.string.link_type_name))
         pairAt(address, code)
     }
 
@@ -149,9 +152,9 @@ internal class RustLink(
     override fun pairScanned(payload: String) {
         scope.launch {
             val link = core.parsePairingLink(payload)
-            if (link !is Answer.Ok) return@launch tell("That isn’t a pairing link from NyX.")
+            if (link !is Answer.Ok) return@launch tell(words.text(R.string.link_no_link))
             val addrs = rules.among(link.value.addrs)
-            if (addrs.isEmpty()) tell(NOT_TAILSCALE) else start(Attempt(addrs, link.value.code))
+            if (addrs.isEmpty()) tell(words.text(R.string.link_not_tailscale)) else start(Attempt(addrs, link.value.code))
         }
     }
 
@@ -159,8 +162,8 @@ internal class RustLink(
         val dial = rules.read(address)
         when (dial) {
             is Dial.At -> scope.launch { start(Attempt(listOf(dial.addr), code)) }
-            Dial.Elsewhere -> tell(NOT_TAILSCALE)
-            Dial.NoAddress -> tell("“$address” isn’t a name or an IP address.")
+            Dial.Elsewhere -> tell(words.text(R.string.link_not_tailscale))
+            Dial.NoAddress -> tell(words.text(R.string.link_no_address, address))
         }
         return dial is Dial.At
     }
@@ -220,17 +223,17 @@ internal class RustLink(
 
     override fun newTab(window: Long) {
         if (window == NyxLink.NEW_WINDOW) {
-            tell("Opening a window is not supported by this Mac yet. Open one there first.")
+            tell(words.text(R.string.link_no_window))
         } else {
-            scope.launch { once.run("tab $window") { asked("open a tab", Request.NewTab(window)) } }
+            scope.launch { once.run("tab $window") { asked(words.text(R.string.do_open_a_tab), Request.NewTab(window)) } }
         }
     }
 
-    override suspend fun answer(pane: Long, text: String): Result<Unit> = wire.act("send the answer", Request.Answer(pane, text))
+    override suspend fun answer(pane: Long, text: String): Result<Unit> = wire.act(words.text(R.string.do_send_the_answer), Request.Answer(pane, text))
 
     private suspend fun asked(what: String, request: Request) {
         val answer = keeper?.request(request) ?: Answer.Failed(CoreError(CoreError.CLOSED))
-        if (answer is Answer.Failed) tell(couldNot(what, answer.error))
+        if (answer is Answer.Failed) tell(words.couldNot(what, answer.error))
     }
 
     private fun tell(problem: String) {
@@ -266,7 +269,7 @@ internal class RustLink(
         job = scope.launch {
             val error = attempt(attempt) ?: return@launch
             move(Move.Fail(why(error, attempt.addrs)))
-            beside(error)?.let(::tell)
+            words.beside(error)?.let(::tell)
         }
     }
 
@@ -312,7 +315,7 @@ internal class RustLink(
             store.save(pairing)
         } catch (e: GeneralSecurityException) {
             Log.w("NyxLink", "The pairing was not stored", e)
-            tell("This phone couldn’t store the pairing, so it lasts until the app is closed.")
+            tell(words.text(R.string.link_not_stored))
         }
     }
 
@@ -420,7 +423,7 @@ internal class RustLink(
             core.close(session.value.handle)
             if (answer is Answer.Ok) return
         }
-        tell("Couldn’t reach ${pairing.mac}, so it still lists this phone. Remove it there.")
+        tell(words.text(R.string.link_still_listed, pairing.mac))
     }
 
     private companion object {

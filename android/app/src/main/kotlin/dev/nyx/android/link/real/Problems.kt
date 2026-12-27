@@ -1,6 +1,8 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.R
 import dev.nyx.android.link.LinkState.Reason
+import dev.nyx.android.words.Words
 
 /** Which screen says why pairing failed. */
 internal fun reason(error: CoreError): Reason = when (error.kind) {
@@ -13,26 +15,30 @@ internal fun reason(error: CoreError): Reason = when (error.kind) {
 }
 
 /** What the screen for [reason] leaves out, or null when it says all there is. */
-internal fun beside(error: CoreError): String? = when (error.kind) {
+internal fun Words.beside(error: CoreError): String? = when (error.kind) {
     CoreError.WRONG_CODE, CoreError.PAIRING_NOT_OPEN, CoreError.NOT_ANSWERING, CoreError.VERSION, CoreError.BUSY -> null
-    else -> "Pairing didn’t work: ${words(error)}."
+    else -> text(R.string.link_no_pairing, why(error))
 }
 
 /** [what] is what the user wanted, as in "open a tab". */
-internal fun couldNot(what: String, error: CoreError): String = "Couldn’t $what: ${words(error)}."
-
-internal const val NOT_TAILSCALE = "NyX connects through Tailscale. Use your Mac’s Tailscale name."
+internal fun Words.couldNot(what: String, error: CoreError): String = text(R.string.link_could_not, what, why(error))
 
 /** No answer came, which says nothing of what the Mac did with a request that was on its way. */
 internal val CoreError.leavesOpen: Boolean get() = kind == CoreError.CLOSED || kind == CoreError.TIMED_OUT || kind == CoreError.NOT_ANSWERING
 
 /** Why, as the end of a sentence without its full stop. */
-internal fun words(error: CoreError): String = when (error.kind) {
-    CoreError.NOT_ANSWERING -> "the Mac isn’t answering"
-    CoreError.VERSION -> "the app and NyX on the Mac have different versions of the remote. Update both"
-    CoreError.BUSY -> "the Mac has too many connections. Try again shortly"
-    CoreError.TIMED_OUT -> "the Mac didn’t reply in time"
-    CoreError.CLOSED -> "the connection was lost"
-    CoreError.UNPAIRED -> "the Mac doesn’t know this phone any more"
-    else -> error.text?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() } ?: "something went wrong"
+internal fun Words.why(error: CoreError): String = when (error.kind) {
+    CoreError.NOT_ANSWERING -> text(R.string.why_not_answering)
+    CoreError.VERSION -> text(R.string.why_version)
+    CoreError.BUSY -> text(R.string.why_busy)
+    CoreError.TIMED_OUT -> text(R.string.why_timed_out)
+    CoreError.CLOSED -> text(R.string.why_closed)
+    CoreError.UNPAIRED -> text(R.string.why_unpaired)
+    else -> error.text?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() } ?: text(R.string.why_unknown)
+}
+
+/** What the Mac says begins small and has no full stop. */
+internal fun Words.sentence(told: String): String {
+    val whole = told.trim().trimEnd('.').replaceFirstChar { it.uppercase() }
+    return if (whole.isEmpty()) text(R.string.link_wrong) else "$whole."
 }

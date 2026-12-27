@@ -6,6 +6,7 @@ import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.UploadLink
 import dev.nyx.android.link.pane
+import dev.nyx.android.words.Words
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -15,6 +16,7 @@ import kotlinx.coroutines.launch
 /** What is on its way to each pane of the Mac, for as long as the app runs. */
 class Outbox(
     private val scope: CoroutineScope,
+    private val words: Words,
     private val link: NyxLink,
     private val uploads: () -> UploadLink,
     private val preparer: Preparer,
@@ -40,10 +42,10 @@ class Outbox(
 
     fun agent(pane: Long): Outgoing = agents.getOrPut(pane) {
         val asked = link.workspace.map { it.pane(pane)?.state == Pane.State.Waiting }.distinctUntilChanged()
-        Outgoing(pane, scope, attachments(), uploads, asked, run = link.run).also { new -> run?.let(new::runs) }
+        Outgoing(pane, scope, words, attachments(), uploads, asked, run = link.run).also { new -> run?.let(new::runs) }
     }
 
-    fun terminal(pane: Long): Pasting = terminals.getOrPut(pane) { Pasting(pane, scope, attachments(), link.run, uploads).also { new -> run?.let(new::runs) } }
+    fun terminal(pane: Long): Pasting = terminals.getOrPut(pane) { Pasting(pane, scope, words, attachments(), link.run, uploads).also { new -> run?.let(new::runs) } }
 
     fun source(uri: Uri, after: () -> Unit = {}): Source = preparer.source(uri, after)
 
@@ -58,5 +60,5 @@ class Outbox(
         terminals.values.forEach { it.cancel() }
     }
 
-    private fun attachments() = Attachments(scope, uploads, online)
+    private fun attachments() = Attachments(scope, words, uploads, online)
 }

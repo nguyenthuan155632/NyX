@@ -21,6 +21,7 @@ import dev.nyx.android.link.Upload
 import dev.nyx.android.link.pane
 import dev.nyx.android.link.panes
 import dev.nyx.android.link.valueOrNull
+import dev.nyx.android.words.phoneWords
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
@@ -37,11 +38,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * The whole way: these links, the Rust library built for this computer, and `fake_mac` at the other end. It runs
  * when the two are built and `NYX_END_TO_END=1` is set; the README says how.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class EndToEndTest {
     private val root = File("../..").canonicalFile
     private val library = File(root, "android/core/target/debug")
@@ -80,7 +86,7 @@ class EndToEndTest {
         try {
             val link = RustLink(
                 NativeCore(), MemoryStore(), ScriptedNetwork(), emptyFlow(), Phone("Pixel", "0.1.0"),
-                DialRules(local = true), scope,
+                phoneWords(), DialRules(local = true), scope,
             )
             scope.launch { link.problems.collect { problems += it } }
             val terminals = RustTerminalLink(link.wire)

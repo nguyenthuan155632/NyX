@@ -37,6 +37,7 @@ import dev.nyx.android.terminal.FrameState
 import dev.nyx.android.terminal.TerminalFrame
 import dev.nyx.android.terminal.TerminalState
 import dev.nyx.android.terminal.place
+import dev.nyx.android.words.phoneWords
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -61,9 +62,9 @@ class AttachScreenshots(private val theme: String) {
     private val scope = CoroutineScope(Dispatchers.Main.immediate)
     private val mac = ScriptedUploads()
     private val files = PictureFiles(app)
-    private val outbox = Outbox(scope, FakeLink(scope), { mac }, Preparer(app, files, { PictureSize.Large }), files)
+    private val outbox = Outbox(scope, phoneWords(), FakeLink(scope), { mac }, Preparer(app, files, { PictureSize.Large }), files)
     private val outgoing =
-        Outgoing(11, scope, Attachments(scope, { mac }, MutableStateFlow(true), Dispatchers.Main.immediate), { mac }, MutableStateFlow(false))
+        Outgoing(11, scope, phoneWords(), Attachments(scope, phoneWords(), { mac }, MutableStateFlow(true), Dispatchers.Main.immediate), { mac }, MutableStateFlow(false))
     private val attaching = Attaching(outgoing, outbox, takes = true)
     private val ready = view(AgentStatus.Finished, SampleConversation.edits)
 
@@ -171,7 +172,7 @@ class AttachScreenshots(private val theme: String) {
             override suspend fun upload(what: dev.nyx.android.link.Upload, onSent: (Int) -> Unit) =
                 Result.failure<String>(dev.nyx.android.link.NotTaken(Why.Off, FakeUploadLink.OFF))
         }
-        val out = Outgoing(11, scope, Attachments(scope, { said }, MutableStateFlow(true), Dispatchers.Main.immediate), { said }, MutableStateFlow(false))
+        val out = Outgoing(11, scope, phoneWords(), Attachments(scope, phoneWords(), { said }, MutableStateFlow(true), Dispatchers.Main.immediate), { said }, MutableStateFlow(false))
         out.add(listOf(drawn("a")))
         out.draft.text = "What is wrong here?"
         pass(100)

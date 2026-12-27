@@ -1,11 +1,13 @@
 package dev.nyx.android.attach
 
 import androidx.compose.ui.graphics.ImageBitmap
+import dev.nyx.android.R
 import dev.nyx.android.link.MOST_PICTURES
 import dev.nyx.android.link.NotTaken
 import dev.nyx.android.link.NotTaken.Why
 import dev.nyx.android.link.Upload
 import dev.nyx.android.link.UploadLink
+import dev.nyx.android.words.Words
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +55,7 @@ data class Attached(
  */
 class Attachments(
     private val scope: CoroutineScope,
+    private val words: Words,
     private val uploads: () -> UploadLink,
     private val online: Flow<Boolean>,
     private val disk: CoroutineDispatcher = Dispatchers.IO,
@@ -130,7 +133,7 @@ class Attachments(
         var forgotten = false
         while (true) {
             // The system may empty the cache.
-            if (!made.file.exists()) return change(id, Attached.State.Failed(CACHE_EMPTIED, why = null))
+            if (!made.file.exists()) return change(id, Attached.State.Failed(words.text(R.string.attach_gone_here), why = null))
             if (!online.first()) {
                 change(id, Attached.State.Waiting)
                 online.first { it }
@@ -167,6 +170,5 @@ class Attachments(
     companion object {
         /** After an upload that was cut off. */
         const val AGAIN_MS = 1_500L
-        private const val CACHE_EMPTIED = "This is no longer on the phone. Pick it again."
     }
 }

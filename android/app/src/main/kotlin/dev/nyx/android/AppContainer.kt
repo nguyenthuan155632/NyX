@@ -35,6 +35,7 @@ import dev.nyx.android.voice.AndroidRecognisers
 import dev.nyx.android.voice.Dictation
 import dev.nyx.android.voice.Voice
 import dev.nyx.android.voice.spokenLanguage
+import dev.nyx.android.words.ResourceWords
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -63,6 +64,9 @@ class AppContainer(app: Application) {
         val outbox: Outbox,
     )
 
+    /** For what is said where no page is at hand. */
+    private val words = ResourceWords(app.resources)
+
     private val samples by lazy {
         val album = FakeAlbum()
         val agents = FakeAgentLink(scope, link, album)
@@ -75,7 +79,7 @@ class AppContainer(app: Application) {
             terminals,
             FakeLookLink(scope, link),
             uploads,
-            Outbox(scope, link, { uploads }, preparer, pictureFiles),
+            Outbox(scope, words, link, { uploads }, preparer, pictureFiles),
         )
     }
     private val sampling get() = link.sample.value != null
@@ -92,7 +96,7 @@ class AppContainer(app: Application) {
 
     private val pictureFiles = PictureFiles(app)
     private val preparer = Preparer(app, pictureFiles, size = { settings.settings.value.pictureSize }, limits = { link.limits.value })
-    private val macOutbox = Outbox(scope, mac.link, { mac.uploads }, preparer, pictureFiles)
+    private val macOutbox = Outbox(scope, words, mac.link, { mac.uploads }, preparer, pictureFiles)
 
     /** The pictures and files on their way to its panes. */
     val outbox: Outbox get() = if (sampling) samples.outbox else macOutbox

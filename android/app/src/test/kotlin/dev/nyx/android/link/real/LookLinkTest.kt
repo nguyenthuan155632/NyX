@@ -9,6 +9,7 @@ import dev.nyx.android.link.LookTarget
 import dev.nyx.android.link.LookTarget.Kind
 import dev.nyx.android.link.LookWay
 import dev.nyx.android.link.PhoneNote
+import dev.nyx.android.words.phoneWords
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -23,9 +24,14 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Pictures and notes of a real Mac, on one session after the other. */
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class LookLinkTest {
     private val mac = ScriptedMac().apply { devices += "device 1" }
     private val page = LookTarget(Kind.Pane, 7)
@@ -34,7 +40,7 @@ class LookLinkTest {
     private fun with(test: suspend TestScope.(LookLink) -> Unit) = runTest {
         val store = MemoryStore(Pairing(Credentials("device 1", "key"), "Studio", listOf(ScriptedMac.NAME)))
         val link = RustLink(
-            mac, store, ScriptedNetwork(), emptyFlow(), Phone("Pixel", "0.1.0"), DialRules(local = false),
+            mac, store, ScriptedNetwork(), emptyFlow(), Phone("Pixel", "0.1.0"), phoneWords(), DialRules(local = false),
             backgroundScope, now = { 1_800_000_000L },
         )
         test(RustLookLink(link.wire))

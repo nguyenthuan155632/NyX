@@ -1,5 +1,6 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.R
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -182,7 +183,7 @@ internal abstract class Followed(protected val wire: Wire) {
         var lost = false
         sending.zip(answers).forEach { (sent, answer) ->
             if (answer !is Answer.Failed) return@forEach sent.done()
-            val why = couldNot(sent.what, answer.error)
+            val why = wire.words.couldNot(sent.what, answer.error)
             sent.failed(Failure(why, unsure = begun && answer.error.leavesOpen))
             // Nothing typed after it arrived as it was meant to either. That is said once.
             if (!sent.input || !lost) wire.tell(why)
@@ -242,7 +243,7 @@ internal abstract class Followed(protected val wire: Wire) {
                 try {
                     opened(answer.value)
                 } catch (e: IllegalArgumentException) {
-                    refused("This app does not understand what NyX on the Mac sent.")
+                    refused(wire.words.text(R.string.link_sent_not_understood))
                 }
             }
             (answer as Answer.Failed).error.kind == CoreError.REFUSED -> {
