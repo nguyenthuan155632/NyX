@@ -62,7 +62,7 @@ fn a_phone_sends_files_to_an_agent_and_to_a_terminal() {
     assert!(String::from_utf8_lossy(&marks.stdout).contains("com.apple.quarantine: 0083;"));
     let word = sends(&session, &letter, "Thư gửi.docx").file;
     let letter_path = kept().pop().unwrap();
-    assert!(letter_path.ends_with("Th_g_i.docx"));
+    assert!(letter_path.ends_with("Thu_gui.docx"));
 
     // A shell gets the path, and does not run it.
     session.term_type(id, "wc -c ", WAIT).unwrap();
