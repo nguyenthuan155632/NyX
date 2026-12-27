@@ -24,6 +24,10 @@ internal class ScriptedMac : Core {
     var refusal: CoreError? = null
     var pairMs = 100L
     var requestMs = 0L
+
+    /** How long it takes to open a session. */
+    var connectMs = 10L
+
     /** What it calls its run. */
     var run: String? = null
     var features = listOf("term", "term_pictures", "agent", "git", "findings", "look", "upload", "upload_files", "git_discard")
@@ -74,8 +78,8 @@ internal class ScriptedMac : Core {
         timeoutMs: Long,
     ): Answer<Session> {
         connects += addr
-        delay(10)
-        if (addr !in addrs || dead) return failed(CoreError.NOT_ANSWERING)
+        delay(minOf(connectMs, timeoutMs))
+        if (addr !in addrs || dead || connectMs > timeoutMs) return failed(CoreError.NOT_ANSWERING)
         if (otherVersion) return failed(CoreError.VERSION)
         if (credentials.deviceId !in devices) return failed(CoreError.UNPAIRED)
         open[++last] = Channel(Channel.UNLIMITED)

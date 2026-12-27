@@ -278,6 +278,20 @@ class RustLinkTest {
     }
 
     @Test
+    fun `a Mac that is far away is given the time to open a session`() = runTest {
+        paired()
+        mac.connectMs = 9_000
+        val link = link()
+        pass(20_000)
+        assertEquals(LinkState.Connected("Studio"), link.state.value)
+        assertEquals("the first try is a short one", 2, mac.connects.size)
+        mac.send(Event.Closed("the Mac closed the connection"))
+        pass(1_100 + 9_000)
+        assertEquals(LinkState.Connected("Studio"), link.state.value)
+        assertEquals("what it took is known by now", 3, mac.connects.size)
+    }
+
+    @Test
     fun `pairing again replaces the pairing only once it worked`() = runTest {
         paired()
         val link = connected()

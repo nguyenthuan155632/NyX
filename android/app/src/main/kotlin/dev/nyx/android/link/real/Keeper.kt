@@ -53,8 +53,14 @@ internal class Keeper(
     /** Tries in a row that failed. */
     private var failures = 0
 
+    /** The same, and no matter who asked for one of them. */
+    private var tries = 0
+
     /** How long the Mac took lately to answer, more or less: a far one is not a silent one. */
     private var tripMs = 0L
+
+    /** How long the last connection took to open, twice: what the next one is given at least. */
+    private var openMs = CONNECT_MS
 
     private fun patience(least: Long) = (tripMs * 3).coerceIn(least, LATE_MS)
 
@@ -128,16 +134,24 @@ internal class Keeper(
         data object Down : Outcome
     }
 
-    /** Tries every address that is known. */
+    /**
+     * Tries every address that is known. Each second time they get longer to answer: opening takes several round trips, and
+     * a Mac far away would never be reached. The tries between are short, for the addresses where nothing is.
+     */
     private suspend fun connect(): Outcome {
         var outcome: Outcome = Outcome.Down
+        val long = ++tries % 2 == 0
+        val timeoutMs = if (long) LONG_CONNECT_MS else openMs
         for (addr in rules.among(pairing.addresses)) {
+            val since = clock()
             // A session that opens after all has to be closed, so this is not left early.
             val answer = withContext(NonCancellable) {
-                core.connect(addr, pairing.credentials, phone.appVersion, CONNECT_MS)
+                core.connect(addr, pairing.credentials, phone.appVersion, timeoutMs)
             }
             when (answer) {
                 is Answer.Ok -> {
+                    openMs = ((clock() - since) * 2).coerceIn(CONNECT_MS, LONG_CONNECT_MS)
+                    tries = 0
                     if (!currentCoroutineContext().isActive) end(answer.value.handle)
                     currentCoroutineContext().ensureActive()
                     return Outcome.Up(addr, answer.value)
