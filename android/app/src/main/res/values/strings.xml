@@ -640,6 +640,7 @@
     <string name="changes_stage">Stage</string>
     <string name="changes_unstage">Unstage</string>
     <!-- Discarding changes that are not staged -->
+    <string name="changes_cut">The Mac tells of no more than %1$,d changed files, so there may be others.</string>
     <string name="discard_ask">Discard…</string>
     <string name="discard_all">Discard all…</string>
     <string name="discard_file">Discard the changes to %1$s</string>
@@ -670,6 +671,11 @@
     <plurals name="discard_left">
         <item quantity="one">%1$d other file stays as it is: NyX does not discard that one.</item>
         <item quantity="other">%1$d other files stay as they are: NyX does not discard those.</item>
+    </plurals>
+    <!-- %1$d is more than NyX discards in one go, which is 1,000 -->
+    <plurals name="discard_later">
+        <item quantity="one">%1$d more file stays for now: NyX discards 1,000 at once.</item>
+        <item quantity="other">%1$d more files stay for now: NyX discards 1,000 at once.</item>
     </plurals>
     <string name="discard_kept">Kept on the Mac for 14 days.</string>
     <string name="discard_offline">The Mac is not connected, and nothing is kept to be discarded later.</string>

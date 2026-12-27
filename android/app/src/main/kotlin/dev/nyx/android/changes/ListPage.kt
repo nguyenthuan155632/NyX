@@ -29,6 +29,7 @@ import dev.nyx.android.design.Divider
 import dev.nyx.android.design.EmptyState
 import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.Tone
@@ -106,7 +107,12 @@ internal fun ListPage(
                     onDiscard = onDiscard,
                     onDiscardAll = discarding::askAll,
                     // Where height is short the files come first.
-                    below = { if (low) item(key = "repository") { chooser(Modifier.padding(top = 16.dp)) } },
+                    below = {
+                        if (groups.all.size >= MOST_FILES) item(key = "cut") {
+                            Text(stringResource(R.string.changes_cut, MOST_FILES), Modifier.padding(top = 16.dp), style = NyxType.small, color = Nyx.colors.muted)
+                        }
+                        if (low) item(key = "repository") { chooser(Modifier.padding(top = 16.dp)) }
+                    },
                 ) {
                     if (!low) item(key = "repository") { chooser(Modifier.padding(top = 4.dp)) }
                     if (undo != null) item(key = "undo") { undo(Modifier.padding(top = 8.dp)) }
@@ -134,6 +140,9 @@ internal fun ListPage(
         if (hasFiles && !low) CommitBar(model, layout, online, bottom, typing, onCommit)
     }
 }
+
+/** The Mac tells no more of them, and does not say how many there are. */
+private const val MOST_FILES = 5_000
 
 /** On a phone that lies on its side the button to commit stands beside the title. */
 @Composable

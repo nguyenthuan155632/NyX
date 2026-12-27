@@ -15,8 +15,8 @@ import kotlinx.coroutines.launch
 /** What was discarded last, until something else is done. */
 data class LastDiscard(val repo: String, val done: GitDiscarded)
 
-/** Why the Mac did not discard, or did not put back when it was to [undo]. When it is [unheard] it may have done it. */
-data class Trouble(val message: String, val undo: Boolean, val unheard: Boolean)
+/** Why the Mac did not discard in [repo], or did not put back when it was to [undo]. When it is [unheard] it may have done it. */
+data class Trouble(val repo: String, val message: String, val undo: Boolean, val unheard: Boolean)
 
 /**
  * Discarding changes: first the person is asked, and only their yes sends anything. Nothing is sent a second time by
@@ -24,10 +24,10 @@ data class Trouble(val message: String, val undo: Boolean, val unheard: Boolean)
  */
 @Stable
 class Discarding(private val link: GitLink, private val scope: CoroutineScope, private val repo: () -> String?, private val groups: () -> FileGroups) {
-    /** The paths of [repo] that are asked about, and whether they are all there are. */
+    /** The paths of [repo] that are asked about, whether all that can be was asked for, and whether that was too much. */
     private var asked by mutableStateOf<Asked?>(null)
 
-    private data class Asked(val repo: String, val paths: Set<String>, val all: Boolean)
+    private data class Asked(val repo: String, val paths: Set<String>, val all: Boolean, val tooMany: Boolean)
 
     /** The question for the person. It follows the files: what cannot be discarded any more is not in it. */
     val question: Question?
@@ -37,7 +37,13 @@ class Discarding(private val link: GitLink, private val scope: CoroutineScope, p
             val files = asked.of(unstaged)
             if (files.isEmpty()) return null
             val staged = groups().staged.mapTo(mutableSetOf()) { it.path }
-            return Question(asked.repo, files, staged, left = if (asked.all) unstaged.count { it.discard == null } else 0)
+            return Question(
+                asked.repo,
+                files,
+                staged,
+                left = if (asked.all) unstaged.count { it.discard == null } else 0,
+                later = if (asked.tooMany) unstaged.count { it.discard != null && it.path !in asked.paths } else 0,
+            )
         }
 
     private fun Asked.of(unstaged: List<ChangedFile>) = unstaged.filter { it.path in paths && it.discard != null }
@@ -67,7 +73,8 @@ class Discarding(private val link: GitLink, private val scope: CoroutineScope, p
         // Two rows can be drawn aside at once. What is asked already does not change under a finger.
         if (busy || question != null) return
         val repo = repo() ?: return
-        asked = Asked(repo, files.filter { it.discard != null }.take(MOST).mapTo(mutableSetOf()) { it.path }, all)
+        val paths = files.filter { it.discard != null }.map { it.path }
+        asked = Asked(repo, paths.take(MOST).toSet(), all, tooMany = paths.size > MOST)
     }
 
     /** The files are others now. What left them is not asked about again when it comes back: nobody would expect it. */
@@ -96,7 +103,7 @@ class Discarding(private val link: GitLink, private val scope: CoroutineScope, p
                     last = LastDiscard(repo, it)
                     told = false
                 }
-                .onFailure { trouble = Trouble(it.message.orEmpty(), undo = false, unheard = it is Unheard) }
+                .onFailure { trouble = Trouble(repo, it.message.orEmpty(), undo = false, unheard = it is Unheard) }
             work = null
         }
     }
@@ -113,7 +120,7 @@ class Discarding(private val link: GitLink, private val scope: CoroutineScope, p
                     if (last == what) last = null
                     onDone()
                 }
-                .onFailure { trouble = Trouble(it.message.orEmpty(), undo = true, unheard = it is Unheard) }
+                .onFailure { trouble = Trouble(what.repo, it.message.orEmpty(), undo = true, unheard = it is Unheard) }
             work = null
         }
     }

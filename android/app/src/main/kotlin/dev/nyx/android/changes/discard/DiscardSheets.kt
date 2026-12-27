@@ -21,11 +21,11 @@ import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.words.rememberWords
 
-/** The question before anything is discarded in the repository called [repo], and what went wrong with it. */
+/** The question before anything is discarded, and what went wrong with it. [name] is that of the repository with an id. */
 @Composable
-internal fun DiscardSheets(discarding: Discarding, repo: String?, online: Boolean) {
-    discarding.question?.let { DiscardSheet(it, repo, online, discarding::discard, discarding::leaveIt) }
-    discarding.trouble?.let { TroubleSheet(it, discarding::knowsTrouble) }
+internal fun DiscardSheets(discarding: Discarding, name: (repo: String) -> String?, online: Boolean) {
+    discarding.question?.let { DiscardSheet(it, name(it.repo), online, discarding::discard, discarding::leaveIt) }
+    discarding.trouble?.let { TroubleSheet(it, name(it.repo), discarding::knowsTrouble) }
 }
 
 /** To leave everything as it is is the large button: this is one of the few things here that take something away. */
@@ -39,7 +39,7 @@ private fun DiscardSheet(question: Question, repo: String?, online: Boolean, onD
                 Text(name, style = NyxType.path, color = Nyx.colors.muted, maxLines = 1, overflow = TextOverflow.StartEllipsis)
             }
             // Two repositories can have a file of the same path.
-            if (repo != null) Text(stringResource(R.string.discard_in, repo), style = NyxType.small, color = Nyx.colors.muted, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            if (repo != null) InRepository(repo)
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (sentence in question.outcome(words)) Text(sentence, style = NyxType.note)
@@ -56,9 +56,13 @@ private fun DiscardSheet(question: Question, repo: String?, online: Boolean, onD
     }
 }
 
+@Composable
+private fun InRepository(name: String) =
+    Text(stringResource(R.string.discard_in, name), style = NyxType.small, color = Nyx.colors.muted, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+
 /** What the Mac said, all of it: it can have the folder in it where everything is kept. */
 @Composable
-private fun TroubleSheet(trouble: Trouble, onDismiss: () -> Unit) {
+private fun TroubleSheet(trouble: Trouble, repo: String?, onDismiss: () -> Unit) {
     val copy = rememberCopy()
     val title = when {
         trouble.unheard -> R.string.discard_unheard
@@ -66,6 +70,8 @@ private fun TroubleSheet(trouble: Trouble, onDismiss: () -> Unit) {
         else -> R.string.discard_not_done
     }
     NyxSheet(onDismiss, stringResource(title)) { close ->
+        // Another one can be shown by now.
+        if (repo != null) InRepository(repo)
         SelectionContainer { Text(trouble.message, style = NyxType.note) }
         if (trouble.unheard) Text(stringResource(R.string.discard_unheard_text), style = NyxType.small, color = Nyx.colors.muted)
         NyxButton(stringResource(R.string.discard_copy), { copy(trouble.message) }, Modifier.fillMaxWidth(), ButtonLook.Outlined, glyph = Glyphs.Copy)

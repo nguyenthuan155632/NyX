@@ -1,6 +1,8 @@
 package dev.nyx.android.changes
 
 import androidx.lifecycle.SavedStateHandle
+import dev.nyx.android.changes.discard.Discarding
+import dev.nyx.android.changes.discard.outcome
 import dev.nyx.android.changes.discard.Trouble
 import dev.nyx.android.link.ChangedFile
 import dev.nyx.android.link.FileDiff
@@ -121,7 +123,7 @@ class ChangesModelTest {
 
         model.discarding.discard(question)
         settle()
-        assertEquals(Trouble("test/timeout.test.ts has no changes to discard", undo = false, unheard = false), model.discarding.trouble)
+        assertEquals(Trouble(SampleChanges.API, "test/timeout.test.ts has no changes to discard", undo = false, unheard = false), model.discarding.trouble)
         assertNull(model.discarding.last)
     }
 
@@ -187,6 +189,22 @@ class ChangesModelTest {
         model.discarding.discard(model.discarding.question!!)
         settle()
         assertEquals(listOf(SampleChanges.API to listOf(first.path)), asked)
+    }
+
+    @Test
+    fun `more than can be discarded at once are not taken for all`() = runTest(dispatcher) {
+        val files = List(Discarding.MOST + 7) { ChangedFile("f$it", ChangedFile.Kind.Modified, false, 1, 0, discard = ChangedFile.Discard.Restore) }
+        val model = ChangesModel(object : GitLink by FakeGitLink(backgroundScope, { 0 }) {
+            override fun status(repo: String) = MutableStateFlow(Loaded.Ready(GitStatus(files)))
+        }, SavedStateHandle())
+        settle()
+        model.discarding.askAll()
+        val question = model.discarding.question!!
+        assertEquals(Discarding.MOST to 7, question.files.size to question.later)
+        assertEquals("7 more files stay for now: NyX discards 1,000 at once.", question.outcome(words).last())
+        model.discarding.leaveIt()
+        model.discarding.ask(files.first())
+        assertEquals(0, model.discarding.question!!.later)
     }
 
     @Test

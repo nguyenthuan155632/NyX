@@ -173,5 +173,5 @@ fun ChangesScreen(
     val repo = model.repo
     if (committing && repo != null) CommitSheet(model, repo, online) { committing = false }
     AskIfAsked(findings, online)
-    DiscardSheets(discarding, repo?.name, connected)
+    DiscardSheets(discarding, { id -> model.repos.find { it.id == id }?.name }, connected)
 }
