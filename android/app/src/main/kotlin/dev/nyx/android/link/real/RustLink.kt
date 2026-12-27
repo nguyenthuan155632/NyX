@@ -1,5 +1,6 @@
 package dev.nyx.android.link.real
 
+import android.os.SystemClock
 import android.util.Log
 import dev.nyx.android.R
 import dev.nyx.android.link.Feature
@@ -60,6 +61,8 @@ internal class RustLink(
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
     /** Whether somebody looks at the app. */
     inFront: Flow<Boolean> = flowOf(false),
+    /** In milliseconds, from anywhere. */
+    private val clock: () -> Long = SystemClock::uptimeMillis,
 ) : NyxLink {
     private var phase: Phase = store.mac()?.let { Phase.Paired(it, seen = true) } ?: Phase.Unpaired
         set(value) {
@@ -131,7 +134,7 @@ internal class RustLink(
         while (true) {
             delay(Keeper.CHECK_MS)
             if (wire.uploading) continue
-            move(if (keeper?.answers() == false) Move.Silent else Move.Answers)
+            move(if (keeper?.answers { move(Move.Silent) } == false) Move.Silent else Move.Answers)
         }
     }
 
@@ -322,7 +325,7 @@ internal class RustLink(
     private fun keep(pairing: Pairing) {
         saved = pairing
         describe()
-        val keeper = Keeper(core, rules, phone, pairing, Listener())
+        val keeper = Keeper(core, rules, phone, pairing, Listener(), clock)
         this.keeper = keeper
         // An attempt that led here is about to end by itself.
         job = scope.launch { keeper.run() }

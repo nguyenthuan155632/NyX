@@ -53,7 +53,7 @@ class RustLinkTest {
     private fun TestScope.link(): RustLink {
         val link = RustLink(
             mac, store, network, wakes, Phone("Pixel", "0.1.0"), phoneWords(), DialRules(local = false), backgroundScope, now = { NOW + slept + currentTime / 1000 },
-            inFront = inFront,
+            inFront = inFront, clock = { currentTime },
         )
         backgroundScope.launch { link.problems.collect { problems += it } }
         runCurrent()
@@ -240,23 +240,41 @@ class RustLinkTest {
         pass(60_000)
         assertEquals(LinkState.Connected("Studio"), link.state.value)
         inFront.value = true
-        pass(14_100)
+        pass(16_100)
         assertEquals(LinkState.Connected("Studio", answering = false), link.state.value)
         assertEquals(1, mac.open.size)
         // Whatever comes is a sign of life.
         mac.send(Event.Changed(Workspace(emptyList())))
         runCurrent()
         assertEquals(LinkState.Connected("Studio"), link.state.value)
-        pass(14_000)
+        pass(25_000)
         assertEquals(LinkState.Connected("Studio", answering = false), link.state.value)
         mac.dead = false
-        pass(14_000)
+        pass(25_000)
         assertEquals(LinkState.Connected("Studio"), link.state.value)
         assertEquals(1, mac.connects.size)
         val asked = mac.requests.size
         inFront.value = false
         pass(60_000)
         assertEquals(asked, mac.requests.size)
+    }
+
+    @Test
+    fun `a Mac that is far away is not a silent one`() = runTest {
+        paired()
+        mac.requestMs = 4_500
+        inFront.value = true
+        val link = connected()
+        val said = mutableListOf<LinkState>()
+        backgroundScope.launch { link.state.collect { said += it } }
+        pass(120_000)
+        wakes.emit(Unit)
+        pass(20_000)
+        assertEquals(listOf<LinkState>(LinkState.Connected("Studio")), said)
+        assertEquals("nor is it left for that", 1, mac.connects.size)
+        mac.dead = true
+        pass(30_000)
+        assertEquals(LinkState.Connected("Studio", answering = false), link.state.value)
     }
 
     @Test

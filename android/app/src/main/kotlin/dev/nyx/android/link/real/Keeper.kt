@@ -1,10 +1,14 @@
 package dev.nyx.android.link.real
 
+import android.os.SystemClock
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
@@ -19,6 +23,8 @@ internal class Keeper(
     private val phone: Phone,
     pairing: Pairing,
     private val on: Listener,
+    /** In milliseconds, from anywhere. */
+    private val clock: () -> Long = SystemClock::uptimeMillis,
 ) {
     interface Listener {
         fun up(pairing: Pairing, session: Session)
@@ -47,6 +53,19 @@ internal class Keeper(
     /** Tries in a row that failed. */
     private var failures = 0
 
+    /** How long the Mac took lately to answer, more or less: a far one is not a silent one. */
+    private var tripMs = 0L
+
+    private fun patience(least: Long) = (tripMs * 3).coerceIn(least, LATE_MS)
+
+    private suspend fun timed(handle: Long, request: Request, timeoutMs: Long): Answer<JsonElement> {
+        val since = clock()
+        val answer = core.request(handle, request, timeoutMs)
+        // A slow one counts at once, and is forgotten over the next few.
+        if (answer is Answer.Ok) tripMs = maxOf(clock() - since, tripMs / 2)
+        return answer
+    }
+
     /** Runs until it is cancelled, whatever the Mac says. */
     suspend fun run(): Nothing {
         var unknown = 0
@@ -74,7 +93,7 @@ internal class Keeper(
     suspend fun wake() {
         val open = handle
         if (open != null) {
-            if (core.request(open, Request.Ping, PING_MS) is Answer.Ok) return
+            if (timed(open, Request.Ping, patience(PING_MS)) is Answer.Ok) return
             // Whoever waits for its events hears that it is over.
             core.close(open)
         }
@@ -82,11 +101,19 @@ internal class Keeper(
         wakes.trySend(Unit)
     }
 
-    /** Asks the Mac for a sign of life. False when there was none, and the session is still there: [SILENCE_S] ends it. */
-    suspend fun answers(): Boolean {
-        val open = handle ?: return true
-        val answer = core.request(open, Request.Ping, PING_MS)
-        return (answer as? Answer.Failed)?.error?.kind != CoreError.TIMED_OUT || handle != open
+    /**
+     * Asks the Mac for a sign of life. False when there was none, and the session is still there: [SILENCE_S] ends it. An
+     * answer can still come after it was [silent].
+     */
+    suspend fun answers(silent: () -> Unit): Boolean = coroutineScope {
+        val open = handle ?: return@coroutineScope true
+        val waits = launch {
+            delay(patience(LOOK_MS))
+            silent()
+        }
+        val answer = timed(open, Request.Ping, LATE_MS)
+        waits.cancel()
+        (answer as? Answer.Failed)?.error?.kind != CoreError.TIMED_OUT || handle != open
     }
 
     suspend fun request(request: Request): Answer<JsonElement>? = handle?.let { core.request(it, request, REQUEST_MS) }
@@ -128,7 +155,7 @@ internal class Keeper(
     private suspend fun converse(handle: Long) {
         this.handle = handle
         try {
-            core.request(handle, Request.Watch, REQUEST_MS)
+            timed(handle, Request.Watch, REQUEST_MS)
             while (true) {
                 when (val event = core.nextEvent(handle, EVENT_MS)) {
                     is Event.Closed -> return
@@ -147,7 +174,12 @@ internal class Keeper(
     }
 
     companion object {
+        /** For a Mac that is near. */
         private const val PING_MS = 4_000L
+        private const val LOOK_MS = 6_000L
+
+        /** For the farthest one. */
+        private const val LATE_MS = 15_000L
 
         /** Between two of [answers], while somebody looks. */
         const val CHECK_MS = 10_000L
