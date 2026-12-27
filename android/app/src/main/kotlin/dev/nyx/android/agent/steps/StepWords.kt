@@ -11,7 +11,7 @@ import dev.nyx.android.words.Words
 fun stepsInWords(steps: List<Step>, words: Words): String {
     steps.singleOrNull()?.let { return it.title }
     val denied = steps.count { it.denied }
-    val (waiting, done) = steps.filterNot { it.denied }.partition { it.pending }
+    val (waiting, done) = steps.filterNot { it.denied }.partition { it.isUnfinished }
     val read = filesOf(done, Kind.Read)
     val edited = filesOf(done, Kind.Edit)
     fun count(kind: Kind) = done.count { it.kind == kind }
@@ -31,10 +31,10 @@ fun stepsInWords(steps: List<Step>, words: Words): String {
 internal val Step.denied: Boolean get() = failed && title.startsWith("Denied ")
 
 /**
- * It runs, or waits for the person, which only its title says: "Run" where it is "Ran" once it is done. A file that is
- * being read is called the same before and after.
+ * It runs, or waits for the person. A Mac that does not say so has it in the title alone, "Run" where it is "Ran" once
+ * it is done, and nowhere for a file that is being read: that is called the same before and after.
  */
-internal val Step.pending: Boolean get() = title.substringBefore(' ') in Doing
+internal val Step.isUnfinished: Boolean get() = pending || title.substringBefore(' ') in Doing
 
 private val Doing = setOf("Run", "Edit", "Write", "Search", "Ask:", "Use")
 

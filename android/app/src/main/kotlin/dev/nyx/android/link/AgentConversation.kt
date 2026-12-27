@@ -80,6 +80,8 @@ sealed interface AgentItem {
         /** How a command ended, in a word or two: "1 failed". */
         val result: String? = null,
         val failed: Boolean = false,
+        /** It runs, or waits for the person. A Mac that does not say so tells it by the title alone. */
+        val pending: Boolean = false,
         /** The few lines of output that matter, shown without being asked for. May carry colour codes. */
         val excerpt: String? = null,
         /** Null until [AgentSession.detail] has asked for it. */

@@ -59,6 +59,8 @@ class EntriesTest {
         )
         assertEquals("Read 4 files, edited 2, ran 2 commands", stepsInWords(steps, words))
         assertEquals("Edited 1 file, ran 1 command", stepsInWords(listOf(edit, step("1")), words))
+        val reading = step("r", Step.Kind.Read, "Read session.ts").copy(pending = true)
+        assertEquals("Edited 1 file, 1 not done yet", stepsInWords(listOf(edit, reading), words))
         assertEquals("Searched 2 times", stepsInWords(List(2) { step("$it", Step.Kind.Search, "Searched for x") }, words))
         assertEquals("Ran 1", stepsInWords(listOf(step("1")), words))
     }
