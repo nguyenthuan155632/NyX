@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -31,9 +32,12 @@ class RustLinkTest {
     private val problems = mutableListOf<String>()
     private var store = MemoryStore()
 
+    /** Seconds in which the phone slept, and nothing in the app ran. */
+    private var slept = 0L
+
     private fun TestScope.link(): RustLink {
         val link = RustLink(
-            mac, store, network, wakes, Phone("Pixel", "0.1.0"), DialRules(local = false), backgroundScope, now = { NOW },
+            mac, store, network, wakes, Phone("Pixel", "0.1.0"), DialRules(local = false), backgroundScope, now = { NOW + slept + currentTime / 1000 },
         )
         backgroundScope.launch { link.problems.collect { problems += it } }
         runCurrent()
@@ -315,6 +319,30 @@ class RustLinkTest {
         connected()
         assertEquals(listOf(NAME, TAILSCALE), mac.connects)
         assertEquals(listOf(TAILSCALE, NAME), store.lastAddresses())
+    }
+
+    private fun RustLink.lastSeen() = (state.value as LinkState.Reconnecting).lastSeen!! - NOW
+
+    @Test
+    fun `a Mac that had nothing to say for an hour was there all the time`() = runTest {
+        paired()
+        val link = connected()
+        pass(3_600_000)
+        mac.vanish()
+        runCurrent()
+        assertTrue("${link.lastSeen()}", link.lastSeen() in 3_600 - 80L..3_600)
+    }
+
+    @Test
+    fun `what the Mac did while the phone slept is not known`() = runTest {
+        paired()
+        val link = connected()
+        pass(10_000)
+        slept = 7_200
+        pass(25_000)
+        mac.vanish()
+        runCurrent()
+        assertTrue("${link.lastSeen()}", link.lastSeen() < 60)
     }
 
     @Test

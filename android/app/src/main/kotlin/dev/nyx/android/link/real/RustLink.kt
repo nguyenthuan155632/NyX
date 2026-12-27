@@ -82,8 +82,11 @@ internal class RustLink(
     /** The pairing that counts, also while another one is being tried. */
     private var saved: Pairing? = null
 
-    /** When the Mac last sent something. */
+    /** When the Mac was last known to be there. */
     private var lastSeen: Long? = null
+
+    /** When the wait for what it says began. */
+    private var waitsSince = 0L
 
     /** Where the Mac should be, the likeliest first, and the code to pair with. */
     private class Attempt(val addrs: List<String>, val code: String)
@@ -298,7 +301,7 @@ internal class RustLink(
     private inner class Listener : Keeper.Listener {
         override fun up(pairing: Pairing, session: Session) {
             save(pairing)
-            lastSeen = now()
+            seen()
             _features.value = Feature.entries.filter { it.id in session.features }.toSet()
             move(Move.Up(pairing.mac))
             describe()
@@ -306,9 +309,22 @@ internal class RustLink(
         }
 
         override fun event(event: Event) {
-            lastSeen = now()
+            seen()
             if (event is Event.Changed) _workspace.value = event.workspace.withPlainNames()
             wire.take(event)
+        }
+
+        override fun quiet() {
+            val now = now()
+            // Longer than that, and the phone slept meanwhile: the session may have ended long ago.
+            val awake = now - waitsSince < Keeper.EVENT_MS / 1000 + Keeper.SILENCE_S
+            waitsSince = now
+            if (awake) lastSeen = maxOf(lastSeen ?: 0, now - Keeper.SILENCE_S)
+        }
+
+        private fun seen() {
+            waitsSince = now()
+            lastSeen = waitsSince
         }
 
         override fun down() {

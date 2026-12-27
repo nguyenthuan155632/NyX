@@ -23,6 +23,10 @@ internal class Keeper(
     interface Listener {
         fun up(pairing: Pairing, session: Session)
         fun event(event: Event)
+
+        /** The Mac had nothing to say for [EVENT_MS], and the session is still open. */
+        fun quiet()
+
         fun down()
 
         /** The Mac speaks another version. */
@@ -117,7 +121,7 @@ internal class Keeper(
             while (true) {
                 when (val event = core.nextEvent(handle, EVENT_MS)) {
                     is Event.Closed -> return
-                    null -> Unit
+                    null -> on.quiet()
                     else -> on.event(event)
                 }
             }
@@ -131,10 +135,13 @@ internal class Keeper(
         withContext(NonCancellable) { core.close(handle) }
     }
 
-    private companion object {
-        const val PING_MS = 4_000L
+    companion object {
+        private const val PING_MS = 4_000L
 
-        /** Only how often the wait begins anew. */
-        const val EVENT_MS = 60_000L
+        /** How often the wait begins anew. */
+        const val EVENT_MS = 30_000L
+
+        /** The library ends a session in which the Mac did not even answer a ping for this long. */
+        const val SILENCE_S = 45L
     }
 }
