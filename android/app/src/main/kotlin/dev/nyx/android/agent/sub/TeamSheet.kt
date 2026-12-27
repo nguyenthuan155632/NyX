@@ -13,11 +13,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,7 +56,10 @@ internal fun TeamSheet(
 ) = NyxSheet(onDismiss, stringResource(R.string.agent_subs_title), scrolls = false) { close ->
     val list = rememberLazyListState()
     // At its top it stays there, so that whoever begins to ask comes into view and not above it.
-    remember(team) { Snapshot.withoutReadObservation { if (list.firstVisibleItemIndex == 0) list.requestScrollToItem(0) } }
+    DisposableEffect(team) {
+        if (list.firstVisibleItemIndex == 0) list.requestScrollToItem(0)
+        onDispose {}
+    }
     LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth().testTag("agents"), list) {
         items(team, key = { it.step.id }, contentType = { "agent" }) { member ->
             Column(Modifier.animateItem()) {

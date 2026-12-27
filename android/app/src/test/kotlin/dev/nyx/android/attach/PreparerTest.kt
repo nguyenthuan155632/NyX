@@ -20,9 +20,11 @@ import dev.nyx.android.settings.PictureSize
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -211,6 +213,8 @@ class PreparerTest {
         val before = left()
         file.writeBytes(halves(40, 30).file(Bitmap.CompressFormat.JPEG))
         val uri = "content://gallery/1".toUri()
+        val threads = Executors.newFixedThreadPool(4)
+        val preparer = Preparer(context, files, { size }, { limits }, threads.asCoroutineDispatcher())
         // Often: it may be read before or after somebody waits for it.
         for (source in (1..40).flatMap { listOf(preparer.source(uri), preparer.document(uri)) }) {
             runBlocking {
@@ -222,8 +226,9 @@ class PreparerTest {
                 assertTrue(job.isCancelled)
             }
         }
-        val until = System.currentTimeMillis() + 5_000
-        while (left() != before && System.currentTimeMillis() < until) Thread.sleep(10)
+        // Nobody waited for them, so some may still be reading.
+        threads.shutdown()
+        assertTrue(threads.awaitTermination(10, TimeUnit.SECONDS))
         assertEquals(before, left())
     }
 
