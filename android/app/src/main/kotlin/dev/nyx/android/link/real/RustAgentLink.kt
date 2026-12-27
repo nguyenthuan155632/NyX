@@ -24,13 +24,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** The conversations of the agents of a real Mac. */
 internal class RustAgentLink(private val wire: Wire) : AgentLink {
-    private val talks = ConcurrentHashMap<Long, Talk>()
+    /** By the pane and, of a subagent, the step that started it. */
+    private val talks = ConcurrentHashMap<Pair<Long, String?>, Talk>()
 
     init {
         wire.add(object : Wire.Taker {
             override fun take(event: Event) {
                 when (event) {
-                    is Event.Agent -> talks[event.pane]?.show(event.view, event.reset)
+                    is Event.Agent -> talks[event.pane to null]?.show(event.view, event.reset)
+                    is Event.SubAgent -> talks[event.pane to event.item]?.show(event.view, event.reset)
                     // An agent may have begun where none was.
                     is Event.Changed -> talks.values.forEach { it.look() }
                     else -> Unit
@@ -43,8 +45,12 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
         })
     }
 
-    override fun open(pane: Long): AgentSession {
-        val talk = talks.computeIfAbsent(pane) { Talk(wire, pane) }
+    override fun open(pane: Long): AgentSession = view(pane, null)
+
+    override fun openSub(pane: Long, item: String): AgentSession = view(pane, item)
+
+    private fun view(pane: Long, sub: String?): AgentSession {
+        val talk = talks.computeIfAbsent(pane to sub) { Talk(wire, pane, sub) }
         talk.enter()
         return View(talk)
     }
@@ -73,8 +79,8 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
         }
     }
 
-    override suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int): Loaded<PictureData> =
-        wire.read<Picture>("read the picture", Request.AgentPicture(pane, item, picture, maxSide), PICTURE_TIMEOUT_MS).mapCatching {
+    override suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int, sub: String?): Loaded<PictureData> =
+        wire.read<Picture>("read the picture", Request.AgentPicture(pane, item, picture, maxSide, sub), PICTURE_TIMEOUT_MS).mapCatching {
             PictureData(Base64.getDecoder().decode(it.data), it.mime)
         }.fold({ Loaded.Ready(it) }, { Loaded.Failed(if (it is NotDone) it.message.orEmpty() else "Couldn’t read the picture.") })
 
@@ -87,7 +93,8 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
         }
     }
 
-    private class Talk(wire: Wire, private val pane: Long) : Followed(wire), AgentSession {
+    /** With [sub] it is that of a subagent, which is only read. */
+    private class Talk(wire: Wire, private val pane: Long, private val sub: String?) : Followed(wire), AgentSession {
         private val _status = MutableStateFlow<AgentStatus>(AgentStatus.Loading)
         override val status: StateFlow<AgentStatus> = _status.asStateFlow()
 
@@ -99,6 +106,12 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
 
         private val _info = MutableStateFlow<AgentInfo?>(null)
         override val info: StateFlow<AgentInfo?> = _info.asStateFlow()
+
+        private val _agentsRunning = MutableStateFlow(0)
+        override val agentsRunning: StateFlow<Int> = _agentsRunning.asStateFlow()
+
+        private val _refusal = MutableStateFlow<String?>(null)
+        override val refusal: StateFlow<String?> = _refusal.asStateFlow()
 
         private val _unsent = MutableStateFlow<String?>(null)
         override val unsent: StateFlow<String?> = _unsent.asStateFlow()
@@ -117,13 +130,14 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
         private var answered: String? = null
         private var none = false
 
-        override val opening get() = Request.AgentOpen(pane)
-        override val closing get() = Request.AgentClose(pane)
+        override val opening get() = if (sub == null) Request.AgentOpen(pane) else Request.AgentSub(pane, sub)
+        override val closing get() = if (sub == null) Request.AgentClose(pane) else Request.AgentSubClose(pane, sub)
 
         override fun opened(result: JsonElement) = put(CoreJson.read<Conversation>(result), reset = true)
 
         override fun refused(why: String) {
             none = true
+            _refusal.value = why.takeIf { it.isNotBlank() }
             put(Conversation(AgentStatus.Unavailable), reset = true)
         }
 
@@ -162,6 +176,7 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
                 new.items.filter { it.id in details && before[it.id] != it }.forEach { detail(it.id) }
             }
             none = new.status == AgentStatus.Unavailable && none
+            if (!none) _refusal.value = null
             view = new
             if (new.ask?.id != answered) answered = null
             draw()
@@ -175,6 +190,7 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             val pending = view.ask != null && view.ask?.id == answered
             _ask.value = view.ask.takeUnless { pending }
             _info.value = view.info
+            _agentsRunning.value = view.agentsRunning
             _status.value = when {
                 wire.session.value == null -> AgentStatus.ReadOnly(view.status)
                 pending && view.status == AgentStatus.Waiting -> AgentStatus.Working()
@@ -214,7 +230,7 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
 
         override fun detail(id: String) {
             wire.scope.launch {
-                wire.read<StepDetail>("read this step", Request.AgentDetail(pane, id))
+                wire.read<StepDetail>("read this step", Request.AgentDetail(pane, id, sub))
                     .onSuccess { details[id] = it }
                     // It is said where it would have been.
                     .onFailure { if (id !in details) details[id] = StepDetail.Output(it.message.orEmpty()) }
@@ -228,7 +244,7 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
                 if (allRead || _readingOlder.value || !isOpen) return@launch
                 _readingOlder.value = true
                 val page = try {
-                    wire.read<Page>("read on", Request.AgentOlder(pane, first, OLDER)).getOrNull()
+                    wire.read<Page>("read on", Request.AgentOlder(pane, first, OLDER, sub)).getOrNull()
                 } finally {
                     _readingOlder.value = false
                 }

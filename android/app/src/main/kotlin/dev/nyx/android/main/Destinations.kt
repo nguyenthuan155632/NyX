@@ -32,3 +32,10 @@ enum class Destination(@param:StringRes val label: Int, val glyph: Glyph, val ro
 /** The conversation of the agent in one pane, with the same ids. */
 @Serializable
 data class AgentRoute(val window: Long, val tab: Long, val pane: Long)
+
+/**
+ * The conversation of the subagent that the step [item] in [pane] started, and what it is called. [parent] is the step
+ * of the subagent it belongs to, when the agent itself did not start it.
+ */
+@Serializable
+data class SubAgentRoute(val pane: Long, val item: String, val name: String, val parent: String? = null)

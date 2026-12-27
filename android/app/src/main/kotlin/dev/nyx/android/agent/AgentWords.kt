@@ -15,8 +15,19 @@ enum class StatusTone { Quiet, Working, Waiting, Finished, Stopped }
 /** The line under the name of the agent. */
 data class StatusLine(val text: String, val tone: StatusTone)
 
-/** [place] is the title of the tab the agent is in. While it works, it says for how long, if [since] is known. */
-fun statusLine(status: AgentStatus, place: String?, words: Words, since: Long? = null, now: Long = 0): StatusLine = when (status) {
+/**
+ * [place] is the title of the tab the agent is in. While it works, it says for how long, if [since] is known, and how
+ * many [agents] of its own work for it.
+ */
+fun statusLine(status: AgentStatus, place: String?, words: Words, since: Long? = null, now: Long = 0, agents: Int = 0): StatusLine {
+    if (agents <= 0 || status is AgentStatus.ReadOnly) return statusLine(status, place, words, since, now)
+    // Its place gives way: there is one line.
+    val alone = statusLine(status, null, words, since, now)
+    val count = if (status is AgentStatus.Working) R.plurals.agent_subs else R.plurals.agent_subs_still
+    return alone.copy(text = words.text(R.string.agent_info_and, alone.text, words.plural(count, agents, agents)))
+}
+
+private fun statusLine(status: AgentStatus, place: String?, words: Words, since: Long?, now: Long): StatusLine = when (status) {
     AgentStatus.Loading -> StatusLine(words.text(R.string.agent_opening), StatusTone.Quiet)
     AgentStatus.Ready -> StatusLine(words.within(R.string.agent_ready, R.string.agent_ready_in, place), StatusTone.Quiet)
     is AgentStatus.Working -> {
@@ -55,10 +66,17 @@ private fun lastSeen(status: AgentStatus?, words: Words): String = when (status)
     else -> words.text(R.string.agent_not_connected)
 }
 
+/** Whose question it is: that of a subagent, or of the [agent] itself. */
+fun AgentAsk?.asker(agent: String): String = this?.agent?.name?.takeIf { it.isNotBlank() } ?: agent
+
+/** The [question] where only the agent has a name beside it: "Read the cart asks: May I read it?" */
+fun AgentAsk?.saying(question: String, words: Words): String =
+    this?.agent?.name?.takeIf { it.isNotBlank() }?.let { words.text(R.string.agent_sub_asks, it, question) } ?: question
+
 /** What an ask is about, above its question. */
 fun askTitle(agent: String, ask: AgentAsk, words: Words): String = when (ask) {
-    is AgentAsk.Choice -> words.text(R.string.agent_asks_choice, agent)
-    is AgentAsk.Permission -> wants(agent, ask, words)
+    is AgentAsk.Choice -> words.text(R.string.agent_asks_choice, ask.asker(agent))
+    is AgentAsk.Permission -> wants(ask.asker(agent), ask, words)
 }
 
 /** The same while the link is down. [time] is when it began to wait. */

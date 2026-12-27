@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.fake.SampleConversation
+import dev.nyx.android.link.fake.SampleSubAgents
 import dev.nyx.android.settings.NotificationChoices
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,6 +35,14 @@ class NoticeBuilderTest {
         Notice(1, 2, 11, place, name, says, 1_800_000_000)
 
     private fun asks(ask: AgentAsk) = Says.Asks(ask.question, ask)
+
+    @Test
+    fun `a question of a subagent says whose it is`() {
+        val ask = SampleSubAgents.ask(1)
+        assertEquals("Read the cart asks: Read the cart of a customer? pnpm db:show carts --limit 1", build(asks(ask)).text)
+        assertEquals("claude needs an answer", build(asks(ask)).title)
+        assertEquals("Read the cart wants to run a command", build(asks(ask.copy(risky = true))).title)
+    }
 
     private fun build(says: Says, choices: NotificationChoices = this.choices, phase: Phase = Phase.Plain, name: String = "claude") =
         builder.build(notice(says, name), "MacBook Pro", choices, phase)

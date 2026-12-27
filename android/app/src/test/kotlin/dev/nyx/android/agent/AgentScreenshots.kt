@@ -3,23 +3,27 @@ package dev.nyx.android.agent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.hasScrollToIndexAction
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import dev.nyx.android.agent.ask.TapGate
+import dev.nyx.android.agent.pictures.NoPictures
+import dev.nyx.android.agent.sub.SubAgentActions
+import dev.nyx.android.agent.sub.SubAgentPage
+import dev.nyx.android.agent.sub.SubAgentView
 import dev.nyx.android.agent.voice.FakeVoiceSource
+import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Step
 import dev.nyx.android.link.AgentStatus
-import dev.nyx.android.words.rememberWords
-import dev.nyx.android.agent.pictures.NoPictures
 import dev.nyx.android.link.fake.SampleAnswers
 import dev.nyx.android.link.fake.SampleConversation
+import dev.nyx.android.link.fake.SampleSubAgents
 import dev.nyx.android.main.MainFrame
 import dev.nyx.android.screens.PHONE
 import dev.nyx.android.screens.PHONE_LANDSCAPE
@@ -27,6 +31,7 @@ import dev.nyx.android.screens.TABLET
 import dev.nyx.android.screens.capture
 import dev.nyx.android.screens.settle
 import dev.nyx.android.screens.show
+import dev.nyx.android.words.rememberWords
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -177,6 +182,54 @@ class AgentScreenshots(private val theme: String) {
     @Test
     fun infoLarge() = picture("agent-info-large-font", fontScale = 2f) {
         Page(view(AgentStatus.Finished, sample.finished, info = sample.info.copy(mode = "bypass permissions")))
+    }
+
+    private val agents = SampleSubAgents.items(SINCE)
+
+    @Test
+    fun subAgents() = picture("agent-subagents") {
+        Page(view(AgentStatus.Working("Waiting for Read the cart"), agents, info = sample.info).copy(agentsRunning = 3))
+    }
+
+    @Test
+    fun subAgentsLarge() = picture("agent-subagents-large-font", fontScale = 2f) {
+        Page(view(AgentStatus.Working(), agents).copy(agentsRunning = 1))
+    }
+
+    @Test
+    fun subAgentAsks() = picture("agent-subagent-asks") {
+        Page(view(AgentStatus.Waiting, agents, SampleSubAgents.ask(SINCE)))
+    }
+
+    private fun sub(id: String, status: AgentStatus? = null, items: List<AgentItem>? = null): SubAgentView {
+        val step = agents.find { it.id == id } as Step
+        val talk = SampleSubAgents.of(id, SINCE)
+        return SubAgentView(
+            step.agent!!.name, step.copy(detail = SampleSubAgents.report), status ?: talk?.status ?: AgentStatus.Unavailable, items ?: talk?.items.orEmpty(),
+            info = SampleSubAgents.info.takeIf { talk != null }, refusal = SampleSubAgents.REFUSAL.takeIf { talk == null }, now = SINCE,
+        )
+    }
+
+    @Composable
+    private fun SubPage(view: SubAgentView) = MainFrame(null, 0, {}) { bottom ->
+        SubAgentPage(view, DrawnPictures, bottom, SubAgentActions({}, {}, {}, {}, {}, {}, {}))
+    }
+
+    @Test
+    fun subAgentWorking() = picture("agent-subagent-working") { SubPage(sub(SampleSubAgents.RUNNING)) }
+
+    @Test
+    fun subAgentDone() = picture("agent-subagent-done") { SubPage(sub(SampleSubAgents.DONE)) }
+
+    @Test
+    fun subAgentReport() = picture("agent-subagent-report", taps = listOf("Report")) { SubPage(sub(SampleSubAgents.DONE)) }
+
+    @Test
+    fun subAgentRefused() = picture("agent-subagent-refused") { SubPage(sub(SampleSubAgents.FAILED)) }
+
+    @Test
+    fun subAgentReading() = picture("agent-subagent-loading") {
+        SubPage(sub(SampleSubAgents.RUNNING, AgentStatus.Loading, emptyList()))
     }
 
     @Test

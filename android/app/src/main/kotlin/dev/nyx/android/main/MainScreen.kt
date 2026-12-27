@@ -43,9 +43,10 @@ import dev.nyx.android.AppContainer
 import dev.nyx.android.R
 import dev.nyx.android.agent.AgentScreen
 import dev.nyx.android.agent.pictures.PictureStore
+import dev.nyx.android.agent.sub.SubAgentScreen
+import dev.nyx.android.attach.Attaching
 import dev.nyx.android.changes.ChangesModel
 import dev.nyx.android.changes.ChangesScreen
-import dev.nyx.android.attach.Attaching
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.GlyphButton
@@ -59,8 +60,8 @@ import dev.nyx.android.findings.FindingsModel
 import dev.nyx.android.findings.FindingsScreen
 import dev.nyx.android.findings.PageActions
 import dev.nyx.android.findings.findingsLeft
-import dev.nyx.android.home.NotAnswering
 import dev.nyx.android.home.HomeActions
+import dev.nyx.android.home.NotAnswering
 import dev.nyx.android.home.WorkspaceScreen
 import dev.nyx.android.home.wide.DetailSlots
 import dev.nyx.android.home.wide.OpenPane
@@ -272,6 +273,23 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     onLook = lookFrom(route.window, route.tab),
                     onLookBeside = if (has(Feature.Look)) ({ beside = !beside }) else null,
                     attaching = remember(outbox, route.pane, takesPictures) { Attaching(outbox.agent(route.pane), outbox, takesPictures) },
+                    onSub = { step -> nav.from(entry) { nav.navigate(SubAgentRoute(route.pane, step.id, step.agent?.name.orEmpty())) } },
+                )
+            }
+            composable<SubAgentRoute> { entry ->
+                val route = entry.toRoute<SubAgentRoute>()
+                TellOpenPane(container.notices, route.pane)
+                SubAgentScreen(
+                    agents = container.agents,
+                    pane = route.pane,
+                    parent = route.parent,
+                    item = route.item,
+                    name = route.name,
+                    bottom = bottom,
+                    onBack = nav.backFrom(entry),
+                    onRetry = link::retry,
+                    onOpen = { step -> nav.from(entry) { nav.navigate(SubAgentRoute(route.pane, step.id, step.agent?.name.orEmpty(), route.item)) } },
+                    onAnswer = { nav.from(entry) { nav.popBackStack<AgentRoute>(inclusive = false) } },
                 )
             }
             settingsPages(nav, container, macName, bottom)

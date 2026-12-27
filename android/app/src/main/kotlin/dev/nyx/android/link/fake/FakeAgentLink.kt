@@ -35,7 +35,9 @@ class FakeAgentLink(
         )
     }.also { it.readers++ }
 
-    override suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int): Loaded<PictureData> {
+    override fun openSub(pane: Long, item: String): AgentSession = FakeSubSession(item, now())
+
+    override suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int, sub: String?): Loaded<PictureData> {
         delay(PICTURE_MS)
         album[picture]?.let { return Loaded.Ready(PictureData(it.bytes, it.mime)) }
         val ref = playing[pane]?.items?.value?.find { it.id == item }?.pictures?.find { it.id == picture }

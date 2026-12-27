@@ -5,8 +5,9 @@ import dev.nyx.android.agent.steps.targetOf
 import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Prompt
 import dev.nyx.android.link.AgentItem.Step
-import dev.nyx.android.words.phoneWords
+import dev.nyx.android.link.SubAgent
 import dev.nyx.android.link.fake.SampleAnswers
+import dev.nyx.android.words.phoneWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -34,6 +35,20 @@ class EntriesTest {
         val entries = entriesOf(listOf(refused, Prompt("t1:said", "use pnpm"), step("t2")), StepKeys())
         assertEquals(listOf("steps t1", "t1:said", "steps t2"), entries.map { it.key })
         assertEquals("use pnpm", (entries[1] as Entry.Said).prompt.said)
+    }
+
+    @Test
+    fun `a subagent stands for itself between the steps`() {
+        val agent = step("a").copy(agent = SubAgent(name = "Read the cart"))
+        val entries = entriesOf(listOf(step("1"), agent, step("2"), step("3")), StepKeys())
+        assertEquals(listOf("steps 1", "a", "steps 2"), entries.map { it.key })
+        assertEquals("Read the cart", (entries[1] as Entry.Agent).agent.name)
+    }
+
+    /** The Mac says so of a step now. Before, only its title told. */
+    @Test
+    fun `a step that is not over is counted as one, whatever its title`() {
+        assertEquals("Ran 1 command, 1 not done yet", stepsInWords(listOf(step("1"), step("2").copy(pending = true)), words))
     }
 
     @Test

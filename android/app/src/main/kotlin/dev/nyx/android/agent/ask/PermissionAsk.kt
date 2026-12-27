@@ -73,7 +73,7 @@ internal fun PermissionAsk(agent: String, ask: Permission, gate: TapGate, shape:
             }
         },
     ) {
-        AskHeader(askTitle(agent, ask, rememberWords()))
+        AskHeader(askTitle(agent, ask, rememberWords()), agent, ask)
         AskQuestion(when {
                 !confirming -> ask.question
                 ask.isCut -> stringResource(R.string.agent_approve_unseen)

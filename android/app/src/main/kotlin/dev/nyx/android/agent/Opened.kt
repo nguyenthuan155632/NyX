@@ -3,8 +3,9 @@ package dev.nyx.android.agent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import dev.nyx.android.agent.pictures.PictureViewer
 import dev.nyx.android.agent.pictures.Pictures
@@ -13,7 +14,7 @@ import dev.nyx.android.agent.steps.StepSheet
 import dev.nyx.android.link.AgentItem
 
 /** What was opened over the conversation: at most one of a step, a message and a picture, by its id or key. */
-internal class Opened(private val get: () -> String?, private val set: (String?) -> Unit) {
+internal class Opened(private val get: () -> String?, private val set: (String?) -> Unit, onAgent: (AgentItem.Step) -> Unit) {
     fun close() = set(null)
 
     fun of(kind: String): String? = get()?.takeIf { it.startsWith(kind) }?.removePrefix(kind)
@@ -23,6 +24,7 @@ internal class Opened(private val get: () -> String?, private val set: (String?)
         picture = { set(PICTURE + it.key) },
         message = { set(MESSAGE + it) },
         pointed = { id, at -> set("$POINTED$at $id") },
+        agent = onAgent,
     )
 
     companion object {
@@ -34,9 +36,10 @@ internal class Opened(private val get: () -> String?, private val set: (String?)
 }
 
 @Composable
-internal fun rememberOpened(): Opened {
+internal fun rememberOpened(onAgent: (AgentItem.Step) -> Unit): Opened {
+    val agent by rememberUpdatedState(onAgent)
     var what by rememberSaveable { mutableStateOf<String?>(null) }
-    return remember { Opened({ what }, { what = it }) }
+    return remember { Opened({ what }, { what = it }, { agent(it) }) }
 }
 
 /** The sheet of a step or a message, or the pictures. What is no longer in the conversation closes by itself. */

@@ -337,6 +337,31 @@
     </plurals>
 
     <!-- The conversation of an agent -->
+    <!-- Agents that the agent started: "Working · 3 agents" -->
+    <plurals name="agent_subs">
+        <item quantity="one">%1$d agent</item>
+        <item quantity="other">%1$d agents</item>
+    </plurals>
+    <!-- "Finished · 1 agent still working" -->
+    <plurals name="agent_subs_still">
+        <item quantity="one">%1$d agent still working</item>
+        <item quantity="other">%1$d agents still working</item>
+    </plurals>
+    <plurals name="agent_sub_steps">
+        <item quantity="one">%1$d step</item>
+        <item quantity="other">%1$d steps</item>
+    </plurals>
+    <string name="agent_sub_asks">%1$s asks: %2$s</string>
+    <string name="agent_sub_of">Subagent of %1$s</string>
+    <string name="agent_sub_working">Working</string>
+    <string name="agent_sub_done">Done</string>
+    <string name="agent_sub_failed">Failed</string>
+    <string name="agent_sub_open">Open its conversation</string>
+    <string name="agent_sub_seconds">%1$d s</string>
+    <string name="agent_sub_minutes">%1$d min %2$d s</string>
+    <string name="agent_sub_nothing">Nothing to read here</string>
+    <string name="agent_report">Report</string>
+    <string name="agent_report_reading">Reading the report…</string>
     <!-- What the agent runs with: "Opus 5.6 · high · 14 % · $0.32" -->
     <string name="agent_info_and">%1$s · %2$s</string>
     <string name="agent_info_percent">%1$d %%</string>

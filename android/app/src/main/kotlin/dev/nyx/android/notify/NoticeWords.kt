@@ -3,6 +3,7 @@ package dev.nyx.android.notify
 import androidx.annotation.StringRes
 import dev.nyx.android.R
 import dev.nyx.android.agent.askTitle
+import dev.nyx.android.agent.saying
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.settings.NotificationChoices
@@ -105,10 +106,10 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words
                     listOf(NoticeAction.Open(R.string.notice_open_to_answer)),
                     remark = words.text(if (ask.isCut) R.string.notice_cut else R.string.notice_grave),
                 )
-                !answers -> NoticeText(title, question, listOf(open), ask.command?.take(MOST_COMMAND))
+                !answers -> NoticeText(title, ask.saying(question, words), listOf(open), ask.command?.take(MOST_COMMAND))
                 else -> NoticeText(
                     title,
-                    question,
+                    ask.saying(question, words),
                     listOf(
                         NoticeAction.Answer(words.text(R.string.home_approve), Gives.Approval),
                         NoticeAction.Answer(words.text(R.string.home_deny), Gives.Denial),

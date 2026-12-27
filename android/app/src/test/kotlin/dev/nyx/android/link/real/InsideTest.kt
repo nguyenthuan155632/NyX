@@ -345,6 +345,51 @@ class InsideTest {
     }
 
     @Test
+    fun `a subagent is read beside its agent, and let go of`() = with { link ->
+        mac.replies = {
+            when (it) {
+                is Request.AgentOpen -> ok("""{"status":{"type":"working"},"ask":null,"agents_running":1,"items":[{"type":"prompt","id":"p1","text":"Go"}]}""")
+                is Request.AgentSub -> ok("""{"status":{"type":"working"},"ask":null,"items":[{"type":"prompt","id":"c1","text":"Read"}]}""")
+                is Request.AgentDetail -> ok("""{"type":"output","text":"found"}""")
+                is Request.AgentOlder -> ok("""{"items":[],"more":false}""")
+                else -> ok("null")
+            }
+        }
+        val agents = RustAgentLink(link.wire)
+        val parent = agents.open(7)
+        val sub = agents.openSub(7, "t1")
+        pass()
+        assertEquals(1, parent.agentsRunning.value)
+        assertEquals(listOf("c1"), sub.items.value.map { it.id })
+        mac.send(Event.SubAgent(7, "t1", talk(AgentItem.Prompt("c1", "Read"), step)))
+        mac.send(Event.SubAgent(7, "t9", talk(AgentItem.Message("x", "of another"))))
+        pass()
+        assertEquals(listOf("p1"), parent.items.value.map { it.id })
+        assertEquals(listOf("c1", "s1"), sub.items.value.map { it.id })
+        sub.detail("s1")
+        sub.older()
+        pass()
+        assertEquals(Request.AgentDetail(7, "s1", "t1"), asked<Request.AgentDetail>().single())
+        assertEquals("t1", asked<Request.AgentOlder>().single().sub)
+        sub.close()
+        pass()
+        assertEquals(listOf(Request.AgentSubClose(7, "t1")), asked<Request.AgentSubClose>())
+        assertEquals(emptyList<Request>(), asked<Request.AgentClose>())
+    }
+
+    @Test
+    fun `why a subagent cannot be read is in the words of the Mac`() = with { link ->
+        mac.replies = { if (it is Request.AgentSub) no("only 8 subagents can be open at once") else ok("null") }
+        val sub = RustAgentLink(link.wire).openSub(7, "t1")
+        pass()
+        assertEquals(AgentStatus.Unavailable, sub.status.value)
+        assertEquals("only 8 subagents can be open at once", sub.refusal.value)
+        mac.send(Event.Agent(7, talk()))
+        pass()
+        assertEquals(AgentStatus.Unavailable, sub.status.value)
+    }
+
+    @Test
     fun `two replies that both fail come back, neither in the place of the other`() = with { link ->
         val session = RustAgentLink(link.wire).open(7)
         pass()

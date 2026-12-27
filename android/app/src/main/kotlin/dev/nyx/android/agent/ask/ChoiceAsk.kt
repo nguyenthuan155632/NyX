@@ -37,7 +37,7 @@ internal fun ChoiceAsk(agent: String, ask: AgentAsk.Choice, gate: TapGate, shape
             ReplyInstead(enabled = !gate.answered) { gate.pass(actions.replyInstead) }
         },
     ) {
-        AskHeader(askTitle(agent, ask, rememberWords()))
+        AskHeader(askTitle(agent, ask, rememberWords()), agent, ask)
         AskQuestion(ask.question, shape)
         Options(ask.options, enabled = !gate.answered) { index -> gate.answer { actions.choose(ask.id, index) } }
     }

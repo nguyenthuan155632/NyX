@@ -1,6 +1,7 @@
 package dev.nyx.android.words
 
 import dev.nyx.android.R
+import dev.nyx.android.agent.saying
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Pane.Kind
 import dev.nyx.android.link.Pane.State
@@ -17,7 +18,7 @@ data class WaitingPane(val window: Long, val tab: Tab, val pane: Pane) {
     fun title(words: Words): String = words.text(R.string.home_pane_in_tab, pane.name, tab.title)
 
     fun question(words: Words): String = if (pane.isKept) words.text(R.string.kept_question) else
-        pane.question?.takeIf { it.isNotBlank() } ?: words.text(R.string.home_question_unknown)
+        pane.ask.saying(pane.question?.takeIf { it.isNotBlank() } ?: words.text(R.string.home_question_unknown), words)
 }
 
 /** The one that has waited longest comes first. */

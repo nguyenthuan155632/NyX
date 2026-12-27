@@ -8,11 +8,20 @@ interface AgentLink {
     /** Begins to read the conversation of the agent in [pane]. Whoever opens it closes it. */
     fun open(pane: Long): AgentSession
 
+    /**
+     * Begins to read the conversation of the subagent that the step [item] of the agent in [pane] started, or a
+     * subagent of it. Nothing can be said to it.
+     */
+    fun openSub(pane: Long, item: String): AgentSession
+
     /** To answer the agent in [pane] without reading its conversation. */
     fun answers(pane: Long): AskAnswers
 
-    /** Reads one of the pictures of [item], with at most [maxSide] pixels on its longest side. */
-    suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int): Loaded<PictureData>
+    /**
+     * Reads one of the pictures of [item], with at most [maxSide] pixels on its longest side. [sub] is the step that
+     * started the subagent whose picture it is.
+     */
+    suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int, sub: String? = null): Loaded<PictureData>
 }
 
 /**
@@ -42,6 +51,12 @@ interface AgentSession : AskAnswers {
     /** What it runs with, as far as that is known. */
     val info: StateFlow<AgentInfo?> get() = NoInfo
 
+    /** How many subagents of it work now. */
+    val agentsRunning: StateFlow<Int> get() = NoneRunning
+
+    /** Why there is nothing to read, in the words of the Mac. */
+    val refusal: StateFlow<String?> get() = NothingUnsent
+
     /** Free text, sent with Return. */
     fun reply(text: String)
 
@@ -67,4 +82,5 @@ interface AgentSession : AskAnswers {
 
 private val NotReading: StateFlow<Boolean> = MutableStateFlow(false)
 private val NoInfo: StateFlow<AgentInfo?> = MutableStateFlow(null)
+private val NoneRunning: StateFlow<Int> = MutableStateFlow(0)
 private val NothingUnsent: StateFlow<String?> = MutableStateFlow(null)

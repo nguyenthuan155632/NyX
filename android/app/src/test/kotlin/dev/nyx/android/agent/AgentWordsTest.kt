@@ -3,6 +3,7 @@ package dev.nyx.android.agent
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.AskedBy
 import dev.nyx.android.words.clockTime
 import dev.nyx.android.words.phoneWords
 import java.time.ZoneId
@@ -62,6 +63,23 @@ class AgentWordsTest {
         assertEquals("claude wants to use mcp__db__query", permission("mcp__db__query"))
         assertEquals("claude wants to do something", permission(""))
         assertEquals("codex asks you to choose", askTitle("codex", AgentAsk.Choice("1", "Which?", emptyList()), words))
+    }
+
+    @Test
+    fun `agents at work are counted`() {
+        fun with(status: AgentStatus, agents: Int) = statusLine(status, "web", words, agents = agents).text
+        assertEquals("Working · 3 agents", with(AgentStatus.Working(), 3))
+        assertEquals("Working · 1 agent", with(AgentStatus.Working(), 1))
+        assertEquals("Finished · 1 agent still working", with(AgentStatus.Finished, 1))
+        assertEquals("Working in web", with(AgentStatus.Working(), 0))
+    }
+
+    @Test
+    fun `a question of a subagent has its name`() {
+        val ask = AgentAsk.Permission("1", "May I?", "Bash", "ls", agent = AskedBy("Read the cart"))
+        assertEquals("Read the cart wants to run a command", askTitle("claude", ask, words))
+        assertEquals("Read the cart asks: May I?", ask.saying(ask.question, words))
+        assertEquals("May I?", ask.copy(agent = null).saying("May I?", words))
     }
 
     @Test

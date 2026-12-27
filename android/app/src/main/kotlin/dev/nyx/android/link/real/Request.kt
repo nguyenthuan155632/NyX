@@ -86,18 +86,27 @@ internal sealed interface Request {
     @SerialName("agent_close")
     data class AgentClose(val pane: Long) : Request
 
+    /** The conversation of the subagent that the step [item] started. */
+    @Serializable
+    @SerialName("agent_sub")
+    data class AgentSub(val pane: Long, val item: String) : Request
+
+    @Serializable
+    @SerialName("agent_sub_close")
+    data class AgentSubClose(val pane: Long, val item: String) : Request
+
     @Serializable
     @SerialName("agent_older")
-    data class AgentOlder(val pane: Long, val before: String, val count: Int) : Request
+    data class AgentOlder(val pane: Long, val before: String, val count: Int, val sub: String? = null) : Request
 
     @Serializable
     @SerialName("agent_detail")
-    data class AgentDetail(val pane: Long, val item: String) : Request
+    data class AgentDetail(val pane: Long, val item: String, val sub: String? = null) : Request
 
     /** [max] is the most pixels the longest side may have. */
     @Serializable
     @SerialName("agent_picture")
-    data class AgentPicture(val pane: Long, val item: String, val picture: String, val max: Int) : Request
+    data class AgentPicture(val pane: Long, val item: String, val picture: String, val max: Int, val sub: String? = null) : Request
 
     @Serializable
     @SerialName("agent_reply")

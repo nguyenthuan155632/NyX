@@ -17,6 +17,7 @@ import dev.nyx.android.agent.debug.AgentDebugMenu
 import dev.nyx.android.agent.pictures.PictureStore
 import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.attach.Attaching
+import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentLink
 import dev.nyx.android.link.AgentSession
 import dev.nyx.android.link.AgentStatus
@@ -48,6 +49,7 @@ fun AgentScreen(
     onLook: (() -> Unit)? = null,
     onLookBeside: (() -> Unit)? = onLook,
     attaching: Attaching? = null,
+    onSub: (AgentItem.Step) -> Unit = {},
 ) {
     val open = viewModel(key = "conversation $pane") { OpenConversation(agents, pane) }
     val session = open.session
@@ -57,6 +59,7 @@ fun AgentScreen(
     val unsent by session.unsent.collectAsStateWithLifecycle()
     val readingOlder by session.readingOlder.collectAsStateWithLifecycle()
     val info by session.info.collectAsStateWithLifecycle()
+    val agentsRunning by session.agentsRunning.collectAsStateWithLifecycle()
     val now = currentTime(workspace)
     val tab = workspace?.windows.orEmpty().flatMap { it.tabs }.find { tab -> tab.panes.any { it.id == pane } }
     val shown = tab?.panes?.find { it.id == pane }
@@ -65,7 +68,7 @@ fun AgentScreen(
     var name by rememberSaveable(pane) { mutableStateOf<String?>(null) }
     LaunchedEffect(shown?.name) { shown?.let { name = it.name } }
 
-    val actions = remember(session, onBack, onTerminal, onRetry, onLook, onLookBeside) {
+    val actions = remember(session, onBack, onTerminal, onRetry, onLook, onLookBeside, onSub) {
         AgentActions(
             back = onBack,
             openTerminal = onTerminal,
@@ -78,6 +81,7 @@ fun AgentScreen(
             retry = onRetry,
             takeUnsent = session::takeUnsent,
             older = session::older,
+            openSub = onSub,
             look = onLook,
             lookBeside = onLookBeside,
         )
@@ -97,6 +101,7 @@ fun AgentScreen(
                 now = now,
                 readingOlder = readingOlder,
                 info = info,
+                agentsRunning = agentsRunning,
                 // Without the Mac nobody knows, and the page says already that it is away.
                 closed = workspace != null && shown == null && status !is AgentStatus.ReadOnly,
             ),

@@ -89,6 +89,8 @@ sealed interface AgentItem {
         val detail: StepDetail? = null,
         /** What it saw: a file it read, a screenshot it took. */
         val pictures: List<PictureRef> = emptyList(),
+        /** The step started this one. */
+        val agent: SubAgent? = null,
     ) : AgentItem {
         @Serializable
         enum class Kind { Read, Edit, Run, Search, Other }
@@ -124,6 +126,9 @@ sealed interface AgentAsk {
     /** Unix seconds when it began to wait. */
     val since: Long?
 
+    /** Who asks, when that is a subagent. It is answered like any other. */
+    val agent: AskedBy?
+
     @Serializable
     @SerialName("permission")
     data class Permission(
@@ -137,6 +142,7 @@ sealed interface AgentAsk {
         /** What it does can't be undone. */
         val risky: Boolean = false,
         override val since: Long? = null,
+        override val agent: AskedBy? = null,
     ) : AgentAsk {
         /** The Mac sent only the beginning of the [command], as it is very long. */
         val isCut: Boolean get() = command != null && command.length > CUT_FROM && command.endsWith("…")
@@ -152,6 +158,7 @@ sealed interface AgentAsk {
         override val question: ShownText,
         val options: List<Option>,
         override val since: Long? = null,
+        override val agent: AskedBy? = null,
     ) : AgentAsk
 
     @Serializable

@@ -58,6 +58,8 @@ import dev.nyx.android.agent.pictures.Pictures
 import dev.nyx.android.agent.pictures.Shot
 import dev.nyx.android.agent.steps.LiveStep
 import dev.nyx.android.agent.steps.StepGroup
+import dev.nyx.android.agent.sub.ReportButton
+import dev.nyx.android.agent.sub.SubAgentCard
 import dev.nyx.android.design.FieldShape
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
@@ -80,6 +82,8 @@ data class ConversationEnd(
     val closed: Boolean = false,
     val onTerminal: () -> Unit = {},
     val onRestart: () -> Unit = {},
+    /** To what a subagent found. */
+    val onReport: (() -> Unit)? = null,
 )
 
 /** What a tap or a held finger in the conversation opens. */
@@ -89,6 +93,8 @@ class ConversationTaps(
     val message: (id: String) -> Unit,
     /** What the person pointed at in the prompt with this id. */
     val pointed: (id: String, at: Int) -> Unit,
+    /** The conversation of the subagent that this step started. */
+    val agent: (AgentItem.Step) -> Unit = {},
 )
 
 /**
@@ -108,6 +114,8 @@ fun ConversationList(
     onOlder: () -> Unit,
     readingOlder: Boolean,
     modifier: Modifier = Modifier,
+    /** Unix seconds, from which on the time of the subagents runs. */
+    now: Long = System.currentTimeMillis() / 1000,
 ) {
     var open by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val shown = rememberLines(items)
@@ -160,17 +168,18 @@ fun ConversationList(
                 InColumn(line.space) {
                     when (val content = line.content) {
                         is Line.Content.Part -> Part(content, answer, taps.message)
-                        is Line.Content.Whole -> Whole(content.entry, line.key in open, pictures, online, taps, onToggle)
+                        is Line.Content.Whole -> Whole(content.entry, line.key in open, pictures, online, now, taps, onToggle)
                     }
                 }
             }
             val space = if (items.isEmpty()) 0.dp else Space.s16
             working?.let {
                 // It goes on from the steps above it.
-                extra("activity", if (items.lastOrNull() is AgentItem.Step) 0.dp else space) { LiveStep(it.activity) }
+                extra("activity", goesOn(items.lastOrNull(), space)) { LiveStep(it.activity) }
             }
             end.question?.let { question -> extra("question", space) { QuestionStrip(question, end.onQuestion) } }
             end.stopped?.let { extra("stopped", space) { StoppedCard(agent, it, end.onTerminal, end.onRestart) } }
+            end.onReport?.let { extra("report", space) { ReportButton(it) } }
             if (end.closed) extra("closed", space) { ClosedCard(agent) }
         }
         AnimatedVisibility(readingOlder, Modifier.align(Alignment.TopCenter).padding(top = Space.s8), enter = fadeIn(), exit = fadeOut()) {
@@ -220,6 +229,7 @@ private fun Whole(
     open: Boolean,
     pictures: Pictures,
     online: Boolean,
+    now: Long,
     taps: ConversationTaps,
     onToggle: (String) -> Unit,
 ) = when (entry) {
@@ -230,7 +240,15 @@ private fun Whole(
             PictureRow(entry.shots, pictures, online, taps.picture, Modifier.padding(top = Space.s4, bottom = Space.s8))
         }
     }
+    is Entry.Agent -> SubAgentCard(entry.agent, now, online) { taps.agent(entry.step) }
     is Entry.Answer -> Unit
+}
+
+/** Above what it does now: nothing below a line of steps, which has room of its own. */
+private fun goesOn(last: AgentItem?, space: Dp): Dp = when {
+    last !is AgentItem.Step -> space
+    last.agent != null -> Space.s8
+    else -> 0.dp
 }
 
 private fun LazyListScope.extra(key: String, space: Dp, content: @Composable () -> Unit) =

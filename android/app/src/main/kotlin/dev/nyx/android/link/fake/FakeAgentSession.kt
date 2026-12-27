@@ -10,6 +10,7 @@ import dev.nyx.android.link.AgentSession
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.PictureRef
+import dev.nyx.android.link.SubAgent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -49,6 +50,9 @@ class FakeAgentSession(
     private val _info = MutableStateFlow<AgentInfo?>(null)
     override val info: StateFlow<AgentInfo?> = _info.asStateFlow()
 
+    private val _agentsRunning = MutableStateFlow(0)
+    override val agentsRunning: StateFlow<Int> = _agentsRunning.asStateFlow()
+
     /** What the agent does next. A new answer replaces it. */
     private var play: Job? = null
     private var nextId = 1
@@ -73,6 +77,8 @@ class FakeAgentSession(
         Loading("Reading the conversation"),
         Unavailable("No conversation to read"),
         WorkingThenAsks("Working, then asks"),
+        SubAgents("Subagents at work"),
+        SubAgentAsks("A subagent asks"),
     }
 
     init {
@@ -109,6 +115,8 @@ class FakeAgentSession(
             Scene.NothingAsked -> set(AgentStatus.Ready, emptyList())
             Scene.Loading -> set(AgentStatus.Loading, emptyList())
             Scene.Unavailable -> set(AgentStatus.Unavailable, emptyList())
+            Scene.SubAgents -> set(AgentStatus.Working("Waiting for 1 agent"), SampleSubAgents.items(now()))
+            Scene.SubAgentAsks -> set(AgentStatus.Waiting, SampleSubAgents.items(now()), SampleSubAgents.ask(now()))
             Scene.WorkingThenAsks -> {
                 set(AgentStatus.Working("Editing timeout.test.ts"), sample.working)
                 thenPlay {
@@ -216,6 +224,7 @@ class FakeAgentSession(
         _items.value = items
         _ask.value = ask
         _info.value = SampleConversation.info.takeIf { status !is AgentStatus.Loading && status != AgentStatus.Unavailable }
+        _agentsRunning.value = items.count { (it as? Step)?.agent?.state == SubAgent.State.Running }
         doing.value = status
     }
 

@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -30,8 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.agent.AgentType
-import dev.nyx.android.words.clockTime
-import dev.nyx.android.words.hours24
+import dev.nyx.android.agent.asker
 import dev.nyx.android.agent.missedAskNote
 import dev.nyx.android.agent.missedAskTitle
 import dev.nyx.android.design.ButtonSize
@@ -41,6 +41,8 @@ import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.words.clockTime
+import dev.nyx.android.words.hours24
 import dev.nyx.android.words.rememberWords
 import java.time.ZoneId
 import kotlinx.coroutines.delay
@@ -108,17 +110,15 @@ internal fun rememberTapGate(ask: String): TapGate {
 }
 
 @Composable
-internal fun AskHeader(title: String) = Row(
+internal fun AskHeader(title: String, agent: String, ask: AgentAsk) = Row(
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     GlyphIcon(Glyphs.Waiting, 20.dp, Nyx.colors.accent, onTop = Nyx.colors.onAccent)
-    Text(
-        title,
-        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        style = NyxType.label,
-        color = Nyx.colors.onTint,
-    )
+    Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+        Text(title, style = NyxType.label, color = Nyx.colors.onTint)
+        if (ask.agent != null) Text(stringResource(R.string.agent_sub_of, agent), style = NyxType.small, color = Nyx.colors.muted)
+    }
 }
 
 @Composable
@@ -167,7 +167,7 @@ private fun MissedAsk(agent: String, ask: AgentAsk, shape: DockShape) {
             )
         },
     ) {
-        AskHeader(missedAskTitle(agent, time, rememberWords()))
+        AskHeader(missedAskTitle(ask.asker(agent), time, rememberWords()), agent, ask)
         AskQuestion(ask.question, shape)
         if (ask is AgentAsk.Choice) Options(ask.options, enabled = false) {}
     }

@@ -100,7 +100,7 @@ object SampleConversation {
     )
 
     /** What the Mac would send for a step that is opened. */
-    fun detail(step: Step): StepDetail = when (step.kind) {
+    fun detail(step: Step): StepDetail = if (step.agent != null) SampleSubAgents.report else when (step.kind) {
         Step.Kind.Edit -> StepDetail.Diff(edit)
         Step.Kind.Run -> StepDetail.Output(if (step.failed) failedRun else passedRun)
         else -> StepDetail.Output("src/auth/timeout.ts\nsrc/auth/session.ts\nsrc/auth/token.ts")

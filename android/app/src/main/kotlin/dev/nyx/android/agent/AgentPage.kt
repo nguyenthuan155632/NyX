@@ -84,6 +84,8 @@ data class AgentView(
     val readingOlder: Boolean = false,
     /** What it runs with. */
     val info: AgentInfo? = null,
+    /** How many subagents of it work now. */
+    val agentsRunning: Int = 0,
     /** Its pane is no longer there. What was said can still be read. */
     val closed: Boolean = false,
 )
@@ -101,6 +103,8 @@ class AgentActions(
     val takeUnsent: () -> Unit = {},
     /** Reads what is before the first item. */
     val older: () -> Unit = {},
+    /** To the conversation of the subagent that this step started. */
+    val openSub: (AgentItem.Step) -> Unit = {},
     /** To a picture of what the agent works on. */
     val look: (() -> Unit)? = null,
     /** The same on a screen that is wide enough to show it beside the conversation. */
@@ -224,7 +228,7 @@ private fun Chat(
             status = if (view.closed) {
                 StatusLine(stringResource(R.string.agent_closed), StatusTone.Quiet)
             } else {
-                statusLine(view.status, view.place, rememberWords(), view.since, view.now)
+                statusLine(view.status, view.place, rememberWords(), view.since, view.now, view.agentsRunning)
             },
             side = AgentSide.Chat,
             onBack = actions.back.takeIf { switch },
@@ -235,7 +239,7 @@ private fun Chat(
             onLook = (if (switch) actions.look else actions.lookBeside).takeUnless { view.closed },
         )
     }
-    val opened = rememberOpened()
+    val opened = rememberOpened(actions.openSub)
     val toAnswers by rememberUpdatedState {
         stopSpeaking()
         writingTo = null
@@ -398,6 +402,7 @@ private fun Middle(
             onOlder = actions.older,
             readingOlder = view.readingOlder,
             modifier = modifier.alpha(if (online) 1f else 0.6f),
+            now = view.now,
         )
     }
     val aside = modifier.padding(bottom = covered())

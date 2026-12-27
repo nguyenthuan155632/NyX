@@ -5,6 +5,7 @@ import dev.nyx.android.agent.pictures.shotsOf
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Step
 import dev.nyx.android.link.PilotPrompt
+import dev.nyx.android.link.SubAgent
 
 // What the page makes of the items: messages, and steps folded together. Pure functions.
 
@@ -21,6 +22,11 @@ sealed interface Entry {
 
     data class Answer(val message: AgentItem.Message) : Entry {
         override val key get() = message.id
+    }
+
+    /** A subagent, by the step that started it. */
+    data class Agent(val step: Step, val agent: SubAgent) : Entry {
+        override val key get() = step.id
     }
 
     /** Everything the agent did between two messages. */
@@ -60,7 +66,12 @@ fun entriesOf(items: List<AgentItem>, keys: StepKeys): List<Entry> {
 
     for (item in items) {
         when (item) {
-            is Step -> steps += item
+            is Step -> if (item.agent == null) {
+                steps += item
+            } else {
+                endSteps()
+                entries += Entry.Agent(item, item.agent)
+            }
             is AgentItem.Prompt -> {
                 endSteps()
                 entries += Entry.Said(item)

@@ -1,6 +1,9 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.link.AgentInfo
+import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.Layout
+import dev.nyx.android.link.SubAgent
 import kotlinx.serialization.json.JsonNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,6 +53,25 @@ class CoreJsonTest {
     fun `an event that a newer Mac sends is passed over`() {
         assertEquals(Event.Unknown, CoreJson.event("""{"t":"dance"}"""))
         assertEquals(Event.Unknown, CoreJson.event("""{"t":"term","pane":7,"screen":"another shape"}"""))
+    }
+
+    @Test
+    fun `what a subagent is and does is read, and asked for with the step that started it`() {
+        val event = CoreJson.event(
+            """{"t":"agent_sub","pane":7,"item":"t1","reset":true,"view":{"status":{"type":"finished"},"ask":null,"items":[
+            {"type":"step","id":"t2","kind":"Other","title":"Agent: Read","pending":true,"agent":{"id":"a2","name":"Read","type":"Explore",
+            "model":"Haiku 5.5","state":"failed","steps":3,"started":5,"ended":9,"report":true}}],
+            "info":{"model":"Opus 5.6","effort":"high","context_pct":14,"cost":"$0.32","mode":"plan","cwd":"~/a","branch":"main"},
+            "agents_running":2}}""",
+        ) as Event.SubAgent
+        val step = event.view.items.single() as AgentItem.Step
+        assertEquals(SubAgent("a2", "Read", "Explore", "Haiku 5.5", SubAgent.State.Failed, 3, 5, 9, report = true), step.agent)
+        assertTrue(step.pending && event.reset)
+        assertEquals(AgentInfo("Opus 5.6", "high", 14, "$0.32", "plan", "~/a", "main"), event.view.info)
+        assertEquals(2, event.view.agentsRunning)
+        assertEquals("""{"t":"agent_sub","pane":7,"item":"t1"}""", CoreJson.write(Request.AgentSub(7, "t1")))
+        assertEquals("""{"t":"agent_detail","pane":7,"item":"t2","sub":"t1"}""", CoreJson.write(Request.AgentDetail(7, "t2", "t1")))
+        assertEquals("""{"t":"agent_detail","pane":7,"item":"t2"}""", CoreJson.write(Request.AgentDetail(7, "t2")))
     }
 
     @Test

@@ -42,6 +42,11 @@ internal sealed interface Event {
     @SerialName("agent")
     data class Agent(val pane: Long, val view: Conversation, val reset: Boolean = false) : Event
 
+    /** The same of the subagent that the step [item] started. */
+    @Serializable
+    @SerialName("agent_sub")
+    data class SubAgent(val pane: Long, val item: String, val view: Conversation, val reset: Boolean = false) : Event
+
     @Serializable
     @SerialName("git_repos")
     data class GitRepos(val repos: List<Repo>) : Event
@@ -84,4 +89,5 @@ internal data class Conversation(
     val items: List<AgentItem> = emptyList(),
     val ask: AgentAsk? = null,
     val info: AgentInfo? = null,
+    @SerialName("agents_running") val agentsRunning: Int = 0,
 )
