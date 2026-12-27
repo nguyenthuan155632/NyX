@@ -11,6 +11,8 @@ use nyx_agents::state::Sub;
 use nyx_agents::transcript::{Item, Step, SubMeta, SubState, Tail, of_meta_name, steps_in, subagent_transcript};
 use nyx_remote::{SubAgent, SubState as Told};
 
+use crate::instance::agent::small;
+
 /// How much of one transcript is read at once, and of all of them in one look. A
 /// line that is longer is passed over: no step is so long.
 const PIECE: usize = 4 * 1024 * 1024;
@@ -150,18 +152,26 @@ impl Subs {
             self.search();
             self.id_of(item).map(String::from)
         })?;
-        // Whether it is done may be known only from there.
-        if !self.metas.contains_key(&id) {
+        // Whether it is done may be known only from there. Of one that another subagent
+        // started nothing else says it.
+        let told = steps(items).any(|(_, step)| step.id == item) || self.heard.subs.iter().any(|sub| sub.id == id);
+        if self.metas.get(&id).is_none_or(|meta| !told && !meta.finished) {
             self.read_meta(&id);
         }
         // One that only began has none yet.
         let runs = self.state_of(items, item) == Told::Running;
-        subagent_transcript(&self.folder, &id).filter(|path| runs || path.exists())
+        self.file(&id).filter(|path| runs || path.exists())
+    }
+
+    /// Where the subagent `id` writes. A link there leads somewhere else: nothing of
+    /// that is for a phone.
+    fn file(&self, id: &str) -> Option<PathBuf> {
+        subagent_transcript(&self.folder, id).filter(|path| !path.is_symlink())
     }
 
     fn read_meta(&mut self, id: &str) {
         let path = nyx_agents::transcript::subagent_meta(&self.folder, id);
-        if let Some(meta) = path.and_then(|path| std::fs::read_to_string(path).ok()).and_then(|text| SubMeta::parse(&text)) {
+        if let Some(meta) = path.and_then(|path| small(&path)).and_then(|text| SubMeta::parse(&text)) {
             self.metas.insert(id.into(), meta);
         }
     }
@@ -212,7 +222,7 @@ impl Subs {
     fn count(&mut self, agents: &[(String, bool)]) {
         let mut left = LOOK;
         for (id, runs) in agents {
-            let Some(path) = subagent_transcript(&self.folder, id).filter(|_| *runs || self.counts.get(id).is_none_or(|count| !count.whole)) else { continue };
+            let Some(path) = self.file(id).filter(|_| *runs || self.counts.get(id).is_none_or(|count| !count.whole)) else { continue };
             let there = path.exists();
             let count = self.counts.entry(id.clone()).or_insert_with(|| Count { tail: Tail::from_start(path), steps: 0, whole: false, there });
             // One that is done without a file gets none any more.

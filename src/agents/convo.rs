@@ -117,7 +117,12 @@ impl Convo {
         let mut news = News::default();
         let mut places: Vec<usize> = Vec::new();
         loop {
-            let batch = self.tail.poll(PAGE)?;
+            let batch = match self.tail.poll(PAGE) {
+                Ok(batch) => batch,
+                // What was read before is told all the same, and the rest next time.
+                Err(_) if news.reset || !places.is_empty() => break,
+                Err(error) => return Err(error),
+            };
             if batch.restarted {
                 self.items.clear();
                 self.joined.clear();

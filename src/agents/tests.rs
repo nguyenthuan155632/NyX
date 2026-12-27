@@ -161,6 +161,9 @@ fn codex_is_answered_with_keys_once_it_shows_its_question() {
     let Ok(How::Typed(typed, when)) = pane.answers(&id, Decision::Approve, &reply) else { panic!("not typed") };
     assert_eq!((typed.keys, when), (answer::CODEX_YES, pane.at + SHOWS));
     assert_eq!(pane.agents.may_type(7, &id), Ok(()));
+    pane.agents.keep(7, true);
+    assert_eq!(pane.agents.may_type(7, &id), Err(KEPT.into()), "it was kept while the key waited");
+    pane.agents.keep(7, false);
     pane.hears("codex/post_tool_use");
     assert_eq!(pane.agents.may_type(7, &id), Err(GONE.into()), "it was answered at the Mac meanwhile");
 }

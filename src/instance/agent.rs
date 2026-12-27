@@ -136,11 +136,17 @@ fn is_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_ID && !id.contains(char::is_control)
 }
 
-/// The text of a file that says what a subagent was started for.
-fn small(path: &std::path::Path) -> Option<String> {
+/// The text of the small file at `path` that says what a subagent was started for. A
+/// link is not followed, and nothing waits for a pipe.
+pub(crate) fn small(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
     const MOST: u64 = 64 * 1024;
-    std::fs::metadata(path).ok().filter(|file| file.is_file() && file.len() <= MOST)?;
-    std::fs::read_to_string(path).ok()
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
+    file.metadata().ok().filter(std::fs::Metadata::is_file)?;
+    let mut text = String::new();
+    file.take(MOST + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= MOST).then_some(text)
 }
 
 /// The request that hands `input`, what a hook of `agent` was given, to the

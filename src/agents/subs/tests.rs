@@ -187,3 +187,43 @@ fn a_file_that_is_not_there_says_nothing() {
     // This one has not written anything yet.
     assert!(!session.file("aruns000000000001").exists() && convo.sub("toolu_01RUNS").is_some());
 }
+
+#[test]
+fn only_plain_files_in_the_folder_are_read() {
+    let session = Session::new("links");
+    let secret = session.0.join("secret.jsonl");
+    std::fs::rename(session.file("aback000000000001"), &secret).unwrap();
+    std::os::unix::fs::symlink(&secret, session.file("aback000000000001")).unwrap();
+    let mut convo = session.open(&Heard::default());
+    assert_eq!(convo.sub("toolu_01BACK"), None, "it leads out of the folder");
+    // A pipe in the place of what says who one is: nobody writes to it.
+    let meta = session.file("amore000000000001").with_extension("meta.json");
+    std::fs::remove_file(&meta).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&meta).status().unwrap().success());
+    let (done, waits) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(convo.sub("toolu_01MORE").is_some()));
+    assert_eq!(waits.recv_timeout(Duration::from_secs(5)), Ok(true));
+    // One that is far too long is passed over.
+    std::fs::remove_file(&meta).unwrap();
+    std::fs::write(&meta, format!("{{\"toolUseId\":\"{}\"}}", "x".repeat(70_000))).unwrap();
+    assert_eq!(small(&meta), None);
+}
+
+/// Another subagent started it, and no hook says anything of it.
+#[test]
+fn a_nested_one_is_done_once_its_file_says_so() {
+    let session = Session::new("nested");
+    let meta = session.file("anest000000000001").with_extension("meta.json");
+    let says = |finished: bool| {
+        let mut value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&meta).unwrap()).unwrap();
+        value["finished"] = finished.into();
+        std::fs::write(&meta, value.to_string()).unwrap();
+    };
+    says(false);
+    let mut convo = session.open(&Heard::default());
+    assert!(convo.sub("toolu_02N").is_some());
+    assert_eq!(convo.sub_state("toolu_02N"), Told::Running);
+    says(true);
+    assert!(convo.sub("toolu_02N").is_some());
+    assert_eq!(convo.sub_state("toolu_02N"), Told::Done);
+}

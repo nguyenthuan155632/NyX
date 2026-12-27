@@ -254,6 +254,10 @@ impl Agents {
 
     /// Whether the keys for question `id` can be typed now.
     pub fn may_type(&self, pane: u64, id: &str) -> Result<(), String> {
+        // They wait a moment, in which it may have been kept.
+        if self.is_kept(pane) {
+            return Err(KEPT.into());
+        }
         let known = self.panes.get(&pane).ok_or(NOBODY)?;
         if answer::may_type(&known.state, id) { Ok(()) } else { Err(GONE.into()) }
     }

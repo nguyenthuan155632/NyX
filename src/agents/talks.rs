@@ -50,6 +50,12 @@ impl Posted {
         (self.status.clone(), self.ask.clone())
     }
 
+    /// Before its conversation was read.
+    fn nothing_yet(&self) -> AgentView {
+        let (status, ask) = self.told();
+        AgentView { status, ask, ..AgentView::default() }
+    }
+
     fn info(&self, convo: Option<&Convo>) -> Option<AgentInfo> {
         if self.kept { None } else { told::info_with(self.info.clone(), convo.map(Convo::info)) }
     }
@@ -153,8 +159,9 @@ impl Talks {
 
     pub fn view(&self, pane: u64) -> Result<AgentView, AgentGone> {
         let posted = self.posted(pane).ok_or(AgentGone::Closed)?;
-        // What the thread is about to tell is told by it.
-        let view = self.with_talk(pane, &posted, Talk::view);
+        // What the thread is about to tell is told by it, but for what is not to be seen
+        // any more: that is gone from now on.
+        let view = self.with_talk(pane, &posted, |talk| if posted.is(talk.convo.as_ref()) { talk.view() } else { posted.nothing_yet() });
         self.wake.notify_all();
         Ok(view)
     }
@@ -357,8 +364,12 @@ impl Talk {
         }
     }
 
-    /// What this agent knows of its subagent that the step `item` started.
+    /// What this agent knows of its subagent that the step `item` started: nothing when
+    /// the pane has another conversation by now, or is kept.
     fn of_sub(&mut self, item: &str, posted: &Posted) -> SubNow {
+        if !posted.is(self.convo.as_ref()) {
+            return SubNow { paths: None, told: (AgentStatus::Unavailable, None), agent: posted.agent, heard: posted.heard() };
+        }
         let asks = |ask: &AgentAsk| {
             let by = match ask {
                 AgentAsk::Permission(ask) => &ask.agent,
@@ -395,6 +406,9 @@ impl Talk {
 
     fn sub_news(&mut self, now: SubNow) -> AgentChange {
         let mut change = AgentChange::default();
+        // The session goes on in another file.
+        let moved = |convo: &Convo| now.paths.as_ref().is_some_and(|(path, _)| path != convo.path());
+        self.convo.take_if(|convo| moved(convo));
         match (&now.paths, &mut self.convo) {
             (Some(_), Some(convo)) => {
                 convo.hear(&now.heard);

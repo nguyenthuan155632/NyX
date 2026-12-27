@@ -263,3 +263,34 @@ fn how_many_subagents_work_is_told_with_the_agent() {
     let end = desk.talks.view(7).unwrap();
     assert!(end.items.iter().all(|item| !matches!(item, AgentItem::Step(step) if step.agent.as_ref().is_some_and(|agent| agent.state == SubState::Running))));
 }
+
+/// Nobody looks between what is posted and what a phone asks: the thread that would take
+/// it back is slower than the phone now and then.
+#[test]
+fn what_is_kept_is_gone_before_the_thread_has_looked() {
+    let desk = Desk::new("at-once");
+    let session = Session::new("at-once");
+    let talks = Talks::default();
+    let of = |path: PathBuf, kept| Some(Posted { transcript: Some(path), kept, ..desk.posted() });
+    talks.post(7, of(session.path(), false));
+    assert!(!talks.view(7).unwrap().items.is_empty() && talks.sub(7, "toolu_01MORE").is_ok());
+    talks.post(7, of(session.path(), true));
+    assert_eq!(talks.view(7), Ok(AgentView { status: AgentStatus::Unavailable, ..AgentView::default() }));
+    assert_eq!(talks.sub(7, "toolu_01MORE"), Err(AgentGone::Closed));
+    assert!(talks.detail(7, Some("toolu_01MORE"), "toolu_02B").is_err());
+    // Another session has none of what was said in the one before it.
+    talks.post(7, of(desk.path.clone(), false));
+    assert_eq!(talks.view(7), Ok(AgentView { status: AgentStatus::Ready, ..AgentView::default() }));
+    assert_eq!(talks.sub(7, "toolu_01MORE"), Err(AgentGone::Closed));
+}
+
+#[test]
+fn a_subagent_goes_on_where_its_session_does() {
+    let (desk, _session) = with_subs("sub-moves");
+    desk.talks.sub(7, "toolu_01MORE").unwrap();
+    let other = Session::new("sub-moved");
+    add(&other.file("amore000000000001"), &uses(9));
+    desk.talks.post(7, Some(Posted { transcript: Some(other.path()), ..desk.posted() }));
+    let change = desk.next_of("toolu_01MORE");
+    assert!(change.reset && told(&change.upserts).contains(&"Run ls 9".into()), "{change:?}");
+}
