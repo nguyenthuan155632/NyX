@@ -18,17 +18,21 @@ import org.robolectric.annotation.Config
 
 /**
  * Whatever comes in whatever order, what was sent from here is in view exactly once, or back in the field. A Mac is played
- * by the dice: it takes texts, loses answers, is typed into, lets what waits be taken back, and is reached anew.
+ * by the dice: it takes texts, loses answers, is typed into, lets what waits be taken back, is reached anew, and is started
+ * again.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class AnyOrderTest {
     /** A text on its way from this phone, and what the Mac makes of it. */
-    private class Mail(val echo: String, val text: String)
+    private class Mail(val echo: String, val text: String, val run: String)
 
     private class World(seed: Int) {
         private val dice = Random(seed)
         val log = mutableListOf("seed $seed")
+        /** How often NyX was started. */
+        private var started = 1
+
         private var out = outgoing()
 
         /** All that the agent has, as the Mac knows it. */
@@ -53,7 +57,7 @@ class AnyOrderTest {
 
         private fun outgoing(): Outgoing {
             val scope = CoroutineScope(Dispatchers.Unconfined)
-            return Outgoing(7, scope, phoneWords(), Attachments(scope, phoneWords(), { ScriptedUploads() }, flowOf(true)), { ScriptedUploads() }, flowOf(false))
+            return Outgoing(7, scope, phoneWords(), Attachments(scope, phoneWords(), { ScriptedUploads() }, flowOf(true)), { ScriptedUploads() }, flowOf(false)).also { it.runs("run $started") }
         }
 
         private fun note(what: String) {
@@ -62,14 +66,14 @@ class AnyOrderTest {
 
         private fun send(text: String) {
             note("send $text")
-            under += Mail(out.echoes.add(text), text)
+            under += Mail(out.echoes.add(text), text, "run $started")
             sent += text
         }
 
         /** With pictures, which are not on the Mac yet. */
         private fun sendWithPictures(text: String) {
             note("send with pictures $text")
-            loading += Mail(out.echoes.add(text, state = Echo.State.Waiting), text)
+            loading += Mail(out.echoes.add(text, state = Echo.State.Waiting), text, "run $started")
             sent += text
         }
 
@@ -112,7 +116,7 @@ class AnyOrderTest {
         private fun answer() {
             val (mail, comes) = answers.removeFirstOrNull() ?: return
             note("${if (comes) "answer" else "no answer"} ${mail.text}")
-            if (comes) out.echoes.change(mail.echo, Echo.State.Sent) else out.giveBack(Unsent(mail.text, "Lost."), mail.echo)
+            if (comes) out.echoes.change(mail.echo, Echo.State.Sent) else out.giveBack(Unsent(mail.text, "Lost.", run = mail.run), mail.echo)
         }
 
         private fun changed(text: String) = when (dice.nextInt(5)) {
@@ -137,11 +141,25 @@ class AnyOrderTest {
             items = items + Prompt("p${++ids}", text)
         }
 
+        /** Those that came from another phone, which can say the same at the same time. */
+        private val others = mutableSetOf<String>()
+
+        private fun anotherPhoneSends(text: String) {
+            note("another phone sends $text")
+            val id = "p${++ids}"
+            others += id
+            items = items + Prompt(id, changed(text), queued = dice.nextBoolean())
+        }
+
         private fun takeBackAtTheMac() {
             val last = items.lastOrNull { it is Prompt && it.queued } as? Prompt ?: return
+            val text = TEXTS.first { it in last.text.replace("  ", " ") }
+            val fromAnother = last.id in others
+            // It can stand for the same words from here until those are there.
+            if (fromAnother && text in sent + undone) return
             note("taken back at the Mac ${last.text}")
             items = items - last
-            val text = TEXTS.first { it in last.text.replace("  ", " ") }
+            if (fromAnother) return
             sent -= text
             undone += text
         }
@@ -230,8 +248,47 @@ class AnyOrderTest {
             tell()
         }
 
+        /**
+         * NyX is started again, and another agent may be in the pane. Whatever the agent before had is no longer to be seen.
+         * What had not arrived is beside the field, and nothing of it goes to this agent by itself.
+         */
+        private fun startsAgain() {
+            note("NyX starts again")
+            val open = out.echoes.all.filter { it.state is Echo.State.Unsure }.map { it.text }
+            val unheard = (under + answers.filter { (_, comes) -> !comes }.map { it.first }).filter { out.echoes[it.echo] != null }
+            // The answer that is missing can come before the word of the new run, or after it.
+            val (before, after) = unheard.partition { dice.nextBoolean() }
+            fun gives(mail: Mail) = out.giveBack(Unsent(mail.text, "Lost.", run = mail.run), mail.echo)
+            before.forEach(::gives)
+            started++
+            out.runs("run $started")
+            after.forEach(::gives)
+            answers.filter { (_, comes) -> comes }.forEach { (mail, _) -> out.echoes.change(mail.echo, Echo.State.Sent) }
+            val aside = out.left?.text.orEmpty().lines().filter { it.isNotEmpty() }
+            for (text in TEXTS) {
+                val least = (open + unheard.map { it.text }).count { it == text }
+                assertEquals(story("$text is beside the field"), least, aside.count { it == text })
+            }
+            assertEquals(story("nothing of it is in the field of another agent"), "", out.draft.text)
+            assertTrue(story("nothing of it still says that it goes"), out.echoes.all.none { it.state is Echo.State.Unsure || it.state == Echo.State.Waiting })
+            out.takeLeft()
+            out.draft.text = ""
+            listOf(loading, under).forEach { it.clear() }
+            answers.clear()
+            listOf(sent, undone, lost, extra).forEach { it.clear() }
+            quiet.clear()
+            items = listOf(Prompt("old", "go on"), Message("m${++ids}", "Hello."))
+            // The conversation of another agent has none of them, and says so once it was read.
+            told = items
+            out.settle(told, idle = true, long = true)
+            out.echoes.all.forEach { out.takeBack(it.id) }
+            out.draft.text = ""
+        }
+
         fun step() {
-            when (dice.nextInt(20)) {
+            when (dice.nextInt(23)) {
+                20 -> if (dice.nextInt(3) == 0) startsAgain()
+                21, 22 -> anotherPhoneSends(TEXTS.random(dice))
                 0, 1, 2 -> send(TEXTS.random(dice))
                 3, 4, 5 -> arrive()
                 6, 7 -> answer()
