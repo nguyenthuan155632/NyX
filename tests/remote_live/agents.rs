@@ -9,6 +9,7 @@ use super::*;
 
 mod asks;
 mod at_once;
+mod commands;
 mod files;
 mod pictures;
 mod real;
@@ -515,6 +516,7 @@ fn a_conversation_that_is_kept_stays_on_the_mac() {
         }
         refused("a word", desk.session.agent_reply(id, "yes", WAIT));
         assert!(answer(&desk.session, id, "yes").unwrap_err().contains("kept on the Mac"));
+        refused("its commands", desk.session.agent_commands(id, WAIT).map(drop));
         refused("the terminal", desk.session.term_open(id, WAIT).map(drop));
         refused("its history", desk.session.term_history(id, 99, 9, WAIT).map(drop));
         refused("keys", desk.session.term_type(id, "x", WAIT));

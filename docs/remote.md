@@ -536,6 +536,7 @@ has it but part by part, and takes answers for it. The names are those of
 | `{"t":"agent_sub","id":12,"pane":7,"item":"t1"}` | Sends the conversation of the [subagent](#subagents) that the step `item` started, now and whenever it changes | As `agent_open` |
 | `{"t":"agent_sub_close","id":13,"pane":7,"item":"t1"}` | Sends it no more | |
 | `{"t":"agent_reply","id":6,"pane":7,"text":"Go on"}` | Gives the agent the text, with Return. With the feature `upload` there may be `files` beside it: [pictures and files that the phone sent](#pictures-and-files-from-a-phone) | |
+| `{"t":"agent_commands","id":14,"pane":7}` | Reads what can be typed after a `/` to the agent | `{"commands":[…]}`: see [Commands](#commands) |
 | `{"t":"agent_approve","id":7,"pane":7,"ask":"a1"}` | Lets it do what it asks for | |
 | `{"t":"agent_deny","id":8,"pane":7,"ask":"a1"}` | Does not let it | |
 | `{"t":"agent_choose","id":9,"pane":7,"ask":"a1","index":1}` | Takes an option, counted from 0 | |
@@ -628,6 +629,35 @@ rules](#what-changed-in-it):
   transcript, as one that did not start, and with "only 8 subagents can be open at once".
 - Nothing can be said to a subagent: `agent_reply` is for the agent of the pane.
 - Codex has none.
+
+### Commands
+
+What a person at the Mac gets from the menu of the agent when they type a `/`, a phone can
+ask for, and offer in the box for a reply:
+
+```json
+{"commands":[
+  {"name":"/team:hello","about":"Greet the team","args":"[name]","source":"project"},
+  {"name":"/compact","about":"Free up context by summarizing the conversation so far","args":"[instructions]","source":"builtin"},
+  {"name":"/usage","aliases":["/cost","/stats"],"about":"Show cost, plan limits and activity","source":"builtin","opens":"menu"}
+]}
+```
+
+- `name` is always there, and is what to send. `about`, `args` and `aliases` are left out when there is nothing to say.
+- `source` is `builtin`, `user` (the person has it for all projects), `project`, `plugin` or `skill`.
+- `opens` is `menu` when the command, with nothing after it, opens something that is answered with keys in
+  the terminal: show the terminal after sending it. It says nothing in the conversation.
+- Those of the person come first, then those that are built in, each by name. There are at most 500, and no
+  text is longer than 200 characters.
+- **It is sent with `agent_reply`**, as any text: the name, whole, and after a space what goes with it. Pictures
+  and files may go with it. `/cl` is refused when there is no such command: with Return the agent would run what its
+  menu has lit for that, such as `/clear`. A name that nothing is like is sent, and the agent says that it does not know it.
+- An agent that waits for an answer takes no command: the text is the answer.
+- Nothing of what a command tells the agent is ever sent, only what its file says of itself. It is refused for a
+  pane that is kept on the Mac, and where no agent is.
+- A Mac of before answers that it does not know the request.
+
+How NyX finds them is in [Agents in a pane](agents.md#commands).
 
 ### Pictures in it
 
@@ -1195,6 +1225,7 @@ In the crate:
 | Change when a picture is taken, and for whom | [`src/server/plan.rs`](../crates/nyx-remote/src/server/plan.rs), which has no clock, and its thread in [`src/server/gaze.rs`](../crates/nyx-remote/src/server/gaze.rs) | Nobody asks the host while nobody watches | `tests/look_plan.rs`, `tests/look_flow.rs` |
 | Change what a note has, or how many are kept | [`src/note.rs`](../crates/nyx-remote/src/note.rs) and [`src/server/notes.rs`](../crates/nyx-remote/src/server/notes.rs) | Whoever sends one waits for no phone. Only what is a picture is taken for one | `tests/notes.rs` |
 | Change what a phone can upload, or how | [`src/upload.rs`](../crates/nyx-remote/src/upload.rs), and [`src/server/uploads.rs`](../crates/nyx-remote/src/server/uploads.rs) for the rules | The host gets a picture or a file only once it is whole and is what was said. However an upload ends, its bytes go. A phone that is installed knows some refusals by their words: see its `RustUploadLink.kt` | `tests/upload_wire.rs`, `tests/upload.rs`, `tests/upload_file.rs` |
+| Change what is told of a command | [`src/agent_command.rs`](../crates/nyx-remote/src/agent_command.rs) | A name that is not what it looks like is left out, not mended | `cargo test -p nyx-remote agent_command` |
 | Add a request that takes long | `is_long` in [`src/server/errands.rs`](../crates/nyx-remote/src/server/errands.rs) | The others of the phone go on meanwhile, so their order means nothing | `what_takes_long_holds_up_nothing_else` |
 | Change when a code is good | `Book` in [`src/server/book.rs`](../crates/nyx-remote/src/server/book.rs) | One code at a time. A try counts before it is answered | `tests/codes.rs` |
 | Change how a phone is paired | [`src/server/pairing.rs`](../crates/nyx-remote/src/server/pairing.rs) and [`src/client/pairing.rs`](../crates/nyx-remote/src/client/pairing.rs), which mirror each other; the key is made in [`src/spake.rs`](../crates/nyx-remote/src/spake.rs) | The phone proves that it has the code before the Mac does. It needs a new version, and a new salt | `tests/pairing.rs` |

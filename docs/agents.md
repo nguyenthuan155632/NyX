@@ -456,6 +456,34 @@ On the app's side, an answer from a phone for `<ask id>` is: `is_current`, then
   that NyX does not know, or none is in front, it is refused: a shell would run it.
 - `agent_restart` is refused. NyX does not know how the agent was started.
 
+### Commands
+
+[`src/agents/commands.rs`](../src/agents/commands.rs) reads what can be typed after a `/`, when a phone
+[asks for it](remote.md#commands), on the thread of that phone, and keeps it for five seconds.
+
+| Which | From |
+|---|---|
+| Built in | A table for each agent in `src/commands/builtin.rs` of the crate. That of Claude Code is of 2.1.358. That of Codex is of 0.180.0, from its documentation, and none of it was tried |
+| Of the person | `commands/**/*.md` in the folder of Claude Code: that of the transcript, or else `CLAUDE_CONFIG_DIR` or `~/.claude`. `git/fix.md` is `/git:fix` |
+| Of the project | `.claude/commands/**/*.md` in the folder the agent works in, and in those above it up to the top of the repository |
+| Skills | `skills/*/SKILL.md` in the same folders, by the name of their folder. Not those with `user-invocable: false` |
+| Plugins | `commands` and `skills` of those that are installed and turned on, as `/plugin:command`. What a plugin names elsewhere in its manifest is not found |
+
+- Only `description` and `argument-hint` between the `---` at the start are read, in the first 64 KiB. Where Claude
+  Code shows the first line of a command that has no description, NyX says nothing: that is what it tells the agent.
+- **No link is followed out of these folders.** Of a skill or a command that is one, only the name is told. The folder
+  of the person may be a link itself, that of a project only within its repository.
+- At most 3,000 entries of folders are looked at, six folders deep.
+- Of several with one name the first is told: skills, then the project's, then the person's. One that has the name of a
+  command that is built in is told instead of that, as Claude Code runs it.
+- Codex 0.180.0 has no commands from files, and its skills begin with a `$`.
+- Not found: the prompts of MCP servers.
+
+**A command is run only when it is the first thing in the prompt and was not taken for a text from elsewhere.** Claude
+Code marks a long paste as such. So the name is pasted first and the rest after it when that is longer than 200 bytes or
+has several lines, and pictures and files come after the text instead of before it. A part of a name is refused, see
+[Commands](remote.md#commands).
+
 ## When something fails
 
 | What | What happens |
@@ -522,7 +550,7 @@ These were built from the documentation or from memory, not from a run:
 - What Codex writes for a picture in a prompt, or for one that a tool gave back.
 - Codex does not promise the format of its rollout files.
 
-With the real Claude Code 2.1.358 these were run from a phone: allowing, denying,
+With the real Claude Code 2.1.358 these were run from a phone: commands, short and long, allowing, denying,
 choosing an option, answering in other words, an answer at the Mac, a prompt, the
 conversation with a diff and an output, and a pane that is kept.
 
@@ -534,6 +562,7 @@ conversation with a diff and an output, and a pane that is kept.
 | What a phone is told of an agent | [`src/agents/told.rs`](../src/agents/told.rs) | Of a pane that is kept only its state | `cargo test -p nyx --bin nyx agents::` |
 | How an open conversation is followed | [`src/agents/convo.rs`](../src/agents/convo.rs), and [`src/agents/talks.rs`](../src/agents/talks.rs) for whom | The thread of the windows waits for no file. An item that a phone was not given is not told as new | `cargo test -p nyx --bin nyx agents::` |
 | What is typed for a phone, and when | [`src/app/remote/agents.rs`](../src/app/remote/agents.rs) | The check and the write are one step | `tests/remote_live/agents.rs` |
+| Which commands are offered, and how one is typed | [`src/agents/commands.rs`](../src/agents/commands.rs), and `src/commands.rs` in the crate | Nothing of what a command tells the agent leaves the Mac, and no link is followed | `cargo test commands`, and `agents::commands` of `tests/remote_live.rs` |
 | What `nyx agent` sends and prints | [`src/cli/agent.rs`](../src/cli/agent.rs) | It ends with 0, and prints nothing but a decision | `cargo test -p nyx --bin nyx agent` |
 | What a hook event means | `crates/nyx-agents/src/hook.rs` | Unknown input never fails: it is `Other`, or ignored | `cargo test -p nyx-agents hook::` |
 | What is known of the model, the context, the mode | `src/info.rs` in the crate, and `runs` in `src/transcript/claude.rs` and `src/transcript/codex.rs` | What nobody says is left out, never counted or guessed | `cargo test -p nyx-agents info`, `runs_with` |
