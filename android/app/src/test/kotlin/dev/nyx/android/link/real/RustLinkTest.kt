@@ -492,6 +492,8 @@ class RustLinkTest {
         val link = connected()
         link.newTab(1)
         runCurrent()
+        link.newTab(1)
+        runCurrent()
         assertTrue(link.answer(7, "yes").isSuccess)
         runCurrent()
         assertEquals(listOf(Request.Watch, Request.NewTab(1), Request.Answer(7, "yes")), mac.requests)

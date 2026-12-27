@@ -7,6 +7,7 @@ import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.LinkState.Reason
 import dev.nyx.android.link.MacInfo
 import dev.nyx.android.link.NyxLink
+import dev.nyx.android.link.Once
 import dev.nyx.android.link.Run
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.link.sameRun
@@ -82,6 +83,7 @@ internal class RustLink(
 
     /** The session, for what is in the panes. */
     val wire = Wire(core, scope, workspace, now, ::tell)
+    private val once = Once(scope)
 
     private var job: Job? = null
     private var keeper: Keeper? = null
@@ -217,17 +219,15 @@ internal class RustLink(
         if (window == NyxLink.NEW_WINDOW) {
             tell("Opening a window is not supported by this Mac yet. Open one there first.")
         } else {
-            ask("open a tab", Request.NewTab(window))
+            scope.launch { once.run("tab $window") { asked("open a tab", Request.NewTab(window)) } }
         }
     }
 
     override suspend fun answer(pane: Long, text: String): Result<Unit> = wire.act("send the answer", Request.Answer(pane, text))
 
-    private fun ask(what: String, request: Request) {
-        scope.launch {
-            val answer = keeper?.request(request) ?: Answer.Failed(CoreError(CoreError.CLOSED))
-            if (answer is Answer.Failed) tell(couldNot(what, answer.error))
-        }
+    private suspend fun asked(what: String, request: Request) {
+        val answer = keeper?.request(request) ?: Answer.Failed(CoreError(CoreError.CLOSED))
+        if (answer is Answer.Failed) tell(couldNot(what, answer.error))
     }
 
     private fun tell(problem: String) {
