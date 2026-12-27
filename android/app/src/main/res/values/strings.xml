@@ -512,4 +512,91 @@
         <item quantity="one">%1$d more character</item>
         <item quantity="other">%1$d more characters</item>
     </plurals>
+
+    <!-- The findings of a review -->
+    <string name="and">%1$s and %2$s</string>
+    <string name="sent_to_new">Sent to a new agent</string>
+    <string name="finding_open">Open</string>
+    <string name="finding_failed">Still happens</string>
+    <string name="finding_assigned">Assigned</string>
+    <string name="finding_acknowledged">Acknowledged</string>
+    <string name="finding_repaired">Repaired</string>
+    <string name="finding_stale">Stale</string>
+    <string name="finding_dismissed">Dismissed</string>
+    <string name="finding_has_it">%1$s has it</string>
+    <string name="severity_critical">Critical</string>
+    <string name="severity_high">High</string>
+    <string name="severity_medium">Medium</string>
+    <string name="severity_low">Low</string>
+    <string name="findings_filter_all">All %1$s</string>
+    <string name="findings_filter">%1$s %2$s</string>
+    <string name="finding_line">line %1$s</string>
+    <string name="finding_lines">lines %1$s to %2$s</string>
+    <string name="finding_place">%1$s/, %2$s</string>
+    <string name="finding_by">By %1$s</string>
+    <string name="review_by_running">By %1$s, still reviewing</string>
+    <string name="review_by_stopped">By %1$s, stopped early</string>
+    <string name="review_by_at">By %1$s, %2$s</string>
+    <string name="review_files_of">%1$s of %2$s files read</string>
+    <string name="review_stopped_files">%1$s read %2$s of %3$s files. Nothing it found so far is lost.</string>
+    <string name="review_stopped_part">%1$s read only a part. Nothing it found so far is lost.</string>
+    <string name="review_an_agent">an agent</string>
+    <string name="finding_repaired_by">%1$s repaired it %2$s.</string>
+    <string name="finding_check_passed">%1$s checked it, and it is gone.</string>
+    <string name="finding_check_failed">%1$s checked it, and it still happens.</string>
+    <string name="ago_now">just now</string>
+    <string name="ago_yesterday">yesterday</string>
+    <string name="finding_ask_repair">Ask an agent to repair</string>
+    <string name="finding_see_repair">See the repair</string>
+    <string name="finding_review_again">Review these lines again</string>
+    <string name="finding_acknowledge">Acknowledge</string>
+    <string name="finding_see_now">See lines now</string>
+    <string name="finding_see_then">See lines then</string>
+    <string name="finding_reopen">Reopen</string>
+    <string name="finding_dismiss">Dismiss</string>
+    <string name="finding_looks_again">%1$s looks at these lines again</string>
+    <string name="finding_as_reviewed">Shown as it was at the time of the review.</string>
+    <string name="finding_lines_changed">These lines changed after the review. The finding may no longer apply.</string>
+    <string name="finding_reading">Reading the lines</string>
+    <string name="finding_then">%1$s, at review time</string>
+    <string name="finding_changed_by">What %1$s changed</string>
+    <string name="finding_changed">What changed</string>
+    <string name="review_continue_short">Continue</string>
+    <string name="findings_reading">Reading the findings</string>
+    <string name="findings_offline">Mac offline. You can read, but not repair.</string>
+    <string name="findings_unreadable">Can’t read the findings</string>
+    <string name="review_stopped">The review stopped early</string>
+    <string name="review_continue">Continue the review</string>
+    <string name="review_see">See what it found</string>
+    <string name="findings_none">No findings</string>
+    <string name="findings_none_text">When an agent reviews your changes, what it finds shows up here.</string>
+    <string name="review_ask">Ask for a review</string>
+    <string name="ask_who_reviews">Who should review?</string>
+    <string name="ask_who_repairs">Who should repair it?</string>
+    <string name="ask_note_hint">Add a note, if you like</string>
+    <string name="ask_note">Note</string>
+    <string name="ask_hide_request">Hide the request</string>
+    <string name="ask_see_request">See the request</string>
+    <string name="ask_send_new">Send to a new agent</string>
+    <string name="ask_send_to">Send to %1$s</string>
+    <plurals name="review_running">
+        <item quantity="one">%1$s is reviewing</item>
+        <item quantity="other">%1$s are reviewing</item>
+    </plurals>
+    <plurals name="review_files">
+        <item quantity="one">%1$s file read</item>
+        <item quantity="other">%1$s files read</item>
+    </plurals>
+    <plurals name="ago_minutes">
+        <item quantity="one">%1$s minute ago</item>
+        <item quantity="other">%1$s minutes ago</item>
+    </plurals>
+    <plurals name="ago_hours">
+        <item quantity="one">%1$s hour ago</item>
+        <item quantity="other">%1$s hours ago</item>
+    </plurals>
+    <plurals name="ago_days">
+        <item quantity="one">%1$s day ago</item>
+        <item quantity="other">%1$s days ago</item>
+    </plurals>
 </resources>

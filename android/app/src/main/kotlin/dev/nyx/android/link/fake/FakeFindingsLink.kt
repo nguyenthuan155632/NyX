@@ -9,7 +9,6 @@ import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.Review
 import dev.nyx.android.link.valueOrNull
-import dev.nyx.android.words.plural
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,7 +90,7 @@ class FakeFindingsLink(
     override fun agents(): List<AgentTarget> = SampleFindings.agents
 
     override suspend fun repairText(findings: List<String>): Result<String> = Result.success(
-        findings.mapNotNull(::find).joinToString("\n\n", "# Repair ${findings.size} ${plural(findings.size, "finding", "findings")}\n\n") {
+        findings.mapNotNull(::find).joinToString("\n\n", "# Repair ${findings.size} ${if (findings.size == 1) "finding" else "findings"}\n\n") {
             "## ${it.title}\n\n- Severity: ${it.severity.name.lowercase()}\n- Place: ${it.path}:${it.start}-${it.end}" +
                 "\n\n> ${it.text}"
         },

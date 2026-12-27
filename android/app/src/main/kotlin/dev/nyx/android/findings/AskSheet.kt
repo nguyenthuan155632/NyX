@@ -13,7 +13,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
@@ -40,7 +42,7 @@ fun AskSheet(
     var reading by rememberSaveable { mutableStateOf(false) }
     val agent = asked.agents.getOrNull(chosen)
 
-    NyxSheet(onDismiss, if (asked.finding == null) "Who should review?" else "Who should repair it?") { close ->
+    NyxSheet(onDismiss, if (asked.finding == null) stringResource(R.string.ask_who_reviews) else stringResource(R.string.ask_who_repairs)) { close ->
         fun send() {
             if (agent != null && online) close { onSend(agent, note) }
         }
@@ -51,18 +53,18 @@ fun AskSheet(
         ReplyField(
             note,
             { note = it },
-            "Add a note, if you like",
-            ReplyLabels("Note", "Speak", "Send"),
+            stringResource(R.string.ask_note_hint),
+            ReplyLabels(stringResource(R.string.ask_note), stringResource(R.string.speak), stringResource(R.string.main_answer_send)),
             ::send,
             onSpeak = rememberSpeech { note = joined(note, it) },
             canSend = agent != null && online && note.isNotBlank(),
         )
         asked.text?.let { text ->
-            QuietButton(if (reading) "Hide the request" else "See the request", { reading = !reading })
+            QuietButton(if (reading) stringResource(R.string.ask_hide_request) else stringResource(R.string.ask_see_request), { reading = !reading })
             if (reading) Request(text, note)
         }
         NyxButton(
-            if (agent?.pane == null) "Send to a new agent" else "Send to ${agent.name}",
+            if (agent?.pane == null) stringResource(R.string.ask_send_new) else stringResource(R.string.ask_send_to, agent.name),
             ::send,
             Modifier.fillMaxWidth(),
             size = ButtonSize.Main,

@@ -1,5 +1,6 @@
 package dev.nyx.android.findings
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -9,8 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Divider
@@ -18,15 +21,15 @@ import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.link.Finding
 
-enum class FindingAction(val label: String, val isMain: Boolean = false) {
-    AskRepair("Ask an agent to repair", isMain = true),
-    SeeRepair("See the repair", isMain = true),
-    ReviewAgain("Review these lines again", isMain = true),
-    Acknowledge("Acknowledge"),
-    SeeNow("See lines now"),
-    SeeThen("See lines then"),
-    Reopen("Reopen"),
-    Dismiss("Dismiss"),
+enum class FindingAction(@param:StringRes val label: Int, val isMain: Boolean = false) {
+    AskRepair(R.string.finding_ask_repair, isMain = true),
+    SeeRepair(R.string.finding_see_repair, isMain = true),
+    ReviewAgain(R.string.finding_review_again, isMain = true),
+    Acknowledge(R.string.finding_acknowledge),
+    SeeNow(R.string.finding_see_now),
+    SeeThen(R.string.finding_see_then),
+    Reopen(R.string.finding_reopen),
+    Dismiss(R.string.finding_dismiss),
 }
 
 /** What can be done about a finding. [now] is whether the lines of now are shown for a stale one. */
@@ -68,7 +71,7 @@ private fun ActionPill(
     modifier: Modifier = Modifier,
     padding: Dp = 20.dp,
 ) = NyxButton(
-    action.label,
+    stringResource(action.label),
     { onAction(action) },
     modifier,
     look = if (action.isMain) ButtonLook.Primary else ButtonLook.Outlined,

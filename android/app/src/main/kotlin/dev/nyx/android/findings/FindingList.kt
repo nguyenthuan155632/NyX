@@ -20,12 +20,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
@@ -40,6 +42,7 @@ import dev.nyx.android.diff.bones
 import dev.nyx.android.diff.cardRow
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Review
+import dev.nyx.android.words.rememberWords
 
 /** The reviews with their findings. [selected] is the one shown beside the list, if there is one. */
 @Composable
@@ -53,7 +56,8 @@ fun FindingList(
     bottom: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val filters = filters(reviews)
+    val words = rememberWords()
+    val filters = filters(reviews, words)
     val filter = model.filter.takeIf { chosen -> filters.any { it.first == chosen } }
     LazyColumn(
         modifier.alpha(if (online) 1f else 0.6f),
@@ -88,10 +92,10 @@ private fun LazyListScope.review(
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(review.title, Modifier.semantics { heading() }, style = DiffType.groupTitle)
-                Text(reviewNote(review, now), style = NyxType.small, color = Nyx.colors.muted)
+                Text(reviewNote(review, now, rememberWords()), style = NyxType.small, color = Nyx.colors.muted)
             }
             if (review.state == Review.State.Stopped) {
-                QuietButton("Continue", { model.continueReview(review) }, enabled = online)
+                QuietButton(stringResource(R.string.review_continue_short), { model.continueReview(review) }, enabled = online)
             }
         }
     }
@@ -150,6 +154,7 @@ private fun FindingRow(finding: Finding, first: Boolean, last: Boolean, selected
 
 @Composable
 private fun RunningCard(review: Review, modifier: Modifier) {
+    val words = rememberWords()
     val colors = Nyx.colors
     Row(
         modifier
@@ -161,10 +166,9 @@ private fun RunningCard(review: Review, modifier: Modifier) {
     ) {
         GlyphIcon(Glyphs.Working, 22.dp, colors.busy)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val are = if (review.reviewers.size > 1) "are" else "is"
-            Text("${names(review.reviewers)} $are reviewing", style = DiffType.groupTitle)
+            Text(reviewing(review, words), style = DiffType.groupTitle)
             Text(
-                listOfNotNull(review.subject, progress(review)).joinToString(),
+                listOfNotNull(review.subject, progress(review, words)).joinToString(),
                 style = NyxType.rowText,
                 color = colors.muted,
             )
@@ -175,7 +179,7 @@ private fun RunningCard(review: Review, modifier: Modifier) {
 /** Three findings that are not there yet. */
 @Composable
 fun FindingBones(modifier: Modifier = Modifier) {
-    NyxCard(modifier.bones("Reading the findings"), spacing = 16.dp) {
+    NyxCard(modifier.bones(stringResource(R.string.findings_reading)), spacing = 16.dp) {
         listOf(0.82f, 0.7f, 0.58f).forEachIndexed { index, share ->
             if (index > 0) Divider()
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {

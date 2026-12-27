@@ -128,7 +128,7 @@ fun ChangesScreen(
                 }
             }
         }
-        val note = model.note?.text(words) ?: findings.note
+        val note = (model.note ?: findings.note)?.text(words)
         PassingNote(
             note,
             {

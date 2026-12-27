@@ -60,9 +60,9 @@ class FindingWordsTest {
 
     @Test
     fun `filters have counts, and only those that have some`() {
-        assertEquals(listOf("All 5", "Open 3", "Repaired 1", "Stale 1"), filters(reviews).map { it.second })
+        assertEquals(listOf("All 5", "Open 3", "Repaired 1", "Stale 1"), filters(reviews, words).map { it.second })
         val dismissed = listOf(reviews.first().copy(findings = listOf(finding.copy(status = Status.Dismissed))))
-        assertEquals(listOf("All 1", "Open 0", "Dismissed 1"), filters(dismissed).map { it.second })
+        assertEquals(listOf("All 1", "Open 0", "Dismissed 1"), filters(dismissed, words).map { it.second })
     }
 
     @Test
@@ -74,30 +74,33 @@ class FindingWordsTest {
     @Test
     fun `places in words`() {
         assertEquals("src/auth/timeout.ts:29-32", finding.place)
-        assertEquals("src/auth/, lines 29 to 32", finding.placeInWords)
-        assertEquals("line 4", finding.copy(path = "a.ts", start = 4, end = 4).placeInWords)
+        assertEquals("src/auth/, lines 29 to 32", finding.placeInWords(words))
+        assertEquals("line 4", finding.copy(path = "a.ts", start = 4, end = 4).placeInWords(words))
         assertEquals("a.ts:4", finding.copy(path = "a.ts", start = 4, end = 4).place)
     }
 
     @Test
     fun `reviews in words`() {
-        assertEquals("By codex, 12 minutes ago", reviewNote(reviews[0], NOW))
-        assertEquals("By claude, yesterday", reviewNote(reviews[1], NOW))
+        assertEquals("By codex, 12 minutes ago", reviewNote(reviews[0], NOW, words))
+        assertEquals("By claude, yesterday", reviewNote(reviews[1], NOW, words))
         val two = reviews[0].copy(reviewers = listOf("codex", "claude"), state = Review.State.Running)
-        assertEquals("By codex and claude, still reviewing", reviewNote(two, NOW))
+        assertEquals("By codex and claude, still reviewing", reviewNote(two, NOW, words))
         assertEquals(
             "codex read 2 of 5 files. Nothing it found so far is lost.",
-            stoppedNote(SampleFindings.stopped(NOW).first()),
+            stoppedNote(SampleFindings.stopped(NOW).first(), words),
         )
-        assertEquals("1 file read", progress(reviews[0].copy(filesRead = 1, files = null)))
+        assertEquals("codex and claude are reviewing", reviewing(two, words))
+        assertEquals("an agent is reviewing", reviewing(two.copy(reviewers = emptyList()), words))
+        assertEquals("a, b and c", names(listOf("a", "b", "c"), words))
+        assertEquals("1 file read", progress(reviews[0].copy(filesRead = 1, files = null), words))
     }
 
     @Test
     fun `how long ago`() {
-        assertEquals("just now", ago(NOW + 5, NOW))
-        assertEquals("1 minute ago", ago(NOW - 60, NOW))
-        assertEquals("2 hours ago", ago(NOW - 2 * 3600 - 59, NOW))
-        assertEquals("3 days ago", ago(NOW - 3 * 86_400, NOW))
+        assertEquals("just now", ago(NOW + 5, NOW, words))
+        assertEquals("1 minute ago", ago(NOW - 60, NOW, words))
+        assertEquals("2 hours ago", ago(NOW - 2 * 3600 - 59, NOW, words))
+        assertEquals("3 days ago", ago(NOW - 3 * 86_400, NOW, words))
     }
 
     @Test

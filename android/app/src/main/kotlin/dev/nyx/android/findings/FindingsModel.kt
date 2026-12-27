@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.nyx.android.R
 import dev.nyx.android.link.AgentTarget
 import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.Finding
@@ -13,6 +14,8 @@ import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.Review
 import dev.nyx.android.link.valueOrNull
+import dev.nyx.android.words.Phrase
+import dev.nyx.android.words.notDone
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -47,7 +50,7 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
 
     var asking by mutableStateOf<Asking?>(null)
         private set
-    var note by mutableStateOf<String?>(null)
+    var note by mutableStateOf<Phrase?>(null)
 
     /** The lines that were read, to have them while the Mac is away. The Boolean is [now]. */
     private val kept = mutableMapOf<Pair<String, Boolean>, FindingLines>()
@@ -101,7 +104,7 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
                     kept[key] = it
                     lines = Loaded.Ready(it)
                 }
-                .onFailure { failure -> lines = kept[key]?.let { Loaded.Ready(it) } ?: Loaded.Failed(failure.words()) }
+                .onFailure { failure -> lines = kept[key]?.let { Loaded.Ready(it) } ?: Loaded.Failed(failure.message.orEmpty()) }
         }
     }
 
@@ -135,7 +138,7 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
 
     fun reopen(finding: Finding) = act { link.reopen(finding.id) }
 
-    fun reviewAgain(finding: Finding) = act("${finding.reviewer} looks at these lines again") {
+    fun reviewAgain(finding: Finding) = act({ it.text(R.string.finding_looks_again, finding.reviewer) }) {
         link.reviewAgain(finding.id)
     }
 
@@ -159,7 +162,9 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
 
     fun send(asked: Asking, agent: AgentTarget, note: String) {
         val words = note.trim().ifEmpty { null }
-        val said = if (agent.pane == null) "Sent to a new agent" else "Sent to ${agent.name}"
+        val said = Phrase {
+            if (agent.pane == null) it.text(R.string.sent_to_new) else it.text(R.string.sent_to, agent.name)
+        }
         act(said) {
             if (asked.finding == null) {
                 link.askReview(agent.pane, words)
@@ -169,15 +174,13 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
         }
     }
 
-    private fun act(done: String? = null, what: suspend () -> Result<Unit>) {
+    private fun act(done: Phrase? = null, what: suspend () -> Result<Unit>) {
         viewModelScope.launch {
             what()
                 .onSuccess { if (done != null) note = done }
-                .onFailure { note = it.words() }
+                .onFailure { note = notDone(it) }
         }
     }
 }
 
-private fun <T> Result<T>.loaded(): Loaded<T> = fold({ Loaded.Ready(it) }, { Loaded.Failed(it.words()) })
-
-private fun Throwable.words(): String = message ?: "The Mac could not do that."
+private fun <T> Result<T>.loaded(): Loaded<T> = fold({ Loaded.Ready(it) }, { Loaded.Failed(it.message.orEmpty()) })

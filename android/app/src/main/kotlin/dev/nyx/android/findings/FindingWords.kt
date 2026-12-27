@@ -1,23 +1,26 @@
 package dev.nyx.android.findings
 
+import androidx.annotation.StringRes
+import dev.nyx.android.R
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Finding.Status
 import dev.nyx.android.link.Review
-import dev.nyx.android.words.plural
+import dev.nyx.android.words.Words
 
-// How findings are sorted, counted and worded. Pure functions: "now" comes in, in Unix seconds.
+// How findings are sorted, counted and worded. Pure functions: "now" comes in, in Unix seconds, and
+// so do the words.
 
 /** What is to be known of a finding at a glance: what became of it, and else whether its lines are still there. */
-enum class Standing(val label: String) {
-    Open("Open"),
+enum class Standing(@param:StringRes val label: Int) {
+    Open(R.string.finding_open),
 
     /** Somebody said it is repaired, and it still happens. */
-    Failed("Still happens"),
-    Assigned("Assigned"),
-    Acknowledged("Acknowledged"),
-    Repaired("Repaired"),
-    Stale("Stale"),
-    Dismissed("Dismissed"),
+    Failed(R.string.finding_failed),
+    Assigned(R.string.finding_assigned),
+    Acknowledged(R.string.finding_acknowledged),
+    Repaired(R.string.finding_repaired),
+    Stale(R.string.finding_stale),
+    Dismissed(R.string.finding_dismissed),
     ;
 
     /** Nothing has to be done about it now, so it is dim in the list. */
@@ -44,12 +47,12 @@ fun findingsLeft(reviews: List<Review>): Int = reviews.sumOf { review -> review.
 fun Review.sorted(): List<Finding> = findings.sortedBy { it.severity }
 
 /** Null as a filter shows all. The ones that nothing has are left out. */
-fun filters(reviews: List<Review>): List<Pair<Standing?, String>> {
+fun filters(reviews: List<Review>, words: Words): List<Pair<Standing?, String>> {
     val counts = reviews.flatMap { it.findings }.groupingBy { it.standing }.eachCount()
-    val all = null to "All ${counts.values.sum()}"
+    val all = null to words.text(R.string.findings_filter_all, counts.values.sum())
     return listOf(all) + FilterOrder.mapNotNull { standing ->
         val count = counts[standing] ?: if (standing == Standing.Open) 0 else null
-        count?.let { standing to "${standing.label} $it" }
+        count?.let { standing to words.text(R.string.findings_filter, words.text(standing.label), it) }
     }
 }
 
@@ -74,58 +77,70 @@ val Finding.place: String get() = if (start == end) "$path:$start" else "$path:$
 val Finding.fileName: String get() = path.substringAfterLast('/')
 
 /** "src/auth/, lines 29 to 32". */
-val Finding.placeInWords: String
-    get() {
-        val folder = path.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/, " }
-        return folder + if (start == end) "line $start" else "lines $start to $end"
-    }
+fun Finding.placeInWords(words: Words): String {
+    val lines = if (start == end) words.text(R.string.finding_line, start) else words.text(R.string.finding_lines, start, end)
+    val folder = path.substringBeforeLast('/', "")
+    return if (folder.isEmpty()) lines else words.text(R.string.finding_place, folder, lines)
+}
 
 /** "By codex, 12 minutes ago". */
-fun reviewNote(review: Review, now: Long): String {
-    val by = "By ${names(review.reviewers)}"
+fun reviewNote(review: Review, now: Long, words: Words): String {
+    val by = names(review.reviewers, words)
     return when (review.state) {
-        Review.State.Running -> "$by, still reviewing"
-        Review.State.Stopped -> "$by, stopped early"
-        Review.State.Finished -> "$by, ${ago(review.at, now)}"
+        Review.State.Running -> words.text(R.string.review_by_running, by)
+        Review.State.Stopped -> words.text(R.string.review_by_stopped, by)
+        Review.State.Finished -> words.text(R.string.review_by_at, by, ago(review.at, now, words))
     }
 }
 
+/** "codex and claude are reviewing". */
+fun reviewing(review: Review, words: Words): String =
+    words.plural(R.plurals.review_running, review.reviewers.size.coerceAtLeast(1), names(review.reviewers, words))
+
 /** "2 of 5 files read". */
-fun progress(review: Review): String? {
+fun progress(review: Review, words: Words): String? {
     val read = review.filesRead ?: return null
-    return review.files?.let { "$read of ${it} files read" } ?: "$read ${plural(read, "file", "files")} read"
+    return review.files?.let { words.text(R.string.review_files_of, read, it) }
+        ?: words.plural(R.plurals.review_files, read, read)
 }
 
 /** "codex read 2 of 5 files. Nothing it found so far is lost." */
-fun stoppedNote(review: Review): String {
-    val read = review.filesRead?.let { read -> review.files?.let { "$read of $it files" } } ?: "only a part"
-    return "${names(review.reviewers)} read $read. Nothing it found so far is lost."
+fun stoppedNote(review: Review, words: Words): String {
+    val who = names(review.reviewers, words)
+    val read = review.filesRead
+    val files = review.files
+    return if (read == null || files == null) {
+        words.text(R.string.review_stopped_part, who)
+    } else {
+        words.text(R.string.review_stopped_files, who, read, files)
+    }
 }
 
-fun names(names: List<String>): String = when (names.size) {
-    0 -> "an agent"
+fun names(names: List<String>, words: Words): String = when (names.size) {
+    0 -> words.text(R.string.review_an_agent)
     1 -> names.single()
-    else -> names.dropLast(1).joinToString() + " and " + names.last()
+    else -> words.text(R.string.and, names.dropLast(1).joinToString(), names.last())
 }
 
 /** "claude repaired it 3 minutes ago. The old timer is cleared before a new one starts." */
-fun repairNote(repair: Finding.Repair, now: Long): String =
-    listOfNotNull("${repair.by} repaired it ${ago(repair.at, now)}.", repair.note).joinToString(" ")
+fun repairNote(repair: Finding.Repair, now: Long, words: Words): String =
+    listOfNotNull(words.text(R.string.finding_repaired_by, repair.by, ago(repair.at, now, words)), repair.note)
+        .joinToString(" ")
 
-fun checkNote(check: Finding.Check): String {
-    val said = if (check.passed) "checked it, and it is gone." else "checked it, and it still happens."
-    return listOfNotNull("${check.by} $said", check.note).joinToString(" ")
+fun checkNote(check: Finding.Check, words: Words): String {
+    val said = if (check.passed) R.string.finding_check_passed else R.string.finding_check_failed
+    return listOfNotNull(words.text(said, check.by), check.note).joinToString(" ")
 }
 
-fun ago(at: Long, now: Long): String {
+fun ago(at: Long, now: Long, words: Words): String {
     val minutes = ((now - at) / 60).toInt()
     val hours = minutes / 60
     val days = hours / 24
     return when {
-        minutes < 1 -> "just now"
-        hours < 1 -> "$minutes ${plural(minutes, "minute", "minutes")} ago"
-        days < 1 -> "$hours ${plural(hours, "hour", "hours")} ago"
-        days == 1 -> "yesterday"
-        else -> "$days days ago"
+        minutes < 1 -> words.text(R.string.ago_now)
+        hours < 1 -> words.plural(R.plurals.ago_minutes, minutes, minutes)
+        days < 1 -> words.plural(R.plurals.ago_hours, hours, hours)
+        days == 1 -> words.text(R.string.ago_yesterday)
+        else -> words.plural(R.plurals.ago_days, days, days)
     }
 }

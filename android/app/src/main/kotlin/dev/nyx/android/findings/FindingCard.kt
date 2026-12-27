@@ -14,10 +14,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
@@ -29,28 +31,37 @@ import dev.nyx.android.design.Tone
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Finding.Severity
+import dev.nyx.android.words.rememberWords
 
 @Composable
 fun SeverityChip(severity: Severity) {
-    val colors = Nyx.colors
+    val name = stringResource(
+        when (severity) {
+            Severity.Critical -> R.string.severity_critical
+            Severity.High -> R.string.severity_high
+            Severity.Medium -> R.string.severity_medium
+            Severity.Low -> R.string.severity_low
+        },
+    )
     when (severity) {
-        Severity.Critical -> Tag(severity.name, Tone.Grave)
-        Severity.High -> Tag(severity.name, Tone.Problem)
-        Severity.Medium -> Tag(severity.name, Tone.Working)
-        Severity.Low -> Tag(severity.name, Tone.Running)
+        Severity.Critical -> Tag(name, Tone.Grave)
+        Severity.High -> Tag(name, Tone.Problem)
+        Severity.Medium -> Tag(name, Tone.Working)
+        Severity.Low -> Tag(name, Tone.Running)
     }
 }
 
 @Composable
 fun StandingChip(finding: Finding) {
-    val colors = Nyx.colors
-    when (val standing = finding.standing) {
-        Standing.Open, Standing.Acknowledged -> Tag(standing.label, Tone.Neutral)
+    val standing = finding.standing
+    val name = stringResource(standing.label)
+    when (standing) {
+        Standing.Open, Standing.Acknowledged -> Tag(name, Tone.Neutral)
         Standing.Assigned ->
-            Tag(finding.assignee?.let { "$it has it" } ?: standing.label, Tone.Working)
-        Standing.Failed -> Tag(standing.label, Tone.Problem)
-        Standing.Repaired -> Tag(standing.label, Tone.Finished)
-        Standing.Stale, Standing.Dismissed -> Tag(standing.label, Tone.Quiet)
+            Tag(finding.assignee?.let { stringResource(R.string.finding_has_it, it) } ?: name, Tone.Working)
+        Standing.Failed -> Tag(name, Tone.Problem)
+        Standing.Repaired -> Tag(name, Tone.Finished)
+        Standing.Stale, Standing.Dismissed -> Tag(name, Tone.Quiet)
     }
 }
 
@@ -79,7 +90,7 @@ fun FindingCard(
             SeverityChip(finding.severity)
             StandingChip(finding)
             Text(
-                "By ${finding.reviewer}",
+                stringResource(R.string.finding_by, finding.reviewer),
                 Modifier.weight(1f),
                 style = NyxType.small,
                 color = colors.muted,
@@ -90,17 +101,17 @@ fun FindingCard(
         Text(finding.title, Modifier.semantics { heading() }, style = DiffType.findingTitle)
         Text(finding.text, style = DiffType.finding)
         if (asReviewed) {
-            Text("Shown as it was at the time of the review.", style = NyxType.rowText, color = colors.muted)
+            Text(stringResource(R.string.finding_as_reviewed), style = NyxType.rowText, color = colors.muted)
         }
         finding.repair?.let {
             Divider()
-            Said(Glyphs.Done, colors.good, repairNote(it, now))
+            Said(Glyphs.Done, colors.good, repairNote(it, now, rememberWords()))
         }
         finding.check?.let {
             Said(
                 if (it.passed) Glyphs.Done else Glyphs.CrossSmall,
                 if (it.passed) colors.good else colors.bad,
-                checkNote(it),
+                checkNote(it, rememberWords()),
             )
         }
         actions?.invoke()

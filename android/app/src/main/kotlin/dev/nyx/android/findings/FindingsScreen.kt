@@ -22,10 +22,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.Banner
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.EmptyState
@@ -43,6 +45,7 @@ import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.Review
 import dev.nyx.android.link.valueOrNull
+import dev.nyx.android.words.rememberWords
 
 /** Where a page leads that is not its own to decide. */
 class PageActions(
@@ -109,7 +112,7 @@ fun FindingsScreen(model: FindingsModel, now: Long, online: Boolean, bottom: Dp,
                 }
             }
         }
-        PassingNote(model.note, { model.note = null }, Modifier.align(Alignment.BottomCenter).padding(bottom = bottom))
+        PassingNote(model.note?.text(rememberWords()), { model.note = null }, Modifier.align(Alignment.BottomCenter).padding(bottom = bottom))
     }
     AskIfAsked(model, online)
 }
@@ -142,7 +145,7 @@ private fun Detail(
 
 @Composable
 private fun OfflineBanner(onRetry: () -> Unit) =
-    Banner("Mac offline. You can read, but not repair.", Glyphs.Offline, Tone.Problem, UnderBar, "Retry", onRetry)
+    Banner(stringResource(R.string.findings_offline), Glyphs.Offline, Tone.Problem, UnderBar, stringResource(R.string.retry), onRetry)
 
 @Composable
 private fun Title(layout: PageLayout, onLeave: () -> Unit) {
@@ -155,9 +158,9 @@ private fun Title(layout: PageLayout, onLeave: () -> Unit) {
         ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (layout == PageLayout.Low) GlyphButton(Glyphs.Back, "Back", onLeave)
+        if (layout == PageLayout.Low) GlyphButton(Glyphs.Back, stringResource(R.string.back), onLeave)
         Text(
-            "Findings",
+            stringResource(R.string.main_findings),
             Modifier.semantics { heading() },
             style = when (layout) {
                 PageLayout.One -> NyxType.headline
@@ -174,21 +177,21 @@ private fun WithoutList(model: FindingsModel, stopped: Review?, online: Boolean)
     when (val read = model.reviews) {
         Loaded.Loading -> FindingBones(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         is Loaded.Failed ->
-            EmptyState(Glyphs.Refresh, "Can’t read the findings", read.message, tone = Tone.Problem) {
-                NyxButton("Try again", model::refresh, Modifier.fillMaxWidth(), enabled = online)
+            EmptyState(Glyphs.Refresh, stringResource(R.string.findings_unreadable), read.message.ifEmpty { stringResource(R.string.mac_could_not) }, tone = Tone.Problem) {
+                NyxButton(stringResource(R.string.try_again), model::refresh, Modifier.fillMaxWidth(), enabled = online)
             }
         is Loaded.Ready -> if (stopped != null) {
-            EmptyState(Glyphs.Refresh, "The review stopped early", stoppedNote(stopped), tone = Tone.Problem) {
-                NyxButton("Continue the review", { model.continueReview(stopped) }, Modifier.fillMaxWidth(), enabled = online)
-                NyxButton("See what it found", { model.see(stopped) }, Modifier.fillMaxWidth(), ButtonLook.Outlined)
+            EmptyState(Glyphs.Refresh, stringResource(R.string.review_stopped), stoppedNote(stopped, rememberWords()), tone = Tone.Problem) {
+                NyxButton(stringResource(R.string.review_continue), { model.continueReview(stopped) }, Modifier.fillMaxWidth(), enabled = online)
+                NyxButton(stringResource(R.string.review_see), { model.see(stopped) }, Modifier.fillMaxWidth(), ButtonLook.Outlined)
             }
         } else {
             EmptyState(
                 Glyphs.Findings,
-                "No findings",
-                "When an agent reviews your changes, what it finds shows up here.",
+                stringResource(R.string.findings_none),
+                stringResource(R.string.findings_none_text),
                 tone = Tone.Finished,
-            ) { NyxButton("Ask for a review", model::askReview, Modifier.fillMaxWidth(), enabled = online) }
+            ) { NyxButton(stringResource(R.string.review_ask), model::askReview, Modifier.fillMaxWidth(), enabled = online) }
         }
     }
 }
