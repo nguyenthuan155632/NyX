@@ -188,12 +188,25 @@ class Outgoing(
             }
             echoes.remove(echo)
         }
-        if (unsent.run != null && now != null && unsent.run != now) {
-            left = Left(listOfNotNull(left?.text?.ifEmpty { null }, unsent.text).joinToString("\n"), left?.files == true)
-            return
-        }
+        if (unsent.run != null && now != null && unsent.run != now) return putAside(unsent.text)
         putBefore(unsent.text)
         unsent.unsure?.let(::doubt)
+    }
+
+    /**
+     * An answer that was typed on a notification of the [run] of NyX and did not arrive goes below what is written. That of an
+     * earlier run is put aside, as in [giveBack]. [unsure] says that it may have arrived.
+     */
+    fun keep(text: String, run: String?, unsure: String?) {
+        // Which one is there now is not known yet, and is told by [runs].
+        if (written == null) written = run
+        if (run != null && run != written) return putAside(text)
+        draft.add(text)
+        unsure?.let(::doubt)
+    }
+
+    private fun putAside(text: String) {
+        left = Left(listOfNotNull(left?.text?.ifEmpty { null }, text).joinToString("\n"), left?.files == true)
     }
 
     /** A text without files got no answer, and is back in the field. It may have arrived, as [message] says. */

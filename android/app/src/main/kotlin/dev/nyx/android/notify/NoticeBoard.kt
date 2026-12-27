@@ -20,8 +20,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** A notice with what is happening to it. */
-data class Posted(val notice: Notice, val phase: Phase = Phase.Plain)
+/** A notice with what is happening to it. [run] is what the Mac called its run then: after another one the pane is another. */
+data class Posted(val notice: Notice, val phase: Phase = Phase.Plain, val run: String? = null)
 
 /**
  * The notifications that are up, and the answers given from them. [LinkService] feeds it with changes, the
@@ -32,8 +32,11 @@ class NoticeBoard(
     private val link: NyxLink,
     private val asks: WaitingAsks,
     private val settings: SettingsStore,
-    /** Takes an answer that was typed on a notification, did not arrive, and has no question any more. Unsure is that it did not. */
-    private val keep: (pane: Long, text: String, unsure: Boolean) -> Unit = { _, _, _ -> },
+    /**
+     * Takes an answer that was typed on a notification, did not arrive, and has no question any more. Unsure is that it did
+     * not. The run is that of the question.
+     */
+    private val keep: (pane: Long, text: String, unsure: Boolean, run: String?) -> Unit = { _, _, _, _ -> },
 ) {
     private val compat = NotificationManagerCompat.from(context)
     private val manager = checkNotNull(context.getSystemService<NotificationManager>())
@@ -83,7 +86,7 @@ class NoticeBoard(
             is NoticeChange.Raise -> {
                 val alert = change.alert && !(first && isUp(change.pane))
                 if (alert) rose[change.pane] = SystemClock.uptimeMillis()
-                put(Posted(change.notice), alert)
+                put(Posted(change.notice, run = link.run.value.word), alert)
             }
         }
     }
@@ -101,7 +104,7 @@ class NoticeBoard(
     private fun rescue(item: Posted) {
         val failed = item.phase as? Phase.Failed ?: return
         val typed = failed.answer.gives as? Gives.Text ?: return
-        keep(item.notice.pane, typed.text, failed.unsure)
+        keep(item.notice.pane, typed.text, failed.unsure, item.run)
     }
 
     fun clearAll() {
@@ -164,42 +167,43 @@ class NoticeBoard(
     /** Sends an answer given on a notification, and shows how it goes there. */
     suspend fun answer(pane: Long, questionKey: String, answer: NoticeAction.Answer) {
         val question = pane to questionKey
+        val run = posted[pane]?.run ?: shown(pane)?.let(builder::runOf) ?: link.run.value.word
         going[question]?.let { first ->
             // Pressed again while nothing seemed to happen. One question gets one answer.
-            if (answer.gives is Gives.Text && answer.gives != first) keep(pane, answer.gives.text, false)
+            if (answer.gives is Gives.Text && answer.gives != first) keep(pane, answer.gives.text, false, run)
             return
         }
         going[question] = answer.gives
         try {
-            give(pane, questionKey, answer)
+            give(pane, questionKey, answer, run)
         } finally {
             going -= question
         }
     }
 
-    private suspend fun give(pane: Long, questionKey: String, answer: NoticeAction.Answer) {
+    private suspend fun give(pane: Long, questionKey: String, answer: NoticeAction.Answer, run: String?) {
         if (!knowsPanes()) {
             val shown = shown(pane)
             if (shown != null) post(tag(pane), builder.sending(shown, answer))
-            if (!learnsPanes()) return notReached(pane, answer, shown)
+            if (!learnsPanes()) return notReached(pane, answer, shown, run)
         }
         val notice = snapshot().answerable(pane, questionKey)
         if (notice == null) {
             // Whoever typed it began before the question went, or the app was started for it and knows of none yet.
             val typed = (answer.gives as? Gives.Text)?.text
             // One that failed before is kept as its notice goes.
-            if (typed != null && (posted[pane]?.phase as? Phase.Failed)?.answer?.gives != answer.gives) keep(pane, typed, false)
+            if (typed != null && (posted[pane]?.phase as? Phase.Failed)?.answer?.gives != answer.gives) keep(pane, typed, false, run)
             return showCurrent(pane)
         }
         if (answer.gives !is Gives.Text && SystemClock.uptimeMillis() - (rose[pane] ?: 0) < RISE_MS) return showCurrent(pane)
         if (link.state.value !is LinkState.Connected) {
-            put(Posted(notice, Phase.Failed(answer)), alert = true)
+            put(Posted(notice, Phase.Failed(answer), run), alert = true)
             return link.retry()
         }
-        put(Posted(notice, Phase.Sending(answer.label, (answer.gives as? Gives.Text)?.text)), alert = false)
+        put(Posted(notice, Phase.Sending(answer.label, (answer.gives as? Gives.Text)?.text), run), alert = false)
         val refusal = MutableStateFlow<Refusal?>(null)
         send(notice, answer.gives) { why, unsure -> refusal.value = Refusal(why, unsure) }.onFailure { why ->
-            val failed = Posted(notice, Phase.Failed(answer, why.message, unsure = (why as? NotDone)?.unsure == true))
+            val failed = Posted(notice, Phase.Failed(answer, why.message, unsure = (why as? NotDone)?.unsure == true), run)
             // Without its question there is no place to say it, but what was typed is kept all the same.
             if (posted[pane]?.phase is Phase.Sending) put(failed, alert = true) else rescue(failed)
             return
@@ -216,7 +220,7 @@ class NoticeBoard(
         }
         // Another change may have taken the place of the notice meanwhile, and that one counts.
         if (posted[pane]?.phase !is Phase.Sending) return
-        if (arrived == true) clear(pane) else put(Posted(notice, Phase.Failed(answer, refusal.value?.why, unsure = refusal.value?.unsure != false)), alert = true)
+        if (arrived == true) clear(pane) else put(Posted(notice, Phase.Failed(answer, refusal.value?.why, unsure = refusal.value?.unsure != false), run), alert = true)
     }
 
     /**
@@ -242,8 +246,8 @@ class NoticeBoard(
     }
 
     /** Nothing is known of the notice but how it looks, so it stays as it is and says that the answer did not arrive. */
-    private fun notReached(pane: Long, answer: NoticeAction.Answer, shown: Notification?) {
-        (answer.gives as? Gives.Text)?.let { keep(pane, it.text, false) }
+    private fun notReached(pane: Long, answer: NoticeAction.Answer, shown: Notification?, run: String?) {
+        (answer.gives as? Gives.Text)?.let { keep(pane, it.text, false, run) }
         if (shown != null) post(tag(pane), builder.notSent(shown))
         link.retry()
     }
@@ -258,7 +262,7 @@ class NoticeBoard(
             val pane = up.tag.substringAfter(':').toLongOrNull() ?: continue
             // What is asked no more was answered, and the service has taken it down.
             if (known && snapshot().waitingNotices().none { it.pane == pane && it.questionKey == sending.questionKey }) continue
-            sending.typed?.let { keep(pane, it, true) }
+            sending.typed?.let { keep(pane, it, true, builder.runOf(up.notification)) }
             if (!known) shown(pane)?.let { post(up.tag, builder.notSure(it, sending)) }
         }
     }
@@ -283,7 +287,7 @@ class NoticeBoard(
     /** The question the user answered is no longer the one that is asked. */
     private fun showCurrent(pane: Long) {
         val current = snapshot().waitingNotices().find { it.pane == pane }
-        if (current == null) clear(pane) else put(Posted(current), alert = false)
+        if (current == null) clear(pane) else put(Posted(current, run = link.run.value.word), alert = false)
     }
 
     private fun put(item: Posted, alert: Boolean) {
@@ -301,7 +305,7 @@ class NoticeBoard(
 
     private fun show(item: Posted, alert: Boolean) {
         val hidden = locked && !choices.questionsOnLockScreen
-        post(tag(item.notice.pane), builder.build(item.notice, macName, choices, item.phase, alert, hidden, locked))
+        post(tag(item.notice.pane), builder.build(item.notice, macName, choices, item.phase, alert, hidden, locked, item.run))
     }
 
     private fun updateSummary() {

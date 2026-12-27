@@ -259,12 +259,32 @@ class LinkServiceTest {
         assertTrue(manager.activeNotifications.none { it.tag == "mac" })
     }
 
+    @Test
+    fun `an answer typed to an agent of an earlier NyX is not written to the one that has its pane now`() {
+        link.run.value = Run(1, word = "a")
+        link.show(Scene.AgentWaiting)
+        service = Robolectric.buildService(LinkService::class.java).create().startCommand(0, 1)
+        pass(LinkService.SETTLE_MS + 50)
+        val outgoing = container.outbox.agent(CLAUDE)
+        outgoing.runs("a")
+        link.show(Scene.Reconnecting)
+        pass()
+        press("Reply", typed = "only on staging")
+        assertEquals("Your answer didn’t arrive", up()?.title)
+        outgoing.runs("b")
+        link.run.value = Run(2, word = "b")
+        link.show(Scene.NothingWaiting)
+        pass()
+        assertNull(up())
+        assertEquals("" to "only on staging", outgoing.draft.text to outgoing.left?.text)
+    }
+
     /** The system ended the app and started it anew: what was up stays up, and nothing is known of it. */
     private fun startedAgain(scene: Scene, kept: MutableList<String> = mutableListOf()): NoticeBoard {
         service.destroy()
         link.show(scene)
         pass()
-        return NoticeBoard(app, container.link, container.asks, container.settings) { _, text, _ -> kept += text }
+        return NoticeBoard(app, container.link, container.asks, container.settings) { _, text, _, _ -> kept += text }
     }
 
     private fun NoticeBoard.press(action: Notification.Action, typed: String? = null) {

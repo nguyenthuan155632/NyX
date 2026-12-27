@@ -81,6 +81,7 @@ class NoticeBuilder(private val context: Context) {
         alert: Boolean = true,
         hidden: Boolean = false,
         locked: Boolean = false,
+        run: String? = null,
     ): Notification {
         val public = compose(notice, notice.publicWords(words))
         val said = notice.words(phase, choices, words)
@@ -89,6 +90,7 @@ class NoticeBuilder(private val context: Context) {
         val shown = if (hidden) public else compose(notice, said.copy(actions = buttons)).setSubText(notice.place)
         if (!hidden && phase is Phase.Sending) shown.setProgress(0, 0, true)
         if (phase is Phase.Sending) shown.addExtras(LeftSending(notice.name, notice.questionKey, phase.typed).asExtras())
+        if (run != null) shown.addExtras(bundleOf(RUN to run))
         val lockScreen =
             if (choices.questionsOnLockScreen) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE
         return shown
@@ -101,6 +103,9 @@ class NoticeBuilder(private val context: Context) {
             .setAutoCancel(notice.says !is Says.Asks)
             .build()
     }
+
+    /** What the Mac called its run when it asked what is [shown]. */
+    fun runOf(shown: Notification): String? = shown.extras.getString(RUN)
 
     /** The same as [shown], from before the app was started again, while the Mac is waited for to send [answer]. [shown] stays as it is. */
     fun sending(shown: Notification, answer: NoticeAction.Answer): Notification = Notification.Builder.recoverBuilder(context, shown.clone())
@@ -211,6 +216,10 @@ class NoticeBuilder(private val context: Context) {
         }
 
     private fun group(macName: String) = "mac:$macName"
+
+    private companion object {
+        const val RUN = "dev.nyx.android.run"
+    }
 }
 
 val Notice.target: OpenRequest get() = if (isAgent) OpenRequest.Agent(window, tab, pane) else OpenRequest.Terminal(window, tab, pane)

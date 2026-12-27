@@ -430,6 +430,23 @@ class OutgoingTest {
     }
 
     @Test
+    fun `an answer typed on a notification of an earlier run of NyX is put aside, and one of this run is not`() = with { out ->
+        out.runs("b")
+        out.keep("now", run = "b", unsure = "It may have arrived.")
+        assertEquals("now" to "It may have arrived.", out.draft.text to out.problem?.message)
+        out.keep("for the one before", run = "a", unsure = null)
+        assertEquals("now" to Left("for the one before", files = false), out.draft.text to out.left)
+    }
+
+    @Test
+    fun `an answer kept before the Mac says which run it is waits aside when it is another`() = with { out ->
+        out.keep("yes", run = "a", unsure = null)
+        assertEquals("yes" to null, out.draft.text to out.left)
+        out.runs("b")
+        assertEquals("" to Left("yes", files = false), out.draft.text to out.left)
+    }
+
+    @Test
     fun `what the system kept is for the run it was written in`() = with { out ->
         out.runs("b")
         out.restore("from before", "a", aside = "")

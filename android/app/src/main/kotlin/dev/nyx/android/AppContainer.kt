@@ -114,11 +114,8 @@ class AppContainer(app: Application) {
     val voice = Voice(Dictation(AndroidRecognisers(app), scope, SystemClock::elapsedRealtime)) {
         spokenLanguage(settings.settings.value.voiceLanguage)
     }
-    val notices = NoticeBoard(app, link, asks, settings) { pane, text, unsure ->
-        outbox.agent(pane).run {
-            draft.add(text)
-            if (unsure) doubt(app.getString(R.string.agent_answer_may_be_there))
-        }
+    val notices = NoticeBoard(app, link, asks, settings) { pane, text, unsure, run ->
+        outbox.agent(pane).keep(text, run, if (unsure) app.getString(R.string.agent_answer_may_be_there) else null)
     }
     val service = LinkServiceControl(app, link, scope)
 
