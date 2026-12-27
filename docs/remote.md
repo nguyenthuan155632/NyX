@@ -893,11 +893,18 @@ to be so:
 - **macOS allows it**: NyX needs the Accessibility permission. NyX has macOS ask for it once,
   the first time that a phone does something without it, and never again. After that the phone is told where
   it is. A NyX that you built and installed anew may have to be allowed again.
+- **The Mac is not locked.** Nothing is done either while its screen saver runs, or while somebody else
+  is signed in: a phone would type blindly into the field for a password.
+
+All of it holds as long as something is under way, and not only as it begins: a private page that opens in
+the middle of a drag, a screen that is taken away or a phone that is removed ends that drag, and lets go of
+the button. A text for a window of NyX also ends when that window has the keys no more.
 
 While a phone that may control the Mac looks at a screen or a window, the title bar of every NyX window
 has a red badge such as "Pixel 9 can control this Mac", the menu bar of macOS has one too, and the
 panel says it. A click at any of them, or ⌃⌥⌘. in whichever app is in front, stops it at once: a
-drag that is under way lets go. So do turning off the screen, the remote, or removing the phone. Your
+drag that is under way lets go, and what waited behind it is not done. When another program has these keys the
+panel says so, and the others are left. So do turning off the screen, the remote, or removing the phone. Your
 own mouse and keyboard go on working meanwhile, and stop nothing. NyX writes in its log
 which phone controls the Mac, and never what it did.
 
@@ -912,7 +919,9 @@ second, or something lies over that place, it is refused.
   character is the key that has it on the Mac's keyboard, whichever that is: `{"key":"a","mods":["cmd"]}`
   selects all on a French one too. By itself, or with `shift`, it is typed as text.
   `{"key":"Tab","mods":["cmd"]}` goes to the app before.
-- `look_text` types any text, also what the Mac's keyboard has no key for. A new line is Return.
+- `look_text` types any text, also what the Mac's keyboard has no key for. A new line is Return. It comes
+  at about a thousand characters a second, so that a long one can be stopped in the middle. The answer
+  comes when all of it is typed.
 - `look_scroll` scrolls what is under the pointer, and moves the pointer to the middle first when it is
   elsewhere.
 
@@ -923,7 +932,14 @@ second, or something lies over that place, it is refused.
 | `Look at the screen from this phone first: it is controlled only while it is seen` | It watches something else |
 | `NyX needs Accessibility permission on this Mac: System Settings › Privacy & Security › Accessibility` | macOS does not allow it |
 | `This window did not come to the front on the Mac, so nothing was done` | Something is over it |
+| `This Mac is locked, or its screen saver runs: a phone does nothing there until somebody unlocks it at the Mac` | Also when that happens while this is under way |
 | `Control was stopped on the Mac` | It was stopped while this was under way |
+| `This phone is not paired any more` | It was removed while this was under way |
+| `The screens of the Mac changed just then: look again` | One was taken away, or put elsewhere, while this was under way |
+| `Another window on the Mac has the keys now, so the rest was not typed` | It was for a window of NyX |
+| `This is too much to type at once: send it in parts` | It would take more than 5.5 seconds, such as 400 new lines |
+| `Another phone is doing something on this Mac now: try again in a moment` | That took longer than 2 seconds |
+| `That is too much at once for this Mac` | The phones did 120 things in the last second |
 
 ### A shot
 
@@ -1011,7 +1027,8 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Things that one connection watches with `look_watch` | 2 |
 | of them for all connections together | 4; what several watch counts once |
 | Things that are offered to be looked at | 200 |
-| Things done to windows and screens | 60 in a second for one connection |
+| Things done to windows and screens | 60 in a second for one connection, and 120 for all phones together, one after the other |
+| How fast a text is typed there | about 1,000 characters a second, and for 5.5 seconds at most |
 | Clicks in a row, a drag | 3, and 5 seconds |
 | Notes that are kept | 20, and 64 MiB of pictures together |
 | The picture of a note, as it is handed in | 20 MiB |
@@ -1139,8 +1156,11 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
 - **What is done to a window or a screen** goes in two steps too. The thread of the windows says
   whether this phone may and where it goes ([`src/app/remote/control.rs`](../src/app/remote/control.rs)),
   and makes a list of steps of it ([`src/remote/hands.rs`](../src/remote/hands.rs)). The thread of the
-  server takes them ([`src/remote/hands/post.rs`](../src/remote/hands/post.rs)), one phone after the other,
-  and looks before each whether it was stopped.
+  server takes them ([`src/remote/hands/turn.rs`](../src/remote/hands/turn.rs)), one phone after the other,
+  and looks before each whether it was stopped. It waits for the hand before it asks where things go, and
+  a phone that may do nothing is refused there without asking. Meanwhile the thread of the windows looks again
+  whether it may go on, every 50 ms. The events are made in
+  [`src/remote/hands/post.rs`](../src/remote/hands/post.rs), and nowhere else.
 - **What is done in a page** is [`assets/phone.js`](../assets/phone.js), which uses the steps of
   `nyx web` without the numbers that these give to elements.
 
@@ -1160,7 +1180,7 @@ In NyX:
 | Change what a phone does with a review | [`src/remote/reviews.rs`](../src/remote/reviews.rs) for what it reads, [`src/app/remote/findings.rs`](../src/app/remote/findings.rs) for what it says | Only what the person can say in the Git panel. A request goes to an agent through `deliver`, never to a shell | `cargo test --locked -p nyx --bin nyx remote::reviews`, and the same by hand |
 | Change what a phone can look at | [`src/app/remote/look.rs`](../src/app/remote/look.rs) for what there is and who may, [`src/remote/look.rs`](../src/remote/look.rs) for the picture | `page_of` and `all_seen` first: nothing private, and no pane that is kept. The thread of the windows waits for no picture, and a refusal names the switch | `cargo test --locked -p nyx --bin nyx look`, and [`tests/remote_live/look.rs`](../tests/remote_live/look.rs) by hand |
 | Change who may control the Mac, or how that is shown | [`src/remote/control.rs`](../src/remote/control.rs) for the switch, [`src/app/remote/control.rs`](../src/app/remote/control.rs) for the rest | Never saved, never on by itself, never without the badge. What is under way ends as it is stopped | `cargo test --locked -p nyx --bin nyx control`, and [`tests/remote_live/control.rs`](../tests/remote_live/control.rs) by hand |
-| Change what a click or a key does on the Mac | [`src/remote/hands.rs`](../src/remote/hands.rs), [`src/remote/hands/keys.rs`](../src/remote/hands/keys.rs) for the keys | What goes down comes up, also when it is stopped. No test sends an event to macOS | `cargo test --locked -p nyx --bin nyx hands` |
+| Change what a click or a key does on the Mac | [`src/remote/hands.rs`](../src/remote/hands.rs), [`src/remote/hands/keys.rs`](../src/remote/hands/keys.rs) for the keys, [`src/remote/hands/turn.rs`](../src/remote/hands/turn.rs) for when it ends | What goes down comes up, also when it is stopped. No test sends an event to macOS: a debug build that is started with `NYX_HAND_LOG` writes there what it would do | `cargo test --locked -p nyx --bin nyx hands` |
 | Change what a tap or a key does in a page | [`assets/phone.js`](../assets/phone.js), asked by [`src/pagescript/phone.rs`](../src/pagescript/phone.rs) | The same in both engines, and no agent notices more of it than of the person's hand | `cargo test -p nyx --test webkit -- --ignored phone-` and `cargo test -p nyx --bin nyx phone_page_ -- --ignored` |
 | Change what an agent is asked for | [`src/remote/prompts.rs`](../src/remote/prompts.rs) | What others wrote is quoted or fenced. Only an agent with nothing to do is asked | `cargo test --locked -p nyx --bin nyx remote::`, and [`tests/remote_live/asks.rs`](../tests/remote_live/asks.rs) by hand |
 | Change what `nyx remote show` sends | [`src/cli/remote/show.rs`](../src/cli/remote/show.rs) and [`src/app/remote/notes.rs`](../src/app/remote/notes.rs) | The picture goes by a file of its own, which is gone afterwards. No private page, and nothing from a pane that is kept | `cargo test --locked -p nyx --bin nyx remote::` |

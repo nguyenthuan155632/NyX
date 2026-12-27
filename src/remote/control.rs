@@ -3,9 +3,8 @@
 //! it was turned on: one that pairs later has to be let as well. Nothing is saved, so
 //! that a Mac nobody sits at is not open to a phone after a crash or an update.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use nyx_remote::DeviceId;
 
@@ -15,63 +14,108 @@ pub const SEEN_FIRST: &str = "Look at the screen from this phone first: it is co
 pub const NEEDS_ACCESS: &str = "NyX needs Accessibility permission on this Mac: System Settings › Privacy & Security › Accessibility";
 pub const NEEDS_SIGHT: &str = "Turn on “Let phones see the whole screen” first: a phone controls only what it sees";
 pub const STOPPED: &str = "Control was stopped on the Mac";
+/// It was removed, while others may go on.
+pub const REMOVED: &str = "This phone is not paired any more";
+pub const MOVED: &str = "The screens of the Mac changed just then: look again";
+pub const NO_KEYS: &str = "Another window on the Mac has the keys now, so the rest was not typed";
+pub const AWAY: &str = "This Mac is locked, or its screen saver runs: a phone does nothing there until somebody unlocks it at the Mac";
 pub const COVERED: &str = "This window did not come to the front on the Mac, so nothing was done";
 pub const NO_PAGE: &str = "Only a web page goes back, forward or reloads";
 /// What stops it from anywhere on the Mac.
 pub const STOP_KEYS: &str = "⌃⌥⌘.";
 
-/// Whether what a phone began may go on. Taken back at once for all of it.
-pub type Permit = Arc<AtomicBool>;
+/// Whether what a phone began may go on: until it is ended, and what is said then. All
+/// that have the same one hear it at once, on whichever thread they are.
+#[derive(Clone, Debug, Default)]
+pub struct Permit(Arc<OnceLock<&'static str>>);
+
+impl Permit {
+    /// The first reason stays.
+    pub fn end(&self, why: &'static str) {
+        let _ = self.0.set(why);
+    }
+
+    pub fn over(&self) -> Option<&'static str> {
+        self.0.get().copied()
+    }
+}
+
+/// The phones that may, each with a permit of its own. The threads of the server look
+/// here first, so that any other phone costs the thread of the windows nothing.
+#[derive(Clone, Default)]
+pub struct Gate(Arc<Mutex<BTreeMap<DeviceId, Permit>>>);
+
+impl Gate {
+    fn phones(&self) -> MutexGuard<'_, BTreeMap<DeviceId, Permit>> {
+        self.0.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    /// Whether `phone` may do something, or what it is told.
+    pub fn may(&self, phone: DeviceId) -> Result<Permit, &'static str> {
+        let phones = self.phones();
+        match phones.get(&phone) {
+            Some(permit) => Ok(permit.clone()),
+            None if phones.is_empty() => Err(OFF),
+            None => Err(LATER),
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Control {
-    /// The phones that may, while it is on.
-    phones: BTreeSet<DeviceId>,
-    permit: Permit,
+    gate: Gate,
     /// Those of which it was said that they did something since it was turned on.
     told: BTreeSet<DeviceId>,
 }
 
 impl Control {
+    pub fn gate(&self) -> Gate {
+        self.gate.clone()
+    }
+
     pub fn on(&self) -> bool {
-        !self.phones.is_empty()
+        !self.gate.phones().is_empty()
     }
 
     /// Lets `phones`, those that are paired now. With none it stays off.
     pub fn turn_on(&mut self, phones: impl IntoIterator<Item = DeviceId>) {
         self.stop();
-        self.phones = phones.into_iter().collect();
-        self.permit = Arc::new(AtomicBool::new(self.on()));
+        *self.gate.phones() = phones.into_iter().map(|phone| (phone, Permit::default())).collect();
     }
 
     /// Whether it was on. What is under way ends now.
     pub fn stop(&mut self) -> bool {
-        self.permit.store(false, Ordering::SeqCst);
         self.told.clear();
-        !std::mem::take(&mut self.phones).is_empty()
+        let phones = std::mem::take(&mut *self.gate.phones());
+        phones.values().for_each(|permit| permit.end(STOPPED));
+        !phones.is_empty()
+    }
+
+    /// `phone` is not paired any more: what it does ends now. Whether that turned it off.
+    pub fn forget(&mut self, phone: DeviceId) -> bool {
+        let mut phones = self.gate.phones();
+        let gone = phones.remove(&phone);
+        self.told.remove(&phone);
+        gone.map(|permit| permit.end(REMOVED)).is_some() && phones.is_empty()
     }
 
     /// Only these are paired by now. Whether that turned it off.
     pub fn keep(&mut self, paired: &[DeviceId]) -> bool {
+        let gone: Vec<_> = self.gate.phones().keys().filter(|phone| !paired.contains(phone)).copied().collect();
         let was = self.on();
-        self.phones.retain(|phone| paired.contains(phone));
-        was && !self.on() && {
-            self.stop();
-            true
+        for phone in gone {
+            self.forget(phone);
         }
+        was && !self.on()
     }
 
     pub fn lets(&self, phone: DeviceId) -> bool {
-        self.phones.contains(&phone)
+        self.gate.phones().contains_key(&phone)
     }
 
-    /// Whether `phone` may do something, or what it is told.
+    /// As [`Gate::may`].
     pub fn may(&self, phone: DeviceId) -> Result<Permit, &'static str> {
-        match (self.lets(phone), self.on()) {
-            (true, _) => Ok(self.permit.clone()),
-            (false, true) => Err(LATER),
-            (false, false) => Err(OFF),
-        }
+        self.gate.may(phone)
     }
 
     /// `phone` does something: whether that is the first time, which is noted.
@@ -109,7 +153,7 @@ mod tests {
         control.turn_on([]);
         assert!(!control.on(), "there is no phone to let");
         control.turn_on([one, two]);
-        assert!(control.may(one).unwrap().load(Ordering::SeqCst) && control.may(two).is_ok());
+        assert!(control.may(one).unwrap().over().is_none() && control.may(two).is_ok());
         assert_eq!(control.may(late).err(), Some(LATER));
         control.turn_on([one, two, late]);
         assert!(control.may(late).is_ok());
@@ -124,7 +168,7 @@ mod tests {
         assert!(control.stop() && !control.stop());
         assert_eq!(control.may(one).err(), Some(OFF));
         control.turn_on([one]);
-        assert!(!began.load(Ordering::SeqCst) && control.may(one).unwrap().load(Ordering::SeqCst));
+        assert_eq!((began.over(), control.may(one).unwrap().over()), (Some(STOPPED), None));
     }
 
     #[test]
@@ -132,9 +176,13 @@ mod tests {
         let [one, two, _] = ids();
         let mut control = Control::default();
         control.turn_on([one, two]);
-        let permit = control.may(two).unwrap();
+        let (first, permit) = (control.may(one).unwrap(), control.may(two).unwrap());
         assert!(!control.keep(&[two]) && !control.lets(one) && control.on());
-        assert!(control.keep(&[]) && !control.on() && !permit.load(Ordering::SeqCst));
+        // What it was doing ends, and what the other does goes on.
+        assert_eq!((first.over(), permit.over()), (Some(REMOVED), None));
+        // The threads of the server see the same.
+        assert!(control.gate().may(one).err() == Some(LATER) && control.gate().may(two).is_ok());
+        assert!(control.keep(&[]) && !control.on() && permit.over() == Some(REMOVED));
         assert!(!control.keep(&[]), "it was off already");
     }
 

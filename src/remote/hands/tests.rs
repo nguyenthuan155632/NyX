@@ -89,7 +89,7 @@ fn a_shortcut_is_the_key_that_has_the_letter() {
     // By itself it is text, and needs no key.
     for (key, shift, text) in [('a', false, "a"), ('é', false, "é"), ('é', true, "É")] {
         let act = LookAct::Key(LookKey::Character(key), LookMods { shift, ..NONE });
-        assert_eq!(done(act), [Step::Text(text.into())]);
+        assert_eq!(done(act), [Step::Text(text.into()), Step::Rest(PACE)]);
     }
 }
 
@@ -116,6 +116,31 @@ fn a_text_goes_in_pieces_that_split_no_character() {
     let keys: Vec<u16> = steps.iter().filter_map(|step| if let Step::Key { stroke, down: true, .. } = step { Some(stroke.code) } else { None }).collect();
     assert_eq!(keys, [36, 48], "Return and Tab");
     assert!(done(LookAct::Text(String::new())).is_empty());
+}
+
+fn rests(steps: &[Step]) -> u64 {
+    steps.iter().map(|step| if let Step::Rest(ms) = step { *ms } else { 0 }).sum()
+}
+
+#[test]
+fn a_long_text_takes_its_time_and_one_that_takes_too_long_is_refused() {
+    // The longest that the server lets through.
+    let steps = done(LookAct::Text("a".repeat(nyx_remote::limits::MAX_TYPED)));
+    let typed: usize = steps.iter().map(|step| if let Step::Text(text) = step { text.len() } else { 0 }).sum();
+    assert_eq!(typed, nyx_remote::limits::MAX_TYPED);
+    assert!(rests(&steps) >= typed as u64, "a character a millisecond at most");
+    // Something is between any two pieces, for it to be stopped there.
+    assert!(steps.windows(2).all(|two| !matches!(two, [Step::Text(_), Step::Text(_)])));
+    assert!(rests(&done(LookAct::Text("let x = 1;\n".repeat(150)))) <= LONGEST, "a page of code");
+    let lines = LookAct::Text("\n".repeat(4096));
+    assert_eq!(super::steps(&lines, MAIN, (0.0, 0.0), &american()), Err(TOO_LONG.into()));
+}
+
+#[test]
+fn a_character_with_a_heap_of_marks_loses_none_of_them() {
+    let text = format!("e{}", "\u{301}".repeat(50));
+    let pieces: Vec<String> = done(LookAct::Text(text.clone())).into_iter().filter_map(|step| if let Step::Text(text) = step { Some(text) } else { None }).collect();
+    assert!(pieces.iter().all(|piece| piece.encode_utf16().count() <= PIECE) && pieces.concat() == text);
 }
 
 #[test]

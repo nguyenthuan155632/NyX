@@ -1,10 +1,12 @@
 //! What a phone does to a window or a screen, as the steps of a hand on the mouse and
 //! the keyboard of this Mac. They are made on the thread of the windows, which knows
-//! where everything is, and taken on a thread of the server ([`post`]), one phone after
-//! the other.
+//! where everything is, and taken on a thread of the server ([`turn`]), one phone after the
+//! other: [`post`] makes events of them.
 
+pub mod away;
 pub mod keys;
 pub mod post;
+pub mod turn;
 
 use nyx_remote::{LookAct, LookButton, LookMods, LookPlace};
 use unicode_segmentation::UnicodeSegmentation;
@@ -65,11 +67,17 @@ const SETTLES: u64 = 15;
 const EVERY: u64 = 16;
 /// Most UTF-16 units that one event takes.
 const PIECE: usize = 20;
+/// How long after each of them, so that no text comes faster than about a thousand
+/// characters a second, and most of a long one is still to come when it is stopped.
+const PACE: u64 = 20;
+/// How long all of it may take: the phone waits, and so do the others.
+const LONGEST: u64 = 5_500;
+const TOO_LONG: &str = "This is too much to type at once: send it in parts";
 
 /// The steps for `act` in `frame`. `pointer` is where the pointer is now.
 pub fn steps(act: &LookAct, frame: Frame, pointer: Point, keyboard: &Keyboard) -> Result<Vec<Step>, String> {
     let plain = LookMods::NONE;
-    Ok(match act {
+    let steps = match act {
         LookAct::Tap { x, y, mods } => clicks(frame.point(LookPlace { x: *x, y: *y }), LookButton::Left, 1, *mods),
         LookAct::Press { x, y, button, count, mods } => clicks(frame.point(LookPlace { x: *x, y: *y }), *button, *count, *mods),
         LookAct::Move { x, y } => vec![Step::To { at: frame.point(LookPlace { x: *x, y: *y }), holds: None, mods: plain }],
@@ -88,7 +96,9 @@ pub fn steps(act: &LookAct, frame: Frame, pointer: Point, keyboard: &Keyboard) -
             Some((stroke, mods)) => pressed(stroke, mods),
         },
         LookAct::Nav(_) => return Err(NO_PAGE.into()),
-    })
+    };
+    let takes: u64 = steps.iter().map(|step| if let Step::Rest(ms) = step { *ms } else { 0 }).sum();
+    if takes > LONGEST { Err(TOO_LONG.into()) } else { Ok(steps) }
 }
 
 fn clicks(at: Point, button: LookButton, count: u8, mods: LookMods) -> Vec<Step> {
@@ -137,9 +147,10 @@ fn typed(text: &str, keyboard: &Keyboard) -> Vec<Step> {
     let mut piece = String::new();
     let give = |piece: &mut String, steps: &mut Vec<Step>| {
         if !piece.is_empty() {
-            steps.push(Step::Text(std::mem::take(piece)));
+            steps.extend([Step::Text(std::mem::take(piece)), Step::Rest(PACE)]);
         }
     };
+    let units = |text: &str| text.encode_utf16().count();
     for part in text.replace("\r\n", "\n").graphemes(true) {
         let key = match part {
             "\n" | "\r" => Some(nyx_remote::TermKey::Enter),
@@ -152,10 +163,16 @@ fn typed(text: &str, keyboard: &Keyboard) -> Vec<Step> {
                 steps.extend(pressed(stroke, mods));
             }
         } else if !part.chars().any(char::is_control) {
-            if piece.encode_utf16().count() + part.encode_utf16().count() > PIECE {
+            if units(&piece) + units(part) > PIECE {
                 give(&mut piece, &mut steps);
             }
-            piece.push_str(part);
+            // A letter with a heap of marks on it is more than an event takes.
+            for c in part.chars() {
+                if units(&piece) + c.len_utf16() > PIECE {
+                    give(&mut piece, &mut steps);
+                }
+                piece.push(c);
+            }
         }
     }
     give(&mut piece, &mut steps);

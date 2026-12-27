@@ -16,7 +16,7 @@ use winit::event_loop::EventLoopProxy;
 use crate::UserEvent;
 use crate::remote::Event;
 use crate::remote::control::STOP_KEYS;
-use crate::remote::hands::{Point, post};
+use crate::remote::hands::{Point, keys::Keyboard, post};
 use crate::webview::nsstring;
 
 /// The signs that are up. All of it is of the main thread.
@@ -24,6 +24,8 @@ use crate::webview::nsstring;
 pub(in crate::app::remote) struct Signs {
     item: Option<Item>,
     keys: Option<HotKey>,
+    /// Another program has them, which was said.
+    taken: bool,
 }
 
 thread_local! {
@@ -48,11 +50,11 @@ impl Signs {
     pub(super) fn show(&mut self, says: Option<&str>, proxy: &EventLoopProxy<UserEvent>) {
         match (says, &self.item) {
             (None, _) => self.item = None,
-            (Some(says), Some(item)) if item.says == says => {}
+            (Some(says), Some(item)) if (&*item.says, item.keys) == (says, self.keys.is_some()) => {}
             (Some(says), _) => {
                 stops_with(proxy);
                 self.item = None;
-                self.item = Item::new(says);
+                self.item = Item::new(says, self.keys.is_some());
             }
         }
     }
@@ -60,11 +62,18 @@ impl Signs {
     /// The keys are taken only while there is something to stop.
     pub(super) fn keys(&mut self, on: bool, proxy: &EventLoopProxy<UserEvent>) {
         if !on {
-            self.keys = None;
+            (self.keys, self.taken) = (None, false);
         } else if self.keys.is_none() {
             stops_with(proxy);
             self.keys = HotKey::new();
+            if self.keys.is_none() && !std::mem::replace(&mut self.taken, true) {
+                eprintln!("nyx: {STOP_KEYS} does not stop the phones: another program has these keys");
+            }
         }
+    }
+
+    pub(super) fn has_keys(&self) -> bool {
+        self.keys.is_some()
     }
 }
 
@@ -72,11 +81,13 @@ impl Signs {
 struct Item {
     item: Retained<AnyObject>,
     says: String,
+    /// It names them.
+    keys: bool,
     _target: Retained<AnyObject>,
 }
 
 impl Item {
-    fn new(says: &str) -> Option<Self> {
+    fn new(says: &str, keys: bool) -> Option<Self> {
         // SAFETY: AppKit's messages with the types it declares, on the main thread. A
         // button does not keep its target, so this does.
         unsafe {
@@ -92,10 +103,10 @@ impl Item {
             let look: Retained<AnyObject> = msg_send_id![class!(NSDictionary), dictionaryWithObject: &*red, forKey: &*nsstring("NSColor")];
             let title: Retained<AnyObject> = msg_send_id![msg_send_id![class!(NSAttributedString), alloc], initWithString: &*title, attributes: &*look];
             let _: () = msg_send![&button, setAttributedTitle: &*title];
-            let _: () = msg_send![&button, setToolTip: &*nsstring(&format!("{says}. Click to stop it, or press {STOP_KEYS}."))];
+            let _: () = msg_send![&button, setToolTip: &*nsstring(&if keys { format!("{says}. Click to stop it, or press {STOP_KEYS}.") } else { format!("{says}. Click to stop it.") })];
             let _: () = msg_send![&button, setTarget: &*target];
             let _: () = msg_send![&button, setAction: sel!(stopPhones:)];
-            Some(Self { item, says: says.into(), _target: target })
+            Some(Self { item, says: says.into(), keys, _target: target })
         }
     }
 }
@@ -146,9 +157,19 @@ unsafe extern "C" {
 
 const KEYBOARD: u32 = u32::from_be_bytes(*b"keyb");
 const PRESSED: u32 = 5;
-/// The key of the full stop, and ⌃⌥⌘ as Carbon counts them.
-const STOP_CODE: u32 = 47;
+/// The key of the full stop where no keyboard says which it is, and ⌃⌥⌘ and ⇧ as Carbon
+/// counts them.
+const STOP_CODE: u16 = 47;
 const STOP_MODS: u32 = 0x1000 | 0x0800 | 0x0100;
+const SHIFT: u32 = 0x0200;
+
+/// The key that has the full stop, and what is held down with it: on a French keyboard
+/// it is another one than on an American one, and takes ⇧.
+fn stop_key(keyboard: &Keyboard) -> (u32, u32) {
+    let key = keyboard.0.iter().filter(|(gives, ..)| *gives == '.').min_by_key(|(.., shift)| *shift);
+    let (code, shift) = key.map_or((STOP_CODE, false), |(_, code, shift)| (*code, *shift));
+    (code.into(), if shift { STOP_MODS | SHIFT } else { STOP_MODS })
+}
 
 extern "C" fn key_pressed(_next: *mut c_void, _event: *mut c_void, _data: *mut c_void) -> i32 {
     // NyX has no other key of this kind.
@@ -164,6 +185,7 @@ impl HotKey {
     /// `None` when another program has them.
     fn new() -> Option<Self> {
         static HEARS: OnceLock<bool> = OnceLock::new();
+        let (code, mods) = stop_key(&Keyboard::now());
         // SAFETY: documented calls on the main thread; the handler lives as long as NyX.
         unsafe {
             let target = GetApplicationEventTarget();
@@ -172,9 +194,8 @@ impl HotKey {
                 InstallEventHandler(target, key_pressed, 1, &kind, null_mut(), null_mut()) == 0
             });
             let mut key = null_mut();
-            let failed = RegisterEventHotKey(STOP_CODE, STOP_MODS, KeyId { signature: u32::from_be_bytes(*b"NyXS"), id: 1 }, target, 0, &mut key);
+            let failed = RegisterEventHotKey(code, mods, KeyId { signature: u32::from_be_bytes(*b"NyXS"), id: 1 }, target, 0, &mut key);
             if !hears || failed != 0 || key.is_null() {
-                eprintln!("nyx: {STOP_KEYS} does not stop the phones: another program has these keys");
                 return None;
             }
             Some(Self(key))
@@ -212,3 +233,14 @@ pub(super) fn window_at(at: Point) -> Option<i64> {
     (number > 0).then_some(number as i64)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_keys_that_stop_it_are_those_of_this_keyboard() {
+        assert_eq!(stop_key(&Keyboard(vec![('.', 47, false), ('>', 47, true)])), (47, 0x1900));
+        assert_eq!(stop_key(&Keyboard(vec![(';', 43, false), ('.', 43, true)])), (43, 0x1b00));
+        assert_eq!(stop_key(&Keyboard::default()).0, 47);
+    }
+}

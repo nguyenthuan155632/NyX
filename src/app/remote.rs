@@ -52,6 +52,8 @@ pub(crate) struct Remote {
     /// Who can do so now, as the badge says it.
     controls: Option<String>,
     signs: control::Signs,
+    /// What a phone does at this moment.
+    doing: Option<control::Doing>,
     /// When it is seen again who looks, while one may.
     looks_again: Option<Instant>,
     /// Answers that are typed as keys, in a moment.
@@ -97,9 +99,9 @@ struct Running {
 }
 
 impl Running {
-    fn start(port: u16, proxy: EventLoopProxy<UserEvent>) -> Result<Self, String> {
+    fn start(port: u16, proxy: EventLoopProxy<UserEvent>, gate: crate::remote::control::Gate) -> Result<Self, String> {
         let state = instance::state_dir().ok_or("this Mac has no folder for the state of NyX")?;
-        let link = Arc::new(Link::new(move |event| proxy.send_event(UserEvent::Remote(event)).is_ok()));
+        let link = Arc::new(Link::new(move |event| proxy.send_event(UserEvent::Remote(event)).is_ok()).with_gate(gate));
         let mac = crate::remote::mac_name();
         let options = Options { port, store: state.join(crate::remote::STORE), mac_name: mac.clone(), nyx_version: env!("CARGO_PKG_VERSION").into() };
         // Tailscale brings the phones here: no network reaches the port.
@@ -156,7 +158,7 @@ impl App {
         if self.remote.running.is_some() || !self.has_phones() {
             return;
         }
-        match Running::start(self.config.remote.port, self.proxy.clone()) {
+        match Running::start(self.config.remote.port, self.proxy.clone(), self.remote.control.gate()) {
             Ok(running) => {
                 self.remote.running = Some(running);
                 (self.remote.failed, self.remote.retry) = (None, None);
@@ -345,8 +347,17 @@ impl App {
             Event::Request { pane, text, rests, asked, reply } => self.request_from_phone(pane, &text, rests, asked, reply),
             Event::Takers(reply) => drop(reply.try_send(self.agent_takers())),
             Event::Offers { phone, reply } => drop(reply.try_send(self.look_offers(event_loop, phone))),
-            Event::Reach { phone, target, act, asked, reply } => drop(reply.try_send(self.reach(event_loop, phone, target, &act, asked))),
-            Event::Reached(target) => self.looks_different(target),
+            Event::Reach { phone, target, act, asked, reply } => {
+                let reach = self.reach(event_loop, phone, target, &act, asked);
+                // Whoever asked gave up, and does nothing.
+                if reply.try_send(reach).is_err() {
+                    self.remote.doing = None;
+                }
+            }
+            Event::Reached(target) => {
+                self.remote.doing = None;
+                self.looks_different(target);
+            }
             Event::StopControl => self.stop_control(),
             Event::Look { target, asked, reply } => drop(reply.try_send(self.look_for_phone(event_loop, target, asked))),
             Event::Act { target, act, asked, reply } => self.act_for_phone(target, &act, asked, reply),
@@ -385,12 +396,12 @@ impl App {
     }
 
     /// What of the remote is due: when to look again.
-    pub(in crate::app) fn remote_due(&mut self, now: Instant) -> Option<Instant> {
+    pub(in crate::app) fn remote_due(&mut self, event_loop: &ActiveEventLoop, now: Instant) -> Option<Instant> {
         self.sync_pairing(now);
         let ticket = self.remote.ticket.as_ref().and_then(|ticket| ticket.ends(now));
         let retry = self.retry_due(now);
         let way = self.way_due(now);
-        [ticket, retry, way, self.panel_due(now), self.watch_due(now), self.typing_due(now), self.handing_due(now), self.keys_due(now), self.recheck_due(now), self.control_due(now)].into_iter().flatten().min()
+        [ticket, retry, way, self.panel_due(now), self.watch_due(now), self.typing_due(now), self.handing_due(now), self.keys_due(now), self.recheck_due(now), self.doing_due(event_loop, now), self.control_due(now)].into_iter().flatten().min()
     }
 
     /// Phones can pair exactly while a panel is open or `nyx remote pair` waits,

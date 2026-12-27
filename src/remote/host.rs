@@ -14,9 +14,9 @@ use nyx_remote::{
 };
 
 use super::asking::{self, Taker, Wait};
-use super::control;
+use super::control::{self, Gate};
 use super::front::Look;
-use super::hands;
+use super::hands::turn::Hands;
 use super::look::{self, Reach, Sight};
 use super::prompts;
 use super::repos::{self, Repos};
@@ -67,7 +67,7 @@ pub enum Event {
     /// What `phone` does to a window or a screen; `None` while the window comes to
     /// the front.
     Reach { phone: DeviceId, target: LookTarget, act: LookAct, asked: Instant, reply: SyncSender<Result<Option<Reach>, String>> },
-    /// That was done to it.
+    /// That was done to it, or as much as was let.
     Reached(LookTarget),
     /// The person stops the phones that control this Mac.
     StopControl,
@@ -113,6 +113,9 @@ pub struct Link {
     pub checks: Checks,
     /// The pictures that phones sent.
     uploads: Uploads,
+    /// Which phones may control this Mac, and what does it for them.
+    gate: Gate,
+    hands: Hands,
 }
 
 /// How often it is seen whether the app is still there to answer.
@@ -122,7 +125,12 @@ impl Link {
     /// `send` gives an event to the thread of the windows, and says whether it
     /// is still there.
     pub fn new(send: impl Fn(Event) -> bool + Send + Sync + 'static) -> Self {
-        Self { send: Box::new(send), over: AtomicBool::new(false), screens: Screens::default(), talks: Talks::default(), repos: Repos::default(), checks: Checks::default(), uploads: Uploads::default() }
+        Self { send: Box::new(send), over: AtomicBool::new(false), screens: Screens::default(), talks: Talks::default(), repos: Repos::default(), checks: Checks::default(), uploads: Uploads::default(), gate: Gate::default(), hands: Hands::default() }
+    }
+
+    /// With the phones that may control this Mac.
+    pub fn with_gate(self, gate: Gate) -> Self {
+        Self { gate, ..self }
     }
 
     /// Nothing is answered any more: whoever waits hears so at once. Before the
@@ -171,13 +179,18 @@ impl Link {
     }
 
     /// Does `act` to a window or a screen, here, as it takes its time. A window that is
-    /// behind another one is brought to the front first.
+    /// behind another one is brought to the front first. The app is asked only for a phone
+    /// that may, and only once nobody else has the hand: what it says is of this moment.
     fn reach(&self, phone: DeviceId, target: LookTarget, act: &LookAct) -> Result<(), String> {
+        self.gate.may(phone)?;
+        let turn = self.hands.turn()?;
         for _ in 0..COMES {
+            // It may have been stopped while this waited.
+            self.gate.may(phone)?;
             let asked = Instant::now();
             let reach = self.ask(instance::ANSWER_WAIT, |reply| Event::Reach { phone, target, act: act.clone(), asked, reply })??;
-            if let Some(Reach { steps, permit }) = reach {
-                let done = hands::post::take(&steps, &permit);
+            if let Some(Reach { steps, permits }) = reach {
+                let done = turn.take(&steps, &permits);
                 (self.send)(Event::Reached(target));
                 return done;
             }
@@ -499,7 +512,75 @@ impl Host for Link {
 mod tests {
     use std::sync::Arc;
 
+    use super::super::control::{Control, LATER, OFF, REMOVED, STOPPED};
+    use super::super::hands::Step;
+    use super::super::hands::turn::tests::{List, all, drag};
+    use super::super::tests::phone;
     use super::*;
+
+    /// A server whose app lets everything through that gets to it, with how often it was
+    /// asked, and the list of what is done.
+    fn reaching(control: &Control, rests: bool) -> (Arc<Link>, Arc<std::sync::atomic::AtomicUsize>, List) {
+        let (list, asked) = (List { rests, ..List::default() }, Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        let (gate, count) = (control.gate(), asked.clone());
+        let mut link = Link::new(move |event| {
+            if let Event::Reach { phone, act, reply, .. } = event {
+                count.fetch_add(1, Ordering::SeqCst);
+                let reach = gate.may(phone).map(|permit| Some(Reach { steps: all(&act), permits: [permit, Default::default()] }));
+                let _ = reply.try_send(reach.map_err(String::from));
+            }
+            true
+        });
+        link.hands = Hands::on(list.clone());
+        (Arc::new(link.with_gate(control.gate())), asked, list)
+    }
+
+    #[test]
+    fn a_phone_that_may_not_costs_the_app_nothing_and_does_nothing() {
+        let [one, late] = ["a1", "b2"].map(|id| phone(id, "").id);
+        let mut control = Control::default();
+        let (link, asked, list) = reaching(&control, false);
+        let does = |phone, act: LookAct| link.look_act_by(phone, LookTarget::screen(1), act);
+        assert_eq!(does(one, drag(0)), Err(OFF.into()));
+        control.turn_on([one]);
+        assert_eq!(does(late, LookAct::Text("rm".into())), Err(LATER.into()));
+        assert_eq!((asked.load(Ordering::SeqCst), list.steps().len()), (0, 0));
+        assert_eq!(does(one, drag(0)), Ok(()));
+        assert!(asked.load(Ordering::SeqCst) == 1 && matches!(list.steps().last(), Some(Step::Up { .. })));
+        let before = list.steps().len();
+        control.stop();
+        assert_eq!(does(one, drag(0)), Err(OFF.into()));
+        assert_eq!((asked.load(Ordering::SeqCst), list.steps().len()), (1, before));
+    }
+
+    /// One phone drags and another one waits for the hand: each is stopped or removed.
+    #[test]
+    fn what_is_under_way_ends_at_once_and_what_waits_is_never_done() {
+        let [one, two] = ["a1", "b2"].map(|id| phone(id, "").id);
+        for removed in [false, true] {
+            let mut control = Control::default();
+            control.turn_on([one, two]);
+            let (link, _, list) = reaching(&control, true);
+            let does = |phone| {
+                let link = link.clone();
+                std::thread::spawn(move || link.look_act_by(phone, LookTarget::screen(1), drag(5000)))
+            };
+            let first = does(one);
+            while list.steps().len() < 5 {
+                std::thread::yield_now();
+            }
+            let second = does(if removed { one } else { two });
+            std::thread::sleep(Duration::from_millis(50));
+            let stopped = Instant::now();
+            let _ = if removed { control.forget(one) } else { control.stop() };
+            assert_eq!(first.join().unwrap(), Err(if removed { REMOVED } else { STOPPED }.into()));
+            assert_eq!(second.join().unwrap(), Err(if removed { LATER } else { OFF }.into()));
+            assert!(stopped.elapsed() < Duration::from_millis(500));
+            let steps = list.steps();
+            assert_eq!(steps.iter().filter(|step| matches!(step, Step::Down { .. })).count(), 1, "the one that waited did nothing");
+            assert!(matches!(steps.last(), Some(Step::Up { .. })));
+        }
+    }
 
     #[test]
     fn what_the_app_answers_is_what_the_server_gets() {

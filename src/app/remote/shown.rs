@@ -136,6 +136,10 @@ impl App {
     /// Unpairs a phone, which is cut off at once.
     pub(super) fn remove_phone(&mut self, id: DeviceId) -> Result<(), String> {
         let Some(running) = &self.remote.running else { return Err(instance::QUITTING.into()) };
+        // Before all else: it may have the mouse in its hand.
+        if self.remote.control.forget(id) {
+            eprintln!("nyx: phones may not control this Mac any more: the last one was removed");
+        }
         match running.server.remove(&id) {
             Ok(true) => Ok(()),
             Ok(false) => Err("this phone is not paired any more".into()),

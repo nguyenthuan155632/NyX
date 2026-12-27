@@ -9,15 +9,44 @@ use winit::platform::macos::MonitorHandleExtMacOS;
 
 use super::look::allowed_window;
 use super::*;
-use crate::remote::control::{self, NEEDS_ACCESS, NEEDS_SIGHT, SEEN_FIRST};
-use crate::remote::hands::{Frame, keys::Keyboard, post, steps};
+use crate::remote::control::{self, AWAY, MOVED, NEEDS_ACCESS, NEEDS_SIGHT, NO_KEYS, Permit, SEEN_FIRST};
+use crate::remote::hands::{Frame, Step, away, keys::Keyboard, post, steps};
 use crate::remote::host::{SEEING, too_late};
-use crate::remote::look::Reach;
+use crate::remote::look::{NOT_THERE, Reach, SCREEN_OFF};
 
 pub(super) use native::Signs;
 
 /// How often it is seen who looks at what, while a phone may control the Mac.
 const LOOKS: Duration = Duration::from_millis(500);
+/// How often it is seen whether a phone may still do what it does at this moment. What
+/// happens on this thread is seen at once.
+const AGAIN: Duration = Duration::from_millis(50);
+/// It is over by then, even if nothing says so.
+const OVER: Duration = Duration::from_secs(10);
+
+/// What a phone does at this moment: a drag takes its time, and so does a long text.
+pub(super) struct Doing {
+    phone: DeviceId,
+    target: LookTarget,
+    /// Where that was as it began.
+    frame: Frame,
+    /// It types, and so only where the keys were as it began.
+    types: bool,
+    began: Instant,
+    act: Permit,
+}
+
+impl Doing {
+    /// Whether it may go on, with the target being there now, `has_keys` for a window.
+    fn goes_on(&self, frame: Frame, has_keys: Option<bool>) -> Result<(), &'static str> {
+        match has_keys {
+            // A window goes along when it is dragged by its title. A screen does not.
+            None if frame != self.frame => Err(MOVED),
+            Some(false) if self.types => Err(NO_KEYS),
+            _ => Ok(()),
+        }
+    }
+}
 
 impl App {
     /// Lets the phones that are paired now control this Mac, or no phone any more.
@@ -33,11 +62,15 @@ impl App {
         self.remote.control.turn_on(phones.iter().map(|phone| phone.id));
         if self.remote.control.on() {
             eprintln!("nyx: phones may control this Mac now: {}", phones.iter().map(|phone| phone.name.as_str()).collect::<Vec<_>>().join(", "));
-            self.remote.said = Some(if post::allowed() { format!("{} stops it from anywhere", control::STOP_KEYS) } else { NEEDS_ACCESS.into() });
-        } else {
-            self.remote.said = Some("No phone is paired: pair one first".into());
+            away::watch();
         }
         self.see_control();
+        self.remote.said = Some(match (self.remote.control.on(), post::allowed()) {
+            (false, _) => "No phone is paired: pair one first".into(),
+            (true, false) => NEEDS_ACCESS.into(),
+            (true, true) if self.remote.signs.has_keys() => format!("{} stops it from anywhere", control::STOP_KEYS),
+            (true, true) => format!("The menu bar has a button that stops it. {} do not: another program has them", control::STOP_KEYS),
+        });
     }
 
     /// Ends it at once, also what is under way.
@@ -62,18 +95,9 @@ impl App {
             return Err(instance::BUSY.into());
         }
         let permit = self.remote.control.may(phone)?;
-        let (frame, window) = match target.kind {
-            LookKind::Screen => (post::screen(self.allowed_screen(event_loop, target.id)?.native_id()), None),
-            LookKind::Window => {
-                let wid = allowed_window(self, target.id)?;
-                (self.frame_of(wid).ok_or(crate::remote::look::NOT_THERE)?, Some(wid))
-            }
-            LookKind::Pane => return Err(control::NO_PAGE.into()),
-        };
-        // The badge is there while it is looked at, so nothing is done without one.
-        let looks = self.remote.running.as_ref().map(|running| running.server.looks()).unwrap_or_default();
-        if !looks.contains(&(phone, target)) {
-            return Err(SEEN_FIRST.into());
+        let (frame, window) = self.reachable(event_loop, phone, target)?;
+        if away::is_away() {
+            return Err(AWAY.into());
         }
         if !post::allowed() {
             self.ask_for_access();
@@ -95,7 +119,53 @@ impl App {
             let name = self.phone_names([phone]).pop().unwrap_or_default();
             eprintln!("nyx: {name} controls this Mac");
         }
-        Ok(Some(Reach { steps, permit }))
+        let types = steps.iter().any(|step| matches!(step, Step::Text(_) | Step::Key { .. }));
+        let act = Permit::default();
+        self.remote.doing = Some(Doing { phone, target, frame, types, began: Instant::now(), act: act.clone() });
+        Ok(Some(Reach { steps, permits: [permit, act] }))
+    }
+
+    /// Where `target` is, and which window it is, if `phone` may do something to it at
+    /// this moment: it is asked before anything is done, and again and again meanwhile.
+    fn reachable(&self, event_loop: &ActiveEventLoop, phone: DeviceId, target: LookTarget) -> Result<(Frame, Option<WindowId>), &'static str> {
+        self.remote.control.may(phone)?;
+        if !self.config.remote.show_screen {
+            return Err(SCREEN_OFF);
+        }
+        let (frame, window) = match target.kind {
+            LookKind::Screen => (post::screen(self.allowed_screen(event_loop, target.id)?.native_id()), None),
+            LookKind::Window => {
+                let wid = allowed_window(self, target.id)?;
+                (self.frame_of(wid).ok_or(NOT_THERE)?, Some(wid))
+            }
+            LookKind::Pane => return Err(control::NO_PAGE),
+        };
+        if frame.w < 1.0 || frame.h < 1.0 {
+            return Err(NOT_THERE);
+        }
+        // The badge is there while it is looked at, so nothing is done without one.
+        let looks = self.remote.running.as_ref().map(|running| running.server.looks()).unwrap_or_default();
+        if !looks.contains(&(phone, target)) {
+            return Err(SEEN_FIRST);
+        }
+        Ok((frame, window))
+    }
+
+    /// Ends what a phone does at this moment when it may not go on: a private page came
+    /// into sight, a pane is kept from now on, a screen went, the phone looks away.
+    pub(super) fn doing_due(&mut self, event_loop: &ActiveEventLoop, now: Instant) -> Option<Instant> {
+        let doing = self.remote.doing.as_ref()?;
+        let goes_on = self.reachable(event_loop, doing.phone, doing.target).and_then(|(frame, window)| {
+            let has_keys = window.map(|wid| self.windows.get(&wid).is_some_and(|win| win.focused));
+            doing.goes_on(frame, has_keys)
+        });
+        if let Err(why) = goes_on {
+            doing.act.end(why);
+        }
+        if goes_on.is_err() || now.saturating_duration_since(doing.began) > OVER {
+            self.remote.doing = None;
+        }
+        self.remote.doing.as_ref().map(|_| now + AGAIN)
     }
 
     /// Has macOS tell the person where NyX gets the permission: once, as a phone that
@@ -117,8 +187,7 @@ impl App {
 
     /// Whether window `wid` gets all of `steps`: it has the keys, and nothing lies over
     /// the places where they click.
-    fn is_in_front(&self, wid: WindowId, steps: &[crate::remote::hands::Step]) -> bool {
-        use crate::remote::hands::Step;
+    fn is_in_front(&self, wid: WindowId, steps: &[Step]) -> bool {
         let Some(win) = self.windows.get(&wid) else { return false };
         let points = steps.iter().filter_map(|step| match step {
             Step::To { at, .. } | Step::Down { at, .. } | Step::Up { at, .. } => Some(*at),
@@ -190,5 +259,22 @@ impl App {
             Some("off") => self.stop_control(),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_goes_on_only_where_it_began() {
+        let frame = Frame { x: 0.0, y: 0.0, w: 100.0, h: 50.0 };
+        let phone = crate::remote::tests::phone("a1", "").id;
+        let doing = |types| Doing { phone, target: LookTarget::screen(1), frame, types, began: Instant::now(), act: Permit::default() };
+        let other = Frame { x: 100.0, ..frame };
+        assert_eq!((doing(false).goes_on(frame, None), doing(false).goes_on(other, None)), (Ok(()), Err(MOVED)));
+        // A window that is dragged by its title is where the hand takes it.
+        assert_eq!(doing(false).goes_on(other, Some(true)), Ok(()));
+        assert_eq!((doing(true).goes_on(frame, Some(true)), doing(true).goes_on(frame, Some(false))), (Ok(()), Err(NO_KEYS)));
     }
 }

@@ -4,8 +4,6 @@
 
 use std::ffi::c_void;
 use std::ptr::null;
-use std::sync::Mutex;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use nyx_remote::{LookButton, LookMods};
@@ -14,8 +12,8 @@ use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send_id};
 
 use super::keys::Stroke;
-use super::{Frame, Point, Step};
-use crate::remote::control::{Permit, STOPPED};
+use super::turn::{Desk, Hand};
+use super::{Frame, Point, Step, away};
 
 /// Of the macros of CoreGraphics, by what they are for.
 const HID: u32 = 0;
@@ -71,6 +69,10 @@ unsafe extern "C" {
 
 /// Whether NyX has the permission. It asks nobody.
 pub fn allowed() -> bool {
+    #[cfg(debug_assertions)]
+    if super::turn::paper::is_on() {
+        return true;
+    }
     // SAFETY: it takes nothing.
     unsafe { AXIsProcessTrusted() != 0 }
 }
@@ -123,55 +125,29 @@ impl Drop for Made {
     }
 }
 
-/// Two phones do not hold the mouse at the same time.
-static HAND: Mutex<()> = Mutex::new(());
+/// The desk of this Mac.
+pub struct Mac;
 
-/// Takes these steps, for as long as `permit` holds: when it is taken back, what is
-/// held down is let go and the rest is left.
-pub fn take(steps: &[Step], permit: &Permit) -> Result<(), String> {
-    let _hand = HAND.lock().unwrap_or_else(|broken| broken.into_inner());
-    // Of no real keyboard: what the person at the Mac holds down is not in it.
-    let source = Made::new(|| unsafe { CGEventSourceCreate(PRIVATE) }).ok_or("macOS lets NyX do nothing now")?;
-    // SAFETY: a source of now. Their own mouse goes on meanwhile.
-    unsafe { CGEventSourceSetLocalEventsSuppressionInterval(source.0, 0.0) };
-    walk(steps, || permit.load(Ordering::SeqCst), |step| {
-        if let Step::Rest(ms) = step {
-            return std::thread::sleep(Duration::from_millis(*ms));
-        }
-        for event in events(step, &source) {
-            // SAFETY: an event that was just made.
-            unsafe { CGEventPost(HID, event.0) };
-        }
-    })
-}
-
-/// Gives each of `steps` to `does` while `may` says so, and then what lets go of all
-/// that is still held down.
-fn walk(steps: &[Step], may: impl Fn() -> bool, mut does: impl FnMut(&Step)) -> Result<(), String> {
-    let mut held: Vec<Step> = Vec::new();
-    let mut last = None;
-    for step in steps {
-        if !may() {
-            for up in held.iter().rev() {
-                // Where the pointer is by now, not where it went down.
-                does(&match (up, last) {
-                    (Step::Up { button, click, mods, .. }, Some(at)) => Step::Up { at, button: *button, click: *click, mods: *mods },
-                    _ => up.clone(),
-                });
+impl Desk for Mac {
+    fn hand(&self) -> Result<Hand<'_>, String> {
+        // Of no real keyboard: what the person at the Mac holds down is not in it.
+        let source = Made::new(|| unsafe { CGEventSourceCreate(PRIVATE) }).ok_or("macOS lets NyX do nothing now")?;
+        // SAFETY: a source of now. Their own mouse goes on meanwhile.
+        unsafe { CGEventSourceSetLocalEventsSuppressionInterval(source.0, 0.0) };
+        Ok(Box::new(move |step| {
+            if let Step::Rest(ms) = step {
+                return std::thread::sleep(Duration::from_millis(*ms));
             }
-            return Err(STOPPED.into());
-        }
-        does(step);
-        match step {
-            Step::To { at, .. } => last = Some(*at),
-            Step::Down { at, button, click, mods } => held.push(Step::Up { at: *at, button: *button, click: *click, mods: *mods }),
-            Step::Key { stroke, down: true, .. } => held.push(Step::Key { stroke: *stroke, down: false, mods: LookMods::NONE }),
-            Step::Up { .. } => held.retain(|up| !matches!(up, Step::Up { .. })),
-            Step::Key { stroke, down: false, .. } => held.retain(|up| !matches!(up, Step::Key { stroke: of, .. } if of == stroke)),
-            Step::Scroll { .. } | Step::Text(_) | Step::Rest(_) => {}
-        }
+            for event in events(step, &source) {
+                // SAFETY: an event that was just made.
+                unsafe { CGEventPost(HID, event.0) };
+            }
+        }))
     }
-    Ok(())
+
+    fn away(&self) -> bool {
+        away::is_away()
+    }
 }
 
 /// The flags of what is held down.
@@ -231,10 +207,7 @@ fn events(step: &Step, source: &Made) -> Vec<Made> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::keys::Keyboard;
-    use super::super::steps;
     use super::*;
-    use nyx_remote::{LookAct, LookKey, LookPlace};
 
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
@@ -289,33 +262,6 @@ mod tests {
             unsafe { CGEventKeyboardGetUnicodeString(event.0, text.len(), &mut len, text.as_mut_ptr()) };
             assert_eq!(String::from_utf16_lossy(&text[..len]), "Xin chào 👋🏽");
         }
-    }
-
-    #[test]
-    fn what_is_held_down_is_let_go_when_it_is_stopped() {
-        let frame = Frame { x: 0.0, y: 0.0, w: 100.0, h: 100.0 };
-        let all = |act: &LookAct| steps(act, frame, (0.0, 0.0), &Keyboard::default()).unwrap();
-        let stop_after = |steps: &[Step], n: usize| {
-            let (count, mut seen) = (std::cell::Cell::new(0), Vec::new());
-            let outcome = walk(steps, || count.get() < n, |step| {
-                count.set(count.get() + 1);
-                seen.push(step.clone());
-            });
-            (outcome, seen)
-        };
-        let drag = all(&LookAct::Drag { from: LookPlace { x: 0.0, y: 0.0 }, to: LookPlace { x: 0.8, y: 0.8 }, ms: 0 });
-        let (outcome, seen) = stop_after(&drag, 7);
-        assert_eq!(outcome, Err(STOPPED.into()));
-        let Some(Step::To { at, .. }) = seen.iter().rev().find(|step| matches!(step, Step::To { .. })) else { panic!() };
-        assert_eq!(seen.last(), Some(&Step::Up { at: *at, button: LookButton::Left, click: 1, mods: LookMods::NONE }));
-        assert_eq!(seen.len(), 8);
-        let switch = all(&LookAct::Key(LookKey::Tab, LookMods { cmd: true, ctrl: true, ..LookMods::NONE }));
-        let (_, seen) = stop_after(&switch, 3);
-        let up: Vec<u16> = seen[3..].iter().map(|step| if let Step::Key { stroke, down: false, .. } = step { stroke.code } else { 0 }).collect();
-        assert_eq!(up, [48, 55, 59], "the key, ⌘ and ⌃");
-        let (outcome, seen) = stop_after(&drag, usize::MAX);
-        assert_eq!((outcome, seen), (Ok(()), drag), "nothing more once it is done");
-        assert_eq!(stop_after(&switch, 0), (Err(STOPPED.into()), Vec::new()));
     }
 
     #[test]

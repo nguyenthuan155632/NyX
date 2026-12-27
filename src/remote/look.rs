@@ -41,7 +41,8 @@ pub enum Sight {
 /// Where a phone does something to a window or a screen, and how.
 pub struct Reach {
     pub steps: Vec<super::hands::Step>,
-    pub permit: super::control::Permit,
+    /// That of the phone, and that of what it does now.
+    pub permits: [super::control::Permit; 2],
 }
 
 /// How long a page may take for its picture.
