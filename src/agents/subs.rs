@@ -70,6 +70,11 @@ impl Subs {
         }
     }
 
+    /// Whether the agent is gone.
+    pub fn is_over(&self) -> bool {
+        self.heard.over
+    }
+
     /// The subagent that the step `item` started, by what was heard or read.
     fn id_of(&self, item: &str) -> Option<&str> {
         let heard = self.heard.subs.iter().find(|sub| sub.item.as_deref() == Some(item)).map(|sub| &*sub.id);

@@ -563,7 +563,8 @@ app on the Mac that knows and has to see to this; the crate only passes it on.
 - `ask` is null when the agent asks nothing. A field that is false or null is left out
   elsewhere.
 - `pending` is true for a step that was called and is not over: it runs, or waits for a word of the
-  person. The item comes again without it once it is. A Mac from before there was `pending` never
+  person. The item comes again without it once it is, also when the agent ended before: then it is
+  `failed`, with `stopped` for its result. A Mac from before there was `pending` never
   says it, so there it cannot be told from a step that is done.
 - A step comes without its `detail`, which only `agent_detail` reads. The app puts it
   into the step, and keeps it when the step changes.

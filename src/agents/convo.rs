@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use nyx_agents::{Agent, Info};
-use nyx_agents::transcript::{Backward, Conversation, StepDetail, Tail, Update, read_picture, subagents_folder};
+use nyx_agents::transcript::{Backward, Conversation, Item, StepDetail, Tail, Update, read_picture, subagents_folder};
 use nyx_remote::{AgentItem, SubState};
 use nyx_remote::limits::MAX_AGENT_ITEMS;
 
@@ -37,6 +37,8 @@ pub struct Convo {
     /// Items that became a part of the one before them, and which that is.
     joined: HashMap<String, String>,
     subs: Subs,
+    /// Whether the agent was gone at the last look.
+    over: bool,
     /// It is of a subagent.
     side: bool,
 }
@@ -65,7 +67,7 @@ impl Convo {
         let mut subs = Subs::new(folder);
         subs.hear(heard);
         let tail = Tail::from_end(path).unwrap_or_else(|_| Tail::from_start(path));
-        let mut convo = Self { agent, path: path.into(), before: tail.backward(), tail, items, first: 0, came: 0, joined: HashMap::new(), subs, side };
+        let mut convo = Self { agent, path: path.into(), before: tail.backward(), tail, items, first: 0, came: 0, joined: HashMap::new(), subs, over: false, side };
         convo.fill();
         convo
     }
@@ -82,6 +84,7 @@ impl Convo {
 
     /// The newest items.
     pub fn view(&mut self) -> Vec<AgentItem> {
+        self.over = self.subs.is_over();
         let items = &self.items.items()[self.first..];
         self.subs.show(items);
         items.iter().map(|item| told::item(item, &self.subs)).collect()
@@ -146,6 +149,10 @@ impl Convo {
         }
         let shown = &self.items.items()[self.first..];
         places.extend(self.subs.look(shown).into_iter().map(|at| at + self.first));
+        // What was not done yet went with the agent.
+        if std::mem::replace(&mut self.over, self.subs.is_over()) != self.over {
+            places.extend((self.first..self.items.items().len()).filter(|&at| matches!(&self.items.items()[at], Item::Step(step) if step.pending)));
+        }
         places.sort_unstable();
         places.dedup();
         news.items = places.iter().map(|&at| told::item(&self.items.items()[at], &self.subs)).collect();
@@ -306,6 +313,19 @@ mod tests {
         let items = convo.look().unwrap().items;
         assert_eq!(ids(&items), ["r1"], "the same step, with its result");
         assert!(!pending(&items[0]));
+    }
+
+    #[test]
+    fn what_was_not_done_goes_with_the_agent() {
+        let file = File::new("gone", &(said(1) + &reads(1)));
+        let mut convo = file.open();
+        convo.view();
+        let is = |item: &AgentItem| if let AgentItem::Step(step) = item { (step.pending, step.failed, step.result.clone()) } else { panic!("{item:?}") };
+        convo.hear(&Heard { over: true, ..Heard::default() });
+        let items = convo.look().unwrap().items;
+        assert_eq!((ids(&items), is(&items[0])), (vec!["r1"], (false, true, Some("stopped".into()))));
+        assert_eq!(convo.look().unwrap(), News::default(), "it is told once");
+        assert_eq!(is(&convo.view()[1]), (false, true, Some("stopped".into())));
     }
 
     /// Every phone waits for its conversation meanwhile.

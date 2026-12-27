@@ -144,7 +144,7 @@ pub fn item(item: &Item, subs: &Subs) -> AgentItem {
 fn step(step: &Step, subs: &Subs) -> AgentStep {
     let agent = subs.told_of(step);
     // It went with the agent, which says nothing of that.
-    let gone = !step.failed && agent.as_ref().is_some_and(|agent| agent.state == SubState::Failed);
+    let gone = !step.failed && agent.as_ref().map_or(step.pending && subs.is_over(), |agent| agent.state == SubState::Failed);
     AgentStep {
         id: step.id.clone(),
         kind: match step.kind {
