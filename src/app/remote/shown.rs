@@ -98,7 +98,9 @@ impl App {
             return Shown { status, said: self.remote.said.clone(), ..Shown::default() };
         };
         let port = running.server.port();
-        let code = running.server.pairing().map(|pairing| {
+        // A code that lets nobody in is not shown.
+        let paused = running.server.pairing_pauses().map(panel::paused);
+        let code = running.server.pairing().filter(|_| paused.is_none()).map(|pairing| {
             let link = pairing_link(hosts, port, &pairing.code, &running.mac);
             if self.remote.qr.as_ref().is_none_or(|(of, _)| *of != link) {
                 let qr = Qr::of(&link).map(Arc::new);
@@ -120,7 +122,7 @@ impl App {
         devices.sort_by_key(|phone| !looks.iter().any(|(who, _)| *who == phone.id));
         let phones = devices.iter().map(row).collect();
         let sights = self.sights();
-        Shown { status, code, place: panel::place(hosts, port), phones, talk: None, sights, said: self.remote.said.clone() }
+        Shown { status, code, paused, place: panel::place(hosts, port), phones, talk: None, sights, said: self.remote.said.clone() }
     }
 
     pub(super) fn panel_due(&mut self, now: Instant) -> Option<Instant> {
@@ -179,7 +181,7 @@ impl App {
                 });
             }
             Deed::CopyLink => {
-                if let (Some((link, _)), Status::On) = (self.remote.qr.clone(), self.remote_status()) {
+                if let (Some((link, _)), Some(_), Status::On) = (self.remote.qr.clone(), &self.remote.shown.code, self.remote_status()) {
                     self.set_clipboard(link);
                     self.remote.said = Some("Copied the link. It pairs a phone for as long as the code is good.".into());
                 }

@@ -81,12 +81,17 @@ impl Book {
     /// there were too many wrong tries.
     pub(crate) fn attempt(&mut self, now: SystemTime) -> Result<Attempt, Status> {
         let open = self.open.as_ref().ok_or(Status::PairingNotOpen)?;
+        let attempt = Attempt { code: open.pairing.code.clone(), number: open.number };
+        if self.pauses(now).is_some() { Err(Status::Busy) } else { Ok(attempt) }
+    }
+
+    /// For how long nobody is let in, as there were too many wrong tries.
+    pub(crate) fn pauses(&mut self, now: SystemTime) -> Option<Duration> {
         // One that is still to come is of a clock that was set back.
         self.wrong.retain(|at| now.duration_since(*at).is_ok_and(|ago| ago < TRIES_IN));
-        if self.wrong.len() >= MAX_TRIES {
-            return Err(Status::Busy);
-        }
-        Ok(Attempt { code: open.pairing.code.clone(), number: open.number })
+        // Until this one is long enough ago, there are as many as may be.
+        let until = *self.wrong.get(self.wrong.len().checked_sub(MAX_TRIES)?)? + TRIES_IN;
+        until.duration_since(now).ok()
     }
 
     /// A phone showed whether it has the code of `attempt`. Whether it is let

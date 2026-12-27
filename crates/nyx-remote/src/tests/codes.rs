@@ -78,9 +78,11 @@ fn guessing_ends_whatever_code_there_is() {
     let over = TRIES_IN.as_secs();
     book.open(at(now));
     assert_eq!(book.attempt(at(now)).err(), Some(Status::Busy));
+    assert_eq!(book.pauses(at(now)), Some(Duration::from_secs(over - now)));
     book.refresh(at(over - 1));
     assert_eq!(book.attempt(at(over - 1)).err(), Some(Status::Busy));
     // The first is long enough ago, and so there is one more.
+    assert_eq!(book.pauses(at(over)), None);
     let attempt = book.attempt(at(over)).unwrap();
     book.settle(&attempt, false, at(over));
     assert_eq!(book.attempt(at(over)).err(), Some(Status::Busy));

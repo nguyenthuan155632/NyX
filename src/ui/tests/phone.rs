@@ -15,7 +15,7 @@ fn phones(n: usize) -> Vec<Phone> {
 fn on(n: usize) -> Shown {
     let qr = Qr::of("nyx://pair?h=studio.tail1234.ts.net,100.101.102.103&p=47600&c=ABC234&n=Studio").map(Arc::new);
     let code = Some(Code { text: "ABC 234".into(), left: 102, qr });
-    Shown { status: Status::On, code, place: "studio.tail1234.ts.net".into(), phones: phones(n), talk: Some(Talk { pane: 7, name: Some("Claude"), kept: false }), sights: Sights { pages: true, screen: false, pictures: true }, said: None }
+    Shown { status: Status::On, code, paused: None, place: "studio.tail1234.ts.net".into(), phones: phones(n), talk: Some(Talk { pane: 7, name: Some("Claude"), kept: false }), sights: Sights { pages: true, screen: false, pictures: true }, said: None }
 }
 
 fn drawn(panel: Panel, shown: Shown, (w, h, s): (f32, f32, f32)) -> Layout {
@@ -45,6 +45,18 @@ fn it_shows_the_code_its_time_and_the_phones() {
     assert!(phones(2).iter().all(|phone| has(&l, Deed::Remove(phone.id))) && has(&l, Deed::TurnOff) && has(&l, Deed::CopyLink));
     let none = drawn(Panel::open(), on(0), (1200.0, 800.0, 2.0));
     assert!(self::texts(&none).iter().any(|t| t == "No phone is paired yet."));
+}
+
+#[test]
+fn a_pairing_that_is_paused_says_so_and_offers_no_code() {
+    let paused = crate::remote::panel::paused(std::time::Duration::from_secs(500));
+    for size in [(1200.0, 800.0, 2.0), (360.0, 300.0, 2.0)] {
+        let l = drawn(Panel::open(), Shown { code: None, paused: Some(paused.clone()), ..on(1) }, size);
+        let texts = texts(&l);
+        assert!(texts.join(" ").contains("paused for about 9 minutes after too many wrong codes"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t.starts_with("Good for")) && !has(&l, Deed::CopyLink));
+        assert!(has(&l, Deed::Remove(phones(1)[0].id)));
+    }
 }
 
 #[test]

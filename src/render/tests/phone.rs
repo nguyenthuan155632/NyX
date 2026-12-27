@@ -19,6 +19,7 @@ fn on(names: &[&str]) -> Shown {
     Shown {
         status: Status::On,
         code: Some(Code { text: "ABC 234".into(), left: 102, qr: Qr::of(LINK).map(Arc::new) }),
+        paused: None,
         place: "studio.tail1234.ts.net".into(),
         phones: phones.collect(),
         talk: Some(Talk { pane: 7, name: Some("Claude"), kept: false }),

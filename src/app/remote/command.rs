@@ -85,6 +85,9 @@ impl App {
             Way::Open(hosts) => hosts,
             Way::Closed(why) => return Err(why.clone()),
         };
+        if let Some(left) = running.server.pairing_pauses() {
+            return Err(panel::paused(left));
+        }
         let code = running.server.pairing().ok_or_else(|| self.why_no_phones())?.code;
         let link = pairing_link(hosts, running.server.port(), &code, &running.mac);
         Ok(Pairing::Open { ticket, code, link }.line())

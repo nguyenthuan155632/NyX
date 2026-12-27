@@ -31,6 +31,7 @@ const HOW_TYPED: &str = "On the phone, with Tailscale on: open NyX and type this
 const OFF: &str = "The remote is off: no phone can reach NyX. Turn it on to pair a phone, and to follow and answer your agents from it.";
 const ASKING: &str = "Asking Tailscale for the way to this Mac …";
 const ELSEWHERE: &str = "Another NyX runs on this Mac, and the phones are with that one.";
+const STILL: &str = "The phones that are paired still get in.";
 const NONE_YET: &str = "No phone is paired yet.";
 
 /// Draws it under the title bar, and says where.
@@ -62,7 +63,7 @@ pub(super) fn panel(ui: &mut Ui, st: &UiState, panel: Panel, shown: &Shown) -> R
     let sights_h = if sights { SIGHTS_H * s } else { 0.0 };
     let around = said_h + talk_h + sights_h + (HEAD_H + 12.0 + ROW_H + 8.0) * s;
     let lines_h = (8.0 + BUTTON_H + 10.0 + LABEL_H) * s;
-    let scans = inner.w >= (QR_W + 16.0 + CODE_W) * s && around + lines_h + QR_W * s <= area;
+    let scans = shown.paused.is_none() && inner.w >= (QR_W + 16.0 + CODE_W) * s && around + lines_h + QR_W * s <= area;
     let explains = around + lines_h + CODE_H * s <= area;
     let code_h = if scans { QR_W } else { CODE_H } * s;
     let lines_h = if explains { lines_h } else { 12.0 * s };
@@ -111,12 +112,22 @@ pub(super) fn panel(ui: &mut Ui, st: &UiState, panel: Panel, shown: &Shown) -> R
 
     if let Some(code) = &shown.code {
         draw_code(ui, code, Rect { y, h: code_h, ..inner }, scans);
+    } else if let Some(paused) = &shown.paused {
+        let mut y = y + 4.0 * s;
+        for (text, ink) in [(paused.as_str(), ORANGE), (STILL, STATUS)] {
+            for line in sidebar::wrap(ui, text, Font::Ui, 12.5 * s, inner.w, 3) {
+                label(&mut ui.over, inner.x, y + LINE_H * s / 2.0, line, (Font::Ui, 12.5 * s, ink), Some(inner.w));
+                y += LINE_H * s;
+            }
+        }
     }
     y += code_h;
     let list = y + lines_h;
     if explains {
         let cy = y + (8.0 + BUTTON_H / 2.0) * s;
-        let room = button(ui, Deed::CopyLink, "⌘C", inner.x + inner.w, cy, TEXT) - 12.0 * s - inner.x;
+        // A link has the code in it.
+        let end = inner.x + inner.w;
+        let room = if shown.paused.is_none() { button(ui, Deed::CopyLink, "⌘C", end, cy, TEXT) - 12.0 * s } else { end } - inner.x;
         let place = ellipsize(ui, &format!("Address: {}", shown.place), Font::Ui, 11.5 * s, room.max(0.0));
         label(&mut ui.over, inner.x, cy, place, (Font::Ui, 11.5 * s, STATUS), Some(room.max(0.0)));
         y += (8.0 + BUTTON_H + 10.0) * s;

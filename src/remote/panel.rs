@@ -67,6 +67,13 @@ pub enum Status {
     Elsewhere,
 }
 
+/// Why nobody can pair for `left`, as it is said in the panel and by
+/// `nyx remote pair`.
+pub fn paused(left: Duration) -> String {
+    let minutes = left.as_secs().div_ceil(60).max(1);
+    format!("Pairing is paused for about {minutes} minute{} after too many wrong codes.", if minutes == 1 { "" } else { "s" })
+}
+
 /// The code that pairs a phone now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Code {
@@ -111,6 +118,8 @@ pub const SEND_PICTURES: &str = "Let phones send pictures";
 pub struct Shown {
     pub status: Status,
     pub code: Option<Code>,
+    /// Why there is no code that a phone could pair with.
+    pub paused: Option<String>,
     /// What to type on the phone for this Mac: its name in Tailscale.
     pub place: String,
     pub phones: Vec<Phone>,
@@ -261,6 +270,14 @@ mod tests {
     #[test]
     fn the_port_is_said_only_when_it_is_another() {
         let hosts = ["studio.tail1234.ts.net".to_string(), "100.101.102.103".into()];
+    #[test]
+    fn how_long_pairing_is_paused_is_said_in_minutes() {
+        let of = |secs| paused(Duration::from_secs(secs));
+        assert_eq!(of(541), "Pairing is paused for about 10 minutes after too many wrong codes.");
+        assert_eq!((of(60), of(0)), (of(1), of(1)));
+        assert!(of(1).contains("about 1 minute after"));
+    }
+
         assert_eq!(place(&hosts, 47600), "studio.tail1234.ts.net");
         assert_eq!(place(&hosts, 47601), "studio.tail1234.ts.net:47601");
     }

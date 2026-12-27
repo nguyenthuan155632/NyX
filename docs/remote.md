@@ -48,6 +48,11 @@ Below are the phones that are paired: a green dot for one that is
 connected, else when it was last here. **Remove** asks once, in the row, and then
 cuts the phone off at once; it has to pair again. ↑ ↓ go through the phones, ⌘⌫ asks
 to remove the lit one, ↩ removes it and Esc keeps it. Esc closes the panel.
+"Has not connected yet" is one that was given its key and did not come with it. It may never have
+got it: after ten minutes it is not paired any more.
+
+After too many wrong codes the panel says for how long pairing is paused, and shows no code
+until then. `nyx remote pair` ends with the same words.
 
 At the bottom is the agent in the pane with the focus, if there is one. **Keep on the Mac**
 keeps that pane from the phones, with its terminal and all that the agent says and asks, and
