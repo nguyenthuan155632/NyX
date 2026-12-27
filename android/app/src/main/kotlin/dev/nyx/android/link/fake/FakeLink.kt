@@ -55,6 +55,7 @@ class FakeLink(
         NotAnswering("Can’t reach the Mac"),
         WrongCode("Wrong code"),
         CodeExpired("Code expired"),
+        TooManyTries("Too many wrong codes"),
         NoNetwork("The phone has no network"),
         TailscaleOff("Tailscale is off"),
         OtherVersion("Pairing, versions don’t match"),
@@ -86,6 +87,7 @@ class FakeLink(
             Scene.NotAnswering -> _state.value = LinkState.Unreachable(Reason.NotAnswering)
             Scene.WrongCode -> _state.value = LinkState.Unreachable(Reason.WrongCode, TRIES)
             Scene.CodeExpired -> _state.value = LinkState.Unreachable(Reason.CodeExpired)
+            Scene.TooManyTries -> _state.value = LinkState.Unreachable(Reason.TooManyTries)
             Scene.NoNetwork -> _state.value = LinkState.Unreachable(Reason.NoNetwork)
             Scene.TailscaleOff -> _state.value = LinkState.Unreachable(Reason.TailscaleOff)
             Scene.OtherVersion -> _state.value = LinkState.Unreachable(Reason.OtherVersion)
@@ -175,11 +177,12 @@ class FakeLink(
         }
     }
 
-    override fun answer(pane: Long, text: String) {
+    override suspend fun answer(pane: Long, text: String): Result<Unit> {
         scope.launch {
             delay(CHANGE_MS)
             changePane(pane) { it.copy(state = Pane.State.Working, since = now(), question = null) }
         }
+        return Result.success(Unit)
     }
 
     /** What was done on the Mac by something else than this link. */

@@ -25,7 +25,7 @@ sealed interface Phase {
     data class Sending(val label: String) : Phase
 
     /** [answer] is the one that did not arrive. */
-    data class Failed(val answer: NoticeAction.Answer) : Phase
+    data class Failed(val answer: NoticeAction.Answer, val why: String? = null) : Phase
 
     /** The link is down, so the question cannot be answered. */
     data object Offline : Phase
@@ -34,7 +34,7 @@ sealed interface Phase {
 fun Notice.words(phase: Phase, choices: NotificationChoices, words: Words): NoticeText = when (phase) {
     Phase.Plain -> words(choices, words)
     is Phase.Sending -> sendingWords(phase.label, question, words)
-    is Phase.Failed -> failedWords(name, question, phase.answer, words)
+    is Phase.Failed -> failedWords(name, question, phase, words)
     Phase.Offline -> offlineWords(name, words)
 }
 

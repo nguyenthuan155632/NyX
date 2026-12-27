@@ -11,6 +11,7 @@ import dev.nyx.android.link.Workspace
 import dev.nyx.android.link.pictures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** The agents of the Mac behind [link], which are not there either: each plays the conversation of the designs. */
 class FakeAgentLink(
@@ -26,7 +27,7 @@ class FakeAgentLink(
             scope = scope,
             first = link.workspace.value.scene(pane),
             linkState = link.state,
-            onAnswer = { link.answer(pane, it) },
+            onAnswer = { text -> scope.launch { link.answer(pane, text) } },
             onClosed = { playing.remove(pane) },
             now = now,
         )

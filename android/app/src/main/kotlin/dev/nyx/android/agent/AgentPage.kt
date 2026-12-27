@@ -159,7 +159,8 @@ private fun Chat(
     }
     LaunchedEffect(view.unsent) {
         val unsent = view.unsent ?: return@LaunchedEffect
-        if (draft.isBlank()) draft = unsent
+        // What was written meanwhile stays, below it.
+        draft = if (draft.isBlank()) unsent else "$unsent\n$draft"
         actions.takeUnsent()
     }
     val microphone = rememberMicrophone()

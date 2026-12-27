@@ -160,6 +160,10 @@ class NoticeBuilderTest {
         assertTrue(sending.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
         assertEquals(emptyList<String>(), sending.buttons)
 
+        val refused = build(asks(migration), phase = Phase.Failed(NoticeAction.Answer("login", Gives.Text("login")), "The Mac says why."))
+        assertEquals("The Mac says why.", refused.text)
+        assertEquals(listOf("Send again", "Open"), refused.buttons)
+
         val failed = build(asks(migration), phase = Phase.Failed(NoticeAction.Answer("Approve", Gives.Approval)))
         assertEquals("Your answer didn’t arrive", failed.title)
         assertEquals("claude is still waiting: Run the database migration on staging?", failed.text)

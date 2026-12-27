@@ -42,6 +42,11 @@ class PairingScreenshots(private val theme: String) {
     fun codeComplete() = picture("pair-code-complete") { EnterCodeScreen(ADDRESS, {}, CodeEntry("K7M4PQ"), {}, {}, {}, {}) }
 
     @Test
+    fun tooManyTries() = picture("pair-too-many-tries") {
+        EnterCodeScreen(ADDRESS, {}, CodeEntry(), {}, {}, {}, {}, Refusal(null, blocked = true))
+    }
+
+    @Test
     fun scanTheCode() = picture("pair-scan-the-code") {
         ScanScreen(CameraAccess.Granted, {}, {}, {}) { MacScreen() }
     }

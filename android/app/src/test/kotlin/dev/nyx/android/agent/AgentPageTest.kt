@@ -90,6 +90,15 @@ class AgentPageTest {
     }
 
     @Test
+    fun `a reply that did not arrive comes back above what was written meanwhile`() {
+        val resting = view(AgentStatus.Finished, sample.tested)
+        open(resting)
+        compose.onNodeWithContentDescription("Reply").performTextInput("And then this")
+        change(view(AgentStatus.Finished, sample.tested, unsent = "Do that first"))
+        sees("Do that first\nAnd then this")
+    }
+
+    @Test
     fun `a panel that has just risen takes no tap`() {
         open(permission, millis = 100)
         compose.onNodeWithText("Approve once").performClick()

@@ -7,12 +7,14 @@ internal fun reason(error: CoreError): Reason = when (error.kind) {
     CoreError.WRONG_CODE -> Reason.WrongCode
     CoreError.PAIRING_NOT_OPEN -> Reason.CodeExpired
     CoreError.VERSION -> Reason.OtherVersion
+    // A Mac with too many connections says the same, and waiting helps there too.
+    CoreError.BUSY -> Reason.TooManyTries
     else -> Reason.NotAnswering
 }
 
 /** What the screen for [reason] leaves out, or null when it says all there is. */
 internal fun beside(error: CoreError): String? = when (error.kind) {
-    CoreError.WRONG_CODE, CoreError.PAIRING_NOT_OPEN, CoreError.NOT_ANSWERING, CoreError.VERSION -> null
+    CoreError.WRONG_CODE, CoreError.PAIRING_NOT_OPEN, CoreError.NOT_ANSWERING, CoreError.VERSION, CoreError.BUSY -> null
     else -> "Pairing didn’t work: ${words(error)}."
 }
 

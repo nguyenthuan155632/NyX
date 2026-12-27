@@ -17,6 +17,9 @@ internal class ScriptedMac : Core {
 
     /** Set when it speaks another version. */
     var otherVersion = false
+
+    /** Too many wrong codes were tried. */
+    var blocked = false
     var refusal: CoreError? = null
     var pairMs = 100L
     var requestMs = 0L
@@ -50,6 +53,7 @@ internal class ScriptedMac : Core {
         delay(pairMs)
         val at = addrs.firstOrNull { it in this.addrs } ?: return failed(CoreError.NOT_ANSWERING)
         if (otherVersion) return failed(CoreError.VERSION)
+        if (blocked) return failed(CoreError.BUSY)
         if (this.code == null) return failed(CoreError.PAIRING_NOT_OPEN)
         if (this.code != code) return failed(CoreError.WRONG_CODE)
         val id = "new device ${++paired}"

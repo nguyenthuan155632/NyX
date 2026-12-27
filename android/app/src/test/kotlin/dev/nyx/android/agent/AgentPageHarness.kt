@@ -31,7 +31,8 @@ fun view(
     items: List<AgentItem> = SampleConversation.edits,
     ask: AgentAsk? = null,
     name: String = "claude",
-) = AgentView(name, "api-server", "~/code/api-server", status, items, ask, now = SINCE)
+    unsent: String? = null,
+) = AgentView(name, "api-server", "~/code/api-server", status, items, ask, unsent, now = SINCE)
 
 /** Draws the pictures of the sample at once. */
 object DrawnPictures : Pictures {

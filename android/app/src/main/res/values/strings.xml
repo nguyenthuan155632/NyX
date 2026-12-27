@@ -16,6 +16,9 @@
     <string name="pair_refused">That code didn’t work</string>
     <string name="pair_refused_text">It may have changed. Look at your Mac again and type the new one.</string>
     <string name="pair_refused_why">Wrong or expired code.</string>
+    <string name="pair_blocked">Your Mac takes no codes for now</string>
+    <string name="pair_blocked_text">Too many wrong codes were tried. Wait about 10 minutes, then choose Pair phone on your Mac again and type the new code here.</string>
+    <string name="pair_blocked_why">Try again in about 10 minutes.</string>
     <!-- "Wrong or expired code. 3 tries left." -->
     <plurals name="pair_refused_tries">
         <item quantity="one">Wrong or expired code. %1$d try left.</item>

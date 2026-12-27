@@ -30,6 +30,7 @@ import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
 
 /** The service with the fake Mac behind it: what goes up in the shade, and what the buttons there do. */
 @RunWith(RobolectricTestRunner::class)
@@ -167,7 +168,7 @@ class LinkServiceTest {
     fun `an old button does not answer a newer question`() {
         start(Scene.AgentWaiting)
         val old = shadowOf(checkNotNull(up()).notification.actions[0].actionIntent).savedIntent
-        link.answer(CLAUDE, "No")
+        runBlocking { link.answer(CLAUDE, "No") }
         pass(FakeLink.CHANGE_MS + 200)
         link.show(Scene.NothingWaiting)
         pass()

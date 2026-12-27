@@ -192,7 +192,7 @@ internal class RustLink(
         }
     }
 
-    override fun answer(pane: Long, text: String) = ask("send the answer", Request.Answer(pane, text))
+    override suspend fun answer(pane: Long, text: String): Result<Unit> = wire.act("send the answer", Request.Answer(pane, text))
 
     private fun ask(what: String, request: Request) {
         scope.launch {

@@ -89,6 +89,9 @@ class RustLinkTest {
         mac.otherVersion = false
         mac.code = null
         fails(Reason.CodeExpired)
+        mac.blocked = true
+        fails(Reason.TooManyTries)
+        mac.blocked = false
         mac.addrs = emptySet()
         fails(Reason.NotAnswering)
         network.tailscale = false
@@ -360,7 +363,8 @@ class RustLinkTest {
         paired()
         val link = connected()
         link.newTab(1)
-        link.answer(7, "yes")
+        runCurrent()
+        assertTrue(link.answer(7, "yes").isSuccess)
         runCurrent()
         assertEquals(listOf(Request.Watch, Request.NewTab(1), Request.Answer(7, "yes")), mac.requests)
         mac.refusal = CoreError(CoreError.REFUSED, "there is no window 9.")
@@ -369,9 +373,7 @@ class RustLinkTest {
         assertEquals(listOf("Couldn’t open a tab: there is no window 9."), problems)
         mac.vanish()
         runCurrent()
-        link.answer(7, "yes")
-        runCurrent()
-        assertEquals("Couldn’t send the answer: the connection was lost.", problems.last())
+        assertEquals("Couldn’t send the answer: the connection was lost.", link.answer(7, "yes").exceptionOrNull()?.message)
     }
 
     private companion object {

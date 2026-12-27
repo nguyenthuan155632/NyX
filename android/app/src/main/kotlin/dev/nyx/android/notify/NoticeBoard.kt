@@ -142,7 +142,10 @@ class NoticeBoard(
             return link.retry()
         }
         put(Posted(notice, Phase.Sending(answer.label)), alert = false)
-        send(notice, answer.gives)
+        send(notice, answer.gives).onFailure { why ->
+            if (posted[pane]?.phase is Phase.Sending) put(Posted(notice, Phase.Failed(answer, why.message)), alert = true)
+            return
+        }
         val arrived = withTimeoutOrNull(ARRIVE_MS) {
             combine(link.workspace, asks.asks, link.state) { workspace, details, state ->
                 when {
@@ -158,15 +161,16 @@ class NoticeBoard(
     }
 
     /** Through the conversation, by the id of the ask. A question that is only known by its words gets a line of text. */
-    private fun send(notice: Notice, gives: Gives) {
+    private suspend fun send(notice: Notice, gives: Gives): Result<Unit> {
         val ask = (notice.says as? Says.Asks)?.ask
         val answers = asks.answers(notice.pane)
         when (gives) {
-            is Gives.Text -> link.answer(notice.pane, gives.text)
+            is Gives.Text -> return link.answer(notice.pane, gives.text)
             Gives.Approval -> if (ask != null) answers.approve(ask.id)
             Gives.Denial -> if (ask != null) answers.deny(ask.id)
             is Gives.Choice -> if (ask != null) answers.choose(ask.id, gives.index)
         }
+        return Result.success(Unit)
     }
 
     /** The question the user answered is no longer the one that is asked. */

@@ -60,6 +60,9 @@ sealed interface LinkState {
         /** The phone is not in a tailnet, so nothing there can answer. */
         TailscaleOff,
 
+        /** Too many wrong codes were tried: the Mac takes none for some minutes. */
+        TooManyTries,
+
         /** NyX on the Mac and this app do not fit together. */
         OtherVersion,
     }
@@ -130,8 +133,8 @@ interface NyxLink {
     /** In [NEW_WINDOW] when no window is open. */
     fun newTab(window: Long)
 
-    /** Sends a line of text to a waiting agent. */
-    fun answer(pane: Long, text: String)
+    /** Sends a line of text to a waiting agent. A failure has the reason of the Mac, as a sentence for the user. */
+    suspend fun answer(pane: Long, text: String): Result<Unit>
 
     /** What did not work, each a sentence to show the user once. */
     val problems: Flow<String> get() = emptyFlow()

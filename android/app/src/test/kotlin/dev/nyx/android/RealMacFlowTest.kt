@@ -1,5 +1,6 @@
 package dev.nyx.android
 
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -53,7 +54,7 @@ class RealMacFlowTest {
         val pane = Pane(7, "claude", Pane.Kind.Agent, Pane.State.Waiting, question = "Delete the 3 old branches?")
         val answers = mutableListOf<String>()
         compose.setContent {
-            NyxTheme(false) { PlainAgentScreen(pane, online = true, 0.dp, onBack = {}, onAnswer = { answers += it }) }
+            NyxTheme(false) { PlainAgentScreen(pane, online = true, 0.dp, onBack = {}, onAnswer = { answers += it; Result.success(Unit) }) }
         }
         compose.onNodeWithText("Not available from this Mac yet").assertExists()
         compose.onNodeWithText("Delete the 3 old branches?").assertExists()
@@ -61,5 +62,19 @@ class RealMacFlowTest {
         compose.onNodeWithContentDescription("Type your answer").performTextInput("yes ")
         compose.onNodeWithContentDescription("Send").performClick()
         assertEquals(listOf("yes"), answers)
+    }
+
+    @Test
+    fun `an answer that the Mac refuses stays in the field, with the reason`() {
+        val pane = Pane(7, "claude", Pane.Kind.Agent, Pane.State.Waiting)
+        val why = "Couldn’t send the answer: the agent waits for something that can only be answered in the terminal."
+        compose.setContent {
+            NyxTheme(false) { PlainAgentScreen(pane, online = true, 0.dp, onBack = {}, onAnswer = { Result.failure(Exception(why)) }) }
+        }
+        compose.onNodeWithContentDescription("Type your answer").performTextInput("the second one")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.onNodeWithText(why).assertExists()
+        compose.onNodeWithText("the second one").assertExists()
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
     }
 }

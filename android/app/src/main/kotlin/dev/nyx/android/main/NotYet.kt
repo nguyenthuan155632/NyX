@@ -12,11 +12,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -25,11 +30,13 @@ import dev.nyx.android.design.BackBar
 import dev.nyx.android.design.EmptyState
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxCard
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.ReplyField
 import dev.nyx.android.design.ReplyLabels
 import dev.nyx.android.link.Pane
+import kotlinx.coroutines.launch
 
 /** For what the NyX on the Mac cannot send yet. */
 @Composable
@@ -54,7 +61,7 @@ fun NoTerminalYet(pane: Pane?, bottom: Dp, onBack: () -> Unit) = Column(Modifier
  * with a line of text. [pane] is null once it is closed.
  */
 @Composable
-fun PlainAgentScreen(pane: Pane?, online: Boolean, bottom: Dp, onBack: () -> Unit, onAnswer: (String) -> Unit) =
+fun PlainAgentScreen(pane: Pane?, online: Boolean, bottom: Dp, onBack: () -> Unit, onAnswer: suspend (String) -> Result<Unit>) =
     Column(Modifier.fillMaxSize().imePadding()) {
         BackBar(onBack) {
             Text(pane?.name.orEmpty(), style = NyxType.rowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -65,6 +72,9 @@ fun PlainAgentScreen(pane: Pane?, online: Boolean, bottom: Dp, onBack: () -> Uni
         }
         if (pane == null || !asks) return@Column
         var text by rememberSaveable(pane.id, pane.question) { mutableStateOf("") }
+        var sending by remember(pane.id, pane.question) { mutableStateOf(false) }
+        var refused by remember(pane.id, pane.question) { mutableStateOf<String?>(null) }
+        val scope = rememberCoroutineScope()
         Column(
             Modifier
                 .align(Alignment.CenterHorizontally)
@@ -85,10 +95,23 @@ fun PlainAgentScreen(pane: Pane?, online: Boolean, bottom: Dp, onBack: () -> Uni
                 stringResource(R.string.main_answer_field),
                 labels,
                 onSend = {
-                    onAnswer(text.trim())
-                    text = ""
+                    if (sending) return@ReplyField
+                    sending = true
+                    scope.launch {
+                        // What did not arrive stays in the field.
+                        onAnswer(text.trim()).fold({ text = ""; refused = null }, { refused = it.message })
+                        sending = false
+                    }
                 },
-                enabled = online,
+                enabled = online && !sending,
             )
+            refused?.let { why ->
+                Text(
+                    why,
+                    Modifier.padding(horizontal = 4.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = NyxType.small,
+                    color = Nyx.colors.bad,
+                )
+            }
         }
     }

@@ -44,7 +44,11 @@ import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
 
 /** The Mac turned the last code down, wrong or expired. [triesLeft] is null when the Mac did not say. */
-data class Refusal(val triesLeft: Int?)
+data class Refusal(
+    val triesLeft: Int?,
+    /** The Mac takes no code at all for some minutes. */
+    val blocked: Boolean = false,
+)
 
 /** Where the Mac is and the code it shows, the first time and again after a [refusal]. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -66,6 +70,8 @@ fun EnterCodeScreen(
         intro = {
             if (refusal == null) {
                 CodeIntro(stringResource(R.string.pair_welcome), stringResource(R.string.pair_welcome_text))
+            } else if (refusal.blocked) {
+                CodeIntro(stringResource(R.string.pair_blocked), stringResource(R.string.pair_blocked_text))
             } else {
                 CodeIntro(stringResource(R.string.pair_refused), stringResource(R.string.pair_refused_text))
             }
@@ -155,7 +161,9 @@ private fun RefusalLine(refusal: Refusal) = Row(
     val left = refusal.triesLeft
     GlyphIcon(Glyphs.CrossSmall, 18.dp, Nyx.colors.bad)
     Text(
-        if (left == null) {
+        if (refusal.blocked) {
+            stringResource(R.string.pair_blocked_why)
+        } else if (left == null) {
             stringResource(R.string.pair_refused_why)
         } else {
             pluralStringResource(R.plurals.pair_refused_tries, left, left)

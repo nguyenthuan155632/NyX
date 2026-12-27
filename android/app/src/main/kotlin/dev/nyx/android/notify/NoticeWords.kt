@@ -148,10 +148,10 @@ fun Notice.publicWords(words: Words): NoticeText = when (says) {
 fun sendingWords(label: String, question: String?, words: Words) =
     NoticeText(words.text(R.string.notice_sending, label), question, emptyList())
 
-fun failedWords(name: String, question: String?, again: NoticeAction.Answer, words: Words) = NoticeText(
+fun failedWords(name: String, question: String?, failed: Phase.Failed, words: Words) = NoticeText(
     words.text(R.string.notice_not_sent),
-    if (question == null) words.text(R.string.notice_still_waiting, name) else words.text(R.string.notice_still_waiting_for, name, question),
-    listOf(NoticeAction.SendAgain(again), NoticeAction.Open()),
+    failed.why ?: if (question == null) words.text(R.string.notice_still_waiting, name) else words.text(R.string.notice_still_waiting_for, name, question),
+    listOf(NoticeAction.SendAgain(failed.answer), NoticeAction.Open()),
 )
 
 fun offlineWords(name: String, words: Words) = NoticeText(

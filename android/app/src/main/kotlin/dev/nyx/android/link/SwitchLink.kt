@@ -47,5 +47,5 @@ class SwitchLink(private val real: NyxLink, scope: CoroutineScope) : NyxLink {
     override fun acknowledgePaired() = current.acknowledgePaired()
     override fun unpair() = current.unpair()
     override fun newTab(window: Long) = current.newTab(window)
-    override fun answer(pane: Long, text: String) = current.answer(pane, text)
+    override suspend fun answer(pane: Long, text: String) = current.answer(pane, text)
 }

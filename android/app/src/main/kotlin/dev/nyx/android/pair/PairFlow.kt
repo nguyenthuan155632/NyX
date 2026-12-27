@@ -128,6 +128,10 @@ fun PairFlow(link: NyxLink, state: LinkState, unpaired: Boolean = false, onLink:
                     BackHandler(onBack = ::typeCode)
                     CodePage(Refusal(now.triesLeft))
                 }
+                now.reason == Reason.TooManyTries -> {
+                    BackHandler(onBack = ::typeCode)
+                    CodePage(Refusal(triesLeft = null, blocked = true))
+                }
                 now.reason == Reason.NoNetwork -> {
                     BackHandler(onBack = ::typeCode)
                     NoNetworkScreen(onRetry = link::retry, onOpenSettings = context::openNetworkSettings)
