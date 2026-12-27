@@ -35,6 +35,15 @@ class CommandWordsTest {
     }
 
     @Test
+    fun `the marks a Vietnamese keyboard makes of the letters do not hide a command`() {
+        assertEquals("s after e", like("/re"), like("/ré"))
+        assertEquals("dd", listOf("/db:migrate"), listOf(AgentCommand("/add"), called("/db:migrate")).like("/đb").map { it.name })
+        assertEquals("/clear", meant("/clẻ"))
+        assertEquals(emptyList<String>(), like("/zzé"))
+        assertNull("another word stays one", meant("/đường/a.txt"))
+    }
+
+    @Test
     fun `a part of a name is never sent`() {
         assertEquals("/clear", meant("/cl"))
         assertEquals("/clear", meant("/Clear"))
