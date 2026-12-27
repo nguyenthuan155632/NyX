@@ -48,13 +48,14 @@ private val BubbleShape = RoundedCornerShape(22.dp)
 /** How much of a long prompt is shown at first. */
 private const val FOLDED_LINES = 8
 
-/** What the person said, at the right, with their pictures above it and what they pointed at below. */
+/** What the person said, at the right, with their pictures above it, and their files and what they pointed at below. */
 @Composable
 internal fun Said(entry: Entry.Said, pictures: Pictures, online: Boolean, onPicture: (Shot) -> Unit, onPointed: (at: Int) -> Unit, onHold: () -> Unit) =
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Column(Modifier.fillMaxWidth(0.85f), Arrangement.spacedBy(Space.s8), Alignment.End) {
             if (entry.shots.isNotEmpty()) PictureRow(entry.shots, pictures, online, onPicture)
             if (entry.words.isNotBlank()) Bubble(entry.words, onHold)
+            entry.prompt.files.forEach { FileChip(it) }
             entry.pointed.forEachIndexed { at, target -> PointedChip(target) { onPointed(at) } }
         }
     }

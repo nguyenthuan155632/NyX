@@ -8,6 +8,7 @@ import dev.nyx.android.link.NotTaken
 import dev.nyx.android.link.NotTaken.Why
 import dev.nyx.android.link.OnlyRun
 import dev.nyx.android.link.Run
+import dev.nyx.android.link.Upload
 import dev.nyx.android.link.UploadLink
 import dev.nyx.android.link.isStill
 import kotlinx.coroutines.CoroutineScope
@@ -17,7 +18,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-/** One picture at a time on its way into the terminal of [pane], where its path is pasted. */
+/** One picture or file at a time on its way into the terminal of [pane], where its path is pasted. */
 @Stable
 class Pasting(
     private val pane: Long,
@@ -32,13 +33,13 @@ class Pasting(
 
     /** The run of NyX that was in view. */
     private var meant = 0
-    private val _pasted = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val _pasted = MutableSharedFlow<Upload.Kind>(extraBufferCapacity = 1)
 
     /** Each time a path is in the terminal. Nobody hears it later. */
-    val pasted: Flow<Unit> = _pasted
+    val pasted: Flow<Upload.Kind> = _pasted
 
     /** In the place of one that is still on its way. */
-    fun send(source: PictureSource) {
+    fun send(source: Source) {
         cancel()
         meant = run.value.number
         pictures.add(listOf(source))
@@ -69,8 +70,9 @@ class Pasting(
             }
             val failure = uploads().paste(pane, file).exceptionOrNull()
             if (failure == null) {
+                val kind = pictures.all.value.firstOrNull()?.kind ?: Upload.Kind.Picture
                 pictures.clear()
-                _pasted.tryEmit(Unit)
+                _pasted.tryEmit(kind)
                 return
             }
             val why = (failure as? NotTaken)?.why ?: Why.Other

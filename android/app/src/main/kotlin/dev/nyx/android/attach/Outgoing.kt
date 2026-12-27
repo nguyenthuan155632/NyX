@@ -44,8 +44,8 @@ class Draft {
 data class Problem(val message: String, val why: Why)
 
 /**
- * A text with pictures on its way to the agent in [pane]. What did not arrive stays here, all of it. [asked] says
- * whether the agent asks something, as an answer has no room for a picture.
+ * A text with pictures and files on its way to the agent in [pane]. What did not arrive stays here, all of it. [asked] says
+ * whether the agent asks something, as an answer has no room for one.
  */
 @Stable
 class Outgoing(
@@ -61,7 +61,7 @@ class Outgoing(
         /** Nothing was sent. */
         Writing,
 
-        /** Send was pressed, and the pictures are not all on the Mac yet. */
+        /** Send was pressed, and they are not all on the Mac yet. */
         Uploading,
 
         /** The Mac gives it to the agent. It cannot be stopped any more. */
@@ -84,7 +84,7 @@ class Outgoing(
     /** The run of NyX in which it was sent. Another one may have another agent in this pane. */
     private var meant = 0
 
-    fun add(sources: List<PictureSource>) {
+    fun add(sources: List<Source>) {
         if (stage != Stage.Handing) problem = null
         tooMany = !pictures.add(sources)
     }
@@ -149,7 +149,7 @@ class Outgoing(
         pictures.clear()
     }
 
-    /** Null when that was all: it arrived, or a picture failed and says so itself. */
+    /** Null when that was all: it arrived, or one of them failed and says so itself. */
     private suspend fun hand(): NotTaken? {
         var forgotten = false
         while (true) {

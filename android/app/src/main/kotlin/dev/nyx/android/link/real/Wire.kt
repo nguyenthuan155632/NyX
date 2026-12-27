@@ -89,12 +89,12 @@ internal class Wire(
         return core.requestAll(on.handle, requests, REQUEST_MS)
     }
 
-    /** Sends a picture. [timeoutMs] is for each step of it. */
-    suspend fun upload(picture: Upload, timeoutMs: Long, onSent: (Int) -> Unit): Answer<Uploaded> {
+    /** Sends a picture or another file. [timeoutMs] is for each step of it. */
+    suspend fun upload(what: Upload, timeoutMs: Long, onSent: (Int) -> Unit): Answer<Uploaded> {
         val on = session.value ?: return Answer.Failed(CoreError(CoreError.CLOSED))
         sending.incrementAndGet()
         try {
-            return core.upload(on.handle, picture, timeoutMs, onSent)
+            return core.upload(on.handle, what, timeoutMs, onSent)
         } finally {
             sending.decrementAndGet()
         }

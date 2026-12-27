@@ -7,22 +7,22 @@ import dev.nyx.android.link.UploadLink
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
-/** Pictures for a real Mac. */
+/** Pictures and other files for a real Mac. */
 internal class RustUploadLink(private val wire: Wire) : UploadLink {
     /** The Mac takes no more at once on one connection. */
     private val turns = Semaphore(2)
 
-    override suspend fun upload(picture: Upload, onSent: (Int) -> Unit): Result<String> =
-        when (val answer = turns.withPermit { wire.upload(picture, STEP_MS) { onSent(it) } }) {
+    override suspend fun upload(what: Upload, onSent: (Int) -> Unit): Result<String> =
+        when (val answer = turns.withPermit { wire.upload(what, STEP_MS) { onSent(it) } }) {
             is Answer.Ok -> Result.success(answer.value.file)
-            is Answer.Failed -> Result.failure(notTaken("send the picture", answer.error, begun = false))
+            is Answer.Failed -> Result.failure(notTaken(if (what.kind == Upload.Kind.Picture) "send the picture" else "send the file", answer.error, begun = false))
         }
 
     override suspend fun reply(pane: Long, text: String, files: List<String>) =
         use("send it", Request.AgentReply(pane, text, files), REPLY_MS)
 
     override suspend fun paste(pane: Long, file: String) =
-        use("paste the picture", Request.TermPasteFile(pane, file), REQUEST_MS)
+        use("paste its path", Request.TermPasteFile(pane, file), REQUEST_MS)
 
     private suspend fun use(what: String, request: Request, timeoutMs: Long): Result<Unit> {
         val begun = wire.session.value != null

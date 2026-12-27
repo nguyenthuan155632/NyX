@@ -18,11 +18,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.IOException
 
-/** A picture that was picked. [thumb] is there once it was prepared. */
-data class Attached(val id: Long, val state: State, val thumb: ImageBitmap? = null) {
+/** A picture or another file that was picked. Its [thumb], or its [name] and [size] in bytes, are there once it was prepared. */
+data class Attached(
+    val id: Long,
+    val state: State,
+    val thumb: ImageBitmap? = null,
+    val kind: Upload.Kind = Upload.Kind.Picture,
+    val name: String? = null,
+    val size: Long? = null,
+) {
     sealed interface State {
         data object Preparing : State
 
@@ -35,7 +40,7 @@ data class Attached(val id: Long, val state: State, val thumb: ImageBitmap? = nu
         /** The Mac has it and calls it [file]. */
         data class There(val file: String) : State
 
-        /** [why] is null when the picture itself is the reason, and trying again is of no use. */
+        /** [why] is null when the file itself is the reason, and trying again is of no use. */
         data class Failed(val message: String, val why: Why?) : State
     }
 
@@ -43,14 +48,14 @@ data class Attached(val id: Long, val state: State, val thumb: ImageBitmap? = nu
 }
 
 /**
- * The pictures that go with one text, or into one terminal. Each is prepared and sent as soon as it is added, so that
+ * The pictures and files that go with one text, or into one terminal. Each is prepared and sent as soon as it is added, so that
  * little is left to wait for later. [scope] runs one thing at a time, and everything here is called there.
  */
 class Attachments(
     private val scope: CoroutineScope,
     private val uploads: () -> UploadLink,
     private val online: Flow<Boolean>,
-    private val reading: CoroutineDispatcher = Dispatchers.IO,
+    private val disk: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private class Work(var made: Prepared? = null, var job: Job? = null)
 
@@ -63,27 +68,28 @@ class Attachments(
     val room: Int get() = MOST_PICTURES - _all.value.size
 
     /** Whether there was room for all of [sources]. The first ones are taken when not. */
-    fun add(sources: List<PictureSource>): Boolean {
+    fun add(sources: List<Source>): Boolean {
         val fits = sources.size <= room
         sources.take(room).forEach(::add)
         return fits
     }
 
-    private fun add(source: PictureSource) {
+    private fun add(source: Source) {
         val id = ++last
         val work = Work()
         works[id] = work
-        _all.update { it + Attached(id, Attached.State.Preparing) }
+        _all.update { it + Attached(id, Attached.State.Preparing, kind = source.kind) }
         work.job = scope.launch {
             val made = try {
-                source()
+                source.read()
             } catch (unfit: Unfit) {
+                _all.update { all -> all.map { if (it.id == id) it.copy(name = unfit.name) else it } }
                 return@launch change(id, Attached.State.Failed(unfit.message.orEmpty(), why = null))
             }
             // It was taken away meanwhile.
             if (works[id] !== work) return@launch drop(made)
             work.made = made
-            _all.update { all -> all.map { if (it.id == id) it.copy(thumb = made.thumb) else it } }
+            _all.update { all -> all.map { if (it.id == id) it.copy(thumb = made.thumb, name = made.name, size = made.file.length()) else it } }
             send(id, made)
         }
     }
@@ -119,21 +125,18 @@ class Attachments(
 
     /** An upload that was cut off begins anew: the Mac keeps no half of one. */
     private suspend fun send(id: Long, made: Prepared) {
-        val bytes = try {
-            withContext(reading) { made.file.readBytes() }
-        } catch (_: IOException) {
-            // The system may empty the cache.
-            return change(id, Attached.State.Failed(CACHE_EMPTIED, why = null))
-        }
-        val upload = Upload(bytes, made.mime, made.name)
+        val upload = Upload(made.file, made.mime, made.name, made.kind)
+        val size = upload.size.coerceAtLeast(1)
         var forgotten = false
         while (true) {
+            // The system may empty the cache.
+            if (!made.file.exists()) return change(id, Attached.State.Failed(CACHE_EMPTIED, why = null))
             if (!online.first()) {
                 change(id, Attached.State.Waiting)
                 online.first { it }
             }
             change(id, Attached.State.Sending(0f))
-            val sent = uploads().upload(upload) { there -> scope.launch { progress(id, there.toFloat() / bytes.size) } }
+            val sent = uploads().upload(upload) { there -> scope.launch { progress(id, there.toFloat() / size) } }
             val failure = sent.exceptionOrNull() ?: return change(id, Attached.State.There(sent.getOrThrow()))
             val why = (failure as? NotTaken)?.why ?: Why.Other
             when {
@@ -158,12 +161,12 @@ class Attachments(
         _all.update { all -> all.map { if (it.id == id) it.copy(state = state) else it } }
 
     private fun drop(made: Prepared) {
-        scope.launch(reading) { made.file.delete() }
+        scope.launch(disk) { made.file.delete() }
     }
 
     companion object {
         /** After an upload that was cut off. */
         const val AGAIN_MS = 1_500L
-        private const val CACHE_EMPTIED = "This picture is no longer on the phone. Pick it again."
+        private const val CACHE_EMPTIED = "This is no longer on the phone. Pick it again."
     }
 }

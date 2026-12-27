@@ -1,6 +1,7 @@
 package dev.nyx.android.link
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 
@@ -90,6 +91,7 @@ enum class Feature(val id: String) {
     Findings("findings"),
     Look("look"),
     Uploads("upload"),
+    UploadFiles("upload_files"),
 }
 
 /** The app's only way to the NyX on the Mac. Every call returns at once; the flows tell what came of it. */
@@ -104,6 +106,9 @@ interface NyxLink {
 
     /** What else the Mac has for this app. Null until it was asked the first time. */
     val features: StateFlow<Set<Feature>?>
+
+    /** How much the Mac takes from the phone. */
+    val limits: StateFlow<Limits> get() = OldLimits
 
     /** Tells whether the panes still have the numbers they had. */
     val run: StateFlow<Run> get() = OnlyRun
@@ -151,3 +156,5 @@ interface NyxLink {
         const val NEW_WINDOW = 0L
     }
 }
+
+private val OldLimits: StateFlow<Limits> = MutableStateFlow(Limits())

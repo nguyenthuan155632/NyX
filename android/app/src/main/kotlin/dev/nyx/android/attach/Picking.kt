@@ -12,6 +12,8 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
@@ -35,24 +37,35 @@ import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.RowDivider
 import dev.nyx.android.link.MOST_PICTURES
 
-/** The ways to a picture. [paste] is there while the clipboard holds one. */
+/** The ways to a picture or a file. [paste] is there while the clipboard holds a picture, and [files] when the Mac takes any file. */
 class Picking(
     val library: () -> Unit,
     val camera: () -> Unit,
     val paste: (() -> Unit)?,
     /** The camera app opens only for an app that may use the camera itself, as this one asks for it to scan the code. */
     val cameraAllowed: Boolean = true,
+    val files: (() -> Unit)? = null,
 )
 
-/** Asks where the pictures come from, for up to [room] of them. [onPicked] is called when there are some. */
+/**
+ * Asks where the pictures come from, for up to [room] of them. [onPicked] is called when there are some, and [onFiles],
+ * without which only pictures are offered, with files that go as they are.
+ */
 @Composable
-fun AttachSheet(room: Int, files: PictureFiles, onPicked: (List<Uri>) -> Unit, onDismiss: () -> Unit, open: Boolean) {
-    val picking = rememberPicking(open, room, files, onPicked)
+fun AttachSheet(
+    room: Int,
+    files: PictureFiles,
+    onPicked: (List<Uri>) -> Unit,
+    onDismiss: () -> Unit,
+    open: Boolean,
+    onFiles: ((List<Uri>) -> Unit)? = null,
+) {
+    val picking = rememberPicking(open, room, files, onPicked, onFiles)
     if (open) PickingSheet(picking, onDismiss)
 }
 
 @Composable
-fun PickingSheet(picking: Picking, onDismiss: () -> Unit) = NyxSheet(onDismiss, stringResource(R.string.attach_title)) { close ->
+fun PickingSheet(picking: Picking, onDismiss: () -> Unit) = NyxSheet(onDismiss, stringResource(if (picking.files == null) R.string.attach_title else R.string.attach_title_any)) { close ->
     ListCard {
         ListRow(stringResource(R.string.attach_library), glyph = Glyphs.Picture, onClick = { close(picking.library) })
         RowDivider(afterGlyph = true)
@@ -62,6 +75,10 @@ fun PickingSheet(picking: Picking, onDismiss: () -> Unit) = NyxSheet(onDismiss, 
             glyph = Glyphs.Camera,
             onClick = { close(picking.camera) },
         )
+        if (picking.files != null) {
+            RowDivider(afterGlyph = true)
+            ListRow(stringResource(R.string.attach_file), glyph = Glyphs.File, onClick = { close(picking.files) })
+        }
         if (picking.paste != null) {
             RowDivider(afterGlyph = true)
             ListRow(stringResource(R.string.attach_paste), glyph = Glyphs.Paste, onClick = { close(picking.paste) })
@@ -70,7 +87,13 @@ fun PickingSheet(picking: Picking, onDismiss: () -> Unit) = NyxSheet(onDismiss, 
 }
 
 @Composable
-private fun rememberPicking(open: Boolean, room: Int, files: PictureFiles, onPicked: (List<Uri>) -> Unit): Picking {
+private fun rememberPicking(
+    open: Boolean,
+    room: Int,
+    files: PictureFiles,
+    onPicked: (List<Uri>) -> Unit,
+    onFiles: ((List<Uri>) -> Unit)?,
+): Picking {
     val context = LocalContext.current
     val picked by rememberUpdatedState(onPicked)
     fun give(uris: List<Uri>) {
@@ -78,6 +101,9 @@ private fun rememberPicking(open: Boolean, room: Int, files: PictureFiles, onPic
     }
     val several = rememberLauncherForActivityResult(PickMultipleVisualMedia(MOST_PICTURES)) { give(it) }
     val one = rememberLauncherForActivityResult(PickVisualMedia()) { give(listOfNotNull(it)) }
+    val pickedFiles by rememberUpdatedState(onFiles)
+    val documents = rememberLauncherForActivityResult(OpenMultipleDocuments()) { if (it.isNotEmpty()) pickedFiles?.invoke(it) }
+    val document = rememberLauncherForActivityResult(OpenDocument()) { if (it != null) pickedFiles?.invoke(listOf(it)) }
     // The camera app may take so much room that this one is started again.
     var photo by rememberSaveable { mutableStateOf<String?>(null) }
     val take = rememberLauncherForActivityResult(TakePicture()) { taken ->
@@ -116,6 +142,7 @@ private fun rememberPicking(open: Boolean, room: Int, files: PictureFiles, onPic
         },
         paste = if (copied) ({ give(context.copiedPictures()) }) else null,
         cameraAllowed = allowed,
+        files = if (onFiles != null) ({ start { (if (room > 1) documents else document).launch(arrayOf("*/*")) } }) else null,
     )
 }
 

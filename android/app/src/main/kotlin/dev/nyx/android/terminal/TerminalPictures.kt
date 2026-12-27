@@ -18,8 +18,9 @@ import dev.nyx.android.attach.copiedPicture
 import dev.nyx.android.attach.copiedPictures
 import dev.nyx.android.link.Feature
 import dev.nyx.android.link.NyxLink
+import dev.nyx.android.link.Upload
 
-/** How a terminal takes a picture. The Mac pastes its path. */
+/** How a terminal takes a picture or a file. The Mac pastes its path. */
 internal class TerminalPictures(
     val pasting: Pasting,
     val state: PastingState?,
@@ -28,19 +29,30 @@ internal class TerminalPictures(
     val pasteCopied: () -> Boolean,
 )
 
-/** Null while the Mac takes no pictures. It brings the sheet that asks for one, and tells when its path was pasted. */
+/** Null while the Mac takes nothing. It brings the sheet that asks for one, and tells when its path was pasted. */
 @Composable
 internal fun rememberTerminalPictures(outbox: Outbox?, link: NyxLink, pane: Long): TerminalPictures? {
     val features by link.features.collectAsStateWithLifecycle()
+    val limits by link.limits.collectAsStateWithLifecycle()
     if (outbox == null || Feature.Uploads !in features.orEmpty()) return null
     val context = LocalContext.current
     val pasting = remember(outbox, pane) { outbox.terminal(pane) }
     val pictures by pasting.pictures.all.collectAsStateWithLifecycle()
     var choosing by remember { mutableStateOf(false) }
     LaunchedEffect(pasting) {
-        pasting.pasted.collect { Toast.makeText(context, R.string.attach_pasted, Toast.LENGTH_LONG).show() }
+        pasting.pasted.collect { kind ->
+            val said = if (kind == Upload.Kind.Document) R.string.attach_pasted_file else R.string.attach_pasted
+            Toast.makeText(context, said, Toast.LENGTH_LONG).show()
+        }
     }
-    AttachSheet(1, outbox.files, { pasting.send(outbox.source(it.first())) }, { choosing = false }, choosing)
+    AttachSheet(
+        1,
+        outbox.files,
+        { pasting.send(outbox.source(it.first())) },
+        { choosing = false },
+        choosing,
+        onFiles = if (limits.file != null) ({ pasting.send(outbox.document(it.first())) }) else null,
+    )
     return TerminalPictures(
         pasting,
         pictures.firstOrNull()?.let { PastingState(it, pasting.problem) },

@@ -37,8 +37,8 @@ internal fun pairLinkIn(text: CharSequence?): String =
 fun incomingPairLink(intent: Intent?): String? {
     if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
     return when (intent.action) {
-        // A picture has a way of its own.
-        Intent.ACTION_SEND -> if (intent.type?.startsWith("image/") == true) null else pairLinkIn(intent.getCharSequenceExtra(Intent.EXTRA_TEXT))
+        // A file has a way of its own.
+        Intent.ACTION_SEND -> if (intent.hasExtra(Intent.EXTRA_STREAM) || intent.type?.startsWith("image/") == true) null else pairLinkIn(intent.getCharSequenceExtra(Intent.EXTRA_TEXT))
         Intent.ACTION_VIEW -> intent.data?.takeIf { it.scheme == "nyx" && it.host == "pair" }?.let { pairLinkIn("$it") }
         else -> null
     }

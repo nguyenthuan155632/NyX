@@ -32,27 +32,35 @@ class SharedTest {
         Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)
 
     @Test
-    fun `shared pictures are taken, and nothing else`() {
+    fun `shared pictures are taken`() {
         assertEquals(listOf(one), pictures(share(one)))
         assertNull(incomingPairLink(share(one).putExtra(Intent.EXTRA_TEXT, "from the web")))
         val several = Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/*")
             .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(one, "content://gallery/2".toUri()))
         assertEquals(2, pictures(several)?.size)
         assertEquals(emptyList<Uri>(), pictures(share("file:///data/data/dev.nyx.android/files/pairing".toUri())))
-        assertNull(pictures(share(one, "text/plain")))
+        assertNull("a text may be a link", pictures(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "nyx://pair?")))
         assertNull(pictures(share(one).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)))
         assertNull(pictures(null))
     }
 
     @Test
-    fun `pictures are taken out of a share with other files`() {
+    fun `any other file is taken as it is`() {
+        val clip = "content://gallery/clip.mp4".toUri()
+        val hidden = "content://gallery/hidden".toUri()
         val mixed = Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*")
-            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf("content://gallery/clip.mp4".toUri(), one, "content://gallery/hidden".toUri()))
-        assertEquals(listOf(one), pictures(mixed))
-        assertEquals("and that there is none is known", emptyList<Uri>(), pictures(share("content://gallery/clip.mp4".toUri(), "*/*")))
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(clip, one, hidden))
+        assertEquals(listOf(Incoming(clip, false), Incoming(one, true), Incoming(hidden, false)), shared(mixed))
+        assertEquals(listOf(Incoming(one, false)), shared(share(one, "application/pdf")))
+        assertEquals("no phone reads it as a picture", listOf(Incoming(one, false)), shared(share(one, "image/svg+xml")))
+        val notes = share(one, "text/plain").putExtra(Intent.EXTRA_TEXT, "nyx://pair?h=a")
+        assertEquals(listOf(Incoming(one, false)), shared(notes))
+        assertNull("a file with a text is no link", incomingPairLink(notes))
     }
 
-    private fun pictures(intent: Intent?) = incomingPictures(intent) { uri ->
+    private fun pictures(intent: Intent?) = shared(intent)?.onEach { assertTrue(it.isPicture) }?.map { it.uri }
+
+    private fun shared(intent: Intent?) = incomingFiles(intent) { uri ->
         when {
             uri == one -> "image/png"
             "mp4" in uri.path.orEmpty() -> "video/mp4"

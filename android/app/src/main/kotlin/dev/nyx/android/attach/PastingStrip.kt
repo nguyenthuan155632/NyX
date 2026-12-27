@@ -20,8 +20,9 @@ import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
+import dev.nyx.android.link.Upload
 
-/** A picture on its way into a terminal, over the keys. */
+/** A picture or a file on its way into a terminal, over the keys. */
 class PastingState(val picture: Attached, val problem: Problem?) {
     val failed: Boolean get() = problem != null || picture.state is Attached.State.Failed
 
@@ -38,12 +39,12 @@ fun PastingStrip(state: PastingState, onAgain: () -> Unit, onCancel: () -> Unit)
     Arrangement.spacedBy(12.dp),
     Alignment.CenterVertically,
 ) {
-    AttachedThumb(state.picture, stringResource(R.string.attach_one), 48.dp)
+    if (state.picture.kind == Upload.Kind.Document) FileMark(state.picture, 48.dp) else AttachedThumb(state.picture, stringResource(R.string.attach_one), 48.dp)
     Text(
         when {
             state.problem != null -> state.problem.message
             state.picture.state is Attached.State.There -> stringResource(R.string.attach_pasting)
-            else -> saidOf(state.picture.state)
+            else -> saidOf(state.picture)
         },
         Modifier.weight(1f).semantics { if (state.failed) liveRegion = LiveRegionMode.Polite },
         style = NyxType.small,

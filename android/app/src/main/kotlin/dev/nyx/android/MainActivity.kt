@@ -15,7 +15,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.nyx.android.attach.incomingPictures
+import dev.nyx.android.attach.incomingFiles
 import dev.nyx.android.design.NyxTheme
 import dev.nyx.android.main.FastDisplay
 import dev.nyx.android.main.preferFastDisplay
@@ -71,15 +71,15 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Goes where the notification that was tapped points to, or asks about the pairing link or the pictures that
+     * Goes where the notification that was tapped points to, or asks about the pairing link or the files that
      * came from another app.
      */
     private fun follow(intent: Intent?) {
         val container = (application as NyxApplication).container
         NoticeLinks.openRequest(intent)?.let { container.notices.request.value = it }
         incomingPairLink(intent)?.let { container.pairLink.value = it }
-        incomingPictures(intent, ::typeOf)?.let {
-            if (it.isEmpty()) Toast.makeText(this, R.string.attach_share_no_picture, Toast.LENGTH_LONG).show() else container.pictures.value = it
+        incomingFiles(intent, ::typeOf)?.let {
+            if (it.isEmpty()) Toast.makeText(this, R.string.attach_share_nothing, Toast.LENGTH_LONG).show() else container.shared.value = it
         }
     }
 }

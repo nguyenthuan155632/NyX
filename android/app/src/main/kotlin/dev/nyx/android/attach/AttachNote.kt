@@ -10,7 +10,7 @@ import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Tone
 import dev.nyx.android.link.NotTaken.Why
 
-/** What can be done about pictures that did not get through. */
+/** What can be done about what did not get through. */
 class NoteActions(
     val again: () -> Unit,
     val openTerminal: () -> Unit,
@@ -18,9 +18,9 @@ class NoteActions(
     val stop: () -> Unit,
 )
 
-/** What the page says over the field about the pictures. At most one thing, the one that matters most. */
+/** What the page says over the field about the pictures and files. At most one thing, the one that matters most. */
 internal sealed interface Note {
-    /** The agent asks something, and the pictures cannot be the answer. */
+    /** The agent asks something, and a file cannot be the answer. */
     data object Asks : Note
     data object AfterAnswer : Note
     data object Uploading : Note

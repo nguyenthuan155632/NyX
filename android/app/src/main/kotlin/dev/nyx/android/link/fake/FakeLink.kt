@@ -1,8 +1,9 @@
 package dev.nyx.android.link.fake
 
-import dev.nyx.android.link.Layout
-import dev.nyx.android.link.LinkReading
 import dev.nyx.android.link.Feature
+import dev.nyx.android.link.Layout
+import dev.nyx.android.link.Limits
+import dev.nyx.android.link.LinkReading
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.LinkState.Reason
 import dev.nyx.android.link.MacInfo
@@ -37,6 +38,7 @@ class FakeLink(
     override val workspace: StateFlow<Workspace?> = _workspace.asStateFlow()
 
     /** It follows the state for as long as [scope] lives, so only once somebody asks. */
+    override val limits: StateFlow<Limits> = MutableStateFlow(Limits(file = 32 * 1024 * 1024))
     override val features: StateFlow<Set<Feature>?> = MutableStateFlow(Feature.entries.toSet())
 
     override val mac: StateFlow<MacInfo?> by lazy { FakeMacInfo(state, scope, now).mac }

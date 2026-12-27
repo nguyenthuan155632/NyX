@@ -61,7 +61,7 @@ impl Host for Fake {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::TERM, feature::AGENT, feature::LOOK, feature::UPLOAD]
+        &[feature::TERM, feature::AGENT, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES]
     }
 
     fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
@@ -334,7 +334,8 @@ fn result(session: i64, request: Value) -> Value {
 fn the_app_hears_what_else_the_mac_has() {
     let mac = Mac::new();
     let answer = mac.connect(&mac.pair());
-    assert_eq!(answer["features"], json!(["term", "agent", "look", "upload"]));
+    assert_eq!(answer["features"], json!(["term", "agent", "look", "upload", "upload_files"]));
+    assert_eq!((&answer["limits"]["picture"], &answer["limits"]["file"]), (&json!(12 << 20), &json!(32 << 20)));
     calls::close(answer["handle"].as_i64().unwrap());
 }
 

@@ -15,7 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.nyx.android.attach.SharedPicturesHost
+import dev.nyx.android.attach.SharedFilesHost
 import dev.nyx.android.debug.DebugMenuHost
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.home.ProblemBar
@@ -51,11 +51,11 @@ fun NyxApp(container: AppContainer) {
             }
         }
         PairLinkHost(link, container.pairLink, paired = state.pairedMac)
-        SharedPicturesHost(
+        SharedFilesHost(
             link,
-            container.pictures,
-            onAgent = { pane, uris -> container.outbox.run { agent(pane).add(uris.map { source(it) }) } },
-            onTerminal = { pane, uri -> container.outbox.run { terminal(pane).send(source(uri)) } },
+            container.shared,
+            onAgent = { pane, shared -> container.outbox.run { agent(pane).add(shared.map { source(it) }) } },
+            onTerminal = { pane, shared -> container.outbox.run { terminal(pane).send(source(shared)) } },
             onOpen = { container.notices.request.value = it },
         )
         ProblemBar(link.problems)

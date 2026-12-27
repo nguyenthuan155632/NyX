@@ -1,6 +1,9 @@
 package dev.nyx.android.link
 
+import android.app.Application
+import dev.nyx.android.attach.onPhone
 import dev.nyx.android.link.NotTaken.Why
+import dev.nyx.android.link.SentFile
 import dev.nyx.android.link.fake.FakeAgentLink
 import dev.nyx.android.link.fake.FakeAgentSession
 import dev.nyx.android.link.fake.FakeAlbum
@@ -18,13 +21,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import android.app.Application
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class FakeUploadLinkTest {
-    private val picture = Upload(ByteArray(800), "image/png", "sketch")
+    private val picture = Upload(onPhone(800), "image/png", "sketch")
 
     private fun play(scene: FakeLink.Scene, test: suspend TestScope.(FakeUploadLink, AgentSession, AgentLink) -> Unit) = runTest {
         val link = FakeLink(backgroundScope)
@@ -48,7 +50,16 @@ class FakeUploadLinkTest {
         val prompt = session.items.value.last { it is AgentItem.Prompt } as AgentItem.Prompt
         assertEquals("[Image #1] look", prompt.text)
         val shown = agents.picture(11, prompt.id, prompt.pictures.single().id, 100)
-        assertTrue((shown as Loaded.Ready).value.bytes === picture.bytes)
+        assertTrue((shown as Loaded.Ready).value.bytes.contentEquals(picture.file.readBytes()))
+    }
+
+    @Test
+    fun `another file is a name and a size in the conversation`() = play(FakeLink.Scene.NothingWaiting) { uploads, session, _ ->
+        val word = uploads.upload(Upload(onPhone(300), "text/plain", "notes.txt", Upload.Kind.Document)).getOrThrow()
+        uploads.reply(11, "", listOf(word)).getOrThrow()
+        val prompt = session.items.value.last { it is AgentItem.Prompt } as AgentItem.Prompt
+        assertEquals(listOf(SentFile("notes.txt", 300)), prompt.files)
+        assertTrue(prompt.text.isEmpty() && prompt.pictures.isEmpty())
     }
 
     @Test

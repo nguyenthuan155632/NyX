@@ -20,21 +20,21 @@ class ScriptedUploads : UploadLink {
     /** The picture that gets no further than this part of it. */
     var stuck: Pair<String, Int>? = null
 
-    override suspend fun upload(picture: Upload, onSent: (Int) -> Unit): Result<String> {
+    override suspend fun upload(what: Upload, onSent: (Int) -> Unit): Result<String> {
         var done = false
         try {
             for (part in 1..4) {
                 delay(100)
-                onSent(picture.bytes.size * part / 4)
-                if (stuck == picture.name to part) awaitCancellation()
+                onSent(what.size * part / 4)
+                if (stuck == what.name to part) awaitCancellation()
             }
             done = true
         } finally {
             if (!done) givenUp++
         }
         uploadFails.removeFirstOrNull()?.let { return Result.failure(NotTaken(it, "no: $it")) }
-        uploads += picture.name
-        return Result.success("${picture.name}#${uploads.size}")
+        uploads += what.name
+        return Result.success("${what.name}#${uploads.size}")
     }
 
     override suspend fun reply(pane: Long, text: String, files: List<String>) = use("$pane '$text' $files")
@@ -49,8 +49,20 @@ class ScriptedUploads : UploadLink {
     }
 }
 
+/** A document of the phone. */
+fun document(name: String, size: Int = 400): Source = object : Source {
+    override val kind get() = Upload.Kind.Document
+    override suspend fun read() = Prepared(onPhone(size), "text/plain", name, null, kind)
+}
+
+/** So many bytes in a file. */
+fun onPhone(size: Int): File = File.createTempFile("onPhone", null).apply {
+    deleteOnExit()
+    writeBytes(ByteArray(size))
+}
+
 /** A file that stands for a picture. */
-fun picture(name: String): PictureSource = {
+fun picture(name: String) = Source {
     val file = File.createTempFile("picture", null).apply {
         deleteOnExit()
         writeBytes(ByteArray(400))

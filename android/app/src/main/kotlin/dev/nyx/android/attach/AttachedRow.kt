@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -44,30 +45,32 @@ import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.PictureColors
 import dev.nyx.android.design.Space
+import dev.nyx.android.link.Upload
 
 private val Side = 72.dp
 private val ThumbShape = RoundedCornerShape(16.dp)
 
-/** The pictures that go with the text, each with how far it is and a way to take it out again. */
+/** The pictures and files that go with the text, each with how far it is and a way to take it out again. */
 @Composable
 fun AttachedRow(pictures: List<Attached>, canRemove: Boolean, onRemove: (Long) -> Unit, modifier: Modifier = Modifier) = Row(
     modifier.horizontalScroll(rememberScrollState()),
     Arrangement.spacedBy(Space.s8),
 ) {
     pictures.forEachIndexed { index, picture ->
-        val name = stringResource(R.string.attach_picture, index + 1, pictures.size)
-        Box(Modifier.size(Side)) {
-            AttachedThumb(picture, name, Side)
+        val isFile = picture.kind == Upload.Kind.Document
+        val name = picture.name?.takeIf { isFile } ?: stringResource(if (isFile) R.string.attach_file_of else R.string.attach_picture, index + 1, pictures.size)
+        Box(if (isFile) Modifier.height(Side) else Modifier.size(Side)) {
+            if (isFile) FileTile(picture, name) else AttachedThumb(picture, name, Side)
             if (canRemove) RemoveButton(stringResource(R.string.attach_remove, name), Modifier.align(Alignment.TopEnd)) { onRemove(picture.id) }
         }
     }
 }
 
-/** One of them, [side] wide and high. */
+/** A picture, [side] wide and high. */
 @Composable
 fun AttachedThumb(picture: Attached, name: String, side: Dp) {
     val colors = Nyx.colors
-    val said = saidOf(picture.state)
+    val said = saidOf(picture)
     val there = picture.state is Attached.State.There
     Box(
         Modifier
@@ -96,8 +99,8 @@ fun AttachedThumb(picture: Attached, name: String, side: Dp) {
 
 /** The state in words, for a screen reader and for a line beside the picture. */
 @Composable
-internal fun saidOf(state: Attached.State): String = when (state) {
-    Attached.State.Preparing -> stringResource(R.string.attach_preparing)
+internal fun saidOf(of: Attached): String = when (val state = of.state) {
+    Attached.State.Preparing -> stringResource(if (of.kind == Upload.Kind.Document) R.string.attach_preparing_file else R.string.attach_preparing)
     Attached.State.Waiting -> stringResource(R.string.attach_waiting)
     is Attached.State.Sending -> stringResource(R.string.attach_sending, (state.share * 100).toInt())
     is Attached.State.There -> stringResource(R.string.attach_there)
@@ -106,7 +109,7 @@ internal fun saidOf(state: Attached.State): String = when (state) {
 
 /** How much is there. Without a [share] it only turns. [over] a picture it has the colours for that. */
 @Composable
-private fun Ring(share: Float?, size: Dp, over: Boolean) {
+internal fun Ring(share: Float?, size: Dp, over: Boolean) {
     val filled by animateFloatAsState(share ?: 0.25f, tween(250), label = "share")
     val turn = if (share == null) {
         rememberInfiniteTransition(label = "turn").animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "turn").value

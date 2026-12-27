@@ -14,7 +14,12 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import androidx.core.net.toUri
 import androidx.test.core.app.ApplicationProvider
+import dev.nyx.android.link.Limits
+import dev.nyx.android.link.Upload
 import dev.nyx.android.settings.PictureSize
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.random.Random
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,9 +32,6 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.ByteArrayOutputStream
-import java.io.File
-import kotlin.random.Random
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -37,7 +39,8 @@ class PreparerTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private var size = PictureSize.Large
     private val files = PictureFiles(context)
-    private val preparer = Preparer(context, files, { size })
+    private var limits = Limits(file = 100_000)
+    private val preparer = Preparer(context, files, { size }, { limits })
 
     /** Another app, with one file. */
     class Gallery : ContentProvider() {
@@ -151,6 +154,34 @@ class PreparerTest {
         assertEquals("This is not a picture the phone can read.", failure("content://gallery/1"))
         assertEquals("The other app no longer lets NyX read this picture. Pick it again.", failure("content://gallery/secret"))
         assertEquals("This is not a picture the phone can read.", failure("file:///data/data/dev.nyx.android/secret"))
+    }
+
+    private fun document(uri: String = "content://gallery/1") = runBlocking { preparer.document(uri.toUri()).read() }
+
+    private fun left() = java.io.File(context.cacheDir, "attach/ready").listFiles().orEmpty().size
+
+    @Test
+    fun `a document goes byte for byte, also when it is a picture`() {
+        val photo = turned(halves(400, 300).file(Bitmap.CompressFormat.JPEG))
+        file.writeBytes(photo)
+        val made = document()
+        assertTrue(photo.contentEquals(made.file.readBytes()))
+        assertEquals("holiday.jpg", made.name)
+        assertEquals(Upload.Kind.Document, made.kind)
+        assertNull(made.thumb)
+    }
+
+    @Test
+    fun `a document that cannot go says why, and leaves nothing behind`() {
+        fun why(uri: String = "content://gallery/1") = assertThrows(Unfit::class.java) { document(uri) }.message
+        val before = left()
+        file.writeBytes(ByteArray(100_001))
+        assertEquals("This file is too large: the Mac takes up to 98 KB.", why())
+        assertEquals("The other app no longer lets NyX read this file. Pick it again.", why("content://gallery/secret"))
+        assertEquals("The phone can’t read this file, or has no room for a copy of it.", why("file:///data/data/dev.nyx.android/secret"))
+        limits = Limits()
+        assertEquals("NyX on the Mac takes only pictures from a phone. Update it there to send other files.", why())
+        assertEquals(before, left())
     }
 
     @Test

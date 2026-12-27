@@ -109,6 +109,17 @@ object Glyphs {
         circle(8.5f, 9.8f, 1.5f)
         line("M4 17 l5 -4 l3 2.5 l4 -4.5 l4.5 4.5")
     }
+    /** A sheet of paper with a folded corner, and the same with something written on it. */
+    val File = Glyph(24f, 1.7f) { line(SHEET) }
+    val TextFile = Glyph(24f, 1.7f) { line("$SHEET M8.8 12.5 h6.4 M8.8 16 h6.4") }
+    val Archive = Glyph(24f, 1.7f) {
+        box(3.5f, 5f, 17f, 4.5f, 1.2f)
+        line("M5 9.5 V19 h14 V9.5 M10 13 h4")
+    }
+    val Film = Glyph(24f, 1.7f) {
+        box(3.5f, 5.5f, 17f, 13f, 2.5f)
+        line("M10.3 9 l4.7 3 l-4.7 3 z")
+    }
     val Camera = Glyph(24f, 1.7f) {
         line("M4 8.5 h3.5 L9 5.5 h6 l1.5 3 H20 V18.5 H4 z")
         circle(12f, 13.2f, 3.2f)
@@ -186,3 +197,5 @@ object Glyphs {
         line("M7.6 7.6 l4.8 4.8 M12.4 7.6 l-4.8 4.8")
     }
 }
+
+private const val SHEET = "M13.5 3.5 H7.5 A2 2 0 0 0 5.5 5.5 V18.5 A2 2 0 0 0 7.5 20.5 H16.5 A2 2 0 0 0 18.5 18.5 V8.5 z M13.5 3.5 V8.5 H18.5"

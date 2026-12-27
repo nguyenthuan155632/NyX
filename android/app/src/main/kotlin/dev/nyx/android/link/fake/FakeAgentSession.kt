@@ -10,6 +10,7 @@ import dev.nyx.android.link.AgentSession
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.PictureRef
+import dev.nyx.android.link.SentFile
 import dev.nyx.android.link.SubAgent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -141,11 +142,12 @@ class FakeAgentSession(
     }
 
     /** What the phone sent, as an agent has it in its prompt. False while something is asked. */
-    fun hand(text: String, pictures: List<PictureRef>): Boolean {
+    fun hand(text: String, pictures: List<PictureRef>, files: List<SentFile> = emptyList()): Boolean {
         if (_ask.value != null) return false
         val labels = pictures.indices.joinToString(" ") { "[Image #${it + 1}]" }
-        add(Prompt(id(), "$labels $text".trim(), pictures))
-        goOn(text, "Looking at the picture") { add(Message(id(), "I see it. I’ll look at what draws this part.")) }
+        add(Prompt(id(), "$labels $text".trim(), pictures, files))
+        if (pictures.isEmpty()) goOn(text, "Reading the file") { add(Message(id(), "I have read it. I’ll go by what it says.")) }
+        else goOn(text, "Looking at the picture") { add(Message(id(), "I see it. I’ll look at what draws this part.")) }
         return true
     }
 

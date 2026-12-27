@@ -19,7 +19,8 @@ internal object Native {
 
     external fun upload(
         handle: Long,
-        bytes: ByteArray,
+        path: String,
+        kind: String,
         mime: String,
         name: String,
         timeoutMs: Long,

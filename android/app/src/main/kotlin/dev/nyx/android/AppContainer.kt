@@ -1,11 +1,11 @@
 package dev.nyx.android
 
 import android.app.Application
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import dev.nyx.android.agent.voice.PhoneVoiceSource
 import dev.nyx.android.agent.voice.VoiceSource
+import dev.nyx.android.attach.Incoming
 import dev.nyx.android.attach.Outbox
 import dev.nyx.android.attach.PictureFiles
 import dev.nyx.android.attach.Preparer
@@ -87,14 +87,14 @@ class AppContainer(app: Application) {
     val settings = SettingsStore.of(app, scope)
 
     private val pictureFiles = PictureFiles(app)
-    private val preparer = Preparer(app, pictureFiles, size = { settings.settings.value.pictureSize })
+    private val preparer = Preparer(app, pictureFiles, size = { settings.settings.value.pictureSize }, limits = { link.limits.value })
     private val macOutbox = Outbox(scope, mac.link, { mac.uploads }, preparer, pictureFiles)
 
-    /** The pictures on their way to its panes. */
+    /** The pictures and files on their way to its panes. */
     val outbox: Outbox get() = if (sampling) samples.outbox else macOutbox
 
     /** Shared by another app, until the user has said to which pane they go. */
-    val pictures = MutableStateFlow<List<Uri>>(emptyList())
+    val shared = MutableStateFlow<List<Incoming>>(emptyList())
 
     /** Hears the replies that are spoken. */
     val replyVoice: VoiceSource = PhoneVoiceSource(

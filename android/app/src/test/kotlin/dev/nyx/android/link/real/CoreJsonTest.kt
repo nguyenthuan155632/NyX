@@ -3,6 +3,7 @@ package dev.nyx.android.link.real
 import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.Layout
+import dev.nyx.android.link.Limits
 import dev.nyx.android.link.SubAgent
 import kotlinx.serialization.json.JsonNull
 import org.junit.Assert.assertEquals
@@ -31,6 +32,10 @@ class CoreJsonTest {
         assertEquals(
             Answer.Ok(Session(3, "Studio")),
             CoreJson.answer<Session>("""{"handle":3,"mac":"Studio","nyx":"0.1.0","proto":1,"ok":true}"""),
+        )
+        assertEquals(
+            Limits(picture = 5, file = 7),
+            (CoreJson.answer<Session>("""{"handle":3,"mac":"Studio","ok":true,"limits":{"picture":5,"file":7,"reply_files":4,"uploads":2}}""") as Answer.Ok).value.limits,
         )
         assertEquals(Answer.Ok(JsonNull), CoreJson.reply("""{"ok":true,"result":null}"""))
         assertEquals(

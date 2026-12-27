@@ -56,9 +56,11 @@ sealed interface AgentItem {
     @SerialName("prompt")
     data class Prompt(
         override val id: String,
-        /** Empty when it is only a picture. */
+        /** Empty when it is only pictures or files. */
         val text: String,
         val pictures: List<PictureRef> = emptyList(),
+        /** Other files that went with it. */
+        val files: List<SentFile> = emptyList(),
     ) : AgentItem
 
     /** What the agent says. */
@@ -96,6 +98,10 @@ sealed interface AgentItem {
         enum class Kind { Read, Edit, Run, Search, Other }
     }
 }
+
+/** A file that went with a prompt. It is on the Mac, and only its [name] and [size] in bytes come from there. */
+@Serializable
+data class SentFile(val name: ShownText, val size: Long? = null)
 
 @Serializable
 sealed interface StepDetail {

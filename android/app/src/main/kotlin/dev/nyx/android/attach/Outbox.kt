@@ -35,7 +35,12 @@ class Outbox(
 
     fun terminal(pane: Long): Pasting = terminals.getOrPut(pane) { Pasting(pane, scope, attachments(), link.run, uploads) }
 
-    fun source(uri: Uri, after: () -> Unit = {}): PictureSource = preparer.source(uri, after)
+    fun source(uri: Uri, after: () -> Unit = {}): Source = preparer.source(uri, after)
+
+    /** The file behind [uri] as it is. */
+    fun document(uri: Uri): Source = preparer.document(uri)
+
+    fun source(shared: Incoming): Source = if (shared.isPicture) source(shared.uri) else document(shared.uri)
 
     /** What was written to a Mac that is gone is nothing for another one. */
     fun forget() {

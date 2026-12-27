@@ -8,6 +8,7 @@ import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.PictureData
 import dev.nyx.android.link.PictureRef
+import dev.nyx.android.link.SentFile
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.link.pictures
 import kotlinx.coroutines.CoroutineScope
@@ -39,13 +40,14 @@ class FakeAgentLink(
 
     override suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int, sub: String?): Loaded<PictureData> {
         delay(PICTURE_MS)
-        album[picture]?.let { return Loaded.Ready(PictureData(it.bytes, it.mime)) }
+        album[picture]?.let { kept -> kept.bytes?.let { return Loaded.Ready(PictureData(it, kept.mime)) } }
         val ref = playing[pane]?.items?.value?.find { it.id == item }?.pictures?.find { it.id == picture }
         return if (ref == null) Loaded.Failed("This picture is gone.") else Loaded.Ready(FakePictures.read(ref, maxSide))
     }
 
     /** Whether the agent takes them: not while it asks something. */
-    internal fun hand(pane: Long, text: String, pictures: List<PictureRef>): Boolean = playing[pane]?.hand(text, pictures) ?: true
+    internal fun hand(pane: Long, text: String, pictures: List<PictureRef>, files: List<SentFile>): Boolean =
+        playing[pane]?.hand(text, pictures, files) ?: true
 
     override fun answers(pane: Long): AskAnswers = playing[pane] ?: object : AskAnswers {
         override fun approve(ask: String, refused: (String) -> Unit) = Unit

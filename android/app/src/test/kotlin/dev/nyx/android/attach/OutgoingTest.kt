@@ -4,6 +4,7 @@ import dev.nyx.android.attach.Attached.State
 import dev.nyx.android.attach.Outgoing.Stage
 import dev.nyx.android.link.NotTaken.Why
 import dev.nyx.android.link.Run
+import dev.nyx.android.link.Upload
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,7 +52,7 @@ class OutgoingTest {
     @Test
     fun `sending waits for the pictures, and what arrived is gone from here`() = with { out ->
         var file: File? = null
-        out.add(listOf(suspend { picture("a")().also { file = it.file } }, picture("b")))
+        out.add(listOf(Source { picture("a").read().also { file = it.file } }, picture("b")))
         out.draft.text = " what is this? "
         pass(50)
         out.send(asks = false)
@@ -78,6 +79,18 @@ class OutgoingTest {
         pass(6_000)
         assertEquals(listOf("7 '' [a#1]"), mac.handed)
         assertEquals(listOf(State.There("b#2")), out.states)
+    }
+
+    @Test
+    fun `files and pictures go together, each with what it is`() = with { out ->
+        out.add(listOf(picture("a"), document("notes.txt", 2_048)))
+        assertEquals(listOf(Upload.Kind.Picture, Upload.Kind.Document), out.pictures.all.value.map { it.kind })
+        pass(600)
+        val file = out.pictures.all.value.last()
+        assertEquals("notes.txt" to 2_048L, file.name to file.size)
+        out.send(asks = false)
+        pass(400)
+        assertEquals(listOf("7 '' [a#1, notes.txt#2]"), mac.handed)
     }
 
     @Test
@@ -141,7 +154,7 @@ class OutgoingTest {
 
     @Test
     fun `what is no picture says so, and is not tried again`() = with { out ->
-        out.add(listOf(suspend { throw Unfit("no picture") }))
+        out.add(listOf(Source { throw Unfit("no picture") }))
         pass(10)
         assertEquals(Note.Failed("no picture", again = false), noteOf(out.stage, out.problem, out.pictures.all.value))
     }

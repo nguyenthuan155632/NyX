@@ -28,14 +28,14 @@ internal class NativeCore : Core {
     override suspend fun requestAll(handle: Long, requests: List<Request>, timeoutMs: Long) =
         blocking { CoreJson.replies(Native.requestAll(handle, CoreJson.writeAll(requests), timeoutMs), requests.size) }
 
-    override suspend fun upload(handle: Long, picture: Upload, timeoutMs: Long, onSent: (Int) -> Unit): Answer<Uploaded> {
+    override suspend fun upload(handle: Long, what: Upload, timeoutMs: Long, onSent: (Int) -> Unit): Answer<Uploaded> {
         val unwanted = AtomicBoolean()
         val progress = Native.Progress { there ->
             if (!unwanted.get()) onSent(there.toInt())
             !unwanted.get()
         }
         val call = threads.async {
-            CoreJson.answer<Uploaded>(Native.upload(handle, picture.bytes, picture.mime, picture.name, timeoutMs, progress))
+            CoreJson.answer<Uploaded>(Native.upload(handle, what.file.path, what.kind.id, what.mime, what.name, timeoutMs, progress))
         }
         try {
             return call.await()

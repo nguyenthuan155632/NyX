@@ -13,8 +13,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.link.MOST_PICTURES
 
-/** What a page needs to send pictures with its text. [takes] is false while the Mac would take none. */
-class Attaching(val outgoing: Outgoing, val outbox: Outbox, val takes: Boolean)
+/** What a page needs to send pictures and [files] with its text. [takes] is false while the Mac would take neither. */
+class Attaching(val outgoing: Outgoing, val outbox: Outbox, val takes: Boolean, val files: Boolean = false)
 
 /** What was written comes back when the system had to end the app. */
 @Composable
@@ -40,6 +40,10 @@ class AttachField internal constructor(private val attaching: Attaching) {
 
     internal fun add(uris: List<Uri>) = outgoing.add(uris.map { attaching.outbox.source(it) })
 
+    internal fun addFiles(uris: List<Uri>) = outgoing.add(uris.map(attaching.outbox::document))
+
+    val takesFiles get() = attaching.files
+
     /** From the keyboard or another app beside this one. */
     val onPicture: OnPicture = { uri, letGo ->
         if (outgoing.pictures.room == 0) letGo()
@@ -51,12 +55,19 @@ class AttachField internal constructor(private val attaching: Attaching) {
 
 @Composable
 fun rememberAttachField(attaching: Attaching?): AttachField? =
-    remember(attaching?.outgoing, attaching?.takes) { attaching?.let(::AttachField) }
+    remember(attaching?.outgoing, attaching?.takes, attaching?.files) { attaching?.let(::AttachField) }
 
-/** The sheet that asks for pictures. It has to be there as long as the page, for what comes back from another app. */
+/** The sheet that asks for pictures and files. It has to be there as long as the page, for what comes back from another app. */
 @Composable
 fun AttachFieldSheet(field: AttachField?) {
     if (field == null) return
     val all by field.outgoing.pictures.all.collectAsStateWithLifecycle()
-    AttachSheet((MOST_PICTURES - all.size).coerceAtLeast(1), field.files, field::add, { field.choosing = false }, field.choosing)
+    AttachSheet(
+        (MOST_PICTURES - all.size).coerceAtLeast(1),
+        field.files,
+        field::add,
+        { field.choosing = false },
+        field.choosing,
+        onFiles = if (field.takesFiles) field::addFiles else null,
+    )
 }

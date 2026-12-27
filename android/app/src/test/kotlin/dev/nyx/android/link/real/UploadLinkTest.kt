@@ -1,5 +1,6 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.attach.onPhone
 import dev.nyx.android.link.NotTaken
 import dev.nyx.android.link.NotTaken.Why
 import dev.nyx.android.link.Upload
@@ -17,7 +18,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class UploadLinkTest {
     private val mac = ScriptedMac().apply { devices += "device 1" }
-    private val picture = Upload(ByteArray(400), "image/png", "sketch")
+    private val picture = Upload(onPhone(400), "image/png", "sketch")
 
     private fun with(test: suspend TestScope.(RustUploadLink) -> Unit) = runTest {
         val store = MemoryStore(Pairing(Credentials("device 1", "key"), "Studio", listOf(ScriptedMac.NAME)))
@@ -62,10 +63,10 @@ class UploadLinkTest {
     @Test
     fun `what the Mac says is told apart`() = with { link ->
         val said = mapOf(
-            "Phones may not send pictures: turn on “Let phones send pictures” in the Phone panel on the Mac" to Why.Off,
+            "Phones may not send pictures and files: turn on “Let phones send pictures and files” in the Phone panel on the Mac" to Why.Off,
             "this pane is kept on the Mac: a phone neither sees nor uses it" to Why.Kept,
             "the agent asks something now: answer that first" to Why.Asks,
-            "this picture is not kept on the Mac any more: send it again" to Why.Gone,
+            "this is not kept on the Mac any more: send it again" to Why.Gone,
             "there is no such upload any more: send the picture again" to Why.Gone,
             "the picture may be in the prompt of the agent, but was not sent: the agent asks something now: answer that first" to Why.MayBeThere,
             "something else is on its way to this agent: try again in a moment" to Why.Other,
@@ -74,6 +75,15 @@ class UploadLinkTest {
             mac.refusal = CoreError(CoreError.REFUSED, text)
             assertEquals(text, why, why(link.reply(7, "", listOf("a"))))
         }
+    }
+
+    @Test
+    fun `what went wrong with a file is not told of a picture`() = with { link ->
+        mac.takes = { Answer.Failed(CoreError("not_sent", "the file is too large to send")) }
+        val file = Upload(onPhone(10), "", "notes", Upload.Kind.Document)
+        assertEquals("Couldn’t send the file: the file is too large to send.", link.upload(file).exceptionOrNull()?.message)
+        assertEquals("Couldn’t send the picture: the file is too large to send.", link.upload(picture).exceptionOrNull()?.message)
+        assertEquals("file" to "image", file.kind.id to picture.kind.id)
     }
 
     @Test

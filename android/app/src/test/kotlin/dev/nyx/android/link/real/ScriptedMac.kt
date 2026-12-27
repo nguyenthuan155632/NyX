@@ -24,7 +24,7 @@ internal class ScriptedMac : Core {
     var refusal: CoreError? = null
     var pairMs = 100L
     var requestMs = 0L
-    var features = listOf("term", "agent", "git", "findings", "look", "upload")
+    var features = listOf("term", "agent", "git", "findings", "look", "upload", "upload_files")
 
     /** What it says to a request. */
     var replies: (Request) -> Answer<JsonElement> = { Answer.Ok(JsonNull) }
@@ -112,20 +112,20 @@ internal class ScriptedMac : Core {
     val uploads = mutableListOf<Upload>()
     var uploading = 0
 
-    override suspend fun upload(handle: Long, picture: Upload, timeoutMs: Long, onSent: (Int) -> Unit): Answer<Uploaded> {
+    override suspend fun upload(handle: Long, what: Upload, timeoutMs: Long, onSent: (Int) -> Unit): Answer<Uploaded> {
         if (handle !in open) return failed(CoreError.CLOSED)
         uploading++
         try {
             for (part in 1..4) {
                 delay(100)
                 if (handle !in open || addrs.isEmpty()) return failed(CoreError.CLOSED)
-                onSent(picture.bytes.size * part / 4)
+                onSent(what.size * part / 4)
             }
         } finally {
             uploading--
         }
-        uploads += picture
-        return takes(picture)
+        uploads += what
+        return takes(what)
     }
 
     override suspend fun nextEvent(handle: Long, timeoutMs: Long): Event? {

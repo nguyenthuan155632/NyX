@@ -2,6 +2,7 @@ package dev.nyx.android.link.real
 
 import android.util.Log
 import dev.nyx.android.link.Feature
+import dev.nyx.android.link.Limits
 import dev.nyx.android.link.LinkReading
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.LinkState.Reason
@@ -80,6 +81,8 @@ internal class RustLink(
 
     private val _features = MutableStateFlow<Set<Feature>?>(null)
     override val features: StateFlow<Set<Feature>?> = _features.asStateFlow()
+    private val _limits = MutableStateFlow(Limits())
+    override val limits: StateFlow<Limits> = _limits.asStateFlow()
 
     /** The session, for what is in the panes. */
     val wire = Wire(core, scope, workspace, now, ::tell)
@@ -242,6 +245,7 @@ internal class RustLink(
     private fun another() {
         _workspace.value = null
         _features.value = null
+        _limits.value = Limits()
         _run.update { Run(it.number + 1, sure = false) }
         wire.forget()
     }
@@ -326,6 +330,7 @@ internal class RustLink(
             save(pairing)
             seen()
             _features.value = Feature.entries.filter { it.id in session.features }.toSet()
+            _limits.value = (session.limits ?: Limits()).let { if (Feature.UploadFiles.id in session.features) it else it.copy(file = null) }
             move(Move.Up(pairing.mac))
             describe()
             wire.up(session)

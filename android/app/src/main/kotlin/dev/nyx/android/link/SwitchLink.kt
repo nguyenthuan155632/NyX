@@ -30,6 +30,9 @@ class SwitchLink(private val real: NyxLink, scope: CoroutineScope) : NyxLink {
     override val features: StateFlow<Set<Feature>?> =
         sample.flatMapLatest { (it ?: real).features }.stateIn(scope, SharingStarted.Eagerly, real.features.value)
 
+    override val limits: StateFlow<Limits> =
+        sample.flatMapLatest { (it ?: real).limits }.stateIn(scope, SharingStarted.Eagerly, real.limits.value)
+
     override val run: StateFlow<Run> =
         sample.flatMapLatest { (it ?: real).run }.stateIn(scope, SharingStarted.Eagerly, real.run.value)
 

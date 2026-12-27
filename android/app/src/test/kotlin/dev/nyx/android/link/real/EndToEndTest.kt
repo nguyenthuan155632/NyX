@@ -1,5 +1,6 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.attach.onPhone
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
@@ -12,6 +13,7 @@ import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.LookAct
 import dev.nyx.android.link.LookNews
 import dev.nyx.android.link.NotTaken
+import dev.nyx.android.link.SentFile
 import dev.nyx.android.link.TermKey
 import dev.nyx.android.link.TermScreen
 import dev.nyx.android.link.TermStatus
@@ -19,6 +21,8 @@ import dev.nyx.android.link.Upload
 import dev.nyx.android.link.pane
 import dev.nyx.android.link.panes
 import dev.nyx.android.link.valueOrNull
+import java.io.File
+import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,8 +37,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
-import java.io.File
-import java.nio.file.Files
 
 /**
  * The whole way: these links, the Rust library built for this computer, and `fake_mac` at the other end. It runs
@@ -132,10 +134,10 @@ class EndToEndTest {
 
             // Pictures for the agent, and into the terminal.
             val uploads = RustUploadLink(link.wire)
-            val drawn = Upload(File(root, SAMPLE_PICTURE).readBytes(), "image/png", "sketch.png")
+            val drawn = Upload(File(root, SAMPLE_PICTURE), "image/png", "sketch.png")
             val sent = mutableListOf<Int>()
             val word = uploads.upload(drawn) { sent += it }.getOrThrow()
-            assertEquals(drawn.bytes.size, sent.last())
+            assertEquals(drawn.size, sent.last())
             assertEquals(NotTaken.Why.Asks, (uploads.reply(11, "look", listOf(word)).exceptionOrNull() as NotTaken).why)
             talk.deny(talk.ask.value!!.id)
             talk.ask.until { it == null }
@@ -145,6 +147,12 @@ class EndToEndTest {
             val shown = agents.picture(11, prompt.id, (prompt as AgentItem.Prompt).pictures.single().id, 800)
             assertTrue(shown is Loaded.Ready)
             uploads.paste(31, word).getOrThrow()
+
+            // Any other file, larger than a picture may be.
+            assertEquals(32 * 1024 * 1024, link.limits.value.file)
+            val notes = Upload(onPhone(13 * 1024 * 1024), "text/plain", "notes.txt", Upload.Kind.Document)
+            uploads.reply(11, "", listOf(uploads.upload(notes).getOrThrow())).getOrThrow()
+            talk.items.until { all -> all.any { (it as? AgentItem.Prompt)?.files == listOf(SentFile("notes.txt", 13L * 1024 * 1024)) } }
             shell.screen.until { it.has("uploads") }
             assertEquals(NotTaken.Why.Gone, (uploads.paste(31, "unknown").exceptionOrNull() as NotTaken).why)
 

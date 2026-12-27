@@ -245,6 +245,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                 }
                 val outbox = container.outbox
                 val takesPictures = features?.contains(Feature.Uploads) == true
+                val takesFiles = link.limits.collectAsStateWithLifecycle().value.file != null
                 // The look in the place of the terminal, on a screen that shows both sides.
                 var beside by rememberSaveable { mutableStateOf(false) }
                 AgentScreen(
@@ -272,7 +273,9 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     },
                     onLook = lookFrom(route.window, route.tab),
                     onLookBeside = if (has(Feature.Look)) ({ beside = !beside }) else null,
-                    attaching = remember(outbox, route.pane, takesPictures) { Attaching(outbox.agent(route.pane), outbox, takesPictures) },
+                    attaching = remember(outbox, route.pane, takesPictures, takesFiles) {
+                        Attaching(outbox.agent(route.pane), outbox, takesPictures, takesPictures && takesFiles)
+                    },
                     onSub = { step -> nav.from(entry) { nav.navigate(SubAgentRoute(route.pane, step.id, step.agent?.name.orEmpty())) } },
                 )
             }

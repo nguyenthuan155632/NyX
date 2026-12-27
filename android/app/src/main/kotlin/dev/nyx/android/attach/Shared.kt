@@ -29,30 +29,37 @@ import dev.nyx.android.link.Workspace
 import dev.nyx.android.notify.OpenRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 
+/** Something another app shared. A picture is made ready for the Mac, and anything else goes as it is. */
+data class Incoming(val uri: Uri, val isPicture: Boolean)
+
 /**
- * The pictures another app shared, or null when [intent] is about something else. Together with other files Android
- * offers them to this app too, and then [typeOf] tells which are pictures.
+ * The pictures and files another app shared, or null when [intent] is about something else. [typeOf] tells what each is
+ * when there are several kinds.
  */
-fun incomingPictures(intent: Intent?, typeOf: (Uri) -> String?): List<Uri>? {
+fun incomingFiles(intent: Intent?, typeOf: (Uri) -> String?): List<Incoming>? {
     if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
-    val type = intent.type ?: return null
-    val mixed = type == "*/*"
-    if (!mixed && !type.startsWith("image/")) return null
     val uris = when (intent.action) {
-        Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        // A text without a file may be a link to pair with.
+        Intent.ACTION_SEND -> listOf(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: return null)
         Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
         else -> return null
     }
+    val all = intent.type.orEmpty()
     // Anything else could lead to a file of this app.
-    return uris.filter { it.scheme == ContentResolver.SCHEME_CONTENT && (!mixed || typeOf(it)?.startsWith("image/") == true) }
+    return uris.filter { it.scheme == ContentResolver.SCHEME_CONTENT }.map { uri ->
+        Incoming(uri, isPicture((if ('*' in all && !all.startsWith("image/")) null else all.ifEmpty { null }) ?: typeOf(uri)))
+    }
 }
 
-/** Where a picture can go. */
+/** A drawing made of lines is one that Android does not read. */
+private fun isPicture(type: String?): Boolean = type?.startsWith("image/") == true && type != "image/svg+xml"
+
+/** Where a picture or a file can go. */
 data class Place(val window: Long, val tab: Long, val title: String, val pane: Pane) {
     val isAgent: Boolean get() = pane.kind == Pane.Kind.Agent
 }
 
-/** The panes that take [count] pictures, the agents first. A terminal gets a path, and takes one at a time. */
+/** The panes that take [count] pictures and files, the agents first. A terminal gets a path, and takes one at a time. */
 internal fun placesFor(workspace: Workspace?, count: Int, agents: Boolean): List<Place> {
     val all = workspace?.windows.orEmpty().flatMap { window ->
         window.tabs.flatMap { tab -> tab.panes.map { Place(window.id, tab.id, tab.title, it) } }
@@ -61,54 +68,58 @@ internal fun placesFor(workspace: Workspace?, count: Int, agents: Boolean): List
     return (if (agents) all.filter { it.isAgent } else emptyList()) + if (count == 1) terminals else emptyList()
 }
 
-/** What the sheet for shared pictures knows of the Mac. */
-internal enum class Reach { NoMac, Away, TakesNone, Takes }
+/** What the sheet for shared files knows of the Mac. */
+internal enum class Reach { NoMac, Away, TakesNone, TakesPictures, Takes }
 
-/** Asks to whom the pictures in [incoming] go. [onAgent] and [onTerminal] take them, and [onOpen] leads there. */
+/** Asks to whom the pictures and files in [incoming] go. [onAgent] and [onTerminal] take them, and [onOpen] leads there. */
 @Composable
-fun SharedPicturesHost(
+fun SharedFilesHost(
     link: NyxLink,
-    incoming: MutableStateFlow<List<Uri>>,
-    onAgent: (pane: Long, List<Uri>) -> Unit,
-    onTerminal: (pane: Long, Uri) -> Unit,
+    incoming: MutableStateFlow<List<Incoming>>,
+    onAgent: (pane: Long, List<Incoming>) -> Unit,
+    onTerminal: (pane: Long, Incoming) -> Unit,
     onOpen: (OpenRequest) -> Unit,
 ) {
-    val uris = incoming.collectAsStateWithLifecycle().value.ifEmpty { return }
+    val shared = incoming.collectAsStateWithLifecycle().value.ifEmpty { return }
     val state by link.state.collectAsStateWithLifecycle()
     val workspace by link.workspace.collectAsStateWithLifecycle()
     val features by link.features.collectAsStateWithLifecycle()
+    val limits by link.limits.collectAsStateWithLifecycle()
     val agents = Feature.Agents in features.orEmpty()
     val reach = when {
         state is LinkState.Reconnecting -> Reach.Away
         state !is LinkState.Connected -> Reach.NoMac
         features == null || workspace == null -> Reach.Away
         Feature.Uploads !in features.orEmpty() -> Reach.TakesNone
+        limits.file == null && shared.any { !it.isPicture } -> Reach.TakesPictures
         else -> Reach.Takes
     }
-    SharedPicturesSheet(
-        uris.size,
+    SharedFilesSheet(
+        shared.size,
+        shared.all { it.isPicture },
         reach,
-        placesFor(workspace, uris.size, agents),
+        placesFor(workspace, shared.size, agents),
         onChoose = { place ->
             if (place.isAgent && agents) {
-                onAgent(place.pane.id, uris)
+                onAgent(place.pane.id, shared)
                 onOpen(OpenRequest.Agent(place.window, place.tab, place.pane.id))
             } else {
-                onTerminal(place.pane.id, uris.first())
+                onTerminal(place.pane.id, shared.first())
                 onOpen(OpenRequest.Terminal(place.window, place.tab, place.pane.id))
             }
         },
-        onDismiss = { incoming.compareAndSet(uris, emptyList()) },
+        onDismiss = { incoming.compareAndSet(shared, emptyList()) },
     )
 }
 
 @Composable
-internal fun SharedPicturesSheet(count: Int, reach: Reach, places: List<Place>, onChoose: (Place) -> Unit, onDismiss: () -> Unit) =
-    NyxSheet(onDismiss, pluralStringResource(R.plurals.attach_share_title, count, count)) { close ->
+internal fun SharedFilesSheet(count: Int, pictures: Boolean, reach: Reach, places: List<Place>, onChoose: (Place) -> Unit, onDismiss: () -> Unit) =
+    NyxSheet(onDismiss, pluralStringResource(if (pictures) R.plurals.attach_share_title else R.plurals.attach_share_files, count, count)) { close ->
         val none = when {
             reach == Reach.NoMac -> R.string.attach_share_no_mac
             reach == Reach.Away -> R.string.attach_share_away
             reach == Reach.TakesNone -> R.string.attach_share_none
+            reach == Reach.TakesPictures -> R.string.attach_no_files
             places.isEmpty() -> R.string.attach_share_no_place
             else -> null
         }

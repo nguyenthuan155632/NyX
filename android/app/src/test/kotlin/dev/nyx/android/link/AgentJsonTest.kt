@@ -17,6 +17,14 @@ class AgentJsonTest {
     }
 
     @Test
+    fun `the files of a prompt are a name and a size`() = assertEquals(
+        AgentItem.Prompt("1", "", files = listOf(SentFile("notes.txt", 312), SentFile("b"))),
+        AgentJson.decodeFromString<AgentItem>(
+            """{"type":"prompt","id":"1","text":"","files":[{"name":"notes.txt","size":312,"kind":"file"},{"name":"b","kind":"file"}]}""",
+        ),
+    )
+
+    @Test
     fun `asks survive the round trip`() {
         assertRoundTrip<AgentAsk>(SampleConversation.permission(1))
         assertRoundTrip<AgentAsk>(SampleConversation.risky(1))

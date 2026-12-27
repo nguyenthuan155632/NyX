@@ -3,48 +3,68 @@ package dev.nyx.android.attach
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.scale
 import dev.nyx.android.R
-import dev.nyx.android.link.MOST_UPLOADED
+import dev.nyx.android.link.Limits
+import dev.nyx.android.link.Upload
 import dev.nyx.android.settings.PictureSize
+import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.IOException
 
-/** A picture as the Mac takes it, in a file of its own. */
-class Prepared(val file: File, val mime: String, val name: String, val thumb: ImageBitmap?)
+/** A picture or another file as the Mac takes it, in a file of its own. */
+class Prepared(val file: File, val mime: String, val name: String, val thumb: ImageBitmap?, val kind: Upload.Kind = Upload.Kind.Picture)
 
 /** This cannot be sent, and trying once more changes nothing. The message is a sentence for the user. */
-class Unfit(message: String, cause: Throwable? = null) : Exception(message, cause)
+class Unfit(
+    message: String,
+    cause: Throwable? = null,
+    /** Of the file, as far as it is known. */
+    val name: String? = null,
+) : Exception(message, cause)
 
-/** What gives a picture, off the main thread. */
-typealias PictureSource = suspend () -> Prepared
+/** What gives a picture or another file, off the main thread. */
+fun interface Source {
+    suspend fun read(): Prepared
 
-/** Makes a file for the Mac of whatever the user picked, beside the main thread. */
+    /** Known before it is read. */
+    val kind: Upload.Kind get() = Upload.Kind.Picture
+}
+
+/**
+ * Makes a file for the Mac of whatever the user picked, beside the main thread. A picture is made anew, and anything else
+ * is a copy, byte for byte. [limits] says how much the Mac takes.
+ */
 class Preparer(
     private val context: Context,
     private val files: PictureFiles,
     private val size: () -> PictureSize,
+    private val limits: () -> Limits = { Limits() },
     private val work: CoroutineDispatcher = Dispatchers.IO,
 ) {
     /** A large photo takes a hundred megabytes while it is open. */
     private val turns = Semaphore(1)
 
     /** [after] is called once [uri] was read, or could not be. */
-    fun source(uri: Uri, after: () -> Unit = {}): PictureSource = {
+    fun source(uri: Uri, after: () -> Unit = {}) = Source {
         try {
             prepare(uri)
         } finally {
             after()
             files.drop(uri, context)
         }
+    }
+
+    /** The file behind [uri] as it is. */
+    fun document(uri: Uri): Source = object : Source {
+        override val kind get() = Upload.Kind.Document
+        override suspend fun read() = withContext(work) { copy(context, uri, files, limits().file) }
     }
 
     suspend fun prepare(uri: Uri): Prepared = turns.withPermit {
@@ -70,25 +90,16 @@ class Preparer(
     private fun make(uri: Uri): Prepared {
         val size = size()
         val decoded = context.contentResolver.decode(uri, size.longest)
-        val aim = if (size == PictureSize.Original) MOST_UPLOADED else AIM
-        val encoded = encode(decoded.bitmap, wasPng = decoded.mime == "image/png", aim)
+        val most = limits().picture
+        val aim = if (size == PictureSize.Original) most else minOf(AIM, most)
+        val encoded = encode(decoded.bitmap, wasPng = decoded.mime == "image/png", aim, most)
             ?: throw Unfit(context.getString(R.string.attach_too_large))
         val file = files.prepared().apply { writeBytes(encoded.bytes) }
         val (width, height) = fitted(decoded.bitmap.width, decoded.bitmap.height, THUMB)
         return Prepared(file, encoded.mime, nameOf(uri), decoded.bitmap.scale(width, height).asImageBitmap())
     }
 
-    private fun nameOf(uri: Uri): String {
-        val name = try {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst()) it.getString(0) else null
-            }
-        } catch (_: RuntimeException) {
-            // Whatever the app that has the picture throws.
-            null
-        }
-        return plainName(name, context.getString(R.string.attach_photo))
-    }
+    private fun nameOf(uri: Uri) = plainName(context.facts(uri).name, context.getString(R.string.attach_photo))
 
     private companion object {
         /** What a picture should have at most. The Mac takes more. */

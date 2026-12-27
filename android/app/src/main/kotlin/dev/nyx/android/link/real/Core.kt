@@ -1,5 +1,6 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.link.Limits
 import dev.nyx.android.link.Upload
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -23,7 +24,7 @@ internal interface Core {
      * Sends a picture. [timeoutMs] is for each step of it, and [onSent] hears on any thread how many bytes the Mac has. It
      * ends early when the caller is cancelled, who goes on once it did.
      */
-    suspend fun upload(handle: Long, picture: Upload, timeoutMs: Long, onSent: (Int) -> Unit): Answer<Uploaded>
+    suspend fun upload(handle: Long, what: Upload, timeoutMs: Long, onSent: (Int) -> Unit): Answer<Uploaded>
 
     /** Null when nothing came in time. A session that is over says so every time. */
     suspend fun nextEvent(handle: Long, timeoutMs: Long): Event?
@@ -76,9 +77,9 @@ internal data class Paired(
 }
 
 @Serializable
-internal data class Session(val handle: Long, val mac: String, val features: List<String> = emptyList())
+internal data class Session(val handle: Long, val mac: String, val features: List<String> = emptyList(), val limits: Limits? = null)
 
-/** [file] is the word for a picture that is on the Mac now. */
+/** [file] is the word for a file that is on the Mac now. */
 @Serializable
 internal data class Uploaded(val file: String)
 

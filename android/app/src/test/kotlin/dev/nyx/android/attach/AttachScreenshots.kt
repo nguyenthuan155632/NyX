@@ -15,7 +15,9 @@ import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.NotTaken.Why
 import dev.nyx.android.link.PictureRef
+import dev.nyx.android.link.SentFile
 import dev.nyx.android.link.TermStatus
+import dev.nyx.android.link.Upload
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakePictures
 import dev.nyx.android.link.fake.FakeUploadLink
@@ -35,6 +37,8 @@ import dev.nyx.android.terminal.FrameState
 import dev.nyx.android.terminal.TerminalFrame
 import dev.nyx.android.terminal.TerminalState
 import dev.nyx.android.terminal.place
+import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -46,8 +50,6 @@ import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.ParameterizedRobolectricTestRunner.Parameters
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
-import java.io.File
-import java.util.concurrent.TimeUnit
 
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = PHONE, application = Application::class)
@@ -68,7 +70,7 @@ class AttachScreenshots(private val theme: String) {
     private fun ref(id: String) = PictureRef(id, id, PictureRef.Source.Prompt, 1290, 2796)
 
     /** As one of the sample, ready after [ms]. */
-    private fun drawn(id: String, ms: Long = 0): PictureSource = {
+    private fun drawn(id: String, ms: Long = 0) = Source {
         delay(ms)
         Prepared(File.createTempFile("drawn", null).apply { writeBytes(ByteArray(400)) }, "image/png", id, FakePictures.draw(ref(id), 320).asImageBitmap())
     }
@@ -93,6 +95,57 @@ class AttachScreenshots(private val theme: String) {
     }
 
     @Test
+    fun sheetWithFiles() = picture("attach-sheet-files") {
+        Page(ready, attaching = attaching)
+        PickingSheet(Picking({}, {}, {}, files = {}), {})
+    }
+
+    @Test
+    fun files() {
+        outgoing.add(listOf(document("quarterly-figures-of-the-api-server-2026.csv", 48_000), drawn("a"), document("trace.zip", 3_600_000)))
+        outgoing.draft.text = "Which of these requests are slow?"
+        mac.stuck = "trace.zip" to 2
+        pass(1_000)
+        picture("attach-files", keyboard = 300) { Page(ready, attaching = Attaching(outgoing, outbox, takes = true, files = true)) }
+    }
+
+    @Test
+    fun fileTooLarge() {
+        val large = object : Source {
+            override val kind get() = Upload.Kind.Document
+            override suspend fun read(): Prepared = throw Unfit("This file is too large: the Mac takes up to 32 MB.", name = "recording.mov")
+        }
+        outgoing.add(listOf(large))
+        pass(100)
+        picture("attach-file-too-large") { Page(ready, attaching = Attaching(outgoing, outbox, takes = true, files = true)) }
+    }
+
+    @Test
+    fun filesSent() = picture("attach-files-sent") {
+        val figures = SentFile("quarterly-figures-of-the-api-server-2026.csv", 48_000)
+        val prompts = listOf(
+            AgentItem.Prompt("one", "Which of these requests are slow?", files = listOf(figures, SentFile("trace.zip", 3_600_000))),
+            AgentItem.Message("two", "The three to `/session` take 4 s each."),
+            AgentItem.Prompt("three", "", files = listOf(SentFile("notes.txt", 312))),
+        )
+        Page(view(AgentStatus.Working("Reading notes.txt"), prompts), attaching = attaching)
+    }
+
+    @Test
+    fun shareFiles() = picture("attach-share-files") {
+        SharedFilesSheet(2, false, Reach.Takes, placesFor(SampleWorkspace.quiet(SINCE), 2, agents = true), {}, {})
+    }
+
+    @Test
+    fun shareOldMac() = picture("attach-share-old-mac") { SharedFilesSheet(1, false, Reach.TakesPictures, emptyList(), {}, {}) }
+
+    @Test
+    fun terminalSendingFile() = terminal(
+        "attach-terminal-file",
+        PastingState(Attached(1, Attached.State.Sending(0.6f), kind = Upload.Kind.Document, name = "trace.zip", size = 3_600_000), null),
+    )
+
+    @Test
     fun uploading() {
         outgoing.add(listOf(drawn("a"), drawn("b"), drawn("c"), drawn("d", ms = 10_000)))
         outgoing.draft.text = "The button moved on the narrow screen. Compare these."
@@ -105,7 +158,7 @@ class AttachScreenshots(private val theme: String) {
     fun switchedOff() {
         mac.uploadFails += Why.Off
         val said = object : dev.nyx.android.link.UploadLink by mac {
-            override suspend fun upload(picture: dev.nyx.android.link.Upload, onSent: (Int) -> Unit) =
+            override suspend fun upload(what: dev.nyx.android.link.Upload, onSent: (Int) -> Unit) =
                 Result.failure<String>(dev.nyx.android.link.NotTaken(Why.Off, FakeUploadLink.OFF))
         }
         val out = Outgoing(11, scope, Attachments(scope, { said }, MutableStateFlow(true), Dispatchers.Main.immediate), { said }, MutableStateFlow(false))
@@ -170,7 +223,7 @@ class AttachScreenshots(private val theme: String) {
 
     @Test
     fun shareSheet() = picture("attach-share") {
-        SharedPicturesSheet(1, Reach.Takes, placesFor(SampleWorkspace.quiet(SINCE), 1, agents = true), {}, {})
+        SharedFilesSheet(1, true, Reach.Takes, placesFor(SampleWorkspace.quiet(SINCE), 1, agents = true), {}, {})
     }
 
     @Test

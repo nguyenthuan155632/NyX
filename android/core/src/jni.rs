@@ -2,7 +2,7 @@
 //! and the bytes of a picture across; what they do is in [`calls`](crate::calls).
 
 use jni::errors::LogErrorAndDefault;
-use jni::objects::{JByteArray, JObject, JString};
+use jni::objects::{JObject, JString};
 use jni::sys::jlong;
 use jni::{Env, EnvUnowned, JValue, jni_sig, jni_str};
 
@@ -72,16 +72,17 @@ pub extern "system" fn Java_dev_nyx_android_link_real_Native_upload<'a>(
     env: EnvUnowned<'a>,
     _this: JObject<'a>,
     handle: jlong,
-    bytes: JByteArray<'a>,
+    path: JString<'a>,
+    kind: JString<'a>,
     mime: JString<'a>,
     name: JString<'a>,
     timeout_ms: jlong,
     progress: JObject<'a>,
 ) -> JString<'a> {
     string(env, |env| {
-        let bytes = env.convert_byte_array(&bytes)?;
+        let (path, kind) = (path.try_to_string(env)?, kind.try_to_string(env)?);
         let (mime, name) = (mime.try_to_string(env)?, name.try_to_string(env)?);
-        Ok(Some(calls::upload(handle, &bytes, &mime, &name, timeout_ms, |there| goes_on(env, &progress, there))))
+        Ok(Some(calls::upload(handle, &path, &kind, &mime, &name, timeout_ms, |there| goes_on(env, &progress, there))))
     })
 }
 
