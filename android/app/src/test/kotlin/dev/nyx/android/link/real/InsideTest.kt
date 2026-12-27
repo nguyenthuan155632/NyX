@@ -80,6 +80,31 @@ class InsideTest {
 
     private inline fun <reified T : Request> asked() = mac.requests.filterIsInstance<T>()
 
+    /** An upload to the same agent has the terminal for as long as it takes. */
+    @Test
+    fun `keys and texts that the Mac refuses are told in its words, and a reply comes back`() = with { link ->
+        val busy = "something else is on its way to this agent: try again in a moment"
+        val full = "NyX is still busy with what phones asked for before: try again shortly"
+        val pane = RustTerminalLink(link.wire).open(7)
+        val talk = RustAgentLink(link.wire).open(7)
+        pass()
+        for (why in listOf(busy, full)) {
+            mac.replies = { no(why) }
+            problems.clear()
+            pane.type("ls")
+            pass()
+            pane.key(TermKey.Enter)
+            pass()
+            pane.paste("a text")
+            pass()
+            talk.reply("Look at this")
+            pass()
+            assertEquals(listOf("type", "press Enter", "paste", "send the reply").map { "Couldn’t $it: $why." }, problems)
+            assertEquals("Look at this", talk.unsent.value)
+            talk.takeUnsent()
+        }
+    }
+
     @Test
     fun `a terminal is live, and lives through a lost connection`() = with { link ->
         terminals("one")
