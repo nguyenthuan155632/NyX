@@ -72,7 +72,7 @@ fun AgentTopBar(
             Modifier
                 .weight(1f)
                 .clip(KeyShape)
-                .then(titleTaps(onInfo.takeIf { line != null || mode != null }, onHoldTitle)),
+                .titleTaps(onInfo.takeIf { line != null || mode != null }, onHoldTitle),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -142,11 +142,11 @@ private val Sides = listOf(
 )
 
 @Composable
-private fun titleTaps(onTap: (() -> Unit)?, onHold: (() -> Unit)?): Modifier =
+private fun Modifier.titleTaps(onTap: (() -> Unit)?, onHold: (() -> Unit)?): Modifier =
     if (onTap == null && onHold == null) {
-        Modifier
+        this
     } else {
-        Modifier.combinedClickable(
+        combinedClickable(
             onClickLabel = stringResource(R.string.agent_info_open).takeIf { onTap != null },
             role = Role.Button,
             onLongClick = onHold,
