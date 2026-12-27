@@ -31,6 +31,17 @@ class ZoomMappingTest {
     }
 
     @Test
+    fun `a keyboard under it leaves an enlarged picture where it is, a turn does not`() {
+        val near = Zoom(atTop = true).within(picture, view).by(4f, Offset(-200f, -600f), Offset.Zero, picture, view)
+        val low = Size(1000f, 1200f)
+        val under = near.resized(view, low).within(fitted(2f, low), low)
+        assertEquals(near.scale, under.scale, 0.001f)
+        val (was, now) = near.placeOf(Offset(300f, 400f), picture, view)!! to under.placeOf(Offset(300f, 400f), fitted(2f, low), low)
+        assertPlace(was.x, was.y, now)
+        assertEquals(Zoom(atTop = true), near.resized(view, Size(2000f, 1000f)))
+    }
+
+    @Test
     fun `at the top there is nothing above the picture, however close it is`() {
         val top = Zoom(atTop = true).within(picture, view)
         assertPlace(0f, 0f, top.placeOf(Offset(0f, 0f), picture, view))

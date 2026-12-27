@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -47,6 +48,7 @@ class PageTouch(val tap: (Offset) -> Unit, val scroll: (dx: Float, dy: Float) ->
 @Composable
 fun LivePicture(picture: ImageBitmap, name: String, touch: PageTouch?, modifier: Modifier = Modifier) {
     var held by remember { mutableStateOf(Zoom(atTop = true)) }
+    var before by remember { mutableStateOf(Size.Unspecified) }
     val taps = remember { mutableStateListOf<Pair<Int, Offset>>() }
     var count by remember { mutableIntStateOf(0) }
     val down = stringResource(R.string.look_scroll_down)
@@ -56,8 +58,10 @@ fun LivePicture(picture: ImageBitmap, name: String, touch: PageTouch?, modifier:
         val view = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         if (view.isEmpty()) return@BoxWithConstraints
         val whole = fitted(picture.width.toFloat() / picture.height, view)
-        // The phone was turned: what was moved to where it was makes no sense any more.
-        LaunchedEffect(view) { held = Zoom(atTop = true) }
+        LaunchedEffect(view) {
+            if (before.isSpecified) held = held.resized(before, view)
+            before = view
+        }
         // A picture of another shape stands somewhere else.
         val zoom = held.within(whole, view)
         Image(

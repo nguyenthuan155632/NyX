@@ -38,6 +38,13 @@ data class Zoom(val scale: Float = 1f, val moved: Offset = Offset.Zero, val atTo
     fun viewOf(place: Offset, picture: Size, view: Size): Offset =
         view.center + moved + Offset((place.x - 0.5f) * picture.width, (place.y - 0.5f) * picture.height) * scale
 
+    /**
+     * The view was [from] and is [to] now. A keyboard or a notice only takes from its height, and what was brought closer
+     * stays where it is. When the phone was turned that makes no sense any more.
+     */
+    fun resized(from: Size, to: Size): Zoom =
+        if (from.width != to.width) Zoom(atTop = atTop) else copy(moved = moved + Offset(0f, (from.height - to.height) / 2))
+
     /** The edges of the picture never leave a gap that the view could fill. */
     fun within(picture: Size, view: Size): Zoom {
         val x = ((picture.width * scale - view.width) / 2).coerceAtLeast(0f)
