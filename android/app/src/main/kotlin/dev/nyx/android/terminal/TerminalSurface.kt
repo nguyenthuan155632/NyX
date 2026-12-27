@@ -20,7 +20,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
@@ -62,7 +61,7 @@ fun TerminalSurface(
     textSize: Float,
     showCursor: Boolean,
     sink: KeySink?,
-    startTyping: Boolean,
+    keyboard: TerminalKeyboard,
     actions: SurfaceActions,
     modifier: Modifier = Modifier,
     /** Where a pinch ends, in sp. */
@@ -73,8 +72,6 @@ fun TerminalSurface(
     SideEffect { state.grid = font.grid }
     LaunchedEffect(state) { state.readHistory() }
 
-    val focus = remember { FocusRequester() }
-    val keyboard = remember { KeyboardRequest() }
     val lit by cursorIsLit(state, showCursor)
     val currentActions by rememberUpdatedState(actions)
     val currentSize by rememberUpdatedState(textSize)
@@ -83,11 +80,10 @@ fun TerminalSurface(
     val haptics = LocalHapticFeedback.current
 
     fun type() {
-        if (sink == null) return
-        focus.requestFocus()
-        keyboard.show()
+        if (sink != null) keyboard.show()
     }
-    LaunchedEffect(Unit) { if (startTyping) type() }
+    val canType = sink != null
+    LaunchedEffect(keyboard, canType) { if (canType) keyboard.start() }
     val onTap by rememberUpdatedState { if (state.selection != null) state.selection = null else type() }
 
     val name = stringResource(R.string.agent_terminal)
@@ -102,7 +98,7 @@ fun TerminalSurface(
                 text = AnnotatedString(state.visibleText())
                 onClick(if (sink == null) null else typing) { type(); true }
             }
-            .focusRequester(focus)
+            .focusRequester(keyboard.focus)
             .terminalInput(sink ?: NoSink, enabled = sink != null, keyboard)
             .focusable()
             .scrollable(rememberScrollableState(state::scrollBy), Orientation.Vertical)

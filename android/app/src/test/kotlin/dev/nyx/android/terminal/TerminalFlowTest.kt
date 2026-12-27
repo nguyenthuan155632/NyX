@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -29,6 +30,9 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import dev.nyx.android.MainActivity
 import dev.nyx.android.NyxApplication
 import dev.nyx.android.link.fake.FakeLink
@@ -132,6 +136,75 @@ class TerminalFlowTest {
         }
         settle()
         assertTrue(shown, shown.endsWith("❯ việt"))
+    }
+
+    private val inputMethods get() = shadowOf(compose.activity.getSystemService(InputMethodManager::class.java))
+
+    /** What the system says once a keyboard has come up or gone. */
+    private fun keyboardIs(shown: Boolean) {
+        compose.runOnUiThread {
+            val height = if (shown) 500 else 0
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height))
+                .setVisible(WindowInsetsCompat.Type.ime(), shown)
+                .build()
+            ViewCompat.dispatchApplyWindowInsets(compose.activity.window.decorView, insets)
+        }
+        settle()
+    }
+
+    @Test
+    fun `the last key brings the keyboard and puts it away`() {
+        open("shell")
+        assertFalse(inputMethods.isSoftInputVisible)
+        key("Show the keyboard")
+        assertTrue(inputMethods.isSoftInputVisible)
+        keyboardIs(shown = true)
+        key("Hide the keyboard")
+        assertFalse(inputMethods.isSoftInputVisible)
+        keyboardIs(shown = false)
+        key("Pipe")
+        assertTrue("the keys stay and still type", shown.endsWith("❯ |"))
+        assertFalse(inputMethods.isSoftInputVisible)
+    }
+
+    @Test
+    fun `back puts the keyboard away before it leaves the terminal`() {
+        open("shell")
+        terminal.performClick()
+        settle()
+        keyboardIs(shown = true)
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        settle()
+        assertFalse(inputMethods.isSoftInputVisible)
+        terminal.assertExists()
+        keyboardIs(shown = false)
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(1_500)
+        terminal.assertDoesNotExist()
+    }
+
+    @Test
+    fun `the keyboard stays away when the link comes back, with new output and with a scroll`() {
+        open("dev server")
+        terminal.performClick()
+        settle()
+        keyboardIs(shown = true)
+        key("Hide the keyboard")
+        keyboardIs(shown = false)
+
+        compose.runOnUiThread { link.show(Scene.Reconnecting) }
+        settle(1_500)
+        compose.runOnUiThread { link.show(Scene.NothingWaiting) }
+        settle(3_000)
+        assertFalse("after the link came back", inputMethods.isSoftInputVisible)
+        terminal.performTouchInput { swipeDown() }
+        // A tap while the lines still move only stops them.
+        repeat(4) { settle() }
+        assertFalse("after a scroll", inputMethods.isSoftInputVisible)
+        terminal.performClick()
+        settle()
+        assertTrue("a tap still brings it", inputMethods.isSoftInputVisible)
     }
 
     /** What the system does to join a keyboard to the view with the focus. */

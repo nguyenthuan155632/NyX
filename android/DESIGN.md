@@ -49,7 +49,7 @@ Colour is never the only sign: a state has an icon or a word beside its colour.
 | Split picture | `SplitPicture` with a `SplitSize`, `LayoutMiniature` for the panes of a tab | `sunken`, `accent` | How a tab is split, in small. |
 | Split | `SplitPanes` | | Real content in the places of a `Layout`. |
 | Pane strip | `PaneStrip` (package `terminal`) | `tint` | Switches between the panes of a tab. It scrolls when the names do not fit. |
-| Keys | `KeyPad`, `KeyLine`, `KeyCap`; `ExtraKeys` (package `terminal`) puts them together | `sunken`, `card`, `KeyShape` | The keys a phone keyboard lacks. |
+| Keys | `KeyPad`, `KeyLine`, `KeyCap`; `ExtraKeys` (package `terminal`) puts them together | `sunken`, `card`, `KeyShape` | The keys a phone keyboard lacks. `KeyboardKey` stands after them, as high as all their lines, and puts the keyboard away or brings it back. |
 | Reply field | `ReplyField` | `card`, `line`, `accent` | Writes to an agent: type, speak, send, all in one pill. With `floats` it lies over what scrolls below it. Also the note to an agent that repairs. |
 | Field | `NyxField` | `card`, `FieldShape` | One line of text, or more with `minLines`. On a sheet pass `fill = Nyx.colors.background`. |
 | Switch, segments | `NyxSwitch`, `SegmentedControl`, `Segments` with `Segment` for icons | `accent`, `sunken` | On or off; one of two to four. |
@@ -126,6 +126,8 @@ A pane that keeps the size it has on the Mac can be wider than the phone. `TextW
 - A pinch gives the pane a size of its own. What was chosen is remembered for each pane.
 - Where lines go on, that edge fades out, and a thin bar shows the place while they move. The view stays with the cursor
   until a finger moves it, and goes back to it with the next key.
+
+The keyboard comes up with a tap on the terminal or on its key, and never by itself. Back puts it away first.
 
 No cell shows an empty box: `Fallback` tries the font, the fonts of the phone and a sign that looks alike, in this order.
 The keys of a player (`⏵`, `⏺`) take the sign that looks alike first, as phones have only coloured pictures of them.

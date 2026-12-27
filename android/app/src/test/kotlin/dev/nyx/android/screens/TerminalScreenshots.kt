@@ -91,6 +91,10 @@ class TerminalScreenshots(private val theme: String) {
     @Test
     fun withKeyboard() = frame("terminal-with-keyboard", keyboard = KEYBOARD)
 
+    /** The last key then brings the keyboard back instead of putting it away. */
+    @Test
+    fun withoutKeyboard() = frame("terminal-without-keyboard")
+
     @Test
     fun likeTheApp() = frame("terminal-in-the-app-colours", settings = likeTheApp, keyboard = KEYBOARD)
 

@@ -3,7 +3,10 @@ package dev.nyx.android.terminal
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -25,10 +28,13 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.nyx.android.R
 import dev.nyx.android.design.KeyCap
+import dev.nyx.android.design.KeyGap
+import dev.nyx.android.design.KeyHeight
 import dev.nyx.android.design.KeyLine
 import dev.nyx.android.design.KeyPad
 import dev.nyx.android.design.Nyx
@@ -42,31 +48,46 @@ import kotlinx.coroutines.launch
 /** How many keys stand in a row where there is room for them. A phone has the lines of the settings. */
 private const val WIDE_ROW = 16
 
-/** The keys a phone keyboard does not have, as the user put them together. */
+/**
+ * The keys a phone keyboard does not have, as the user put them together. [end] is what stands after all of their
+ * lines and is as high as these together.
+ */
 @Composable
-fun ExtraKeys(row: KeyRow, held: HeldKeys, enabled: Boolean, wide: Boolean, onKey: (Key, again: Boolean) -> Unit) {
+fun ExtraKeys(
+    row: KeyRow,
+    held: HeldKeys,
+    enabled: Boolean,
+    wide: Boolean,
+    end: @Composable (height: Dp) -> Unit = {},
+    onKey: (Key, again: Boolean) -> Unit,
+) {
     val haptics = LocalHapticFeedback.current
     val lines = if (wide) row.keys.chunked(WIDE_ROW) else keyLines(row.keys)
     val inLine = lines.firstOrNull()?.size ?: return
     KeyPad {
-        for (line in lines) {
-            KeyLine(Modifier.alpha(if (enabled) 1f else 0.5f)) {
-                for (key in line) {
-                    val action = key.action
-                    val hold = when (action) {
-                        KeyAction.HoldCtrl -> held.ctrl
-                        KeyAction.HoldAlt -> held.alt
-                        else -> Hold.Off
-                    }
-                    val repeats = (action as? KeyAction.Press)?.repeats == true && (row.repeatArrows || !key.isArrow)
-                    ExtraKey(key, hold, enabled, repeats, Modifier.weight(1f)) { again ->
-                        if (row.buzz) haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                        onKey(key, again)
+        Row(horizontalArrangement = Arrangement.spacedBy(KeyGap)) {
+            Column(Modifier.weight(1f), Arrangement.spacedBy(KeyGap)) {
+                for (line in lines) {
+                    KeyLine(Modifier.alpha(if (enabled) 1f else 0.5f)) {
+                        for (key in line) {
+                            val action = key.action
+                            val hold = when (action) {
+                                KeyAction.HoldCtrl -> held.ctrl
+                                KeyAction.HoldAlt -> held.alt
+                                else -> Hold.Off
+                            }
+                            val repeats = (action as? KeyAction.Press)?.repeats == true && (row.repeatArrows || !key.isArrow)
+                            ExtraKey(key, hold, enabled, repeats, Modifier.weight(1f)) { again ->
+                                if (row.buzz) haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                                onKey(key, again)
+                            }
+                        }
+                        // The keys of a line that is not full are as wide as those above them.
+                        repeat(inLine - line.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-                // The keys of a line that is not full are as wide as those above them.
-                repeat(inLine - line.size) { Spacer(Modifier.weight(1f)) }
             }
+            end(KeyHeight * lines.size + KeyGap * (lines.size - 1))
         }
     }
 }

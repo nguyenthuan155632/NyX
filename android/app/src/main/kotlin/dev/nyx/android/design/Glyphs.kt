@@ -57,6 +57,16 @@ object Glyphs {
         box(5f, 5f, 14f, 15.5f, 2.5f)
         line("M9 3.5 h6 v3 H9 z")
     }
+
+    /** The keyboard on the screen, and the way to put it away. */
+    val Keyboard = Glyph(24f, 1.7f) {
+        box(2.5f, 6f, 19f, 12f, 2.5f)
+        line("M6.5 10 h0.01 M10.2 10 h0.01 M13.8 10 h0.01 M17.5 10 h0.01 M8 14 h8")
+    }
+    val KeyboardDown = Glyph(24f, 1.7f) {
+        box(2.5f, 3.5f, 19f, 11.5f, 2.5f)
+        line("M6.5 7.3 h0.01 M10.2 7.3 h0.01 M13.8 7.3 h0.01 M17.5 7.3 h0.01 M8 11.2 h8 M9 18.5 l3 3 l3 -3")
+    }
     val Split = Glyph(24f, 1.7f) {
         box(3.5f, 5f, 17f, 14f, 3f)
         line("M12 5 v14")

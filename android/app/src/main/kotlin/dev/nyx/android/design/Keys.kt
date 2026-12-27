@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 fun KeyPad(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier.fillMaxWidth().background(Nyx.colors.sunken).padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(KeyGap),
         content = content,
     )
 }
@@ -32,9 +32,12 @@ fun KeyPad(modifier: Modifier = Modifier, content: @Composable ColumnScope.() ->
 /** One row of a [KeyPad]. Give each key a weight. */
 @Composable
 fun KeyLine(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) =
-    Row(modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), content = content)
+    Row(modifier.fillMaxWidth(), Arrangement.spacedBy(KeyGap), content = content)
 
 val KeyHeight = 46.dp
+
+/** Between two keys, and between two rows of them. */
+val KeyGap = 6.dp
 
 /**
  * The frame of a key; [content] is what stands on it, in the colour it is given. A [held] key fills with the

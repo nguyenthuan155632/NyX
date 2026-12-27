@@ -27,6 +27,7 @@ private fun systemBars(status: Int, keyboard: Int) = WindowInsetsCompat.Builder(
     .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, status * 2, 0, 0))
     .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 24 * 2))
     .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard * 2))
+    .setVisible(WindowInsetsCompat.Type.ime(), keyboard > 0)
     .build()
 
 fun ComposeContentTestRule.show(
