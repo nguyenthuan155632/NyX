@@ -48,14 +48,16 @@ fn spawn(command: &mut Command) -> Option<Child> {
 fn said(mut child: Child, limit: Duration) -> Option<String> {
     let mut out = child.stdout.take()?;
     // On a thread of its own: it may say more than a pipe holds.
-    let reads = std::thread::spawn(move || {
+    let (send, read) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut text = String::new();
-        out.read_to_string(&mut text).ok().map(|_| text)
+        let _ = send.send(out.read_to_string(&mut text).ok().map(|_| text));
     });
     let until = Instant::now() + limit;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return reads.join().ok().flatten().filter(|_| status.success()),
+            // What it started may have the pipe still, and never let go of it.
+            Ok(Some(status)) => return read.recv_timeout(until.saturating_duration_since(Instant::now())).ok().flatten().filter(|_| status.success()),
             Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
             _ => {
                 let _ = child.kill();
@@ -184,6 +186,7 @@ pub mod tests {
         assert_eq!(said(run("head -c 200000 /dev/zero"), LIMIT).map(|text| text.len()), Some(200_000));
         let began = Instant::now();
         assert_eq!(said(run("exec sleep 30"), Duration::from_millis(50)), None);
+        assert_eq!(said(run("sleep 30 & echo yes"), Duration::from_millis(500)), None, "something else keeps the pipe");
         assert!(began.elapsed() < Duration::from_secs(10));
         assert!(Tailscale::at(Path::new("/nowhere/tailscale")).is_none());
     }
