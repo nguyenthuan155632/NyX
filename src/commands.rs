@@ -100,7 +100,7 @@ pub const TABLE: &[Command] = &[
     command(Action::FocusSidebar, "Keys to the sidebar", "⇧⌘E", Group::View),
     command(Action::TogglePreview, "Show preview", "⇧⌘V", Group::View),
     chip("Pilot", command(Action::TogglePilot, "Point and ask with Pilot", "⇧⌘P", Group::View)),
-    chip("Phone", command(Action::TogglePhone, "Pair a phone, and see those that are", "⇧⌘I", Group::View)),
+    chip("Phone", command(Action::TogglePhone, "Pair and manage phones", "⇧⌘I", Group::View)),
     command(Action::ToggleVoice, "Turn voice typing on", "⇧⌘M", Group::View),
     command(Action::ClearScrollback, "Clear scrollback", "⇧⌘K", Group::View),
     command(Action::FontBigger, "Larger terminal text", "⌘=", Group::View),
