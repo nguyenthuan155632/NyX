@@ -1,0 +1,72 @@
+package dev.nyx.android.design
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+
+val FieldShape = RoundedCornerShape(14.dp)
+
+@Composable
+fun NyxField(
+    value: String,
+    onChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = NyxType.message,
+    singleLine: Boolean = true,
+    options: KeyboardOptions = KeyboardOptions.Default,
+    actions: KeyboardActions = KeyboardActions.Default,
+) {
+    val colors = Nyx.colors
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = modifier.fillMaxWidth().semantics { contentDescription = label },
+        textStyle = style.copy(color = colors.ink),
+        singleLine = singleLine,
+        keyboardOptions = options,
+        keyboardActions = actions,
+        interactionSource = interactions,
+        cursorBrush = SolidColor(colors.accent),
+        decorationBox = { field ->
+            Box(
+                Modifier
+                    .heightIn(min = 60.dp)
+                    .background(colors.card, FieldShape)
+                    .border(
+                        if (focused) 2.dp else 1.dp,
+                        if (focused) colors.accent else colors.line,
+                        FieldShape,
+                    )
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.isEmpty()) Text(placeholder, style = style, color = colors.muted)
+                field()
+            }
+        },
+    )
+}

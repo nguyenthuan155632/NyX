@@ -1,0 +1,79 @@
+package dev.nyx.android.design
+
+/** Every icon of the app, from the design. */
+object Glyphs {
+    val Back = Glyph(24f, 1.7f) { line("M15 5 l-7 7 l7 7") }
+    val Plus = Glyph(24f, 1.7f) { line("M12 5 v14 M5 12 h14") }
+
+    val Scan = Glyph(24f, 1.7f) {
+        line(
+            "M4 8 V5.5 A1.5 1.5 0 0 1 5.5 4 H8 M16 4 h2.5 A1.5 1.5 0 0 1 20 5.5 V8 " +
+                "M20 16 v2.5 a1.5 1.5 0 0 1 -1.5 1.5 H16 M8 20 H5.5 A1.5 1.5 0 0 1 4 18.5 V16",
+        )
+        line("M7.5 12 h9")
+    }
+
+    val Branch = Glyph(24f, 1.7f) {
+        circle(6.5f, 5.5f, 2.2f)
+        circle(6.5f, 18.5f, 2.2f)
+        circle(17.5f, 8f, 2.2f)
+        line("M6.5 7.7 v8.6 M17.5 10.2 c0 4 -6 3 -9.5 6.5")
+    }
+
+    val Question = Glyph(24f, 2.2f) { line("M9 9.2 A3 3 0 1 1 13 12 c-0.7 0.4 -1 0.9 -1 1.8 M12 17.5 h0.01") }
+
+    val Globe = Glyph(24f, 1.7f) {
+        circle(12f, 12f, 8.5f)
+        line("M3.5 12 h17 M12 3.5 c3 3 3 14 0 17 M12 3.5 c-3 3 -3 14 0 17")
+    }
+
+    val Laptop = Glyph(24f, 1.7f) {
+        box(5f, 5f, 14f, 10f, 2f)
+        line("M2.5 19 h19")
+    }
+
+    /** Between the phone and the Mac, once they are paired or when they cannot meet. */
+    val Tick = Glyph(24f, 2.4f) { line("M5 12.5 l4.5 4.5 L19 7.5") }
+    val Cross = Glyph(24f, 2.4f) { line("M6.5 6.5 l11 11 M17.5 6.5 l-11 11") }
+
+    // The destinations.
+    val Workspace = Glyph(24f, 1.7f) {
+        box(3.5f, 5f, 17f, 14f, 3f)
+        line("M12 5 v14 M12 12 h8.5")
+    }
+    val Changes = Glyph(24f, 1.7f) { line("M12 4 v9 M7.5 8.5 h9 M7.5 18.5 h9") }
+    val Findings = Glyph(24f, 1.7f) { line("M6 21 V4.5 h12 l-2.5 4 l2.5 4 H6") }
+    val Settings = Glyph(24f, 1.7f) {
+        circle(12f, 12f, 3f)
+        line(
+            "M12 3.5 v3 M12 17.5 v3 M3.5 12 h3 M17.5 12 h3 M6 6 l2.1 2.1 M15.9 15.9 L18 18 " +
+                "M18 6 l-2.1 2.1 M8.1 15.9 L6 18",
+        )
+    }
+
+    // The states of a pane.
+    val Waiting = Glyph(20f, 1.9f) {
+        circle(10f, 10f, 9f, filled = true)
+        line("M7.7 8 a2.4 2.4 0 1 1 3.5 2.1 c-0.8 0.5 -1.2 0.9 -1.2 1.7 M10 14.3 h0.01", onTop = true)
+    }
+    val Working = Glyph(20f, 1.9f) {
+        circle(4f, 10f, 2f, filled = true)
+        circle(10f, 10f, 2f, filled = true)
+        circle(16f, 10f, 2f, filled = true)
+    }
+    val Running = Glyph(20f, 1.9f) {
+        line("M10 3 a7 7 0 1 0 7 7")
+        line("M8.5 7.5 l3.5 2.5 l-3.5 2.5")
+    }
+    val Idle = Glyph(20f, 1.9f) { circle(10f, 10f, 5.5f) }
+    val Finished = Glyph(20f, 1.9f) {
+        circle(10f, 10f, 7.5f)
+        line("M6.8 10.2 l2.2 2.2 l4.2 -4.6")
+    }
+
+    /** Not in the design, which has no failed pane: drawn as the counterpart of [Finished]. */
+    val Failed = Glyph(20f, 1.9f) {
+        circle(10f, 10f, 7.5f)
+        line("M7.6 7.6 l4.8 4.8 M12.4 7.6 l-4.8 4.8")
+    }
+}

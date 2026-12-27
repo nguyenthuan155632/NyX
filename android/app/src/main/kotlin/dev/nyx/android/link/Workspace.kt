@@ -1,0 +1,69 @@
+package dev.nyx.android.link
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/** A snapshot of everything open in NyX on the Mac. The JSON uses the property names as they are here. */
+@Serializable
+data class Workspace(val windows: List<Window>)
+
+@Serializable
+data class Window(val id: Long, val number: Int, val tabs: List<Tab>)
+
+@Serializable
+data class Tab(
+    val id: Long,
+    val title: String,
+    val folder: String?,
+    val branch: String?,
+    val layout: Layout,
+    val panes: List<Pane>,
+)
+
+/** The split tree of a tab. */
+@Serializable
+sealed interface Layout {
+    @Serializable
+    @SerialName("pane")
+    data class Leaf(val pane: Long) : Layout
+
+    /**
+     * [vertical] means the divider is vertical: [first] is left of [second]. Otherwise it is above.
+     * [ratio] is the share of [first], from 0 to 1.
+     */
+    @Serializable
+    @SerialName("split")
+    data class Split(
+        val vertical: Boolean,
+        val ratio: Float,
+        val first: Layout,
+        val second: Layout,
+    ) : Layout
+}
+
+@Serializable
+data class Pane(
+    val id: Long,
+    val name: String,
+    val kind: Kind,
+    val state: State,
+    /** For example "pnpm dev" or "all passed". */
+    val detail: String? = null,
+    /** Unix seconds when the state began. */
+    val since: Long? = null,
+    /** What a waiting agent asks, when known. */
+    val question: String? = null,
+) {
+    @Serializable
+    enum class Kind { Shell, Command, Agent, Web, Editor }
+
+    @Serializable
+    enum class State { Idle, Running, Working, Waiting, Finished, Failed }
+}
+
+/** Reads and writes [Workspace]. A newer Mac may send fields this app does not know yet. */
+val WorkspaceJson = Json {
+    ignoreUnknownKeys = true
+    classDiscriminator = "type"
+}
