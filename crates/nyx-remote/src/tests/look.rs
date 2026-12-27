@@ -14,7 +14,7 @@ fn a_phone_sees_what_there_is_and_takes_a_shot() {
     let mac = Gallery::new();
     let session = mac.session(&mac.pair("Phone"));
     assert!(session.welcome().has(feature::LOOK));
-    let offers = vec![LookOffer::Pane { id: 7, title: "Shop".into(), kind: "web".into() }, LookOffer::Screen { id: 1, name: "Built-in".into(), width: 3024, height: 1964 }];
+    let offers = vec![LookOffer::Pane { id: 7, title: "Shop".into(), kind: "web".into(), url: Some("https://shop.test/".into()) }, LookOffer::Screen { id: 1, name: "Built-in".into(), width: 3024, height: 1964 }];
     *mac.sights.offers.lock().unwrap() = offers.clone();
     assert_eq!(session.look_targets(LONG).unwrap(), offers);
     mac.becomes(Ok(shot(PNG)));
@@ -38,6 +38,9 @@ fn a_phone_sees_what_there_is_and_takes_a_shot() {
     *mac.sights.offers.lock().unwrap() = vec![long; MAX_OFFERS + 1];
     let offers = session.look_targets(LONG).unwrap();
     assert!(offers.len() == MAX_OFFERS && matches!(&offers[0], LookOffer::Window { title, .. } if title.len() <= MAX_LINE));
+    let far = LookOffer::Pane { id: 7, title: "Shop".into(), kind: "web".into(), url: Some("x".repeat(MAX_LINE + 1)) };
+    *mac.sights.offers.lock().unwrap() = vec![far];
+    assert!(matches!(&session.look_targets(LONG).unwrap()[..], [LookOffer::Pane { url: Some(url), .. }] if url.len() <= MAX_LINE));
 }
 
 #[test]

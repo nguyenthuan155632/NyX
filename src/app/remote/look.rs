@@ -77,6 +77,12 @@ fn page_of(panes: &HashMap<u64, Pane>, id: u64) -> Result<&Web, &'static str> {
     if web.private() { Err(PRIVATE) } else { Ok(web) }
 }
 
+/// The page `web` in pane `id`, with its address where phones see the pages.
+fn offer(id: u64, web: &Web, seen: bool) -> LookOffer {
+    let url = seen.then(|| crate::webflow::bare(web.url())).flatten();
+    LookOffer::Pane { id, title: web.title(), kind: "web".into(), url }
+}
+
 /// Refuses what shows `panes` when one of them is not for phones: its title at least
 /// would be seen. With what is said for a private page, and for a pane that is `kept`.
 fn all_seen<'a>(panes: impl Iterator<Item = &'a Pane>, kept: impl Fn(u64) -> bool, why: [&'static str; 2]) -> Result<(), &'static str> {
@@ -88,12 +94,14 @@ fn all_seen<'a>(panes: impl Iterator<Item = &'a Pane>, kept: impl Fn(u64) -> boo
 }
 
 impl App {
-    /// The pages, the windows and the screens. A private page is none of them.
+    /// The pages, the windows and the screens. A private page is none of them, and
+    /// neither is one that is kept on the Mac.
     pub(super) fn look_offers(&self, event_loop: &ActiveEventLoop) -> Vec<LookOffer> {
         let mut windows: Vec<(i64, &Win)> = self.windows.values().filter_map(|win| Some((listed_number(&win.window)?, win))).collect();
         windows.sort_by_key(|(id, _)| *id);
         let panes = windows.iter().flat_map(|(_, win)| &win.tabs).flat_map(|tab| tab.tree.ids());
-        let mut offers: Vec<LookOffer> = panes.filter_map(|id| Some((id, page_of(&self.panes, id).ok()?))).map(|(id, web)| LookOffer::Pane { id, title: web.title(), kind: "web".into() }).collect();
+        let panes = panes.filter(|&id| !self.agents.is_kept(id));
+        let mut offers: Vec<LookOffer> = panes.filter_map(|id| Some(offer(id, page_of(&self.panes, id).ok()?, self.config.remote.show_pages))).collect();
         offers.extend(windows.iter().map(|(id, win)| {
             let title = win.tabs.get(win.active).map(|tab| self.title_told(tab)).unwrap_or_default();
             LookOffer::Window { id: *id as u64, title }
@@ -323,6 +331,24 @@ mod tests {
         let private = held.page(Profile::Private, None);
         assert_eq!(page_of(&held.panes, private).err(), Some(PRIVATE));
         assert_eq!(seen(&held, 0), Err(PRIVATE_IN));
+    }
+
+    #[test]
+    fn a_phone_is_told_where_a_page_is_and_no_secret_of_its_address() {
+        let mut held = Held::new();
+        let page = held.page(Profile::Person, None);
+        let mut told = |url: &str, seen: bool| {
+            held.web(page).asked = url.into();
+            let LookOffer::Pane { url, .. } = offer(page, held.web(page), seen) else { panic!("no page") };
+            url
+        };
+        assert_eq!(told("https://me:pass@Shop.test:8443/cart/7?token=abc#key=def", true).as_deref(), Some("https://shop.test:8443/cart/7"));
+        assert_eq!(told("http://localhost:3000?code=1", true).as_deref(), Some("http://localhost:3000"));
+        assert_eq!(told("https://shop.test/#/reset/abc", true).as_deref(), Some("https://shop.test/"));
+        for other in ["", "about:blank", "file:///Users/me/a.html", "data:text/html,secret"] {
+            assert_eq!(told(other, true), None, "{other}");
+        }
+        assert_eq!(told("https://shop.test/", false), None, "phones do not see the pages");
     }
 
     #[test]

@@ -785,7 +785,7 @@ once it is sent. These are the rules for the app on the Mac, as the crate cannot
 
 | Request | What it does | `result` |
 | --- | --- | --- |
-| `{"t":"look_targets","id":2}` | Reads what can be looked at now | `[{"type":"pane","id":7,"title":"Shop","kind":"web"},{"type":"window","id":1,"title":"shop"},{"type":"screen","id":2,"name":"Built-in","width":3024,"height":1964}]` |
+| `{"t":"look_targets","id":2}` | Reads what can be looked at now | `[{"type":"pane","id":7,"title":"Shop","kind":"web","url":"https://shop.test/cart"},{"type":"window","id":1,"title":"shop"},{"type":"screen","id":2,"name":"Built-in","width":3024,"height":1964}]` |
 | `{"t":"look_shot","id":3,"target":{…},"max":1600}` | Takes one picture | A [shot](#a-shot) |
 | `{"t":"look_watch","id":4,"target":{…},"max":1200,"every":2000}` | Sends a picture now, and another when it looks different, at most one in `every` milliseconds. Without `every` that is 2,000; less than 500 is 500. Again, it sends it again, as is asked for now. After an error it is not watched | |
 | `{"t":"look_unwatch","id":5,"target":{…}}` | Sends it no more. The end of the connection does the same for all | |
@@ -796,7 +796,10 @@ once it is sent. These are the rules for the app on the Mac, as the crate cannot
 | `{"t":"look_nav","id":10,"target":{…},"do":"back"}` | Goes `back` or `forward`, or does a `reload` | |
 
 `kind` is `web` for a page, which is the only one that can be tapped, `terminal`, or a word
-that a phone may not know.
+that a phone may not know. `url` is where a page is: the scheme, the host and the path. The query
+and the fragment are never sent, nor a name and password, as they may be secrets. It is left out for
+what is not of the web, while phones may not see the pages, and by an older NyX. A page that is
+private or kept on the Mac is not in the list.
 
 ### A shot
 

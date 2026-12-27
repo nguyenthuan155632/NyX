@@ -96,7 +96,7 @@ fn a_phone_sees_a_page_and_does_something_in_it() {
     let target = LookTarget::pane(page);
     let offers = session.look_targets(WAIT).unwrap();
     println!("{offers:#?}");
-    assert!(offers.iter().any(|offer| matches!(offer, LookOffer::Pane { id, title, .. } if *id == page && title == "Start")));
+    assert!(offers.iter().any(|offer| matches!(offer, LookOffer::Pane { id, title, url: Some(url), .. } if *id == page && title == "Start" && *url == format!("http://127.0.0.1:{port}/"))));
     assert!(offers.iter().any(|offer| matches!(offer, LookOffer::Window { .. })) && offers.iter().any(|offer| matches!(offer, LookOffer::Screen { .. })));
 
     let shot = session.look_shot(target, 600, WAIT).unwrap();

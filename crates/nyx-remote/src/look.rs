@@ -35,8 +35,15 @@ pub enum LookKind {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum LookOffer {
     /// `kind` is `web` for a page, which can be tapped, `terminal`, or another
-    /// word that a phone may not know.
-    Pane { id: u64, title: String, kind: String },
+    /// word that a phone may not know. `url` is where the page is, without its
+    /// query and fragment, which may have secrets in them.
+    Pane {
+        id: u64,
+        title: String,
+        kind: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+    },
     Window { id: u64, title: String },
     /// `width` and `height` are in pixels.
     Screen { id: u64, name: String, width: u32, height: u32 },
@@ -120,9 +127,10 @@ pub(crate) fn tidy_offers(mut offers: Vec<LookOffer>) -> Vec<LookOffer> {
     offers.truncate(MAX_OFFERS);
     for offer in &mut offers {
         match offer {
-            LookOffer::Pane { title, kind, .. } => {
+            LookOffer::Pane { title, kind, url, .. } => {
                 clip::text(title, MAX_LINE);
                 clip::text(kind, MAX_LINE);
+                clip::maybe(url, MAX_LINE);
             }
             LookOffer::Window { title, .. } | LookOffer::Screen { name: title, .. } => {
                 clip::text(title, MAX_LINE);

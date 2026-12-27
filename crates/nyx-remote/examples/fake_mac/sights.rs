@@ -45,7 +45,7 @@ pub struct Sights {
 impl Sights {
     pub fn targets(&self) -> Vec<LookOffer> {
         vec![
-            LookOffer::Pane { id: PAGE, title: self.title(), kind: "web".into() },
+            LookOffer::Pane { id: PAGE, title: self.title(), kind: "web".into(), url: Some(format!("https://fake.test/page/{}", self.at + 1)) },
             LookOffer::Window { id: WINDOW, title: "web".into() },
             LookOffer::Screen { id: SCREEN, name: "Fake Display".into(), width: 1920, height: 1080 },
         ]

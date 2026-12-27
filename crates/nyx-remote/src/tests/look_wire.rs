@@ -11,11 +11,13 @@ const SHOT: &str = r#"{"mime":"image/jpeg","data":"Zm9vYg==","width":800,"height
 fn what_can_be_looked_at_is_written_as_the_document_says() {
     both(
         vec![
-            LookOffer::Pane { id: 7, title: "Shop".into(), kind: "web".into() },
+            LookOffer::Pane { id: 7, title: "Shop".into(), kind: "web".into(), url: Some("https://shop.test/cart".into()) },
+            LookOffer::Pane { id: 8, title: "Shell".into(), kind: "terminal".into(), url: None },
             LookOffer::Window { id: 1, title: "shop".into() },
             LookOffer::Screen { id: 2, name: "Built-in".into(), width: 3024, height: 1964 },
         ],
-        r#"[{"type":"pane","id":7,"title":"Shop","kind":"web"},{"type":"window","id":1,"title":"shop"},
+        r#"[{"type":"pane","id":7,"title":"Shop","kind":"web","url":"https://shop.test/cart"},
+        {"type":"pane","id":8,"title":"Shell","kind":"terminal"},{"type":"window","id":1,"title":"shop"},
         {"type":"screen","id":2,"name":"Built-in","width":3024,"height":1964}]"#,
     );
     both(vec![LookKind::Pane, LookKind::Window, LookKind::Screen], r#"["pane","window","screen"]"#);
