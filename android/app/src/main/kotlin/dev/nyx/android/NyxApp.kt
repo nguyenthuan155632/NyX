@@ -21,7 +21,9 @@ import dev.nyx.android.home.ProblemBar
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.main.MainScreen
 import dev.nyx.android.notify.NoticeHost
+import dev.nyx.android.notify.pairedMac
 import dev.nyx.android.pair.PairFlow
+import dev.nyx.android.pair.PairLinkHost
 
 /** Pairing until the Mac is connected, its workspace from then on. */
 @Composable
@@ -42,11 +44,12 @@ fun NyxApp(container: AppContainer) {
         ) { shown ->
             val macName = shown.macName
             if (macName == null) {
-                PairFlow(container.link, shown, unpaired = hadMac)
+                PairFlow(link, shown, unpaired = hadMac, onLink = { container.pairLink.value = it })
             } else {
                 NoticeHost(container) { MainScreen(container, macName, online = shown is LinkState.Connected) }
             }
         }
+        PairLinkHost(link, container.pairLink, paired = state.pairedMac)
         ProblemBar(link.problems)
     }
 }
@@ -57,5 +60,6 @@ private val LinkState.macName: String?
         is LinkState.Connected -> macName
         is LinkState.Reconnecting -> macName
         is LinkState.VersionMismatch -> macName
+        is LinkState.NotKnown -> macName
         else -> null
     }

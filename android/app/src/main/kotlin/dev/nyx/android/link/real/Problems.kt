@@ -6,17 +6,20 @@ import dev.nyx.android.link.LinkState.Reason
 internal fun reason(error: CoreError): Reason = when (error.kind) {
     CoreError.WRONG_CODE -> Reason.WrongCode
     CoreError.PAIRING_NOT_OPEN -> Reason.CodeExpired
+    CoreError.VERSION -> Reason.OtherVersion
     else -> Reason.NotAnswering
 }
 
 /** What the screen for [reason] leaves out, or null when it says all there is. */
 internal fun beside(error: CoreError): String? = when (error.kind) {
-    CoreError.WRONG_CODE, CoreError.PAIRING_NOT_OPEN, CoreError.NOT_ANSWERING -> null
+    CoreError.WRONG_CODE, CoreError.PAIRING_NOT_OPEN, CoreError.NOT_ANSWERING, CoreError.VERSION -> null
     else -> "Pairing didn’t work: ${words(error)}."
 }
 
 /** [what] is what the user wanted, as in "open a tab". */
 internal fun couldNot(what: String, error: CoreError): String = "Couldn’t $what: ${words(error)}."
+
+internal const val NOT_TAILSCALE = "NyX connects through Tailscale. Use your Mac’s Tailscale name."
 
 /** Why, as the end of a sentence without its full stop. */
 internal fun words(error: CoreError): String = when (error.kind) {

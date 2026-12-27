@@ -86,7 +86,7 @@ class LinkService : Service() {
             return@collectLatest
         }
         goForeground()
-        if (state is LinkState.Reconnecting || state is LinkState.VersionMismatch) {
+        if (state is LinkState.Reconnecting || state is LinkState.VersionMismatch || state is LinkState.NotKnown) {
             // Most drops are over in a moment and not worth a word.
             delay(OFFLINE_AFTER_MS)
             board.offline()
@@ -134,7 +134,7 @@ class LinkService : Service() {
 private val LinkState.connectionWord: String
     get() = when (this) {
         is LinkState.Reconnecting -> "Reconnecting"
-        is LinkState.VersionMismatch -> "Not connected"
+        is LinkState.VersionMismatch, is LinkState.NotKnown -> "Not connected"
         else -> "Connected"
     }
 
@@ -145,6 +145,7 @@ val LinkState.pairedMac: String?
         is LinkState.Connected -> macName
         is LinkState.Reconnecting -> macName
         is LinkState.VersionMismatch -> macName
+        is LinkState.NotKnown -> macName
         else -> null
     }
 

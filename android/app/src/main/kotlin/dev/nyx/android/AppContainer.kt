@@ -15,7 +15,6 @@ import dev.nyx.android.link.fake.FakeAgentLink
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeGitLink
 import dev.nyx.android.link.fake.FakeLink
-import dev.nyx.android.link.fake.FakeMacInfo
 import dev.nyx.android.link.real.realLink
 import dev.nyx.android.notify.LinkServiceControl
 import dev.nyx.android.notify.NoticeBoard
@@ -25,6 +24,7 @@ import dev.nyx.android.settings.VoiceLanguages
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /** What lives as long as the app, wired by hand. */
 class AppContainer(app: Application) {
@@ -43,11 +43,13 @@ class AppContainer(app: Application) {
 
     val settings = SettingsStore.of(app, scope)
 
-    val macs = FakeMacInfo(link, scope)
     val asks = WaitingAsks(agents, link.sampleWorkspace, scope)
     val wraps = WrapStore(app)
     val voices: VoiceLanguages = PhoneVoiceLanguages(app)
     val notices = NoticeBoard(app, link, asks, settings)
+
+    /** A text that should be a pairing link, scanned, pasted, shared or opened, until the user has decided on it. */
+    val pairLink = MutableStateFlow<String?>(null)
 
     init {
         LinkServiceControl(app, link, scope)

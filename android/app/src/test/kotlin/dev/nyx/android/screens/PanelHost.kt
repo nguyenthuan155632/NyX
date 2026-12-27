@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.unit.Dp
 import dev.nyx.android.findings.PageActions
@@ -32,6 +33,9 @@ fun ComposeContentTestRule.settle(millis: Long = 1_000) {
     ShadowLooper.idleMainLooper(millis, TimeUnit.MILLISECONDS)
     // Long enough each time for what a page asks for once it has the first answer.
     repeat(3) {
+        // What a model changed outside of the composition. Compose hands that on by itself through the main thread of
+        // the first test in the process, which is gone in the later ones.
+        Snapshot.sendApplyNotifications()
         mainClock.advanceTimeBy(400)
         ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS)
     }

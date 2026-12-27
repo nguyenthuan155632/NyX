@@ -1,7 +1,5 @@
 package dev.nyx.android.link
 
-import kotlinx.coroutines.flow.StateFlow
-
 /** What is known about the paired Mac besides its name. Times are in Unix seconds. */
 data class MacInfo(
     val name: String,
@@ -14,9 +12,4 @@ data class MacInfo(
     val lastSeen: Long?,
 ) {
     enum class Route { Tailscale, LocalNetwork }
-}
-
-interface MacInfoSource {
-    /** Null while no Mac is paired. */
-    val mac: StateFlow<MacInfo?>
 }

@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
+import dev.nyx.android.design.BackBar
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.EmptyState
 import dev.nyx.android.design.Glyphs
@@ -51,15 +52,33 @@ fun NoNetworkScreen(onRetry: () -> Unit, onOpenSettings: () -> Unit) = PairPaper
     }
 }
 
+/** NyX on the Mac speaks another version of the remote than this app. */
+@Composable
+fun OtherVersionScreen(onRetry: () -> Unit, onBack: () -> Unit) = PairPaper {
+    EmptyState(
+        Glyphs.Refresh,
+        stringResource(R.string.home_update),
+        stringResource(R.string.home_update_both),
+        Modifier.padding(top = 56.dp),
+        tone = Tone.Working,
+        bottom = gestureBar(),
+    ) { NyxButton(stringResource(R.string.try_again), onRetry, Modifier.fillMaxWidth()) }
+    BackBar(onBack)
+}
+
 /** The design counts the 24 dp of a gesture bar as part of the page. Three buttons take more. */
 @Composable
 private fun gestureBar(): Dp =
     (WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() - 24.dp).coerceAtLeast(0.dp)
 
 @Composable
-fun SearchingScreen(onCancel: () -> Unit) = MessagePage(
+fun SearchingScreen(address: String?, onCancel: () -> Unit) = MessagePage(
     onBack = onCancel,
-    headline = stringResource(R.string.pair_searching),
+    headline = if (address == null) {
+        stringResource(R.string.pair_searching)
+    } else {
+        stringResource(R.string.pair_searching_at, address)
+    },
     message = stringResource(R.string.pair_searching_text),
     picture = { DevicesPicture(Meeting.Searching) },
     actions = { NyxButton(stringResource(R.string.cancel), onCancel, Modifier.fillMaxWidth(), ButtonLook.Outlined) },

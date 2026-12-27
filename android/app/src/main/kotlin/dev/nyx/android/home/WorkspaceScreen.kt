@@ -15,7 +15,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
+import dev.nyx.android.design.Banner
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.Tone
 import dev.nyx.android.design.WindowShape
 import dev.nyx.android.design.windowShape
 import dev.nyx.android.home.wide.DetailSlots
@@ -29,7 +32,7 @@ import dev.nyx.android.words.isEmpty
 /**
  * The whole workspace of the Mac, arranged for the shape of the window. [workspace] is null until the first
  * snapshot; [now] and [lastSeen], when the link dropped, are in Unix seconds. [mismatch] is set when NyX on the
- * Mac is too old to talk to. [slots] are what other features draw beside the tabs on a wide screen.
+ * Mac is too old to talk to, [notKnown] when the Mac does not know this phone any more. [slots] are what other features draw beside the tabs on a wide screen.
  */
 @Composable
 fun WorkspaceScreen(
@@ -42,14 +45,20 @@ fun WorkspaceScreen(
     lastSeen: Long? = null,
     mismatch: LinkState.VersionMismatch? = null,
     slots: DetailSlots = DetailSlots(),
+    tailscaleOff: Boolean = false,
+    notKnown: Boolean = false,
 ) {
     val home = HomeView(
-        macName, online, lastSeen, mismatch, workspace, now, bottom, actions,
+        macName, online, lastSeen, tailscaleOff, mismatch, workspace, now, bottom, actions,
         onOpen = actions::open,
         onTerminal = actions.openTerminal,
     )
     val shape = windowShape()
     when {
+        notKnown -> Column(Modifier.fillMaxSize()) {
+            HomeHeader(macName, online = false, actions.openSettings)
+            NotKnown(home)
+        }
         mismatch != null -> WholeScreen(home) { UpdateNeeded(home, mismatch) }
         workspace != null && workspace.isEmpty -> WholeScreen(home) { NoTabs(home) }
         shape == WindowShape.Low -> LowHome(home)
@@ -73,7 +82,18 @@ private val UnderHeader = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.d
 internal fun OfflineBanner(
     home: HomeView,
     modifier: Modifier = Modifier,
-) = OfflineBanner(home.lastSeen, home.now, home.actions.retry, modifier)
+) = if (home.tailscaleOff) {
+    Banner(
+        stringResource(R.string.home_tailscale_off),
+        Glyphs.Offline,
+        Tone.Problem,
+        modifier,
+        stringResource(R.string.pair_open_tailscale),
+        home.actions.openTailscale,
+    )
+} else {
+    OfflineBanner(home.lastSeen, home.now, home.actions.retry, modifier)
+}
 
 /** The tabs under each other, as on a phone. It is also the left half of a foldable. */
 @Composable

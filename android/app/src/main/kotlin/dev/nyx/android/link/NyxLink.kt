@@ -9,8 +9,11 @@ sealed interface LinkState {
     /** No pairing is stored: the app asks for the code. */
     data object Unpaired : LinkState
 
-    /** Looking for the Mac, or pairing with it. */
-    data object Searching : LinkState
+    /** The user wants to pair once more. The pairing with [macName] stays until that worked, or [NyxLink.cancel]. */
+    data class PairAgain(val macName: String) : LinkState
+
+    /** Connecting to the Mac at [address], or pairing with it. */
+    data class Searching(val address: String? = null) : LinkState
 
     /** The Mac was found and looks at the code. */
     data object Checking : LinkState
@@ -23,11 +26,28 @@ sealed interface LinkState {
 
     data class Connected(val macName: String) : LinkState
 
-    /** Paired, but NyX on the Mac is too old for this app: [macVersion] where [neededVersion] is the least. */
-    data class VersionMismatch(val macName: String, val macVersion: String, val neededVersion: String) : LinkState
+    /**
+     * Paired, but NyX on the Mac and this app do not fit together. When the Mac says so, it has [macVersion] where
+     * [neededVersion] is the least.
+     */
+    data class VersionMismatch(
+        val macName: String,
+        val macVersion: String? = null,
+        val neededVersion: String? = null,
+    ) : LinkState
 
-    /** Was connected, the link dropped, trying again. [lastSeen] is when it dropped, in Unix seconds. */
-    data class Reconnecting(val macName: String, val lastSeen: Long? = null) : LinkState
+    /** The Mac says that it does not know this phone. The pairing is kept, see [NyxLink.pairAgain]. */
+    data class NotKnown(val macName: String) : LinkState
+
+    /**
+     * Was connected, the link dropped, trying again. [lastSeen] is when it dropped, in Unix seconds. With
+     * [tailscaleOff] it cannot come back before the user turns Tailscale on.
+     */
+    data class Reconnecting(
+        val macName: String,
+        val lastSeen: Long? = null,
+        val tailscaleOff: Boolean = false,
+    ) : LinkState
 
     enum class Reason {
         NotAnswering,
@@ -36,7 +56,24 @@ sealed interface LinkState {
 
         /** The phone itself has no network. */
         NoNetwork,
+
+        /** The phone is not in a tailnet, so nothing there can answer. */
+        TailscaleOff,
+
+        /** NyX on the Mac and this app do not fit together. */
+        OtherVersion,
     }
+}
+
+/** What a pairing link says, before anything is done with it. */
+sealed interface LinkReading {
+    /** The Mac calls itself [macName] and should be at [address]. Whoever made the link chose both. */
+    data class Offer(val macName: String, val address: String) : LinkReading
+
+    data object NoLink : LinkReading
+
+    /** It leads to a Mac outside of Tailscale. */
+    data object NotTailscale : LinkReading
 }
 
 /** The app's only way to the NyX on the Mac. Every call returns at once; the flows tell what came of it. */
@@ -46,19 +83,31 @@ interface NyxLink {
     /** Null until the first snapshot arrives. */
     val workspace: StateFlow<Workspace?>
 
-    /** Six characters the user typed; the Mac is found on the network. */
+    /** The paired Mac in detail, or null while there is none. */
+    val mac: StateFlow<MacInfo?>
+
+    /** Where a Mac was paired last, as the user would type it. */
+    val lastAddress: String? get() = null
+
+    /** Six characters the user typed, for the Mac at [lastAddress]. */
     fun pair(code: String)
 
-    /** The text of the scanned QR code. */
+    /** Only reads a pairing link. The user is asked before [pairScanned] follows it. */
+    suspend fun readLink(payload: String): LinkReading
+
+    /** Pairs as a link says that was scanned, pasted, shared or opened. */
     fun pairScanned(payload: String)
 
     /** The user typed the Mac's address by hand. */
     fun pairAt(address: String, code: String)
 
-    /** Stops searching and goes back to [LinkState.Unpaired]. */
+    /** From [LinkState.NotKnown] to [LinkState.PairAgain]. */
+    fun pairAgain()
+
+    /** Stops pairing: back to typing the code, and from there to the pairing that is still stored, if there is one. */
     fun cancel()
 
-    /** From [LinkState.Unreachable], [LinkState.VersionMismatch] or [LinkState.Reconnecting]. */
+    /** From any state in which the Mac is not reached. */
     fun retry()
 
     /** From [LinkState.JustPaired] to [LinkState.Connected]. */

@@ -25,7 +25,8 @@ internal class StoredPairing(context: Context, private val vault: Vault = Vault(
         } catch (e: IllegalArgumentException) {
             return unreadable(e)
         }
-        return Pairing(Credentials(device, key), mac, lastAddresses())
+        val pairedAt = preferences.getLong(PAIRED_AT, 0).takeIf { it > 0 }
+        return Pairing(Credentials(device, key), mac, lastAddresses(), pairedAt)
     }
 
     override fun save(pairing: Pairing) {
@@ -36,6 +37,7 @@ internal class StoredPairing(context: Context, private val vault: Vault = Vault(
             putString(DEVICE, device)
             putString(KEY, sealed)
             putString(ADDRESSES, pairing.addresses.joinToString("\n"))
+            putLong(PAIRED_AT, pairing.pairedAt ?: 0)
         }
     }
 
@@ -43,6 +45,7 @@ internal class StoredPairing(context: Context, private val vault: Vault = Vault(
         remove(MAC)
         remove(DEVICE)
         remove(KEY)
+        remove(PAIRED_AT)
     }
 
     override fun lastAddresses(): List<String> =
@@ -59,5 +62,6 @@ internal class StoredPairing(context: Context, private val vault: Vault = Vault(
         const val DEVICE = "device"
         const val KEY = "key"
         const val ADDRESSES = "addresses"
+        const val PAIRED_AT = "paired_at"
     }
 }

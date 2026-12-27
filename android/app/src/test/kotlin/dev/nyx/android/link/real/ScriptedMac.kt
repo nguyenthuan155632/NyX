@@ -3,20 +3,18 @@ package dev.nyx.android.link.real
 import dev.nyx.android.link.Workspace
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** A Mac behind the calls of the library: what it knows, and everything that was asked of it. */
 internal class ScriptedMac : Core {
     /** Where it answers. */
-    var addrs = setOf(LAN)
+    var addrs = setOf(NAME)
     var code: String? = "K7MPQ2"
     var name = "Studio"
     val devices = mutableSetOf<String>()
 
-    /** Where another Mac answers, which knows nobody. */
-    var stranger: String? = null
+    /** Set when it speaks another version. */
+    var otherVersion = false
     var refusal: CoreError? = null
     var pairMs = 100L
 
@@ -26,7 +24,9 @@ internal class ScriptedMac : Core {
     val connects = mutableListOf<String>()
     val requests = mutableListOf<Request>()
     val open = mutableMapOf<Long, Channel<Event>>()
+    private val owners = mutableMapOf<Long, String>()
     private var last = 0L
+    private var paired = 0
 
     fun send(event: Event) = open.values.forEach { it.trySend(event) }
 
@@ -39,9 +39,10 @@ internal class ScriptedMac : Core {
     override suspend fun pair(addrs: List<String>, code: String, deviceName: String, timeoutMs: Long): Answer<Paired> {
         delay(pairMs)
         val at = addrs.firstOrNull { it in this.addrs } ?: return failed(CoreError.NOT_ANSWERING)
+        if (otherVersion) return failed(CoreError.VERSION)
         if (this.code == null) return failed(CoreError.PAIRING_NOT_OPEN)
         if (this.code != code) return failed(CoreError.WRONG_CODE)
-        val id = "device ${devices.size + 1}"
+        val id = "new device ${++paired}"
         devices += id
         return Answer.Ok(Paired(id, "key", name, at))
     }
@@ -54,10 +55,11 @@ internal class ScriptedMac : Core {
     ): Answer<Session> {
         connects += addr
         delay(10)
-        if (addr == stranger) return failed(CoreError.UNPAIRED)
         if (addr !in addrs || dead) return failed(CoreError.NOT_ANSWERING)
+        if (otherVersion) return failed(CoreError.VERSION)
         if (credentials.deviceId !in devices) return failed(CoreError.UNPAIRED)
         open[++last] = Channel(Channel.UNLIMITED)
+        owners[last] = credentials.deviceId
         return Answer.Ok(Session(last, name))
     }
 
@@ -71,7 +73,7 @@ internal class ScriptedMac : Core {
         refusal?.let { return Answer.Failed(it) }
         when (request) {
             Request.Watch -> session.send(Event.Changed(Workspace(emptyList())))
-            Request.Forget -> devices.clear()
+            Request.Forget -> devices.remove(owners[handle])
             else -> Unit
         }
         return Answer.Ok(Unit)
@@ -86,22 +88,20 @@ internal class ScriptedMac : Core {
         open.remove(handle)?.trySend(Event.Closed("closed"))
     }
 
-    /** What the library makes of a link is tested in `android/core`; this knows the one of [LINK]. */
-    override suspend fun parsePairingLink(text: String): Answer<PairingLink> =
-        if (text == LINK) {
-            CoreJson.answer(
-                """{"ok":true,"addrs":["192.168.1.20:47600","100.64.0.7:47600"],"code":"K7MPQ2","mac_name":"Studio"}""",
-            )
-        } else {
-            failed(CoreError.OTHER)
-        }
+    /** What the library makes of a link is tested in `android/core`; this knows [LINK] and [LAN_LINK]. */
+    override suspend fun parsePairingLink(text: String): Answer<PairingLink> = when (text) {
+        LINK -> Answer.Ok(PairingLink(listOf(NAME, "192.168.1.20:47600", TAILSCALE), "K7MPQ2", "Studio"))
+        LAN_LINK -> Answer.Ok(PairingLink(listOf("192.168.1.20:47600"), "K7MPQ2", "Studio"))
+        else -> failed(CoreError.OTHER)
+    }
 
     private fun failed(kind: String) = Answer.Failed(CoreError(kind))
 
     companion object {
-        const val LAN = "192.168.1.20:47600"
+        const val NAME = "studio.tail1234.ts.net:47600"
         const val TAILSCALE = "100.64.0.7:47600"
-        const val LINK = "nyx://pair?h=192.168.1.20,100.64.0.7&p=47600&c=K7MPQ2&n=Studio"
+        const val LINK = "nyx://pair?h=studio.tail1234.ts.net,192.168.1.20,100.64.0.7&p=47600&c=K7MPQ2&n=Studio"
+        const val LAN_LINK = "nyx://pair?h=192.168.1.20&p=47600&c=K7MPQ2&n=Studio"
     }
 }
 
@@ -124,11 +124,7 @@ internal class MemoryStore(private var pairing: Pairing? = null) : PairingStore 
     override fun lastAddresses() = addresses
 }
 
-/** Finds [macs] a moment after it begins to look. */
-internal class ScriptedNetwork(var macs: List<List<String>> = emptyList()) : Discovery {
-    override fun macs(): Flow<List<String>> = flow {
-        delay(300)
-        macs.forEach { emit(it) }
-        delay(Long.MAX_VALUE)
-    }
+internal class ScriptedNetwork(var online: Boolean = true, var tailscale: Boolean = true) : PhoneNetwork {
+    override fun online() = online
+    override fun tailscale() = tailscale
 }

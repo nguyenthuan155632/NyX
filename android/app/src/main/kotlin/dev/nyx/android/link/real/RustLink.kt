@@ -1,25 +1,24 @@
 package dev.nyx.android.link.real
 
 import android.util.Log
+import dev.nyx.android.link.LinkReading
 import dev.nyx.android.link.LinkState
+import dev.nyx.android.link.LinkState.Reason
+import dev.nyx.android.link.MacInfo
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.Workspace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -32,18 +31,23 @@ internal data class Phone(val name: String, val appVersion: String)
  * The NyX on a real Mac. Pairs with it once, and from then on keeps a session open for as long as the app
  * runs.
  *
+ * A pairing is only given up when the user unpairs, or when another one took its place. What a Mac says before a
+ * session is open is not proven to come from it, so its word alone never is enough.
+ *
  * [scope] has to run one thing at a time: everything here is only touched from there. At most one job is
- * under way, a search for a Mac or the [Keeper] of the session.
+ * under way, an attempt to pair or the [Keeper] of the session. [now] is in Unix seconds.
  */
 internal class RustLink(
     private val core: Core,
     private val store: PairingStore,
-    private val discovery: Discovery,
+    private val network: PhoneNetwork,
     wakes: Flow<Unit>,
     private val phone: Phone,
+    private val rules: DialRules,
     private val scope: CoroutineScope,
+    private val now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) : NyxLink {
-    private var phase: Phase = store.mac()?.let { Phase.Paired(it, seen = true, online = false) } ?: Phase.Unpaired
+    private var phase: Phase = store.mac()?.let { Phase.Paired(it, seen = true) } ?: Phase.Unpaired
         set(value) {
             field = value
             _state.value = value.shown
@@ -54,59 +58,101 @@ internal class RustLink(
     private val _workspace = MutableStateFlow<Workspace?>(null)
     override val workspace: StateFlow<Workspace?> = _workspace.asStateFlow()
 
-    private val _problems = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    override val problems: Flow<String> = _problems.asSharedFlow()
+    private val _mac = MutableStateFlow<MacInfo?>(null)
+    override val mac: StateFlow<MacInfo?> = _mac.asStateFlow()
+
+    /** They wait for a screen to show them. */
+    private val _problems = Channel<String>(capacity = 8, BufferOverflow.DROP_OLDEST)
+    override val problems: Flow<String> = _problems.receiveAsFlow()
+
+    override val lastAddress: String?
+        get() = rules.among(store.lastAddresses()).firstOrNull()?.let(::shortAddress)
 
     private var job: Job? = null
     private var keeper: Keeper? = null
-    private var lastSearch: Search? = null
+    private var lastAttempt: Attempt? = null
+
+    /** The pairing that counts, also while another one is being tried. */
     private var saved: Pairing? = null
 
-    /** Where to look for a Mac, and the code to pair with. */
-    private class Search(val code: String, val candidates: Flow<Candidate>)
+    /** When the Mac last sent something. */
+    private var lastSeen: Long? = null
+
+    /** Where the Mac should be, the likeliest first, and the code to pair with. */
+    private class Attempt(val addrs: List<String>, val code: String)
 
     init {
         scope.launch {
             if (phase !is Phase.Paired) return@launch
             val pairing = store.load()
-            saved = pairing
-            if (pairing != null) keep(pairing) else forgotten("The pairing on this phone can’t be read. Pair it again.")
+            if (pairing != null) {
+                keep(pairing)
+            } else {
+                // It stays where it is: the system may be able to read it another time.
+                move(Move.Forget)
+                tell("The pairing on this phone can’t be read. Pair it again.")
+            }
         }
         scope.launch { wakes.collect { keeper?.wake() } }
     }
 
-    override fun pair(code: String) = search(Search(code, nearby()))
+    /** A code alone does not say where the Mac is. This tries where it was the last time. */
+    override fun pair(code: String) = lastAddress?.let { pairAt(it, code) } ?: tell("Type your Mac’s Tailscale name.")
+
+    override suspend fun readLink(payload: String): LinkReading = when (val link = core.parsePairingLink(payload)) {
+        is Answer.Failed -> LinkReading.NoLink
+        is Answer.Ok -> when (val addr = rules.among(link.value.addrs).firstOrNull()) {
+            null -> LinkReading.NotTailscale
+            else -> LinkReading.Offer(link.value.macName, shortAddress(addr))
+        }
+    }
 
     override fun pairScanned(payload: String) {
         scope.launch {
-            when (val link = core.parsePairingLink(payload)) {
-                is Answer.Ok -> start(Search(link.value.code, flowOf(Candidate(link.value.addrs))))
-                is Answer.Failed -> _problems.emit("That isn’t a pairing code from NyX. Go back and scan the one your Mac shows.")
-            }
+            val link = core.parsePairingLink(payload)
+            if (link !is Answer.Ok) return@launch tell("That isn’t a pairing link from NyX.")
+            val addrs = rules.among(link.value.addrs)
+            if (addrs.isEmpty()) tell(NOT_TAILSCALE) else start(Attempt(addrs, link.value.code))
         }
     }
 
     override fun pairAt(address: String, code: String) {
-        val addr = parseAddress(address)
-        if (addr != null) {
-            search(Search(code, flowOf(Candidate(listOf(addr)))))
-        } else {
-            scope.launch { _problems.emit("“$address” isn’t a name or an IP address.") }
+        when (val dial = rules.read(address)) {
+            is Dial.At -> scope.launch { start(Attempt(listOf(dial.addr), code)) }
+            Dial.Elsewhere -> tell(NOT_TAILSCALE)
+            Dial.NoAddress -> tell("“$address” isn’t a name or an IP address.")
+        }
+    }
+
+    override fun pairAgain() {
+        scope.launch {
+            val old = saved ?: return@launch
+            rest()
+            move(Move.Again(old.mac))
         }
     }
 
     override fun cancel() {
         scope.launch {
-            if (phase is Phase.Paired) return@launch
-            job?.cancel()
-            move(Move.Cancel)
+            val old = saved
+            when {
+                phase is Phase.Paired -> Unit
+                phase is Phase.Again && old != null -> {
+                    move(Move.Resume(old.mac))
+                    keep(old)
+                }
+                else -> {
+                    job?.cancel()
+                    move(Move.Cancel(old?.mac))
+                }
+            }
         }
     }
 
     override fun retry() {
         scope.launch {
             when (phase) {
-                is Phase.Failed -> lastSearch?.let(::start)
+                is Phase.Failed -> lastAttempt?.let(::start)
                 is Phase.Paired -> keeper?.wake()
                 else -> Unit
             }
@@ -119,70 +165,91 @@ internal class RustLink(
 
     override fun unpair() {
         scope.launch {
-            val pairing = keeper?.pairing
-            forgotten(problem = null)
+            val pairing = keeper?.pairing ?: saved
+            rest()
+            store.forget()
+            saved = null
+            lastSeen = null
+            _workspace.value = null
+            _mac.value = null
+            move(Move.Forget)
             if (pairing != null) sayGoodbye(pairing)
         }
     }
 
-    override fun newTab(window: Long) = ask("open a tab", Request.NewTab(window))
+    override fun newTab(window: Long) {
+        if (window == NyxLink.NEW_WINDOW) {
+            tell("Opening a window is not supported by this Mac yet. Open one there first.")
+        } else {
+            ask("open a tab", Request.NewTab(window))
+        }
+    }
 
     override fun answer(pane: Long, text: String) = ask("send the answer", Request.Answer(pane, text))
 
     private fun ask(what: String, request: Request) {
         scope.launch {
             val answer = keeper?.request(request) ?: Answer.Failed(CoreError(CoreError.CLOSED))
-            if (answer is Answer.Failed) _problems.emit(couldNot(what, answer.error))
+            if (answer is Answer.Failed) tell(couldNot(what, answer.error))
         }
+    }
+
+    private fun tell(problem: String) {
+        _problems.trySend(problem)
     }
 
     private fun move(move: Move) {
         phase = phase.after(move)
     }
 
-    private fun search(search: Search) {
-        scope.launch { start(search) }
+    /** Ends what is under way. */
+    private fun rest() {
+        keeper = null
+        job?.cancel()
+        job = null
     }
 
-    private fun start(search: Search) {
-        if (phase is Phase.Paired) return
-        lastSearch = search
-        job?.cancel()
-        move(Move.Search)
+    private fun start(attempt: Attempt) {
+        rest()
+        lastAttempt = attempt
+        move(Move.Search(shortAddress(attempt.addrs.first())))
         job = scope.launch {
-            val error = searchMac(search.candidates, FIND_MS, GRACE_MS) { attempt(it, search.code) } ?: return@launch
-            move(Move.Fail(reason(error)))
-            beside(error)?.let { _problems.emit(it) }
+            val error = attempt(attempt) ?: return@launch
+            move(Move.Fail(why(error, attempt.addrs)))
+            beside(error)?.let(::tell)
         }
     }
 
-    /** The Macs on the network, and after a moment the one this phone knew before, wherever that was. */
-    private fun nearby(): Flow<Candidate> = merge(
-        discovery.macs().map { Candidate(it) },
-        flow {
-            val known = store.lastAddresses()
-            if (known.isEmpty()) return@flow
-            delay(GUESS_AFTER_MS)
-            emit(Candidate(known, guess = true))
-        },
-    )
+    /** When nobody answers, that may be for want of a network on this side. */
+    private fun why(error: CoreError, addrs: List<String>): Reason = when {
+        error.kind != CoreError.NOT_ANSWERING || addrs.any(::isLocalAddr) -> reason(error)
+        !network.online() -> Reason.NoNetwork
+        !network.tailscale() -> Reason.TailscaleOff
+        else -> Reason.NotAnswering
+    }
 
-    /** Tries the code at [addrs]. Null when the phone is paired, which is stored by then. */
-    private suspend fun attempt(addrs: List<String>, code: String): CoreError? {
+    /** Null when the phone is paired, which is stored by then. */
+    private suspend fun attempt(attempt: Attempt): CoreError? {
         // The Mac may pair the phone although nobody waits for it here any more, so this is not left early.
-        val answer = withContext(NonCancellable) { core.pair(addrs, code, phone.name, addrs.size * PAIR_MS) }
+        val answer = withContext(NonCancellable) {
+            core.pair(attempt.addrs, attempt.code, phone.name, attempt.addrs.size * PAIR_MS)
+        }
         val stopped = !currentCoroutineContext().isActive
         return when (answer) {
             is Answer.Failed -> answer.error
             is Answer.Ok -> {
-                val pairing = Pairing.of(answer.value, addrs)
+                val pairing = Pairing.of(answer.value, attempt.addrs, now())
                 if (stopped) {
                     scope.launch { sayGoodbye(pairing) }
-                    throw CancellationException("the search was stopped")
+                    throw CancellationException("the attempt was stopped")
                 }
+                val old = saved
+                _workspace.value = null
+                lastSeen = null
                 save(pairing)
                 move(Move.Pair(pairing.mac))
                 keep(pairing)
+                if (old != null) scope.launch { sayGoodbye(old) }
                 null
             }
         }
@@ -195,42 +262,70 @@ internal class RustLink(
             store.save(pairing)
         } catch (e: GeneralSecurityException) {
             Log.w("NyxLink", "The pairing was not stored", e)
-            _problems.tryEmit("This phone couldn’t store the pairing, so it lasts until the app is closed.")
+            tell("This phone couldn’t store the pairing, so it lasts until the app is closed.")
         }
     }
 
     private fun keep(pairing: Pairing) {
-        val keeper = Keeper(core, discovery, phone, pairing)
+        saved = pairing
+        describe()
+        val keeper = Keeper(core, rules, phone, pairing, Listener())
         this.keeper = keeper
-        // A search that led here is about to end by itself.
-        job = scope.launch {
-            keeper.run(
-                onUp = {
-                    save(it)
-                    move(Move.Up(it.mac))
-                },
-                onWorkspace = { _workspace.value = it },
-                onDown = { move(Move.Down) },
-            )
-            // It only ends when the Mac does not know this phone.
-            forgotten("${keeper.pairing.mac} doesn’t know this phone any more. Pair it again.")
+        // An attempt that led here is about to end by itself.
+        job = scope.launch { keeper.run() }
+    }
+
+    private inner class Listener : Keeper.Listener {
+        override fun up(pairing: Pairing) {
+            save(pairing)
+            lastSeen = now()
+            move(Move.Up(pairing.mac))
+            describe()
+        }
+
+        override fun workspace(workspace: Workspace) {
+            lastSeen = now()
+            _workspace.value = workspace
+        }
+
+        override fun down() {
+            val off = saved?.addresses.orEmpty().none(::isLocalAddr) && network.online() && !network.tailscale()
+            move(Move.Down(lastSeen, tailscaleOff = off))
+            describe()
+        }
+
+        override fun otherVersion() {
+            move(Move.OtherVersion)
+            describe()
+        }
+
+        override fun unknown() {
+            move(Move.Unknown)
+            describe()
         }
     }
 
-    private fun forgotten(problem: String?) {
-        store.forget()
-        saved = null
-        keeper = null
-        job?.cancel()
-        job = null
-        _workspace.value = null
-        move(Move.Forget)
-        problem?.let(_problems::tryEmit)
+    private fun describe() {
+        val pairing = saved ?: return
+        val hosts = pairing.addresses.map(::hostOf)
+        val up = (phase as? Phase.Paired)?.way == Way.Up
+        _mac.value = MacInfo(
+            name = pairing.mac,
+            host = hosts.find { !isTailscaleV4(it) && ':' !in it },
+            address = hosts.find { isTailscaleV4(it) || ':' in it },
+            route = if (pairing.addresses.firstOrNull()?.let(::isLocalAddr) == true) {
+                MacInfo.Route.LocalNetwork
+            } else {
+                MacInfo.Route.Tailscale
+            },
+            pairedAt = pairing.pairedAt,
+            lastSeen = if (up) null else lastSeen,
+        )
     }
 
     /** Has the Mac forget this phone, on a connection of its own: the session is gone already. */
     private suspend fun sayGoodbye(pairing: Pairing) {
-        for (addr in pairing.addresses) {
+        for (addr in rules.among(pairing.addresses)) {
             val session = core.connect(addr, pairing.credentials, phone.appVersion, CONNECT_MS)
             if (session is Answer.Failed && session.error.kind == CoreError.UNPAIRED) return
             if (session !is Answer.Ok) continue
@@ -238,17 +333,10 @@ internal class RustLink(
             core.close(session.value.handle)
             if (answer is Answer.Ok) return
         }
-        _problems.emit("Couldn’t reach ${pairing.mac}, so it still lists this phone. Remove it there.")
+        tell("Couldn’t reach ${pairing.mac}, so it still lists this phone. Remove it there.")
     }
 
     private companion object {
-        /** How long Macs are looked for. */
-        const val FIND_MS = 6_000L
-
-        /** How long another Mac may take to be found after one turned the code down. */
-        const val GRACE_MS = 1_500L
-        const val GUESS_AFTER_MS = 2_000L
-
         /** For each address. */
         const val PAIR_MS = 5_000L
     }

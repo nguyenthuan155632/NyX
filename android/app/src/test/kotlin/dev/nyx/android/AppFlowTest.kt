@@ -38,6 +38,8 @@ class AppFlowTest {
     private val link get() = (compose.activity.application as NyxApplication).container.sampleLink()
     private val code get() = compose.onNodeWithContentDescription("Pairing code, six characters")
 
+    private val address get() = compose.onNodeWithContentDescription("Your Mac’s Tailscale name")
+
     // The animated dots never come to rest, so the clock only moves when told to.
     @Before
     fun holdTheClock() {
@@ -76,6 +78,7 @@ class AppFlowTest {
     @Test
     fun `pairing by code leads to the workspace`() {
         compose.onNodeWithText("Pair").assertIsNotEnabled()
+        address.performTextInput(FakeLink.ADDRESS)
         code.performTextInput("k7m")
         settle()
         compose.onNodeWithText("Pair").assertIsNotEnabled()
@@ -85,7 +88,7 @@ class AppFlowTest {
 
         compose.onNodeWithText("Pair").performClick()
         settle(100)
-        sees("Looking for your Mac")
+        sees("Connecting to ${FakeLink.ADDRESS}")
         settle(FakeLink.SEARCH_MS - FakeLink.CHECK_MS)
         sees("Checking the code")
         settle(FakeLink.CHECK_MS)
@@ -96,15 +99,19 @@ class AppFlowTest {
     }
 
     @Test
-    fun `an unreachable Mac can be given by its address`() {
+    fun `an unreachable Mac can be tried at another address`() {
+        address.performTextInput("macbook")
         code.performTextInput(FakeLink.NO_ANSWER_CODE)
         settle()
         tap("Pair")
         settle(FakeLink.SEARCH_MS)
         sees("Can’t reach your Mac")
 
-        tap("Enter the Mac’s address")
-        compose.onNodeWithContentDescription("Tailscale name or IP address of the Mac").performTextReplacement("mac")
+        sees("We couldn’t find your Mac.")
+        back()
+        // What was typed is still there to be corrected.
+        sees("macbook")
+        address.performTextReplacement("mac")
         code.performTextInput("K7M4PQ")
         settle()
         tap("Pair")
@@ -119,6 +126,8 @@ class AppFlowTest {
         Scene.WrongCode,
         Scene.CodeExpired,
         Scene.NoNetwork,
+        Scene.TailscaleOff,
+        Scene.OtherVersion,
         Scene.Paired,
     )
 
@@ -133,6 +142,7 @@ class AppFlowTest {
 
     @Test
     fun `a wrong code is typed again`() {
+        address.performTextInput("mac")
         code.performTextInput(FakeLink.WRONG_CODE)
         settle()
         tap("Pair")
@@ -208,6 +218,29 @@ class AppFlowTest {
         tap("Open Tailscale")
         val intent = shadowOf(compose.activity).nextStartedActivity
         assertEquals("market://details?id=com.tailscale.ipn", intent?.dataString)
+    }
+
+    @Test
+    fun `without Tailscale that is what the screens lead to`() {
+        show(Scene.TailscaleOff)
+        sees("Turn on Tailscale")
+        show(Scene.ReconnectingTailscaleOff)
+        sees("Tailscale is off on this phone.")
+        tap("Open Tailscale")
+        assertEquals("market://details?id=com.tailscale.ipn", shadowOf(compose.activity).nextStartedActivity?.dataString)
+    }
+
+    @Test
+    fun `a Mac that does not know the phone can be paired again, or tried again`() {
+        show(Scene.NotKnown)
+        sees("This Mac no longer knows this phone")
+        tap("Pair again")
+        sees("Your Mac’s terminal, in your hand")
+        back()
+        sees("This Mac no longer knows this phone")
+        tap("Try again")
+        settle(FakeLink.RECONNECT_MS)
+        sees("All quiet")
     }
 
     @Test

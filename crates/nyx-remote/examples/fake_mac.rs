@@ -2,8 +2,12 @@
 //! that changes by itself, with an agent that asks something now and then.
 //!
 //! ```text
-//! cargo run -p nyx-remote --example fake_mac -- [port] [name]
+//! cargo run -p nyx-remote --example fake_mac -- [--tailscale] [port] [name]
 //! ```
+//!
+//! Without the flag only a debug build of the app reaches it: from the emulator,
+//! or from a phone behind `adb reverse tcp:47601 tcp:47601`. With it, phones of
+//! the same tailnet do: Tailscale forwards the port to it until it ends.
 //!
 //! It says what happens on its output, and takes commands on its input:
 //! `open` and `close` for pairing, `devices`, and `quit`. The paired phones are
@@ -17,9 +21,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde_json::Value;
+
 use nyx_remote::{Host, Kind, Layout, Notice, Options, Pane, Server, State, Tab, Window, Workspace, pairing_link};
 
-const PORT: u16 = 47600;
+/// Not the one of NyX, which may be running beside this.
+const PORT: u16 = 47601;
+const TAILSCALE: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 /// How long the agent works before it asks.
 const WORK: Duration = Duration::from_secs(8);
 const AGENT: u64 = 11;
@@ -91,7 +99,11 @@ impl Host for FakeMac {
 }
 
 fn main() -> io::Result<()> {
-    let mut args = std::env::args().skip(1);
+    let (flags, args): (Vec<_>, Vec<_>) = std::env::args().skip(1).partition(|arg| arg.starts_with("--"));
+    if let Some(flag) = flags.iter().find(|flag| *flag != "--tailscale") {
+        return Err(io::Error::other(format!("no flag {flag}: there is only --tailscale")));
+    }
+    let mut args = args.into_iter();
     let port = args.next().map_or(Ok(PORT), |port| port.parse()).map_err(io::Error::other)?;
     let name = args.next().unwrap_or_else(|| "Fake Mac".into());
 
@@ -101,7 +113,8 @@ fn main() -> io::Result<()> {
     println!("paired phones: {}", store.display());
     let options = Options { port, store, mac_name: name.clone(), nyx_version: env!("CARGO_PKG_VERSION").into() };
     let server = Server::start(options, host.clone())?;
-    let mut advert = advertise(&name, server.port())?;
+    let route = if flags.is_empty() { None } else { Some(Route::open(server.port())?) };
+    let hosts = route.as_ref().map_or_else(|| vec!["127.0.0.1".into(), "10.0.2.2".into()], |route| route.hosts.clone());
     println!("{name:?} listens on port {}", server.port());
 
     let ticking = host.clone();
@@ -113,18 +126,18 @@ fn main() -> io::Result<()> {
     });
 
     server.open_pairing();
-    show_code(&server, &name);
+    show_code(&server, &hosts, &name);
     show_devices(&server);
     for wake in wakes {
         match wake {
             Wake::Changed => server.changed(),
             Wake::Notice(Notice::Paired { device }) => println!("paired: {:?} as {}", device.name, device.id),
-            Wake::Notice(Notice::CodeChanged) => show_code(&server, &name),
+            Wake::Notice(Notice::CodeChanged) => show_code(&server, &hosts, &name),
             Wake::Notice(Notice::DevicesChanged | Notice::PeersChanged) => show_devices(&server),
             Wake::Command(command) => match command.trim() {
                 "open" => {
                     server.open_pairing();
-                    show_code(&server, &name);
+                    show_code(&server, &hosts, &name);
                 }
                 "close" => {
                     server.close_pairing();
@@ -138,9 +151,7 @@ fn main() -> io::Result<()> {
         }
     }
     server.stop();
-    // It ends when nothing holds its input any more.
-    drop(advert.stdin.take());
-    advert.wait().map(drop)
+    route.map_or(Ok(()), Route::close)
 }
 
 /// The agent works, asks, and waits for as long as it takes.
@@ -157,10 +168,10 @@ fn tick(host: &FakeMac) {
     }
 }
 
-fn show_code(server: &Server, name: &str) {
+fn show_code(server: &Server, hosts: &[String], name: &str) {
     let Some(pairing) = server.pairing() else { return };
     println!("code: {}", pairing.code);
-    println!("link: {}", pairing_link(&addresses(), server.port(), &pairing.code, name));
+    println!("link: {}", pairing_link(hosts, server.port(), &pairing.code, name));
 }
 
 fn show_devices(server: &Server) {
@@ -169,22 +180,62 @@ fn show_devices(server: &Server) {
     println!("devices: {}", if list.is_empty() { "none".into() } else { list.join(", ") });
 }
 
-/// Have phones on the network find this, with its hosts beside it as `h`, as in
-/// the pairing link: the network does not tell the one of Tailscale. The shell in between ends `dns-sd`
-/// once its input closes, which it does however this program ends.
-fn advertise(name: &str, port: u16) -> io::Result<Child> {
-    const KEEPER: &str = r#"/usr/bin/dns-sd -R "$0" _nyx-remote._tcp . "$1" "h=$2" >/dev/null 2>&1 & read -r _; kill $!"#;
-    Command::new("/bin/sh").args(["-c", KEEPER, name, &port.to_string(), &addresses().join(",")]).stdin(Stdio::piped()).spawn()
+/// The way from the tailnet to this program.
+struct Route {
+    /// Where this machine is in the tailnet: its name, then its address.
+    hosts: Vec<String>,
+    keeper: Child,
 }
 
-/// The private IPv4 addresses of this machine, the ones of Tailscale last.
-fn addresses() -> Vec<String> {
-    let output = Command::new("/sbin/ifconfig").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-    let found = output.lines().filter_map(|line| line.trim().strip_prefix("inet ")?.split(' ').next()?.parse::<std::net::Ipv4Addr>().ok());
-    let tailscale = |ip: &std::net::Ipv4Addr| ip.octets()[0] == 100;
-    let mut found: Vec<_> = found.filter(|ip| ip.is_private() || tailscale(ip)).collect();
-    found.sort_by_key(tailscale);
-    found.iter().map(ToString::to_string).collect()
+impl Route {
+    /// Have Tailscale forward `port`. No other route is touched, and one that
+    /// has the port already is left alone.
+    fn open(port: u16) -> io::Result<Self> {
+        let status = tailscale(&["status", "--json"])?;
+        let me = &status["Self"];
+        let name = me["DNSName"].as_str().unwrap_or_default().trim_end_matches('.');
+        let ip = me["TailscaleIPs"].as_array().into_iter().flatten().filter_map(Value::as_str).find(|ip| ip.contains('.'));
+        let hosts: Vec<String> = [Some(name), ip].into_iter().flatten().filter(|host| !host.is_empty()).map(Into::into).collect();
+        if hosts.is_empty() {
+            return Err(io::Error::other("Tailscale is not connected on this Mac"));
+        }
+        if tailscale(&["serve", "status", "--json"])?["TCP"].get(port.to_string()).is_some() {
+            return Err(io::Error::other(format!("Tailscale forwards port {port} already: choose another one")));
+        }
+        // The shell outlives this program, however that ends, and closes the
+        // route once nothing holds its input any more.
+        const KEEPER: &str = r#"trap '' INT TERM HUP
+"$0" serve --bg "--tcp=$1" "tcp://127.0.0.1:$1" >/dev/null || exit 1
+echo open
+read -r _
+"$0" serve "--tcp=$1" off >/dev/null"#;
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", KEEPER, TAILSCALE, &port.to_string()]).env("TERM", "dumb").stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut keeper = shell.spawn()?;
+        let mut line = String::new();
+        if let Some(output) = keeper.stdout.take() {
+            io::BufReader::new(output).read_line(&mut line)?;
+        }
+        if line.trim() != "open" {
+            keeper.wait()?;
+            return Err(io::Error::other("Tailscale did not forward the port"));
+        }
+        Ok(Self { hosts, keeper })
+    }
+
+    fn close(mut self) -> io::Result<()> {
+        drop(self.keeper.stdin.take());
+        self.keeper.wait().map(drop)
+    }
+}
+
+/// What the command line of Tailscale answers, as JSON.
+fn tailscale(args: &[&str]) -> io::Result<Value> {
+    let output = Command::new(TAILSCALE).args(args).env("TERM", "dumb").stdin(Stdio::null()).output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(String::from_utf8_lossy(&output.stderr).trim().to_owned()));
+    }
+    serde_json::from_slice(&output.stdout).map_err(io::Error::other)
 }
 
 fn workspace() -> Workspace {

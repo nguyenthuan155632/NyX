@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -18,9 +19,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.debug.debugMenuGesture
@@ -30,19 +34,24 @@ import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Logo
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
+import dev.nyx.android.design.NyxField
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.QuietButton
 
 /** The Mac turned the last code down, wrong or expired. [triesLeft] is null when the Mac did not say. */
 data class Refusal(val triesLeft: Int?)
 
-/** Where the code is typed, the first time and again after a [refusal]. */
+/** Where the Mac is and the code it shows, the first time and again after a [refusal]. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EnterCodeScreen(
+    address: String,
+    onAddress: (String) -> Unit,
     entry: CodeEntry,
     onEntry: (CodeEntry) -> Unit,
     onPair: () -> Unit,
     onScan: () -> Unit,
+    onPaste: () -> Unit,
     refusal: Refusal? = null,
 ) = FormPage(
     top = { Spacer(Modifier.height(40.dp)) },
@@ -64,10 +73,32 @@ fun EnterCodeScreen(
                 glyph = Glyphs.Scan,
             )
         }
-        NyxButton(stringResource(R.string.pair), onPair, Modifier.fillMaxWidth(), enabled = entry.isComplete)
+        NyxButton(stringResource(R.string.pair), onPair, Modifier.fillMaxWidth(), enabled = entry.isComplete && address.isNotBlank())
     },
 ) {
-    CodeBoxes(entry, onEntry, onDone = onPair)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            stringResource(R.string.pair_address_label),
+            Modifier.weight(1f).clearAndSetSemantics {},
+            style = NyxType.label,
+            color = Nyx.colors.muted,
+        )
+        QuietButton(stringResource(R.string.pair_paste_link), onPaste)
+    }
+    NyxField(
+        value = address,
+        onChange = onAddress,
+        label = stringResource(R.string.pair_address_label),
+        placeholder = stringResource(R.string.pair_address_example),
+        style = NyxType.path.copy(fontSize = NyxType.message.fontSize, lineHeight = NyxType.message.lineHeight),
+        options = KeyboardOptions(
+            autoCorrectEnabled = false,
+            keyboardType = KeyboardType.Uri,
+            imeAction = ImeAction.Next,
+        ),
+    )
+    Spacer(Modifier.height(20.dp))
+    CodeBoxes(entry, onEntry, onDone = { if (address.isNotBlank()) onPair() }, alone = address.isNotBlank())
     Spacer(Modifier.height(14.dp))
     if (refusal == null) {
         Text(stringResource(R.string.pair_code_changes), style = NyxType.small, color = Nyx.colors.muted)

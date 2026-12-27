@@ -86,14 +86,32 @@ internal fun NoTabs(home: HomeView, modifier: Modifier = Modifier) = EmptyState(
     )
 }
 
-/** NyX on the Mac is too old for this app. */
+/** The Mac says that it does not know this phone. The pairing is kept until another one took its place. */
+@Composable
+internal fun NotKnown(home: HomeView, modifier: Modifier = Modifier) = EmptyState(
+    Glyphs.Laptop,
+    stringResource(R.string.home_not_known),
+    stringResource(R.string.home_not_known_text),
+    modifier,
+    tone = Tone.Working,
+    bottom = home.bottom,
+) {
+    NyxButton(stringResource(R.string.home_pair_again), home.actions.pairAgain, Modifier.fillMaxWidth())
+    NyxButton(stringResource(R.string.try_again), home.actions.retry, Modifier.fillMaxWidth(), ButtonLook.Outlined)
+}
+
+/** NyX on the Mac and this app do not fit together. */
 @Composable
 internal fun UpdateNeeded(home: HomeView, versions: LinkState.VersionMismatch, modifier: Modifier = Modifier) {
     var explaining by rememberSaveable { mutableStateOf(false) }
     EmptyState(
         Glyphs.Refresh,
         stringResource(R.string.home_update),
-        stringResource(R.string.home_update_text, versions.neededVersion, versions.macVersion),
+        if (versions.neededVersion != null && versions.macVersion != null) {
+            stringResource(R.string.home_update_text, versions.neededVersion, versions.macVersion)
+        } else {
+            stringResource(R.string.home_update_both)
+        },
         modifier,
         tone = Tone.Working,
         bottom = home.bottom,

@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.design.NyxTheme
 import dev.nyx.android.notify.NoticeLinks
+import dev.nyx.android.pair.incomingPairLink
 import dev.nyx.android.settings.ThemeChoice
 
 class MainActivity : ComponentActivity() {
@@ -42,8 +43,10 @@ class MainActivity : ComponentActivity() {
         follow(intent)
     }
 
-    /** Goes where the notification that was tapped points to. */
+    /** Goes where the notification that was tapped points to, or asks about the pairing link that came from another app. */
     private fun follow(intent: Intent?) {
-        NoticeLinks.openRequest(intent)?.let { (application as NyxApplication).container.notices.request.value = it }
+        val container = (application as NyxApplication).container
+        NoticeLinks.openRequest(intent)?.let { container.notices.request.value = it }
+        incomingPairLink(intent)?.let { container.pairLink.value = it }
     }
 }

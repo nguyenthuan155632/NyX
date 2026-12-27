@@ -53,6 +53,8 @@ android {
     lint {
         // Newer versions of these need compileSdk 36 or later; see libs.versions.toml.
         disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi")
+        // The Rust library is built for phones and tablets alone.
+        disable += "ChromeOsAbiSupport"
     }
 }
 
@@ -72,6 +74,14 @@ val rustCore = tasks.register<RustCoreTask>("buildRustCore") {
     abis = rustAbis
     minSdk = android.defaultConfig.minSdk
     ndk = androidComponents.sdkComponents.sdkDirectory.map { it.dir("ndk/$ndkRelease") }
+}
+
+// A Mac to try the app with, for the machine this is built on: ../../target/debug/examples/fake_mac.
+tasks.register<Exec>("buildFakeMac") {
+    workingDir = file("../..")
+    environment("PATH", "${System.getProperty("user.home")}/.cargo/bin:${System.getenv("PATH")}")
+    if (System.getenv("CARGO_BUILD_JOBS") == null) environment("CARGO_BUILD_JOBS", "2")
+    commandLine("/usr/bin/env", "cargo", "build", "--locked", "-p", "nyx-remote", "--example", "fake_mac")
 }
 
 androidComponents.onVariants { variant ->

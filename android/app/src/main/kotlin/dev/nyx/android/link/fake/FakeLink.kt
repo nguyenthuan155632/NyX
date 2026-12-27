@@ -1,8 +1,10 @@
 package dev.nyx.android.link.fake
 
 import dev.nyx.android.link.Layout
+import dev.nyx.android.link.LinkReading
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.LinkState.Reason
+import dev.nyx.android.link.MacInfo
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Tab
@@ -33,6 +35,9 @@ class FakeLink(
     private val _workspace = MutableStateFlow<Workspace?>(null)
     override val workspace: StateFlow<Workspace?> = _workspace.asStateFlow()
 
+    /** It follows the state for as long as [scope] lives, so only once somebody asks. */
+    override val mac: StateFlow<MacInfo?> by lazy { FakeMacInfo(state, scope, now).mac }
+
     /** The one thing under way. A new request replaces it. */
     private var job: Job? = null
     private var nextId = 1000L
@@ -41,19 +46,23 @@ class FakeLink(
     enum class Scene(val label: String) {
         EnterCode("Enter the code"),
         NoMac("No Mac paired, after unpairing"),
-        Searching("Looking for the Mac"),
+        Searching("Connecting to the Mac"),
         Checking("Checking the code"),
         Paired("Paired"),
         NotAnswering("Can’t reach the Mac"),
         WrongCode("Wrong code"),
         CodeExpired("Code expired"),
         NoNetwork("The phone has no network"),
+        TailscaleOff("Tailscale is off"),
+        OtherVersion("Pairing, versions don’t match"),
         AgentWaiting("Home, an agent is waiting"),
         NothingWaiting("Home, nothing waiting"),
         NoTabs("Home, no tabs open"),
         Loading("Home, before the first snapshot"),
         VersionMismatch("Home, versions don’t match"),
         Reconnecting("Home, Mac offline"),
+        ReconnectingTailscaleOff("Home, Tailscale is off"),
+        NotKnown("Home, the Mac doesn’t know this phone"),
     }
 
     fun show(scene: Scene) {
@@ -67,13 +76,15 @@ class FakeLink(
                     unpair()
                 }
             }
-            Scene.Searching -> _state.value = LinkState.Searching
+            Scene.Searching -> _state.value = LinkState.Searching(ADDRESS)
             Scene.Checking -> _state.value = LinkState.Checking
             Scene.Paired -> _state.value = LinkState.JustPaired(MAC)
             Scene.NotAnswering -> _state.value = LinkState.Unreachable(Reason.NotAnswering)
             Scene.WrongCode -> _state.value = LinkState.Unreachable(Reason.WrongCode, TRIES)
             Scene.CodeExpired -> _state.value = LinkState.Unreachable(Reason.CodeExpired)
             Scene.NoNetwork -> _state.value = LinkState.Unreachable(Reason.NoNetwork)
+            Scene.TailscaleOff -> _state.value = LinkState.Unreachable(Reason.TailscaleOff)
+            Scene.OtherVersion -> _state.value = LinkState.Unreachable(Reason.OtherVersion)
             Scene.AgentWaiting -> connected(SampleWorkspace.waiting(now()))
             Scene.NothingWaiting -> connected(SampleWorkspace.quiet(now()))
             Scene.NoTabs -> connected(Workspace(emptyList()))
@@ -86,16 +97,33 @@ class FakeLink(
                 _workspace.update { it ?: SampleWorkspace.quiet(now()) }
                 _state.value = LinkState.Reconnecting(MAC, lastSeen = now())
             }
+            Scene.ReconnectingTailscaleOff -> {
+                _workspace.update { it ?: SampleWorkspace.quiet(now()) }
+                _state.value = LinkState.Reconnecting(MAC, lastSeen = now(), tailscaleOff = true)
+            }
+            Scene.NotKnown -> {
+                _workspace.value = null
+                _state.value = LinkState.NotKnown(MAC)
+            }
         }
     }
 
     override fun pair(code: String) = search(code)
 
+    override suspend fun readLink(payload: String): LinkReading =
+        if (payload.startsWith("nyx://pair?")) LinkReading.Offer(MAC, ADDRESS) else LinkReading.NoLink
+
     override fun pairScanned(payload: String) = search(code = null)
 
-    override fun pairAt(address: String, code: String) = search(code)
+    override fun pairAt(address: String, code: String) = search(code, address)
 
-    override fun cancel() = unpair()
+    override fun pairAgain() {
+        if (_state.value is LinkState.NotKnown) _state.value = LinkState.PairAgain(MAC)
+    }
+
+    override fun cancel() {
+        if (_state.value is LinkState.PairAgain) _state.value = LinkState.NotKnown(MAC) else unpair()
+    }
 
     override fun retry() {
         when (_state.value) {
@@ -104,7 +132,7 @@ class FakeLink(
                 delay(RECONNECT_MS)
                 _state.value = LinkState.Connected(MAC)
             }
-            is LinkState.VersionMismatch -> launchOnly {
+            is LinkState.VersionMismatch, is LinkState.NotKnown -> launchOnly {
                 delay(RECONNECT_MS)
                 connected(SampleWorkspace.quiet(now()))
             }
@@ -149,8 +177,8 @@ class FakeLink(
         }
     }
 
-    private fun search(code: String?) {
-        _state.value = LinkState.Searching
+    private fun search(code: String?, address: String = ADDRESS) {
+        _state.value = LinkState.Searching(address)
         launchOnly {
             delay(SEARCH_MS - CHECK_MS)
             val found = code != NO_ANSWER_CODE && code != NO_NETWORK_CODE
@@ -196,6 +224,7 @@ class FakeLink(
         const val EXPIRED_CODE = "000002"
         const val NO_NETWORK_CODE = "000003"
 
+        const val ADDRESS = "macbook-pro.tailnet.ts.net"
         private const val TRIES = 3
 
         /** From the code to what comes of it. The last part of it is [CHECK_MS]. */

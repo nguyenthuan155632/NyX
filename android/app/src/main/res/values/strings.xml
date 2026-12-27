@@ -6,7 +6,7 @@
     <!-- Pairing: the code -->
     <string name="pair">Pair</string>
     <string name="pair_welcome">Your Mac’s terminal, in your hand</string>
-    <string name="pair_welcome_text">Open NyX on your Mac and choose Pair phone. Then type the code it shows.</string>
+    <string name="pair_welcome_text">Open NyX on your Mac and choose Pair phone. Scan the code there, or type what it shows.</string>
     <string name="pair_code_label">Pairing code, six characters</string>
     <string name="pair_code_changes">The code changes every two minutes.</string>
     <string name="pair_scan_instead">Scan the code instead</string>
@@ -36,7 +36,8 @@
     <string name="pair_none">No Mac paired</string>
     <string name="pair_none_text">Pair a Mac to see its tabs, answer agents and read changes here.</string>
     <string name="pair_a_mac">Pair a Mac</string>
-    <string name="pair_searching">Looking for your Mac</string>
+    <string name="pair_searching">Connecting to your Mac</string>
+    <string name="pair_searching_at">Connecting to %1$s</string>
     <string name="pair_searching_text">Keep NyX open on the Mac. This usually takes a few seconds.</string>
     <string name="cancel">Cancel</string>
     <string name="pair_done">Paired with %1$s</string>
@@ -47,17 +48,24 @@
     <string name="pair_no_network_text">Connect to Wi-Fi or mobile data, then pair again. Your Mac doesn’t have to be on the same Wi-Fi.</string>
     <string name="pair_network_settings">Open network settings</string>
     <string name="pair_unreachable">Can’t reach your Mac</string>
-    <string name="pair_unreachable_text">The code is right, but the Mac isn’t answering.</string>
+    <string name="pair_unreachable_text">We couldn’t find your Mac.</string>
+    <string name="pair_tailscale_off">Turn on Tailscale</string>
+    <string name="pair_tailscale_off_text">NyX reaches your Mac through Tailscale, and it is off on this phone.</string>
     <string name="pair_open_tailscale">Open Tailscale</string>
-    <string name="pair_enter_address">Enter the Mac’s address</string>
     <string name="pair_check_tailscale">Check Tailscale</string>
     <string name="pair_check_tailscale_text">It must be on, with the same account, on both the phone and the Mac.</string>
     <string name="pair_wake_mac">Wake the Mac</string>
     <string name="pair_wake_mac_text">NyX can’t answer while the Mac sleeps.</string>
-    <string name="pair_address_text">Tailscale lists it as the name or the IP address of your Mac.</string>
-    <string name="pair_address_label">Tailscale name or IP address of the Mac</string>
-    <string name="pair_address_example" translatable="false">macbook-pro or 100.101.102.103</string>
-    <string name="pair_address_code">The code NyX shows on the Mac</string>
+    <string name="pair_paste_link">Paste link</string>
+    <string name="pair_not_tailscale">NyX connects through Tailscale. Use your Mac’s Tailscale name.</string>
+    <string name="pair_link_ask">Pair with %1$s?</string>
+    <string name="pair_link_ask_unnamed">Pair with this Mac?</string>
+    <string name="pair_link_ask_text">Only go on if this is your own Mac. It will see what you type here.</string>
+    <string name="pair_link_replaces">It takes the place of %1$s on this phone.</string>
+    <string name="pair_link_wrong">This link can’t be used</string>
+    <string name="pair_link_none">There is no pairing link from NyX in it. Copy the link in the Pair phone window on your Mac.</string>
+    <string name="pair_address_label">Your Mac’s Tailscale name</string>
+    <string name="pair_address_example" translatable="false">my-mac.tailnet.ts.net</string>
 
     <!-- Home: the headline. The number is a word up to ten. -->
     <plurals name="home_waiting">
@@ -94,6 +102,11 @@
     <string name="home_empty_text">NyX is running on your Mac, with nothing in it yet.</string>
     <string name="home_update">Update NyX on your Mac</string>
     <string name="home_update_text">This app needs NyX %1$s or later. Your Mac has %2$s.</string>
+    <string name="home_update_both">NyX on your Mac and this app don’t fit together. Bring both up to date.</string>
+    <string name="home_not_known">This Mac no longer knows this phone</string>
+    <string name="home_not_known_text">Pair again to use it from here.</string>
+    <string name="home_pair_again">Pair again</string>
+    <string name="home_tailscale_off">Tailscale is off on this phone.</string>
     <string name="home_update_how">Show me how</string>
     <string name="home_update_step_get">Get the newest NyX for your Mac and put it in the Applications folder, over the one that is there.</string>
     <string name="home_update_step_restart">Quit NyX with ⌘Q and open it again. Until then the old version keeps running.</string>
@@ -153,5 +166,11 @@
     <string name="main_waiting" tools:ignore="PluralsCandidate">%1$d waiting</string>
     <string name="main_terminal">Terminal</string>
     <string name="main_findings_left" tools:ignore="PluralsCandidate">%1$d left</string>
+    <string name="main_not_yet">Not available from this Mac yet</string>
+    <string name="main_changes_not_yet">NyX on your Mac doesn’t send the changed files to a phone yet.</string>
+    <string name="main_findings_not_yet">NyX on your Mac doesn’t send the findings of a review to a phone yet.</string>
+    <string name="main_agent_not_yet">NyX on your Mac doesn’t send the conversation of an agent to a phone yet.</string>
+    <string name="main_answer_field">Type your answer</string>
+    <string name="main_answer_send">Send</string>
     <string name="main_terminal_later">The terminal arrives in the next version.</string>
 </resources>

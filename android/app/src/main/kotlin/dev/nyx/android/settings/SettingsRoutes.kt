@@ -62,7 +62,7 @@ fun NavGraphBuilder.settingsPages(nav: NavHostController, container: AppContaine
     composable<PairedMacRoute> {
         val settings by store.settings.collectAsStateWithLifecycle()
         val link by container.link.state.collectAsStateWithLifecycle()
-        val info by container.macs.mac.collectAsStateWithLifecycle()
+        val info by container.link.mac.collectAsStateWithLifecycle()
         val now = currentTime(link)
         PairedMacScreen(
             macName,
@@ -96,7 +96,7 @@ fun NavGraphBuilder.settingsPages(nav: NavHostController, container: AppContaine
 private fun SettingsHome(nav: NavHostController, container: AppContainer, bottom: Dp) {
     val settings by container.settings.settings.collectAsStateWithLifecycle()
     val link by container.link.state.collectAsStateWithLifecycle()
-    val info by container.macs.mac.collectAsStateWithLifecycle()
+    val info by container.link.mac.collectAsStateWithLifecycle()
     val offer by container.voices.offer.collectAsStateWithLifecycle()
     val access = rememberNotificationAccess()
     var triedAt by rememberSaveable { mutableStateOf<Long?>(null) }

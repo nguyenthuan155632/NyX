@@ -5,12 +5,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -21,10 +15,23 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 internal class Keeper(
     private val core: Core,
-    private val discovery: Discovery,
+    private val rules: DialRules,
     private val phone: Phone,
     pairing: Pairing,
+    private val on: Listener,
 ) {
+    interface Listener {
+        fun up(pairing: Pairing)
+        fun workspace(workspace: Workspace)
+        fun down()
+
+        /** The Mac speaks another version. */
+        fun otherVersion()
+
+        /** The Mac says that it does not know this phone. */
+        fun unknown()
+    }
+
     /** With the addresses as they are known by now. */
     var pairing: Pairing = pairing
         private set
@@ -33,29 +40,25 @@ internal class Keeper(
     private var handle: Long? = null
     private val wakes = Channel<Unit>(Channel.CONFLATED)
 
-    /** Addresses found on the network where another Mac was, or none. */
-    private val strangers = mutableSetOf<String>()
-
     /** Tries in a row that failed. */
     private var failures = 0
 
-    /** Runs until the Mac says that it does not know this phone. */
-    suspend fun run(onUp: (Pairing) -> Unit, onWorkspace: (Workspace) -> Unit, onDown: () -> Unit) {
-        var found = emptyList<String>()
+    /** Runs until it is cancelled, whatever the Mac says. */
+    suspend fun run(): Nothing {
         while (true) {
-            when (val outcome = connect(found)) {
+            when (val outcome = connect()) {
                 is Outcome.Up -> {
                     failures = 0
-                    strangers.clear()
                     pairing = pairing.reachedAt(outcome.addr, outcome.session.mac)
-                    onUp(pairing)
-                    converse(outcome.session.handle, onWorkspace)
-                    onDown()
+                    on.up(pairing)
+                    converse(outcome.session.handle)
+                    on.down()
                 }
-                Outcome.Unpaired -> return
-                Outcome.Down -> Unit
+                Outcome.Unknown -> on.unknown()
+                Outcome.OtherVersion -> on.otherVersion()
+                Outcome.Down -> on.down()
             }
-            found = pause(pauseAfter(failures++))
+            withTimeoutOrNull(pauseAfter(failures++)) { wakes.receive() }
         }
     }
 
@@ -68,7 +71,6 @@ internal class Keeper(
             core.close(open)
         }
         failures = 0
-        strangers.clear()
         wakes.trySend(Unit)
     }
 
@@ -77,15 +79,17 @@ internal class Keeper(
     private sealed interface Outcome {
         class Up(val addr: String, val session: Session) : Outcome
 
-        data object Unpaired : Outcome
+        data object Unknown : Outcome
+
+        data object OtherVersion : Outcome
 
         data object Down : Outcome
     }
 
-    /** Tries every address that is known, then those that were [found]. */
-    private suspend fun connect(found: List<String>): Outcome {
-        var unpaired = false
-        for (addr in pairing.addresses + found) {
+    /** Tries every address that is known. */
+    private suspend fun connect(): Outcome {
+        var outcome: Outcome = Outcome.Down
+        for (addr in rules.among(pairing.addresses)) {
             // A session that opens after all has to be closed, so this is not left early.
             val answer = withContext(NonCancellable) {
                 core.connect(addr, pairing.credentials, phone.appVersion, CONNECT_MS)
@@ -96,24 +100,23 @@ internal class Keeper(
                     currentCoroutineContext().ensureActive()
                     return Outcome.Up(addr, answer.value)
                 }
-                is Answer.Failed -> when {
-                    // Another Mac on the network does not know this phone either, which means nothing.
-                    addr in found -> strangers += addr
-                    answer.error.kind == CoreError.UNPAIRED -> unpaired = true
+                is Answer.Failed -> when (answer.error.kind) {
+                    CoreError.UNPAIRED -> outcome = Outcome.Unknown
+                    CoreError.VERSION -> outcome = Outcome.OtherVersion
                 }
             }
         }
-        return if (unpaired) Outcome.Unpaired else Outcome.Down
+        return outcome
     }
 
     /** Takes what the Mac sends until the session ends. */
-    private suspend fun converse(handle: Long, onWorkspace: (Workspace) -> Unit) {
+    private suspend fun converse(handle: Long) {
         this.handle = handle
         try {
             core.request(handle, Request.Watch, REQUEST_MS)
             while (true) {
                 when (val event = core.nextEvent(handle, EVENT_MS)) {
-                    is Event.Changed -> onWorkspace(event.workspace)
+                    is Event.Changed -> on.workspace(event.workspace)
                     is Event.Closed -> return
                     null -> Unit
                 }
@@ -128,27 +131,10 @@ internal class Keeper(
         withContext(NonCancellable) { core.close(handle) }
     }
 
-    /**
-     * Waits for [ms], or until there is a reason to go on at once. That can be a Mac at an address that is
-     * not known yet, which is given then: the paired one may have got another.
-     */
-    private suspend fun pause(ms: Long): List<String> = withTimeoutOrNull(ms) {
-        val woken = wakes.receiveAsFlow().map { emptyList<String>() }
-        val moved = if (ms < BROWSE_FROM_MS) {
-            emptyFlow()
-        } else {
-            discovery.macs().map { it - pairing.addresses.toSet() - strangers }.filter { it.isNotEmpty() }
-        }
-        merge(woken, moved).first()
-    }.orEmpty()
-
     private companion object {
         const val PING_MS = 4_000L
 
         /** Only how often the wait begins anew. */
         const val EVENT_MS = 60_000L
-
-        /** Shorter pauses are over before a Mac is found. */
-        const val BROWSE_FROM_MS = 5_000L
     }
 }

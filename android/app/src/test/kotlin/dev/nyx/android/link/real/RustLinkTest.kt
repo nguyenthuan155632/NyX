@@ -1,9 +1,13 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.link.LinkReading
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.LinkState.Reason
-import dev.nyx.android.link.real.ScriptedMac.Companion.LAN
+import dev.nyx.android.link.MacInfo
+import dev.nyx.android.link.NyxLink
+import dev.nyx.android.link.real.ScriptedMac.Companion.LAN_LINK
 import dev.nyx.android.link.real.ScriptedMac.Companion.LINK
+import dev.nyx.android.link.real.ScriptedMac.Companion.NAME
 import dev.nyx.android.link.real.ScriptedMac.Companion.TAILSCALE
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -21,13 +25,15 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class RustLinkTest {
     private val mac = ScriptedMac()
-    private val network = ScriptedNetwork(listOf(listOf(LAN)))
+    private val network = ScriptedNetwork()
     private val wakes = MutableSharedFlow<Unit>()
     private val problems = mutableListOf<String>()
     private var store = MemoryStore()
 
     private fun TestScope.link(): RustLink {
-        val link = RustLink(mac, store, network, wakes, Phone("Pixel", "0.1.0"), backgroundScope)
+        val link = RustLink(
+            mac, store, network, wakes, Phone("Pixel", "0.1.0"), DialRules(local = false), backgroundScope, now = { NOW },
+        )
         backgroundScope.launch { link.problems.collect { problems += it } }
         runCurrent()
         return link
@@ -38,7 +44,7 @@ class RustLinkTest {
         runCurrent()
     }
 
-    private fun paired(vararg addrs: String = arrayOf(LAN)) {
+    private fun paired(vararg addrs: String = arrayOf(NAME)) {
         mac.devices += "device 1"
         store = MemoryStore(Pairing(Credentials("device 1", "key"), "Studio", addrs.toList()))
     }
@@ -49,12 +55,12 @@ class RustLinkTest {
     }
 
     @Test
-    fun `a code pairs with the Mac on the network`() = runTest {
+    fun `an address and a code pair with the Mac`() = runTest {
         val link = link()
         assertEquals(LinkState.Unpaired, link.state.value)
-        link.pair("K7MPQ2")
+        link.pairAt("studio.tail1234.ts.net", "K7MPQ2")
         runCurrent()
-        assertEquals(LinkState.Searching, link.state.value)
+        assertEquals(LinkState.Searching("studio.tail1234.ts.net"), link.state.value)
         pass(500)
         assertEquals(LinkState.JustPaired("Studio"), link.state.value)
         assertEquals("Studio", store.mac())
@@ -62,74 +68,89 @@ class RustLinkTest {
         runCurrent()
         assertEquals(LinkState.Connected("Studio"), link.state.value)
         assertNotNull(link.workspace.value)
+        assertEquals("studio.tail1234.ts.net", link.lastAddress)
+        val info = checkNotNull(link.mac.value)
+        assertEquals("studio.tail1234.ts.net", info.host)
+        assertEquals(MacInfo.Route.Tailscale, info.route)
+        assertEquals(NOW, info.pairedAt)
     }
 
     @Test
     fun `each way to fail has its screen`() = runTest {
         val link = link()
-        link.pair("WRONG2")
-        pass(3_000)
-        assertEquals(LinkState.Unreachable(Reason.WrongCode), link.state.value)
+        fun fails(reason: Reason, code: String = "K7MPQ2") {
+            link.pairAt("studio.tail1234.ts.net", code)
+            pass(500)
+            assertEquals(LinkState.Unreachable(reason), link.state.value)
+        }
+        fails(Reason.WrongCode, code = "WRONG2")
+        mac.otherVersion = true
+        fails(Reason.OtherVersion)
+        mac.otherVersion = false
         mac.code = null
-        link.pair("K7MPQ2")
-        pass(3_000)
-        assertEquals(LinkState.Unreachable(Reason.CodeExpired), link.state.value)
+        fails(Reason.CodeExpired)
         mac.addrs = emptySet()
-        link.pair("K7MPQ2")
-        pass(7_000)
-        assertEquals(LinkState.Unreachable(Reason.NotAnswering), link.state.value)
+        fails(Reason.NotAnswering)
+        network.tailscale = false
+        fails(Reason.TailscaleOff)
+        network.online = false
+        fails(Reason.NoNetwork)
         assertTrue(problems.isEmpty())
     }
 
     @Test
-    fun `trying again uses the same code`() = runTest {
+    fun `trying again uses the same address and code`() = runTest {
         mac.addrs = emptySet()
         val link = link()
-        link.pair("K7MPQ2")
-        pass(7_000)
-        mac.addrs = setOf(LAN)
+        link.pairAt("studio.tail1234.ts.net", "K7MPQ2")
+        pass(500)
+        mac.addrs = setOf(NAME)
         link.retry()
         pass(500)
         assertEquals(LinkState.JustPaired("Studio"), link.state.value)
     }
 
     @Test
-    fun `a scanned link pairs where the Mac answers and keeps both addresses`() = runTest {
+    fun `a link is only read until the user says so, and then followed inside the tailnet alone`() = runTest {
         mac.addrs = setOf(TAILSCALE)
         val link = link()
+        assertEquals(LinkReading.Offer("Studio", "studio.tail1234.ts.net"), link.readLink(LINK))
+        pass(500)
+        assertEquals(LinkState.Unpaired, link.state.value)
+        assertTrue(mac.devices.isEmpty())
         link.pairScanned(LINK)
         pass(500)
         assertEquals(LinkState.JustPaired("Studio"), link.state.value)
-        assertEquals(listOf(TAILSCALE, LAN), store.lastAddresses())
+        assertEquals(listOf(TAILSCALE, NAME), store.lastAddresses())
     }
 
     @Test
-    fun `a scanned text that is no link is told`() = runTest {
+    fun `a link that leads nowhere is told`() = runTest {
         val link = link()
+        assertEquals(LinkReading.NoLink, link.readLink("https://example.com"))
+        assertEquals(LinkReading.NotTailscale, link.readLink(LAN_LINK))
         link.pairScanned("https://example.com")
+        link.pairScanned(LAN_LINK)
         pass(100)
         assertEquals(LinkState.Unpaired, link.state.value)
-        assertEquals(1, problems.size)
+        assertEquals(listOf("That isn’t a pairing link from NyX.", NOT_TAILSCALE), problems)
     }
 
     @Test
-    fun `an address is dialled as it was typed`() = runTest {
-        mac.addrs = setOf(TAILSCALE)
+    fun `an address outside of the tailnet is refused with a reason`() = runTest {
         val link = link()
+        link.pairAt("192.168.1.20", "K7MPQ2")
         link.pairAt("my mac", "K7MPQ2")
         pass(100)
         assertEquals(LinkState.Unpaired, link.state.value)
-        assertEquals(1, problems.size)
-        link.pairAt("100.64.0.7", "K7MPQ2")
-        pass(500)
-        assertEquals(LinkState.JustPaired("Studio"), link.state.value)
+        assertEquals(listOf(NOT_TAILSCALE, "“my mac” isn’t a name or an IP address."), problems)
     }
 
     @Test
-    fun `a Mac that pairs the phone after the search was cancelled is told to forget it`() = runTest {
+    fun `a Mac that pairs the phone after that was cancelled is told to forget it`() = runTest {
         mac.pairMs = 5_000
         val link = link()
-        link.pair("K7MPQ2")
+        link.pairAt("studio.tail1234.ts.net", "K7MPQ2")
         pass(1_000)
         link.cancel()
         runCurrent()
@@ -139,6 +160,116 @@ class RustLinkTest {
         assertEquals(listOf<Request>(Request.Forget), mac.requests)
         assertTrue(mac.devices.isEmpty() && mac.open.isEmpty())
         assertNull(store.mac())
+    }
+
+    @Test
+    fun `a Mac that says it does not know the phone does not end the pairing`() = runTest {
+        paired()
+        val link = connected()
+        mac.devices.clear()
+        mac.send(Event.Closed("removed"))
+        pass(1_100)
+        assertEquals(LinkState.NotKnown("Studio"), link.state.value)
+        assertEquals("Studio", store.mac())
+        assertNotNull(store.load())
+        // It was not the Mac that said so, or it knows better now.
+        mac.devices += "device 1"
+        pass(10_100)
+        assertEquals(LinkState.Connected("Studio"), link.state.value)
+    }
+
+    @Test
+    fun `pairing again replaces the pairing only once it worked`() = runTest {
+        paired()
+        val link = connected()
+        mac.devices.clear()
+        mac.send(Event.Closed("removed"))
+        pass(1_100)
+        link.pairAgain()
+        runCurrent()
+        assertEquals(LinkState.PairAgain("Studio"), link.state.value)
+        link.pairAt("studio.tail1234.ts.net", "WRONG2")
+        pass(500)
+        link.cancel()
+        runCurrent()
+        assertEquals(LinkState.PairAgain("Studio"), link.state.value)
+        assertEquals("device 1", store.load()?.credentials?.deviceId)
+        link.cancel()
+        pass(100)
+        assertEquals(LinkState.NotKnown("Studio"), link.state.value)
+        link.pairAgain()
+        link.pairAt("studio.tail1234.ts.net", "K7MPQ2")
+        pass(500)
+        assertEquals(LinkState.JustPaired("Studio"), link.state.value)
+        assertEquals("new device 1", store.load()?.credentials?.deviceId)
+        assertTrue(problems.isEmpty())
+    }
+
+    @Test
+    fun `a new pairing over a good one has the Mac forget the old device`() = runTest {
+        paired()
+        val link = connected()
+        link.pairScanned(LINK)
+        pass(500)
+        assertEquals(LinkState.JustPaired("Studio"), link.state.value)
+        assertEquals(setOf("new device 1"), mac.devices)
+        assertEquals("only the new session is open", 1, mac.open.size)
+    }
+
+    @Test
+    fun `another version on the Mac is told and looked at again`() = runTest {
+        paired()
+        mac.otherVersion = true
+        val link = link()
+        pass(50)
+        assertEquals(LinkState.VersionMismatch("Studio"), link.state.value)
+        mac.otherVersion = false
+        link.retry()
+        pass(50)
+        assertEquals(LinkState.Connected("Studio"), link.state.value)
+    }
+
+    @Test
+    fun `without Tailscale on the phone the lost link says so`() = runTest {
+        paired()
+        val link = connected()
+        network.tailscale = false
+        mac.vanish()
+        pass(50)
+        assertEquals(LinkState.Reconnecting("Studio", lastSeen = NOW, tailscaleOff = true), link.state.value)
+    }
+
+    @Test
+    fun `addresses from outside of the tailnet are never dialled, stored or not`() = runTest {
+        paired("192.168.1.20:47600", NAME)
+        connected()
+        assertEquals(listOf(NAME), mac.connects)
+    }
+
+    @Test
+    fun `a pairing that cannot be read stays stored`() = runTest {
+        val unreadable = object : PairingStore by MemoryStore() {
+            var forgotten = false
+            override fun mac() = "Studio"
+            override fun load(): Pairing? = null
+            override fun forget() {
+                forgotten = true
+            }
+        }
+        val link = RustLink(mac, unreadable, network, wakes, Phone("Pixel", "0.1.0"), DialRules(false), backgroundScope)
+        runCurrent()
+        assertEquals(LinkState.Unpaired, link.state.value)
+        assertTrue(!unreadable.forgotten)
+    }
+
+    @Test
+    fun `a new window is not something this Mac can open`() = runTest {
+        paired()
+        val link = connected()
+        link.newTab(NyxLink.NEW_WINDOW)
+        runCurrent()
+        assertEquals(listOf<Request>(Request.Watch), mac.requests)
+        assertEquals(1, problems.size)
     }
 
     @Test
@@ -153,12 +284,11 @@ class RustLinkTest {
     @Test
     fun `a lost Mac is looked for with growing pauses`() = runTest {
         paired()
-        network.macs = emptyList()
         val link = connected()
         mac.vanish()
         mac.connects.clear()
         runCurrent()
-        assertEquals(LinkState.Reconnecting("Studio"), link.state.value)
+        assertEquals(LinkState.Reconnecting("Studio", lastSeen = NOW), link.state.value)
         assertNotNull(link.workspace.value)
         pass(900)
         assertEquals(0, mac.connects.size)
@@ -167,7 +297,7 @@ class RustLinkTest {
             pass(pause)
             assertEquals("after $pause", 1, mac.connects.size)
         }
-        mac.addrs = setOf(LAN)
+        mac.addrs = setOf(NAME)
         link.retry()
         pass(50)
         assertEquals(LinkState.Connected("Studio"), link.state.value)
@@ -176,26 +306,11 @@ class RustLinkTest {
 
     @Test
     fun `every known address is tried, and the good one comes first`() = runTest {
-        paired(LAN, TAILSCALE)
+        paired(NAME, TAILSCALE)
         mac.addrs = setOf(TAILSCALE)
         connected()
-        assertEquals(listOf(LAN, TAILSCALE), mac.connects)
-        assertEquals(listOf(TAILSCALE, LAN), store.lastAddresses())
-    }
-
-    @Test
-    fun `a Mac with a new address is found, and another Mac is passed over`() = runTest {
-        paired()
-        val (moved, other) = "192.168.1.99:47600" to "192.168.1.50:47600"
-        mac.stranger = other
-        network.macs = listOf(listOf(other), listOf(moved))
-        val link = connected()
-        mac.vanish()
-        mac.addrs = setOf(moved)
-        pass(30_000)
-        assertEquals(LinkState.Connected("Studio"), link.state.value)
-        assertEquals(moved, store.lastAddresses().first())
-        assertTrue(mac.connects.count { it == other } <= 2)
+        assertEquals(listOf(NAME, TAILSCALE), mac.connects)
+        assertEquals(listOf(TAILSCALE, NAME), store.lastAddresses())
     }
 
     @Test
@@ -205,25 +320,12 @@ class RustLinkTest {
         mac.dead = true
         wakes.emit(Unit)
         pass(4_100)
-        assertEquals(LinkState.Reconnecting("Studio"), link.state.value)
+        assertEquals(LinkState.Reconnecting("Studio", lastSeen = NOW), link.state.value)
         mac.dead = false
         wakes.emit(Unit)
         pass(100)
         assertEquals(LinkState.Connected("Studio"), link.state.value)
         assertEquals(1, mac.open.size)
-    }
-
-    @Test
-    fun `a phone that was removed on the Mac asks for a code`() = runTest {
-        paired()
-        val link = connected()
-        mac.devices.clear()
-        mac.send(Event.Closed("removed"))
-        pass(1_100)
-        assertEquals(LinkState.Unpaired, link.state.value)
-        assertNull(link.workspace.value)
-        assertNull(store.mac())
-        assertEquals(1, problems.size)
     }
 
     @Test
@@ -270,5 +372,9 @@ class RustLinkTest {
         link.answer(7, "yes")
         runCurrent()
         assertEquals("Couldn’t send the answer: the connection was lost.", problems.last())
+    }
+
+    private companion object {
+        const val NOW = 1_700_000_000L
     }
 }

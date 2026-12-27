@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -64,6 +65,7 @@ import dev.nyx.android.link.valueOrNull
 import dev.nyx.android.notify.FollowNotices
 import dev.nyx.android.notify.OpenRequest
 import dev.nyx.android.notify.TellOpenPane
+import dev.nyx.android.pair.openTailscale
 import dev.nyx.android.settings.settingsPages
 import dev.nyx.android.terminal.TerminalScreen
 import dev.nyx.android.words.waitingPanes
@@ -77,6 +79,10 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
     val workspace by link.workspace.collectAsStateWithLifecycle()
     val current = nav.currentBackStackEntryAsState().value?.destination
 
+    // Only the samples have more than the tabs for now.
+    val sample by link.sample.collectAsStateWithLifecycle()
+    val sampling = sample != null
+    val context = LocalContext.current
     val reviews by container.findings.reviews.collectAsStateWithLifecycle()
     // The destinations whose page has the screen for itself just now.
     val filled = remember { mutableStateMapOf<Destination, Boolean>() }
@@ -91,7 +97,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
         selected = Destination.entries.find { current.isAt(it) && filled[it] != true },
         waiting = workspace?.waitingPanes().orEmpty().size,
         onSelect = nav::select,
-        findings = findingsLeft(reviews.valueOrNull().orEmpty()),
+        findings = if (sampling) findingsLeft(reviews.valueOrNull().orEmpty()) else 0,
     ) { bottom ->
         NavHost(
             nav,
@@ -112,9 +118,13 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                         retry = link::retry,
                         openSettings = { nav.select(Destination.Settings) },
                         openAgent = { window, tab, pane -> nav.navigate(AgentRoute(window, tab, pane)) },
+                        pairAgain = link::pairAgain,
+                        openTailscale = context::openTailscale,
                     ),
                     lastSeen = (state as? LinkState.Reconnecting)?.lastSeen,
                     mismatch = state as? LinkState.VersionMismatch,
+                    tailscaleOff = (state as? LinkState.Reconnecting)?.tailscaleOff == true,
+                    notKnown = state is LinkState.NotKnown,
                     slots = DetailSlots(
                         single = { TerminalPlace(bottom) },
                         menu = { ToConversation(it, nav) },
@@ -122,12 +132,14 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                 )
             }
             composable<ChangesRoute> {
+                if (!sampling) return@composable NotYet(Glyphs.Changes, R.string.main_changes_not_yet, bottom)
                 val changes = viewModel { ChangesModel(container.git) }
                 val found = viewModel { FindingsModel(container.findings) }
                 val now = currentTime(reviews)
                 ChangesScreen(changes, found, container.wraps, now, online, bottom, actions(Destination.Changes))
             }
             composable<FindingsRoute> {
+                if (!sampling) return@composable NotYet(Glyphs.Findings, R.string.main_findings_not_yet, bottom)
                 val found = viewModel { FindingsModel(container.findings) }
                 FindingsScreen(found, currentTime(reviews), online, bottom, actions(Destination.Findings))
             }
@@ -140,6 +152,15 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
             composable<AgentRoute> { entry ->
                 val route = entry.toRoute<AgentRoute>()
                 TellOpenPane(container.notices, route.pane)
+                if (!sampling) {
+                    return@composable PlainAgentScreen(
+                        workspace.pane(route.pane),
+                        online,
+                        bottom,
+                        onBack = { nav.popBackStack() },
+                        onAnswer = { link.answer(route.pane, it) },
+                    )
+                }
                 AgentScreen(
                     agents = container.agents,
                     voice = container.replyVoice,
@@ -233,8 +254,9 @@ private inline fun <reified T : Any> NavHostController.otherSide(route: T) {
     if (before?.destination?.hasRoute<T>() == true && before.toRoute<T>() == route) popBackStack() else navigate(route)
 }
 
-private fun Workspace?.paneName(route: TerminalRoute): String? = this?.windows.orEmpty()
+private fun Workspace?.paneName(route: TerminalRoute): String? = pane(route.pane)?.name
+
+private fun Workspace?.pane(id: Long): Pane? = this?.windows.orEmpty()
     .flatMap { it.tabs }
     .flatMap { it.panes }
-    .find { it.id == route.pane }
-    ?.name
+    .find { it.id == id }

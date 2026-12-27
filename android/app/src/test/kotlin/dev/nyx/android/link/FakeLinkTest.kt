@@ -30,7 +30,7 @@ class FakeLinkTest {
         val link = link()
         assertEquals(LinkState.Unpaired, link.state.value)
         link.pair("K7M4PQ")
-        assertEquals(LinkState.Searching, link.state.value)
+        assertEquals(LinkState.Searching(FakeLink.ADDRESS), link.state.value)
         advanceUntilIdle()
         assertEquals(LinkState.JustPaired("MacBook Pro"), link.state.value)
         link.acknowledgePaired()
@@ -107,6 +107,7 @@ class FakeLinkTest {
     fun `every scene can be shown, and a dropped link comes back`() = runTest {
         val link = link()
         FakeLink.Scene.entries.forEach(link::show)
+        link.show(FakeLink.Scene.Reconnecting)
         assertEquals(LinkState.Reconnecting("MacBook Pro", lastSeen = 1_800_000_000), link.state.value)
         assertNotNull("the last workspace stays", link.workspace.value)
         link.retry()

@@ -61,6 +61,6 @@ class CoreJsonTest {
     @Test
     fun `the key is not printed`() {
         val paired = Paired("ab", "secret", "Studio", "studio:47600")
-        assertFalse(listOf(paired, paired.credentials, Pairing.of(paired, emptyList())).toString().contains("secret"))
+        assertFalse(listOf(paired, paired.credentials, Pairing.of(paired, emptyList(), now = 5)).toString().contains("secret"))
     }
 }

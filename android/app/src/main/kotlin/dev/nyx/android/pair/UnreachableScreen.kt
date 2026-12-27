@@ -3,9 +3,7 @@ package dev.nyx.android.pair
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -22,30 +20,25 @@ import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxCard
 import dev.nyx.android.design.NyxType
-import dev.nyx.android.design.QuietButton
 
-/** The code was fine, the Mac did not answer: most often Tailscale is off or the Mac sleeps. */
+/** Nobody answered: most often Tailscale is off or the Mac sleeps. With [tailscaleOff] it is known to be the first. */
 @Composable
 fun NotAnsweringScreen(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onOpenTailscale: () -> Unit,
-    onEnterAddress: () -> Unit,
+    tailscaleOff: Boolean = false,
 ) = MessagePage(
     onBack = onBack,
-    headline = stringResource(R.string.pair_unreachable),
-    message = stringResource(R.string.pair_unreachable_text),
+    headline = stringResource(if (tailscaleOff) R.string.pair_tailscale_off else R.string.pair_unreachable),
+    message = stringResource(if (tailscaleOff) R.string.pair_tailscale_off_text else R.string.pair_unreachable_text),
     picture = { DevicesPicture(Meeting.Apart) },
     actions = {
-        NyxButton(stringResource(R.string.try_again), onRetry, Modifier.fillMaxWidth())
-        Spacer(Modifier.height(8.dp))
-        NyxButton(
-            stringResource(R.string.pair_open_tailscale),
-            onOpenTailscale,
-            Modifier.fillMaxWidth(),
-            ButtonLook.Outlined,
-        )
-        QuietButton(stringResource(R.string.pair_enter_address), onEnterAddress, Modifier.fillMaxWidth())
+        val again = stringResource(R.string.try_again) to onRetry
+        val open = stringResource(R.string.pair_open_tailscale) to onOpenTailscale
+        val (first, second) = if (tailscaleOff) open to again else again to open
+        NyxButton(first.first, first.second, Modifier.fillMaxWidth())
+        NyxButton(second.first, second.second, Modifier.fillMaxWidth(), ButtonLook.Outlined)
     },
 ) {
     NyxCard(Modifier.fillMaxWidth(), spacing = 14.dp) {

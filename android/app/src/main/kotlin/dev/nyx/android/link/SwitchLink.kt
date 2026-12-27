@@ -24,14 +24,21 @@ class SwitchLink(private val real: NyxLink, scope: CoroutineScope) : NyxLink {
     override val workspace: StateFlow<Workspace?> =
         sample.flatMapLatest { (it ?: real).workspace }.stateIn(scope, SharingStarted.Eagerly, real.workspace.value)
 
+    override val mac: StateFlow<MacInfo?> =
+        sample.flatMapLatest { (it ?: real).mac }.stateIn(scope, SharingStarted.Eagerly, real.mac.value)
+
     /** Null unless a sample is shown. */
     val sampleWorkspace: Flow<Workspace?> = sample.flatMapLatest { it?.workspace ?: flowOf(null) }
 
     override val problems: Flow<String> = sample.flatMapLatest { (it ?: real).problems }
 
+    override val lastAddress: String? get() = current.lastAddress
+
+    override suspend fun readLink(payload: String) = current.readLink(payload)
     override fun pair(code: String) = current.pair(code)
     override fun pairScanned(payload: String) = current.pairScanned(payload)
     override fun pairAt(address: String, code: String) = current.pairAt(address, code)
+    override fun pairAgain() = current.pairAgain()
     override fun cancel() = current.cancel()
     override fun retry() = current.retry()
     override fun acknowledgePaired() = current.acknowledgePaired()

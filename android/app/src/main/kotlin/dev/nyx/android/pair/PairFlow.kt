@@ -19,25 +19,26 @@ import dev.nyx.android.link.NyxLink
 import dev.nyx.android.pair.scan.ScanRoute
 
 /** What the user chose to look at; the rest of the flow follows from the state of the link. */
-private enum class Step { NoMac, TypeCode, Scan, Address }
+private enum class Step { NoMac, TypeCode, Scan }
 
 private data class Shown(val state: LinkState, val step: Step) {
     /** The step only matters where the user can choose one. */
-    val screen: Any get() = if (state is LinkState.Unpaired || state is LinkState.Unreachable) this else state
+    val screen: Any get() = if (state.asksForCode || state is LinkState.Unreachable) this else state
 }
 
 /**
  * Everything before the workspace. [state] is any state but connected. After a Mac was unpaired the flow starts
- * with saying so ([unpaired]) instead of with the welcome.
+ * with saying so ([unpaired]) instead of with the welcome. A link that was scanned or pasted goes to [onLink],
+ * which asks before anything is done with it.
  */
 @Composable
-fun PairFlow(link: NyxLink, state: LinkState, unpaired: Boolean = false) {
-    var step by rememberSaveable { mutableStateOf(if (unpaired) Step.NoMac else Step.TypeCode) }
+fun PairFlow(link: NyxLink, state: LinkState, unpaired: Boolean = false, onLink: (String) -> Unit = {}) {
+    var step by rememberSaveable { mutableStateOf(if (unpaired && state !is LinkState.PairAgain) Step.NoMac else Step.TypeCode) }
     var entry by rememberSaveable(stateSaver = CodeEntry.Saver) { mutableStateOf(CodeEntry()) }
     // The code that is on its way to the Mac; empty when it was scanned.
     var sent by rememberSaveable { mutableStateOf("") }
     // Kept when the attempt fails, so that a typo can be corrected.
-    var address by rememberSaveable { mutableStateOf("") }
+    var address by rememberSaveable { mutableStateOf(link.lastAddress.orEmpty()) }
     val context = LocalContext.current
 
     // An attempt has begun: whatever comes next starts from the first step, with empty boxes.
@@ -50,19 +51,32 @@ fun PairFlow(link: NyxLink, state: LinkState, unpaired: Boolean = false) {
 
     fun pair() {
         sent = entry.text
-        link.pair(entry.text)
+        link.pairAt(address.trim(), entry.text)
     }
 
     fun scan() {
         step = Step.Scan
-        if (state !is LinkState.Unpaired) link.cancel()
+        if (!state.asksForCode) link.cancel()
     }
 
     fun typeCode() {
         step = Step.TypeCode
         entry = CodeEntry()
-        if (state !is LinkState.Unpaired) link.cancel()
+        if (!state.asksForCode) link.cancel()
     }
+
+    @Composable
+    fun CodePage(refusal: Refusal? = null) = EnterCodeScreen(
+        address = address,
+        // A whole link in the field is a link all the same.
+        onAddress = { typed -> pairLinkIn(typed).let { if (it.isEmpty()) address = typed else onLink(it) } },
+        entry = entry,
+        onEntry = { entry = it },
+        onPair = ::pair,
+        onScan = ::scan,
+        onPaste = { onLink(context.copiedPairLink()) },
+        refusal = refusal,
+    )
 
     AnimatedContent(
         targetState = Shown(state, step),
@@ -71,27 +85,32 @@ fun PairFlow(link: NyxLink, state: LinkState, unpaired: Boolean = false) {
         label = "pairing",
     ) { shown ->
         when (val now = shown.state) {
-            LinkState.Unpaired -> when (shown.step) {
+            LinkState.Unpaired, is LinkState.PairAgain -> when (shown.step) {
                 Step.NoMac -> NoMacScreen(onPair = { step = Step.TypeCode })
                 Step.Scan -> {
                     BackHandler { step = Step.TypeCode }
                     ScanRoute(
                         onCode = {
                             sent = ""
-                            link.pairScanned(it)
+                            step = Step.TypeCode
+                            onLink(it)
                         },
                         onTypeInstead = { step = Step.TypeCode },
                     )
                 }
                 else -> {
-                    if (unpaired) BackHandler { step = Step.NoMac }
-                    EnterCodeScreen(entry, onEntry = { entry = it }, onPair = ::pair, onScan = ::scan)
+                    if (now is LinkState.PairAgain) {
+                        BackHandler(onBack = link::cancel)
+                    } else if (unpaired) {
+                        BackHandler { step = Step.NoMac }
+                    }
+                    CodePage()
                 }
             }
 
-            LinkState.Searching -> {
+            is LinkState.Searching -> {
                 BackHandler(onBack = link::cancel)
-                SearchingScreen(onCancel = link::cancel)
+                SearchingScreen(now.address, onCancel = link::cancel)
             }
 
             LinkState.Checking -> {
@@ -107,35 +126,15 @@ fun PairFlow(link: NyxLink, state: LinkState, unpaired: Boolean = false) {
             is LinkState.Unreachable -> when {
                 now.reason == Reason.WrongCode || now.reason == Reason.CodeExpired -> {
                     BackHandler(onBack = ::typeCode)
-                    EnterCodeScreen(
-                        entry = entry,
-                        onEntry = { entry = it },
-                        onPair = ::pair,
-                        onScan = ::scan,
-                        refusal = Refusal(now.triesLeft),
-                    )
+                    CodePage(Refusal(now.triesLeft))
                 }
                 now.reason == Reason.NoNetwork -> {
                     BackHandler(onBack = ::typeCode)
                     NoNetworkScreen(onRetry = link::retry, onOpenSettings = context::openNetworkSettings)
                 }
-                shown.step == Step.Address -> {
-                    val back = {
-                        step = Step.TypeCode
-                        entry = CodeEntry()
-                    }
-                    BackHandler(onBack = back)
-                    AddressScreen(
-                        address = address,
-                        onAddress = { address = it },
-                        entry = entry,
-                        onEntry = { entry = it },
-                        onPair = {
-                            sent = entry.text
-                            link.pairAt(address.trim(), entry.text)
-                        },
-                        onBack = back,
-                    )
+                now.reason == Reason.OtherVersion -> {
+                    BackHandler(onBack = ::typeCode)
+                    OtherVersionScreen(onRetry = link::retry, onBack = ::typeCode)
                 }
                 else -> {
                     BackHandler(onBack = ::typeCode)
@@ -143,12 +142,16 @@ fun PairFlow(link: NyxLink, state: LinkState, unpaired: Boolean = false) {
                         onBack = ::typeCode,
                         onRetry = link::retry,
                         onOpenTailscale = context::openTailscale,
-                        onEnterAddress = { step = Step.Address },
+                        tailscaleOff = now.reason == Reason.TailscaleOff,
                     )
                 }
             }
 
-            is LinkState.Connected, is LinkState.Reconnecting, is LinkState.VersionMismatch -> Unit
+            is LinkState.Connected, is LinkState.Reconnecting, is LinkState.VersionMismatch, is LinkState.NotKnown,
+            -> Unit
         }
     }
 }
+
+/** The page to type the code on is up, unless the user chose another way. */
+private val LinkState.asksForCode get() = this is LinkState.Unpaired || this is LinkState.PairAgain

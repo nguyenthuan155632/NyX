@@ -20,6 +20,9 @@ class HomeActions(
     val openAgent: (window: Long, tab: Long, pane: Long) -> Unit,
     /** Splits a pane. The button stays away while the link has no way to do it. */
     val split: ((pane: Long) -> Unit)? = null,
+    /** After the Mac said that it does not know this phone. */
+    val pairAgain: () -> Unit = {},
+    val openTailscale: () -> Unit = {},
 ) {
     /** An agent opens as a conversation, everything else as a terminal. */
     fun open(window: Long, tab: Tab, pane: Long) {
@@ -34,6 +37,7 @@ internal class HomeView(
     val macName: String,
     val online: Boolean,
     val lastSeen: Long?,
+    val tailscaleOff: Boolean,
     val mismatch: LinkState.VersionMismatch?,
     val workspace: Workspace?,
     val now: Long,
@@ -50,7 +54,7 @@ internal class HomeView(
 
     /** The same with the panes shown beside the tabs by [choose]. */
     fun choosingWith(choose: (tab: Long, pane: Long) -> Unit) = HomeView(
-        macName, online, lastSeen, mismatch, workspace, now, bottom, actions,
+        macName, online, lastSeen, tailscaleOff, mismatch, workspace, now, bottom, actions,
         onOpen = { _, tab, pane -> choose(tab.id, pane) },
         onTerminal = { _, tab, pane -> choose(tab, pane) },
     )
