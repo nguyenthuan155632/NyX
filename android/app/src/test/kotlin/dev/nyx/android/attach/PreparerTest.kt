@@ -20,6 +20,7 @@ import dev.nyx.android.settings.PictureSize
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.random.Random
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,8 +49,10 @@ class PreparerTest {
         override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?) =
             MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(NAME)) }
         override fun getType(uri: Uri) = "image/*"
-        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
-            if (uri.lastPathSegment == "secret") throw SecurityException() else ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+            opened()
+            return if (uri.lastPathSegment == "secret") throw SecurityException() else ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        }
         override fun insert(uri: Uri, values: ContentValues?) = null
         override fun delete(uri: Uri, where: String?, values: Array<String>?) = 0
         override fun update(uri: Uri, new: ContentValues?, where: String?, values: Array<String>?) = 0
@@ -185,6 +188,49 @@ class PreparerTest {
     }
 
     @Test
+    fun `an empty file is not taken to the Mac`() {
+        val before = left()
+        file.writeBytes(ByteArray(0))
+        assertEquals("This file is empty: there is nothing to send.", assertThrows(Unfit::class.java) { document() }.message)
+        assertEquals(before, left())
+    }
+
+    @Test
+    fun `a name cannot be made to read as another`() {
+        assertEquals("xgnp.exe", readable("x\u202Egnp.exe"))
+        assertEquals("a b.txt", readable("a b\n\u0007.txt"))
+        assertEquals("\uD83D\uDC68\u200D\uD83D\uDC69.png", readable("\uD83D\uDC68\u200D\uD83D\uDC69.png"))
+    }
+
+    @Test
+    fun `what was taken away while it was read leaves nothing behind`() {
+        val before = left()
+        file.writeBytes(halves(40, 30).file(Bitmap.CompressFormat.JPEG))
+        for (source in listOf(preparer.source("content://gallery/1".toUri()), preparer.document("content://gallery/1".toUri()))) {
+            runBlocking {
+                // The job is over before it can say what it made.
+                val job = launch { source.read() }
+                opened = { job.cancel() }
+                job.join()
+                opened = {}
+                assertTrue(job.isCancelled)
+            }
+        }
+        assertEquals(before, left())
+    }
+
+    @Test
+    fun `what was on its way when the app was ended goes as it starts`() {
+        val old = files.prepared().apply { writeText("old") }
+        old.setLastModified(System.currentTimeMillis() - 5_000)
+        val started = System.currentTimeMillis() - 1_000
+        val new = files.prepared().apply { writeText("new") }
+        files.leftOver(started)
+        assertFalse(old.exists())
+        assertTrue(new.exists())
+    }
+
+    @Test
     fun `files are gone after a day`() {
         val old = files.prepared().apply { writeText("old") }
         val new = files.prepared().apply { writeText("new") }
@@ -202,6 +248,9 @@ class PreparerTest {
 
     private companion object {
         const val NAME = "holiday.jpg"
+
+        /** What happens as the app is asked for its file. */
+        var opened: () -> Unit = {}
         val file: File = File.createTempFile("gallery", null).apply { deleteOnExit() }
     }
 }

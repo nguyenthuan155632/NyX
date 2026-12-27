@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.link.MOST_PICTURES
+import kotlinx.coroutines.flow.combine
 
 /** What a page needs to send pictures and [files] with its text. [takes] is false while the Mac would take neither. */
 class Attaching(val outgoing: Outgoing, val outbox: Outbox, val takes: Boolean, val files: Boolean = false)
@@ -22,8 +23,9 @@ fun rememberDraft(outgoing: Outgoing?): Draft {
     var text by rememberSaveable { mutableStateOf("") }
     var word by rememberSaveable { mutableStateOf<String?>(null) }
     var aside by rememberSaveable { mutableStateOf("") }
+    var files by rememberSaveable { mutableStateOf(false) }
     val draft = remember(outgoing) {
-        outgoing?.restore(text, word, aside)
+        outgoing?.restore(text, word, aside, files)
         outgoing?.draft ?: Draft().also { if (text.isNotEmpty()) it.text = text }
     }
     LaunchedEffect(draft) {
@@ -32,6 +34,11 @@ fun rememberDraft(outgoing: Outgoing?): Draft {
             word = outgoing?.written
             aside = left?.text.orEmpty()
         }
+    }
+    LaunchedEffect(outgoing) {
+        if (outgoing == null) return@LaunchedEffect
+        combine(outgoing.pictures.all, snapshotFlow { outgoing.gone || outgoing.left?.files == true }) { all, gone -> all.isNotEmpty() || gone }
+            .collect { files = it }
     }
     return draft
 }

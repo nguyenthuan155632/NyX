@@ -12,6 +12,7 @@ import dev.nyx.android.link.Upload
 import dev.nyx.android.settings.PictureSize
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
@@ -64,11 +65,22 @@ class Preparer(
     /** The file behind [uri] as it is. */
     fun document(uri: Uri): Source = object : Source {
         override val kind get() = Upload.Kind.Document
-        override suspend fun read() = withContext(work) { copy(context, uri, files, limits().file) }
+        override suspend fun read() = making { copy(context, uri, files, limits().file) }
+    }
+
+    /** Beside the main thread. What was made for something that was taken away meanwhile goes at once. */
+    private suspend fun making(make: suspend () -> Prepared): Prepared {
+        var made: Prepared? = null
+        try {
+            return withContext(work) { make().also { made = it } }
+        } catch (e: CancellationException) {
+            made?.file?.delete()
+            throw e
+        }
     }
 
     suspend fun prepare(uri: Uri): Prepared = turns.withPermit {
-        withContext(work) {
+        making {
             files.clean()
             if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw Unfit(context.getString(R.string.attach_no_picture))
             try {
@@ -94,9 +106,17 @@ class Preparer(
         val aim = if (size == PictureSize.Original) most else minOf(AIM, most)
         val encoded = encode(decoded.bitmap, wasPng = decoded.mime == "image/png", aim, most)
             ?: throw Unfit(context.getString(R.string.attach_too_large))
-        val file = files.prepared().apply { writeBytes(encoded.bytes) }
         val (width, height) = fitted(decoded.bitmap.width, decoded.bitmap.height, THUMB)
-        return Prepared(file, encoded.mime, nameOf(uri), decoded.bitmap.scale(width, height).asImageBitmap())
+        val thumb = decoded.bitmap.scale(width, height).asImageBitmap()
+        val name = nameOf(uri)
+        val file = files.prepared()
+        try {
+            file.writeBytes(encoded.bytes)
+        } catch (e: IOException) {
+            file.delete()
+            throw e
+        }
+        return Prepared(file, encoded.mime, name, thumb)
     }
 
     private fun nameOf(uri: Uri) = plainName(context.facts(uri).name, context.getString(R.string.attach_photo))

@@ -275,6 +275,7 @@ private fun Chat(
                     },
                     stop = { attach?.outgoing?.stop() },
                     takeLeft = { attach?.outgoing?.takeLeft() },
+                    knowsGone = { attach?.outgoing?.knowsGone() },
                 ),
             )
         }

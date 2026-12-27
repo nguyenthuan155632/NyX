@@ -122,7 +122,11 @@ class AppContainer(app: Application) {
     }
 
     init {
-        scope.launch(Dispatchers.IO) { pictureFiles.clean() }
+        val started = System.currentTimeMillis()
+        scope.launch(Dispatchers.IO) {
+            pictureFiles.leftOver(started)
+            pictureFiles.clean()
+        }
     }
 
     /** Shows sample content in place of the Mac, until the app is started again. */

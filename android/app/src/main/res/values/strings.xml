@@ -963,6 +963,9 @@
     <!-- "This file is too large: the Mac takes up to 32 MB." -->
     <string name="attach_file_too_large">This file is too large: the Mac takes up to %1$s.</string>
     <string name="attach_file_gone">The other app no longer lets NyX read this file. Pick it again.</string>
+    <string name="attach_file_empty">This file is empty: there is nothing to send.</string>
+    <!-- After Android ended the app and the text came back without them -->
+    <string name="attach_not_here">The pictures and files that you had added are gone, as Android closed NyX meanwhile. Add them again.</string>
     <string name="attach_no_files">NyX on the Mac takes only pictures from a phone. Update it there to send other files.</string>
     <!-- How large a file is -->
     <string name="size_bytes">%1$d B</string>

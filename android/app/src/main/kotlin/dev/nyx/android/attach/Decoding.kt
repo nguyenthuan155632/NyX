@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.annotation.RequiresApi
 import dev.nyx.android.agent.pictures.sampleFor
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -29,8 +30,20 @@ private const val MOST_READ = 100 * 1024 * 1024
 internal fun ContentResolver.decode(uri: Uri, most: Int): Decoded {
     val length = openAssetFileDescriptor(uri, "r")?.use { it.length } ?: throw IOException("nothing to read")
     if (length > MOST_READ) throw OutOfMemoryError("$length bytes")
-    val bytes = openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("nothing to read")
+    val bytes = openInputStream(uri)?.use(::readAll) ?: throw IOException("nothing to read")
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) decodeWhole(bytes, most) else decodeInSteps(bytes, most)
+}
+
+/** What the other app said of the length need not be so, and it may have said nothing. */
+private fun readAll(input: InputStream): ByteArray {
+    val all = ByteArrayOutputStream()
+    val piece = ByteArray(64 * 1024)
+    while (true) {
+        val read = input.read(piece)
+        if (read < 0) return all.toByteArray()
+        if (all.size() + read > MOST_READ) throw OutOfMemoryError("more than $MOST_READ bytes")
+        all.write(piece, 0, read)
+    }
 }
 
 /** The decoder turns the picture by itself. It knows HEIC, and AVIF from Android 12 on. */

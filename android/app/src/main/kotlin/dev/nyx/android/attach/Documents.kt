@@ -18,12 +18,19 @@ internal class Facts(val name: String?, val size: Long?)
 internal fun Context.facts(uri: Uri): Facts = try {
     contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
         fun <T> of(column: String, read: (Int) -> T): T? = it.getColumnIndex(column).takeIf { at -> at >= 0 && !it.isNull(at) }?.let(read)
-        if (it.moveToFirst()) Facts(of(OpenableColumns.DISPLAY_NAME, it::getString), of(OpenableColumns.SIZE, it::getLong)) else null
+        if (it.moveToFirst()) Facts(of(OpenableColumns.DISPLAY_NAME, it::getString)?.let(::readable), of(OpenableColumns.SIZE, it::getLong)) else null
     }
 } catch (_: RuntimeException) {
     // Whatever the app that has the file throws.
     null
 } ?: Facts(null, null)
+
+/** A [name] without what turns the order of its letters: with that a program can end in "exe.png". */
+internal fun readable(name: String): String =
+    name.filterNot { it.isISOControl() || (it.category == CharCategory.FORMAT && it !in JOINERS) }
+
+/** Of these emoji are made, and words in some scripts. */
+private const val JOINERS = "\u200C\u200D"
 
 /**
  * A copy of the file behind [uri], made piece by piece, so that a large one needs no room in memory. It is needed because
@@ -57,6 +64,8 @@ internal suspend fun copy(context: Context, uri: Uri, files: PictureFiles, most:
                     if (size > most) throw tooLarge()
                     output.write(piece, 0, read)
                 }
+                // The Mac takes none of these.
+                if (size == 0L) throw unfit(R.string.attach_file_empty)
             }
         }
         whole = true

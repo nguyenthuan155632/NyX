@@ -17,6 +17,7 @@ class NoteActions(
     val sendAfterAnswer: () -> Unit,
     val stop: () -> Unit,
     val takeLeft: () -> Unit = {},
+    val knowsGone: () -> Unit = {},
 )
 
 /** What the page says over the field about the pictures and files. At most one thing, the one that matters most. */
@@ -33,14 +34,18 @@ internal sealed interface Note {
     data class MayBeThere(val message: String) : Note
     data class Failed(val message: String, val again: Boolean) : Note
 
+    /** They went with the app when the system ended it. */
+    data object Gone : Note
+
     /** NyX was started again before it was sent. */
     data class Restarted(val left: Left) : Note
 }
 
-internal fun noteOf(stage: Outgoing.Stage, problem: Problem?, pictures: List<Attached>, tooMany: Boolean = false, left: Left? = null): Note? {
+internal fun noteOf(stage: Outgoing.Stage, problem: Problem?, pictures: List<Attached>, tooMany: Boolean = false, left: Left? = null, gone: Boolean = false): Note? {
     val failed = pictures.firstNotNullOfOrNull { picture -> (picture.state as? Attached.State.Failed)?.let { Note.Failed(it.message, picture.again) } }
     return when {
         left != null -> Note.Restarted(left)
+        gone -> Note.Gone
         stage == Outgoing.Stage.AfterAnswer -> Note.AfterAnswer
         stage == Outgoing.Stage.Handing -> Note.Handing
         problem?.why == Why.Asks -> Note.Asks
@@ -63,6 +68,7 @@ internal fun AttachNote(note: Note, actions: NoteActions, modifier: Modifier = M
     Note.Handing -> Line(R.string.attach_handing, Glyphs.Clock, Tone.Accent, modifier)
     Note.Waiting -> Line(R.string.attach_offline, Glyphs.Offline, Tone.Problem, modifier)
     Note.TooMany -> Line(R.string.attach_too_many, Glyphs.Picture, Tone.Accent, modifier)
+    Note.Gone -> Line(R.string.attach_not_here, Glyphs.Risk, Tone.Problem, modifier, R.string.close, actions.knowsGone)
     is Note.MayBeThere -> Banner(
         stringResource(R.string.attach_may_be_there, note.message),
         Glyphs.Risk,

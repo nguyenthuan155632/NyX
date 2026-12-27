@@ -30,6 +30,9 @@ class PictureFiles(private val cache: File) {
         }
     }
 
+    /** Deletes what was on its way when the app was ended: nobody knows of it any more. [started] is when this one began. */
+    fun leftOver(started: Long) = ready.listFiles().orEmpty().filter { it.lastModified() < started }.forEach { it.delete() }
+
     private fun inside(folder: File, end: String): File {
         folder.mkdirs()
         return File(folder, "${UUID.randomUUID()}.$end")

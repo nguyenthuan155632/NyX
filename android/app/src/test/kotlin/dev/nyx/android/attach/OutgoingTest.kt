@@ -286,6 +286,24 @@ class OutgoingTest {
     }
 
     @Test
+    fun `files that went with the app are missed aloud, until the person knows`() = with { out ->
+        out.restore("look at this", null, aside = "", files = true)
+        assertEquals("look at this", out.draft.text)
+        assertEquals(Note.Gone, noteOf(out.stage, out.problem, emptyList(), gone = out.gone))
+        out.add(listOf(picture("a")))
+        assertFalse(out.gone)
+        // The page comes back, and the app was there all the time.
+        out.restore("look at this", null, aside = "", files = true)
+        assertFalse(out.gone)
+        val later = Outgoing(8, backgroundScope, Attachments(backgroundScope, { mac }, online), { mac }, asked)
+        later.restore("", null, aside = "", files = true)
+        later.knowsGone()
+        assertFalse(later.gone)
+        later.restore("", null, aside = "from before", files = true)
+        assertEquals(Left("from before", files = true), later.left)
+    }
+
+    @Test
     fun `after a lost connection to the same run it goes on by itself`() = with { out ->
         out.add(listOf(picture("a")))
         out.send(asks = false)

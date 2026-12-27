@@ -88,6 +88,13 @@ class Outgoing(
     var left by mutableStateOf<Left?>(null)
         private set
 
+    /** Pictures or files were here when the system ended the app, and are no more. */
+    var gone by mutableStateOf(false)
+        private set
+
+    /** Something was added since the app was started. */
+    private var used = false
+
     /** What the Mac calls the run of NyX that all of this was written for. */
     var written: String? = null
         private set
@@ -97,6 +104,8 @@ class Outgoing(
 
     fun add(sources: List<Source>) {
         if (stage != Stage.Handing) problem = null
+        used = true
+        gone = false
         tooMany = !pictures.add(sources)
     }
 
@@ -107,7 +116,13 @@ class Outgoing(
 
     /** The person sent a text without files, whatever was said of the one before. */
     fun settled() {
+        gone = false
         if (stage == Stage.Writing) problem = null
+    }
+
+    /** The person read that they are gone. */
+    fun knowsGone() {
+        gone = false
     }
 
     fun remove(id: Long) {
@@ -168,22 +183,23 @@ class Outgoing(
         written = word
         if (before == null || before == word) return
         val text = draft.text.trim()
-        val files = pictures.all.value.isNotEmpty()
+        val files = pictures.all.value.isNotEmpty() || gone
         val earlier = left
         forget()
         val texts = listOfNotNull(earlier?.text?.ifEmpty { null }, text.ifEmpty { null })
         if (texts.isNotEmpty() || files || earlier != null) left = Left(texts.joinToString("\n"), files || earlier?.files == true)
     }
 
-    /** What the system kept of it while the app was gone. */
-    fun restore(text: String, word: String?, aside: String) {
+    /** What the system kept of it while the app was gone. It keeps no [files], only that there were some. */
+    fun restore(text: String, word: String?, aside: String, files: Boolean = false) {
         val now = written
+        if (files && aside.isEmpty() && !used && !draft.touched) gone = true
         if (!draft.touched && text.isNotEmpty()) {
             draft.text = text
             written = word ?: now
             if (now != null) runs(now)
         }
-        if (left == null && aside.isNotEmpty()) left = Left(aside, files = false)
+        if (left == null && aside.isNotEmpty()) left = Left(aside, files)
     }
 
     /** Puts the text that was left back into the field. */
@@ -198,6 +214,7 @@ class Outgoing(
         stage = Stage.Writing
         problem = null
         left = null
+        gone = false
         tooMany = false
         draft.text = ""
         pictures.clear()
