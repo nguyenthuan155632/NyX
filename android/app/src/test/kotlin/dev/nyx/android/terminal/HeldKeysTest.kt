@@ -1,11 +1,18 @@
 package dev.nyx.android.terminal
 
 import dev.nyx.android.link.TermKey
+import dev.nyx.android.words.phoneWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class HeldKeysTest {
+    private val words = phoneWords()
     private val none = HeldKeys()
     private fun letter(text: String, ctrl: Boolean = false, alt: Boolean = false) =
         Stroke.Press(TermKey.character(text), ctrl, alt)
@@ -82,10 +89,13 @@ class HeldKeysTest {
 
     @Test
     fun `the strip says what is held`() {
-        assertNull(none.note(serverRuns = true))
-        assertEquals("Ctrl is held for the next key. Tap C to stop the server.", none.tapCtrl(0).note(true))
-        assertEquals("Alt is held for the next key.", none.tapAlt(0).note(true))
-        assertEquals("Ctrl is locked. Tap it again to let go.", none.tapCtrl(0).tapCtrl(1).note(true))
-        assertEquals("Ctrl and Alt are held for the next key.", none.tapCtrl(0).tapAlt(1_000).note(false))
+        assertNull(none.note(serverRuns = true, words))
+        assertEquals("Ctrl is held for the next key. Tap C to stop the server.", none.tapCtrl(0).note(true, words))
+        assertEquals("Alt is held for the next key.", none.tapAlt(0).note(true, words))
+        assertEquals("Ctrl is locked. Tap it again to let go.", none.tapCtrl(0).tapCtrl(1).note(true, words))
+        assertEquals("Alt is locked. Tap it again to let go.", none.tapAlt(0).tapAlt(1).note(false, words))
+        val both = none.tapCtrl(0).tapCtrl(1).tapAlt(1_000).tapAlt(1_001)
+        assertEquals("Ctrl and Alt are locked. Tap them again to let go.", both.note(false, words))
+        assertEquals("Ctrl and Alt are held for the next key.", none.tapCtrl(0).tapAlt(1_000).note(false, words))
     }
 }

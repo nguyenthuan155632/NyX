@@ -6,7 +6,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.nyx.android.R
 import dev.nyx.android.design.NyxSheet
 import java.util.Locale
 
@@ -20,8 +22,8 @@ fun VoiceSheet(
     onResult: (String) -> Unit,
     onDismiss: () -> Unit,
     typedAs: ((String) -> String)? = ::spokenToTyped,
-    accept: String = "Type it",
-    note: String? = "It is typed, not run. Press ↵ yourself.",
+    accept: String = stringResource(R.string.voice_type),
+    note: String? = stringResource(R.string.voice_note),
     language: Locale = Locale.getDefault(),
     speech: SpeechInput = rememberSpeech(language),
 ) {

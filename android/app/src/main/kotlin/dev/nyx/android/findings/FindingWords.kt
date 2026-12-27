@@ -78,7 +78,8 @@ val Finding.fileName: String get() = path.substringAfterLast('/')
 
 /** "src/auth/, lines 29 to 32". */
 fun Finding.placeInWords(words: Words): String {
-    val lines = if (start == end) words.text(R.string.finding_line, start) else words.text(R.string.finding_lines, start, end)
+    val lines =
+        if (start == end) words.text(R.string.finding_line, start) else words.text(R.string.finding_lines, start, end)
     val folder = path.substringBeforeLast('/', "")
     return if (folder.isEmpty()) lines else words.text(R.string.finding_place, folder, lines)
 }

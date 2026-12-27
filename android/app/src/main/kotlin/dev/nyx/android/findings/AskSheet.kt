@@ -42,7 +42,8 @@ fun AskSheet(
     var reading by rememberSaveable { mutableStateOf(false) }
     val agent = asked.agents.getOrNull(chosen)
 
-    NyxSheet(onDismiss, if (asked.finding == null) stringResource(R.string.ask_who_reviews) else stringResource(R.string.ask_who_repairs)) { close ->
+    val title = stringResource(if (asked.finding == null) R.string.ask_who_reviews else R.string.ask_who_repairs)
+    NyxSheet(onDismiss, title) { close ->
         fun send() {
             if (agent != null && online) close { onSend(agent, note) }
         }
@@ -54,13 +55,20 @@ fun AskSheet(
             note,
             { note = it },
             stringResource(R.string.ask_note_hint),
-            ReplyLabels(stringResource(R.string.ask_note), stringResource(R.string.speak), stringResource(R.string.main_answer_send)),
+            ReplyLabels(
+                stringResource(R.string.ask_note),
+                stringResource(R.string.speak),
+                stringResource(R.string.main_answer_send),
+            ),
             ::send,
             onSpeak = rememberSpeech { note = joined(note, it) },
             canSend = agent != null && online && note.isNotBlank(),
         )
         asked.text?.let { text ->
-            QuietButton(if (reading) stringResource(R.string.ask_hide_request) else stringResource(R.string.ask_see_request), { reading = !reading })
+            QuietButton(
+                stringResource(if (reading) R.string.ask_hide_request else R.string.ask_see_request),
+                { reading = !reading },
+            )
             if (reading) Request(text, note)
         }
         NyxButton(

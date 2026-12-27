@@ -1,5 +1,6 @@
 package dev.nyx.android.agent.voice
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -39,7 +40,7 @@ data class VoiceState(
     val transcript: String,
     val level: Float,
     val language: String,
-    val problem: String? = null,
+    @param:StringRes val problem: Int? = null,
 )
 
 /** Shows what is heard while the person speaks a reply. Nothing is sent before [onSend]. */
@@ -84,7 +85,7 @@ fun VoicePanel(
         }
         val silent = state.transcript.isBlank()
         Text(
-            if (silent) state.problem ?: stringResource(R.string.agent_say_reply) else state.transcript,
+            if (silent) stringResource(state.problem ?: R.string.agent_say_reply) else state.transcript,
             Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
             style = AgentType.spoken,
             color = if (silent) colors.muted else colors.ink,

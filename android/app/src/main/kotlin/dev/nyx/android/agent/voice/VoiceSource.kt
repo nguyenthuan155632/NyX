@@ -1,5 +1,6 @@
 package dev.nyx.android.agent.voice
 
+import androidx.annotation.StringRes
 import kotlinx.coroutines.flow.StateFlow
 
 /** Hears a reply. Everything about recognition stays behind this. */
@@ -13,7 +14,8 @@ interface VoiceSource {
     val listening: StateFlow<Boolean>
 
     /** Why it does not listen although nobody stopped it, such as that nothing was heard. */
-    val problem: StateFlow<String?>
+    @get:StringRes
+    val problem: StateFlow<Int?>
 
     /** Everything heard since [start], growing and corrected as it goes. */
     val transcript: StateFlow<String>

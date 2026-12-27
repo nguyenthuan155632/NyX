@@ -23,12 +23,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.agent.AgentSide
 import dev.nyx.android.agent.AgentTopBar
 import dev.nyx.android.agent.SideSwitch
@@ -39,6 +40,7 @@ import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.SplitSize
+import dev.nyx.android.design.described
 import dev.nyx.android.home.LayoutMiniature
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.TermStatus
@@ -61,10 +63,10 @@ fun TerminalBar(place: TerminalPlace, status: TermStatus, actions: FrameActions)
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlyphButton(Glyphs.Back, "Back", actions.back)
+        GlyphButton(Glyphs.Back, stringResource(R.string.back), actions.back)
         Column(Modifier.weight(1f)) {
             Text(
-                place.title,
+                place.title(rememberWords()),
                 Modifier.semantics { heading() },
                 style = NyxType.cardTitle,
                 maxLines = 1,
@@ -86,7 +88,7 @@ fun TerminalBar(place: TerminalPlace, status: TermStatus, actions: FrameActions)
                 }
             }
         }
-        GlyphButton(Glyphs.More, "More", actions.more)
+        GlyphButton(Glyphs.More, stringResource(R.string.terminal_more), actions.more)
     }
 }
 
@@ -103,10 +105,10 @@ fun TerminalSide(place: TerminalPlace, actions: FrameActions) {
                 Modifier.heightIn(min = 48.dp).padding(end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlyphButton(Glyphs.Back, "Back", actions.back)
+                GlyphButton(Glyphs.Back, stringResource(R.string.back), actions.back)
                 Column(Modifier.weight(1f)) {
                     Text(
-                        place.title,
+                        place.title(rememberWords()),
                         Modifier.semantics { heading() },
                         style = TerminalType.sideTitle,
                         maxLines = 1,
@@ -132,7 +134,7 @@ fun TerminalSide(place: TerminalPlace, actions: FrameActions) {
                         .padding(start = 16.dp, bottom = 14.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(role = Role.Button, onClick = actions.more)
-                        .semantics { contentDescription = "All panes" },
+                        .described(stringResource(R.string.terminal_all_panes)),
                 ) { LayoutMiniature(layout, place.panes, size = SplitSize.Large, selected = place.pane) }
             } ?: Spacer(Modifier.height(14.dp))
         }

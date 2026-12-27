@@ -24,8 +24,8 @@ class PhoneVoiceSource(
     private val _listening = MutableStateFlow(false)
     override val listening: StateFlow<Boolean> = _listening.asStateFlow()
 
-    private val _problem = MutableStateFlow<String?>(null)
-    override val problem: StateFlow<String?> = _problem.asStateFlow()
+    private val _problem = MutableStateFlow<Int?>(null)
+    override val problem: StateFlow<Int?> = _problem.asStateFlow()
 
     private val _transcript = MutableStateFlow("")
     override val transcript: StateFlow<String> = _transcript.asStateFlow()

@@ -21,7 +21,9 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.nyx.android.R
 import dev.nyx.android.link.CloseAnswer
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.TermStatus
@@ -160,6 +162,7 @@ private fun PaneTerminal(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
+    val copied = stringResource(R.string.agent_terminal)
     val scope = rememberCoroutineScope()
     val settings by store.settings.collectAsStateWithLifecycle()
     val status by session.status.collectAsStateWithLifecycle()
@@ -233,7 +236,7 @@ private fun PaneTerminal(
                 swipe = { step -> if (around != Around.Card) currentPlace.neighbour(step)?.let(onPane) },
             ),
             selection = SelectionActions(
-                copy = { withSelection { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Terminal", it))) } },
+                copy = { withSelection { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(copied, it))) } },
                 sendToAgent = place.agent?.takeIf { status == TermStatus.Live }?.let { agent ->
                     { withSelection { onSendToAgent(agent.id, it) } }
                 },
@@ -252,7 +255,7 @@ private fun PaneTerminal(
             onDismiss = { sheet = null },
         )
         is Sheet.Close -> ClosePaneSheet(
-            name = place.current?.name ?: "this pane",
+            name = place.current?.name ?: stringResource(R.string.terminal_this_pane),
             command = open.command,
             onClose = { closePane(force = true) },
             onDismiss = { sheet = null },

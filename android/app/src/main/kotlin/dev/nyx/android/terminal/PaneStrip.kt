@@ -27,16 +27,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.SplitSize
+import dev.nyx.android.design.described
 import dev.nyx.android.home.LayoutMiniature
 import dev.nyx.android.home.StateIcon
 import dev.nyx.android.link.Pane
@@ -57,7 +58,7 @@ fun PaneStrip(place: TerminalPlace, onPane: (Long) -> Unit, onAll: () -> Unit) {
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(5.dp))
                     .clickable(role = Role.Button, onClick = onAll)
-                    .semantics { contentDescription = "All panes" },
+                    .described(stringResource(R.string.terminal_all_panes)),
                 contentAlignment = Alignment.Center,
             ) {
                 LayoutMiniature(layout, place.panes, size = SplitSize.Strip, selected = place.pane)

@@ -18,15 +18,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.described
 import dev.nyx.android.settings.points
 import dev.nyx.android.words.rememberWords
 
@@ -75,7 +75,7 @@ fun ToBottomButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
             .background(colors.card)
             .border(1.dp, colors.line, CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "Jump to the bottom" },
+            .described(stringResource(R.string.terminal_to_bottom)),
         contentAlignment = Alignment.Center,
     ) { GlyphIcon(Glyphs.ToBottom, 22.dp, colors.ink) }
 }

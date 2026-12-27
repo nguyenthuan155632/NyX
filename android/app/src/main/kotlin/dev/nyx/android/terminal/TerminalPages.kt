@@ -18,12 +18,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.nyx.android.R
 import dev.nyx.android.design.Banner
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.Divider
@@ -34,6 +35,7 @@ import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.Tone
 import dev.nyx.android.design.UnderBar
+import dev.nyx.android.design.described
 import java.util.Date
 
 /** Bars where the first lines will be. */
@@ -43,7 +45,7 @@ fun OpeningPage(palette: TermPalette) {
         Modifier
             .fillMaxSize()
             .background(palette.background)
-            .semantics { contentDescription = "Opening the terminal" }
+            .described(stringResource(R.string.terminal_opening))
             .padding(horizontal = 14.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -87,8 +89,8 @@ fun NoTerminalPage(
                 color = palette.quiet,
                 textAlign = TextAlign.Center,
             )
-            if (onOtherPane != null) NyxButton("Go to another pane", onOtherPane, look = ButtonLook.Tinted)
-            if (onNewTab != null) TerminalButton("New tab", palette, onNewTab)
+            if (onOtherPane != null) NyxButton(stringResource(R.string.terminal_other_pane), onOtherPane, look = ButtonLook.Tinted)
+            if (onNewTab != null) TerminalButton(stringResource(R.string.home_new_tab), palette, onNewTab)
         }
     }
 }
@@ -102,10 +104,10 @@ fun FailedPanel(onClosePane: () -> Unit, onNewTab: () -> Unit) {
             Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("The shell didn’t start", Modifier.semantics { heading() }, style = NyxType.question)
+            Text(stringResource(R.string.terminal_no_shell), Modifier.semantics { heading() }, style = NyxType.question)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                NyxButton("Close pane", onClosePane, Modifier.weight(1f), ButtonLook.Outlined)
-                NyxButton("New tab", onNewTab, Modifier.weight(1f))
+                NyxButton(stringResource(R.string.terminal_close_pane), onClosePane, Modifier.weight(1f), ButtonLook.Outlined)
+                NyxButton(stringResource(R.string.home_new_tab), onNewTab, Modifier.weight(1f))
             }
         }
     }
@@ -115,9 +117,11 @@ fun FailedPanel(onClosePane: () -> Unit, onNewTab: () -> Unit) {
 fun OfflineBanner(since: Long?, onRetry: () -> Unit) {
     val context = LocalContext.current
     val time = since?.let { DateFormat.getTimeFormat(context).format(Date(it * 1000)) }
-    val text =
-        if (time == null) "Mac offline. This is how it was last." else "Mac offline. This is how it was at $time."
-    Banner(text, Glyphs.Offline, Tone.Problem, UnderBar, "Retry", onRetry)
+    val text = when (time) {
+        null -> stringResource(R.string.home_offline_unknown)
+        else -> stringResource(R.string.home_offline_at, time)
+    }
+    Banner(text, Glyphs.Offline, Tone.Problem, UnderBar, stringResource(R.string.retry), onRetry)
 }
 
 @Composable
@@ -125,7 +129,7 @@ fun ReadOnlyNote() {
     Column(Modifier.background(Nyx.colors.card)) {
         Divider()
         Text(
-            "You can read and copy. Typing comes back with the Mac.",
+            stringResource(R.string.terminal_read_only),
             Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
             style = TerminalType.note,
             color = Nyx.colors.muted,

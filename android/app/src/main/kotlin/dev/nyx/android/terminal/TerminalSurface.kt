@@ -29,11 +29,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import dev.nyx.android.R
 import dev.nyx.android.link.TermKey
 import dev.nyx.android.settings.TerminalFont
 import kotlinx.coroutines.delay
@@ -81,15 +83,17 @@ fun TerminalSurface(
     LaunchedEffect(Unit) { if (startTyping) type() }
     val onTap by rememberUpdatedState { if (state.selection != null) state.selection = null else type() }
 
+    val name = stringResource(R.string.agent_terminal)
+    val typing = stringResource(R.string.terminal_type)
     Box(
         modifier
             .background(palette.background)
             .clipToBounds()
             .onSizeChanged { state.size = it }
             .semantics {
-                contentDescription = "Terminal"
+                contentDescription = name
                 text = AnnotatedString(state.visibleText())
-                onClick(if (sink == null) null else "Type") { type(); true }
+                onClick(if (sink == null) null else typing) { type(); true }
             }
             .focusRequester(focus)
             .terminalInput(sink ?: NoSink, enabled = sink != null, keyboard)

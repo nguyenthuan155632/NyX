@@ -1,6 +1,8 @@
 package dev.nyx.android.terminal
 
+import dev.nyx.android.R
 import dev.nyx.android.link.TermKey
+import dev.nyx.android.words.Words
 
 enum class Hold {
     Off,
@@ -77,15 +79,17 @@ data class HeldKeys(val ctrl: Hold = Hold.Off, val alt: Hold = Hold.Off, private
     }
 
     /** The strip above the keys, or null when nothing is held. */
-    fun note(serverRuns: Boolean): String? {
+    fun note(serverRuns: Boolean, words: Words): String? {
         val names = listOfNotNull("Ctrl".takeIf { ctrl != Hold.Off }, "Alt".takeIf { alt != Hold.Off })
         if (names.isEmpty()) return null
-        val verb = if (names.size == 1) "is" else "are"
         val locked = (ctrl == Hold.Off || ctrl == Hold.Locked) && (alt == Hold.Off || alt == Hold.Locked)
-        val name = names.joinToString(" and ")
-        if (locked) return "$name $verb locked. Tap ${if (names.size == 1) "it" else "them"} again to let go."
-        val hint = if (serverRuns && names == listOf("Ctrl")) " Tap C to stop the server." else ""
-        return "$name $verb held for the next key.$hint"
+        val text = when {
+            names.size > 1 -> if (locked) R.string.terminal_locked_both else R.string.terminal_held_both
+            locked -> R.string.terminal_locked_one
+            serverRuns && ctrl != Hold.Off -> R.string.terminal_held_server
+            else -> R.string.terminal_held_one
+        }
+        return words.text(text, *names.toTypedArray())
     }
 
     private companion object {

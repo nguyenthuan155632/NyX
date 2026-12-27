@@ -95,7 +95,11 @@ private fun LazyListScope.review(
                 Text(reviewNote(review, now, rememberWords()), style = NyxType.small, color = Nyx.colors.muted)
             }
             if (review.state == Review.State.Stopped) {
-                QuietButton(stringResource(R.string.review_continue_short), { model.continueReview(review) }, enabled = online)
+                QuietButton(
+                    stringResource(R.string.review_continue_short),
+                    { model.continueReview(review) },
+                    enabled = online,
+                )
             }
         }
     }

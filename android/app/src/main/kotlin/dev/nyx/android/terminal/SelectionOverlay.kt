@@ -31,17 +31,18 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
+import dev.nyx.android.R
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.described
 import dev.nyx.android.terminal.Selection.Handle
 
 class SelectionActions(
@@ -115,7 +116,11 @@ private fun HandleKnob(state: TerminalState, handle: Handle, onDrag: (Boolean) -
                     }
                 }
             }
-            .semantics { contentDescription = if (handle == Handle.Start) "Start of the selection" else "End of the selection" }
+            .described(
+                stringResource(
+                    if (handle == Handle.Start) R.string.terminal_selection_start else R.string.terminal_selection_end,
+                ),
+            )
             .padding(Reach)
             .size(Knob)
             .background(Nyx.colors.accent, shape),
@@ -147,9 +152,9 @@ private fun SelectionBubble(state: TerminalState, actions: SelectionActions) {
             .border(1.dp, colors.line, shape)
             .padding(horizontal = 7.dp, vertical = 1.dp),
     ) {
-        BubbleButton("Copy", actions.copy, Glyphs.Copy)
-        actions.sendToAgent?.let { BubbleButton("Send to agent", it) }
-        BubbleButton("Select all", actions.selectAll)
+        BubbleButton(stringResource(R.string.terminal_copy), actions.copy, Glyphs.Copy)
+        actions.sendToAgent?.let { BubbleButton(stringResource(R.string.terminal_to_agent), it) }
+        BubbleButton(stringResource(R.string.terminal_select_all), actions.selectAll)
     }
 }
 

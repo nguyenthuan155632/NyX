@@ -89,12 +89,14 @@ class FakeFindingsLink(
 
     override fun agents(): List<AgentTarget> = SampleFindings.agents
 
-    override suspend fun repairText(findings: List<String>): Result<String> = Result.success(
-        findings.mapNotNull(::find).joinToString("\n\n", "# Repair ${findings.size} ${if (findings.size == 1) "finding" else "findings"}\n\n") {
+    override suspend fun repairText(findings: List<String>): Result<String> {
+        val noun = if (findings.size == 1) "finding" else "findings"
+        val text = findings.mapNotNull(::find).joinToString("\n\n", "# Repair ${findings.size} $noun\n\n") {
             "## ${it.title}\n\n- Severity: ${it.severity.name.lowercase()}\n- Place: ${it.path}:${it.start}-${it.end}" +
                 "\n\n> ${it.text}"
-        },
-    )
+        }
+        return Result.success(text)
+    }
 
     override suspend fun askRepair(findings: List<String>, pane: Long?, note: String?): Result<Unit> {
         val agent = agents().find { it.pane == pane } ?: return Result.failure(gone())

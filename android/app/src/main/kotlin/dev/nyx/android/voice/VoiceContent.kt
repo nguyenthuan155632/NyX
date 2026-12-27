@@ -20,12 +20,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
@@ -54,7 +56,7 @@ fun VoiceContent(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).background(if (listening) colors.accent else colors.muted, CircleShape))
             Text(
-                state.phase.title(),
+                stringResource(state.phase.title()),
                 Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                 style = TerminalType.listening,
                 color = if (listening) colors.onTint else colors.muted,
@@ -62,11 +64,11 @@ fun VoiceContent(
             if (listening || state.phase == Phase.Missing) {
                 Text(language, style = TerminalType.note, color = colors.muted)
             } else {
-                QuietButton("Speak again", onAgain)
+                QuietButton(stringResource(R.string.voice_again), onAgain)
             }
         }
         Text(
-            state.text.ifEmpty { state.phase.hint() },
+            state.text.ifEmpty { stringResource(state.phase.hint()) },
             Modifier.heightIn(min = 58.dp),
             style = NyxType.question,
             color = if (state.text.isEmpty()) colors.muted else colors.ink,
@@ -74,7 +76,7 @@ fun VoiceContent(
         if (state.phase != Phase.Missing) VoiceWave(state.levels, if (listening) colors.accent else colors.line)
         if (typedAs != null && result.isNotEmpty()) TypedAs(result)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            NyxButton("Cancel", onCancel, Modifier.weight(1f), ButtonLook.Outlined)
+            NyxButton(stringResource(R.string.cancel), onCancel, Modifier.weight(1f), ButtonLook.Outlined)
             NyxButton(accept, { onAccept(result) }, Modifier.weight(1f), enabled = result.isNotBlank())
         }
         if (note != null) {
@@ -84,18 +86,18 @@ fun VoiceContent(
 }
 
 private fun Phase.title() = when (this) {
-    Phase.Starting -> "Getting ready"
-    Phase.Listening -> "Listening"
-    Phase.Heard -> "Heard"
-    Phase.NothingHeard, Phase.Failed, Phase.Missing -> "Not listening"
+    Phase.Starting -> R.string.voice_starting
+    Phase.Listening -> R.string.voice_listening
+    Phase.Heard -> R.string.voice_heard
+    Phase.NothingHeard, Phase.Failed, Phase.Missing -> R.string.voice_not_listening
 }
 
 /** What stands in place of the words while there are none. */
 fun Phase.hint() = when (this) {
-    Phase.Starting, Phase.Listening -> "Say a command"
-    Phase.Heard, Phase.NothingHeard -> "Nothing was heard"
-    Phase.Failed -> "Speech recognition stopped"
-    Phase.Missing -> "This phone has no speech recognition"
+    Phase.Starting, Phase.Listening -> R.string.voice_say
+    Phase.Heard, Phase.NothingHeard -> R.string.voice_nothing
+    Phase.Failed -> R.string.voice_failed
+    Phase.Missing -> R.string.voice_missing
 }
 
 /** The command on the dark ground of a terminal, in both themes. */
@@ -107,7 +109,7 @@ private fun TypedAs(text: String) {
             .background(DarkTerminal.background, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Text("Will be typed as", style = TerminalType.typedLabel, color = DarkTerminal.faint)
+        Text(stringResource(R.string.voice_typed_as), style = TerminalType.typedLabel, color = DarkTerminal.faint)
         Text(text, style = TerminalType.typed, color = DarkTerminal.text)
     }
 }
@@ -134,14 +136,14 @@ private fun VoiceWave(levels: List<Float>, color: Color) {
 
 @Composable
 fun MicrophoneDenied(onCancel: () -> Unit, onAllow: () -> Unit) {
-    Text("NyX can’t hear you", Modifier.semantics { heading() }, style = NyxType.question)
+    Text(stringResource(R.string.voice_denied), Modifier.semantics { heading() }, style = NyxType.question)
     Text(
-        "To speak instead of typing, allow the microphone. NyX only listens while this sheet is open.",
+        stringResource(R.string.voice_denied_text),
         style = NyxType.note,
         color = Nyx.colors.muted,
     )
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        NyxButton("Cancel", onCancel, Modifier.weight(1f), ButtonLook.Outlined)
-        NyxButton("Allow", onAllow, Modifier.weight(1f))
+        NyxButton(stringResource(R.string.cancel), onCancel, Modifier.weight(1f), ButtonLook.Outlined)
+        NyxButton(stringResource(R.string.voice_allow), onAllow, Modifier.weight(1f))
     }
 }

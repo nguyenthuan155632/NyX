@@ -30,7 +30,9 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.CappedFontScale
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.WideFrom
@@ -38,6 +40,7 @@ import dev.nyx.android.link.Pane
 import dev.nyx.android.link.TermStatus
 import dev.nyx.android.settings.Key
 import dev.nyx.android.settings.Settings
+import dev.nyx.android.words.rememberWords
 import kotlin.math.roundToInt
 
 /** Everything the frame around the terminal can ask for. */
@@ -89,7 +92,7 @@ fun TerminalFrame(state: FrameState, actions: FrameActions) {
                 Middle(state, palette, actions)
                 if (state.around == Around.Beside || alone && !wide) CappedFontScale { PaneStrip(state.place, actions.pane, actions.more) }
                 val running = state.place.current?.let { it.kind == Pane.Kind.Command && it.state == Pane.State.Running }
-                state.held.note(serverRuns = running == true)?.let { HeldNote(it) }
+                state.held.note(serverRuns = running == true, rememberWords())?.let { HeldNote(it) }
                 val typing = state.status == TermStatus.Live && state.hasTerminal
                 CappedFontScale { ExtraKeys(state.settings.keyRow, state.held, typing, wide, actions.key) }
                 // The keyboard, or the system bar when it is away, as far as they cover the terminal.
@@ -114,12 +117,19 @@ val FrameState.hasTerminal: Boolean
 private fun ColumnScope.Middle(state: FrameState, palette: TermPalette, actions: FrameActions) {
     val otherPane = state.place.nextBest?.takeIf { state.around != Around.Card }?.let { { actions.pane(it) } }
     if (!state.hasTerminal) {
-        val what = if (state.place.current?.kind == Pane.Kind.Web) "a web page" else "an editor"
-        return Fill { NoTerminalPage(palette, "This pane is $what", "You can see it in NyX on your Mac.", otherPane, null) }
+        val web = state.place.current?.kind == Pane.Kind.Web
+        val what = stringResource(if (web) R.string.terminal_is_web else R.string.terminal_is_editor)
+        return Fill { NoTerminalPage(palette, what, stringResource(R.string.terminal_on_mac), otherPane, null) }
     }
     when (val status = state.status) {
         TermStatus.Closed -> Fill {
-            NoTerminalPage(palette, "This pane is gone", "It was closed on the Mac.", otherPane, actions.newTab)
+            NoTerminalPage(
+                palette,
+                stringResource(R.string.terminal_gone),
+                stringResource(R.string.terminal_gone_text),
+                otherPane,
+                actions.newTab,
+            )
         }
         TermStatus.Opening -> Fill { OpeningPage(palette) }
         TermStatus.Live -> Fill {

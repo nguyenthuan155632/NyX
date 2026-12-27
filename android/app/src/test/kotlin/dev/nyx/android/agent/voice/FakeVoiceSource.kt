@@ -14,7 +14,7 @@ import kotlin.math.sin
 class FakeVoiceSource(private val scope: CoroutineScope) : VoiceSource {
     override val language = "English (US)"
     override val needsMicrophone = false
-    override val problem: StateFlow<String?> = MutableStateFlow(null)
+    override val problem: StateFlow<Int?> = MutableStateFlow(null)
 
     private val _listening = MutableStateFlow(false)
     override val listening: StateFlow<Boolean> = _listening.asStateFlow()

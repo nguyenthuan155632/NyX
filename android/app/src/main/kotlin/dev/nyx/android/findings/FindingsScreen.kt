@@ -112,7 +112,11 @@ fun FindingsScreen(model: FindingsModel, now: Long, online: Boolean, bottom: Dp,
                 }
             }
         }
-        PassingNote(model.note?.text(rememberWords()), { model.note = null }, Modifier.align(Alignment.BottomCenter).padding(bottom = bottom))
+        PassingNote(
+            model.note?.text(rememberWords()),
+            { model.note = null },
+            Modifier.align(Alignment.BottomCenter).padding(bottom = bottom),
+        )
     }
     AskIfAsked(model, online)
 }
@@ -145,7 +149,14 @@ private fun Detail(
 
 @Composable
 private fun OfflineBanner(onRetry: () -> Unit) =
-    Banner(stringResource(R.string.findings_offline), Glyphs.Offline, Tone.Problem, UnderBar, stringResource(R.string.retry), onRetry)
+    Banner(
+        stringResource(R.string.findings_offline),
+        Glyphs.Offline,
+        Tone.Problem,
+        UnderBar,
+        stringResource(R.string.retry),
+        onRetry,
+    )
 
 @Composable
 private fun Title(layout: PageLayout, onLeave: () -> Unit) {
@@ -177,13 +188,24 @@ private fun WithoutList(model: FindingsModel, stopped: Review?, online: Boolean)
     when (val read = model.reviews) {
         Loaded.Loading -> FindingBones(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         is Loaded.Failed ->
-            EmptyState(Glyphs.Refresh, stringResource(R.string.findings_unreadable), read.message.ifEmpty { stringResource(R.string.mac_could_not) }, tone = Tone.Problem) {
+            EmptyState(
+                Glyphs.Refresh,
+                stringResource(R.string.findings_unreadable),
+                read.message.ifEmpty { stringResource(R.string.mac_could_not) },
+                tone = Tone.Problem,
+            ) {
                 NyxButton(stringResource(R.string.try_again), model::refresh, Modifier.fillMaxWidth(), enabled = online)
             }
         is Loaded.Ready -> if (stopped != null) {
-            EmptyState(Glyphs.Refresh, stringResource(R.string.review_stopped), stoppedNote(stopped, rememberWords()), tone = Tone.Problem) {
-                NyxButton(stringResource(R.string.review_continue), { model.continueReview(stopped) }, Modifier.fillMaxWidth(), enabled = online)
-                NyxButton(stringResource(R.string.review_see), { model.see(stopped) }, Modifier.fillMaxWidth(), ButtonLook.Outlined)
+            val whole = Modifier.fillMaxWidth()
+            EmptyState(
+                Glyphs.Refresh,
+                stringResource(R.string.review_stopped),
+                stoppedNote(stopped, rememberWords()),
+                tone = Tone.Problem,
+            ) {
+                NyxButton(stringResource(R.string.review_continue), { model.continueReview(stopped) }, whole, enabled = online)
+                NyxButton(stringResource(R.string.review_see), { model.see(stopped) }, whole, ButtonLook.Outlined)
             }
         } else {
             EmptyState(
@@ -191,7 +213,9 @@ private fun WithoutList(model: FindingsModel, stopped: Review?, online: Boolean)
                 stringResource(R.string.findings_none),
                 stringResource(R.string.findings_none_text),
                 tone = Tone.Finished,
-            ) { NyxButton(stringResource(R.string.review_ask), model::askReview, Modifier.fillMaxWidth(), enabled = online) }
+            ) {
+                NyxButton(stringResource(R.string.review_ask), model::askReview, Modifier.fillMaxWidth(), enabled = online)
+            }
         }
     }
 }

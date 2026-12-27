@@ -599,4 +599,53 @@
         <item quantity="one">%1$s day ago</item>
         <item quantity="other">%1$s days ago</item>
     </plurals>
+
+    <!-- The terminal and its panes -->
+    <string name="terminal_held_one">%1$s is held for the next key.</string>
+    <string name="terminal_held_server">%1$s is held for the next key. Tap C to stop the server.</string>
+    <string name="terminal_held_both">%1$s and %2$s are held for the next key.</string>
+    <string name="terminal_locked_one">%1$s is locked. Tap it again to let go.</string>
+    <string name="terminal_locked_both">%1$s and %2$s are locked. Tap them again to let go.</string>
+    <string name="terminal_is_web">This pane is a web page</string>
+    <string name="terminal_is_editor">This pane is an editor</string>
+    <string name="terminal_on_mac">You can see it in NyX on your Mac.</string>
+    <string name="terminal_gone">This pane is gone</string>
+    <string name="terminal_gone_text">It was closed on the Mac.</string>
+    <string name="terminal_all_panes">All panes</string>
+    <string name="terminal_more">More</string>
+    <string name="terminal_panes_in">Panes in %1$s</string>
+    <string name="terminal_split_right">Split right</string>
+    <string name="terminal_split_down">Split down</string>
+    <string name="terminal_close_asks">Closing a pane that is running something asks first.</string>
+    <string name="terminal_here">You are here</string>
+    <string name="terminal_close_ask">Close %1$s?</string>
+    <string name="terminal_close_text">It is still running. Closing the pane stops it.</string>
+    <string name="terminal_close_text_of">%1$s is still running. Closing the pane stops it.</string>
+    <string name="terminal_close_pane">Close pane</string>
+    <string name="terminal_this_pane">this pane</string>
+    <string name="terminal_selection_start">Start of the selection</string>
+    <string name="terminal_selection_end">End of the selection</string>
+    <string name="terminal_copy">Copy</string>
+    <string name="terminal_to_agent">Send to agent</string>
+    <string name="terminal_select_all">Select all</string>
+    <string name="terminal_to_bottom">Jump to the bottom</string>
+    <string name="terminal_type">Type</string>
+    <string name="terminal_opening">Opening the terminal</string>
+    <string name="terminal_other_pane">Go to another pane</string>
+    <string name="terminal_no_shell">The shell didn’t start</string>
+    <string name="terminal_read_only">You can read and copy. Typing comes back with the Mac.</string>
+
+    <!-- Speaking instead of typing -->
+    <string name="voice_starting">Getting ready</string>
+    <string name="voice_heard">Heard</string>
+    <string name="voice_say">Say a command</string>
+    <string name="voice_nothing">Nothing was heard</string>
+    <string name="voice_failed">Speech recognition stopped</string>
+    <string name="voice_missing">This phone has no speech recognition</string>
+    <string name="voice_typed_as">Will be typed as</string>
+    <string name="voice_denied">NyX can’t hear you</string>
+    <string name="voice_denied_text">To speak instead of typing, allow the microphone. NyX only listens while this sheet is open.</string>
+    <string name="voice_allow">Allow</string>
+    <string name="voice_type">Type it</string>
+    <string name="voice_note">It is typed, not run. Press ↵ yourself.</string>
 </resources>

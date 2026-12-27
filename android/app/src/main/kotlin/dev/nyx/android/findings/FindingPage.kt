@@ -106,7 +106,8 @@ fun RepairPage(finding: Finding, repair: Loaded<FileDiff>, bottom: Dp, onBack: (
     Column(Modifier.fillMaxSize()) {
         FileBar(finding.fileName, null, onBack) {
             Text(
-                finding.repair?.let { stringResource(R.string.finding_changed_by, it.by) } ?: stringResource(R.string.finding_changed),
+                finding.repair?.let { stringResource(R.string.finding_changed_by, it.by) }
+                    ?: stringResource(R.string.finding_changed),
                 style = NyxType.small,
                 color = Nyx.colors.muted,
             )
@@ -114,7 +115,11 @@ fun RepairPage(finding: Finding, repair: Loaded<FileDiff>, bottom: Dp, onBack: (
         Divider()
         when (repair) {
             Loaded.Loading -> Unit
-            is Loaded.Failed -> Text(repair.message.ifEmpty { stringResource(R.string.mac_could_not) }, Modifier.padding(20.dp), color = Nyx.colors.muted)
+            is Loaded.Failed -> Text(
+                repair.message.ifEmpty { stringResource(R.string.mac_could_not) },
+                Modifier.padding(20.dp),
+                color = Nyx.colors.muted,
+            )
             is Loaded.Ready -> rememberDiffRows(repair.value)?.let {
                 Box(Modifier.weight(1f)) { DiffView(it, wrap = true, Modifier.fillMaxSize(), bottom = bottom) }
             }

@@ -1,9 +1,11 @@
 package dev.nyx.android.terminal
 
+import dev.nyx.android.R
 import dev.nyx.android.link.Layout
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Tab
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.words.Words
 
 /** Where the terminal is: a pane of a tab. The [tab] is null when it is not known, or gone. */
 data class TerminalPlace(val window: Long, val tab: Tab?, val pane: Long) {
@@ -14,7 +16,7 @@ data class TerminalPlace(val window: Long, val tab: Tab?, val pane: Long) {
     }.orEmpty()
 
     val current: Pane? get() = panes.find { it.id == pane }
-    val title: String get() = tab?.title ?: "Terminal"
+    fun title(words: Words): String = tab?.title ?: words.text(R.string.agent_terminal)
 
     /** The pane [step] places further on, or null at the end of the row. */
     fun neighbour(step: Int): Long? {

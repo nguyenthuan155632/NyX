@@ -1,5 +1,6 @@
 package dev.nyx.android.agent
 
+import dev.nyx.android.R
 import dev.nyx.android.agent.voice.PhoneVoiceSource
 import dev.nyx.android.voice.SpeechInput
 import dev.nyx.android.voice.SpeechState
@@ -47,7 +48,7 @@ class PhoneVoiceSourceTest {
     fun `it says why it hears nothing, and starts afresh`() = test { voice ->
         voice.start()
         opened.last().state.value = SpeechState(Phase.Missing)
-        assertEquals("This phone has no speech recognition", voice.problem.value)
+        assertEquals(R.string.voice_missing, voice.problem.value)
         voice.start()
         assertNull(voice.problem.value)
         assertFalse("the first one is closed", opened.first().open)

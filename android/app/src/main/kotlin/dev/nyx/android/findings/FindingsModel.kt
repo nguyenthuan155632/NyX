@@ -104,7 +104,9 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
                     kept[key] = it
                     lines = Loaded.Ready(it)
                 }
-                .onFailure { failure -> lines = kept[key]?.let { Loaded.Ready(it) } ?: Loaded.Failed(failure.message.orEmpty()) }
+                .onFailure { failure ->
+                    lines = kept[key]?.let { Loaded.Ready(it) } ?: Loaded.Failed(failure.message.orEmpty())
+                }
         }
     }
 

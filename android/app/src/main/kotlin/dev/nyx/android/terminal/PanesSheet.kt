@@ -19,12 +19,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
@@ -52,7 +54,7 @@ class PaneActions(
 fun PanesSheet(place: TerminalPlace, now: Long, enabled: Boolean, actions: PaneActions, onDismiss: () -> Unit) {
     NyxSheet(onDismiss) { close ->
         Text(
-            "Panes in ${place.title}",
+            stringResource(R.string.terminal_panes_in, place.title(rememberWords())),
             Modifier.semantics { heading() },
             style = NyxType.question,
             maxLines = 2,
@@ -69,12 +71,12 @@ fun PanesSheet(place: TerminalPlace, now: Long, enabled: Boolean, actions: PaneA
         val here = enabled && place.current != null
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val action = Modifier.weight(1f)
-            Action(Glyphs.Split, "Split right", here, action) { close { actions.split(true) } }
-            Action(Glyphs.SplitDown, "Split down", here, action) { close { actions.split(false) } }
-            Action(Glyphs.Plus, "New tab", enabled, action) { close(actions.newTab) }
-            Action(Glyphs.No, "Close", here, action, bad = true) { close(actions.close) }
+            Action(Glyphs.Split, stringResource(R.string.terminal_split_right), here, action) { close { actions.split(true) } }
+            Action(Glyphs.SplitDown, stringResource(R.string.terminal_split_down), here, action) { close { actions.split(false) } }
+            Action(Glyphs.Plus, stringResource(R.string.home_new_tab), enabled, action) { close(actions.newTab) }
+            Action(Glyphs.No, stringResource(R.string.close), here, action, bad = true) { close(actions.close) }
         }
-        Text("Closing a pane that is running something asks first.", style = NyxType.small, color = Nyx.colors.muted)
+        Text(stringResource(R.string.terminal_close_asks), style = NyxType.small, color = Nyx.colors.muted)
     }
 }
 
@@ -98,7 +100,7 @@ private fun PaneCard(pane: Pane, here: Boolean, now: Long, onOpen: () -> Unit) {
             Text(pane.name, style = NyxType.rowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(
-            if (here) "You are here" else cardStatus(pane, now, words),
+            if (here) stringResource(R.string.terminal_here) else cardStatus(pane, now, words),
             style = TerminalType.cardStatus,
             color = if (here) colors.ink else colors.muted,
             maxLines = 1,
@@ -141,16 +143,16 @@ private fun Action(
 @Composable
 fun ClosePaneSheet(name: String, command: String?, onClose: () -> Unit, onDismiss: () -> Unit) {
     NyxSheet(onDismiss) { close ->
-        Text("Close $name?", Modifier.semantics { heading() }, style = NyxType.question)
+        Text(stringResource(R.string.terminal_close_ask, name), Modifier.semantics { heading() }, style = NyxType.question)
         Text(
-            if (command == null || command == name) "It is still running. Closing the pane stops it." else
-                "$command is still running. Closing the pane stops it.",
+            if (command == null || command == name) stringResource(R.string.terminal_close_text) else
+                stringResource(R.string.terminal_close_text_of, command),
             style = NyxType.note,
             color = Nyx.colors.muted,
         )
         Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            NyxButton("Close pane", { close(onClose) }, Modifier.fillMaxWidth())
-            NyxButton("Keep it", { close {} }, Modifier.fillMaxWidth(), ButtonLook.Outlined)
+            NyxButton(stringResource(R.string.terminal_close_pane), { close(onClose) }, Modifier.fillMaxWidth())
+            NyxButton(stringResource(R.string.keep_it), { close {} }, Modifier.fillMaxWidth(), ButtonLook.Outlined)
         }
     }
 }
