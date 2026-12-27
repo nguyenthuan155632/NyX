@@ -1,7 +1,7 @@
 //! A Mac that is not NyX, to try the app for the phone with: a small workspace
 //! that changes by itself, with an agent that asks something now and then,
-//! terminals that echo what is typed, changed files and a review. With `--bare`
-//! it has only the workspace, as a NyX of before would.
+//! terminals that echo what is typed, changed files, a review, a page to look at and
+//! notes with a picture. With `--bare` it has only the workspace, as a NyX of before would.
 //!
 //! ```text
 //! cargo run -p nyx-remote --example fake_mac -- [--tailscale] [--bare] [port] [name]
@@ -12,12 +12,13 @@
 //! the same tailnet do: Tailscale forwards the port to it until it ends.
 //!
 //! It says what happens on its output, and takes commands on its input:
-//! `open` and `close` for pairing, `devices`, and `quit`. The paired phones are
+//! `open` and `close` for pairing, `devices`, `note` for one more, and `quit`. The paired phones are
 //! kept in the folder for temporary files, so they stay paired when it is
 //! started again.
 
 mod changes;
 mod shell;
+mod sights;
 mod talk;
 
 use std::collections::BTreeMap;
@@ -32,12 +33,13 @@ use serde_json::Value;
 
 use nyx_remote::{
     AgentAnswer, AgentAsk, AgentChange, AgentGone, AgentPage, AgentStatus, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines,
-    FindingMark, GitRefusal, GitStatus, Host, Kind, Layout, Notice, Options, Pane, Repo, Review, Server, State, StepDetail, Tab, TermColor, TermGone,
+    FindingMark, GitRefusal, GitStatus, Host, Kind, Layout, LookAct, LookOffer, LookTarget, Note, Notice, Options, Pane, Repo, Review, Server, Shot, State, StepDetail, Tab, TermColor, TermGone,
     TermHistory, TermInput, TermScreen, TermStatus, Window, Workspace, feature, pairing_link,
 };
 
 use changes::{Changes, Reviews};
 use shell::{Outcome, Shell, run};
+use sights::{PAGE, Sights};
 use talk::{Said, Talk};
 
 /// Not the one of NyX, which may be running beside this.
@@ -57,6 +59,7 @@ enum Wake {
     Agent(AgentChange),
     Git(String),
     Findings,
+    Look,
     Notice(Notice),
     Command(String),
 }
@@ -70,6 +73,7 @@ struct FakeMac {
     said: Mutex<Sender<Said>>,
     changes: Mutex<Changes>,
     reviews: Arc<Mutex<Reviews>>,
+    sights: Mutex<Sights>,
     wake: Mutex<Sender<Wake>>,
 }
 
@@ -371,6 +375,27 @@ impl Host for FakeMac {
         Ok(())
     }
 
+    fn look_targets(&self) -> Result<Vec<LookOffer>, String> {
+        Ok(self.sights.lock().unwrap().targets())
+    }
+
+    fn look_shot(&self, target: LookTarget, max: u32) -> Result<Shot, String> {
+        self.sights.lock().unwrap().shot(target, max)
+    }
+
+    fn look_act(&self, target: LookTarget, act: LookAct) -> Result<(), String> {
+        println!("request: {act:?} at {target:?}");
+        let title = {
+            let mut sights = self.sights.lock().unwrap();
+            sights.act(target, act)?;
+            sights.title()
+        };
+        self.with_pane(PAGE, |pane| pane.name = title);
+        self.wake(Wake::Changed);
+        self.wake(Wake::Look);
+        Ok(())
+    }
+
     fn notice(&self, what: Notice) {
         self.wake(Wake::Notice(what));
     }
@@ -389,13 +414,14 @@ fn main() -> io::Result<()> {
     let (sender, wakes) = mpsc::channel();
     let (said, hears) = mpsc::channel();
     let host = Arc::new(FakeMac {
-        features: if has("--bare") { &[] } else { &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS] },
+        features: if has("--bare") { &[] } else { &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS, feature::LOOK] },
         workspace: Mutex::new(workspace()),
         shells: Mutex::new(shells()),
         talk: Mutex::new(Talk::new()),
         said: Mutex::new(said),
         changes: Mutex::new(Changes::new()),
         reviews: Arc::new(Mutex::new(Reviews::new())),
+        sights: Mutex::new(Sights::default()),
         wake: Mutex::new(sender.clone()),
     });
     let store = std::env::temp_dir().join("nyx-fake-mac").join("devices.json");
@@ -406,9 +432,16 @@ fn main() -> io::Result<()> {
     let hosts = route.as_ref().map_or_else(|| vec!["127.0.0.1".into(), "10.0.2.2".into()], |route| route.hosts.clone());
     println!("{name:?} listens on port {} of 127.0.0.1", server.port());
 
-    let (playing, serving) = (host.clone(), host.clone());
+    let (playing, serving, moving) = (host.clone(), host.clone(), host.clone());
     thread::spawn(move || talk::play(&playing, &hears));
     thread::spawn(move || serve(&serving));
+    thread::spawn(move || {
+        loop {
+            thread::sleep(sights::TICK);
+            moving.sights.lock().unwrap().tick();
+            moving.wake(Wake::Look);
+        }
+    });
     thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
             let _ = sender.send(Wake::Command(line));
@@ -418,6 +451,8 @@ fn main() -> io::Result<()> {
     server.open_pairing();
     show_code(&server, &hosts, &name);
     show_devices(&server);
+    let mut notes = 0;
+    send_note(&server, &mut notes);
     for wake in wakes {
         match wake {
             Wake::Changed => server.changed(),
@@ -426,6 +461,10 @@ fn main() -> io::Result<()> {
             Wake::Agent(change) => server.agent_changed(AGENT, change),
             Wake::Git(repo) => server.git_changed(&repo),
             Wake::Findings => server.findings_changed(),
+            Wake::Look => {
+                server.look_changed(LookTarget::pane(PAGE));
+                server.look_changed(LookTarget::window(1));
+            }
             Wake::Notice(Notice::Paired { device }) => println!("paired: {:?} as {}", device.name, device.id),
             Wake::Notice(Notice::CodeChanged) => show_code(&server, &hosts, &name),
             Wake::Notice(Notice::DevicesChanged | Notice::PeersChanged) => show_devices(&server),
@@ -439,14 +478,26 @@ fn main() -> io::Result<()> {
                     println!("pairing is closed");
                 }
                 "devices" => show_devices(&server),
+                "note" => send_note(&server, &mut notes),
                 "quit" => break,
                 "" => {}
-                other => println!("no command {other:?}: open, close, devices or quit"),
+                other => println!("no command {other:?}: open, close, devices, note or quit"),
             },
         }
     }
     server.stop();
     route.map_or(Ok(()), Route::close)
+}
+
+/// The agent shows how far it is. `sent` is how often it did.
+fn send_note(server: &Server, sent: &mut u32) {
+    *sent += 1;
+    let text = Some("Two tests still fail in src/auth/session.ts.".into());
+    let note = Note { title: format!("Test run {sent}"), text, pane: Some(AGENT), picture: Some(sights::chart(*sent)) };
+    match server.show(note) {
+        Ok(id) => println!("note: {id}"),
+        Err(why) => println!("no note: {why}"),
+    }
 }
 
 /// The dev server writes its log, until it is stopped.
@@ -548,7 +599,14 @@ fn workspace() -> Workspace {
         split(Layout::Pane { pane: AGENT }, Layout::Pane { pane: SERVER }),
         vec![pane(AGENT, "agent", Kind::Agent, State::Working, None), pane(SERVER, "dev server", Kind::Command, State::Running, Some("pnpm dev"))],
     );
-    let web = tab(2, "web", "~/code/web", Some("main"), Layout::Pane { pane: 21 }, vec![pane(21, "tests", Kind::Command, State::Finished, Some("all passed"))]);
+    let web = tab(
+        2,
+        "web",
+        "~/code/web",
+        Some("main"),
+        split(Layout::Pane { pane: 21 }, Layout::Pane { pane: PAGE }),
+        vec![pane(21, "tests", Kind::Command, State::Finished, Some("all passed")), pane(PAGE, &Sights::default().title(), Kind::Web, State::Idle, None)],
+    );
     let home = tab(3, "home", "~", None, Layout::Pane { pane: 31 }, vec![pane(31, "shell", Kind::Shell, State::Idle, None)]);
     Workspace { windows: vec![Window { id: 1, number: 1, tabs: vec![api, web, home] }] }
 }
