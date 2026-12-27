@@ -57,13 +57,25 @@ pub fn mend(root: &str, refusal: &GitRefusal) -> String {
          Stage the fix with `git add`, as only what is staged is committed. Do not commit: say when it is done, and I commit it again.", line(&refusal.what))
 }
 
-/// A review of what changed where the agent is.
+/// A review: of what the person's note names (a pull request, a branch, a
+/// commit), and of what changed where the agent is when it names nothing.
 pub fn review(note: Option<&str>) -> String {
-    let note = note.map(str::trim).filter(|note| !note.is_empty()).map(|note| format!("\n\n{note}")).unwrap_or_default();
+    const CURRENT: &str = "the current changes in this repository: what is not committed, untracked files too, or when there is \
+                           nothing, what this branch changed since it left the main branch.";
+    let what = match note.map(str::trim).filter(|note| !note.is_empty()) {
+        Some(note) => format!(
+            "Review what is asked for here:\n\n{note}\n\n\
+             When that names what to review (a pull request, a branch, a commit), review that, and not the working tree. \
+             When it names nothing, review {CURRENT}"
+        ),
+        None => format!("Review {CURRENT}"),
+    };
     format!(
-        "Review the current changes in this repository: what is not committed, untracked files too, or when there is \
-         nothing, what this branch changed since it left the main branch.{note}\n\n{}",
-        publishing("--title TITLE --agent YOUR-NAME", "`--base REF` compares with a branch, and nothing at all is the working tree.")
+        "{what}\n\n{}",
+        publishing(
+            "--title TITLE --agent YOUR-NAME",
+            "`--pr NUMBER`, `--base REF` or `--commit SHA` say what is compared, and nothing at all is the working tree."
+        )
     )
 }
 
