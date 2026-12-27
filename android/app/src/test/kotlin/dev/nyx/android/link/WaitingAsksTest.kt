@@ -23,7 +23,7 @@ class WaitingAsksTest {
     private fun play(test: TestScope.(FakeLink, AgentLink, WaitingAsks) -> Unit) = runTest {
         val link = FakeLink(backgroundScope) { 1_800_000_000L }
         val agents = FakeAgentLink(backgroundScope, link) { 1_800_000_000L }
-        test(link, agents, WaitingAsks(agents, link, backgroundScope))
+        test(link, agents, WaitingAsks(agents, link.workspace, backgroundScope))
     }
 
     private fun TestScope.wait(millis: Long) {

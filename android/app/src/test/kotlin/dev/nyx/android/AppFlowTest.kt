@@ -35,7 +35,7 @@ class AppFlowTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
-    private val link get() = (compose.activity.application as NyxApplication).container.link as FakeLink
+    private val link get() = (compose.activity.application as NyxApplication).container.sampleLink()
     private val code get() = compose.onNodeWithContentDescription("Pairing code, six characters")
 
     // The animated dots never come to rest, so the clock only moves when told to.
@@ -44,6 +44,7 @@ class AppFlowTest {
         shadowOf(compose.activity.application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         shadowOf(compose.activity.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(true)
         compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { link.show(Scene.EnterCode) }
         settle()
     }
 

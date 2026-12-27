@@ -1,20 +1,22 @@
 package dev.nyx.android
 
 import android.app.Application
+import android.os.Build
+import android.provider.Settings
 import dev.nyx.android.agent.voice.FakeVoiceSource
 import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.changes.WrapStore
 import dev.nyx.android.link.AgentLink
 import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.GitLink
-import dev.nyx.android.link.MacInfoSource
-import dev.nyx.android.link.NyxLink
+import dev.nyx.android.link.SwitchLink
 import dev.nyx.android.link.WaitingAsks
 import dev.nyx.android.link.fake.FakeAgentLink
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeGitLink
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeMacInfo
+import dev.nyx.android.link.real.realLink
 import dev.nyx.android.notify.LinkServiceControl
 import dev.nyx.android.notify.NoticeBoard
 import dev.nyx.android.settings.PhoneVoiceLanguages
@@ -28,13 +30,11 @@ import kotlinx.coroutines.SupervisorJob
 class AppContainer(app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    /** The one line that decides how the app reaches the Mac. */
-    val link: NyxLink = FakeLink(scope)
+    /** How the app reaches the Mac. Everybody holds this one; only the debug menu changes what is behind it. */
+    val link = SwitchLink(realLink(app, phoneName(app), BuildConfig.VERSION_NAME), scope)
 
-    /** The same for the conversations of its agents. */
+    /** Sample content, for as long as the Mac has none of it to give: shown only while [link] is a sample too. */
     val agents: AgentLink = FakeAgentLink(scope, link)
-
-    /** The same for the Git panel and the reviews. */
     val git: GitLink = FakeGitLink(scope)
     val findings: FindingsLink = FakeFindingsLink(scope)
 
@@ -43,8 +43,8 @@ class AppContainer(app: Application) {
 
     val settings = SettingsStore.of(app, scope)
 
-    val macs: MacInfoSource = FakeMacInfo(link, scope)
-    val asks = WaitingAsks(agents, link, scope)
+    val macs = FakeMacInfo(link, scope)
+    val asks = WaitingAsks(agents, link.sampleWorkspace, scope)
     val wraps = WrapStore(app)
     val voices: VoiceLanguages = PhoneVoiceLanguages(app)
     val notices = NoticeBoard(app, link, asks, settings)
@@ -52,4 +52,13 @@ class AppContainer(app: Application) {
     init {
         LinkServiceControl(app, link, scope)
     }
+
+    /** Shows sample content in place of the Mac, until the app is started again. */
+    fun useSample(sample: Boolean) {
+        if (BuildConfig.DEBUG) link.sample.value = if (sample) FakeLink(scope) else null
+    }
 }
+
+/** As the user calls the phone, so that they know it in the list on the Mac. */
+private fun phoneName(app: Application): String =
+    Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: Build.MODEL

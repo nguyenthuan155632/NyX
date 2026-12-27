@@ -10,6 +10,7 @@ import androidx.core.app.RemoteInput
 import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.MainActivity
 import dev.nyx.android.NyxApplication
+import dev.nyx.android.sampleLink
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.fake.FakeAgentSession
@@ -36,7 +37,7 @@ import java.util.concurrent.TimeUnit
 class LinkServiceTest {
     private val app = ApplicationProvider.getApplicationContext<NyxApplication>()
     private val container = app.container
-    private val link = container.link as FakeLink
+    private val link = container.sampleLink()
     private val manager = app.getSystemService(NotificationManager::class.java)
     private lateinit var service: ServiceController<LinkService>
 

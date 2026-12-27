@@ -2,6 +2,7 @@ package dev.nyx.android.link
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,7 +13,7 @@ import kotlinx.coroutines.launch
  * What the waiting agents ask, for whoever shows it outside their conversations. It reads along with the
  * conversation of every agent while that waits, and answers there.
  */
-class WaitingAsks(private val agents: AgentLink, link: NyxLink, private val scope: CoroutineScope) {
+class WaitingAsks(private val agents: AgentLink, workspace: Flow<Workspace?>, private val scope: CoroutineScope) {
     private class Reading(val session: AgentSession, val job: Job)
 
     private val reading = mutableMapOf<Long, Reading>()
@@ -22,7 +23,7 @@ class WaitingAsks(private val agents: AgentLink, link: NyxLink, private val scop
     val asks: StateFlow<Map<Long, AgentAsk>> = _asks.asStateFlow()
 
     init {
-        scope.launch { link.workspace.collect { follow(it.waitingAgents()) } }
+        scope.launch { workspace.collect { follow(it.waitingAgents()) } }
     }
 
     /** The conversation the ask of [pane] came from, while the agent waits. */

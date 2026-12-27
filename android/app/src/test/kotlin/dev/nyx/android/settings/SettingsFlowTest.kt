@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.MainActivity
 import dev.nyx.android.NyxApplication
+import dev.nyx.android.sampleLink
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.fake.FakeAgentSession
 import dev.nyx.android.link.fake.FakeLink
@@ -45,7 +46,7 @@ class SettingsFlowTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     private val app = ApplicationProvider.getApplicationContext<NyxApplication>()
-    private val link = app.container.link as FakeLink
+    private val link = app.container.sampleLink()
     private val stored get() = app.container.settings.settings.value
 
     @Before

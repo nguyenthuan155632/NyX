@@ -1,6 +1,8 @@
 package dev.nyx.android.link
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** What the app knows about its connection to the Mac. */
 sealed interface LinkState {
@@ -69,6 +71,9 @@ interface NyxLink {
 
     /** Sends a line of text to a waiting agent. */
     fun answer(pane: Long, text: String)
+
+    /** What did not work, each a sentence to show the user once. */
+    val problems: Flow<String> get() = emptyFlow()
 
     companion object {
         /** No window has this id: the Mac opens one. */

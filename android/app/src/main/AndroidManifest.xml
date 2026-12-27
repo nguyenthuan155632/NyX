@@ -3,6 +3,10 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- To connect again as soon as there is a network. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- To hear the Mac announce itself on the Wi-Fi. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <!-- The link to the Mac is kept open by a foreground service, from the start of the phone on. A service for a
          connected device has to hold one of the permissions to change the network. Nothing is changed with it. -->

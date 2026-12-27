@@ -1,0 +1,41 @@
+package dev.nyx.android.link
+
+import dev.nyx.android.link.fake.FakeLink
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+
+/** The [real] link, or a [sample] in its place while there is one. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class SwitchLink(private val real: NyxLink, scope: CoroutineScope) : NyxLink {
+    val sample = MutableStateFlow<FakeLink?>(null)
+
+    private val current: NyxLink get() = sample.value ?: real
+
+    override val state: StateFlow<LinkState> =
+        sample.flatMapLatest { (it ?: real).state }.stateIn(scope, SharingStarted.Eagerly, real.state.value)
+
+    override val workspace: StateFlow<Workspace?> =
+        sample.flatMapLatest { (it ?: real).workspace }.stateIn(scope, SharingStarted.Eagerly, real.workspace.value)
+
+    /** Null unless a sample is shown. */
+    val sampleWorkspace: Flow<Workspace?> = sample.flatMapLatest { it?.workspace ?: flowOf(null) }
+
+    override val problems: Flow<String> = sample.flatMapLatest { (it ?: real).problems }
+
+    override fun pair(code: String) = current.pair(code)
+    override fun pairScanned(payload: String) = current.pairScanned(payload)
+    override fun pairAt(address: String, code: String) = current.pairAt(address, code)
+    override fun cancel() = current.cancel()
+    override fun retry() = current.retry()
+    override fun acknowledgePaired() = current.acknowledgePaired()
+    override fun unpair() = current.unpair()
+    override fun newTab(window: Long) = current.newTab(window)
+    override fun answer(pane: Long, text: String) = current.answer(pane, text)
+}

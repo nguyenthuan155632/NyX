@@ -33,7 +33,7 @@ class PanelFlowTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
-    private val link get() = (compose.activity.application as NyxApplication).container.link as FakeLink
+    private val link get() = (compose.activity.application as NyxApplication).container.sampleLink()
 
     @Before
     fun connect() {

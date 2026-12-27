@@ -22,41 +22,54 @@ import dev.nyx.android.BuildConfig
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.FindingsLink
-import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeLink
 
 private val LocalOpenDebugMenu = staticCompositionLocalOf<(() -> Unit)?> { null }
 
-/** A long press here opens the debug menu. Does nothing in a release build or with a real link. */
+/** A long press here opens the debug menu. Does nothing in a release build. */
 @Composable
 fun Modifier.debugMenuGesture(): Modifier {
     val open = LocalOpenDebugMenu.current ?: return this
     return pointerInput(open) { detectTapGestures(onLongPress = { open() }) }
 }
 
-/** Lets [content] open a menu that jumps to any state of the [FakeLink], and of the [findings] when they are fake too. */
+/**
+ * Lets [content] open a menu that swaps the Mac for sample content, and jumps to any state of the [sample] and
+ * of its [findings].
+ */
 @Composable
-fun DebugMenuHost(link: NyxLink, findings: FindingsLink, content: @Composable () -> Unit) {
-    if (!BuildConfig.DEBUG || link !is FakeLink) return content()
+fun DebugMenuHost(
+    sample: FakeLink?,
+    findings: FindingsLink,
+    useSample: (Boolean) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    if (!BuildConfig.DEBUG) return content()
 
     var open by remember { mutableStateOf(false) }
     CompositionLocalProvider(LocalOpenDebugMenu provides { open = true }, content = content)
     if (open) {
         NyxSheet(onDismiss = { open = false }) { close ->
-            Text("Show a state", style = NyxType.question)
-            Column {
-                for (scene in FakeLink.Scene.entries) SceneRow(scene.label) { close { link.show(scene) } }
-                if (findings is FakeFindingsLink) {
-                    for (scene in FakeFindingsLink.Scene.entries) SceneRow(scene.label) { close { findings.show(scene) } }
+            if (sample != null) {
+                Text("Show a state", style = NyxType.question)
+                Column {
+                    for (scene in FakeLink.Scene.entries) Choice(scene.label) { close { sample.show(scene) } }
+                    if (findings is FakeFindingsLink) {
+                        for (scene in FakeFindingsLink.Scene.entries) Choice(scene.label) { close { findings.show(scene) } }
+                    }
+                    Choice("Back to the real Mac") { close { useSample(false) } }
                 }
+            } else {
+                Text("Debug", style = NyxType.question)
+                Choice("Show sample content") { close { useSample(true) } }
             }
         }
     }
 }
 
 @Composable
-private fun SceneRow(label: String, onClick: () -> Unit) = Box(
+private fun Choice(label: String, onClick: () -> Unit) = Box(
     Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick),
     contentAlignment = Alignment.CenterStart,
 ) { Text(label, style = NyxType.note) }

@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.debug.DebugMenuHost
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.home.ProblemBar
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.main.MainScreen
 import dev.nyx.android.notify.NoticeHost
@@ -25,10 +26,12 @@ import dev.nyx.android.pair.PairFlow
 /** Pairing until the Mac is connected, its workspace from then on. */
 @Composable
 fun NyxApp(container: AppContainer) {
-    val state by container.link.state.collectAsStateWithLifecycle()
+    val link = container.link
+    val state by link.state.collectAsStateWithLifecycle()
+    val sample by link.sample.collectAsStateWithLifecycle()
     var hadMac by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state) { if (state.macName != null) hadMac = true }
-    DebugMenuHost(container.link, container.findings) {
+    DebugMenuHost(sample, container.findings, container::useSample) {
         AnimatedContent(
             targetState = state,
             modifier = Modifier.fillMaxSize().background(Nyx.colors.background),
@@ -44,6 +47,7 @@ fun NyxApp(container: AppContainer) {
                 NoticeHost(container) { MainScreen(container, macName, online = shown is LinkState.Connected) }
             }
         }
+        ProblemBar(link.problems)
     }
 }
 
