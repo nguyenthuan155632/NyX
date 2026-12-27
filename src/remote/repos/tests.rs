@@ -48,7 +48,7 @@ fn only_what_is_open_in_a_tab_has_an_id_that_counts() {
     assert_eq!(list[0].id, id(&w.work), "the same in the next NyX");
     assert_eq!(repos.id_of(&inside).as_deref(), Some(list[0].id.as_str()));
     assert!(repos.find(&dirs, &list[0].id).is_ok());
-    assert_eq!(repos.find(&[w.top.clone()], &list[0].id), Err(CLOSED.into()), "its tab was closed");
+    assert_eq!(repos.find(std::slice::from_ref(&w.top), &list[0].id), Err(CLOSED.into()), "its tab was closed");
     assert_eq!(repos.find(&dirs, "../.."), Err(CLOSED.into()));
     git(&w.work, &["checkout", "--quiet", "--detach"]);
     assert_eq!(repos.list(&dirs, &[])[0].branch, None);

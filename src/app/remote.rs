@@ -35,6 +35,8 @@ pub(crate) struct Remote {
     running: Option<Running>,
     /// It is to be on and is not: why.
     failed: Option<String>,
+    /// When it is tried again then.
+    retry: Option<Instant>,
     watch: watch::Watch,
     /// Answers on their way to an agent.
     typing: Vec<requests::Typing>,
@@ -72,6 +74,9 @@ pub(crate) struct Remote {
 /// How often it is seen whether the way through Tailscale is still there, how
 /// often while it is not, and how often while the panel says so.
 const SEES: [Duration; 3] = [Duration::from_secs(300), Duration::from_secs(30), Duration::from_secs(3)];
+/// How long after a start that failed the next one is: the port may be free by
+/// then, or the file put right.
+const RETRIES: Duration = Duration::from_secs(30);
 /// The clocks are this much apart after a sleep that counts.
 const SLEPT: Duration = Duration::from_secs(20);
 
@@ -146,23 +151,40 @@ impl App {
         match Running::start(self.config.remote.port, self.proxy.clone()) {
             Ok(running) => {
                 self.remote.running = Some(running);
-                self.remote.failed = None;
+                (self.remote.failed, self.remote.retry) = (None, None);
                 self.keep_screens();
                 self.post_agents();
                 self.see_way();
             }
             Err(why) => {
-                eprintln!("nyx: {why}");
+                // Said once, however often it is tried.
+                if self.remote.failed.as_ref() != Some(&why) {
+                    eprintln!("nyx: {why}");
+                }
                 self.remote.failed = Some(why);
+                self.remote.retry = Some(Instant::now() + RETRIES);
             }
         }
+    }
+
+    /// Starts what did not start before, when it is time to. When it is next.
+    fn retry_due(&mut self, now: Instant) -> Option<Instant> {
+        if self.remote.retry? <= now {
+            self.remote.retry = None;
+            self.start_remote();
+            self.sync_pairing(now);
+            self.show_phones();
+        }
+        self.remote.retry
     }
 
     /// Has the way through Tailscale made, or seen to be there. What comes of
     /// it is told with `Event::Way`.
     fn see_way(&mut self) {
         let Some(port) = self.remote.running.as_ref().map(|running| running.server.port()) else { return };
-        self.route().map(|route| route.open(port));
+        if let Some(route) = self.route() {
+            route.open(port);
+        }
         self.remote.again = Some(Instant::now() + SEES[1]);
     }
 
@@ -220,7 +242,7 @@ impl App {
         self.config.remote.enabled = Some(false);
         self.save_remote(false);
         self.stop_remote();
-        self.remote.failed = None;
+        (self.remote.failed, self.remote.retry) = (None, None);
     }
 
     fn save_remote(&mut self, on: bool) {
@@ -350,8 +372,9 @@ impl App {
     pub(in crate::app) fn remote_due(&mut self, now: Instant) -> Option<Instant> {
         self.sync_pairing(now);
         let ticket = self.remote.ticket.as_ref().and_then(|ticket| ticket.ends(now));
+        let retry = self.retry_due(now);
         let way = self.way_due(now);
-        [ticket, way, self.panel_due(now), self.watch_due(now), self.typing_due(now), self.handing_due(now), self.keys_due(now), self.recheck_due(now)].into_iter().flatten().min()
+        [ticket, retry, way, self.panel_due(now), self.watch_due(now), self.typing_due(now), self.handing_due(now), self.keys_due(now), self.recheck_due(now)].into_iter().flatten().min()
     }
 
     /// Phones can pair exactly while a panel is open or `nyx remote pair` waits,

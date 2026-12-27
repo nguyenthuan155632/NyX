@@ -78,8 +78,10 @@ A low window leaves the switches out; they are in the config too.
 When the remote cannot be on, the panel says why:
 
 - The port is taken. NyX does not take another by itself, as your phones would not
-  find it: set `port` under `[remote]`.
-- The file with the paired phones cannot be read. NyX leaves it as it is.
+  find it: set `port` under `[remote]`, or quit the other program: NyX tries again every
+  half a minute.
+- The file with the paired phones cannot be read. NyX leaves it as it is, and looks
+  again every half a minute.
 - Another NyX runs. Only the one that has the session has the phones.
 - Tailscale is not there, or not on. NyX sees by itself when it is: within half a minute, or
   a few seconds while the panel is open.
@@ -448,12 +450,12 @@ has these requests.
 `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `F1` to `F12`, or a single
 character as it is typed without Ctrl or Alt.
 
-Of the history there may be fewer lines than were asked for: where it ends, when
-more than 500 were asked for, or when they are too long for one message. Those
 While a text or pictures are on their way to the agent in a pane, what is typed or pasted there
 is refused, and so is another text for it: it would be sent with them. `Esc` and what is pressed
 with Ctrl still get there.
 
+Of the history there may be fewer lines than were asked for: where it ends, when
+more than 500 were asked for, or when they are too long for one message. Those
 that are missing are the oldest, and `first` says where to go on.
 
 ### The screen
@@ -894,6 +896,7 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Agents that can be asked, reviewers of a review | 100 |
 | Text of a request to repair | 512 KiB, then it is cut |
 | Requests that take long, under way for one connection | 4 |
+| of them for all together, with those whose connection is gone | 16 |
 | Text for an agent | 64 KiB |
 | Id that a phone sends | 1 KiB |
 | Text to type | 4 KiB |
@@ -906,14 +909,13 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | From the connection to `hello`, or to the end of pairing | 10 seconds, however little comes at a time |
 | Longest silence, either way | 45 seconds without a whole frame |
 | Longest wait for the next part of a picture | 30 seconds, then the upload is let go |
+| From pairing to the first connection of a phone | 10 minutes, then it is not paired |
 | `ping` of an idle phone | every 15 seconds |
 | Looks at the workspace | at most 5 a second for all phones together, and none while no phone watches. A phone that begins to watch does not wait for its first |
-| of them for all together, with those whose connection is gone | 16 |
 | Looks at a repository, or at the reviews | at most 5 a second for each, for all phones together, and none while no phone watches it |
 | Pictures of what a phone watches | one in 500 milliseconds at most, in 2 seconds when it does not say. None while no phone watches |
 | Looks at the screen of a pane | at most 30 a second for all phones together, and always one after the last change. None while no phone has it open |
 
-| From pairing to the first connection of a phone | 10 minutes, then it is not paired |
 ## Where the paired phones are stored
 
 In one JSON file, at the path that the app gives as `Options::store`:
