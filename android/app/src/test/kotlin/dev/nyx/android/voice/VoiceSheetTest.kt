@@ -90,6 +90,16 @@ class VoiceSheetTest {
     }
 
     @Test
+    fun `words that waited to be read over are kept when the phone is turned, once`() {
+        show()
+        speech.state.value = SpeechState(SpeechState.Phase.Heard, "first", why = SpeechState.Why.Quiet)
+        compose.waitForIdle()
+        leave()
+        assertEquals(listOf("first"), typed)
+        assertEquals(1, dismissed)
+    }
+
+    @Test
     fun `a command stays to be read, also after a look at another app`() {
         show(command = true)
         says("git status")

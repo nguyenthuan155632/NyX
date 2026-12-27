@@ -38,7 +38,8 @@ fun VoiceSheet(
     val state by speech.state.collectAsStateWithLifecycle()
     val language = voice.language()
     // What the recogniser said for a text before this one is still there until it starts.
-    var begun by rememberSaveable { mutableStateOf(false) }
+    // Only a command is still to be read after a turn of the phone. Any other text is in its field by then.
+    var begun by if (command) rememberSaveable { mutableStateOf(false) } else remember { mutableStateOf(false) }
     var stopped by remember { mutableStateOf(false) }
     var given by remember { mutableStateOf(false) }
     val result by rememberUpdatedState(onResult)
@@ -65,9 +66,11 @@ fun VoiceSheet(
     // The microphone never stays open behind another app.
     LifecycleStartEffect(speech) {
         onStopOrDispose {
-            if (begun && speech.state.value.isOpen) {
-                speech.stop()
-                val said = speech.state.value.text.isNotBlank()
+            val open = speech.state.value.isOpen
+            if (open) speech.stop()
+            val said = speech.state.value.text.isNotBlank()
+            // It may have ended by itself, with words that wait to be read over: a turn of the phone would lose them.
+            if (begun && (open || !command && said)) {
                 if (!command) give()
                 if (!command || !said) {
                     dismiss()
