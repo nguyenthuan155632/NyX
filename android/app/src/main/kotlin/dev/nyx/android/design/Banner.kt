@@ -33,6 +33,7 @@ fun Banner(
         modifier
             .fillMaxWidth()
             .background(tone.fill, FieldShape)
+            .heightIn(min = 41.dp)
             .padding(start = 14.dp, end = 6.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         horizontalArrangement = Arrangement.spacedBy(12.dp),

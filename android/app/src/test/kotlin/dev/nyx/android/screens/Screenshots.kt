@@ -18,7 +18,7 @@ const val PHONE_LANDSCAPE = "w892dp-h412dp-land-xhdpi"
 const val TABLET = "w1024dp-h768dp-land-xhdpi"
 
 /** Where the pictures go, from the folder of the module. */
-private const val FOLDER = "build/outputs/roborazzi"
+internal const val FOLDER = "build/outputs/roborazzi"
 
 /** The bars the design leaves room for: 36 dp of status bar and 24 dp of gesture bar. */
 private fun systemBars() = WindowInsetsCompat.Builder()

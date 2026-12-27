@@ -60,7 +60,7 @@ fun ReplyField(
                         .heightIn(min = 52.dp)
                         .background(colors.card, ReplyShape)
                         .border(1.dp, colors.line, ReplyShape)
-                        .padding(start = 19.dp, end = 3.dp),
+                        .padding(start = 21.dp, end = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.weight(1f).padding(vertical = 13.dp)) {

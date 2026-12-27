@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.nyx.android.R
@@ -124,7 +125,8 @@ object NyxType {
 
     /** The size a terminal starts with. Pinching takes it from [TERMINAL_MIN] to [TERMINAL_MAX]. */
     val terminal = path
-    val diff = text(13f, 21f, family = JetBrainsMono)
+    /** The letters keep their exact width instead of a whole number of pixels, so lines are as long as designed. */
+    val diff = text(13f, 21f, family = JetBrainsMono).copy(textMotion = TextMotion.Animated)
 
     const val TERMINAL_MIN = 9f
     const val TERMINAL_MAX = 20f
