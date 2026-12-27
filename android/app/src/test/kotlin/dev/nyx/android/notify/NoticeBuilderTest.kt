@@ -96,6 +96,13 @@ class NoticeBuilderTest {
     }
 
     @Test
+    fun `what is kept on the Mac can only be opened`() {
+        val kept = build(Says.Asks(null, kept = true))
+        assertEquals("It needs an answer on the Mac, where this pane is kept", kept.text)
+        assertEquals(listOf("Open"), kept.buttons)
+    }
+
+    @Test
     fun `without answers in the shade everything only opens the app`() {
         val open = choices.copy(answerFromNotification = false)
         for (says in listOf(asks(migration), asks(sessions), Says.Asks("Which name?"))) {

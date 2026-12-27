@@ -16,7 +16,7 @@ data class Headline(val title: String, val note: String? = null)
 data class WaitingPane(val window: Long, val tab: Tab, val pane: Pane) {
     fun title(words: Words): String = words.text(R.string.home_pane_in_tab, pane.name, tab.title)
 
-    fun question(words: Words): String =
+    fun question(words: Words): String = if (pane.isKept) words.text(R.string.kept_question) else
         pane.question?.takeIf { it.isNotBlank() } ?: words.text(R.string.home_question_unknown)
 }
 

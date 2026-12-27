@@ -30,6 +30,12 @@ object SampleWorkspace {
         ),
     )
 
+    /** The agent waits, and is not for the phone. */
+    fun kept(now: Long): Workspace = workspace(
+        now,
+        Pane(CLAUDE, "claude", Kind.Agent, State.Waiting, Pane.KEPT, now - 2 * MINUTE),
+    )
+
     fun quiet(now: Long): Workspace = workspace(
         now,
         Pane(CLAUDE, "claude", Kind.Agent, State.Working, since = now - 6 * MINUTE),

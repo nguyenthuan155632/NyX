@@ -169,6 +169,9 @@
     <!-- The same for one as for many. -->
     <string name="main_waiting" tools:ignore="PluralsCandidate">%1$d waiting</string>
     <string name="main_findings_left" tools:ignore="PluralsCandidate">%1$d left</string>
+    <string name="kept_title">Kept on the Mac</string>
+    <string name="kept_text">You chose to keep this pane on the Mac, so its terminal and its conversation are not shown here. To change that, choose “Let phones see it” in the Phone panel of NyX.</string>
+    <string name="kept_question">It needs an answer on the Mac, where this pane is kept</string>
     <string name="main_not_yet">Not available from this Mac yet</string>
     <string name="main_changes_not_yet">NyX on your Mac doesn’t send the changed files to a phone yet.</string>
     <string name="main_findings_not_yet">NyX on your Mac doesn’t send the findings of a review to a phone yet.</string>

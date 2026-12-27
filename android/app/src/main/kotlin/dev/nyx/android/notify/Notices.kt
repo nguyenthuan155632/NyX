@@ -29,8 +29,8 @@ data class Notice(
 )
 
 sealed interface Says {
-    /** [ask] is null when only the plain question is known. */
-    data class Asks(val question: String?, val ask: AgentAsk? = null) : Says
+    /** [ask] is null when only the plain question is known. What is [kept] on the Mac is answered there. */
+    data class Asks(val question: String?, val ask: AgentAsk? = null, val kept: Boolean = false) : Says
     data class Finished(val detail: String?) : Says
     data class StoppedWithError(val detail: String?) : Says
     data class CommandEnded(val detail: String?, val failed: Boolean) : Says
@@ -148,6 +148,7 @@ private fun ending(was: Pane, now: Pane, choices: NotificationChoices): Says? {
 
 /** Details that belong to another question than the pane asks are older or newer than it, and are left out. */
 private fun Snapshot.asks(pane: Pane): Says.Asks {
+    if (pane.isKept) return Says.Asks(null, kept = true)
     val question = pane.question?.takeIf { it.isNotBlank() }
     val ask = (asks[pane.id] ?: pane.ask)?.takeIf { question == null || it.question == question }
     return Says.Asks(question ?: ask?.question, ask)

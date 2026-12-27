@@ -158,12 +158,16 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     look = LookEntry({ nav.navigate(LookListRoute) }, { nav.navigate(NotesRoute()) }, notes.firstOrNull(), notePictures),
                     slots = DetailSlots(
                         single = { open ->
-                            if (open.pane.kind == Pane.Kind.Web) {
+                            if (open.pane.isKept) {
+                                KeptPane(bottom)
+                            } else if (open.pane.kind == Pane.Kind.Web) {
                                 PageBeside(open, looks, has(Feature.Look), bottom)
                             } else if (has(Feature.Terminals)) HomeTerminal(open, terminals, Around.Beside) else NoTerminalYet(bottom)
                         },
                         inSplit = { open ->
-                            if (has(Feature.Look) && open.active && open.pane.kind == Pane.Kind.Web) {
+                            if (open.pane.isKept) {
+                                PaneStateCard(open.pane)
+                            } else if (has(Feature.Look) && open.active && open.pane.kind == Pane.Kind.Web) {
                                 PageBeside(open, looks, true, 0.dp)
                             } else if (has(Feature.Terminals) && open.active) {
                                 HomeTerminal(open, terminals, Around.Card)
@@ -172,6 +176,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                             }
                         },
                         menu = { open ->
+                            if (open.pane.isKept) return@DetailSlots
                             if (open.pane.kind == Pane.Kind.Web) {
                                 if (has(Feature.Look)) ToPage(open, nav)
                             } else {
@@ -205,6 +210,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                 TellOpenPane(container.notices, at.pane)
                 val back: () -> Unit = { nav.popBackStack() }
                 if (!has(Feature.Terminals)) return@composable NoTerminalYet(workspace.pane(at.pane), bottom, back)
+                workspace.pane(at.pane)?.takeIf { it.isKept }?.let { return@composable KeptPane(it, bottom, back) }
                 TerminalScreen(
                     at = at,
                     terminals = terminals,
@@ -226,6 +232,9 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                         onBack = { nav.popBackStack() },
                         onAnswer = { link.answer(route.pane, it) },
                     )
+                }
+                workspace.pane(route.pane)?.takeIf { it.isKept }?.let {
+                    return@composable KeptPane(it, bottom, onBack = { nav.popBackStack() })
                 }
                 // The look in the place of the terminal, on a screen that shows both sides.
                 var beside by rememberSaveable { mutableStateOf(false) }

@@ -62,6 +62,14 @@ data class Pane(
 
     @Serializable
     enum class State { Idle, Running, Working, Waiting, Finished, Failed }
+
+    /** The person keeps it on the Mac: it says how the pane is, and refuses everything else. */
+    val isKept: Boolean get() = detail == KEPT
+
+    companion object {
+        /** What the Mac says of such a pane, see "What leaves the Mac" in docs/agents.md. */
+        const val KEPT = "Kept on the Mac"
+    }
 }
 
 /** Reads and writes [Workspace]. A newer Mac may send fields this app does not know yet. */

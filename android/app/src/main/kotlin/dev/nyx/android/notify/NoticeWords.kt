@@ -82,7 +82,7 @@ fun Notice.words(choices: NotificationChoices, words: Words): NoticeText = when 
 
 private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words): NoticeText {
     val open = NoticeAction.Open()
-    val question = says.question ?: words.text(R.string.home_question_unknown)
+    val question = says.question ?: words.text(if (says.kept) R.string.kept_question else R.string.home_question_unknown)
     return when (val ask = says.ask) {
         is AgentAsk.Permission -> {
             val title = if (ask.isGrave) askTitle(name, ask, words) else words.text(R.string.notice_needs_answer, name)
@@ -119,7 +119,7 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words
         null -> NoticeText(
             words.text(R.string.notice_needs_answer, name),
             question,
-            if (answers) listOf(NoticeAction.Reply, open) else listOf(open),
+            if (answers && !says.kept) listOf(NoticeAction.Reply, open) else listOf(open),
         )
     }
 }

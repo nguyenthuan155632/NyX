@@ -25,6 +25,7 @@ import dev.nyx.android.link.fake.changePane
 import dev.nyx.android.look.LookEntry
 import dev.nyx.android.look.shot
 import dev.nyx.android.main.Destination
+import dev.nyx.android.main.KeptPane
 import dev.nyx.android.main.MainFrame
 import dev.nyx.android.words.waitingPanes
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +63,14 @@ class HomeScreenshots(private val theme: String) {
 
     @Test
     fun anAgentIsWaiting() = home("home-an-agent-is-waiting", waiting)
+
+    @Test
+    fun anAgentIsKeptOnTheMac() = home("home-an-agent-is-kept", SampleWorkspace.kept(NOW))
+
+    @Test
+    fun aPaneIsKeptOnTheMac() = page("pane-kept", null) { bottom ->
+        KeptPane(SampleWorkspace.kept(NOW).waitingPanes().first().pane, bottom) {}
+    }
 
     @Test
     fun toApproveHere() = home(

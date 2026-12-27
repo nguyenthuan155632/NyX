@@ -60,6 +60,7 @@ class FakeLink(
         OtherVersion("Pairing, versions don’t match"),
         AgentWaiting("Home, an agent is waiting"),
         NothingWaiting("Home, nothing waiting"),
+        AgentKept("Home, an agent is kept on the Mac"),
         NoTabs("Home, no tabs open"),
         Loading("Home, before the first snapshot"),
         VersionMismatch("Home, versions don’t match"),
@@ -90,6 +91,7 @@ class FakeLink(
             Scene.OtherVersion -> _state.value = LinkState.Unreachable(Reason.OtherVersion)
             Scene.AgentWaiting -> connected(SampleWorkspace.waiting(now()))
             Scene.NothingWaiting -> connected(SampleWorkspace.quiet(now()))
+            Scene.AgentKept -> connected(SampleWorkspace.kept(now()))
             Scene.NoTabs -> connected(Workspace(emptyList()))
             Scene.Loading -> connected(null)
             Scene.VersionMismatch -> {

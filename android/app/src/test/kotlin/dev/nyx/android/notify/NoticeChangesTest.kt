@@ -52,6 +52,13 @@ class NoticeChangesTest {
     private val waiting = at(agent(State.Waiting, "Run it?"))
 
     @Test
+    fun `an agent that is kept on the Mac is told, but not answered here`() {
+        val kept = at(agent(State.Waiting, detail = Pane.KEPT), asks = mapOf(11L to migration))
+        val notice = (changes(working, kept).single() as Raise).notice
+        assertEquals(Says.Asks(null, kept = true), notice.says)
+    }
+
+    @Test
     fun `an agent that begins to wait is told with its question and place`() {
         val change = changes(working, waiting).single() as Raise
         assertTrue(change.alert)

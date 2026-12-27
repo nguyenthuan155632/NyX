@@ -52,6 +52,8 @@ fun WaitingCard(
         modifier = modifier,
     ) {
         val ask = waiting.pane.ask
+        // It can be answered only there, as the question says.
+        if (waiting.pane.isKept) return@QuestionCard
         if (answers != null && ask != null && ask.isShort) {
             ShortAnswers(ask, answers, online)
             NyxButton(
