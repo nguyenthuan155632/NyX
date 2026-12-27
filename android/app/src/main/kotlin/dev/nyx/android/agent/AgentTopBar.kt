@@ -65,7 +65,6 @@ fun AgentTopBar(
 ) {
     Row(
         modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) GlyphButton(Glyphs.Back, stringResource(R.string.back), onBack) else Spacer(Modifier.width(12.dp))
@@ -75,7 +74,9 @@ fun AgentTopBar(
             Modifier
                 .weight(1f)
                 .clip(KeyShape)
-                .titleTaps(onInfo.takeIf { line != null || mode != null }, onHoldTitle),
+                .titleTaps(onInfo.takeIf { line != null || mode != null }, onHoldTitle)
+                // The round corners cut what lies in them: the first letter of the last line.
+                .padding(4.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -95,7 +96,10 @@ fun AgentTopBar(
             if (line != null) Text(line, style = AgentType.info, color = Nyx.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (onLook != null) GlyphButton(Glyphs.Read, stringResource(R.string.look_from_here), onLook)
-        if (onSwitch != null) SideSwitch(side, onSwitch)
+        if (onSwitch != null) {
+            Spacer(Modifier.width(4.dp))
+            SideSwitch(side, onSwitch)
+        }
     }
 }
 

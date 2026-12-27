@@ -2,6 +2,7 @@ package dev.nyx.android.design
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +32,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+/** The caret stands before the hint, and not on its first letter. */
+internal val CaretRoom = 4.dp
+
 private val ReplyShape = RoundedCornerShape(28.dp)
 
 /** The words of a [ReplyField] that a screen reader says. */
@@ -55,7 +59,7 @@ fun ReplyField(
     instead: Instead? = null,
     /** It lies over what scrolls below it. */
     floats: Boolean = false,
-    /** A button before the text. */
+    /** Buttons before the text. They stand close together, and the text begins well after them. */
     start: (@Composable (Modifier) -> Unit)? = null,
     /** What goes with the text, over it. */
     above: (@Composable () -> Unit)? = null,
@@ -83,7 +87,9 @@ fun ReplyField(
         if (above != null) Box(Modifier.padding(start = if (start == null) 0.dp else 10.dp, end = 10.dp, top = 14.dp)) { above() }
         Row(verticalAlignment = Alignment.Bottom) {
             val inside = Modifier.padding(vertical = 4.dp)
-            start?.invoke(inside)
+            if (start != null) {
+                Row(Modifier.padding(end = 6.dp), Arrangement.spacedBy((-6).dp)) { start(inside) }
+            }
             BasicTextField(
                 value = shown,
                 onValueChange = {
@@ -105,7 +111,7 @@ fun ReplyField(
                 decorationBox = { inner ->
                     Box(Modifier.padding(vertical = 14.dp)) {
                         if (value.isEmpty()) {
-                            Text(placeholder, style = NyxType.body, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(placeholder, Modifier.padding(start = CaretRoom), style = NyxType.body, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         inner()
                     }

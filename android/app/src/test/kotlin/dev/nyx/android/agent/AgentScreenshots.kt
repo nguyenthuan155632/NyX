@@ -1,6 +1,21 @@
 package dev.nyx.android.agent
 
 import androidx.compose.foundation.layout.Column
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import dev.nyx.android.settings.PictureSize
+import dev.nyx.android.link.fake.FakeLink
+import dev.nyx.android.link.AgentInfo
+import dev.nyx.android.attach.ScriptedUploads
+import dev.nyx.android.attach.Preparer
+import dev.nyx.android.attach.PictureFiles
+import dev.nyx.android.attach.Outgoing
+import dev.nyx.android.attach.Outbox
+import dev.nyx.android.attach.Attachments
+import dev.nyx.android.attach.Attaching
+import androidx.test.core.app.ApplicationProvider
+import android.app.Application
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
@@ -213,6 +228,34 @@ class AgentScreenshots(private val theme: String) {
     fun infoOpened() = picture("agent-info-opened", taps = listOf("Opus 5.6 · high · 14 % · $0.32")) {
         Page(view(AgentStatus.Finished, sample.finished, info = sample.info))
     }
+
+    private fun attaching(): Attaching {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val scope = CoroutineScope(Dispatchers.Main.immediate)
+        val files = PictureFiles(app)
+        val outgoing = Outgoing(11, scope, Attachments(scope, { ScriptedUploads() }, flowOf(true)), { ScriptedUploads() }, flowOf(false))
+        return Attaching(outgoing, Outbox(scope, FakeLink(scope), { ScriptedUploads() }, Preparer(app, files, { PictureSize.Large }), files), takes = true)
+    }
+
+    /** Nothing said yet, and the field has the caret: all of the three lines and of the hint is there. */
+    private fun begun(name: String, fontScale: Float = 1f) {
+        compose.show(dark = theme == "dark", fontScale, keyboard = 300) {
+            Page(view(AgentStatus.Ready, emptyList(), info = AgentInfo(model = "Fable 5.2", cost = "\$0.00")), attaching = attaching(), commands = CommandBook { SampleCommands.all })
+        }
+        pause(TapGate.RISE_MS + 100)
+        compose.onNodeWithContentDescription("Reply").performClick()
+        compose.settle()
+        capture("$name-$theme")
+    }
+
+    @Test
+    fun begun() = begun("agent-begun")
+
+    @Test
+    fun begunMedium() = begun("agent-begun-medium-font", fontScale = 1.3f)
+
+    @Test
+    fun begunLarge() = begun("agent-begun-large-font", fontScale = 2f)
 
     @Test
     fun infoLarge() = picture("agent-info-large-font", fontScale = 2f) {

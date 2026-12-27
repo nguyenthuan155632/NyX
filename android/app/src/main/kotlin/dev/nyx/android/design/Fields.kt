@@ -72,7 +72,7 @@ fun NyxField(
                     .padding(horizontal = 18.dp, vertical = 14.dp),
                 contentAlignment = if (minLines > 1) Alignment.TopStart else Alignment.CenterStart,
             ) {
-                if (value.isEmpty()) Text(placeholder, style = style, color = colors.muted, maxLines = maxLines)
+                if (value.isEmpty()) Text(placeholder, Modifier.padding(start = CaretRoom), style = style, color = colors.muted, maxLines = maxLines)
                 field()
             }
         },
