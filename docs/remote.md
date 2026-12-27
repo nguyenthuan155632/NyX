@@ -748,18 +748,20 @@ passes over both, and its pictures go as they always did.
 All of that holds, but for this:
 
 - **NyX never looks into it**, and never opens, shows or runs it. No kind is refused: a script is a text to
-  an agent, and what a file is called is never typed anywhere.
-- **Its name is made here.** It is `~/Library/Caches/Nyx/phone-uploads/<random>/phone_file.<ext>`. Only the ending
-  comes from the phone, in small letters, when it is 1 to 10 letters and digits: programs go by it. Any other is
-  left out, and so is the one of `.zshrc`. What the phone called the file is written beside it as an extended
-  attribute, to be shown.
+  an agent.
+- **It has its own name, in a plain form.** `Plan Q3.PDF` is `~/Library/Caches/Nyx/phone-uploads/<random>/Plan_Q3.pdf`,
+  so an agent that gets several can tell the invoice from the contract. The name has ASCII letters, digits,
+  `-`, `_` and `.` alone: each run of anything else is one `_`. It begins with no dot or dash and has at most 60 characters
+  before the ending. The ending stays, in small letters, when it is 1 to 10 letters and digits: programs go by
+  it. Without such an ending the dots become `_` too. Where no letter or digit is left, as of `請求書.pdf`, it is
+  `phone_file.pdf`. What the phone called the file is written beside it as an extended attribute, to be shown.
 - **It is in quarantine**, as a download of a browser is (`com.apple.quarantine`), and has the mode 0600. So a
   double-click in the Finder has macOS warn or check first. To read it, as an agent does, is as ever.
 - **An agent** gets the pictures first, each by itself, then the files with the text, as one paste and one
   prompt. Each file is a line of its own before the text, `@` and the path:
 
   ```
-  @/Users/sam/Library/Caches/Nyx/phone-uploads/4be1…/phone_file.pdf
+  @/Users/sam/Library/Caches/Nyx/phone-uploads/4be1…/Plan_Q3.pdf
   Sum this up
   ```
 
@@ -769,7 +771,7 @@ All of that holds, but for this:
   Return would take one of those instead of sending the prompt. Codex gets the same, which was not tried.
 - **The conversation** has the files beside the text, and the text without those lines:
   `{"type":"prompt","id":"p1","text":"Sum this up","files":[{"name":"Plan Q3.pdf","size":48211,"kind":"file"}]}`.
-  `size` is missing once the file was deleted, and `name` is `file.pdf` then. An app that does not know
+  `size` is missing once the file was deleted, and `name` is the plain one then, `Plan_Q3.pdf`. An app that does not know
   `files` passes over it. A file cannot be read back from the Mac.
 
 ## The repositories

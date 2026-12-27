@@ -56,13 +56,13 @@ fn a_phone_sends_files_to_an_agent_and_to_a_terminal() {
     println!("{sent:?}");
     assert_eq!((sent.name.as_deref(), sent.size, sent.kind, sent.width), (Some("Plan Q3.PDF"), Some(plan.len() as u64), Some(UploadKind::File), None));
     let plan_path = kept().pop().unwrap();
-    assert!(plan_path.ends_with("phone_file.pdf") && std::fs::read(&plan_path).unwrap() == plan);
+    assert!(plan_path.ends_with("Plan_Q3.pdf") && std::fs::read(&plan_path).unwrap() == plan);
     let marks = Command::new("/usr/bin/xattr").arg("-l").arg(&plan_path).output().unwrap();
     println!("{}", String::from_utf8_lossy(&marks.stdout));
     assert!(String::from_utf8_lossy(&marks.stdout).contains("com.apple.quarantine: 0083;"));
     let word = sends(&session, &letter, "Thư gửi.docx").file;
     let letter_path = kept().pop().unwrap();
-    assert!(letter_path.ends_with("phone_file.docx"));
+    assert!(letter_path.ends_with("Th_g_i.docx"));
 
     // A shell gets the path, and does not run it.
     session.term_type(id, "wc -c ", WAIT).unwrap();
@@ -140,7 +140,7 @@ fn the_real_claude_reads_a_file_from_a_phone() {
     println!("{}", desk.shown());
     let (text, pictures, files) = prompt(&desk, 1).expect("the second prompt");
     println!("{text:?}");
-    assert!(text.ends_with("Only these two words.") && !text.contains("phone_file"));
+    assert!(text.ends_with("Only these two words.") && !text.contains("phone-uploads"));
     assert_eq!((pictures, files), (1, vec![attached("list.csv", list)]));
     assert!(desk.view.items.iter().any(|item| matches!(item, AgentItem::Message { markdown, .. } if markdown.contains("MANGO") && markdown.contains("QUINCE"))));
     desk.leaves();

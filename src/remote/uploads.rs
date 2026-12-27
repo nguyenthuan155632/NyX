@@ -1,5 +1,5 @@
 //! The pictures and files that phones sent: each in a folder of its own, under a
-//! name that is made here. A phone gets a word for one, which is good until NyX quits, and
+//! name that is made here of what the phone calls it. A phone gets a word for one, which is good until NyX quits, and
 //! never learns where it is. They are in the folder for caches, as they are of use
 //! only until the agent has read them: old ones go by themselves.
 
@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime};
 use nyx_remote::{Mime, Upload, UploadIs};
 
 mod marks;
+mod names;
 pub mod prompt;
 
 /// How long one is kept.
@@ -22,10 +23,6 @@ const KEEPS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const MOST: u64 = 200 * 1024 * 1024;
 /// Most characters of a picture's name, without its ending.
 const NAME: usize = 40;
-/// What every other file is called. No picture is: its name has no `_`.
-const FILE: &str = "phone_file";
-/// Most characters of the ending that such a file may keep.
-const END: usize = 10;
 
 // The app on a phone knows these by “Let phones send pictures” and “send it again”.
 pub const PICTURES_OFF: &str = "Phones may not send pictures and files: turn on “Let phones send pictures and files” in the Phone panel on the Mac";
@@ -117,7 +114,7 @@ fn write(folder: &Path, upload: &Upload) -> io::Result<PathBuf> {
     let name = upload.name.as_deref();
     let path = own.join(match upload.is {
         UploadIs::Picture { mime, .. } => picture_name(name, mime),
-        UploadIs::File => plain_name(name.unwrap_or_default()),
+        UploadIs::File => names::plain(name.unwrap_or_default()),
     });
     let written = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).and_then(|mut file| file.write_all(&upload.data));
     if let Err(error) = written {
@@ -130,16 +127,6 @@ fn write(folder: &Path, upload: &Upload) -> io::Result<PathBuf> {
         let _ = name.map(|name| marks::set_name(&path, name));
     }
     Ok(path)
-}
-
-/// The name of a file that is no picture. Of what the phone called it only the
-/// ending is in it, as programs go by that, and only when it is a plain word.
-fn plain_name(name: &str) -> String {
-    let end = name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()).map(|(_, end)| end.to_ascii_lowercase());
-    match end.filter(|end| (1..=END).contains(&end.len()) && end.bytes().all(|b| b.is_ascii_alphanumeric())) {
-        Some(end) => format!("{FILE}.{end}"),
-        None => FILE.into(),
-    }
 }
 
 /// A name that is one word for a shell and for an agent, and says nothing of a
@@ -263,38 +250,17 @@ mod tests {
     }
 
     #[test]
-    fn a_file_has_a_name_that_is_made_here_and_its_ending() {
-        for (name, is) in [
-            ("Report Q3.PDF", "phone_file.pdf"),
-            ("archive.tar.gz", "phone_file.gz"),
-            ("../../x", "phone_file"),
-            ("a/../../b.p/df", "phone_file"),
-            (".zshrc", "phone_file"),
-            ("agnp.exe", "phone_file.exe"),
-            ("Makefile", "phone_file"),
-            ("x.", "phone_file"),
-            ("x.a b", "phone_file"),
-            ("x.$(reboot)", "phone_file"),
-            ("x.\u{202e}gnp", "phone_file"),
-            ("x.phần", "phone_file"),
-            ("x.webarchives", "phone_file"),
-            ("", "phone_file"),
-        ] {
-            assert_eq!(plain_name(name), is, "{name:?}");
-        }
-        assert_eq!(plain_name(&format!("{}.docx", "n".repeat(300))), "phone_file.docx");
-    }
-
-    #[test]
     fn a_file_is_kept_with_its_name_beside_it_and_never_runs() {
         let folder = Folder::new("file");
         let uploads = folder.uploads();
         let sent = |upload: &Upload| uploads.find(&uploads.store(upload, SystemTime::now()).unwrap()).unwrap();
         let script = sent(&Upload { is: UploadIs::File, ..upload("Clean up ✨.command", b"#!/bin/sh\n") });
-        assert!(script.file && script.path.ends_with("phone_file.command") && fs::read(&script.path).unwrap() == b"#!/bin/sh\n");
+        assert!(script.file && script.path.ends_with("Clean_up.command") && fs::read(&script.path).unwrap() == b"#!/bin/sh\n");
         assert_eq!(fs::metadata(&script.path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(marks::name(&script.path).as_deref(), Some("Clean up ✨.command"));
         assert!(marks::is_quarantined(&script.path), "macOS asks before it opens it");
+        let up = sent(&Upload { is: UploadIs::File, ..upload("../../../.ssh/config", b"x") });
+        assert!(up.path.starts_with(folder.0.join("phone-uploads")) && up.path.components().all(|part| part.as_os_str() != ".."), "{up:?}");
         let picture = sent(&upload("phone_file.png", b"picture"));
         assert!(!picture.file && picture.path.ends_with("phone-file.png") && !marks::is_quarantined(&picture.path), "as before");
     }
