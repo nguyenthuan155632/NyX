@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::connection::Visit;
 use super::dispatch::Then;
+use super::shared::Shared;
 use super::terminal::{Outcome, value};
 use crate::clip::check;
 use crate::limits::{MAX_AGENT_ITEMS, MAX_AGENTS, MAX_ID, MAX_REPLY};
@@ -86,23 +87,23 @@ pub(crate) fn close(visit: &Visit, outbox: &Outbox, pane: u64) -> Outcome {
 
 /// Never more than was asked for, and of items so long that they do not fit
 /// into a reply only the last ones.
-pub(crate) fn older(visit: &Visit, pane: u64, before: &str, count: u32) -> Outcome {
+pub(crate) fn older(shared: &Shared, pane: u64, before: &str, count: u32) -> Outcome {
     check("id", before, MAX_ID)?;
     let count = count.min(MAX_AGENT_ITEMS as u32);
-    value(visit.shared.host.agent_older(pane, before, count)?.tidy(count as usize))
+    value(shared.host.agent_older(pane, before, count)?.tidy(count as usize))
 }
 
-pub(crate) fn detail(visit: &Visit, pane: u64, item: &str) -> Outcome {
+pub(crate) fn detail(shared: &Shared, pane: u64, item: &str) -> Outcome {
     check("id", item, MAX_ID)?;
-    value(visit.shared.host.agent_detail(pane, item)?.tidy())
+    value(shared.host.agent_detail(pane, item)?.tidy())
 }
 
-pub(crate) fn reply(visit: &Visit, pane: u64, text: &str) -> Outcome {
+pub(crate) fn reply(shared: &Shared, pane: u64, text: &str) -> Outcome {
     check("text", text, MAX_REPLY)?;
-    visit.shared.host.agent_reply(pane, text).map(Value::from)
+    shared.host.agent_reply(pane, text).map(Value::from)
 }
 
-pub(crate) fn answer(visit: &Visit, pane: u64, ask: &str, answer: AgentAnswer) -> Outcome {
+pub(crate) fn answer(shared: &Shared, pane: u64, ask: &str, answer: AgentAnswer) -> Outcome {
     check("id", ask, MAX_ID)?;
-    visit.shared.host.agent_answer(pane, ask, answer).map(Value::from)
+    shared.host.agent_answer(pane, ask, answer).map(Value::from)
 }

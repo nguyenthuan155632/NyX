@@ -7,14 +7,19 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentView, is_false};
+use crate::git::{GitStatus, Repo};
+use crate::loaded::Loaded;
 use crate::model::Workspace;
 use crate::sync::{lock, wait};
 use crate::term::{TermScreen, TermStatus};
+use crate::topic::Topic;
 
 /// Something that happened in a session. As JSON,
 /// `{"t":"workspace","workspace":{…}}`, `{"t":"term","pane":7,"screen":{…}}`,
 /// `{"t":"term_status","pane":7,"status":{"type":"closed"}}`,
-/// `{"t":"agent","pane":7,"view":{…},"reset":true}` or
+/// `{"t":"agent","pane":7,"view":{…},"reset":true}`,
+/// `{"t":"git_repos","repos":[…]}`,
+/// `{"t":"git_status","repo":"…","status":{"type":"ready","value":{…}}}` or
 /// `{"t":"closed","reason":"…"}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -36,6 +41,11 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "is_false")]
         reset: bool,
     },
+    /// The repositories there are, while they are watched.
+    GitRepos { repos: Vec<Repo> },
+    /// What changed in a repository, while that is watched. It is never
+    /// [`Loaded::Loading`].
+    GitStatus { repo: String, status: Loaded<GitStatus> },
     /// The session is over.
     Closed { reason: String },
 }
@@ -45,7 +55,7 @@ impl Event {
     fn pane(&self) -> Option<u64> {
         match self {
             Event::Term { pane, .. } | Event::TermStatus { pane, .. } => Some(*pane),
-            Event::Workspace { .. } | Event::Agent { .. } | Event::Closed { .. } => None,
+            _ => None,
         }
     }
 }
@@ -118,6 +128,22 @@ impl Events {
     /// The app wants to hear no more of the conversation of `pane`.
     pub(crate) fn forget_agent(&self, pane: u64) {
         lock(&self.state).waiting.retain(|event| !matches!(event, Event::Agent { pane: other, .. } if *other == pane));
+    }
+
+    /// Add `event`, all there is of `topic`, in the place of one that was not
+    /// taken yet.
+    pub(crate) fn see(&self, topic: &Topic, event: Event) {
+        let mut state = lock(&self.state);
+        match state.waiting.iter_mut().find(|old| Topic::of(old).as_ref() == Some(topic)) {
+            Some(old) => *old = event,
+            None => state.waiting.push_back(event),
+        }
+        self.ready.notify_all();
+    }
+
+    /// The app wants to hear no more of `topic`.
+    pub(crate) fn forget(&self, topic: &Topic) {
+        lock(&self.state).waiting.retain(|event| Topic::of(event).as_ref() != Some(topic));
     }
 
     /// Nothing comes any more. The first reason counts.

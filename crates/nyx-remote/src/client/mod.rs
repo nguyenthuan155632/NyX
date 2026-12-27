@@ -8,6 +8,7 @@ mod agent;
 mod dial;
 mod error;
 mod events;
+mod git;
 mod held;
 mod pairing;
 mod reader;

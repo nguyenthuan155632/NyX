@@ -63,6 +63,22 @@ pub const MAX_DIFF_LINES: usize = 5000;
 /// Most bytes of them, as they are written.
 pub(crate) const MAX_DIFF_BYTES: usize = 1024 * 1024;
 
+/// Most topics that one connection watches at once, such as the status of a
+/// repository.
+pub const MAX_WATCHED: usize = 32;
+/// Most repositories.
+pub const MAX_REPOS: usize = 200;
+/// Most files of a repository that are sent, or named in one request.
+pub const MAX_FILES: usize = 5000;
+/// Most bytes of a list, as it is written.
+pub(crate) const MAX_LIST_BYTES: usize = 2 * 1024 * 1024;
+/// Most bytes of a path, and of the name of a repository.
+pub const MAX_PATH: usize = 4 * 1024;
+/// Most bytes of what git or a hook printed. The last ones are sent.
+pub const MAX_WORDS: usize = 64 * 1024;
+/// Most requests that take long under way for one connection.
+pub const MAX_ERRANDS: usize = 4;
+
 /// Longest name of a phone or of a Mac, in characters.
 pub(crate) const MAX_NAME: usize = 64;
 

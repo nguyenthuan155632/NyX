@@ -14,10 +14,11 @@ use std::time::Duration;
 
 use crate::agent_news::{Moment, news};
 use crate::latest::{Due as Later, Latest};
-use crate::limits::{MAX_AGENTS, MAX_TERMS, MAX_WAITING};
+use crate::limits::{MAX_AGENTS, MAX_TERMS, MAX_WAITING, MAX_WATCHED};
 use crate::seal::Sealer;
 use crate::sync::{lock, wait};
 use crate::term::{TermScreen, TermStatus};
+use crate::topic::{Shot, Topic};
 use crate::views::{Due, Views};
 use crate::wire::{self, FromMac};
 
@@ -38,7 +39,9 @@ struct State {
     views: Views,
     /// The conversations that are open.
     agents: Latest<u64, Moment>,
-    /// Whose turn it is of those two, so that neither keeps the other waiting.
+    /// What else is watched.
+    topics: Latest<Topic, Shot>,
+    /// Whose turn it is of those three, so that none keeps another waiting.
     turn: usize,
     /// Nothing more is taken.
     closed: bool,
@@ -50,6 +53,7 @@ enum Next {
     Workspace(Arc<[u8]>),
     Term(Due),
     Agent(Later<u64, Moment>),
+    Topic(Arc<Shot>),
     /// Nothing came for as long as was asked.
     Idle,
     End,
@@ -58,12 +62,13 @@ enum Next {
 impl State {
     /// The next of what is watched, of each kind in turn.
     fn watched(&mut self) -> Option<Next> {
-        const KINDS: usize = 2;
+        const KINDS: usize = 3;
         (0..KINDS).find_map(|_| {
             self.turn = (self.turn + 1) % KINDS;
             match self.turn {
                 0 => self.views.next().map(Next::Term),
-                _ => self.agents.next().map(Next::Agent),
+                1 => self.agents.next().map(Next::Agent),
+                _ => self.topics.next().map(|due| Next::Topic(due.to)),
             }
         })
     }
@@ -157,6 +162,26 @@ impl Outbox {
         self.ready.notify_all();
     }
 
+    /// The same as [`has_agent_room`](Self::has_agent_room) for a topic.
+    pub(crate) fn has_topic_room(&self, topic: &Topic) -> bool {
+        lock(&self.state).topics.has_room(topic, MAX_WATCHED)
+    }
+
+    /// Send `reply`, after it `shot`, also when the phone has the same already,
+    /// and from then on what is shown of `topic`.
+    pub(crate) fn open_topic(&self, reply: Vec<u8>, topic: Topic, shot: Arc<Shot>) -> bool {
+        self.reply_and(reply, |state| state.topics.begin_with(topic, shot))
+    }
+
+    pub(crate) fn close_topic(&self, topic: &Topic) {
+        lock(&self.state).topics.close(topic);
+    }
+
+    pub(crate) fn show_topic(&self, topic: &Topic, shot: &Arc<Shot>) {
+        lock(&self.state).topics.show(topic, shot);
+        self.ready.notify_all();
+    }
+
     /// Take nothing more, and end once the messages that wait are sent.
     pub(crate) fn finish(&self) {
         self.close(false);
@@ -173,6 +198,7 @@ impl Outbox {
         state.newest = None;
         state.views.clear();
         state.agents.clear();
+        state.topics.clear();
         if drop {
             state.messages.clear();
         }
@@ -221,6 +247,7 @@ impl Outbox {
                         sealer.send(&mut to, &wire::bytes(&FromMac::Agent { pane, news: news(&from, &moment) }))?;
                     }
                 }
+                Next::Topic(shot) => sealer.send(&mut to, &wire::bytes(&shot.message))?,
                 Next::Idle => sealer.send(&mut to, &idle.map(|(_, message)| message()).unwrap_or_default())?,
                 Next::End => return Ok(()),
             }

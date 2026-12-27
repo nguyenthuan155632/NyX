@@ -15,6 +15,7 @@ use super::devices::Devices;
 use super::peers::{PeerId, Peers};
 use super::terms::Terms;
 use super::threads::Threads;
+use super::watches::Watches;
 use super::{Host, Notice, Options};
 use crate::id::DeviceId;
 use crate::limits::{self, PROTOCOL};
@@ -33,6 +34,7 @@ pub(crate) struct Shared {
     pub desk: Desk,
     pub terms: Terms,
     pub agents: Agents,
+    pub git: Watches,
     pub threads: Threads,
     book: Mutex<Book>,
 }
@@ -47,6 +49,7 @@ impl Shared {
             desk: Desk::default(),
             terms: Terms::default(),
             agents: Agents::default(),
+            git: Watches::default(),
             threads: Threads::default(),
             book: Mutex::new(Book::new(timing.code)),
             timing,
@@ -85,6 +88,7 @@ impl Shared {
     pub(crate) fn leave(&self, id: PeerId) {
         self.terms.leave(id);
         self.agents.leave(id);
+        self.git.leave(id);
         if let Some(device) = self.peers.leave(id) {
             self.devices.seen(&device, self.timing.clock.now());
             self.desk.tell(Notice::PeersChanged);

@@ -1,0 +1,42 @@
+//! Requests that may take the app long, such as a commit with its hooks. Each
+//! has a thread of its own, so that the phone goes on meanwhile: it could not
+//! even tell a Mac at work from one that is gone.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+
+use super::connection::Visit;
+use super::dispatch;
+use super::session::reply;
+use crate::limits::MAX_ERRANDS;
+use crate::outbox::Outbox;
+use crate::request::Request;
+
+/// How many a connection has under way: each has one of these.
+#[derive(Default)]
+pub(crate) struct Errands(Arc<()>);
+
+/// Whether `request` is one of them.
+pub(crate) fn is_long(request: &Request) -> bool {
+    matches!(request, Request::GitRefresh { .. } | Request::GitCommit { .. } | Request::GitWriteMessage { .. })
+}
+
+impl Errands {
+    /// Do what the phone asks and send the reply once it is done. An error when
+    /// it is not even begun.
+    pub(crate) fn start(&self, visit: &Visit, outbox: &Arc<Outbox>, id: u64, request: Request) -> Result<(), String> {
+        if Arc::strong_count(&self.0) > MAX_ERRANDS {
+            return Err(format!("NyX is still busy with {MAX_ERRANDS} other things for this phone"));
+        }
+        let (counted, outbox) = (self.0.clone(), outbox.clone());
+        let work = move |shared: Arc<super::shared::Shared>| {
+            // Whatever comes of it, there is one reply.
+            let outcome = catch_unwind(AssertUnwindSafe(|| dispatch::host(&shared, request))).unwrap_or_else(|_| Err("something went wrong in NyX".into()));
+            drop(counted);
+            if !outbox.send(reply(id, outcome)) {
+                outbox.abandon();
+            }
+        };
+        visit.shared.spawn("remote errand", work).map_err(|error| format!("NyX could not begin: {error}"))
+    }
+}

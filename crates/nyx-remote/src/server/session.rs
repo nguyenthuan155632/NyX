@@ -8,6 +8,7 @@ use std::thread;
 
 use super::connection::Visit;
 use super::dispatch::{self, Then};
+use super::errands::{self, Errands};
 use super::pairing::failed;
 use super::terminal;
 use crate::frame;
@@ -85,15 +86,22 @@ impl Drop for Ending<'_> {
 /// Do what the phone asks until the connection ends. Whether that is because
 /// the phone was told goodbye, which still has to be sent.
 fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Arc<Outbox>) -> bool {
+    let errands = Errands::default();
     while let Ok(message) = incoming.next() {
         let Some((id, request)) = wire::read_call(&message) else { return false };
         let (outcome, then) = match request {
+            // Its reply comes later, unless it is not even begun.
+            Ok(request) if errands::is_long(&request) => match errands.start(visit, outbox, id, request) {
+                Ok(()) => continue,
+                Err(error) => (Err(error), Then::Nothing),
+            },
             Ok(request) => dispatch::answer(visit, outbox, device, request),
             Err(error) => (Err(error), Then::Nothing),
         };
         let reply = reply(id, outcome);
         let sent = match &then {
             Then::View { pane, screen } => outbox.open_term(reply, *pane, screen.clone()),
+            Then::Show { topic, shot, .. } => outbox.open_topic(reply, topic.clone(), shot.clone()),
             Then::Follow { pane, moment } => outbox.open_agent(reply, *pane, moment.clone()),
             _ => outbox.send(reply),
         };
@@ -105,6 +113,7 @@ fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Arc
             Then::Nothing => {}
             Then::View { pane, screen } => terminal::begin(visit, outbox, pane, screen.revision),
             Then::Follow { pane, .. } => visit.shared.agents.begin(pane, visit.id),
+            Then::Show { topic, mark, .. } => visit.shared.watches(&topic).begin(topic.clone(), visit.id, outbox, mark),
             Then::Watch => {
                 outbox.show_again();
                 let first = visit.shared.peers.watch(visit.id);
@@ -117,7 +126,7 @@ fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Arc
 }
 
 /// What does not fit into a message is not worth the connection.
-fn reply(id: u64, outcome: Result<serde_json::Value, String>) -> Vec<u8> {
+pub(crate) fn reply(id: u64, outcome: Result<serde_json::Value, String>) -> Vec<u8> {
     let bytes = |outcome| wire::bytes(&FromMac::Reply(Numbered { id, reply: Reply::from(outcome) }));
     let whole = bytes(outcome);
     if whole.len() <= MAX_MESSAGE { whole } else { bytes(Err("the answer is too long to send".into())) }

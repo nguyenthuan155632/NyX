@@ -53,6 +53,12 @@ impl<K: Clone + PartialEq, S: Snapshot> Latest<K, S> {
         self.open.push_back(Entry { key, newest: sent.revision(), sent: Some(sent), next: None });
     }
 
+    /// The phone is to be sent `first`, whatever it had.
+    pub(crate) fn begin_with(&mut self, key: K, first: Arc<S>) {
+        self.close(&key);
+        self.open.push_back(Entry { key, newest: first.revision(), sent: None, next: Some(first) });
+    }
+
     pub(crate) fn close(&mut self, key: &K) {
         self.open.retain(|entry| entry.key != *key);
     }

@@ -8,9 +8,12 @@ mod connection;
 mod desk;
 mod devices;
 mod dispatch;
+mod errands;
+mod git;
 mod host;
 mod keeper;
 mod listen;
+mod looks;
 mod pairing;
 mod peers;
 mod pump;
@@ -20,6 +23,7 @@ mod store;
 mod terminal;
 mod terms;
 mod threads;
+mod watches;
 
 use std::io;
 use std::path::PathBuf;
@@ -41,6 +45,7 @@ use crate::agent::AgentChange;
 use crate::id::DeviceId;
 use crate::term::TermStatus;
 use crate::timing::Timing;
+use crate::topic::Topic;
 use shared::Shared;
 
 /// What changed.
@@ -119,6 +124,7 @@ impl Server {
         let server = Self { shared: shared.clone(), port };
         shared.spawn("remote keeper", |shared| keeper::run(&shared))?;
         shared.spawn("remote terminals", |shared| pump::run(&shared))?;
+        shared.spawn("remote git", |shared| shared.git.run(&shared))?;
         shared.spawn("remote listener", move |shared| listen::run(&shared, &listener))?;
         Ok(server)
     }
@@ -163,6 +169,20 @@ impl Server {
         self.shared.agents.changed(pane, change);
     }
 
+    /// The repository with the id `repo` may have changed: its files, its branch
+    /// or the agent in it. Right to call too often, as
+    /// [`changed`](Self::changed) is, and as cheap: the host is asked at most
+    /// five times a second for each, only for what a phone watches, and what a
+    /// phone has already is not sent to it again.
+    pub fn git_changed(&self, repo: &str) {
+        git::changed(&self.shared, repo);
+    }
+
+    /// Another repository may be there, or one less.
+    pub fn git_repos_changed(&self) {
+        self.shared.git.changed(&Topic::GitRepos);
+    }
+
     /// Let phones pair, with the code that is returned. When they can already,
     /// that is the one there is.
     pub fn open_pairing(&self) -> Pairing {
@@ -202,6 +222,7 @@ impl Server {
         if self.shared.peers.stop() {
             self.shared.desk.stop();
             self.shared.terms.stop();
+            self.shared.git.stop();
             // Only once: later the port may be somebody else's.
             listen::wake(self.port);
         }

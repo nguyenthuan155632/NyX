@@ -18,6 +18,7 @@ runtime, and is the same code on macOS and Android.
 - [Messages](#messages)
 - [The terminals](#the-terminals)
 - [The conversations of the agents](#the-conversations-of-the-agents)
+- [The repositories](#the-repositories)
 - [Limits and times](#limits-and-times)
 - [Where the paired phones are stored](#where-the-paired-phones-are-stored)
 - [How NyX uses it](#how-nyx-uses-it)
@@ -182,7 +183,8 @@ These hold whatever a phone, or something that says it is one, sends.
 - No phone holds up NyX or another phone. Each connection has threads and a queue
   of its own, and what the app is told or asked is on a thread of the server.
 - Of the workspace only the newest waits for a phone that is slow, and of each
-  pane only its newest screen and the newest of its conversation. One that does not take its replies loses the
+  pane only its newest screen and the newest of its conversation. The same goes for
+  whatever else it watches. One that does not take its replies loses the
   connection.
 - For a pane that no phone has open, nothing is done at all, however much it
   prints.
@@ -280,6 +282,10 @@ picks, and gets exactly one reply to each:
 {"t":"reply","id":7,"ok":false,"error":"there is no pane 9"}
 ```
 
+The replies come in the order of the requests, but for those to what may take long:
+`git_refresh`, `git_commit` and `git_write_message` are done beside the others, and their
+replies come when they are done. There can be 4 of them under way.
+
 `result` is left out when there is nothing to say.
 
 | Request | What it does | `result` |
@@ -297,6 +303,7 @@ picks, and gets exactly one reply to each:
 | --- | --- |
 | `term` | [The terminals](#the-terminals) |
 | `agent` | [The conversations of the agents](#the-conversations-of-the-agents) |
+| `git` | [The repositories](#the-repositories) |
 
 It is the app that lists what it really does, in `Host::features`. A Mac that leaves
 `features` out has none of them, and a phone passes over a name that it does not know.
@@ -308,7 +315,8 @@ see what it does not do. Something without an `id` or a `t` is no request, and
 ends the connection. So does a first request that is not `hello`, after an error.
 
 What the Mac sends on its own has no `id`: `{"t":"workspace","workspace":{…}}`,
-`term` and `term_status` of a pane that is open, and `agent` of a conversation that is. A phone passes over a `t` that it
+`term` and `term_status` of a pane that is open, `agent` of a conversation that is,
+and `git_repos` and `git_status` when they are watched. A phone passes over a `t` that it
 does not know.
 
 ### The workspace
@@ -473,6 +481,52 @@ it has not taken: `{"t":"agent","pane":7,"view":{"status":…,"items":[…],"ask
 `reset` is there after `agent_open` too, and says that older items the app has read do not
 belong before these. Without it they do, and so do those that went by `drop`.
 
+## The repositories
+
+A Mac with the feature `git` has the repositories of its open tabs, as its Git panel shows
+them. `repo` is the `id` of one. The names are those of `Git.kt` in the app.
+
+| Request | What it does | `result` |
+| --- | --- | --- |
+| `{"t":"git_repos","id":2}` | Reads which there are | `[{"id":"r1","name":"shop","folder":"~/shop","branch":"main","agent":"claude"}]`. `branch` is null on a detached HEAD, and `agent` left out without one |
+| `{"t":"git_status","id":3,"repo":"r1"}` | Reads what changed | `{"files":[…]}` |
+| `{"t":"git_refresh","id":4,"repo":"r1"}` | Has the Mac read it again, and replies when it has | |
+| `{"t":"git_diff","id":5,"repo":"r1","path":"src/a.rs","staged":false}` | Reads what changed in a file: what is staged of it, or what is not | `{"path":"src/a.rs","hunks":[…]}`, and `truncated` or `binary` when it is so |
+| `{"t":"git_stage","id":6,"repo":"r1","paths":["src/a.rs"]}` | Stages these files, from 1 to 5,000 | |
+| `{"t":"git_unstage","id":7,"repo":"r1","paths":["src/a.rs"]}` | Takes them back | |
+| `{"t":"git_commit","id":8,"repo":"r1","message":"Fix it"}` | Commits what is staged | `{"type":"done","id":"4f2a91c","summary":"Fix it","files":2}`, or `{"type":"refused","what":"A hook refused.","words":"lint: 1 error"}` |
+| `{"t":"git_write_message","id":9,"repo":"r1"}` | Has the agent there write a message for what is staged | The message, a string |
+| `{"t":"git_ask_to_mend","id":10,"repo":"r1","refusal":{"what":"…","words":"…"}}` | Hands what git said to the agent there | |
+| `{"t":"git_watch","id":11,"repo":"r1"}` | Sends the status now and whenever it changes. Without `repo`, the list of repositories. Again, it sends it again. After an error it is not watched | |
+| `{"t":"git_unwatch","id":12,"repo":"r1"}` | Sends it no more. Without `repo`, the list, and only that | |
+
+That git or a hook does not commit is a result, not an error: `what` says it in a sentence,
+and `words` are what they printed. An error means that it was not even tried.
+
+| | Fields |
+| --- | --- |
+| File | `path`, `kind` (`Modified`, `Added`, `Deleted`, `Renamed`, `Untracked` or `Conflicted`), `staged`, `added`, `removed`, and `from` for one that was renamed |
+| Hunk | `oldStart`, `newStart`, `section` if git names one, `lines` |
+| Line | `kind` (`Context`, `Added` or `Removed`), `old`, `new`, `text`. `old` is null for one that was added, `new` for one that was removed |
+
+What is watched comes as a whole each time, right after the reply and then when it is
+different:
+
+```
+{"t":"git_repos","repos":[…]}
+{"t":"git_status","repo":"r1","status":{"type":"ready","value":{"files":[…]},"readAt":1800000000}}
+{"t":"git_status","repo":"r1","status":{"type":"failed","message":"the disk is gone"}}
+```
+
+- `status` is a `Loaded` of the app. The Mac never says `loading` or `stale`: those are for
+  the app to say. After `failed` it can go on showing what it had, as `stale`.
+- `readAt` is when the Mac read it. A status that is the same is not sent again, so the
+  reply to `git_refresh` is what says that it still holds.
+- When the list of repositories cannot be read, nothing is sent and it is read again.
+- A diff that is cut has `truncated`, also when only one of its lines was. A status has no
+  place for that in the app: files after the first 5,000, or after 2 MiB, are not in it, and
+  nothing says so.
+
 ## Limits and times
 
 | | |
@@ -490,6 +544,14 @@ belong before these. Without it they do, and so do those that went by `drop`.
 | Options of a choice | 32 |
 | What a command printed | the last 512 KiB |
 | Lines of a diff | 5,000, and 1 MiB together |
+| Things that one connection watches, such as a status | 32 |
+| Repositories | 200 |
+| Files in a status, or named at once | 5,000 |
+| A status, or another list | 2 MiB |
+| A path, the id of a repository | 4 KiB |
+| What git or a hook printed | the last 64 KiB |
+| Message of a commit | 64 KiB |
+| Requests that take long, under way for one connection | 4 |
 | Text for an agent | 64 KiB |
 | Id that a phone sends | 1 KiB |
 | Text to type | 4 KiB |
@@ -500,6 +562,7 @@ belong before these. Without it they do, and so do those that went by `drop`.
 | Longest silence, either way | 45 seconds without a whole frame |
 | `ping` of an idle phone | every 15 seconds |
 | Looks at the workspace | at most 5 a second for all phones together, and none while no phone watches. A phone that begins to watch does not wait for its first |
+| Looks at a repository | at most 5 a second for each, for all phones together, and none while no phone watches it |
 | Looks at the screen of a pane | at most 30 a second for all phones together, and always one after the last change. None while no phone has it open |
 
 ## Where the paired phones are stored
@@ -581,6 +644,9 @@ In the crate:
 | Change when a terminal is looked at, and by whom | [`src/server/terms.rs`](../crates/nyx-remote/src/server/terms.rs) and [`src/server/pump.rs`](../crates/nyx-remote/src/server/pump.rs); what each phone still has to be sent is in [`src/views.rs`](../crates/nyx-remote/src/views.rs) | `term_changed` never waits for the host or a phone. A pane counts as unchanged before the host is asked, not after | `tests/term_flow.rs` |
 | Change what a conversation has | [`src/agent.rs`](../crates/nyx-remote/src/agent.rs), and how long it may be in [`src/agent_tidy.rs`](../crates/nyx-remote/src/agent_tidy.rs) | As for the workspace, and `AgentConversation.kt` has to have it too. What has a length is cut | `tests/agent_wire.rs`, `what_is_too_much_for_a_phone_is_cut` |
 | Change how a conversation is followed | [`src/agent_news.rs`](../crates/nyx-remote/src/agent_news.rs) and [`src/latest.rs`](../crates/nyx-remote/src/latest.rs); who has one open is in [`src/server/agents.rs`](../crates/nyx-remote/src/server/agents.rs) | `news` and `apply` take the same steps. What changes while the host reads one is kept until it has | `tests/agent_flow.rs` |
+| Change what a phone has of git | [`src/git.rs`](../crates/nyx-remote/src/git.rs), and [`src/server/git.rs`](../crates/nyx-remote/src/server/git.rs) for what is checked first | As for the workspace, and `Git.kt` has to have it too. What the app gives no default is written also when it is null | `tests/git_wire.rs`, `tests/git.rs` |
+| Let a phone watch something else as a whole | A `Topic` in [`src/topic.rs`](../crates/nyx-remote/src/topic.rs), and how it is read in [`src/server/looks.rs`](../crates/nyx-remote/src/server/looks.rs). When it is, and for whom, is in [`src/server/watches.rs`](../crates/nyx-remote/src/server/watches.rs) | What was asked for earlier never takes the place of what was asked for later | `a_status_that_is_watched_comes_now_and_when_it_changes` |
+| Add a request that takes long | `is_long` in [`src/server/errands.rs`](../crates/nyx-remote/src/server/errands.rs) | The others of the phone go on meanwhile, so their order means nothing | `what_takes_long_holds_up_nothing_else` |
 | Change when a code is good | `Book` in [`src/server/book.rs`](../crates/nyx-remote/src/server/book.rs) | One code at a time. A try counts before it is answered | `tests/codes.rs` |
 | Change how a phone is paired | [`src/server/pairing.rs`](../crates/nyx-remote/src/server/pairing.rs) and [`src/client/pairing.rs`](../crates/nyx-remote/src/client/pairing.rs), which mirror each other; the key is made in [`src/spake.rs`](../crates/nyx-remote/src/spake.rs) | The phone proves that it has the code before the Mac does. It needs a new version, and a new salt | `tests/pairing.rs` |
 | Change the handshake or the frames | [`src/noise.rs`](../crates/nyx-remote/src/noise.rs), [`src/seal.rs`](../crates/nyx-remote/src/seal.rs), [`src/frame.rs`](../crates/nyx-remote/src/frame.rs) | It needs a new version (`PROTOCOL` in [`src/limits.rs`](../crates/nyx-remote/src/limits.rs)). The first five bytes of the preamble stay as they are in every version | `tests/channel.rs` |

@@ -1,11 +1,13 @@
 //! What the server needs of the app.
 
 use super::agent::{AgentAnswer, AgentGone, NO_AGENTS};
+use super::git::NO_GIT;
 use super::terminal::{TermGone, TermInput, UNSUPPORTED};
 use super::Notice;
 #[cfg(doc)]
 use super::Server;
 use crate::agent::{AgentPage, AgentView, StepDetail};
+use crate::git::{CommitAnswer, FileDiff, GitRefusal, GitStatus, Repo};
 use crate::model::Workspace;
 use crate::term::{CloseAnswer, TermHistory, TermScreen};
 
@@ -15,7 +17,7 @@ use crate::term::{CloseAnswer, TermHistory, TermScreen};
 /// the phone that asked, and for [`workspace`](Host::workspace) and
 /// [`notice`](Host::notice) what the phones are shown of it, and for
 /// [`term_screen`](Host::term_screen) what they are shown of the terminals, but
-/// nothing else.
+/// nothing else. A few may take as long as they need, which they say.
 pub trait Host: Send + Sync + 'static {
     /// What there is now. After an error it is asked for again a second later.
     fn workspace(&self) -> Result<Workspace, String>;
@@ -104,6 +106,58 @@ pub trait Host: Send + Sync + 'static {
     fn agent_restart(&self, pane: u64) -> Result<(), String> {
         let _ = pane;
         Err(NO_AGENTS.into())
+    }
+
+    /// The repositories of the open tabs.
+    fn git_repos(&self) -> Result<Vec<Repo>, String> {
+        Err(NO_GIT.into())
+    }
+    /// What changed in the repository with the id `repo`, which comes from the
+    /// phone: it may be none of those. The same goes for each of these.
+    ///
+    /// On the server's own account this is asked for on a thread that is only
+    /// there for git, so it holds up nothing else.
+    fn git_status(&self, repo: &str) -> Result<GitStatus, String> {
+        let _ = repo;
+        Err(NO_GIT.into())
+    }
+    /// Have [`git_status`](Self::git_status) say what there is now, and return
+    /// once it does. It may take its time.
+    fn git_refresh(&self, repo: &str) -> Result<(), String> {
+        let _ = repo;
+        Err(NO_GIT.into())
+    }
+    /// What changed in the file at `path`: what is staged of it, or what is not.
+    fn git_diff(&self, repo: &str, path: &str, staged: bool) -> Result<FileDiff, String> {
+        let _ = (repo, path, staged);
+        Err(NO_GIT.into())
+    }
+    /// Stage these files. There is at least one.
+    fn git_stage(&self, repo: &str, paths: &[String]) -> Result<(), String> {
+        let _ = (repo, paths);
+        Err(NO_GIT.into())
+    }
+    fn git_unstage(&self, repo: &str, paths: &[String]) -> Result<(), String> {
+        let _ = (repo, paths);
+        Err(NO_GIT.into())
+    }
+    /// Commit what is staged. That git or a hook does not do it is no error, but
+    /// a [`CommitAnswer::Refused`]. It may take its time, and other requests of
+    /// the same phone come meanwhile.
+    fn git_commit(&self, repo: &str, message: &str) -> Result<CommitAnswer, String> {
+        let _ = (repo, message);
+        Err(NO_GIT.into())
+    }
+    /// Have the agent in `repo` write a message for what is staged. It may take
+    /// its time, as a commit does.
+    fn git_write_message(&self, repo: &str) -> Result<String, String> {
+        let _ = repo;
+        Err(NO_GIT.into())
+    }
+    /// Hand `refusal` to the agent in `repo`, to mend it.
+    fn git_ask_to_mend(&self, repo: &str, refusal: &GitRefusal) -> Result<(), String> {
+        let _ = (repo, refusal);
+        Err(NO_GIT.into())
     }
 
     /// Something changed that the app shows. Notices come one at a time, in

@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::connection::Visit;
 use super::dispatch::Then;
 use super::pump::{self, fits};
+use super::shared::Shared;
 use super::terms::Viewer;
 use crate::clip;
 use crate::key::TermKey;
@@ -99,9 +100,9 @@ pub(crate) fn close(visit: &Visit, outbox: &Outbox, pane: u64) -> Outcome {
 
 /// Never more than was asked for, and of lines so long that they do not fit
 /// into a reply only the last ones.
-pub(crate) fn history(visit: &Visit, pane: u64, before: u64, count: u32) -> Outcome {
+pub(crate) fn history(shared: &Shared, pane: u64, before: u64, count: u32) -> Outcome {
     let count = count.min(MAX_HISTORY);
-    let TermHistory { mut first, mut lines } = visit.shared.host.term_history(pane, before, count)?;
+    let TermHistory { mut first, mut lines } = shared.host.term_history(pane, before, count)?;
     let mut drop = lines.len().saturating_sub(count as usize);
     loop {
         lines.drain(..drop);
@@ -114,26 +115,26 @@ pub(crate) fn history(visit: &Visit, pane: u64, before: u64, count: u32) -> Outc
 }
 
 /// `text` is checked before anything is done with it.
-fn text(visit: &Visit, pane: u64, text: String, most: usize, input: fn(String) -> TermInput) -> Outcome {
+fn text(shared: &Shared, pane: u64, text: String, most: usize, input: fn(String) -> TermInput) -> Outcome {
     clip::check("text", &text, most)?;
-    visit.shared.host.term_input(pane, input(text)).map(Value::from)
+    shared.host.term_input(pane, input(text)).map(Value::from)
 }
 
-pub(crate) fn typed(visit: &Visit, pane: u64, typed: String) -> Outcome {
-    text(visit, pane, typed, MAX_TYPED, TermInput::Type)
+pub(crate) fn typed(shared: &Shared, pane: u64, typed: String) -> Outcome {
+    text(shared, pane, typed, MAX_TYPED, TermInput::Type)
 }
 
-pub(crate) fn pasted(visit: &Visit, pane: u64, pasted: String) -> Outcome {
-    text(visit, pane, pasted, MAX_PASTED, TermInput::Paste)
+pub(crate) fn pasted(shared: &Shared, pane: u64, pasted: String) -> Outcome {
+    text(shared, pane, pasted, MAX_PASTED, TermInput::Paste)
 }
 
-pub(crate) fn resize(visit: &Visit, pane: u64, cols: u32, rows: u32) -> Outcome {
+pub(crate) fn resize(shared: &Shared, pane: u64, cols: u32, rows: u32) -> Outcome {
     if !(1..=MAX_SIDE).contains(&cols) || !(1..=MAX_SIDE).contains(&rows) {
         return Err(format!("a terminal has from 1 to {MAX_SIDE} columns and rows, not {cols} and {rows}"));
     }
-    visit.shared.host.term_resize(pane, cols, rows).map(Value::from)
+    shared.host.term_resize(pane, cols, rows).map(Value::from)
 }
 
-pub(crate) fn close_pane(visit: &Visit, pane: u64, force: bool) -> Outcome {
-    visit.shared.host.pane_close(pane, force).and_then(value)
+pub(crate) fn close_pane(shared: &Shared, pane: u64, force: bool) -> Outcome {
+    shared.host.pane_close(pane, force).and_then(value)
 }

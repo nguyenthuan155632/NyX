@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::git::GitRefusal;
 use crate::key::TermKey;
 
 /// What a phone asks. A new one is a variant here and an arm in `answer` of
@@ -74,6 +75,37 @@ pub enum Request {
     AgentChoose { pane: u64, ask: String, index: u32 },
     /// Start an agent that has stopped again, in the same pane.
     AgentRestart { pane: u64 },
+    /// The repositories of the open tabs. The reply has a list of
+    /// [`Repo`](crate::Repo).
+    GitRepos,
+    /// What changed in `repo`, which is the id of one, as in all of these. The
+    /// reply has a [`GitStatus`](crate::GitStatus).
+    GitStatus { repo: String },
+    /// Read it again. The reply comes once that is done.
+    GitRefresh { repo: String },
+    /// What changed in a file. The reply has a [`FileDiff`](crate::FileDiff).
+    GitDiff { repo: String, path: String, staged: bool },
+    GitStage { repo: String, paths: Vec<String> },
+    GitUnstage { repo: String, paths: Vec<String> },
+    /// Commit what is staged. The reply has a
+    /// [`CommitAnswer`](crate::CommitAnswer), also when git refuses.
+    GitCommit { repo: String, message: String },
+    /// Have the agent there write a message for what is staged. The reply has
+    /// it.
+    GitWriteMessage { repo: String },
+    /// Hand what git said to the agent there, to mend it.
+    GitAskToMend { repo: String, refusal: GitRefusal },
+    /// Send the status of `repo` now and whenever it changes, or without one
+    /// the list of repositories.
+    GitWatch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
+    },
+    /// Send it no more.
+    GitUnwatch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
+    },
     /// Any request that this version does not have.
     #[serde(other)]
     Unknown,

@@ -1,7 +1,7 @@
 //! A connection of a paired phone: requests and their replies, and what the
 //! Mac sends on its own.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::net::TcpStream;
 use std::sync::atomic::AtomicU64;
@@ -28,6 +28,7 @@ use crate::seal::{Opener, Sealer};
 use crate::sync::lock;
 use crate::timed::Timed;
 use crate::timing::Timing;
+use crate::topic::Topic;
 use crate::request::Request;
 use crate::wire::{self, Call, FromMac, Reply, Welcome};
 
@@ -56,6 +57,8 @@ pub(super) struct Inner {
     pub held: Mutex<Held>,
     /// The conversations that are open, locked in the same way.
     pub agents: Mutex<Agents>,
+    /// What else is watched, locked in the same way.
+    pub watched: Mutex<BTreeSet<Topic>>,
     /// The id of the last request.
     pub last: AtomicU64,
 }
@@ -114,7 +117,8 @@ impl Session {
 
     /// Wait for the next event, for `timeout` at most; `None` when there was
     /// none. Only the newest workspace is given, and of each pane that is open
-    /// only its newest screen and conversation. After [`Event::Closed`] every call gives that
+    /// only its newest screen and conversation. The same goes for what else is
+    /// watched. After [`Event::Closed`] every call gives that
     /// again.
     pub fn next_event(&self, timeout: Duration) -> Option<Event> {
         self.inner.events.next(timeout)
@@ -156,7 +160,7 @@ pub(crate) fn connect_with(addr: &str, credentials: &Credentials, app_version: &
     let welcome = greet(&mut io, &mut sealer, &mut opener, &hello)?;
 
     let stream = Arc::new(answer.stream);
-    let inner = Arc::new(Inner { stream: stream.clone(), outbox: Outbox::default(), events: Events::default(), waiting: Mutex::default(), held: Mutex::default(), agents: Mutex::default(), last: AtomicU64::new(HELLO) });
+    let inner = Arc::new(Inner { stream: stream.clone(), outbox: Outbox::default(), events: Events::default(), waiting: Mutex::default(), held: Mutex::default(), agents: Mutex::default(), watched: Mutex::default(), last: AtomicU64::new(HELLO) });
     let session = Session { inner: inner.clone(), welcome, threads: Mutex::default() };
     let incoming = Incoming::new(stream, opener, timing.silence);
     let (reader, writer) = (inner.clone(), inner);

@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::error::lost;
+use super::events::Event;
 use super::held::{Held, Outcome};
 use super::session::Inner;
 use crate::incoming::Incoming;
@@ -13,6 +14,7 @@ use crate::request::Request;
 use crate::seal::Sealer;
 use crate::sync::lock;
 use crate::term::TermStatus;
+use crate::topic::Topic;
 use crate::wire::{self, Call, FromMac, Numbered};
 
 impl Inner {
@@ -23,15 +25,37 @@ impl Inner {
     /// The app is about to send `request` with this id. Some say what it wants
     /// to hear of from now on.
     pub(super) fn asks(&self, id: u64, request: &Request) {
-        match *request {
-            Request::TermOpen { pane } => lock(&self.held).open(id, pane),
-            Request::TermClose { pane } => self.close_term(pane),
-            Request::AgentOpen { pane } => lock(&self.agents).open(id, pane),
+        match request {
+            Request::TermOpen { pane } => lock(&self.held).open(id, *pane),
+            Request::TermClose { pane } => self.close_term(*pane),
+            Request::AgentOpen { pane } => lock(&self.agents).open(id, *pane),
             Request::AgentClose { pane } => {
-                lock(&self.agents).close(pane);
-                self.events.forget_agent(pane);
+                lock(&self.agents).close(*pane);
+                self.events.forget_agent(*pane);
             }
+            Request::GitWatch { repo } => self.watch(Topic::git(repo.clone())),
+            Request::GitUnwatch { repo } => self.unwatch(&Topic::git(repo.clone())),
             _ => {}
+        }
+    }
+
+    fn watch(&self, topic: Topic) {
+        lock(&self.watched).insert(topic);
+    }
+
+    fn unwatch(&self, topic: &Topic) {
+        lock(&self.watched).remove(topic);
+        self.events.forget(topic);
+    }
+
+    /// The Mac sent something that is watched as a whole. What the app does not
+    /// watch any more is passed over.
+    fn see(&self, event: Event) {
+        let watched = lock(&self.watched);
+        if let Some(topic) = Topic::of(&event)
+            && watched.contains(&topic)
+        {
+            self.events.see(&topic, event);
         }
     }
 
@@ -75,6 +99,8 @@ impl Inner {
                         self.events.show_agent(pane, view, reset);
                     }
                 }
+                Ok(FromMac::GitRepos { repos }) => self.see(Event::GitRepos { repos }),
+                Ok(FromMac::GitStatus { repo, status }) => self.see(Event::GitStatus { repo, status }),
                 // A newer Mac may have more to say than this knows.
                 Ok(FromMac::Unknown) => {}
                 Err(error) => return self.end(&format!("the Mac sent something this app does not understand: {error}")),

@@ -1,6 +1,6 @@
 //! A phone as a remote for NyX: it shows what runs in the windows on the Mac,
-//! answers an agent that waits, and has the terminals of the panes and the
-//! conversations of the agents.
+//! answers an agent that waits, and has the terminals of the panes, the
+//! conversations of the agents and the repositories.
 //!
 //! Both ends are in here. NyX has the [`Server`] and is its [`Host`]; the
 //! phone calls [`pair`] once, keeps what it gets, and opens a [`Session`] with
@@ -30,12 +30,14 @@ mod clip;
 pub mod code;
 mod delta;
 mod frame;
+mod git;
 mod id;
 mod incoming;
 mod key;
 mod latest;
 pub mod limits;
 mod link;
+mod loaded;
 mod model;
 mod noise;
 mod outbox;
@@ -48,6 +50,7 @@ mod sync;
 mod term;
 mod timed;
 mod timing;
+mod topic;
 mod views;
 mod wire;
 
@@ -59,9 +62,11 @@ pub use agent::{
     StepKind,
 };
 pub use client::{ConnectError, Credentials, Event, PairError, Paired, RequestError, Session, pair};
+pub use git::{ChangeKind, ChangedFile, CommitAnswer, CommitDone, DiffLine, FileDiff, GitRefusal, GitStatus, Hunk, LineKind, Repo};
 pub use id::{DeviceId, Key};
 pub use key::TermKey;
 pub use link::{PairingLink, pairing_link, parse_pairing_link};
+pub use loaded::Loaded;
 pub use model::{Kind, Layout, Pane, State, Tab, Window, Workspace};
 pub use request::Request;
 pub use server::{AgentAnswer, AgentGone, Device, Host, Notice, Options, Pairing, Server, TermGone, TermInput};

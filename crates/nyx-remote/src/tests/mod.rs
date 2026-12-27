@@ -6,9 +6,12 @@
 mod agent;
 mod agent_flow;
 mod agent_wire;
+mod bench;
 mod caps;
 mod channel;
 mod codes;
+mod git;
+mod git_wire;
 mod mac;
 mod pairing;
 mod pure;

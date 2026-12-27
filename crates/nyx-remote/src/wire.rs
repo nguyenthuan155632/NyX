@@ -11,7 +11,9 @@ use serde_json::Value;
 
 use crate::agent_news::AgentNews;
 use crate::delta::News;
+use crate::git::{GitStatus, Repo};
 use crate::id::{DeviceId, Key};
+use crate::loaded::Loaded;
 use crate::model::Workspace;
 use crate::request::Request;
 use crate::term::TermStatus;
@@ -74,6 +76,8 @@ pub mod feature {
     /// The conversations of the agents: every request that begins with
     /// `agent_`.
     pub const AGENT: &str = "agent";
+    /// The repositories: every request that begins with `git_`.
+    pub const GIT: &str = "git";
 }
 
 /// A request as it is sent.
@@ -104,6 +108,10 @@ pub(crate) enum FromMac {
         #[serde(flatten)]
         news: AgentNews,
     },
+    /// The repositories, for who watches them.
+    GitRepos { repos: Vec<Repo> },
+    /// The status of a repository that is watched.
+    GitStatus { repo: String, status: Loaded<GitStatus> },
     #[serde(other)]
     Unknown,
 }
