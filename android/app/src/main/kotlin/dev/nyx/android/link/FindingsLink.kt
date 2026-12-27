@@ -25,7 +25,7 @@ interface FindingsLink {
     suspend fun reopen(finding: String): Result<Unit>
 
     /** Who can take a request, the best choice first. */
-    fun agents(): List<AgentTarget>
+    val agents: StateFlow<List<AgentTarget>>
 
     /** The request to repair [findings], as the agent gets it. */
     suspend fun repairText(findings: List<String>): Result<String>

@@ -171,7 +171,7 @@ class EndToEndTest {
                 reviews.valueOrNull()?.first()?.findings?.first()?.status == Finding.Status.Acknowledged
             }
             findings.lines(finding.id).getOrThrow()
-            assertEquals(2, findings.agents().size)
+            assertEquals(2, findings.agents.value.size)
 
             // The page and the notes.
             val page = look.targets().getOrThrow().first { it.isWeb }

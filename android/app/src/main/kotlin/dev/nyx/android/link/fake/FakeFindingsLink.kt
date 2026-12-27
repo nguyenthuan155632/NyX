@@ -87,7 +87,7 @@ class FakeFindingsLink(
         return Result.success(Unit)
     }
 
-    override fun agents(): List<AgentTarget> = SampleFindings.agents
+    override val agents = MutableStateFlow(SampleFindings.agents)
 
     override suspend fun repairText(findings: List<String>): Result<String> {
         val noun = if (findings.size == 1) "finding" else "findings"
@@ -99,7 +99,7 @@ class FakeFindingsLink(
     }
 
     override suspend fun askRepair(findings: List<String>, pane: Long?, note: String?): Result<Unit> {
-        val agent = agents().find { it.pane == pane } ?: return Result.failure(gone())
+        val agent = agents.value.find { it.pane == pane } ?: return Result.failure(gone())
         val name = if (agent.pane == null) "claude" else agent.name
         delay(CHANGE_MS)
         scope.launch {
@@ -113,7 +113,7 @@ class FakeFindingsLink(
     }
 
     override suspend fun askReview(pane: Long?, note: String?): Result<Unit> {
-        if (agents().none { it.pane == pane }) return Result.failure(gone())
+        if (agents.value.none { it.pane == pane }) return Result.failure(gone())
         delay(CHANGE_MS)
         show(Scene.Running)
         finishLater()

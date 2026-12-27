@@ -25,11 +25,8 @@ class FindingsScreenshots(private val theme: String) {
     val compose = createComposeRule()
 
     private val link by lazy { FakeFindingsLink(mainScope()) { PANEL_NOW } }
-    private var agents = SampleFindings.agents
     private val model by lazy {
-        FindingsModel(object : FindingsLink by link {
-            override fun agents() = agents
-        })
+        FindingsModel(link)
     }
 
     private fun show(scene: Scene? = Scene.Findings, online: Boolean = true) {
@@ -97,7 +94,7 @@ class FindingsScreenshots(private val theme: String) {
 
     @Test
     fun askNobody() {
-        agents = emptyList()
+        link.agents.value = emptyList()
         show()
         open(SampleFindings.TWICE)
         compose.mainClock.autoAdvance = true

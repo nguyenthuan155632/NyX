@@ -25,6 +25,7 @@ import org.junit.Test
 class FindingsModelTest {
     private val dispatcher = StandardTestDispatcher()
     private var hasRepairs = true
+    private lateinit var fake: FakeFindingsLink
 
     @Before
     fun main() = Dispatchers.setMain(dispatcher)
@@ -33,7 +34,7 @@ class FindingsModelTest {
     fun reset() = Dispatchers.resetMain()
 
     private fun test(body: suspend TestScope.(FindingsModel) -> Unit) = runTest(dispatcher) {
-        val fake = FakeFindingsLink(backgroundScope) { 0 }
+        fake = FakeFindingsLink(backgroundScope) { 0 }
         val model = FindingsModel(
             object : FindingsLink by fake {
                 override suspend fun repairDiff(finding: String): Result<FileDiff> =
@@ -61,6 +62,19 @@ class FindingsModelTest {
         assertFalse(model.showsRepair)
         open(model, SampleFindings.CARD)
         assertNull("of another finding", model.repair)
+    }
+
+    @Test
+    fun `who can be asked is up to date while the question is put together`() = test { model ->
+        model.askReview()
+        assertEquals(SampleFindings.agents, model.asking?.agents)
+        fake.agents.value = SampleFindings.agents.drop(1)
+        testScheduler.advanceTimeBy(1_000)
+        assertEquals(SampleFindings.agents.drop(1), model.asking?.agents)
+        model.stopAsking()
+        fake.agents.value = SampleFindings.agents
+        testScheduler.advanceTimeBy(1_000)
+        assertNull("it does not open by itself", model.asking)
     }
 
     @Test

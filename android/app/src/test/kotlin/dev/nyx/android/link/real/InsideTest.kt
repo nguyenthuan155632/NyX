@@ -475,7 +475,7 @@ class InsideTest {
         val target = AgentTarget(11, "claude", "In shop")
         mac.send(Event.Findings(Loaded.Ready(emptyList(), readAt = 1), listOf(target)))
         pass()
-        assertEquals(listOf(target), findings.agents())
+        assertEquals(listOf(target), findings.agents.value)
         findings.askRepair(listOf("f1"), null, null)
         assertEquals("""{"t":"findings_ask_repair","findings":["f1"],"pane":null,"note":null}""", CoreJson.write(mac.requests.last()))
     }

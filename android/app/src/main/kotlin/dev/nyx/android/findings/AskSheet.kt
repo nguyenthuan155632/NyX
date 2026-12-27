@@ -8,7 +8,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -38,10 +37,11 @@ fun AskSheet(
     onSend: (agent: AgentTarget, note: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var chosen by rememberSaveable { mutableIntStateOf(0) }
+    // Not its place: the list changes while the sheet is open, and the request must not go to a neighbour.
+    var chosen by rememberSaveable { mutableStateOf(asked.agents.firstOrNull()?.key) }
     var note by rememberSaveable { mutableStateOf("") }
     var reading by rememberSaveable { mutableStateOf(false) }
-    val agent = asked.agents.getOrNull(chosen)
+    val agent = asked.agents.find { it.key == chosen }
 
     val title = stringResource(if (asked.finding == null) R.string.ask_who_reviews else R.string.ask_who_repairs)
     NyxSheet(onDismiss, title) { close ->
@@ -53,8 +53,8 @@ fun AskSheet(
             Text(stringResource(R.string.ask_nobody), style = NyxType.body, color = Nyx.colors.muted)
             return@NyxSheet
         }
-        asked.agents.forEachIndexed { index, it ->
-            OptionRow(it.name, it.note, selected = index == chosen, onSelect = { chosen = index })
+        asked.agents.forEach {
+            OptionRow(it.name, it.note, selected = it == agent, onSelect = { chosen = it.key })
         }
         ReplyField(
             note,
@@ -77,7 +77,13 @@ fun AskSheet(
             if (reading) Request(text, note)
         }
         NyxButton(
-            if (agent?.pane == null) stringResource(R.string.ask_send_new) else stringResource(R.string.ask_send_to, agent.name),
+            if (agent == null) {
+                stringResource(R.string.main_answer_send)
+            } else if (agent.pane == null) {
+                stringResource(R.string.ask_send_new)
+            } else {
+                stringResource(R.string.ask_send_to, agent.name)
+            },
             ::send,
             Modifier.fillMaxWidth(),
             size = ButtonSize.Main,
@@ -85,6 +91,9 @@ fun AskSheet(
         )
     }
 }
+
+/** Tells one from another, also when they have the same name. */
+private val AgentTarget.key: String get() = pane?.toString() ?: "new"
 
 /** Word for word what the agent gets. */
 @Composable

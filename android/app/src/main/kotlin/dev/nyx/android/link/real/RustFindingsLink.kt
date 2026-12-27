@@ -16,8 +16,8 @@ internal class RustFindingsLink(private val wire: Wire) : FindingsLink {
     private val _reviews = MutableStateFlow<Loaded<List<Review>>>(Loaded.Loading)
     override val reviews: StateFlow<Loaded<List<Review>>> = _reviews.asStateFlow()
 
-    @Volatile
-    private var agents = emptyList<AgentTarget>()
+    private val _agents = MutableStateFlow(emptyList<AgentTarget>())
+    override val agents: StateFlow<List<AgentTarget>> = _agents.asStateFlow()
 
     private val watched = object : Watched(wire, Request.FindingsWatch, Request.FindingsUnwatch) {
         override fun lost() = _reviews.update { it.old() }
@@ -32,14 +32,14 @@ internal class RustFindingsLink(private val wire: Wire) : FindingsLink {
         wire.add(object : Wire.Taker {
             override fun take(event: Event) {
                 if (event !is Event.Findings || !watched.hears()) return
-                agents = event.agents
+                _agents.value = event.agents
                 _reviews.value = event.reviews
             }
 
             override fun up() = watched.up()
             override fun down() = watched.down()
             override fun forget() {
-                agents = emptyList()
+                _agents.value = emptyList()
                 _reviews.value = Loaded.Loading
             }
         })
@@ -63,8 +63,6 @@ internal class RustFindingsLink(private val wire: Wire) : FindingsLink {
     override suspend fun dismiss(finding: String) = wire.act("dismiss the finding", Request.FindingsDismiss(finding))
 
     override suspend fun reopen(finding: String) = wire.act("open the finding again", Request.FindingsReopen(finding))
-
-    override fun agents(): List<AgentTarget> = agents
 
     override suspend fun repairText(findings: List<String>): Result<String> =
         wire.read("read the request", Request.FindingsRepairText(findings))

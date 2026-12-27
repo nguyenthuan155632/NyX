@@ -77,6 +77,11 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
         }
     }
 
+    init {
+        // One may close, or another begin, while the sheet is open.
+        viewModelScope.launch { shown.read(link.agents) { agents -> asking = asking?.copy(agents = agents) } }
+    }
+
     /** What decides which lines are shown. */
     private val Finding.linesKey get() = listOf(path, start, end, stale, repair)
 
@@ -161,7 +166,7 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
     fun continueReview(review: Review) = act { link.continueReview(review.id) }
 
     fun askRepair(finding: Finding) {
-        asking = Asking(finding, link.agents(), null)
+        asking = Asking(finding, link.agents.value, null)
         viewModelScope.launch {
             val text = link.repairText(listOf(finding.id)).getOrNull()
             asking?.let { if (it.finding?.id == finding.id) asking = it.copy(text = text) }
@@ -169,7 +174,7 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
     }
 
     fun askReview() {
-        asking = Asking(null, link.agents(), null)
+        asking = Asking(null, link.agents.value, null)
     }
 
     fun stopAsking() {
