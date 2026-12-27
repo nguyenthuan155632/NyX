@@ -327,7 +327,9 @@ impl Host for Link {
     }
 
     fn agent_reply_with(&self, pane: u64, text: &str, files: &[String]) -> Result<(), String> {
-        let (asked, text) = (Instant::now(), text.to_string());
+        let asked = Instant::now();
+        self.is_whole(pane, text)?;
+        let text = text.to_string();
         let pictures = files.iter().map(|file| self.uploads.find(file)).collect::<Result<_, _>>()?;
         self.ask(HANDING, |reply| Event::AgentPictures { pane, pictures, text, asked, reply })?
     }
@@ -526,6 +528,25 @@ mod tests {
         assert_eq!(link.workspace(), Ok(Workspace::default()));
         assert_eq!(link.new_tab(9), Err("no window 9".into()));
         assert_eq!(link.answer(3, "yes"), Ok(()));
+    }
+
+    #[test]
+    fn every_way_to_an_agent_looks_whether_a_command_is_whole() {
+        let asked = Arc::new(std::sync::Mutex::new(0));
+        let seen = asked.clone();
+        let link = Link::new(move |event| {
+            if let Event::AgentAt { reply, .. } = event {
+                *seen.lock().unwrap() += 1;
+                let _ = reply.try_send(Err("nobody".into()));
+            }
+            true
+        });
+        // Nothing else is answered.
+        let ways: [&dyn Fn(&str) -> bool; 3] = [&|text| link.answer(3, text).is_err(), &|text| link.agent_reply(3, text).is_err(), &|text| link.agent_reply_with(3, text, &["none".into()]).is_err()];
+        for (at, way) in ways.iter().enumerate() {
+            assert!(way("/") && way("yes"));
+            assert_eq!(*asked.lock().unwrap(), at + 1);
+        }
     }
 
     #[test]

@@ -92,8 +92,12 @@ impl Commands {
     }
 
     /// Why `text` is not to be sent, when it is a part of the name of a command: the
-    /// agent would run one that it begins, and which is only seen at the Mac.
+    /// agent would run one that it begins, and which is only seen at the Mac. After a `/`
+    /// alone it would run the first of all.
     pub fn refuses(&self, text: &str) -> Option<String> {
+        if text.trim() == "/" {
+            return Some("there is no command in /: send its whole name".into());
+        }
         let (name, _) = known::called(text).filter(|(_, args)| args.trim_end().is_empty())?;
         let other = known::mistaken(name, self.names.iter().map(String::as_str))?;
         Some(format!("there is no command /{name}, and the agent would run another for it, such as /{other}: send the whole name"))

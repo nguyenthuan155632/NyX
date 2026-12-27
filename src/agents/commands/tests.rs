@@ -163,10 +163,14 @@ fn a_part_of_a_name_is_not_sent() {
     temp.write("home/skills/silent/SKILL.md", "---\nuser-invocable: false\n---\n");
     let all = temp.read("shop");
     assert_eq!(all.refuses(" /compac ").unwrap(), "there is no command /compac, and the agent would run another for it, such as /compact: send the whole name");
-    for sent in ["/compact", "/reset", "/team:hello", "/hello", "/silent", "/zzz", "/compac the text", "/tmp/a", "compac", "", "/"] {
+    for sent in ["/compact", "/reset", "/team:hello", "/hello", "/silent", "/zzz", "/compac the text", "/tmp/a", "compac", "", "//", "/ and"] {
         assert_eq!(all.refuses(sent), None, "{sent}");
     }
     let codex = Commands::read(&Place { agent: Agent::Codex, ..temp.place("shop") });
+    // It would run the first that it offers.
+    for sent in ["/", " / ", "/\n"] {
+        assert_eq!((all.refuses(sent), codex.refuses(sent)), (Some("there is no command in /: send its whole name".into()), all.refuses("/")), "{sent:?}");
+    }
     assert!(own(&codex).is_empty() && codex.told().commands.iter().any(|command| command.name == "/approve"));
 }
 

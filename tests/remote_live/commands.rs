@@ -50,6 +50,12 @@ fn a_phone_sends_a_command_to_an_agent() {
     let why = desk.session.agent_reply(id, "/compac", WAIT).unwrap_err().to_string();
     println!("{why}");
     assert!(why.contains("send the whole name"));
+    // And after a `/` alone it would run the first.
+    let replies = [desk.session.agent_reply(id, "/ ", WAIT), desk.session.agent_reply_with(id, "/", &["none".into()], WAIT)];
+    for why in replies.map(|reply| reply.unwrap_err().to_string()).into_iter().chain(answer(&desk.session, id, "/").err()) {
+        println!("{why}");
+        assert!(why.contains("no command in /"));
+    }
     desk.has_read("");
     desk.session.agent_reply(id, " /compact", WAIT).unwrap();
     let mut read = "<esc>[200~/compact<esc>[201~<return>".to_string();

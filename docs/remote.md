@@ -655,6 +655,7 @@ ask for, and offer in the box for a reply:
 - **It is sent with `agent_reply`**, as any text: the name, whole, and after a space what goes with it. Pictures
   and files may go with it. `/cl` is refused when there is no such command: with Return the agent would run what its
   menu has lit for that, such as `/clear`. A name that nothing is like is sent, and the agent says that it does not know it.
+  A `/` alone is refused too: the agent would run the first of its menu.
 - An agent that waits for an answer takes no command: the text is the answer.
 - Nothing of what a command tells the agent is ever sent, only what its file says of itself. It is refused for a
   pane that is kept on the Mac, and where no agent is.
