@@ -2,14 +2,16 @@
 
 use std::collections::VecDeque;
 
-use nyx_remote::{TermColor, TermCursor, TermHistory, TermInput, TermKey, TermLine, TermRun, TermScreen};
+use nyx_remote::{Picture, TermColor, TermCursor, TermHistory, TermInput, TermKey, TermLine, TermRun, TermScreen};
+
+use crate::gallery::Gallery;
 
 /// Wider than a phone, as a window on a Mac is.
 const COLS: u32 = 120;
 const ROWS: u32 = 32;
 /// Lines above the screen, before the oldest go.
 const KEPT: usize = 3000;
-const HELP: &str = "commands: seq N, colours, wide, long, sleep, vim, clear, echo TEXT, exit";
+const HELP: &str = "commands: seq N, colours, wide, long, pictures, thumbs N, sleep, vim, clear, echo TEXT, exit";
 
 pub struct Shell {
     /// The name of the folder, before the prompt.
@@ -25,6 +27,7 @@ pub struct Shell {
     /// What runs, and keeps the prompt away.
     pub running: Option<String>,
     revision: u64,
+    gallery: Gallery,
 }
 
 /// What came of an input.
@@ -37,8 +40,15 @@ pub enum Outcome {
 impl Shell {
     pub fn new(place: &str) -> Self {
         let mut shell =
-            Self { place: place.into(), printed: VecDeque::new(), gone: 0, input: vec![], at: 0, before: vec![], recalled: 0, running: None, revision: 1 };
+            Self { place: place.into(), printed: VecDeque::new(), gone: 0, input: vec![], at: 0, before: vec![], recalled: 0, running: None, revision: 1, gallery: Gallery::default() };
         shell.print(vec![run(HELP, TermColor::Ansi { index: 8 })]);
+        shell
+    }
+
+    /// One that shows two pictures already.
+    pub fn with_pictures(place: &str) -> Self {
+        let mut shell = Self::new(place);
+        shell.submit("pictures");
         shell
     }
 
@@ -54,6 +64,7 @@ impl Shell {
         while self.printed.len() > KEPT {
             self.printed.pop_front();
             self.gone += 1;
+            self.gallery.forget(self.gone);
         }
         self.revision += 1;
     }
@@ -85,13 +96,51 @@ impl Shell {
         let typed: String = self.input[..self.at].iter().collect();
         let col = if self.running.is_some() { 0 } else { width(&self.place) + 3 + width(&typed) };
         let cursor = TermCursor { row: (lines.len() - 1 - above) as u32, col, ..TermCursor::default() };
-        TermScreen { cols: COLS, rows: ROWS, top: self.top(), lines: lines[above..].to_vec(), cursor, history_size: above as u32, revision: self.revision }
+        let (pictures, pictures_left_out) = self.gallery.within(self.top(), ROWS);
+        let (top, lines) = (self.top(), lines[above..].to_vec());
+        TermScreen { cols: COLS, rows: ROWS, top, lines, cursor, history_size: above as u32, revision: self.revision, pictures, pictures_left_out }
     }
 
     pub fn history(&self, before: u64, count: u32) -> TermHistory {
         let range = TermHistory::range(before, count, self.gone..self.top());
         let first = range.start;
-        TermHistory { first, lines: range.map(|line| self.printed[(line - self.gone) as usize].clone()).collect() }
+        let (pictures, pictures_left_out) = self.gallery.within(first, (range.end - first) as u32);
+        TermHistory { first, lines: range.map(|line| self.printed[(line - self.gone) as usize].clone()).collect(), pictures, pictures_left_out }
+    }
+
+    pub fn picture(&self, id: &str, max: u32) -> Result<Picture, String> {
+        self.gallery.picture(id, max)
+    }
+
+    /// As an agent shows two that it read: each with a line around it. After the
+    /// first time they are small ones.
+    fn pictures(&mut self) {
+        self.print(vec![run("  Read ", TermColor::Default), TermRun { bold: true, ..run("2", TermColor::Default) }, run(" files", TermColor::Default)]);
+        let (line, mut col, small) = (self.gone + self.printed.len() as u64 + 1, 3, !self.gallery.is_new());
+        let mut frames = Vec::new();
+        for _ in 0..2 {
+            let (cols, rows) = self.gallery.put(line, col, small);
+            col += cols + 2;
+            frames.push((cols as usize, rows));
+        }
+        let row = |left: &str, fill: &str, right: &str| frames.iter().map(|(cols, _)| format!("{left}{}{right}", fill.repeat(*cols))).collect::<String>();
+        self.say(&format!("  {}", row("╭", "─", "╮")));
+        (0..frames[0].1).for_each(|_| self.say(&format!("  {}", row("│", " ", "│"))));
+        self.say(&format!("  {}", row("╰", "─", "╯")));
+    }
+
+    /// As a program that shows a folder does: so many that not all are told of.
+    fn thumbs(&mut self, count: u32) {
+        let mut left = count;
+        while left > 0 {
+            let line = self.gone + self.printed.len() as u64;
+            let mut rows = 0;
+            for at in 0..left.min(COLS / 7) {
+                rows = self.gallery.put(line, at * 7, true).1;
+            }
+            left = left.saturating_sub(COLS / 7);
+            (0..rows).for_each(|_| self.print(Vec::new()));
+        }
     }
 
     pub fn input(&mut self, input: TermInput) -> Outcome {
@@ -168,6 +217,7 @@ impl Shell {
     fn clear(&mut self) {
         self.gone += self.printed.len() as u64;
         self.printed.clear();
+        self.gallery.forget(self.gone);
     }
 
     fn enter(&mut self) -> Outcome {
@@ -191,6 +241,8 @@ impl Shell {
             "colours" | "colors" => self.colours(),
             "wide" => self.print(cells("Tiếng Việt có dấu, 日本語の行 and an emoji 🎉 in one line")),
             "long" => self.say(&(1..=24).map(|n| format!("col{:03}", n * 5)).collect::<Vec<_>>().join("")[..COLS as usize]),
+            "pictures" => self.pictures(),
+            "thumbs" => self.thumbs(rest.parse().unwrap_or(150).min(1000)),
             "sleep" | "vim" => self.running = Some(line.trim().into()),
             "clear" => self.clear(),
             "echo" => self.print(cells(rest)),

@@ -36,6 +36,7 @@ fn screen() -> TermScreen {
         cursor: TermCursor { row: 2, col: 4, shape: TermShape::Bar, blinking: false, visible: false },
         history_size: 1000,
         revision: 42,
+        ..TermScreen::default()
     }
 }
 
@@ -81,6 +82,8 @@ fn what_changed_is_written_as_the_document_says() {
         cursor: TermCursor::default(),
         scroll: 3,
         lines: vec![Row { row: 23, line: TermLine { runs: vec![run("done")], wrapped: false } }],
+        pictures: None,
+        pictures_left_out: None,
     };
     let fixture = written(
         r#"{"t":"term","pane":7,"delta":{"base":41,"revision":42,"cols":80,"rows":24,"top":1203,"historySize":1000,
@@ -123,7 +126,7 @@ fn requests_about_terminals_are_written_as_the_document_says() {
     let unknown = wire::read_call(br#"{"t":"term_key","id":4,"pane":7,"key":"Hyper"}"#).unwrap().1;
     assert!(unknown.unwrap_err().contains("no key"));
 
-    assert_eq!(json!(TermHistory { first: 3, lines: vec![TermLine::default()] }), json!({"first": 3, "lines": [{"runs": []}]}));
+    assert_eq!(json!(TermHistory { first: 3, lines: vec![TermLine::default()], ..TermHistory::default() }), json!({"first": 3, "lines": [{"runs": []}]}));
     assert_eq!(json!(CloseAnswer::Closed), json!({"type": "closed"}));
     assert_eq!(json!(CloseAnswer::Running { command: Some("vim".into()) }), json!({"type": "running", "command": "vim"}));
     assert_eq!(json!(CloseAnswer::Running { command: None }), json!({"type": "running", "command": null}));

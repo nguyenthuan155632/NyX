@@ -1,6 +1,6 @@
 //! A Mac that is not NyX, to try the app for the phone with: a small workspace
 //! that changes by itself, with an agent that asks something now and then,
-//! terminals that echo what is typed, changed files, a review, a page to look at,
+//! terminals that echo what is typed and show pictures (`pictures`), changed files, a review, a page to look at,
 //! notes with a picture, and a folder for the pictures and files that a phone sends.
 //! With `--bare` it has only the workspace, as a NyX of before would, and with
 //! `--pictures-only` it takes no other files.
@@ -22,6 +22,7 @@
 mod album;
 mod changes;
 mod commands;
+mod gallery;
 mod helper;
 mod shell;
 mod sights;
@@ -227,6 +228,11 @@ impl Host for FakeMac {
     fn term_history(&self, pane: u64, before: u64, count: u32) -> Result<TermHistory, String> {
         println!("request: {count} lines above {before} of pane {pane}");
         self.shells.lock().unwrap().get(&pane).map(|shell| shell.history(before, count)).ok_or_else(|| NO_PANE.into())
+    }
+
+    fn term_picture(&self, pane: u64, picture: &str, max: u32) -> Result<Picture, String> {
+        println!("request: {picture} of pane {pane} at {max}");
+        self.shells.lock().unwrap().get(&pane).ok_or(NO_PANE)?.picture(picture, max)
     }
 
     fn term_input(&self, pane: u64, input: TermInput) -> Result<(), String> {
@@ -492,8 +498,8 @@ fn main() -> io::Result<()> {
     let host = Arc::new(FakeMac {
         features: match () {
             () if has("--bare") => &[],
-            () if has("--pictures-only") => &[feature::TERM, feature::AGENT, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
-            () => &[feature::TERM, feature::AGENT, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
+            () if has("--pictures-only") => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
+            () => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
         },
         workspace: Mutex::new(workspace()),
         shells: Mutex::new(shells()),
@@ -599,7 +605,7 @@ fn serve(host: &FakeMac) {
 }
 
 fn shells() -> BTreeMap<u64, Shell> {
-    BTreeMap::from([(AGENT, Shell::new("api-server")), (SERVER, Shell::running("api-server", "pnpm dev")), (21, Shell::new("web")), (31, Shell::new("~"))])
+    BTreeMap::from([(AGENT, Shell::with_pictures("api-server")), (SERVER, Shell::running("api-server", "pnpm dev")), (21, Shell::new("web")), (31, Shell::new("~"))])
 }
 
 fn show_code(server: &Server, hosts: &[String], name: &str) {

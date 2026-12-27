@@ -89,6 +89,9 @@ impl Welcome {
 pub mod feature {
     /// The terminals: every request that begins with `term_` or `pane_`.
     pub const TERM: &str = "term";
+    /// The pictures in them: `pictures` of a screen and of the history, and
+    /// `term_picture`.
+    pub const TERM_PICTURES: &str = "term_pictures";
     /// The conversations of the agents: every request that begins with
     /// `agent_`.
     pub const AGENT: &str = "agent";

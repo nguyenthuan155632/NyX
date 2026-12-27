@@ -139,6 +139,26 @@ pub fn chart(n: u32) -> Vec<u8> {
     draw(Size { width: 640, height: 400 }, LARGEST, |x, y| if x % 80 > 20 && 380 - y.min(380) < bar(x) && y < 380 { [3, 2][usize::from((x / 80 + n).is_multiple_of(4))] } else { PAPER }).2
 }
 
+/// A picture that is `of` large and has a frame, a cross from corner to corner and as
+/// many bars as `n` says: one sees where it is cut, whether it is pulled out of shape,
+/// and which one it is.
+pub fn sample(of: Size, n: u32, max: u32) -> (u32, u32, Vec<u8>) {
+    let Size { width, height } = of;
+    let edge = |x: u32, y: u32| x.min(y).min(width - 1 - x).min(height - 1 - y);
+    draw(of, max, move |x, y| {
+        let (across, down) = (x * height / width, height - 1 - y);
+        if edge(x, y) < 12 {
+            INK
+        } else if across.abs_diff(y) < 6 || across.abs_diff(down) < 6 {
+            MARKER
+        } else if y > height / 3 && y < height / 2 && x > 40 && (x - 40) % 40 < 20 && (x - 40) / 40 < n % 20 {
+            PAPER
+        } else {
+            BANDS[n as usize % BANDS.len()]
+        }
+    })
+}
+
 /// The picture of something that is `of` large, with at most `max` dots on its
 /// longest side: how wide and high it is, and the file.
 fn draw(of: Size, max: u32, dot: impl Fn(u32, u32) -> u8) -> (u32, u32, Vec<u8>) {

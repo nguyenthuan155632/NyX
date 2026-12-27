@@ -37,6 +37,7 @@ const REQUESTS: &[&str] = &[
     r#"{"t":"term_open","id":1,"pane":7}"#,
     r#"{"t":"term_close","id":1,"pane":7}"#,
     r#"{"t":"term_history","id":1,"pane":7,"before":100,"count":50}"#,
+    r#"{"t":"term_picture","id":1,"pane":7,"picture":"a","max":800}"#,
     r#"{"t":"term_type","id":1,"pane":7,"text":"ls"}"#,
     r#"{"t":"term_key","id":1,"pane":7,"key":"Enter","ctrl":true}"#,
     r#"{"t":"term_paste","id":1,"pane":7,"text":"a\nb"}"#,

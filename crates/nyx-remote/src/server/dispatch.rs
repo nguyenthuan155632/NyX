@@ -91,6 +91,7 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -
         Request::NewTab { window } => host.new_tab(window).map(Value::from),
         Request::Answer { pane, text } => check("text", &text, MAX_REPLY).and_then(|()| host.answer(pane, &text)).map(Value::from),
         Request::TermHistory { pane, before, count } => terminal::history(shared, pane, before, count),
+        Request::TermPicture { pane, picture, max } => terminal::picture(shared, pane, &picture, max),
         Request::TermType { pane, text } => terminal::typed(shared, pane, text),
         Request::TermKey { pane, key, ctrl, alt, shift } => host.term_input(pane, TermInput::Key { key, ctrl, alt, shift }).map(Value::from),
         Request::TermPaste { pane, text } => terminal::pasted(shared, pane, text),

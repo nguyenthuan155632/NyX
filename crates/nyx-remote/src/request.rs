@@ -35,6 +35,9 @@ pub enum Request {
     /// The up to `count` lines just above line number `before`. The reply has
     /// a [`TermHistory`](crate::TermHistory).
     TermHistory { pane: u64, before: u64, count: u32 },
+    /// The picture with the id `picture` in this terminal, with a longest side of
+    /// `max` pixels. The reply has a [`Picture`](crate::Picture).
+    TermPicture { pane: u64, picture: String, max: u32 },
     /// Text as it was typed.
     TermType { pane: u64, text: String },
     /// Press a key.

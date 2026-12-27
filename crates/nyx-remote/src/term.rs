@@ -10,6 +10,8 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
+use crate::term_picture::{self, TermLeftOut, TermPicture};
+
 /// The screen of a pane, at one moment.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,6 +30,13 @@ pub struct TermScreen {
     /// Higher for a later screen. The server counts, whatever the host puts
     /// here.
     pub revision: u64,
+    /// The pictures in these lines, in the order in which they are drawn. Also
+    /// below the last line, where it is blank.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<TermPicture>,
+    /// Those that were too many for that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pictures_left_out: Option<TermLeftOut>,
 }
 
 /// One line. `wrapped` means that it goes on in the next one, without a line
@@ -101,6 +110,13 @@ pub enum TermShape {
 pub struct TermHistory {
     pub first: u64,
     pub lines: Vec<TermLine>,
+    /// The pictures in these lines, in the order in which they are drawn. Their
+    /// rows are counted from `first`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<TermPicture>,
+    /// Those that were too many for that.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "picturesLeftOut")]
+    pub pictures_left_out: Option<TermLeftOut>,
 }
 
 /// Why a pane that was open is not any more.
@@ -144,6 +160,7 @@ impl TermScreen {
     /// more lines than it has rows.
     pub(crate) fn tidy(mut self) -> Self {
         self.lines.truncate(self.rows as usize);
+        term_picture::tidy(&mut self.pictures, &mut self.pictures_left_out, self.rows);
         while self.lines.last().is_some_and(TermLine::is_blank) {
             self.lines.pop();
         }
@@ -152,12 +169,22 @@ impl TermScreen {
 
     /// Whether `other` looks the same, whichever is newer.
     pub(crate) fn looks_like(&self, other: &Self) -> bool {
-        let rest = |screen: &Self| (screen.cols, screen.rows, screen.top, screen.history_size, screen.cursor);
-        rest(self) == rest(other) && self.lines == other.lines
+        let rest = |screen: &Self| (screen.cols, screen.rows, screen.top, screen.history_size, screen.cursor, screen.pictures_left_out);
+        rest(self) == rest(other) && self.pictures == other.pictures && self.lines == other.lines
     }
 }
 
 impl TermHistory {
+    /// The same without its first `drop` lines.
+    pub(crate) fn without(mut self, drop: usize) -> Self {
+        let drop = drop.min(self.lines.len());
+        self.lines.drain(..drop);
+        self.first += drop as u64;
+        let rows = self.lines.len() as u32;
+        term_picture::scrolled(&mut self.pictures, &mut self.pictures_left_out, drop as u32, rows);
+        self
+    }
+
     /// The numbers of the up to `count` lines that end just above line
     /// `before`, out of those in `kept`. For a host, which only has to look
     /// these up.

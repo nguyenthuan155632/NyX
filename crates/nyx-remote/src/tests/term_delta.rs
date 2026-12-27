@@ -8,7 +8,7 @@ use crate::client::{Events, Held, Outcome};
 use crate::delta::{Delta, News, news};
 use crate::views::{Due, Views};
 use crate::wire::{self, FromMac, Reply};
-use crate::{Event, TermColor, TermCursor, TermLine, TermRun, TermScreen, TermStatus};
+use crate::{Event, TermClip, TermColor, TermCursor, TermLine, TermPicture, TermRun, TermScreen, TermStatus};
 
 fn screen(revision: u64, top: u64, lines: &[&str]) -> TermScreen {
     TermScreen { cols: 20, rows: 5, top, lines: lines.iter().map(|text| line(text)).collect(), revision, ..TermScreen::default() }.tidy()
@@ -107,7 +107,7 @@ impl Dice {
     /// What a program may do to `screen`.
     fn act(&mut self, screen: &mut TermScreen) {
         let rows = screen.rows as usize;
-        match self.below(12) {
+        match self.below(14) {
             0..=3 => {
                 screen.lines.resize_with(rows, TermLine::default);
                 let row = self.below(rows as u64) as usize;
@@ -119,6 +119,7 @@ impl Dice {
                     screen.lines.remove(0);
                     screen.lines.push(self.line());
                     screen.top += 1;
+                    screen.pictures.iter_mut().for_each(|one| one.row -= 1);
                     screen.history_size = (screen.history_size + 1).min(30);
                 }
             }
@@ -126,6 +127,13 @@ impl Dice {
             9 => screen.lines.truncate(self.below(rows as u64 + 1) as usize),
             10 if self.below(4) == 0 => (screen.cols, screen.rows) = (1 + self.below(9) as u32, 1 + self.below(12) as u32),
             // The numbers jump, whatever is on the screen.
+            12 if screen.pictures.len() < 4 => {
+                let clip = (self.below(3) == 0).then(|| TermClip { row: self.below(6) as i32, col: 1, rows: 1 + self.below(3) as u32, cols: 2 });
+                let row = self.below(8) as i32 - 2;
+                screen.pictures.push(TermPicture { id: self.below(5).to_string(), row, rows: 3, cols: 4, width: 9, height: 9, clip, ..TermPicture::default() });
+            }
+            12 => screen.pictures.clear(),
+            13 => screen.pictures.retain(|_| self.below(2) == 0),
             10 => screen.top = self.below(screen.top + 10),
             _ => {}
         }

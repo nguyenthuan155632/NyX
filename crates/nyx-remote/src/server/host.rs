@@ -4,7 +4,7 @@ use super::agent::{AgentAnswer, AgentGone, NO_AGENTS};
 use super::findings::{FindingMark, NO_FINDINGS};
 use super::git::NO_GIT;
 use super::look::NO_LOOK;
-use super::terminal::{TermGone, TermInput, UNSUPPORTED};
+use super::terminal::{NO_PICTURES, TermGone, TermInput, UNSUPPORTED};
 use super::uploads::{NO_UPLOAD, Upload};
 use super::Notice;
 use crate::measure;
@@ -55,6 +55,14 @@ pub trait Host: Send + Sync + 'static {
     fn term_history(&self, pane: u64, before: u64, count: u32) -> Result<TermHistory, String> {
         let _ = (pane, before, count);
         Err(UNSUPPORTED.into())
+    }
+    /// The picture that a screen or the history of `pane` calls `picture`, scaled down
+    /// as in [`agent_picture`](Self::agent_picture). The id comes from the phone: there
+    /// may be none with it any more. It may take its time.
+    /// A host that does it has [`feature::TERM_PICTURES`](crate::feature::TERM_PICTURES).
+    fn term_picture(&self, pane: u64, picture: &str, max: u32) -> Result<Picture, String> {
+        let _ = (pane, picture, max);
+        Err(NO_PICTURES.into())
     }
     /// Type, press a key or paste. What one phone puts in comes in its order.
     fn term_input(&self, pane: u64, input: TermInput) -> Result<(), String> {

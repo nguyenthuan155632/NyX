@@ -38,6 +38,7 @@ mod sights;
 mod store;
 mod term_delta;
 mod term_flow;
+mod term_pictures;
 mod term_wire;
 mod terminal;
 mod upload;

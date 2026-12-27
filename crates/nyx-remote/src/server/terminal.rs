@@ -13,9 +13,10 @@ use super::shared::Shared;
 use super::terms::Viewer;
 use crate::clip;
 use crate::key::TermKey;
-use crate::limits::{MAX_HISTORY, MAX_PASTED, MAX_SIDE, MAX_TERMS, MAX_TYPED};
+use crate::limits::{MAX_HISTORY, MAX_PASTED, MAX_PICTURE_ID, MAX_SIDE, MAX_TERMS, MAX_TYPED};
 use crate::outbox::Outbox;
-use crate::term::{TermHistory, TermStatus};
+use crate::picture;
+use crate::term::TermStatus;
 
 /// Why there is no screen of a pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +42,7 @@ pub enum TermInput {
 }
 
 pub(crate) const UNSUPPORTED: &str = "this NyX does not show terminals";
+pub(crate) const NO_PICTURES: &str = "this NyX does not show the pictures in a terminal";
 
 impl std::fmt::Display for TermGone {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -102,16 +104,25 @@ pub(crate) fn close(visit: &Visit, outbox: &Outbox, pane: u64) -> Outcome {
 /// into a reply only the last ones.
 pub(crate) fn history(shared: &Shared, pane: u64, before: u64, count: u32) -> Outcome {
     let count = count.min(MAX_HISTORY);
-    let TermHistory { mut first, mut lines } = shared.host.term_history(pane, before, count)?;
-    let mut drop = lines.len().saturating_sub(count as usize);
+    let mut history = shared.host.term_history(pane, before, count)?;
+    let mut drop = history.lines.len().saturating_sub(count as usize);
     loop {
-        lines.drain(..drop);
-        first += drop as u64;
-        if fits(&lines, &lines) {
-            return value(TermHistory { first, lines });
+        history = history.without(drop);
+        if fits(&history.lines, &history.pictures, &history) {
+            return value(history);
         }
-        drop = lines.len().div_ceil(2);
+        drop = history.lines.len().div_ceil(2);
     }
+}
+
+/// The host makes it as small as was asked for. What is still too large is not
+/// sent.
+pub(crate) fn picture(shared: &Shared, pane: u64, id: &str, max: u32) -> Outcome {
+    clip::check("id", id, MAX_PICTURE_ID)?;
+    picture::side(max)?;
+    let read = shared.host.term_picture(pane, id, max)?;
+    picture::fits(read.data.len())?;
+    value(read)
 }
 
 /// `text` is checked before anything is done with it.

@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::mac::{Fake, Folder, Hand, LONG, Mac, times};
+use super::pictures::PNG;
 use crate::timing::Timing;
 use crate::{
-    CloseAnswer, Event, Host, Notice, Session, TermCursor, TermGone, TermHistory, TermInput, TermLine, TermRun, TermScreen, TermStatus, Workspace,
+    CloseAnswer, Event, Host, Mime, Notice, Picture, Session, TermCursor, TermGone, TermHistory, TermInput, TermLine, TermPicture, TermRun, TermScreen, TermStatus, Workspace,
     feature,
 };
 
@@ -36,6 +37,7 @@ impl Printed {
             cursor: TermCursor { row: (self.lines.len() - top).saturating_sub(1) as u32, ..TermCursor::default() },
             history_size: (top as u64 - self.oldest) as u32,
             revision: 0,
+            ..TermScreen::default()
         }
     }
 }
@@ -53,11 +55,21 @@ pub(super) struct Shell {
     pub runs: Mutex<Option<CloseAnswer>>,
     /// Locked by a test that wants the host to hang.
     pub hold: Mutex<()>,
+    /// The pictures in every pane, each in the box of a line.
+    pub pictures: Mutex<Vec<(u64, TermPicture)>>,
+    /// The file of each of them.
+    pub picture: Mutex<Vec<u8>>,
 }
 
 impl Shell {
     pub(super) fn looked(&self) -> usize {
         self.looked.load(Ordering::SeqCst)
+    }
+
+    /// The pictures, counted from line `first` on.
+    fn from(&self, first: u64) -> Vec<TermPicture> {
+        let pictures = self.pictures.lock().unwrap();
+        pictures.iter().map(|(line, one)| TermPicture { row: (*line as i64 - first as i64) as i32, ..one.clone() }).collect()
     }
 }
 
@@ -75,7 +87,7 @@ impl Host for Shell {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::TERM]
+        &[feature::TERM, feature::TERM_PICTURES]
     }
 
     fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
@@ -83,14 +95,20 @@ impl Host for Shell {
         let _hold = self.hold.lock();
         let screen = self.panes.lock().unwrap().get(&pane).map(Printed::screen).ok_or(TermGone::Closed)?;
         assert!(pane != BROKEN || screen.lines.is_empty(), "the test wants it");
-        Ok(screen)
+        Ok(TermScreen { pictures: self.from(screen.top), ..screen })
+    }
+
+    fn term_picture(&self, pane: u64, picture: &str, max: u32) -> Result<Picture, String> {
+        self.usual.act(format!("{picture} in {pane} at {max}"))?;
+        Ok(Picture { mime: Mime::Png, data: self.picture.lock().unwrap().clone(), width: 3, height: 2 })
     }
 
     fn term_history(&self, pane: u64, before: u64, count: u32) -> Result<TermHistory, String> {
         let panes = self.panes.lock().unwrap();
         let printed = panes.get(&pane).ok_or("there is no such pane")?;
         let range = TermHistory::range(before, count, printed.oldest..printed.lines.len() as u64);
-        Ok(TermHistory { first: range.start, lines: range.map(|number| line(&printed.lines[number as usize])).collect() })
+        let first = range.start;
+        Ok(TermHistory { first, lines: range.map(|number| line(&printed.lines[number as usize])).collect(), pictures: self.from(first), ..TermHistory::default() })
     }
 
     fn term_input(&self, pane: u64, input: TermInput) -> Result<(), String> {
@@ -148,7 +166,7 @@ impl Studio {
         let timing = Timing { clock: clock.clone(), ..timing };
         let mac = Mac::hosted(Folder::new(), timing, clock, |usual| {
             let panes = (1..=20).map(|pane| (pane, Printed { cols: 40, rows: 10, lines: Vec::new(), oldest: 0 })).collect();
-            let shell = Arc::new(Shell { usual, panes: Mutex::new(panes), looked: AtomicUsize::new(0), runs: Mutex::default(), hold: Mutex::default() });
+            let shell = Arc::new(Shell { usual, panes: Mutex::new(panes), looked: AtomicUsize::new(0), runs: Mutex::default(), hold: Mutex::default(), pictures: Mutex::default(), picture: Mutex::new(PNG.into()) });
             made = Some(shell.clone());
             shell
         });
@@ -163,7 +181,8 @@ impl Studio {
 
     /// What `pane` shows now.
     pub(super) fn screen(&self, pane: u64) -> TermScreen {
-        self.shell.panes.lock().unwrap()[&pane].screen()
+        let screen = self.shell.panes.lock().unwrap()[&pane].screen();
+        TermScreen { pictures: self.shell.from(screen.top), ..screen }
     }
 
     /// Wait until `session` is shown what `pane` shows now. How many screens

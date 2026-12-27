@@ -28,6 +28,7 @@ pub(crate) fn is_long(request: &Request) -> bool {
             | Request::GitWriteMessage { .. }
             | Request::AgentCommands { .. }
             | Request::AgentPicture { .. }
+            | Request::TermPicture { .. }
             | Request::LookShot { .. }
             | Request::NotePicture { .. }
     )

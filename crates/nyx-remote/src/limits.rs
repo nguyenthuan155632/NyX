@@ -45,6 +45,11 @@ pub const MAX_PASTED: usize = 256 * 1024;
 /// Most columns, and most rows, that a phone may give a terminal.
 pub const MAX_SIDE: u32 = 1000;
 
+/// Most pictures that are told of in one screen, or in one reply with history.
+pub const MAX_TERM_PICTURES: usize = 100;
+/// Most bytes of the id of one. A picture with a longer one is not told of.
+pub const MAX_PICTURE_ID: usize = 128;
+
 /// Most conversations that one connection has open at once. There are more than
 /// of terminals, as a phone reads along with every agent that waits.
 pub const MAX_AGENTS: usize = 32;

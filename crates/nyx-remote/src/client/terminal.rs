@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::error::RequestError;
 use super::session::Session;
 use crate::key::TermKey;
+use crate::picture::Picture;
 use crate::term::{CloseAnswer, TermHistory, TermScreen};
 use crate::request::Request;
 
@@ -36,6 +37,13 @@ impl Session {
     /// [`MAX_HISTORY`](crate::limits::MAX_HISTORY) at once.
     pub fn term_history(&self, pane: u64, before: u64, count: u32, timeout: Duration) -> Result<TermHistory, RequestError> {
         self.ask(Request::TermHistory { pane, before, count }, timeout)
+    }
+
+    /// The picture that a screen or the history of `pane` calls `picture`, with `max`
+    /// pixels on its longest side. It counts among what takes long, as
+    /// [`agent_picture`](Self::agent_picture) does.
+    pub fn term_picture(&self, pane: u64, picture: &str, max: u32, timeout: Duration) -> Result<Picture, RequestError> {
+        self.ask(Request::TermPicture { pane, picture: picture.into(), max }, timeout)
     }
 
     pub fn term_type(&self, pane: u64, text: &str, timeout: Duration) -> Result<(), RequestError> {
