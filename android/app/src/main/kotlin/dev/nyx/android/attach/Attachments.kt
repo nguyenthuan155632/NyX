@@ -69,10 +69,8 @@ class Attachments(
     private val _all = MutableStateFlow<List<Attached>>(emptyList())
     val all: StateFlow<List<Attached>> = _all.asStateFlow()
 
-    val room: Int get() = MOST_PICTURES - _all.value.size
-
-    /** Whether there was room for all of [sources]. The first ones are taken when not. */
-    fun add(sources: List<Source>): Boolean {
+    /** Whether there was [room] for all of [sources]. The first ones are taken when not. */
+    fun add(sources: List<Source>, room: Int = MOST_PICTURES - _all.value.size): Boolean {
         val fits = sources.size <= room
         sources.take(room).forEach(::add)
         return fits

@@ -66,7 +66,7 @@ class AttachField internal constructor(private val attaching: Attaching) {
 
     /** From the keyboard or another app beside this one. */
     val onPicture: OnPicture = { uri, letGo ->
-        if (outgoing.pictures.room == 0) letGo()
+        if (outgoing.room == 0) letGo()
         outgoing.add(listOf(attaching.outbox.source(uri, letGo)))
     }
 
@@ -83,7 +83,7 @@ fun AttachFieldSheet(field: AttachField?) {
     if (field == null) return
     val all by field.outgoing.pictures.all.collectAsStateWithLifecycle()
     AttachSheet(
-        (MOST_PICTURES - all.size).coerceAtLeast(1),
+        (MOST_PICTURES - all.count { !field.outgoing.isWithEcho(it.id) }).coerceAtLeast(1),
         field.files,
         field::add,
         { field.choosing = false },

@@ -79,7 +79,7 @@ fun ReplyBar(
     val pictures = every.filterNot { attach?.outgoing?.isWithEcho(it.id) == true }
     val stage = attach?.outgoing?.stage ?: Outgoing.Stage.Writing
     val note = attach?.outgoing?.let { noteOf(it.stage, it.problem, every, it.tooMany, it.left, it.gone) }
-    val canAdd = enabled && every.size < MOST_PICTURES
+    val canAdd = enabled && pictures.size < MOST_PICTURES
     Column(
         Modifier.fillMaxWidth().fadesUp(Nyx.colors.background).aboveSystem(bottom),
         horizontalAlignment = Alignment.CenterHorizontally,

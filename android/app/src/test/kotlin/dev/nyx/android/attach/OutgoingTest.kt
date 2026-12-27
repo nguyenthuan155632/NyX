@@ -114,6 +114,38 @@ class OutgoingTest {
     }
 
     @Test
+    fun `a text that may not have been sent leaves room for four more, and with its own back there are too many`() = with { out ->
+        out.add(List(4) { picture("$it") })
+        pass(5_000)
+        mac.useFails += Why.MayBeThere
+        out.draft.text = "look"
+        out.send(asks = false)
+        pass(5_000)
+        val unsure = out.echoes.all.single()
+        assertTrue(unsure.state is Echo.State.Unsure)
+        out.add(List(5) { picture("more $it") })
+        assertTrue(out.tooMany)
+        assertEquals(4, out.free.size)
+        pass(5_000)
+        out.draft.text = "and these"
+        out.takeBack(unsure.id)
+        assertEquals("look\nand these", out.draft.text)
+        assertEquals(8, out.free.size)
+        val before = mac.handed.size
+        out.send(asks = false)
+        pass(5_000)
+        assertEquals(before, mac.handed.size)
+        assertEquals("Up to 4 pictures and files go with one message.", out.problem?.message)
+        assertEquals("look\nand these", out.draft.text)
+        assertEquals("nothing is lost", 8, out.free.size)
+        out.free.take(4).forEach { out.remove(it.id) }
+        out.send(asks = false)
+        pass(5_000)
+        assertEquals(before + 1, mac.handed.size)
+        assertEquals("", out.draft.text)
+    }
+
+    @Test
     fun `taking a picture out gives its upload up, and stops what waited for it`() = with { out ->
         out.add(listOf(picture("a")))
         pass(150)

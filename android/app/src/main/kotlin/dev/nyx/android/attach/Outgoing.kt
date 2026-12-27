@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.nyx.android.R
 import dev.nyx.android.link.AgentItem
+import dev.nyx.android.link.MOST_PICTURES
 import dev.nyx.android.link.NotTaken
 import dev.nyx.android.link.NotTaken.Why
 import dev.nyx.android.link.OnlyRun
@@ -119,11 +120,14 @@ class Outgoing(
     /** What goes with the text that is written now. */
     val free: List<Attached> get() = pictures.all.value.filter { !isWithEcho(it.id) }
 
+    /** How many more can go with it. What stands in the conversation takes no room here. */
+    val room: Int get() = (MOST_PICTURES - free.size).coerceAtLeast(0)
+
     fun add(sources: List<Source>) {
         if (stage != Stage.Handing) problem = null
         used = true
         gone = false
-        tooMany = !pictures.add(sources)
+        tooMany = !pictures.add(sources, room)
     }
 
     /** The conversation of the Mac has these: nothing of them is kept here. */
@@ -243,6 +247,8 @@ class Outgoing(
         val text = draft.text.trim()
         // The agent would run what is first in its menu.
         if (text == "/") return NotTaken(Why.Other, words.text(R.string.attach_slash_alone))
+        // Those of a text that came back are here too.
+        if (free.size > MOST_PICTURES) return NotTaken(Why.Other, words.text(R.string.attach_too_many))
         going = echoes.add(text, free, Echo.State.Waiting)
         draft.text = ""
         return null
