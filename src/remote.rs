@@ -23,6 +23,8 @@ pub use panel::spaced;
 
 /// The file with the paired phones, in the state directory.
 pub const STORE: &str = "paired.json";
+/// The port that has a route in Tailscale, beside it.
+pub const ROUTE: &str = "remote-route";
 
 /// What a pane keeps for the phones.
 #[derive(Debug, Default)]

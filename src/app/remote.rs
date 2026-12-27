@@ -89,6 +89,10 @@ impl Drop for Running {
     }
 }
 
+fn route_note() -> Option<std::path::PathBuf> {
+    Some(instance::state_dir()?.join(crate::remote::ROUTE))
+}
+
 fn why(port: u16, error: &std::io::Error) -> String {
     match error.kind() {
         std::io::ErrorKind::AddrInUse => format!("Port {port} is in use by another program. Set another port under [remote] in the config file."),
@@ -101,6 +105,10 @@ impl App {
     pub(in crate::app) fn remote_ready(&mut self) {
         if self.config.remote.on() && self.remote.running.is_none() && self.remote.failed.is_none() {
             self.start_remote();
+        }
+        // The NyX before this one crashed, and phones are not to get here now.
+        if self.remote.running.is_none() && self.has_phones() && route_note().is_some_and(|note| Route::is_left(&note)) {
+            self.route().map(Route::close);
         }
     }
 
@@ -132,14 +140,18 @@ impl App {
     /// Has the way through Tailscale made, or seen to be there. What comes of
     /// it is told with `Event::Way`.
     fn see_way(&mut self) {
-        let Some(running) = &self.remote.running else { return };
-        let proxy = &self.proxy;
-        let route = self.remote.route.get_or_insert_with(|| {
-            let proxy = proxy.clone();
-            Route::new(move |way| drop(proxy.send_event(UserEvent::Remote(Event::Way(way)))))
-        });
-        route.open(running.server.port());
+        let Some(port) = self.remote.running.as_ref().map(|running| running.server.port()) else { return };
+        self.route().map(|route| route.open(port));
         self.remote.again = Some(Instant::now() + SEES[1]);
+    }
+
+    /// The thread that has the route, from the first time that it is needed.
+    fn route(&mut self) -> Option<&Route> {
+        if self.remote.route.is_none() {
+            let (note, proxy) = (route_note()?, self.proxy.clone());
+            self.remote.route = Some(Route::new(note, move |way| drop(proxy.send_event(UserEvent::Remote(Event::Way(way))))));
+        }
+        self.remote.route.as_ref()
     }
 
     fn way_seen(&mut self, way: Way) {

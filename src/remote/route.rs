@@ -4,7 +4,12 @@
 //!
 //! One thread does it all, in the order it is asked to: a route that is taken
 //! away late would else be the one that was just made.
+//!
+//! The port is written down while there is a route for it. So the route of a NyX
+//! that crashed is known to be NyX's own at the next start, also when phones are
+//! not to reach it any more, and one that a person made is never taken for it.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
@@ -38,19 +43,25 @@ pub struct Route {
 }
 
 impl Route {
-    /// `tell` is called on that thread with what came of each `open`.
-    pub fn new(tell: impl Fn(Way) + Send + 'static) -> Self {
+    /// `tell` is called on that thread with what came of each `open`, and the
+    /// port is written down in the file `note`.
+    pub fn new(note: PathBuf, tell: impl Fn(Way) + Send + 'static) -> Self {
         let (orders, asked) = mpsc::channel();
         let (end, ended) = mpsc::channel();
         let work = move || {
             // Dropped once all is done.
             let _end: Sender<()> = end;
-            keep(&asked, Tailscale::find, tell);
+            keep(&asked, &note, Tailscale::find, tell);
         };
         if let Err(error) = std::thread::Builder::new().name("nyx-remote-route".into()).spawn(work) {
             eprintln!("nyx: phones cannot reach NyX: {error}");
         }
         Self { orders, ended }
+    }
+
+    /// Whether a route was left behind, as far as `note` says.
+    pub fn is_left(note: &Path) -> bool {
+        noted(note).is_some()
     }
 
     /// Makes the route for `port`, or sees that it is still there.
@@ -63,7 +74,7 @@ impl Route {
     }
 
     /// Takes the route away, as NyX quits, and waits for that a moment. One
-    /// that is left leads nowhere, and is NyX's own again at the next start.
+    /// that is left leads nowhere, and is taken over or away at the next start.
     pub fn quit(self) {
         drop(self.orders);
         let _ = self.ended.recv_timeout(Duration::from_secs(2));
@@ -71,25 +82,38 @@ impl Route {
 }
 
 /// Does what is asked until nobody can ask any more.
-fn keep(asked: &Receiver<Order>, find: impl Fn() -> Option<Tailscale>, tell: impl Fn(Way)) {
-    let mut has = None;
+fn keep(asked: &Receiver<Order>, note: &Path, find: impl Fn() -> Option<Tailscale>, tell: impl Fn(Way)) {
+    let mut has = noted(note);
+    let leave = |has: &mut Option<u16>| {
+        if has.is_some_and(|port| remove(find(), port)) {
+            *has = None;
+            let _ = std::fs::remove_file(note);
+        }
+    };
     while let Ok(order) = asked.recv() {
         // Only the last one still counts.
         match asked.try_iter().last().unwrap_or(order) {
             Order::Open(port) => {
                 if has.is_some_and(|other| other != port) {
-                    remove(find(), has.take());
+                    leave(&mut has);
                 }
                 let way = find().map_or(Way::Closed(ABSENT.into()), |tailscale| make(&tailscale, port));
                 if matches!(way, Way::Open(_)) {
                     has = Some(port);
+                    if noted(note) != has && let Err(error) = std::fs::write(note, port.to_string()) {
+                        eprintln!("nyx: a crash would leave the route for phones in Tailscale: {error}");
+                    }
                 }
                 tell(way);
             }
-            Order::Close => remove(find(), has.take()),
+            Order::Close => leave(&mut has),
         }
     }
-    remove(find(), has);
+    leave(&mut has);
+}
+
+fn noted(note: &Path) -> Option<u16> {
+    std::fs::read_to_string(note).ok()?.trim().parse().ok()
 }
 
 fn make(tailscale: &Tailscale, port: u16) -> Way {
@@ -115,13 +139,14 @@ fn served(tailscale: &Tailscale, port: u16) -> Option<Taken> {
     taken(&tailscale.run(&["serve", "status", "--json"])?, port)
 }
 
-/// Takes the route for `port` away, if it is still the one NyX made.
-fn remove(tailscale: Option<Tailscale>, port: Option<u16>) {
-    if let (Some(tailscale), Some(port)) = (tailscale, port)
-        && served(&tailscale, port) == Some(Taken::Ours)
-    {
+/// Takes the route for `port` away, if it is still the one NyX made. Whether it is
+/// gone: while Tailscale does not say so, it may be there.
+fn remove(tailscale: Option<Tailscale>, port: u16) -> bool {
+    let Some(tailscale) = tailscale else { return false };
+    if served(&tailscale, port) == Some(Taken::Ours) {
         tailscale.run(&["serve", &format!("--tcp={port}"), "off"]);
     }
+    served(&tailscale, port).is_some_and(|now| now != Taken::Ours)
 }
 
 #[cfg(test)]
@@ -159,6 +184,7 @@ case "$*" in
   *) echo "$*" >> asked; exit 1 ;;
 esac
 "#;
+            let _ = std::fs::remove_file(fake.0.join("note"));
             fake.has("tailscale", script);
             std::fs::set_permissions(fake.0.join("tailscale"), std::fs::Permissions::from_mode(0o755)).unwrap();
             fake
@@ -172,6 +198,14 @@ esac
             std::fs::read_to_string(self.0.join("asked")).unwrap().replace('\n', " ")
         }
 
+        /// A start at which phones are not to reach NyX.
+        fn closes(&self) {
+            let (send, asked) = mpsc::channel();
+            send.send(Order::Close).unwrap();
+            drop(send);
+            keep(&asked, &self.0.join("note"), || Tailscale::at(&self.0.join("tailscale")), |way| panic!("{way:?}"));
+        }
+
         /// What came of `orders`, one after the other, and of the end.
         fn after(&self, orders: Vec<Order>) -> Vec<Way> {
             let told = Mutex::new(Vec::new());
@@ -180,7 +214,7 @@ esac
             send.send(orders.next().unwrap()).unwrap();
             let send = Mutex::new(Some((send, orders)));
             // The next is asked for once the last one was answered.
-            keep(&asked, || Tailscale::at(&self.0.join("tailscale")), |way| {
+            keep(&asked, &self.0.join("note"), || Tailscale::at(&self.0.join("tailscale")), |way| {
                 told.lock().unwrap().push(way);
                 let mut send = send.lock().unwrap();
                 match send.as_mut().and_then(|(send, orders)| Some(send.send(orders.next()?))) {
@@ -215,6 +249,46 @@ esac
         fake.has("serve", SERVE);
         assert_eq!(fake.after(vec![Order::Open(47600)]), [open()]);
         assert_eq!(fake.asked(), "removed ");
+    }
+
+    #[test]
+    fn the_route_of_a_nyx_that_crashed_goes_when_phones_are_not_to_reach_it() {
+        let fake = Fake::new("swept");
+        fake.has("serve", SERVE);
+        // Nobody wrote it down: a person may have made it.
+        assert!(!Route::is_left(&fake.0.join("note")));
+        fake.closes();
+        assert_eq!(fake.asked(), "");
+        fake.has("note", "47600");
+        assert!(Route::is_left(&fake.0.join("note")));
+        fake.closes();
+        assert_eq!(fake.asked(), "removed ");
+        assert!(!Route::is_left(&fake.0.join("note")), "only once");
+        // It leads somewhere else by now, and so is not NyX's.
+        fake.has("asked", "");
+        fake.has("note", "47600");
+        fake.has("serve", &SERVE.replace("127.0.0.1:47600", "127.0.0.1:22"));
+        fake.closes();
+        assert_eq!((fake.asked().as_str(), Route::is_left(&fake.0.join("note"))), ("", false));
+        // Tailscale does not say, so it is looked at again the next time.
+        fake.has("note", "47600");
+        fake.has("serve", "something new");
+        fake.closes();
+        assert_eq!((fake.asked().as_str(), Route::is_left(&fake.0.join("note"))), ("", true));
+    }
+
+    #[test]
+    fn the_port_is_written_down_while_there_is_a_route() {
+        let fake = Fake::new("noted");
+        let (send, asked) = mpsc::channel();
+        send.send(Order::Open(47600)).unwrap();
+        let (note, send) = (fake.0.join("note"), Mutex::new(Some(send)));
+        keep(&asked, &note, || Tailscale::at(&fake.0.join("tailscale")), |_| {
+            // It is told once it is done.
+            assert_eq!(noted(&note), Some(47600));
+            send.lock().unwrap().take();
+        });
+        assert_eq!((noted(&note), fake.asked().as_str()), (None, "made removed "));
     }
 
     #[test]
