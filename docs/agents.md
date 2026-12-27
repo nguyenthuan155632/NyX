@@ -224,7 +224,8 @@ file is its own bookkeeping, and one session can be tens of megabytes.
 `transcript::Conversation` turns lines into items: `feed(line)` for the next line,
 `prepend(lines)` for an older page. An item is
 
-- `Prompt { id, text, pictures }`: what the person asked;
+- `Prompt { id, text, pictures, queued }`: what the person asked. `queued` while the agent
+  works and [has not read it yet](#what-is-said-while-it-works);
 - `Message { id, markdown }`: what the agent said;
 - `Step`: something it did, with a `kind` (`Read`, `Edit`, `Run`, `Search`,
   `Agent`, `Other`), a `title` (`Read 3 files`, `Edited timeout.ts`, `Ran pnpm test auth`;
@@ -238,7 +239,7 @@ What holds:
 
 - **A step is there from its call.** It is `pending` until the line with its result
   comes and changes the same item: same id, same place. `feed` says which item
-  was added or changed. A step that waits for a permission is such a pending
+  was added, changed or removed. A step that waits for a permission is such a pending
   step. Codex writes a step only when it is done, so none of its steps is
   pending.
 - **What was not let run did not run.** Its step is `failed`, says `Denied …` and has
@@ -250,10 +251,11 @@ What holds:
   for its note, under the id of the first.
 - **A command of Claude Code is a prompt**, as it was typed: `/compact keep the names`. What
   one of its own printed follows as a `Message`, without its colours and as a block of code
-  when it has several lines. So does `Unknown command: /zzz`. What the agent is told
+  when it has several lines. So does `Unknown command: /zzz`. A command of the shell is
+  `! ls`, with what it printed. What the agent is told
   because of a command, and the summary it goes on from after `/compact`, are left out.
 - **Left out**: what the agent thinks, lines Claude Code writes for itself
-  (reminders), what a subagent does, which is [a conversation of its
+  (reminders), what a plugin, a schedule or another agent says to it, what a subagent does, which is [a conversation of its
   own](#subagents), and the whole of a file that was changed.
 - **A result is told only where it can be read honestly.** A command that failed
   says `exit 1`. A count (`25 passed`, `1 failed`) is told only from the summary
@@ -266,6 +268,43 @@ What holds:
   messages at 32 KiB, an output at 16 KiB (its start and its end are kept), a diff
   at 2,000 lines of 1 KiB, an excerpt at 8 lines. See `transcript::limits`.
 - `keep_last(n)` forgets the oldest items, for a pane that runs for days.
+
+### What is said while it works
+
+A message that comes while Claude Code works is no line of type `user` at first, and often
+never becomes one. `src/transcript/queue.rs` in the crate reads the lines that tell of it:
+
+| Line | Says |
+| --- | --- |
+| `queue-operation`, `enqueue` with its `content` | It waits. Written about 0.1 seconds after it was sent |
+| `enqueue` without `content` | One waits, not which: the hooks of the prompt before it still ran. Then the line of that prompt comes after this one |
+| `attachment` of type `queued_command`, and `remove` with the reason `absorbed_mid_turn`, in either order | The agent read it within its turn, after a tool. No `user` line follows |
+| `dequeue`, then a `user` line with `"promptSource":"queued"`, or the lines of a command | The turn ended or was stopped, and it is the next prompt |
+| `popAll` with its `content` | The person took it back into the prompt at the Mac. Sent again it is a new `enqueue` |
+| Nothing | Claude Code ended before it read it |
+
+- **It stands where it was sent**, between what the agent had done by then and what it did
+  next, with an id made of the place of its `enqueue`. When the agent reads it, it is the same
+  item in the same place, without `queued`. So the order is that of a chat, nothing jumps, and
+  a conversation that is opened later reads the same.
+- **It is there once.** The lines have no id in common, so they are matched by their words,
+  each with the first one that waits. In pages from the end, a message whose `enqueue` is in an
+  older page than the line that took it up stays where it was taken up.
+- **What was taken back goes.** So does what an agent that ended never read, once a prompt
+  begins a new turn; until then it stays `queued`.
+- **One without its words** is shown only when a phone sent it: `Conversation::sent` is given
+  what was typed for a phone and when Return was pressed. The transcript has to say that something
+  waits, sent within the 3 seconds before. So a prompt that the agent did not get is never
+  shown. One that was typed at the Mac so early appears when it is read.
+- The order is that of the lines. A slow hook for prompts holds up the `enqueue` of a text and not
+  that of a command, so a command said right after can stand before it.
+- Commands and `! ls` wait too, until the turn ends. `/model` and others with a menu do not
+  wait, and leave no line at all.
+- `<task-notification>` and `<agent-message>` wait in the same queue, and are nobody's words.
+- Codex writes such a message as any other prompt, within the turn. That it waits is not
+  written down, so there it is never `queued`.
+- To a subagent, what the agent or the person says while it works is such an `attachment`
+  alone.
 
 ### Pictures
 
@@ -437,7 +476,8 @@ On the app's side, an answer from a phone for `<ask id>` is: `is_current`, then
 - **The conversation** is read by one thread ([`src/agents/talks.rs`](../src/agents/talks.rs)),
   every 400 ms and after each hook, and only while a phone has it open. It begins with the
   end of the transcript; older pages, the detail of a step and pictures are read when they are
-  asked for. After 4,000 new items it keeps only the end again.
+  asked for. After 4,000 new items it keeps only the end again. When an item is taken back, a
+  phone gets the newest ones anew, as there is no word for one that goes.
 - **A subagent** is followed the same way once a phone opens it, from its own file, and its
   agent is read for as long, as that says whether it is done
   ([`src/agents/subs.rs`](../src/agents/subs.rs) joins the transcript and the hooks). Of a
@@ -548,12 +588,14 @@ These were built from the documentation or from memory, not from a run:
   name `Interrupt` and `StopFailure`.
 - What Codex calls a command it read or searched with (`parsed_cmd`). A command it
   does not name that way is a step that ran.
+- When Codex writes down what is said while it works: at once, or when it reads it.
 - What Codex writes for a picture in a prompt, or for one that a tool gave back.
 - Codex does not promise the format of its rollout files.
 
 With the real Claude Code 2.1.358 these were run from a phone: commands, short and long, allowing, denying,
 choosing an option, answering in other words, an answer at the Mac, a prompt, the
-conversation with a diff and an output, and a pane that is kept.
+conversation with a diff and an output, a pane that is kept, and what is said while it works: read
+within the turn, taken back, after Escape, with a picture, a file and a command, and with a slow hook.
 
 ## Where to change what
 
@@ -573,6 +615,7 @@ conversation with a diff and an output, and a pane that is kept.
 | Who wins, a hook or what was seen | `src/state/fallback.rs` | A hook goes first, for `HOOK_LEAD` and within one kind of status | `cargo test -p nyx-agents state::` |
 | What is printed or typed for an answer | `src/answer.rs` | Only for the question that waits. The JSON is exactly what the agent documents | `cargo test -p nyx-agents answer::` |
 | How a transcript line becomes an item | `src/transcript/claude.rs`, `src/transcript/codex.rs` | No contents are kept, only places. Every text is cut | `cargo test -p nyx-agents transcript::` |
+| What is shown of a message that waits | `src/transcript/queue.rs` in the crate | Once, where it was sent, and only what the agent got | `cargo test -p nyx-agents queue`, and `steer` of `tests/remote_live.rs` |
 | Which pictures there are, and how one is read | `src/transcript/picture.rs`, and `pictures` in `src/transcript/claude.rs` | Only places are kept. Of a file only what is a picture is given | `cargo test -p nyx-agents picture` |
 | How the file is read | `src/transcript/tail.rs` | Never the whole file, never half a line | `cargo test -p nyx-agents tail::` |
 | What is written into the agents' configuration | `src/setup/` in the crate | Adding twice is adding once. Nothing else in the file changes | `cargo test -p nyx-agents setup::` |

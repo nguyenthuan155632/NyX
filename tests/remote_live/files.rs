@@ -33,7 +33,7 @@ fn docx(line: &str) -> Vec<u8> {
     std::fs::read(to).unwrap()
 }
 
-fn sends(session: &Session, bytes: &[u8], name: &str) -> Uploaded {
+pub(super) fn sends(session: &Session, bytes: &[u8], name: &str) -> Uploaded {
     session.upload_file_while(bytes, name, "", WAIT, |_| true).unwrap()
 }
 
@@ -97,7 +97,7 @@ fn a_phone_sends_files_to_an_agent_and_to_a_terminal() {
     // The conversation has them beside the text.
     desk.opens();
     desk.writes(&(json!({ "type": "user", "uuid": "p-files", "message": { "role": "user", "content": typed } }).to_string() + "\n"));
-    let is = AgentItem::Prompt { id: "p-files".into(), text: "Compare them".into(), pictures: vec![], files: vec![attached("Plan Q3.PDF", &plan), attached("Thư gửi.docx", &letter)] };
+    let is = AgentItem::Prompt { id: "p-files".into(), text: "Compare them".into(), pictures: vec![], files: vec![attached("Plan Q3.PDF", &plan), attached("Thư gửi.docx", &letter)], queued: false };
     desk.wait("the prompt", |desk| desk.view.items.last() == Some(&is));
     assert!(why(desk.session.agent_reply_with(id, "x", &["made-up".into()], HANDS)).contains("send it again"));
     told(&["remote", "remove", &paired.device_id.to_string()]);

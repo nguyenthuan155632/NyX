@@ -553,7 +553,7 @@ app on the Mac that knows and has to see to this; the crate only passes it on.
 | | Fields |
 | --- | --- |
 | Status | `{"type":"loading"}`, `ready`, `waiting`, `finished`, `unavailable`, `working` with an `activity`, or `stopped` with a `reason`; both may be left out. `read-only` is what the app says to itself without a connection |
-| Item | `{"type":"prompt","id":…,"text":…}` with [`pictures`](#pictures-in-it) and [`files`](#what-nyx-does-with-another-file) where there are any, `{"type":"message","id":…,"markdown":…}` or a step |
+| Item | `{"type":"prompt","id":…,"text":…}` with `queued`, [`pictures`](#pictures-in-it) and [`files`](#what-nyx-does-with-another-file) where there are any, `{"type":"message","id":…,"markdown":…}` or a step |
 | Step | `{"type":"step","id":…,"kind":…,"title":…}`, where `kind` is `Read`, `Edit`, `Run`, `Search` or `Other`, and what there is of `note`, `added`, `removed`, `result`, `failed`, `pending`, `excerpt`, `pictures`, [`agent`](#subagents) |
 | Info | What the agent runs with: what is known of `model`, `effort`, `context_pct`, `cost`, `mode`, `cwd`, `branch`. See [below](#what-it-runs-with) |
 | Agents running | `agents_running`: how many [subagents](#subagents) work now. Left out when none does |
@@ -564,6 +564,12 @@ app on the Mac that knows and has to see to this; the crate only passes it on.
   long. An item keeps its id when it changes.
 - `ask` is null when the agent asks nothing. A field that is false or null is left out
   elsewhere.
+- `queued` is true for a prompt that was sent while the agent works, and that it has not read yet:
+  `{"type":"prompt","id":"queued:48211","text":"Also run the linter","queued":true}`. It stands
+  where it was sent. Once the agent has read it the same item comes again without `queued`, with
+  its `pictures` if it has any; until then its text has only their labels, `[Image #1]`. When it
+  is taken back at the Mac, the conversation comes [anew](#what-changed-in-it) without it. An app
+  that does not know `queued` shows a prompt like any other.
 - `pending` is true for a step that was called and is not over: it runs, or waits for a word of the
   person. The item comes again without it once it is, also when the agent ended before: then it is
   `failed`, with `stopped` for its result. A Mac from before there was `pending` never
@@ -695,7 +701,8 @@ Each field is left out when there is nothing to say of it; `ask` is null when no
 asked any more, and [`info`](#what-it-runs-with) when nothing is known any more. These are the steps, in this order:
 
 1. With `"reset":true` none of the items from before are left. The pane has another
-   conversation, or so much is new that nothing of what the phone has is among it.
+   conversation, or so much is new that nothing of what the phone has is among it, or
+   a prompt that waited was taken back.
 2. The first `drop` items go. They made room, and are still a part of the conversation.
 3. Each of `items` takes the place of the one with its id, or comes after all others.
 

@@ -13,6 +13,7 @@ mod commands;
 mod files;
 mod pictures;
 mod real;
+mod steer;
 mod subs;
 
 /// Stands in for an agent, by the name it is compiled to. It writes what it reads
