@@ -302,7 +302,7 @@ internal class RustLink(
 
         override fun event(event: Event) {
             lastSeen = now()
-            if (event is Event.Changed) _workspace.value = event.workspace
+            if (event is Event.Changed) _workspace.value = event.workspace.withPlainNames()
             wire.take(event)
         }
 
