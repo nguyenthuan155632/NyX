@@ -20,7 +20,7 @@ pub(crate) fn shown(name: &str) -> Option<String> {
 /// It changes how what is around it looks, or takes no room. What joins the parts
 /// of an emoji or of a word stays.
 fn is_hidden(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+    matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
 }
 
 /// The ending stays: it says what the file is.
@@ -48,7 +48,7 @@ mod tests {
         assert_eq!(is("a\u{202e}gnp.exe"), "agnp.exe");
         assert_eq!(is("a\u{200b}\u{2066}b\u{feff}\0\x1b[31m\n\tc.txt"), "ab[31m c.txt");
         assert_eq!(is("👩\u{200d}💻.txt"), "👩\u{200d}💻.txt");
-        for none in ["", "  ", ".", "..", "a/..", "x/", "\u{202e}", "\n\0"] {
+        for none in ["", "  ", ".", "..", "a/..", "x/", "\u{202e}", "\n\0", "\u{3164}", "\u{2800}\u{115f}"] {
             assert_eq!(shown(none), None, "{none:?}");
         }
     }

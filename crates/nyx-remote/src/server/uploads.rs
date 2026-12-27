@@ -83,6 +83,14 @@ struct Open {
     heard: Instant,
 }
 
+/// Makes room for `more` bytes in `data`, of which there are never more than `most`.
+/// By itself it would take up to twice of that.
+fn make_room(data: &mut Vec<u8>, more: usize, most: usize) {
+    if data.capacity() - data.len() < more {
+        data.reserve_exact(data.len().max(more).min(most - data.len()));
+    }
+}
+
 impl Open {
     fn kind(&self) -> UploadKind {
         if self.mime.is_some() { UploadKind::Image } else { UploadKind::File }
@@ -99,7 +107,8 @@ impl Open {
         if data.len() > self.size - self.data.len() {
             return Err(format!("more of the {what} came than the {} bytes it was said to have", self.size));
         }
-        // Only what is here takes room, not what was said to come.
+        // Only what is here takes room, not what was said to come, and never more than that.
+        make_room(&mut self.data, data.len(), self.size);
         self.data.extend_from_slice(data);
         self.sum.add(data);
         self.next += 1;
@@ -257,4 +266,20 @@ pub(crate) fn known(shared: &Shared, files: &[String]) -> Result<(), String> {
 pub(crate) fn paste(shared: &Shared, pane: u64, file: &String) -> Outcome {
     known(shared, std::slice::from_ref(file))?;
     shared.host.term_paste_file(pane, file).map(Value::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_upload_takes_no_more_room_than_it_was_said_to() {
+        let (part, most) = (vec![7; 700], 100_000);
+        let mut data = Vec::new();
+        for part in std::iter::repeat_n(&part, most / part.len()) {
+            make_room(&mut data, part.len(), most);
+            data.extend_from_slice(part);
+            assert!(data.capacity() <= most && data.capacity() <= (2 * data.len()).max(part.len()), "{} for {}", data.capacity(), data.len());
+        }
+    }
 }
