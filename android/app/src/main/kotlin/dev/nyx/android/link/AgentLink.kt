@@ -20,12 +20,13 @@ interface AgentLink {
  * moved on, or after somebody answered at the Mac, must do nothing: it was given to another question.
  */
 interface AskAnswers {
-    fun approve(ask: String)
+    /** [refused] gets the reason, as a sentence for the user, when the Mac does not take the answer. */
+    fun approve(ask: String, refused: (why: String) -> Unit = {})
 
-    fun deny(ask: String)
+    fun deny(ask: String, refused: (why: String) -> Unit = {})
 
     /** Takes the option at [index], from 0, of a choice. */
-    fun choose(ask: String, index: Int)
+    fun choose(ask: String, index: Int, refused: (why: String) -> Unit = {})
 }
 
 /** The conversation of one agent. Every call returns at once; the flows tell what came of it. */

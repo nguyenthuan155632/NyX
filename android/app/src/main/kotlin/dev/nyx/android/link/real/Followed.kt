@@ -33,7 +33,7 @@ internal abstract class Followed(protected val wire: Wire) {
             val request: Request,
             /** A key that is held down did it. */
             val again: Boolean,
-            val failed: () -> Unit,
+            val failed: (why: String) -> Unit,
         ) : Deed
     }
 
@@ -128,7 +128,7 @@ internal abstract class Followed(protected val wire: Wire) {
         request: Request,
         input: Boolean = false,
         again: Boolean = false,
-        failed: () -> Unit = {},
+        failed: (why: String) -> Unit = {},
     ) {
         if (again && waitingAgain.incrementAndGet() > MOST_AGAIN) {
             waitingAgain.decrementAndGet()
@@ -150,7 +150,7 @@ internal abstract class Followed(protected val wire: Wire) {
         }
     }
 
-    private class Sending(val what: String, val input: Boolean, val request: Request, val failed: () -> Unit)
+    private class Sending(val what: String, val input: Boolean, val request: Request, val failed: (String) -> Unit)
 
     /**
      * Sends [first] and whatever else waits already, in order and without a pause for each answer: what the user did
@@ -170,9 +170,10 @@ internal abstract class Followed(protected val wire: Wire) {
         var lost = false
         sending.zip(answers).forEach { (sent, answer) ->
             if (answer !is Answer.Failed) return@forEach
-            sent.failed()
+            val why = couldNot(sent.what, answer.error)
+            sent.failed(why)
             // Nothing typed after it arrived as it was meant to either. That is said once.
-            if (!sent.input || !lost) wire.tell(couldNot(sent.what, answer.error))
+            if (!sent.input || !lost) wire.tell(why)
             lost = lost || sent.input
         }
         if (lost) drop()

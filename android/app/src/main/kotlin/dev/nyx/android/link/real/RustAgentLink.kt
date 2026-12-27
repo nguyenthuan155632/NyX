@@ -50,21 +50,24 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
 
     /** Without reading the conversation. A Mac that has none to give takes a line of text. */
     override fun answers(pane: Long): AskAnswers = object : AskAnswers {
-        override fun approve(ask: String) = send(Request.AgentApprove(pane, ask), "Yes")
+        override fun approve(ask: String, refused: (String) -> Unit) = send(Request.AgentApprove(pane, ask), "Yes", refused)
 
-        override fun deny(ask: String) = send(Request.AgentDeny(pane, ask), "No")
+        override fun deny(ask: String, refused: (String) -> Unit) = send(Request.AgentDeny(pane, ask), "No", refused)
 
-        override fun choose(ask: String, index: Int) {
+        override fun choose(ask: String, index: Int, refused: (String) -> Unit) {
             val asked = wire.workspace.value.pane(pane)?.ask as? AgentAsk.Choice
-            send(Request.AgentChoose(pane, ask, index), asked?.takeIf { it.id == ask }?.options?.getOrNull(index)?.label)
+            send(Request.AgentChoose(pane, ask, index), asked?.takeIf { it.id == ask }?.options?.getOrNull(index)?.label, refused)
         }
 
-        private fun send(request: Request, text: String?) {
+        private fun send(request: Request, text: String?, refused: (String) -> Unit) {
             wire.scope.launch {
                 val structured = wire.session.value?.features.orEmpty().contains(AGENT)
                 val plain = text?.let { Request.Answer(pane, it) }
                 wire.act("send the answer", if (structured || plain == null) request else plain)
-                    .onFailure { wire.tell(it.message.orEmpty()) }
+                    .onFailure {
+                        wire.tell(it.message.orEmpty())
+                        refused(it.message.orEmpty())
+                    }
             }
         }
     }
@@ -183,22 +186,24 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             _unsent.value = null
         }
 
-        override fun approve(ask: String) = answer(ask, Request.AgentApprove(pane, ask))
+        override fun approve(ask: String, refused: (String) -> Unit) = answer(ask, Request.AgentApprove(pane, ask), refused)
 
-        override fun deny(ask: String) = answer(ask, Request.AgentDeny(pane, ask))
+        override fun deny(ask: String, refused: (String) -> Unit) = answer(ask, Request.AgentDeny(pane, ask), refused)
 
-        override fun choose(ask: String, index: Int) = answer(ask, Request.AgentChoose(pane, ask, index))
+        override fun choose(ask: String, index: Int, refused: (String) -> Unit) =
+            answer(ask, Request.AgentChoose(pane, ask, index), refused)
 
         /** An answer the Mac does not take was given to something that is no longer asked, so it is asked for anew. */
-        private fun answer(ask: String, request: Request) {
+        private fun answer(ask: String, request: Request, refused: (String) -> Unit) {
             wire.scope.launch {
                 answered = ask
                 draw()
             }
-            act("send the answer", request) {
+            act("send the answer", request) { why ->
                 answered = null
                 draw()
                 again()
+                refused(why)
             }
         }
 

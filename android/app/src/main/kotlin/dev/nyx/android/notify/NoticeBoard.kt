@@ -142,13 +142,15 @@ class NoticeBoard(
             return link.retry()
         }
         put(Posted(notice, Phase.Sending(answer.label)), alert = false)
-        send(notice, answer.gives).onFailure { why ->
+        val refusal = MutableStateFlow<String?>(null)
+        send(notice, answer.gives) { refusal.value = it }.onFailure { why ->
             if (posted[pane]?.phase is Phase.Sending) put(Posted(notice, Phase.Failed(answer, why.message)), alert = true)
             return
         }
         val arrived = withTimeoutOrNull(ARRIVE_MS) {
-            combine(link.workspace, asks.asks, link.state) { workspace, details, state ->
+            combine(link.workspace, asks.asks, link.state, refusal) { workspace, details, state, why ->
                 when {
+                    why != null -> false
                     Snapshot(workspace, details).waitingNotices().none { it.asksTheSameAs(notice) } -> workspace != null
                     state !is LinkState.Connected -> false
                     else -> null
@@ -157,18 +159,18 @@ class NoticeBoard(
         }
         // Another change may have taken the place of the notice meanwhile, and that one counts.
         if (posted[pane]?.phase !is Phase.Sending) return
-        if (arrived == true) clear(pane) else put(Posted(notice, Phase.Failed(answer)), alert = true)
+        if (arrived == true) clear(pane) else put(Posted(notice, Phase.Failed(answer, refusal.value)), alert = true)
     }
 
     /** Through the conversation, by the id of the ask. A question that is only known by its words gets a line of text. */
-    private suspend fun send(notice: Notice, gives: Gives): Result<Unit> {
+    private suspend fun send(notice: Notice, gives: Gives, refused: (String) -> Unit): Result<Unit> {
         val ask = (notice.says as? Says.Asks)?.ask
         val answers = asks.answers(notice.pane)
         when (gives) {
             is Gives.Text -> return link.answer(notice.pane, gives.text)
-            Gives.Approval -> if (ask != null) answers.approve(ask.id)
-            Gives.Denial -> if (ask != null) answers.deny(ask.id)
-            is Gives.Choice -> if (ask != null) answers.choose(ask.id, gives.index)
+            Gives.Approval -> if (ask != null) answers.approve(ask.id, refused)
+            Gives.Denial -> if (ask != null) answers.deny(ask.id, refused)
+            is Gives.Choice -> if (ask != null) answers.choose(ask.id, gives.index, refused)
         }
         return Result.success(Unit)
     }

@@ -253,7 +253,7 @@ private fun Home(workspace: Workspace?, online: Boolean, mismatch: LinkState.Ver
 }
 
 private object NoAnswers : AskAnswers {
-    override fun approve(ask: String) = Unit
-    override fun deny(ask: String) = Unit
-    override fun choose(ask: String, index: Int) = Unit
+    override fun approve(ask: String, refused: (String) -> Unit) = Unit
+    override fun deny(ask: String, refused: (String) -> Unit) = Unit
+    override fun choose(ask: String, index: Int, refused: (String) -> Unit) = Unit
 }

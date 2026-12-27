@@ -154,6 +154,20 @@ class LinkServiceTest {
     }
 
     @Test
+    fun `an answer the Mac refuses is told at once, with its reason`() {
+        start(Scene.AgentWaiting)
+        val talk = container.agents.open(CLAUDE)
+        (talk as FakeAgentSession).refuses = "Couldn’t send the answer: it asks something else now."
+        press("Approve")
+        assertEquals("Your answer didn’t arrive", up()?.title)
+        assertEquals("Couldn’t send the answer: it asks something else now.", up()?.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+        press("Send again")
+        pass(FakeLink.CHANGE_MS + 200)
+        assertNull(up())
+        talk.close()
+    }
+
+    @Test
     fun `a link that drops under an answer is told`() {
         start(Scene.AgentWaiting)
         val approve = shadowOf(checkNotNull(up()).notification.actions[0].actionIntent).savedIntent

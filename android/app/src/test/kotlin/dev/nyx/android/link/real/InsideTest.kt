@@ -370,13 +370,15 @@ class InsideTest {
         val session = conversation(link)
         assertEquals("ask 1", session.ask.value?.id)
         mac.requestMs = 50
-        session.approve("ask 1")
+        val reasons = mutableListOf<String>()
+        session.approve("ask 1") { reasons += it }
         runCurrent()
         assertNull("the answer is on its way", session.ask.value)
         pass(1_000)
         assertEquals("ask 1", session.ask.value?.id)
         assertEquals(2, asked<Request.AgentOpen>().size)
         assertEquals(listOf("Couldn’t send the answer: it asks something else now."), problems)
+        assertEquals("whoever sent it hears why", problems, reasons)
 
         session.reply("Do it later")
         pass(1_000)
@@ -413,6 +415,12 @@ class InsideTest {
         agents.answers(7).approve("ask 1")
         pass()
         assertEquals(Request.AgentApprove(7, "ask 1"), mac.requests.last())
+        mac.replies = { no("it asks something else now") }
+        val reasons = mutableListOf<String>()
+        agents.answers(7).approve("ask 1") { reasons += it }
+        pass()
+        assertEquals(listOf("Couldn’t send the answer: it asks something else now."), reasons)
+        mac.replies = { ok("null") }
         mac.features = emptyList()
         mac.vanish()
         mac.addrs = setOf(ScriptedMac.NAME)
