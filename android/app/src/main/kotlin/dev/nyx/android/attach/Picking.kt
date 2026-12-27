@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,9 +17,11 @@ import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -116,6 +119,21 @@ private fun rememberPicking(
     } catch (_: ActivityNotFoundException) {
         Toast.makeText(context, R.string.attach_no_app, Toast.LENGTH_SHORT).show()
     }
+    fun photograph() = start {
+        val uri = files.photo(context)
+        photo = uri.toString()
+        take.launch(uri)
+    }
+    // Who paired without scanning was never asked. After a second refusal the system says no at once, without its dialog,
+    // and only its settings help.
+    var askedAt by remember { mutableLongStateOf(0L) }
+    val ask = rememberLauncherForActivityResult(RequestPermission()) { granted ->
+        when {
+            granted -> photograph()
+            SystemClock.elapsedRealtime() - askedAt < NO_DIALOG_MS ->
+                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+        }
+    }
     // Asked as the sheet opens: the user may have copied something or allowed the camera meanwhile.
     val allowed = remember(open) { context.mayUseCamera() }
     val copied = remember(open) { open && context.copiedPicture() }
@@ -131,13 +149,10 @@ private fun rememberPicking(
         },
         camera = {
             if (context.mayUseCamera()) {
-                start {
-                    val uri = files.photo(context)
-                    photo = uri.toString()
-                    take.launch(uri)
-                }
+                photograph()
             } else {
-                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                askedAt = SystemClock.elapsedRealtime()
+                ask.launch(Manifest.permission.CAMERA)
             }
         },
         paste = if (copied) ({ give(context.copiedPictures()) }) else null,
@@ -145,6 +160,9 @@ private fun rememberPicking(
         files = if (onFiles != null) ({ start { (if (room > 1) documents else document).launch(arrayOf("*/*")) } }) else null,
     )
 }
+
+/** An answer that comes sooner was not given by a person. */
+private const val NO_DIALOG_MS = 400L
 
 private fun Context.mayUseCamera(): Boolean =
     ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED

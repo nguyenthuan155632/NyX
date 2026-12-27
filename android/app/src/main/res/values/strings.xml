@@ -989,7 +989,7 @@
     <string name="attach_library">Photo library</string>
     <string name="attach_file">File</string>
     <string name="attach_camera">Camera</string>
-    <string name="attach_camera_denied">Allow the camera for NyX in the settings of the phone first</string>
+    <string name="attach_camera_denied">The phone asks first whether NyX may use it</string>
     <string name="attach_paste">Paste from clipboard</string>
     <string name="attach_no_app">No app on this phone can do that</string>
     <string name="attach_photo">Photo</string>
