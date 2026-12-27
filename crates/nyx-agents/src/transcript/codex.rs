@@ -7,6 +7,7 @@
 
 use serde_json::Value;
 
+use super::picture::{Picture, PictureSource};
 use super::result::{counted, diff, excerpt, of_command, output};
 use super::{Row, Step, StepDetail, StepKind, limits, step};
 use crate::text::{capped, file_name, one_line};
@@ -45,7 +46,7 @@ pub(super) fn rows(line: &str) -> Vec<Row> {
         return Vec::new();
     };
     let row = match text_of(&item, "type").unwrap_or_default() {
-        "UserMessage" => Some(words(&item)).filter(|text| !text.is_empty()).map(|text| Row::Prompt { id: id.into(), text }),
+        "UserMessage" => Some(words(&item)).filter(|text| !text.is_empty()).map(|text| Row::Prompt { id: id.into(), text, pictures: Vec::new() }),
         "AgentMessage" => Some(words(&item)).filter(|text| !text.is_empty()).map(|markdown| Row::Message { id: id.into(), markdown }),
         "CommandExecution" => Some(command(id, &item)),
         "FileChange" => Some(change(id, &item)),
@@ -53,7 +54,12 @@ pub(super) fn rows(line: &str) -> Vec<Row> {
             let title = format!("Searched the web for {}", text_of(&item, "query").unwrap_or("something"));
             Some(Row::Done { step: done(step(id, StepKind::Search, title)), file: None, detail: false })
         }
-        "ImageView" => text_of(&item, "path").map(|path| Row::Done { step: done(step(id, StepKind::Read, format!("Read {}", file_name(path)))), file: Some(path.to_string()), detail: false }),
+        "ImageView" => text_of(&item, "path").map(|path| {
+            let mut step = done(step(id, StepKind::Read, format!("Read {}", file_name(path))));
+            // The rollout has only the name of the file.
+            step.pictures = vec![Picture::file(format!("{id}:0"), PictureSource::Read, path)];
+            Row::Done { step, file: Some(path.to_string()), detail: false }
+        }),
         // What it thinks, and its own housekeeping.
         _ => None,
     };

@@ -11,6 +11,7 @@ use crate::agent::{AgentPage, AgentView, StepDetail};
 use crate::findings::{AgentTarget, FindingLines, Review};
 use crate::git::{CommitAnswer, FileDiff, GitRefusal, GitStatus, Repo};
 use crate::model::Workspace;
+use crate::picture::Picture;
 use crate::term::{CloseAnswer, TermHistory, TermScreen};
 
 /// NyX, as the server needs it. Everything here is called on a thread of the
@@ -89,6 +90,14 @@ pub trait Host: Send + Sync + 'static {
     /// What the step with the id `item` did.
     fn agent_detail(&self, pane: u64, item: &str) -> Result<StepDetail, String> {
         let _ = (pane, item);
+        Err(NO_AGENTS.into())
+    }
+    /// The picture with the id `picture` of the item with the id `item`, scaled
+    /// down so that its longest side has at most `max` pixels, and as a file of
+    /// at most [`MAX_PICTURE`](crate::limits::MAX_PICTURE) bytes: a larger one is
+    /// refused. It may take its time.
+    fn agent_picture(&self, pane: u64, item: &str, picture: &str, max: u32) -> Result<Picture, String> {
+        let _ = (pane, item, picture, max);
         Err(NO_AGENTS.into())
     }
     /// Give the agent `text`, and press Return.

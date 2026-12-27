@@ -8,6 +8,7 @@
 
 use serde_json::{Map, Value};
 
+use super::picture::{Picture, PictureSource, inline};
 use super::result::{counted, diff, excerpt, of_command, output};
 use super::{Outcome, Row, StepDetail, StepKind, limits, step};
 use crate::text::{capped, file_name, one_line};
@@ -31,17 +32,17 @@ pub(super) fn rows(line: &str) -> Vec<Row> {
     let id = top.get("uuid").and_then(Value::as_str).unwrap_or_default();
     let content = top.get("message").and_then(|message| message.get("content"));
     match (top.get("type").and_then(Value::as_str), content) {
-        (Some("user"), Some(Value::String(text))) => prompt(id, text).into_iter().collect(),
-        (Some("user"), Some(Value::Array(blocks))) => of_user(id, blocks, &top),
+        (Some("user"), Some(Value::String(text))) => prompt(id, text, Vec::new()).into_iter().collect(),
+        (Some("user"), Some(Value::Array(blocks))) => of_user(id, blocks, &top, line),
         (Some("assistant"), Some(Value::Array(blocks))) => of_assistant(id, blocks),
         _ => Vec::new(),
     }
 }
 
-fn prompt(id: &str, text: &str) -> Option<Row> {
+fn prompt(id: &str, text: &str, pictures: Vec<Picture>) -> Option<Row> {
     let text = text.trim();
-    let typed = !text.is_empty() && !NOT_TYPED.iter().any(|start| text.starts_with(start));
-    typed.then(|| Row::Prompt { id: id.to_string(), text: text.to_string() })
+    let typed = !(text.is_empty() && pictures.is_empty()) && !NOT_TYPED.iter().any(|start| text.starts_with(start));
+    typed.then(|| Row::Prompt { id: id.to_string(), text: text.to_string(), pictures })
 }
 
 fn kind_of(block: &Value) -> Option<&str> {
@@ -52,16 +53,39 @@ fn text_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str).filter(|text| !text.is_empty())
 }
 
-fn of_user(id: &str, blocks: &[Value], top: &Map<String, Value>) -> Vec<Row> {
+/// The pictures among `blocks` of `line`, for the item or the call `id`.
+fn pictures(id: &str, blocks: &[Value], source: PictureSource, line: &str) -> Vec<Picture> {
+    let sources = blocks.iter().filter(|block| kind_of(block) == Some("image")).filter_map(|block| block.get("source"));
+    let known = sources.filter_map(|source| Some((text_of(source, "data")?, text_of(source, "media_type"))));
+    known.enumerate().filter_map(|(i, (data, media_type))| inline(format!("{id}:{i}"), source, media_type, data, line)).collect()
+}
+
+/// The pictures that the call `id` gave back. A file that was read is beside
+/// the result too, and is taken from there when it is nowhere else.
+fn given(id: &str, block: &Value, beside: Option<&Value>, line: &str) -> Vec<Picture> {
+    let found = pictures(id, block.get("content").and_then(Value::as_array).map_or(&[], Vec::as_slice), PictureSource::Tool, line);
+    if !found.is_empty() {
+        return found;
+    }
+    let file = beside.filter(|beside| kind_of(beside) == Some("image")).and_then(|beside| beside.get("file"));
+    let read = file.and_then(|file| inline(format!("{id}:0"), PictureSource::Tool, text_of(file, "type"), text_of(file, "base64")?, line));
+    read.into_iter().collect()
+}
+
+fn of_user(id: &str, blocks: &[Value], top: &Map<String, Value>, line: &str) -> Vec<Row> {
     let results: Vec<&Value> = blocks.iter().filter(|block| kind_of(block) == Some("tool_result")).collect();
     if results.is_empty() {
-        // A prompt with a picture: its words.
+        // A prompt with a picture.
         let words: Vec<&str> = blocks.iter().filter(|block| kind_of(block) == Some("text")).filter_map(|block| text_of(block, "text")).collect();
-        return prompt(id, &words.join("\n")).into_iter().collect();
+        return prompt(id, &words.join("\n"), pictures(id, blocks, PictureSource::Prompt, line)).into_iter().collect();
     }
     // What is beside the results is of the only one, when there is one.
     let beside = top.get("toolUseResult").filter(|_| results.len() == 1);
-    let row = |block: &&Value| Some(Row::Outcome { id: text_of(block, "tool_use_id")?.to_string(), outcome: outcome(block, beside) });
+    let row = |block: &&Value| {
+        let id = text_of(block, "tool_use_id")?;
+        let outcome = Outcome { pictures: given(id, block, beside, line), ..outcome(block, beside) };
+        Some(Row::Outcome { id: id.to_string(), outcome })
+    };
     results.iter().filter_map(row).collect()
 }
 
@@ -101,7 +125,13 @@ fn call(id: &str, tool: &str, input: &Value) -> Option<Row> {
     let mut step = step(id, kind, title);
     let said = !matches!(tool, "Agent" | "Task");
     step.note = field("description").filter(|_| said).map(|note| capped(note, limits::NOTE));
-    Some(Row::Call { step, file: file.filter(|_| kind == StepKind::Read).map(String::from) })
+    Some(Row::Call { step, file: file.filter(|_| kind == StepKind::Read).map(String::from), screen: shows_screen(tool, field("action")) })
+}
+
+/// Whether what `tool` gives back is a picture of a screen or a page. Those
+/// that do several things are told what by an `action`.
+fn shows_screen(tool: &str, action: Option<&str>) -> bool {
+    tool.to_ascii_lowercase().contains("screenshot") || action.is_some_and(|action| matches!(action, "screenshot" | "zoom"))
 }
 
 /// The text of a `tool_result`, without its pictures.

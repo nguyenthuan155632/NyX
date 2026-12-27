@@ -19,5 +19,7 @@ pub const TITLE: usize = 80;
 pub const NOTE: usize = 1024;
 /// Longest line that is read again for its detail, in bytes.
 pub const DETAIL_LINE: u64 = 16 * 1024 * 1024;
+/// Largest picture that is read, in bytes as it is decoded.
+pub const PICTURE: usize = 20 * 1024 * 1024;
 /// Most results kept of calls that were not seen yet, for older lines to come.
 pub const ORPHANS: usize = 256;

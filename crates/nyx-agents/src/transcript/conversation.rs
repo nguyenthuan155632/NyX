@@ -4,10 +4,11 @@
 //! with its result comes and changes the same step. Files read one after
 //! another are one step. Of a result only its place is kept.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
 
+use super::picture::{Picture, PictureBytes, PictureSource, read_picture};
 use super::tail::{Line, read_at};
 use super::{DetailRef, Item, Outcome, Row, Step, StepDetail, StepKind, claude, codex, limits};
 use crate::hook::Agent;
@@ -44,11 +45,13 @@ pub struct Conversation {
     reads: HashMap<usize, Vec<Member>>,
     /// Results whose call lies before what was read.
     orphans: HashMap<String, (Outcome, DetailRef)>,
+    /// The calls that give back a picture of a screen.
+    screens: HashSet<String>,
 }
 
 impl Conversation {
     pub fn new(agent: Agent) -> Self {
-        Self { agent, items: Vec::new(), calls: HashMap::new(), places: HashMap::new(), reads: HashMap::new(), orphans: HashMap::new() }
+        Self { agent, items: Vec::new(), calls: HashMap::new(), places: HashMap::new(), reads: HashMap::new(), orphans: HashMap::new(), screens: HashSet::new() }
     }
 
     pub fn items(&self) -> &[Item] {
@@ -65,10 +68,21 @@ impl Conversation {
         let mut updates = Vec::new();
         for row in rows {
             let update = match row {
-                Row::Prompt { id, text } => Some(self.add(Item::Prompt { id, text: capped(&text, limits::TEXT) })),
+                Row::Prompt { id, text, mut pictures } => {
+                    pictures.iter_mut().for_each(|picture| picture.shift(line.offset));
+                    Some(self.add(Item::Prompt { id, text: capped(&text, limits::TEXT), pictures }))
+                }
                 Row::Message { id, markdown } => Some(self.add(Item::Message { id, markdown: capped(&markdown, limits::TEXT) })),
-                Row::Call { step, file } => Some(self.call(step, file)),
-                Row::Outcome { id, outcome } => self.outcome(&id, outcome, line.place()),
+                Row::Call { step, file, screen } => {
+                    if screen {
+                        self.screens.insert(step.id.clone());
+                    }
+                    Some(self.call(step, file))
+                }
+                Row::Outcome { id, mut outcome } => {
+                    outcome.pictures.iter_mut().for_each(|picture| picture.shift(line.offset));
+                    self.outcome(&id, outcome, line.place())
+                }
                 Row::Done { mut step, file, detail } => {
                     if detail {
                         step.detail_ref = Some(line.place());
@@ -100,15 +114,18 @@ impl Conversation {
         // Files read on both sides of where the two meet are one step.
         let shift = before.items.len();
         let seam = shift.checked_sub(1).filter(|last| before.reads.contains_key(last) && self.reads.contains_key(&0));
-        if let (Some(last), Some(mut members)) = (seam, self.reads.remove(&0).filter(|_| seam.is_some())) {
+        if let (Some(last), Some(mut members)) = (seam, seam.and_then(|_| self.reads.remove(&0))) {
             before.reads.entry(last).or_default().append(&mut members);
-            self.items.remove(0);
+            if let (Item::Step(mut joined), Some(Item::Step(step))) = (self.items.remove(0), before.items.get_mut(last)) {
+                step.pictures.append(&mut joined.pictures);
+            }
         }
         let moved = |at: usize| at + shift - usize::from(seam.is_some());
         before.items.append(&mut self.items);
         before.calls.extend(self.calls.drain().map(|(id, at)| (id, moved(at))));
         before.reads.extend(self.reads.drain().map(|(at, members)| (moved(at), members)));
         before.places.extend(self.places.drain());
+        before.screens.extend(self.screens.drain());
         if let Some(last) = seam {
             before.read_again(last);
         }
@@ -125,6 +142,7 @@ impl Conversation {
         self.calls = self.calls.drain().filter(|(_, at)| *at >= gone).map(|(id, at)| (id, at - gone)).collect();
         self.reads = self.reads.drain().filter(|(at, _)| *at >= gone).map(|(at, members)| (at - gone, members)).collect();
         self.places.retain(|id, _| self.calls.contains_key(id));
+        self.screens.retain(|id| self.calls.contains_key(id));
     }
 
     /// Everything is forgotten: the transcript starts again.
@@ -155,6 +173,29 @@ impl Conversation {
         }
     }
 
+    /// The picture with this id, of whichever item.
+    pub fn find_picture(&self, id: &str) -> Option<&Picture> {
+        self.items.iter().rev().flat_map(Item::pictures).find(|picture| picture.id == id)
+    }
+
+    /// The bytes of the picture with this id, read from the transcript at
+    /// `path` or from the file that it names. An error when there is none with
+    /// this id, when it is larger than [`limits::PICTURE`], and when what is in
+    /// its place is no picture any more.
+    pub fn picture(&self, path: &Path, id: &str) -> io::Result<PictureBytes> {
+        let picture = self.find_picture(id).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "there is no such picture in the conversation"))?;
+        read_picture(path, picture)
+    }
+
+    /// Where the pictures come from that the call `id` gives back.
+    fn source(&self, id: &str, reads: bool) -> PictureSource {
+        match (reads, self.screens.contains(id)) {
+            (true, _) => PictureSource::Read,
+            (false, true) => PictureSource::Screenshot,
+            (false, false) => PictureSource::Tool,
+        }
+    }
+
     fn add(&mut self, item: Item) -> Update {
         self.items.push(item);
         Update::Added(self.items.len() - 1)
@@ -167,11 +208,13 @@ impl Conversation {
             // The same line twice, as when a file is read again from its start.
             return Update::Changed(self.calls[&step.id]);
         }
-        if let Some((outcome, place)) = self.orphans.remove(&step.id) {
+        if let Some((mut outcome, place)) = self.orphans.remove(&step.id) {
             if outcome.detail {
                 self.places.insert(step.id.clone(), place);
             }
-            settle(&mut step, outcome, place);
+            let source = self.source(&step.id, step.kind == StepKind::Read);
+            let pictures = named(std::mem::take(&mut outcome.pictures), source, file.as_deref());
+            settle(&mut step, Outcome { pictures, ..outcome }, place);
         }
         let Some(file) = file.filter(|_| step.kind == StepKind::Read) else {
             self.calls.insert(step.id.clone(), self.items.len());
@@ -179,7 +222,8 @@ impl Conversation {
         };
         let member = Member { call: step.id.clone(), file, pending: step.pending, failed: step.failed };
         let last = self.items.len().wrapping_sub(1);
-        if let (Some(Item::Step(_)), Some(members)) = (self.items.last(), self.reads.get_mut(&last)) {
+        if let (Some(Item::Step(before)), Some(members)) = (self.items.last_mut(), self.reads.get_mut(&last)) {
+            before.pictures.append(&mut step.pictures);
             members.push(member);
             self.calls.insert(step.id, last);
             self.read_again(last);
@@ -201,16 +245,24 @@ impl Conversation {
             }
             return None;
         };
-        if let Some(members) = self.reads.get_mut(&at) {
-            if let Some(member) = members.iter_mut().find(|member| member.call == id) {
-                (member.pending, member.failed) = (false, outcome.failed);
-            }
+        let mut file = None;
+        if let Some(member) = self.reads.get_mut(&at).and_then(|members| members.iter_mut().find(|member| member.call == id)) {
+            (member.pending, member.failed) = (false, outcome.failed);
+            file = Some(member.file.clone());
+        }
+        let source = self.source(id, file.is_some());
+        let pictures = named(outcome.pictures, source, file.as_deref());
+        let Some(Item::Step(step)) = self.items.get_mut(at) else { return None };
+        if self.reads.contains_key(&at) {
+            // Of each file of the step. The same line may come twice.
+            let new = pictures.into_iter().filter(|new| step.pictures.iter().all(|old| old.id != new.id)).collect::<Vec<_>>();
+            step.pictures.extend(new);
             self.read_again(at);
-        } else if let Some(Item::Step(step)) = self.items.get_mut(at) {
+        } else {
             if outcome.detail {
                 self.places.insert(id.to_string(), place);
             }
-            settle(step, outcome, place);
+            settle(step, Outcome { pictures, ..outcome }, place);
         }
         Some(Update::Changed(at))
     }
@@ -242,4 +294,14 @@ fn settle(step: &mut Step, outcome: Outcome, place: DetailRef) {
         step.title = one_line(&title, limits::TITLE);
     }
     step.detail_ref = outcome.detail.then_some(place);
+    step.pictures = outcome.pictures;
+}
+
+/// `pictures` as those of a call that reads `file`, or does something else.
+fn named(mut pictures: Vec<Picture>, source: PictureSource, file: Option<&str>) -> Vec<Picture> {
+    for picture in &mut pictures {
+        picture.source = source;
+        picture.title = file.map(|file| one_line(file_name(file), limits::TITLE));
+    }
+    pictures
 }

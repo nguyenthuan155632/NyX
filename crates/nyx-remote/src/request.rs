@@ -65,6 +65,9 @@ pub enum Request {
     AgentOlder { pane: u64, before: String, count: u32 },
     /// What a step did. The reply has a [`StepDetail`](crate::StepDetail).
     AgentDetail { pane: u64, item: String },
+    /// A picture of an item, with a longest side of `max` pixels. The reply has
+    /// a [`Picture`](crate::Picture).
+    AgentPicture { pane: u64, item: String, picture: String, max: u32 },
     /// Text for the agent, sent with Return.
     AgentReply { pane: u64, text: String },
     /// Let it do what it asks for in `ask`. This and the two after it do

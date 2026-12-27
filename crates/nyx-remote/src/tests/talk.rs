@@ -9,7 +9,7 @@ use std::time::Instant;
 use super::mac::{Fake, Folder, Hand, LONG, Mac, times};
 use crate::limits::MAX_AGENT_ITEMS;
 use crate::{
-    AgentAnswer, AgentAsk, AgentChange, AgentGone, AgentItem, AgentPage, AgentPermission, AgentStatus, AgentView, EditKind, EditLine, Event, Host, Notice, Session,
+    AgentAnswer, AgentAsk, AgentChange, AgentGone, AgentItem, AgentPage, AgentPermission, AgentStatus, AgentView, EditKind, EditLine, Event, Host, Mime, Notice, Picture, Session,
     StepDetail, Workspace, feature,
 };
 
@@ -61,6 +61,7 @@ pub(super) struct Talk {
     /// server has it.
     pub meanwhile: Mutex<Option<Box<dyn FnMut() + Send>>>,
     pub detail: Mutex<StepDetail>,
+    pub picture: Mutex<Picture>,
 }
 
 impl Host for Talk {
@@ -101,6 +102,11 @@ impl Host for Talk {
     fn agent_detail(&self, pane: u64, item: &str) -> Result<StepDetail, String> {
         self.usual.act(format!("detail of {item} in {pane}"))?;
         Ok(self.detail.lock().unwrap().clone())
+    }
+
+    fn agent_picture(&self, pane: u64, item: &str, picture: &str, max: u32) -> Result<Picture, String> {
+        self.usual.act(format!("{picture} of {item} in {pane} at {max}"))?;
+        Ok(self.picture.lock().unwrap().clone())
     }
 
     fn agent_reply(&self, pane: u64, text: &str) -> Result<(), String> {
@@ -151,7 +157,8 @@ impl Office {
             let line = EditLine { kind: EditKind::Added, text: "let x = 1;".into(), number: Some(3) };
             let panes = (1..=40).map(|pane| (pane, Said::default())).collect();
             let detail = Mutex::new(StepDetail::Diff { lines: vec![line] });
-            let talk = Arc::new(Talk { usual, panes: Mutex::new(panes), read: AtomicUsize::new(0), meanwhile: Mutex::default(), detail });
+            let picture = Picture { mime: Mime::Png, data: super::pictures::PNG.into(), width: 3, height: 2 };
+            let talk = Arc::new(Talk { usual, panes: Mutex::new(panes), read: AtomicUsize::new(0), meanwhile: Mutex::default(), detail, picture: Mutex::new(picture) });
             made = Some(talk.clone());
             talk
         });

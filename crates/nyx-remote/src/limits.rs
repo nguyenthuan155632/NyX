@@ -63,6 +63,14 @@ pub const MAX_DIFF_LINES: usize = 5000;
 /// Most bytes of them, as they are written.
 pub(crate) const MAX_DIFF_BYTES: usize = 1024 * 1024;
 
+/// Most pictures of one item of a conversation.
+pub const MAX_ITEM_PICTURES: usize = 32;
+/// Most bytes of a picture. In a message they are base64, which makes 3 MiB of
+/// them.
+pub const MAX_PICTURE: usize = 3 * 1024 * 1024 / 4 * 3;
+/// The largest that a phone may want the longest side of a picture, in pixels.
+pub const MAX_PICTURE_SIDE: u32 = 8192;
+
 /// Most topics that one connection watches at once, such as the status of a
 /// repository.
 pub const MAX_WATCHED: usize = 32;

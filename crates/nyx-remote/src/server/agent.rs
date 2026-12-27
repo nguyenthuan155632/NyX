@@ -12,6 +12,7 @@ use super::terminal::{Outcome, value};
 use crate::clip::check;
 use crate::limits::{MAX_AGENT_ITEMS, MAX_AGENTS, MAX_ID, MAX_REPLY};
 use crate::outbox::Outbox;
+use crate::picture;
 
 /// Why there is no conversation of a pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +97,17 @@ pub(crate) fn older(shared: &Shared, pane: u64, before: &str, count: u32) -> Out
 pub(crate) fn detail(shared: &Shared, pane: u64, item: &str) -> Outcome {
     check("id", item, MAX_ID)?;
     value(shared.host.agent_detail(pane, item)?.tidy())
+}
+
+/// The host makes it as small as was asked for. What is still too large is not
+/// sent.
+pub(crate) fn picture(shared: &Shared, pane: u64, item: &str, id: &str, max: u32) -> Outcome {
+    check("id", item, MAX_ID)?;
+    check("id", id, MAX_ID)?;
+    picture::side(max)?;
+    let read = shared.host.agent_picture(pane, item, id, max)?;
+    picture::fits(read.data.len())?;
+    value(read)
 }
 
 pub(crate) fn reply(shared: &Shared, pane: u64, text: &str) -> Outcome {

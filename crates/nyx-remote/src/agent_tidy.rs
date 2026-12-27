@@ -2,9 +2,9 @@
 //!
 //! What has an id that is too long is left out, as an id cannot be cut.
 
-use crate::agent::{AgentAsk, AgentItem, AgentPage, AgentStatus, EditKind, EditLine, StepDetail};
+use crate::agent::{AgentAsk, AgentItem, AgentPage, AgentPicture, AgentStatus, EditKind, EditLine, StepDetail};
 use crate::clip;
-use crate::limits::{MAX_AGENT_BYTES, MAX_AGENT_ITEMS, MAX_DIFF_BYTES, MAX_DIFF_LINES, MAX_ID, MAX_LINE, MAX_OPTIONS, MAX_OUTPUT, MAX_SAID};
+use crate::limits::{MAX_AGENT_BYTES, MAX_AGENT_ITEMS, MAX_DIFF_BYTES, MAX_DIFF_LINES, MAX_ID, MAX_ITEM_PICTURES, MAX_LINE, MAX_OPTIONS, MAX_OUTPUT, MAX_SAID};
 
 impl AgentStatus {
     pub(crate) fn tidy(mut self) -> Self {
@@ -25,8 +25,12 @@ impl AgentItem {
 
     pub(crate) fn tidy(mut self) -> Option<Self> {
         match &mut self {
-            AgentItem::Prompt { text, .. } | AgentItem::Message { markdown: text, .. } => {
+            AgentItem::Prompt { text, pictures, .. } => {
                 clip::text(text, MAX_SAID);
+                tidy_pictures(pictures);
+            }
+            AgentItem::Message { markdown, .. } => {
+                clip::text(markdown, MAX_SAID);
             }
             AgentItem::Step(step) => {
                 step.detail = None;
@@ -34,9 +38,18 @@ impl AgentItem {
                 clip::maybe(&mut step.note, MAX_LINE);
                 clip::maybe(&mut step.result, MAX_LINE);
                 clip::maybe(&mut step.excerpt, MAX_SAID);
+                tidy_pictures(&mut step.pictures);
             }
         }
         (self.id().len() <= MAX_ID).then_some(self)
+    }
+}
+
+fn tidy_pictures(pictures: &mut Vec<AgentPicture>) {
+    pictures.retain(|picture| picture.id.len() <= MAX_ID);
+    pictures.truncate(MAX_ITEM_PICTURES);
+    for picture in pictures {
+        clip::maybe(&mut picture.title, MAX_LINE);
     }
 }
 

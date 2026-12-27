@@ -18,7 +18,10 @@ pub(crate) struct Errands(Arc<()>);
 
 /// Whether `request` is one of them.
 pub(crate) fn is_long(request: &Request) -> bool {
-    matches!(request, Request::GitRefresh { .. } | Request::FindingsRefresh | Request::GitCommit { .. } | Request::GitWriteMessage { .. })
+    matches!(
+        request,
+        Request::GitRefresh { .. } | Request::FindingsRefresh | Request::GitCommit { .. } | Request::GitWriteMessage { .. } | Request::AgentPicture { .. }
+    )
 }
 
 impl Errands {

@@ -34,7 +34,7 @@ impl Talk {
     pub fn new() -> Self {
         let items = (1..=OLD).map(|n| {
             let id = format!("i{n}");
-            if n % 2 == 1 { AgentItem::Prompt { id, text: format!("Earlier request {n}") } } else { message(id, &format!("Earlier answer **{n}**, long done.")) }
+            if n % 2 == 1 { AgentItem::Prompt { id, text: format!("Earlier request {n}"), pictures: Vec::new() } } else { message(id, &format!("Earlier answer **{n}**, long done.")) }
         });
         Self { view: AgentView { status: AgentStatus::Ready, items: items.collect(), ask: None }, last: OLD }
     }
@@ -113,7 +113,7 @@ pub fn play(mac: &FakeMac, said: &Receiver<Said>) {
     let mut request = Some("Fix the login timeout and test it.".to_owned());
     loop {
         if let Some(text) = request.take() {
-            player.add(|id| AgentItem::Prompt { id, text });
+            player.add(|id| AgentItem::Prompt { id, text, pictures: Vec::new() });
         }
         player.piece();
         player.tell(AgentStatus::Finished, None);
@@ -175,7 +175,7 @@ impl Player<'_> {
     }
 
     fn heard(&self, text: String) {
-        self.add(|id| AgentItem::Prompt { id, text });
+        self.add(|id| AgentItem::Prompt { id, text, pictures: Vec::new() });
         self.say("Understood. I’ll keep that in mind.");
     }
 

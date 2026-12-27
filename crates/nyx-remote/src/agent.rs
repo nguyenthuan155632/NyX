@@ -43,8 +43,13 @@ pub enum AgentStatus {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum AgentItem {
-    /// What the person asked for.
-    Prompt { id: String, text: String },
+    /// What the person asked for. The text may be empty when there are pictures.
+    Prompt {
+        id: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pictures: Vec<AgentPicture>,
+    },
     /// What the agent says.
     Message { id: String, markdown: String },
     /// Something the agent did.
@@ -76,6 +81,39 @@ pub struct AgentStep {
     /// [`Request::AgentDetail`](crate::Request::AgentDetail), and keeps it here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<StepDetail>,
+    /// What it read, or what its tool gave back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<AgentPicture>,
+}
+
+/// That there is a picture. A phone asks for it with
+/// [`Request::AgentPicture`](crate::Request::AgentPicture).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentPicture {
+    /// No other of the same item has it.
+    pub id: String,
+    /// Such as the name of the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub source: PictureSource,
+    /// In pixels, when that is known before the picture is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+}
+
+/// How a picture came into a conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PictureSource {
+    /// The person put it into a prompt.
+    Prompt,
+    /// The agent read a file.
+    Read,
+    /// A tool gave it back.
+    Tool,
+    /// The same, and it is of a screen or a page.
+    Screenshot,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

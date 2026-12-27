@@ -25,6 +25,7 @@ mod address;
 mod agent;
 mod agent_news;
 mod agent_tidy;
+mod base64;
 mod client;
 mod clip;
 pub mod code;
@@ -42,6 +43,7 @@ mod loaded;
 mod model;
 mod noise;
 mod outbox;
+mod picture;
 mod preamble;
 mod request;
 mod seal;
@@ -59,8 +61,8 @@ mod wire;
 mod tests;
 
 pub use agent::{
-    AgentAsk, AgentChange, AgentChoice, AgentItem, AgentOption, AgentPage, AgentPermission, AgentStatus, AgentStep, AgentView, EditKind, EditLine, StepDetail,
-    StepKind,
+    AgentAsk, AgentChange, AgentChoice, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, EditKind, EditLine,
+    PictureSource, StepDetail, StepKind,
 };
 pub use client::{ConnectError, Credentials, Event, PairError, Paired, Pending, RequestError, Session, pair};
 pub use findings::{AgentTarget, Finding, FindingCheck, FindingLines, FindingRepair, FindingSide, FindingStatus, Review, ReviewState, Severity};
@@ -70,6 +72,7 @@ pub use key::TermKey;
 pub use link::{PairingLink, pairing_link, parse_pairing_link};
 pub use loaded::Loaded;
 pub use model::{Kind, Layout, Pane, State, Tab, Window, Workspace};
+pub use picture::{Mime, Picture, Size};
 pub use request::Request;
 pub use server::{AgentAnswer, AgentGone, Device, FindingMark, Host, Notice, Options, Pairing, Server, TermGone, TermInput};
 pub use term::{CloseAnswer, TermColor, TermCursor, TermHistory, TermLine, TermRun, TermScreen, TermShape, TermStatus};

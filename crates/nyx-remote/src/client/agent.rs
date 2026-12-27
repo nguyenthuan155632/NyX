@@ -6,6 +6,7 @@ use std::time::Duration;
 use super::error::RequestError;
 use super::session::Session;
 use crate::agent::{AgentPage, AgentView, StepDetail};
+use crate::picture::Picture;
 use crate::request::Request;
 
 /// Each of these waits for the reply, for `timeout` at most. When the Mac says
@@ -37,6 +38,14 @@ impl Session {
     /// an event.
     pub fn agent_detail(&self, pane: u64, item: &str, timeout: Duration) -> Result<StepDetail, RequestError> {
         self.ask(Request::AgentDetail { pane, item: item.into() }, timeout)
+    }
+
+    /// The picture with the id `picture` of the item with the id `item`, with
+    /// `max` pixels on its longest side. There can be
+    /// [`MAX_ERRANDS`](crate::limits::MAX_ERRANDS) of these and of what else
+    /// takes long under way at once.
+    pub fn agent_picture(&self, pane: u64, item: &str, picture: &str, max: u32, timeout: Duration) -> Result<Picture, RequestError> {
+        self.ask(Request::AgentPicture { pane, item: item.into(), picture: picture.into(), max }, timeout)
     }
 
     pub fn agent_reply(&self, pane: u64, text: &str, timeout: Duration) -> Result<(), RequestError> {

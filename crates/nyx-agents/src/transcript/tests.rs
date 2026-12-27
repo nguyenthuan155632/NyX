@@ -49,7 +49,7 @@ fn read(agent: Agent, path: &Path) -> (Conversation, usize) {
 /// Each item in a line: what it is, its id and what it says.
 fn told(items: &[Item]) -> Vec<String> {
     let one = |item: &Item| match item {
-        Item::Prompt { id, text } => format!("prompt {id}: {text}"),
+        Item::Prompt { id, text, .. } => format!("prompt {id}: {text}"),
         Item::Message { id, markdown } => format!("message {id}: {markdown}"),
         Item::Step(step) => {
             let mut line = format!("{:?} {}: {}", step.kind, step.id, step.title);

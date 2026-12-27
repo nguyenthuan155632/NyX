@@ -65,7 +65,7 @@ fn a_status_is_written_as_the_phone_reads_it() {
 
 #[test]
 fn the_items_are_written_as_the_phone_reads_them() {
-    both(AgentItem::Prompt { id: "1".into(), text: "Fix it".into() }, r#"{"type":"prompt","id":"1","text":"Fix it"}"#);
+    both(AgentItem::Prompt { id: "1".into(), text: "Fix it".into(), pictures: vec![] }, r#"{"type":"prompt","id":"1","text":"Fix it"}"#);
     both(message(2, "**Done**"), r#"{"type":"message","id":"2","markdown":"**Done**"}"#);
     let plain = AgentStep { id: "3".into(), kind: StepKind::Read, title: "Read 3 files".into(), ..AgentStep::default() };
     both(AgentItem::Step(plain), r#"{"type":"step","id":"3","kind":"Read","title":"Read 3 files"}"#);
@@ -80,6 +80,7 @@ fn the_items_are_written_as_the_phone_reads_them() {
         failed: true,
         excerpt: some("\u{1b}[31mFAIL"),
         detail: Some(StepDetail::Output { text: "FAIL".into() }),
+        pictures: vec![],
     };
     both(
         AgentItem::Step(full),

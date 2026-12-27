@@ -189,12 +189,12 @@ file is its own bookkeeping, and one session can be tens of megabytes.
 `transcript::Conversation` turns lines into items: `feed(line)` for the next line,
 `prepend(lines)` for an older page. An item is
 
-- `Prompt { id, text }`: what the person asked;
+- `Prompt { id, text, pictures }`: what the person asked;
 - `Message { id, markdown }`: what the agent said;
 - `Step`: something it did, with a `kind` (`Read`, `Edit`, `Run`, `Search`,
   `Other`), a `title` (`Read 3 files`, `Edited timeout.ts`, `Ran pnpm test auth`),
   a `note`, the lines `added` and `removed`, a `result`, `failed`, `pending`, an
-  `excerpt` of its output and a `detail_ref`.
+  `excerpt` of its output, a `detail_ref` and its `pictures`.
 
 What holds:
 
@@ -206,8 +206,7 @@ What holds:
 - **Files read one after another are one step**, `Read 3 files` with their names
   for its note, under the id of the first.
 - **Left out**: what the agent thinks, lines Claude Code writes for itself
-  (commands, reminders, its side chains), pictures and their bytes, and the whole
-  of a file that was changed.
+  (commands, reminders, its side chains), and the whole of a file that was changed.
 - **A result is told only where it can be read honestly.** A command that failed
   says `exit 1`. A count (`25 passed`, `1 failed`) is told only from the summary
   line of cargo, pytest, Jest, Vitest or Mocha at the end of the output. Anything
@@ -219,6 +218,33 @@ What holds:
   messages at 32 KiB, an output at 16 KiB (its start and its end are kept), a diff
   at 2,000 lines of 1 KiB, an excerpt at 8 lines. See `transcript::limits`.
 - `keep_last(n)` forgets the oldest items, for a pane that runs for days.
+
+### Pictures
+
+A `Picture` says that there is one, never what is in it. It has an `id`, a `source`, the
+name of its file for a `title` if it has one, a `media_type` and its `place`.
+
+| `source` | From |
+|---|---|
+| `Prompt` | A picture the person put into a prompt of Claude Code. When there are no words with it, the prompt has an empty text |
+| `Read` | A file that Claude Code or Codex read. The pictures of files read one after another are all of the one step |
+| `Screenshot` | What a tool of Claude Code gave back whose name has `screenshot` in it, or that was called with the `action` `screenshot` or `zoom` |
+| `Tool` | What any other tool of Claude Code gave back |
+
+- `place` is `Inline`, where the base64 is in the transcript, or `File`, the path
+  that the transcript names.
+- `Conversation::picture(path, id)` reads the bytes and says what they are. It refuses
+  more than 20 MiB, and of a file whatever is no PNG, JPEG, GIF or WebP: a
+  transcript can name any file. A file that changed since is shown as it is now.
+  `read_picture` does the same for a `Picture` that was kept.
+- **A line with a picture is long**, and Claude Code writes the picture of a file
+  twice into it. `Tail::poll` and `Backward::page` skip a line that is longer than
+  they are told to read. Then there is no picture, and its step stays pending. So
+  whoever wants pictures has to let them read more than the largest one takes: 16 MiB
+  is enough for a picture of 5 MiB.
+- **Codex** names the file it looked at (`ImageView`), and that is all that is read
+  of it. No rollout with a picture in a prompt or from a tool was at hand, so those
+  are left out.
 
 A hook says where the transcript is. Where none spoke, `claude_transcript` gives
 the path Claude Code uses for a directory and a session.
@@ -319,10 +345,11 @@ Nothing of this leaves the Mac on its own. The state and the conversation are
 sent only to a phone that was [paired](remote.md#pairing), over the connection the
 remote already has, and only for a pane that phone looks at. A transcript has
 your prompts, the agent's answers, commands, their output and diffs of your
-files in it, cut as said above. A switch to turn the conversation off for one pane
+files in it, cut as said above, and the pictures that you and its tools put there. A switch to turn the conversation off for one pane
 is planned; until it is there, pair only a phone that may read all of it.
 
-The crate itself opens one file and nothing else: the transcript it is given.
+The crate itself opens the transcript it is given and, when a picture is asked for that
+Codex looked at, the file that the transcript names. It opens nothing else.
 What the state is made of is handed to it.
 
 ## What is not verified
@@ -338,6 +365,7 @@ These were built from the documentation or from memory, not from a run:
   name `Interrupt` and `StopFailure`.
 - What Codex calls a command it read or searched with (`parsed_cmd`). A command it
   does not name that way is a step that ran.
+- What Codex writes for a picture in a prompt, or for one that a tool gave back.
 - Codex does not promise the format of its rollout files.
 
 ## Where to change what
@@ -350,5 +378,6 @@ These were built from the documentation or from memory, not from a run:
 | Who wins, a hook or what was seen | `src/state/fallback.rs` | A hook goes first, for `HOOK_LEAD` and within one kind of status | `cargo test -p nyx-agents state::` |
 | What is printed or typed for an answer | `src/answer.rs` | Only for the question that waits. The JSON is exactly what the agent documents | `cargo test -p nyx-agents answer::` |
 | How a transcript line becomes an item | `src/transcript/claude.rs`, `src/transcript/codex.rs` | No contents are kept, only places. Every text is cut | `cargo test -p nyx-agents transcript::` |
+| Which pictures there are, and how one is read | `src/transcript/picture.rs`, and `pictures` in `src/transcript/claude.rs` | Only places are kept. Of a file only what is a picture is given | `cargo test -p nyx-agents picture` |
 | How the file is read | `src/transcript/tail.rs` | Never the whole file, never half a line | `cargo test -p nyx-agents tail::` |
 | What is written into the agents' configuration | `src/setup/` in the crate | Adding twice is adding once. Nothing else in the file changes | `cargo test -p nyx-agents setup::` |

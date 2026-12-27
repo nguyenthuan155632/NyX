@@ -9,27 +9,32 @@
 //! ([`Conversation::detail`]).
 //!
 //! What is not conversation is left out: what the agent thinks, the lines it
-//! writes for itself, what a subagent does in a file of its own, pictures, and
-//! the whole of a file that was changed. Every text is cut to a length
-//! ([`limits`]) and says so where it was.
+//! writes for itself, what a subagent does in a file of its own, and the whole
+//! of a file that was changed. Of a picture only its place is kept too, and its
+//! bytes are read when they are asked for ([`Conversation::picture`]). Every
+//! text is cut to a length ([`limits`]) and says so where it was.
 
 use std::path::{Path, PathBuf};
 
+mod base64;
 mod claude;
 mod codex;
 mod conversation;
 pub mod limits;
+mod picture;
 mod result;
 mod tail;
 
 pub use conversation::{Conversation, Update};
+pub use picture::{Picture, PictureBytes, PicturePlace, PictureSource, read_picture};
 pub use tail::{Backward, Batch, Line, Tail, read_at};
 
 /// One piece of a conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
-    /// What the person asked.
-    Prompt { id: String, text: String },
+    /// What the person asked, with the pictures put into it. The text is empty
+    /// when there are only those.
+    Prompt { id: String, text: String, pictures: Vec<Picture> },
     /// What the agent said, as Markdown.
     Message { id: String, markdown: String },
     Step(Step),
@@ -40,6 +45,13 @@ impl Item {
         match self {
             Item::Prompt { id, .. } | Item::Message { id, .. } => id,
             Item::Step(step) => &step.id,
+        }
+    }
+
+    pub fn pictures(&self) -> &[Picture] {
+        match self {
+            Item::Prompt { pictures, .. } | Item::Step(Step { pictures, .. }) => pictures,
+            Item::Message { .. } => &[],
         }
     }
 }
@@ -67,6 +79,8 @@ pub struct Step {
     pub excerpt: Option<String>,
     /// Where its diff or output is in the transcript, when it has one.
     pub detail_ref: Option<DetailRef>,
+    /// The pictures it read, or that its tool gave back.
+    pub pictures: Vec<Picture>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,13 +122,15 @@ pub fn claude_transcript(config: &Path, cwd: &Path, session_id: &str) -> Option<
     (name.len() <= 200 && plain).then(|| config.join("projects").join(name).join(format!("{session_id}.jsonl")))
 }
 
-/// What a line of a transcript says, before it is put in its place.
+/// What a line of a transcript says, before it is put in its place. The places
+/// of its pictures count from the start of the line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Row {
-    Prompt { id: String, text: String },
+    Prompt { id: String, text: String, pictures: Vec<Picture> },
     Message { id: String, markdown: String },
     /// A tool is called: a step that is pending. `file` is what it reads.
-    Call { step: Step, file: Option<String> },
+    /// `screen` when the pictures it gives back are of a screen or a page.
+    Call { step: Step, file: Option<String>, screen: bool },
     /// How the call with this id came out.
     Outcome { id: String, outcome: Outcome },
     /// A step that is whole in one line.
@@ -133,12 +149,15 @@ pub(crate) struct Outcome {
     pub title: Option<String>,
     /// Its line has a diff or an output to show.
     pub detail: bool,
+    pub pictures: Vec<Picture>,
 }
 
 /// A step of `kind` that is pending.
 pub(crate) fn step(id: &str, kind: StepKind, title: String) -> Step {
-    Step { id: id.to_string(), kind, title: crate::text::one_line(&title, limits::TITLE), note: None, added: None, removed: None, result: None, failed: false, pending: true, excerpt: None, detail_ref: None }
+    Step { id: id.to_string(), kind, title: crate::text::one_line(&title, limits::TITLE), note: None, added: None, removed: None, result: None, failed: false, pending: true, excerpt: None, detail_ref: None, pictures: Vec::new() }
 }
 
+#[cfg(test)]
+mod picture_tests;
 #[cfg(test)]
 mod tests;

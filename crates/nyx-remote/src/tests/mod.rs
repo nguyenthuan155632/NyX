@@ -16,6 +16,7 @@ mod git;
 mod git_wire;
 mod mac;
 mod pairing;
+mod pictures;
 mod pure;
 mod raw;
 mod removing;

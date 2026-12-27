@@ -79,6 +79,7 @@ pub(crate) fn host(shared: &Shared, request: Request) -> Outcome {
         Request::PaneClose { pane, force } => terminal::close_pane(shared, pane, force),
         Request::AgentOlder { pane, before, count } => agent::older(shared, pane, &before, count),
         Request::AgentDetail { pane, item } => agent::detail(shared, pane, &item),
+        Request::AgentPicture { pane, item, picture, max } => agent::picture(shared, pane, &item, &picture, max),
         Request::AgentReply { pane, text } => agent::reply(shared, pane, &text),
         Request::AgentApprove { pane, ask } => agent::answer(shared, pane, &ask, AgentAnswer::Approve),
         Request::AgentDeny { pane, ask } => agent::answer(shared, pane, &ask, AgentAnswer::Deny),

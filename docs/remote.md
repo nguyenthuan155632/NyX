@@ -297,8 +297,8 @@ picks, and gets exactly one reply to each:
 ```
 
 The replies come in the order of the requests, but for those to what may take long:
-`git_refresh`, `git_commit`, `git_write_message` and `findings_refresh` are done beside the
-others, and their replies come when they are done. There can be 4 of them under way.
+`git_refresh`, `git_commit`, `git_write_message`, `findings_refresh` and `agent_picture` are
+done beside the others, and their replies come when they are done. There can be 4 of them under way.
 
 `result` is left out when there is nothing to say.
 
@@ -441,6 +441,7 @@ has it but part by part, and takes answers for it. The names are those of
 | `{"t":"agent_close","id":3,"pane":7}` | Sends it no more. The end of the connection does the same for all | |
 | `{"t":"agent_older","id":4,"pane":7,"before":"i9","count":50}` | Reads the up to `count` items just before the one with the id `before` | `{"items":[…],"more":true}`: the oldest first, and whether there are others before them |
 | `{"t":"agent_detail","id":5,"pane":7,"item":"i9"}` | Reads what a step did | `{"type":"diff","lines":[…]}` or `{"type":"output","text":"…"}` |
+| `{"t":"agent_picture","id":11,"pane":7,"item":"i9","picture":"i9:0","max":1200}` | Reads a [picture](#pictures-in-it) of an item, with at most `max` pixels on its longest side, from 1 to 8,192 | `{"mime":"image/jpeg","data":"<base64>","width":1200,"height":800}` |
 | `{"t":"agent_reply","id":6,"pane":7,"text":"Go on"}` | Gives the agent the text, with Return | |
 | `{"t":"agent_approve","id":7,"pane":7,"ask":"a1"}` | Lets it do what it asks for | |
 | `{"t":"agent_deny","id":8,"pane":7,"ask":"a1"}` | Does not let it | |
@@ -470,6 +471,25 @@ app on the Mac that knows and has to see to this; the crate only passes it on.
 - What is too long is cut and ends with `…`, also the command of an ask. Of an output the
   end is sent, after a line with `…`. A diff that is too long ends with a `Gap`. There is
   no other sign that something is missing, and no `truncated`, as the app has no place for it.
+
+### Pictures in it
+
+A prompt and a step say which pictures they have, when they have any:
+
+```
+{"type":"step","id":"i9","kind":"Read","title":"Read login.png",
+  "pictures":[{"id":"i9:0","title":"login.png","source":"Read","width":1600,"height":1200}]}
+```
+
+- `source` is `Prompt` (the person put it there), `Read` (the agent read a file), `Tool` (a
+  tool gave it back) or `Screenshot` (the same, and it is of a screen or a page). `title`,
+  `width` and `height` are left out when they are not known.
+- The picture itself is never sent with the conversation, only when a phone asks for it with
+  `agent_picture`. `mime` is `image/jpeg`, `image/png`, `image/webp` or `image/gif`.
+- The app on the Mac makes it as small as the phone wants it. The crate changes no picture: one
+  of more than 2,359,296 bytes, which are 3 MiB of base64, is refused with an error that says so.
+- An app that does not know `pictures` passes over it. A prompt that is only a picture has an
+  empty `text`.
 
 ### What changed in it
 
@@ -602,6 +622,9 @@ the oldest one that is there. The app has no place to say so, and nothing does.
 | What was said at once, a command, an excerpt | 32 KiB, then it is cut |
 | A title, a note, an option, a line of a diff | 4 KiB, then it is cut |
 | Options of a choice | 32 |
+| Pictures of one item | 32 |
+| A picture, as it is sent | 2,359,296 bytes, which are 3 MiB of base64 |
+| The longest side that a phone can ask for | 8,192 pixels |
 | What a command printed | the last 512 KiB |
 | Lines of a diff | 5,000, and 1 MiB together |
 | Things that one connection watches, such as a status | 32 |
@@ -715,6 +738,7 @@ In the crate:
 | Change what a screen has | [`src/term.rs`](../crates/nyx-remote/src/term.rs), and `Delta` in [`src/delta.rs`](../crates/nyx-remote/src/delta.rs) when it is not in the lines | As for the workspace. `news` and `apply` take the same steps, and `looks_like` has every field that shows | `tests/term_wire.rs`, `the_phone_always_shows_what_the_mac_does` |
 | Change when a terminal is looked at, and by whom | [`src/server/terms.rs`](../crates/nyx-remote/src/server/terms.rs) and [`src/server/pump.rs`](../crates/nyx-remote/src/server/pump.rs); what each phone still has to be sent is in [`src/views.rs`](../crates/nyx-remote/src/views.rs) | `term_changed` never waits for the host or a phone. A pane counts as unchanged before the host is asked, not after | `tests/term_flow.rs` |
 | Change what a conversation has | [`src/agent.rs`](../crates/nyx-remote/src/agent.rs), and how long it may be in [`src/agent_tidy.rs`](../crates/nyx-remote/src/agent_tidy.rs) | As for the workspace, and `AgentConversation.kt` has to have it too. What has a length is cut | `tests/agent_wire.rs`, `what_is_too_much_for_a_phone_is_cut` |
+| Change what is said of a picture, or how one is sent | `AgentPicture` in [`src/agent.rs`](../crates/nyx-remote/src/agent.rs), and [`src/picture.rs`](../crates/nyx-remote/src/picture.rs) | Its bytes are never in a conversation. The host scales, the crate only refuses | `tests/pictures.rs` |
 | Change how a conversation is followed | [`src/agent_news.rs`](../crates/nyx-remote/src/agent_news.rs) and [`src/latest.rs`](../crates/nyx-remote/src/latest.rs); who has one open is in [`src/server/agents.rs`](../crates/nyx-remote/src/server/agents.rs) | `news` and `apply` take the same steps. What changes while the host reads one is kept until it has | `tests/agent_flow.rs` |
 | Change what a phone has of git | [`src/git.rs`](../crates/nyx-remote/src/git.rs), and [`src/server/git.rs`](../crates/nyx-remote/src/server/git.rs) for what is checked first | As for the workspace, and `Git.kt` has to have it too. What the app gives no default is written also when it is null | `tests/git_wire.rs`, `tests/git.rs` |
 | Change what a phone has of the reviews | [`src/findings.rs`](../crates/nyx-remote/src/findings.rs), and [`src/server/findings.rs`](../crates/nyx-remote/src/server/findings.rs) for what is checked first | As for git, with `Findings.kt` | `tests/findings_wire.rs`, `tests/findings.rs` |
