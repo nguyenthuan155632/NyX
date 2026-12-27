@@ -99,7 +99,7 @@ private fun TypeInto(enabled: Boolean, onAct: (LookAct) -> Unit, modifier: Modif
             { text = it },
             stringResource(R.string.look_type_label),
             stringResource(R.string.look_type),
-            Modifier.weight(1f).typedInto(typing),
+            Modifier.weight(1f).typedInto(typing, enabled),
             height = 48.dp,
             enabled = enabled,
             // An address, as in prose some keyboards put a space after each full stop.

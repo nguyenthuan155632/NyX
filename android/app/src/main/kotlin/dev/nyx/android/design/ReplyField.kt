@@ -54,7 +54,8 @@ fun ReplyField(
     onSpeak: (() -> Unit)? = null,
     enabled: Boolean = true,
     canSend: Boolean = value.isNotBlank(),
-    typing: Typing = rememberTyping(),
+    /** Null when nothing around the field has to know of it. */
+    typing: Typing? = null,
     instead: Instead? = null,
     /** It lies over what scrolls below it. */
     floats: Boolean = false,
@@ -63,12 +64,14 @@ fun ReplyField(
     /** What goes with the text, over it. */
     above: (@Composable () -> Unit)? = null,
 ) {
+    val own = if (typing == null) rememberTyping() else null
+    val at = typing ?: own!!
     val colors = Nyx.colors
     val ready = enabled && canSend
     fun send() {
         if (!ready) return
         if (instead != null) return instead.onClick()
-        typing.putAway()
+        at.putAway()
         onSend()
     }
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
@@ -77,6 +80,7 @@ fun ReplyField(
     SideEffect { field = shown }
     Column(
         modifier
+            .then(if (own != null) Modifier.restsHere(own) else Modifier)
             .then(if (floats) Modifier.shadow(10.dp, ReplyShape, ambientColor = colors.scrim, spotColor = colors.scrim) else Modifier)
             .background(colors.card, ReplyShape)
             .border(1.dp, colors.line, ReplyShape)
@@ -99,7 +103,7 @@ fun ReplyField(
                 modifier = Modifier
                     .weight(1f)
                     .align(Alignment.CenterVertically)
-                    .typedInto(typing)
+                    .typedInto(at, enabled)
                     .semantics { contentDescription = labels.field },
                 enabled = enabled,
                 textStyle = NyxType.body.copy(color = colors.ink),
@@ -117,7 +121,7 @@ fun ReplyField(
                 },
             )
             if (onSpeak != null) {
-                RoundButton(Glyphs.Microphone, labels.speak, { typing.putAway(); onSpeak() }, inside, color = colors.muted, enabled = enabled)
+                RoundButton(Glyphs.Microphone, labels.speak, { at.putAway(); onSpeak() }, inside, color = colors.muted, enabled = enabled)
             }
             RoundButton(
                 if (instead == null) Glyphs.Send else Glyphs.Yes,

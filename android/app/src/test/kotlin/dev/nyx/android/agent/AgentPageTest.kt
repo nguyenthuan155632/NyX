@@ -23,7 +23,6 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.isRoot
-import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -438,7 +437,7 @@ class AgentPageTest {
         change(permission)
         misses("Reply")
         keepsKeys()
-        compose.onAllNodes(isRoot())[0].performKeyInput { pressKey(Key.Spacebar); pressKey(Key.Enter) }
+        compose.onAllNodes(isRoot())[0].performKeyInput { pressKey(Key.Enter); pressKey(Key.Spacebar); pressKey(Key.Enter) }
         pause()
         assertEquals(emptyList<String>(), calls.made)
         change(view(AgentStatus.Finished, sample.tested))
@@ -448,6 +447,19 @@ class AgentPageTest {
         tapOn("Send")
         field().assertIsNotFocused()
         keepsKeys()
+    }
+
+    @Test
+    fun `what is typed on after the connection was lost does nothing on the page`() {
+        open(view(AgentStatus.Working("Editing"), sample.tested))
+        field().performClick()
+        field().performTextInput("Back up fi")
+        pause()
+        change(view(AgentStatus.ReadOnly(AgentStatus.Working("Editing")), sample.tested))
+        keepsKeys()
+        compose.onAllNodes(isRoot())[0].performKeyInput { pressKey(Key.Enter); pressKey(Key.Spacebar); pressKey(Key.Enter) }
+        pause()
+        assertEquals(emptyList<String>(), calls.made)
     }
 
     @Test

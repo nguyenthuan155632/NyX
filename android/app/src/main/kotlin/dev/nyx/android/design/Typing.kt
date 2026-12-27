@@ -12,7 +12,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -20,6 +23,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -33,7 +39,10 @@ import kotlinx.coroutines.delay
  * so that nothing but a tap in the field brings the keyboard back.
  */
 @Stable
-class Typing {
+class Typing internal constructor(
+    /** The screen was turned while the person typed, or after that. The keys that still come are not for the new page either. */
+    private var turned: Boolean = false,
+) {
     var inField by mutableStateOf(false)
         internal set
 
@@ -44,10 +53,7 @@ class Typing {
     internal var rests by mutableStateOf(false)
     internal var hasRest = false
 
-    /** Something around the field has the focus, or the field itself. */
-    internal var hasFocus = false
-
-    /** How often a field was taken away. */
+    /** How often a field was taken away, or could no longer be typed into. */
     internal var taken by mutableIntStateOf(0)
     internal var leave: () -> Unit = {}
     private var keyboardWasUp = false
@@ -71,6 +77,17 @@ class Typing {
     internal fun toRest(): Boolean {
         rests = true
         return (hasRest && rest.requestFocus()).also { rests = it }
+    }
+
+    /** Whether the keys had nowhere to go when the page was last seen. Its window loses the focus after that. */
+    internal var atStop = false
+
+    internal suspend fun afterTurn() {
+        if (!turned) return
+        turned = false
+        // The window has a size with its first frame. No focus is given to it before, and with that one Android gives it to Back.
+        repeat(2) { withFrameNanos {} }
+        if (!inField) toRest()
     }
 
     /** The keyboard came, or went without this page having asked for it, as with Back. */
@@ -97,7 +114,7 @@ class Typing {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun rememberTyping(): Typing {
-    val typing = remember { Typing() }
+    val typing = rememberSaveable(saver = TypingSaver) { Typing() }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     SideEffect {
@@ -107,11 +124,11 @@ fun rememberTyping(): Typing {
             if (!typing.toRest()) focus.clearFocus()
         }
     }
+    LaunchedEffect(typing) { typing.afterTurn() }
     val before = remember { Before() }
     LaunchedEffect(typing.inField, typing.taken) {
-        // Taken away while it was typed into. With a keyboard of its own the device has given the focus to Back by now.
-        val lost = typing.taken != before.taken || !typing.hasFocus
-        if (before.inField && !typing.inField && lost) typing.toRest()
+        // Taken away while it was typed into. Who leaves it with Tab goes where they like.
+        if (before.inField && !typing.inField && typing.taken != before.taken) typing.toRest()
         before.inField = typing.inField
         before.taken = typing.taken
     }
@@ -123,9 +140,17 @@ fun rememberTyping(): Typing {
         typing.stayed()
     }
     // Otherwise the system brings the keyboard back together with the app.
-    LifecycleStartEffect(typing) { onStopOrDispose { typing.putAway() } }
+    LifecycleStartEffect(typing) {
+        typing.atStop = false
+        onStopOrDispose {
+            typing.putAway()
+            typing.atStop = typing.rests
+        }
+    }
     return typing
 }
+
+private val TypingSaver = Saver<Typing, Boolean>(save = { it.inField || it.rests || it.atStop }, restore = { Typing(turned = it) })
 
 /** What was known of the field a moment ago. */
 private class Before(var inField: Boolean = false, var taken: Int = 0)
@@ -133,11 +158,11 @@ private class Before(var inField: Boolean = false, var taken: Int = 0)
 /** Longer than any keyboard takes to go. */
 private const val GOES_MS = 1_000L
 
-/** The field that [typing] is about. */
+/** The field that [typing] is about. One that is not [enabled] any more is as good as gone. */
 @Composable
-fun Modifier.typedInto(typing: Typing): Modifier {
+fun Modifier.typedInto(typing: Typing, enabled: Boolean = true): Modifier {
     // A field that is taken away while it is typed into does not say that it lost the focus.
-    DisposableEffect(typing) {
+    DisposableEffect(typing, enabled) {
         onDispose {
             typing.inField = false
             typing.taken++
@@ -157,10 +182,9 @@ fun Modifier.restsHere(typing: Typing): Modifier {
         onDispose { typing.hasRest = false }
     }
     return focusRequester(typing.rest)
-        .onFocusChanged {
-            typing.hasFocus = it.hasFocus
-            if (!it.isFocused) typing.rests = false
-        }
+        .onFocusChanged { if (!it.isFocused) typing.rests = false }
+        // It would lead to what is first in here, for the next key to press.
+        .onKeyEvent { typing.rests && (it.key == Key.Enter || it.key == Key.NumPadEnter) }
         .focusProperties { canFocus = typing.rests }
         .focusTarget()
 }

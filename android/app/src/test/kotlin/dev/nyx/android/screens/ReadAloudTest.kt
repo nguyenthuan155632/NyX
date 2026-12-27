@@ -2,14 +2,23 @@ package dev.nyx.android.screens
 
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
+import dev.nyx.android.R
 import dev.nyx.android.agent.DrawnPictures
+import dev.nyx.android.agent.InfoSheet
 import dev.nyx.android.agent.Page
 import dev.nyx.android.agent.SINCE
 import dev.nyx.android.agent.ask.TapGate
@@ -19,24 +28,34 @@ import dev.nyx.android.agent.pictures.Shot
 import dev.nyx.android.agent.view
 import dev.nyx.android.changes.ChangesModel
 import dev.nyx.android.changes.ChangesScreen
+import dev.nyx.android.changes.FileKey
 import dev.nyx.android.changes.WrapStore
+import dev.nyx.android.design.NyxSheet
+import dev.nyx.android.diff.DiffView
+import dev.nyx.android.diff.diffRows
 import dev.nyx.android.findings.FindingsModel
 import dev.nyx.android.findings.FindingsScreen
+import dev.nyx.android.findings.PageActions
 import dev.nyx.android.home.HomeActions
 import dev.nyx.android.home.WorkspaceScreen
 import dev.nyx.android.link.AgentAsk
-import dev.nyx.android.link.AskAnswers
 import dev.nyx.android.link.AgentCommand
+import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Step
 import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.AskAnswers
 import dev.nyx.android.link.ChangedFile
+import dev.nyx.android.link.DiffLine
+import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.GitStatus
+import dev.nyx.android.link.Hunk
 import dev.nyx.android.link.Layout
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.LookTarget
+import dev.nyx.android.link.MacInfo
 import dev.nyx.android.link.PhoneNote
 import dev.nyx.android.link.PictureRef
 import dev.nyx.android.link.Repo
@@ -59,12 +78,42 @@ import dev.nyx.android.look.NotesPage
 import dev.nyx.android.look.TargetSheet
 import dev.nyx.android.main.Destination
 import dev.nyx.android.main.MainFrame
+import dev.nyx.android.pair.CodeEntry
+import dev.nyx.android.pair.EnterCodeScreen
 import dev.nyx.android.settings.Key
 import dev.nyx.android.settings.KeyRow
 import dev.nyx.android.settings.KeyRowScreen
+import dev.nyx.android.settings.MacStatus
 import dev.nyx.android.settings.MostKeys
-import dev.nyx.android.pair.CodeEntry
-import dev.nyx.android.pair.EnterCodeScreen
+import dev.nyx.android.settings.NotificationChoices
+import dev.nyx.android.settings.NotificationChoicesScreen
+import dev.nyx.android.settings.OneMacSheet
+import dev.nyx.android.settings.PairedMacScreen
+import dev.nyx.android.settings.PaneSize
+import dev.nyx.android.settings.PictureSize
+import dev.nyx.android.settings.PictureSizeSheet
+import dev.nyx.android.settings.Settings
+import dev.nyx.android.settings.SettingsActions
+import dev.nyx.android.settings.SettingsScreen
+import dev.nyx.android.settings.TerminalText
+import dev.nyx.android.settings.TerminalTextScreen
+import dev.nyx.android.settings.ThemeChoice
+import dev.nyx.android.settings.ThemeSheet
+import dev.nyx.android.settings.VoiceLanguageScreen
+import dev.nyx.android.settings.VoiceOffer
+import dev.nyx.android.settings.VoiceStatus
+import dev.nyx.android.settings.voiceStatus
+import dev.nyx.android.terminal.ClosePaneSheet
+import dev.nyx.android.terminal.PaneActions
+import dev.nyx.android.terminal.PanesSheet
+import dev.nyx.android.terminal.place
+import dev.nyx.android.voice.MicrophoneDenied
+import dev.nyx.android.voice.SpeechState
+import dev.nyx.android.voice.VoiceActions
+import dev.nyx.android.voice.VoiceContent
+import dev.nyx.android.voice.spokenToTyped
+import dev.nyx.android.words.phoneWords
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -136,6 +185,13 @@ class ReadAloudTest {
         reads(100, compose.readAloudDown())
     }
 
+    private val longDiff = FileDiff(
+        "src/long.ts",
+        List(400) { n ->
+            Hunk(n * 50 + 1, n * 50 + 1, "fun part$n()", (1..6).map { DiffLine(DiffLine.Kind.entries[it % 3], it, it, "    const val number_$it = $it") })
+        },
+    )
+
     private val changes by lazy {
         val file = SampleChanges.apiServer.files.first().copy(discard = ChangedFile.Discard.Restore)
         val files = List(400) { file.copy(path = "src/deep/folder/file-$it.ts", staged = it % 4 == 0) }
@@ -144,16 +200,20 @@ class ReadAloudTest {
             object : GitLink by FakeGitLink(mainScope(), { PANEL_NOW }) {
                 override val repos: StateFlow<List<Repo>?> = MutableStateFlow(repos)
                 override fun status(repo: String): StateFlow<Loaded<GitStatus>> = MutableStateFlow(Loaded.Ready(GitStatus(files)))
+                override suspend fun diff(repo: String, path: String, staged: Boolean): Result<FileDiff> =
+                    Result.success(longDiff.copy(path = path, hunks = longDiff.hunks.take(40)))
             },
             SavedStateHandle(),
         )
     }
 
-    private fun showChanges() {
-        val findings = FindingsModel(FakeFindingsLink(mainScope()) { PANEL_NOW })
-        val wraps = WrapStore(ApplicationProvider.getApplicationContext())
-        show { PanelHost(Destination.Changes) { bottom, actions -> ChangesScreen(changes, findings, wraps, PANEL_NOW, true, bottom, actions) } }
-    }
+    private val changed by lazy { FindingsModel(FakeFindingsLink(mainScope()) { PANEL_NOW }) }
+
+    @Composable
+    private fun Changes(bottom: Dp, actions: PageActions) =
+        ChangesScreen(changes, changed, remember { WrapStore(ApplicationProvider.getApplicationContext()) }, PANEL_NOW, true, bottom, actions)
+
+    private fun showChanges() = show { PanelHost(Destination.Changes) { bottom, actions -> Changes(bottom, actions) } }
 
     @Test
     fun `changes, and the sheet to commit`() {
@@ -170,6 +230,18 @@ class ReadAloudTest {
         compose.runOnUiThread { changes.discarding.askAll() }
         compose.settle()
         reads(20, compose.readAloud())
+    }
+
+    @Test
+    fun `a file with four hundred places that changed`() {
+        val rows = diffRows(longDiff, phoneWords())
+        var alone by mutableStateOf(true)
+        show { PanelHost(Destination.Changes) { bottom, actions -> if (alone) DiffView(rows, wrap = false) else Changes(bottom, actions) } }
+        reads(100, compose.readAloudDown())
+        alone = false
+        compose.runOnUiThread { changes.open(FileKey("src/deep/folder/file-1.ts", staged = false)) }
+        compose.settle()
+        reads(15, compose.readAloudDown(2))
     }
 
     @Test
@@ -260,6 +332,90 @@ class ReadAloudTest {
     fun `the keys over the keyboard`() {
         show { MainFrame(null, 0, {}) { KeyRowScreen(KeyRow(Key.entries.take(MostKeys), buzz = true), it, {}, {}) } }
         reads(40, compose.readAloud())
+    }
+
+    /** One after the other, each with [atLeast] elements. */
+    private fun each(atLeast: Int, vararg all: @Composable () -> Unit) {
+        var at by mutableIntStateOf(0)
+        show { key(at) { all[at]() } }
+        for (index in all.indices) {
+            compose.runOnUiThread { at = index }
+            compose.settle()
+            reads(atLeast, compose.readAloud())
+        }
+    }
+
+    private fun settings(content: @Composable (Dp) -> Unit) {
+        show { MainFrame(Destination.Settings, 1, {}, content = content) }
+        reads(8, compose.readAloud())
+    }
+
+    private val studio = MacStatus.Connected("Studio", MacInfo.Route.Tailscale)
+
+    @Test
+    fun `the settings`() = settings { SettingsScreen(studio, Settings(), VoiceStatus("en-US", "English (US)"), true, SINCE, it, SettingsActions()) }
+
+    @Test
+    fun `the settings, with all that can be wrong`() {
+        val voice = voiceStatus("ja-JP", "en-US", VoiceOffer(ready = listOf("en-US"), downloadable = listOf("ja-JP")), phoneWords())
+        settings { SettingsScreen(MacStatus.Offline("Studio", SINCE), Settings(), voice, false, SINCE, it, SettingsActions()) }
+    }
+
+    @Test
+    fun `the Mac in the settings`() =
+        settings { PairedMacScreen("Studio", MacInfo("Studio", "studio", "100.64.0.12", MacInfo.Route.Tailscale, SINCE, null), studio, PaneSize.entries.first(), SINCE, it, {}, {}, {}) }
+
+    @Test
+    fun `the text of the terminal`() = settings { TerminalTextScreen(TerminalText(), it, {}, {}) }
+
+    @Test
+    fun `what is told in a notification`() = settings { NotificationChoicesScreen(NotificationChoices(), false, it, {}, {}, {}) }
+
+    @Test
+    fun `a hundred languages to speak`() {
+        val tags = Locale.getAvailableLocales().map { it.toLanguageTag() }.filter { it != "und" }.distinct().take(100)
+        settings { VoiceLanguageScreen("en-US", "en-US", VoiceOffer(ready = tags.take(50), downloadable = tags.drop(50)), it, {}, {}, {}) }
+    }
+
+    @Test
+    fun `the sheets of the settings`() = each(
+        4,
+        { ThemeSheet(ThemeChoice.System, {}, {}) },
+        { PictureSizeSheet(PictureSize.entries.first(), {}, {}) },
+        { OneMacSheet("Studio", {}, {}) },
+        { NyxSheet({}) { MicrophoneDenied({}, {}) } },
+        { ClosePaneSheet("dev server", "pnpm dev", {}, {}) },
+    )
+
+    @Test
+    fun `speaking, in each of its states`() {
+        var state by mutableStateOf(SpeechState())
+        show {
+            NyxSheet({}) { VoiceContent(state, "English (US)", ::spokenToTyped, R.string.voice_say, "Type it", "It is typed, not run.", VoiceActions()) }
+        }
+        val whys = SpeechState.Why.entries + null
+        for (phase in SpeechState.Phase.entries) for (why in whys) {
+            compose.runOnUiThread { state = SpeechState(phase, "git status", why = why) }
+            compose.settle(100)
+            reads(5, compose.readAloud())
+        }
+    }
+
+    @Test
+    fun `the panes of a tab with thirty of them`() {
+        val tab = SampleWorkspace.waiting(SINCE).windows.first().tabs.first()
+        val ids = List(30) { 500L + it }
+        val layout = ids.drop(1).fold<Long, Layout>(Layout.Leaf(ids.first())) { all, id -> Layout.Split(id % 2 == 0L, 0.5f, all, Layout.Leaf(id)) }
+        val full = tab.copy(layout = layout, panes = ids.map { tab.panes.first().copy(id = it) })
+        val window = SampleWorkspace.waiting(SINCE).windows.first().copy(tabs = listOf(full))
+        show { PanesSheet(Workspace(listOf(window)).place(window.id, full.id, ids.last()), SINCE, true, PaneActions({}, {}, {}, {})) {} }
+        reads(35, compose.readAloud())
+    }
+
+    @Test
+    fun `what an agent runs with`() {
+        show { InfoSheet("claude", AgentInfo("Opus 5.6", "high", 14, "$0.32", "plan", "~/code/api-server", "fix/login-timeout")) {} }
+        reads(8, compose.readAloud())
     }
 
     @Test

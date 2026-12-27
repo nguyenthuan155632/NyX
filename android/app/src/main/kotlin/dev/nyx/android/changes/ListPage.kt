@@ -75,7 +75,7 @@ internal fun ListPage(
         last != null -> ({ place -> UndoRow(last, online, model::undoDiscard, place) })
         else -> null
     }
-    Column(modifier) {
+    Column(modifier.restsHere(typing)) {
         if (low) {
             LowTitle(groups.staged.size, online && groups.staged.isNotEmpty(), onLeave, onCommit)
         } else {
@@ -168,13 +168,13 @@ private fun CommitBar(model: ChangesModel, layout: PageLayout, online: Boolean, 
     val staged = model.groups.staged.size
     val roomy = layout == PageLayout.Roomy
     val ready = staged > 0 && !model.committing && (!roomy || commitMessage(model.message) != null)
-    Column(if (roomy) Modifier.imePadding().restsHere(typing) else Modifier) {
+    Column(if (roomy) Modifier.imePadding() else Modifier) {
         Divider()
         Column(
             Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + bottom),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (roomy) MessageField(model.message, model::type, Modifier.typedInto(typing), enabled = online)
+            if (roomy) MessageField(model.message, model::type, Modifier.typedInto(typing, online), enabled = online)
             NyxButton(
                 when {
                     !online -> stringResource(R.string.changes_commit_later)
