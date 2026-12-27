@@ -30,6 +30,7 @@ import dev.nyx.android.terminal.PanesSheet
 import dev.nyx.android.terminal.Selection
 import dev.nyx.android.terminal.Spot
 import dev.nyx.android.terminal.TerminalFrame
+import dev.nyx.android.terminal.TerminalPlace
 import dev.nyx.android.terminal.TerminalState
 import dev.nyx.android.terminal.place
 import dev.nyx.android.voice.MicrophoneDenied
@@ -60,7 +61,7 @@ class TerminalScreenshots(private val theme: String) {
     val compose = createComposeRule()
 
     private val likeTheApp = Chosen(terminal = TerminalText(colours = TerminalColours.FollowTheme))
-    private val actions = FrameActions(conversation = {})
+    private var actions = FrameActions(conversation = {})
     private val workspace = SampleWorkspace.quiet(NOW)
     private val shell = SampleTerminal.screen(SampleTerminal.shell)
 
@@ -76,12 +77,13 @@ class TerminalScreenshots(private val theme: String) {
         keyboard: Int = 0,
         fontScale: Float = 1f,
         width: PaneText? = null,
+        place: TerminalPlace? = null,
     ) {
         val terminal = TerminalState(null, screen).also {
             it.selection = selection
             it.keepsSize = width != null
         }
-        val state = FrameState(workspace.place(1, 1, pane), status, terminal, settings, held, pinching, width = width)
+        val state = FrameState(place ?: workspace.place(1, 1, pane), status, terminal, settings, held, pinching, width = width)
         compose.show(theme == "dark", fontScale, keyboard = keyboard) {
             MainFrame(null, 0, {}) { TerminalFrame(state, actions) }
         }
@@ -192,6 +194,20 @@ class TerminalScreenshots(private val theme: String) {
         compose.onNodeWithText("Nothing to show yet").assertExists()
         compose.onNodeWithText("This is how it was", substring = true).assertDoesNotExist()
         compose.onNodeWithText("You can read and copy", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aWebPageLeadsToTheEye() {
+        val page = workspace.place(1, 2, SampleWorkspace.WEB_PAGE)
+        actions = FrameActions(conversation = {}, look = {})
+        frame("terminal-is-web", screen = null, place = page)
+        compose.onNodeWithText("Tap the eye above to look at it here.").assertExists()
+    }
+
+    @Test
+    fun aWebPageThatCannotBeLookedAt() {
+        frame("terminal-is-web-only-there", screen = null, place = workspace.place(1, 2, SampleWorkspace.WEB_PAGE))
+        compose.onNodeWithText("You can see it in NyX on your Mac.").assertExists()
     }
 
     @Test

@@ -683,6 +683,7 @@
     <string name="terminal_locked_both">%1$s and %2$s are locked. Tap them again to let go.</string>
     <string name="terminal_is_web">This pane is a web page</string>
     <string name="terminal_is_editor">This pane is an editor</string>
+    <string name="terminal_look_at_page">Tap the eye above to look at it here.</string>
     <string name="terminal_on_mac">You can see it in NyX on your Mac.</string>
     <string name="terminal_gone">This pane is gone</string>
     <string name="terminal_gone_text">It was closed on the Mac.</string>

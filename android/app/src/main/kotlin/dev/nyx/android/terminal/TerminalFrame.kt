@@ -151,7 +151,8 @@ private fun ColumnScope.Middle(state: FrameState, palette: TermPalette, actions:
     if (!state.hasTerminal) {
         val web = state.place.current?.kind == Pane.Kind.Web
         val what = stringResource(if (web) R.string.terminal_is_web else R.string.terminal_is_editor)
-        return Fill { NoTerminalPage(palette, what, stringResource(R.string.terminal_on_mac), otherPane, null) }
+        val where = stringResource(if (web && actions.look != null) R.string.terminal_look_at_page else R.string.terminal_on_mac)
+        return Fill { NoTerminalPage(palette, what, where, otherPane, null) }
     }
     // Asked this way, a new screen does not compose the page again.
     val empty by remember(state.terminal) { derivedStateOf { state.terminal.screen == null } }
