@@ -53,7 +53,7 @@ fun AgentScreen(
     val tab = workspace?.windows.orEmpty().flatMap { it.tabs }.find { tab -> tab.panes.any { it.id == pane } }
     val shown = tab?.panes?.find { it.id == pane }
 
-    val actions = remember(session, onBack, onTerminal, onRetry) {
+    val actions = remember(session, onBack, onTerminal, onRetry, onLook, onLookBeside) {
         AgentActions(
             back = onBack,
             openTerminal = onTerminal,
@@ -66,6 +66,8 @@ fun AgentScreen(
             retry = onRetry,
             takeUnsent = session::takeUnsent,
             older = session::older,
+            look = onLook,
+            lookBeside = onLookBeside,
         )
     }
 
