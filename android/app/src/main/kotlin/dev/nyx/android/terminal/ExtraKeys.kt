@@ -1,18 +1,12 @@
 package dev.nyx.android.terminal
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,7 +15,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -31,10 +24,11 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.KeyCap
+import dev.nyx.android.design.KeyLine
+import dev.nyx.android.design.KeyPad
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.settings.Key
 import dev.nyx.android.settings.KeyFace
@@ -52,16 +46,9 @@ fun ExtraKeys(row: KeyRow, held: HeldKeys, enabled: Boolean, wide: Boolean, onKe
     val haptics = LocalHapticFeedback.current
     val lines = if (wide) row.keys.chunked(WIDE_ROW) else keyLines(row.keys)
     val inLine = lines.firstOrNull()?.size ?: return
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(Nyx.colors.sunken)
-            .alpha(if (enabled) 1f else 0.5f)
-            .padding(horizontal = if (wide) 12.dp else 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+    KeyPad {
         for (line in lines) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            KeyLine(Modifier.alpha(if (enabled) 1f else 0.5f)) {
                 for (key in line) {
                     val action = key.action
                     val hold = when (action) {
@@ -82,8 +69,6 @@ fun ExtraKeys(row: KeyRow, held: HeldKeys, enabled: Boolean, wide: Boolean, onKe
     }
 }
 
-private val Shape = RoundedCornerShape(12.dp)
-
 @Composable
 private fun ExtraKey(
     key: Key,
@@ -93,23 +78,14 @@ private fun ExtraKey(
     modifier: Modifier,
     onPress: (again: Boolean) -> Unit,
 ) {
-    val colors = Nyx.colors
     val on = hold != Hold.Off
-    val ink = if (on) colors.onAccent else colors.ink
-    Box(
-        modifier
-            .height(46.dp)
-            .clip(Shape)
-            .background(if (on) colors.accent else colors.card)
-            .border(1.dp, if (on) colors.accent else colors.line, Shape)
-            .then(if (repeats) Modifier.repeating(enabled, onPress) else Modifier.clickable(enabled) { onPress(false) })
-            .semantics {
-                role = Role.Button
-                contentDescription = key.spoken
-                if (on) stateDescription = if (hold == Hold.Locked) "Locked" else "Held for the next key"
-            },
-        contentAlignment = Alignment.Center,
-    ) {
+    val press = if (repeats) Modifier.repeating(enabled, onPress) else Modifier.clickable(enabled) { onPress(false) }
+    val spoken = Modifier.semantics {
+        role = Role.Button
+        contentDescription = key.spoken
+        if (on) stateDescription = if (hold == Hold.Locked) "Locked" else "Held for the next key"
+    }
+    KeyCap(modifier, press.then(spoken), held = on) { ink ->
         KeyFace(key, 14.5.sp, ink, inRow = true)
         if (hold == Hold.Locked) {
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).lockMark(ink))

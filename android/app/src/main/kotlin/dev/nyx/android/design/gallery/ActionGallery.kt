@@ -18,9 +18,6 @@ import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.CardShape
 import dev.nyx.android.design.Glyphs
-import dev.nyx.android.design.KeyCap
-import dev.nyx.android.design.KeyLine
-import dev.nyx.android.design.KeyPad
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxField
@@ -28,6 +25,10 @@ import dev.nyx.android.design.NyxSwitch
 import dev.nyx.android.design.ReplyField
 import dev.nyx.android.design.ReplyLabels
 import dev.nyx.android.design.SegmentedControl
+import dev.nyx.android.settings.KeyRow
+import dev.nyx.android.terminal.ExtraKeys
+import dev.nyx.android.terminal.HeldKeys
+import dev.nyx.android.terminal.Hold
 
 @Composable
 private fun Line(content: @Composable RowScope.() -> Unit) = Row(horizontalArrangement = Arrangement.spacedBy(10.dp), content = content)
@@ -52,21 +53,7 @@ internal fun ButtonGallery() = BoardPart {
 @Composable
 internal fun KeyGallery() = BoardPart {
     Box(Modifier.clip(CardShape).border(1.dp, Nyx.colors.line, CardShape).padding(1.dp)) {
-        KeyPad {
-            KeyLine {
-                for (name in listOf("Esc", "Tab", "Ctrl", "Alt")) {
-                    KeyCap(name, name, {}, Modifier.weight(1f), held = name == "Ctrl")
-                }
-                KeyCap("↑", "Up", {}, Modifier.weight(1f), sign = true)
-                KeyCap(Glyphs.Paste, "Paste", {}, Modifier.weight(1f))
-                KeyCap(Glyphs.Microphone, "Speak", {}, Modifier.weight(1f))
-            }
-            KeyLine {
-                for (sign in listOf("|", "/", "~", "←", "↓", "→", "-")) {
-                    KeyCap(sign, sign, {}, Modifier.weight(1f), sign = true)
-                }
-            }
-        }
+        ExtraKeys(KeyRow(), HeldKeys(ctrl = Hold.Next), enabled = true, wide = false) { _, _ -> }
     }
 }
 

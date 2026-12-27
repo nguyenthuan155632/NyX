@@ -38,6 +38,8 @@ import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.SplitSize
+import dev.nyx.android.home.LayoutMiniature
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.TermStatus
 
@@ -130,7 +132,7 @@ fun TerminalSide(place: TerminalPlace, actions: FrameActions) {
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(role = Role.Button, onClick = actions.more)
                         .semantics { contentDescription = "All panes" },
-                ) { PaneMap(layout, place.panes, place.pane, 5.dp, 10.dp, 20.dp, Modifier.size(110.dp, 64.dp)) }
+                ) { LayoutMiniature(layout, place.panes, size = SplitSize.Large, selected = place.pane) }
             } ?: Spacer(Modifier.height(14.dp))
         }
         Box(Modifier.width(1.dp).fillMaxHeight().background(colors.line))

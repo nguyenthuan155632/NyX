@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.SplitSize
+import dev.nyx.android.home.LayoutMiniature
 import dev.nyx.android.home.StateIcon
 import dev.nyx.android.link.Pane
 
@@ -58,7 +60,7 @@ fun PaneStrip(place: TerminalPlace, onPane: (Long) -> Unit, onAll: () -> Unit) {
                     .semantics { contentDescription = "All panes" },
                 contentAlignment = Alignment.Center,
             ) {
-                PaneMap(layout, place.panes, place.pane, 2.dp, 5.dp, 11.dp, Modifier.size(46.dp, 32.dp))
+                LayoutMiniature(layout, place.panes, size = SplitSize.Strip, selected = place.pane)
             }
             BoxWithConstraints(Modifier.weight(1f)) {
                 Chips(maxWidth) {

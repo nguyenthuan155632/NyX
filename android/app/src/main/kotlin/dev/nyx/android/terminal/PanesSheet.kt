@@ -33,6 +33,7 @@ import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.SplitPanes
 import dev.nyx.android.home.StateIcon
 import dev.nyx.android.link.Pane
 import dev.nyx.android.words.Words
@@ -59,7 +60,7 @@ fun PanesSheet(place: TerminalPlace, now: Long, enabled: Boolean, actions: PaneA
         )
         place.tab?.layout?.let { layout ->
             Box(Modifier.fillMaxWidth().height(maxOf(212.dp, 106.dp * layout.stacked()))) {
-                PaneSplit(layout, 8.dp) { id ->
+                SplitPanes(layout, 8.dp) { id ->
                     val pane = place.panes.find { it.id == id }
                     if (pane != null) PaneCard(pane, id == place.pane, now) { close { actions.open(id) } }
                 }

@@ -50,14 +50,14 @@ enum class SplitSize(
     internal val corner: Dp,
     internal val icon: Dp,
 ) {
-    /** At the start of a [PaneStrip]. */
+    /** At the start of the strip of panes under a terminal. */
     Strip(46.dp, 32.dp, 2.dp, 5.dp, 11.dp),
 
     /** On the card of a tab. */
     Card(62.dp, 46.dp, 2.dp, 5.dp, 11.dp),
 
     /** To choose a pane by its place. */
-    Large(150.dp, 96.dp, 5.dp, 10.dp, 20.dp),
+    Large(110.dp, 64.dp, 5.dp, 10.dp, 20.dp),
 }
 
 /** A small picture of how a tab is split, with the state of each pane in its place. Decoration. */

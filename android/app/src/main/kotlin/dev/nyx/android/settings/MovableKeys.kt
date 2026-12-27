@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
@@ -24,7 +24,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -47,12 +46,13 @@ import androidx.compose.ui.zIndex
 import dev.nyx.android.design.CardShape
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.KeyCap
+import dev.nyx.android.design.KeyHeight
+import dev.nyx.android.design.KeyShape
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 
-private val KeyHeight = 46.dp
 private val KeyGap = 6.dp
-private val KeyShape = RoundedCornerShape(12.dp)
 
 /** The key that is being dragged and where the finger is, in the pixels of the row. */
 private data class Drag(val key: Key, val finger: Offset)
@@ -114,19 +114,17 @@ internal fun MovableKeys(keys: List<Key>, onMove: (Key, Int) -> Unit, onTap: (Ke
                     )
                     val target = held?.let { (it.finger - Offset(cellWidth - gap, cellHeight - gap) / 2f).round() } ?: home
                     val place by animateIntOffsetAsState(target, if (held != null) snap() else spring(), label = "key")
-                    Box(
+                    KeyCap(
                         Modifier
                             .offset { place }
                             .zIndex(if (held != null) 1f else 0f)
-                            .size(keyWidth, KeyHeight)
-                            .shadow(if (held != null) 8.dp else 0.dp, KeyShape)
-                            .clip(KeyShape)
-                            .background(if (held != null) colors.tint else colors.card)
-                            .border(1.dp, if (held != null) colors.accent else colors.line, KeyShape)
+                            .width(keyWidth)
+                            .shadow(if (held != null) 8.dp else 0.dp, KeyShape),
+                        Modifier
                             .clickable(role = Role.Button, onClickLabel = "Move or take out") { onTap(item) }
                             .semantics { contentDescription = item.spoken },
-                        contentAlignment = Alignment.Center,
-                    ) { KeyFace(item, 14.5.sp, if (held != null) colors.onTint else colors.ink, inRow = true) }
+                        held = held != null,
+                    ) { ink -> KeyFace(item, 14.5.sp, ink, inRow = true) }
                 }
             }
         }

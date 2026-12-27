@@ -31,6 +31,7 @@ import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.CappedFontScale
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.WideFrom
 import dev.nyx.android.link.Pane
@@ -86,11 +87,11 @@ fun TerminalFrame(state: FrameState, actions: FrameActions) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 if (alone && !wide) TerminalBar(state.place, state.status, actions)
                 Middle(state, palette, actions)
-                if (state.around == Around.Beside || alone && !wide) FittingText { PaneStrip(state.place, actions.pane, actions.more) }
+                if (state.around == Around.Beside || alone && !wide) CappedFontScale { PaneStrip(state.place, actions.pane, actions.more) }
                 val running = state.place.current?.let { it.kind == Pane.Kind.Command && it.state == Pane.State.Running }
                 state.held.note(serverRuns = running == true)?.let { HeldNote(it) }
                 val typing = state.status == TermStatus.Live && state.hasTerminal
-                FittingText { ExtraKeys(state.settings.keyRow, state.held, typing, wide, actions.key) }
+                CappedFontScale { ExtraKeys(state.settings.keyRow, state.held, typing, wide, actions.key) }
                 // The keyboard, or the system bar when it is away, as far as they cover the terminal.
                 val density = LocalDensity.current
                 val covered = WindowInsets.ime.union(WindowInsets.navigationBars).getBottom(density) - below

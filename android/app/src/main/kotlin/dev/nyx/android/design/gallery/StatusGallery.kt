@@ -16,8 +16,6 @@ import dev.nyx.android.design.CountBadge
 import dev.nyx.android.design.FieldShape
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
-import dev.nyx.android.design.PaneStrip
-import dev.nyx.android.design.PaneTab
 import dev.nyx.android.design.SplitPicture
 import dev.nyx.android.design.SplitSize
 import dev.nyx.android.design.Status
@@ -25,6 +23,10 @@ import dev.nyx.android.design.StatusChip
 import dev.nyx.android.design.Tag
 import dev.nyx.android.design.Tone
 import dev.nyx.android.link.Layout
+import dev.nyx.android.link.Pane
+import dev.nyx.android.link.Tab
+import dev.nyx.android.terminal.PaneStrip
+import dev.nyx.android.terminal.TerminalPlace
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -66,12 +68,13 @@ private val Statuses =
 @Composable
 internal fun PaneGallery() = BoardPart {
     Box(Modifier.clip(FieldShape).border(1.dp, Nyx.colors.line, FieldShape).padding(1.dp)) {
-        PaneStrip {
-            SplitPicture(ThreePanes, Statuses::get, size = SplitSize.Strip, selected = 1)
-            PaneTab(Status.Waiting, "claude", selected = true) {}
-            PaneTab(Status.Running, "dev server", selected = false) {}
-            PaneTab(Status.Idle, "shell", selected = false) {}
-        }
+        val panes = listOf(
+            Pane(1, "claude", Pane.Kind.Agent, Pane.State.Waiting),
+            Pane(2, "dev server", Pane.Kind.Command, Pane.State.Running),
+            Pane(3, "shell", Pane.Kind.Shell, Pane.State.Idle),
+        )
+        val tab = Tab(1, "api-server", folder = null, branch = null, ThreePanes, panes)
+        PaneStrip(TerminalPlace(1, tab, 1), onPane = {}, onAll = {})
     }
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         SplitPicture(ThreePanes, Statuses::get, size = SplitSize.Large, selected = 1)
