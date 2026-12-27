@@ -36,7 +36,7 @@ pub fn builtin(agent: Agent) -> &'static [Builtin] {
 /// The command that `text` begins with, without its `/`, and what comes after it.
 /// `None` for a path such as `/tmp/a.txt`, and for what is no name.
 pub fn called(text: &str) -> Option<(&str, &str)> {
-    let rest = text.trim().strip_prefix('/')?;
+    let rest = text.trim_start().strip_prefix('/')?;
     let (name, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
     is_name(name).then(|| (name, args.trim_start()))
 }
@@ -61,7 +61,8 @@ pub fn mistaken<'a>(name: &str, known: impl Iterator<Item = &'a str> + Clone) ->
     }
     let typed = joined(name);
     let words = |other: &str| other.char_indices().filter(|&(at, _)| at == 0 || other[..at].ends_with(BETWEEN)).any(|(at, _)| joined(&other[at..]).starts_with(&typed));
-    known.clone().find(|other| joined(other).starts_with(&typed)).or_else(|| known.clone().find(|other| words(other)))
+    let nearest = |is: &dyn Fn(&str) -> bool| known.clone().filter(|other| is(other)).min_by_key(|other| other.len());
+    nearest(&|other| joined(other).starts_with(&typed)).or_else(|| nearest(&words))
 }
 
 const BETWEEN: [char; 3] = ['-', '_', ':'];

@@ -26,7 +26,7 @@ pub struct Sight {
 }
 
 /// The folder of Claude Code.
-fn config() -> Option<PathBuf> {
+pub(super) fn config() -> Option<PathBuf> {
     std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from).or_else(|| Some(dirs::home_dir()?.join(".claude")))
 }
 

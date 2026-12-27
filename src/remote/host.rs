@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant, SystemTime};
 
 use nyx_remote::{
-    AgentAnswer, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines, FindingMark, GitRefusal, GitStatus, Host, LookAct, LookKind, LookOffer, LookTarget, Mime, Notice,
+    AgentAnswer, AgentCommands, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines, FindingMark, GitRefusal, GitStatus, Host, LookAct, LookKind, LookOffer, LookTarget, Mime, Notice,
     Picture, Repo, Review, Shot, Size, StepDetail, TermGone,
     TermHistory, TermInput, TermScreen, Upload, Workspace, feature,
 };
@@ -20,6 +20,8 @@ use super::prompts;
 use super::repos::{self, Repos};
 use super::reviews::{Checks, Known};
 use super::route::Way;
+use crate::agents::NOBODY;
+use crate::agents::commands::{At, Cache};
 use crate::agents::talks::Talks;
 use super::screen::Screens;
 use super::uploads::{PICTURES_OFF, Sent, Uploads};
@@ -33,6 +35,8 @@ pub enum Event {
     NewTab { window: u64, asked: Instant, reply: Reply },
     Answer { pane: u64, text: String, asked: Instant, reply: Reply },
     AgentAnswer { pane: u64, ask: String, answer: AgentAnswer, asked: Instant, reply: Reply },
+    /// Which agent is in a pane, and where it works.
+    AgentAt { pane: u64, reply: SyncSender<Result<At, String>> },
     AgentReply { pane: u64, text: String, asked: Instant, reply: Reply },
     /// Whether phones may send pictures and files.
     Pictures(SyncSender<bool>),
@@ -101,6 +105,8 @@ pub struct Link {
     pub screens: Screens,
     /// What the agents and the person say to each other.
     pub talks: Talks,
+    /// What can be typed after a `/` to them.
+    commands: Cache,
     pub repos: Repos,
     /// Where the findings of the reviews are by now.
     pub checks: Checks,
@@ -115,7 +121,7 @@ impl Link {
     /// `send` gives an event to the thread of the windows, and says whether it
     /// is still there.
     pub fn new(send: impl Fn(Event) -> bool + Send + Sync + 'static) -> Self {
-        Self { send: Box::new(send), over: AtomicBool::new(false), screens: Screens::default(), talks: Talks::default(), repos: Repos::default(), checks: Checks::default(), uploads: Uploads::default() }
+        Self { send: Box::new(send), over: AtomicBool::new(false), screens: Screens::default(), talks: Talks::default(), commands: Cache::default(), repos: Repos::default(), checks: Checks::default(), uploads: Uploads::default() }
     }
 
     /// Nothing is answered any more: whoever waits hears so at once. Before the
@@ -165,6 +171,17 @@ impl Link {
 
     fn takes_pictures(&self) -> Result<(), String> {
         if self.ask(instance::ANSWER_WAIT, Event::Pictures)? { Ok(()) } else { Err(PICTURES_OFF.into()) }
+    }
+
+    /// Says no to `text` for the agent in `pane` when that is a part of the name of a
+    /// command. Whether there is an agent is for the thread of the windows to say.
+    fn is_whole(&self, pane: u64, text: &str) -> Result<(), String> {
+        if !text.trim_start().starts_with('/') {
+            return Ok(());
+        }
+        let at = self.ask(instance::ANSWER_WAIT, |reply| Event::AgentAt { pane, reply })?;
+        let place = at.ok().filter(|at| !at.asks).and_then(At::place);
+        place.and_then(|place| self.commands.of(place).refuses(text)).map_or(Ok(()), Err)
     }
 
     fn takers(&self) -> Result<Vec<Taker>, String> {
@@ -286,8 +303,15 @@ impl Host for Link {
     }
 
     fn agent_reply(&self, pane: u64, text: &str) -> Result<(), String> {
-        let (asked, text) = (Instant::now(), text.to_string());
+        let asked = Instant::now();
+        self.is_whole(pane, text)?;
+        let text = text.to_string();
         self.ask(TYPING, |reply| Event::AgentReply { pane, text, asked, reply })?
+    }
+
+    fn agent_commands(&self, pane: u64) -> Result<AgentCommands, String> {
+        let at = self.ask(instance::ANSWER_WAIT, |reply| Event::AgentAt { pane, reply })??;
+        Ok(self.commands.of(at.place().ok_or(NOBODY)?).told())
     }
 
     fn upload_begins(&self) -> Result<(), String> {

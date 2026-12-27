@@ -9,6 +9,7 @@
 use std::fs;
 use std::path::Path;
 
+use nyx_agents::commands::called;
 use nyx_remote::{AgentFile, UploadKind};
 
 use super::{folder, is_own, marks, names};
@@ -33,10 +34,15 @@ pub fn read(text: &str) -> (String, Vec<AgentFile>) {
     }
 }
 
-fn read_in(folder: &Path, text: &str) -> (String, Vec<AgentFile>) {
+fn read_in(folder: &Path, whole: &str) -> (String, Vec<AgentFile>) {
     let mut files = Vec::new();
+    // Claude Code puts the first one right after a command that nothing was said with.
+    let text = match whole.split_once(" @") {
+        Some((command, _)) if called(command).is_some_and(|(_, args)| args.is_empty()) => &whole.replacen(" @", "\n@", 1),
+        _ => whole,
+    };
     let rest: Vec<&str> = text.split('\n').filter(|line| file(folder, line).map(|file| files.push(file)).is_none()).collect();
-    if files.is_empty() { (text.into(), files) } else { (rest.join("\n").trim().into(), files) }
+    if files.is_empty() { (whole.into(), files) } else { (rest.join("\n").trim().into(), files) }
 }
 
 /// The file that `line` mentions, if it is one of ours. It may be deleted by now.
@@ -78,9 +84,12 @@ mod tests {
         let typed = with_files([&*pdf, &*none].into_iter(), "Compare\n\nthese @two");
         assert_eq!(read_in(&folder, &format!("[Image #1]\n{typed}")), ("[Image #1]\nCompare\n\nthese @two".into(), vec![is("Plan Q3.pdf", Some(5)), is("contract.docx", None)]));
         assert_eq!(read_in(&folder, &with_files([&*pdf].into_iter(), "")), (String::new(), vec![is("Plan Q3.pdf", Some(5))]));
+        let command = with_files([&*pdf, &*none].into_iter(), "");
+        assert_eq!(read_in(&folder, &format!("/fix {}", command.trim())), ("/fix".into(), vec![is("Plan Q3.pdf", Some(5)), is("contract.docx", None)]));
+        assert_eq!(read_in(&folder, &format!("/fix it\n{command}")).0, "/fix it");
         // What a person wrote stays: another folder, a way out of it, another file.
         let at = |rest: &str| format!("@{}/{rest}\nx ", folder.display());
-        for other in [at("notes/Plan_Q3.pdf"), at("0123456789abcdef0123456789abcdef/../../Plan_Q3.pdf"), at("0123456789abcdef0123456789abcdef/a b.pdf"), at("0123456789abcdef0123456789abcdef/.zshrc"), "@/etc/Plan_Q3.pdf\nx".into(), format!("see {}", pdf.display())] {
+        for other in [at("notes/Plan_Q3.pdf"), at("0123456789abcdef0123456789abcdef/../../Plan_Q3.pdf"), at("0123456789abcdef0123456789abcdef/a b.pdf"), at("0123456789abcdef0123456789abcdef/.zshrc"), "@/etc/Plan_Q3.pdf\nx".into(), "/fix @src/a.rs".into(), format!("see {}", pdf.display())] {
             assert_eq!(read_in(&folder, &other), (other.clone(), vec![]));
         }
         fs::remove_dir_all(&folder).unwrap();

@@ -20,7 +20,7 @@ fn every_command_that_is_built_in_can_be_typed_and_is_there_once() {
 #[test]
 fn a_command_is_told_from_a_path_and_from_a_text() {
     assert_eq!(called("/compact"), Some(("compact", "")));
-    assert_eq!(called("  /team:hello  one\ntwo "), Some(("team:hello", "one\ntwo")));
+    assert_eq!(called("  /team:hello  one\ntwo "), Some(("team:hello", "one\ntwo ")));
     assert_eq!(called("/đọc x"), Some(("đọc", "x")));
     for text in ["", "/", "/ x", "/tmp/a.txt is broken", "compact", "a /compact", "//", "/-rf", "/a\u{202e}b", "/a\u{1b}[A", "/a;b"] {
         assert_eq!(called(text), None, "{text:?}");
@@ -31,7 +31,7 @@ fn a_command_is_told_from_a_path_and_from_a_text() {
 /// Tried with Claude Code 2.1.358: Return on `/hel` opens the help.
 #[test]
 fn a_part_of_a_name_is_known_for_the_command_that_it_would_run() {
-    let known = ["code-review", "clear", "reset", "compact", "add-dir", "he", "help", "team:hello"];
+    let known = ["code-review", "claude-api", "clear", "reset", "compact", "add-dir", "he", "help", "team:hello"];
     let is = |name: &str| mistaken(name, known.iter().copied());
     assert_eq!((is("cl"), is("comp"), is("CLEA"), is("adddir")), (Some("clear"), Some("compact"), Some("clear"), Some("add-dir")));
     assert_eq!((is("dir"), is("rev")), (Some("add-dir"), Some("code-review")), "a word within");

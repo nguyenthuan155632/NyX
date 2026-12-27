@@ -10,8 +10,9 @@ use nyx_remote::{AgentAnswer, AgentChange, Server};
 
 use super::*;
 use crate::agents::talks::Viewers;
-use crate::agents::{How, told};
-use crate::pilot::destination::{AgentKind, recheck};
+use crate::agents::commands::At;
+use crate::agents::{How, KEPT, told};
+use crate::pilot::destination::{AgentKind, Held, recheck};
 use crate::remote::host::{Reply, TYPING, too_late};
 
 /// How long after Escape a text can go into the prompt of Codex.
@@ -97,6 +98,21 @@ impl App {
             Ok(How::Typed(typed, at)) => self.remote.keys.push(Keys { pane: id, what: What::Answer { ask, typed }, at, asked, reply }),
             Err(why) => drop(reply.try_send(Err(why))),
         }
+    }
+
+    /// The agent in pane `id`, for what can be typed to it.
+    pub(super) fn agent_at(&self, id: u64) -> Result<At, String> {
+        if self.agents.is_kept(id) {
+            return Err(KEPT.into());
+        }
+        let pane = self.pane_that_reads(id)?;
+        let known = self.agents.of(id);
+        Ok(At {
+            held: Held::of(&pane.pty).ok_or(NO_AGENT)?,
+            cwd: pane.cwd.clone(),
+            transcript: known.and_then(|known| Some((known.state.agent, known.transcript()?))),
+            asks: known.is_some_and(|known| known.state.ask.is_some()),
+        })
     }
 
     /// Something the person says to the agent in pane `id`: the answer to what

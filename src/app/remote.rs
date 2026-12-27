@@ -328,6 +328,7 @@ impl App {
             }
             Event::Answer { pane, text, asked, reply } => self.answer_from_phone(pane, &text, asked, reply),
             Event::AgentAnswer { pane, ask, answer, asked, reply } => self.agent_answer_from_phone(pane, ask, answer, asked, reply),
+            Event::AgentAt { pane, reply } => drop(reply.try_send(self.agent_at(pane))),
             Event::AgentReply { pane, text, asked, reply } => self.agent_reply_from_phone(pane, &text, asked, reply),
             Event::Pictures(reply) => drop(reply.try_send(self.config.remote.take_pictures)),
             Event::AgentPictures { pane, pictures, text, asked, reply } => self.pictures_from_phone(pane, pictures, &text, asked, reply),

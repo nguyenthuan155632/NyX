@@ -4,6 +4,7 @@
 //! server, so it can be tested: `app::agents` gives it what is heard and seen,
 //! and `docs/agents.md` has the whole of it.
 
+pub mod commands;
 pub mod convo;
 pub mod sight;
 pub mod subs;
@@ -37,7 +38,7 @@ const FETCHES: Duration = Duration::from_millis(2500);
 const SHOWS: Duration = Duration::from_millis(700);
 
 const GONE: &str = "this is not asked any more";
-const NOBODY: &str = "there is no agent in this pane";
+pub const NOBODY: &str = "there is no agent in this pane";
 pub const KEPT: &str = "this pane is kept on the Mac: a phone neither sees nor uses it";
 /// Return would pick one of the answers in the terminal, and most often a yes.
 const WAITS: &str = "the agent waits for something that can only be answered in the terminal";

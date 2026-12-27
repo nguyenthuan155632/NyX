@@ -7,6 +7,7 @@ use super::*;
 use crate::app::pilot::delivery::deliver;
 use crate::pilot::destination::{Agent, Held, Refused, recheck};
 use crate::pilot::payload::Payload;
+use crate::agents::commands::in_parts;
 use crate::pilot::Way;
 use crate::remote::host::{Reply, TYPING, too_late};
 
@@ -18,6 +19,8 @@ pub(super) const THEN: Duration = Duration::from_millis(150);
 pub(super) struct Typing {
     to: Agent,
     way: Way,
+    /// What goes after it, once that was read.
+    rest: Option<Payload>,
     /// When Return is pressed, once the text was read.
     press: Option<Instant>,
     asked: Instant,
@@ -54,6 +57,7 @@ impl App {
         if let Err(why) = self.agents.takes(id).and_then(|ask| ask.map_or(Ok(()), |_| Err(ASKS))) {
             return drop(reply.try_send(Err(why.into())));
         }
+        let said = text;
         let text = Payload::plain(text);
         let agent = match self.agent_to_answer(id) {
             Ok(agent) => agent,
@@ -67,11 +71,11 @@ impl App {
         if text.is_empty() {
             return drop(reply.try_send(self.press_return(to)));
         }
-        let proxy = self.proxy.clone();
-        let told = move || drop(proxy.send_event(UserEvent::Remote(Event::Went)));
-        match deliver(self.panes.get(&id), to, &text, told) {
+        let (first, rest) = in_parts(said);
+        match deliver(self.panes.get(&id), to, &Payload::plain(&first), self.went()) {
             Ok(way) => {
-                self.remote.typing.push(Typing { to, way, press: None, asked, reply });
+                let rest = rest.map(|rest| Payload::plain(&rest));
+                self.remote.typing.push(Typing { to, way, rest, press: None, asked, reply });
                 self.typed();
                 if let Some(pane) = self.panes.get(&id) {
                     self.redraw(pane.window);
@@ -79,6 +83,12 @@ impl App {
             }
             Err(why) => drop(reply.try_send(Err(refused(to, why)))),
         }
+    }
+
+    /// What says that it is known what became of a text.
+    pub(super) fn went(&self) -> impl FnOnce() + Send + 'static {
+        let proxy = self.proxy.clone();
+        move || drop(proxy.send_event(UserEvent::Remote(Event::Went)))
     }
 
     /// Whether a text or pictures are on their way to the agent in pane `id`:
@@ -136,17 +146,29 @@ impl App {
     /// It is known of an answer whether the agent read it.
     pub(super) fn typed(&mut self) {
         let now = Instant::now();
-        self.remote.typing.retain_mut(|typing| match typing.way.came() {
-            Some(Ok(())) => {
-                typing.press.get_or_insert(now + THEN);
-                true
+        for mut typing in std::mem::take(&mut self.remote.typing) {
+            match self.types_on(&mut typing, now) {
+                Ok(()) => self.remote.typing.push(typing),
+                Err(why) => drop(typing.reply.try_send(Err(why))),
             }
-            Some(Err(why)) => {
-                let _ = typing.reply.try_send(Err(refused(typing.to, why)));
-                false
+        }
+    }
+
+    /// The next step of `typing`, or why there is none.
+    fn types_on(&self, typing: &mut Typing, now: Instant) -> Result<(), String> {
+        let to = typing.to;
+        while typing.press.is_none() {
+            match typing.way.came() {
+                None => break,
+                Some(Err(why)) => return Err(refused(to, why)),
+                Some(Ok(())) => match typing.rest.take() {
+                    None => typing.press = Some(now + THEN),
+                    Some(_) if !matches!(self.agents.takes(to.pane), Ok(None)) => return Err(ASKED.into()),
+                    Some(rest) => typing.way = deliver(self.panes.get(&to.pane), to, &rest, self.went()).map_err(|why| refused(to, why))?,
+                },
             }
-            None => true,
-        });
+        }
+        Ok(())
     }
 
     /// Presses Return where it is time to. When it is next.

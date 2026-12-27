@@ -8,11 +8,13 @@
 
 use std::collections::VecDeque;
 
+use nyx_agents::commands::called;
 use nyx_remote::TermInput;
 
 use super::requests::{THEN, refused};
 use super::*;
 use crate::agents::KEPT;
+use crate::agents::commands::in_parts;
 use crate::app::pilot::delivery::deliver;
 use crate::pilot::Way;
 use crate::pilot::destination::Agent;
@@ -115,9 +117,7 @@ impl App {
             Part::Picture(path) => (path, pane.map(|pane| Labels::on(&pane.term.lock().term))),
             Part::Text(text) => (text, None),
         };
-        let proxy = self.proxy.clone();
-        let told = move || drop(proxy.send_event(UserEvent::Remote(Event::Went)));
-        deliver(pane, to, &text, told).map(|way| Step::Reads(way, labels)).map_err(|why| refused(to, why))
+        deliver(pane, to, &text, self.went()).map(|way| Step::Reads(way, labels)).map_err(|why| refused(to, why))
     }
 
     /// Goes on with the pictures that are on their way. When to look again.
@@ -212,8 +212,16 @@ impl App {
 /// what is said of all of them.
 fn parts(sent: &[Sent], text: &str) -> VecDeque<Part> {
     let (files, pictures): (Vec<&Sent>, Vec<&Sent>) = sent.iter().partition(|sent| sent.file);
+    let paths = files.iter().map(|sent| sent.path.as_path());
     let mut parts: VecDeque<Part> = pictures.iter().map(|sent| Part::Picture(Payload::plain(&shell_word(&sent.path)))).collect();
-    let mut text = prompt::with_files(files.iter().map(|sent| sent.path.as_path()), text.trim());
+    if called(text).is_some() {
+        // It is a command only when nothing is before it.
+        let end = if files.is_empty() { " " } else { "\n" };
+        let (first, rest) = in_parts(&format!("{}{end}{}", text.trim(), prompt::with_files(paths, "")));
+        let words = [Some(first), rest].into_iter().flatten().map(|words| Part::Text(Payload::plain(&words)));
+        return words.chain(parts).collect();
+    }
+    let mut text = prompt::with_files(paths, text.trim());
     // A mention begins a line, not right after the label of a picture.
     if !files.is_empty() && !pictures.is_empty() {
         text.insert(0, '\n');
@@ -268,6 +276,11 @@ mod tests {
         assert_eq!(pasted(std::slice::from_ref(&one), ""), ["picture /a.png"]);
         assert_eq!(pasted(&[one, pdf.clone(), two], "Compare\nthem"), ["picture /a.png", "picture '/b c.png'", "text \n@/c.pdf\nCompare\nthem"]);
         assert_eq!(pasted(&[pdf.clone(), doc], "Sum up"), ["text @/c.pdf\n@/d.docx\nSum up"]);
-        assert_eq!(pasted(&[pdf], ""), ["text @/c.pdf\n"], "the line ends, so that Return sends it");
+        assert_eq!(pasted(std::slice::from_ref(&pdf), ""), ["text @/c.pdf\n"], "the line ends, so that Return sends it");
+        // A command is one only when it comes first.
+        let one = sent("/a.png", false);
+        assert_eq!(pasted(&[one.clone(), pdf.clone()], " /fix it"), ["text /fix ", "text it\n@/c.pdf\n", "picture /a.png"]);
+        assert_eq!(pasted(&[one], "/fix it"), ["text /fix it ", "picture /a.png"]);
+        assert_eq!(pasted(&[pdf], "/tmp/x is it"), ["text @/c.pdf\n/tmp/x is it"]);
     }
 }
