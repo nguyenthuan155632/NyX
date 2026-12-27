@@ -16,6 +16,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::info::Info;
+
 mod base64;
 mod claude;
 mod codex;
@@ -130,6 +132,8 @@ pub fn claude_transcript(config: &Path, cwd: &Path, session_id: &str) -> Option<
 /// of its pictures count from the start of the line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Row {
+    /// What it runs with from here on.
+    Runs(Info),
     Prompt { id: String, text: String, pictures: Vec<Picture> },
     Message { id: String, markdown: String },
     /// A tool is called: a step that is pending. `file` is what it reads.

@@ -341,3 +341,33 @@ fn the_transcript_of_claude_is_found_by_its_folder_and_session() {
     assert_eq!(claude_transcript(config, Path::new("/Users/sam/work"), ""), None);
     assert_eq!(claude_transcript(config, Path::new(&format!("/{}", "long/".repeat(50))), "s"), None);
 }
+
+#[test]
+fn the_newest_lines_say_what_it_runs_with() {
+    let said = |model: &str, effort: &str| json!({ "type": "assistant", "uuid": "m", "effort": effort, "message": { "model": model, "content": [{ "type": "text", "text": "x" }] } }).to_string();
+    let line = |text: String| Line { offset: 0, text };
+    let mut all = Conversation::new(Agent::Claude);
+    all.feed(&line(said("claude-opus-5-6", "medium")));
+    all.feed(&line(json!({ "type": "permission-mode", "permissionMode": "acceptEdits" }).to_string()));
+    all.feed(&line(said("<synthetic>", "")));
+    let info = all.info().clone();
+    assert_eq!((info.model.as_deref(), info.effort.as_deref(), info.mode.as_deref()), (Some("Opus 5.6"), Some("medium"), Some("accept edits")));
+    // An older page says it only where nothing newer did.
+    let mut later = Conversation::new(Agent::Claude);
+    later.feed(&line(json!({ "type": "permission-mode", "permissionMode": "plan" }).to_string()));
+    later.prepend(&[line(said("claude-fable-5-2", "low")), line(json!({ "type": "permission-mode", "permissionMode": "default" }).to_string())]);
+    let info = later.info();
+    assert_eq!((info.model.as_deref(), info.effort.as_deref(), info.mode.as_deref()), (Some("Fable 5.2"), Some("low"), Some("plan")));
+}
+
+#[test]
+fn codex_says_how_hard_it_thinks_and_how_full_its_context_is() {
+    let file = Temp::new("codex-info", CODEX);
+    let (all, _) = read(Agent::Codex, &file.0);
+    println!("{:?}", all.info());
+    assert_eq!(all.info().context_pct, Some(5));
+    let mut all = Conversation::new(Agent::Codex);
+    let turn = json!({ "type": "turn_context", "payload": { "model": "gpt-6.3-astra", "effort": "max", "approval_policy": "never" } });
+    all.feed(&Line { offset: 0, text: turn.to_string() });
+    assert_eq!((all.info().model.as_deref(), all.info().effort.as_deref()), (Some("gpt-6.3-astra"), Some("max")));
+}

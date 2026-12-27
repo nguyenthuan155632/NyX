@@ -240,6 +240,9 @@ impl App {
                     }
                 }
                 nyx_vt::Event::UserVar { name, value } => {
+                    if let Some(key) = name.strip_prefix(status::PREFIX) {
+                        self.agent_shows(id, key, &value);
+                    }
                     if let Some(pane) = self.panes.get_mut(&id) {
                         let running = pane.commands.running();
                         pane.segments.set_var(&name, &value, running);
@@ -314,6 +317,7 @@ impl App {
     /// user variable itself. Unknown panes (closed since) are ignored.
     pub(super) fn set_segment(&mut self, segment: instance::Segment) {
         let id = segment.pane;
+        self.agent_shows(id, &segment.key, &segment.text);
         let pane = match self.panes.get_mut(&id) {
             Some(pane) => pane,
             // The early shell, before it joins a window.

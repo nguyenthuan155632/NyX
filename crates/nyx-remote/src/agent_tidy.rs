@@ -2,7 +2,7 @@
 //!
 //! What has an id that is too long is left out, as an id cannot be cut.
 
-use crate::agent::{AgentAsk, AgentItem, AgentPage, AgentPicture, AgentStatus, EditKind, EditLine, StepDetail};
+use crate::agent::{AgentAsk, AgentInfo, AgentItem, AgentPage, AgentPicture, AgentStatus, EditKind, EditLine, StepDetail};
 use crate::clip;
 use crate::limits::{MAX_AGENT_BYTES, MAX_AGENT_ITEMS, MAX_DIFF_BYTES, MAX_DIFF_LINES, MAX_ID, MAX_ITEM_PICTURES, MAX_LINE, MAX_OPTIONS, MAX_OUTPUT, MAX_SAID};
 
@@ -11,6 +11,16 @@ impl AgentStatus {
         if let AgentStatus::Working { activity: words } | AgentStatus::Stopped { reason: words } = &mut self {
             clip::maybe(words, MAX_LINE);
         }
+        self
+    }
+}
+
+impl AgentInfo {
+    pub(crate) fn tidy(mut self) -> Self {
+        for words in [&mut self.model, &mut self.effort, &mut self.cost, &mut self.mode, &mut self.cwd, &mut self.branch] {
+            clip::maybe(words, MAX_LINE);
+        }
+        self.context_pct = self.context_pct.map(|used| used.min(100));
         self
     }
 }

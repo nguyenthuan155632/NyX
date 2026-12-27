@@ -12,6 +12,7 @@ use super::picture::{Picture, PictureBytes, PictureSource, read_picture};
 use super::tail::{Line, read_at};
 use super::{DetailRef, Item, Outcome, Row, Step, StepDetail, StepKind, claude, codex, limits, refusal};
 use crate::hook::Agent;
+use crate::info::Info;
 use crate::text::{capped, file_name, one_line};
 
 /// What a line did to the items.
@@ -48,15 +49,21 @@ pub struct Conversation {
     orphans: HashMap<String, (Outcome, DetailRef)>,
     /// The calls that give back a picture of a screen.
     screens: HashSet<String>,
+    info: Info,
 }
 
 impl Conversation {
     pub fn new(agent: Agent) -> Self {
-        Self { agent, items: Vec::new(), calls: HashMap::new(), places: HashMap::new(), reads: HashMap::new(), orphans: HashMap::new(), screens: HashSet::new() }
+        Self { agent, items: Vec::new(), calls: HashMap::new(), places: HashMap::new(), reads: HashMap::new(), orphans: HashMap::new(), screens: HashSet::new(), info: Info::default() }
     }
 
     pub fn items(&self) -> &[Item] {
         &self.items
+    }
+
+    /// What the agent runs with, as the newest lines say it.
+    pub fn info(&self) -> &Info {
+        &self.info
     }
 
     /// Takes in the next line of the transcript. Most lines are no part of the
@@ -69,6 +76,10 @@ impl Conversation {
         let mut updates = Vec::new();
         for row in rows {
             let update = match row {
+                Row::Runs(info) => {
+                    self.info = info.over(std::mem::take(&mut self.info));
+                    None
+                }
                 Row::Prompt { id, text, mut pictures } => {
                     pictures.iter_mut().for_each(|picture| picture.shift(line.offset));
                     Some(self.add(Item::Prompt { id, text: capped(&text, limits::TEXT), pictures }))
@@ -127,6 +138,7 @@ impl Conversation {
         before.reads.extend(self.reads.drain().map(|(at, members)| (moved(at), members)));
         before.places.extend(self.places.drain());
         before.screens.extend(self.screens.drain());
+        before.info = std::mem::take(&mut self.info).over(before.info);
         if let Some(last) = seam {
             before.read_again(last);
         }

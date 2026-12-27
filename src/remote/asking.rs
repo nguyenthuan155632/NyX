@@ -165,7 +165,7 @@ mod tests {
     }
 
     fn view(status: AgentStatus, items: &[AgentItem]) -> Result<AgentView, AgentGone> {
-        Ok(AgentView { status, items: items.to_vec(), ask: None })
+        Ok(AgentView { status, items: items.to_vec(), ask: None, info: None })
     }
 
     #[test]

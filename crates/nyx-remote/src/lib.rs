@@ -67,7 +67,7 @@ mod wire;
 mod tests;
 
 pub use agent::{
-    AgentAsk, AgentChange, AgentChoice, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, EditKind, EditLine,
+    AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, EditKind, EditLine,
     PictureSource, StepDetail, StepKind,
 };
 pub use client::{ConnectError, Credentials, Event, PairError, Paired, Pending, RequestError, Session, pair};

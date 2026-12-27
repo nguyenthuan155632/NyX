@@ -37,7 +37,7 @@ impl Desk {
     }
 
     fn posted(&self) -> Posted {
-        Posted { agent: Agent::Claude, transcript: Some(self.path.clone()), status: AgentStatus::Ready, ask: None, kept: false }
+        Posted { agent: Agent::Claude, transcript: Some(self.path.clone()), status: AgentStatus::Ready, ask: None, info: AgentInfo::default(), kept: false }
     }
 
     fn add(&self, text: &str) {
@@ -147,4 +147,29 @@ fn an_agent_whose_transcript_is_not_known_has_no_conversation() {
     desk.talks.post(7, Some(Posted { transcript: None, ask: Some(ask()), ..desk.posted() }));
     let view = desk.talks.view(7).unwrap();
     assert_eq!((view.status, view.ask), (AgentStatus::Unavailable, Some(ask())), "and what it asks can be answered");
+}
+
+#[test]
+fn what_an_agent_runs_with_is_told_once_a_second_at_most() {
+    let desk = Desk::new("info");
+    let used = |used| Posted { info: AgentInfo { context_pct: Some(used), ..AgentInfo::default() }, ..desk.posted() };
+    desk.add("{\"type\":\"assistant\",\"uuid\":\"x\",\"effort\":\"high\",\"message\":{\"model\":\"claude-opus-5-6\",\"content\":[]}}\n");
+    desk.talks.post(7, Some(used(10)));
+    // What only the transcript says goes with it.
+    let info = |used| AgentInfo { model: Some("Opus 5.6".into()), effort: Some("high".into()), context_pct: Some(used), ..AgentInfo::default() };
+    assert_eq!(desk.talks.view(7).unwrap().info, Some(info(10)));
+    desk.talks.post(7, Some(used(11)));
+    assert_eq!(desk.next(), AgentChange { info: Some(Some(info(11))), ..AgentChange::default() });
+    let told = Instant::now();
+    for now in 12..20 {
+        desk.talks.post(7, Some(used(now)));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The newest, once it may be told.
+    assert_eq!(desk.next(), AgentChange { info: Some(Some(info(19))), ..AgentChange::default() });
+    assert!(told.elapsed() >= INFO_EVERY - Duration::from_millis(50), "{:?}", told.elapsed());
+    // What is kept on the Mac goes at once.
+    desk.talks.post(7, Some(Posted { kept: true, ..used(19) }));
+    let change = desk.next();
+    assert_eq!((change.info, change.reset), (Some(None), true));
 }

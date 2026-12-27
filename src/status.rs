@@ -81,6 +81,10 @@ impl Segments {
         self.map.len() != before
     }
 
+    pub fn text(&self, key: &str) -> Option<&str> {
+        self.map.get(key).map(|segment| &*segment.text)
+    }
+
     /// Texts in key order.
     pub fn texts(&self) -> Vec<String> {
         self.map.values().map(|s| s.text.clone()).collect()

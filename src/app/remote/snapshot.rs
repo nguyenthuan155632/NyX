@@ -1,7 +1,7 @@
 //! What a phone is shown: the windows, their tabs and panes, from what the app
 //! knows already. It asks the system for nothing but who has each terminal.
 
-use nyx_remote::{Pane as Told, State, Tab as TabTold, Window as WindowTold, Workspace};
+use nyx_remote::{Kind, Pane as Told, State, Tab as TabTold, Window as WindowTold, Workspace};
 
 use super::*;
 use crate::pilot::destination::Held;
@@ -67,7 +67,8 @@ impl App {
         let now = told(self.facts(pane));
         let kept = self.agents.is_kept(pane.id);
         let ask = (now.state == State::Waiting && !kept).then(|| self.agent_posted(pane.id)?.ask).flatten();
-        Told { id: pane.id, name: now.name, kind: now.kind, state: now.state, detail: now.detail, since: now.since, question: now.question, ask }
+        let info = (now.kind == Kind::Agent && !kept).then(|| self.agent_info(pane.id)).flatten().and_then(crate::agents::told::info_short);
+        Told { id: pane.id, name: now.name, kind: now.kind, state: now.state, detail: now.detail, since: now.since, question: now.question, ask, info }
     }
 
     fn facts(&self, pane: &Pane) -> Facts {

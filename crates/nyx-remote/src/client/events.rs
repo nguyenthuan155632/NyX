@@ -29,6 +29,8 @@ use crate::topic::Topic;
 /// `{"t":"look_failed","target":{…},"error":"…"}`,
 /// `{"t":"note","note":{…}}` or
 /// `{"t":"closed","reason":"…"}`.
+// Each is made once and read once: none of them is kept in a list.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Event {

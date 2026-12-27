@@ -17,6 +17,7 @@ is under [In NyX](#in-nyx).
 - [The state](#the-state)
 - [What an agent asks](#what-an-agent-asks)
 - [Answering](#answering)
+- [What it runs with](#what-it-runs-with)
 - [The conversation](#the-conversation)
 - [Setting it up](#setting-it-up)
 - [The `nyx agent` command](#the-nyx-agent-command)
@@ -57,10 +58,11 @@ in a question, whose words are needed whole for the answer.
 | `ask` | The question it waits with, the first of those that wait (`asks()` has all) |
 | `session` | The session and its transcript |
 | `last_message` | What the agent said last, when a turn ended |
+| `info` | [What it runs with](#what-it-runs-with), as its hooks and its status line said it |
 | `waiting_for` | Why it waits, where no hook told the question: `permission prompt`, `permission` |
 
 `apply(event, now)` takes a hook event in, and says what changed (`Changed`: the
-status, the question, the session), so only that is sent on.
+status, the question, the session, what it runs with), so only that is sent on.
 
 | Event | Becomes |
 |---|---|
@@ -169,6 +171,31 @@ and the write happen in one step on the main thread, with nothing in between.
 
 After an answer was handed over, the app calls `withdraw(ask_id, now)`: a denial
 is followed by no event that would take the question away.
+
+## What it runs with
+
+`Info` has the model, how hard it thinks (`effort`), how full its context is, what it cost, what
+it may do unasked (`mode`) and its folder. Each part is there only when one of these said it:
+
+| | Claude Code | Codex |
+|---|---|---|
+| Model | Every hook but a few, the status line, and each answer in the transcript | Every hook, the status line, and `turn_context` in the rollout |
+| Effort | `effort.level` in the hooks around a tool and in `Stop`, and each answer in the transcript | `turn_context` |
+| Context | Only the status line | The status line, and `token_count` in the rollout |
+| Cost | Only the status line | Nothing |
+| Mode | `permission_mode` in the hooks, and `permission-mode` lines in the transcript | `permission_mode` in the hooks |
+| Folder | `cwd` in the hooks | The same |
+
+- **What was said last counts**, part by part, of the hooks and the status line. A new session forgets
+  what the one before ran with. What only the transcript says fills what is still missing.
+- **The status line** is the one that `nyx setup` installs. It hands its text to NyX with
+  [`nyx segment`](status-bar.md), under the key `claude` or `codex`, and `Info::of_status_line` reads
+  `Opus 5.6 · ctx 14% · $0.32`. With a status line of your own that does not do so, the context and the
+  cost of Claude Code are not known. The hooks do say how large its context is (`context_window_size`)
+  but not how much is used, and that is not counted here from the transcript: what Claude Code
+  shows is not the tokens of the last answer divided by that size.
+- A model is told by its name: `claude-opus-5-6` is "Opus 5.6". One of somebody else keeps its id.
+- What a subagent runs with is not what the pane does.
 
 ## The conversation
 
@@ -357,6 +384,8 @@ On the app's side, an answer from a phone for `<ask id>` is: `is_current`, then
   state and the question of the pane, the question of the conversation, its items and
   the numbers of the lines in a diff. A plan is put into the question, as it is what the
   person says yes to.
+- **What it runs with** goes to a phone with the conversation, at most once a second, and the
+  model and the context also with the pane. The branch is the one that the title of the tab has.
 - **The conversation** is read by one thread ([`src/agents/talks.rs`](../src/agents/talks.rs)),
   every 400 ms and after each hook, and only while a phone has it open. It begins with the
   end of the transcript; older pages, the detail of a step and pictures are read when they are
@@ -456,6 +485,7 @@ conversation with a diff and an output, and a pane that is kept.
 | What is typed for a phone, and when | [`src/app/remote/agents.rs`](../src/app/remote/agents.rs) | The check and the write are one step | `tests/remote_live/agents.rs` |
 | What `nyx agent` sends and prints | [`src/cli/agent.rs`](../src/cli/agent.rs) | It ends with 0, and prints nothing but a decision | `cargo test -p nyx --bin nyx agent` |
 | What a hook event means | `crates/nyx-agents/src/hook.rs` | Unknown input never fails: it is `Other`, or ignored | `cargo test -p nyx-agents hook::` |
+| What is known of the model, the context, the mode | `src/info.rs` in the crate, and `runs` in `src/transcript/claude.rs` and `src/transcript/codex.rs` | What nobody says is left out, never counted or guessed | `cargo test -p nyx-agents info`, `runs_with` |
 | How the status follows events | `src/state.rs` in the crate | A subagent changes nothing but questions. `since` changes with the kind of status only | `cargo test -p nyx-agents state::` |
 | What counts as risky | `src/state/risky.rs` | Explicit, and no when unsure | `cargo test -p nyx-agents risky` |
 | Who wins, a hook or what was seen | `src/state/fallback.rs` | A hook goes first, for `HOOK_LEAD` and within one kind of status | `cargo test -p nyx-agents state::` |

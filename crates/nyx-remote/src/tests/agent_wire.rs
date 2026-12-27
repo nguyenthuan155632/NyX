@@ -10,7 +10,7 @@ use super::talk::message;
 use crate::agent_news::AgentNews;
 use crate::wire::{self, Call, FromMac};
 use crate::{
-    AgentAsk, AgentChoice, AgentItem, AgentOption, AgentPage, AgentPermission, AgentStatus, AgentStep, AgentView, EditKind, EditLine, Event, Kind, Pane, Request,
+    AgentAsk, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentStatus, AgentStep, AgentView, EditKind, EditLine, Event, Kind, Pane, Request,
     State, StepDetail, StepKind,
 };
 
@@ -113,19 +113,32 @@ fn an_ask_is_written_as_the_phone_reads_it() {
 /// Beside the plain question, and only when there is one.
 #[test]
 fn a_pane_may_have_what_can_be_answered() {
-    let pane = Pane { id: 7, name: "claude".into(), kind: Kind::Agent, state: State::Waiting, detail: None, since: None, question: some("Deploy to staging?"), ask: Some(ask()) };
+    let pane = Pane { id: 7, name: "claude".into(), kind: Kind::Agent, state: State::Waiting, detail: None, since: None, question: some("Deploy to staging?"), ask: Some(ask()), info: None };
     let plain = r#"{"id":7,"name":"claude","kind":"Agent","state":"Waiting","detail":null,"since":null,"question":"Deploy to staging?""#;
     both(pane.clone(), &format!(r#"{plain},"ask":{ASK}}}"#));
-    both(Pane { ask: None, ..pane }, &format!("{plain}}}"));
+    both(Pane { ask: None, ..pane.clone() }, &format!("{plain}}}"));
+    let info = AgentInfo { model: some("Opus 5.6"), context_pct: Some(14), ..AgentInfo::default() };
+    both(Pane { ask: None, info: Some(info), ..pane }, &format!(r#"{plain},"info":{{"model":"Opus 5.6","context_pct":14}}}}"#));
 }
 
 #[test]
 fn a_conversation_is_written_as_the_document_says() {
-    let view = AgentView { status: AgentStatus::Waiting, items: vec![message(1, "Hi")], ask: Some(ask()) };
+    let view = AgentView { status: AgentStatus::Waiting, items: vec![message(1, "Hi")], ask: Some(ask()), info: None };
     let text = format!(r#"{{"status":{{"type":"waiting"}},"items":[{{"type":"message","id":"1","markdown":"Hi"}}],"ask":{ASK}}}"#);
     both(view.clone(), &text);
     both(Event::Agent { pane: 7, view: view.clone(), reset: true }, &format!(r#"{{"t":"agent","pane":7,"view":{text},"reset":true}}"#));
     both(Event::Agent { pane: 7, view, reset: false }, &format!(r#"{{"t":"agent","pane":7,"view":{text}}}"#));
+    let info = AgentInfo {
+        model: some("Opus 5.6"),
+        effort: some("high"),
+        context_pct: Some(14),
+        cost: some("$0.32"),
+        mode: some("bypass permissions"),
+        cwd: some("~/work/shop"),
+        branch: some("main"),
+    };
+    let all = r#"{"model":"Opus 5.6","effort":"high","context_pct":14,"cost":"$0.32","mode":"bypass permissions","cwd":"~/work/shop","branch":"main"}"#;
+    both(AgentView { info: Some(info), ..AgentView::default() }, &format!(r#"{{"status":{{"type":"loading"}},"items":[],"ask":null,"info":{all}}}"#));
     both(AgentView::default(), r#"{"status":{"type":"loading"},"items":[],"ask":null}"#);
     both(AgentPage { items: vec![message(1, "Hi")], more: true }, r#"{"items":[{"type":"message","id":"1","markdown":"Hi"}],"more":true}"#);
 }
@@ -137,6 +150,9 @@ fn what_changed_is_written_as_the_document_says() {
     both(push(AgentNews { drop: 2, items: vec![message(9, "Hi")], ..news() }), r#"{"t":"agent","pane":7,"drop":2,"items":[{"type":"message","id":"9","markdown":"Hi"}]}"#);
     both(push(AgentNews { status: Some(AgentStatus::Finished), ask: Some(None), ..news() }), r#"{"t":"agent","pane":7,"status":{"type":"finished"},"ask":null}"#);
     both(push(AgentNews { ask: Some(Some(ask())), ..news() }), &format!(r#"{{"t":"agent","pane":7,"ask":{ASK}}}"#));
+    let info = AgentInfo { model: some("Opus 5.6"), context_pct: Some(15), ..AgentInfo::default() };
+    both(push(AgentNews { info: Some(Some(info)), ..news() }), r#"{"t":"agent","pane":7,"info":{"model":"Opus 5.6","context_pct":15}}"#);
+    both(push(AgentNews { info: Some(None), ..news() }), r#"{"t":"agent","pane":7,"info":null}"#);
     both(push(AgentNews { reset: true, ..news() }), r#"{"t":"agent","pane":7,"reset":true}"#);
 }
 

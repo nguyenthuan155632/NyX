@@ -36,24 +36,24 @@ const BUSY: Status = Status::Working { activity: None };
 fn a_turn_of_claude_goes_through_its_statuses() {
     let mut state = claude();
     let changed = say(&mut state, hook!("claude", "session_start"), 10);
-    assert_eq!((changed, &state.status), (Changed { status: false, ask: false, session: true }, &Status::Idle));
+    assert_eq!((changed, &state.status), (Changed { status: false, ask: false, session: true, info: true }, &Status::Idle));
     let session = state.session.clone().expect("bound");
     assert_eq!(session.session_id, "85e208aa-1068-4fbc-8129-01d6d2d117d4");
     assert!(session.transcript_path.is_some());
 
-    assert_eq!(say(&mut state, hook!("claude", "user_prompt_submit"), 20), Changed { status: true, ..Changed::default() });
+    assert_eq!(say(&mut state, hook!("claude", "user_prompt_submit"), 20), Changed { status: true, info: true, ..Changed::default() });
     assert_eq!((&state.status, state.since), (&BUSY, 20));
     say(&mut state, hook!("claude", "pre_tool_use_bash"), 30);
     assert_eq!((&state.status, state.since), (&working("Running touch hello.txt"), 20), "since when it works, not since this tool");
 
-    assert_eq!(say(&mut state, hook!("claude", "permission_request_bash"), 40), Changed { status: true, ask: true, session: false });
+    assert_eq!(say(&mut state, hook!("claude", "permission_request_bash"), 40), Changed { status: true, ask: true, session: false, info: false });
     let ask = state.ask.clone().expect("asked");
     assert_eq!((state.status.clone(), state.since, ask.id.as_str(), ask.question.as_str(), ask.needs_terminal), (Status::Waiting, 40, "toolu_01ABC", "Run this command?", false));
     assert_eq!(ask.kind, AskKind::Permission { tool: "Bash".into(), command: Some("touch hello.txt".into()), folder: Some("/Users/sam/work/shop".into()), risky: false, note: Some("Create empty hello.txt in working directory".into()) });
     // After six seconds Claude Code also notifies: nothing new.
     assert!(!say(&mut state, hook!("claude", "notification_permission"), 46).any());
 
-    assert_eq!(say(&mut state, hook!("claude", "post_tool_use_bash"), 50), Changed { status: true, ask: true, session: false });
+    assert_eq!(say(&mut state, hook!("claude", "post_tool_use_bash"), 50), Changed { status: true, ask: true, session: false, info: false });
     assert_eq!((&state.status, &state.ask), (&BUSY, &None));
     say(&mut state, hook!("claude", "stop"), 60);
     assert_eq!((&state.status, state.last_message.as_deref(), state.since), (&Status::Finished, Some("done"), 60));
@@ -68,7 +68,7 @@ fn a_no_at_the_mac_ends_the_wait() {
     let mut state = claude();
     say(&mut state, hook!("claude", "pre_tool_use_bash"), 1);
     say(&mut state, hook!("claude", "permission_request_bash"), 2);
-    assert_eq!(say(&mut state, hook!("claude", "interrupt"), 3), Changed { status: true, ask: true, session: false });
+    assert_eq!(say(&mut state, hook!("claude", "interrupt"), 3), Changed { status: true, ask: true, session: false, info: false });
     assert_eq!((&state.status, &state.ask), (&Status::Idle, &None));
     say(&mut state, &event("StopFailure", json!({})), 4);
     assert_eq!(state.status, Status::Idle);
@@ -138,7 +138,7 @@ fn asks_wait_in_line_and_each_is_cleared_by_its_own_call() {
     assert_eq!(say(&mut state, &call("PostToolUse", "a", "Bash", "ls"), 4), Changed::default(), "the first ask is the same");
     assert_eq!((ids(&state), &state.status), (vec!["b".to_string(), "c".to_string()], &Status::Waiting));
     assert_eq!(say(&mut state, &call("PostToolUse", "b", "Bash", "ls"), 5), Changed { ask: true, ..Changed::default() });
-    assert_eq!(state.withdraw("c", 6), Changed { status: true, ask: true, session: false });
+    assert_eq!(state.withdraw("c", 6), Changed { status: true, ask: true, session: false, info: false });
     assert!(!state.withdraw("c", 7).any());
     assert_eq!(state.status, BUSY);
 }
@@ -160,7 +160,7 @@ fn a_subagent_changes_nothing_but_what_is_asked() {
     // It asks the person all the same.
     let bash = json!({ "tool_name": "Bash", "tool_use_id": "b", "tool_input": { "command": "make" } });
     say(&mut state, &of_subagent("PreToolUse", bash.clone()), 3);
-    assert_eq!(say(&mut state, &of_subagent("PermissionRequest", bash.clone()), 4), Changed { status: true, ask: true, session: false });
+    assert_eq!(say(&mut state, &of_subagent("PermissionRequest", bash.clone()), 4), Changed { status: true, ask: true, session: false, info: false });
     assert_eq!(state.ask.as_ref().map(|ask| ask.id.as_str()), Some("b"));
     say(&mut state, &of_subagent("PostToolUse", bash), 5);
     assert_eq!((&state.status, &state.ask), (&BUSY, &None));
@@ -174,7 +174,7 @@ fn a_session_is_bound_anew_when_it_changes() {
     // Its context is made shorter in the middle of a turn: it works on.
     assert!(!say(&mut state, &event("SessionStart", json!({ "source": "compact" })), 3).any());
     let other = json!({ "hook_event_name": "SessionStart", "source": "clear", "session_id": "t", "transcript_path": "/t/t.jsonl" }).to_string();
-    assert_eq!(say(&mut state, &other, 4), Changed { status: true, ask: false, session: true });
+    assert_eq!(say(&mut state, &other, 4), Changed { status: true, ask: false, session: true, info: true });
     assert_eq!(state.session, Some(SessionRef { session_id: "t".into(), transcript_path: Some("/t/t.jsonl".into()) }));
     // Hooks that were set up while it ran: the first event binds.
     let mut late = claude();
@@ -259,6 +259,37 @@ fn what_is_done_with_a_file_is_put_in_words() {
 fn the_program_ending_stops_it() {
     let mut state = claude();
     say(&mut state, hook!("claude", "permission_request_bash"), 1);
-    assert_eq!(state.ended(2), Changed { status: true, ask: true, session: false });
+    assert_eq!(state.ended(2), Changed { status: true, ask: true, session: false, info: false });
     assert_eq!((&state.status, &state.ask, state.since), (&Status::Stopped, &None, 2));
+}
+
+#[test]
+fn what_it_runs_with_is_what_its_hooks_said_last() {
+    let mut state = claude();
+    let said = |state: &AgentState| (state.info.model.clone().unwrap_or_default(), state.info.effort.clone().unwrap_or_default(), state.info.mode.clone().unwrap_or_default());
+    let words = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+    assert!(say(&mut state, &event("SessionStart", json!({ "source": "startup", "model": "claude-opus-5-6" })), 1).info);
+    let tool = json!({ "tool_name": "Bash", "tool_input": {}, "tool_use_id": "a", "model": "claude-opus-5-6", "effort": { "level": "high" }, "permission_mode": "bypassPermissions" });
+    assert!(say(&mut state, &event("PreToolUse", tool.clone()), 2).info);
+    assert_eq!(said(&state), words("Opus 5.6", "high", "bypass permissions"));
+    // An event that says less takes nothing away.
+    assert!(!say(&mut state, &event("Notification", json!({})), 3).info);
+    assert!(say(&mut state, &event("UserPromptSubmit", json!({ "permission_mode": "plan" })), 4).info);
+    assert_eq!(said(&state), words("Opus 5.6", "high", "plan"));
+    // A subagent runs with a model of its own.
+    let mut of_another = tool;
+    of_another.as_object_mut().unwrap().extend(json!({ "agent_id": "x", "model": "claude-haiku-5-5" }).as_object().cloned().unwrap());
+    assert!(!say(&mut state, &event("PreToolUse", of_another), 5).info);
+    // Another session is another agent, and one that was made shorter is not.
+    say(&mut state, &event("SessionStart", json!({ "source": "compact" })), 6);
+    assert_eq!(said(&state), words("Opus 5.6", "high", "plan"));
+    say(&mut state, &event("SessionStart", json!({ "source": "clear", "model": "claude-sonnet-5-6" })), 7);
+    assert_eq!(said(&state), words("Sonnet 5.6", "", ""));
+}
+
+#[test]
+fn codex_says_its_model_and_its_mode() {
+    let mut state = AgentState::new(Agent::Codex, 0);
+    say(&mut state, hook!("codex", "session_start"), 1);
+    assert_eq!((state.info.model.as_deref(), state.info.mode.as_deref(), state.info.effort), (Some("gpt-6.2-sol"), Some("default"), None));
 }

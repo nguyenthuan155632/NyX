@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use crate::Millis;
 use crate::hook::{Agent, HookEvent, Kind};
+use crate::info::Info;
 
 pub(crate) mod ask;
 pub mod fallback;
@@ -49,11 +50,13 @@ pub struct Changed {
     pub ask: bool,
     /// The session, or its transcript: what is read of the old one is over.
     pub session: bool,
+    /// What it runs with.
+    pub info: bool,
 }
 
 impl Changed {
     pub fn any(self) -> bool {
-        self.status || self.ask || self.session
+        self.status || self.ask || self.session || self.info
     }
 }
 
@@ -76,6 +79,8 @@ pub struct AgentState {
     /// What it waits for, when nothing more is known of that than a word,
     /// as "permission prompt".
     pub waiting_for: Option<String>,
+    /// What it runs with, as its hooks said it last.
+    pub info: Info,
     /// What is asked after `ask`.
     queued: Vec<Ask>,
     started: Vec<Started>,
@@ -94,7 +99,7 @@ struct Started {
 impl AgentState {
     /// An agent that was just seen at `now`, of which nothing is known yet.
     pub fn new(agent: Agent, now: Millis) -> Self {
-        Self { agent, status: Status::Idle, ask: None, since: now, session: None, last_message: None, waiting_for: None, queued: Vec::new(), started: Vec::new(), asked: 0, hook_at: None }
+        Self { agent, status: Status::Idle, ask: None, since: now, session: None, last_message: None, waiting_for: None, info: Info::default(), queued: Vec::new(), started: Vec::new(), asked: 0, hook_at: None }
     }
 
     /// Everything that is asked and not answered, the first one first.
@@ -109,6 +114,7 @@ impl AgentState {
         if event.subagent {
             self.apply_of_subagent(event);
         } else {
+            self.runs_with(event);
             self.bind(event);
             self.apply_own(event);
         }
@@ -180,6 +186,22 @@ impl AgentState {
             }
             _ => {}
         }
+    }
+
+    /// What it runs with was said beside its hooks, as in its status line.
+    pub fn says(&mut self, info: Info) -> Changed {
+        let info = info.over(self.info.clone());
+        let changed = info != self.info;
+        self.info = info;
+        Changed { info: changed, ..Changed::default() }
+    }
+
+    /// A new session forgets what the one before ran with.
+    fn runs_with(&mut self, event: &HookEvent) {
+        let starts = matches!(&event.kind, Kind::SessionStart { source } if source != "compact");
+        let other = self.session.as_ref().is_some_and(|session| !event.session_id.is_empty() && session.session_id != event.session_id);
+        let old = std::mem::take(&mut self.info);
+        self.info = event.info.clone().over(if starts || other { Info::default() } else { old });
     }
 
     /// The session of `event` is the one it is in from now on.
@@ -260,7 +282,7 @@ impl AgentState {
             self.waiting_for = None;
         }
         let id = |state: &Self| state.ask.as_ref().map(|ask| ask.id.clone());
-        let changed = Changed { status: self.status != before.status, ask: id(self) != id(before), session: self.session != before.session };
+        let changed = Changed { status: self.status != before.status, ask: id(self) != id(before), session: self.session != before.session, info: self.info != before.info };
         if std::mem::discriminant(&self.status) != std::mem::discriminant(&before.status) {
             self.since = now;
         }

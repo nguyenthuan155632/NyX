@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use nyx_remote::{
-    AgentAnswer, AgentAsk, AgentChange, AgentChoice, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, EditKind,
+    AgentAnswer, AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, EditKind,
     EditLine, StepDetail, StepKind,
 };
 
@@ -37,7 +37,7 @@ impl Talk {
             let id = format!("i{n}");
             if n % 2 == 1 { AgentItem::Prompt { id, text: format!("Earlier request {n}"), pictures: Vec::new() } } else { message(id, &format!("Earlier answer **{n}**, long done.")) }
         });
-        Self { view: AgentView { status: AgentStatus::Ready, items: items.collect(), ask: None }, last: OLD }
+        Self { view: AgentView { status: AgentStatus::Ready, items: items.collect(), ask: None, info: Some(info(14)) }, last: OLD }
     }
 
     /// Only the newest: a phone asks for the rest.
@@ -76,6 +76,17 @@ impl Talk {
         self.view.ask.as_ref()
     }
 
+    /// What stands with the pane of what the agent runs with.
+    pub fn short_info(&self) -> Option<AgentInfo> {
+        let info = self.view.info.clone()?;
+        Some(AgentInfo { model: info.model, context_pct: info.context_pct, ..AgentInfo::default() })
+    }
+
+    /// What it runs with once it did one thing more.
+    fn fuller(&self) -> AgentInfo {
+        info(self.view.info.as_ref().and_then(|info| info.context_pct).filter(|used| *used < 96).map_or(9, |used| used + 1))
+    }
+
     pub fn status(&self) -> &AgentStatus {
         &self.view.status
     }
@@ -87,6 +98,9 @@ impl Talk {
         }
         if let Some(ask) = &change.ask {
             self.view.ask = ask.clone();
+        }
+        if let Some(info) = &change.info {
+            self.view.info = info.clone();
         }
         self.view.items.extend(change.upserts.iter().cloned());
     }
@@ -101,6 +115,20 @@ fn id(item: &AgentItem) -> &str {
     match item {
         AgentItem::Prompt { id, .. } | AgentItem::Message { id, .. } => id,
         AgentItem::Step(step) => &step.id,
+    }
+}
+
+/// What the agent runs with, when so much of its context is used.
+fn info(used: u8) -> AgentInfo {
+    let word = |word: &str| Some(word.to_owned());
+    AgentInfo {
+        model: word("Opus 5.6"),
+        effort: word("high"),
+        context_pct: Some(used),
+        cost: Some(format!("${}.{:02}", used / 40, used % 40 * 5 / 2)),
+        mode: word("accept edits"),
+        cwd: word("~/code/api-server"),
+        branch: word("fix/login-timeout"),
     }
 }
 
@@ -192,8 +220,11 @@ impl Player<'_> {
     }
 
     fn add(&self, item: impl FnOnce(String) -> AgentItem) {
-        let id = self.mac.talk.lock().unwrap().fresh();
-        self.mac.agent(AgentChange { upserts: vec![item(id)], ..AgentChange::default() });
+        let (id, info) = {
+            let mut talk = self.mac.talk.lock().unwrap();
+            (talk.fresh(), talk.fuller())
+        };
+        self.mac.agent(AgentChange { upserts: vec![item(id)], info: Some(Some(info)), ..AgentChange::default() });
     }
 
     fn tell(&self, status: AgentStatus, ask: Option<AgentAsk>) {

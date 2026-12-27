@@ -55,6 +55,8 @@ const SERVER: u64 = 12;
 const REPAIR: Duration = Duration::from_secs(4);
 
 /// What wakes the main thread.
+// There are only ever a few of them.
+#[allow(clippy::large_enum_variant)]
 enum Wake {
     Changed,
     Term(u64),
@@ -94,10 +96,10 @@ impl FakeMac {
 
     /// Change the agent, in its conversation and in the workspace.
     fn agent(&self, change: AgentChange) {
-        let (ask, status) = {
+        let (ask, status, info) = {
             let mut talk = self.talk.lock().unwrap();
             talk.apply(&change);
-            (talk.ask().cloned(), talk.status().clone())
+            (talk.ask().cloned(), talk.status().clone(), talk.short_info())
         };
         let state = match status {
             AgentStatus::Waiting => State::Waiting,
@@ -115,7 +117,7 @@ impl FakeMac {
             }
             // A Mac without the conversation knows a question by its words alone.
             let ask = ask.filter(|_| self.features.contains(&feature::AGENT));
-            (pane.state, pane.question, pane.ask) = (state, question, ask);
+            (pane.state, pane.question, pane.ask, pane.info) = (state, question, ask, info);
         });
         self.wake(Wake::Agent(change));
         self.wake(Wake::Changed);
@@ -649,7 +651,7 @@ fn tab(id: u64, title: &str, folder: &str, branch: Option<&str>, layout: Layout,
 }
 
 fn pane(id: u64, name: &str, kind: Kind, state: State, detail: Option<&str>) -> Pane {
-    Pane { id, name: name.into(), kind, state, detail: detail.map(Into::into), since: Some(now()), question: None, ask: None }
+    Pane { id, name: name.into(), kind, state, detail: detail.map(Into::into), since: Some(now()), question: None, ask: None, info: None }
 }
 
 /// In seconds since 1970.

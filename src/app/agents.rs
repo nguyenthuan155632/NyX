@@ -5,6 +5,8 @@
 use super::*;
 use crate::agents::{millis, talks::Posted, told};
 use crate::instance::agent::{Ask, Body, Runs, Told};
+use nyx_agents::Info;
+use nyx_remote::AgentInfo;
 
 impl App {
     /// What a hook said, or asked. The answer is what `nyx agent` reads.
@@ -49,8 +51,31 @@ impl App {
             transcript: known.transcript(),
             status: told::status(&known.state),
             ask: told::ask(&known.state, branch, palettes::tilde),
+            info: self.agent_info(id)?,
             kept: self.agents.is_kept(id),
         })
+    }
+
+    /// What the agent in pane `id` runs with.
+    pub(super) fn agent_info(&self, id: u64) -> Option<AgentInfo> {
+        let state = &self.agents.of(id)?.state;
+        let pane = self.panes.get(&id);
+        // It may have shown its status line before anything was known of it.
+        let line = pane.and_then(|pane| pane.segments.text(state.agent.program())).map(Info::of_status_line).unwrap_or_default();
+        Some(told::info(state.info.clone().over(line), pane.and_then(|pane| pane.git.branch.as_deref()), palettes::tilde))
+    }
+
+    /// Segment `key` of the status bar is set in pane `id`, which does not have it
+    /// yet: an agent tells its status line so.
+    pub(super) fn agent_shows(&mut self, id: u64, key: &str, text: &str) {
+        let short = |app: &Self| app.agent_info(id).and_then(told::info_short);
+        let had = short(self);
+        if self.agents.shows(id, key, text) {
+            self.post_agent(id);
+            if short(self) != had {
+                self.remote_changed();
+            }
+        }
     }
 
     /// The program in pane `id` wrote what it does (OSC 7501).

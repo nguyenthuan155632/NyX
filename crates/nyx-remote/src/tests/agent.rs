@@ -5,7 +5,7 @@ use super::shell::MOMENT;
 use super::talk::{Office, message, permission};
 use crate::limits::{MAX_AGENT_ITEMS, MAX_AGENTS, MAX_DIFF_LINES, MAX_ID, MAX_LINE, MAX_OPTIONS, MAX_OUTPUT, MAX_REPLY, MAX_SAID};
 use crate::{
-    AgentAsk, AgentChange, AgentChoice, AgentItem, AgentOption, AgentPermission, AgentStatus, AgentStep, EditKind, EditLine, Event, Request, StepDetail,
+    AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPermission, AgentStatus, AgentStep, EditKind, EditLine, Event, Request, StepDetail,
     feature,
 };
 
@@ -163,11 +163,14 @@ fn what_is_too_much_for_a_phone_is_cut() {
     mac.say(7, message("x".repeat(MAX_ID + 1), "nobody could ask for this one"));
     let options = vec![AgentOption { label: long.clone(), note: Some(long.clone()) }; MAX_OPTIONS + 1];
     let choice = AgentAsk::Choice(AgentChoice { id: "a".into(), question: long.clone(), options, since: None });
-    mac.happen(7, AgentChange { ask: Some(Some(choice)), ..change() });
+    let info = AgentInfo { model: Some(long.clone()), branch: Some(long.clone()), context_pct: Some(255), ..AgentInfo::default() };
+    mac.happen(7, AgentChange { ask: Some(Some(choice)), info: Some(Some(info)), ..change() });
     let view = session.agent_open(7, LONG).unwrap();
     let cut = |text: &str, most: usize| text.ends_with("é…") && (most - 4..=most).contains(&text.len());
     let [AgentItem::Step(step)] = &view.items[..] else { panic!("{} items", view.items.len()) };
     assert!(cut(&step.title, MAX_LINE) && cut(step.excerpt.as_deref().unwrap(), MAX_SAID) && step.detail.is_none());
+    let info = view.info.unwrap();
+    assert!(cut(&info.model.unwrap(), MAX_LINE) && cut(&info.branch.unwrap(), MAX_LINE) && info.context_pct == Some(100));
     let Some(AgentAsk::Choice(ask)) = view.ask else { panic!("no choice") };
     assert!(cut(&ask.question, MAX_SAID) && ask.options.len() == MAX_OPTIONS && cut(&ask.options[0].label, MAX_LINE));
     let command = AgentAsk::Permission(AgentPermission { id: "b".into(), command: Some(long), ..AgentPermission::default() });

@@ -9,7 +9,7 @@ use std::time::Instant;
 use super::mac::{Fake, Folder, Hand, LONG, Mac, times};
 use crate::limits::MAX_AGENT_ITEMS;
 use crate::{
-    AgentAnswer, AgentAsk, AgentChange, AgentGone, AgentItem, AgentPage, AgentPermission, AgentStatus, AgentView, EditKind, EditLine, Event, Host, Mime, Notice, Picture, Session,
+    AgentAnswer, AgentAsk, AgentChange, AgentGone, AgentInfo, AgentItem, AgentPage, AgentPermission, AgentStatus, AgentView, EditKind, EditLine, Event, Host, Mime, Notice, Picture, Session,
     StepDetail, Workspace, feature,
 };
 
@@ -19,13 +19,14 @@ pub(super) struct Said {
     pub status: AgentStatus,
     pub items: Vec<AgentItem>,
     pub ask: Option<AgentAsk>,
+    pub info: Option<AgentInfo>,
 }
 
 impl Said {
     /// What a phone that has it open has of it.
     pub(super) fn view(&self) -> AgentView {
         let first = self.items.len().saturating_sub(MAX_AGENT_ITEMS);
-        AgentView { status: self.status.clone(), items: self.items[first..].to_vec(), ask: self.ask.clone() }
+        AgentView { status: self.status.clone(), items: self.items[first..].to_vec(), ask: self.ask.clone(), info: self.info.clone() }
     }
 
     /// Do to this what `change` says.
@@ -35,6 +36,7 @@ impl Said {
         }
         self.status = change.status.unwrap_or(std::mem::take(&mut self.status));
         self.ask = change.ask.unwrap_or(self.ask.take());
+        self.info = change.info.unwrap_or(self.info.take());
         for item in change.upserts {
             match self.items.iter_mut().find(|old| old.id() == item.id()) {
                 Some(old) => *old = item,
@@ -87,7 +89,7 @@ impl Host for Talk {
         if let Some(meanwhile) = &mut *self.meanwhile.lock().unwrap() {
             meanwhile();
         }
-        Ok(AgentView { status: said.status, items: said.items, ask: said.ask })
+        Ok(AgentView { status: said.status, items: said.items, ask: said.ask, info: said.info })
     }
 
     fn agent_older(&self, pane: u64, before: &str, count: u32) -> Result<AgentPage, String> {

@@ -4,8 +4,8 @@ use std::path::Path;
 
 use nyx_agents::state::{Ask, AskKind};
 use nyx_agents::transcript::{self, Item, Step};
-use nyx_agents::{AgentState, Decision, Status};
-use nyx_remote::{AgentAsk, AgentChoice, AgentItem, AgentOption, AgentPermission, AgentPicture, AgentStatus, AgentStep, EditKind, EditLine, PictureSource, State, StepDetail, StepKind};
+use nyx_agents::{AgentState, Decision, Info, Status};
+use nyx_remote::{AgentAsk, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPermission, AgentPicture, AgentStatus, AgentStep, EditKind, EditLine, PictureSource, State, StepDetail, StepKind};
 
 use super::Known;
 use crate::remote::AgentNote;
@@ -39,6 +39,38 @@ pub fn status(state: &AgentState) -> AgentStatus {
         Status::Finished => AgentStatus::Finished,
         Status::Stopped => AgentStatus::Stopped { reason: None },
     }
+}
+
+/// What it runs with. `tilde` writes a folder short.
+pub fn info(info: Info, branch: Option<&str>, tilde: impl Fn(&Path) -> String) -> AgentInfo {
+    AgentInfo {
+        model: info.model,
+        effort: info.effort,
+        context_pct: info.context_pct,
+        cost: info.cost,
+        mode: info.mode,
+        cwd: info.cwd.as_deref().map(tilde),
+        branch: branch.map(String::from),
+    }
+}
+
+/// The same, with what its transcript says where nothing else did. `None` when
+/// nothing is known.
+pub fn info_with(mut info: AgentInfo, read: Option<&Info>) -> Option<AgentInfo> {
+    if let Some(read) = read {
+        for (known, read) in [(&mut info.model, &read.model), (&mut info.effort, &read.effort), (&mut info.cost, &read.cost), (&mut info.mode, &read.mode)] {
+            if known.is_none() {
+                known.clone_from(read);
+            }
+        }
+        info.context_pct = info.context_pct.or(read.context_pct);
+    }
+    Some(info).filter(|info| *info != AgentInfo::default())
+}
+
+/// What of it stands with the pane, where every change is told to every phone.
+pub fn info_short(info: AgentInfo) -> Option<AgentInfo> {
+    info_with(AgentInfo { model: info.model, context_pct: info.context_pct, ..AgentInfo::default() }, None)
 }
 
 /// What it asks, where a phone can answer that. `tilde` writes a folder short.

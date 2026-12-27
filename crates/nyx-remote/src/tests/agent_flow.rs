@@ -11,7 +11,7 @@ use crate::agent_news::{Window, news};
 use crate::latest::{Latest, Snapshot};
 use crate::limits::MAX_AGENT_ITEMS;
 use crate::wire::FromMac;
-use crate::{AgentChange, AgentStatus, AgentView, Event};
+use crate::{AgentChange, AgentInfo, AgentStatus, AgentView, Event};
 
 /// Numbers that look random and are the same each time.
 struct Dice(u64);
@@ -33,6 +33,9 @@ impl Dice {
         if self.below(3) == 0 {
             let id = self.below(3).to_string();
             change.ask = Some((self.below(2) == 0).then(|| permission(&id)));
+        }
+        if self.below(3) == 0 {
+            change.info = Some((self.below(4) > 0).then(|| AgentInfo { context_pct: Some(self.below(100) as u8), ..AgentInfo::default() }));
         }
         for _ in 0..self.below(6) {
             // Also one from long ago, which has made room already.

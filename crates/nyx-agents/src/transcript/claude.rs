@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 use super::picture::{Picture, PictureSource, inline};
 use super::result::{counted, diff, excerpt, of_command, output};
 use super::{Outcome, Row, StepDetail, StepKind, limits, pasted, refusal, step};
+use crate::info::{self, Info};
 use crate::text::{capped, file_name, one_line};
 
 /// What a `user` line starts with when Claude Code wrote it, not the person.
@@ -19,7 +20,7 @@ const NOT_TYPED: [&str; 8] = ["<command-name>", "<command-message>", "<local-com
 /// What `line` adds to the conversation.
 pub(super) fn rows(line: &str) -> Vec<Row> {
     // Before it is parsed: most lines are neither, and some are long.
-    if !line.contains("\"user\"") && !line.contains("\"assistant\"") {
+    if !line.contains("\"user\"") && !line.contains("\"assistant\"") && !line.contains("\"permission-mode\"") {
         return Vec::new();
     }
     let Ok(Value::Object(top)) = serde_json::from_str::<Value>(line) else {
@@ -31,12 +32,21 @@ pub(super) fn rows(line: &str) -> Vec<Row> {
     }
     let id = top.get("uuid").and_then(Value::as_str).unwrap_or_default();
     let content = top.get("message").and_then(|message| message.get("content"));
-    match (top.get("type").and_then(Value::as_str), content) {
+    let mut rows: Vec<Row> = Some(runs(&top)).filter(|info| !info.is_empty()).map(Row::Runs).into_iter().collect();
+    rows.append(&mut match (top.get("type").and_then(Value::as_str), content) {
         (Some("user"), Some(Value::String(text))) => prompt(id, text, Vec::new()).into_iter().collect(),
         (Some("user"), Some(Value::Array(blocks))) => of_user(id, blocks, &top, line),
         (Some("assistant"), Some(Value::Array(blocks))) => of_assistant(id, blocks),
         _ => Vec::new(),
-    }
+    });
+    rows
+}
+
+/// What the agent runs with, as each of its answers and each prompt says it.
+fn runs(top: &Map<String, Value>) -> Info {
+    let text = |key: &str| top.get(key).and_then(Value::as_str);
+    let model = top.get("message").and_then(|message| text_of(message, "model"));
+    Info { model: model.and_then(info::model), effort: text("effort").and_then(info::word), mode: text("permissionMode").and_then(info::mode), ..Info::default() }
 }
 
 fn prompt(id: &str, text: &str, pictures: Vec<Picture>) -> Option<Row> {

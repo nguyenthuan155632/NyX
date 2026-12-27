@@ -86,7 +86,7 @@ fn only_private_addresses_are_let_in() {
 /// What the app on the phone reads, name by name.
 #[test]
 fn the_workspace_is_written_as_the_phone_reads_it() {
-    let pane = |id, name: &str, kind, state| Pane { id, name: name.into(), kind, state, detail: None, since: None, question: None, ask: None };
+    let pane = |id, name: &str, kind, state| Pane { id, name: name.into(), kind, state, detail: None, since: None, question: None, ask: None, info: None };
     let agent = Pane { detail: Some("Editing src/main.rs".into()), since: Some(1_790_000_000), question: Some("Run the tests?".into()), ..pane(11, "agent", Kind::Agent, State::Waiting) };
     let layout = Layout::Split {
         vertical: true,

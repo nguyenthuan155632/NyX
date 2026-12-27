@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use nyx_agents::Agent;
+use nyx_agents::{Agent, Info};
 use nyx_agents::transcript::{Backward, Conversation, StepDetail, Tail, Update, read_picture};
 use nyx_remote::AgentItem;
 use nyx_remote::limits::MAX_AGENT_ITEMS;
@@ -67,6 +67,11 @@ impl Convo {
     /// The newest items.
     pub fn view(&self) -> Vec<AgentItem> {
         self.items.items()[self.first..].iter().map(told::item).collect()
+    }
+
+    /// What the agent runs with, as far as its transcript says it.
+    pub fn info(&self) -> &Info {
+        self.items.info()
     }
 
     /// Reads on. An error is one of the file, which may not be there yet.

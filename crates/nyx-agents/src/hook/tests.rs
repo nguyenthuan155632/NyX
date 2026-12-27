@@ -93,7 +93,7 @@ fn odd_input_is_refused_or_read_as_far_as_it_goes() {
     }
     // Fields of another type than expected count as absent.
     let odd = claude(r#"{"hook_event_name":"PreToolUse","session_id":7,"cwd":[],"transcript_path":null,"tool_name":{},"tool_use_id":1,"agent_id":""}"#);
-    assert_eq!(odd, HookEvent { agent: Agent::Claude, session_id: String::new(), transcript_path: None, cwd: None, kind: Kind::ToolStarting { tool: String::new(), input: Value::Null, tool_use_id: None }, subagent: false });
+    assert_eq!(odd, HookEvent { agent: Agent::Claude, session_id: String::new(), transcript_path: None, cwd: None, kind: Kind::ToolStarting { tool: String::new(), input: Value::Null, tool_use_id: None }, subagent: false, info: Info::default() });
     assert_eq!(claude(r#"{"hook_event_name":"PermissionRequest","permission_suggestions":"x"}"#).kind, Kind::PermissionAsked { tool: String::new(), input: Value::Null, suggestions: vec![] });
     assert_eq!(claude(r#"{"hook_event_name":"PostToolUseFailure","tool_name":"Bash"}"#).kind, Kind::ToolDone { tool: "Bash".into(), failed: true, tool_use_id: None });
     assert_eq!(claude(r#"{"hook_event_name":"StopFailure"}"#).kind, Kind::TurnFailed);

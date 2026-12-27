@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::agent::{AgentAsk, AgentChange, AgentItem, AgentStatus, AgentView, is_false};
+use crate::agent::{AgentAsk, AgentChange, AgentInfo, AgentItem, AgentStatus, AgentView, is_false};
 use crate::clip;
 use crate::latest::Snapshot;
 use crate::limits::{MAX_AGENT_BYTES, MAX_AGENT_ITEMS};
@@ -21,6 +21,7 @@ use crate::limits::{MAX_AGENT_BYTES, MAX_AGENT_ITEMS};
 pub(crate) struct Window {
     status: AgentStatus,
     ask: Option<AgentAsk>,
+    info: Option<AgentInfo>,
     /// Each with how many bytes it is written as.
     items: VecDeque<(Arc<AgentItem>, usize)>,
     bytes: usize,
@@ -37,6 +38,7 @@ pub(crate) struct Moment {
     pub conversation: u64,
     status: AgentStatus,
     ask: Option<AgentAsk>,
+    info: Option<AgentInfo>,
     items: Vec<Arc<AgentItem>>,
 }
 
@@ -52,6 +54,9 @@ pub(crate) struct AgentNews {
     /// `null` when nothing is asked any more.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "given")]
     pub ask: Option<Option<AgentAsk>>,
+    /// All of it, or `null` when nothing is known any more.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub info: Option<Option<AgentInfo>>,
     /// How many of the oldest items are not in the window any more.
     #[serde(skip_serializing_if = "is_zero")]
     pub drop: usize,
@@ -73,7 +78,7 @@ fn is_zero(value: &usize) -> bool {
 impl Window {
     pub(crate) fn new(view: AgentView) -> Self {
         let mut window = Self::default();
-        window.apply(AgentChange { status: Some(view.status), ask: Some(view.ask), upserts: view.items, reset: true });
+        window.apply(AgentChange { status: Some(view.status), ask: Some(view.ask), info: Some(view.info), upserts: view.items, reset: true });
         window
     }
 
@@ -88,6 +93,9 @@ impl Window {
         }
         if let Some(ask) = change.ask {
             self.ask = ask.and_then(AgentAsk::tidy);
+        }
+        if let Some(info) = change.info {
+            self.info = info.map(AgentInfo::tidy);
         }
         change.upserts.into_iter().filter_map(AgentItem::tidy).for_each(|item| self.put(item));
     }
@@ -114,14 +122,14 @@ impl Window {
 
     pub(crate) fn moment(&self, revision: u64, conversation: u64) -> Moment {
         let items = self.items.iter().map(|(item, _)| item.clone()).collect();
-        Moment { revision, conversation, status: self.status.clone(), ask: self.ask.clone(), items }
+        Moment { revision, conversation, status: self.status.clone(), ask: self.ask.clone(), info: self.info.clone(), items }
     }
 }
 
 impl Moment {
     /// All of it, as the reply to a phone that opens the conversation.
     pub(crate) fn view(&self) -> AgentView {
-        AgentView { status: self.status.clone(), items: self.items.iter().map(|item| (**item).clone()).collect(), ask: self.ask.clone() }
+        AgentView { status: self.status.clone(), items: self.items.iter().map(|item| (**item).clone()).collect(), ask: self.ask.clone(), info: self.info.clone() }
     }
 }
 
@@ -131,7 +139,7 @@ impl Snapshot for Moment {
     }
 
     fn looks_like(&self, other: &Self) -> bool {
-        (self.conversation, &self.status, &self.ask) == (other.conversation, &other.status, &other.ask) && self.items == other.items
+        (self.conversation, &self.status, &self.ask, &self.info) == (other.conversation, &other.status, &other.ask, &other.info) && self.items == other.items
     }
 }
 
@@ -159,6 +167,7 @@ pub(crate) fn news(old: &Moment, new: &Moment) -> AgentNews {
         reset: drop.is_none(),
         status: (old.status != new.status).then(|| new.status.clone()),
         ask: (old.ask != new.ask).then(|| new.ask.clone()),
+        info: (old.info != new.info).then(|| new.info.clone()),
         drop: drop.unwrap_or_default(),
         items: new.items.iter().enumerate().filter(differs).map(|(_, item)| (**item).clone()).collect(),
     }
@@ -175,6 +184,9 @@ impl AgentNews {
         }
         if let Some(ask) = self.ask {
             view.ask = ask;
+        }
+        if let Some(info) = self.info {
+            view.info = info;
         }
         view.items.drain(..self.drop.min(view.items.len()));
         for item in self.items {

@@ -10,6 +10,7 @@ use serde_json::Value;
 use super::picture::{Picture, PictureSource};
 use super::result::{counted, diff, excerpt, of_command, output};
 use super::{Row, Step, StepDetail, StepKind, limits, refusal, step};
+use crate::info::{self, Info};
 use crate::text::{capped, file_name, one_line};
 
 /// The item in `line`, when it is one that was completed.
@@ -40,7 +41,7 @@ fn words(item: &Value) -> String {
 /// What `line` adds to the conversation.
 pub(super) fn rows(line: &str) -> Vec<Row> {
     let Some(item) = item(line) else {
-        return Vec::new();
+        return runs(line).map(Row::Runs).into_iter().collect();
     };
     let Some(id) = text_of(&item, "id") else {
         return Vec::new();
@@ -64,6 +65,23 @@ pub(super) fn rows(line: &str) -> Vec<Row> {
         _ => None,
     };
     row.into_iter().collect()
+}
+
+/// What it runs with: each turn says its model and how hard it thinks, and each
+/// answer how much of the context it took.
+fn runs(line: &str) -> Option<Info> {
+    if !line.contains("\"turn_context\"") && !line.contains("\"token_count\"") {
+        return None;
+    }
+    let top: Value = serde_json::from_str(line).ok()?;
+    let payload = top.get("payload")?;
+    if top_is(&top, "turn_context") {
+        return Some(Info { model: text_of(payload, "model").and_then(info::model), effort: text_of(payload, "effort").and_then(info::word), ..Info::default() });
+    }
+    let count = payload.get("info").filter(|_| top_is(payload, "token_count"))?;
+    let used = count.get("last_token_usage")?.get("total_tokens")?.as_u64()?;
+    let used = used.saturating_mul(100).checked_div(count.get("model_context_window")?.as_u64()?)?;
+    Some(Info { context_pct: Some(info::percent(used.min(100) as u32)), ..Info::default() })
 }
 
 fn done(mut step: Step) -> Step {

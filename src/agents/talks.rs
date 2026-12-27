@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use nyx_agents::Agent;
-use nyx_remote::{AgentAsk, AgentChange, AgentGone, AgentPage, AgentStatus, AgentView, Picture, StepDetail};
+use nyx_remote::{AgentAsk, AgentChange, AgentGone, AgentInfo, AgentPage, AgentStatus, AgentView, Picture, StepDetail};
 
 use super::convo::Convo;
 use super::told;
@@ -17,6 +17,9 @@ use crate::picture;
 
 /// How often the open transcripts are looked at. A hook has it done at once.
 const EVERY: Duration = Duration::from_millis(400);
+/// What an agent runs with is told at most this often: how full its context is
+/// changes with every answer.
+const INFO_EVERY: Duration = Duration::from_secs(1);
 /// A conversation is not closed this soon after it was asked for: the phone is
 /// only about to have it open.
 const OPENS: Duration = Duration::from_secs(10);
@@ -28,6 +31,8 @@ pub struct Posted {
     pub transcript: Option<PathBuf>,
     pub status: AgentStatus,
     pub ask: Option<AgentAsk>,
+    /// What it runs with, but for what only its transcript says.
+    pub info: AgentInfo,
     /// The pane is kept on the Mac.
     pub kept: bool,
 }
@@ -38,6 +43,10 @@ impl Posted {
             return (AgentStatus::Unavailable, self.ask.clone().filter(|_| !self.kept));
         }
         (self.status.clone(), self.ask.clone())
+    }
+
+    fn info(&self, convo: Option<&Convo>) -> Option<AgentInfo> {
+        if self.kept { None } else { told::info_with(self.info.clone(), convo.map(Convo::info)) }
     }
 
     fn open(&self) -> Option<Convo> {
@@ -64,6 +73,9 @@ struct Talk {
     read: bool,
     convo: Option<Convo>,
     told: (AgentStatus, Option<AgentAsk>),
+    info: Option<AgentInfo>,
+    /// When that was told last.
+    info_told: Option<Instant>,
     asked: Instant,
 }
 
@@ -117,7 +129,7 @@ impl Talks {
         let view = self.with_talk(pane, &posted, |talk| {
             let items = talk.convo.as_ref().map(Convo::view).unwrap_or_default();
             let (status, ask) = talk.told.clone();
-            AgentView { status, items, ask }
+            AgentView { status, items, ask, info: talk.info.clone() }
         });
         self.wake.notify_all();
         Ok(view)
@@ -127,7 +139,7 @@ impl Talks {
     /// not. That holds up only who wants the same one.
     fn with_talk<T>(&self, pane: u64, posted: &Posted, does: impl FnOnce(&mut Talk) -> T) -> T {
         loop {
-            let new = || Arc::new(Mutex::new(Talk { read: false, convo: None, told: posted.told(), asked: Instant::now() }));
+            let new = || Arc::new(Mutex::new(Talk { read: false, convo: None, told: posted.told(), info: None, info_told: None, asked: Instant::now() }));
             let talk = lock(&self.open).entry(pane).or_insert_with(new).clone();
             let mut held = lock(&talk);
             // The thread closed it while this waited.
@@ -137,6 +149,7 @@ impl Talks {
             held.asked = Instant::now();
             if !std::mem::replace(&mut held.read, true) {
                 held.convo = posted.open();
+                held.info = posted.info(held.convo.as_ref());
             }
             return does(&mut held);
         }
@@ -220,7 +233,8 @@ impl Talks {
 impl Talk {
     fn news(&mut self, posted: Option<Posted>) -> AgentChange {
         let mut change = AgentChange::default();
-        // An agent that is gone leaves what was said.
+        // An agent that is gone leaves what was said, and what it ran with.
+        let runs = posted.clone();
         let told = posted.as_ref().map_or((AgentStatus::Stopped { reason: None }, None), Posted::told);
         if let Some(posted) = posted.filter(|posted| !posted.is(self.convo.as_ref())) {
             self.convo = posted.open();
@@ -228,6 +242,13 @@ impl Talk {
             change.upserts = self.convo.as_ref().map(Convo::view).unwrap_or_default();
         } else if let Some(news) = self.convo.as_mut().and_then(|convo| convo.look().ok()) {
             (change.reset, change.upserts) = (news.reset, news.items);
+        }
+        if let Some(info) = runs.map(|posted| posted.info(self.convo.as_ref())).filter(|info| *info != self.info)
+            // What may not be seen any more is taken back at once.
+            && (info.is_none() || self.info_told.is_none_or(|told| told.elapsed() >= INFO_EVERY))
+        {
+            (self.info, self.info_told) = (info.clone(), Some(Instant::now()));
+            change.info = Some(info);
         }
         if told.0 != self.told.0 {
             change.status = Some(told.0.clone());

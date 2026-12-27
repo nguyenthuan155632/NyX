@@ -423,7 +423,7 @@ does not know.
 | Window | `id`, `number` (from 1, as you count them), `tabs` |
 | Tab | `id`, `title`, `folder` or null, `branch` or null, `layout`, `panes` |
 | Layout | `{"type":"pane","pane":<id>}`, or `{"type":"split","vertical":…,"ratio":…,"first":<layout>,"second":<layout>}`. `vertical` is true for left and right, false for above and below. `ratio` is the share of `first`, from 0 to 1 |
-| Pane | `id`, `name`, `kind`, `state`, `detail` or null, `since` (seconds since 1970) or null, `question` or null, and `ask` when what can be answered is known: an [ask](#the-conversation), as in the conversation |
+| Pane | `id`, `name`, `kind`, `state`, `detail` or null, `since` (seconds since 1970) or null, `question` or null, and `ask` when what can be answered is known: an [ask](#the-conversation), as in the conversation. Of an agent also `info` with its `model` and `context_pct`, when they are known: `{"model":"Opus 5.6","context_pct":14}` |
 
 `kind` is `Shell`, `Command`, `Agent`, `Web` or `Editor`. `state` is `Idle`,
 `Running`, `Working`, `Waiting`, `Finished` or `Failed`; an agent that is
@@ -523,7 +523,7 @@ has it but part by part, and takes answers for it. The names are those of
 
 | Request | What it does | `result` |
 | --- | --- | --- |
-| `{"t":"agent_open","id":2,"pane":7}` | Sends the conversation now and whenever it changes. Again, it sends all of it again. After an error it is not open | `{"status":…,"items":[…],"ask":…}`: see [below](#the-conversation) |
+| `{"t":"agent_open","id":2,"pane":7}` | Sends the conversation now and whenever it changes. Again, it sends all of it again. After an error it is not open | `{"status":…,"items":[…],"ask":…,"info":…}`: see [below](#the-conversation) |
 | `{"t":"agent_close","id":3,"pane":7}` | Sends it no more. The end of the connection does the same for all | |
 | `{"t":"agent_older","id":4,"pane":7,"before":"i9","count":50}` | Reads the up to `count` items just before the one with the id `before` | `{"items":[…],"more":true}`: the oldest first, and whether there are others before them |
 | `{"t":"agent_detail","id":5,"pane":7,"item":"i9"}` | Reads what a step did | `{"type":"diff","lines":[…]}` or `{"type":"output","text":"…"}` |
@@ -545,6 +545,7 @@ app on the Mac that knows and has to see to this; the crate only passes it on.
 | Status | `{"type":"loading"}`, `ready`, `waiting`, `finished`, `unavailable`, `working` with an `activity`, or `stopped` with a `reason`; both may be left out. `read-only` is what the app says to itself without a connection |
 | Item | `{"type":"prompt","id":…,"text":…}`, `{"type":"message","id":…,"markdown":…}` or a step |
 | Step | `{"type":"step","id":…,"kind":…,"title":…}`, where `kind` is `Read`, `Edit`, `Run`, `Search` or `Other`, and what there is of `note`, `added`, `removed`, `result`, `failed`, `excerpt` |
+| Info | What the agent runs with: what is known of `model`, `effort`, `context_pct`, `cost`, `mode`, `cwd`, `branch`. See [below](#what-it-runs-with) |
 | Line of a diff | `kind` (`Same`, `Added`, `Removed` or `Gap`), `text`, and `number` if it has one |
 | Ask | `{"type":"permission","id":…,"question":…,"tool":…}` and what there is of `command`, `folder`, `branch`, `risky`, `since`; or `{"type":"choice","id":…,"question":…,"options":[{"label":…,"note":…}],"since":…}` |
 
@@ -557,6 +558,25 @@ app on the Mac that knows and has to see to this; the crate only passes it on.
 - What is too long is cut and ends with `…`, also the command of an ask. Of an output the
   end is sent, after a line with `…`. A diff that is too long ends with a `Gap`. There is
   no other sign that something is missing, and no `truncated`, as the app has no place for it.
+
+### What it runs with
+
+`info` stands beside `ask` in the conversation, and is left out when nothing is known:
+
+```
+"info":{"model":"Opus 5.6","effort":"high","context_pct":14,"cost":"$0.32",
+  "mode":"bypass permissions","cwd":"~/work/shop","branch":"fix/login"}
+```
+
+- All of it is to be shown as it is. `effort` is the word of the agent (`low`, `medium`, `high`,
+  `xhigh`, `max`), `mode` is `default`, `plan`, `accept edits`, `bypass permissions`, `auto` or
+  `don't ask`, and either can be a word that is not among these.
+- `context_pct` is a number from 0 to 100. The rest are strings.
+- What is not known is left out, not guessed: Codex says no `cost`, and Claude Code says how
+  full its context is and what it cost only [in its status line](agents.md#what-it-runs-with).
+- When something in it changes, all of it is sent again, at most once a second. `null` means
+  that nothing of it is known any more, or may be seen: the pane is kept on the Mac.
+- The pane in the workspace has only `model` and `context_pct`.
 
 ### Pictures in it
 
@@ -587,7 +607,7 @@ While a conversation is open, the Mac sends what is different from what it sent 
 ```
 
 Each field is left out when there is nothing to say of it; `ask` is null when nothing is
-asked any more. These are the steps, in this order:
+asked any more, and [`info`](#what-it-runs-with) when nothing is known any more. These are the steps, in this order:
 
 1. With `"reset":true` none of the items from before are left. The pane has another
    conversation, or so much is new that nothing of what the phone has is among it.

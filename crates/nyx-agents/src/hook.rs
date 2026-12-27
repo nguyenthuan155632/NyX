@@ -10,6 +10,8 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 
+use crate::info::Info;
+
 /// The agents whose hooks are read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Agent {
@@ -42,6 +44,8 @@ pub struct HookEvent {
     pub kind: Kind,
     /// It is of a subagent, not of the conversation the person has.
     pub subagent: bool,
+    /// What it runs with, as far as this event says it. Of a subagent it is its own.
+    pub info: Info,
 }
 
 /// What happened.
@@ -109,6 +113,7 @@ pub fn of_value(agent: Agent, value: &Value) -> Result<HookEvent, ParseError> {
         cwd: path("cwd"),
         kind: kind(&name, input),
         subagent: text(input, "agent_id").is_some(),
+        info: Info::of_hook(input),
     })
 }
 

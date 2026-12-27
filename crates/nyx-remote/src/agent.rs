@@ -202,6 +202,32 @@ pub struct AgentOption {
     pub note: Option<String>,
 }
 
+/// What an agent runs with, as far as the Mac knows it. What is not known is not there.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentInfo {
+    /// As a person calls it: "Opus 5.6".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// How hard it thinks, as the agent calls it: "high".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// How full its context is, from 0 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_pct: Option<u8>,
+    /// What the session cost so far, as it is to be shown: "$0.32".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<String>,
+    /// What it may do unasked: "default", "plan", "accept edits", "bypass permissions".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// The folder it works in, with `~` for the home folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
 /// A conversation, at one moment: the newest of its items, the oldest of them
 /// first, and what the agent wants now.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -209,6 +235,8 @@ pub struct AgentView {
     pub status: AgentStatus,
     pub items: Vec<AgentItem>,
     pub ask: Option<AgentAsk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info: Option<AgentInfo>,
 }
 
 /// Items from before those of a view, the oldest first. `more` when there are
@@ -226,6 +254,8 @@ pub struct AgentChange {
     pub status: Option<AgentStatus>,
     /// `Some(None)` when the agent asks nothing any more.
     pub ask: Option<Option<AgentAsk>>,
+    /// All of what it runs with, or `Some(None)` when nothing is known any more.
+    pub info: Option<Option<AgentInfo>>,
     /// Items that are new, in their order after all there are, and items that
     /// are different now, all of each. One with an id that is there takes the
     /// place of that one.

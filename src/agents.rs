@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use nyx_agents::answer::{self, Typed, codex_keys, is_current, is_pending};
 use nyx_agents::state::Ask;
-use nyx_agents::{Agent, AgentState, Decision, HookEvent, Kind, Status};
+use nyx_agents::{Agent, AgentState, Decision, HookEvent, Info, Kind, Status};
 
 pub use sight::Sight;
 
@@ -281,6 +281,13 @@ impl Agents {
                 false
             }
         }
+    }
+
+    /// The status line of the agent in `pane` was told to NyX, for the segment
+    /// `key`. What is different now of what it runs with.
+    pub fn shows(&mut self, pane: u64, key: &str, text: &str) -> bool {
+        let known = self.panes.get_mut(&pane).filter(|known| !known.over && known.state.agent.program() == key);
+        known.is_some_and(|known| known.state.says(Info::of_status_line(text)).any())
     }
 
     /// An agent was seen in front in `pane`, at `now`. Whether anything is

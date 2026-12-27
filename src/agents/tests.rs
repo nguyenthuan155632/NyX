@@ -252,3 +252,21 @@ fn what_a_program_writes_counts_once_an_agent_is_seen() {
     assert_eq!(told::note(silent.agents.of(7).unwrap(), false), None);
     assert!(told::note(pane.agents.of(7).unwrap(), false).is_some());
 }
+
+#[test]
+fn a_status_line_says_what_the_hooks_do_not() {
+    let mut agents = Agents::default();
+    assert!(!agents.shows(1, "claude", "Opus 5.6 · ctx 14%"), "nobody is there");
+    let event = |json: &str| nyx_agents::hook::parse(Agent::Claude, json).unwrap();
+    let starts = r#"{"hook_event_name":"SessionStart","session_id":"s","source":"startup","model":"claude-opus-5-6","cwd":"/w"}"#;
+    agents.hear(1, &event(starts), None, false, 1, Instant::now());
+    assert!(agents.shows(1, "claude", "Opus 5.6 · ctx 14% · $0.32"));
+    assert!(!agents.shows(1, "claude", "Opus 5.6 · ctx 14% · $0.32 · 5h 3%"), "what is left of the week is not of the agent");
+    assert!(!agents.shows(1, "codex", "gpt-6-luna · ctx 90%") && !agents.shows(1, "branch", "main"));
+    let info = told::info(agents.of(1).unwrap().state.info.clone(), Some("main"), |folder| format!("~{}", folder.display()));
+    let word = |word: &str| Some(word.to_string());
+    let short = nyx_remote::AgentInfo { model: word("Opus 5.6"), context_pct: Some(14), ..Default::default() };
+    assert_eq!(told::info_short(info.clone()), Some(short.clone()));
+    assert_eq!(info, nyx_remote::AgentInfo { cost: word("$0.32"), cwd: word("~/w"), branch: word("main"), ..short });
+    assert_eq!(told::info_short(nyx_remote::AgentInfo { cost: word("$1"), ..Default::default() }), None);
+}

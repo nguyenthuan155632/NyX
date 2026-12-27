@@ -101,6 +101,8 @@ pub(crate) struct Call<'a> {
 }
 
 /// Everything the Mac sends in a session.
+// Each is made once and read once: none of them is kept in a list.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub(crate) enum FromMac {

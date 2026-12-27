@@ -17,6 +17,7 @@
 
 pub mod answer;
 pub mod hook;
+pub mod info;
 pub mod setup;
 pub mod state;
 mod text;
@@ -24,6 +25,7 @@ pub mod transcript;
 
 pub use answer::{Decision, Refused, is_current};
 pub use hook::{Agent, HookEvent, Kind};
+pub use info::Info;
 pub use state::{AgentState, Ask, AskKind, Changed, Choice, SessionRef, Status};
 
 /// A time, in milliseconds since 1970.
