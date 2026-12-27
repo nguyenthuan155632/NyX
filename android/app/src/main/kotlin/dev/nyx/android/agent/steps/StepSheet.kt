@@ -1,5 +1,6 @@
 package dev.nyx.android.agent.steps
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Text
@@ -26,7 +27,7 @@ import dev.nyx.android.link.StepDetail
 fun StepSheet(step: Step, online: Boolean, onDetail: () -> Unit, onDismiss: () -> Unit) {
     val colors = Nyx.colors
     val detail = step.detail
-    if (detail == null && online) LaunchedEffect(step.id) { onDetail() }
+    if (detail.isMissing && online) LaunchedEffect(step.id) { onDetail() }
     NyxSheet(onDismiss) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             GlyphIcon(step.kind.glyph(), 20.dp, if (step.failed) colors.bad else colors.muted)
@@ -42,11 +43,22 @@ fun StepSheet(step: Step, online: Boolean, onDetail: () -> Unit, onDismiss: () -
             else -> {
                 step.excerpt?.let { CodeBlock(it) }
                 Text(
-                    stringResource(if (online) R.string.agent_step_reading else R.string.agent_step_offline),
+                    detail.missing(online, R.string.agent_step_reading),
                     style = NyxType.small,
                     color = colors.muted,
                 )
             }
         }
     }
+}
+
+/** Whether it is still to be read. */
+internal val StepDetail?.isMissing: Boolean get() = this == null || this is StepDetail.Unread
+
+/** What stands in the place of a detail that is not there: that it is being [read], or why it is not. */
+@Composable
+internal fun StepDetail?.missing(online: Boolean, @StringRes read: Int): String = when {
+    !online -> stringResource(R.string.agent_step_offline)
+    this is StepDetail.Unread -> why
+    else -> stringResource(read)
 }

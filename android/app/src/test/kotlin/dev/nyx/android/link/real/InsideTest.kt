@@ -379,6 +379,21 @@ class InsideTest {
     }
 
     @Test
+    fun `a step that could not be read is not taken for what it printed, and is read when it is opened again`() = with { link ->
+        val opened = ok("""{"status":{"type":"finished"},"ask":null,"items":[{"type":"step","id":"s1","kind":"Run","title":"Ran it"}]}""")
+        mac.replies = { if (it is Request.AgentOpen) opened else Answer.Failed(CoreError(CoreError.CLOSED)) }
+        val session = conversation(link)
+        fun detail() = (session.items.value.single() as AgentItem.Step).detail
+        session.detail("s1")
+        pass()
+        assertEquals(StepDetail.Unread("Couldn’t read this step: the connection was lost."), detail())
+        mac.replies = { ok("""{"type":"output","text":"25 passed"}""") }
+        session.detail("s1")
+        pass()
+        assertEquals(StepDetail.Output("25 passed"), detail())
+    }
+
+    @Test
     fun `why a subagent cannot be read is in the words of the Mac`() = with { link ->
         mac.replies = { if (it is Request.AgentSub) no("only 8 subagents can be open at once") else ok("null") }
         val sub = RustAgentLink(link.wire).openSub(7, "t1")

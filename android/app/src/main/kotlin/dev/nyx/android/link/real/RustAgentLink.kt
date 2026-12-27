@@ -232,10 +232,14 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
 
         override fun detail(id: String) {
             wire.scope.launch {
+                if (details[id] is StepDetail.Unread) {
+                    details -= id
+                    draw()
+                }
                 wire.read<StepDetail>("read this step", Request.AgentDetail(pane, id, sub))
                     .onSuccess { details[id] = it }
                     // It is said where it would have been.
-                    .onFailure { if (id !in details) details[id] = StepDetail.Output(it.message.orEmpty()) }
+                    .onFailure { if (id !in details) details[id] = StepDetail.Unread(it.message.orEmpty()) }
                 draw()
             }
         }

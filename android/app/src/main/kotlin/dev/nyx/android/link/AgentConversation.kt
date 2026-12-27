@@ -113,6 +113,11 @@ sealed interface StepDetail {
     @Serializable
     @SerialName("output")
     data class Output(val text: ShownText) : StepDetail
+
+    /** It could not be read, and [why] as a sentence for the user. Whoever opens it again asks again. */
+    @Serializable
+    @SerialName("unread")
+    data class Unread(val why: String) : StepDetail
 }
 
 /** One line of an edit. [number] is its line in the new file, or in the old one when it was removed. */
