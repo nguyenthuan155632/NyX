@@ -82,6 +82,19 @@ fn next_shot(session: &Session, target: LookTarget) -> (Shot, Duration) {
     panic!("no picture came");
 }
 
+/// The next picture of `target` for which `is` holds.
+fn shot_where(session: &Session, target: LookTarget, is: impl Fn(&Shot) -> bool) -> Shot {
+    let end = Instant::now() + SECS(20);
+    while Instant::now() < end {
+        let (shot, took) = next_shot(session, target);
+        println!("after scrolling: {took:?}, {} bytes", shot.data.len());
+        if is(&shot) {
+            return shot;
+        }
+    }
+    panic!("the page did not scroll");
+}
+
 #[test]
 #[ignore = "types into a NyX that runs; see the top of the file"]
 fn a_phone_sees_a_page_and_does_something_in_it() {
@@ -117,14 +130,14 @@ fn a_phone_sees_a_page_and_does_something_in_it() {
     titled(&session, page, "Typed La");
     session.look_key(target, LookKey::Enter, WAIT).unwrap();
     titled(&session, page, "Sent La");
-    // A page that is covered hears of no scrolling, but the picture has it.
-    while session.next_event(Duration::from_millis(500)).is_some() {}
+    // A page that is covered hears of no scrolling, but the picture has it: further down
+    // is nothing but the ground. A picture from before may still come on a busy Mac, and
+    // one that is the same as the last is not sent.
     session.look_scroll(target, 0.0, 0.5, WAIT).unwrap();
-    let (down, took) = next_shot(&session, target);
-    println!("after scrolling: {took:?}");
+    let down = shot_where(&session, target, |now| now.data.len() * 4 < shot.data.len() * 3);
     keep("down", &down);
     session.look_scroll(target, 0.0, -5.0, WAIT).unwrap();
-    assert_ne!(next_shot(&session, target).0.data, down.data);
+    shot_where(&session, target, |now| now.data.len() * 3 > down.data.len() * 4);
     session.look_tap(target, 0.3, 185.0 / height, WAIT).unwrap();
     titled(&session, page, "Next page");
     let (shot, took) = next_shot(&session, target);

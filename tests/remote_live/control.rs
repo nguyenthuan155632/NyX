@@ -3,6 +3,9 @@
 //! the switch as the file `control-test` in its state folder says, and only as a phone
 //! comes. It starts without `session.toml`, as no phone sees a window with a pane that is
 //! kept on the Mac. Nothing is tried where NyX has that permission.
+//!
+//! The second test needs one that was started with `NYX_HAND_LOG`, the path of a file, and
+//! the same for itself: such a NyX writes there what it would do, and does none of it.
 
 use nyx_remote::{LookButton, LookMods, LookOffer, LookPlace, LookTarget};
 
@@ -102,4 +105,90 @@ fn a_phone_controls_nothing_without_the_switch_and_the_permission() {
     for phone in [first, later] {
         told(&["remote", "remove", &phone.device_id.to_string()]);
     }
+}
+
+/// What the hand did since the last look at it.
+struct Log(std::path::PathBuf, usize);
+
+impl Log {
+    fn new(&self) -> Vec<String> {
+        std::fs::read_to_string(&self.0).unwrap_or_default().lines().skip(self.1).map(String::from).collect()
+    }
+
+    /// Something is done by now.
+    fn begins(&self) {
+        let end = Instant::now() + WAIT;
+        while self.new().len() < 10 {
+            assert!(Instant::now() < end, "nothing is done");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// It went down once, and is up at the end; and nothing more comes.
+    fn let_go(&mut self) {
+        // A phone that is removed hears it before the hand has.
+        std::thread::sleep(Duration::from_millis(200));
+        let done = self.new();
+        println!("{} steps, and at the end {}", done.len(), done.last().unwrap());
+        assert!(done.iter().filter(|step| step.starts_with("Down")).count() == 1 && done.last().unwrap().starts_with("Up"), "{done:#?}");
+        assert!(done.len() < 200, "it went on to its end");
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(self.new().len(), done.len());
+        self.1 += done.len();
+    }
+}
+
+#[test]
+#[ignore = "needs a NyX built for tests; see the top of the file"]
+fn what_a_phone_does_ends_as_soon_as_it_may_not_go_on() {
+    let Some(path) = std::env::var_os("NYX_HAND_LOG") else { return println!("skipped: no NYX_HAND_LOG") };
+    let mut log = Log(path.into(), 0);
+    log.1 = log.new().len();
+    switch(None);
+    let (addr, phone) = paired("Hand");
+    let (_, other) = paired("Other hand");
+    switch(Some(true));
+    let session = comes(&addr, &phone);
+    switch(None);
+    let watcher = Session::connect(&addr, &phone.credentials(), "test", SECS(5)).unwrap();
+    let screen = watcher.look_targets(WAIT).unwrap().iter().find_map(|offer| if let LookOffer::Screen { id, acts: true, .. } = offer { Some(LookTarget::screen(*id)) } else { None }).expect("a screen that takes something");
+    let (from, to) = (LookPlace { x: 0.1, y: 0.1 }, LookPlace { x: 0.9, y: 0.9 });
+    let drags = |session: &Session| session.look_drag(screen, from, to, SECS(5), WAIT).unwrap_err().to_string();
+    assert!(drags(&session).contains("Look at the screen from this phone first") && log.new().is_empty());
+
+    // The phone looks away.
+    watcher.look_watch(screen, 600, SECS(10), WAIT).unwrap();
+    std::thread::scope(|scope| {
+        let drag = scope.spawn(|| drags(&session));
+        log.begins();
+        watcher.look_unwatch(screen, WAIT).unwrap();
+        assert!(drag.join().unwrap().contains("Look at the screen"));
+    });
+    log.let_go();
+    // It is stopped at the Mac, and what waited is not done.
+    watcher.look_watch(screen, 600, SECS(10), WAIT).unwrap();
+    std::thread::scope(|scope| {
+        let drag = scope.spawn(|| drags(&session));
+        log.begins();
+        let waits = scope.spawn(|| watcher.look_text(screen, "never", WAIT).unwrap_err().to_string());
+        switch(Some(false));
+        drop(comes(&addr, &other));
+        assert!(drag.join().unwrap().contains("Control was stopped on the Mac") && waits.join().unwrap().contains("View only"));
+    });
+    log.let_go();
+    // It is removed.
+    switch(Some(true));
+    drop(comes(&addr, &other));
+    switch(None);
+    std::thread::scope(|scope| {
+        let drag = scope.spawn(|| session.look_drag(screen, from, to, SECS(5), WAIT).is_err());
+        log.begins();
+        told(&["remote", "remove", &phone.device_id.to_string()]);
+        assert!(drag.join().unwrap());
+    });
+    log.let_go();
+    switch(Some(false));
+    drop(comes(&addr, &other));
+    switch(None);
+    told(&["remote", "remove", &other.device_id.to_string()]);
 }

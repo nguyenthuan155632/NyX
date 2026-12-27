@@ -145,8 +145,10 @@ fn a_review_is_read_answered_and_sent_to_an_agent() {
     std::fs::write(home("finding.json"), json).unwrap();
     session.findings_watch(WAIT).unwrap();
     let nyx = std::env::var("NYX_LIVE").unwrap();
-    answer(&session, pane, &format!("r=$('{nyx}' review start --title Loudness --agent reader); '{nyx}' review add $r --json ~/finding.json")).unwrap();
-    let (review, found) = finding(&session, "the finding", |review, _| review.title == "Loudness");
+    // Not the one of a run before this, which NyX still has.
+    let title = format!("Loudness-{}", std::process::id());
+    answer(&session, pane, &format!("r=$('{nyx}' review start --title {title} --agent reader); '{nyx}' review add $r --json ~/finding.json")).unwrap();
+    let (review, found) = finding(&session, "the finding", |review, _| review.title == title);
     println!("{review:#?}");
     assert_eq!((review.repo.as_deref(), review.reviewers.as_slice(), review.subject.as_str()), (Some(repo.as_str()), &["reader".to_string()][..], "working tree"));
     assert_eq!((found.path.as_str(), found.start, found.status, found.stale), ("a.txt", 2, FindingStatus::Open, false));
