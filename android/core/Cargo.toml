@@ -17,7 +17,7 @@ crate-type = ["cdylib"]
 jni = "0.22.5"
 memmap2 = "0.9.10"
 nyx-remote = { path = "../../crates/nyx-remote" }
-serde = { version = "1", features = ["derive"] }
+serde = "1"
 serde_json = "1"
 
 # It goes into the app, so small comes before fast. Panics unwind: they are
