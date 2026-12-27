@@ -135,10 +135,11 @@ class Outgoing(
     /** How many more can go with it. What stands in the conversation takes no room here. */
     val room: Int get() = (MOST_PICTURES - free.size).coerceAtLeast(0)
 
-    fun add(sources: List<Source>) {
+    /** With [asked] they were asked for before the system ended the app, by who does not know yet that others are [gone]. */
+    fun add(sources: List<Source>, asked: Boolean = false) {
         if (stage != Stage.Handing) problem = null
         used = true
-        gone = false
+        if (!asked) gone = false
         tooMany = !pictures.add(sources, room)
     }
 

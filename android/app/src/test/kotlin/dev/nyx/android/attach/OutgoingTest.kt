@@ -529,6 +529,9 @@ class OutgoingTest {
         out.restore("look at this", null, aside = "", files = true)
         assertEquals("look at this", out.draft.text)
         assertEquals(Note.Gone, noteOf(out.stage, out.problem, emptyList(), gone = out.gone))
+        // The photo that was being taken meanwhile.
+        out.add(listOf(picture("photo")), asked = true)
+        assertTrue(out.gone)
         out.add(listOf(picture("a")))
         assertFalse(out.gone)
         // The page comes back, and the app was there all the time.

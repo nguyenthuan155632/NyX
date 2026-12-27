@@ -58,9 +58,12 @@ class AttachField internal constructor(private val attaching: Attaching) {
         choosing = true
     }
 
-    internal fun add(uris: List<Uri>) = outgoing.add(uris.map { attaching.outbox.source(it) })
+    /** The page is there. What another app gives before that was asked for before this one was started again. */
+    internal var stands = false
 
-    internal fun addFiles(uris: List<Uri>) = outgoing.add(uris.map(attaching.outbox::document))
+    internal fun add(uris: List<Uri>) = outgoing.add(uris.map { attaching.outbox.source(it) }, asked = !stands)
+
+    internal fun addFiles(uris: List<Uri>) = outgoing.add(uris.map(attaching.outbox::document), asked = !stands)
 
     val takesFiles get() = attaching.files
 
@@ -90,4 +93,5 @@ fun AttachFieldSheet(field: AttachField?) {
         field.choosing,
         onFiles = if (field.takesFiles) field::addFiles else null,
     )
+    LaunchedEffect(field) { field.stands = true }
 }
