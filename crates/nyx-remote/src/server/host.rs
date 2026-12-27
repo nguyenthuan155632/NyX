@@ -6,6 +6,7 @@ use super::git::NO_GIT;
 use super::look::NO_LOOK;
 use super::terminal::{TermGone, TermInput, UNSUPPORTED};
 use super::Notice;
+use crate::measure;
 #[cfg(doc)]
 use super::Server;
 use crate::agent::{AgentPage, AgentView, StepDetail};
@@ -13,7 +14,7 @@ use crate::findings::{AgentTarget, FindingLines, Review};
 use crate::git::{CommitAnswer, FileDiff, GitRefusal, GitStatus, Repo};
 use crate::look::{LookAct, LookOffer, LookTarget, Shot};
 use crate::model::Workspace;
-use crate::picture::Picture;
+use crate::picture::{self, Mime, Picture};
 use crate::term::{CloseAnswer, TermHistory, TermScreen};
 
 /// NyX, as the server needs it. Everything here is called on a thread of the
@@ -259,6 +260,17 @@ pub trait Host: Send + Sync + 'static {
     fn look_act(&self, target: LookTarget, act: LookAct) -> Result<(), String> {
         let _ = (target, act);
         Err(NO_LOOK.into())
+    }
+
+    /// The picture of a note, which is the file `bytes`, scaled down as in
+    /// [`look_shot`](Self::look_shot). Without this it is sent as it is,
+    /// whatever `max` says, and refused when it is too large for that. `taken`
+    /// and `of` are filled in by the server.
+    fn scale(&self, bytes: &[u8], mime: Mime, max: u32) -> Result<Shot, String> {
+        let _ = max;
+        picture::fits(bytes.len())?;
+        let (_, of) = measure::read(bytes).ok_or("this picture cannot be read")?;
+        Ok(Shot { mime, data: bytes.into(), width: of.width, height: of.height, taken: 0, of })
     }
 
     /// Something changed that the app shows. Notices come one at a time, in

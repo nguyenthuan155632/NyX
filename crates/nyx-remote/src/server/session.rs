@@ -104,6 +104,7 @@ fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Arc
             Then::View { pane, screen } => outbox.open_term(reply, *pane, screen.clone()),
             Then::Show { topic, shot, .. } => outbox.open_topic(reply, topic.clone(), shot.clone()),
             Then::Look { target, revision } => outbox.expect_topic(reply, Topic::Look(*target), *revision),
+            Then::Notes => outbox.open_notes(reply, visit.shared.notes.board()),
             Then::Follow { pane, moment } => outbox.open_agent(reply, *pane, moment.clone()),
             _ => outbox.send(reply),
         };
@@ -120,6 +121,8 @@ fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Arc
                     watches.begin(topic, visit.id, outbox, mark);
                 }
             }
+            // One may have come before the outbox took any.
+            Then::Notes => outbox.show_notes(&visit.shared.notes.board()),
             Then::Look { target, .. } => visit.shared.gaze.begin(visit.id, &target),
             Then::Watch => {
                 outbox.show_again();

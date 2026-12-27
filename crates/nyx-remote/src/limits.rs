@@ -85,6 +85,13 @@ pub const MAX_LOOK_EVERY: u32 = 60 * 60 * 1000;
 /// The farthest that is scrolled at once, as many times the picture.
 pub const MAX_SCROLL: f64 = 10.0;
 
+/// Most notes that are kept. The newest are.
+pub const MAX_NOTES: usize = 20;
+/// Most bytes of the picture of a note, as it is given.
+pub const MAX_NOTE_PICTURE: usize = 20 * 1024 * 1024;
+/// Most bytes of all of them together.
+pub const MAX_NOTE_BYTES: usize = 64 * 1024 * 1024;
+
 /// Most topics that one connection watches at once, such as the status of a
 /// repository.
 pub const MAX_WATCHED: usize = 32;

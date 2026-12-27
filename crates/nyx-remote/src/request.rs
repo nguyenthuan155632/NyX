@@ -169,6 +169,12 @@ pub enum Request {
         #[serde(rename = "do")]
         nav: LookNav,
     },
+    /// Send all notes there are, and those that come.
+    NotesWatch,
+    /// The picture of a note. The reply has a [`Shot`](crate::Shot).
+    NotePicture { note: u64, max: u32 },
+    /// Forget all notes.
+    NotesClear,
     /// Any request that this version does not have.
     #[serde(other)]
     Unknown,

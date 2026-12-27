@@ -12,6 +12,7 @@ mod findings;
 mod git;
 mod held;
 mod look;
+mod note;
 mod pairing;
 mod reader;
 mod session;

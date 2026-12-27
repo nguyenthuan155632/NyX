@@ -19,6 +19,8 @@ mod look_flow;
 mod look_plan;
 mod look_wire;
 mod mac;
+mod measure;
+mod notes;
 mod pairing;
 mod pictures;
 mod pure;

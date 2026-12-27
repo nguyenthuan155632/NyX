@@ -52,7 +52,7 @@ impl Topic {
             Event::GitStatus { repo, .. } => Some(Topic::GitStatus(repo.clone())),
             Event::Findings { .. } => Some(Topic::Findings),
             Event::Look { target, .. } | Event::LookFailed { target, .. } => Some(Topic::Look(*target)),
-            Event::Workspace { .. } | Event::Term { .. } | Event::TermStatus { .. } | Event::Agent { .. } | Event::Closed { .. } => None,
+            Event::Workspace { .. } | Event::Term { .. } | Event::TermStatus { .. } | Event::Agent { .. } | Event::Note { .. } | Event::Closed { .. } => None,
         }
     }
 

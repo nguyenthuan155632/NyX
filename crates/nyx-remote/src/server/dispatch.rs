@@ -10,7 +10,7 @@ use super::findings::{self, FindingMark};
 use super::shared::Shared;
 use super::terminal::{self, Outcome, TermInput};
 use super::watches::Mark;
-use super::{git, look, looks};
+use super::{git, look, looks, notes};
 use crate::agent_news::Moment;
 use crate::id::DeviceId;
 use crate::look::{LookAct, LookTarget};
@@ -36,6 +36,8 @@ pub(crate) enum Then {
     /// Have `target` looked at from now on, and send what is newer than
     /// `revision`.
     Look { target: LookTarget, revision: u64 },
+    /// Send all notes there are, and those that come.
+    Notes,
     Close,
 }
 
@@ -64,6 +66,7 @@ pub(crate) fn answer(visit: &Visit, outbox: &Arc<Outbox>, device: DeviceId, requ
         Request::FindingsUnwatch => looks::unwatch(visit, outbox, &Topic::Findings),
         Request::LookWatch { target, max, every } => return look::watch(visit, outbox, target, max, every),
         Request::LookUnwatch { target } => look::unwatch(visit, outbox, &target),
+        Request::NotesWatch => return notes::watch(visit, outbox),
         other => host(shared, other),
     };
     (outcome, Then::Nothing)
@@ -121,6 +124,8 @@ pub(crate) fn host(shared: &Shared, request: Request) -> Outcome {
         Request::LookText { target, text } => look::act(shared, target, LookAct::Text(text)),
         Request::LookKey { target, key } => look::act(shared, target, LookAct::Key(key)),
         Request::LookNav { target, nav } => look::act(shared, target, LookAct::Nav(nav)),
+        Request::NotePicture { note, max } => notes::picture(shared, note, max),
+        Request::NotesClear => notes::clear(shared),
         // These are done above, for the phone that asks.
         Request::Hello { .. }
         | Request::Watch
@@ -135,6 +140,7 @@ pub(crate) fn host(shared: &Shared, request: Request) -> Outcome {
         | Request::FindingsUnwatch
         | Request::LookWatch { .. }
         | Request::LookUnwatch { .. }
+        | Request::NotesWatch
         | Request::Unknown => Err("this NyX does not know the request".into()),
     }
 }

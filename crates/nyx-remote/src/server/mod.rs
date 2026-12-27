@@ -17,6 +17,7 @@ mod keeper;
 mod listen;
 mod look;
 mod looks;
+mod notes;
 mod pairing;
 mod peers;
 mod plan;
@@ -50,7 +51,10 @@ pub(crate) use store::{read as read_store, write as write_store};
 
 use crate::agent::AgentChange;
 use crate::id::DeviceId;
+#[cfg(doc)]
+use crate::limits;
 use crate::look::LookTarget;
+use crate::note::Note;
 use crate::term::TermStatus;
 use crate::timing::Timing;
 use crate::topic::Topic;
@@ -206,6 +210,15 @@ impl Server {
     /// most twice a second for each phone, and not at all when none looks.
     pub fn look_changed(&self, target: LookTarget) {
         self.shared.gaze.changed(&target, self.shared.timing.look);
+    }
+
+    /// Send `note` to every phone that watches the notes, and keep it for those
+    /// that come later: the last [`MAX_NOTES`](limits::MAX_NOTES) are kept, in
+    /// memory, and fewer when their pictures are large. It waits for no phone.
+    /// The id of the note, or why it is not sent: the picture is none, or too
+    /// large.
+    pub fn show(&self, note: Note) -> Result<u64, String> {
+        self.shared.notes.add(note, self.shared.timing.clock.now())
     }
 
     /// Let phones pair, with the code that is returned. When they can already,

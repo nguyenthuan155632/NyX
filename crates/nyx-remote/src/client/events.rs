@@ -11,7 +11,9 @@ use crate::findings::{AgentTarget, Review};
 use crate::git::{GitStatus, Repo};
 use crate::loaded::Loaded;
 use crate::look::{LookTarget, Shot};
+use crate::limits::MAX_NOTES;
 use crate::model::Workspace;
+use crate::note::PhoneNote;
 use crate::sync::{lock, wait};
 use crate::term::{TermScreen, TermStatus};
 use crate::topic::Topic;
@@ -24,7 +26,8 @@ use crate::topic::Topic;
 /// `{"t":"git_status","repo":"…","status":{"type":"ready","value":{…}}}`,
 /// `{"t":"findings","reviews":{"type":"ready","value":[…]},"agents":[…]}`,
 /// `{"t":"look","target":{…},"shot":{…}}`,
-/// `{"t":"look_failed","target":{…},"error":"…"}` or
+/// `{"t":"look_failed","target":{…},"error":"…"}`,
+/// `{"t":"note","note":{…}}` or
 /// `{"t":"closed","reason":"…"}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -59,6 +62,10 @@ pub enum Event {
     /// No picture of it could be taken, and why, in words for the person. It is
     /// still watched, and tried again.
     LookFailed { target: LookTarget, error: String },
+    /// Something on the Mac has something to show, while the notes are watched.
+    /// One with an id that was there before is the same again. Of those that
+    /// are not taken only the last [`MAX_NOTES`] are kept.
+    Note { note: PhoneNote },
     /// The session is over.
     Closed { reason: String },
 }
@@ -151,6 +158,20 @@ impl Events {
             Some(old) => *old = event,
             None => state.waiting.push_back(event),
         }
+        self.ready.notify_all();
+    }
+
+    /// Add `note`, after all others, and once only.
+    pub(crate) fn add_note(&self, note: PhoneNote) {
+        let mut state = lock(&self.state);
+        let of = |event: &Event| if let Event::Note { note } = event { Some(note.id) } else { None };
+        state.waiting.retain(|event| of(event) != Some(note.id));
+        if state.waiting.iter().filter_map(of).count() >= MAX_NOTES
+            && let Some(oldest) = state.waiting.iter().position(|event| of(event).is_some())
+        {
+            state.waiting.remove(oldest);
+        }
+        state.waiting.push_back(Event::Note { note });
         self.ready.notify_all();
     }
 

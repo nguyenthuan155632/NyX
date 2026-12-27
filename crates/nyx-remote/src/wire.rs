@@ -17,6 +17,7 @@ use crate::id::{DeviceId, Key};
 use crate::loaded::Loaded;
 use crate::look::{LookTarget, Shot};
 use crate::model::Workspace;
+use crate::note::PhoneNote;
 use crate::request::Request;
 use crate::term::TermStatus;
 
@@ -124,6 +125,8 @@ pub(crate) enum FromMac {
     Look { target: LookTarget, shot: Shot },
     /// No picture of it can be taken now, and why.
     LookFailed { target: LookTarget, error: String },
+    /// Something on the Mac has something to show, for who watches the notes.
+    Note { note: PhoneNote },
     #[serde(other)]
     Unknown,
 }

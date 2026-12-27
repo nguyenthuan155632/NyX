@@ -15,6 +15,7 @@ use std::time::Duration;
 use crate::agent_news::{Moment, news};
 use crate::latest::{Due as Later, Latest};
 use crate::limits::{MAX_AGENTS, MAX_TERMS, MAX_WAITING, MAX_WATCHED};
+use crate::note::{Board, PhoneNote, Reading};
 use crate::seal::Sealer;
 use crate::sync::{lock, wait};
 use crate::term::{TermScreen, TermStatus};
@@ -41,7 +42,9 @@ struct State {
     agents: Latest<u64, Moment>,
     /// What else is watched.
     topics: Latest<Topic, Shot>,
-    /// Whose turn it is of those three, so that none keeps another waiting.
+    /// The notes, when they are watched.
+    notes: Option<Reading>,
+    /// Whose turn it is of those four, so that none keeps another waiting.
     turn: usize,
     /// Nothing more is taken.
     closed: bool,
@@ -54,6 +57,7 @@ enum Next {
     Term(Due),
     Agent(Later<u64, Moment>),
     Topic(Arc<Shot>),
+    Note(PhoneNote),
     /// Nothing came for as long as was asked.
     Idle,
     End,
@@ -62,12 +66,13 @@ enum Next {
 impl State {
     /// The next of what is watched, of each kind in turn.
     fn watched(&mut self) -> Option<Next> {
-        const KINDS: usize = 3;
+        const KINDS: usize = 4;
         (0..KINDS).find_map(|_| {
             self.turn = (self.turn + 1) % KINDS;
             match self.turn {
                 0 => self.views.next().map(Next::Term),
                 1 => self.agents.next().map(Next::Agent),
+                2 => self.notes.as_mut().and_then(Reading::next).map(Next::Note),
                 _ => self.topics.next().map(|due| Next::Topic(due.to)),
             }
         })
@@ -188,6 +193,19 @@ impl Outbox {
         self.ready.notify_all();
     }
 
+    /// Send `reply`, and from then on every note on `board` and on those after
+    /// it.
+    pub(crate) fn open_notes(&self, reply: Vec<u8>, board: Arc<Board>) -> bool {
+        self.reply_and(reply, |state| state.notes = Some(Reading::new(board)))
+    }
+
+    pub(crate) fn show_notes(&self, board: &Arc<Board>) {
+        if let Some(notes) = &mut lock(&self.state).notes {
+            notes.show(board);
+        }
+        self.ready.notify_all();
+    }
+
     /// Take nothing more, and end once the messages that wait are sent.
     pub(crate) fn finish(&self) {
         self.close(false);
@@ -205,6 +223,7 @@ impl Outbox {
         state.views.clear();
         state.agents.clear();
         state.topics.clear();
+        state.notes = None;
         if drop {
             state.messages.clear();
         }
@@ -254,6 +273,7 @@ impl Outbox {
                     }
                 }
                 Next::Topic(shot) => sealer.send(&mut to, &wire::bytes(&shot.message))?,
+                Next::Note(note) => sealer.send(&mut to, &wire::bytes(&FromMac::Note { note }))?,
                 Next::Idle => sealer.send(&mut to, &idle.map(|(_, message)| message()).unwrap_or_default())?,
                 Next::End => return Ok(()),
             }

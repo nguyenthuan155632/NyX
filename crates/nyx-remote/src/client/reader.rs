@@ -108,6 +108,7 @@ impl Inner {
                 Ok(FromMac::Findings { reviews, agents }) => self.see(Event::Findings { reviews, agents }),
                 Ok(FromMac::Look { target, shot }) => self.see(Event::Look { target, shot }),
                 Ok(FromMac::LookFailed { target, error }) => self.see(Event::LookFailed { target, error }),
+                Ok(FromMac::Note { note }) => self.events.add_note(note),
                 // A newer Mac may have more to say than this knows.
                 Ok(FromMac::Unknown) => {}
                 Err(error) => return self.end(&format!("the Mac sent something this app does not understand: {error}")),

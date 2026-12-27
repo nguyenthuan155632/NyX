@@ -298,8 +298,10 @@ picks, and gets exactly one reply to each:
 ```
 
 The replies come in the order of the requests, but for those to what may take long:
-`git_refresh`, `git_commit`, `git_write_message`, `findings_refresh`, `agent_picture`
-and `look_shot` are done beside the others, and their replies come when they are done. There can be 4 of them under way.
+`git_refresh`, `git_commit`, `git_write_message`, `findings_refresh`, `agent_picture`,
+`look_shot` and `note_picture` are done beside the others, and their replies come when they are
+done. There can be 4 of them under way. One more is refused, so a phone that shows many
+pictures asks for them a few at a time.
 
 `result` is left out when there is nothing to say.
 
@@ -333,7 +335,7 @@ ends the connection. So does a first request that is not `hello`, after an error
 
 What the Mac sends on its own has no `id`: `{"t":"workspace","workspace":{…}}`,
 `term` and `term_status` of a pane that is open, `agent` of a conversation that is,
-and `git_repos`, `git_status`, `findings`, `look` and `look_failed` when they are watched. A phone passes over a `t` that it
+and `git_repos`, `git_status`, `findings`, `look`, `look_failed` and `note` when they are watched. A phone passes over a `t` that it
 does not know.
 
 ### The workspace
@@ -612,8 +614,9 @@ the oldest one that is there. The app has no place to say so, and nothing does.
 ## Looking at the Mac
 
 A Mac with the feature `look` sends pictures of a pane, of a window of NyX or of a whole
-screen, and takes clicks and text for a web page. **NyX does not name it yet**: the crate has
-both ends, and the app has still to take the pictures.
+screen, takes clicks and text for a web page, and passes on [notes](#notes) with a picture that
+something on the Mac sends. **NyX does not name it yet**: the crate has both ends, and the app
+has still to take the pictures.
 
 ### What leaves the Mac
 
@@ -678,6 +681,34 @@ What is watched comes like this:
 - When the app says that something looks different (`Server::look_changed`), the next picture
   is taken at once, but not within 500 milliseconds after the last.
 
+### Notes
+
+Anything on the Mac can show the phones something: an agent how far it is, a script what came
+out. NyX hands it to `Server::show`, and the phones that watch the notes get it at once.
+
+| Request | What it does | `result` |
+| --- | --- | --- |
+| `{"t":"notes_watch","id":11}` | Sends the notes there are, the newest last, and those that come. Again, it sends them again | |
+| `{"t":"note_picture","id":12,"note":1800000000123,"max":1600}` | Reads the picture of a note | A [shot](#a-shot), where `taken` is when the note was sent, and `of` how large the picture was. Its `mime` can be `image/gif` too |
+| `{"t":"notes_clear","id":13}` | Has the Mac forget all notes, for every phone. What another phone shows already stays there | |
+
+```
+{"t":"note","note":{"id":1800000000123,"title":"Login page","text":"The button is blue now",
+  "pane":7,"at":1800000000,"picture":{"width":1280,"height":800}}}
+```
+
+- `text`, `pane` and `picture` are null when there is none. `at` is in seconds since 1970. A
+  later note has a higher `id`, also after NyX was started again, so one that a phone has already
+  is known by it.
+- The Mac keeps the last 20 in memory, and fewer when their pictures have more than 64 MiB
+  together. They are gone when the remote is turned off or NyX quits. The picture of a note that
+  is not kept is refused.
+- A picture is a PNG, JPEG, WebP or GIF of at most 20 MiB. Anything else is refused as it is
+  handed in, so no other file gets to a phone by mistake.
+- A phone that is slow misses the notes that were dropped before it could take them.
+- The app scales the picture (`Host::scale`). When it has no way to do that, the picture is sent
+  as it is, whatever `max` says, if it is small enough to be sent.
+
 ## Limits and times
 
 | | |
@@ -702,6 +733,8 @@ What is watched comes like this:
 | Things that one connection watches with `look_watch` | 2 |
 | of them for all connections together | 4; what several watch counts once |
 | Things that are offered to be looked at | 200 |
+| Notes that are kept | 20, and 64 MiB of pictures together |
+| The picture of a note, as it is handed in | 20 MiB |
 | Repositories | 200 |
 | Files in a status, or named at once | 5,000 |
 | A status, or another list | 2 MiB |
@@ -820,6 +853,7 @@ In the crate:
 | Let a phone watch something else as a whole | A `Topic` in [`src/topic.rs`](../crates/nyx-remote/src/topic.rs), and how it is read in [`src/server/looks.rs`](../crates/nyx-remote/src/server/looks.rs). When it is, and for whom, is in [`src/server/watches.rs`](../crates/nyx-remote/src/server/watches.rs) | What was asked for earlier never takes the place of what was asked for later | `a_status_that_is_watched_comes_now_and_when_it_changes` |
 | Change what can be looked at, or what is done to a page | [`src/look.rs`](../crates/nyx-remote/src/look.rs), and [`src/server/look.rs`](../crates/nyx-remote/src/server/look.rs) for what is checked first | The words of the host reach the phone as they are. What is private is for the host to keep | `tests/look_wire.rs`, `tests/look.rs` |
 | Change when a picture is taken, and for whom | [`src/server/plan.rs`](../crates/nyx-remote/src/server/plan.rs), which has no clock, and its thread in [`src/server/gaze.rs`](../crates/nyx-remote/src/server/gaze.rs) | Nobody asks the host while nobody watches | `tests/look_plan.rs`, `tests/look_flow.rs` |
+| Change what a note has, or how many are kept | [`src/note.rs`](../crates/nyx-remote/src/note.rs) and [`src/server/notes.rs`](../crates/nyx-remote/src/server/notes.rs) | Whoever sends one waits for no phone. Only what is a picture is taken for one | `tests/notes.rs` |
 | Add a request that takes long | `is_long` in [`src/server/errands.rs`](../crates/nyx-remote/src/server/errands.rs) | The others of the phone go on meanwhile, so their order means nothing | `what_takes_long_holds_up_nothing_else` |
 | Change when a code is good | `Book` in [`src/server/book.rs`](../crates/nyx-remote/src/server/book.rs) | One code at a time. A try counts before it is answered | `tests/codes.rs` |
 | Change how a phone is paired | [`src/server/pairing.rs`](../crates/nyx-remote/src/server/pairing.rs) and [`src/client/pairing.rs`](../crates/nyx-remote/src/client/pairing.rs), which mirror each other; the key is made in [`src/spake.rs`](../crates/nyx-remote/src/spake.rs) | The phone proves that it has the code before the Mac does. It needs a new version, and a new salt | `tests/pairing.rs` |

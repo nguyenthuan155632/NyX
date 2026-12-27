@@ -23,6 +23,8 @@ pub(super) struct Sights {
     /// Of what a shot was asked for, and with which longest side.
     pub shots: Mutex<Vec<(LookTarget, u32)>>,
     pub acts: Mutex<Vec<(LookTarget, LookAct)>>,
+    /// What a picture is scaled to. Without, it is left to the crate.
+    pub scaled: Mutex<Option<Result<Shot, String>>>,
     /// How often a shot was asked for.
     pub looked: AtomicUsize,
     /// Locked by a test that wants the host to hang.
@@ -75,6 +77,12 @@ impl Host for Sights {
         Ok(())
     }
 
+    fn scale(&self, bytes: &[u8], mime: Mime, max: u32) -> Result<Shot, String> {
+        self.usual.act(format!("scale {} bytes to {max}", bytes.len()))?;
+        // The usual host has none of its own.
+        self.scaled.lock().unwrap().clone().unwrap_or_else(|| self.usual.scale(bytes, mime, max))
+    }
+
     fn notice(&self, what: Notice) {
         self.usual.notice(what);
     }
@@ -110,6 +118,7 @@ impl Gallery {
                 sight: Mutex::new(Ok(shot("one"))),
                 shots: Mutex::default(),
                 acts: Mutex::default(),
+                scaled: Mutex::default(),
                 looked: AtomicUsize::new(0),
                 hold: Mutex::default(),
             });
