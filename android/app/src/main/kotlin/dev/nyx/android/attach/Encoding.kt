@@ -3,6 +3,8 @@ package dev.nyx.android.attach
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import dev.nyx.android.link.MOST_UPLOADED
 import java.io.ByteArrayOutputStream
 
@@ -30,7 +32,7 @@ internal fun encode(picture: Bitmap, wasPng: Boolean, aim: Int, most: Int = MOST
         }
         if (last.size <= most) return Encoded(last, "image/jpeg")
         val (width, height) = fitted(now.width, now.height, maxOf(now.width, now.height) * 7 / 10)
-        now = Bitmap.createScaledBitmap(now, width.coerceAtLeast(1), height.coerceAtLeast(1), true)
+        now = now.scale(width.coerceAtLeast(1), height.coerceAtLeast(1))
     }
     return null
 }
@@ -41,7 +43,7 @@ private fun Bitmap.file(format: Bitmap.CompressFormat, quality: Int): ByteArray 
 /** A JPEG has no transparent parts, and would make them black. */
 private fun Bitmap.onWhite(): Bitmap {
     if (!hasAlpha()) return this
-    val whole = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val whole = createBitmap(width, height)
     Canvas(whole).apply {
         drawColor(Color.WHITE)
         drawBitmap(this@onWhite, 0f, 0f, null)

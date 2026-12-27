@@ -1,3 +1,5 @@
+@file:SuppressLint("ExifInterface")
+
 package dev.nyx.android.attach
 
 import android.annotation.SuppressLint
@@ -62,7 +64,6 @@ internal fun decodeInSteps(bytes: ByteArray, most: Int): Decoded {
 }
 
 /** How a camera says that it was held. The class of the system is enough to read this one number. */
-@SuppressLint("ExifInterface")
 private fun turnOf(file: InputStream): Matrix = Matrix().apply {
     when (ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
         ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
