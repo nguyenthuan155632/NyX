@@ -102,7 +102,12 @@ class NoticeBoard(
     /** The user went where a notice points to: what only informs has done its work. */
     fun opened(pane: Long) {
         val there = posted[pane] ?: return
-        if (there.notice.says !is Says.Asks) clear(pane) else if (there.phase == Phase.Offline) _card.value = there
+        when {
+            there.notice.says !is Says.Asks -> clear(pane)
+            there.phase == Phase.Offline -> _card.value = there
+            // To look is all that is left to do about it, and that is what they do now.
+            (there.phase as? Phase.Failed)?.unsure == true -> dismissCard()
+        }
     }
 
     /** Swept away: it does not come back with the next redraw. An answer under way still tells how it ended. */

@@ -197,6 +197,11 @@ class LinkServiceTest {
         press("Approve")
         assertEquals("Your answer may have been sent", up()?.title)
         assertEquals(listOf("Open"), up()?.notification?.actions?.map { it.title.toString() })
+        assertNotNull(container.notices.card.value)
+        // They do what it asks for: it does not stand over the page as well.
+        container.notices.opened(CLAUDE)
+        assertNull(container.notices.card.value)
+        assertNotNull(up())
         talk.close()
     }
 
