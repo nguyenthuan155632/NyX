@@ -140,4 +140,29 @@ fn a_commit_is_done_or_refused_in_the_words_of_git() {
 fn a_section_is_what_comes_after_the_numbers() {
     assert_eq!(changes::section("@@ -1,2 +3,4 @@ fn main() {"), Some("fn main() {".into()));
     assert_eq!((changes::section("@@ -1,2 +3,4 @@"), changes::section("no hunk")), (None, None));
+    assert_eq!((changes::section("@ x @"), changes::section("")), (None, None));
+}
+
+#[test]
+fn a_conflict_is_shown_with_both_sides() {
+    let w = World::new("conflict");
+    let text = |line: &str| format!("fn shop() {{\n{}{line}\nend\n", "    same\n".repeat(9));
+    let commit = |line: &str| {
+        w.write("shop.rs", &text(line));
+        git(&w.work, &["add", "."]);
+        git(&w.work, &["commit", "--quiet", "-m", line]);
+    };
+    commit("was");
+    git(&w.work, &["checkout", "--quiet", "-b", "other"]);
+    commit("theirs");
+    git(&w.work, &["checkout", "--quiet", "main"]);
+    commit("ours");
+    let merge = std::process::Command::new("git").arg("-C").arg(&w.work).args(["merge", "--quiet", "other"]).output().unwrap();
+    assert!(!merge.status.success(), "it is a conflict");
+    let repo = Repo::open(&w.work).unwrap();
+    assert_eq!(told(&repo).iter().map(|(path, kind, ..)| (&**path, *kind)).collect::<Vec<_>>(), [("shop.rs", ChangeKind::Conflicted)]);
+    let shown = diff(&repo, "shop.rs", false).unwrap();
+    assert_eq!((shown.hunks.len(), shown.hunks[0].section.as_deref()), (1, Some("fn shop()")));
+    let added: Vec<&str> = shown.hunks[0].lines.iter().filter(|line| line.kind == LineKind::Added).map(|line| &*line.text).collect();
+    assert_eq!((added[1], added[2], added[3], added.len()), ("ours", "=======", "theirs", 5));
 }

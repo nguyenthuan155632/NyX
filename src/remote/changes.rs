@@ -40,9 +40,12 @@ pub fn hunk(hunk: &nyx_git::Hunk) -> Hunk {
     Hunk { old_start: hunk.old_start, new_start: hunk.new_start, section: section(&hunk.header), lines: hunk.lines.iter().map(line).collect() }
 }
 
-/// What git writes after the numbers of `header`.
+/// What git writes after the numbers of `header`. That of a conflict has one more `@`
+/// for each side.
 pub fn section(header: &str) -> Option<String> {
-    let rest = header.strip_prefix("@@")?.split_once("@@")?.1.trim();
+    let numbers = header.trim_start_matches('@');
+    let mark = &header[..header.len() - numbers.len()];
+    let rest = numbers.split_once(mark).filter(|_| mark.len() > 1)?.1.trim();
     (!rest.is_empty()).then(|| rest.into())
 }
 
