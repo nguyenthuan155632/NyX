@@ -1,29 +1,22 @@
 package dev.nyx.android.notify
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -35,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import dev.nyx.android.R
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
+import dev.nyx.android.design.Logo
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
@@ -63,14 +57,7 @@ fun NoticeCard(item: Posted, now: Long, modifier: Modifier = Modifier, onAction:
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(34.dp).background(colors.accent, CircleShape), contentAlignment = Alignment.Center) {
-                Image(
-                    painterResource(R.drawable.ic_notification),
-                    contentDescription = null,
-                    Modifier.size(20.dp),
-                    colorFilter = ColorFilter.tint(colors.onAccent),
-                )
-            }
+            Logo(34.dp)
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 // Sending and failing have just happened. Only an absent Mac has a past.
                 val ago = item.notice.since?.let { elapsed(it, now, language) }?.takeIf { item.phase == Phase.Offline }

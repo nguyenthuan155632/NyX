@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark in one colour, for themed icons: the ring is stronger, as nothing glows around it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.0703125"
+        android:scaleY="0.0703125"
+        android:translateX="18"
+        android:translateY="18">
+        <path
+            android:pathData="M212,512 a300,300 0 1,0 600,0 a300,300 0 1,0 -600,0 Z"
+            android:strokeWidth="32"
+            android:strokeColor="#FFFFFF" />
+        <path
+            android:pathData="M392,432 L480,512 L392,592"
+            android:strokeWidth="52"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M548,582 H632"
+            android:strokeWidth="44"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round" />
+    </group>
+</vector>

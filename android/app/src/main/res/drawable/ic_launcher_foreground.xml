@@ -1,20 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The logo, a 32 x 32 drawing, centred in the safe zone of the adaptive icon. -->
+<!--
+  The mark of NyX, from scripts/make-icon.swift, in the units of that drawing: 1024 for the side of the tile,
+  which is the 72 dp of an adaptive icon that a mask leaves.
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group
-        android:scaleX="1.8"
-        android:scaleY="1.8"
-        android:translateX="25.2"
-        android:translateY="24.7">
+        android:scaleX="0.0703125"
+        android:scaleY="0.0703125"
+        android:translateX="18"
+        android:translateY="18">
+        <!-- The glow: a ring of 40 at a radius of 300, blurred by 26. -->
+        <path android:pathData="M102,512 a410,410 0 1,0 820,0 a410,410 0 1,0 -820,0 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:centerX="512"
+                    android:centerY="512"
+                    android:gradientRadius="410"
+                    android:type="radial">
+                    <item android:color="#64F4B860" android:offset="0.7073" />
+                    <item android:color="#69F4B860" android:offset="0.7439" />
+                    <item android:color="#54F4B860" android:offset="0.7805" />
+                    <item android:color="#33F4B860" android:offset="0.8171" />
+                    <item android:color="#17F4B860" android:offset="0.8537" />
+                    <item android:color="#08F4B860" android:offset="0.8902" />
+                    <item android:color="#02F4B860" android:offset="0.9268" />
+                    <item android:color="#00F4B860" android:offset="0.9634" />
+                    <item android:color="#00F4B860" android:offset="1.0000" />
+                </gradient>
+            </aapt:attr>
+        </path>
         <path
-            android:fillColor="#2B2622"
-            android:pathData="M19.5,3.5 A12.8,12.8 0 1,0 28.5,20 A10.5,10.5 0 0,1 19.5,3.5 Z" />
+            android:fillColor="#08080D"
+            android:pathData="M212,512 a300,300 0 1,0 600,0 a300,300 0 1,0 -600,0 Z"
+            android:strokeWidth="18"
+            android:strokeColor="#F9D9A6" />
         <path
-            android:fillColor="#A94A2A"
-            android:pathData="M21.9,9 h1.8 a1.4,1.4 0 0,1 1.4,1.4 v6.7 a1.4,1.4 0 0,1 -1.4,1.4 h-1.8 a1.4,1.4 0 0,1 -1.4,-1.4 v-6.7 a1.4,1.4 0 0,1 1.4,-1.4 Z" />
+            android:pathData="M392,432 L480,512 L392,592"
+            android:strokeWidth="52"
+            android:strokeColor="#F7F3EC"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M548,582 H632"
+            android:strokeWidth="44"
+            android:strokeColor="#F4B860"
+            android:strokeLineCap="round" />
     </group>
 </vector>

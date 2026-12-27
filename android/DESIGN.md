@@ -60,7 +60,7 @@ Colour is never the only sign: a state has an icon or a word beside its colour.
 | Sheet | `NyxSheet`, `SheetBody` | `card`, `scrim`, `SheetShape` | A question or a short task over the screen. Pass its `title`; `dims = false` keeps what is behind readable. |
 | Empty, error | `EmptyState` | `Tone` for the ground of the icon | A whole screen without content: say what is so, and what to do. |
 | Loading | `SkeletonBar` | `sunken` | In the shape of what is about to come. |
-| Mark | `Logo`, `Wordmark` | `ink`, `accent` | |
+| Mark | `Logo`, `Wordmark` | its own | The mark of the Mac app: a glowing ring around a prompt, in a near-black tile. The geometry and the colours are those of `scripts/make-icon.swift`, the same in both themes: on a light ground the tile stays dark. In one colour, without the tile, it is `ic_notification` and `ic_launcher_monochrome`. |
 | Icons | `GlyphIcon` with `Glyphs` | | Add a new one to `Glyphs`. |
 
 ### Kept apart
