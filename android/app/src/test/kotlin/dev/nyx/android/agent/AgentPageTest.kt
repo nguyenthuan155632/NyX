@@ -18,6 +18,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import dev.nyx.android.agent.ask.TapGate
 import dev.nyx.android.link.AgentItem.Message
+import dev.nyx.android.link.AgentItem.Prompt
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.fake.SampleAnswers
@@ -26,6 +27,7 @@ import dev.nyx.android.screens.PHONE
 import dev.nyx.android.screens.settle
 import dev.nyx.android.screens.show
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -183,6 +185,16 @@ class AgentPageTest {
         assertEquals(listOf("detail s3"), calls.made)
         change(shown.copy(items = shown.items.map { if (it is AgentItem.Step) it.copy(detail = sample.detail(it)) else it }))
         misses("Reading…")
+    }
+
+    @Test
+    fun `the end is in view when long prompts get their buttons after it was reached`() {
+        val prompts = List(4) { Prompt("p$it", "Read this line and the next one, please.\n".repeat(20)) }
+        open(view(AgentStatus.Loading, emptyList()))
+        change(view(AgentStatus.Finished, prompts + Message("end", "The very end")))
+        val end = compose.onNodeWithText("The very end").fetchSemanticsNode().boundsInRoot
+        val field = compose.onNodeWithContentDescription("Reply").fetchSemanticsNode().boundsInRoot
+        assertTrue("$end is under $field", end.bottom < field.top)
     }
 
     @Test

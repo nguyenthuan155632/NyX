@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.link.AgentItem
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 /** Keeps a list at its end as it grows, until the person scrolls away from there. */
 @Stable
@@ -70,6 +71,8 @@ fun rememberFollow(items: List<AgentItem>, activity: String?, extra: Any?): Pair
         snapshotFlow { atEnd(list.end(), slack) to list.isScrollInProgress }.collect { (atEnd, scrolling) ->
             follow.isAway = !atEnd
             follow.pinned = staysPinned(follow.pinned, atEnd, scrolling)
+            // A row can grow after it was laid out, as when a long one gets its button or a picture comes.
+            if (follow.pinned && !atEnd) launch { follow.toEnd(list) }
         }
     }
 
@@ -78,7 +81,8 @@ fun rememberFollow(items: List<AgentItem>, activity: String?, extra: Any?): Pair
     // The keyboard and the panel with the answers take room from below.
     LaunchedEffect(list) {
         snapshotFlow { list.layoutInfo.run { viewportSize.height to afterContentPadding } }.distinctUntilChanged().collect {
-            if (follow.pinned) follow.toEnd(list)
+            // By itself: a finger that stops it must not end the watching.
+            if (follow.pinned) launch { follow.toEnd(list) }
         }
     }
     LaunchedEffect(follow.pinned, items) { if (follow.pinned) follow.lastRead = items.lastOrNull()?.id }
