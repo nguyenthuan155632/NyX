@@ -210,7 +210,9 @@ class PreparerTest {
     fun `what was taken away while it was read leaves nothing behind`() {
         val before = left()
         file.writeBytes(halves(40, 30).file(Bitmap.CompressFormat.JPEG))
-        for (source in listOf(preparer.source("content://gallery/1".toUri()), preparer.document("content://gallery/1".toUri()))) {
+        val uri = "content://gallery/1".toUri()
+        // Often: it may be read before or after somebody waits for it.
+        for (source in (1..40).flatMap { listOf(preparer.source(uri), preparer.document(uri)) }) {
             runBlocking {
                 // The job is over before it can say what it made.
                 val job = launch { source.read() }

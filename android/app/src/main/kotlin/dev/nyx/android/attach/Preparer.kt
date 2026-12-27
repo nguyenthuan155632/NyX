@@ -19,6 +19,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
@@ -83,7 +85,8 @@ class Preparer(
         }
         val reading = CoroutineScope(work).async { make().also { made.set(it); clear() } }
         try {
-            return reading.await()
+            // What is there already is given even to who was taken away.
+            return reading.await().also { currentCoroutineContext().ensureActive() }
         } catch (e: CancellationException) {
             unwanted.set(true)
             reading.cancel()

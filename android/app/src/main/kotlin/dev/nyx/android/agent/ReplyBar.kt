@@ -30,11 +30,11 @@ import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Instead
+import dev.nyx.android.design.LeadingButton
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.ReplyField
 import dev.nyx.android.design.ReplyLabels
-import dev.nyx.android.design.RoundButton
 import dev.nyx.android.design.Space
 import dev.nyx.android.design.Typing
 import dev.nyx.android.link.MOST_PICTURES
@@ -99,22 +99,21 @@ fun ReplyBar(
                 start = if (attach?.takes == true || offer?.hasButton == true) {
                     { inside ->
                         if (attach?.takes == true) {
-                            RoundButton(
+                            LeadingButton(
                                 Glyphs.Plus,
                                 stringResource(R.string.attach_add),
                                 { typing.putAway(); attach.choose() },
                                 inside.alpha(if (canAdd || !enabled) 1f else 0.4f),
-                                color = Nyx.colors.muted,
                                 enabled = canAdd,
                             )
                         }
                         if (offer?.hasButton == true) {
-                            RoundButton(
+                            LeadingButton(
                                 Glyphs.Slash,
                                 stringResource(R.string.agent_commands),
                                 { offer.begin(); typing.begin() },
                                 inside,
-                                color = Nyx.colors.muted,
+                                first = attach?.takes != true,
                                 enabled = enabled && !handing,
                             )
                         }

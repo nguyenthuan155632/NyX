@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -158,6 +159,23 @@ fun QuietButton(
 @Composable
 fun GlyphButton(glyph: Glyph, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) =
     RoundButton(glyph, description, onClick, modifier)
+
+/**
+ * A button before the text of a [ReplyField]. Two of them are a pair to the eye, their signs 30 dp apart, so a sign stands
+ * to one side of what can be tapped: that is as wide as a finger needs, and none lies over the other. The [first] sign is
+ * as far from the edge of the field as the one that sends.
+ */
+@Composable
+fun LeadingButton(glyph: Glyph, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, first: Boolean = true, enabled: Boolean = true) {
+    Box(
+        modifier
+            .size(40.dp, 48.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) { GlyphIcon(glyph, 23.dp, Nyx.colors.muted, Modifier.offset(x = if (first) 4.dp else (-6).dp)) }
+}
 
 /** An icon to tap on, plain or on a round plate of colour [fill]. */
 @Composable

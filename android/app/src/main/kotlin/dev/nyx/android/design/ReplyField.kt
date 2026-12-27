@@ -2,7 +2,6 @@ package dev.nyx.android.design
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -59,7 +58,7 @@ fun ReplyField(
     instead: Instead? = null,
     /** It lies over what scrolls below it. */
     floats: Boolean = false,
-    /** Buttons before the text. They stand close together, and the text begins well after them. */
+    /** Each a [LeadingButton]. The text begins further from the last than they are from one another. */
     start: (@Composable (Modifier) -> Unit)? = null,
     /** What goes with the text, over it. */
     above: (@Composable () -> Unit)? = null,
@@ -88,7 +87,7 @@ fun ReplyField(
         Row(verticalAlignment = Alignment.Bottom) {
             val inside = Modifier.padding(vertical = 4.dp)
             if (start != null) {
-                Row(Modifier.padding(end = 6.dp), Arrangement.spacedBy((-6).dp)) { start(inside) }
+                Row { start(inside) }
             }
             BasicTextField(
                 value = shown,
