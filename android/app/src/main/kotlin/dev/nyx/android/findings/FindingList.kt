@@ -31,10 +31,12 @@ import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.agent.markdown.Words
 import dev.nyx.android.agent.markdown.parseInline
+import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxCard
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
@@ -76,6 +78,16 @@ fun FindingList(
         } else {
             item(key = "filters") { FilterRow(filters, filter) { model.filter = it } }
             for (review in filtered(reviews, filter)) review(review, now, online, selected, model)
+            // One that runs brings its findings first.
+            if (running.isEmpty()) item(key = "ask", contentType = "ask") {
+                NyxButton(
+                    stringResource(R.string.review_ask),
+                    model::askReview,
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp),
+                    ButtonLook.Outlined,
+                    enabled = online,
+                )
+            }
         }
     }
 }
