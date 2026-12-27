@@ -25,7 +25,7 @@ pub(crate) fn pair(addrs: &str, code: &str, device_name: &str, timeout_ms: i64) 
 /// Open a session. `credentials` is `{"device_id":"…","key":"…"}` as [`pair`]
 /// gave them.
 ///
-/// `{"ok":true,"handle":1,"mac":"…","nyx":"…","proto":1}`. Whoever gets a
+/// `{"ok":true,"handle":1,"mac":"…","nyx":"…","proto":1,"features":["term",…]}`. Whoever gets a
 /// handle has to [`close`] it, also after the session ended.
 pub(crate) fn connect(addr: &str, credentials: &str, app_version: &str, timeout_ms: i64) -> String {
     answer(|| {
@@ -56,7 +56,7 @@ pub(crate) fn request(handle: i64, request: &str, timeout_ms: i64) -> String {
     })
 }
 
-/// Wait for what the Mac sends on its own: `{"t":"workspace","workspace":{…}}`,
+/// Wait for what the Mac sends on its own, as [`Event`] has it: `{"t":"workspace","workspace":{…}}`,
 /// or `{"t":"closed","reason":"…"}` from the end of the session on. `None` when
 /// nothing came in time.
 pub(crate) fn next_event(handle: i64, timeout_ms: i64) -> Option<String> {

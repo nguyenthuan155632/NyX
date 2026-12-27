@@ -1,0 +1,227 @@
+//! An agent that plays the same piece over and over: it works, asks for a
+//! permission, asks to choose, asks for something that cannot be undone, and
+//! is done.
+
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Duration;
+
+use nyx_remote::{
+    AgentAnswer, AgentAsk, AgentChange, AgentChoice, AgentItem, AgentOption, AgentPage, AgentPermission, AgentStatus, AgentStep, AgentView, EditKind,
+    EditLine, StepDetail, StepKind,
+};
+
+use crate::{FakeMac, now};
+
+/// How long each step takes.
+const STEP: Duration = Duration::from_secs(3);
+/// How long the agent rests before it begins again by itself.
+const REST: Duration = Duration::from_secs(45);
+const OLD: usize = 120;
+
+/// What the person did.
+pub enum Said {
+    Answer(AgentAnswer),
+    Text(String),
+}
+
+pub struct Talk {
+    view: AgentView,
+    /// The last id that was given.
+    last: usize,
+}
+
+impl Talk {
+    pub fn new() -> Self {
+        let items = (1..=OLD).map(|n| {
+            let id = format!("i{n}");
+            if n % 2 == 1 { AgentItem::Prompt { id, text: format!("Earlier request {n}") } } else { message(id, &format!("Earlier answer **{n}**, long done.")) }
+        });
+        Self { view: AgentView { status: AgentStatus::Ready, items: items.collect(), ask: None }, last: OLD }
+    }
+
+    /// Only the newest: a phone asks for the rest.
+    pub fn view(&self) -> AgentView {
+        let from = self.view.items.len().saturating_sub(40);
+        AgentView { items: self.view.items[from..].to_vec(), ..self.view.clone() }
+    }
+
+    pub fn older(&self, before: &str, count: u32) -> AgentPage {
+        let end = self.view.items.iter().position(|item| id(item) == before).unwrap_or(0);
+        let start = end.saturating_sub(count as usize);
+        AgentPage { items: self.view.items[start..end].to_vec(), more: start > 0 }
+    }
+
+    pub fn detail(&self, item: &str) -> Result<StepDetail, String> {
+        let step = self.view.items.iter().find_map(|i| match i {
+            AgentItem::Step(step) if step.id == item => Some(step),
+            _ => None,
+        });
+        let step = step.ok_or("there is no such step any more")?;
+        let line = |kind, text: &str, number| EditLine { kind, text: text.into(), number: Some(number) };
+        Ok(match step.kind {
+            StepKind::Edit => StepDetail::Diff {
+                lines: vec![
+                    line(EditKind::Same, "export function isExpired(session: Session) {", 40),
+                    line(EditKind::Removed, "  return session.expires < Date.now() / 1000", 41),
+                    line(EditKind::Added, "  return session.expires <= Date.now()", 41),
+                    line(EditKind::Same, "}", 42),
+                ],
+            },
+            _ => StepDetail::Output { text: "\u{1b}[32m✓\u{1b}[0m auth/session.test.ts (12)\n\u{1b}[32m✓\u{1b}[0m auth/timeout.test.ts (13)\n\nTests  25 passed".into() },
+        })
+    }
+
+    pub fn ask(&self) -> Option<&AgentAsk> {
+        self.view.ask.as_ref()
+    }
+
+    pub fn status(&self) -> &AgentStatus {
+        &self.view.status
+    }
+
+    /// The same for the conversation here and for those who read it.
+    pub fn apply(&mut self, change: &AgentChange) {
+        if let Some(status) = &change.status {
+            self.view.status = status.clone();
+        }
+        if let Some(ask) = &change.ask {
+            self.view.ask = ask.clone();
+        }
+        self.view.items.extend(change.upserts.iter().cloned());
+    }
+
+    fn fresh(&mut self) -> String {
+        self.last += 1;
+        format!("i{}", self.last)
+    }
+}
+
+fn id(item: &AgentItem) -> &str {
+    match item {
+        AgentItem::Prompt { id, .. } | AgentItem::Message { id, .. } => id,
+        AgentItem::Step(step) => &step.id,
+    }
+}
+
+fn message(id: String, markdown: &str) -> AgentItem {
+    AgentItem::Message { id, markdown: markdown.into() }
+}
+
+/// The agent, for as long as the program runs.
+pub fn play(mac: &FakeMac, said: &Receiver<Said>) {
+    let player = Player { mac, said };
+    let mut request = Some("Fix the login timeout and test it.".to_owned());
+    loop {
+        if let Some(text) = request.take() {
+            player.add(|id| AgentItem::Prompt { id, text });
+        }
+        player.piece();
+        player.tell(AgentStatus::Finished, None);
+        request = player.rest();
+    }
+}
+
+struct Player<'a> {
+    mac: &'a FakeMac,
+    said: &'a Receiver<Said>,
+}
+
+impl Player<'_> {
+    fn piece(&self) {
+        self.work("Reading session.ts");
+        self.step(StepKind::Read, "Read 3 files", |step| step.note = Some("src/auth".into()));
+        self.work("Editing timeout.test.ts");
+        self.step(StepKind::Edit, "Edited timeout.test.ts", |step| (step.added, step.removed) = (Some(3), Some(3)));
+        let command = "pnpm db:migrate --env staging";
+        let ask = AgentPermission { question: "Run the database migration on staging?".into(), tool: "Bash".into(), command: Some(command.into()), ..place() };
+        match self.wait(AgentAsk::Permission(ask)) {
+            Said::Answer(AgentAnswer::Approve) => {
+                self.work(&format!("Running {command}"));
+                self.step(StepKind::Run, &format!("Ran {command}"), |step| step.result = Some("done".into()));
+            }
+            Said::Answer(_) => self.say("All right, I won’t run it."),
+            Said::Text(text) => self.heard(text),
+        }
+        self.work("Thinking");
+        let options = ["Log out at once", "Warn first", "Extend the session"];
+        let options: Vec<_> = options.map(|label| AgentOption { label: label.into(), note: None }).into();
+        let ask = AgentChoice { question: "What should happen to an expired session?".into(), options: options.clone(), since: Some(now()), ..AgentChoice::default() };
+        match self.wait(AgentAsk::Choice(ask)) {
+            Said::Answer(AgentAnswer::Choose(index)) => {
+                let label = options.get(index as usize).map_or("nothing", |option| &option.label);
+                self.say(&format!("Expired sessions now follow **{}**.", label.to_lowercase()));
+            }
+            Said::Answer(_) => {}
+            Said::Text(text) => self.heard(text),
+        }
+        self.work("Cleaning up");
+        let ask = AgentPermission { question: "Delete the 3 old branches?".into(), tool: "Bash".into(), command: Some("git push origin --delete old-1 old-2 old-3".into()), risky: true, ..place() };
+        match self.wait(AgentAsk::Permission(ask)) {
+            Said::Answer(AgentAnswer::Approve) => self.step(StepKind::Run, "Deleted 3 branches", |step| step.result = Some("done".into())),
+            Said::Answer(_) => self.say("The branches stay."),
+            Said::Text(text) => self.heard(text),
+        }
+        self.work("Running pnpm test auth");
+        self.step(StepKind::Run, "Ran pnpm test auth", |step| step.result = Some("25 passed".into()));
+        self.say("The login no longer times out:\n\n- `isExpired` compares **milliseconds**\n- 25 tests pass 🎉");
+    }
+
+    fn work(&self, activity: &str) {
+        self.tell(AgentStatus::Working { activity: Some(activity.into()) }, None);
+        // Something the person says meanwhile.
+        if let Ok(Said::Text(text)) = self.said.recv_timeout(STEP) {
+            self.heard(text);
+        }
+    }
+
+    fn heard(&self, text: String) {
+        self.add(|id| AgentItem::Prompt { id, text });
+        self.say("Understood. I’ll keep that in mind.");
+    }
+
+    fn say(&self, text: &str) {
+        self.add(|id| message(id, text));
+    }
+
+    fn step(&self, kind: StepKind, title: &str, with: impl FnOnce(&mut AgentStep)) {
+        let mut step = AgentStep { kind, title: title.into(), ..AgentStep::default() };
+        with(&mut step);
+        self.add(|id| AgentItem::Step(AgentStep { id, ..step }));
+    }
+
+    fn add(&self, item: impl FnOnce(String) -> AgentItem) {
+        let id = self.mac.talk.lock().unwrap().fresh();
+        self.mac.agent(AgentChange { upserts: vec![item(id)], ..AgentChange::default() });
+    }
+
+    fn tell(&self, status: AgentStatus, ask: Option<AgentAsk>) {
+        self.mac.agent(AgentChange { status: Some(status), ask: Some(ask), ..AgentChange::default() });
+    }
+
+    /// Ask, and wait for as long as it takes.
+    fn wait(&self, mut ask: AgentAsk) -> Said {
+        let name = self.mac.talk.lock().unwrap().fresh();
+        let question = match &mut ask {
+            AgentAsk::Permission(ask) => (&mut ask.id, &ask.question),
+            AgentAsk::Choice(ask) => (&mut ask.id, &ask.question),
+        };
+        *question.0 = name;
+        println!("the agent asks: {}", question.1);
+        self.tell(AgentStatus::Waiting, Some(ask));
+        self.said.recv().unwrap_or(Said::Answer(AgentAnswer::Deny))
+    }
+
+    /// What the person asks for next, if that comes first.
+    fn rest(&self) -> Option<String> {
+        match self.said.recv_timeout(REST) {
+            Ok(Said::Text(text)) => Some(text),
+            Ok(Said::Answer(_)) => None,
+            Err(RecvTimeoutError::Timeout) => Some("Do it once more.".into()),
+            Err(RecvTimeoutError::Disconnected) => std::process::exit(0),
+        }
+    }
+}
+
+fn place() -> AgentPermission {
+    AgentPermission { folder: Some("~/code/api-server".into()), branch: Some("fix/login-timeout".into()), since: Some(now()), ..AgentPermission::default() }
+}

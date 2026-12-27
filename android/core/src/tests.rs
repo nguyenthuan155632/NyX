@@ -6,7 +6,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
-use nyx_remote::{Host, Kind, Layout, Notice, Options, Pane, Server, State, Tab, Window, Workspace, pairing_link};
+use nyx_remote::{
+    AgentAnswer, AgentChange, AgentGone, AgentItem, AgentStatus, AgentStep, AgentView, CloseAnswer, Host, Kind, Layout, Notice, Options, Pane, Server, State,
+    StepDetail, Tab, TermGone, TermHistory, TermInput, TermLine, TermRun, TermScreen, TermStatus, Window, Workspace, feature, pairing_link,
+};
 use serde_json::{Value, json};
 
 use crate::calls;
@@ -18,6 +21,19 @@ const LONG: i64 = 20_000;
 struct Fake {
     title: Mutex<String>,
     done: Mutex<Vec<String>>,
+    /// The lines of the terminal of pane 7, which has no other.
+    lines: Mutex<Vec<String>>,
+}
+
+impl Fake {
+    fn did(&self, what: String) -> Result<(), String> {
+        self.done.lock().unwrap().push(what);
+        Ok(())
+    }
+}
+
+fn line(text: &str) -> TermLine {
+    TermLine { runs: vec![TermRun { text: text.into(), ..TermRun::default() }], wrapped: false }
 }
 
 impl Host for Fake {
@@ -35,6 +51,47 @@ impl Host for Fake {
     fn answer(&self, pane: u64, text: &str) -> Result<(), String> {
         self.done.lock().unwrap().push(format!("{text} into {pane}"));
         Ok(())
+    }
+
+    fn features(&self) -> &'static [&'static str] {
+        &[feature::TERM, feature::AGENT]
+    }
+
+    fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
+        let lines = self.lines.lock().unwrap();
+        if pane != 7 {
+            return Err(TermGone::Closed);
+        }
+        Ok(TermScreen { cols: 80, rows: 24, lines: lines.iter().map(|text| line(text)).collect(), revision: lines.len() as u64 + 1, ..TermScreen::default() })
+    }
+
+    fn term_history(&self, _: u64, before: u64, count: u32) -> Result<TermHistory, String> {
+        let range = TermHistory::range(before, count, 0..100);
+        Ok(TermHistory { first: range.start, lines: range.map(|n| line(&n.to_string())).collect() })
+    }
+
+    fn term_input(&self, _: u64, input: TermInput) -> Result<(), String> {
+        if let TermInput::Type(text) = &input {
+            self.lines.lock().unwrap().push(text.clone());
+        }
+        self.did(format!("{input:?}"))
+    }
+
+    fn pane_close(&self, _: u64, force: bool) -> Result<CloseAnswer, String> {
+        Ok(if force { CloseAnswer::Closed } else { CloseAnswer::Running { command: Some("pnpm dev".into()) } })
+    }
+
+    fn agent_view(&self, _: u64) -> Result<AgentView, AgentGone> {
+        let step = AgentStep { id: "s1".into(), title: "Edited a.rs".into(), ..AgentStep::default() };
+        Ok(AgentView { status: AgentStatus::Working { activity: None }, items: vec![AgentItem::Step(step)], ask: None })
+    }
+
+    fn agent_detail(&self, _: u64, item: &str) -> Result<StepDetail, String> {
+        Ok(StepDetail::Output { text: format!("of {item}") })
+    }
+
+    fn agent_answer(&self, _: u64, ask: &str, answer: AgentAnswer) -> Result<(), String> {
+        if ask == "old" { Err("the agent asks something else now".into()) } else { self.did(format!("{answer:?} {ask}")) }
     }
 
     fn notice(&self, _: Notice) {}
@@ -213,4 +270,82 @@ fn a_link_is_taken_apart() {
 fn a_panic_is_an_answer() {
     let answer = crate::answer::answer(|| panic!("the test wants it"));
     assert_eq!(kind(&read(&answer)), "other");
+}
+
+/// The first event that is as it should be. One that says again what the reply
+/// to opening had may come before.
+fn event_where(session: i64, right: impl Fn(&Value) -> bool) -> Value {
+    (0..5).map(|_| event(session)).find(right).expect("the event")
+}
+
+/// What the Mac answers, which has to be yes.
+fn result(session: i64, request: Value) -> Value {
+    let mut answer = read(&calls::request(session, &request.to_string(), LONG));
+    assert_eq!(answer["ok"], true, "{request}: {answer}");
+    answer["result"].take()
+}
+
+#[test]
+fn the_app_hears_what_else_the_mac_has() {
+    let mac = Mac::new();
+    let answer = mac.connect(&mac.pair());
+    assert_eq!(answer["features"], json!(["term", "agent"]));
+    calls::close(answer["handle"].as_i64().unwrap());
+}
+
+#[test]
+fn a_terminal_is_opened_typed_into_and_ends() {
+    let mac = Mac::new();
+    mac.host.lines.lock().unwrap().push("one".into());
+    let session = mac.session();
+    let screen = result(session, json!({ "t": "term_open", "pane": 7 }));
+    assert_eq!(screen["cols"], 80);
+    assert_eq!(screen["lines"], json!([{ "runs": [{ "text": "one" }] }]));
+
+    result(session, json!({ "t": "term_type", "pane": 7, "text": "Tiếng Việt 🚀" }));
+    result(session, json!({ "t": "term_key", "pane": 7, "key": "c", "ctrl": true }));
+    result(session, json!({ "t": "term_paste", "pane": 7, "text": "a\nb" }));
+    let done = mac.host.done.lock().unwrap().clone();
+    assert_eq!(done[0], r#"Type("Tiếng Việt 🚀")"#);
+    assert_eq!(done[1], "Key { key: Character('c'), ctrl: true, alt: false, shift: false }");
+    assert_eq!(done[2], r#"Paste("a\nb")"#);
+
+    // Only the line that is new goes over the wire, but the app is given all.
+    mac.server.term_changed(7);
+    let changed = event_where(session, |event| event["t"] == "term" && event["screen"]["lines"].as_array().is_some_and(|lines| lines.len() == 2));
+    assert_eq!(changed["pane"], 7);
+
+    let history = result(session, json!({ "t": "term_history", "pane": 7, "before": 50, "count": 2 }));
+    assert_eq!(history, json!({ "first": 48, "lines": [{ "runs": [{ "text": "48" }] }, { "runs": [{ "text": "49" }] }] }));
+    assert_eq!(result(session, json!({ "t": "pane_close", "pane": 7, "force": false })), json!({ "type": "running", "command": "pnpm dev" }));
+    assert_eq!(result(session, json!({ "t": "pane_close", "pane": 7, "force": true })), json!({ "type": "closed" }));
+    assert_eq!(kind(&read(&calls::request(session, r#"{"t":"term_open","pane":9}"#, LONG))), "refused");
+
+    mac.server.term_gone(7, TermStatus::Closed);
+    let ended = event_where(session, |event| event["t"] == "term_status");
+    assert_eq!(ended["status"], json!({ "type": "closed" }));
+    calls::close(session);
+}
+
+#[test]
+fn a_conversation_is_opened_followed_and_answered() {
+    let mac = Mac::new();
+    let session = mac.session();
+    let view = result(session, json!({ "t": "agent_open", "pane": 7 }));
+    assert_eq!(view["status"], json!({ "type": "working" }));
+    assert_eq!(view["items"][0], json!({ "type": "step", "id": "s1", "kind": "Other", "title": "Edited a.rs" }));
+
+    let news = AgentItem::Message { id: "m1".into(), markdown: "**Done**".into() };
+    mac.server.agent_changed(7, AgentChange { status: Some(AgentStatus::Finished), upserts: vec![news], ..AgentChange::default() });
+    let changed = event_where(session, |event| event["t"] == "agent" && event["view"]["status"]["type"] == "finished");
+    assert_eq!(changed["pane"], 7);
+    assert_eq!(changed["view"]["items"].as_array().unwrap().len(), 2);
+
+    assert_eq!(result(session, json!({ "t": "agent_detail", "pane": 7, "item": "s1" })), json!({ "type": "output", "text": "of s1" }));
+    result(session, json!({ "t": "agent_choose", "pane": 7, "ask": "a1", "index": 2 }));
+    assert_eq!(*mac.host.done.lock().unwrap(), ["Choose(2) a1"]);
+    let late = read(&calls::request(session, r#"{"t":"agent_approve","pane":7,"ask":"old"}"#, LONG));
+    assert_eq!(kind(&late), "refused");
+    assert_eq!(late["error"]["text"], "the agent asks something else now");
+    calls::close(session);
 }
