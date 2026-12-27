@@ -8,6 +8,16 @@ use crate::pilot::destination::Held;
 use crate::remote::facts::{Facts, Last, Terminal, told};
 use crate::remote::{Front, shape, unix};
 
+/// `title` without the sign in front of it with which an agent shows that it works. That
+/// turns, and every turn would be another title for every phone.
+fn still(title: &str) -> &str {
+    let sign = |c: char| matches!(c, '\u{2800}'..='\u{28FF}' | '·' | '✢' | '✳' | '✶' | '✻' | '✽');
+    match title.split_once(' ') {
+        Some((signs, rest)) if !signs.is_empty() && signs.chars().all(sign) && !rest.trim().is_empty() => rest.trim_start(),
+        _ => title,
+    }
+}
+
 impl App {
     /// The windows by their number, which stays: in which order they lie on
     /// each other changes with every click. One not on screen yet is left out.
@@ -43,8 +53,11 @@ impl App {
     /// What a phone is told a tab is called. Of a pane that is kept on the Mac not
     /// what its program calls itself: with an agent that is what it works on.
     pub(super) fn title_told(&self, tab: &Tab) -> String {
-        if tab.name.is_some() || !self.agents.is_kept(tab.focus) {
+        if tab.name.is_some() {
             return self.listed_title(tab);
+        }
+        if !self.agents.is_kept(tab.focus) {
+            return still(&self.listed_title(tab)).to_string();
         }
         let cwd = self.panes.get(&tab.focus).and_then(|pane| pane.cwd.as_deref());
         tabs::title(&tabs::TitleParts { cwd, home: tabs::home(), ..Default::default() })
@@ -100,5 +113,20 @@ impl App {
             },
             ended: pane.ended,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::still;
+
+    #[test]
+    fn a_title_does_not_change_with_the_sign_that_turns() {
+        for sign in ["⠂", "⠐", "✳", "⠋", "·"] {
+            assert_eq!(still(&format!("{sign} Fix the timeout")), "Fix the timeout");
+        }
+        for as_it_is in ["Fix the timeout", "✳", "⠂ ", "✳Fix", "- a", "", "* todo.md"] {
+            assert_eq!(still(as_it_is), as_it_is);
+        }
     }
 }
