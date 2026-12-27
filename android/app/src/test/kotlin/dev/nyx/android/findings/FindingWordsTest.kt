@@ -109,7 +109,9 @@ class FindingWordsTest {
             listOf(FindingAction.AskRepair, FindingAction.Acknowledge, FindingAction.Dismiss),
             actionsOf(finding),
         )
-        assertEquals(FindingAction.SeeRepair, actionsOf(finding.copy(status = Status.Resolved)).first())
+        val repaired = finding.copy(status = Status.Resolved)
+        assertEquals(FindingAction.SeeRepair, actionsOf(repaired, repair = true).first())
+        assertEquals("no button that leads nowhere", listOf(FindingAction.Reopen), actionsOf(repaired))
         assertEquals(listOf(FindingAction.Reopen), actionsOf(finding.copy(status = Status.Dismissed)))
         assertTrue(FindingAction.SeeNow in actionsOf(finding.copy(stale = true)))
         assertTrue(FindingAction.SeeThen in actionsOf(finding.copy(stale = true), now = true))

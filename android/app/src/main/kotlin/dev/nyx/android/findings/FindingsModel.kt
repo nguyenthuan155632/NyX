@@ -43,9 +43,12 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
     var now by mutableStateOf(false)
         private set
 
-    /** What the repair of the open finding changed, while that is shown. */
-    var repair by mutableStateOf<Loaded<FileDiff>?>(null)
+    /** What the repair of the open finding changed. Null when the Mac does not have it. */
+    var repair by mutableStateOf<FileDiff?>(null)
         private set
+    var showsRepair by mutableStateOf(false)
+        private set
+    private var readingRepair: Job? = null
 
     /** The stopped reviews whose findings the person asked to see. */
     var seen by mutableStateOf(emptySet<String>())
@@ -92,12 +95,12 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
     fun close() {
         reading?.cancel()
         openId = null
-        repair = null
+        forgetRepair()
     }
 
     private fun read(finding: Finding, ofNow: Boolean = false) {
         now = ofNow
-        repair = null
+        readRepair(finding)
         lines = Loaded.Loading
         reading?.cancel()
         reading = viewModelScope.launch {
@@ -118,17 +121,25 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
         open?.let { read(it, ofNow = !now) }
     }
 
+    /** Not every Mac can tell what a repair changed, so it is offered only once it is there. */
+    private fun readRepair(finding: Finding) {
+        forgetRepair()
+        if (finding.standing != Standing.Repaired) return
+        readingRepair = viewModelScope.launch { repair = link.repairDiff(finding.id).getOrNull() }
+    }
+
+    private fun forgetRepair() {
+        readingRepair?.cancel()
+        repair = null
+        showsRepair = false
+    }
+
     fun showRepair() {
-        val finding = open ?: return
-        repair = Loaded.Loading
-        viewModelScope.launch {
-            val diff = link.repairDiff(finding.id).loaded()
-            if (openId == finding.id && repair != null) repair = diff
-        }
+        showsRepair = repair != null
     }
 
     fun hideRepair() {
-        repair = null
+        showsRepair = false
     }
 
     fun see(review: Review) {
@@ -187,5 +198,3 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
         }
     }
 }
-
-private fun <T> Result<T>.loaded(): Loaded<T> = fold({ Loaded.Ready(it) }, { Loaded.Failed(it.message.orEmpty()) })

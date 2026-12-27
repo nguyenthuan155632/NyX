@@ -32,12 +32,15 @@ enum class FindingAction(@param:StringRes val label: Int, val isMain: Boolean = 
     Dismiss(R.string.finding_dismiss),
 }
 
-/** What can be done about a finding. [now] is whether the lines of now are shown for a stale one. */
-fun actionsOf(finding: Finding, now: Boolean = false): List<FindingAction> = when (finding.standing) {
+/**
+ * What can be done about a finding. [now] is whether the lines of now are shown for a stale one, [repair] whether
+ * what a repair changed can be shown.
+ */
+fun actionsOf(finding: Finding, now: Boolean = false, repair: Boolean = false): List<FindingAction> = when (finding.standing) {
     Standing.Open, Standing.Failed, Standing.Assigned ->
         listOf(FindingAction.AskRepair, FindingAction.Acknowledge, FindingAction.Dismiss)
     Standing.Acknowledged -> listOf(FindingAction.AskRepair, FindingAction.Reopen, FindingAction.Dismiss)
-    Standing.Repaired -> listOf(FindingAction.SeeRepair, FindingAction.Reopen)
+    Standing.Repaired -> listOfNotNull(FindingAction.SeeRepair.takeIf { repair }, FindingAction.Reopen)
     Standing.Stale -> listOf(
         FindingAction.ReviewAgain,
         if (now) FindingAction.SeeThen else FindingAction.SeeNow,

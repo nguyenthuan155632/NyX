@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -20,6 +21,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
+import dev.nyx.android.agent.markdown.Words
+import dev.nyx.android.agent.markdown.parseInline
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
@@ -98,8 +101,10 @@ fun FindingCard(
                 maxLines = 1,
             )
         }
-        Text(finding.title, Modifier.semantics { heading() }, style = DiffType.findingTitle)
-        Text(finding.text, style = DiffType.finding)
+        val title = remember(finding.title) { parseInline(finding.title) }
+        val text = remember(finding.text) { parseInline(finding.text) }
+        Words(title, DiffType.findingTitle, colors.ink, Modifier.semantics { heading() })
+        Words(text, DiffType.finding, colors.ink)
         if (asReviewed) {
             Text(stringResource(R.string.finding_as_reviewed), style = NyxType.rowText, color = colors.muted)
         }

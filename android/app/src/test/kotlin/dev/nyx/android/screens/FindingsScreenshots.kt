@@ -5,6 +5,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.nyx.android.findings.FindingsModel
 import dev.nyx.android.findings.FindingsScreen
+import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeFindingsLink.Scene
 import dev.nyx.android.link.fake.SampleFindings
@@ -24,7 +25,12 @@ class FindingsScreenshots(private val theme: String) {
     val compose = createComposeRule()
 
     private val link by lazy { FakeFindingsLink(mainScope()) { PANEL_NOW } }
-    private val model by lazy { FindingsModel(link) }
+    private var agents = SampleFindings.agents
+    private val model by lazy {
+        FindingsModel(object : FindingsLink by link {
+            override fun agents() = agents
+        })
+    }
 
     private fun show(scene: Scene? = Scene.Findings, online: Boolean = true) {
         compose.show(theme == "dark") {
@@ -87,6 +93,19 @@ class FindingsScreenshots(private val theme: String) {
         compose.onNodeWithText("See the request").performClick()
         compose.waitForIdle()
         take("ask-with-the-request")
+    }
+
+    @Test
+    fun askNobody() {
+        agents = emptyList()
+        show()
+        open(SampleFindings.TWICE)
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Ask an agent to repair").performClick()
+        compose.waitForIdle()
+        take("ask-nobody")
+        compose.onNodeWithText("No agent is running", substring = true).assertExists()
+        compose.onNodeWithText("Send to", substring = true).assertDoesNotExist()
     }
 
     @Test

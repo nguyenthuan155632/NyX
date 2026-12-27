@@ -48,7 +48,7 @@ fun FindingPage(
     offline: @Composable () -> Unit = {},
 ) {
     val listed = model.listed
-    val actions = actionsOf(finding, model.now)
+    val actions = actionsOf(finding, model.now, repair = model.repair != null)
     val position = listed.indexOfFirst { it.id == finding.id } + 1
     Column(Modifier.fillMaxSize()) {
         FileBar(finding.fileName, stringResource(R.string.position_of, position, listed.size), onBack) {
@@ -102,7 +102,7 @@ fun findingRows(finding: Finding, lines: Loaded<FindingLines>, words: Words): Li
 
 /** What a repair changed. */
 @Composable
-fun RepairPage(finding: Finding, repair: Loaded<FileDiff>, bottom: Dp, onBack: () -> Unit) {
+fun RepairPage(finding: Finding, repair: FileDiff, bottom: Dp, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         FileBar(finding.fileName, null, onBack) {
             Text(
@@ -113,16 +113,8 @@ fun RepairPage(finding: Finding, repair: Loaded<FileDiff>, bottom: Dp, onBack: (
             )
         }
         Divider()
-        when (repair) {
-            Loaded.Loading -> Unit
-            is Loaded.Failed -> Text(
-                repair.message.ifEmpty { stringResource(R.string.mac_could_not) },
-                Modifier.padding(20.dp),
-                color = Nyx.colors.muted,
-            )
-            is Loaded.Ready -> rememberDiffRows(repair.value)?.let {
-                Box(Modifier.weight(1f)) { DiffView(it, wrap = true, Modifier.fillMaxSize(), bottom = bottom) }
-            }
+        rememberDiffRows(repair)?.let {
+            Box(Modifier.weight(1f)) { DiffView(it, wrap = true, Modifier.fillMaxSize(), bottom = bottom) }
         }
     }
 }

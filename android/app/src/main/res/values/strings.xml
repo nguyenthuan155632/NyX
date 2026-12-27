@@ -640,6 +640,7 @@
     <string name="ask_note">Note</string>
     <string name="ask_hide_request">Hide the request</string>
     <string name="ask_see_request">See the request</string>
+    <string name="ask_nobody">No agent is running in NyX. Start Claude Code or Codex in a pane on the Mac, then ask again.</string>
     <string name="ask_send_new">Send to a new agent</string>
     <string name="ask_send_to">Send to %1$s</string>
     <plurals name="review_running">

@@ -20,6 +20,7 @@ import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxSheet
+import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
 import dev.nyx.android.design.ReplyField
 import dev.nyx.android.design.ReplyLabels
@@ -48,6 +49,10 @@ fun AskSheet(
             if (agent != null && online) close { onSend(agent, note) }
         }
 
+        if (asked.agents.isEmpty()) {
+            Text(stringResource(R.string.ask_nobody), style = NyxType.body, color = Nyx.colors.muted)
+            return@NyxSheet
+        }
         asked.agents.forEachIndexed { index, it ->
             OptionRow(it.name, it.note, selected = index == chosen, onSelect = { chosen = index })
         }

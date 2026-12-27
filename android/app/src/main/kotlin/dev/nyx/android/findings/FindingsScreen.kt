@@ -73,8 +73,8 @@ fun FindingsScreen(model: FindingsModel, now: Long, online: Boolean, bottom: Dp,
         val isList = stopped == null && reviews.any { it.findings.isNotEmpty() || it.state == Review.State.Running }
         val fill = layout == PageLayout.Low || layout == PageLayout.One && open != null
         LaunchedEffect(fill) { actions.fillScreen(fill) }
-        BackHandler(model.repair != null || layout == PageLayout.One && open != null) {
-            if (model.repair != null) model.hideRepair() else model.close()
+        BackHandler(model.showsRepair || layout == PageLayout.One && open != null) {
+            if (model.showsRepair) model.hideRepair() else model.close()
         }
 
         val offline: @Composable () -> Unit = { if (!connected) OfflineBanner(actions.retry) }
@@ -142,7 +142,7 @@ private fun Detail(
     offline: @Composable () -> Unit = {},
 ) {
     val repair = model.repair
-    if (repair != null) {
+    if (repair != null && model.showsRepair) {
         RepairPage(finding, repair, bottom, model::hideRepair)
     } else {
         FindingPage(model, finding, now, online, bottom, onBack, offline)

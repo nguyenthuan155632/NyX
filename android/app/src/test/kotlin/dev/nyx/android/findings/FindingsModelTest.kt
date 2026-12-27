@@ -1,0 +1,76 @@
+package dev.nyx.android.findings
+
+import dev.nyx.android.link.FileDiff
+import dev.nyx.android.link.FindingsLink
+import dev.nyx.android.link.fake.FakeFindingsLink
+import dev.nyx.android.link.fake.FakeFindingsLink.Scene
+import dev.nyx.android.link.fake.SampleFindings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class FindingsModelTest {
+    private val dispatcher = StandardTestDispatcher()
+    private var hasRepairs = true
+
+    @Before
+    fun main() = Dispatchers.setMain(dispatcher)
+
+    @After
+    fun reset() = Dispatchers.resetMain()
+
+    private fun test(body: suspend TestScope.(FindingsModel) -> Unit) = runTest(dispatcher) {
+        val fake = FakeFindingsLink(backgroundScope) { 0 }
+        val model = FindingsModel(
+            object : FindingsLink by fake {
+                override suspend fun repairDiff(finding: String): Result<FileDiff> =
+                    if (hasRepairs) fake.repairDiff(finding) else Result.failure(Exception("The Mac does not know what it changed."))
+            },
+        )
+        fake.show(Scene.Repaired)
+        testScheduler.advanceTimeBy(1_000)
+        body(model)
+    }
+
+    private fun TestScope.open(model: FindingsModel, id: String) {
+        model.open(model.listed.first { it.id == id })
+        testScheduler.advanceTimeBy(1_000)
+    }
+
+    @Test
+    fun `what a repair changed is there to be shown`() = test { model ->
+        open(model, SampleFindings.TWICE)
+        assertNotNull(model.repair)
+        assertFalse(model.showsRepair)
+        model.showRepair()
+        assertTrue(model.showsRepair)
+        model.close()
+        assertFalse(model.showsRepair)
+        open(model, SampleFindings.CARD)
+        assertNull("of another finding", model.repair)
+    }
+
+    @Test
+    fun `a Mac that cannot tell what a repair changed gets no button for it`() = test { model ->
+        hasRepairs = false
+        open(model, SampleFindings.TWICE)
+        assertEquals(Standing.Repaired, model.open?.standing)
+        assertEquals(listOf(FindingAction.Reopen), actionsOf(checkNotNull(model.open), repair = model.repair != null))
+        model.showRepair()
+        assertFalse(model.showsRepair)
+        assertNull("nothing is said about it", model.note)
+    }
+}

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -28,6 +29,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
+import dev.nyx.android.agent.markdown.Words
+import dev.nyx.android.agent.markdown.parseInline
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
@@ -137,10 +140,10 @@ private fun FindingRow(finding: Finding, first: Boolean, last: Boolean, selected
                     // Open goes without saying.
                     if (finding.standing != Standing.Open) StandingChip(finding)
                 }
-                Text(
-                    finding.title,
-                    style = DiffType.rowTitle,
-                    color = if (finding.standing.isQuiet) colors.muted else colors.ink,
+                Words(
+                    remember(finding.title) { parseInline(finding.title) },
+                    DiffType.rowTitle,
+                    if (finding.standing.isQuiet) colors.muted else colors.ink,
                 )
                 Text(
                     finding.place,
