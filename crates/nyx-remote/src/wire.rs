@@ -15,6 +15,7 @@ use crate::findings::{AgentTarget, Review};
 use crate::git::{GitStatus, Repo};
 use crate::id::{DeviceId, Key};
 use crate::loaded::Loaded;
+use crate::look::{LookTarget, Shot};
 use crate::model::Workspace;
 use crate::request::Request;
 use crate::term::TermStatus;
@@ -81,6 +82,8 @@ pub mod feature {
     pub const GIT: &str = "git";
     /// The reviews: every request that begins with `findings_`.
     pub const FINDINGS: &str = "findings";
+    /// Pictures of the Mac: every request that begins with `look_` or `note`.
+    pub const LOOK: &str = "look";
 }
 
 /// A request as it is sent.
@@ -117,6 +120,10 @@ pub(crate) enum FromMac {
     GitStatus { repo: String, status: Loaded<GitStatus> },
     /// The reviews, and who can take a request, for who watches them.
     Findings { reviews: Loaded<Vec<Review>>, agents: Vec<AgentTarget> },
+    /// What a phone looks at, for who watches it.
+    Look { target: LookTarget, shot: Shot },
+    /// No picture of it can be taken now, and why.
+    LookFailed { target: LookTarget, error: String },
     #[serde(other)]
     Unknown,
 }

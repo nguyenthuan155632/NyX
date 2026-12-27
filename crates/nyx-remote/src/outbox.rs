@@ -173,6 +173,12 @@ impl Outbox {
         self.reply_and(reply, |state| state.topics.begin_with(topic, shot))
     }
 
+    /// Send `reply`, and from then on what is shown of `topic` that is newer than
+    /// `revision`.
+    pub(crate) fn expect_topic(&self, reply: Vec<u8>, topic: Topic, revision: u64) -> bool {
+        self.reply_and(reply, |state| state.topics.expect(topic, revision))
+    }
+
     pub(crate) fn close_topic(&self, topic: &Topic) {
         lock(&self.state).topics.close(topic);
     }

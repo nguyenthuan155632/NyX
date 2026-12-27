@@ -1,6 +1,7 @@
 //! A phone as a remote for NyX: it shows what runs in the windows on the Mac,
 //! answers an agent that waits, and has the terminals of the panes, the
-//! conversations of the agents, the repositories and the reviews.
+//! conversations of the agents, the repositories, the reviews and pictures of
+//! what is on the Mac.
 //!
 //! Both ends are in here. NyX has the [`Server`] and is its [`Host`]; the
 //! phone calls [`pair`] once, keeps what it gets, and opens a [`Session`] with
@@ -40,6 +41,7 @@ mod latest;
 pub mod limits;
 mod link;
 mod loaded;
+mod look;
 mod model;
 mod noise;
 mod outbox;
@@ -71,6 +73,7 @@ pub use id::{DeviceId, Key};
 pub use key::TermKey;
 pub use link::{PairingLink, pairing_link, parse_pairing_link};
 pub use loaded::Loaded;
+pub use look::{LookAct, LookKey, LookKind, LookNav, LookOffer, LookTarget, Shot};
 pub use model::{Kind, Layout, Pane, State, Tab, Window, Workspace};
 pub use picture::{Mime, Picture, Size};
 pub use request::Request;

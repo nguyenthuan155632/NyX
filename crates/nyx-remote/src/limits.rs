@@ -71,6 +71,20 @@ pub const MAX_PICTURE: usize = 3 * 1024 * 1024 / 4 * 3;
 /// The largest that a phone may want the longest side of a picture, in pixels.
 pub const MAX_PICTURE_SIDE: u32 = 8192;
 
+/// Most things that one connection looks at at once.
+pub const MAX_LOOKS: usize = 2;
+/// Most of them for all connections together. What several look at counts once.
+pub const MAX_LOOKS_IN_ALL: usize = 4;
+/// Most things that are offered to be looked at.
+pub const MAX_OFFERS: usize = 200;
+/// How long after a shot the next one is taken, in milliseconds, when a phone
+/// does not say.
+pub const LOOK_EVERY: u32 = 2000;
+/// The longest that a phone can say.
+pub const MAX_LOOK_EVERY: u32 = 60 * 60 * 1000;
+/// The farthest that is scrolled at once, as many times the picture.
+pub const MAX_SCROLL: f64 = 10.0;
+
 /// Most topics that one connection watches at once, such as the status of a
 /// repository.
 pub const MAX_WATCHED: usize = 32;

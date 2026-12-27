@@ -10,9 +10,10 @@ use super::findings::{self, FindingMark};
 use super::shared::Shared;
 use super::terminal::{self, Outcome, TermInput};
 use super::watches::Mark;
-use super::{git, looks};
+use super::{git, look, looks};
 use crate::agent_news::Moment;
 use crate::id::DeviceId;
+use crate::look::{LookAct, LookTarget};
 use crate::outbox::Outbox;
 use crate::term::TermScreen;
 use crate::topic::{Shot, Topic};
@@ -32,6 +33,9 @@ pub(crate) enum Then {
     /// Send `shot`, which is what there was of `topic` at `mark`, and what comes
     /// after it.
     Show { topic: Topic, shot: Arc<Shot>, mark: Mark },
+    /// Have `target` looked at from now on, and send what is newer than
+    /// `revision`.
+    Look { target: LookTarget, revision: u64 },
     Close,
 }
 
@@ -58,6 +62,8 @@ pub(crate) fn answer(visit: &Visit, outbox: &Arc<Outbox>, device: DeviceId, requ
         Request::GitUnwatch { repo } => looks::unwatch(visit, outbox, &Topic::git(repo)),
         Request::FindingsWatch => return looks::watch(visit, outbox, Topic::Findings),
         Request::FindingsUnwatch => looks::unwatch(visit, outbox, &Topic::Findings),
+        Request::LookWatch { target, max, every } => return look::watch(visit, outbox, target, max, every),
+        Request::LookUnwatch { target } => look::unwatch(visit, outbox, &target),
         other => host(shared, other),
     };
     (outcome, Then::Nothing)
@@ -108,6 +114,13 @@ pub(crate) fn host(shared: &Shared, request: Request) -> Outcome {
         Request::FindingsAskReview { pane, note } => findings::ask_review(shared, pane, note.as_deref()),
         Request::FindingsReviewAgain { finding } => findings::review_again(shared, &finding),
         Request::FindingsContinueReview { review } => findings::continue_review(shared, &review),
+        Request::LookTargets => look::targets(shared),
+        Request::LookShot { target, max } => look::shot(shared, target, max),
+        Request::LookTap { target, x, y } => look::act(shared, target, LookAct::Tap { x, y }),
+        Request::LookScroll { target, dx, dy } => look::act(shared, target, LookAct::Scroll { dx, dy }),
+        Request::LookText { target, text } => look::act(shared, target, LookAct::Text(text)),
+        Request::LookKey { target, key } => look::act(shared, target, LookAct::Key(key)),
+        Request::LookNav { target, nav } => look::act(shared, target, LookAct::Nav(nav)),
         // These are done above, for the phone that asks.
         Request::Hello { .. }
         | Request::Watch
@@ -120,6 +133,8 @@ pub(crate) fn host(shared: &Shared, request: Request) -> Outcome {
         | Request::GitUnwatch { .. }
         | Request::FindingsWatch
         | Request::FindingsUnwatch
+        | Request::LookWatch { .. }
+        | Request::LookUnwatch { .. }
         | Request::Unknown => Err("this NyX does not know the request".into()),
     }
 }

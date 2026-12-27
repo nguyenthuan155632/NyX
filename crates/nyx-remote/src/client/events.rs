@@ -10,6 +10,7 @@ use crate::agent::{AgentView, is_false};
 use crate::findings::{AgentTarget, Review};
 use crate::git::{GitStatus, Repo};
 use crate::loaded::Loaded;
+use crate::look::{LookTarget, Shot};
 use crate::model::Workspace;
 use crate::sync::{lock, wait};
 use crate::term::{TermScreen, TermStatus};
@@ -21,7 +22,9 @@ use crate::topic::Topic;
 /// `{"t":"agent","pane":7,"view":{…},"reset":true}`,
 /// `{"t":"git_repos","repos":[…]}`,
 /// `{"t":"git_status","repo":"…","status":{"type":"ready","value":{…}}}`,
-/// `{"t":"findings","reviews":{"type":"ready","value":[…]},"agents":[…]}` or
+/// `{"t":"findings","reviews":{"type":"ready","value":[…]},"agents":[…]}`,
+/// `{"t":"look","target":{…},"shot":{…}}`,
+/// `{"t":"look_failed","target":{…},"error":"…"}` or
 /// `{"t":"closed","reason":"…"}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -51,6 +54,11 @@ pub enum Event {
     /// The reviews, the newest first, and who can take a request, while they
     /// are watched. They are never [`Loaded::Loading`].
     Findings { reviews: Loaded<Vec<Review>>, agents: Vec<AgentTarget> },
+    /// What something looks like now, while it is watched.
+    Look { target: LookTarget, shot: Shot },
+    /// No picture of it could be taken, and why, in words for the person. It is
+    /// still watched, and tried again.
+    LookFailed { target: LookTarget, error: String },
     /// The session is over.
     Closed { reason: String },
 }

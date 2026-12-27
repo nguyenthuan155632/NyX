@@ -20,6 +20,7 @@ runtime, and is the same code on macOS and Android.
 - [The conversations of the agents](#the-conversations-of-the-agents)
 - [The repositories](#the-repositories)
 - [The reviews](#the-reviews)
+- [Looking at the Mac](#looking-at-the-mac)
 - [Limits and times](#limits-and-times)
 - [Where the paired phones are stored](#where-the-paired-phones-are-stored)
 - [How NyX uses it](#how-nyx-uses-it)
@@ -297,8 +298,8 @@ picks, and gets exactly one reply to each:
 ```
 
 The replies come in the order of the requests, but for those to what may take long:
-`git_refresh`, `git_commit`, `git_write_message`, `findings_refresh` and `agent_picture` are
-done beside the others, and their replies come when they are done. There can be 4 of them under way.
+`git_refresh`, `git_commit`, `git_write_message`, `findings_refresh`, `agent_picture`
+and `look_shot` are done beside the others, and their replies come when they are done. There can be 4 of them under way.
 
 `result` is left out when there is nothing to say.
 
@@ -319,6 +320,7 @@ done beside the others, and their replies come when they are done. There can be 
 | `agent` | [The conversations of the agents](#the-conversations-of-the-agents) |
 | `git` | [The repositories](#the-repositories) |
 | `findings` | [The reviews](#the-reviews) |
+| `look` | [Looking at the Mac](#looking-at-the-mac) |
 
 It is the app that lists what it really does, in `Host::features`. A Mac that leaves
 `features` out has none of them, and a phone passes over a name that it does not know.
@@ -331,7 +333,7 @@ ends the connection. So does a first request that is not `hello`, after an error
 
 What the Mac sends on its own has no `id`: `{"t":"workspace","workspace":{…}}`,
 `term` and `term_status` of a pane that is open, `agent` of a conversation that is,
-and `git_repos`, `git_status` and `findings` when they are watched. A phone passes over a `t` that it
+and `git_repos`, `git_status`, `findings`, `look` and `look_failed` when they are watched. A phone passes over a `t` that it
 does not know.
 
 ### The workspace
@@ -607,6 +609,75 @@ are empty when they could not be read.
 When the reviews are more than may be sent, the oldest are left out, and the last findings of
 the oldest one that is there. The app has no place to say so, and nothing does.
 
+## Looking at the Mac
+
+A Mac with the feature `look` sends pictures of a pane, of a window of NyX or of a whole
+screen, and takes clicks and text for a web page. **NyX does not name it yet**: the crate has
+both ends, and the app has still to take the pictures.
+
+### What leaves the Mac
+
+A picture has in it whatever is there to see. That of a screen has every app on it, with
+notifications and what other people wrote to you. It goes to a paired phone only, over the
+encrypted channel, only when that phone asks for it or while it watches, and no copy is kept
+once it is sent. These are the rules for the app on the Mac, as the crate cannot know:
+
+- **A private web page is never offered**, and never shot: the id comes from the phone, and may
+  be that of one that is private or became so. A picture of a window or a screen that would
+  show one is refused, or has nothing in its place.
+- Windows and screens are only to look at. What is done to one is refused, with words that
+  say so. So is what is done to a private page.
+- The error of a refusal reaches the phone as it is, for the person to read. It says what to do:
+  `NyX needs Screen Recording permission on this Mac`.
+- The app scales the picture to what the phone asked for. The crate changes none.
+
+### What a phone asks
+
+`target` is `{"type":"pane","id":7}`, `{"type":"window","id":1}` or `{"type":"screen","id":2}`.
+`max` is the longest side of the picture that the phone wants, from 1 to 8,192 pixels.
+
+| Request | What it does | `result` |
+| --- | --- | --- |
+| `{"t":"look_targets","id":2}` | Reads what can be looked at now | `[{"type":"pane","id":7,"title":"Shop","kind":"web"},{"type":"window","id":1,"title":"shop"},{"type":"screen","id":2,"name":"Built-in","width":3024,"height":1964}]` |
+| `{"t":"look_shot","id":3,"target":{…},"max":1600}` | Takes one picture | A [shot](#a-shot) |
+| `{"t":"look_watch","id":4,"target":{…},"max":1200,"every":2000}` | Sends a picture now, and another when it looks different, at most one in `every` milliseconds. Without `every` that is 2,000; less than 500 is 500. Again, it sends it again, as is asked for now. After an error it is not watched | |
+| `{"t":"look_unwatch","id":5,"target":{…}}` | Sends it no more. The end of the connection does the same for all | |
+| `{"t":"look_tap","id":6,"target":{…},"x":0.5,"y":0.25}` | Clicks at this place of the picture: `x` from the left and `y` from the top, each from 0 to 1 | |
+| `{"t":"look_scroll","id":7,"target":{…},"dx":0,"dy":0.5}` | Scrolls on, here by half the height of the picture. Less than 0 is back; each is from −10 to 10 | |
+| `{"t":"look_text","id":8,"target":{…},"text":"sam"}` | Types into what has the focus on the page | |
+| `{"t":"look_key","id":9,"target":{…},"key":"Enter"}` | Presses `Enter`, `Backspace`, `Tab`, `Esc`, `Up`, `Down`, `Left` or `Right` | |
+| `{"t":"look_nav","id":10,"target":{…},"do":"back"}` | Goes `back` or `forward`, or does a `reload` | |
+
+`kind` is `web` for a page, which is the only one that can be tapped, `terminal`, or a word
+that a phone may not know.
+
+### A shot
+
+```
+{"mime":"image/jpeg","data":"<base64>","width":1200,"height":780,
+  "taken":1800000000123,"of":{"width":2880,"height":1872}}
+```
+
+`mime` is `image/jpeg`, `image/png` or `image/webp`. `width` and `height` are those of this
+picture, and `of` is how large that is which it shows. `taken` is in milliseconds since 1970.
+
+What is watched comes like this:
+
+```
+{"t":"look","target":{"type":"pane","id":7},"shot":{…}}
+{"t":"look_failed","target":{"type":"pane","id":7},"error":"NyX needs Screen Recording permission on this Mac"}
+```
+
+- `look_failed` says that no picture can be taken now, once for each reason. The Mac goes on
+  trying, and a `look` comes when there is one again. So `look_watch` itself is `ok` also when
+  the first picture fails.
+- A picture that shows the same as the last one is not sent, whenever it was taken.
+- Of each target only the newest picture waits for a phone that is slow.
+- The app is asked for pictures on a thread that does nothing else, and only while a phone
+  watches. Phones that watch the same in the same size share them.
+- When the app says that something looks different (`Server::look_changed`), the next picture
+  is taken at once, but not within 500 milliseconds after the last.
+
 ## Limits and times
 
 | | |
@@ -628,6 +699,9 @@ the oldest one that is there. The app has no place to say so, and nothing does.
 | What a command printed | the last 512 KiB |
 | Lines of a diff | 5,000, and 1 MiB together |
 | Things that one connection watches, such as a status | 32 |
+| Things that one connection watches with `look_watch` | 2 |
+| of them for all connections together | 4; what several watch counts once |
+| Things that are offered to be looked at | 200 |
 | Repositories | 200 |
 | Files in a status, or named at once | 5,000 |
 | A status, or another list | 2 MiB |
@@ -650,6 +724,7 @@ the oldest one that is there. The app has no place to say so, and nothing does.
 | `ping` of an idle phone | every 15 seconds |
 | Looks at the workspace | at most 5 a second for all phones together, and none while no phone watches. A phone that begins to watch does not wait for its first |
 | Looks at a repository, or at the reviews | at most 5 a second for each, for all phones together, and none while no phone watches it |
+| Pictures of what a phone watches | one in 500 milliseconds at most, in 2 seconds when it does not say. None while no phone watches |
 | Looks at the screen of a pane | at most 30 a second for all phones together, and always one after the last change. None while no phone has it open |
 
 ## Where the paired phones are stored
@@ -743,12 +818,14 @@ In the crate:
 | Change what a phone has of git | [`src/git.rs`](../crates/nyx-remote/src/git.rs), and [`src/server/git.rs`](../crates/nyx-remote/src/server/git.rs) for what is checked first | As for the workspace, and `Git.kt` has to have it too. What the app gives no default is written also when it is null | `tests/git_wire.rs`, `tests/git.rs` |
 | Change what a phone has of the reviews | [`src/findings.rs`](../crates/nyx-remote/src/findings.rs), and [`src/server/findings.rs`](../crates/nyx-remote/src/server/findings.rs) for what is checked first | As for git, with `Findings.kt` | `tests/findings_wire.rs`, `tests/findings.rs` |
 | Let a phone watch something else as a whole | A `Topic` in [`src/topic.rs`](../crates/nyx-remote/src/topic.rs), and how it is read in [`src/server/looks.rs`](../crates/nyx-remote/src/server/looks.rs). When it is, and for whom, is in [`src/server/watches.rs`](../crates/nyx-remote/src/server/watches.rs) | What was asked for earlier never takes the place of what was asked for later | `a_status_that_is_watched_comes_now_and_when_it_changes` |
+| Change what can be looked at, or what is done to a page | [`src/look.rs`](../crates/nyx-remote/src/look.rs), and [`src/server/look.rs`](../crates/nyx-remote/src/server/look.rs) for what is checked first | The words of the host reach the phone as they are. What is private is for the host to keep | `tests/look_wire.rs`, `tests/look.rs` |
+| Change when a picture is taken, and for whom | [`src/server/plan.rs`](../crates/nyx-remote/src/server/plan.rs), which has no clock, and its thread in [`src/server/gaze.rs`](../crates/nyx-remote/src/server/gaze.rs) | Nobody asks the host while nobody watches | `tests/look_plan.rs`, `tests/look_flow.rs` |
 | Add a request that takes long | `is_long` in [`src/server/errands.rs`](../crates/nyx-remote/src/server/errands.rs) | The others of the phone go on meanwhile, so their order means nothing | `what_takes_long_holds_up_nothing_else` |
 | Change when a code is good | `Book` in [`src/server/book.rs`](../crates/nyx-remote/src/server/book.rs) | One code at a time. A try counts before it is answered | `tests/codes.rs` |
 | Change how a phone is paired | [`src/server/pairing.rs`](../crates/nyx-remote/src/server/pairing.rs) and [`src/client/pairing.rs`](../crates/nyx-remote/src/client/pairing.rs), which mirror each other; the key is made in [`src/spake.rs`](../crates/nyx-remote/src/spake.rs) | The phone proves that it has the code before the Mac does. It needs a new version, and a new salt | `tests/pairing.rs` |
 | Change the handshake or the frames | [`src/noise.rs`](../crates/nyx-remote/src/noise.rs), [`src/seal.rs`](../crates/nyx-remote/src/seal.rs), [`src/frame.rs`](../crates/nyx-remote/src/frame.rs) | It needs a new version (`PROTOCOL` in [`src/limits.rs`](../crates/nyx-remote/src/limits.rs)). The first five bytes of the preamble stay as they are in every version | `tests/channel.rs` |
 | Change a limit or a time | [`src/limits.rs`](../crates/nyx-remote/src/limits.rs) and [`src/timing.rs`](../crates/nyx-remote/src/timing.rs) | The silence allowed is more than twice the time between pings | `tests/caps.rs`, `tests/silence.rs` |
-| Ask the app something, or tell it | `Host` in [`src/server/host.rs`](../crates/nyx-remote/src/server/host.rs), from [`src/server/keeper.rs`](../crates/nyx-remote/src/server/keeper.rs) when no phone asked | Never on the thread that calls the server, and never with a lock held. Of the terminals, `src/server/pump.rs` asks | `tests/stop.rs`, `tests/watching.rs` |
+| Ask the app something, or tell it | `Host` in [`src/server/host.rs`](../crates/nyx-remote/src/server/host.rs), from [`src/server/keeper.rs`](../crates/nyx-remote/src/server/keeper.rs) when no phone asked | Never on the thread that calls the server, and never with a lock held. Of the terminals, `src/server/pump.rs` asks, and for pictures `src/server/gaze.rs` | `tests/stop.rs`, `tests/watching.rs` |
 
 The tests run both ends against each other on 127.0.0.1, with a clock that is set
 by hand: `cargo test -p nyx-remote`. They are in `src/tests`. The crate has to

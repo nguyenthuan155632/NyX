@@ -19,6 +19,7 @@ use crate::noise::{self, Failure};
 use crate::outbox::Outbox;
 use crate::preamble::{Purpose, Status};
 use crate::timed::{self, Timed};
+use crate::topic::Topic;
 use crate::request::Request;
 use crate::wire::{self, FromMac, Numbered, Reply};
 
@@ -102,6 +103,7 @@ fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Arc
         let sent = match &then {
             Then::View { pane, screen } => outbox.open_term(reply, *pane, screen.clone()),
             Then::Show { topic, shot, .. } => outbox.open_topic(reply, topic.clone(), shot.clone()),
+            Then::Look { target, revision } => outbox.expect_topic(reply, Topic::Look(*target), *revision),
             Then::Follow { pane, moment } => outbox.open_agent(reply, *pane, moment.clone()),
             _ => outbox.send(reply),
         };
@@ -113,7 +115,12 @@ fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Arc
             Then::Nothing => {}
             Then::View { pane, screen } => terminal::begin(visit, outbox, pane, screen.revision),
             Then::Follow { pane, .. } => visit.shared.agents.begin(pane, visit.id),
-            Then::Show { topic, mark, .. } => visit.shared.watches(&topic).begin(topic.clone(), visit.id, outbox, mark),
+            Then::Show { topic, mark, .. } => {
+                if let Some(watches) = visit.shared.watches(&topic) {
+                    watches.begin(topic, visit.id, outbox, mark);
+                }
+            }
+            Then::Look { target, .. } => visit.shared.gaze.begin(visit.id, &target),
             Then::Watch => {
                 outbox.show_again();
                 let first = visit.shared.peers.watch(visit.id);

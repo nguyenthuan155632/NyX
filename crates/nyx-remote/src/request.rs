@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::git::GitRefusal;
 use crate::key::TermKey;
+use crate::look::{LookKey, LookNav, LookTarget};
 
 /// What a phone asks. A new one is a variant here and an arm in `answer` of
 /// `server/dispatch.rs`.
@@ -141,6 +142,33 @@ pub enum Request {
     FindingsWatch,
     /// Send them no more.
     FindingsUnwatch,
+    /// What can be looked at now. The reply has a list of
+    /// [`LookOffer`](crate::LookOffer).
+    LookTargets,
+    /// A picture of `target`, with a longest side of `max` pixels. The reply
+    /// has a [`Shot`](crate::Shot).
+    LookShot { target: LookTarget, max: u32 },
+    /// Send one now and whenever it looks different, at most one in `every`
+    /// milliseconds.
+    LookWatch {
+        target: LookTarget,
+        max: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        every: Option<u32>,
+    },
+    /// Send them no more.
+    LookUnwatch { target: LookTarget },
+    /// Click on a page, at a place from 0 to 1 of the picture. This and those
+    /// after it are the acts of [`LookAct`](crate::LookAct).
+    LookTap { target: LookTarget, x: f64, y: f64 },
+    LookScroll { target: LookTarget, dx: f64, dy: f64 },
+    LookText { target: LookTarget, text: String },
+    LookKey { target: LookTarget, key: LookKey },
+    LookNav {
+        target: LookTarget,
+        #[serde(rename = "do")]
+        nav: LookNav,
+    },
     /// Any request that this version does not have.
     #[serde(other)]
     Unknown,

@@ -3,6 +3,7 @@
 
 use crate::client::Event;
 use crate::latest::Snapshot;
+use crate::look::LookTarget;
 use crate::wire::FromMac;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -13,6 +14,9 @@ pub(crate) enum Topic {
     GitStatus(String),
     /// The reviews, and who can take a request.
     Findings,
+    /// What something looks like. When that is found out is for
+    /// `server/gaze.rs`, not for `server/watches.rs` as with the others.
+    Look(LookTarget),
 }
 
 /// What there is of a topic at one moment, as it is sent.
@@ -33,6 +37,8 @@ impl Snapshot for Shot {
             // When it was read makes no difference.
             (FromMac::GitStatus { repo, status }, FromMac::GitStatus { repo: other, status: before }) => repo == other && status.says(before),
             (FromMac::Findings { reviews, agents }, FromMac::Findings { reviews: before, agents: others }) => reviews.says(before) && agents == others,
+            // When it was taken makes none either.
+            (FromMac::Look { shot, .. }, FromMac::Look { shot: before, .. }) => shot.shows(before),
             (message, other) => message == other,
         }
     }
@@ -45,6 +51,7 @@ impl Topic {
             Event::GitRepos { .. } => Some(Topic::GitRepos),
             Event::GitStatus { repo, .. } => Some(Topic::GitStatus(repo.clone())),
             Event::Findings { .. } => Some(Topic::Findings),
+            Event::Look { target, .. } | Event::LookFailed { target, .. } => Some(Topic::Look(*target)),
             Event::Workspace { .. } | Event::Term { .. } | Event::TermStatus { .. } | Event::Agent { .. } | Event::Closed { .. } => None,
         }
     }

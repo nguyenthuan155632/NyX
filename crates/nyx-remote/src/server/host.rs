@@ -3,6 +3,7 @@
 use super::agent::{AgentAnswer, AgentGone, NO_AGENTS};
 use super::findings::{FindingMark, NO_FINDINGS};
 use super::git::NO_GIT;
+use super::look::NO_LOOK;
 use super::terminal::{TermGone, TermInput, UNSUPPORTED};
 use super::Notice;
 #[cfg(doc)]
@@ -10,6 +11,7 @@ use super::Server;
 use crate::agent::{AgentPage, AgentView, StepDetail};
 use crate::findings::{AgentTarget, FindingLines, Review};
 use crate::git::{CommitAnswer, FileDiff, GitRefusal, GitStatus, Repo};
+use crate::look::{LookAct, LookOffer, LookTarget, Shot};
 use crate::model::Workspace;
 use crate::picture::Picture;
 use crate::term::{CloseAnswer, TermHistory, TermScreen};
@@ -228,6 +230,35 @@ pub trait Host: Send + Sync + 'static {
     fn findings_continue_review(&self, review: &str) -> Result<(), String> {
         let _ = review;
         Err(NO_FINDINGS.into())
+    }
+
+    /// What a phone may look at now. **A private page is never among them**, nor
+    /// is anything else that the person keeps off the phones.
+    fn look_targets(&self) -> Result<Vec<LookOffer>, String> {
+        Err(NO_LOOK.into())
+    }
+    /// A picture of `target` as it is now, scaled down so that its longest side
+    /// has at most `max` pixels, and as a file of at most
+    /// [`MAX_PICTURE`](crate::limits::MAX_PICTURE) bytes: a larger one is refused.
+    ///
+    /// The target comes from the phone. **It may be a private page, or one that
+    /// became private since**, and it is for the host to refuse that; a picture
+    /// of a window or a screen must not show one either. The error is read by
+    /// the person, so it says what to do: "NyX needs Screen Recording permission
+    /// on this Mac".
+    ///
+    /// For what is watched this is asked for on a thread that is only there for
+    /// that, again and again while a phone watches.
+    fn look_shot(&self, target: LookTarget, max: u32) -> Result<Shot, String> {
+        let _ = (target, max);
+        Err(NO_LOOK.into())
+    }
+    /// Do this to the page in the pane `target`. Windows and screens are only
+    /// to look at, as is a private page: refuse those. When the page looks
+    /// different then, [`Server::look_changed`] has it shown at once.
+    fn look_act(&self, target: LookTarget, act: LookAct) -> Result<(), String> {
+        let _ = (target, act);
+        Err(NO_LOOK.into())
     }
 
     /// Something changed that the app shows. Notices come one at a time, in

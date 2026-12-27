@@ -10,13 +10,16 @@ mod devices;
 mod dispatch;
 mod errands;
 mod findings;
+mod gaze;
 mod git;
 mod host;
 mod keeper;
 mod listen;
+mod look;
 mod looks;
 mod pairing;
 mod peers;
+mod plan;
 mod pump;
 mod session;
 mod shared;
@@ -37,6 +40,8 @@ pub use agent::{AgentAnswer, AgentGone};
 pub use book::Pairing;
 pub use findings::FindingMark;
 pub use host::Host;
+#[cfg(test)]
+pub(crate) use plan::{Due, Plan};
 pub use terminal::{TermGone, TermInput};
 #[cfg(test)]
 pub(crate) use listen::welcome;
@@ -45,6 +50,7 @@ pub(crate) use store::{read as read_store, write as write_store};
 
 use crate::agent::AgentChange;
 use crate::id::DeviceId;
+use crate::look::LookTarget;
 use crate::term::TermStatus;
 use crate::timing::Timing;
 use crate::topic::Topic;
@@ -128,6 +134,7 @@ impl Server {
         shared.spawn("remote terminals", |shared| pump::run(&shared))?;
         shared.spawn("remote git", |shared| shared.git.run(&shared))?;
         shared.spawn("remote findings", |shared| shared.findings.run(&shared))?;
+        shared.spawn("remote looks", |shared| shared.gaze.run(&shared))?;
         shared.spawn("remote listener", move |shared| listen::run(&shared, &listener))?;
         Ok(server)
     }
@@ -193,6 +200,14 @@ impl Server {
         self.shared.findings.changed(&Topic::Findings);
     }
 
+    /// `target` looks different now, so a phone that looks at it need not wait
+    /// for the next time that it is looked at anyway. After what a phone did to
+    /// a page, for one. Right to call too often: the host is asked for a shot at
+    /// most twice a second for each phone, and not at all when none looks.
+    pub fn look_changed(&self, target: LookTarget) {
+        self.shared.gaze.changed(&target, self.shared.timing.look);
+    }
+
     /// Let phones pair, with the code that is returned. When they can already,
     /// that is the one there is.
     pub fn open_pairing(&self) -> Pairing {
@@ -234,6 +249,7 @@ impl Server {
             self.shared.terms.stop();
             self.shared.git.stop();
             self.shared.findings.stop();
+            self.shared.gaze.stop();
             // Only once: later the port may be somebody else's.
             listen::wake(self.port);
         }

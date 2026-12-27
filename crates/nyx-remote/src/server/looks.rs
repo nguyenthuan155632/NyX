@@ -18,12 +18,17 @@ use crate::outbox::Outbox;
 use crate::topic::{Shot, Topic};
 use crate::wire::FromMac;
 
+/// Nobody gets to read this: a picture is watched with `look_watch`.
+const BY_THE_CLOCK: &str = "a picture is not watched like this";
+
 impl Shared {
-    /// Where those who watch `topic` are.
-    pub(crate) fn watches(&self, topic: &Topic) -> &Watches {
+    /// Where those who watch `topic` are. `None` for a picture, which is asked
+    /// for by the clock: see [`Gaze`](super::gaze::Gaze).
+    pub(crate) fn watches(&self, topic: &Topic) -> Option<&Watches> {
         match topic {
-            Topic::GitRepos | Topic::GitStatus(_) => &self.git,
-            Topic::Findings => &self.findings,
+            Topic::GitRepos | Topic::GitStatus(_) => Some(&self.git),
+            Topic::Findings => Some(&self.findings),
+            Topic::Look(_) => None,
         }
     }
 
@@ -47,6 +52,7 @@ pub(crate) fn look(shared: &Shared, topic: &Topic) -> Result<FromMac, String> {
             let agents = shared.host.findings_agents().map(tidy_targets).unwrap_or_default();
             Ok(FromMac::Findings { reviews: Loaded::new(Ok(reviews), at), agents })
         }
+        Topic::Look(_) => Err(BY_THE_CLOCK.into()),
     }
 }
 
@@ -57,6 +63,7 @@ pub(crate) fn failed(topic: &Topic, error: String) -> Option<FromMac> {
         Topic::GitRepos => None,
         Topic::GitStatus(repo) => Some(FromMac::GitStatus { repo: repo.clone(), status: Loaded::new(Err(error), 0) }),
         Topic::Findings => Some(FromMac::Findings { reviews: Loaded::new(Err(error), 0), agents: Vec::new() }),
+        Topic::Look(target) => Some(FromMac::LookFailed { target: *target, error }),
     }
 }
 
@@ -66,7 +73,7 @@ pub(crate) fn watch(visit: &Visit, outbox: &Outbox, topic: Topic) -> (Outcome, T
     if !outbox.has_topic_room(&topic) {
         return (Err(format!("only {MAX_WATCHED} things can be watched at once")), Then::Nothing);
     }
-    let watches = visit.shared.watches(&topic);
+    let Some(watches) = visit.shared.watches(&topic) else { return (Err(BY_THE_CLOCK.into()), Then::Nothing) };
     let (mark, revision) = (watches.mark(), watches.revision());
     match look(&visit.shared, &topic) {
         Ok(message) => (Ok(Value::Null), Then::Show { topic, shot: Arc::new(Shot { revision, message }), mark }),
@@ -79,7 +86,9 @@ pub(crate) fn watch(visit: &Visit, outbox: &Outbox, topic: Topic) -> (Outcome, T
 }
 
 pub(crate) fn unwatch(visit: &Visit, outbox: &Outbox, topic: &Topic) -> Outcome {
-    visit.shared.watches(topic).end(topic, visit.id);
+    if let Some(watches) = visit.shared.watches(topic) {
+        watches.end(topic, visit.id);
+    }
     outbox.close_topic(topic);
     Ok(Value::Null)
 }

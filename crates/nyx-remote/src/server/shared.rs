@@ -12,6 +12,7 @@ use super::agents::Agents;
 use super::book::Book;
 use super::desk::Desk;
 use super::devices::Devices;
+use super::gaze::Gaze;
 use super::peers::{PeerId, Peers};
 use super::terms::Terms;
 use super::threads::Threads;
@@ -36,6 +37,7 @@ pub(crate) struct Shared {
     pub agents: Agents,
     pub git: Watches,
     pub findings: Watches,
+    pub gaze: Gaze,
     pub threads: Threads,
     book: Mutex<Book>,
 }
@@ -52,6 +54,7 @@ impl Shared {
             agents: Agents::default(),
             git: Watches::default(),
             findings: Watches::default(),
+            gaze: Gaze::default(),
             threads: Threads::default(),
             book: Mutex::new(Book::new(timing.code)),
             timing,
@@ -92,6 +95,7 @@ impl Shared {
         self.agents.leave(id);
         self.git.leave(id);
         self.findings.leave(id);
+        self.gaze.leave(id);
         if let Some(device) = self.peers.leave(id) {
             self.devices.seen(&device, self.timing.clock.now());
             self.desk.tell(Notice::PeersChanged);
