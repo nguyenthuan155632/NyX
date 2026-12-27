@@ -1,0 +1,15 @@
+{
+  "session_id": "01a2b575-1854-7242-ad66-565cf96c685f",
+  "turn_id": "01a2b575-466e-7301-a00a-7ec7dda09752",
+  "transcript_path": "/Users/sam/.codex/sessions/2026/12/27/rollout-2026-12-27T12-04-39-01a2b575-1854-7242-ad66-565cf96c685f.jsonl",
+  "cwd": "/Users/sam/work/shop",
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "touch /Users/sam/work/shop/notes.txt",
+    "description": "Allow the requested touch command?",
+    "sandbox_permissions": "require_escalated"
+  },
+  "model": "gpt-6.2-sol",
+  "permission_mode": "default"
+}

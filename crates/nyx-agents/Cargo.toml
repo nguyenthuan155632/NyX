@@ -1,0 +1,12 @@
+[package]
+name = "nyx-agents"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "What a coding agent in a pane is doing: its hook events, its state, the answer to what it asks, and its transcript as a conversation"
+publish = false
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+# Key order is kept: a settings file comes back with its keys where they were.
+serde_json = { version = "1", features = ["preserve_order"] }
