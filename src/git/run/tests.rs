@@ -60,7 +60,7 @@ impl Pane {
         self.verdicts = Verdicts::default();
         let cwd = self.git.parent().unwrap().to_path_buf();
         let outcome = git_query(&self.settings, &cwd, true, &self.verdicts);
-        let r = Running { run: 0, pane: 1, cwd, process: None, remote_at: None, untracked: true, give_up: Instant::now() };
+        let r = Running { run: 0, pane: 1, cwd, process: None, remote_at: None, untracked: true, started: Instant::now(), give_up: Instant::now() };
         finish(&mut self.state, &r, outcome, &self.settings)
     }
 
@@ -282,4 +282,18 @@ fn the_worker_shows_the_last_answer_after_one_that_is_too_long() {
     std::fs::remove_file(pane.file("status.then")).unwrap();
     assert_eq!(shown(), ("main".into(), 3, None));
     assert_eq!(runs(&pane.log).len(), ran);
+}
+
+#[test]
+fn the_processor_time_of_a_run_is_told() {
+    let cpu = |script: &str| {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", script]);
+        run(cmd, 10, Instant::now() + LONG).ok().flatten().unwrap().cpu
+    };
+    // Also that of what it waited for.
+    let busy = cpu("(i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done); :");
+    let idle = cpu("sleep 0.5");
+    assert!(busy > Duration::from_millis(50), "{busy:?}");
+    assert!(idle < busy, "{idle:?} {busy:?}");
 }

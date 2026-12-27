@@ -115,14 +115,14 @@ impl App {
         {
             find.stale = true;
         }
+        let last_finish = events.iter().rposition(|e| matches!(e, nyx_vt::Event::CommandFinished { .. }));
         if self.focused_pane(wid) == Some(id) {
-            self.request_git(id);
+            self.request_git(id, if last_finish.is_some() { git::Ask::Now } else { git::Ask::Output });
         }
         // A prompt (OSC 133) or a directory report (OSC 7) may follow a
         // `cd`: read the directory now rather than wait for the lookup.
         let mut read_cwd = unknown_cwd;
         let failed = self.panes.get(&id).map(|p| p.commands.failed());
-        let last_finish = events.iter().rposition(|e| matches!(e, nyx_vt::Event::CommandFinished { .. }));
         for (i, event) in events.into_iter().enumerate() {
             match event {
                 nyx_vt::Event::CwdChanged(_) => read_cwd = true,
@@ -189,6 +189,10 @@ impl App {
                         // Saved: a preview shows what was saved.
                         if !pane.modified && pane.preview.is_some() {
                             self.render_preview(id);
+                        }
+                        // So does git.
+                        if value.is_empty() && self.focused_pane(wid) == Some(id) {
+                            self.request_git(id, git::Ask::Now);
                         }
                         self.redraw(wid);
                     }
@@ -338,8 +342,8 @@ impl App {
         };
         // Output that came while this request was out may have changed
         // the directory or the job after the worker looked: ask once more.
-        if pane.git_requests.done() {
-            self.send_git(id);
+        if let Some(ask) = pane.git_requests.done() {
+            self.send_git(id, ask);
         }
         let Some(pane) = self.panes.get_mut(&id) else {
             return;

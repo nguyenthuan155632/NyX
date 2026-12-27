@@ -13,10 +13,33 @@ use std::time::{Duration, Instant};
 
 mod run;
 
-use run::run;
+use run::{Said, run};
 
 /// Minimum time between two git status queries for one pane.
 const GIT_INTERVAL: Duration = Duration::from_secs(1);
+
+/// The longest that git is left alone because its last run took long.
+const MAX_REST: Duration = Duration::from_secs(15);
+
+/// A run that takes no longer is one of a small repository: starting git is
+/// most of it.
+const SHORT_RUN: Duration = Duration::from_millis(150);
+
+/// What a run took by the clock, and of all processors together: git looks at
+/// the files of a large repository with many threads.
+#[derive(Clone, Copy, Debug)]
+struct Cost {
+    clock: Duration,
+    cpu: Duration,
+}
+
+/// How long after the start of a run that took `cost` what a pane prints has
+/// git run again: in a large repository so long that git takes no more than a
+/// twentieth of the time, or of a processor.
+fn rest(cost: Cost) -> Duration {
+    let took = cost.clock.max(cost.cpu);
+    if took <= SHORT_RUN { GIT_INTERVAL } else { (took * 20).min(MAX_REST) }
+}
 
 /// What the background worker found out about a shell.
 #[derive(Clone, Debug, Default)]
@@ -58,9 +81,20 @@ pub enum Change {
 /// Most changed files kept for the sidebar.
 const MAX_FILES: usize = 5_000;
 
+/// Why a pane is looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Ask {
+    /// It printed something, which may be about nothing that git knows: git
+    /// is left alone for as long as [`rest`] says.
+    Output,
+    /// A command ended, or the person came to look: git runs again.
+    Now,
+}
+
 pub struct GitRequest {
     pub pane: u64,
     pub pid: u32,
+    pub ask: Ask,
 }
 
 /// Working directory of process `pid` (the pane's shell). A few system
@@ -206,13 +240,33 @@ fn backoff(failures: u32) -> Duration {
         .min(Duration::from_secs(300))
 }
 
+/// What git said about a directory.
+#[derive(Clone, Debug, PartialEq)]
+struct Found {
+    dir: PathBuf,
+    branch: Option<String>,
+    changed: usize,
+    files: Option<Arc<Vec<(String, Change)>>>,
+    /// Until when it is good enough for a pane that only printed something.
+    until: Instant,
+}
+
 /// What the worker remembers about one pane.
 #[derive(Default)]
 struct PaneState {
+    /// When it was last looked at, and when git last ran for it (or was not
+    /// to be run at all).
+    last_look: Option<Instant>,
     last_run: Option<Instant>,
-    /// Branch and count last found, and where; shown while git is paused or
-    /// was given up in that same directory.
-    last_good: Option<(PathBuf, Option<String>, usize)>,
+    /// The job that was in front then (its process group), and whether it had
+    /// been the time before.
+    job: Option<(i32, bool)>,
+    /// What was last found; shown while git rests, is paused or was given up
+    /// in that same directory.
+    last_good: Option<Found>,
+    /// It printed something while git rested: the shell for which git runs
+    /// once more when that is over, also when nothing is printed any more.
+    owed: Option<u32>,
     /// Directory where git was given up, how often in a row, and until when
     /// it is not run there.
     paused: Option<(PathBuf, u32, Instant)>,
@@ -223,7 +277,7 @@ struct PaneState {
 /// How a git query ended. `Done` carries the branch and changed file count,
 /// or `None` when there is no repository to report on.
 enum Outcome {
-    Done(Option<(Option<String>, usize)>, Duration, Option<Arc<Vec<(String, Change)>>>),
+    Done(Option<(Option<String>, usize)>, Cost, Option<Arc<Vec<(String, Change)>>>),
     /// git did not run, or broke off.
     Failed,
     /// git took too long or printed too much, as it would if it was run
@@ -244,14 +298,33 @@ struct Running {
     process: Option<String>,
     remote_at: Option<Instant>,
     untracked: bool,
+    started: Instant,
     /// After this the worker stops waiting for the run (stuck in the kernel,
     /// say) and answers without it.
     give_up: Instant,
 }
 
+impl PaneState {
+    /// When a request that comes now is looked at.
+    fn due(&self, ask: Ask, now: Instant) -> Instant {
+        let last = match ask {
+            Ask::Output => self.last_look,
+            Ask::Now => self.last_run,
+        };
+        last.map_or(now, |at| (at + GIT_INTERVAL).max(now))
+    }
+
+    /// When git is owed a run, and for which shell.
+    fn owes(&self) -> Option<(Instant, u32)> {
+        Some((self.last_good.as_ref()?.until, self.owed?))
+    }
+}
+
 /// Runs git queries off the UI thread, at most once per `GIT_INTERVAL` per
 /// pane: a request arriving sooner waits here, never on the UI thread.
-/// Every request gets an answer. git runs on threads of its own, a few at a
+/// Every request gets an answer. Where git takes long, a pane that only
+/// prints is answered with what git last said, and once more when git has
+/// run again ([`rest`]). git runs on threads of its own, a few at a
 /// time, and is killed after a timeout or when it prints too much; the
 /// directory is then left alone for a while, and one on a network file
 /// system is never queried. `send` delivers a result and returns false once
@@ -289,6 +362,7 @@ fn run_worker(requests: mpsc::Receiver<GitRequest>, send: impl Fn(u64, GitInfo) 
             .filter(|(_, q)| !running.iter().any(|r| r.pane == q.pane))
             .map(|(due, _)| *due)
             .chain(running.iter().map(|r| r.give_up))
+            .chain(panes.values().filter_map(PaneState::owes).map(|(at, _)| at))
             .min();
         let msg = match wake {
             None => rx.recv().ok(),
@@ -302,10 +376,10 @@ fn run_worker(requests: mpsc::Receiver<GitRequest>, send: impl Fn(u64, GitInfo) 
         match msg {
             Some(Msg::Closed) => return,
             Some(Msg::Request(req)) => {
-                if !queue.iter().any(|(_, q)| q.pane == req.pane) {
-                    let state = panes.entry(req.pane).or_default();
-                    let due = state.last_run.map_or(now, |at| (at + GIT_INTERVAL).max(now));
-                    queue.push((due, req));
+                let due = panes.entry(req.pane).or_default().due(req.ask, now);
+                match queue.iter_mut().find(|(_, q)| q.pane == req.pane) {
+                    Some((at, q)) => (*at, q.ask) = ((*at).min(due), q.ask.max(req.ask)),
+                    None => queue.push((due, req)),
                 }
             }
             Some(Msg::Finished { run, outcome }) => {
@@ -339,9 +413,22 @@ fn run_worker(requests: mpsc::Receiver<GitRequest>, send: impl Fn(u64, GitInfo) 
                 || s.last_run.is_some_and(|at| now.duration_since(at) < Duration::from_secs(600))
         });
 
+        // Where git has rested: a run for what was printed meanwhile. Not
+        // when the shell has gone, or is somewhere else, which it told of.
+        for (&pane, state) in &mut panes {
+            let Some((_, pid)) = state.owes().filter(|(at, _)| *at <= now) else {
+                continue;
+            };
+            state.owed = None;
+            let there = shell_cwd(pid).is_some_and(|c| state.last_good.as_ref().is_some_and(|f| f.dir == c));
+            if there && !queue.iter().any(|(_, q)| q.pane == pane) {
+                queue.push((now, GitRequest { pane, pid, ask: Ask::Now }));
+            }
+        }
+
         let mut i = 0;
         while i < queue.len() {
-            let (due, ref req) = queue[i];
+            let (due, ref mut req) = queue[i];
             if due > now || running.iter().any(|r| r.pane == req.pane) {
                 i += 1;
                 continue;
@@ -350,19 +437,34 @@ fn run_worker(requests: mpsc::Receiver<GitRequest>, send: impl Fn(u64, GitInfo) 
             let pane = req.pane;
             let state = panes.entry(pane).or_default();
             let process = foreground_job(pid);
+            // A job that was in front twice has ended: so has a command, also
+            // of a shell that does not mark them. One seen only once may be
+            // of a loop in the shell, which has one after the other.
+            let group = process.as_ref().and_then(|_| nyx_pty::terminal_pgrp(i32::try_from(pid).ok()?));
+            let before = state.job;
+            state.job = group.map(|g| (g, before.is_some_and(|(b, _)| b == g)));
+            if group.is_none() && before.is_some_and(|(_, stayed)| stayed) {
+                req.ask = Ask::Now;
+            }
+            let ask = req.ask;
             let remote_at = (process.is_some() && foreground_remote(pid)).then_some(now);
             let cwd = shell_cwd(pid);
             let paused = matches!((&cwd, &state.paused), (Some(c), Some((p, _, until))) if c == p && *until > now);
-            let skip = cwd.as_deref().is_none_or(|c| paused || !is_local(c));
+            let known = state.last_good.as_ref().filter(|f| cwd.as_ref() == Some(&f.dir));
+            let rests = ask == Ask::Output && !paused && known.is_some_and(|f| f.until > now);
+            let skip = rests || cwd.as_deref().is_none_or(|c| paused || !is_local(c));
             if skip {
                 // Answered here, without git: no slot needed.
                 queue.remove(i);
-                state.last_run = Some(now);
-                let (branch, changed) = match (&cwd, &state.last_good) {
-                    (Some(c), Some((d, b, n))) if paused && c == d => (b.clone(), *n),
-                    _ => (None, 0),
-                };
-                if !send(pane, GitInfo { cwd, branch, changed, process, remote_at, files: None }) {
+                let (branch, changed) = known.filter(|_| rests || paused).map_or((None, 0), |f| (f.branch.clone(), f.changed));
+                let files = known.filter(|_| rests).and_then(|f| f.files.clone());
+                state.last_look = Some(now);
+                if rests {
+                    state.owed = Some(pid);
+                } else {
+                    state.last_run = Some(now);
+                }
+                if !send(pane, GitInfo { cwd, branch, changed, process, remote_at, files }) {
                     return;
                 }
                 continue;
@@ -373,7 +475,8 @@ fn run_worker(requests: mpsc::Receiver<GitRequest>, send: impl Fn(u64, GitInfo) 
             }
             queue.remove(i);
             let cwd = cwd.unwrap_or_default();
-            state.last_run = Some(now);
+            (state.last_look, state.last_run) = (Some(now), Some(now));
+            state.owed = None;
             let untracked = state.slow.as_ref() != Some(&cwd);
             let run = next_run;
             next_run += 1;
@@ -390,6 +493,7 @@ fn run_worker(requests: mpsc::Receiver<GitRequest>, send: impl Fn(u64, GitInfo) 
                 process,
                 remote_at,
                 untracked,
+                started: now,
                 give_up: now + settings.timeout + Duration::from_secs(1),
             };
             if started.is_err() {
@@ -415,10 +519,10 @@ fn finish(state: &mut PaneState, r: &Running, outcome: Outcome, settings: &Setti
         files: None,
     };
     match outcome {
-        Outcome::Done(out, took, files) => {
-            info.files = files;
+        Outcome::Done(out, cost, files) => {
+            info.files = files.clone();
             state.paused = None;
-            if r.untracked && took > settings.slow {
+            if r.untracked && cost.clock > settings.slow {
                 state.slow = Some(r.cwd.clone());
             } else if state.slow.as_ref() != Some(&r.cwd) {
                 state.slow = None;
@@ -426,7 +530,8 @@ fn finish(state: &mut PaneState, r: &Running, outcome: Outcome, settings: &Setti
             if let Some(found) = out {
                 (info.branch, info.changed) = found;
             }
-            state.last_good = Some((r.cwd.clone(), info.branch.clone(), info.changed));
+            let until = r.started + rest(cost);
+            state.last_good = Some(Found { dir: r.cwd.clone(), branch: info.branch.clone(), changed: info.changed, files, until });
         }
         Outcome::Failed => {}
         Outcome::GaveUp => {
@@ -437,11 +542,9 @@ fn finish(state: &mut PaneState, r: &Running, outcome: Outcome, settings: &Setti
             state.paused = Some((r.cwd.clone(), failures, Instant::now() + backoff(failures)));
             // Next time, at least skip the untracked files.
             state.slow = Some(r.cwd.clone());
-            if let Some((dir, branch, changed)) = &state.last_good
-                && *dir == r.cwd
-            {
-                info.branch = branch.clone();
-                info.changed = *changed;
+            if let Some(found) = state.last_good.as_ref().filter(|f| f.dir == r.cwd) {
+                info.branch = found.branch.clone();
+                info.changed = found.changed;
             }
         }
     }
@@ -460,6 +563,7 @@ fn finish(state: &mut PaneState, r: &Running, outcome: Outcome, settings: &Setti
 /// shown, read from `HEAD`.
 fn git_query(settings: &Settings, dir: &Path, untracked: bool, verdicts: &Verdicts) -> Outcome {
     let start = Instant::now();
+    let cost = |cpu| Cost { clock: start.elapsed(), cpu };
     let deadline = start + settings.timeout;
     let repo = match verdicts.get(dir) {
         Some(repo) => repo,
@@ -469,8 +573,8 @@ fn git_query(settings: &Settings, dir: &Path, untracked: bool, verdicts: &Verdic
         },
     };
     match repo {
-        Repo::None => Outcome::Done(None, start.elapsed(), None),
-        Repo::Unsafe(git_dir) => Outcome::Done(Some((head_branch(&git_dir), 0)), start.elapsed(), None),
+        Repo::None => Outcome::Done(None, cost(Duration::ZERO), None),
+        Repo::Unsafe(git_dir) => Outcome::Done(Some((head_branch(&git_dir), 0)), cost(Duration::ZERO), None),
         Repo::Safe => {
             let mut cmd = git_command(settings, dir);
             cmd.args([
@@ -488,14 +592,14 @@ fn git_query(settings: &Settings, dir: &Path, untracked: bool, verdicts: &Verdic
                 if untracked { "--untracked-files=normal" } else { "--untracked-files=no" },
             ]);
             match run(cmd, settings.max_status, deadline) {
-                Ok(Some(out)) => {
-                    let out = String::from_utf8_lossy(&out);
+                Ok(Some(said)) => {
+                    let out = String::from_utf8_lossy(&said.out);
                     match parse_git_status(&out) {
-                        Some((branch, changed)) => Outcome::Done(Some((Some(branch), changed)), start.elapsed(), changed_files(&out)),
+                        Some((branch, changed)) => Outcome::Done(Some((Some(branch), changed)), cost(said.cpu), changed_files(&out)),
                         None => Outcome::Failed,
                     }
                 }
-                Ok(None) => Outcome::Done(None, start.elapsed(), None),
+                Ok(None) => Outcome::Done(None, cost(Duration::ZERO), None),
                 Err(outcome) => outcome,
             }
         }
@@ -590,7 +694,7 @@ fn check_repo(settings: &Settings, dir: &Path, deadline: Instant) -> Result<Verd
         dir.ancestors().map(|d| d.join(".git")).map(|p| (p.clone(), stamp(&p))).collect();
     let mut cmd = git_command(settings, dir);
     cmd.args(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]);
-    let Some(out) = run(cmd, settings.max_paths, deadline)? else {
+    let Some(Said { out, .. }) = run(cmd, settings.max_paths, deadline)? else {
         return Ok(Verdict { repo: Repo::None, stamps, at });
     };
     // Cut off, though git says all is well: half a path is another folder.
@@ -611,7 +715,7 @@ fn check_repo(settings: &Settings, dir: &Path, deadline: Instant) -> Result<Verd
     }
     let mut cmd = git_command(settings, dir);
     cmd.args(["config", "--list", "--show-scope", "--show-origin", "--includes", "-z"]);
-    let out = run(cmd, settings.max_config, deadline)?;
+    let out = run(cmd, settings.max_config, deadline)?.map(|said| said.out);
     if out.as_ref().is_some_and(|out| out.last().is_some_and(|&b| b != 0)) {
         return Err(Outcome::Failed);
     }
@@ -1014,7 +1118,83 @@ mod tests {
     }
 
     pub(super) fn request(tx: &mpsc::Sender<GitRequest>, pane: u64) {
-        tx.send(GitRequest { pane, pid: std::process::id() }).unwrap();
+        tx.send(GitRequest { pane, pid: std::process::id(), ask: Ask::Now }).unwrap();
+    }
+
+    #[test]
+    fn git_rests_longer_where_it_takes_longer() {
+        let ms = Duration::from_millis;
+        let rest = |clock, cpu| rest(Cost { clock: ms(clock), cpu: ms(cpu) });
+        for took in [0, 50, 150] {
+            assert_eq!(rest(took, took / 2), GIT_INTERVAL, "{took} ms");
+        }
+        assert_eq!(rest(400, 300), ms(8000));
+        // Many threads: over soon, but not cheap.
+        assert_eq!(rest(70, 600), ms(12000));
+        assert_eq!(rest(1200, 1000), MAX_REST);
+    }
+
+    #[test]
+    fn a_pane_that_prints_leaves_a_slow_git_alone() {
+        // It rests for 4 s and more after such a run.
+        let (git, log) = fake_git("rest", "sleep 0.2; printf '## dev\\0 M a\\0'");
+        let (tx, rx) = start(Settings { git, ..Settings::default() });
+        let look = |ask| {
+            tx.send(GitRequest { pane: 1, pid: std::process::id(), ask }).unwrap();
+            rx.recv_timeout(Duration::from_secs(5)).unwrap().1
+        };
+        let first = look(Ask::Output);
+        assert_eq!((first.branch.as_deref(), first.changed), (Some("dev"), 1));
+        assert!(first.files.is_some());
+        assert_eq!(look(Ask::Output), first, "what git said before");
+        assert_eq!(runs(&log).len(), 1);
+        let asked = Instant::now();
+        look(Ask::Now);
+        assert_eq!(runs(&log).len(), 2, "a command has ended");
+        assert!(asked.elapsed() < Duration::from_secs(2), "{:?}", asked.elapsed());
+        // The last thing printed is not forgotten: git runs when it has
+        // rested, once, though nobody asks again.
+        look(Ask::Output);
+        assert_eq!(runs(&log).len(), 2);
+        rx.recv_timeout(MAX_REST).expect("the run that was owed");
+        assert_eq!(runs(&log).len(), 3);
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_err());
+        let _ = std::fs::remove_dir_all(log.parent().unwrap());
+    }
+
+    /// Of a shell that does not mark its commands, the end of one is told by
+    /// the job in front.
+    #[test]
+    fn a_job_that_ended_has_a_slow_git_run_again() {
+        let (git, log) = fake_git("ended", "sleep 0.3; printf '## dev\\0'");
+        let (tx, rx) = start(Settings { git, ..Settings::default() });
+        let mut cmd = nyx_pty::Command::new("/bin/sh");
+        cmd.arg("-i");
+        let size = nyx_pty::WindowSize::with_cells(80, 24, 8, 16);
+        let pty = nyx_pty::Pty::spawn(&cmd, size, nyx_pty::Options::default()).unwrap();
+        pty.attach(std::sync::Arc::new(nyx_pty::TermLock::new(Discard)), |_| {}).unwrap();
+        let shell = pty.shell_pid();
+        let wait_for = |job: Option<&str>| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while foreground_job(shell).as_deref() != job {
+                assert!(Instant::now() < deadline, "{job:?} never came");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let look = || {
+            tx.send(GitRequest { pane: 1, pid: shell, ask: Ask::Output }).unwrap();
+            rx.recv_timeout(Duration::from_secs(5)).unwrap().1
+        };
+        pty.write(&b"sleep 2\n"[..]).unwrap();
+        wait_for(Some("sleep"));
+        assert_eq!(look().process.as_deref(), Some("sleep"));
+        assert_eq!(look().process.as_deref(), Some("sleep"));
+        assert_eq!(runs(&log).len(), 1);
+        wait_for(None);
+        assert_eq!(look().process, None);
+        assert_eq!(runs(&log).len(), 2);
+        pty.close(Duration::from_secs(2));
+        let _ = std::fs::remove_dir_all(log.parent().unwrap());
     }
 
     #[test]

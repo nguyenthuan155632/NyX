@@ -163,7 +163,7 @@ impl ApplicationHandler<UserEvent> for App {
                             ids.push(id);
                         }
                         for id in ids {
-                            self.request_git(id);
+                            self.request_git(id, git::Ask::Now);
                         }
                     }
                     self.update_ime_area(wid);
@@ -435,7 +435,7 @@ impl ApplicationHandler<UserEvent> for App {
                 if let Some(pane) = self.focused(wid) {
                     pane.focus_report(focused);
                     if focused {
-                        self.request_git(pane.id);
+                        self.request_git(pane.id, git::Ask::Now);
                     }
                 }
                 if focused {

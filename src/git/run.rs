@@ -1,19 +1,26 @@
 //! One git run of the worker: its whole output, or none of it.
 
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind, Read};
 use std::os::fd::AsRawFd;
-use std::os::unix::process::CommandExt;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use super::Outcome;
+
+/// What a git that ended well printed, and the time it had of all processors
+/// together, which can be many times what the clock says.
+pub(super) struct Said {
+    pub out: Vec<u8>,
+    pub cpu: Duration,
+}
 
 /// Runs `cmd` and returns what it printed; `None` when git itself says that
 /// it failed. An answer that is not complete is an error and its beginning
 /// is dropped, however good it looks: when git prints more than `max` bytes,
 /// is not done by `deadline` (both kill it), dies of a signal, or cannot be
 /// read.
-pub(super) fn run(mut cmd: Command, max: usize, deadline: Instant) -> Result<Option<Vec<u8>>, Outcome> {
+pub(super) fn run(mut cmd: Command, max: usize, deadline: Instant) -> Result<Option<Said>, Outcome> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -26,8 +33,9 @@ pub(super) fn run(mut cmd: Command, max: usize, deadline: Instant) -> Result<Opt
         cmd.spawn()
     };
     let mut child = child.map_err(|_| Outcome::Failed)?;
-    let out = whole_output(&mut child, max, deadline);
-    if out.is_err() {
+    let mut ended = None;
+    let out = whole_output(&mut child, &mut ended, max, deadline);
+    if out.is_err() && ended.is_none() {
         kill(child);
     }
     out
@@ -35,14 +43,16 @@ pub(super) fn run(mut cmd: Command, max: usize, deadline: Instant) -> Result<Opt
 
 /// Reads until git has ended. Its output may stay open after that, held by a
 /// process it left behind, so neither the end of a run nor that of a killed
-/// one waits for the pipe to close.
-fn whole_output(child: &mut Child, max: usize, deadline: Instant) -> Result<Option<Vec<u8>>, Outcome> {
+/// one waits for the pipe to close. `ended` is how git ended, once it has.
+fn whole_output(child: &mut Child, ended: &mut Option<(ExitStatus, Duration)>, max: usize, deadline: Instant) -> Result<Option<Said>, Outcome> {
     let mut pipe = child.stdout.take().filter(do_not_block).ok_or(Outcome::Failed)?;
     let mut out = Vec::new();
     let mut got = Got::Some;
     loop {
         // Asked before reading: all that an ended git wrote is in the pipe.
-        let ended = child.try_wait().map_err(|_| Outcome::Failed)?;
+        if ended.is_none() {
+            *ended = reap(child).map_err(|_| Outcome::Failed)?;
+        }
         if got != Got::End {
             got = read(&mut pipe, &mut out, max)?;
             if got == Got::End {
@@ -50,9 +60,9 @@ fn whole_output(child: &mut Child, max: usize, deadline: Instant) -> Result<Opti
                 continue;
             }
         }
-        if let Some(status) = ended.filter(|_| got != Got::Some) {
+        if let Some((status, cpu)) = ended.filter(|_| got != Got::Some) {
             return match status.code() {
-                Some(0) => Ok(Some(out)),
+                Some(0) => Ok(Some(Said { out, cpu })),
                 Some(_) => Ok(None),
                 None => Err(Outcome::Failed),
             };
@@ -67,6 +77,25 @@ fn whole_output(child: &mut Child, max: usize, deadline: Instant) -> Result<Opti
             // Closed as it ends, so this is over in no time.
             Got::End => std::thread::sleep(left.min(Duration::from_millis(1))),
         }
+    }
+}
+
+/// `Child::try_wait`, which also tells the processor time of the child and
+/// of what it waited for itself. Only once: `child` does not know that it is
+/// gone, and asks the system in vain.
+fn reap(child: &Child) -> io::Result<Option<(ExitStatus, Duration)>> {
+    let pid = child.id() as libc::pid_t;
+    let mut status = 0;
+    // SAFETY: wait4 fills in the status and the zeroed struct it is given.
+    let (got, usage) = unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+        (libc::wait4(pid, &mut status, libc::WNOHANG, &mut usage), usage)
+    };
+    let time = |t: libc::timeval| Duration::new(t.tv_sec as u64, t.tv_usec as u32 * 1000);
+    match got {
+        0 => Ok(None),
+        -1 => Err(io::Error::last_os_error()),
+        _ => Ok(Some((ExitStatus::from_raw(status), time(usage.ru_utime) + time(usage.ru_stime)))),
     }
 }
 

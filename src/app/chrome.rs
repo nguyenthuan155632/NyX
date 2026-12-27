@@ -108,7 +108,7 @@ impl App {
                 }
             }
             if let Some(id) = now {
-                self.request_git(id);
+                self.request_git(id, git::Ask::Now);
             }
         }
         self.update_ime_area(wid);
@@ -780,25 +780,25 @@ impl App {
         self.say(says);
     }
 
-    pub(super) fn request_git(&mut self, id: u64) {
+    pub(super) fn request_git(&mut self, id: u64, ask: git::Ask) {
         // Once the program has ended its pid may name another process,
         // whose job, cwd and branch must not show as the pane's.
         if let Some(pane) = self.panes.get_mut(&id)
             && !pane.ended
-            && pane.git_requests.want()
+            && pane.git_requests.want(ask)
         {
-            self.send_git(id);
+            self.send_git(id, ask);
         }
     }
 
     /// Send the request `GitRequests` has just marked in flight.
-    pub(super) fn send_git(&mut self, id: u64) {
+    pub(super) fn send_git(&mut self, id: u64, ask: git::Ask) {
         let Some(pane) = self.panes.get_mut(&id) else {
             return;
         };
         match pane.pty.live_shell_pid().filter(|_| !pane.ended) {
             Some(pid) => {
-                let _ = self.git.send(GitRequest { pane: id, pid });
+                let _ = self.git.send(GitRequest { pane: id, pid, ask });
             }
             None => pane.git_requests = GitRequests::default(),
         }

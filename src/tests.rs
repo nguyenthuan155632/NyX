@@ -522,16 +522,21 @@ fn wheel_steps_count_whole_steps_and_restart_on_a_turn() {
 /// none.
 #[test]
 fn git_requests_follow_up_once() {
+    use git::Ask::{Now, Output};
     let mut g = GitRequests::default();
-    assert!(g.want());
-    assert!(!g.want());
-    assert!(!g.want());
-    assert!(g.done());
-    assert!(!g.done());
+    assert!(g.want(Output));
+    assert!(!g.want(Output));
+    assert!(!g.want(Output));
+    assert_eq!(g.done(), Some(Output));
+    assert_eq!(g.done(), None);
     assert_eq!(g, GitRequests::default());
-    assert!(g.want());
-    assert!(!g.done());
-    assert!(g.want());
+    assert!(g.want(Now));
+    assert_eq!(g.done(), None);
+    assert!(g.want(Output));
+    // A command that ended is not forgotten for what was printed after it.
+    assert!(!g.want(Now));
+    assert!(!g.want(Output));
+    assert_eq!(g.done(), Some(Now));
 }
 
 #[test]

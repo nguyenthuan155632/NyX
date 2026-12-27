@@ -41,8 +41,15 @@ When the window is too narrow for all of it, the bar gives way in steps:
    count, the other parts of segments and the readouts are left out, and so
    is the language button unless there is room to spare.
 
-Branch, changed files and the foreground program are refreshed at most once
-a second per pane, when the focused pane prints something.
+Branch, changed files and the foreground program are refreshed at most once a
+second per pane, when the focused pane prints something. Where `git status`
+takes more than 150 ms, by the clock or of all processors together, as in a
+repository of tens of thousands of files, what is printed has it run less
+often: after 20 times as long as its last run took, and 15 seconds at the most.
+It still runs at once when a command ends, the directory changes, a file is
+saved in `nyx edit`, or you come to the pane. Of a shell that does not mark
+commands (see below), only the end of one that printed for more than a second
+is noticed.
 
 In a repository whose own config (`.git/config` and what it includes) names
 a program for `git status` to run, such as an fsmonitor hook or a clean

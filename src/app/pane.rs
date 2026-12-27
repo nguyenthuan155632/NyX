@@ -5,15 +5,15 @@ use super::*;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct GitRequests {
     in_flight: bool,
-    again: bool,
+    again: Option<git::Ask>,
 }
 
 impl GitRequests {
     /// A lookup is wanted; true when it is to be sent now. While one is in
     /// flight, remember to send another when it returns.
-    pub(crate) fn want(&mut self) -> bool {
+    pub(crate) fn want(&mut self, ask: git::Ask) -> bool {
         if self.in_flight {
-            self.again = true;
+            self.again = self.again.max(Some(ask));
             false
         } else {
             self.in_flight = true;
@@ -21,11 +21,12 @@ impl GitRequests {
         }
     }
 
-    /// The lookup in flight returned; true when another is to be sent now
-    /// (and is then in flight).
-    pub(crate) fn done(&mut self) -> bool {
-        self.in_flight = std::mem::take(&mut self.again);
-        self.in_flight
+    /// The lookup in flight returned; what another is to ask that is to be
+    /// sent now (and is then in flight).
+    pub(crate) fn done(&mut self) -> Option<git::Ask> {
+        let again = self.again.take();
+        self.in_flight = again.is_some();
+        again
     }
 }
 
