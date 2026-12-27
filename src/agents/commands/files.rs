@@ -12,6 +12,8 @@ use nyx_remote::{AgentCommand, CommandSource};
 
 /// Most of a file that is read for what it says of itself.
 const START: u64 = 64 * 1024;
+/// Most of all of them for one agent. Of the others only the name is told.
+const BYTES: usize = 16 * 1024 * 1024;
 /// Most entries of folders that are looked at for one agent.
 const ENTRIES: usize = 3000;
 /// How deep the folders of commands may be.
@@ -23,11 +25,12 @@ pub struct Walk {
     names: Vec<String>,
     seen: HashSet<String>,
     left: usize,
+    bytes: usize,
 }
 
 impl Default for Walk {
     fn default() -> Self {
-        Self { all: Vec::new(), names: Vec::new(), seen: HashSet::new(), left: ENTRIES }
+        Self { all: Vec::new(), names: Vec::new(), seen: HashSet::new(), left: ENTRIES, bytes: BYTES }
     }
 }
 
@@ -55,7 +58,10 @@ impl Walk {
         for (name, path) in self.entries(folder) {
             let Some(leads) = leads(root, &path) else { continue };
             match (name.strip_suffix(".md"), leads) {
-                (Some(name), Leads::Within(path)) if !path.is_dir() => self.add(format!("{prefix}{name}"), front(&path), source),
+                (Some(name), Leads::Within(path)) if !path.is_dir() => {
+                    let front = self.front(&path);
+                    self.add(format!("{prefix}{name}"), front, source);
+                }
                 (Some(name), Leads::Away) if path.is_file() => self.add(format!("{prefix}{name}"), Some(Front::default()), source),
                 // Not one that has this one in it: that would go around.
                 (None, Leads::Within(path)) if deep > 0 && is_name(&name) && path.is_dir() && !folder.starts_with(&path) => self.commands_in(root, &path, &format!("{prefix}{name}:"), source, deep - 1),
@@ -70,11 +76,22 @@ impl Walk {
         for (name, path) in self.entries(&root) {
             let file = path.join("SKILL.md");
             match leads(&root, &file) {
-                Some(Leads::Within(file)) => self.add(format!("{prefix}{name}"), front(&file), source),
+                Some(Leads::Within(file)) => {
+                    let front = self.front(&file);
+                    self.add(format!("{prefix}{name}"), front, source);
+                }
                 Some(Leads::Away) if file.is_file() => self.add(format!("{prefix}{name}"), Some(Front::default()), source),
                 _ => {}
             }
         }
+    }
+
+    /// What the file says of itself, of which no more than its start is read. `None` when it
+    /// cannot be read.
+    fn front(&mut self, path: &Path) -> Option<Front> {
+        let start = start(path, START.min(self.bytes as u64))?;
+        self.bytes -= start.len();
+        Some(Front::of(&String::from_utf8_lossy(&start)))
     }
 
     /// Of several with one name the first is told.
@@ -111,12 +128,6 @@ fn root(folder: &Path, within: Option<&Path>) -> Option<PathBuf> {
 fn leads(root: &Path, path: &Path) -> Option<Leads> {
     let real = path.canonicalize().ok()?;
     Some(if real.starts_with(root) { Leads::Within(real) } else { Leads::Away })
-}
-
-/// What the file says of itself, of which no more than its start is read. `None` when it
-/// cannot be read.
-fn front(path: &Path) -> Option<Front> {
-    start(path, START).map(|start| Front::of(&String::from_utf8_lossy(&start)))
 }
 
 /// At most `most` bytes from the start of a file that is no link, and no pipe that would

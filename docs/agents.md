@@ -473,7 +473,8 @@ On the app's side, an answer from a phone for `<ask id>` is: `is_current`, then
   Code shows the first line of a command that has no description, NyX says nothing: that is what it tells the agent.
 - **No link is followed out of these folders.** Of a skill or a command that is one, only the name is told. The folder
   of the person may be a link itself, that of a project only within its repository.
-- At most 3,000 entries of folders are looked at, six folders deep.
+- At most 3,000 entries of folders are looked at, six folders deep, and 16 MiB of files are read. Of a file after
+  that only the name is told.
 - Of several with one name the first is told: skills, then the project's, then the person's. One that has the name of a
   command that is built in is told instead of that, as Claude Code runs it.
 - Codex 0.180.0 has no commands from files, and its skills begin with a `$`.

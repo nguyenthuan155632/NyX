@@ -122,9 +122,12 @@ fn there_is_an_end_to_what_is_read() {
     let fifo = std::ffi::CString::new(temp.0.join("home/commands/pipe.md").to_str().unwrap()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
     assert_eq!(own(&temp.read("shop")).len(), 2, "nothing waits for a pipe");
-    (0..700).for_each(|n| temp.write(&format!("shop/.claude/commands/c{n}.md"), "x"));
+    let full = format!("---\ndescription: x\n---\n{long}");
+    (0..700).for_each(|n| temp.write(&format!("shop/.claude/commands/c{n:03}.md"), &full));
     let all = temp.read("shop").told().commands;
     assert_eq!((all.len(), all.iter().filter(|command| command.source == CommandSource::Builtin).count()), (MAX_COMMANDS, known::builtin(Agent::Claude).len()));
+    let said = |name: &str| all.iter().find(|command| command.name == name).unwrap().about.is_some();
+    assert!(said("/c000") && said("/c200") && !said("/c300"), "nor to how much");
 }
 
 #[test]

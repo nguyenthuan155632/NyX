@@ -234,7 +234,9 @@ impl Host for Link {
     }
 
     fn answer(&self, pane: u64, text: &str) -> Result<(), String> {
-        let (asked, text) = (Instant::now(), text.to_string());
+        let asked = Instant::now();
+        self.is_whole(pane, text)?;
+        let text = text.to_string();
         self.ask(TYPING, |reply| Event::Answer { pane, text, asked, reply })?
     }
 
