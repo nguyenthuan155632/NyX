@@ -4,7 +4,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 
-use nyx_remote::{Credentials, Event, Reply, Request, RequestError, Session};
+use nyx_remote::{Credentials, Event, Mime, Reply, Request, RequestError, Session};
 use serde_json::{Value, json};
 
 use crate::answer::{Failure, answer};
@@ -65,6 +65,21 @@ pub(crate) fn request_all(handle: i64, requests: &str, timeout_ms: i64) -> Strin
             read(&answer(|| result(sent?.and_then(|pending| pending.wait(left)))))
         });
         Ok(json!({ "answers": answers.collect::<Vec<_>>() }))
+    })
+}
+
+/// Send the picture in `bytes`, a file of the kind `mime` as in `image/jpeg`. `name`
+/// is only shown on the Mac. `timeout_ms` is for each step and not for all of it.
+/// `goes_on` hears how many bytes the Mac has, from 0 on, and ends it with `false`.
+///
+/// `{"ok":true,"file":"…","width":1080,"height":2400}`, where `file` is what
+/// `agent_reply` and `term_paste_file` take.
+pub(crate) fn upload(handle: i64, bytes: &[u8], mime: &str, name: &str, timeout_ms: i64, goes_on: impl FnMut(usize) -> bool) -> String {
+    answer(|| {
+        let mime: Mime = serde_json::from_value(json!(mime)).map_err(|e| Failure::unreadable("the kind of the picture", e))?;
+        let session = sessions::get(handle).ok_or_else(|| Failure::new("closed", CLOSED))?;
+        let sent = session.upload_while(bytes, mime, Some(name).filter(|name| !name.is_empty()), millis(timeout_ms), goes_on);
+        Ok(json!(sent.map_err(|e| Failure::of(&e))?))
     })
 }
 

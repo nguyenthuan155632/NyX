@@ -8,13 +8,14 @@ use std::{fs, thread};
 
 use nyx_remote::{
     AgentAnswer, AgentChange, AgentGone, AgentItem, AgentStatus, AgentStep, AgentView, CloseAnswer, Host, Kind, Layout, LookAct, LookOffer, LookTarget, Mime, Notice, Options, Pane, Picture, Server, Shot, Size, State,
-    StepDetail, Tab, TermGone, TermHistory, TermInput, TermLine, TermRun, TermScreen, TermStatus, Window, Workspace, feature, pairing_link,
+    StepDetail, Tab, TermGone, TermHistory, TermInput, TermLine, TermRun, TermScreen, TermStatus, Upload, Window, Workspace, feature, pairing_link,
 };
 use serde_json::{Value, json};
 
 use crate::calls;
 
 mod look;
+mod upload;
 
 /// Longer than anything here takes.
 const LONG: i64 = 20_000;
@@ -27,6 +28,8 @@ struct Fake {
     lines: Mutex<Vec<String>>,
     /// Why no picture can be taken.
     dark: Mutex<Option<String>>,
+    /// How large each picture was that a phone sent.
+    sent: Mutex<Vec<usize>>,
 }
 
 impl Fake {
@@ -58,7 +61,7 @@ impl Host for Fake {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::TERM, feature::AGENT, feature::LOOK]
+        &[feature::TERM, feature::AGENT, feature::LOOK, feature::UPLOAD]
     }
 
     fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
@@ -100,6 +103,23 @@ impl Host for Fake {
 
     fn agent_answer(&self, _: u64, ask: &str, answer: AgentAnswer) -> Result<(), String> {
         if ask == "old" { Err("the agent asks something else now".into()) } else { self.did(format!("{answer:?} {ask}")) }
+    }
+
+    fn upload_store(&self, upload: Upload) -> Result<String, String> {
+        if upload.name.as_deref() == Some("no") {
+            return Err("Phones may not send pictures".into());
+        }
+        let mut sent = self.sent.lock().unwrap();
+        sent.push(upload.data.len());
+        Ok(format!("file-{}", sent.len()))
+    }
+
+    fn agent_reply_with(&self, pane: u64, text: &str, files: &[String]) -> Result<(), String> {
+        self.did(format!("{text:?} with {} into {pane}", files.join(" and ")))
+    }
+
+    fn term_paste_file(&self, pane: u64, file: &str) -> Result<(), String> {
+        if file == "gone" { Err("this picture is not kept any more: send it again".into()) } else { self.did(format!("{file} into {pane}")) }
     }
 
     fn look_targets(&self) -> Result<Vec<LookOffer>, String> {
@@ -314,7 +334,7 @@ fn result(session: i64, request: Value) -> Value {
 fn the_app_hears_what_else_the_mac_has() {
     let mac = Mac::new();
     let answer = mac.connect(&mac.pair());
-    assert_eq!(answer["features"], json!(["term", "agent", "look"]));
+    assert_eq!(answer["features"], json!(["term", "agent", "look", "upload"]));
     calls::close(answer["handle"].as_i64().unwrap());
 }
 
