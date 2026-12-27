@@ -450,6 +450,10 @@ character as it is typed without Ctrl or Alt.
 
 Of the history there may be fewer lines than were asked for: where it ends, when
 more than 500 were asked for, or when they are too long for one message. Those
+While a text or pictures are on their way to the agent in a pane, what is typed or pasted there
+is refused, and so is another text for it: it would be sent with them. `Esc` and what is pressed
+with Ctrl still get there.
+
 that are missing are the oldest, and `first` says where to go on.
 
 ### The screen

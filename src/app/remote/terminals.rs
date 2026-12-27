@@ -2,8 +2,9 @@
 //! changed, and what the phone types, splits and closes. What they show is read
 //! without the app (see `crate::remote::screen`).
 
-use nyx_remote::{CloseAnswer, TermInput, TermStatus};
+use nyx_remote::{CloseAnswer, TermInput, TermKey, TermStatus};
 
+use super::pictures::ON_ITS_WAY;
 use super::*;
 use crate::agents::KEPT;
 use crate::app::keyboard::to_typing;
@@ -12,6 +13,12 @@ use crate::remote::keys;
 
 fn in_time(asked: Instant) -> Result<(), String> {
     if too_late(asked, instance::ANSWER_WAIT, Instant::now()) { Err(instance::BUSY.into()) } else { Ok(()) }
+}
+
+/// Whether `input` stops something. The rest would become a part of a text that
+/// is on its way to an agent, and be sent with it.
+fn stops(input: &TermInput) -> bool {
+    matches!(input, TermInput::Key { key: TermKey::Esc, .. } | TermInput::Key { ctrl: true, .. })
 }
 
 impl App {
@@ -56,6 +63,9 @@ impl App {
         in_time(asked)?;
         if self.agents.is_kept(id) {
             return Err(KEPT.into());
+        }
+        if self.is_on_its_way(id) && !stops(&input) {
+            return Err(ON_ITS_WAY.into());
         }
         let pane = self.pane_that_reads(id)?;
         let mode = pane.mode();
@@ -131,6 +141,13 @@ mod tests {
     use super::*;
     use crate::app::teardown_tests::Held;
     use crate::remote::screen::Screens;
+
+    #[test]
+    fn only_what_stops_an_agent_goes_before_a_text_on_its_way() {
+        let key = |key, ctrl| TermInput::Key { key, ctrl, alt: false, shift: false };
+        assert!(stops(&key(TermKey::Esc, false)) && stops(&key(TermKey::Character('c'), true)));
+        assert!(!stops(&key(TermKey::Enter, false)) && !stops(&TermInput::Type("y".into())) && !stops(&TermInput::Paste("y".into())));
+    }
 
     #[test]
     fn a_pane_that_is_kept_shows_nothing_and_ends_for_who_has_it_open() {

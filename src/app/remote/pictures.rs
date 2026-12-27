@@ -66,8 +66,7 @@ enum Next {
 }
 
 impl App {
-    /// Whether anything is on its way to the agent in pane `id`: what comes
-    /// between would become a part of it.
+    /// Whether pictures are on their way to the agent in pane `id`.
     pub(super) fn is_handing(&self, id: u64) -> bool {
         self.remote.handing.iter().any(|handing| handing.to.pane == id)
     }
@@ -91,7 +90,7 @@ impl App {
         }
         // A shell would run it.
         let to = self.agent_to_answer(id)?.ok_or(NO_AGENT)?;
-        if self.is_handing(id) || self.is_typing(id) {
+        if self.is_on_its_way(id) {
             return Err(ON_ITS_WAY.into());
         }
         self.end_words_to(id);

@@ -47,7 +47,7 @@ impl App {
             return;
         }
         // It would become a part of that.
-        if self.is_handing(id) {
+        if self.is_on_its_way(id) {
             return drop(reply.try_send(Err(ON_ITS_WAY.into())));
         }
         // The Return would be the answer to what it asks.
@@ -81,8 +81,10 @@ impl App {
         }
     }
 
-    pub(super) fn is_typing(&self, id: u64) -> bool {
-        self.remote.typing.iter().any(|typing| typing.to.pane == id)
+    /// Whether a text or pictures are on their way to the agent in pane `id`:
+    /// what comes between would become a part of them, and be sent with them.
+    pub(super) fn is_on_its_way(&self, id: u64) -> bool {
+        self.remote.typing.iter().any(|typing| typing.to.pane == id) || self.is_handing(id)
     }
 
     /// Pane `id`, when a program there reads what is typed.
