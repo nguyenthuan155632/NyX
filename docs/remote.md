@@ -59,7 +59,7 @@ keeps that pane from the phones, with its terminal and all that the agent says a
 **Let phones see it** undoes that: see
 [what leaves the Mac](agents.md#what-leaves-the-mac).
 
-Under it are two switches for what a phone may [look at](#looking-at-the-mac):
+Under it are the switches. Two are for what a phone may [look at](#looking-at-the-mac):
 
 - **Let phones see NyX's pages and windows** is on until you turn it off.
 - **Let phones see the whole screen** is off until you turn it on, as a screen can have anything
@@ -67,7 +67,11 @@ Under it are two switches for what a phone may [look at](#looking-at-the-mac):
   again. Later you allow it in System Settings › Privacy & Security › Screen & System Audio
   Recording. A NyX that you built and installed anew may have to be allowed again there.
 
-A third switch, **Let phones send pictures**, is on until you turn it off. It is for what a phone
+Between the two and the last one is **Let phones control the whole screen**, for
+[control of this Mac](#controlling-the-mac). It is off, needs the one before it, and is off again
+each time that NyX starts.
+
+The last switch, **Let phones send pictures**, is on until you turn it off. It is for what a phone
 [sends to an agent or a terminal](#pictures-from-a-phone). When one came, the panel and the status bar say so,
 as in "Pixel 9 sent a picture to claude · 2.0 MB", the panel for ten minutes.
 
@@ -168,6 +172,8 @@ question.
   never does: the phone is told why.
 - **Look** at the web pages, at the windows of NyX and at the screens, and tap, scroll, type and
   go back in a page: see [Looking at the Mac](#looking-at-the-mac).
+- **Control the Mac**, once you let it: click, drag and type anywhere on a screen or in a window of
+  NyX. See [Controlling the Mac](#controlling-the-mac).
 - NyX starts no agent, for you or for a phone, and keeps no diff of what a
   repair changed. A phone that asks for one of these is told so.
 - **Split a pane.** The new one gets the focus in its window, but the window does not come
@@ -772,8 +778,9 @@ once it is sent. These are the rules for the app on the Mac, as the crate cannot
   open anywhere.
 - **A pane that is kept on the Mac** is dealt with in the same way: no picture of its window, nor of
   a screen while it is open.
-- Windows and screens are only to look at. What is done to one is refused, with words that
-  say so. So is what is done to a private page.
+- Windows and screens are only to look at until the person lets phones
+  [control the Mac](#controlling-the-mac). What is done to one is refused until then, with words
+  that say so. What is done to a private page always is.
 - The error of a refusal reaches the phone as it is, for the person to read. It says what to do:
   `NyX needs Screen Recording permission on this Mac`.
 - The app scales the picture to what the phone asked for. The crate changes none.
@@ -785,7 +792,7 @@ once it is sent. These are the rules for the app on the Mac, as the crate cannot
 
 | Request | What it does | `result` |
 | --- | --- | --- |
-| `{"t":"look_targets","id":2}` | Reads what can be looked at now | `[{"type":"pane","id":7,"title":"Shop","kind":"web","url":"https://shop.test/cart"},{"type":"window","id":1,"title":"shop"},{"type":"screen","id":2,"name":"Built-in","width":3024,"height":1964}]` |
+| `{"t":"look_targets","id":2}` | Reads what can be looked at now | `[{"type":"pane","id":7,"title":"Shop","kind":"web","url":"https://shop.test/cart"},{"type":"window","id":1,"title":"shop","acts":true},{"type":"screen","id":2,"name":"Built-in","width":3024,"height":1964,"acts":true}]` |
 | `{"t":"look_shot","id":3,"target":{…},"max":1600}` | Takes one picture | A [shot](#a-shot) |
 | `{"t":"look_watch","id":4,"target":{…},"max":1200,"every":2000}` | Sends a picture now, and another when it looks different, at most one in `every` milliseconds. Without `every` that is 2,000; less than 500 is 500. Again, it sends it again, as is asked for now. After an error it is not watched | |
 | `{"t":"look_unwatch","id":5,"target":{…}}` | Sends it no more. The end of the connection does the same for all | |
@@ -793,13 +800,66 @@ once it is sent. These are the rules for the app on the Mac, as the crate cannot
 | `{"t":"look_scroll","id":7,"target":{…},"dx":0,"dy":0.5}` | Scrolls on, here by half the height of the picture. Less than 0 is back; each is from −10 to 10 | |
 | `{"t":"look_text","id":8,"target":{…},"text":"sam"}` | Types into what has the focus on the page | |
 | `{"t":"look_key","id":9,"target":{…},"key":"Enter"}` | Presses `Enter`, `Backspace`, `Tab`, `Esc`, `Up`, `Down`, `Left` or `Right` | |
+| `{"t":"look_press","id":11,"target":{…},"x":0.5,"y":0.25,"button":"right","count":2,"mods":["cmd"]}` | Clicks with a button, `left`, `right` or `middle`, one to three times in a row. Without `button` it is the left one, and without `count` once. Windows and screens only | |
+| `{"t":"look_drag","id":12,"target":{…},"from":{"x":0.2,"y":0.3},"to":{"x":0.6,"y":0.3},"ms":400}` | Drags with the left button, in so many milliseconds, 5,000 at most. The reply comes when it is over. Windows and screens only | |
+| `{"t":"look_move","id":13,"target":{…},"x":0.5,"y":0.25}` | Moves the pointer there. Windows and screens only | |
 | `{"t":"look_nav","id":10,"target":{…},"do":"back"}` | Goes `back` or `forward`, or does a `reload` | |
 
 `kind` is `web` for a page, which is the only one that can be tapped, `terminal`, or a word
 that a phone may not know. `url` is where a page is: the scheme, the host and the path. The query
 and the fragment are never sent, nor a name and password, as they may be secrets. It is left out for
 what is not of the web, while phones may not see the pages, and by an older NyX. A page that is
-private or kept on the Mac is not in the list.
+private or kept on the Mac is not in the list. `acts` is there, and true, when this phone could do
+something to the window or the screen now. It can change at any time, so a refusal still has to be shown.
+
+### Controlling the Mac
+
+A phone that may, and that sees a screen or a window of NyX, does what a hand does at the Mac: it
+moves the pointer, clicks, drags, scrolls and types, in whichever app is there. All of these have
+to be so:
+
+- **Let phones control the whole screen** is on, and so is **Let phones see the whole screen**. The
+  first is for the phones that are paired as it is turned on. One that pairs later has none of it
+  until it is turned off and on again. That it goes off as NyX quits, crashes or is updated is
+  deliberate: a Mac at which nobody sits is not to be open to a phone because it once was.
+  Nothing of it is in the config, and no command turns it on, as whoever runs commands in a pane
+  could then give the permissions of NyX to a phone of their own.
+- **The phone sees it now**: it watches this target, or took a picture of it in the last seconds.
+- **Nothing private is open, and nothing that is kept on the Mac**, exactly as for the pictures.
+- **macOS allows it**: NyX needs the Accessibility permission. NyX has macOS ask for it once,
+  the first time that a phone does something without it, and never again. After that the phone is told where
+  it is. A NyX that you built and installed anew may have to be allowed again.
+
+While a phone that may control the Mac looks at a screen or a window, the title bar of every NyX window
+has a red badge such as "Pixel 9 can control this Mac", the menu bar of macOS has one too, and the
+panel says it. A click at any of them, or ⌃⌥⌘. in whichever app is in front, stops it at once: a
+drag that is under way lets go. So do turning off the screen, the remote, or removing the phone. Your
+own mouse and keyboard go on working meanwhile, and stop nothing. NyX writes in its log
+which phone controls the Mac, and never what it did.
+
+A window of NyX comes to the front before something is done to it. When it does not within a
+second, or something lies over that place, it is refused.
+
+- `mods` are what is held down: any of `cmd`, `opt`, `ctrl` and `shift`. They go with `look_tap`,
+  `look_press` and `look_key`. A page takes none.
+- `key` is one of those of [a terminal](#the-terminals): `Enter`, `Tab`, `Esc`, `Backspace`,
+  `Delete`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `F1` to `F12`,
+  `Space`, or one character. `Insert` is refused, as no Mac has it. With `cmd`, `ctrl` or `opt` a
+  character is the key that has it on the Mac's keyboard, whichever that is: `{"key":"a","mods":["cmd"]}`
+  selects all on a French one too. By itself, or with `shift`, it is typed as text.
+  `{"key":"Tab","mods":["cmd"]}` goes to the app before.
+- `look_text` types any text, also what the Mac's keyboard has no key for. A new line is Return.
+- `look_scroll` scrolls what is under the pointer, and moves the pointer to the middle first when it is
+  elsewhere.
+
+| What a phone is told | When |
+| --- | --- |
+| `View only: turn on “Let phones control the whole screen” in the Phone panel on the Mac to do something here` | The switch is off |
+| `This phone was paired after phones were let control the Mac: turn “Let phones control the whole screen” off and on again in the Phone panel` | It has none of it |
+| `Look at the screen from this phone first: it is controlled only while it is seen` | It watches something else |
+| `NyX needs Accessibility permission on this Mac: System Settings › Privacy & Security › Accessibility` | macOS does not allow it |
+| `This window did not come to the front on the Mac, so nothing was done` | Something is over it |
+| `Control was stopped on the Mac` | It was stopped while this was under way |
 
 ### A shot
 
@@ -886,6 +946,8 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Things that one connection watches with `look_watch` | 2 |
 | of them for all connections together | 4; what several watch counts once |
 | Things that are offered to be looked at | 200 |
+| Things done to windows and screens | 60 in a second for one connection |
+| Clicks in a row, a drag | 3, and 5 seconds |
 | Notes that are kept | 20, and 64 MiB of pictures together |
 | The picture of a note, as it is handed in | 20 MiB |
 | Repositories | 200 |
@@ -1009,6 +1071,11 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   ([`src/remote/look.rs`](../src/remote/look.rs), [`src/picture/canvas.rs`](../src/picture/canvas.rs)).
   Whether a page is private is looked at again when its picture comes, and for a screen once more
   after it was taken.
+- **What is done to a window or a screen** goes in two steps too. The thread of the windows says
+  whether this phone may and where it goes ([`src/app/remote/control.rs`](../src/app/remote/control.rs)),
+  and makes a list of steps of it ([`src/remote/hands.rs`](../src/remote/hands.rs)). The thread of the
+  server takes them ([`src/remote/hands/post.rs`](../src/remote/hands/post.rs)), one phone after the other,
+  and looks before each whether it was stopped.
 - **What is done in a page** is [`assets/phone.js`](../assets/phone.js), which uses the steps of
   `nyx web` without the numbers that these give to elements.
 
@@ -1027,6 +1094,8 @@ In NyX:
 | Change what a phone does with a repository | [`src/remote/repos.rs`](../src/remote/repos.rs), called from [`src/remote/host.rs`](../src/remote/host.rs) | Never on the thread of the windows. A path of a phone has to be one that changed | `cargo test --locked -p nyx --bin nyx remote::repos`, and [`tests/remote_live/repos.rs`](../tests/remote_live/repos.rs) by hand |
 | Change what a phone does with a review | [`src/remote/reviews.rs`](../src/remote/reviews.rs) for what it reads, [`src/app/remote/findings.rs`](../src/app/remote/findings.rs) for what it says | Only what the person can say in the Git panel. A request goes to an agent through `deliver`, never to a shell | `cargo test --locked -p nyx --bin nyx remote::reviews`, and the same by hand |
 | Change what a phone can look at | [`src/app/remote/look.rs`](../src/app/remote/look.rs) for what there is and who may, [`src/remote/look.rs`](../src/remote/look.rs) for the picture | `page_of` and `all_seen` first: nothing private, and no pane that is kept. The thread of the windows waits for no picture, and a refusal names the switch | `cargo test --locked -p nyx --bin nyx look`, and [`tests/remote_live/look.rs`](../tests/remote_live/look.rs) by hand |
+| Change who may control the Mac, or how that is shown | [`src/remote/control.rs`](../src/remote/control.rs) for the switch, [`src/app/remote/control.rs`](../src/app/remote/control.rs) for the rest | Never saved, never on by itself, never without the badge. What is under way ends as it is stopped | `cargo test --locked -p nyx --bin nyx control`, and [`tests/remote_live/control.rs`](../tests/remote_live/control.rs) by hand |
+| Change what a click or a key does on the Mac | [`src/remote/hands.rs`](../src/remote/hands.rs), [`src/remote/hands/keys.rs`](../src/remote/hands/keys.rs) for the keys | What goes down comes up, also when it is stopped. No test sends an event to macOS | `cargo test --locked -p nyx --bin nyx hands` |
 | Change what a tap or a key does in a page | [`assets/phone.js`](../assets/phone.js), asked by [`src/pagescript/phone.rs`](../src/pagescript/phone.rs) | The same in both engines, and no agent notices more of it than of the person's hand | `cargo test -p nyx --test webkit -- --ignored phone-` and `cargo test -p nyx --bin nyx phone_page_ -- --ignored` |
 | Change what an agent is asked for | [`src/remote/prompts.rs`](../src/remote/prompts.rs) | What others wrote is quoted or fenced. Only an agent with nothing to do is asked | `cargo test --locked -p nyx --bin nyx remote::`, and [`tests/remote_live/asks.rs`](../tests/remote_live/asks.rs) by hand |
 | Change what `nyx remote show` sends | [`src/cli/remote/show.rs`](../src/cli/remote/show.rs) and [`src/app/remote/notes.rs`](../src/app/remote/notes.rs) | The picture goes by a file of its own, which is gone afterwards. No private page, and nothing from a pane that is kept | `cargo test --locked -p nyx --bin nyx remote::` |

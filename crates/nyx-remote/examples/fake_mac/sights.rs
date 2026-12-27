@@ -4,12 +4,16 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::desk::{self, Desk};
+
 use nyx_remote::{LookAct, LookKey, LookKind, LookNav, LookOffer, LookTarget, Mime, Shot, Size};
 
 /// The pane that shows the page.
 pub const PAGE: u64 = 22;
 const WINDOW: u64 = 1;
 const SCREEN: u64 = 1;
+/// Another one, of which no picture may be taken.
+const CLOSED: u64 = 2;
 /// The page as large as it is on the Mac, and the bar of the window above it.
 const SIZE: Size = Size { width: 800, height: 600 };
 const BAR: u32 = 40;
@@ -21,10 +25,10 @@ const LARGEST: u32 = 1200;
 pub const TICK: Duration = Duration::from_secs(3);
 
 const COLORS: [[u8; 3]; 8] = [[250, 250, 247], [40, 44, 52], [214, 64, 69], [66, 133, 90], [58, 110, 190], [206, 210, 214], [150, 110, 190], [226, 168, 60]];
-const PAPER: u8 = 0;
-const INK: u8 = 1;
-const MARKER: u8 = 2;
-const LINES: u8 = 5;
+pub const PAPER: u8 = 0;
+pub const INK: u8 = 1;
+pub const MARKER: u8 = 2;
+pub const LINES: u8 = 5;
 /// The bands at the top of the pages, one color for each.
 const BANDS: [u8; 3] = [3, 4, 6];
 
@@ -40,14 +44,16 @@ pub struct Sights {
     marker: Option<(f64, f64)>,
     taps: u32,
     ticks: u32,
+    desk: Desk,
 }
 
 impl Sights {
     pub fn targets(&self) -> Vec<LookOffer> {
         vec![
             LookOffer::Pane { id: PAGE, title: self.title(), kind: "web".into(), url: Some(format!("https://fake.test/page/{}", self.at + 1)) },
-            LookOffer::Window { id: WINDOW, title: "web".into() },
-            LookOffer::Screen { id: SCREEN, name: "Fake Display".into(), width: 1920, height: 1080 },
+            LookOffer::Window { id: WINDOW, title: "web".into(), acts: false },
+            LookOffer::Screen { id: SCREEN, name: "Fake Display".into(), width: desk::SIZE.width, height: desk::SIZE.height, acts: true },
+            LookOffer::Screen { id: CLOSED, name: "Closed Display".into(), width: 1280, height: 720, acts: false },
         ]
     }
 
@@ -71,10 +77,12 @@ impl Sights {
         let (of, top) = match (target.kind, target.id) {
             (LookKind::Pane, PAGE) => (SIZE, 0),
             (LookKind::Window, WINDOW) => (Size { height: SIZE.height + BAR, ..SIZE }, BAR),
-            (LookKind::Screen, SCREEN) => return Err("Let phones see the whole screen in the settings of this Mac first".into()),
+            (LookKind::Screen, SCREEN) => (desk::SIZE, 0),
+            (LookKind::Screen, CLOSED) => return Err("Let phones see the whole screen in the settings of this Mac first".into()),
             _ => return Err("This is not there any more".into()),
         };
         let (width, height, data) = draw(of, max, |x, y| match y.checked_sub(top) {
+            _ if target.kind == LookKind::Screen => self.desk.dot(x, y),
             Some(y) => self.dot(x, y),
             // Three buttons of a window.
             None => if y.abs_diff(BAR / 2) < 6 && x < 80 && x % 24 > 11 { [2, 7, 3][(x / 24 % 3) as usize] } else { LINES },
@@ -84,21 +92,25 @@ impl Sights {
     }
 
     pub fn act(&mut self, target: LookTarget, act: LookAct) -> Result<(), String> {
+        if target == LookTarget::screen(SCREEN) {
+            return self.desk.act(act);
+        }
         if target != LookTarget::pane(PAGE) {
             return Err("View only: open the page itself to tap in it".into());
         }
         match act {
-            LookAct::Tap { x, y } => (self.marker, self.taps) = (Some((x, y)), self.taps + 1),
+            LookAct::Tap { x, y, .. } => (self.marker, self.taps) = (Some((x, y)), self.taps + 1),
             LookAct::Scroll { dy, .. } => self.down = (self.down + dy).clamp(0.0, LONG - 1.0),
             LookAct::Text(text) => self.typed += &text,
-            LookAct::Key(LookKey::Backspace) => drop(self.typed.pop()),
-            LookAct::Key(LookKey::Enter) => self.typed.clear(),
-            LookAct::Key(_) => {}
-            LookAct::Nav(LookNav::Reload) => *self = Self { at: self.at, ..Self::default() },
+            LookAct::Key(LookKey::Backspace, _) => drop(self.typed.pop()),
+            LookAct::Key(LookKey::Enter, _) => self.typed.clear(),
+            LookAct::Key(..) => {}
+            LookAct::Press { .. } | LookAct::Drag { .. } | LookAct::Move { .. } => return Err("a page takes a tap, and no other click".into()),
+            LookAct::Nav(LookNav::Reload) => *self = Self { at: self.at, desk: std::mem::take(&mut self.desk), ..Self::default() },
             LookAct::Nav(nav) => {
                 let at = if nav == LookNav::Back { self.at.checked_sub(1) } else { Some(self.at + 1) };
                 let at = at.filter(|at| *at < BANDS.len()).ok_or("there is no page to go to")?;
-                *self = Self { at, ..Self::default() };
+                *self = Self { at, desk: std::mem::take(&mut self.desk), ..Self::default() };
             }
         }
         Ok(())
@@ -195,6 +207,7 @@ fn crc(bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nyx_remote::LookMods;
 
     #[test]
     fn a_picture_has_the_shape_of_the_page_and_shows_what_was_done() {
@@ -203,14 +216,14 @@ mod tests {
         let first = sights.shot(page, 400).unwrap();
         assert_eq!((first.width, first.height, first.of), (400, 300, SIZE));
         assert!(first.data.starts_with(b"\x89PNG"));
-        for act in [LookAct::Tap { x: 0.5, y: 0.5 }, LookAct::Text("ab".into()), LookAct::Scroll { dx: 0.0, dy: 0.5 }, LookAct::Nav(LookNav::Forward)] {
+        for act in [LookAct::Tap { x: 0.5, y: 0.5, mods: LookMods::NONE }, LookAct::Text("ab".into()), LookAct::Scroll { dx: 0.0, dy: 0.5 }, LookAct::Nav(LookNav::Forward)] {
             let before = sights.shot(page, 400).unwrap().data;
             sights.act(page, act).unwrap();
             assert_ne!(sights.shot(page, 400).unwrap().data, before);
         }
         assert_eq!(sights.title(), "Page 2");
-        assert!(sights.act(LookTarget::window(WINDOW), LookAct::Key(LookKey::Enter)).is_err());
-        assert!(sights.shot(LookTarget::screen(SCREEN), 400).is_err() && sights.shot(LookTarget::pane(1), 400).is_err());
+        assert!(sights.act(LookTarget::window(WINDOW), LookAct::Key(LookKey::Enter, LookMods::NONE)).is_err());
+        assert!(sights.shot(LookTarget::screen(CLOSED), 400).is_err() && sights.shot(LookTarget::pane(1), 400).is_err());
     }
 
     #[test]

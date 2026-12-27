@@ -31,6 +31,9 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let glass = Rect { x: phone.x - 36.0 * s, ..menu };
     let split = Rect { x: glass.x - 36.0 * s, ..glass };
     let mark = Rect { x: split.x - 36.0 * s, ..glass };
+    if let Some(says) = st.controlled {
+        return controlled_bar(ui, st, says, [menu, phone]);
+    }
     // Lit while what they show is there; `None` for one that does nothing.
     let of = [
         (Action::ToggleFinder, Hit::FinderButton, Some(st.finder.is_some())),
@@ -135,6 +138,24 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let c = icon_button(ui, side, Hit::SidebarButton, st.sidebar.is_some());
     sidebar::icon(&mut ui.under, side, s, c, st.sidebar.is_some());
 
+    tabs.draw(ui, &plan, cy, TABS_X * s)
+}
+
+/// The title bar while a phone can control the Mac: the badge in the place of the
+/// chips, with the `menu` and the `phone` button, so that it shows in every window.
+fn controlled_bar(ui: &mut Ui, st: &UiState, says: &str, [menu, phone]: [Rect; 2]) -> usize {
+    let (s, cy) = (ui.s, menu.y + menu.h / 2.0);
+    let c = icon_button(ui, phone, Hit::PhoneButton, st.phone.is_some());
+    phone_icon(&mut ui.under, phone, s, c);
+    let c = icon_button(ui, menu, Hit::MenuButton, st.popup.is_some_and(|p| matches!(p.target, crate::popup::Kind::Commands { .. })));
+    menu_icon(&mut ui.under, menu, s, c);
+    // The active tab keeps some room beside the words.
+    let badge = controlled::badge(ui, says, phone, (TABS_X + 120.0) * s);
+    let side = Rect { x: SIDEBAR_X * s, ..menu };
+    let c = icon_button(ui, side, Hit::SidebarButton, st.sidebar.is_some());
+    sidebar::icon(&mut ui.under, side, s, c, st.sidebar.is_some());
+    let tabs = tabbar::TabBar::new(ui, st);
+    let plan = tabs.plan(ui, (badge.x - (14.0 + TABS_X) * s).max(0.0));
     tabs.draw(ui, &plan, cy, TABS_X * s)
 }
 

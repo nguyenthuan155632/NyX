@@ -8,14 +8,16 @@ use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant, SystemTime};
 
 use nyx_remote::{
-    AgentAnswer, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines, FindingMark, GitRefusal, GitStatus, Host, LookAct, LookKind, LookOffer, LookTarget, Mime, Notice,
+    AgentAnswer, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, CommitAnswer, DeviceId, FileDiff, FindingLines, FindingMark, GitRefusal, GitStatus, Host, LookAct, LookKind, LookOffer, LookTarget, Mime, Notice,
     Picture, Repo, Review, Shot, Size, StepDetail, TermGone,
     TermHistory, TermInput, TermScreen, Upload, Workspace, feature,
 };
 
 use super::asking::{self, Taker, Wait};
+use super::control;
 use super::front::Look;
-use super::look::{self, Sight};
+use super::hands;
+use super::look::{self, Reach, Sight};
 use super::prompts;
 use super::repos::{self, Repos};
 use super::reviews::{Checks, Known};
@@ -57,11 +59,18 @@ pub enum Event {
     /// The agents there are, those that have nothing to do first.
     Takers(SyncSender<Vec<Taker>>),
     /// What there is to look at.
-    Offers(SyncSender<Vec<LookOffer>>),
+    Offers { phone: DeviceId, reply: SyncSender<Vec<LookOffer>> },
     /// What a picture is made of.
     Look { target: LookTarget, asked: Instant, reply: SyncSender<Result<Sight, String>> },
     /// The person does this in a page that they look at.
     Act { target: LookTarget, act: LookAct, asked: Instant, reply: Reply },
+    /// What `phone` does to a window or a screen; `None` while the window comes to
+    /// the front.
+    Reach { phone: DeviceId, target: LookTarget, act: LookAct, asked: Instant, reply: SyncSender<Result<Option<Reach>, String>> },
+    /// That was done to it.
+    Reached(LookTarget),
+    /// The person stops the phones that control this Mac.
+    StopControl,
     Notice(Notice),
     /// Who has the terminals of the panes.
     Looked(Vec<Look>),
@@ -161,6 +170,22 @@ impl Link {
         self.ask(SEEING, |reply| Event::Look { target, asked, reply })?
     }
 
+    /// Does `act` to a window or a screen, here, as it takes its time. A window that is
+    /// behind another one is brought to the front first.
+    fn reach(&self, phone: DeviceId, target: LookTarget, act: &LookAct) -> Result<(), String> {
+        for _ in 0..COMES {
+            let asked = Instant::now();
+            let reach = self.ask(instance::ANSWER_WAIT, |reply| Event::Reach { phone, target, act: act.clone(), asked, reply })??;
+            if let Some(Reach { steps, permit }) = reach {
+                let done = hands::post::take(&steps, &permit);
+                (self.send)(Event::Reached(target));
+                return done;
+            }
+            std::thread::sleep(COMING);
+        }
+        Err(control::COVERED.into())
+    }
+
     fn takes_pictures(&self) -> Result<(), String> {
         if self.ask(instance::ANSWER_WAIT, Event::Pictures)? { Ok(()) } else { Err(PICTURES_OFF.into()) }
     }
@@ -196,6 +221,10 @@ impl Link {
         self.ask(instance::ANSWER_WAIT, Event::Reviews)
     }
 }
+
+/// How often it is seen whether a window is in front by now, and how long after another.
+const COMES: usize = 20;
+const COMING: Duration = Duration::from_millis(50);
 
 const NOT_KEPT: &str = "NyX does not keep what a repair changed: the changes of the repository have it";
 const NO_NEW_AGENT: &str = "NyX cannot start an agent: choose one that runs";
@@ -416,8 +445,8 @@ impl Host for Link {
         self.to_reviewer(&known, review, |own| prompts::go_on(review, own))
     }
 
-    fn look_targets(&self) -> Result<Vec<LookOffer>, String> {
-        self.ask(instance::ANSWER_WAIT, Event::Offers)
+    fn look_targets_for(&self, phone: DeviceId) -> Result<Vec<LookOffer>, String> {
+        self.ask(instance::ANSWER_WAIT, |reply| Event::Offers { phone, reply })
     }
 
     fn look_shot(&self, target: LookTarget, max: u32) -> Result<Shot, String> {
@@ -431,7 +460,10 @@ impl Host for Link {
         self.sight(target).map(|_| shot)
     }
 
-    fn look_act(&self, target: LookTarget, act: LookAct) -> Result<(), String> {
+    fn look_act_by(&self, phone: DeviceId, target: LookTarget, act: LookAct) -> Result<(), String> {
+        if target.kind != LookKind::Pane {
+            return self.reach(phone, target, &act);
+        }
         let asked = Instant::now();
         self.ask(TYPING, |reply| Event::Act { target, act, asked, reply })?
     }

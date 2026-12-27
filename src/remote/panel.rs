@@ -33,14 +33,17 @@ pub enum Deed {
     Screen(bool),
     /// Whether they send any.
     Pictures(bool),
+    /// Whether those that are paired now click and type anywhere on this Mac.
+    Control(bool),
 }
 
 impl Deed {
     /// The words on its button.
     pub fn says(self) -> &'static str {
         match self {
-            Deed::TurnOn | Deed::Pages(true) | Deed::Screen(true) | Deed::Pictures(true) => "Turn on",
+            Deed::TurnOn | Deed::Pages(true) | Deed::Screen(true) | Deed::Pictures(true) | Deed::Control(true) => "Turn on",
             Deed::TurnOff | Deed::Pages(false) | Deed::Screen(false) | Deed::Pictures(false) => "Turn off",
+            Deed::Control(false) => "Stop",
             Deed::Remove(_) | Deed::Confirm(_) => "Remove",
             Deed::Keep => "Keep",
             Deed::CopyLink => "Copy link",
@@ -107,10 +110,14 @@ pub struct Sights {
     pub pages: bool,
     pub screen: bool,
     pub pictures: bool,
+    /// Never in the config: it is off when NyX starts.
+    pub control: bool,
 }
 
 pub const SEE_PAGES: &str = "Let phones see NyX's pages and windows";
 pub const SEE_SCREEN: &str = "Let phones see the whole screen";
+/// It needs the one before it.
+pub const CONTROL: &str = "Let phones control the whole screen";
 pub const SEND_PICTURES: &str = "Let phones send pictures";
 
 /// What the panel shows besides its own state.
@@ -126,6 +133,8 @@ pub struct Shown {
     /// Of each window its own.
     pub talk: Option<Talk>,
     pub sights: Sights,
+    /// Who can control this Mac at this moment, in words.
+    pub controls: Option<String>,
     /// What just happened, such as "Paired with Pixel 9".
     pub said: Option<String>,
 }

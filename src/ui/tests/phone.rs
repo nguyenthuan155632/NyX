@@ -15,7 +15,7 @@ fn phones(n: usize) -> Vec<Phone> {
 fn on(n: usize) -> Shown {
     let qr = Qr::of("nyx://pair?h=studio.tail1234.ts.net,100.101.102.103&p=47600&c=ABC234&n=Studio").map(Arc::new);
     let code = Some(Code { text: "ABC 234".into(), left: 102, qr });
-    Shown { status: Status::On, code, paused: None, place: "studio.tail1234.ts.net".into(), phones: phones(n), talk: Some(Talk { pane: 7, name: Some("Claude"), kept: false }), sights: Sights { pages: true, screen: false, pictures: true }, said: None }
+    Shown { status: Status::On, code, paused: None, place: "studio.tail1234.ts.net".into(), phones: phones(n), talk: Some(Talk { pane: 7, name: Some("Claude"), kept: false }), sights: Sights { pages: true, screen: false, pictures: true, control: false }, controls: None, said: None }
 }
 
 fn drawn(panel: Panel, shown: Shown, (w, h, s): (f32, f32, f32)) -> Layout {
@@ -97,14 +97,28 @@ fn the_pane_of_an_agent_can_be_kept_on_the_mac() {
 #[test]
 fn what_phones_may_look_at_and_send_is_switched_there() {
     let with = |sights| drawn(Panel::open(), Shown { sights, ..on(1) }, (1200.0, 900.0, 2.0));
-    let l = with(Sights { pages: true, screen: false, pictures: true });
+    let l = with(Sights { pages: true, screen: false, pictures: true, control: false });
     assert!(has(&l, Deed::Pages(false)) && has(&l, Deed::Screen(true)) && has(&l, Deed::Pictures(false)));
     assert!(texts(&l).iter().any(|t| t == "Let phones see the whole screen"));
-    let l = with(Sights { pages: false, screen: true, pictures: false });
+    let l = with(Sights { pages: false, screen: true, pictures: false, control: false });
     assert!(has(&l, Deed::Pages(true)) && has(&l, Deed::Screen(false)) && has(&l, Deed::Pictures(true)));
     // Nothing to say of it while no phone can come.
     let off = drawn(Panel::open(), Shown::default(), (1200.0, 900.0, 2.0));
     assert!(!has(&off, Deed::Screen(true)));
+}
+
+#[test]
+fn control_has_a_switch_of_its_own_and_says_who_has_it() {
+    let sights = |control| Sights { pages: true, screen: true, pictures: true, control };
+    let with = |control, controls: Option<&str>| drawn(Panel::open(), Shown { sights: sights(control), controls: controls.map(String::from), ..on(1) }, (1200.0, 900.0, 2.0));
+    let off = with(false, None);
+    assert!(has(&off, Deed::Control(true)) && texts(&off).iter().any(|t| t == "Let phones control the whole screen"));
+    // On, with nobody who looks: the switch is still called what it is.
+    let on = with(true, None);
+    assert!(has(&on, Deed::Control(false)) && texts(&on).iter().any(|t| t == "Let phones control the whole screen"));
+    let used = with(true, Some("Nothing Phone can control this Mac"));
+    let texts = texts(&used);
+    assert!(has(&used, Deed::Control(false)) && texts.iter().any(|t| t == "Nothing Phone can control this Mac") && texts.iter().any(|t| t == "Stop"), "{texts:?}");
 }
 
 #[test]

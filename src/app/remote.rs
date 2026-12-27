@@ -9,6 +9,7 @@
 
 mod agents;
 mod command;
+mod control;
 mod findings;
 pub(super) mod look;
 mod notes;
@@ -22,7 +23,7 @@ mod watch;
 
 use std::sync::Arc;
 
-use nyx_remote::{Notice, Options, Server};
+use nyx_remote::{DeviceId, Notice, Options, Server};
 
 use super::*;
 use crate::remote::panel::{Shown, Status};
@@ -46,6 +47,13 @@ pub(crate) struct Remote {
     news: Option<(String, Instant)>,
     /// What pages were asked for a phone.
     asks: look::Asks,
+    /// Which phones may control this Mac.
+    control: crate::remote::control::Control,
+    /// Who can do so now, as the badge says it.
+    controls: Option<String>,
+    signs: control::Signs,
+    /// When it is seen again who looks, while one may.
+    looks_again: Option<Instant>,
     /// Answers that are typed as keys, in a moment.
     keys: Vec<agents::Keys>,
     /// When something came into the reviews.
@@ -258,6 +266,8 @@ impl App {
         self.remote.handing.clear();
         self.remote.keys.clear();
         self.remote.recheck = None;
+        // Before the server ends, which waits for what is under way.
+        self.stop_control();
         self.remote.running = None;
         self.remote.ticket = None;
         self.remote.watch = Default::default();
@@ -334,7 +344,10 @@ impl App {
             Event::Targets(reply) => drop(reply.try_send(self.agent_targets())),
             Event::Request { pane, text, rests, asked, reply } => self.request_from_phone(pane, &text, rests, asked, reply),
             Event::Takers(reply) => drop(reply.try_send(self.agent_takers())),
-            Event::Offers(reply) => drop(reply.try_send(self.look_offers(event_loop))),
+            Event::Offers { phone, reply } => drop(reply.try_send(self.look_offers(event_loop, phone))),
+            Event::Reach { phone, target, act, asked, reply } => drop(reply.try_send(self.reach(event_loop, phone, target, &act, asked))),
+            Event::Reached(target) => self.looks_different(target),
+            Event::StopControl => self.stop_control(),
             Event::Look { target, asked, reply } => drop(reply.try_send(self.look_for_phone(event_loop, target, asked))),
             Event::Act { target, act, asked, reply } => self.act_for_phone(target, &act, asked, reply),
             Event::Notice(what) => self.remote_notice(what),
@@ -353,17 +366,20 @@ impl App {
         if self.remote.running.is_none() {
             return;
         }
-        match what {
+        match &what {
             Notice::Paired { device } => {
                 let said = format!("Paired with {}", device.name);
                 if let Some(ticket) = &mut self.remote.ticket {
-                    ticket.paired = Some(device.name);
+                    ticket.paired = Some(device.name.clone());
                 }
                 self.say(said.clone());
                 self.remote.said = Some(said);
             }
             Notice::PeersChanged => self.phones_came_or_went(),
             Notice::DevicesChanged | Notice::CodeChanged => {}
+        }
+        if matches!(what, Notice::PeersChanged | Notice::DevicesChanged) {
+            self.control_phones();
         }
         self.show_phones();
     }
@@ -374,7 +390,7 @@ impl App {
         let ticket = self.remote.ticket.as_ref().and_then(|ticket| ticket.ends(now));
         let retry = self.retry_due(now);
         let way = self.way_due(now);
-        [ticket, retry, way, self.panel_due(now), self.watch_due(now), self.typing_due(now), self.handing_due(now), self.keys_due(now), self.recheck_due(now)].into_iter().flatten().min()
+        [ticket, retry, way, self.panel_due(now), self.watch_due(now), self.typing_due(now), self.handing_due(now), self.keys_due(now), self.recheck_due(now), self.control_due(now)].into_iter().flatten().min()
     }
 
     /// Phones can pair exactly while a panel is open or `nyx remote pair` waits,

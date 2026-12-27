@@ -114,6 +114,7 @@ fn state<'a>(w: f32, scale: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) ->
         find: None,
         workers: None,
         phone: None,
+        controlled: None,
         watermark: true,
         sidebar: None,
         git: None,

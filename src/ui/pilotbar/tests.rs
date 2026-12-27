@@ -25,6 +25,7 @@ pub(super) fn state<'a>(w: f32, status: &'a StatusInfo, pilot: Option<&'a PilotV
         find: None,
         workers: None,
         phone: None,
+        controlled: None,
         watermark: false,
         sidebar: None,
         git: None,

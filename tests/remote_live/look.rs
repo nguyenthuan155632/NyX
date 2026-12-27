@@ -5,7 +5,7 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 
-use nyx_remote::{LookAct, LookKey, LookKind, LookNav, LookOffer, LookTarget, PhoneNote, Shot};
+use nyx_remote::{LookAct, LookKey, LookKind, LookMods, LookNav, LookOffer, LookTarget, PhoneNote, Shot};
 
 use super::*;
 
@@ -38,7 +38,7 @@ fn site() -> u16 {
     port
 }
 
-fn keep(name: &str, shot: &Shot) {
+pub(super) fn keep(name: &str, shot: &Shot) {
     println!("{name}: {} bytes, {}x{} of {}x{}", shot.data.len(), shot.width, shot.height, shot.of.width, shot.of.height);
     if let Some(dir) = std::env::var_os("NYX_SHOTS") {
         std::fs::write(std::path::Path::new(&dir).join(format!("{name}.jpg")), &shot.data).unwrap();
@@ -150,9 +150,9 @@ fn a_phone_sees_a_page_and_does_something_in_it() {
     let shot = session.look_shot(LookTarget::window(window), 1200, WAIT).unwrap();
     keep("window", &shot);
     is_good(&shot, 1200);
-    for act in [LookAct::Tap { x: 0.5, y: 0.5 }, LookAct::Text("x".into())] {
+    for act in [LookAct::Tap { x: 0.5, y: 0.5, mods: LookMods::NONE }, LookAct::Text("x".into())] {
         let why = match act {
-            LookAct::Tap { x, y } => session.look_tap(LookTarget::window(window), x, y, WAIT),
+            LookAct::Tap { x, y, .. } => session.look_tap(LookTarget::window(window), x, y, WAIT),
             _ => session.look_text(LookTarget::window(window), "x", WAIT),
         };
         assert!(why.unwrap_err().to_string().contains("View only"));

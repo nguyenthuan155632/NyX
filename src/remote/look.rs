@@ -20,7 +20,7 @@ pub const PRIVATE_IN: &str = "A private page is open in this window: close it, a
 pub const PRIVATE_ON: &str = "A private page is open in NyX: close it, and the screen can be seen";
 pub const KEPT_IN: &str = "A pane that is kept on the Mac is in this window: phones do not see it";
 pub const KEPT_ON: &str = "A pane that is kept on the Mac is open in NyX: phones do not see the screen meanwhile";
-pub const VIEW_ONLY: &str = "View only: a phone can do something only in a web page";
+pub const PAGE_TAKES: &str = "A page takes a tap, a scroll, text and a few keys from a phone, and nothing held down with them";
 pub const NOT_THERE: &str = "This is not open any more";
 
 /// A picture of a page, which the page is asked for; nothing comes when it is
@@ -36,6 +36,12 @@ pub enum Sight {
     Window { drawn: Readback, pages: Vec<(Rect, Coming)> },
     /// macOS is asked for it.
     Screen { id: u32, width: u32, height: u32 },
+}
+
+/// Where a phone does something to a window or a screen, and how.
+pub struct Reach {
+    pub steps: Vec<super::hands::Step>,
+    pub permit: super::control::Permit,
 }
 
 /// How long a page may take for its picture.

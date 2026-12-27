@@ -385,6 +385,7 @@ impl App {
             glass: win.glass_open.then_some((self.glass.fill, self.glass.blur)),
             workers: self.swarm_key(win),
             phone: self.phone_key(win),
+            controlled: self.controlled_by(),
             watermark: self.glass.watermark,
             find: win.find.as_ref().and_then(|f| {
                 let (_, rect) = win.rects.iter().find(|(id, _)| *id == f.pane)?;
@@ -581,6 +582,7 @@ impl App {
             find: find.as_ref(),
             workers: workers.as_ref(),
             phone: key.phone.as_ref(),
+            controlled: key.controlled.as_deref(),
             watermark: key.watermark,
             sidebar: key.sidebar.as_ref(),
             git: git.as_ref(),

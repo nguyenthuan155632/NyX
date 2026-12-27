@@ -13,7 +13,7 @@ use super::*;
 use crate::pagescript::phone;
 use crate::remote::host::{Reply, SEEING, TYPING, too_late};
 use crate::agents::KEPT;
-use crate::remote::look::{Coming, KEPT_IN, KEPT_ON, NOT_THERE, PAGES_OFF, PRIVATE, PRIVATE_IN, PRIVATE_ON, SCREEN_OFF, Sight, VIEW_ONLY};
+use crate::remote::look::{Coming, KEPT_IN, KEPT_ON, NOT_THERE, PAGES_OFF, PAGE_TAKES, PRIVATE, PRIVATE_IN, PRIVATE_ON, SCREEN_OFF, Sight};
 use crate::webview::browser::Taken;
 
 /// The tags of what is asked of a page for a phone start here, under those of
@@ -93,10 +93,32 @@ fn all_seen<'a>(panes: impl Iterator<Item = &'a Pane>, kept: impl Fn(u64) -> boo
     whys.next().map_or(Ok(()), Err)
 }
 
+/// The window with this number, if phones may see it.
+pub(super) fn allowed_window(app: &App, number: u64) -> Result<WindowId, &'static str> {
+    if !app.config.remote.show_pages {
+        return Err(PAGES_OFF);
+    }
+    let is = |win: &&Win| listed_number(&win.window).is_some_and(|of| of as u64 == number);
+    let wid = app.windows.values().find(is).ok_or(NOT_THERE)?.window.id();
+    // Its title is in the tabs too, also while another tab shows.
+    all_seen(app.panes.values().filter(|pane| pane.window == wid), |id| app.agents.is_kept(id), [PRIVATE_IN, KEPT_IN])?;
+    Ok(wid)
+}
+
 impl App {
-    /// The pages, the windows and the screens. A private page is none of them, and
-    /// neither is one that is kept on the Mac.
-    pub(super) fn look_offers(&self, event_loop: &ActiveEventLoop) -> Vec<LookOffer> {
+    /// The screen with this number of macOS's, if phones may see it.
+    pub(super) fn allowed_screen(&self, event_loop: &ActiveEventLoop, id: u64) -> Result<MonitorHandle, &'static str> {
+        if !self.config.remote.show_screen {
+            return Err(SCREEN_OFF);
+        }
+        let screen = event_loop.available_monitors().find(|screen| u64::from(screen.native_id()) == id).ok_or("This screen is not connected any more")?;
+        all_seen(self.panes.values(), |id| self.agents.is_kept(id), [PRIVATE_ON, KEPT_ON])?;
+        Ok(screen)
+    }
+
+    /// The pages, the windows and the screens, as `phone` may use them. A private page is
+    /// none of them, and neither is one that is kept on the Mac.
+    pub(super) fn look_offers(&self, event_loop: &ActiveEventLoop, phone: nyx_remote::DeviceId) -> Vec<LookOffer> {
         let mut windows: Vec<(i64, &Win)> = self.windows.values().filter_map(|win| Some((listed_number(&win.window)?, win))).collect();
         windows.sort_by_key(|(id, _)| *id);
         let panes = windows.iter().flat_map(|(_, win)| &win.tabs).flat_map(|tab| tab.tree.ids());
@@ -104,11 +126,14 @@ impl App {
         let mut offers: Vec<LookOffer> = panes.filter_map(|id| Some(offer(id, page_of(&self.panes, id).ok()?, self.config.remote.show_pages))).collect();
         offers.extend(windows.iter().map(|(id, win)| {
             let title = win.tabs.get(win.active).map(|tab| self.title_told(tab)).unwrap_or_default();
-            LookOffer::Window { id: *id as u64, title }
+            let acts = self.acts(phone, allowed_window(self, *id as u64).map(drop).map_err(String::from));
+            LookOffer::Window { id: *id as u64, title, acts }
         }));
         offers.extend(event_loop.available_monitors().enumerate().map(|(at, screen)| {
             let name = screen_name(&screen).unwrap_or_else(|| format!("Screen {}", at + 1));
-            LookOffer::Screen { id: screen.native_id().into(), name, width: screen.size().width, height: screen.size().height }
+            let id = screen.native_id().into();
+            let acts = self.acts(phone, self.allowed_screen(event_loop, id).map(drop).map_err(String::from));
+            LookOffer::Screen { id, name, width: screen.size().width, height: screen.size().height, acts }
         }));
         offers
     }
@@ -127,11 +152,7 @@ impl App {
             }
             LookKind::Window => self.window_for_phone(target.id),
             LookKind::Screen => {
-                if !self.config.remote.show_screen {
-                    return Err(SCREEN_OFF.into());
-                }
-                let screen = event_loop.available_monitors().find(|screen| u64::from(screen.native_id()) == target.id).ok_or("This screen is not connected any more")?;
-                all_seen(self.panes.values(), |id| self.agents.is_kept(id), [PRIVATE_ON, KEPT_ON])?;
+                let screen = self.allowed_screen(event_loop, target.id)?;
                 Ok(Sight::Screen { id: screen.native_id(), width: screen.size().width, height: screen.size().height })
             }
         }
@@ -185,14 +206,8 @@ impl App {
     }
 
     fn window_for_phone(&mut self, number: u64) -> Result<Sight, String> {
-        if !self.config.remote.show_pages {
-            return Err(PAGES_OFF.into());
-        }
-        let is = |win: &&Win| listed_number(&win.window).is_some_and(|of| of as u64 == number);
-        let win = self.windows.values().find(is).ok_or(NOT_THERE)?;
-        let wid = win.window.id();
-        // Its title is in the tabs too, also while another tab shows.
-        all_seen(self.panes.values().filter(|pane| pane.window == wid), |id| self.agents.is_kept(id), [PRIVATE_IN, KEPT_IN])?;
+        let wid = allowed_window(self, number)?;
+        let win = self.windows.get(&wid).ok_or(NOT_THERE)?;
         let shown: Vec<u64> = win.rects.iter().map(|(id, _)| *id).collect();
         self.update_chrome(wid);
         let clear = self.theme.bg.map(|v| f32::from(v) / 255.0);
@@ -230,9 +245,6 @@ impl App {
 
     fn act_in_page(&mut self, target: LookTarget, act: &LookAct, reply: &Reply) -> Result<(), String> {
         let id = target.id;
-        if target.kind != LookKind::Pane {
-            return Err(VIEW_ONLY.into());
-        }
         let there = self.page_for_phone(id);
         if let LookAct::Nav(nav) = act {
             // One that did not load can be loaded again.
@@ -257,7 +269,7 @@ impl App {
             return Ok(());
         }
         there?;
-        let script = phone::act(act).ok_or("a page does not do that")?;
+        let script = phone::act(act).ok_or(PAGE_TAKES)?;
         if !matches!(act, LookAct::Scroll { .. })
             && let Some(web) = self.web_mut(id)
         {
@@ -305,6 +317,13 @@ impl App {
         let window = self.panes.get(&id).and_then(|pane| self.windows.get(&pane.window)).and_then(|win| listed_number(&win.window));
         if let Some(number) = window {
             running.server.look_changed(LookTarget::window(number as u64));
+        }
+    }
+
+    /// A phone did something to `target`: whoever looks at it need not wait.
+    pub(super) fn looks_different(&self, target: LookTarget) {
+        if let Some(running) = &self.remote.running {
+            running.server.look_changed(target);
         }
     }
 

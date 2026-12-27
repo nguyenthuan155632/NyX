@@ -657,3 +657,31 @@ fn dots_and_tags() {
     let l = build(&state(3000.0, 800.0, &t, &status), &mut Fake);
     assert_eq!(quads(&l, ORANGE), 0);
 }
+
+/// While a phone can control the Mac, every window says so and stops it with a click,
+/// however narrow it is and however many tabs it has.
+#[test]
+fn the_badge_of_a_phone_that_controls_the_mac_is_always_there() {
+    let status = StatusInfo::default();
+    let stop = Hit::PhoneDo(crate::remote::panel::Deed::Control(false));
+    let mut seen = std::collections::BTreeSet::new();
+    for n in [1, 3, 30] {
+        let t = tabs(n);
+        for w in (300..3200).step_by(20) {
+            let mut st = state(w as f32, 1200.0, &t, &status);
+            assert!(build(&st, &mut Fake).hits.iter().all(|(_, hit)| *hit != stop));
+            st.controlled = Some("Nothing Phone can control this Mac");
+            let l = build(&st, &mut Fake);
+            let at = |hit| l.hits.iter().find(|(_, h)| *h == hit).map(|(r, _)| *r);
+            let (badge, phone, menu) = (at(stop).unwrap(), at(Hit::PhoneButton).unwrap(), at(Hit::MenuButton).unwrap());
+            assert!(badge.x > 0.0 && badge.x + badge.w <= phone.x && phone.x + phone.w <= menu.x + 1.0 && menu.x + menu.w <= w as f32, "{w}: {badge:?}");
+            for (r, hit) in l.hits.iter().filter(|(_, hit)| matches!(hit, Hit::Tab(_))) {
+                assert!(r.x + r.w <= badge.x + 1.0, "{w} {n}: {hit:?} is under the badge");
+            }
+            let text = labels(&l.under).iter().map(|l| l.text.clone()).find(|text| text.contains("Stop")).unwrap();
+            seen.insert(text);
+        }
+    }
+    let all: Vec<_> = seen.iter().map(String::as_str).collect();
+    assert!(all.contains(&"Stop") && all.contains(&"Nothing Phone can control this Mac · Stop ⌃⌥⌘."), "{all:?}");
+}

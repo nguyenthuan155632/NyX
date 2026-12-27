@@ -6,6 +6,7 @@ use crate::git::GitRefusal;
 use crate::key::TermKey;
 use crate::base64;
 use crate::look::{LookKey, LookNav, LookTarget};
+use crate::look_hand::{LookButton, LookMods, LookPlace};
 use crate::picture::Mime;
 use crate::upload::UploadKind;
 
@@ -169,17 +170,42 @@ pub enum Request {
     },
     /// Send them no more.
     LookUnwatch { target: LookTarget },
-    /// Click on a page, at a place from 0 to 1 of the picture. This and those
-    /// after it are the acts of [`LookAct`](crate::LookAct).
-    LookTap { target: LookTarget, x: f64, y: f64 },
+    /// Click at a place from 0 to 1 of the picture. This and those after it are
+    /// the acts of [`LookAct`](crate::LookAct).
+    LookTap {
+        target: LookTarget,
+        x: f64,
+        y: f64,
+        #[serde(default, skip_serializing_if = "LookMods::is_none")]
+        mods: LookMods,
+    },
     LookScroll { target: LookTarget, dx: f64, dy: f64 },
     LookText { target: LookTarget, text: String },
-    LookKey { target: LookTarget, key: LookKey },
+    LookKey {
+        target: LookTarget,
+        key: LookKey,
+        #[serde(default, skip_serializing_if = "LookMods::is_none")]
+        mods: LookMods,
+    },
     LookNav {
         target: LookTarget,
         #[serde(rename = "do")]
         nav: LookNav,
     },
+    /// These three are for a window or a screen.
+    LookPress {
+        target: LookTarget,
+        x: f64,
+        y: f64,
+        #[serde(default)]
+        button: LookButton,
+        #[serde(default = "once")]
+        count: u8,
+        #[serde(default, skip_serializing_if = "LookMods::is_none")]
+        mods: LookMods,
+    },
+    LookDrag { target: LookTarget, from: LookPlace, to: LookPlace, ms: u32 },
+    LookMove { target: LookTarget, x: f64, y: f64 },
     /// Send all notes there are, and those that come.
     NotesWatch,
     /// The picture of a note. The reply has a [`Shot`](crate::Shot).
@@ -212,4 +238,8 @@ pub enum Request {
     /// Any request that this version does not have.
     #[serde(other)]
     Unknown,
+}
+
+fn once() -> u8 {
+    1
 }

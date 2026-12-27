@@ -501,6 +501,7 @@ mod tests {
             find: None,
             workers: None,
             phone: None,
+            controlled: None,
             watermark: true,
             sidebar: None,
             git: None,

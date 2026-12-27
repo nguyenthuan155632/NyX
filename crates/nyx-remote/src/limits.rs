@@ -92,6 +92,13 @@ pub const LOOK_EVERY: u32 = 2000;
 pub const MAX_LOOK_EVERY: u32 = 60 * 60 * 1000;
 /// The farthest that is scrolled at once, as many times the picture.
 pub const MAX_SCROLL: f64 = 10.0;
+/// Most that one connection does to a window or a screen in a second: clicks, keys,
+/// and moves of the pointer alike.
+pub const MAX_ACTS: usize = 60;
+/// Most clicks in a row.
+pub const MAX_CLICKS: u8 = 3;
+/// The longest that a button is held down to drag, in milliseconds.
+pub const MAX_DRAG: u32 = 5000;
 
 /// Most notes that are kept. The newest are.
 pub const MAX_NOTES: usize = 20;

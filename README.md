@@ -314,7 +314,7 @@ How these were measured, and how to run them yourself:
 - It also shows what changed in the repositories of your tabs, stages and commits,
   and goes through the findings of reviews. An agent can write the message for it.
 - It looks at your web pages and at the windows of NyX, and taps and types in a page. The whole
-  screen only once you allow that. `nyx remote show` sends it a picture.
+  screen only once you allow that, and it controls the Mac only once you allow that too. `nyx remote show` sends it a picture.
 - It reaches your Mac through [Tailscale](https://tailscale.com), which both need,
   encrypted, with no account and no server of ours. Nothing listens until you
   open the panel first, and never on a network: only Tailscale leads there. See

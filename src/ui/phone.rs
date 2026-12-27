@@ -2,7 +2,7 @@
 //! and the phones that are paired, each with a button that removes it.
 
 use super::*;
-use crate::remote::panel::{Code, Deed, Panel, Phone, SEE_PAGES, SEE_SCREEN, SEND_PICTURES, Shown, Sights, Status, Talk};
+use crate::remote::panel::{CONTROL, Code, Deed, Panel, Phone, SEE_PAGES, SEE_SCREEN, SEND_PICTURES, Shown, Status, Talk};
 use crate::remote::qr::{QUIET, Qr};
 
 // Design sizes, CSS px.
@@ -20,8 +20,8 @@ const LABEL_H: f32 = 32.0;
 const CODE_H: f32 = 118.0;
 /// The agent of the pane, and whether phones have it.
 const TALK_H: f32 = 56.0;
-/// What phones may look at and send: three switches.
-const SIGHTS_H: f32 = 108.0;
+/// What phones may look at, control and send: four switches.
+const SIGHTS_H: f32 = 124.0;
 /// How much of the width is left to the code beside a QR code.
 const CODE_W: f32 = 150.0;
 const PANEL: Rgba = rgb(0x121726, 0.96);
@@ -161,26 +161,34 @@ pub(super) fn panel(ui: &mut Ui, st: &UiState, panel: Panel, shown: &Shown) -> R
     if sights {
         let r = Rect::new(inner.x, frame.y + frame.h - sights_h, inner.w, sights_h);
         quad(&mut ui.over, Rect::new(x, r.y, w, hair), 0.0, white(0.09));
-        draw_sights(ui, shown.sights, r);
+        draw_sights(ui, shown, r);
     }
     frame
 }
 
-/// What phones may look at and send, each with a dot that says whether they may now.
-fn draw_sights(ui: &mut Ui, sights: Sights, r: Rect) {
-    let s = ui.s;
+/// What phones may look at, control and send, each with a dot that says whether they may
+/// now. While one can control this Mac that is said in the place of its switch.
+fn draw_sights(ui: &mut Ui, shown: &Shown, r: Rect) {
+    let (s, sights) = (ui.s, shown.sights);
+    let controls = shown.controls.as_deref();
     let rows = [
         (SEE_PAGES, sights.pages, Deed::Pages(!sights.pages)),
         (SEE_SCREEN, sights.screen, Deed::Screen(!sights.screen)),
+        (controls.unwrap_or(CONTROL), sights.control, Deed::Control(!sights.control)),
         (SEND_PICTURES, sights.pictures, Deed::Pictures(!sights.pictures)),
     ];
     for (i, (what, on, deed)) in rows.into_iter().enumerate() {
-        let cy = r.y + (22.0 + 32.0 * i as f32) * s;
+        let cy = r.y + (20.0 + 28.0 * i as f32) * s;
         let x = r.x + 15.0 * s;
         let room = (button(ui, deed, "", r.x + r.w, cy, TEXT) - 12.0 * s - x).max(0.0);
-        quad(&mut ui.over, Rect::new(r.x, cy - 3.5 * s, 7.0 * s, 7.0 * s), 3.5 * s, if on { MINT } else { white(0.22) });
-        let what = ellipsize(ui, what, Font::Ui, 12.5 * s, room);
-        label(&mut ui.over, x, cy, what, (Font::Ui, 12.5 * s, if on { TEXT } else { STATUS }), Some(room));
+        let (font, dot, ink) = match (on, controls) {
+            (true, Some(says)) if what == says => (Font::UiBold, RED, RED),
+            (true, _) => (Font::Ui, MINT, TEXT),
+            (false, _) => (Font::Ui, white(0.22), STATUS),
+        };
+        quad(&mut ui.over, Rect::new(r.x, cy - 3.5 * s, 7.0 * s, 7.0 * s), 3.5 * s, dot);
+        let what = ellipsize(ui, what, font, 12.5 * s, room);
+        label(&mut ui.over, x, cy, what, (font, 12.5 * s, ink), Some(room));
     }
 }
 

@@ -12,6 +12,7 @@ use crate::measure;
 use super::Server;
 use crate::agent::{AgentPage, AgentView, StepDetail};
 use crate::findings::{AgentTarget, FindingLines, Review};
+use crate::id::DeviceId;
 use crate::git::{CommitAnswer, FileDiff, GitRefusal, GitStatus, Repo};
 use crate::look::{LookAct, LookOffer, LookTarget, Shot};
 use crate::model::Workspace;
@@ -240,6 +241,12 @@ pub trait Host: Send + Sync + 'static {
     fn look_targets(&self) -> Result<Vec<LookOffer>, String> {
         Err(NO_LOOK.into())
     }
+    /// The same for `phone`, which may not do as much as another: `acts` of a window
+    /// or a screen is for the phone that asks. This is what the server calls.
+    fn look_targets_for(&self, phone: DeviceId) -> Result<Vec<LookOffer>, String> {
+        let _ = phone;
+        self.look_targets()
+    }
     /// A picture of `target` as it is now, scaled down so that its longest side
     /// has at most `max` pixels, and as a file of at most
     /// [`MAX_PICTURE`](crate::limits::MAX_PICTURE) bytes: a larger one is refused.
@@ -256,12 +263,18 @@ pub trait Host: Send + Sync + 'static {
         let _ = (target, max);
         Err(NO_LOOK.into())
     }
-    /// Do this to the page in the pane `target`. Windows and screens are only
-    /// to look at, as is a private page: refuse those. When the page looks
+    /// Do this to `target`. A private page is refused, and so is a window or a
+    /// screen but where the person let phones do something there. When it looks
     /// different then, [`Server::look_changed`] has it shown at once.
     fn look_act(&self, target: LookTarget, act: LookAct) -> Result<(), String> {
         let _ = (target, act);
         Err(NO_LOOK.into())
+    }
+    /// The same with the phone that does it. This is what the server calls, for one
+    /// request of a connection after the other.
+    fn look_act_by(&self, phone: DeviceId, target: LookTarget, act: LookAct) -> Result<(), String> {
+        let _ = phone;
+        self.look_act(target, act)
     }
 
     /// The picture of a note, which is the file `bytes`, scaled down as in

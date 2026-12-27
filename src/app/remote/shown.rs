@@ -115,14 +115,15 @@ impl App {
             let row = panel::phone(phone, now, offset);
             // While it looks at something the person at the Mac is to know.
             let seen = self.looked_at_by(&looks, phone.id).filter(|_| phone.connected);
-            panel::Phone { seen: seen.unwrap_or(row.seen), ..row }
+            let may = if self.remote.control.lets(phone.id) { " · may control this Mac" } else { "" };
+            panel::Phone { seen: seen.unwrap_or(row.seen) + may, ..row }
         };
         let mut devices = running.server.devices();
         // One that looks at something shows, however many there are.
         devices.sort_by_key(|phone| !looks.iter().any(|(who, _)| *who == phone.id));
         let phones = devices.iter().map(row).collect();
         let sights = self.sights();
-        Shown { status, code, paused, place: panel::place(hosts, port), phones, talk: None, sights, said: self.remote.said.clone() }
+        Shown { status, code, paused, place: panel::place(hosts, port), phones, talk: None, sights, controls: self.remote.controls.clone(), said: self.remote.said.clone() }
     }
 
     pub(super) fn panel_due(&mut self, now: Instant) -> Option<Instant> {
@@ -144,7 +145,7 @@ impl App {
 
     fn sights(&self) -> Sights {
         let remote = &self.config.remote;
-        Sights { pages: remote.show_pages, screen: remote.show_screen, pictures: remote.take_pictures }
+        Sights { pages: remote.show_pages, screen: remote.show_screen, pictures: remote.take_pictures, control: self.remote.control.on() }
     }
 
     /// It holds from the next picture on, and after the next start.
@@ -152,6 +153,10 @@ impl App {
         self.config.remote.take_pictures = sights.pictures;
         self.config.remote.show_pages = sights.pages;
         self.config.remote.show_screen = sights.screen;
+        // A phone controls only what it sees.
+        if !sights.screen {
+            self.stop_control();
+        }
         if let Err(why) = config::save_shown(sights.pages, sights.screen, sights.pictures) {
             self.remote.said = Some(format!("This is so until NyX starts again: {why}"));
         }
@@ -191,6 +196,7 @@ impl App {
             Deed::Pages(pages) => self.let_phones(Sights { pages, ..self.sights() }),
             Deed::Screen(screen) => self.let_phones(Sights { screen, ..self.sights() }),
             Deed::Pictures(pictures) => self.let_phones(Sights { pictures, ..self.sights() }),
+            Deed::Control(on) => self.let_control(on),
             Deed::Remove(_) | Deed::Keep => {}
         }
         self.sync_pairing(Instant::now());

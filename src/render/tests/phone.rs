@@ -23,7 +23,8 @@ fn on(names: &[&str]) -> Shown {
         place: "studio.tail1234.ts.net".into(),
         phones: phones.collect(),
         talk: Some(Talk { pane: 7, name: Some("Claude"), kept: false }),
-        sights: Sights { pages: true, screen: false, pictures: true },
+        sights: Sights { pages: true, screen: false, pictures: true, control: false },
+        controls: None,
         said: None,
     }
 }
@@ -46,6 +47,7 @@ fn drawn(gpu: &mut Gpu, both: &(Panel, Shown), (w, h, s): (f32, f32, f32)) -> (u
         find: None,
         workers: None,
         phone: Some(both),
+        controlled: both.1.controls.as_deref(),
         watermark: true,
         sidebar: None,
         git: None,
@@ -100,6 +102,7 @@ fn pictures_of_the_phone_panel() {
         ("phone-1x", (lit, on(&three)), (900.0, 600.0, 1.0)),
         ("phone-none", (Panel::open(), on(&[])), (900.0, 600.0, 2.0)),
         ("phone-paused", (Panel::open(), Shown { code: None, paused: Some(crate::remote::panel::paused(std::time::Duration::from_secs(500))), ..on(&three) }), (900.0, 600.0, 2.0)),
+        ("phone-controls", (Panel::open(), Shown { sights: Sights { pages: true, screen: true, pictures: true, control: true }, controls: Some("Pixel 9 can control this Mac".into()), ..on(&three) }), (900.0, 700.0, 2.0)),
         ("phone-least", (Panel::default(), on(&three)), (360.0, 240.0, 2.0)),
         ("phone-narrow", (lit, on(&three)), (400.0, 520.0, 2.0)),
         ("phone-low", (lit, on(&three)), (700.0, 300.0, 2.0)),

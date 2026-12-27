@@ -1,7 +1,7 @@
 //! What a phone does with what it looks at, checked before the host is asked.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -10,10 +10,12 @@ use super::dispatch::Then;
 use super::shared::Shared;
 use super::terminal::{Outcome, value};
 use crate::clip::{self, check};
-use crate::limits::{LOOK_EVERY, MAX_LOOK_EVERY, MAX_SCROLL, MAX_TYPED, MAX_WATCHED};
-use crate::look::{LookAct, LookTarget, Shot, tidy_offers};
+use crate::id::DeviceId;
+use crate::limits::{LOOK_EVERY, MAX_ACTS, MAX_CLICKS, MAX_DRAG, MAX_LOOK_EVERY, MAX_SCROLL, MAX_TYPED, MAX_WATCHED};
+use crate::look::{LookAct, LookKind, LookTarget, Shot, tidy_offers};
 use crate::outbox::Outbox;
 use crate::picture;
+use crate::sync::lock;
 use crate::topic::Topic;
 use crate::wire::feature;
 
@@ -24,8 +26,8 @@ pub(crate) fn supported(shared: &Shared) -> Result<(), String> {
     if shared.host.features().contains(&feature::LOOK) { Ok(()) } else { Err(NO_LOOK.into()) }
 }
 
-pub(crate) fn targets(shared: &Shared) -> Outcome {
-    shared.host.look_targets().map(tidy_offers).and_then(value)
+pub(crate) fn targets(shared: &Shared, device: DeviceId) -> Outcome {
+    shared.host.look_targets_for(device).map(tidy_offers).and_then(value)
 }
 
 /// Ask the host once. What it says when it does not do it reaches the phone
@@ -67,16 +69,35 @@ pub(crate) fn unwatch(visit: &Visit, outbox: &Outbox, target: &LookTarget) -> Ou
     Ok(Value::Null)
 }
 
-pub(crate) fn act(shared: &Shared, target: LookTarget, act: LookAct) -> Outcome {
+/// What `device` does to `target`.
+pub(crate) fn act(visit: &Visit, device: DeviceId, target: LookTarget, act: LookAct) -> Outcome {
+    let place = |x: f64, y: f64| {
+        let is = [x, y].iter().all(|part| (0.0..=1.0).contains(part));
+        if is { Ok(()) } else { Err(format!("a place in a picture is from 0 to 1, not {x} and {y}")) }
+    };
     match &act {
-        LookAct::Tap { x, y } if ![x, y].iter().all(|part| (0.0..=1.0).contains(*part)) => {
-            return Err(format!("a place in a picture is from 0 to 1, not {x} and {y}"));
+        LookAct::Tap { x, y, .. } | LookAct::Move { x, y } => place(*x, *y)?,
+        LookAct::Press { x, y, count, .. } => {
+            place(*x, *y)?;
+            if !(1..=MAX_CLICKS).contains(count) {
+                return Err(format!("a button is pressed from 1 to {MAX_CLICKS} times in a row, not {count}"));
+            }
+        }
+        LookAct::Drag { from, to, ms } => {
+            place(from.x, from.y)?;
+            place(to.x, to.y)?;
+            if *ms > MAX_DRAG {
+                return Err(format!("something is dragged for {MAX_DRAG} milliseconds at most, not {ms}"));
+            }
         }
         LookAct::Scroll { dx, dy } if ![dx, dy].iter().all(|part| part.abs() <= MAX_SCROLL) => {
             return Err(format!("{MAX_SCROLL} pictures can be scrolled by at once, not {dx} and {dy}"));
         }
         LookAct::Text(text) => check("text", text, MAX_TYPED)?,
-        LookAct::Tap { .. } | LookAct::Scroll { .. } | LookAct::Key(_) | LookAct::Nav(_) => {}
+        LookAct::Scroll { .. } | LookAct::Key(..) | LookAct::Nav(_) => {}
     }
-    shared.host.look_act(target, act).map(Value::from)
+    if target.kind != LookKind::Pane && !lock(&visit.pace).takes(Instant::now()) {
+        return Err(format!("that is too much at once: {MAX_ACTS} things can be done in a second"));
+    }
+    visit.shared.host.look_act_by(device, target, act).map(Value::from)
 }

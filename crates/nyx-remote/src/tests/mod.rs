@@ -16,6 +16,7 @@ mod git;
 mod git_wire;
 mod look;
 mod look_flow;
+mod look_hand;
 mod look_plan;
 mod look_wire;
 mod mac;

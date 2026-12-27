@@ -4,7 +4,7 @@ use super::mac::{LONG, Mac, refused};
 use super::pictures::PNG;
 use super::sights::{Gallery, seen, shot};
 use crate::limits::{MAX_LINE, MAX_OFFERS, MAX_PICTURE, MAX_PICTURE_SIDE, MAX_SCROLL, MAX_TYPED};
-use crate::{LookAct, LookKey, LookNav, LookOffer, LookTarget, Request, feature};
+use crate::{LookAct, LookKey, LookMods, LookNav, LookOffer, LookTarget, Request, feature};
 
 const PERMISSION: &str = "NyX needs Screen Recording permission on this Mac";
 const PAGE: LookTarget = LookTarget { kind: crate::LookKind::Pane, id: 7 };
@@ -14,7 +14,7 @@ fn a_phone_sees_what_there_is_and_takes_a_shot() {
     let mac = Gallery::new();
     let session = mac.session(&mac.pair("Phone"));
     assert!(session.welcome().has(feature::LOOK));
-    let offers = vec![LookOffer::Pane { id: 7, title: "Shop".into(), kind: "web".into(), url: Some("https://shop.test/".into()) }, LookOffer::Screen { id: 1, name: "Built-in".into(), width: 3024, height: 1964 }];
+    let offers = vec![LookOffer::Pane { id: 7, title: "Shop".into(), kind: "web".into(), url: Some("https://shop.test/".into()) }, LookOffer::Screen { id: 1, name: "Built-in".into(), width: 3024, height: 1964, acts: false }];
     *mac.sights.offers.lock().unwrap() = offers.clone();
     assert_eq!(session.look_targets(LONG).unwrap(), offers);
     mac.becomes(Ok(shot(PNG)));
@@ -34,7 +34,7 @@ fn a_phone_sees_what_there_is_and_takes_a_shot() {
     }
     assert_eq!(mac.sights.looked(), looked);
 
-    let long = LookOffer::Window { id: 1, title: "x".repeat(MAX_LINE + 1) };
+    let long = LookOffer::Window { id: 1, title: "x".repeat(MAX_LINE + 1), acts: false };
     *mac.sights.offers.lock().unwrap() = vec![long; MAX_OFFERS + 1];
     let offers = session.look_targets(LONG).unwrap();
     assert!(offers.len() == MAX_OFFERS && matches!(&offers[0], LookOffer::Window { title, .. } if title.len() <= MAX_LINE));
@@ -57,7 +57,7 @@ fn what_a_phone_does_to_a_page_reaches_the_app() {
         ]
     };
     assert!(all(PAGE).iter().all(Result::is_ok));
-    let acts = [LookAct::Tap { x: 0.0, y: 1.0 }, LookAct::Scroll { dx: 0.0, dy: -0.5 }, LookAct::Text("sam".into()), LookAct::Key(LookKey::Enter), LookAct::Nav(LookNav::Reload)];
+    let acts = [LookAct::Tap { x: 0.0, y: 1.0, mods: LookMods::NONE }, LookAct::Scroll { dx: 0.0, dy: -0.5 }, LookAct::Text("sam".into()), LookAct::Key(LookKey::Enter, LookMods::NONE), LookAct::Nav(LookNav::Reload)];
     assert_eq!(*mac.sights.acts.lock().unwrap(), acts.map(|act| (PAGE, act)));
     // The app says what is only to look at.
     assert!(all(LookTarget::window(1)).into_iter().all(|outcome| refused(outcome) == "a window can only be looked at"));
