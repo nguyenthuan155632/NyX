@@ -325,7 +325,7 @@ internal class RustLink(
     private fun keep(pairing: Pairing) {
         saved = pairing
         describe()
-        val keeper = Keeper(core, rules, phone, pairing, Listener(), clock)
+        val keeper = Keeper(core, rules, phone, pairing, Listener(), scope, clock)
         this.keeper = keeper
         // An attempt that led here is about to end by itself.
         job = scope.launch { keeper.run() }

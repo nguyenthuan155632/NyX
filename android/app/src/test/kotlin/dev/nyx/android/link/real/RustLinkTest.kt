@@ -293,6 +293,43 @@ class RustLinkTest {
     }
 
     @Test
+    fun `a long try is not waited for when the network is another one by now`() = runTest {
+        paired(NAME, TAILSCALE)
+        network.tailscale = false
+        // Where there is no Tailscale everything is swallowed.
+        mac.connectMs = 60_000
+        val link = link()
+        pass(2 * 5_000 + 1_000 + 6_000)
+        assertEquals("the long try goes on", 3, mac.connects.size)
+        assertEquals(true, (link.state.value as LinkState.Reconnecting).tailscaleOff)
+        network.tailscale = true
+        mac.connectMs = 100
+        wakes.emit(Unit)
+        pass(200)
+        assertEquals(LinkState.Connected("Studio"), link.state.value)
+        pass(60_000)
+        assertEquals("what the long one opens after all is closed", 1, mac.open.size)
+        assertEquals(LinkState.Connected("Studio"), link.state.value)
+    }
+
+    @Test
+    fun `a long try that has just begun gets as long as a short one`() = runTest {
+        paired()
+        mac.connectMs = 9_000
+        val link = link()
+        pass(5_000 + 1_000 + 1_000)
+        assertEquals(2, mac.connects.size)
+        repeat(3) { wakes.emit(Unit) }
+        pass(3_900)
+        assertEquals("it is not left at once", 2, mac.connects.size)
+        pass(200)
+        assertEquals("one more, however often it was asked for", 3, mac.connects.size)
+        pass(5_000 + 2_000 + 9_100)
+        assertEquals(LinkState.Connected("Studio"), link.state.value)
+        assertEquals(1, mac.open.size)
+    }
+
+    @Test
     fun `pairing again replaces the pairing only once it worked`() = runTest {
         paired()
         val link = connected()

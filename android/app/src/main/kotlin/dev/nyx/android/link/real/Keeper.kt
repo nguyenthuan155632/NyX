@@ -1,14 +1,14 @@
 package dev.nyx.android.link.real
 
 import android.os.SystemClock
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
@@ -23,6 +23,8 @@ internal class Keeper(
     private val phone: Phone,
     pairing: Pairing,
     private val on: Listener,
+    /** Outlives this, for a try that nobody waits for any more. It runs one thing at a time, and this runs there too. */
+    private val scope: CoroutineScope,
     /** In milliseconds, from anywhere. */
     private val clock: () -> Long = SystemClock::uptimeMillis,
 ) {
@@ -136,7 +138,8 @@ internal class Keeper(
 
     /**
      * Tries every address that is known. Each second time they get longer to answer: opening takes several round trips, and
-     * a Mac far away would never be reached. The tries between are short, for the addresses where nothing is.
+     * a Mac far away would never be reached. The tries between are short, for the addresses where nothing is. A long one is
+     * left when somebody asks for the Mac meanwhile, or the network is another one: it began on the one before.
      */
     private suspend fun connect(): Outcome {
         var outcome: Outcome = Outcome.Down
@@ -144,16 +147,15 @@ internal class Keeper(
         val timeoutMs = if (long) LONG_CONNECT_MS else openMs
         for (addr in rules.among(pairing.addresses)) {
             val since = clock()
-            // A session that opens after all has to be closed, so this is not left early.
-            val answer = withContext(NonCancellable) {
-                core.connect(addr, pairing.credentials, phone.appVersion, timeoutMs)
-            }
-            when (answer) {
+            when (val answer = dial(addr, timeoutMs, leave = long)) {
+                null -> {
+                    // The next try follows at once.
+                    wakes.trySend(Unit)
+                    return outcome
+                }
                 is Answer.Ok -> {
                     openMs = ((clock() - since) * 2).coerceIn(CONNECT_MS, LONG_CONNECT_MS)
                     tries = 0
-                    if (!currentCoroutineContext().isActive) end(answer.value.handle)
-                    currentCoroutineContext().ensureActive()
                     return Outcome.Up(addr, answer.value)
                 }
                 is Answer.Failed -> when (answer.error.kind) {
@@ -163,6 +165,25 @@ internal class Keeper(
             }
         }
         return outcome
+    }
+
+    /**
+     * Null when it was left, which happens only if it may [leave], and not before it had as long as a short one. Nothing can
+     * stop the call itself: a session that it opens after that is closed.
+     */
+    private suspend fun dial(addr: String, timeoutMs: Long, leave: Boolean): Answer<Session>? {
+        val since = clock()
+        val call = scope.async { core.connect(addr, pairing.credentials, phone.appVersion, timeoutMs) }
+        var answer: Answer<Session>? = null
+        try {
+            answer = select {
+                call.onAwait { it }
+                if (leave) wakes.onReceive { null }
+            } ?: withTimeoutOrNull(openMs - (clock() - since)) { call.await() }
+            return answer
+        } finally {
+            if (answer == null) scope.launch { (call.await() as? Answer.Ok)?.let { core.close(it.value.handle) } }
+        }
     }
 
     /** Takes what the Mac sends until the session ends. */

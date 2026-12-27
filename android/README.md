@@ -46,7 +46,8 @@ Some of it also needs a switch in the Phone panel of NyX. While one is off, the 
 While the app is in front it asks the Mac for a sign of life every ten seconds and says "Mac not
 answering" when none comes within six seconds, or within three times what that Mac took lately if it
 is far away; the connection is given up only much later. To open one it waits five seconds, and
-twenty with every second try, as that takes four round trips. A Mac that dropped the pairing is
+twenty with every second try, as that takes four round trips. It does not wait for the end of such a
+long one when somebody asks for the Mac or the phone gets another network. A Mac that dropped the pairing is
 asked again only when somebody opens the app or presses a button: the page offers to pair again.
 
 When the connection is lost, all of them keep what they showed last and go on as soon as
