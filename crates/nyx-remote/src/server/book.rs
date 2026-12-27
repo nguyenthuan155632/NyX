@@ -5,11 +5,16 @@
 //! [`MAX_FAILURES`] times or pairing is closed. What counts is whether it is
 //! still the one when a phone proves that it has it: a code that went while a
 //! phone was at it is a wrong one.
+//!
+//! Each code has its own few tries, so the wrong ones are counted over all codes
+//! too, also while pairing is closed: else whoever goes on guessing gets as many
+//! as they have time for.
 
 use std::time::{Duration, SystemTime};
 
 use crate::code;
-use crate::limits::MAX_FAILURES;
+use crate::limits::{MAX_FAILURES, MAX_TRIES, TRIES_IN};
+use crate::preamble::Status;
 
 /// The code to show, and when there is another.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +29,8 @@ pub(crate) struct Book {
     /// How many codes there were, so that each has a number of its own.
     codes: u64,
     changed: bool,
+    /// When the last wrong tries were.
+    wrong: Vec<SystemTime>,
 }
 
 struct Open {
@@ -40,7 +47,7 @@ pub(crate) struct Attempt {
 
 impl Book {
     pub(crate) fn new(life: Duration) -> Self {
-        Self { life, open: None, codes: 0, changed: false }
+        Self { life, open: None, codes: 0, changed: false, wrong: Vec::new() }
     }
 
     /// Make another code when the time of this one is up. Everything else
@@ -70,14 +77,24 @@ impl Book {
         self.open.as_ref().map(|open| open.pairing.expires.duration_since(now).unwrap_or_default())
     }
 
-    /// Begin to pair a phone. `None` while pairing is not open.
-    pub(crate) fn attempt(&self) -> Option<Attempt> {
-        self.open.as_ref().map(|open| Attempt { code: open.pairing.code.clone(), number: open.number })
+    /// Begin to pair a phone, or what it is told while pairing is not open or
+    /// there were too many wrong tries.
+    pub(crate) fn attempt(&mut self, now: SystemTime) -> Result<Attempt, Status> {
+        let open = self.open.as_ref().ok_or(Status::PairingNotOpen)?;
+        // One that is still to come is of a clock that was set back.
+        self.wrong.retain(|at| now.duration_since(*at).is_ok_and(|ago| ago < TRIES_IN));
+        if self.wrong.len() >= MAX_TRIES {
+            return Err(Status::Busy);
+        }
+        Ok(Attempt { code: open.pairing.code.clone(), number: open.number })
     }
 
     /// A phone showed whether it has the code of `attempt`. Whether it is let
     /// in; if so the code is used, and there is another.
     pub(crate) fn settle(&mut self, attempt: &Attempt, proved: bool, now: SystemTime) -> bool {
+        if !proved {
+            self.wrong.push(now);
+        }
         let Some(open) = self.open.as_mut().filter(|open| open.number == attempt.number) else {
             return false;
         };

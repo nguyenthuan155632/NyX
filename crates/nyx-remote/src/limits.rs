@@ -21,6 +21,11 @@ pub const MAX_PER_DEVICE: usize = 3;
 
 /// How many wrong tries make a code void.
 pub const MAX_FAILURES: u32 = 3;
+/// How many wrong tries there may be in [`TRIES_IN`], whatever codes they were for.
+/// Then nobody pairs until the first of them is that long ago.
+pub const MAX_TRIES: usize = 12;
+/// See [`MAX_TRIES`].
+pub const TRIES_IN: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Most messages that wait to be sent on one connection. The workspace is not
 /// among them: only the newest of it ever waits.

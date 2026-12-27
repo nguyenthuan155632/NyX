@@ -14,8 +14,9 @@ use crate::wire::{self, Admission, Introduction};
 
 pub(crate) fn serve(visit: &Visit, mut io: Timed) -> io::Result<()> {
     let shared = &visit.shared;
-    let Some(attempt) = shared.book(|book, _| book.attempt()) else {
-        return visit.refuse(&mut io, Status::PairingNotOpen);
+    let attempt = match shared.book(|book, now| book.attempt(now)) {
+        Ok(attempt) => attempt,
+        Err(why) => return visit.refuse(&mut io, why),
     };
     io.write_all(&[Status::Ok as u8])?;
 

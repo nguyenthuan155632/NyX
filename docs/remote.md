@@ -229,6 +229,10 @@ These hold whatever a phone, or something that says it is one, sends.
 - A code is good until its two minutes are up, one phone was paired with it, it
   was tried wrong three times, or pairing is closed, whichever comes first.
   While pairing is open there is another one then.
+- Twelve wrong tries in ten minutes are all there are, whatever codes they were for and also
+  when pairing was closed in between. After that nobody pairs until the first of them is ten
+  minutes ago, and a phone is told that there is no room. At 72 tries an hour, a guess gets in
+  about once in 1,400 years.
 - What counts is the code there is when the phone proves that it has it. One that
   went while the phone was at it is wrong.
 - Whoever listens to a pairing learns nothing to try codes on. Whoever takes part
@@ -786,6 +790,7 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Connections at once | 8 |
 | of them not yet known | 4 |
 | of them from one phone | 3; one more closes its oldest |
+| Wrong codes in ten minutes | 12, then nobody pairs |
 | Longest message | 4 MiB; 4 KiB before the phone is known |
 | Replies that wait to be sent | 64 |
 | Panes that one connection has open | 8 |
