@@ -1,0 +1,358 @@
+//! One conversation as a phone reads it: the end of a transcript, followed as
+//! it grows, and what lies before it a page at a time.
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use nyx_agents::Agent;
+use nyx_agents::transcript::{Backward, Conversation, StepDetail, Tail, Update, read_picture};
+use nyx_remote::AgentItem;
+use nyx_remote::limits::MAX_AGENT_ITEMS;
+
+use super::told;
+
+/// How much of a transcript is read at once. A line that is longer is passed over,
+/// and one with a picture in it is long: Claude Code writes that twice.
+const PAGE: usize = if cfg!(test) { 1024 * 1024 } else { 16 * 1024 * 1024 };
+/// So many pages are read towards the beginning before the items there are have
+/// to do. Most of a transcript is no conversation.
+const PAGES: usize = 8;
+/// Once so many items came while it was open, only the end is kept.
+const MOST: usize = 4000;
+
+pub struct Convo {
+    agent: Agent,
+    path: PathBuf,
+    tail: Tail,
+    before: Backward,
+    items: Conversation,
+    /// The place of the oldest item that a phone was given with the end of the
+    /// conversation: a change of one before it is not told, as it would be taken
+    /// for a new one.
+    first: usize,
+    /// How many items came at the end since it was opened.
+    came: usize,
+    /// Items that became a part of the one before them, and which that is.
+    joined: HashMap<String, String>,
+}
+
+/// What is new since the last look.
+#[derive(Debug, Default, PartialEq)]
+pub struct News {
+    /// It is another conversation: `items` are all there are.
+    pub reset: bool,
+    pub items: Vec<AgentItem>,
+}
+
+impl Convo {
+    /// The end of the transcript at `path`, which need not be there yet.
+    pub fn open(agent: Agent, path: &Path) -> Self {
+        let tail = Tail::from_end(path).unwrap_or_else(|_| Tail::from_start(path));
+        let mut convo = Self { agent, path: path.into(), before: tail.backward(), tail, items: Conversation::new(agent), first: 0, came: 0, joined: HashMap::new() };
+        convo.fill();
+        convo
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Reads back until there are as many items as a phone is shown at first.
+    fn fill(&mut self) {
+        let _ = self.back_to(|convo| convo.items.items().len() >= MAX_AGENT_ITEMS);
+        self.first = self.items.items().len().saturating_sub(MAX_AGENT_ITEMS);
+    }
+
+    /// The newest items.
+    pub fn view(&self) -> Vec<AgentItem> {
+        self.items.items()[self.first..].iter().map(told::item).collect()
+    }
+
+    /// Reads on. An error is one of the file, which may not be there yet.
+    pub fn look(&mut self) -> io::Result<News> {
+        let mut news = News::default();
+        let mut places: Vec<usize> = Vec::new();
+        loop {
+            let batch = self.tail.poll(PAGE)?;
+            if batch.restarted {
+                self.items.clear();
+                self.joined.clear();
+                places.clear();
+                (self.first, self.before, news.reset) = (0, self.tail.backward(), true);
+            }
+            for update in batch.lines.iter().flat_map(|line| self.items.feed(line)) {
+                let (Update::Added(at) | Update::Changed(at)) = update;
+                self.came += usize::from(matches!(update, Update::Added(_)));
+                if at >= self.first && !places.contains(&at) {
+                    places.push(at);
+                }
+            }
+            if !batch.more {
+                break;
+            }
+        }
+        places.sort_unstable();
+        if news.reset {
+            self.first = self.items.items().len().saturating_sub(MAX_AGENT_ITEMS);
+            places.retain(|at| *at >= self.first);
+        }
+        news.items = places.iter().map(|&at| told::item(&self.items.items()[at])).collect();
+        if self.came > MOST {
+            self.forget();
+        }
+        Ok(news)
+    }
+
+    /// Keeps only the end, as if it was opened now.
+    fn forget(&mut self) {
+        let first = self.items.items().get(self.first).map(|item| item.id().to_string());
+        self.came = 0;
+        self.items.clear();
+        self.joined.clear();
+        self.before = Backward::new(&self.path, self.tail.offset());
+        self.fill();
+        // The first one may be a part of what it was.
+        self.first = first.and_then(|id| self.place(&id)).unwrap_or(0).max(1);
+    }
+
+    fn place(&self, id: &str) -> Option<usize> {
+        let id = self.joined.get(id).map_or(id, |joined| joined);
+        self.items.items().iter().position(|item| item.id() == id)
+    }
+
+    /// Reads pages towards the beginning until `enough`, or there are no more.
+    fn back_to(&mut self, enough: impl Fn(&Self) -> bool) -> io::Result<()> {
+        for _ in 0..PAGES {
+            if self.before.done() || enough(self) {
+                break;
+            }
+            let lines = self.before.page(PAGE)?;
+            let first = self.items.items().first().map(|item| item.id().to_string());
+            let had = self.items.items().len();
+            self.items.prepend(&lines);
+            let more = self.items.items().len() - had;
+            self.first += more;
+            // Files read on both sides of where the two meet are one item now.
+            if let (Some(old), Some(item)) = (first, self.items.items().get(more))
+                && item.id() != old
+            {
+                let id = item.id().to_string();
+                self.joined.values_mut().filter(|joined| **joined == old).for_each(|joined| joined.clone_from(&id));
+                self.joined.insert(old, id);
+                if self.first == more {
+                    self.first += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The up to `count` items before the one with the id `before`, and whether
+    /// there are others before them.
+    pub fn older(&mut self, before: &str, count: usize) -> Result<(Vec<AgentItem>, bool), String> {
+        let gone = "this part of the conversation is not there any more";
+        self.back_to(|convo| convo.place(before).is_some_and(|at| at >= count)).map_err(|error| cannot(&error))?;
+        let at = self.place(before).ok_or(gone)?;
+        // One that became a part of another is shown with that.
+        let end = if self.joined.contains_key(before) { at + 1 } else { at };
+        let start = end.saturating_sub(count);
+        let items = self.items.items()[start..end].iter().map(told::item).collect();
+        Ok((items, start > 0 || !self.before.done()))
+    }
+
+    /// What the step with this id did.
+    pub fn detail(&self, id: &str) -> Result<StepDetail, String> {
+        self.items.detail(&self.path, id).map_err(|error| cannot(&error))?.ok_or_else(|| "nothing more is known of this step".into())
+    }
+
+    /// The bytes of a picture of the item with the id `item`.
+    pub fn picture(&self, item: &str, picture: &str) -> Result<Vec<u8>, String> {
+        let gone = "this picture is not there any more";
+        let at = self.place(item).ok_or(gone)?;
+        let picture = self.items.items()[at].pictures().iter().find(|is| is.id == picture).ok_or(gone)?;
+        read_picture(&self.path, picture).map(|read| read.bytes).map_err(|error| format!("the picture cannot be read: {error}"))
+    }
+
+    pub fn agent(&self) -> Agent {
+        self.agent
+    }
+}
+
+fn cannot(error: &io::Error) -> String {
+    format!("the conversation cannot be read: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+
+    use nyx_remote::{AgentStep, PictureSource};
+
+    use super::*;
+
+    pub(super) fn said(n: usize) -> String {
+        format!(r#"{{"type":"assistant","uuid":"m{n}","message":{{"role":"assistant","content":[{{"type":"text","text":"Message {n}"}}]}}}}"#) + "\n"
+    }
+
+    fn reads(n: usize) -> String {
+        format!(r#"{{"type":"assistant","uuid":"u{n}","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"r{n}","name":"Read","input":{{"file_path":"/w/f{n}.rs"}}}}]}}}}"#) + "\n"
+    }
+
+    fn done(n: usize) -> String {
+        format!(r#"{{"type":"user","uuid":"d{n}","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"r{n}","content":"x"}}]}}}}"#) + "\n"
+    }
+
+    struct File(PathBuf);
+
+    impl File {
+        fn new(name: &str, text: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("nyx-convo-{}-{name}.jsonl", std::process::id()));
+            std::fs::write(&path, text).unwrap();
+            Self(path)
+        }
+
+        fn add(&self, text: &str) {
+            std::fs::OpenOptions::new().append(true).create(true).open(&self.0).unwrap().write_all(text.as_bytes()).unwrap();
+        }
+
+        fn open(&self) -> Convo {
+            Convo::open(Agent::Claude, &self.0)
+        }
+    }
+
+    impl Drop for File {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn many(range: std::ops::Range<usize>) -> String {
+        range.fold(String::new(), |mut text, n| {
+            let _ = write!(text, "{}", said(n));
+            text
+        })
+    }
+
+    fn ids(items: &[AgentItem]) -> Vec<&str> {
+        items.iter().map(AgentItem::id).collect()
+    }
+
+    #[test]
+    fn the_end_is_shown_and_then_what_comes() {
+        let file = File::new("end", &many(0..500));
+        let mut convo = file.open();
+        let view = convo.view();
+        assert_eq!((view.len(), view.last().map(AgentItem::id)), (MAX_AGENT_ITEMS, convo.view().last().map(AgentItem::id)));
+        assert_eq!(convo.look().unwrap(), News::default());
+        file.add(&(said(500) + &reads(1)));
+        let news = convo.look().unwrap();
+        assert_eq!((news.reset, news.items.len()), (false, 2));
+        file.add(&done(1));
+        assert_eq!(ids(&convo.look().unwrap().items), ["r1"], "the same step, with its result");
+    }
+
+    #[test]
+    fn what_lies_before_is_read_page_by_page() {
+        // More than one page of the file, most of which says nothing.
+        let noise = format!(r#"{{"type":"noise","text":"{}"}}"#, "x".repeat(20_000)) + "\n";
+        let text: String = (0..500).map(|n| said(n) + &noise).collect();
+        let file = File::new("older", &text);
+        let mut convo = file.open();
+        let view = convo.view();
+        let mut all: Vec<AgentItem> = view.clone();
+        loop {
+            let (mut items, more) = convo.older(all[0].id(), 70).unwrap();
+            assert!(items.len() <= 70);
+            items.append(&mut all);
+            all = items;
+            if !more {
+                break;
+            }
+        }
+        assert_eq!(all.len(), 500);
+        let texts: Vec<String> = all.iter().map(|item| if let AgentItem::Message { markdown, .. } = item { markdown.clone() } else { String::new() }).collect();
+        assert_eq!(texts, (0..500).map(|n| format!("Message {n}")).collect::<Vec<_>>());
+        assert_eq!(convo.view(), view, "what a phone has first is as it was");
+        assert!(convo.older("no such", 5).is_err());
+    }
+
+    #[test]
+    fn an_older_item_that_changes_is_not_told_as_new() {
+        // Its result comes when 200 others were said since.
+        let file = File::new("late", &(reads(1) + &many(0..300)));
+        let mut convo = file.open();
+        file.add(&done(1));
+        assert_eq!(convo.look().unwrap(), News::default());
+        let first = convo.view()[0].id().to_string();
+        let (items, more) = convo.older(&first, 200).unwrap();
+        assert_eq!((items.len(), items[0].id(), more), (101, "r1", false));
+    }
+
+    #[test]
+    fn a_file_that_starts_again_is_another_conversation() {
+        let file = File::new("again", &many(0..9));
+        let mut convo = file.open();
+        std::fs::write(&file.0, said(77)).unwrap();
+        let news = convo.look().unwrap();
+        assert_eq!((news.reset, news.items.len()), (true, 1));
+        assert_eq!(convo.view(), news.items);
+    }
+
+    #[test]
+    fn a_picture_is_read_when_it_is_asked_for_and_only_of_its_item() {
+        let recorded = concat!(env!("CARGO_MANIFEST_DIR"), "/crates/nyx-agents/tests/fixtures/transcripts/pictures.jsonl");
+        let file = File::new("pictures", &(many(0..3) + &std::fs::read_to_string(recorded).unwrap()));
+        let convo = file.open();
+        let mut seen = Vec::new();
+        for item in convo.view() {
+            let (AgentItem::Prompt { id, pictures, .. } | AgentItem::Step(AgentStep { id, pictures, .. })) = item else { continue };
+            for picture in pictures {
+                assert!(convo.picture(&id, &picture.id).unwrap().starts_with(b"\x89PNG"), "{picture:?}");
+                assert!(convo.picture("m1", &picture.id).is_err() && convo.picture(&id, "no such").is_err());
+                seen.push(picture.source);
+            }
+        }
+        assert_eq!(seen, [PictureSource::Prompt, PictureSource::Read, PictureSource::Screenshot, PictureSource::Tool, PictureSource::Tool, PictureSource::Prompt]);
+    }
+
+    #[test]
+    fn a_transcript_that_is_not_there_yet_is_waited_for() {
+        let file = File::new("later", "");
+        std::fs::remove_file(&file.0).unwrap();
+        let mut convo = file.open();
+        assert!(convo.look().is_err() && convo.view().is_empty());
+        file.add(&said(1));
+        assert_eq!(convo.look().unwrap().items.len(), 1);
+    }
+
+    #[test]
+    fn a_long_one_is_kept_only_at_its_end() {
+        let file = File::new("long", &many(0..10));
+        let mut convo = file.open();
+        let first = convo.view()[0].clone();
+        let noise = format!(r#"{{"type":"noise","text":"{}"}}"#, "x".repeat(2_000_000)) + "\n";
+        file.add(&(many(10..MOST) + &noise + &many(MOST..MOST + 100 + MAX_AGENT_ITEMS)));
+        assert_eq!(convo.look().unwrap().items.len(), MOST + 90 + MAX_AGENT_ITEMS);
+        assert!(convo.items.items().len() < MOST);
+        file.add(&said(9_999));
+        assert_eq!(convo.look().unwrap().items.len(), 1);
+        // What is not kept is read again.
+        let newest = convo.view().last().unwrap().id().to_string();
+        let (items, _) = convo.older(&newest, 2 * MOST).unwrap();
+        assert_eq!(items[0], first);
+    }
+
+    #[test]
+    fn files_read_across_two_pages_are_one_item() {
+        let noise = format!(r#"{{"type":"noise","text":"{}"}}"#, "x".repeat(600_000)) + "\n";
+        // Two pages, with a read on both sides of where they meet.
+        let file = File::new("seam", &(said(0) + &reads(1) + &done(1) + &noise + &noise + &reads(2) + &done(2) + &many(1..MAX_AGENT_ITEMS)));
+        let mut convo = file.open();
+        assert_eq!(convo.view()[0].id(), "r2");
+        let (items, more) = convo.older("r2", 50).unwrap();
+        assert_eq!((ids(&items).last(), items.len(), more), (Some(&"r1"), 2, false));
+        assert_eq!(convo.older("r2", 50).unwrap().0, items, "it is still known by the id it had");
+    }
+}

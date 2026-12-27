@@ -1,5 +1,6 @@
 //! `nyx setup`: installs the status segment scripts and turns them on in
-//! Claude Code and Codex, replacing the manual steps in the README.
+//! Claude Code and Codex, replacing the manual steps in the README, and adds the
+//! hooks that tell NyX what an agent does (`hooks`, and `docs/agents.md`).
 //!
 //! Every change is planned first, as a list of file operations, and only
 //! then carried out, so `--dry-run` shows exactly what a real run would do.
@@ -13,6 +14,8 @@
 //! back a status line that `--force` replaced.
 //!
 //! All paths come in through `Env`, so tests run against temp directories.
+
+mod hooks;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
@@ -30,8 +33,10 @@ Usage:
 
 Targets (default: scripts claude codex):
   scripts   install the status segment scripts in ~/.config/nyx/scripts
-  claude    use them as the Claude Code status line (~/.claude/settings.json)
-  codex     run them as Codex hooks (~/.codex/config.toml)
+  claude    use them as the Claude Code status line, and add the hooks that tell
+            NyX what the agent does (~/.claude/settings.json)
+  codex     the same for Codex, as hooks (~/.codex/config.toml); Codex runs
+            them only once you trusted them with /hooks
   zsh       mark commands with OSC 133 in ~/.zshrc (exit code and duration)
   path      link `nyx` into ~/.local/bin so it can be run from a shell
 
@@ -749,6 +754,7 @@ fn claude(env: &Env, args: &Args) -> Step {
     if args.remove {
         let edit = claude_remove(text.as_deref(), &nyx, replaced.as_ref());
         let restored = matches!(&edit, Ok(Edit::Changed(..))) && replaced.is_some();
+        let edit = hooks::both(text.as_deref(), edit, nyx_agents::setup::claude_remove);
         let mut step = step_for(Target::Claude, &path, env, text.as_deref(), edit);
         // Forget the replaced status line once it is back (or when it can
         // no longer be put back because NyX's is gone).
@@ -768,7 +774,8 @@ fn claude(env: &Env, args: &Args) -> Step {
         return step;
     }
     let edit = claude_install(text.as_deref(), &nyx, args.force);
-    let mut step = step_for(Target::Claude, &path, env, text.as_deref(), edit.as_ref().map(|(e, _)| e.clone()).map_err(Clone::clone));
+    let status = edit.as_ref().map(|(e, _)| e.clone()).map_err(Clone::clone);
+    let mut step = step_for(Target::Claude, &path, env, text.as_deref(), hooks::both(text.as_deref(), status, nyx_agents::setup::claude_install));
     if let Ok((Edit::Changed(..), Some(old))) = edit
         && !step.failed
     {
@@ -947,14 +954,11 @@ fn codex(env: &Env, args: &Args) -> Step {
     let command = env.script(CODEX_HOOK);
     let ours = |c: &str| env.runs(c, &command);
     let current = text.as_deref().unwrap_or_default();
-    let edit = if args.remove {
-        codex_remove(current, ours)
-    } else {
-        codex_install(current, &shell_word(&command), ours)
-    };
+    let status = |text: &str| if args.remove { codex_remove(text, ours) } else { codex_install(text, &shell_word(&command), ours) };
+    let edit = hooks::codex(current, status, args.remove);
     let mut step = step_for(Target::Codex, &path, env, text.as_deref(), edit);
     if !args.remove && !step.ops.is_empty() {
-        step.note.push_str(" (Codex hooks must be on; see `codex features list`)");
+        step.note.push_str(" (Codex runs none of them until you allow it: start codex, type /hooks and trust them)");
     }
     step
 }
@@ -1558,6 +1562,13 @@ command = "docs-mcp"
             .join("\n");
         std::fs::write(home.join(".codex/config.toml"), format!("model = \"x\"\n\n{toml}")).unwrap();
         env.path = Some(OsString::from("/nowhere"));
+        // Only the agent hooks are new, after what was there.
+        let (code, out) = setup(&env, &[]);
+        assert_eq!(code, 0);
+        assert!(out.contains("claude   add the agent hooks") && out.contains("codex    add the agent hooks"), "{out}");
+        let text = |file: &str| std::fs::read_to_string(home.join(file)).unwrap();
+        assert!(text(".codex/config.toml").starts_with(&format!("model = \"x\"\n\n{toml}")));
+        assert_eq!(text(".claude/settings.json").matches(&line).count(), 1);
         let before = snapshot(&home);
         let (code, out) = setup(&env, &[]);
         assert_eq!(code, 0);

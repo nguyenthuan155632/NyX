@@ -109,6 +109,10 @@ impl Agents {
         self.change(|panes| panes.values_mut().for_each(|pane| pane.leave(peer)));
     }
 
+    pub(crate) fn is_open(&self, pane: u64) -> bool {
+        lock(&self.panes).contains_key(&pane)
+    }
+
     pub(crate) fn changed(&self, id: u64, change: AgentChange) {
         if self.open.load(Ordering::SeqCst) == 0 {
             return;

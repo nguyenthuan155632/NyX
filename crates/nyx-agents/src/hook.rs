@@ -32,7 +32,7 @@ impl Agent {
 }
 
 /// One event of a hook.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HookEvent {
     pub agent: Agent,
     /// Empty when the hook named none.
@@ -45,7 +45,7 @@ pub struct HookEvent {
 }
 
 /// What happened.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// `source` is `startup`, `resume`, `clear`, `compact` or `fork`.
     SessionStart { source: String },

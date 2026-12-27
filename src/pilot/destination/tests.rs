@@ -1,6 +1,7 @@
 //! Which programs are agents, and which of them is meant.
 
 use super::*;
+use crate::pilot::kinds::kind_of;
 
 fn args(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| w.to_string()).collect()

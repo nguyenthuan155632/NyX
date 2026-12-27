@@ -12,31 +12,8 @@ use nyx_pty::Pty;
 
 use crate::editors;
 
-/// The agents that take a draft.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AgentKind {
-    Claude,
-    Codex,
-}
-
-impl AgentKind {
-    const ALL: [AgentKind; 2] = [AgentKind::Claude, AgentKind::Codex];
-
-    /// The name of its program.
-    pub fn program(self) -> &'static str {
-        match self {
-            AgentKind::Claude => "claude",
-            AgentKind::Codex => "codex",
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            AgentKind::Claude => "Claude",
-            AgentKind::Codex => "Codex",
-        }
-    }
-}
+pub use super::kinds::AgentKind;
+use super::kinds::{ancestors, kind_of_process};
 
 /// An agent that has the terminal of a pane. Another one started there later
 /// is another job: a process number that is used again comes with another
@@ -114,19 +91,6 @@ impl Refused {
     }
 }
 
-/// The agent whose program is `name` or was started as `args`: by its own
-/// name, through a link of that name, or as a script `node` runs.
-pub(super) fn kind_of(name: Option<&str>, args: &[String]) -> Option<AgentKind> {
-    let of = |word: &str| {
-        let file = word.rsplit('/').next().unwrap_or(word);
-        let file = file.strip_suffix(".js").unwrap_or(file);
-        AgentKind::ALL.into_iter().find(|kind| kind.program() == file)
-    };
-    let run = args.first().map(|a| a.rsplit('/').next().unwrap_or(a));
-    let script = matches!(run, Some("node" | "bun")).then(|| args[1..].iter().find(|a| !a.starts_with('-'))).flatten();
-    name.and_then(of).or_else(|| of(args.first()?)).or_else(|| of(script?))
-}
-
 /// The agent that has the terminal of `pty` now. A few system calls, more
 /// for a job of many processes.
 pub fn job_in(pty: &Pty) -> Option<Job> {
@@ -156,8 +120,7 @@ impl Held {
             if group == shell && pid != shell {
                 return None;
             }
-            let name = nyx_pty::process_name(pid);
-            let kind = kind_of(name.as_deref(), &[]).or_else(|| kind_of(None, &nyx_pty::process_args(pid)?))?;
+            let kind = kind_of_process(pid)?;
             Some(Job { kind, group, pid, started: nyx_pty::process_started(pid)? })
         })
     }
@@ -195,11 +158,7 @@ pub fn is_in(pty: &Pty, pid: i32) -> bool {
 /// Whether process `pid` was started by `shell`, or by what that runs, or is
 /// it.
 pub fn is_under(shell: u32, pid: i32) -> bool {
-    let Ok(shell) = i32::try_from(shell) else {
-        return false;
-    };
-    // Deeper than any command is nested; and 1 is the parent of all.
-    std::iter::successors(Some(pid), |&p| nyx_pty::process_parent(p).filter(|&p| p > 1)).take(64).any(|p| p == shell)
+    i32::try_from(shell).is_ok_and(|shell| ancestors(pid).any(|p| p == shell))
 }
 
 /// What an agent has started in its own process group, which gets the keys as

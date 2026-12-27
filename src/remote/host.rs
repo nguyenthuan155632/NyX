@@ -6,13 +6,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
-use nyx_remote::{CloseAnswer, Host, Notice, TermGone, TermHistory, TermInput, TermScreen, Workspace, feature};
+use nyx_remote::{AgentAnswer, AgentGone, AgentPage, AgentView, CloseAnswer, Host, Notice, Picture, StepDetail, TermGone, TermHistory, TermInput, TermScreen, Workspace, feature};
 
-use super::front::Front;
+use super::front::Look;
 use super::route::Way;
+use crate::agents::talks::Talks;
 use super::screen::Screens;
 use crate::instance::{self, BUSY, QUITTING};
-use crate::pilot::destination::Held;
 
 /// For the thread of the windows.
 pub enum Event {
@@ -21,12 +21,14 @@ pub enum Event {
     /// A phone asks for something. With when that was: see `too_late`.
     NewTab { window: u64, asked: Instant, reply: Reply },
     Answer { pane: u64, text: String, asked: Instant, reply: Reply },
+    AgentAnswer { pane: u64, ask: String, answer: AgentAnswer, asked: Instant, reply: Reply },
+    AgentReply { pane: u64, text: String, asked: Instant, reply: Reply },
     Input { pane: u64, input: TermInput, asked: Instant, reply: Reply },
     Split { pane: u64, right: bool, asked: Instant, reply: Reply },
     Close { pane: u64, force: bool, asked: Instant, reply: SyncSender<Result<CloseAnswer, String>> },
     Notice(Notice),
     /// Who has the terminals of the panes.
-    Looked(Vec<(u64, Held, Front)>),
+    Looked(Vec<Look>),
     /// How it is with the way through Tailscale.
     Way(Way),
     /// It is known what became of an answer on its way to an agent.
@@ -54,6 +56,8 @@ pub struct Link {
     over: AtomicBool,
     /// What the panes show, which needs no answer of the app.
     pub screens: Screens,
+    /// What the agents and the person say to each other.
+    pub talks: Talks,
 }
 
 /// How often it is seen whether the app is still there to answer.
@@ -63,13 +67,14 @@ impl Link {
     /// `send` gives an event to the thread of the windows, and says whether it
     /// is still there.
     pub fn new(send: impl Fn(Event) -> bool + Send + Sync + 'static) -> Self {
-        Self { send: Box::new(send), over: AtomicBool::new(false), screens: Screens::default() }
+        Self { send: Box::new(send), over: AtomicBool::new(false), screens: Screens::default(), talks: Talks::default() }
     }
 
     /// Nothing is answered any more: whoever waits hears so at once. Before the
     /// server is stopped, which waits for them.
     pub fn end(&self) {
         self.over.store(true, Ordering::Relaxed);
+        self.talks.end();
     }
 
     fn ask<T>(&self, limit: Duration, event: impl FnOnce(SyncSender<T>) -> Event) -> Result<T, String> {
@@ -106,7 +111,7 @@ impl Host for Link {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::TERM]
+        &[feature::TERM, feature::AGENT]
     }
 
     fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
@@ -135,6 +140,37 @@ impl Host for Link {
     fn pane_close(&self, pane: u64, force: bool) -> Result<CloseAnswer, String> {
         let asked = Instant::now();
         self.ask(instance::ANSWER_WAIT, |reply| Event::Close { pane, force, asked, reply })?
+    }
+
+    fn agent_view(&self, pane: u64) -> Result<AgentView, AgentGone> {
+        self.talks.view(pane)
+    }
+
+    fn agent_older(&self, pane: u64, before: &str, count: u32) -> Result<AgentPage, String> {
+        self.talks.older(pane, before, count)
+    }
+
+    fn agent_detail(&self, pane: u64, item: &str) -> Result<StepDetail, String> {
+        self.talks.detail(pane, item)
+    }
+
+    fn agent_picture(&self, pane: u64, item: &str, picture: &str, max: u32) -> Result<Picture, String> {
+        self.talks.picture(pane, item, picture, max)
+    }
+
+    fn agent_reply(&self, pane: u64, text: &str) -> Result<(), String> {
+        let (asked, text) = (Instant::now(), text.to_string());
+        self.ask(TYPING, |reply| Event::AgentReply { pane, text, asked, reply })?
+    }
+
+    fn agent_answer(&self, pane: u64, ask: &str, answer: AgentAnswer) -> Result<(), String> {
+        let (asked, ask) = (Instant::now(), ask.to_string());
+        self.ask(TYPING, |reply| Event::AgentAnswer { pane, ask, answer, asked, reply })?
+    }
+
+    /// How it was started is not known here.
+    fn agent_restart(&self, _pane: u64) -> Result<(), String> {
+        Err("NyX cannot start an agent again: start it in the terminal".into())
     }
 
     fn notice(&self, what: Notice) {

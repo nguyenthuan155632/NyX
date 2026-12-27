@@ -111,6 +111,7 @@ impl App {
     /// The panes `ids` close: no other code takes a pane off.
     pub(super) fn let_go(&mut self, ids: &[u64]) {
         let left = self.teardown().close(ids, Instant::now());
+        ids.iter().for_each(|id| self.agent_closed(*id));
         self.editors_closed();
         self.see_owners(ids);
         self.pages_stay(left.pages);

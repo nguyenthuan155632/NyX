@@ -27,9 +27,6 @@ pub const STORE: &str = "paired.json";
 /// What a pane keeps for the phones.
 #[derive(Debug, Default)]
 pub struct Kept {
-    /// What the agent in it said of itself, until another command starts or
-    /// that one ends.
-    pub note: Option<AgentNote>,
     /// The person went to the pane since its last command ended: how that went
     /// is not told any more.
     pub looked: bool,

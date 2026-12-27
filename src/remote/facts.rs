@@ -10,10 +10,14 @@ use std::time::Duration;
 use nyx_remote::{Kind, State};
 
 /// What an agent said of itself. Until one tells, it counts as working while it
-/// has its terminal. Nothing in NyX sets it yet.
+/// has its terminal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentNote {
+    /// The name of its program.
+    pub agent: &'static str,
     pub state: State,
+    /// What it does right now, while it works.
+    pub activity: Option<String>,
     /// What it asks, while it waits.
     pub question: Option<String>,
     /// Since when, in seconds since 1970.
@@ -88,10 +92,14 @@ fn of_terminal(t: Terminal) -> Told {
         return Told { detail: Some("ended".into()), since: t.since, ..Told::new(program.unwrap_or_else(|| "shell".into()), Kind::Shell, State::Failed) };
     }
     if t.agent.is_some() || t.note.is_some() {
-        let agent = Told::new(t.agent.unwrap_or("agent"), Kind::Agent, State::Working);
         return match t.note {
-            Some(note) => Told { state: note.state, question: note.question.filter(|_| note.state == State::Waiting), since: Some(note.since), ..agent },
-            None => Told { since: t.since, ..agent },
+            Some(note) => Told {
+                detail: note.activity,
+                question: note.question.filter(|_| note.state == State::Waiting),
+                since: Some(note.since),
+                ..Told::new(note.agent, Kind::Agent, note.state)
+            },
+            None => Told { since: t.since, ..Told::new(t.agent.unwrap_or("agent"), Kind::Agent, State::Working) },
         };
     }
     if t.running {
@@ -180,13 +188,15 @@ mod tests {
 
     #[test]
     fn what_an_agent_says_of_itself_comes_first() {
-        let note = |state| AgentNote { state, question: Some("Delete it?".into()), since: 95 };
+        let note = |state| AgentNote { agent: "codex", state, activity: None, question: Some("Delete it?".into()), since: 95 };
         let with = |state| terminal(Terminal { agent: Some("codex"), note: Some(note(state)), running: true, since: Some(90), ..Terminal::default() });
         let told = Told { question: Some("Delete it?".into()), since: Some(95), ..Told::new("codex", Kind::Agent, State::Waiting) };
         assert_eq!(with(State::Waiting), told);
         assert_eq!(with(State::Finished), Told { state: State::Finished, question: None, ..told }, "a question is only of one that waits");
-        // Before it was seen which it is.
-        assert_eq!(terminal(Terminal { note: Some(note(State::Working)), ..Terminal::default() }).name, "agent");
+        // Before it was seen in front.
+        let works = AgentNote { activity: Some("Running make".into()), ..note(State::Working) };
+        let told = terminal(Terminal { note: Some(works), ..Terminal::default() });
+        assert_eq!((&*told.name, told.kind, told.detail.as_deref()), ("codex", Kind::Agent, Some("Running make")));
     }
 
     #[test]

@@ -41,6 +41,7 @@ impl App {
                                 None => (self.pane_cwd(id), self.pane_edit(id)).into(),
                             }
                         })
+                        .keeping(&tree, |id| self.agents.is_kept(id))
                     })
                     .collect(),
             })
@@ -188,6 +189,9 @@ impl App {
         let rects = tree.layout(content, PANE_GAP);
         let mut started = 0;
         let mut previews = Vec::new();
+        for (at, &(id, ..)) in restored.panes.iter().enumerate() {
+            self.agents.keep(id, saved.kept.contains(&at));
+        }
         for (id, cwd, edit) in restored.panes {
             let (view, preview) = edit.as_ref().map_or((false, false), |e| (e.view, e.preview));
             let (cwd, edit) = session::plan(cwd, edit);

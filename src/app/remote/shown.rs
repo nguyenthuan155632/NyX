@@ -58,7 +58,17 @@ impl App {
 
     /// What the panel of window `win` shows, while it is open.
     pub(in crate::app) fn phone_key(&self, win: &Win) -> Option<(Panel, Shown)> {
-        win.phone.open.then(|| (win.phone, self.remote.shown.clone()))
+        win.phone.open.then(|| (win.phone, Shown { talk: self.talk_in(win), ..self.remote.shown.clone() }))
+    }
+
+    /// The agent in the pane of `win` that has the focus.
+    fn talk_in(&self, win: &Win) -> Option<panel::Talk> {
+        let pane = win.tabs.get(win.active)?.focus;
+        let name = match self.agents.of(pane)?.state.agent {
+            nyx_agents::Agent::Claude => "Claude",
+            nyx_agents::Agent::Codex => "Codex",
+        };
+        Some(panel::Talk { pane, name, kept: self.agents.is_kept(pane) })
     }
 
     /// Something of what the panels show changed: they are drawn again.
@@ -97,7 +107,7 @@ impl App {
         });
         let offset = history::local_offset(crate::remote::unix(now));
         let phones = running.server.devices().iter().map(|phone| panel::phone(phone, now, offset)).collect();
-        Shown { status, code, place: panel::place(hosts, port), phones, said: self.remote.said.clone() }
+        Shown { status, code, place: panel::place(hosts, port), phones, talk: None, said: self.remote.said.clone() }
     }
 
     pub(super) fn panel_due(&mut self, now: Instant) -> Option<Instant> {
@@ -146,6 +156,8 @@ impl App {
                     self.remote.said = Some("Copied the link. It pairs a phone for as long as the code is good.".into());
                 }
             }
+            Deed::Hide(pane) => self.keep_agent(pane, true),
+            Deed::Show(pane) => self.keep_agent(pane, false),
             Deed::Remove(_) | Deed::Keep => {}
         }
         self.sync_pairing(Instant::now());

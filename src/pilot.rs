@@ -9,6 +9,7 @@
 mod asked;
 mod clean;
 pub mod destination;
+pub mod kinds;
 pub mod diff;
 pub mod editor;
 mod keys;

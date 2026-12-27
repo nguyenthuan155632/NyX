@@ -43,6 +43,7 @@ fn a_conversation_that_is_opened_shows_what_is_there_and_what_comes() {
 fn what_is_the_same_is_not_sent_and_nothing_is_once_it_is_closed() {
     let mac = Office::new();
     let (one, two) = (mac.session(&mac.pair("One")), mac.session(&mac.pair("Two")));
+    assert!(!mac.server.agent_is_open(7));
     for session in [&one, &two] {
         session.agent_open(7, LONG).unwrap();
         mac.follow(session, 7);
@@ -52,6 +53,7 @@ fn what_is_the_same_is_not_sent_and_nothing_is_once_it_is_closed() {
     assert_eq!(one.next_event(MOMENT), None);
     one.agent_close(7, LONG).unwrap();
     one.agent_close(7, LONG).unwrap();
+    assert!(mac.server.agent_is_open(7) && !mac.server.agent_is_open(8), "the other has it still");
     mac.say(7, message(1, "on"));
     mac.follow(&two, 7);
     assert_eq!(one.next_event(MOMENT), None);

@@ -1,0 +1,325 @@
+//! What the agents in the panes say of themselves, through their hooks
+//! (`nyx agent`) and where they say nothing through what is seen of them, and
+//! how an answer from a phone gets to them. Without a window and without a
+//! server, so it can be tested: `app::agents` gives it what is heard and seen,
+//! and `docs/agents.md` has the whole of it.
+
+pub mod convo;
+pub mod sight;
+pub mod talks;
+pub mod told;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::mpsc::SyncSender;
+use std::time::{Duration, Instant, SystemTime};
+
+use nyx_agents::answer::{self, Typed, codex_keys, is_current, is_pending};
+use nyx_agents::{Agent, AgentState, Decision, HookEvent, Kind};
+
+pub use sight::Sight;
+
+use crate::instance::agent::{Process, Told};
+use crate::pilot::destination::AgentKind;
+
+/// A hook that did not ask for this long does not wait any more. It asks every
+/// 300 ms.
+const WAITS: Duration = Duration::from_millis(2500);
+/// How long an answer is kept for the hook to fetch it.
+const FETCHES: Duration = Duration::from_millis(2500);
+/// Codex shows its question only when its hook is over. Keys typed before are
+/// lost, or are a text in its prompt.
+const SHOWS: Duration = Duration::from_millis(700);
+
+const GONE: &str = "this is not asked any more";
+const NOBODY: &str = "there is no agent in this pane";
+const KEPT: &str = "the conversation of this pane is kept on the Mac";
+const AT_THE_MAC: &str = "this can only be answered in the terminal: the hook that takes an answer from a phone does not wait";
+
+/// Milliseconds since 1970.
+pub fn millis() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64)
+}
+
+pub fn of_kind(kind: AgentKind) -> Agent {
+    match kind {
+        AgentKind::Claude => Agent::Claude,
+        AgentKind::Codex => Agent::Codex,
+    }
+}
+
+/// The agents of all panes.
+#[derive(Default)]
+pub struct Agents {
+    panes: HashMap<u64, Known>,
+    /// Panes whose conversation stays on the Mac.
+    kept: HashSet<u64>,
+    /// What a program wrote of itself (OSC 7501) where no agent is known yet.
+    said: HashMap<u64, (String, u64)>,
+}
+
+/// The agent of one pane.
+pub struct Known {
+    pub state: AgentState,
+    /// `None` when it cannot be told which process it is.
+    process: Option<Process>,
+    /// The questions a hook waits with, and when it asked last.
+    waits: Vec<(String, Instant)>,
+    decided: Option<Decided>,
+    /// When it asked something last.
+    asked: Option<Instant>,
+    transcript: Option<(String, PathBuf)>,
+    /// It said something, or something was seen that says how it is.
+    heard: bool,
+    /// Its program ended.
+    over: bool,
+}
+
+/// An answer for a hook to fetch.
+struct Decided {
+    ask: String,
+    json: String,
+    reply: SyncSender<Result<(), String>>,
+    until: Instant,
+}
+
+/// How an answer goes to the agent.
+#[derive(Debug, PartialEq, Eq)]
+pub enum How {
+    /// The hook that waits fetches it. Whoever answered hears of it then.
+    Fetched,
+    /// It is typed, not before this time.
+    Typed(Typed, Instant),
+}
+
+impl Known {
+    fn new(agent: Agent, process: Option<Process>, now: u64) -> Self {
+        Self { state: AgentState::new(agent, now), process, waits: Vec::new(), decided: None, asked: None, transcript: None, heard: false, over: false }
+    }
+
+    /// Its process ended. When that is not known, the pane has to tell.
+    fn is_gone(&self) -> bool {
+        self.process.is_some_and(|process| !process.runs())
+    }
+
+    /// Where its transcript is: as a hook said, or as is usual.
+    pub fn transcript(&self) -> Option<PathBuf> {
+        let session = self.state.session.as_ref()?;
+        let usual = || self.transcript.as_ref().filter(|(id, _)| *id == session.session_id).map(|(_, path)| path.clone());
+        session.transcript_path.clone().or_else(usual)
+    }
+
+    /// How it is can be told: something says so, and it did not end.
+    pub fn is_told(&self) -> bool {
+        self.heard && !self.over
+    }
+
+    fn end(&mut self, now: u64) {
+        self.over = true;
+        self.state.ended(now);
+        self.waits.clear();
+        self.decided = None;
+    }
+}
+
+impl Agents {
+    pub fn of(&self, pane: u64) -> Option<&Known> {
+        self.panes.get(&pane)
+    }
+
+    pub fn panes(&self) -> impl Iterator<Item = u64> {
+        self.panes.keys().copied()
+    }
+
+    pub fn is_kept(&self, pane: u64) -> bool {
+        self.kept.contains(&pane)
+    }
+
+    /// Keeps the conversation of `pane` on the Mac, or no longer.
+    pub fn keep(&mut self, pane: u64, keep: bool) {
+        if keep {
+            self.kept.insert(pane);
+        } else {
+            self.kept.remove(&pane);
+        }
+    }
+
+    /// Takes in what a hook in `pane` said. `phones` says whether one could
+    /// answer. What the hook is told, and whether anything is different now.
+    pub fn hear(&mut self, pane: u64, event: &HookEvent, process: Option<Process>, phones: bool, now: u64, at: Instant) -> (Told, bool) {
+        // Another process is another agent. One that could not be told is the
+        // one that is known.
+        let other = |known: &Known| known.over || known.state.agent != event.agent || process.is_some() && known.process.is_some() && known.process != process;
+        if self.panes.get(&pane).is_some_and(other) {
+            self.panes.remove(&pane);
+        }
+        let new = !self.panes.contains_key(&pane);
+        let known = self.panes.entry(pane).or_insert_with(|| Known::new(event.agent, process, now));
+        known.process = known.process.or(process);
+        known.heard = true;
+        let had = known.state.asks().count();
+        let changed = known.state.apply(event, now).any();
+        known.waits.retain(|(id, _)| is_pending(&known.state, id));
+        let mut told = Told::Gone;
+        if matches!(event.kind, Kind::PermissionAsked { .. })
+            && let Some(ask) = known.state.asks().last().filter(|_| known.state.asks().count() > had)
+        {
+            known.asked = Some(at);
+            if event.agent == Agent::Claude && !ask.needs_terminal && phones && !self.kept.contains(&pane) {
+                known.waits.push((ask.id.clone(), at));
+                told = Told::Pending(ask.id.clone());
+            }
+        }
+        (told, changed || new)
+    }
+
+    /// A hook asks what became of question `id`. What it is told, and whether
+    /// that changed anything: it got the answer.
+    pub fn result(&mut self, pane: u64, id: &str, now: u64, at: Instant) -> (Told, bool) {
+        let kept = self.kept.contains(&pane);
+        let Some(known) = self.panes.get_mut(&pane) else { return (Told::Gone, false) };
+        if !is_pending(&known.state, id) || kept {
+            known.waits.retain(|(waits, _)| waits != id);
+            return (Told::Gone, false);
+        }
+        if let Some(decided) = known.decided.take_if(|decided| decided.ask == id) {
+            known.waits.retain(|(waits, _)| waits != id);
+            known.state.withdraw(id, now);
+            let _ = decided.reply.try_send(Ok(()));
+            return (Told::Decision(decided.json), true);
+        }
+        match known.waits.iter_mut().find(|(waits, _)| waits == id) {
+            Some((_, last)) => *last = at,
+            None => known.waits.push((id.into(), at)),
+        }
+        (Told::Pending(id.into()), false)
+    }
+
+    /// The person answers question `id` of the agent in `pane`. For
+    /// [`How::Fetched`] `reply` is told how it went, else the caller tells it.
+    pub fn answer(&mut self, pane: u64, id: &str, decision: &Decision, reply: &SyncSender<Result<(), String>>, at: Instant) -> Result<How, String> {
+        if self.kept.contains(&pane) {
+            return Err(KEPT.into());
+        }
+        let known = self.panes.get_mut(&pane).ok_or(NOBODY)?;
+        let ask = known.state.ask.as_ref().filter(|_| is_current(&known.state, id)).ok_or(GONE)?;
+        if known.state.agent == Agent::Codex {
+            let typed = codex_keys(ask, decision).map_err(|why| why.to_string())?;
+            return Ok(How::Typed(typed, known.asked.map_or(at, |asked| (asked + SHOWS).max(at))));
+        }
+        let json = answer::claude_output(ask, decision).map_err(|why| why.to_string())?;
+        if !known.waits.iter().any(|(waits, last)| waits == id && at.saturating_duration_since(*last) < WAITS) {
+            return Err(AT_THE_MAC.into());
+        }
+        if known.decided.is_some() {
+            return Err("this was answered just now".into());
+        }
+        known.decided = Some(Decided { ask: id.into(), json, reply: reply.clone(), until: at + FETCHES });
+        Ok(How::Fetched)
+    }
+
+    /// The keys that answer question `id` were typed. Whether that changed anything.
+    pub fn typed(&mut self, pane: u64, id: &str, now: u64) -> bool {
+        self.panes.get_mut(&pane).is_some_and(|known| known.state.withdraw(id, now).any())
+    }
+
+    /// Whether the keys for question `id` can be typed now.
+    pub fn may_type(&self, pane: u64, id: &str) -> Result<(), String> {
+        let known = self.panes.get(&pane).ok_or(NOBODY)?;
+        if answer::may_type(&known.state, id) { Ok(()) } else { Err(GONE.into()) }
+    }
+
+    /// Gives up on answers that no hook came for. When to look again.
+    pub fn due(&mut self, at: Instant) -> Option<Instant> {
+        for known in self.panes.values_mut() {
+            if let Some(decided) = known.decided.take_if(|decided| decided.until <= at) {
+                let _ = decided.reply.try_send(Err(AT_THE_MAC.into()));
+            }
+        }
+        self.panes.values().filter_map(|known| known.decided.as_ref()).map(|decided| decided.until).min()
+    }
+
+    /// The program in `pane` wrote its status to the terminal. Whether anything
+    /// is different now.
+    pub fn wrote(&mut self, pane: u64, text: String, now: u64) -> bool {
+        match self.panes.get_mut(&pane).filter(|known| !known.over) {
+            Some(known) => {
+                known.heard = true;
+                known.state.apply_osc7501(&text, now).any()
+            }
+            // Any program can write it: it counts once an agent is seen there.
+            None => {
+                self.said.insert(pane, (text, now));
+                false
+            }
+        }
+    }
+
+    /// An agent was seen in front in `pane`, at `now`. Whether anything is
+    /// different now.
+    pub fn saw(&mut self, pane: u64, sight: Sight, now: u64) -> bool {
+        let old = self.panes.get(&pane);
+        if old.is_some_and(|known| known.over && known.process == Some(sight.process)) {
+            // It was seen just before it ended.
+            return false;
+        }
+        let same = old.filter(|known| !known.over).is_some_and(|known| known.state.agent == sight.agent && known.process.is_none_or(|process| process == sight.process));
+        if !same {
+            if old.is_some_and(|known| known.process.is_some_and(Process::runs)) {
+                // It was told of since this was seen, or that one waits in the background.
+                return false;
+            }
+            self.panes.insert(pane, Known::new(sight.agent, Some(sight.process), now));
+        }
+        let Some(known) = self.panes.get_mut(&pane) else { return false };
+        known.process = Some(sight.process);
+        let had = known.transcript();
+        known.transcript = sight.transcript.or(known.transcript.take());
+        let mut changed = !same;
+        if let Some(file) = &sight.file {
+            changed |= known.state.apply_session_file(file, now).any();
+            known.heard |= known.state.session.is_some();
+        }
+        if let Some((text, at)) = self.said.remove(&pane) {
+            known.heard = true;
+            changed |= known.state.apply_osc7501(&text, at).any();
+        }
+        known.waits.retain(|(id, _)| is_pending(&known.state, id));
+        changed || known.transcript() != had
+    }
+
+    /// Ends the agents whose process is gone. The panes in which one was.
+    pub fn sweep(&mut self, now: u64) -> Vec<u64> {
+        let gone = self.panes.iter_mut().filter(|(_, known)| !known.over && known.is_gone());
+        gone.map(|(pane, known)| {
+            known.end(now);
+            *pane
+        })
+        .collect()
+    }
+
+    /// A command starts in `pane`, or ended there. An agent that was suspended
+    /// goes on.
+    pub fn command(&mut self, pane: u64, starts: bool, now: u64) {
+        self.said.remove(&pane);
+        let Some(known) = self.panes.get_mut(&pane) else { return };
+        if known.process.is_some_and(Process::runs) {
+            return;
+        }
+        if starts {
+            self.panes.remove(&pane);
+        } else if !known.over {
+            known.end(now);
+        }
+    }
+
+    /// `pane` is closed.
+    pub fn close(&mut self, pane: u64) {
+        self.panes.remove(&pane);
+        self.kept.remove(&pane);
+        self.said.remove(&pane);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

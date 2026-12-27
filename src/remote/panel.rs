@@ -23,6 +23,10 @@ pub enum Deed {
     Keep,
     /// Copies the link that the QR code has.
     CopyLink,
+    /// Keeps the conversation of the agent in this pane on the Mac.
+    Hide(u64),
+    /// Lets the phones read it again.
+    Show(u64),
 }
 
 impl Deed {
@@ -34,6 +38,8 @@ impl Deed {
             Deed::Remove(_) | Deed::Confirm(_) => "Remove",
             Deed::Keep => "Keep",
             Deed::CopyLink => "Copy link",
+            Deed::Hide(_) => "Keep on the Mac",
+            Deed::Show(_) => "Let phones read it",
         }
     }
 }
@@ -72,6 +78,15 @@ pub struct Phone {
     pub seen: String,
 }
 
+/// The agent in the pane that has the focus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Talk {
+    pub pane: u64,
+    pub name: &'static str,
+    /// Its conversation stays on the Mac.
+    pub kept: bool,
+}
+
 /// What the panel shows besides its own state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shown {
@@ -80,6 +95,8 @@ pub struct Shown {
     /// What to type on the phone for this Mac: its name in Tailscale.
     pub place: String,
     pub phones: Vec<Phone>,
+    /// Of each window its own.
+    pub talk: Option<Talk>,
     /// What just happened, such as "Paired with Pixel 9".
     pub said: Option<String>,
 }

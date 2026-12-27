@@ -183,6 +183,12 @@ impl Server {
         self.shared.agents.changed(pane, change);
     }
 
+    /// Whether a phone has the conversation of `pane` open, or is about to: a
+    /// host that reads it only for that can stop when none has.
+    pub fn agent_is_open(&self, pane: u64) -> bool {
+        self.shared.agents.is_open(pane)
+    }
+
     /// The repository with the id `repo` may have changed: its files, its branch
     /// or the agent in it. Right to call too often, as
     /// [`changed`](Self::changed) is, and as cheap: the host is asked at most

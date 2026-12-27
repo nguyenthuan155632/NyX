@@ -2,9 +2,10 @@
 //! does here, on the thread of the windows, what it asks for (see
 //! `crate::remote::host`). `snapshot` is what a phone is shown, `watch` finds
 //! out what runs in the panes, `requests` does what a phone asks for and
-//! `terminals` what it does in a terminal, `shown` is the panel and `command` is
+//! `terminals` what it does in a terminal, `agents` what it does with an agent, `shown` is the panel and `command` is
 //! `nyx remote`.
 
+mod agents;
 mod command;
 mod requests;
 mod shown;
@@ -30,6 +31,8 @@ pub(crate) struct Remote {
     watch: watch::Watch,
     /// Answers on their way to an agent.
     typing: Vec<requests::Typing>,
+    /// Answers that are typed as keys, in a moment.
+    keys: Vec<agents::Keys>,
     /// A pairing that `nyx remote pair` waits for.
     ticket: Option<command::Ticket>,
     tickets: u64,
@@ -56,7 +59,7 @@ const SEES: [Duration; 3] = [Duration::from_secs(300), Duration::from_secs(30), 
 const SLEPT: Duration = Duration::from_secs(20);
 
 struct Running {
-    server: Server,
+    server: Arc<Server>,
     link: Arc<Link>,
     mac: String,
     /// Phones can pair now.
@@ -71,6 +74,8 @@ impl Running {
         let options = Options { port, store: state.join(crate::remote::STORE), mac_name: mac.clone(), nyx_version: env!("CARGO_PKG_VERSION").into() };
         // Tailscale brings the phones here: no network reaches the port.
         let server = Server::start_on_loopback(options, link.clone()).map_err(|error| why(port, &error))?;
+        let server = Arc::new(server);
+        agents::follow(&link, &server).map_err(|error| why(port, &error))?;
         Ok(Self { server, link, mac, pairing: false })
     }
 }
@@ -114,6 +119,7 @@ impl App {
                 self.remote.running = Some(running);
                 self.remote.failed = None;
                 self.keep_screens();
+                self.post_agents();
                 self.see_way();
             }
             Err(why) => {
@@ -194,6 +200,7 @@ impl App {
     fn stop_remote(&mut self) {
         // Those who wait for an answer hear that there is none.
         self.remote.typing.clear();
+        self.remote.keys.clear();
         self.remote.running = None;
         self.remote.ticket = None;
         self.remote.watch = Default::default();
@@ -255,6 +262,8 @@ impl App {
                 let _ = reply.try_send(self.tab_for_phone(window, asked));
             }
             Event::Answer { pane, text, asked, reply } => self.answer_from_phone(pane, &text, asked, reply),
+            Event::AgentAnswer { pane, ask, answer, asked, reply } => self.agent_answer_from_phone(pane, ask, answer, asked, reply),
+            Event::AgentReply { pane, text, asked, reply } => self.agent_reply_from_phone(pane, &text, asked, reply),
             Event::Input { pane, input, asked, reply } => drop(reply.try_send(self.input_from_phone(pane, input, asked))),
             Event::Split { pane, right, asked, reply } => drop(reply.try_send(self.split_for_phone(pane, right, asked))),
             Event::Close { pane, force, asked, reply } => drop(reply.try_send(self.close_for_phone(event_loop, pane, force, asked))),
@@ -294,7 +303,7 @@ impl App {
         self.sync_pairing(now);
         let ticket = self.remote.ticket.as_ref().and_then(|ticket| ticket.ends(now));
         let way = self.way_due(now);
-        [ticket, way, self.panel_due(now), self.watch_due(now), self.typing_due(now)].into_iter().flatten().min()
+        [ticket, way, self.panel_due(now), self.watch_due(now), self.typing_due(now), self.keys_due(now)].into_iter().flatten().min()
     }
 
     /// Phones can pair exactly while a panel is open or `nyx remote pair` waits,

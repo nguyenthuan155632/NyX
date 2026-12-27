@@ -1,0 +1,13 @@
+# The session the live test of a kept conversation starts from: a tab whose pane
+# keeps its conversation on the Mac.
+version = 1
+
+[[windows]]
+active = 0
+
+[[windows.tabs]]
+name = "kept"
+kept = [0]
+
+[[windows.tabs.panes]]
+kind = "pane"

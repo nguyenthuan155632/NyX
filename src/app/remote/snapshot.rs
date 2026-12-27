@@ -1,7 +1,7 @@
 //! What a phone is shown: the windows, their tabs and panes, from what the app
 //! knows already. It asks the system for nothing but who has each terminal.
 
-use nyx_remote::{Pane as Told, Tab as TabTold, Window as WindowTold, Workspace};
+use nyx_remote::{Pane as Told, State, Tab as TabTold, Window as WindowTold, Workspace};
 
 use super::*;
 use crate::pilot::destination::Held;
@@ -42,7 +42,8 @@ impl App {
 
     fn pane_told(&self, pane: &Pane) -> Told {
         let now = told(self.facts(pane));
-        Told { id: pane.id, name: now.name, kind: now.kind, state: now.state, detail: now.detail, since: now.since, question: now.question, ask: None }
+        let ask = (now.state == State::Waiting && !self.agents.is_kept(pane.id)).then(|| self.agent_posted(pane.id)?.ask).flatten();
+        Told { id: pane.id, name: now.name, kind: now.kind, state: now.state, detail: now.detail, since: now.since, question: now.question, ask }
     }
 
     fn facts(&self, pane: &Pane) -> Facts {
@@ -68,11 +69,13 @@ impl App {
                 Some(Front::Shell) | None => (None, None, false),
             },
         };
+        // Something else in front of it: it is suspended, or has an editor open.
+        let known = self.agents.of(pane.id).filter(|_| matches!(front, None | Some(Front::Agent(_))));
         let runs = pane.commands.running();
         let seen_since = seen.filter(|seen| seen.front != Front::Shell).map(|seen| seen.since);
         Facts::Terminal(Terminal {
             agent,
-            note: pane.kept.note.clone(),
+            note: known.and_then(|known| crate::agents::told::note(known, self.agents.is_kept(pane.id))),
             running: runs || seen_since.is_some(),
             program,
             was_agent,

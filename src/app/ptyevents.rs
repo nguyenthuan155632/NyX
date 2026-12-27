@@ -183,6 +183,7 @@ impl App {
                         win.git.refresh();
                     }
                 }
+                nyx_vt::Event::ProgramStatus(text) => self.agent_wrote(id, text),
                 nyx_vt::Event::UserVar { name, value } if name == session::MODIFIED_VAR => {
                     // As for the file: only NyX's own editor says it has
                     // unsaved changes; any program may clear it.

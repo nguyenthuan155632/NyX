@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::remote::panel::{Code, Deed, Panel, Phone, Shown, Status};
+use crate::remote::panel::{Code, Deed, Panel, Phone, Shown, Status, Talk};
 use crate::remote::qr::Qr;
 use crate::remote::tests::phone as device;
 
@@ -15,7 +15,7 @@ fn phones(n: usize) -> Vec<Phone> {
 fn on(n: usize) -> Shown {
     let qr = Qr::of("nyx://pair?h=studio.tail1234.ts.net,100.101.102.103&p=47600&c=ABC234&n=Studio").map(Arc::new);
     let code = Some(Code { text: "ABC 234".into(), left: 102, qr });
-    Shown { status: Status::On, code, place: "studio.tail1234.ts.net".into(), phones: phones(n), said: None }
+    Shown { status: Status::On, code, place: "studio.tail1234.ts.net".into(), phones: phones(n), talk: Some(Talk { pane: 7, name: "Claude", kept: false }), said: None }
 }
 
 fn drawn(panel: Panel, shown: Shown, (w, h, s): (f32, f32, f32)) -> Layout {
@@ -65,6 +65,18 @@ fn the_squares_of_the_qr_code_are_whole_pixels_on_white() {
             assert!(white.x + white.w - r.x - r.w >= 4.0 * one - 1.0 && white.y + white.h - r.y - r.h >= 4.0 * one - 1.0, "{r:?}");
         }
     }
+}
+
+#[test]
+fn the_conversation_of_the_pane_can_be_kept_on_the_mac() {
+    let with = |talk| drawn(Panel::open(), Shown { talk, ..on(1) }, (1200.0, 800.0, 2.0));
+    let talk = |kept| Some(Talk { pane: 7, name: "Codex", kept });
+    let shared = with(talk(false));
+    assert!(has(&shared, Deed::Hide(7)) && texts(&shared).iter().any(|t| t == "Codex in this pane"));
+    let kept = with(talk(true));
+    assert!(has(&kept, Deed::Show(7)) && !has(&kept, Deed::Hide(7)));
+    assert!(texts(&kept).iter().any(|t| t == "Its conversation stays on the Mac"));
+    assert!(!has(&with(None), Deed::Hide(7)));
 }
 
 #[test]

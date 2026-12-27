@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use crate::agents::sight::{self, Sight};
 use crate::pilot::destination::{AgentKind, Held};
 
 /// How often the panes are looked at while a phone is connected.
@@ -71,17 +72,27 @@ impl Fronts {
     }
 }
 
-/// Looks at who has each terminal. Asks the system about several processes for
-/// each, so not on the thread of the windows.
-pub fn look(panes: Vec<(u64, Held)>) -> Vec<(u64, Held, Front)> {
-    panes.into_iter().map(|(pane, held)| (pane, held, front(held))).collect()
+/// What was seen of a pane.
+#[derive(Debug)]
+pub struct Look {
+    pub pane: u64,
+    pub held: Held,
+    pub front: Front,
+    /// More of the agent in front.
+    pub agent: Option<Sight>,
 }
 
-fn front(held: Held) -> Front {
-    if let Some(job) = held.job() {
-        return Front::Agent(job.kind);
-    }
-    held.program().map_or(Front::Shell, |name| Front::Program(crate::status::clean(&name)))
+/// Looks at who has each terminal. Asks the system about several processes for
+/// each, so not on the thread of the windows.
+pub fn look(panes: Vec<(u64, Held)>) -> Vec<Look> {
+    let look = |(pane, held): (u64, Held)| match held.job() {
+        Some(job) => Look { pane, held, front: Front::Agent(job.kind), agent: Some(sight::of(job)) },
+        None => {
+            let front = held.program().map_or(Front::Shell, |name| Front::Program(crate::status::clean(&name)));
+            Look { pane, held, front, agent: None }
+        }
+    };
+    panes.into_iter().map(look).collect()
 }
 
 #[cfg(test)]

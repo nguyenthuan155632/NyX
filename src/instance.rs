@@ -73,6 +73,12 @@
 //!   words of `nyx remote` (see `remote`). The answer to `["pair"]` begins with
 //!   a ticket, and the client asks what became of it with `["wait","<ticket>"]`,
 //!   over a new connection each time: a phone can pair for as long as it does.
+//! - `nyx 1 agent <pane> <claude|codex> sent=<ms>` and a newline, then the JSON
+//!   a hook of that agent was given; or `nyx 1 agent <pane> claude` and
+//!   `{"result":"<id>"}`, which asks for the answer to a question. The body of
+//!   the answer is empty, `pending <id>`, `gone`, or `decision`, a newline and
+//!   what the hook has to print (see `agent`). As for `pilot`, the process that
+//!   sent it has to run in that pane.
 //!
 //! The app answers `tabs` and `tab` once the event loop has done the work,
 //! or with `error NyX is busy` when it has not within `ANSWER_WAIT`.
@@ -87,6 +93,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub mod agent;
 pub mod pilot;
 pub mod remote;
 
@@ -232,6 +239,7 @@ pub enum Request {
     Review(Box<nyx_review::wire::Message>),
     Pilot(pilot::Ask),
     Remote(remote::Ask),
+    Agent(Box<agent::Ask>),
 }
 
 /// What the app makes of a request: the text after the `ok` line (empty
@@ -436,6 +444,9 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, String> {
     }
     if bytes.starts_with(pilot::HEADER.as_bytes()) {
         return pilot::decode(bytes).map(Request::Pilot);
+    }
+    if bytes.starts_with(agent::HEADER.as_bytes()) {
+        return agent::decode(bytes).map(Box::new).map(Request::Agent);
     }
     if bytes.starts_with(remote::HEADER.as_bytes()) {
         return remote::decode(bytes).map(Request::Remote);
@@ -658,6 +669,9 @@ fn read_request(stream: &mut UnixStream) -> Result<Request, String> {
     let mut request = decode_request(&bytes)?;
     if let Request::Pilot(ask) = &mut request {
         ask.from = pilot::sender(stream);
+    }
+    if let Request::Agent(ask) = &mut request {
+        ask.from = agent::From::of(stream);
     }
     Ok(request)
 }

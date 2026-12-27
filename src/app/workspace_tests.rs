@@ -65,7 +65,7 @@ fn a_restored_tab_has_the_early_shell_and_new_numbers() {
     let page = session::WebPage { url: "https://a.test/".into(), agent: false, chrome: false, state: String::new() };
     let panes = vec![split(), Node::Web { cwd: None, page }, split(), shell(), shell()];
     // The focus is saved as a place in reading order, not as a number.
-    let saved = TabState { name: None, focus: 2, panes };
+    let saved = TabState { name: None, focus: 2, panes, kept: Vec::new() };
 
     let (tab, fresh) = numbered(&saved, Some(early), &mut ids).unwrap();
     assert_eq!((tab.tree.ids(), tab.focus), (vec![2, early, 3], 3));
@@ -81,7 +81,7 @@ fn a_tab_that_cannot_be_restored_uses_no_number() {
     let mut ids = PaneIds::new();
     let shell = || Node::Pane { cwd: None, edit: None };
     // Two panes and nothing that splits them.
-    let saved = TabState { name: None, focus: 0, panes: vec![shell(), shell()] };
+    let saved = TabState { name: None, focus: 0, panes: vec![shell(), shell()], kept: Vec::new() };
     assert!(numbered(&saved, None, &mut ids).is_none());
     assert!(ids.fresh().is_first());
 }

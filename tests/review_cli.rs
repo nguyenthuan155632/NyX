@@ -7,13 +7,15 @@
 #![allow(dead_code)]
 
 /// The files of the app that the socket needs. Pilot's requests come over it
-/// too, and what they are made of is all that is here of Pilot.
+/// too, and what they are made of, and which programs are agents, is all that is
+/// here of Pilot.
 #[path = "../src"]
 mod app {
     pub mod instance;
     pub mod status;
     pub mod pilot {
         mod clean;
+        pub mod kinds;
         mod unseen;
         pub mod words;
     }

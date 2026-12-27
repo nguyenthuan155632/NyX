@@ -1,5 +1,6 @@
 mod actions;
 mod adblock;
+mod agents;
 mod app;
 mod backdrop;
 mod blot;
@@ -26,6 +27,7 @@ mod instance;
 mod pagescript;
 mod panes;
 mod paths;
+mod picture;
 mod pilot;
 mod remote;
 mod popup;
@@ -154,6 +156,8 @@ enum UserEvent {
     Pilot(instance::pilot::Ask, mpsc::SyncSender<instance::Answer>, Instant),
     /// Something for the phones that are paired, or from one.
     Remote(remote::Event),
+    /// A hook of an agent in a pane says something, or asks for an answer.
+    Agent(Box<instance::agent::Ask>, mpsc::SyncSender<instance::Answer>),
     /// What was picked for question `.1` of the draft in this window.
     PilotAnswer(WindowId, u64, app::Came),
     /// The agents that look `.1` for the draft in this window found.
@@ -650,6 +654,8 @@ struct App {
     page_asks: Vec<app::PageAsk>,
     /// The server of the phones, and what the panel shows of it.
     remote: app::Remote,
+    /// What the agents in the panes do.
+    agents: agents::Agents,
 }
 
 /// A preview's web view.
@@ -755,6 +761,7 @@ fn main() {
         Ok(cli::Cli::Review(command)) => std::process::exit(review::run(command, |name| std::env::var_os(name))),
         Ok(cli::Cli::Pilot(order)) => std::process::exit(cli::pilot::run(&order, |name| std::env::var_os(name))),
         Ok(cli::Cli::Remote(command)) => std::process::exit(cli::remote::run(&command)),
+        Ok(cli::Cli::Agent(agent)) => std::process::exit(cli::agent::run(agent, |name| std::env::var_os(name))),
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
             Ok(env) => setup::run(&args, &env, &mut std::io::stdout()),
             Err(err) => {
@@ -892,6 +899,7 @@ fn main() {
         talk_pressed: false,
         page_asks: Vec::new(),
         remote: Default::default(),
+        agents: Default::default(),
     };
     // Neither loads WebKit: the first page does.
     let proxy = event_loop.create_proxy();
@@ -943,6 +951,13 @@ fn main() {
                             let (reply, answer) = mpsc::sync_channel(1);
                             let asked = ask.sent_to(pid)?;
                             (UserEvent::Pilot(ask, reply, asked), Some(answer))
+                        }
+                        instance::Request::Agent(ask) if ask.pid != pid => return Ok(String::new()),
+                        // What happened is only handed over: the agent goes on at once.
+                        instance::Request::Agent(ask) => {
+                            let (reply, answer) = mpsc::sync_channel(1);
+                            let waits = ask.waits();
+                            (UserEvent::Agent(ask, reply), waits.then_some(answer))
                         }
                         instance::Request::Remote(ask) => {
                             let (reply, answer) = mpsc::sync_channel(1);

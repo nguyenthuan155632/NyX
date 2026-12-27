@@ -38,7 +38,7 @@ impl App {
 
     /// Types `text` in pane `id` and presses Return. Whoever waits for `reply`
     /// hears when that is done, or why it is not.
-    pub(super) fn answer_from_phone(&mut self, id: u64, text: &str, asked: Instant, reply: Reply) {
+    pub(super) fn type_for_phone(&mut self, id: u64, text: &str, asked: Instant, reply: Reply) {
         if too_late(asked, TYPING, Instant::now()) {
             let _ = reply.try_send(Err(instance::BUSY.into()));
             return;
@@ -87,7 +87,7 @@ impl App {
 
     /// The agent that has the terminal of pane `id`; `None` when that is a shell
     /// or another program, and an error when nothing is to be typed there.
-    fn agent_to_answer(&self, id: u64) -> Result<Option<Agent>, String> {
+    pub(super) fn agent_to_answer(&self, id: u64) -> Result<Option<Agent>, String> {
         let pane = self.pane_that_reads(id)?;
         if pane.editing || pane.editor.is_some() {
             return Err("this pane has an editor open, which takes no answer".into());
@@ -144,6 +144,6 @@ impl App {
     }
 }
 
-fn refused(to: Agent, why: Refused) -> String {
+pub(super) fn refused(to: Agent, why: Refused) -> String {
     format!("{} {}", to.job.kind.name(), why.says())
 }

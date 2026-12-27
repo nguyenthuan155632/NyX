@@ -2,7 +2,7 @@
 //! and the phones that are paired, each with a button that removes it.
 
 use super::*;
-use crate::remote::panel::{Code, Deed, Panel, Phone, Shown, Status};
+use crate::remote::panel::{Code, Deed, Panel, Phone, Shown, Status, Talk};
 use crate::remote::qr::{QUIET, Qr};
 
 // Design sizes, CSS px.
@@ -18,6 +18,8 @@ const BUTTON_H: f32 = 26.0;
 const LABEL_H: f32 = 32.0;
 /// The code and what is said with it, without a QR code beside it.
 const CODE_H: f32 = 118.0;
+/// The agent of the pane, and who reads its conversation.
+const TALK_H: f32 = 56.0;
 /// How much of the width is left to the code beside a QR code.
 const CODE_W: f32 = 150.0;
 const PANEL: Rgba = rgb(0x121726, 0.96);
@@ -51,7 +53,10 @@ pub(super) fn panel(ui: &mut Ui, st: &UiState, panel: Panel, shown: &Shown) -> R
     let lines = why.map_or(Vec::new(), |why| sidebar::wrap(ui, why, Font::Ui, 12.5 * s, inner.w, 6));
     // A low window goes without the QR code, and then without the lines that only
     // explain: the code can be typed, and one phone shows.
-    let around = said_h + (HEAD_H + 12.0 + ROW_H + 8.0) * s;
+    let least = said_h + (HEAD_H + 12.0 + ROW_H + 8.0 + 8.0 + BUTTON_H + 10.0 + LABEL_H + CODE_H) * s;
+    let talk = shown.talk.as_ref().filter(|_| why.is_none() && least + TALK_H * s <= area);
+    let talk_h = if talk.is_some() { TALK_H * s } else { 0.0 };
+    let around = said_h + talk_h + (HEAD_H + 12.0 + ROW_H + 8.0) * s;
     let lines_h = (8.0 + BUTTON_H + 10.0 + LABEL_H) * s;
     let scans = inner.w >= (QR_W + 16.0 + CODE_W) * s && around + lines_h + QR_W * s <= area;
     let explains = around + lines_h + CODE_H * s <= area;
@@ -61,14 +66,14 @@ pub(super) fn panel(ui: &mut Ui, st: &UiState, panel: Panel, shown: &Shown) -> R
     let above = if why.is_some() { (lines.len() as f32 * LINE_H + 24.0) * s } else { 12.0 * s + code_h + lines_h } + HEAD_H * s + said_h;
     let turns_on = matches!(shown.status, Status::Off | Status::Failed(_));
     let n = shown.phones.len();
-    let room = (((area - above - 8.0 * s) / (ROW_H * s)).floor().max(1.0) as usize).min(n);
+    let room = (((area - above - talk_h - 8.0 * s) / (ROW_H * s)).floor().max(1.0) as usize).min(n);
     let below = match (why, n) {
         (Some(_), _) if turns_on => (BUTTON_H + 14.0) * s,
         (Some(_), _) => 0.0,
         (None, 0) => 34.0 * s,
         (None, _) => (room as f32 * ROW_H + 8.0) * s,
     };
-    let frame = Rect::new(x, y, w, above + below);
+    let frame = Rect::new(x, y, w, above + below + talk_h);
     framed(&mut ui.over, frame, 14.0 * s, PANEL, white(0.16), hair);
     ui.hits.push((frame, Hit::Phone));
 
@@ -133,7 +138,24 @@ pub(super) fn panel(ui: &mut Ui, st: &UiState, panel: Panel, shown: &Shown) -> R
         draw_phone(ui, phone, r, panel);
         y += r.h;
     }
+    if let Some(talk) = talk {
+        let r = Rect::new(inner.x, frame.y + frame.h - talk_h, inner.w, talk_h);
+        quad(&mut ui.over, Rect::new(x, r.y, w, hair), 0.0, white(0.09));
+        draw_talk(ui, talk, r);
+    }
     frame
+}
+
+/// Whether the phones read what is said with the agent of the pane.
+fn draw_talk(ui: &mut Ui, talk: &Talk, r: Rect) {
+    let (s, cy) = (ui.s, r.y + r.h / 2.0);
+    let deed = if talk.kept { Deed::Show(talk.pane) } else { Deed::Hide(talk.pane) };
+    let room = (button(ui, deed, "", r.x + r.w, cy, TEXT) - 12.0 * s - r.x).max(0.0);
+    let name = ellipsize(ui, &format!("{} in this pane", talk.name), Font::UiMedium, 13.0 * s, room);
+    label(&mut ui.over, r.x, cy - 8.5 * s, name, (Font::UiMedium, 13.0 * s, TEXT), Some(room));
+    let under = if talk.kept { "Its conversation stays on the Mac" } else { "Phones read its conversation" };
+    let under = ellipsize(ui, under, Font::Ui, 12.0 * s, room);
+    label(&mut ui.over, r.x, cy + 8.5 * s, under, (Font::Ui, 12.0 * s, if talk.kept { MINT } else { STATUS }), Some(room));
 }
 
 /// The code at the left, and the QR code that says the same at the right.

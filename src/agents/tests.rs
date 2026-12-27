@@ -1,0 +1,211 @@
+use std::sync::mpsc::{Receiver, sync_channel};
+
+use nyx_agents::{Status, hook};
+use nyx_remote::State;
+
+use super::*;
+
+/// What a hook was given, as it was recorded: of Claude Code, or `codex/…`.
+pub(crate) fn fixture(name: &str) -> String {
+    let name = if name.contains('/') { name.into() } else { format!("claude/{name}") };
+    let path = format!("{}/crates/nyx-agents/tests/fixtures/hooks/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+}
+
+type Reply = SyncSender<Result<(), String>>;
+
+fn reply() -> (Reply, Receiver<Result<(), String>>) {
+    sync_channel(1)
+}
+
+struct Pane {
+    agents: Agents,
+    at: Instant,
+    now: u64,
+}
+
+const CLAUDE: Agent = Agent::Claude;
+
+impl Pane {
+    fn new() -> Self {
+        Self { agents: Agents::default(), at: Instant::now(), now: 1_000_000 }
+    }
+
+    fn later(&mut self, ms: u64) {
+        self.at += Duration::from_millis(ms);
+        self.now += ms;
+    }
+
+    fn hears(&mut self, name: &str) -> Told {
+        let agent = if name.starts_with("codex/") { Agent::Codex } else { CLAUDE };
+        self.agents.hear(7, &hook::parse(agent, &fixture(name)).unwrap(), None, true, self.now, self.at).0
+    }
+
+    fn asks(&mut self) -> String {
+        match self.hears("permission_request_bash") {
+            Told::Pending(id) => id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn polls(&mut self, id: &str) -> Told {
+        self.agents.result(7, id, self.now, self.at).0
+    }
+
+    fn status(&self) -> &Status {
+        &self.agents.of(7).unwrap().state.status
+    }
+
+    fn answers(&mut self, id: &str, decision: Decision, reply: &Reply) -> Result<How, String> {
+        self.agents.answer(7, id, &decision, reply, self.at)
+    }
+}
+
+fn own() -> Process {
+    Process::of(std::process::id() as i32).unwrap()
+}
+
+/// A process that is gone.
+fn gone() -> Process {
+    Process { started: (1, 1), ..own() }
+}
+
+#[test]
+fn an_answer_goes_to_the_hook_that_waits() {
+    let mut pane = Pane::new();
+    let id = pane.asks();
+    assert_eq!((pane.polls(&id), pane.status()), (Told::Pending(id.clone()), &Status::Waiting));
+    let (reply, went) = reply();
+    assert_eq!(pane.answers(&id, Decision::Approve, &reply), Ok(How::Fetched));
+    assert!(went.try_recv().is_err(), "not before the hook has it");
+    assert!(pane.answers(&id, Decision::Deny { message: None }, &reply).is_err(), "it has an answer");
+    let Told::Decision(json) = pane.polls(&id) else { panic!("no decision") };
+    assert!(json.contains(r#""behavior":"allow""#));
+    assert_eq!((went.try_recv(), pane.status()), (Ok(Ok(())), &Status::Working { activity: None }));
+    // A second time it is gone.
+    assert_eq!(pane.polls(&id), Told::Gone);
+    assert_eq!(pane.answers(&id, Decision::Approve, &reply), Err(GONE.into()));
+}
+
+#[test]
+fn a_question_answered_at_the_mac_ends_the_hook() {
+    let mut pane = Pane::new();
+    for ends in ["interrupt", "stop", "session_end", "user_prompt_submit"] {
+        let id = pane.asks();
+        pane.hears(ends);
+        assert_eq!(pane.polls(&id), Told::Gone, "{ends}");
+    }
+    let id = pane.asks();
+    pane.agents.command(7, false, pane.now);
+    assert_eq!((pane.polls(&id), pane.status()), (Told::Gone, &Status::Stopped));
+}
+
+#[test]
+fn an_answer_that_no_hook_fetches_is_given_up() {
+    let mut pane = Pane::new();
+    let id = pane.asks();
+    let (reply, went) = reply();
+    pane.answers(&id, Decision::Approve, &reply).unwrap();
+    assert_eq!(pane.agents.due(pane.at), Some(pane.at + FETCHES));
+    pane.later(FETCHES.as_millis() as u64);
+    assert_eq!(pane.agents.due(pane.at), None);
+    assert_eq!((went.try_recv(), pane.status()), (Ok(Err(AT_THE_MAC.into())), &Status::Waiting));
+    // And with no hook there it is not even tried.
+    assert_eq!(pane.answers(&id, Decision::Approve, &reply), Err(AT_THE_MAC.into()));
+}
+
+#[test]
+fn a_hook_does_not_wait_where_nobody_could_answer() {
+    let mut pane = Pane::new();
+    let asks = hook::parse(CLAUDE, &fixture("permission_request_bash")).unwrap();
+    assert_eq!(pane.agents.hear(7, &asks, None, false, 1, pane.at).0, Told::Gone);
+    pane.agents.keep(7, true);
+    assert_eq!(pane.agents.hear(7, &asks, None, true, 1, pane.at).0, Told::Gone);
+    // Codex shows nothing while its hook runs.
+    let mut pane = Pane::new();
+    assert_eq!(pane.hears("codex/permission_request"), Told::Gone);
+    assert_eq!(pane.status(), &Status::Waiting);
+}
+
+#[test]
+fn codex_is_answered_with_keys_once_it_shows_its_question() {
+    let mut pane = Pane::new();
+    pane.hears("codex/permission_request");
+    let id = pane.agents.of(7).unwrap().state.ask.as_ref().unwrap().id.clone();
+    let (reply, _) = reply();
+    let Ok(How::Typed(typed, when)) = pane.answers(&id, Decision::Approve, &reply) else { panic!("not typed") };
+    assert_eq!((typed.keys, when), (answer::CODEX_YES, pane.at + SHOWS));
+    assert_eq!(pane.agents.may_type(7, &id), Ok(()));
+    pane.hears("codex/post_tool_use");
+    assert_eq!(pane.agents.may_type(7, &id), Err(GONE.into()), "it was answered at the Mac meanwhile");
+}
+
+#[test]
+fn a_conversation_that_is_kept_says_only_how_it_is() {
+    let mut pane = Pane::new();
+    let id = pane.asks();
+    pane.agents.keep(7, true);
+    assert_eq!(pane.polls(&id), Told::Gone);
+    let (reply, _) = reply();
+    assert_eq!(pane.answers(&id, Decision::Approve, &reply), Err(KEPT.into()));
+    let known = pane.agents.of(7).unwrap();
+    let note = |kept| told::note(known, kept).unwrap();
+    assert_eq!((note(true).state, note(true).question), (State::Waiting, None));
+    assert_eq!(note(false).question.as_deref(), Some("Run this command?"));
+}
+
+#[test]
+fn a_new_process_is_a_new_agent() {
+    let mut pane = Pane::new();
+    let prompt = hook::parse(CLAUDE, &fixture("user_prompt_submit")).unwrap();
+    pane.agents.hear(7, &prompt, Some(gone()), true, 1, pane.at);
+    let start = hook::parse(CLAUDE, &fixture("notification_permission")).unwrap();
+    pane.agents.hear(7, &start, Some(own()), true, 2, pane.at);
+    assert_eq!(pane.agents.of(7).unwrap().state.since, 2);
+    // It runs, so neither a command nor a look ends it.
+    pane.agents.command(7, false, 3);
+    pane.agents.command(7, true, 3);
+    assert!(pane.agents.sweep(3).is_empty());
+    assert_eq!(pane.status(), &Status::Waiting);
+}
+
+#[test]
+fn an_agent_that_is_gone_is_swept() {
+    let mut pane = Pane::new();
+    let prompt = hook::parse(CLAUDE, &fixture("user_prompt_submit")).unwrap();
+    pane.agents.hear(7, &prompt, Some(gone()), true, 1, pane.at);
+    assert_eq!((pane.agents.sweep(2), pane.agents.sweep(3)), (vec![7], vec![]));
+    assert_eq!(pane.status(), &Status::Stopped);
+    pane.agents.command(7, true, 4);
+    assert!(pane.agents.of(7).is_none());
+}
+
+#[test]
+fn an_agent_without_hooks_is_known_by_what_is_seen() {
+    let mut pane = Pane::new();
+    let file = |status: &str| Some(format!(r#"{{"sessionId":"s1","cwd":"/w","status":"{status}","statusUpdatedAt":900}}"#));
+    let sight = |status| Sight { agent: CLAUDE, process: own(), file: file(status), transcript: Some(("s1".into(), "/t.jsonl".into())) };
+    assert!(pane.agents.saw(7, sight("busy"), 1_000));
+    assert_eq!(pane.status(), &Status::Working { activity: None });
+    assert_eq!(pane.agents.of(7).unwrap().transcript(), Some("/t.jsonl".into()));
+    assert!(!pane.agents.saw(7, sight("busy"), 2_000), "nothing new");
+    assert!(pane.agents.saw(7, sight("waiting"), 3_000));
+    assert_eq!(pane.status(), &Status::Waiting);
+}
+
+#[test]
+fn what_a_program_writes_counts_once_an_agent_is_seen() {
+    let mut pane = Pane::new();
+    assert!(!pane.agents.wrote(7, "state=working:app=codex".into(), 1_000));
+    assert!(pane.agents.of(7).is_none(), "a file that was printed can say that");
+    let sight = Sight { agent: Agent::Codex, process: own(), file: None, transcript: None };
+    assert!(pane.agents.saw(7, sight.clone(), 1_500));
+    assert_eq!(pane.status(), &Status::Working { activity: None });
+    assert!(pane.agents.wrote(7, "state=done:app=codex".into(), 2_000));
+    assert_eq!(pane.status(), &Status::Finished);
+    // Of one that says nothing nothing is told but that it is there.
+    let mut silent = Pane::new();
+    silent.agents.saw(7, sight, 1_500);
+    assert_eq!(told::note(silent.agents.of(7).unwrap(), false), None);
+    assert!(told::note(pane.agents.of(7).unwrap(), false).is_some());
+}

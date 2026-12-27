@@ -20,6 +20,7 @@ grep-regex = "0.1"
 grep-searcher = "0.1"
 libc = "0.2"
 memmap2 = "0.9"
+nyx-agents = { path = "crates/nyx-agents" }
 nyx-edit = { path = "crates/nyx-edit" }
 nyx-git = { path = "crates/nyx-git" }
 nyx-images = { path = "crates/nyx-images" }
@@ -74,6 +75,9 @@ harness = false
 members = ["crates/nyx-agents", "crates/nyx-vt", "crates/nyx-pty", "crates/nyx-images", "crates/nyx-edit", "crates/nyx-git", "crates/nyx-remote", "crates/nyx-review", "crates/nyx-sight", "crates/nyx-voice"]
 # Built on its own with cargo-fuzz; vendor holds patched dependencies.
 exclude = ["crates/nyx-vt/fuzz", "vendor"]
+
+[dev-dependencies]
+png = "0.18"
 
 # winit 0.30.13 with a fix for macOS input methods: see vendor/README.md.
 [patch.crates-io]

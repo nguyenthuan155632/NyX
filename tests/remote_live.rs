@@ -1,13 +1,21 @@
 //! A phone against a NyX that runs: pairs with it, watches its windows, opens a
-//! tab, types in it, uses its terminals and is removed. It types into the NyX it is given, so that
-//! is one of its own, in a home folder of its own. Tailscale has to be on:
+//! tab, types in it, uses its terminals, answers an agent and is removed. It types
+//! into the NyX it is given, so that is one of its own, in a home folder of its own.
+//! Tailscale has to be on. One of the tests closes all tabs but one, so those of the
+//! agents come first:
 //!
 //! ```sh
 //! scripts/bundle.sh
 //! export HOME=$(mktemp -d /tmp/nyx.XXXX) NYX_LIVE=$PWD/target/NyX.app/Contents/MacOS/nyx
+//! mkdir -p "$HOME/Library/Application Support/Nyx"
+//! cp tests/remote_live/session.toml "$HOME/Library/Application Support/Nyx/"
 //! "$NYX_LIVE" setup zsh; "$NYX_LIVE" --window "$HOME" &
-//! cargo test -p nyx --test remote_live -- --ignored --nocapture --test-threads 1
+//! cargo test -p nyx --test remote_live agents:: -- --ignored --nocapture --test-threads 1
+//! cargo test -p nyx --test remote_live -- --ignored --nocapture --test-threads 1 --skip agents::
 //! ```
+
+#[path = "remote_live/agents.rs"]
+mod agents;
 
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};

@@ -21,6 +21,7 @@ use crate::webbatch;
 use crate::webflow;
 use crate::webflowrun;
 
+pub mod agent;
 pub mod pilot;
 pub mod remote;
 
@@ -44,6 +45,7 @@ Usage:
   nyx review COMMAND [ARGS...]
   nyx pilot point REFERENCE LABEL | clear REFERENCE
   nyx remote [pair | remove PHONE]
+  nyx agent claude|codex EVENT
   nyx --help | --version
 
 Opening:
@@ -78,6 +80,8 @@ Commands:
            an agent talks about, from that agent (nyx pilot help)
   remote   say which phones are paired with NyX, pair another or remove one
            (nyx remote help)
+  agent    what the hooks of Claude Code and Codex run to say what they do
+           (nyx agent help)
 
 Options:
   --window     open a new window (the default)
@@ -341,6 +345,8 @@ pub enum Cli {
     Pilot(instance::pilot::Order),
     /// The phones that are paired with the app.
     Remote(remote::Command),
+    /// A hook of an agent was run.
+    Agent(nyx_agents::Agent),
     Help(&'static str),
     Version,
 }
@@ -427,6 +433,9 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     }
     if first.as_os_str() == "pilot" {
         return pilot::parse(&args[1..]);
+    }
+    if first.as_os_str() == "agent" {
+        return agent::parse(&args[1..]);
     }
     if first.as_os_str() == "remote" {
         return remote::parse(&args[1..]);

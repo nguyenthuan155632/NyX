@@ -1,0 +1,76 @@
+//! What the agents in the panes do, for the phones: what their hooks say
+//! (`nyx agent`), what they write to their terminal and what is seen of them
+//! goes into `crate::agents`, and from there to whoever is shown it.
+
+use super::*;
+use crate::agents::{millis, talks::Posted, told};
+use crate::instance::agent::{Ask, Body, Runs, Told};
+
+impl App {
+    /// What a hook said, or asked. The answer is what `nyx agent` reads.
+    pub(super) fn agent_request(&mut self, ask: &Ask) -> instance::Answer {
+        let shell = self.panes.get(&ask.pane).filter(|pane| pane.web.is_none()).and_then(|pane| pane.pty.live_shell_pid());
+        // Whoever sends it has to run in the pane it names, as for `nyx pilot`.
+        let runs = shell.and_then(|shell| ask.from.runs(shell)).ok_or("this was not sent from that pane")?;
+        let Runs::Agent(process) = runs else {
+            return Ok(Told::Gone.body());
+        };
+        let (now, at) = (millis(), Instant::now());
+        let (told, changed) = match &ask.body {
+            Body::Event(event) => self.agents.hear(ask.pane, event, process, self.phones_can_answer(), now, at),
+            Body::Result(id) => self.agents.result(ask.pane, id, now, at),
+        };
+        // Also when nothing of it changed: what it did is in its transcript now.
+        if changed || matches!(ask.body, Body::Event(_)) {
+            self.agent_changed(ask.pane, changed);
+        }
+        Ok(told.body())
+    }
+
+    /// Something of the agent in pane `id` may be different: `state` when that
+    /// is known.
+    pub(super) fn agent_changed(&mut self, id: u64, state: bool) {
+        self.post_agent(id);
+        if state {
+            self.remote_changed();
+        }
+    }
+
+    /// What the conversation of pane `id` is read from, and what stands with it.
+    pub(super) fn agent_posted(&self, id: u64) -> Option<Posted> {
+        let known = self.agents.of(id)?;
+        let branch = self.panes.get(&id).and_then(|pane| pane.git.branch.as_deref());
+        Some(Posted {
+            agent: known.state.agent,
+            transcript: known.transcript(),
+            status: told::status(&known.state),
+            ask: told::ask(&known.state, branch, palettes::tilde),
+            kept: self.agents.is_kept(id),
+        })
+    }
+
+    /// The program in pane `id` wrote what it does (OSC 7501).
+    pub(super) fn agent_wrote(&mut self, id: u64, text: String) {
+        if self.agents.wrote(id, text, millis()) {
+            self.agent_changed(id, true);
+        }
+    }
+
+    /// A command started in pane `id`, or ended there.
+    pub(super) fn agent_command(&mut self, id: u64, starts: bool) {
+        self.agents.command(id, starts, millis());
+        self.agent_changed(id, false);
+    }
+
+    /// Keeps the conversation of pane `id` on the Mac, or no longer.
+    pub(super) fn keep_agent(&mut self, id: u64, keep: bool) {
+        self.agents.keep(id, keep);
+        self.agent_changed(id, true);
+        self.mark_session();
+    }
+
+    pub(super) fn agent_closed(&mut self, id: u64) {
+        self.agents.close(id);
+        self.post_agent(id);
+    }
+}

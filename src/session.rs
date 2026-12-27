@@ -96,6 +96,10 @@ pub struct TabState {
     /// Index of the focused pane, in reading order.
     #[serde(default, deserialize_with = "index")]
     pub focus: usize,
+    /// The panes whose conversation with an agent stays on the Mac, in reading
+    /// order. One more than there are means nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "each")]
+    pub kept: Vec<usize>,
     /// The split tree in preorder: a split is followed by its two children.
     /// Empty, so the tab is dropped, when one of them does not parse.
     #[serde(default, deserialize_with = "nodes")]
@@ -379,7 +383,13 @@ impl TabState {
             name: name.map(str::to_string),
             focus: tree.ids().iter().position(|&id| id == focus).unwrap_or(0),
             panes,
+            kept: Vec::new(),
         }
+    }
+
+    /// With the panes of `tree`, which it was captured from, that are `kept`.
+    pub fn keeping(self, tree: &Tree, kept: impl Fn(u64) -> bool) -> Self {
+        Self { kept: tree.ids().iter().enumerate().filter(|(_, id)| kept(**id)).map(|(at, _)| at).collect(), ..self }
     }
 
     /// The tab's tree with pane ids from `next_id`, which is told whether
@@ -611,6 +621,7 @@ mod tests {
                         name: Some("build \"x\" 日本".into()),
                         focus: 0,
                         panes: vec![Node::Pane { cwd: None, edit: None }],
+                        kept: Vec::new(),
                     },
                     tab(),
                 ],
@@ -631,6 +642,19 @@ mod tests {
         let text = saved.to_text().unwrap();
         assert!(text.starts_with("version = 1\n"), "{text}");
         assert_eq!(Session::parse(&text), Some(saved));
+    }
+
+    #[test]
+    fn the_panes_that_keep_their_conversation_are_known_again() {
+        let mut tree = Tree::new(5);
+        tree.split(5, 9, Split::Right);
+        let kept = TabState::capture(&tree, 5, None, |_| (None, None)).keeping(&tree, |id| id == 9);
+        assert_eq!(kept.kept, [1]);
+        let mut saved = session();
+        saved.windows[1].tabs = vec![kept];
+        let text = saved.to_text().unwrap();
+        assert_eq!(Session::parse(&text), Some(saved));
+        assert!(!session().to_text().unwrap().contains("kept"), "nothing is said of the others");
     }
 
     #[test]
@@ -949,8 +973,8 @@ mod tests {
                 crate::groups::kind(first) == crate::groups::Kind::File
             }
         }
-        let shell = |dir: &str| TabState { name: None, focus: 0, panes: vec![Node::Pane { cwd: Some(dir.into()), edit: None }] };
-        let file = |f: &str| TabState { name: None, focus: 0, panes: vec![Node::Pane { cwd: Some("/w".into()), edit: Some(at(f, 1, 1)) }] };
+        let shell = |dir: &str| TabState { name: None, focus: 0, panes: vec![Node::Pane { cwd: Some(dir.into()), edit: None }], kept: Vec::new() };
+        let file = |f: &str| TabState { name: None, focus: 0, panes: vec![Node::Pane { cwd: Some("/w".into()), edit: Some(at(f, 1, 1)) }], kept: Vec::new() };
         assert!(!shell("/a").is_file());
         assert!(file("/w/a.rs").is_file());
         // A shell on the left of the editor: a session's tab. The
@@ -1024,7 +1048,7 @@ mod tests {
         let mut s = Session::new(vec![WindowState {
             frame: None,
             active: 0,
-            tabs: vec![TabState { name: None, focus: 0, panes: vec![Node::Pane { cwd: None, edit: Some(at("/w/x/a.rs", 2, 1)) }] }],
+            tabs: vec![TabState { name: None, focus: 0, panes: vec![Node::Pane { cwd: None, edit: Some(at("/w/x/a.rs", 2, 1)) }], kept: Vec::new() }],
             sidebar: None,
             git: None,
         }]);
@@ -1295,7 +1319,7 @@ mod tests {
     #[test]
     fn a_web_page_names_the_file_with_where_it_was() {
         let page = |state: &str| WebPage { url: "https://a.test/".into(), agent: false, chrome: false, state: state.into() };
-        let tab = |state: &str| TabState { name: None, focus: 0, panes: vec![Node::Web { cwd: None, page: page(state) }] };
+        let tab = |state: &str| TabState { name: None, focus: 0, panes: vec![Node::Web { cwd: None, page: page(state) }], kept: Vec::new() };
         let window = WindowState { frame: None, sidebar: None, git: None, active: 0, tabs: vec![tab("00ff"), tab("")] };
         let text = Session::new(vec![window]).to_text().unwrap();
         assert_eq!(text.matches("state").count(), 1, "none is not written: {text}");

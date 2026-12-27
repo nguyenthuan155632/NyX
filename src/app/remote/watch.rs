@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::pilot::destination::Held;
-use crate::remote::Front;
-use crate::remote::front::{EVERY, Fronts, SOON, look};
+use crate::agents::millis;
+use crate::remote::front::{EVERY, Fronts, Look, SOON, look};
 
 #[derive(Default)]
 pub(super) struct Watch {
@@ -34,6 +34,7 @@ impl App {
 
     /// A command started in pane `id`, or ended there.
     pub(in crate::app) fn remote_command(&mut self, id: u64, starts: bool) {
+        self.agent_command(id, starts);
         let watch = &mut self.remote.watch;
         if starts {
             watch.fronts.starts(id);
@@ -69,10 +70,26 @@ impl App {
         self.remote.watch.looking = std::thread::Builder::new().name("nyx-remote-look".into()).spawn(work).is_ok();
     }
 
-    pub(super) fn fronts_seen(&mut self, looks: Vec<(u64, Held, Front)>) {
-        let watch = &mut self.remote.watch;
-        watch.looking = false;
-        if watch.next.is_some() && watch.fronts.take(looks, history::now()) {
+    pub(super) fn fronts_seen(&mut self, looks: Vec<Look>) {
+        self.remote.watch.looking = false;
+        if self.remote.watch.next.is_none() {
+            return;
+        }
+        let now = millis();
+        let mut agents = self.agents.sweep(now);
+        let mut fronts = Vec::with_capacity(looks.len());
+        for look in looks {
+            // Somebody else has the terminal by now: what was seen is old.
+            let there = self.panes.get(&look.pane).and_then(|pane| Held::of(&pane.pty)) == Some(look.held);
+            if let Some(sight) = look.agent.filter(|_| there)
+                && self.agents.saw(look.pane, sight, now)
+            {
+                agents.push(look.pane);
+            }
+            fronts.push((look.pane, look.held, look.front));
+        }
+        agents.iter().for_each(|id| self.post_agent(*id));
+        if self.remote.watch.fronts.take(fronts, history::now()) || !agents.is_empty() {
             self.remote_changed();
         }
     }
