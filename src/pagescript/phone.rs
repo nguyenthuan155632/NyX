@@ -29,11 +29,17 @@ fn key_of(key: LookKey) -> Key {
     }
 }
 
+/// How an error begins that is Chrome's own, and not of a script in the page.
+const ASKED_CHROME: &str = "Runtime.evaluate: ";
+
 /// Whether it was done, or why it was not, in words for a person: no element has
 /// a number for them.
 pub fn done(answer: Result<String, String>) -> Result<(), String> {
     match answer.and_then(|json| parse_done(&json)) {
         Ok(Found::Yes(())) => Ok(()),
+        // Chrome presses, and then asks the page what became of it. A link has led
+        // to another page by then, and the picture shows which.
+        Err(why) if why.starts_with(ASKED_CHROME) => Ok(()),
         Ok(Found::Stale) => Err("the page changed just then, so nothing was done: look again".into()),
         Err(why) => Err(why.replace("e-1", "it")),
     }
@@ -58,6 +64,7 @@ mod tests {
     fn why_nothing_was_done_names_no_number() {
         assert_eq!(done(Ok(r#"{"done":true,"note":null}"#.into())), Ok(()));
         assert_eq!(done(Ok(r#"{"error":"e-1 is disabled"}"#.into())), Err("it is disabled".into()));
+        assert_eq!(done(Err("Runtime.evaluate: Cannot find context with specified id".into())), Ok(()), "a link led away");
         assert!(done(Ok(r#"{"stale":true}"#.into())).is_err() && done(Err("gone".into())) == Err("gone".into()));
     }
 }

@@ -1,6 +1,6 @@
 //! What a phone sees of the Mac: a page of a small site, the window it is in, and
 //! notes with pictures. With `NYX_SHOTS` the pictures are kept in that folder, to be
-//! looked at.
+//! looked at. The test of a Chrome page needs Google Chrome.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -171,6 +171,8 @@ fn a_phone_sees_a_page_and_does_something_in_it() {
     is_good(&shot, 300);
     std::thread::sleep(SECS(1));
     assert_eq!(std::fs::read_to_string(home("shown.txt")).unwrap(), "end 0\n", "it says nothing");
+    answer(&session, terminal, "\"$NYX_BIN\" web shot ~/shot.png | \"$NYX_BIN\" remote show --title 'By a pipe' -").unwrap();
+    assert!(self::note(&session, "By a pipe").picture.is_some());
     told(&["remote", "remove", &paired.device_id.to_string()]);
 }
 
@@ -296,5 +298,60 @@ fn a_private_page_is_not_seen_nor_what_shows_it() {
     } else {
         println!("skipped: no private tab is open");
     }
+    told(&["remote", "remove", &paired.device_id.to_string()]);
+}
+
+/// The title that a script gives a Chrome page later is not told, so the agent
+/// reads what became of it.
+#[test]
+#[ignore = "types into a NyX that runs; see the top of the file"]
+fn a_page_in_chrome_does_the_same() {
+    let (addr, paired) = paired("Chrome phone");
+    let (session, terminal) = in_a_new_tab(&addr, &paired);
+    let port = site();
+    answer(&session, terminal, &format!("\"$NYX_BIN\" web open --chrome http://127.0.0.1:{port}/ > ~/opened.txt 2>&1")).unwrap();
+    let page = until(&session, "the page", |w| {
+        w.windows.iter().flat_map(|w| &w.tabs).find(|tab| tab.panes.iter().any(|p| p.id == terminal))?.panes.iter().find(|p| p.kind == Kind::Web && p.name == "Start").map(|p| p.id)
+    });
+    let target = LookTarget::pane(page);
+    let reads = |what: &str| {
+        let end = Instant::now() + WAIT;
+        let mut read = String::new();
+        while Instant::now() < end {
+            answer(&session, terminal, "\"$NYX_BIN\" web read > ~/read.txt 2>&1").unwrap();
+            std::thread::sleep(SECS(1));
+            read = std::fs::read_to_string(home("read.txt")).unwrap();
+            if read.contains(what) {
+                return;
+            }
+        }
+        panic!("no {what:?} in {read}");
+    };
+    let shot = session.look_shot(target, 600, WAIT).unwrap();
+    is_good(&shot, 600);
+    let height = f64::from(shot.of.height);
+    session.look_tap(target, 0.3, 45.0 / height, WAIT).unwrap();
+    reads("Pressed 1");
+    session.look_tap(target, 0.3, 115.0 / height, WAIT).unwrap();
+    session.look_text(target, "Lan", WAIT).unwrap();
+    session.look_key(target, LookKey::Backspace, WAIT).unwrap();
+    reads("Name: La]");
+    session.look_scroll(target, 0.0, 0.5, WAIT).unwrap();
+    let down = session.look_shot(target, 600, WAIT).unwrap();
+    keep("chrome", &down);
+    assert_ne!(down.data, shot.data);
+    session.look_scroll(target, 0.0, -5.0, WAIT).unwrap();
+    std::thread::sleep(SECS(1));
+    session.look_watch(target, 600, SECS(10), WAIT).unwrap();
+    next_shot(&session, target);
+    session.look_tap(target, 0.3, 185.0 / height, WAIT).unwrap();
+    println!("after a link: {:?}", next_shot(&session, target).1);
+    titled(&session, page, "Next page");
+    session.look_nav(target, LookNav::Back, WAIT).unwrap();
+    titled(&session, page, "Start");
+    session.look_nav(target, LookNav::Forward, WAIT).unwrap();
+    titled(&session, page, "Next page");
+    session.look_nav(target, LookNav::Reload, WAIT).unwrap();
+    reads("next");
     told(&["remote", "remove", &paired.device_id.to_string()]);
 }

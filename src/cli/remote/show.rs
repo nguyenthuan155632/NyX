@@ -138,9 +138,18 @@ fn limited(from: impl Read, name: &str) -> Result<Vec<u8>, String> {
 /// A picture, or what `nyx web shot` says of the one it saved.
 fn from_input(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     let line = std::str::from_utf8(&bytes).ok().and_then(|text| text.lines().next());
-    match line.and_then(|line| line.strip_prefix("ok  saved ")) {
-        Some(file) => picture_in(Path::new(file)),
+    match line.and_then(|line| line.strip_prefix("ok  ")).filter(|file| file.starts_with('/')) {
+        Some(file) => picture_in(Path::new(without_number(file))),
         None => Ok(bytes),
+    }
+}
+
+/// `/tmp/a.png` of `/tmp/a.png, picture 3`: a page numbers those that can be
+/// clicked in.
+fn without_number(file: &str) -> &str {
+    match file.rsplit_once(", picture ") {
+        Some((file, number)) if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) => file,
+        _ => file,
     }
 }
 
@@ -233,8 +242,11 @@ mod tests {
     fn what_a_shot_of_the_page_says_leads_to_its_file() {
         let file = Kept::new();
         file.write(b"the page").unwrap();
-        let said = format!("ok  saved {}\nnote  2 dots to a px\n", file.0.display());
-        assert_eq!(from_input(said.into_bytes()), Ok(b"the page".to_vec()));
+        for number in ["", ", picture 12"] {
+            let said = format!("ok  {}{number}\nnote  410x263 px\n", file.0.display());
+            assert_eq!(from_input(said.into_bytes()), Ok(b"the page".to_vec()));
+        }
+        assert_eq!(without_number("/a, picture book.png"), "/a, picture book.png");
         assert_eq!(from_input(b"\x89PNG".to_vec()), Ok(b"\x89PNG".to_vec()));
         assert_eq!(limited(&b""[..], "standard input"), Err("standard input is empty".into()));
         assert!(limited(std::io::repeat(1), "big.png").is_err_and(|why| why.contains("20 MiB")));
