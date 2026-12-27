@@ -1,6 +1,7 @@
 package dev.nyx.android.link.real
 
 import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentCommand
 import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentLink
@@ -199,11 +200,22 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             }
         }
 
-        override fun reply(text: String) = act("send the reply", Request.AgentReply(pane, text)) { failure ->
+        override fun reply(text: String, done: () -> Unit) = act("send the reply", Request.AgentReply(pane, text), done = done) { failure ->
             val unsure = failure.why.takeIf { failure.unsure }
             // Another one may have failed just before, and not be taken yet.
             _unsent.update { if (it == null) Unsent(text, unsure) else Unsent("${it.text}\n$text", it.unsure ?: unsure) }
         }
+
+        /** A Mac that refuses, or does not know the request, has none to offer. */
+        override suspend fun commands(): List<AgentCommand>? =
+            when (val answer = wire.ask(Request.AgentCommands(pane))) {
+                is Answer.Ok -> try {
+                    CoreJson.read<Commands>(answer.value).commands
+                } catch (e: IllegalArgumentException) {
+                    emptyList()
+                }
+                is Answer.Failed -> if (answer.error.leavesOpen) null else emptyList()
+            }
 
         override fun takeUnsent() {
             _unsent.value = null
@@ -270,6 +282,9 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
 
     @Serializable
     private class Picture(val mime: String, val data: String)
+
+    @Serializable
+    private class Commands(val commands: List<AgentCommand>)
 
     @Serializable
     private class Page(val items: List<AgentItem>, val more: Boolean = false)

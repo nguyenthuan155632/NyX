@@ -13,6 +13,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -31,12 +33,18 @@ class Typing {
     var inField by mutableStateOf(false)
         internal set
 
+    internal val focus = FocusRequester()
     internal var leave: () -> Unit = {}
     private var keyboardWasUp = false
 
     /** What was typed is on its way, or the person turns to something else. */
     fun putAway() {
         if (inField) leave()
+    }
+
+    /** Brings the keyboard, as a tap in the field does. */
+    fun begin() {
+        focus.requestFocus()
     }
 
     /** The keyboard came, or went without this page having asked for it, as with Back. */
@@ -77,7 +85,7 @@ fun rememberTyping(): Typing {
 fun Modifier.typedInto(typing: Typing): Modifier {
     // A field that is taken away while it is typed into does not say that it lost the focus.
     DisposableEffect(typing) { onDispose { typing.inField = false } }
-    return onFocusChanged { typing.inField = it.isFocused }
+    return focusRequester(typing.focus).onFocusChanged { typing.inField = it.isFocused }
 }
 
 /** A finger that scrolls what is in here puts the keyboard away. */

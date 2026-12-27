@@ -127,6 +127,10 @@ object Glyphs {
     val Select = Glyph(24f, 1.7f) { line("M12 5 v14 M8.5 3.5 c2 0 3.5 0.5 3.5 2 c0 -1.5 1.5 -2 3.5 -2 M8.5 20.5 c2 0 3.5 -0.5 3.5 -2 c0 1.5 1.5 2 3.5 2") }
     val Folder = Glyph(24f, 1.7f) { line("M3.5 6.5 h6 l2 2.5 h9 v9.5 h-17 z") }
     val Down = Glyph(24f, 1.7f) { line("M5.5 9 l6.5 6.5 L18.5 9") }
+    val Slash = Glyph(24f, 1.7f) {
+        box(4f, 4f, 16f, 16f, 4.5f)
+        line("M13.8 8.2 l-3.6 7.6")
+    }
     val Stop = Glyph(24f, 1.7f) { box(7f, 7f, 10f, 10f, 2f) }
     val Minus = Glyph(24f, 1.7f) { line("M5 12 h14") }
     val Repair = Glyph(24f, 1.7f) {

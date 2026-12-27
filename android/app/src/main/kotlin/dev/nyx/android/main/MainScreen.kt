@@ -246,6 +246,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                 val outbox = container.outbox
                 val takesPictures = features?.contains(Feature.Uploads) == true
                 val takesFiles = link.limits.collectAsStateWithLifecycle().value.file != null
+                val inTerminal = stringResource(R.string.agent_command_choose)
                 // The look in the place of the terminal, on a screen that shows both sides.
                 var beside by rememberSaveable { mutableStateOf(false) }
                 AgentScreen(
@@ -276,6 +277,12 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                         Attaching(outbox.agent(route.pane), outbox, takesPictures, takesPictures && takesFiles)
                     },
                     onSub = { step -> nav.from(entry) { nav.navigate(SubAgentRoute(route.pane, step.id, step.agent?.name.orEmpty())) } },
+                    onMenu = { leaves ->
+                        nav.from(entry) {
+                            container.hint(inTerminal)
+                            if (leaves) nav.otherSide(TerminalRoute(route.window, route.tab, route.pane))
+                        }
+                    },
                 )
             }
             composable<SubAgentRoute> { entry ->

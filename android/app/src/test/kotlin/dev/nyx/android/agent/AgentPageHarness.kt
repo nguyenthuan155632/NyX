@@ -10,6 +10,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.agent.commands.CommandBook
 import dev.nyx.android.agent.pictures.Pictures
 import dev.nyx.android.agent.pictures.Shot
 import dev.nyx.android.attach.Attaching
@@ -59,6 +60,7 @@ class Calls {
         detail = { made += "detail $it" },
         restart = { made += "restart" },
         retry = { made += "retry" },
+        replyForMenu = { text, leaves -> made += "reply $text, then ${if (leaves) "to the terminal" else "stay"}" },
     )
 }
 
@@ -69,9 +71,10 @@ fun Page(
     calls: Calls = Calls(),
     pictures: Pictures = DrawnPictures,
     attaching: Attaching? = null,
+    commands: CommandBook? = null,
     terminal: (@Composable () -> Unit)? = null,
 ) = CompositionLocalProvider(LocalVoice provides speech.voice()) {
-    MainFrame(null, 0, {}) { bottom -> AgentPage(view, bottom, calls.actions, terminal = terminal, pictures = pictures, attaching = attaching) }
+    MainFrame(null, 0, {}) { bottom -> AgentPage(view, bottom, calls.actions, terminal = terminal, pictures = pictures, attaching = attaching, commands = commands) }
 }
 
 /** Stands where the terminal goes, which is not built here. */

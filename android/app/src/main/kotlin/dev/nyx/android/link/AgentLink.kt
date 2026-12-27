@@ -60,8 +60,11 @@ interface AgentSession : AskAnswers {
     /** Why there is nothing to read, in the words of the Mac. */
     val refusal: StateFlow<String?> get() = NoRefusal
 
-    /** Free text, sent with Return. */
-    fun reply(text: String)
+    /** Free text, sent with Return. [done] is called when the agent has it, on the thread of the link. */
+    fun reply(text: String, done: () -> Unit = {})
+
+    /** What can be typed after a "/", none when the Mac does not say, and null when it cannot be asked. */
+    suspend fun commands(): List<AgentCommand>? = emptyList()
 
     /** A reply that did not reach the agent, for the user to have back. */
     val unsent: StateFlow<Unsent?> get() = NothingUnsent

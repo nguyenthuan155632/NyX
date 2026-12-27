@@ -33,6 +33,7 @@ internal abstract class Followed(protected val wire: Wire) {
             val request: Request,
             /** A key that is held down did it. */
             val again: Boolean,
+            val done: () -> Unit,
             val failed: (Failure) -> Unit,
         ) : Deed
     }
@@ -123,7 +124,7 @@ internal abstract class Followed(protected val wire: Wire) {
     }
 
     /**
-     * Sends [request]. When it fails the user is told, and [failed] is called. With [again] it is left out when
+     * Sends [request]. [done] is called when the Mac did it. When it fails the user is told, and [failed] is called. With [again] it is left out when
      * several like it wait: a key that is let go must not run on.
      */
     protected fun act(
@@ -131,13 +132,14 @@ internal abstract class Followed(protected val wire: Wire) {
         request: Request,
         input: Boolean = false,
         again: Boolean = false,
+        done: () -> Unit = {},
         failed: (Failure) -> Unit = {},
     ) {
         if (again && waitingAgain.incrementAndGet() > MOST_AGAIN) {
             waitingAgain.decrementAndGet()
             return
         }
-        queue.trySend(Item.Act(wire.session.value, input, what, request, again, failed))
+        queue.trySend(Item.Act(wire.session.value, input, what, request, again, done, failed))
     }
 
     private fun take(): Item? = (next ?: queue.tryReceive().getOrNull())?.also {
@@ -153,7 +155,13 @@ internal abstract class Followed(protected val wire: Wire) {
         }
     }
 
-    private class Sending(val what: String, val input: Boolean, val request: Request, val failed: (Failure) -> Unit)
+    private class Sending(
+        val what: String,
+        val input: Boolean,
+        val request: Request,
+        val done: () -> Unit = {},
+        val failed: (Failure) -> Unit = {},
+    )
 
     /**
      * Sends [first] and whatever else waits already, in order and without a pause for each answer: what the user did
@@ -173,7 +181,7 @@ internal abstract class Followed(protected val wire: Wire) {
         val answers = wire.askAll(sending.map { it.request }, first.on)
         var lost = false
         sending.zip(answers).forEach { (sent, answer) ->
-            if (answer !is Answer.Failed) return@forEach
+            if (answer !is Answer.Failed) return@forEach sent.done()
             val why = couldNot(sent.what, answer.error)
             sent.failed(Failure(why, unsure = begun && answer.error.leavesOpen))
             // Nothing typed after it arrived as it was meant to either. That is said once.
@@ -189,8 +197,8 @@ internal abstract class Followed(protected val wire: Wire) {
     }
 
     private fun Item.Deed.sending() = when (this) {
-        is Item.Typed -> Sending("type", input, typing(text + typedNext(this))) {}
-        is Item.Act -> Sending(what, input, request, failed)
+        is Item.Typed -> Sending("type", input, typing(text + typedNext(this)))
+        is Item.Act -> Sending(what, input, request, done, failed)
     }
 
     /** What was typed right after it goes in the same request. */

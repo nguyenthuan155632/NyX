@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -22,17 +23,23 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso
 import dev.nyx.android.agent.ask.TapGate
+import dev.nyx.android.agent.commands.CommandBook
+import dev.nyx.android.link.AgentCommand
 import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Prompt
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.Unsent
 import dev.nyx.android.link.fake.SampleAnswers
+import dev.nyx.android.link.fake.SampleCommands
 import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.screens.PHONE
 import dev.nyx.android.screens.settle
@@ -57,6 +64,9 @@ class AgentPageTest {
     private val sample = SampleConversation
     private val calls = Calls()
     private val speech = ScriptedSpeech("Not yet.")
+    private var asked = 0
+    private var offered: List<AgentCommand>? = SampleCommands.all
+    private val commands = CommandBook { asked++; offered }
     private var shown by mutableStateOf(view(AgentStatus.Loading, emptyList()))
 
     @Before
@@ -64,7 +74,7 @@ class AgentPageTest {
 
     private fun open(view: AgentView, millis: Long = 1_000) {
         shown = view
-        compose.show(dark = false) { Page(shown, speech, calls) }
+        compose.show(dark = false) { Page(shown, speech, calls, commands = commands) }
         pause(millis)
     }
 
@@ -113,6 +123,108 @@ class AgentPageTest {
         compose.onNodeWithContentDescription("Reply").performTextInput("And then this")
         change(view(AgentStatus.Finished, sample.tested, unsent = Unsent("Do that first")))
         sees("Do that first\nAnd then this")
+    }
+
+    private fun type(text: String) {
+        compose.onNodeWithContentDescription("Reply").performTextReplacement(text)
+        pause()
+    }
+
+    private fun holds(text: String) = compose.onNodeWithContentDescription("Reply").assertTextEquals(text)
+
+    @Test
+    fun `a slash offers the commands, and the one that is taken is ready for the rest`() {
+        open(view(AgentStatus.Finished))
+        assertEquals("nobody typed one", 0, asked)
+        type("/")
+        sees("/changelog")
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        type("/com")
+        misses("/changelog")
+        sees("[instructions]")
+        tap("/compact")
+        holds("/compact ")
+        misses("[instructions]")
+        compose.onNodeWithContentDescription("Reply").performTextInput("keep the plan")
+        pause()
+        holds("/compact keep the plan")
+        tapOn("Send")
+        assertEquals(listOf("reply /compact keep the plan"), calls.made)
+        assertEquals("asked once", 1, asked)
+    }
+
+    @Test
+    fun `a part of a name is completed instead of sent, also by a double tap`() {
+        open(view(AgentStatus.Finished))
+        type("/cl")
+        compose.onNodeWithContentDescription("Send").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Take /clear").performClick()
+        compose.mainClock.advanceTimeBy(100)
+        holds("/clear ")
+        compose.onNodeWithContentDescription("Send").performClick()
+        pause(1_000)
+        assertEquals(emptyList<String>(), calls.made)
+        tapOn("Send")
+        assertEquals(listOf("reply /clear"), calls.made)
+    }
+
+    @Test
+    fun `the key of the keyboard sends no part of a name either`() {
+        open(view(AgentStatus.Finished))
+        type("/cl")
+        compose.onNodeWithContentDescription("Reply").performImeAction()
+        pause()
+        assertEquals(emptyList<String>(), calls.made)
+        holds("/clear ")
+    }
+
+    @Test
+    fun `a menu is chosen from in the terminal`() {
+        open(view(AgentStatus.Finished))
+        type("/mod")
+        tap("/model")
+        type("/model")
+        tapOn("Send")
+        type("/model opus")
+        tapOn("Send")
+        assertEquals(listOf("reply /model, then to the terminal", "reply /model opus"), calls.made)
+    }
+
+    @Test
+    fun `while the agent asks, a text with a slash is the answer`() {
+        open(permission)
+        tap("Reply with something else")
+        compose.onNodeWithContentDescription("Commands").assertDoesNotExist()
+        type("/cl")
+        misses("/clear")
+        tapOn("Send")
+        assertEquals(listOf("reply /cl"), calls.made)
+        assertEquals(0, asked)
+    }
+
+    @Test
+    fun `a Mac without commands takes the text as it is`() {
+        offered = emptyList()
+        open(view(AgentStatus.Finished))
+        tapOn("Commands")
+        holds("/")
+        type("/cl")
+        tapOn("Send")
+        assertEquals(listOf("reply /cl"), calls.made)
+        compose.onNodeWithContentDescription("Commands").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the button shows all of them, and Back puts them away`() {
+        open(view(AgentStatus.Finished))
+        tapOn("Commands")
+        holds("/")
+        compose.onNodeWithTag("commands").assertIsDisplayed()
+        Espresso.pressBack()
+        pause()
+        compose.onNodeWithTag("commands").assertDoesNotExist()
+        type("/u")
+        sees("/usage")
     }
 
     @Test

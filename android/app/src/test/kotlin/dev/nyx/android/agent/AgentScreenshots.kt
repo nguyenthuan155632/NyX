@@ -10,9 +10,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import dev.nyx.android.agent.ask.TapGate
+import dev.nyx.android.agent.commands.CommandBook
 import dev.nyx.android.agent.pictures.NoPictures
 import dev.nyx.android.agent.sub.SubAgentActions
 import dev.nyx.android.agent.sub.SubAgentPage
@@ -21,6 +23,7 @@ import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Step
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.fake.SampleAnswers
+import dev.nyx.android.link.fake.SampleCommands
 import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.link.fake.SampleSubAgents
 import dev.nyx.android.main.MainFrame
@@ -97,6 +100,34 @@ class AgentScreenshots(private val theme: String) {
 
     @Test
     fun replyInWords() = picture("agent-reply-in-words", taps = listOf("Reply with something else")) { Page(permission) }
+
+    private fun typed(name: String, text: String, fontScale: Float = 1f, take: String? = null) {
+        compose.show(dark = theme == "dark", fontScale, keyboard = 300) {
+            Page(view(AgentStatus.Finished, sample.finished), commands = CommandBook { SampleCommands.all })
+        }
+        pause(TapGate.RISE_MS + 100)
+        compose.onNodeWithContentDescription("Reply").performTextReplacement(text)
+        compose.settle()
+        take?.let { compose.onNodeWithText(it).performClick(); compose.settle() }
+        capture("$name-$theme")
+    }
+
+    @Test
+    fun commands() = typed("agent-commands", "/")
+
+    @Test
+    fun commandsLike() = typed("agent-commands-like", "/co")
+
+    @Test
+    fun commandsLargeFont() = typed("agent-commands-large-font", "/", fontScale = 2f)
+
+    @Test
+    fun commandTaken() = typed("agent-command-taken", "/comp", take = "/compact")
+
+    @Test
+    fun commandsButton() = picture("agent-commands-button") {
+        Page(view(AgentStatus.Finished, sample.finished), commands = CommandBook { SampleCommands.all })
+    }
 
     @Test
     fun finished() = picture("agent-finished") { Page(view(AgentStatus.Finished, sample.finished)) }

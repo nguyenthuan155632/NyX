@@ -354,6 +354,17 @@
         <item quantity="one">%1$d step</item>
         <item quantity="other">%1$d steps</item>
     </plurals>
+    <!-- What can be typed after a "/" to an agent -->
+    <string name="agent_commands">Commands</string>
+    <string name="agent_command_take">take</string>
+    <string name="agent_command_take_this">Take %1$s</string>
+    <string name="agent_command_menu">Opens in the terminal</string>
+    <string name="agent_command_choose">Choose in the terminal</string>
+    <string name="agent_command_builtin">Built in</string>
+    <string name="agent_command_yours">Yours</string>
+    <string name="agent_command_project">Project</string>
+    <string name="agent_command_plugin">Plugin</string>
+    <string name="agent_command_skill">Skill</string>
     <string name="agent_sub_asks">%1$s asks: %2$s</string>
     <string name="agent_sub_of">Subagent of %1$s</string>
     <string name="agent_sub_working">Working</string>

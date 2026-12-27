@@ -38,7 +38,10 @@ import dev.nyx.android.voice.spokenLanguage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 /** What lives as long as the app, wired by hand. */
@@ -108,6 +111,15 @@ class AppContainer(app: Application) {
 
     /** A text that should be a pairing link, scanned, pasted, shared or opened, until the user has decided on it. */
     val pairLink = MutableStateFlow<String?>(null)
+
+    private val _hints = Channel<String>(Channel.CONFLATED)
+
+    /** What the user is to do on the page they were just led to. */
+    val hints: Flow<String> = _hints.receiveAsFlow()
+
+    fun hint(sentence: String) {
+        _hints.trySend(sentence)
+    }
 
     init {
         scope.launch(Dispatchers.IO) { pictureFiles.clean() }

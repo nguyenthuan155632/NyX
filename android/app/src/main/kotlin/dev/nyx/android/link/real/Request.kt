@@ -113,6 +113,10 @@ internal sealed interface Request {
     data class AgentReply(val pane: Long, val text: String, val files: List<String> = emptyList()) : Request
 
     @Serializable
+    @SerialName("agent_commands")
+    data class AgentCommands(val pane: Long) : Request
+
+    @Serializable
     @SerialName("agent_approve")
     data class AgentApprove(val pane: Long, val ask: String) : Request
 

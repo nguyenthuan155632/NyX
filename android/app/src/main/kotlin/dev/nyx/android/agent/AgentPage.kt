@@ -39,6 +39,9 @@ import dev.nyx.android.R
 import dev.nyx.android.agent.ask.AskActions
 import dev.nyx.android.agent.ask.AskPanel
 import dev.nyx.android.agent.ask.DockShape
+import dev.nyx.android.agent.commands.CommandBook
+import dev.nyx.android.agent.commands.CommandsOver
+import dev.nyx.android.agent.commands.rememberCommandOffer
 import dev.nyx.android.agent.pictures.NoPictures
 import dev.nyx.android.agent.pictures.Pictures
 import dev.nyx.android.attach.AttachFieldSheet
@@ -96,6 +99,8 @@ class AgentActions(
     val detail: (id: String) -> Unit,
     val restart: () -> Unit,
     val retry: () -> Unit,
+    /** The same for a command that opens a menu in the terminal. The page is left for it when it `leaves`. */
+    val replyForMenu: (text: String, leaves: Boolean) -> Unit = { text, _ -> reply(text) },
     val takeUnsent: () -> Unit = {},
     /** Reads what is before the first item. */
     val older: () -> Unit = {},
@@ -132,6 +137,7 @@ fun AgentPage(
     insteadOfTerminal: (@Composable () -> Unit)? = null,
     pictures: Pictures = NoPictures,
     attaching: Attaching? = null,
+    commands: CommandBook? = null,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val low = maxHeight < LowBelow && maxWidth >= WideFrom
@@ -139,7 +145,7 @@ fun AgentPage(
         val shape = if (low) DockShape.Beside(bottom) else DockShape.Below(bottom, maxHeight * 0.75f)
         // The chat keeps its place, and with it what is open there, when the page gets wider or narrower.
         Row(Modifier.fillMaxSize()) {
-            Chat(view, pictures, shape, bottom, actions, attaching, switch = !both, Modifier.weight(1f).fillMaxHeight(), onHoldTitle)
+            Chat(view, pictures, shape, bottom, actions, attaching, commands, switch = !both, Modifier.weight(1f).fillMaxHeight(), onHoldTitle)
             if (both) TerminalBeside(titled = insteadOfTerminal == null, insteadOfTerminal ?: terminal)
         }
     }
@@ -153,6 +159,7 @@ private fun Chat(
     bottom: Dp,
     actions: AgentActions,
     attaching: Attaching?,
+    commands: CommandBook?,
     switch: Boolean,
     modifier: Modifier,
     onHoldTitle: (() -> Unit)?,
@@ -175,6 +182,9 @@ private fun Chat(
         unsent.unsure?.let { attaching?.outgoing?.doubt(it) }
         actions.takeUnsent()
     }
+    // What is typed while the agent asks is the answer.
+    val offer = rememberCommandOffer(commands.takeIf { ask == null && !view.closed && view.status.takesReplies() }, draft)
+
     /** With what was picked, or as before when there is nothing. */
     fun send(text: String): Boolean {
         val outgoing = attach?.outgoing?.takeIf { it.pictures.all.value.isNotEmpty() }
@@ -185,7 +195,7 @@ private fun Chat(
             return false
         }
         attaching?.outgoing?.settled()
-        actions.reply(text)
+        if (offer.opensMenu(text)) actions.replyForMenu(text, switch) else actions.reply(text)
         return true
     }
     BackHandler(enabled = writing) { writingTo = null }
@@ -240,6 +250,7 @@ private fun Chat(
                 },
                 onAnswers = if (ask != null) ({ writingTo = null }) else null,
                 attach = attach,
+                offer = offer,
                 noteActions = NoteActions(
                     again = { attach?.outgoing?.again() },
                     openTerminal = actions.openTerminal,
@@ -285,6 +296,8 @@ private fun Chat(
                 val covered = remember(density) { { with(density) { height.toDp() } } }
                 conversation(covered, Modifier.fillMaxSize())
                 Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { height = it.height }) { DockContent(dock, below) }
+                // It lies over the conversation, which does not move for it.
+                if (dock == Dock.Field) CommandsOver(offer, Modifier.align(Alignment.BottomCenter).padding(bottom = covered()))
             }
         }
     }

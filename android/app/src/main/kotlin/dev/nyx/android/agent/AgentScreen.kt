@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
@@ -13,6 +14,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.nyx.android.R
+import dev.nyx.android.agent.commands.CommandBook
 import dev.nyx.android.agent.debug.AgentDebugMenu
 import dev.nyx.android.agent.pictures.PictureStore
 import dev.nyx.android.attach.Attaching
@@ -23,10 +25,20 @@ import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.main.currentTime
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 
 /** Keeps the conversation open while the phone is turned, and closes it with the screen. */
 private class OpenConversation(agents: AgentLink, pane: Long) : ViewModel() {
     val session: AgentSession = agents.open(pane)
+    val commands = CommandBook { session.commands() }
+
+    /** For each menu that the agent has opened: whether the page leaves for it. */
+    private val _menus = Channel<Boolean>(Channel.CONFLATED)
+    val menus = _menus.receiveAsFlow()
+
+    fun replyForMenu(text: String, leaves: Boolean) = session.reply(text) { _menus.trySend(leaves) }
+
     val pictures = PictureStore { item, picture, side -> agents.picture(pane, item, picture, side) }
 
     override fun onCleared() = session.close()
@@ -48,6 +60,8 @@ fun AgentScreen(
     onLookBeside: (() -> Unit)? = onLook,
     attaching: Attaching? = null,
     onSub: (AgentItem.Step) -> Unit = {},
+    /** The agent opened a menu in its terminal. The page leaves for it unless it shows both. */
+    onMenu: (leaves: Boolean) -> Unit = {},
 ) {
     val open = viewModel(key = "conversation $pane") { OpenConversation(agents, pane) }
     val session = open.session
@@ -66,11 +80,15 @@ fun AgentScreen(
     var name by rememberSaveable(pane) { mutableStateOf<String?>(null) }
     LaunchedEffect(shown?.name) { shown?.let { name = it.name } }
 
+    val menu by rememberUpdatedState(onMenu)
+    LaunchedEffect(open) { open.menus.collect { menu(it) } }
+
     val actions = remember(session, onBack, onTerminal, onRetry, onLook, onLookBeside, onSub) {
         AgentActions(
             back = onBack,
             openTerminal = onTerminal,
-            reply = session::reply,
+            reply = { session.reply(it) },
+            replyForMenu = open::replyForMenu,
             approve = session::approve,
             deny = session::deny,
             choose = session::choose,
@@ -110,6 +128,7 @@ fun AgentScreen(
             insteadOfTerminal = insteadOfTerminal,
             pictures = open.pictures,
             attaching = attaching,
+            commands = open.commands,
         )
     }
 }

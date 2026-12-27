@@ -13,14 +13,21 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -28,6 +35,9 @@ private val ReplyShape = RoundedCornerShape(28.dp)
 
 /** The words of a [ReplyField] that a screen reader says. */
 class ReplyLabels(val field: String, val speak: String, val send: String)
+
+/** What the button to send does in its place, with the keyboard still there. [label] is for a screen reader. */
+class Instead(val label: String, val onClick: () -> Unit)
 
 /** A line to an agent, typed or spoken. Sending it puts the keyboard away. The button to send fills with the accent once there is something to send. */
 @Composable
@@ -42,6 +52,7 @@ fun ReplyField(
     enabled: Boolean = true,
     canSend: Boolean = value.isNotBlank(),
     typing: Typing = rememberTyping(),
+    instead: Instead? = null,
     /** It lies over what scrolls below it. */
     floats: Boolean = false,
     /** A button before the text. */
@@ -53,9 +64,14 @@ fun ReplyField(
     val ready = enabled && canSend
     fun send() {
         if (!ready) return
+        if (instead != null) return instead.onClick()
         typing.putAway()
         onSend()
     }
+    var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    // Behind a text that did not come from the keyboard one can go on typing.
+    val shown = if (field.text == value) field else TextFieldValue(value, TextRange(value.length))
+    SideEffect { field = shown }
     Column(
         modifier
             .then(if (floats) Modifier.shadow(10.dp, ReplyShape, ambientColor = colors.scrim, spotColor = colors.scrim) else Modifier)
@@ -69,8 +85,12 @@ fun ReplyField(
             val inside = Modifier.padding(vertical = 4.dp)
             start?.invoke(inside)
             BasicTextField(
-                value = value,
-                onValueChange = onChange,
+                value = shown,
+                onValueChange = {
+                    val changed = it.text != field.text
+                    field = it
+                    if (changed) onChange(it.text)
+                },
                 modifier = Modifier
                     .weight(1f)
                     .align(Alignment.CenterVertically)
@@ -82,12 +102,12 @@ fun ReplyField(
                 keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { send() }),
                 cursorBrush = SolidColor(colors.accent),
-                decorationBox = { field ->
+                decorationBox = { inner ->
                     Box(Modifier.padding(vertical = 14.dp)) {
                         if (value.isEmpty()) {
                             Text(placeholder, style = NyxType.body, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        field()
+                        inner()
                     }
                 },
             )
@@ -95,8 +115,8 @@ fun ReplyField(
                 RoundButton(Glyphs.Microphone, labels.speak, { typing.putAway(); onSpeak() }, inside, color = colors.muted, enabled = enabled)
             }
             RoundButton(
-                Glyphs.Send,
-                labels.send,
+                if (instead == null) Glyphs.Send else Glyphs.Yes,
+                instead?.label ?: labels.send,
                 ::send,
                 inside,
                 fill = if (ready) colors.accent else colors.sunken,

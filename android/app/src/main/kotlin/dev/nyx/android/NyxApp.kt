@@ -18,6 +18,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.attach.SharedFilesHost
 import dev.nyx.android.debug.DebugMenuHost
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.home.HintBar
 import dev.nyx.android.home.ProblemBar
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.main.MainScreen
@@ -59,6 +60,7 @@ fun NyxApp(container: AppContainer) {
             onOpen = { container.notices.request.value = it },
         )
         ProblemBar(link.problems)
+        HintBar(container.hints)
     }
 }
 

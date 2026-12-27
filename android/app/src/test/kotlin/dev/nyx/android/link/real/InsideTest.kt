@@ -1,6 +1,7 @@
 package dev.nyx.android.link.real
 
 import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentCommand
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentSession
 import dev.nyx.android.link.AgentStatus
@@ -32,6 +33,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -432,6 +434,39 @@ class InsideTest {
         session.reply("Run it")
         pass()
         assertEquals(Unsent("Run it"), session.unsent.value)
+    }
+
+    @Test
+    fun `the commands of an agent, or none from a Mac that has none to tell`() = with { link ->
+        val session = RustAgentLink(link.wire).open(7)
+        pass()
+        mac.replies = {
+            ok("""{"commands":[{"name":"/usage","aliases":["/cost"],"about":"Show cost","source":"builtin","opens":"menu"},{"name":"/new","source":"later","opens":"window"}]}""")
+        }
+        val (usage, new) = checkNotNull(session.commands())
+        assertEquals(AgentCommand("/usage", listOf("/cost"), "Show cost", source = "builtin", opens = "menu"), usage)
+        assertTrue(usage.opensMenu)
+        assertFalse("a word of a later NyX", new.opensMenu)
+        assertEquals(Request.AgentCommands(7), asked<Request.AgentCommands>().single())
+        mac.replies = { no("unknown request") }
+        assertEquals(emptyList<AgentCommand>(), session.commands())
+        mac.replies = { Answer.Failed(CoreError(CoreError.TIMED_OUT)) }
+        assertNull("nobody knows", session.commands())
+    }
+
+    @Test
+    fun `it is told when the agent has a reply, and only then`() = with { link ->
+        val session = RustAgentLink(link.wire).open(7)
+        pass()
+        var had = 0
+        session.reply("/model") { had++ }
+        pass()
+        assertEquals(1, had)
+        mac.replies = { no("there is no command /mod: it would run /model") }
+        session.reply("/mod") { had++ }
+        pass()
+        assertEquals(1, had)
+        assertEquals(Unsent("/mod"), session.unsent.value)
     }
 
     @Test

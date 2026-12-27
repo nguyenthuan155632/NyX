@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.R
 import dev.nyx.android.agent.ask.aboveSystem
+import dev.nyx.android.agent.commands.CommandOffer
 import dev.nyx.android.attach.AttachField
 import dev.nyx.android.attach.AttachNote
 import dev.nyx.android.attach.AttachedRow
@@ -28,6 +29,7 @@ import dev.nyx.android.attach.noteOf
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.Instead
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.ReplyField
@@ -55,6 +57,7 @@ fun ReplyBar(
     onAnswers: (() -> Unit)?,
     attach: AttachField? = null,
     noteActions: NoteActions? = null,
+    offer: CommandOffer? = null,
 ) {
     val pictures = attach?.outgoing?.pictures?.all?.collectAsStateWithLifecycle()?.value.orEmpty()
     val stage = attach?.outgoing?.stage ?: Outgoing.Stage.Writing
@@ -84,19 +87,33 @@ fun ReplyBar(
                     .alpha(if (enabled) 1f else 0.5f),
                 onSpeak,
                 enabled && !handing,
-                canSend = stage == Outgoing.Stage.Writing && (text.isNotBlank() || pictures.isNotEmpty()),
+                canSend = offer?.holdsBack != true && stage == Outgoing.Stage.Writing && (text.isNotBlank() || pictures.isNotEmpty()),
                 typing = typing,
+                // A part of a name is never sent: the agent would run what it takes it for.
+                instead = offer?.next?.let { Instead(stringResource(R.string.agent_command_take_this, it.name)) { offer.take(it) } },
                 floats = enabled,
-                start = if (attach?.takes == true) {
+                start = if (attach?.takes == true || offer?.hasButton == true) {
                     { inside ->
-                        RoundButton(
-                            Glyphs.Plus,
-                            stringResource(R.string.attach_add),
-                            { typing.putAway(); attach.choose() },
-                            inside.alpha(if (canAdd || !enabled) 1f else 0.4f),
-                            color = Nyx.colors.muted,
-                            enabled = canAdd,
-                        )
+                        if (attach?.takes == true) {
+                            RoundButton(
+                                Glyphs.Plus,
+                                stringResource(R.string.attach_add),
+                                { typing.putAway(); attach.choose() },
+                                inside.alpha(if (canAdd || !enabled) 1f else 0.4f),
+                                color = Nyx.colors.muted,
+                                enabled = canAdd,
+                            )
+                        }
+                        if (offer?.hasButton == true) {
+                            RoundButton(
+                                Glyphs.Slash,
+                                stringResource(R.string.agent_commands),
+                                { offer.begin(); typing.begin() },
+                                inside,
+                                color = Nyx.colors.muted,
+                                enabled = enabled && !handing,
+                            )
+                        }
                     }
                 } else {
                     null

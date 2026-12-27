@@ -1,6 +1,7 @@
 package dev.nyx.android.home
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -23,11 +24,18 @@ import kotlinx.coroutines.flow.collectLatest
 
 /** Tells the user what did not work, over whatever is on the screen and clear of the bar at its bottom. */
 @Composable
-fun ProblemBar(problems: Flow<String>) {
+fun ProblemBar(problems: Flow<String>) = SentenceBar(problems, Alignment.BottomCenter, PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp))
+
+/** Tells the user what to do now, below the bar at the top: what it takes, such as keys, may be at the bottom. */
+@Composable
+fun HintBar(hints: Flow<String>) = SentenceBar(hints, Alignment.TopCenter, PaddingValues(start = 16.dp, end = 16.dp, top = 72.dp))
+
+@Composable
+private fun SentenceBar(problems: Flow<String>, where: Alignment, space: PaddingValues) {
     val host = remember { SnackbarHostState() }
     LaunchedEffect(problems) { problems.collectLatest { host.showSnackbar(it) } }
-    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.BottomCenter) {
-        SnackbarHost(host, Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, bottom = 88.dp)) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = where) {
+        SnackbarHost(host, Modifier.widthIn(max = 640.dp).padding(space)) {
             Snackbar(
                 shape = RoundedCornerShape(16.dp),
                 containerColor = Nyx.colors.ink,

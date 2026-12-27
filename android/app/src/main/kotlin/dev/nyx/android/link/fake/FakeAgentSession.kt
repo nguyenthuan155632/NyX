@@ -1,6 +1,7 @@
 package dev.nyx.android.link.fake
 
 import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentCommand
 import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Message
@@ -135,9 +136,12 @@ class FakeAgentSession(
         }
     }
 
-    override fun reply(text: String) {
+    override suspend fun commands(): List<AgentCommand>? = SampleCommands.all
+
+    override fun reply(text: String, done: () -> Unit) {
         if (!online) return
         add(Prompt(id(), text))
+        done()
         goOn(text, "Thinking") { add(Message(id(), "Understood. I’ll do that first and tell you when it is done.")) }
     }
 
