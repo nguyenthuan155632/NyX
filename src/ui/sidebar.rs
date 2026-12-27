@@ -999,14 +999,15 @@ mod tests {
                             }
                             assert!(a.0.x + a.0.w <= st.width + 0.5, "{w} {scale}: {:?} past the right edge", a.1);
                         }
-                        // From the smallest window on every icon shows, and
-                        // in one a little wider ⌘P too.
+                        // In the smallest window every icon shows but that of the
+                        // watermark, which is there in one a little wider, as ⌘P is.
                         if w >= 360 {
-                            for h in [Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton, Hit::MenuButton, Hit::SidebarButton] {
+                            for h in [Hit::SplitButton, Hit::GlassButton, Hit::PhoneButton, Hit::MenuButton, Hit::SidebarButton] {
                                 assert!(bar.iter().any(|b| b.1 == h), "{w} {scale}: {h:?} left out");
                             }
                         }
-                        assert!(w < 400 || bar.iter().any(|b| b.1 == Hit::FinderButton), "{w} {scale}: ⌘P left out");
+                        assert!(w < 400 || bar.iter().any(|b| b.1 == Hit::WatermarkButton), "{w} {scale}: the watermark left out");
+                        assert!(w < 440 || bar.iter().any(|b| b.1 == Hit::FinderButton), "{w} {scale}: ⌘P left out");
                     }
                 }
             }

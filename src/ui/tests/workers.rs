@@ -78,6 +78,7 @@ fn the_chip_of_the_workers_outlasts_the_other_chips() {
     let workers = view(&runs, None, None);
     let order = [
         Hit::MenuButton,
+        Hit::PhoneButton,
         Hit::GlassButton,
         Hit::SplitButton,
         Hit::WatermarkButton,
@@ -87,7 +88,6 @@ fn the_chip_of_the_workers_outlasts_the_other_chips() {
         Hit::GitButton,
         Hit::WebButton,
         Hit::PilotToggle,
-        Hit::PhoneButton,
     ];
     let mut seen = std::collections::BTreeSet::new();
     for w in 200..1600 {

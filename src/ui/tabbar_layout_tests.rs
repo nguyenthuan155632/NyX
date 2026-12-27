@@ -153,7 +153,7 @@ fn strip_hit(h: &Hit) -> bool {
 fn problems(l: &Layout, t: &[TabInfo], scale: f32, width: f32, reveal: bool, m: &mut dyn Measure) -> Vec<String> {
     let mut bad = Vec::new();
     let start = TABS_X * scale;
-    let limit = [Hit::PilotToggle, Hit::WebButton, Hit::GitButton, Hit::HistoryButton, Hit::FinderButton, Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton, Hit::MenuButton]
+    let limit = [Hit::PilotToggle, Hit::WebButton, Hit::GitButton, Hit::HistoryButton, Hit::FinderButton, Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton, Hit::PhoneButton, Hit::MenuButton]
         .into_iter()
         .find_map(|h| l.hits.iter().find(|(_, x)| *x == h).map(|(r, _)| r.x))
         .unwrap_or(width);
@@ -465,7 +465,7 @@ fn the_wheel_scrolls_past_the_active_tab() {
         let mut reveal = true;
         let mut seen = std::collections::BTreeSet::new();
         for _ in 0..2 * group.len() {
-            let mut st = state(1072.0, 2.0, &t, &status);
+            let mut st = state(1144.0, 2.0, &t, &status);
             st.tab_scroll = scroll;
             st.reveal_active = reveal;
             let l = build(&st, &mut Fake6);
@@ -484,7 +484,7 @@ fn the_wheel_scrolls_past_the_active_tab() {
         let missing: Vec<usize> = group.iter().copied().filter(|i| !seen.contains(i)).collect();
         assert!(missing.is_empty(), "{ns}+{nf} active {active}: scrolling never shows tabs {missing:?}");
         // Scrolled away: the active tab is out of view until revealed.
-        let mut st = state(1072.0, 2.0, &t, &status);
+        let mut st = state(1144.0, 2.0, &t, &status);
         st.tab_scroll = if active == group[0] { group.len() - 1 } else { 0 };
         st.reveal_active = false;
         let shown = |l: &Layout| l.hits.iter().any(|(_, h)| *h == Hit::Tab(active));

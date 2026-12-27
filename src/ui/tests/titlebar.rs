@@ -54,7 +54,7 @@ fn history_chip_shows_while_the_tabs_fit() {
                 assert_eq!(rect_of(&l, Hit::Tab(i)).w, r.w, "width {w}");
             }
         } else {
-            assert!(l.hits.iter().any(|(_, h)| *h == Hit::FinderButton) || w < 800, "width {w}");
+            assert!(l.hits.iter().any(|(_, h)| *h == Hit::FinderButton) || w < 880, "width {w}");
         }
     }
 }
@@ -101,13 +101,15 @@ fn git_chip_goes_before_the_history_chip() {
     assert_eq!(fill(&closed), white(0.08));
 }
 
-/// The Web, Pilot and Phone chips look as the Git chip does and sit left of it,
-/// the Phone chip goes first; the menu's button is the last of all to go.
+/// The Web and Pilot chips look as the Git chip does and sit left of it, and the
+/// Pilot chip goes first. The phone is beside the menu, whose button is the last of
+/// all to go: both are there in the smallest window.
 #[test]
-fn phone_chip_goes_first_and_the_menu_last() {
+fn the_pilot_chip_goes_first_and_the_phone_and_the_menu_last() {
     let (t, status) = (tabs(3), StatusInfo::default());
     let order = [
         Hit::MenuButton,
+        Hit::PhoneButton,
         Hit::GlassButton,
         Hit::SplitButton,
         Hit::WatermarkButton,
@@ -116,7 +118,6 @@ fn phone_chip_goes_first_and_the_menu_last() {
         Hit::GitButton,
         Hit::WebButton,
         Hit::PilotToggle,
-        Hit::PhoneButton,
     ];
     let mut seen = std::collections::BTreeSet::new();
     for scale in [1.0, 2.0] {
@@ -127,7 +128,7 @@ fn phone_chip_goes_first_and_the_menu_last() {
             let has = |hit| l.hits.iter().any(|(_, h)| *h == hit);
             let shown = order.iter().take_while(|&&h| has(h)).count();
             assert_eq!(order.iter().filter(|&&h| has(h)).count(), shown, "{w}: one goes before those after it");
-            assert!(shown > 0 || w < 360, "{w}: no menu");
+            assert!(shown > 1 || w < 360, "{w}: no menu, or no phone");
             for pair in order[..shown].windows(2) {
                 let (a, b) = (rect_of(&l, pair[1]), rect_of(&l, pair[0]));
                 assert!(a.x + a.w <= b.x && b.x + b.w <= st.width, "{w}: {pair:?}");
@@ -150,13 +151,12 @@ fn phone_chip_goes_first_and_the_menu_last() {
     let pilot = pilotbar::PilotView::default();
     st.pilot = Some(&pilot);
     assert_eq!(look(&st, Hit::PilotToggle), mint(0.16));
-    assert_eq!(look(&st, Hit::PhoneButton), white(0.08));
     let phone = Default::default();
     st.phone = Some(&phone);
-    assert_eq!(look(&st, Hit::PhoneButton), mint(0.16));
+    assert_eq!(look(&st, Hit::PhoneButton), white(0.08));
     let l = build(&st, &mut Fake);
     let texts: Vec<&str> = labels(&l.under).iter().map(|l| l.text.as_str()).collect();
-    for words in [["Phone", "⇧⌘I"], ["Pilot", "⇧⌘P"], ["Web", "⇧⌘L"], ["Git", "⇧⌘G"], ["History", "⇧⌘H"], ["Files", "⌘P"]] {
+    for words in [["Pilot", "⇧⌘P"], ["Web", "⇧⌘L"], ["Git", "⇧⌘G"], ["History", "⇧⌘H"], ["Files", "⌘P"]] {
         assert!(texts.windows(2).any(|w| w == words), "{words:?}");
     }
 }
@@ -173,9 +173,8 @@ fn the_words_of_the_chips_go_before_the_chips() {
         ("Git", "⇧⌘G", Hit::GitButton),
         ("Web", "⇧⌘L", Hit::WebButton),
         ("Pilot", "⇧⌘P", Hit::PilotToggle),
-        ("Phone", "⇧⌘I", Hit::PhoneButton),
     ];
-    let short = |word: &'static str| if word == "Phone" { "Ph" } else { &word[..1] };
+    let short = |word: &'static str| &word[..1];
     let wide = build(&state(3200.0, 1200.0, &t, &status), &mut Fake);
     let (mut seen, mut alone) = (std::collections::BTreeSet::new(), false);
     for w in (400..3200).step_by(4) {
@@ -186,7 +185,7 @@ fn the_words_of_the_chips_go_before_the_chips() {
         for (_, keys, hit) in chips {
             assert_eq!(texts.contains(&keys), l.hits.iter().any(|(_, h)| *h == hit), "{w}: {keys}");
         }
-        assert!(words == 0 || (words, shown) == (6, 6), "{w}: {words} words on {shown} chips");
+        assert!(words == 0 || (words, shown) == (5, 5), "{w}: {words} words on {shown} chips");
         let letters = chips.iter().filter(|c| texts.windows(2).any(|t| t == [short(c.0), c.1])).count();
         assert!(words > 0 || letters == shown || (letters, shown) == (0, 1), "{w}: {letters} letters on {shown} chips");
         alone |= (words, letters, shown) == (0, 0, 1);
@@ -197,14 +196,14 @@ fn the_words_of_the_chips_go_before_the_chips() {
         }
         seen.insert((words, shown));
     }
-    assert!(seen.contains(&(6, 6)) && seen.contains(&(0, 6)) && alone, "{seen:?}");
+    assert!(seen.contains(&(5, 5)) && seen.contains(&(0, 5)) && alone, "{seen:?}");
     let first: std::collections::BTreeSet<&str> = chips.iter().map(|c| short(c.0)).chain(["R"]).collect();
-    assert_eq!(first.len(), 7, "no two are alike");
+    assert_eq!(first.len(), 6, "no two are alike");
 }
 
 /// The Review chip is there while the repository has reviews, left of the
 /// other chips. It comes without moving a tab or a button: in a narrow
-/// window the last of the others goes for it, which is the phone's first and
+/// window the last of the others goes for it, which is that of Pilot first and
 /// at last that of the files, and never that of the browser workers.
 #[test]
 fn the_review_chip_moves_nothing() {
@@ -217,9 +216,9 @@ fn the_review_chip_moves_nothing() {
 
 fn review_chip_moves_nothing(workers: Option<&WorkersView>) {
     let (t, status) = (tabs(3), StatusInfo::default());
-    let mut kept = vec![Hit::MenuButton, Hit::GlassButton, Hit::SplitButton, Hit::WatermarkButton];
+    let mut kept = vec![Hit::MenuButton, Hit::PhoneButton, Hit::GlassButton, Hit::SplitButton, Hit::WatermarkButton];
     kept.extend(workers.map(|_| Hit::SwarmButton));
-    let others = [Hit::FinderButton, Hit::HistoryButton, Hit::GitButton, Hit::WebButton, Hit::PilotToggle, Hit::PhoneButton];
+    let others = [Hit::FinderButton, Hit::HistoryButton, Hit::GitButton, Hit::WebButton, Hit::PilotToggle];
     let mut seen = std::collections::BTreeSet::new();
     for w in (400..3200).step_by(4) {
         let mut st = state(w as f32, 1200.0, &t, &status);
@@ -250,7 +249,7 @@ fn review_chip_moves_nothing(workers: Option<&WorkersView>) {
             assert!(word || texts.contains(&"R") && !texts.contains(&"Pilot"), "{w}: {texts:?}");
         }
         assert_eq!(chip.is_some(), has(&without) > 0, "{w}: it tells of something, and a shortcut does not");
-        seen.insert((chip.is_some(), gone, at(&with, Hit::PhoneButton).is_some()));
+        seen.insert((chip.is_some(), gone, at(&with, Hit::PilotToggle).is_some()));
         // With nothing open it does not go before the files.
         st.review = Some(0);
         assert_eq!(at(&build(&st, &mut Fake), Hit::FinderButton), at(&without, Hit::FinderButton), "{w}");
@@ -554,13 +553,13 @@ fn the_group_not_in_use_folds() {
     }
     assert!(rect_of(&l, Hit::NewTab).x < rect_of(&l, Hit::Tab(2)).x, "sessions, then files");
     // Narrower, working in a file: the sessions fold, without their "+".
-    let l = build(&state(1572.0, 800.0, &t, &status), &mut Fake);
+    let l = build(&state(1644.0, 800.0, &t, &status), &mut Fake);
     assert_eq!(kinds_shown(&l, &t), [false, true]);
     assert!(l.hits.iter().any(|(_, x)| *x == Hit::Group(Kind::Session)));
     assert!(!l.hits.iter().any(|(_, x)| *x == Hit::NewTab));
     assert!(l.hits.iter().any(|(_, x)| *x == Hit::NewFile));
     // The chip shows the sessions' last tab.
-    let mut st = state(1572.0, 800.0, &t, &status);
+    let mut st = state(1644.0, 800.0, &t, &status);
     st.recent = [Some(0), Some(4), None];
     let l = build(&st, &mut Fake);
     assert!(labels(&l.under).iter().any(|lb| lb.text == t[0].title));
@@ -569,7 +568,7 @@ fn the_group_not_in_use_folds() {
     assert!(labels(&l.under).iter().any(|lb| lb.text == t[1].title));
     // Working in a terminal: the files fold.
     let t = grouped(2, 3, 1, false);
-    let l = build(&state(1572.0, 800.0, &t, &status), &mut Fake);
+    let l = build(&state(1644.0, 800.0, &t, &status), &mut Fake);
     assert_eq!(kinds_shown(&l, &t), [true, false]);
     assert!(l.hits.iter().any(|(_, x)| *x == Hit::NewTab));
     assert!(!l.hits.iter().any(|(_, x)| *x == Hit::NewFile));
