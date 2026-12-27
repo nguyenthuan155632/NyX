@@ -9,6 +9,7 @@ import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeFindingsLink.Scene
 import dev.nyx.android.link.fake.SampleFindings
 import dev.nyx.android.link.real.NotDone
+import dev.nyx.android.link.valueOrNull
 import dev.nyx.android.words.Words
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -118,7 +119,10 @@ class FindingsModelTest {
         val fake = FakeFindingsLink(backgroundScope) { 0 }
         val model = FindingsModel(object : FindingsLink by fake {
             override suspend fun askReview(pane: Long?, note: String?): Result<Unit> = Result.failure(failure)
+            override suspend fun reviewAgain(finding: String): Result<Unit> = Result.failure(failure)
+            override suspend fun continueReview(review: String): Result<Unit> = Result.failure(failure)
         })
+        testScheduler.advanceTimeBy(1_000)
         fun said(): String {
             model.askReview()
             model.send(checkNotNull(model.asking), SampleFindings.agents.first(), "")
@@ -126,6 +130,12 @@ class FindingsModelTest {
             return checkNotNull(model.note).text(numbers)
         }
         assertEquals("Couldn’t ask. ${R.string.agent_may_have_it}", said())
+        for (ask in listOf({ model.reviewAgain(model.listed.first()) }, { model.continueReview(checkNotNull(model.reviews.valueOrNull()).first()) })) {
+            model.note = null
+            ask()
+            testScheduler.advanceTimeBy(2_000)
+            assertEquals("Couldn’t ask. ${R.string.agent_may_have_it}", model.note?.text(numbers))
+        }
         failure = NotDone("Couldn’t ask.")
         assertEquals("Couldn’t ask.", said())
     }

@@ -180,11 +180,11 @@ class FindingsModel(private val link: FindingsLink, private val saved: SavedStat
 
     fun reopen(finding: Finding) = act(finding.id) { link.reopen(finding.id) }
 
-    fun reviewAgain(finding: Finding) = act(finding.id, { it.text(R.string.finding_looks_again, finding.reviewer) }) {
+    fun reviewAgain(finding: Finding) = act(finding.id, { it.text(R.string.finding_looks_again, finding.reviewer) }, ::notSent) {
         link.reviewAgain(finding.id)
     }
 
-    fun continueReview(review: Review) = act(review.id) { link.continueReview(review.id) }
+    fun continueReview(review: Review) = act(review.id, failed = ::notSent) { link.continueReview(review.id) }
 
     fun askRepair(finding: Finding) {
         asking = Asking(finding, link.agents.value, null).withNote()
