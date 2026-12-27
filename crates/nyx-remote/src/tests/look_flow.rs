@@ -105,6 +105,27 @@ fn nobody_is_asked_once_nobody_looks() {
 }
 
 #[test]
+fn the_mac_knows_who_looks_at_what() {
+    let mac = Gallery::new();
+    let (one, two) = (mac.pair("One"), mac.pair("Two"));
+    let (first, second) = (mac.session(&one), mac.session(&two));
+    assert_eq!(mac.server.looks(), []);
+    let screen = LookTarget::screen(1);
+    first.look_watch(PAGE, 800, LONG, LONG).unwrap();
+    first.look_shot(PAGE, 800, LONG).unwrap();
+    next(&first);
+    second.look_shot(screen, 800, LONG).unwrap();
+    let mut both = [(one.device_id, PAGE), (two.device_id, screen)];
+    both.sort();
+    assert_eq!(mac.server.looks(), both, "once each");
+    // Who went looks no more, and one picture counts for a while.
+    drop(second);
+    until("the Mac notices", || mac.server.looks() == [(one.device_id, PAGE)]);
+    first.look_unwatch(PAGE, LONG).unwrap();
+    assert_eq!(mac.server.looks(), [(one.device_id, PAGE)]);
+}
+
+#[test]
 fn only_so_much_is_looked_at_at_once() {
     let mac = Gallery::new();
     let phones = [mac.session(&mac.pair("One")), mac.session(&mac.pair("Two")), mac.session(&mac.pair("Three"))];

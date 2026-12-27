@@ -97,6 +97,11 @@ impl Peers {
         lock(&self.state).live.values().filter_map(|peer| Some(peer.known.as_ref()?.device)).collect()
     }
 
+    /// Whose connection `id` is.
+    pub(crate) fn device(&self, id: PeerId) -> Option<DeviceId> {
+        Some(lock(&self.state).live.get(&id)?.known.as_ref()?.device)
+    }
+
     /// The connection `id` ended. The device it was of, when that was known.
     pub(crate) fn leave(&self, id: PeerId) -> Option<DeviceId> {
         let peer = lock(&self.state).live.remove(&id)?;

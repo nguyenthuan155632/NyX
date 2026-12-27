@@ -38,9 +38,13 @@ impl Errands {
             return Err(format!("NyX is still busy with {MAX_ERRANDS} other things for this phone"));
         }
         let (counted, outbox) = (self.0.clone(), outbox.clone());
+        let glance = if let Request::LookShot { target, .. } = &request { Some((visit.id, *target)) } else { None };
         let work = move |shared: Arc<super::shared::Shared>| {
             // Whatever comes of it, there is one reply.
             let outcome = catch_unwind(AssertUnwindSafe(|| dispatch::host(&shared, request))).unwrap_or_else(|_| Err("something went wrong in NyX".into()));
+            if let (Some((peer, target)), Ok(_)) = (glance, &outcome) {
+                shared.gaze.glanced(peer, target);
+            }
             drop(counted);
             if !outbox.send(reply(id, outcome)) {
                 outbox.abandon();

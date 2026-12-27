@@ -80,6 +80,11 @@ impl<V: Clone> Plan<V> {
         self.watches.clear();
     }
 
+    /// Who looks at what now.
+    pub(crate) fn watched(&self) -> impl Iterator<Item = (PeerId, LookTarget)> + '_ {
+        self.watches.iter().filter(|watch| watch.next.is_some()).map(|watch| (watch.peer, watch.target))
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.watches.len()
     }

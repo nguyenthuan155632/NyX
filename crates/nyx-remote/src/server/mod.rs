@@ -30,6 +30,7 @@ mod terms;
 mod threads;
 mod watches;
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -216,6 +217,15 @@ impl Server {
     /// most twice a second for each phone, and not at all when none looks.
     pub fn look_changed(&self, target: LookTarget) {
         self.shared.gaze.changed(&target, self.shared.timing.look);
+    }
+
+    /// Which device looks at what, once for each: what it has pictures sent of as
+    /// they change, and what it got one of in the last ten seconds. For the
+    /// person at the Mac to see.
+    pub fn looks(&self) -> Vec<(DeviceId, LookTarget)> {
+        let seen = self.shared.gaze.seen();
+        let known: BTreeSet<_> = seen.into_iter().filter_map(|(peer, target)| Some((self.shared.peers.device(peer)?, target))).collect();
+        known.into_iter().collect()
     }
 
     /// Send `note` to every phone that watches the notes, and keep it for those

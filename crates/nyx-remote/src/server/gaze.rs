@@ -18,6 +18,9 @@ use crate::sync::{lock, wait};
 use crate::topic::{Shot, Topic};
 use crate::wire::FromMac;
 
+/// So long somebody counts as looking at what one picture was sent of.
+const GLANCE: Duration = Duration::from_secs(10);
+
 #[derive(Default)]
 pub(crate) struct Gaze {
     state: Mutex<State>,
@@ -30,6 +33,8 @@ pub(crate) struct Gaze {
 #[derive(Default)]
 struct State {
     plan: Plan<Arc<Outbox>>,
+    /// The pictures that were asked for once, and when.
+    glances: Vec<(PeerId, LookTarget, Instant)>,
     stopped: bool,
 }
 
@@ -70,6 +75,20 @@ impl Gaze {
     /// The connection `peer` ended.
     pub(crate) fn leave(&self, peer: PeerId) {
         self.change(|plan| plan.leave(peer));
+    }
+
+    /// `peer` got one picture of `target`.
+    pub(crate) fn glanced(&self, peer: PeerId, target: LookTarget) {
+        let (mut state, now) = (lock(&self.state), Instant::now());
+        state.glances.retain(|(who, what, at)| (*who, *what) != (peer, target) && now.duration_since(*at) < GLANCE);
+        state.glances.push((peer, target, now));
+    }
+
+    /// Who looks at what, or did so a moment ago.
+    pub(crate) fn seen(&self) -> Vec<(PeerId, LookTarget)> {
+        let state = lock(&self.state);
+        let glances = state.glances.iter().filter(|(.., at)| at.elapsed() < GLANCE).map(|(peer, target, _)| (*peer, *target));
+        state.plan.watched().chain(glances).collect()
     }
 
     pub(crate) fn changed(&self, target: &LookTarget, least: Duration) {
