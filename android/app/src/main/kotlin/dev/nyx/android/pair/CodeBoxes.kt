@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -16,9 +17,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,9 +31,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.res.stringResource
@@ -40,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.design.Nyx
@@ -71,66 +77,84 @@ fun CodeBoxes(
         onChange(next)
     }
 
-    BasicTextField(
-        value = entry.toFieldValue(),
-        onValueChange = { field ->
-            if (field.text != entry.text) change(entry.edit(field.text, field.selection.end))
-        },
-        modifier = modifier
-            .fillMaxWidth()
-            .focusRequester(focus)
-            .onFocusChanged {
-                focused = it.isFocused
-                if (!it.isFocused) toolbar.hide()
-            }
-            .onGloballyPositioned { bounds = it.boundsInRoot() }
-            .semantics { contentDescription = label },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.Characters,
-            autoCorrectEnabled = false,
-            keyboardType = KeyboardType.Ascii,
-            imeAction = ImeAction.Done,
-        ),
-        keyboardActions = KeyboardActions(onDone = { if (entry.isComplete) onDone() else keyboard?.hide() }),
-        decorationBox = { field ->
-            Box {
-                // The field itself stays out of sight: the boxes show its text.
-                Box(Modifier.matchParentSize().alpha(0f)) { field() }
-                Row(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    repeat(CodeEntry.LENGTH) { box ->
-                        CodeBox(
-                            character = entry.text.getOrNull(box),
-                            active = entry.activeBox == box && (focused || alone),
-                            onClick = {
-                                focus.requestFocus()
-                                keyboard?.show()
-                                change(entry.choose(box))
-                            },
-                            onLongClick = {
-                                focus.requestFocus()
-                                toolbar.showMenu(
-                                    rect = bounds,
-                                    onPasteRequested = {
-                                        clipboard.getText()?.let { change(entry.paste(it.text)) }
-                                        toolbar.hide()
-                                    },
-                                )
-                            },
-                        )
+    FromTheLeft {
+        BasicTextField(
+            value = entry.toFieldValue(),
+            onValueChange = { field ->
+                if (field.text != entry.text) change(entry.edit(field.text, field.selection.end))
+            },
+            modifier = modifier
+                .fillMaxWidth()
+                .focusRequester(focus)
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (!it.isFocused) toolbar.hide()
+                }
+                .onGloballyPositioned { bounds = it.boundsInRoot() }
+                .semantics { contentDescription = label },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Characters,
+                autoCorrectEnabled = false,
+                keyboardType = KeyboardType.Ascii,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(onDone = { if (entry.isComplete) onDone() else keyboard?.hide() }),
+            decorationBox = { field ->
+                Box {
+                    // The field itself stays out of sight: the boxes show its text.
+                    Box(Modifier.matchParentSize().alpha(0f)) { field() }
+                    val choose by rememberUpdatedState { box: Int ->
+                        focus.requestFocus()
+                        keyboard?.show()
+                        change(entry.choose(box))
+                    }
+                    Row(
+                        // Between two boxes the nearest one is meant.
+                        Modifier.clearAndSetSemantics {}.pointerInput(Unit) {
+                            detectTapGestures { choose(boxAt(it.x, size.width)) }
+                        },
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        repeat(CodeEntry.LENGTH) { box ->
+                            CodeBox(
+                                character = entry.text.getOrNull(box),
+                                active = entry.activeBox == box && (focused || alone),
+                                onClick = { choose(box) },
+                                onLongClick = {
+                                    focus.requestFocus()
+                                    toolbar.showMenu(
+                                        rect = bounds,
+                                        onPasteRequested = {
+                                            clipboard.getText()?.let { change(entry.paste(it.text)) }
+                                            toolbar.hide()
+                                        },
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
-            }
-        },
-    )
+            },
+        )
+    }
 }
+
+/** The box at [x] of a row that is [width] wide, or the nearest one. */
+internal fun boxAt(x: Float, width: Int): Int = (x / width * CodeEntry.LENGTH).toInt().coerceIn(0, CodeEntry.LENGTH - 1)
+
+/** A code is read from the left, whatever the language of the phone. */
+@Composable
+private fun FromTheLeft(content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, content = content)
 
 /** The code as it was sent, in boxes that take nothing any more. The headline says what happens with it. */
 @Composable
-fun SentCode(code: String, modifier: Modifier = Modifier) =
+fun SentCode(code: String, modifier: Modifier = Modifier) = FromTheLeft {
     Row(modifier.alpha(0.6f).clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         repeat(CodeEntry.LENGTH) { CodeBox(code.getOrNull(it), active = false) }
     }
+}
 
 /** The pages draw the boxes of the code with corners of 14 dp, between those of a key and of a field. */
 private val BoxShape = RoundedCornerShape(14.dp)

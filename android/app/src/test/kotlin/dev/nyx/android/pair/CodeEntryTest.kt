@@ -21,6 +21,13 @@ class CodeEntryTest {
     }
 
     @Test
+    fun `a tap between two boxes means the nearest`() {
+        // Boxes of 100 with 20 between them.
+        val width = 6 * 100 + 5 * 20
+        assertEquals(listOf(0, 0, 1, 1, 5), listOf(-3f, 108f, 118f, 130f, 720f).map { boxAt(it, width) })
+    }
+
+    @Test
     fun `typing moves on to the next box`() {
         var entry = CodeEntry()
         assertEquals(0, entry.activeBox)
