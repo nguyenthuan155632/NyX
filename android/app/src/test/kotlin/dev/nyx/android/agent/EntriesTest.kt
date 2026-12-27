@@ -26,6 +26,15 @@ class EntriesTest {
         keys(listOf(Prompt("p", "Go"), step("1"), step("2"), Message("m", "Hm"), step("3"))),
     )
 
+    /** The Mac names it after the tool that was refused, whose step stands before it. */
+    @Test
+    fun `what was said instead of a yes is a bubble of its own`() {
+        val refused = step("t1", title = "Denied npm i").copy(failed = true)
+        val entries = entriesOf(listOf(refused, Prompt("t1:said", "use pnpm"), step("t2")), StepKeys())
+        assertEquals(listOf("steps t1", "t1:said", "steps t2"), entries.map { it.key })
+        assertEquals("use pnpm", (entries[1] as Entry.Said).prompt.said)
+    }
+
     @Test
     fun `a group keeps its key when earlier steps are read and when the first ones go`() {
         val known = StepKeys()
