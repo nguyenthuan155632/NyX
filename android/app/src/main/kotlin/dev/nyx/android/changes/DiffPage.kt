@@ -56,13 +56,22 @@ fun DiffPage(
     bottom: Dp,
     marks: List<Mark> = emptyList(),
     offline: @Composable () -> Unit = {},
+    /** Asks whether to discard it. Null when the Mac does not do that. */
+    onDiscard: ((ChangedFile) -> Unit)? = null,
     inset: @Composable (id: String) -> Unit = {},
 ) {
     val all = model.groups.all
     val index = all.indexOfFirst { it.key == file.key }
     val alone = layout == PageLayout.One
     Column(Modifier.fillMaxSize()) {
-        FileBar(file.name, stringResource(R.string.position_of, index + 1, all.size), if (alone) model::close else null) {
+        FileBar(
+            file.name,
+            stringResource(R.string.position_of, index + 1, all.size),
+            if (alone) model::close else null,
+            onDiscard?.takeIf { file.discard != null }?.let { ask ->
+                { RoundButton(Glyphs.Undo, stringResource(R.string.discard_file, file.name), { ask(file) }, color = Nyx.colors.bad, enabled = online) }
+            },
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (file.folder.isNotEmpty()) {
                     Text(

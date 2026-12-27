@@ -1,6 +1,7 @@
 package dev.nyx.android.changes
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +31,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.R
+import dev.nyx.android.changes.discard.DiscardSheets
+import dev.nyx.android.changes.discard.DiscardedNote
 import dev.nyx.android.design.Banner
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
@@ -63,11 +67,20 @@ fun ChangesScreen(
     online: Boolean,
     bottom: Dp,
     actions: PageActions,
+    /** The Mac discards changes for a phone. */
+    discards: Boolean = true,
 ) {
     val words = rememberWords()
     val wrap by wraps.wrap.collectAsStateWithLifecycle()
     // What is written for one repository is not committed in another.
     var committing by rememberSaveable(model.repo?.id) { mutableStateOf(false) }
+    val discarding = model.discarding
+    val askDiscard = if (discards) discarding::ask else null
+    val activity = LocalActivity.current
+    // Who comes back later does not find a button for what they no longer have in mind.
+    DisposableEffect(discarding) {
+        onDispose { if (activity?.isChangingConfigurations != true) discarding.forget() }
+    }
     WhileShown(model.shown)
     WhileShown(findings.shown)
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -90,7 +103,7 @@ fun ChangesScreen(
         val listPage: @Composable (Modifier) -> Unit = { modifier ->
             val narrow = layout.listWidth(width) < 300.dp
             val commit = { committing = true }
-            ListPage(model, layout, connected, list, bottom, actions.leave, commit, offline, modifier, narrow)
+            ListPage(model, layout, connected, list, bottom, actions.leave, commit, offline, modifier, narrow, askDiscard)
         }
         val diffPage: @Composable (FileKey) -> Unit = { key ->
             groups.all.find { it.key == key }?.let { file ->
@@ -105,6 +118,7 @@ fun ChangesScreen(
                     bottom,
                     remember(inside) { inside.map { it.mark() } },
                     if (layout == PageLayout.One) offline else ({}),
+                    askDiscard,
                 ) { id ->
                     inside.find { it.id == id }?.let { finding ->
                         FindingCard(finding, now, Modifier.padding(12.dp)) {
@@ -134,8 +148,19 @@ fun ChangesScreen(
             }
         }
         val note = (model.note ?: findings.note)?.text(words)
+        val discarded = discarding.last?.takeIf { !discarding.told && it.repo == model.repo?.id && !committing }
+        if (discarded != null) {
+            DiscardedNote(
+                discarded,
+                connected && !discarding.busy,
+                model::undoDiscard,
+                discarding::wasTold,
+                // Over the buttons at the bottom: it stays for a while, and Undo must not lie where Commit is.
+                Modifier.align(Alignment.BottomCenter).padding(bottom = bottom + if (layout == PageLayout.Low) 0.dp else 76.dp),
+            )
+        }
         PassingNote(
-            note.takeIf { !committing },
+            note.takeIf { !committing && discarded == null },
             {
                 model.note = null
                 findings.note = null
@@ -147,4 +172,5 @@ fun ChangesScreen(
     val repo = model.repo
     if (committing && repo != null) CommitSheet(model, repo, online) { committing = false }
     AskIfAsked(findings, online)
+    DiscardSheets(discarding, online)
 }

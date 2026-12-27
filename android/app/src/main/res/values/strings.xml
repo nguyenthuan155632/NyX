@@ -625,6 +625,54 @@
     <string name="changes_next">Next file</string>
     <string name="changes_stage">Stage</string>
     <string name="changes_unstage">Unstage</string>
+    <!-- Discarding changes that are not staged -->
+    <string name="discard_ask">Discard…</string>
+    <string name="discard_all">Discard all…</string>
+    <string name="discard_file">Discard the changes to %1$s</string>
+    <string name="discard_menu">More</string>
+    <string name="discard_do">Discard</string>
+    <string name="discard_title_one">Discard the changes to %1$s?</string>
+    <plurals name="discard_title">
+        <item quantity="one">Discard the changes to %1$d file?</item>
+        <item quantity="other">Discard the changes to %1$d files?</item>
+    </plurals>
+    <string name="discard_more">and %1$d more</string>
+    <string name="discard_to_commit">It goes back to the last commit.</string>
+    <string name="discard_to_staged">It goes back to what is staged of it.</string>
+    <string name="discard_removes">This new file is removed from the Mac.</string>
+    <plurals name="discard_to_commit_many">
+        <item quantity="one">%1$d file goes back to the last commit.</item>
+        <item quantity="other">%1$d files go back to the last commit.</item>
+    </plurals>
+    <plurals name="discard_to_staged_many">
+        <item quantity="one">%1$d file goes back to what is staged of it.</item>
+        <item quantity="other">%1$d files go back to what is staged of them.</item>
+    </plurals>
+    <plurals name="discard_removes_many">
+        <item quantity="one">%1$d new file is removed from the Mac.</item>
+        <item quantity="other">%1$d new files are removed from the Mac.</item>
+    </plurals>
+    <plurals name="discard_left">
+        <item quantity="one">%1$d other file stays as it is: NyX does not discard that one.</item>
+        <item quantity="other">%1$d other files stay as they are: NyX does not discard those.</item>
+    </plurals>
+    <string name="discard_kept">Kept on the Mac for 14 days.</string>
+    <string name="discard_offline">The Mac is not connected, and nothing is kept to be discarded later.</string>
+    <plurals name="discard_done">
+        <item quantity="one">Discarded the changes to %1$d file</item>
+        <item quantity="other">Discarded the changes to %1$d files</item>
+    </plurals>
+    <string name="discard_undo">Undo</string>
+    <string name="discard_undo_last">Undo last discard</string>
+    <plurals name="discard_back">
+        <item quantity="one">%1$d file is back as it was</item>
+        <item quantity="other">%1$d files are back as they were</item>
+    </plurals>
+    <string name="discard_not_done">Nothing was discarded</string>
+    <string name="discard_not_back">Nothing was put back</string>
+    <string name="discard_unheard">The Mac did not answer</string>
+    <string name="discard_unheard_text">It may have done it all the same. Look at the list before you try again.</string>
+    <string name="discard_copy">Copy the message</string>
     <string name="changes_stage_all">Stage all</string>
     <string name="changes_unstage_all">Unstage all</string>
     <string name="changes_stage_file">Stage %1$s</string>

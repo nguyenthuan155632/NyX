@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
+import dev.nyx.android.changes.discard.UndoRow
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.EmptyState
@@ -35,6 +36,7 @@ import dev.nyx.android.design.dragEnds
 import dev.nyx.android.design.rememberTyping
 import dev.nyx.android.design.typedInto
 import dev.nyx.android.diff.PageLayout
+import dev.nyx.android.link.ChangedFile
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.words.rememberWords
 
@@ -52,6 +54,8 @@ internal fun ListPage(
     offline: @Composable () -> Unit,
     modifier: Modifier,
     narrow: Boolean = false,
+    /** Null when the Mac discards nothing for a phone. */
+    onDiscard: ((ChangedFile) -> Unit)? = null,
 ) {
     val typing = rememberTyping()
     val low = layout == PageLayout.Low
@@ -59,6 +63,10 @@ internal fun ListPage(
     val hasFiles = groups.all.isNotEmpty()
     val chooser: @Composable (Modifier) -> Unit = { place ->
         model.repo?.let { RepoChooser(it, model.repos, place, model::choose) }
+    }
+    val discarding = model.discarding
+    val undo: (@Composable (Modifier) -> Unit)? = discarding.last?.takeIf { it.repo == model.repo?.id }?.let { last ->
+        { place -> UndoRow(last, online && !discarding.busy, model::undoDiscard, place) }
     }
     Column(modifier) {
         if (low) {
@@ -90,10 +98,13 @@ internal fun ListPage(
                     model::open,
                     model::move,
                     narrow = narrow,
+                    onDiscard = onDiscard,
+                    onDiscardAll = discarding::askAll,
                     // Where height is short the files come first.
                     below = { if (low) item(key = "repository") { chooser(Modifier.padding(top = 16.dp)) } },
                 ) {
                     if (!low) item(key = "repository") { chooser(Modifier.padding(top = 4.dp)) }
+                    if (undo != null) item(key = "undo") { undo(Modifier.padding(top = 8.dp)) }
                     model.refusal?.let { refusal ->
                         item(key = "refusal") {
                             RefusedCard(
@@ -110,6 +121,7 @@ internal fun ListPage(
             } else {
                 Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                     chooser(Modifier.padding(top = 4.dp).alpha(if (online) 1f else 0.6f))
+                    undo?.invoke(Modifier.padding(top = 8.dp))
                     WithoutFiles(model, online)
                 }
             }

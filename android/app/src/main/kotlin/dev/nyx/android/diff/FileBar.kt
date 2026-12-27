@@ -24,9 +24,9 @@ import dev.nyx.android.design.NyxType
 
 /** The top of a page about one file. [onBack] is null where the page stands beside its list. */
 @Composable
-fun FileBar(title: String, position: String?, onBack: (() -> Unit)?, below: @Composable () -> Unit) {
+fun FileBar(title: String, position: String?, onBack: (() -> Unit)?, action: (@Composable () -> Unit)? = null, below: @Composable () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 22.dp),
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = if (action == null) 22.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) GlyphButton(Glyphs.Back, stringResource(R.string.back), onBack) else Spacer(Modifier.width(12.dp))
@@ -41,5 +41,6 @@ fun FileBar(title: String, position: String?, onBack: (() -> Unit)?, below: @Com
             below()
         }
         if (position != null) Text(position, style = NyxType.smallMedium, color = Nyx.colors.muted)
+        action?.invoke()
     }
 }

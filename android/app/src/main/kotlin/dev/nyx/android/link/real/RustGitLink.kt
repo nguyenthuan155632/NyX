@@ -3,11 +3,13 @@ package dev.nyx.android.link.real
 import dev.nyx.android.link.CommitDone
 import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.GitLink
+import dev.nyx.android.link.GitDiscarded
 import dev.nyx.android.link.GitRefusal
 import dev.nyx.android.link.GitRefused
 import dev.nyx.android.link.GitStatus
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.Repo
+import dev.nyx.android.link.Unheard
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,6 +81,22 @@ internal class RustGitLink(private val wire: Wire) : GitLink {
 
     override suspend fun unstage(repo: String, paths: List<String>) =
         wire.act("unstage", Request.GitUnstage(repo, paths))
+
+    override suspend fun discard(repo: String, paths: List<String>): Result<GitDiscarded> =
+        plainly(Request.GitDiscard(repo, paths)) { CoreJson.read<GitDiscarded>(it) }
+
+    override suspend fun undoDiscard(repo: String, undo: String): Result<Unit> = plainly(Request.GitUndoDiscard(repo, undo)) { }
+
+    /** The Mac says why not in sentences of its own, which are shown as they are. */
+    private suspend fun <T> plainly(request: Request, read: (JsonElement) -> T): Result<T> {
+        val on = wire.session.value ?: return Result.failure(NotDone("The Mac is not connected."))
+        return when (val answer = wire.ask(request, SLOWEST_MS, on)) {
+            is Answer.Ok -> runCatching { read(answer.value) }.recoverCatching { throw Unheard("This app does not understand the answer of the Mac.") }
+            is Answer.Failed ->
+                if (answer.error.leavesOpen) Result.failure(Unheard(words(answer.error).sentence()))
+                else Result.failure(NotDone(answer.error.text?.trim()?.ifEmpty { null } ?: words(answer.error).sentence()))
+        }
+    }
 
     override suspend fun commit(repo: String, message: String): Result<CommitDone> =
         wire.read<CommitAnswer>("commit", Request.GitCommit(repo, message), SLOWEST_MS).mapCatching {

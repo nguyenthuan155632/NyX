@@ -149,8 +149,11 @@ private fun BoxScope.Beneath(action: SwipeAction, fromStart: Boolean, counts: Bo
         contentAlignment = if (fromStart) Alignment.CenterStart else Alignment.CenterEnd,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            GlyphIcon(action.glyph, 20.dp, color, Modifier.graphicsLayer { scaleX = size; scaleY = size })
+            // The sign is at the edge, where the row gives way first.
+            val sign = @Composable { GlyphIcon(action.glyph, 20.dp, color, Modifier.graphicsLayer { scaleX = size; scaleY = size }) }
+            if (fromStart) sign()
             Text(action.label, style = NyxType.label, color = color, maxLines = 1, softWrap = false)
+            if (!fromStart) sign()
         }
     }
 }

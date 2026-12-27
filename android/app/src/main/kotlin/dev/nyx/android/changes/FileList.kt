@@ -1,7 +1,7 @@
 package dev.nyx.android.changes
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +22,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -35,10 +39,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
+import dev.nyx.android.changes.discard.discardable
 import dev.nyx.android.design.CappedFontScale
 import dev.nyx.android.design.ChangeCount
 import dev.nyx.android.design.Divider
+import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.Menu
+import dev.nyx.android.design.MenuItem
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxCard
 import dev.nyx.android.design.NyxType
@@ -67,6 +75,9 @@ fun FileList(
     modifier: Modifier = Modifier,
     /** Whether the counts have to share a line with the folder. */
     narrow: Boolean = false,
+    /** Asks whether to discard a file. Null when the Mac does not do that. */
+    onDiscard: ((ChangedFile) -> Unit)? = null,
+    onDiscardAll: () -> Unit = {},
     below: LazyListScope.() -> Unit = {},
     above: LazyListScope.() -> Unit = {},
 ) {
@@ -77,8 +88,8 @@ fun FileList(
         contentPadding = padding,
     ) {
         above()
-        group(words.text(R.string.changes_staged), words.text(R.string.changes_unstage), words.text(R.string.changes_unstage_all), groups.staged, groups.staged, online, narrow, selected, onOpen, onMove)
-        group(words.text(R.string.changes_not_staged), words.text(R.string.changes_stage), words.text(R.string.changes_stage_all), groups.unstaged, groups.stageable, online, narrow, selected, onOpen, onMove)
+        group(words.text(R.string.changes_staged), words.text(R.string.changes_unstage), words.text(R.string.changes_unstage_all), groups.staged, groups.staged, online, narrow, selected, onOpen, onMove, null, null)
+        group(words.text(R.string.changes_not_staged), words.text(R.string.changes_stage), words.text(R.string.changes_stage_all), groups.unstaged, groups.stageable, online, narrow, selected, onOpen, onMove, onDiscard, onDiscardAll.takeIf { onDiscard != null && groups.discardable.isNotEmpty() })
         below()
         item { Spacer(Modifier.height(16.dp)) }
     }
@@ -96,6 +107,8 @@ private fun LazyListScope.group(
     selected: FileKey?,
     onOpen: (FileKey) -> Unit,
     onMove: (List<ChangedFile>) -> Unit,
+    onDiscard: ((ChangedFile) -> Unit)?,
+    onDiscardAll: (() -> Unit)?,
 ) {
     if (files.isEmpty()) return
     item(key = title, contentType = "group") {
@@ -107,6 +120,14 @@ private fun LazyListScope.group(
             Text(title, Modifier.semantics { heading() }, style = NyxType.rowTitle)
             Text("${files.size}", Modifier.weight(1f), style = DiffType.count, color = Nyx.colors.muted)
             if (together.isNotEmpty()) QuietButton(all, { onMove(together) }, enabled = online)
+            // In a menu, as a thumb that is after the other button must not find it.
+            if (onDiscardAll != null) {
+                Box {
+                    var open by remember { mutableStateOf(false) }
+                    GlyphButton(Glyphs.More, stringResource(R.string.discard_menu), { open = true })
+                    Menu(open, { open = false }, listOf(MenuItem(stringResource(R.string.discard_all), Glyphs.Undo, grave = true, enabled = online, onDiscardAll)))
+                }
+            }
         }
     }
     itemsIndexed(files, key = { _, it -> "$title ${it.path}" }, contentType = { _, _ -> "file" }) { index, file ->
@@ -114,10 +135,11 @@ private fun LazyListScope.group(
         val last = index == files.lastIndex
         val move = { onMove(listOf(file)) }
         val stage = SwipeAction(action, if (file.staged) Glyphs.Minus else Glyphs.Plus, onAction = move)
-        SwipeRow(stage, null, online, Modifier.animateItem().cardRow(first, last).insideCard(first, last)) {
+        val discard = onDiscard?.takeIf { file.discard != null }?.let { SwipeAction(stringResource(R.string.discard_ask), Glyphs.Undo, grave = true) { it(file) } }
+        SwipeRow(stage, discard, online, Modifier.animateItem().cardRow(first, last).insideCard(first, last)) {
             // The room of the card and the line below belong to the row and go with it.
             Column(Modifier.padding(top = if (first) 4.dp else 0.dp, bottom = if (last) 4.dp else 0.dp)) {
-                FileRow(file, listOf(stage), online, narrow, file.key == selected, { onOpen(file.key) }, move)
+                FileRow(file, listOfNotNull(stage, discard), online, narrow, file.key == selected, { onOpen(file.key) }, move)
                 if (!last) Divider(Modifier.padding(start = 52.dp, end = 4.dp))
             }
         }
@@ -136,6 +158,7 @@ private fun FileRow(
     onMove: () -> Unit,
 ) {
     val colors = Nyx.colors
+    var menu by remember { mutableStateOf(false) }
     Row(
         Modifier
             .padding(horizontal = 4.dp)
@@ -148,7 +171,7 @@ private fun FileRow(
                 .weight(1f)
                 .heightIn(min = 60.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .clickable(onClick = onOpen)
+                .combinedClickable(onLongClickLabel = stringResource(R.string.discard_menu), onLongClick = { menu = true }, onClick = onOpen)
                 .semantics {
                     this.selected = selected
                     if (online) customActions = actions.map { CustomAccessibilityAction(it.label) { it.onAction(); true } }
@@ -158,6 +181,7 @@ private fun FileRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             KindLetter(file.kind)
+            Menu(menu, { menu = false }, actions.map { MenuItem(it.label, it.glyph, it.grave, online, it.onAction) })
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(file.name, style = DiffType.fileName, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -131,6 +131,7 @@ object Glyphs {
     /** As bare as [Plus], which it stands beside. */
     val Slash = Glyph(24f, 1.7f) { line("M14.8 5 l-5.6 14") }
     val Stop = Glyph(24f, 1.7f) { box(7f, 7f, 10f, 10f, 2f) }
+    val Undo = Glyph(24f, 1.7f) { line("M8.5 5 L4.5 9 l4 4 M5 9 h9.5 a5 5 0 0 1 0 10 H9") }
     val Minus = Glyph(24f, 1.7f) { line("M5 12 h14") }
     val Repair = Glyph(24f, 1.7f) {
         line(

@@ -9,6 +9,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.nyx.android.R
+import dev.nyx.android.changes.discard.Discarding
 import dev.nyx.android.link.ChangedFile
 import dev.nyx.android.link.CommitDone
 import dev.nyx.android.link.FileDiff
@@ -54,6 +55,8 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
         private set
     var diff by mutableStateOf<Loaded<FileDiff>>(Loaded.Loading)
         private set
+
+    val discarding = Discarding(link, viewModelScope, { repo?.id }, { groups })
 
     /** Why the last commit was refused, until it is tried again. */
     var refusal by mutableStateOf<GitRefusal?>(null)
@@ -108,6 +111,7 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
         following = id
         watch?.cancel()
         close()
+        discarding.forget()
         refusal = null
         status = Loaded.Loading
         if (id == null) return
@@ -168,10 +172,16 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
     fun move(files: List<ChangedFile>) {
         val id = repo?.id ?: return
         val (staged, unstaged) = files.partition { it.staged }
+        discarding.forget()
         viewModelScope.launch {
             if (unstaged.isNotEmpty()) link.stage(id, unstaged.map { it.path }).onFailure { note = notDone(it) }
             if (staged.isNotEmpty()) link.unstage(id, staged.map { it.path }).onFailure { note = notDone(it) }
         }
+    }
+
+    fun undoDiscard() {
+        val count = discarding.last?.done?.discarded ?: return
+        discarding.undo { note = Phrase { it.plural(R.plurals.discard_back, count, count) } }
     }
 
     fun commit() {
@@ -179,6 +189,7 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
         val message = commitMessage(message) ?: return
         if (committing) return
         committing = true
+        discarding.forget()
         viewModelScope.launch {
             link.commit(id, message.text)
                 .onSuccess {

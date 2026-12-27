@@ -157,6 +157,14 @@ internal sealed interface Request {
     data class GitUnstage(val repo: String, val paths: List<String>) : Request
 
     @Serializable
+    @SerialName("git_discard")
+    data class GitDiscard(val repo: String, val paths: List<String>) : Request
+
+    @Serializable
+    @SerialName("git_undo_discard")
+    data class GitUndoDiscard(val repo: String, val undo: String) : Request
+
+    @Serializable
     @SerialName("git_commit")
     data class GitCommit(val repo: String, val message: String) : Request
 

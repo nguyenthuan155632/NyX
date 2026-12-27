@@ -26,7 +26,7 @@ internal class ScriptedMac : Core {
     var requestMs = 0L
     /** What it calls its run. */
     var run: String? = null
-    var features = listOf("term", "agent", "git", "findings", "look", "upload", "upload_files")
+    var features = listOf("term", "agent", "git", "findings", "look", "upload", "upload_files", "git_discard")
 
     /** What it says to a request. */
     var replies: (Request) -> Answer<JsonElement> = { Answer.Ok(JsonNull) }

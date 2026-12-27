@@ -202,7 +202,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                 val changes = viewModel(key = "changes $sampling") { ChangesModel(container.git, createSavedStateHandle()) }
                 val found = viewModel(key = "findings $sampling") { FindingsModel(container.findings) }
                 val now = currentTime(reviews)
-                ChangesScreen(changes, found, container.wraps, now, online, bottom, actions(Destination.Changes))
+                ChangesScreen(changes, found, container.wraps, now, online, bottom, actions(Destination.Changes), has(Feature.Discard))
             }
             composable<FindingsRoute> {
                 if (!has(Feature.Findings)) return@composable NotYet(Glyphs.Findings, R.string.main_findings_not_yet, bottom)

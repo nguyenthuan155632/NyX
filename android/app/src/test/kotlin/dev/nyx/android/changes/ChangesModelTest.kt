@@ -1,6 +1,7 @@
 package dev.nyx.android.changes
 
 import androidx.lifecycle.SavedStateHandle
+import dev.nyx.android.changes.discard.Trouble
 import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.GitRefusal
@@ -74,6 +75,65 @@ class ChangesModelTest {
         model.move(model.groups.staged)
         settle()
         assertEquals(emptyList<String>(), model.staged())
+    }
+
+    private fun ChangesModel.unstaged() = groups.unstaged.map { it.name }
+
+    @Test
+    fun `nothing is discarded before the person says yes, and it can be taken back once`() = test { model ->
+        val before = model.unstaged()
+        val file = model.groups.unstaged.first()
+        model.discarding.ask(file)
+        settle()
+        assertEquals(before, model.unstaged())
+        val question = model.discarding.question!!
+        assertEquals(listOf(file), question.files)
+        model.discarding.discard(question)
+        model.discarding.discard(question)
+        assertNull(model.discarding.question)
+        settle()
+        assertEquals(before - file.name, model.unstaged())
+        assertNull("the second yes is not sent", model.discarding.trouble)
+        assertEquals(1, model.discarding.last?.done?.discarded)
+
+        model.undoDiscard()
+        settle()
+        assertEquals(before.toSet(), model.unstaged().toSet())
+        assertEquals("1 file is back as it was", model.note?.text(words))
+        assertNull(model.discarding.last)
+    }
+
+    @Test
+    fun `the question follows the files, and what is refused is said as the Mac says it`() = test { model ->
+        model.discarding.askAll()
+        val question = model.discarding.question!!
+        assertEquals(3, question.files.size)
+        model.move(listOf(question.files.first()))
+        settle()
+        assertNull("something else was done", model.discarding.question)
+
+        model.discarding.discard(question)
+        settle()
+        assertEquals(Trouble("test/timeout.test.ts has no changes to discard", undo = false, unheard = false), model.discarding.trouble)
+        assertNull(model.discarding.last)
+    }
+
+    @Test
+    fun `the way back goes with the next change and with another repository`() = test { model ->
+        fun discardOne() {
+            model.discarding.ask(model.groups.unstaged.first())
+            model.discarding.discard(model.discarding.question!!)
+            settle()
+            assertNotNull(model.discarding.last)
+        }
+        discardOne()
+        model.move(listOf(model.groups.unstaged.first()))
+        assertNull(model.discarding.last)
+        settle()
+        discardOne()
+        model.choose(SampleChanges.WEB)
+        settle()
+        assertNull(model.discarding.last)
     }
 
     @Test

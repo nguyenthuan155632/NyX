@@ -2,6 +2,7 @@ package dev.nyx.android.screens
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -11,6 +12,8 @@ import dev.nyx.android.changes.ChangesModel
 import dev.nyx.android.changes.ChangesScreen
 import dev.nyx.android.changes.FileKey
 import dev.nyx.android.changes.WrapStore
+import dev.nyx.android.changes.discard.NOTE_MS
+import dev.nyx.android.changes.key
 import dev.nyx.android.findings.FindingsModel
 import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.Repo
@@ -20,6 +23,7 @@ import dev.nyx.android.link.fake.SampleChanges
 import dev.nyx.android.main.Destination
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -98,7 +102,66 @@ class ChangesScreenshots(private val theme: String) {
     fun rowReadyToUnstage() = drawn("row-ready-unstage", "session.ts", 330f)
 
     @Test
-    fun rowTheOtherWay() = drawn("row-other-way", "legacy.ts", -330f)
+    fun rowHalfToDiscard() = drawn("row-half-discard", "timeout.test.ts", -190f)
+
+    @Test
+    fun rowReadyToDiscard() = drawn("row-ready-discard", "legacy.ts", -330f)
+
+    /** Drawing the row to its end only asks. */
+    @Test
+    fun discardAsks() {
+        show()
+        compose.onNodeWithText("legacy.ts").performTouchInput { swipeLeft() }
+        compose.settle()
+        compose.onNodeWithText("It goes back to the last commit.").assertExists()
+        take("discard-asks")
+        assertEquals(3, model.groups.unstaged.size)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.settle()
+        assertEquals(null, model.discarding.question)
+        assertEquals(3, model.groups.unstaged.size)
+    }
+
+    @Test
+    fun discardAllAsks() {
+        show()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.settle()
+        take("discard-menu")
+        compose.onNodeWithText("Discard all…").performClick()
+        compose.settle()
+        take("discard-all-asks")
+        compose.onNodeWithText("Discard").performClick()
+        compose.settle()
+        take("discarded")
+        compose.mainClock.advanceTimeBy(NOTE_MS)
+        compose.onNodeWithText("Undo").assertDoesNotExist()
+        compose.onNodeWithText("Undo last discard").performClick()
+        compose.settle()
+        assertEquals(3, model.groups.unstaged.size)
+        take("discard-undone")
+    }
+
+    @Test
+    fun discardRefused() {
+        show()
+        model.discarding.ask(model.groups.unstaged.first())
+        val question = model.discarding.question!!
+        model.discarding.discard(question.copy(files = question.files.map { it.copy(path = "src/gone.ts") }))
+        compose.settle()
+        take("discard-refused")
+    }
+
+    @Test
+    fun discardFromTheDiff() {
+        show()
+        model.open(model.groups.unstaged.first().key)
+        compose.settle()
+        take("discard-in-diff")
+        compose.onNodeWithContentDescription("Discard the changes to timeout.test.ts").performClick()
+        compose.settle()
+        compose.onNodeWithText("Discard the changes to timeout.test.ts?").assertExists()
+    }
 
     @Test
     fun openedWithoutTheMac() {

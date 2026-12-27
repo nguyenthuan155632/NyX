@@ -1,9 +1,12 @@
 package dev.nyx.android.link.fake
 
 import dev.nyx.android.link.ChangedFile
+import dev.nyx.android.link.ChangedFile.Discard
+import dev.nyx.android.link.ChangedFile.Kind
 import dev.nyx.android.link.CommitDone
 import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.GitLink
+import dev.nyx.android.link.GitDiscarded
 import dev.nyx.android.link.GitRefusal
 import dev.nyx.android.link.GitRefused
 import dev.nyx.android.link.GitStatus
@@ -47,7 +50,14 @@ class FakeGitLink(
         }
     }
 
-    private fun ready(status: GitStatus) = Loaded.Ready(status, readAt = now())
+    private fun ready(status: GitStatus) = Loaded.Ready(status.copy(files = status.files.map { it.copy(discard = discardOf(it)) }), readAt = now())
+
+    private fun discardOf(file: ChangedFile) = when {
+        file.staged -> null
+        file.kind == Kind.Modified || file.kind == Kind.Deleted -> Discard.Restore
+        file.kind == Kind.Untracked || file.kind == Kind.Added -> Discard.Remove
+        else -> null
+    }
 
     override suspend fun refresh(repo: String): Result<Unit> {
         delay(READ_MS)
@@ -68,6 +78,25 @@ class FakeGitLink(
     private suspend fun move(repo: String, paths: List<String>, staged: Boolean): Result<Unit> {
         delay(CHANGE_MS)
         change(repo) { files -> files.map { if (it.path in paths) it.copy(staged = staged) else it } }
+        return Result.success(Unit)
+    }
+
+    private val discarded = mutableMapOf<String, List<ChangedFile>>()
+
+    override suspend fun discard(repo: String, paths: List<String>): Result<GitDiscarded> {
+        delay(CHANGE_MS)
+        val gone = of(repo).value.valueOrNull()?.files.orEmpty().filter { it.path in paths && it.discard != null }
+        if (gone.size < paths.size) return Result.failure(IllegalStateException("${paths.first()} has no changes to discard"))
+        change(repo) { files -> files - gone.toSet() }
+        val undo = "${now()}-${discarded.size}"
+        discarded[undo] = gone
+        return Result.success(GitDiscarded(gone.size, undo, now() + KEPT_S))
+    }
+
+    override suspend fun undoDiscard(repo: String, undo: String): Result<Unit> {
+        delay(CHANGE_MS)
+        val gone = discarded.remove(undo) ?: return Result.failure(IllegalStateException(GONE))
+        change(repo) { files -> files + gone }
         return Result.success(Unit)
     }
 
@@ -96,6 +125,8 @@ class FakeGitLink(
 
     companion object {
         const val REFUSED = "refuse"
+        private const val KEPT_S = 14 * 24 * 60 * 60L
+        private const val GONE = "What was discarded is not kept any more: it was put back, is older than 14 days, or made room for newer"
 
         const val READ_MS = 500L
         const val DIFF_MS = 150L

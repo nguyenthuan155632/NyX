@@ -81,6 +81,9 @@ These look like something above and are not, so they stay where they are:
 - `PictureViewer` (`agent.pictures`) is dark in both themes, with `PictureColors`, like the camera with `ViewfinderColors`.
 - `CodeBlock` (`agent.steps`) and the output on `RefusedCard` (`changes`) are always dark, as in a terminal: they use
   `TerminalColors.Dark` in both themes.
+- `SwipeRow` (`changes`) shows under a row what letting go does, over all of its height, and in full colour once it counts.
+  Something `grave` only asks: `NyxSheet` with **Cancel** as the main button. All that can be drawn is in a `Menu` too, and
+  among the actions of a screen reader.
 - `cardRow` (`diff`) draws a card in pieces, one for each row of a lazy list. `ListCard` holds all of its rows.
 - `AgentType`, `TerminalType` and `DiffType` have the sizes that only one feature uses. A size that two of them need
   belongs in `NyxType`.

@@ -1,5 +1,6 @@
 package dev.nyx.android.link
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /** The repository of the folder of a tab. */
@@ -28,7 +29,20 @@ data class ChangedFile(
     val removed: Int,
     /** Where a renamed file was before. */
     val from: String? = null,
+    /** What becomes of it when it is discarded. Null when the Mac does not do that with it. */
+    val discard: Discard? = null,
 ) {
+    @Serializable
+    enum class Discard {
+        /** It goes back to what is staged of it, or else to the last commit. */
+        @SerialName("restore")
+        Restore,
+
+        /** It is new to Git, and is removed. */
+        @SerialName("remove")
+        Remove,
+    }
+
     @Serializable
     enum class Kind { Modified, Added, Deleted, Renamed, Untracked, Conflicted }
 }
@@ -60,6 +74,13 @@ data class DiffLine(val kind: Kind, val old: Int?, val new: Int?, val text: Stri
 
 @Serializable
 data class CommitDone(val id: String, val summary: String, val files: Int)
+
+/** So many files were [discarded]. [undo] brings them back until [keptUntil], in Unix seconds, and only once. */
+@Serializable
+data class GitDiscarded(val discarded: Int, val undo: String, @SerialName("kept_until") val keptUntil: Long)
+
+/** No answer came, so nobody here knows whether the Mac did it. */
+class Unheard(message: String) : Exception(message)
 
 /** Why git did not do it: [what] in a sentence, and [words] as git or a hook printed them. */
 @Serializable

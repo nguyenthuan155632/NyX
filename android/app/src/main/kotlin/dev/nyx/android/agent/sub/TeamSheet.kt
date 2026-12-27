@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,6 +35,8 @@ import dev.nyx.android.design.Divider
 import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.KeyShape
+import dev.nyx.android.design.Menu
+import dev.nyx.android.design.MenuItem
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
@@ -115,8 +115,6 @@ private fun More(name: String, onJump: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         GlyphButton(Glyphs.More, stringResource(R.string.agent_sub_more, name), { open = true })
-        DropdownMenu(open, { open = false }, containerColor = Nyx.colors.card) {
-            DropdownMenuItem({ Text(stringResource(R.string.agent_sub_jump), style = NyxType.status, color = Nyx.colors.ink) }, { open = false; onJump() })
-        }
+        Menu(open, { open = false }, listOf(MenuItem(stringResource(R.string.agent_sub_jump), onClick = onJump)))
     }
 }

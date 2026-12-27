@@ -10,6 +10,9 @@ import dev.nyx.android.link.CloseAnswer
 import dev.nyx.android.link.Feature
 import dev.nyx.android.link.GitRefused
 import dev.nyx.android.link.GitStatus
+import dev.nyx.android.link.ChangedFile
+import dev.nyx.android.link.GitDiscarded
+import dev.nyx.android.link.Unheard
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.Repo
 import dev.nyx.android.link.StepDetail
@@ -585,6 +588,42 @@ class InsideTest {
         mac.addrs = setOf(ScriptedMac.NAME)
         pass(10_000)
         assertEquals("nobody looks any more", 2, asked<Request.GitWatch>().size)
+    }
+
+    @Test
+    fun `changes are discarded once or not at all, in the words of the Mac`() = with { link ->
+        val git = RustGitLink(link.wire)
+        pass()
+        mac.replies = { ok("""{"discarded":2,"undo":"1800000000-1a2b3c4d","kept_until":1801209600}""") }
+        assertEquals(GitDiscarded(2, "1800000000-1a2b3c4d", 1801209600), git.discard("r1", listOf("src/a.rs", "new.txt")).getOrThrow())
+        assertEquals("""{"t":"git_discard","repo":"r1","paths":["src/a.rs","new.txt"]}""", CoreJson.write(mac.requests.last()))
+        mac.replies = { ok("null") }
+        assertTrue(git.undoDiscard("r1", "1800000000-1a2b3c4d").isSuccess)
+        assertEquals("""{"t":"git_undo_discard","repo":"r1","undo":"1800000000-1a2b3c4d"}""", CoreJson.write(mac.requests.last()))
+
+        val why = "src/a.rs changed after it was discarded, so nothing was put back. What was discarded is kept in ~/Library/Caches/Nyx/discarded/r1"
+        mac.replies = { no(why) }
+        assertEquals(why, git.undoDiscard("r1", "x").exceptionOrNull()?.message)
+        mac.replies = { Answer.Failed(CoreError(CoreError.CLOSED)) }
+        assertTrue(git.discard("r1", listOf("a")).exceptionOrNull() is Unheard)
+
+        val sent = asked<Request.GitDiscard>().size
+        mac.vanish()
+        pass()
+        val refused = git.discard("r1", listOf("a")).exceptionOrNull()
+        assertEquals("The Mac is not connected.", refused?.message)
+        mac.addrs = setOf(ScriptedMac.NAME)
+        pass(10_000)
+        assertEquals("nothing goes later by itself", sent, asked<Request.GitDiscard>().size)
+    }
+
+    @Test
+    fun `what can be discarded is in the status`() {
+        val status = CoreJson.read<GitStatus>(
+            kotlinx.serialization.json.Json.parseToJsonElement("""{"files":[{"path":"a","kind":"Modified","staged":false,"added":1,"removed":0,"discard":"restore"},""" +
+                """{"path":"b","kind":"Untracked","staged":false,"added":1,"removed":0,"discard":"remove"},{"path":"c","kind":"Renamed","staged":true,"added":0,"removed":0}]}"""),
+        )
+        assertEquals(listOf(ChangedFile.Discard.Restore, ChangedFile.Discard.Remove, null), status.files.map { it.discard })
     }
 
     @Test

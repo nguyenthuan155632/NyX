@@ -18,6 +18,15 @@ interface GitLink {
 
     suspend fun unstage(repo: String, paths: List<String>): Result<Unit>
 
+    /**
+     * Discards what is not staged of the files, all of them or none. It is never kept for later: without the Mac it fails
+     * at once. The failure is an [Unheard] when the answer was lost on its way.
+     */
+    suspend fun discard(repo: String, paths: List<String>): Result<GitDiscarded>
+
+    /** Takes that back, with [GitDiscarded.undo]. */
+    suspend fun undoDiscard(repo: String, undo: String): Result<Unit>
+
     /** Commits what is staged. When git or a hook refuses, the failure is a [GitRefused]. */
     suspend fun commit(repo: String, message: String): Result<CommitDone>
 
