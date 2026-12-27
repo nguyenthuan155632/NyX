@@ -225,7 +225,13 @@ private fun Chat(
             } else {
                 // Its place gives way to the subagents: there is one line.
                 statusLine(view.status, view.place.takeIf { count.all == 0 }, rememberWords(), view.since, view.now)
-                    .copy(glyphOnly = view.status == AgentStatus.Finished && count.working > 0)
+                    .let { line ->
+                        when {
+                            count.all == 0 -> line
+                            view.status == AgentStatus.Waiting -> line.copy(text = stringResource(R.string.agent_waiting_short))
+                            else -> line.copy(glyphOnly = view.status == AgentStatus.Finished && count.working > 0)
+                        }
+                    }
             },
             side = AgentSide.Chat,
             onBack = actions.back.takeIf { switch },

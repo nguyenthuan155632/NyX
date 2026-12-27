@@ -350,6 +350,8 @@
         <item quantity="one">%1$d agent still working</item>
         <item quantity="other">%1$d agents still working</item>
     </plurals>
+    <!-- In place of "Waiting for you", where the count of its agents stands beside it -->
+    <string name="agent_waiting_short">Waiting</string>
     <plurals name="agent_subs_done">
         <item quantity="one">%1$d agent done</item>
         <item quantity="other">%1$d agents done</item>
