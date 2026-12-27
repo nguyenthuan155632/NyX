@@ -399,6 +399,40 @@ class InsideTest {
     }
 
     @Test
+    fun `what was read further up stays when the same conversation is told anew`() = with { link ->
+        fun prompts(vararg ids: Int) = ids.joinToString(",") { """{"type":"prompt","id":"p$it","text":"Text $it"}""" }
+        var newest = prompts(3, 4)
+        mac.replies = {
+            when (it) {
+                is Request.AgentOpen -> ok("""{"status":{"type":"finished"},"ask":null,"items":[$newest]}""")
+                is Request.AgentOlder -> ok("""{"items":[${prompts(1, 2)}],"more":false}""")
+                else -> ok("null")
+            }
+        }
+        val session = conversation(link)
+        fun ids() = session.items.value.joinToString("") { it.id }
+        session.older()
+        pass()
+        assertEquals("p1p2p3p4", ids())
+        // The connection was away for a while.
+        newest = prompts(4, 5)
+        mac.vanish()
+        mac.addrs = setOf(ScriptedMac.NAME)
+        pass(10_000)
+        assertEquals("p1p2p3p4p5", ids())
+        // One that waited was taken back.
+        mac.send(Event.Agent(7, talk(AgentItem.Prompt("p4", "Text 4")), reset = true))
+        pass()
+        assertEquals("p1p2p3p4", ids())
+        mac.send(Event.Agent(7, talk(AgentItem.Prompt("p4", "In another conversation")), reset = true))
+        pass()
+        assertEquals("p4", ids())
+        session.older()
+        pass()
+        assertEquals("p1p2p4", ids())
+    }
+
+    @Test
     fun `a subagent is read beside its agent, and let go of`() = with { link ->
         mac.replies = {
             when (it) {

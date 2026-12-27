@@ -169,8 +169,8 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
                 val same = new.items.toSet()
                 val known = view.items.filter { it in same }.map { it.id }.toSet()
                 details.keys.retainAll(known)
-                older = emptyList()
-                allRead = false
+                older = before(new)
+                if (older.isEmpty()) allRead = false
             } else {
                 val first = new.items.firstOrNull()?.id
                 val gone = view.items.takeWhile { it.id != first }
@@ -191,7 +191,20 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             view = new
             if (new.ask?.id != answered) answered = null
             draw()
-            if (fewer && !reset) lookAtOlderAgents()
+            if (fewer && !reset || reset && older.any { it.works }) lookAtOlderAgents()
+        }
+
+        /**
+         * What is known from before the first item of [new], when that is the same conversation: after a lost connection the
+         * Mac says anew what is newest, and whoever reads further up stays there. Empty when it is another one.
+         */
+        private fun before(new: Conversation): List<AgentItem> {
+            val known = (older + view.items).distinctBy { it.id }
+            val at = known.indexOfFirst { it.id == new.items.firstOrNull()?.id }
+            if (at <= 0) return emptyList()
+            // Some ids come again in another conversation, but not with the same words.
+            val same = known[at] == new.items.first() || known.getOrNull(at + 1)?.id?.let { it == new.items.getOrNull(1)?.id } == true
+            return if (same) known.take(at) else emptyList()
         }
 
         /**
