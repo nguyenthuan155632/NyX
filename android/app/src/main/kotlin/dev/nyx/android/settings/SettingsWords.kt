@@ -88,6 +88,7 @@ fun notificationsLine(choices: NotificationChoices, allowed: Boolean, words: Wor
         choices.needsAnswer && done -> words.text(R.string.settings_notify_all)
         choices.needsAnswer -> words.text(R.string.settings_notify_answers)
         done -> words.text(R.string.settings_notify_finished)
+        choices.progressPictures -> words.text(R.string.settings_notify_pictures)
         else -> words.text(R.string.settings_notify_off)
     }
 }

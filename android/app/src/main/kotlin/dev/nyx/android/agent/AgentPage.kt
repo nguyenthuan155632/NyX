@@ -89,6 +89,10 @@ class AgentActions(
     val takeUnsent: () -> Unit = {},
     /** Reads what is before the first item. */
     val older: () -> Unit = {},
+    /** To a picture of what the agent works on. */
+    val look: (() -> Unit)? = null,
+    /** The same on a screen that is wide enough to show it beside the conversation. */
+    val lookBeside: (() -> Unit)? = look,
 )
 
 /** What is below the conversation, or beside it. */
@@ -114,6 +118,8 @@ fun AgentPage(
     modifier: Modifier = Modifier,
     titleModifier: Modifier = Modifier,
     terminal: (@Composable () -> Unit)? = null,
+    /** Takes the place of the terminal, with a bar of its own. */
+    insteadOfTerminal: (@Composable () -> Unit)? = null,
     pictures: Pictures = NoPictures,
 ) {
     BoxWithConstraints(modifier.fillMaxSize().background(Nyx.colors.background)) {
@@ -123,7 +129,7 @@ fun AgentPage(
         if (both) {
             Row {
                 Chat(view, voice, pictures, shape, bottom, actions, switch = false, Modifier.weight(1f), titleModifier)
-                TerminalBeside(terminal)
+                TerminalBeside(titled = insteadOfTerminal == null, insteadOfTerminal ?: terminal)
             }
         } else {
             Chat(view, voice, pictures, shape, bottom, actions, switch = true, Modifier.fillMaxSize(), titleModifier)
@@ -195,6 +201,7 @@ private fun Chat(
             onBack = actions.back.takeIf { switch },
             onSwitch = if (switch) ({ actions.openTerminal() }) else null,
             titleModifier = titleModifier,
+            onLook = if (switch) actions.look else actions.lookBeside,
         )
     }
     val opened = rememberOpened()

@@ -19,6 +19,11 @@ sealed interface OpenRequest {
 
     /** The changed files. [pane] is the one whose notice led there. */
     data class Changes(override val pane: Long) : OpenRequest
+
+    /** What the Mac sent, at the note with this [id]. It leads to no pane. */
+    data class Note(val id: Long) : OpenRequest {
+        override val pane: Long get() = -1
+    }
 }
 
 /** Every intent of the notifications, made and read in this one place. */
@@ -43,6 +48,7 @@ object NoticeLinks {
             is OpenRequest.Agent -> "nyx://open/agent/${request.window}/${request.tab}/${request.pane}"
             is OpenRequest.Terminal -> "nyx://open/terminal/${request.window}/${request.tab}/${request.pane}"
             is OpenRequest.Changes -> "nyx://open/changes/${request.pane}"
+            is OpenRequest.Note -> "nyx://open/note/${request.id}"
         }
         return Intent(Intent.ACTION_VIEW, address.toUri(), context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -59,6 +65,7 @@ object NoticeLinks {
             place == "agent" && ids.size == 3 -> OpenRequest.Agent(ids[0], ids[1], ids[2])
             place == "terminal" && ids.size == 3 -> OpenRequest.Terminal(ids[0], ids[1], ids[2])
             place == "changes" && ids.size == 1 -> OpenRequest.Changes(ids[0])
+            place == "note" && ids.size == 1 -> OpenRequest.Note(ids[0])
             else -> null
         }
     }

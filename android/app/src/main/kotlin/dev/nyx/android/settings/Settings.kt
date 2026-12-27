@@ -26,12 +26,21 @@ data class Settings(
     val paneTexts: Map<Long, PaneText> = emptyMap(),
     /** The user has answered the page that asks to allow notifications, so it does not come up by itself again. */
     val askedToNotify: Boolean = false,
+    val lookRefresh: LookRefresh = LookRefresh.TwoSeconds,
 )
 
 enum class ThemeChoice(@StringRes val label: Int) {
     System(R.string.settings_same_as_phone),
     Light(R.string.settings_light),
     Dark(R.string.settings_dark),
+}
+
+/** How often there may be a new picture while the user looks at the Mac. */
+enum class LookRefresh(@StringRes val label: Int, val everyMs: Long?) {
+    OneSecond(R.string.settings_refresh_1, 1_000),
+    TwoSeconds(R.string.settings_refresh_2, 2_000),
+    FiveSeconds(R.string.settings_refresh_5, 5_000),
+    WhenAsked(R.string.settings_refresh_asked, null),
 }
 
 /** How the text of a terminal looks. */
@@ -91,6 +100,8 @@ data class NotificationChoices(
     val stopsWithError: Boolean = true,
     /** A command that ran for more than [LongCommandSeconds] ends. */
     val longCommand: Boolean = false,
+    /** Something on the Mac shows how far it is, mostly with a picture. */
+    val progressPictures: Boolean = true,
     /** Approve, Deny, the choices and the reply. Without them a notification only opens the app. */
     val answerFromNotification: Boolean = true,
     val questionsOnLockScreen: Boolean = false,

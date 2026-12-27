@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withTranslation
 import dev.nyx.android.link.PictureData
 import java.io.ByteArrayOutputStream
 
@@ -42,12 +43,11 @@ internal class Pen(private val canvas: Canvas) {
 
     /** What is drawn in [inside] is moved by [x] and [y], made smaller by [scale], and cut at its size. */
     fun within(x: Float, y: Float, width: Float, height: Float, scale: Float = 1f, inside: Pen.() -> Unit) {
-        canvas.save()
-        canvas.translate(x, y)
-        canvas.scale(scale, scale)
-        canvas.clipRect(0f, 0f, width, height)
-        inside()
-        canvas.restore()
+        canvas.withTranslation(x, y) {
+            scale(scale, scale)
+            clipRect(0f, 0f, width, height)
+            inside()
+        }
     }
 }
 

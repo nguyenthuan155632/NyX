@@ -706,4 +706,84 @@
     <string name="voice_allow">Allow</string>
     <string name="voice_type">Type it</string>
     <string name="voice_note">It is typed, not run. Press ↵ yourself.</string>
+
+    <!-- Looking at the Mac -->
+    <string name="look_at_mac">Look at the Mac</string>
+    <string name="look_at_mac_note">Pages, windows and screens</string>
+    <string name="look_from_here">Look at what it works on</string>
+    <string name="look_list_text">Pictures that follow what happens there. A page can be tapped and typed into, the rest is only to look at.</string>
+    <string name="look_not_yet">NyX on your Mac doesn’t send pictures to a phone yet.</string>
+    <string name="look_pages">Pages</string>
+    <string name="look_windows">Windows</string>
+    <string name="look_screens">Screens</string>
+    <string name="look_panes">Other panes</string>
+    <string name="look_a_page">Web page</string>
+    <string name="look_a_window">Window</string>
+    <string name="look_a_screen">Screen</string>
+    <string name="look_size">%1$d × %2$d</string>
+    <string name="look_pick">Look at something else</string>
+    <string name="look_here">You look at this</string>
+    <string name="look_reading">Reading what there is to look at</string>
+    <string name="look_none">Nothing to look at</string>
+    <string name="look_none_text">Open a web page or a window in NyX on your Mac, and it shows up here.</string>
+    <string name="look_unreadable">Can’t read what there is</string>
+    <string name="look_refresh">Take a new picture</string>
+    <string name="look_more">More</string>
+    <string name="look_first">Waiting for the first picture</string>
+    <string name="look_nothing">No picture</string>
+    <!-- "Updated 3 s ago" -->
+    <string name="look_updated">Updated %1$s ago</string>
+    <!-- "Live, the same for 2 min" -->
+    <string name="look_same">Live, the same for %1$s</string>
+    <string name="look_seconds">%1$d s</string>
+    <string name="look_paused_short">Paused</string>
+    <string name="look_paused">Paused to save battery. Tap to resume.</string>
+    <string name="look_picture_of">Picture of %1$s</string>
+    <string name="look_scroll_down">Scroll down</string>
+    <string name="look_scroll_up">Scroll up</string>
+    <string name="look_page_back">Page back</string>
+    <string name="look_page_forward">Page forward</string>
+    <string name="look_page_reload">Reload the page</string>
+    <string name="look_type">Type here</string>
+    <string name="look_type_label">Type into the page</string>
+    <string name="look_type_send">Type it</string>
+    <string name="look_key_backspace">Backspace</string>
+    <string name="look_key_enter">Enter</string>
+    <string name="look_view_only">View only</string>
+    <string name="look_view_only_text">Two fingers bring it closer.</string>
+    <string name="look_refused">No picture of this now</string>
+    <string name="look_refused_permission">On the Mac, open System Settings, Privacy &amp; Security, Screen Recording, and turn on NyX.</string>
+    <string name="look_offline">Mac offline. This is the last picture.</string>
+    <string name="look_offline_title">Mac offline</string>
+    <string name="look_offline_text">Pictures come again when your Mac is back.</string>
+    <string name="look_fine">OK</string>
+    <string name="look_save">Save to Photos</string>
+    <string name="look_share">Share</string>
+    <string name="look_saved">Saved to Photos</string>
+    <string name="look_not_saved">The picture couldn’t be saved</string>
+    <string name="settings_looking">Looking at the Mac</string>
+    <string name="settings_refresh">Refresh</string>
+    <string name="settings_refresh_1">Every second</string>
+    <string name="settings_refresh_2">Every 2 seconds</string>
+    <string name="settings_refresh_5">Every 5 seconds</string>
+    <string name="settings_refresh_asked">Only when I ask</string>
+    <string name="settings_pictures">The Mac sends a picture</string>
+    <string name="settings_pictures_note">Silent</string>
+    <string name="settings_notify_pictures">Progress pictures only</string>
+
+    <!-- What the Mac sent -->
+    <string name="notes_title">What the Mac sent</string>
+    <!-- "What the Mac sent, 4 minutes ago" -->
+    <string name="notes_newest">What the Mac sent, %1$s</string>
+    <string name="notes_clear">Clear all</string>
+    <string name="notes_clear_ask">Clear all of it?</string>
+    <string name="notes_clear_text">The Mac forgets it for every phone.</string>
+    <string name="notes_none">Nothing sent yet</string>
+    <string name="notes_none_text">When an agent or a script on your Mac shows how far it is, it lands here.</string>
+    <!-- "codex in web" -->
+    <string name="notes_from">%1$s in %2$s</string>
+    <string name="notes_open_pane">Open the pane</string>
+    <string name="notice_channel_pictures">Progress pictures</string>
+    <string name="notice_channel_pictures_text">An agent or a script on the Mac shows how far it is.</string>
+    <string name="notice_public_note">Your Mac sent something</string>
 </resources>

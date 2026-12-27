@@ -7,6 +7,7 @@ import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Tab
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.look.LookEntry
 import dev.nyx.android.words.WaitingPane
 import dev.nyx.android.words.waitingPanes
 
@@ -26,11 +27,17 @@ class HomeActions(
     val openTailscale: () -> Unit = {},
     /** To answer the agent in a pane from here. */
     val answers: ((pane: Long) -> AskAnswers)? = null,
+    /** To the pictures of a web page. */
+    val openPage: ((pane: Long) -> Unit)? = null,
 ) {
-    /** An agent opens as a conversation, everything else as a terminal. */
+    /** An agent opens as a conversation, a web page as its picture, everything else as a terminal. */
     fun open(window: Long, tab: Tab, pane: Long) {
-        val agent = tab.panes.any { it.id == pane && it.kind == Pane.Kind.Agent }
-        if (agent) openAgent(window, tab.id, pane) else openTerminal(window, tab.id, pane)
+        val kind = tab.panes.find { it.id == pane }?.kind
+        when {
+            kind == Pane.Kind.Agent -> openAgent(window, tab.id, pane)
+            kind == Pane.Kind.Web && openPage != null -> openPage.invoke(pane)
+            else -> openTerminal(window, tab.id, pane)
+        }
     }
 }
 
@@ -49,6 +56,8 @@ internal class HomeView(
     /** A pane was tapped: it opens on a screen of its own, or in the other half of this one. */
     val onOpen: (window: Long, tab: Tab, pane: Long) -> Unit,
     val onTerminal: (window: Long, tab: Long, pane: Long) -> Unit,
+    /** The way to the pictures of the Mac. */
+    val look: LookEntry? = null,
 ) {
     val waiting: List<WaitingPane> = workspace?.waitingPanes().orEmpty()
 
@@ -60,5 +69,6 @@ internal class HomeView(
         macName, online, lastSeen, tailscaleOff, mismatch, workspace, now, bottom, actions,
         onOpen = { _, tab, pane -> choose(tab.id, pane) },
         onTerminal = { _, tab, pane -> choose(tab, pane) },
+        look = look,
     )
 }

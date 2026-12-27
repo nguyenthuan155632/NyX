@@ -69,6 +69,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Hands a picture the user shares to the app they choose, and nothing else. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.shared"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_files" />
+        </provider>
+
         <service
             android:name=".notify.LinkService"
             android:exported="false"

@@ -89,6 +89,7 @@ fun TerminalScreen(
     onBack: () -> Unit,
     around: Around = Around.Screen,
     onConversation: (() -> Unit)? = null,
+    onLook: (() -> Unit)? = null,
 ) {
     val link = terminals.link
     val workspace by link.workspace.collectAsStateWithLifecycle()
@@ -137,6 +138,7 @@ fun TerminalScreen(
             startTyping = keepTyping,
             onBack = onBack,
             onConversation = onConversation,
+            onLook = onLook,
             onPane = { goTo(it) },
             onNewTab = { follow { link.newTab(at.window) } },
             onSplit = { right -> follow { session.split(right) } },
@@ -158,6 +160,7 @@ private fun PaneTerminal(
     startTyping: Boolean,
     onBack: () -> Unit,
     onConversation: (() -> Unit)?,
+    onLook: (() -> Unit)?,
     onPane: (Long) -> Unit,
     onNewTab: () -> Unit,
     onSplit: (right: Boolean) -> Unit,
@@ -222,6 +225,7 @@ private fun PaneTerminal(
         FrameActions(
             back = onBack,
             conversation = onConversation,
+            look = onLook,
             more = { sheet = Sheet.Panes },
             pane = onPane,
             retry = link::retry,

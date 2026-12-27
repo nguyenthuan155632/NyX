@@ -60,6 +60,8 @@ class SettingsStore(
         it.copy(paneTexts = others + (pane to text))
     }
 
+    fun chooseLookRefresh(refresh: LookRefresh) = update { it.copy(lookRefresh = refresh) }
+
     fun rememberAskedToNotify() = update { it.copy(askedToNotify = true) }
 
     private fun read(): Settings = try {

@@ -22,6 +22,7 @@ import dev.nyx.android.home.fadedUnless
 import dev.nyx.android.home.skeletons
 import dev.nyx.android.home.waitingCards
 import dev.nyx.android.home.windows
+import dev.nyx.android.look.lookCard
 
 /** Of what the rail leaves: 364 dp of the 808 in the design. */
 private const val LEFT = 364f / 808f
@@ -47,6 +48,7 @@ internal fun LowHome(home: HomeView) = Row(Modifier.fillMaxSize()) {
             home.online -> item(key = "headline") { HomeHeadline(home, style = NyxType.headlineLow) }
         }
         waitingCards(home, Modifier.fadedUnless(home.online))
+        if (home.workspace != null) lookCard(home.look, home.now, home.online, Modifier.fadedUnless(home.online))
         item(key = "mac") { MacStatus(home.macName, home.online, home.actions.openSettings) }
     }
     LazyColumn(

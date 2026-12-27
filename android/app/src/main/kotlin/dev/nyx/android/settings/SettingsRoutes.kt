@@ -13,6 +13,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import dev.nyx.android.AppContainer
+import dev.nyx.android.look.RefreshSheet
 import dev.nyx.android.main.SettingsRoute
 import dev.nyx.android.main.currentTime
 import dev.nyx.android.notify.rememberNotificationAccess
@@ -104,6 +105,7 @@ private fun SettingsHome(nav: NavHostController, container: AppContainer, bottom
     val access = rememberNotificationAccess()
     var triedAt by rememberSaveable { mutableStateOf<Long?>(null) }
     var choosingTheme by rememberSaveable { mutableStateOf(false) }
+    var choosingRefresh by rememberSaveable { mutableStateOf(false) }
     var anotherMac by rememberSaveable { mutableStateOf(false) }
     val now = currentTime(link to triedAt)
     val mac = macStatus(link, info, now, triedAt)
@@ -131,10 +133,14 @@ private fun SettingsHome(nav: NavHostController, container: AppContainer, bottom
             voiceLanguage = { nav.navigate(VoiceLanguageRoute) },
             useEnglish = { container.settings.chooseVoiceLanguage(englishTag(offer)) },
             downloadVoice = { container.voices.download(downloadTag(voice.tag, offer)) },
+            lookRefresh = { choosingRefresh = true },
         ),
     )
     if (choosingTheme) {
         ThemeSheet(settings.theme, container.settings::chooseTheme, onDismiss = { choosingTheme = false })
+    }
+    if (choosingRefresh) {
+        RefreshSheet(settings.lookRefresh, container.settings::chooseLookRefresh, onDismiss = { choosingRefresh = false })
     }
     if (anotherMac && mac is MacStatus.Connected) {
         OneMacSheet(mac.name, onOpenMac = { nav.navigate(PairedMacRoute) }, onDismiss = { anotherMac = false })

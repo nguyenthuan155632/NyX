@@ -61,7 +61,8 @@ class SettingsWordsTest {
         val answers = choices.copy(finishes = false, stopsWithError = false)
         assertEquals("Answers only", notificationsLine(answers, true, words))
         assertEquals("Finished work only", notificationsLine(choices.copy(needsAnswer = false), true, words))
-        assertEquals("Off", notificationsLine(answers.copy(needsAnswer = false), true, words))
+        assertEquals("Progress pictures only", notificationsLine(answers.copy(needsAnswer = false), true, words))
+        assertEquals("Off", notificationsLine(answers.copy(needsAnswer = false, progressPictures = false), true, words))
     }
 
     @Test

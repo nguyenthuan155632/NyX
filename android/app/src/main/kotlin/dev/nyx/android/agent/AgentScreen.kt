@@ -37,6 +37,9 @@ fun AgentScreen(
     onTerminal: () -> Unit,
     onRetry: () -> Unit,
     terminal: (@Composable () -> Unit)? = null,
+    insteadOfTerminal: (@Composable () -> Unit)? = null,
+    onLook: (() -> Unit)? = null,
+    onLookBeside: (() -> Unit)? = onLook,
 ) {
     val open = viewModel(key = "conversation $pane") { OpenConversation(agents, pane) }
     val session = open.session
@@ -77,9 +80,12 @@ fun AgentScreen(
                 retry = onRetry,
                 takeUnsent = session::takeUnsent,
                 older = session::older,
+                look = onLook,
+                lookBeside = onLookBeside,
             ),
             titleModifier = gesture,
             terminal = terminal,
+            insteadOfTerminal = insteadOfTerminal,
             pictures = open.pictures,
         )
     }

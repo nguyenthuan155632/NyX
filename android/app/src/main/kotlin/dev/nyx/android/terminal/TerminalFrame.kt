@@ -52,6 +52,8 @@ class FrameActions(
     /** To the conversation of the agent in this pane. Null when it has none to show. */
     val conversation: (() -> Unit)? = null,
     val more: () -> Unit = {},
+    /** To a picture of the page beside this pane, or of its window. */
+    val look: (() -> Unit)? = null,
     val pane: (Long) -> Unit = {},
     val retry: () -> Unit = {},
     val newTab: () -> Unit = {},

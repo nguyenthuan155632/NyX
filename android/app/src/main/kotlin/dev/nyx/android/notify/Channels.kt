@@ -9,6 +9,7 @@ object Channels {
     const val Answer = "answer"
     const val Finished = "finished"
     const val Connection = "connection"
+    const val Pictures = "pictures"
 
     /** Creating a channel that exists changes nothing the user has set for it. */
     fun create(context: Context) = NotificationManagerCompat.from(context).createNotificationChannelsCompat(
@@ -24,6 +25,12 @@ object Channels {
                 NotificationManagerCompat.IMPORTANCE_DEFAULT,
                 context.getString(R.string.notice_channel_finished),
                 context.getString(R.string.notice_channel_finished_text),
+            ),
+            channel(
+                Pictures,
+                NotificationManagerCompat.IMPORTANCE_LOW,
+                context.getString(R.string.notice_channel_pictures),
+                context.getString(R.string.notice_channel_pictures_text),
             ),
             channel(
                 Connection,

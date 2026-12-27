@@ -35,6 +35,9 @@ class NoticeBoard(
     private val builder = NoticeBuilder(context)
     private val posted = mutableMapOf<Long, Posted>()
 
+    /** What the Mac sends with a picture. It is no notice of a pane, and has a notification of its own. */
+    val notes = NoteNotices(context, settings) { locked }
+
     /** The pane whose terminal or conversation is on the screen, set by the screen itself. */
     val openPane = MutableStateFlow<Long?>(null)
 
@@ -52,6 +55,7 @@ class NoticeBoard(
             if (field == value) return
             field = value
             redraw()
+            notes.redraw()
         }
 
     init {
@@ -82,6 +86,7 @@ class NoticeBoard(
         posted.clear()
         _card.value = null
         request.value = null
+        notes.clear()
         updateSummary()
     }
 
@@ -217,6 +222,7 @@ class NoticeBoard(
         const val CONNECTION = 1
         const val NOTICE = 2
         const val SUMMARY = 3
+        const val NOTE = 4
         private const val SUMMARY_TAG = "mac"
 
         /** An answer that has not changed the pane by then did not arrive. */

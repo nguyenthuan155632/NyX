@@ -77,6 +77,13 @@ fun FollowNotices(board: NoticeBoard, go: (OpenRequest) -> Unit) {
     }
 }
 
+/** The user has everything the Mac sent in view, so no notification says that there is more. */
+@Composable
+fun TellOpenNotes(board: NoticeBoard) = LifecycleResumeEffect(board) {
+    board.notes.open = true
+    onPauseOrDispose { board.notes.open = false }
+}
+
 /** Tells the notifications that the user is looking at [pane], so they say nothing about it. */
 @Composable
 fun TellOpenPane(board: NoticeBoard, pane: Long) = LifecycleResumeEffect(pane) {

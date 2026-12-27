@@ -1,0 +1,53 @@
+package dev.nyx.android.look
+
+import dev.nyx.android.R
+import dev.nyx.android.link.LookOffer
+import dev.nyx.android.link.LookTarget
+import dev.nyx.android.link.Pane
+import dev.nyx.android.link.Tab
+import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.pane
+import dev.nyx.android.words.Words
+
+/** What to look at from a pane of a tab: the page of that tab when it has one, else the window. */
+fun Workspace?.lookFrom(window: Long, tab: Long): LookTarget {
+    val web = this?.windows.orEmpty().flatMap { it.tabs }.find { it.id == tab }?.panes?.find { it.kind == Pane.Kind.Web }
+    return if (web != null) LookTarget(LookTarget.Kind.Pane, web.id) else LookTarget(LookTarget.Kind.Window, window)
+}
+
+/** The tab [pane] is in, with its window. */
+fun Workspace?.tabOf(pane: Long): Pair<Long, Tab>? = this?.windows.orEmpty()
+    .firstNotNullOfOrNull { window -> window.tabs.find { tab -> tab.panes.any { it.id == pane } }?.let { window.id to it } }
+
+/** A heading and what can be looked at under it. */
+class LookGroup(val title: Int, val offers: List<LookOffer>)
+
+/** Pages first: they are what an agent mostly works on. */
+fun lookGroups(offers: List<LookOffer>): List<LookGroup> = listOf(
+    LookGroup(R.string.look_pages, offers.filter { it.isWeb }),
+    LookGroup(R.string.look_windows, offers.filter { it.target.kind == LookTarget.Kind.Window }),
+    LookGroup(R.string.look_screens, offers.filter { it.target.kind == LookTarget.Kind.Screen }),
+    LookGroup(R.string.look_panes, offers.filter { it.target.kind == LookTarget.Kind.Pane && !it.isWeb }),
+).filter { it.offers.isNotEmpty() }
+
+/** What it is called. The Mac's own word counts; before it came the workspace knows most of it too. */
+fun lookName(target: LookTarget, offer: LookOffer?, workspace: Workspace?, words: Words): String {
+    offer?.name?.takeIf { it.isNotBlank() }?.let { return it }
+    return when (target.kind) {
+        LookTarget.Kind.Pane -> workspace.pane(target.id)?.name?.takeIf { it.isNotBlank() } ?: words.text(R.string.look_a_page)
+        LookTarget.Kind.Window -> workspace?.windows?.find { it.id == target.id }?.let { words.text(R.string.home_window, it.number) }
+            ?: words.text(R.string.look_a_window)
+        LookTarget.Kind.Screen -> words.text(R.string.look_a_screen)
+    }
+}
+
+/** What stands under the name in a list: where a page is, and how large a screen. */
+fun lookNote(offer: LookOffer, workspace: Workspace?, words: Words): String? = when (offer.target.kind) {
+    LookTarget.Kind.Pane -> workspace.tabOf(offer.target.id)?.second?.title
+    LookTarget.Kind.Window -> workspace?.windows?.find { it.id == offer.target.id }?.let { words.text(R.string.home_window, it.number) }
+    LookTarget.Kind.Screen -> if (offer.width != null && offer.height != null) words.text(R.string.look_size, offer.width, offer.height) else null
+}
+
+/** Only a page can be tapped. */
+fun isPage(target: LookTarget, offer: LookOffer?, workspace: Workspace?): Boolean =
+    offer?.isWeb ?: (target.kind == LookTarget.Kind.Pane && workspace.pane(target.id)?.kind == Pane.Kind.Web)

@@ -28,6 +28,8 @@ import dev.nyx.android.home.wide.LowHome
 import dev.nyx.android.home.wide.TwoPaneHome
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.look.LookEntry
+import dev.nyx.android.look.lookCard
 import dev.nyx.android.words.isEmpty
 
 /**
@@ -48,11 +50,13 @@ fun WorkspaceScreen(
     slots: DetailSlots = DetailSlots(),
     tailscaleOff: Boolean = false,
     notKnown: Boolean = false,
+    look: LookEntry? = null,
 ) {
     val home = HomeView(
         macName, online, lastSeen, tailscaleOff, mismatch, workspace, now, bottom, actions,
         onOpen = actions::open,
         onTerminal = actions.openTerminal,
+        look = look,
     )
     val shape = windowShape()
     when {
@@ -111,6 +115,7 @@ internal fun HomeColumn(home: HomeView, modifier: Modifier = Modifier, columns: 
         } else {
             if (home.online) item(key = "headline") { HomeHeadline(home, Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) }
             waitingCards(home)
+            lookCard(home.look, home.now, home.online)
             windows(home, columns)
         }
     }

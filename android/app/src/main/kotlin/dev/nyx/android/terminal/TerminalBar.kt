@@ -55,7 +55,7 @@ fun TerminalBar(place: TerminalPlace, status: TermStatus, actions: FrameActions)
     val agent = place.current?.takeIf { it.kind == Pane.Kind.Agent }
     if (agent != null && actions.conversation != null) {
         val line = statusLine(agent, place.tab?.title, online = status !is TermStatus.ReadOnly, rememberWords())
-        AgentTopBar(agent.name, line, AgentSide.Terminal, actions.back, { actions.conversation.invoke() })
+        AgentTopBar(agent.name, line, AgentSide.Terminal, actions.back, { actions.conversation.invoke() }, onLook = actions.look)
         return
     }
     Row(
@@ -88,6 +88,7 @@ fun TerminalBar(place: TerminalPlace, status: TermStatus, actions: FrameActions)
                 }
             }
         }
+        if (actions.look != null) GlyphButton(Glyphs.Read, stringResource(R.string.look_from_here), actions.look)
         GlyphButton(Glyphs.More, stringResource(R.string.terminal_more), actions.more)
     }
 }
@@ -138,6 +139,7 @@ fun TerminalSide(place: TerminalPlace, actions: FrameActions, end: @Composable (
                     ) { LayoutMiniature(layout, place.panes, size = SplitSize.Large, selected = place.pane) }
                 }
                 Spacer(Modifier.weight(1f))
+                if (actions.look != null) GlyphButton(Glyphs.Read, stringResource(R.string.look_from_here), actions.look)
                 end()
             }
         }

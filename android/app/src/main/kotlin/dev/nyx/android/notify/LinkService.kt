@@ -60,6 +60,7 @@ class LinkService : Service() {
 
         scope.launch { watchLink() }
         scope.launch { watchWorkspace() }
+        scope.launch { container.link.sample.collectLatest { board.notes.follow(container.look) } }
         scope.launch {
             container.settings.settings.map { it.notifications }.distinctUntilChanged().drop(1).collect { board.redraw() }
         }

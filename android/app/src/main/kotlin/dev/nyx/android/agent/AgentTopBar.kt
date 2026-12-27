@@ -45,6 +45,8 @@ fun AgentTopBar(
     onSwitch: ((AgentSide) -> Unit)?,
     modifier: Modifier = Modifier,
     titleModifier: Modifier = Modifier,
+    /** To a picture of what the agent works on. */
+    onLook: (() -> Unit)? = null,
 ) {
     Row(
         modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 10.dp),
@@ -62,6 +64,7 @@ fun AgentTopBar(
             )
             Status(status)
         }
+        if (onLook != null) GlyphButton(Glyphs.Read, stringResource(R.string.look_from_here), onLook)
         if (onSwitch != null) SideSwitch(side, onSwitch)
     }
 }

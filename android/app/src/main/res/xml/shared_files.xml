@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only pictures the user shares are put there. -->
+<paths>
+    <cache-path
+        name="pictures"
+        path="shared/" />
+</paths>

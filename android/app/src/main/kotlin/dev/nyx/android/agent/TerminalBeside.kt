@@ -21,11 +21,13 @@ import dev.nyx.android.design.Nyx
 
 /** The right half of a wide screen: the terminal of the same pane under a title of its own. */
 @Composable
-internal fun TerminalBeside(terminal: @Composable () -> Unit) = Row(Modifier.width(452.dp).fillMaxHeight()) {
+internal fun TerminalBeside(titled: Boolean = true, terminal: @Composable () -> Unit) = Row(Modifier.width(452.dp).fillMaxHeight()) {
     Box(Modifier.width(1.dp).fillMaxHeight().background(Nyx.colors.line))
     Column(Modifier.weight(1f)) {
-        Box(Modifier.heightIn(min = 60.dp).padding(horizontal = 18.dp), contentAlignment = Alignment.CenterStart) {
-            Text(stringResource(R.string.agent_terminal), Modifier.semantics { heading() }, style = AgentType.sectionTitle)
+        if (titled) {
+            Box(Modifier.heightIn(min = 60.dp).padding(horizontal = 18.dp), contentAlignment = Alignment.CenterStart) {
+                Text(stringResource(R.string.agent_terminal), Modifier.semantics { heading() }, style = AgentType.sectionTitle)
+            }
         }
         Box(Modifier.weight(1f)) { terminal() }
     }

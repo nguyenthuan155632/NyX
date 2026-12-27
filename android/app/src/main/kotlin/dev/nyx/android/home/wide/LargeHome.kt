@@ -41,6 +41,7 @@ import dev.nyx.android.home.fadedUnless
 import dev.nyx.android.home.skeletons
 import dev.nyx.android.home.waitingCards
 import dev.nyx.android.home.windows
+import dev.nyx.android.look.lookCard
 
 private val ListWidth = 380.dp
 
@@ -98,6 +99,7 @@ private fun TabColumn(home: HomeView) = LazyColumn(
     } else {
         val faded = Modifier.fadedUnless(home.online)
         waitingCards(home, faded)
+        lookCard(home.look, home.now, home.online, faded)
         windows(home, modifier = faded)
     }
 }

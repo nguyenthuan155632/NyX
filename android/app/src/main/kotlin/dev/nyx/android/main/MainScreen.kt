@@ -42,10 +42,12 @@ import androidx.navigation.toRoute
 import dev.nyx.android.AppContainer
 import dev.nyx.android.R
 import dev.nyx.android.agent.AgentScreen
+import dev.nyx.android.agent.pictures.PictureStore
 import dev.nyx.android.changes.ChangesModel
 import dev.nyx.android.changes.ChangesScreen
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
+import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.LowRailWidth
 import dev.nyx.android.design.Nyx
@@ -64,9 +66,18 @@ import dev.nyx.android.home.wide.OpenPane
 import dev.nyx.android.home.wide.PaneStateCard
 import dev.nyx.android.link.Feature
 import dev.nyx.android.link.LinkState
+import dev.nyx.android.link.LookTarget
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.pane
 import dev.nyx.android.link.valueOrNull
+import dev.nyx.android.look.LookEntry
+import dev.nyx.android.look.LookListRoute
+import dev.nyx.android.look.LookScreen
+import dev.nyx.android.look.Looks
+import dev.nyx.android.look.NotesRoute
+import dev.nyx.android.look.lookFrom
+import dev.nyx.android.look.lookPages
+import dev.nyx.android.look.toLook
 import dev.nyx.android.notify.FollowNotices
 import dev.nyx.android.notify.OpenRequest
 import dev.nyx.android.notify.TellOpenPane
@@ -95,6 +106,14 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
     val terminals = remember(container, sampling) { Terminals(link, container.terminals, container.settings) }
     val context = LocalContext.current
     val reviews by remember(sampling) { container.findings.reviews }.collectAsStateWithLifecycle()
+    val looks = remember(container, sampling) { Looks(link, container.look, container.settings) }
+    val notes by remember(sampling) { container.look.notes }.collectAsStateWithLifecycle()
+    val notePictures = remember(sampling) {
+        val look = container.look
+        PictureStore { note, _, side -> look.notePicture(note.toLong(), side) }
+    }
+    fun lookFrom(window: Long, tab: Long): (() -> Unit)? =
+        if (has(Feature.Look)) ({ nav.toLook(workspace.lookFrom(window, tab)) }) else null
     // The destinations whose page has the screen for itself just now.
     val filled = remember { mutableStateMapOf<Destination, Boolean>() }
     fun actions(destination: Destination) = PageActions(
@@ -132,24 +151,37 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                         pairAgain = link::pairAgain,
                         openTailscale = context::openTailscale,
                         answers = container.asks::answers,
+                        openPage = { nav.toLook(LookTarget(LookTarget.Kind.Pane, it)) },
                     ),
                     lastSeen = (state as? LinkState.Reconnecting)?.lastSeen,
                     mismatch = state as? LinkState.VersionMismatch,
                     tailscaleOff = (state as? LinkState.Reconnecting)?.tailscaleOff == true,
                     notKnown = state is LinkState.NotKnown,
+                    look = LookEntry({ nav.navigate(LookListRoute) }, { nav.navigate(NotesRoute()) }, notes.firstOrNull(), notePictures),
                     slots = DetailSlots(
                         single = { open ->
-                            if (has(Feature.Terminals)) HomeTerminal(open, terminals, Around.Beside) else NoTerminalYet(bottom)
+                            if (open.pane.kind == Pane.Kind.Web) {
+                                PageBeside(open, looks, has(Feature.Look), bottom)
+                            } else if (has(Feature.Terminals)) HomeTerminal(open, terminals, Around.Beside) else NoTerminalYet(bottom)
                         },
                         inSplit = { open ->
-                            if (has(Feature.Terminals) && open.active) {
+                            if (has(Feature.Look) && open.active && open.pane.kind == Pane.Kind.Web) {
+                                PageBeside(open, looks, true, 0.dp)
+                            } else if (has(Feature.Terminals) && open.active) {
                                 HomeTerminal(open, terminals, Around.Card)
                             } else {
                                 PaneStateCard(open.pane)
                             }
                         },
                         menu = { open ->
-                            if (has(Feature.Terminals)) ToTerminal(open, nav)
+                            if (open.pane.kind == Pane.Kind.Web) {
+                                if (has(Feature.Look)) ToPage(open, nav)
+                            } else {
+                                if (has(Feature.Look)) {
+                                    GlyphButton(Glyphs.Read, stringResource(R.string.look_from_here), { nav.toLook(workspace.lookFrom(open.window, open.tab.id)) })
+                                }
+                                if (has(Feature.Terminals)) ToTerminal(open, nav)
+                            }
                             ToConversation(open, nav)
                         },
                     ),
@@ -182,6 +214,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     onBack = back,
                     onConversation = { nav.otherSide(AgentRoute(at.window, at.tab, at.pane)) }
                         .takeIf { has(Feature.Agents) },
+                    onLook = lookFrom(at.window, at.tab),
                 )
             }
             composable<AgentRoute> { entry ->
@@ -196,6 +229,8 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                         onAnswer = { link.answer(route.pane, it) },
                     )
                 }
+                // The look in the place of the terminal, on a screen that shows both sides.
+                var beside by rememberSaveable { mutableStateOf(false) }
                 AgentScreen(
                     agents = container.agents,
                     voice = container.replyVoice,
@@ -214,9 +249,19 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                             around = Around.Card,
                         )
                     },
+                    insteadOfTerminal = if (beside) {
+                        { LookScreen(looks, workspace.lookFrom(route.window, route.tab), bottom, onBack = null) }
+                    } else {
+                        null
+                    },
+                    onLook = lookFrom(route.window, route.tab),
+                    onLookBeside = if (has(Feature.Look)) ({ beside = !beside }) else null,
                 )
             }
             settingsPages(nav, container, macName, bottom)
+            lookPages(nav, container, looks, notePictures, bottom, has = { has(Feature.Look) }) { window, tab, pane ->
+                if (pane.kind == Pane.Kind.Agent) nav.toAgent(window, tab, pane.id, ::has) else nav.navigate(TerminalRoute(window, tab, pane.id))
+            }
         }
         // After the graph is set: a notification can lead here before the first frame.
         FollowNotices(container.notices) { request ->
@@ -226,6 +271,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     launchSingleTop = true
                 }
                 is OpenRequest.Changes -> nav.select(Destination.Changes)
+                is OpenRequest.Note -> nav.navigate(NotesRoute(request.id))
             }
         }
     }
@@ -287,6 +333,24 @@ private fun ToTerminal(open: OpenPane, nav: NavHostController) = NyxButton(
     look = ButtonLook.Neutral,
     size = ButtonSize.Small,
 )
+
+/** The same for a web page. */
+@Composable
+private fun ToPage(open: OpenPane, nav: NavHostController) = NyxButton(
+    stringResource(R.string.home_full_screen),
+    { nav.toLook(LookTarget(LookTarget.Kind.Pane, open.pane.id)) },
+    look = ButtonLook.Neutral,
+    size = ButtonSize.Small,
+)
+
+/** The web page that is open beside the tabs. */
+@Composable
+private fun PageBeside(open: OpenPane, looks: Looks, has: Boolean, bottom: Dp) =
+    if (has) {
+        LookScreen(looks, LookTarget(LookTarget.Kind.Pane, open.pane.id), bottom, onBack = null)
+    } else {
+        NotYet(Glyphs.Read, R.string.look_not_yet, bottom)
+    }
 
 /** The terminal of the pane that is open beside the tabs. */
 @Composable

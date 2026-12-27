@@ -113,6 +113,21 @@ object Glyphs {
         line("M2.5 12 S6 5.5 12 5.5 S21.5 12 21.5 12 S18 18.5 12 18.5 S2.5 12 2.5 12 z")
         circle(12f, 12f, 2.8f)
     }
+    /** A new picture of what is looked at. */
+    val Camera = Glyph(24f, 1.7f) {
+        line("M4 8 h3.6 l1.6 -2.5 h5.6 L16.4 8 H20 v11 H4 z")
+        circle(12f, 13.2f, 3.3f)
+    }
+
+    /** Through the pages of a browser. The arrow without a shaft leads out of a screen. */
+    val PageBack = Glyph(24f, 1.7f) { line("M19 12 H5 M11 6 l-6 6 l6 6") }
+    val PageForward = Glyph(24f, 1.7f) { line("M5 12 h14 M13 6 l6 6 l-6 6") }
+    val Share = Glyph(24f, 1.7f) { line("M12 15 V4 M8 7.5 L12 3.5 l4 4 M7 11 H5 v9 h14 v-9 h-2") }
+    val Save = Glyph(24f, 1.7f) { line("M12 4 v11 M7.5 11 l4.5 4.5 L16.5 11 M5 19.5 h14") }
+    val Clock = Glyph(24f, 1.7f) {
+        circle(12f, 12f, 8f)
+        line("M12 7.5 V12 l3 2")
+    }
     val Search = Glyph(24f, 1.7f) {
         circle(10.5f, 10.5f, 6f)
         line("M15 15 l5 5")

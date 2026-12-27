@@ -41,6 +41,7 @@ class SettingsActions(
     val voiceLanguage: () -> Unit = {},
     val useEnglish: () -> Unit = {},
     val downloadVoice: () -> Unit = {},
+    val lookRefresh: () -> Unit = {},
 )
 
 @Composable
@@ -84,6 +85,14 @@ fun SettingsScreen(
             RowDivider(afterGlyph = true)
             ListRow(stringResource(R.string.settings_voice_language), note = voice.line, glyph = Glyphs.Microphone, onClick = actions.voiceLanguage)
             if (voice.missing) MissingVoice(voice, actions)
+        }
+        SettingsGroup(stringResource(R.string.settings_looking)) {
+            ListRow(
+                stringResource(R.string.settings_refresh),
+                note = stringResource(settings.lookRefresh.label),
+                glyph = Glyphs.Clock,
+                onClick = actions.lookRefresh,
+            )
         }
     }
 }

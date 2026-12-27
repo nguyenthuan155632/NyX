@@ -49,6 +49,10 @@ fun NotificationChoicesScreen(
         SwitchRow(stringResource(R.string.settings_long_command), stringResource(R.string.settings_long_command_note), choices.longCommand) { on ->
             onChange { it.copy(longCommand = on) }
         }
+        RowDivider()
+        SwitchRow(stringResource(R.string.settings_pictures), stringResource(R.string.settings_pictures_note), choices.progressPictures) { on ->
+            onChange { it.copy(progressPictures = on) }
+        }
     }
     SettingsGroup(stringResource(R.string.settings_safety)) {
         SwitchRow(stringResource(R.string.settings_answer_there), stringResource(R.string.settings_answer_there_note), choices.answerFromNotification) { on ->

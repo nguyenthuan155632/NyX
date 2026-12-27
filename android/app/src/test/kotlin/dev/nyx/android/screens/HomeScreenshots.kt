@@ -9,17 +9,26 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Dp
 import androidx.test.core.app.ApplicationProvider
+import dev.nyx.android.agent.pictures.PictureStore
 import dev.nyx.android.home.HomeActions
 import dev.nyx.android.home.WorkspaceScreen
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AskAnswers
 import dev.nyx.android.link.LinkState
+import dev.nyx.android.link.Loaded
+import dev.nyx.android.link.PhoneNote
+import dev.nyx.android.link.PictureRef
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.fake.FakePictures
 import dev.nyx.android.link.fake.SampleWorkspace
 import dev.nyx.android.link.fake.changePane
+import dev.nyx.android.look.LookEntry
+import dev.nyx.android.look.shot
 import dev.nyx.android.main.Destination
 import dev.nyx.android.main.MainFrame
 import dev.nyx.android.words.waitingPanes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,6 +84,35 @@ class HomeScreenshots(private val theme: String) {
     private fun Workspace.asking(ask: AgentAsk) = changePane(waitingPanes().first().pane.id) {
         it.copy(question = ask.question, ask = ask)
     }
+
+    /** With what the Mac sent last. */
+    private val entry = LookEntry(
+        {}, {},
+        PhoneNote(1, "Checkout, narrow", pane = 21, at = NOW - 240, picture = PhoneNote.Size(1600, 1000)),
+        PictureStore(Dispatchers.Unconfined) { note, _, side ->
+            Loaded.Ready(FakePictures.read(PictureRef(note, width = 1600, height = 1000), side))
+        },
+    )
+
+    private fun withPictures(name: String, workspace: Workspace, status: Int = 36) {
+        runBlocking { entry.pictures.load(checkNotNull(entry.newest?.shot), 512) }
+        show(status = status) { Home(workspace, online = true, look = entry) }
+        capture("$name-$theme")
+    }
+
+    @Test
+    fun picturesOfTheMac() = withPictures("home-pictures-of-the-mac", quiet)
+
+    @Test
+    fun picturesOfTheMacWhileWaiting() = withPictures("home-pictures-of-the-mac-waiting", waiting)
+
+    @Test
+    @Config(qualifiers = PHONE_LANDSCAPE)
+    fun picturesOfTheMacInLandscape() = withPictures("landscape-home-pictures-of-the-mac", quiet, status = 0)
+
+    @Test
+    @Config(qualifiers = LARGE_TABLET)
+    fun picturesOfTheMacOnATablet() = withPictures("tablet-pictures-of-the-mac", quiet, status = 28)
 
     @Test
     fun nothingWaiting() = home("home-nothing-waiting", quiet)
@@ -158,7 +196,7 @@ class HomeScreenshots(private val theme: String) {
 }
 
 @Composable
-private fun Home(workspace: Workspace?, online: Boolean, mismatch: LinkState.VersionMismatch? = null) {
+private fun Home(workspace: Workspace?, online: Boolean, mismatch: LinkState.VersionMismatch? = null, look: LookEntry? = null) {
     MainFrame(Destination.Workspace, workspace?.waitingPanes().orEmpty().size, {}) { bottom ->
         WorkspaceScreen(
             macName = "MacBook Pro",
@@ -169,6 +207,7 @@ private fun Home(workspace: Workspace?, online: Boolean, mismatch: LinkState.Ver
             actions = HomeActions({ _, _, _ -> }, {}, {}, {}, { _, _, _ -> }, split = {}, answers = { NoAnswers }),
             lastSeen = NOW - 60,
             mismatch = mismatch,
+            look = look,
         )
     }
 }
