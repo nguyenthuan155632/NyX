@@ -60,6 +60,7 @@ struct State {
 /// One that is under way.
 struct Open {
     peer: PeerId,
+    device: DeviceId,
     id: String,
     from: String,
     name: Option<String>,
@@ -107,11 +108,18 @@ impl Open {
 }
 
 impl Uploads {
-    /// Take one in for `peer`, if there is room.
-    fn open(&self, peer: PeerId, with: impl FnOnce(String) -> Open) -> Result<String, String> {
+    /// Take one in for `peer`, which is `device`, if there is room.
+    fn open(&self, peer: PeerId, device: DeviceId, with: impl FnOnce(String) -> Open) -> Result<String, String> {
         let mut state = lock(&self.0);
         if state.open.iter().filter(|open| open.peer == peer).count() >= MAX_UPLOADS {
             return Err(format!("only {MAX_UPLOADS} pictures can be sent at once"));
+        }
+        // A phone that lost its connection comes back before that is noticed: what
+        // it began there does not keep it waiting.
+        if state.open.len() >= MAX_UPLOADS_IN_ALL
+            && let Some(old) = state.open.iter().position(|open| open.device == device && open.peer < peer)
+        {
+            state.open.remove(old);
         }
         if state.open.len() >= MAX_UPLOADS_IN_ALL {
             return Err("other phones are sending pictures: try again shortly".into());
@@ -187,8 +195,8 @@ pub(crate) fn begin(visit: &Visit, device: &DeviceId, plan: Plan) -> Outcome {
     shared.host.upload_begins()?;
     let from = shared.devices.name(device).unwrap_or_else(|| "A phone".into());
     let name = name.map(|name| limits::name(&name, "")).filter(|name| !name.is_empty());
-    let new = |id| Open { peer: visit.id, id, from, name, mime, size, sha256, sum: Sum::default(), data: Vec::new(), next: 0, heard: Instant::now() };
-    let upload = shared.uploads.open(visit.id, new)?;
+    let new = |id| Open { peer: visit.id, device: *device, id, from, name, mime, size, sha256, sum: Sum::default(), data: Vec::new(), next: 0, heard: Instant::now() };
+    let upload = shared.uploads.open(visit.id, *device, new)?;
     // The keeper sees to it when nothing more comes.
     shared.desk.poke();
     value(UploadBegun { upload })

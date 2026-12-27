@@ -226,6 +226,23 @@ fn only_so_many_are_under_way_and_each_is_of_its_connection() {
 }
 
 #[test]
+fn a_phone_that_comes_back_is_not_held_up_by_what_it_began() {
+    let (mac, _album) = album(times());
+    let (phone, other) = (mac.pair("Phone"), mac.pair("Other"));
+    let bytes = picture(100);
+    // Nobody has noticed yet that these two are dead.
+    let dead = [mac.session(&phone), mac.session(&phone)];
+    let began: Vec<String> = dead.iter().flat_map(|session| [begin(session, &bytes).unwrap(), begin(session, &bytes).unwrap()]).collect();
+    assert_eq!(began.len(), MAX_UPLOADS_IN_ALL);
+    assert!(refused(begin(&mac.session(&other), &bytes)).starts_with("other phones"), "it is not its own");
+    let back = mac.session(&phone);
+    let upload = begin(&back, &bytes).unwrap();
+    assert_eq!(refused(chunk(&dead[0], &began[0], 0, &bytes)), OVER, "the oldest made room");
+    chunk(&back, &upload, 0, &bytes).unwrap();
+    end(&back, &upload).unwrap();
+}
+
+#[test]
 fn one_of_which_nothing_more_comes_is_let_go() {
     let idle = Duration::from_millis(150);
     let (mac, album) = album(Timing { upload: idle, ..times() });

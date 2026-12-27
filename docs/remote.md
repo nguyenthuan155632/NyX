@@ -608,7 +608,8 @@ word for it, and then says what becomes of it.
   begins again then.
 - One connection has 2 uploads under way at most, and all together have 4. One of which nothing comes for 30
   seconds is let go, and so are those of a connection that ends. The bytes are in memory until
-  all of them are here, and take only the room of what came.
+  all of them are here, and take only the room of what came. Where all 4 are under way, the oldest
+  that the same phone began on an earlier connection makes room: that one is most likely dead.
 - `upload` is a word of this connection. `file` is one of the app, good on every
   connection for as long as the app keeps the picture. Nobody can guess it, and it says nothing of where the
   file is. No request has a path in it, and the `name` is cut to one line of 64 characters and never
