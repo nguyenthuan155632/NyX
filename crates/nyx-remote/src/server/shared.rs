@@ -4,7 +4,7 @@
 //! it calls the host.
 
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::SystemTime;
 
@@ -21,12 +21,18 @@ use super::threads::Threads;
 use super::uploads::Uploads;
 use super::watches::Watches;
 use super::{Host, Notice, Options};
-use crate::id::DeviceId;
+use crate::id::{DeviceId, hex};
 use crate::limits::{self, PROTOCOL};
 use crate::outbox::Outbox;
-use crate::sync::lock;
+use crate::sync::{lock, random};
 use crate::timing::Timing;
 use crate::wire::Welcome;
+
+/// The one of this process, as [`Welcome::run`] says it.
+fn run() -> String {
+    static RUN: LazyLock<String> = LazyLock::new(|| hex(&random::<8>()));
+    RUN.clone()
+}
 
 pub(crate) struct Shared {
     pub host: Arc<dyn Host>,
@@ -52,7 +58,7 @@ impl Shared {
     pub(crate) fn new(options: Options, host: Arc<dyn Host>, timing: Timing) -> io::Result<Self> {
         Ok(Self {
             host,
-            welcome: Welcome { mac: limits::name(&options.mac_name, "Mac"), nyx: options.nyx_version, proto: PROTOCOL, features: Vec::new(), limits: None },
+            welcome: Welcome { mac: limits::name(&options.mac_name, "Mac"), nyx: options.nyx_version, proto: PROTOCOL, features: Vec::new(), limits: None, run: Some(run()) },
             devices: Devices::load(options.store)?,
             peers: Peers::default(),
             desk: Desk::default(),

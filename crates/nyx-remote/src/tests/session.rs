@@ -24,7 +24,9 @@ fn a_paired_phone_connects_and_is_told_where_it_is() {
     }
     mac.clock.forward(60);
     let session = mac.session(&phone);
-    assert_eq!(*session.welcome(), Welcome { mac: "Studio".into(), nyx: "1.2.3".into(), proto: 1, features: vec![], limits: None });
+    let run = session.welcome().run.clone();
+    assert!(run.as_ref().is_some_and(|run| run.len() == 16 && run.bytes().all(|digit| digit.is_ascii_hexdigit())));
+    assert_eq!(*session.welcome(), Welcome { mac: "Studio".into(), nyx: "1.2.3".into(), proto: 1, features: vec![], limits: None, run });
     assert_eq!(mac.notice(), Notice::PeersChanged);
     let device = mac.server.devices().remove(0);
     assert!(device.connected);

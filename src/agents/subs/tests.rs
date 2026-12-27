@@ -87,6 +87,7 @@ fn each_subagent_is_told_with_its_step() {
     assert_eq!((back.started, back.ended, back.report), (Some(BEGAN / 1000 + 60), Some(BEGAN / 1000 + 180), true));
     let AgentItem::Step(step) = &first[4] else { panic!("{first:?}") };
     assert_eq!((step.kind, &*step.title), (nyx_remote::StepKind::Other, "Agent: Count the tests"));
+    assert!(first.iter().all(|item| !matches!(item, AgentItem::Step(step) if step.pending && step.failed)), "what is gone does not run");
     // What one did so far is counted in its own transcript, of the one that works as of
     // the one that went on after it was done.
     let news = convo.look().unwrap();

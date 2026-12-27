@@ -69,7 +69,9 @@ fn the_items_are_written_as_the_phone_reads_them() {
     both(AgentItem::Prompt { id: "1".into(), text: "Fix it".into(), pictures: vec![], files: vec![] }, r#"{"type":"prompt","id":"1","text":"Fix it"}"#);
     both(message(2, "**Done**"), r#"{"type":"message","id":"2","markdown":"**Done**"}"#);
     let plain = AgentStep { id: "3".into(), kind: StepKind::Read, title: "Read 3 files".into(), ..AgentStep::default() };
+    let under_way = AgentStep { pending: true, ..plain.clone() };
     both(AgentItem::Step(plain), r#"{"type":"step","id":"3","kind":"Read","title":"Read 3 files"}"#);
+    both(AgentItem::Step(under_way), r#"{"type":"step","id":"3","kind":"Read","title":"Read 3 files","pending":true}"#);
     let full = AgentStep {
         id: "4".into(),
         kind: StepKind::Run,
@@ -79,6 +81,7 @@ fn the_items_are_written_as_the_phone_reads_them() {
         removed: Some(0),
         result: some("1 failed"),
         failed: true,
+        pending: false,
         excerpt: some("\u{1b}[31mFAIL"),
         detail: Some(StepDetail::Output { text: "FAIL".into() }),
         pictures: vec![],

@@ -385,7 +385,7 @@ for the wait for a commit message, and counts among the 16 that all phones have 
 
 | Request | What it does | `result` |
 | --- | --- | --- |
-| `{"t":"hello","id":1,"app":"1.0","proto":1}` | Has to be the first. `app` is the version of the app | `{"mac":"Studio","nyx":"0.1.0","proto":1,"features":["term"]}`, and [`limits`](#what-may-be-sent) with the feature `upload` |
+| `{"t":"hello","id":1,"app":"1.0","proto":1}` | Has to be the first. `app` is the version of the app | `{"mac":"Studio","nyx":"0.1.0","proto":1,"features":["term"],"run":"5f0c9a7be21d4408"}`, and [`limits`](#what-may-be-sent) with the feature `upload`. [`run`](#the-run-of-nyx) is another one after each start of NyX |
 | `{"t":"watch","id":2}` | Sends the workspace now and whenever it changes. Again, it sends it again | |
 | `{"t":"new_tab","id":3,"window":1}` | Opens a tab in the window with this id | |
 | `{"t":"answer","id":4,"pane":7,"text":"yes"}` | Types the text into the pane of an agent that waits, and presses Return | |
@@ -407,6 +407,14 @@ for the wait for a commit message, and counts among the 16 that all phones have 
 It is the app that lists what it really does, in `Host::features`. A Mac that leaves
 `features` out has none of them, and a phone passes over a name that it does not know.
 All of them are in `crates/nyx-remote`. NyX does what all of these names stand for.
+
+#### The run of NyX
+
+`run` is a random word that NyX makes as it starts and keeps until it quits, also while its remote
+is off and on again. The ids of windows, tabs and panes are those of one run: NyX counts from the
+start again after a restart, so pane 7 is another pane then. A phone that keeps something for a pane,
+such as a draft or a picture that waits, keeps `run` with it and lets go of it, or asks, when the next
+`hello` says another one. A Mac from before there was one leaves it out.
 
 A request that the Mac does not know, or that lacks something, gets a reply with
 an error, and the connection stays. So a newer phone can ask an older Mac and
@@ -549,7 +557,7 @@ app on the Mac that knows and has to see to this; the crate only passes it on.
 | --- | --- |
 | Status | `{"type":"loading"}`, `ready`, `waiting`, `finished`, `unavailable`, `working` with an `activity`, or `stopped` with a `reason`; both may be left out. `read-only` is what the app says to itself without a connection |
 | Item | `{"type":"prompt","id":…,"text":…}` with [`pictures`](#pictures-in-it) and [`files`](#what-nyx-does-with-another-file) where there are any, `{"type":"message","id":…,"markdown":…}` or a step |
-| Step | `{"type":"step","id":…,"kind":…,"title":…}`, where `kind` is `Read`, `Edit`, `Run`, `Search` or `Other`, and what there is of `note`, `added`, `removed`, `result`, `failed`, `excerpt`, `pictures`, [`agent`](#subagents) |
+| Step | `{"type":"step","id":…,"kind":…,"title":…}`, where `kind` is `Read`, `Edit`, `Run`, `Search` or `Other`, and what there is of `note`, `added`, `removed`, `result`, `failed`, `pending`, `excerpt`, `pictures`, [`agent`](#subagents) |
 | Info | What the agent runs with: what is known of `model`, `effort`, `context_pct`, `cost`, `mode`, `cwd`, `branch`. See [below](#what-it-runs-with) |
 | Agents running | `agents_running`: how many [subagents](#subagents) work now. Left out when none does |
 | Line of a diff | `kind` (`Same`, `Added`, `Removed` or `Gap`), `text`, and `number` if it has one |
@@ -559,6 +567,9 @@ app on the Mac that knows and has to see to this; the crate only passes it on.
   long. An item keeps its id when it changes.
 - `ask` is null when the agent asks nothing. A field that is false or null is left out
   elsewhere.
+- `pending` is true for a step that was called and is not over: it runs, or waits for a word of the
+  person. The item comes again without it once it is. A Mac from before there was `pending` never
+  says it, so there it cannot be told from a step that is done.
 - A step comes without its `detail`, which only `agent_detail` reads. The app puts it
   into the step, and keeps it when the step changes.
 - What is too long is cut and ends with `…`, also the command of an ask. Of an output the

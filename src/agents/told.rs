@@ -161,6 +161,7 @@ fn step(step: &Step, subs: &Subs) -> AgentStep {
         removed: step.removed,
         result: if gone { Some("stopped".into()) } else { step.result.clone() },
         failed: step.failed || gone,
+        pending: step.pending && !gone,
         excerpt: step.excerpt.clone(),
         detail: None,
         pictures: pictures(&step.pictures),

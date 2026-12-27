@@ -45,10 +45,11 @@ fn a_file_is_written_as_the_document_says() {
 /// Those that are installed say hello to a Mac that says more.
 #[test]
 fn what_is_taken_is_said_with_the_hello_and_may_be_missing() {
-    let welcome = |features: Vec<&str>| Welcome { mac: "Studio".into(), nyx: "1".into(), proto: 1, limits: UploadLimits::of(&features), features: features.into_iter().map(Into::into).collect() };
+    let welcome = |features: Vec<&str>| Welcome { mac: "Studio".into(), nyx: "1".into(), proto: 1, limits: UploadLimits::of(&features), features: features.into_iter().map(Into::into).collect(), run: None };
     both(welcome(vec!["upload", "upload_files"]), r#"{"mac":"Studio","nyx":"1","proto":1,"features":["upload","upload_files"],"limits":{"picture":12582912,"file":33554432,"reply_files":4,"uploads":2}}"#);
     both(welcome(vec!["upload"]), r#"{"mac":"Studio","nyx":"1","proto":1,"features":["upload"],"limits":{"picture":12582912,"reply_files":4,"uploads":2}}"#);
     both(welcome(vec!["term"]), r#"{"mac":"Studio","nyx":"1","proto":1,"features":["term"]}"#);
+    both(Welcome { run: Some("5f0c".into()), ..welcome(vec!["term"]) }, r#"{"mac":"Studio","nyx":"1","proto":1,"features":["term"],"run":"5f0c"}"#);
 }
 
 #[test]

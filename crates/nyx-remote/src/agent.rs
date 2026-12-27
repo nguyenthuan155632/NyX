@@ -82,6 +82,10 @@ pub struct AgentStep {
     pub result: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub failed: bool,
+    /// It was called and has not come to an end: it runs, or waits for a word of the
+    /// person. One without this is over, whatever its title says.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pending: bool,
     /// The few lines of output that matter. They may have colour codes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub excerpt: Option<String>,

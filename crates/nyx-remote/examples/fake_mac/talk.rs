@@ -210,8 +210,7 @@ impl Player<'_> {
             Said::Answer(_) => self.say("The branches stay."),
             Said::Text(text, sent) => self.heard(text, sent),
         }
-        self.work("Running pnpm test auth");
-        self.step(StepKind::Run, "Ran pnpm test auth", |step| step.result = Some("25 passed".into()));
+        self.run_tests();
         self.say("The login no longer times out:\n\n- `isExpired` compares **milliseconds**\n- 25 tests pass 🎉");
     }
 
@@ -275,6 +274,16 @@ impl Player<'_> {
         let mut step = AgentStep { kind, title: title.into(), ..AgentStep::default() };
         with(&mut step);
         self.add(|id| AgentItem::Step(AgentStep { id, ..step }));
+    }
+
+    /// A step that is told as it begins, and again as it ends.
+    fn run_tests(&self) {
+        let id = self.mac.talk.lock().unwrap().fresh();
+        let step = AgentStep { id, kind: StepKind::Run, title: "Run pnpm test auth".into(), pending: true, ..AgentStep::default() };
+        let done = AgentStep { title: "Ran pnpm test auth".into(), result: Some("25 passed".into()), pending: false, ..step.clone() };
+        self.mac.agent(AgentChange { upserts: vec![AgentItem::Step(step)], ..AgentChange::default() });
+        self.work("Running pnpm test auth");
+        self.mac.agent(AgentChange { upserts: vec![AgentItem::Step(done)], ..AgentChange::default() });
     }
 
     fn add(&self, item: impl FnOnce(String) -> AgentItem) {

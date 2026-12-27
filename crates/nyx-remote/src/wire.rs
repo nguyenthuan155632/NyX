@@ -69,6 +69,12 @@ pub struct Welcome {
     /// of it, and takes pictures of at most 12 MiB if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<UploadLimits>,
+    /// Another one each time that NyX starts, and the same until it quits, also
+    /// when its remote was off in between. The numbers of windows, tabs and panes
+    /// are those of one run: under another one they are not the same panes. A NyX
+    /// from before there was one says none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
 }
 
 impl Welcome {
