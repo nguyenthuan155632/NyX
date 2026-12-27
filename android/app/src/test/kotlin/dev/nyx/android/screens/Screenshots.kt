@@ -1,6 +1,10 @@
 package dev.nyx.android.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.WindowInsets
@@ -10,6 +14,7 @@ import androidx.core.graphics.Insets
 import androidx.core.view.WindowInsetsCompat
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxTheme
 
 /** The frame of the design: 412 x 892 dp, drawn at two pixels per dp. */
@@ -42,7 +47,10 @@ fun ComposeContentTestRule.show(
         DeviceConfigurationOverride(
             DeviceConfigurationOverride.WindowInsets(systemBars(status, keyboard)) then
                 DeviceConfigurationOverride.FontScale(fontScale),
-        ) { NyxTheme(dark, content) }
+        ) {
+            // The ground that the app paints under every page.
+            NyxTheme(dark) { Box(Modifier.fillMaxSize().background(Nyx.colors.background)) { content() } }
+        }
     }
     mainClock.advanceTimeByFrame()
 }

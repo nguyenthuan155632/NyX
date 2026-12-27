@@ -3,7 +3,6 @@ package dev.nyx.android.main
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -50,7 +49,6 @@ import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.LowRailWidth
-import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.RailWidth
 import dev.nyx.android.design.WindowShape
@@ -279,7 +277,8 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
 
 /**
  * The destinations around the [content]: a bar below it, or a rail beside it when the window is wide. Without the bar
- * the content reaches the bottom edge and gets the height of the system bar there, to keep its last line clear.
+ * the content reaches the bottom edge and gets the height of the system bar there, to keep its last line clear. The ground
+ * is that of the app, painted once: each more over the whole screen costs time in every frame.
  */
 @Composable
 fun MainFrame(
@@ -289,7 +288,7 @@ fun MainFrame(
     findings: Int = 0,
     content: @Composable (bottom: Dp) -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().background(Nyx.colors.background)) {
+    Box(Modifier.fillMaxSize()) {
         val shape = windowShape()
         val bar = selected != null && !shape.hasRail
         val system = WindowInsets.systemBars.union(WindowInsets.displayCutout)

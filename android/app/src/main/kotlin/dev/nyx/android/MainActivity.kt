@@ -23,6 +23,8 @@ class MainActivity : ComponentActivity() {
         val container = (application as NyxApplication).container
         if (savedInstanceState == null) follow(intent)
         enableEdgeToEdge()
+        // The app paints all of the window itself.
+        window.setBackgroundDrawable(null)
         setContent {
             val settings by container.settings.settings.collectAsStateWithLifecycle()
             val dark = when (settings.theme) {

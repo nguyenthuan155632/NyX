@@ -16,7 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -51,7 +50,8 @@ internal fun CodeBox(code: String, language: String?, modifier: Modifier = Modif
         }
     }
     val shown = remember(code, language, colors.isDark) { Documents.code(code, language, colors.isDark) }
-    Column(modifier.fillMaxWidth().clip(FieldShape).background(colors.sunken)) {
+    // Its lines are cut where they scroll, so the corners need no clip.
+    Column(modifier.fillMaxWidth().background(colors.sunken, FieldShape)) {
         Row(Modifier.padding(start = Space.s16, end = Space.s4), verticalAlignment = Alignment.CenterVertically) {
             Text(language ?: stringResource(R.string.agent_code), Modifier.weight(1f), style = NyxType.tag, color = colors.muted)
             RoundButton(

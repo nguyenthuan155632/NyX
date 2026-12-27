@@ -91,8 +91,10 @@ fun TerminalFrame(state: FrameState, actions: FrameActions) {
     val palette = palette(state.settings.terminal.colours)
     // What is under the terminal, such as the destinations or another pane, in pixels.
     var below by remember { mutableIntStateOf(0) }
+    // A card has a ground that is not that of the app.
+    val ground = if (state.around == Around.Card) Modifier.background(Nyx.colors.background) else Modifier
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Nyx.colors.background).onGloballyPositioned {
+        Modifier.fillMaxSize().then(ground).onGloballyPositioned {
             below = (it.findRootCoordinates().size.height - it.boundsInRoot().bottom).roundToInt()
         },
     ) {

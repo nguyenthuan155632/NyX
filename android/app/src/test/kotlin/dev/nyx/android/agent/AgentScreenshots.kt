@@ -2,6 +2,7 @@ package dev.nyx.android.agent
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -9,6 +10,8 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import dev.nyx.android.agent.ask.TapGate
 import dev.nyx.android.agent.voice.FakeVoiceSource
 import dev.nyx.android.link.AgentItem.Step
@@ -112,6 +115,22 @@ class AgentScreenshots(private val theme: String) {
         compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(0)
         pause(600)
         capture("agent-long-answer-$theme")
+    }
+
+    /** Nothing of the conversation is seen between the field and the keyboard, or cut in the middle under the bar. */
+    @Test
+    fun awayFromTheEndWithTheKeyboard() = scrolledBack("agent-scrolled-back-keyboard", keyboard = 320)
+
+    @Test
+    fun awayFromTheEnd() = scrolledBack("agent-scrolled-back", keyboard = 0)
+
+    private fun scrolledBack(name: String, keyboard: Int) {
+        compose.show(dark = theme == "dark", keyboard = keyboard) { Page(view(AgentStatus.Finished, SampleAnswers.long(SINCE))) }
+        pause(600)
+        compose.onAllNodes(hasScrollToIndexAction()).onFirst().performTouchInput { swipeDown(top, bottom * 0.6f, 600) }
+        pause(2_000)
+        compose.onNodeWithContentDescription("Go to the latest").assertIsDisplayed()
+        capture("$name-$theme")
     }
 
     @Test

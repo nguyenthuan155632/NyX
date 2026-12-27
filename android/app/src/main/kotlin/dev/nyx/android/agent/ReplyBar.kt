@@ -11,7 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -70,7 +70,12 @@ fun ReplyBar(
     }
 }
 
-/** What scrolls below fades into [ground] before it reaches the field. */
-private fun Modifier.fadesUp(ground: Color) = drawBehind {
-    drawRect(Brush.verticalGradient(0f to ground.copy(alpha = 0f), 0.35f to ground.copy(alpha = 0.9f), 0.7f to ground))
+/**
+ * What scrolls below fades into [ground] before it reaches the field, and nothing of it is seen from there on: neither
+ * beside the field nor between it and the keyboard, however high that is.
+ */
+private fun Modifier.fadesUp(ground: Color) = drawWithCache {
+    val end = 28.dp.toPx()
+    val fade = Brush.verticalGradient(0f to ground.copy(alpha = 0f), 0.6f to ground.copy(alpha = 0.9f), 1f to ground, endY = end)
+    onDrawBehind { drawRect(fade) }
 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
@@ -41,7 +42,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
@@ -150,12 +153,12 @@ fun ConversationList(
     val answer = remember { { id: String -> (currentItems.find { it.id == id } as? AgentItem.Message)?.markdown.orEmpty() } }
     val currentBottom by rememberUpdatedState(bottom)
     val around = remember { Room(Space.s20, Space.s8) { currentBottom() + Space.s16 } }
-    val aboveBottom = remember { Room(0.dp, 0.dp) { currentBottom() + Space.s4 } }
+    val aboveBottom = remember { Room(Space.s8, 0.dp) { currentBottom() } }
     val currentToggle by rememberUpdatedState(::toggle)
     val onToggle = remember { { key: String -> currentToggle(key) } }
 
     Box(modifier) {
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = around) {
+        LazyColumn(Modifier.fillMaxSize().fadesUnderTheBar(list, Nyx.colors.background), state = list, contentPadding = around) {
             items(lines, key = { it.key }, contentType = { it.kind }) { line ->
                 InColumn(line.space) {
                     when (val content = line.content) {
@@ -175,12 +178,22 @@ fun ConversationList(
         AnimatedVisibility(readingOlder, Modifier.align(Alignment.TopCenter).padding(top = Space.s8), enter = fadeIn(), exit = fadeOut()) {
             ReadingOlder()
         }
-        AnimatedVisibility(
-            visible = !follow.pinned && follow.isAway,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(aboveBottom),
-            enter = fadeIn(),
-            exit = fadeOut(),
-        ) { ToLatest(hasNews(items, follow.lastRead)) { scope.launch { follow.toEnd(list, animated = true) } } }
+        // At the side, where few lines reach, and clear of the field.
+        Box(Modifier.align(Alignment.BottomCenter).widthIn(max = ReadingWidth).fillMaxWidth().padding(aboveBottom)) {
+            AnimatedVisibility(!follow.pinned && follow.isAway, Modifier.align(Alignment.CenterEnd), enter = fadeIn(), exit = fadeOut()) {
+                ToLatest(hasNews(items, follow.lastRead)) { scope.launch { follow.toEnd(list, animated = true) } }
+            }
+        }
+    }
+}
+
+/** What has scrolled past the top fades out there instead of ending in the middle of a line. */
+private fun Modifier.fadesUnderTheBar(list: LazyListState, ground: Color) = drawWithCache {
+    val height = 20.dp.toPx()
+    val fade = Brush.verticalGradient(listOf(ground, ground.copy(alpha = 0f)), endY = height)
+    onDrawWithContent {
+        drawContent()
+        if (list.canScrollBackward) drawRect(fade, size = size.copy(height = height))
     }
 }
 
@@ -269,12 +282,13 @@ private fun ReadingOlder() {
 @Composable
 private fun ToLatest(news: Boolean, onClick: () -> Unit) {
     val colors = Nyx.colors
-    Box(Modifier.padding(Space.s4)) {
+    // A ring of the ground keeps it apart from the words it stands beside.
+    Box(Modifier.background(colors.background, CircleShape).padding(6.dp)) {
         RoundButton(
             Glyphs.ToBottom,
             stringResource(if (news) R.string.agent_new_messages else R.string.agent_to_latest),
             onClick,
-            Modifier.shadow(6.dp, CircleShape).border(1.dp, colors.line, CircleShape),
+            Modifier.border(1.dp, colors.line, CircleShape),
             size = Space.touch,
             icon = 20.dp,
             fill = colors.card,

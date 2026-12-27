@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -47,7 +46,6 @@ import dev.nyx.android.agent.voice.VoicePanel
 import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.agent.voice.VoiceState
 import dev.nyx.android.design.LowBelow
-import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.WideFrom
 import dev.nyx.android.link.AgentAsk
@@ -123,7 +121,7 @@ fun AgentPage(
     insteadOfTerminal: (@Composable () -> Unit)? = null,
     pictures: Pictures = NoPictures,
 ) {
-    BoxWithConstraints(modifier.fillMaxSize().background(Nyx.colors.background)) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
         val low = maxHeight < LowBelow && maxWidth >= WideFrom
         val both = terminal != null && maxWidth >= BothFrom && !low
         val shape = if (low) DockShape.Beside(bottom) else DockShape.Below(bottom, maxHeight * 0.75f)
