@@ -3,6 +3,7 @@ package dev.nyx.android.terminal.pictures
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.geometry.Offset
 import dev.nyx.android.terminal.Scrollback
 import dev.nyx.android.terminal.TerminalState
@@ -12,8 +13,8 @@ import dev.nyx.android.terminal.TerminalState
 class InlaidPictures(private val state: TerminalState, private val scrollback: Scrollback, private val read: () -> Int) : InView {
     private var block = LongRange.EMPTY
 
-    /** The lines in view and some around them. They stay the same while the text moves by a few lines. */
-    private val around: LongRange by derivedStateOf {
+    /** The lines in view and some around them. They stay the same while the text moves by a few lines, and so does all that is made of them. */
+    private val around: LongRange by derivedStateOf(structuralEqualityPolicy()) {
         val view = state.viewport ?: return@derivedStateOf LongRange.EMPTY
         val first = view.lineAt(0f)
         val last = view.lineAt(view.height - 1f)
