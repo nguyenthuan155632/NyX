@@ -49,6 +49,7 @@ import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
 import dev.nyx.android.design.Tone
 import dev.nyx.android.findings.ago
+import dev.nyx.android.home.layoutTrim
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.PhoneNote
 import dev.nyx.android.link.PictureRef
@@ -144,7 +145,9 @@ private fun NoteCard(
             horizontalArrangement = Arrangement.End,
         ) {
             Row(
+                // As high as a finger needs, without room of its own in the card.
                 Modifier
+                    .layoutTrim(12.dp)
                     .clip(KeyShape)
                     .clickable(role = Role.Button, onClickLabel = stringResource(R.string.notes_open_pane)) { onPane(window, tab.id, pane) }
                     .heightIn(min = 48.dp)
