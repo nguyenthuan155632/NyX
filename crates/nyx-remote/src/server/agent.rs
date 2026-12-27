@@ -23,8 +23,6 @@ pub enum AgentGone {
     Unsupported,
     /// There is no such pane, or no agent in it.
     Closed,
-    /// It cannot be read, and why.
-    Failed(String),
 }
 
 /// How a phone answers what an agent asks.
@@ -48,7 +46,6 @@ impl std::fmt::Display for AgentGone {
         f.write_str(match self {
             AgentGone::Unsupported => NO_AGENTS,
             AgentGone::Closed => "there is no agent in this pane",
-            AgentGone::Failed(why) => why,
         })
     }
 }
