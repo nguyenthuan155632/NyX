@@ -7,7 +7,7 @@ use crate::gitpanel::findings::tests::{World, lines};
 use crate::remote::repos::Repos;
 
 fn known(w: &World, times: &Times) -> Known {
-    Known { reviews: w.service.reviews(), times: times.clone(), left: HashSet::new(), dirs: vec![w.work.clone()] }
+    Known { reviews: w.service.reviews(), times: times.clone(), left: HashSet::new(), panes: HashMap::new(), dirs: vec![w.work.clone()] }
 }
 
 fn texts(lines: &FindingLines) -> Vec<(LineKind, Option<u32>, &str)> {

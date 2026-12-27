@@ -97,6 +97,7 @@ impl App {
         if self.remote.watch.fronts.take(fronts, history::now()) || !agents.is_empty() {
             self.remote_changed();
             self.findings_changed();
+            self.repos_changed();
         }
     }
 

@@ -6,6 +6,7 @@ use nyx_review::{Reviews, State, Status};
 
 use super::*;
 use crate::pilot::destination::Held;
+use crate::remote::asking::{Does, Taker, WAITS, works};
 use crate::remote::host::{Reply, too_late};
 use crate::remote::reviews::{Known, named};
 use crate::remote::{Front, unix};
@@ -16,7 +17,6 @@ const SETTLES: Duration = Duration::from_millis(400);
 const RESTS: u32 = 10;
 
 const NO_AGENT: &str = "there is no agent in this pane";
-const WAITS: &str = "the agent waits for an answer: answer it first";
 
 impl App {
     /// The reviews are `reviews` now.
@@ -37,7 +37,8 @@ impl App {
         // One that NyX read from a file has no terminal, and is finished.
         let left = |review: &nyx_review::Review| review.state == State::Open && self.review_panes.get(&review.id).is_none_or(|pane| !self.panes.contains_key(pane));
         let left = reviews.iter().filter(|review| left(review)).map(|review| review.id.clone()).collect();
-        Known { times: self.remote.times.clone(), left, dirs: self.open_folders(), reviews }
+        let panes = self.review_panes.iter().filter(|(_, pane)| self.panes.contains_key(pane)).map(|(review, pane)| (review.clone(), *pane)).collect();
+        Known { times: self.remote.times.clone(), left, panes, dirs: self.open_folders(), reviews }
     }
 
     /// Files changed: the lines of the findings may be elsewhere. It takes git
@@ -80,41 +81,51 @@ impl App {
         Ok(())
     }
 
-    /// The panes with an agent that reads what it is told, those with nothing
-    /// to do first. NyX starts none itself.
-    pub(super) fn agent_targets(&self) -> Vec<AgentTarget> {
+    /// The agents that read what they are told, those with nothing to do first.
+    pub(super) fn agent_takers(&self) -> Vec<Taker> {
         let mut windows: Vec<(i64, &Win)> = self.windows.values().filter_map(|win| Some((listed_number(&win.window)?, win))).collect();
         windows.sort_by_key(|(number, _)| *number);
         let panes = windows.into_iter().flat_map(|(_, win)| &win.tabs).flat_map(|tab| tab.tree.ids()).filter_map(|id| self.panes.get(&id));
-        let mut targets: Vec<(bool, AgentTarget)> = panes.filter_map(|pane| self.agent_target(pane)).collect();
-        targets.sort_by_key(|(busy, _)| *busy);
-        targets.into_iter().map(|(_, target)| target).collect()
+        let mut takers: Vec<Taker> = panes.filter_map(|pane| self.agent_taker(pane)).collect();
+        takers.sort_by_key(|taker| taker.does != Does::Rests);
+        takers
     }
 
-    /// The agent in `pane`, and whether it is at work.
-    fn agent_target(&self, pane: &Pane) -> Option<(bool, AgentTarget)> {
+    /// Those a phone offers for a request. NyX starts none itself.
+    pub(super) fn agent_targets(&self) -> Vec<AgentTarget> {
+        let told = |taker: Taker| {
+            let folder = taker.folder.as_deref().and_then(|folder| folder.file_name()).map(|name| status::clean(&name.to_string_lossy()));
+            let reviewed = self.review_panes.values().any(|of| *of == taker.pane);
+            let parts = [folder.map(|name| format!("In {name}")), reviewed.then(|| "started a review".into()), (taker.does == Does::Works).then(|| "at work".into())];
+            AgentTarget { pane: Some(taker.pane), name: taker.name, note: parts.into_iter().flatten().collect::<Vec<_>>().join(", ") }
+        };
+        self.agent_takers().into_iter().filter(|taker| taker.does != Does::Waits).map(told).collect()
+    }
+
+    fn agent_taker(&self, pane: &Pane) -> Option<Taker> {
         let seen = self.remote.watch.fronts.of(pane.id, Held::of(&pane.pty))?;
         let Front::Agent(kind) = &seen.front else { return None };
         self.pane_that_reads(pane.id).ok()?;
         let status = self.agents.of(pane.id).map(|known| &known.state.status);
-        if status == Some(&nyx_agents::Status::Waiting) {
-            return None;
-        }
-        let folder = pane.cwd.as_deref().and_then(|cwd| cwd.file_name()).map(|name| status::clean(&name.to_string_lossy()));
-        let busy = matches!(status, Some(nyx_agents::Status::Working { .. }));
-        let reviewed = self.review_panes.values().any(|of| *of == pane.id);
-        let parts = [folder.map(|name| format!("In {name}")), reviewed.then(|| "started a review".into()), busy.then(|| "at work".into())];
-        let note = parts.into_iter().flatten().collect::<Vec<_>>().join(", ");
-        Some((busy, AgentTarget { pane: Some(pane.id), name: kind.program().into(), note }))
+        let does = match status {
+            Some(nyx_agents::Status::Waiting) => Does::Waits,
+            Some(nyx_agents::Status::Working { .. }) => Does::Works,
+            _ => Does::Rests,
+        };
+        let read = self.agent_posted(pane.id).is_some_and(|posted| !posted.kept && posted.transcript.is_some());
+        Some(Taker { pane: pane.id, name: kind.program().into(), folder: pane.cwd.clone().or_else(|| pane.git.cwd.clone()), does, read })
     }
 
     /// Hands `text` to the agent in pane `id` and has it begin: that it was
-    /// chosen on the phone is the person's word for it.
-    pub(super) fn request_from_phone(&mut self, id: u64, text: &str, asked: Instant, reply: Reply) {
+    /// chosen on the phone is the person's word for it. With `rests` one that is
+    /// at work does not get it.
+    pub(super) fn request_from_phone(&mut self, id: u64, text: &str, rests: bool, asked: Instant, reply: Reply) {
         let refused = if too_late(asked, crate::remote::host::TYPING, Instant::now()) {
             Some(instance::BUSY.to_string())
         } else if self.agents.of(id).is_some_and(|known| known.state.status == nyx_agents::Status::Waiting) {
             Some(WAITS.into())
+        } else if rests && self.agents.of(id).is_some_and(|known| matches!(known.state.status, nyx_agents::Status::Working { .. })) {
+            Some(works("the agent"))
         } else {
             match self.agent_to_answer(id) {
                 Ok(Some(_)) => None,

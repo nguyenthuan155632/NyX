@@ -2,7 +2,7 @@
 //! windows. The server calls this on threads of its own; the app never waits
 //! for one of them here.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
@@ -13,8 +13,10 @@ use nyx_remote::{
     TermHistory, TermInput, TermScreen, Workspace, feature,
 };
 
+use super::asking::{self, Taker, Wait};
 use super::front::Look;
 use super::look::{self, Sight};
+use super::prompts;
 use super::repos::{self, Repos};
 use super::reviews::{Checks, Known};
 use super::route::Way;
@@ -43,7 +45,10 @@ pub enum Event {
     /// Which agents can take a request.
     Targets(SyncSender<Vec<AgentTarget>>),
     /// A request for the agent in a pane.
-    Request { pane: u64, text: String, asked: Instant, reply: Reply },
+    /// With `rests` only for one that has nothing to do.
+    Request { pane: u64, text: String, rests: bool, asked: Instant, reply: Reply },
+    /// The agents there are, those that have nothing to do first.
+    Takers(SyncSender<Vec<Taker>>),
     /// What there is to look at.
     Offers(SyncSender<Vec<LookOffer>>),
     /// What a picture is made of.
@@ -142,13 +147,44 @@ impl Link {
         self.ask(instance::ANSWER_WAIT, |reply| Event::Look { target, asked, reply })?
     }
 
+    fn takers(&self) -> Result<Vec<Taker>, String> {
+        self.ask(instance::ANSWER_WAIT, Event::Takers)
+    }
+
+    /// Hands `text` to the agent in `pane`, which begins with it at once.
+    fn request(&self, pane: u64, text: String, rests: bool) -> Result<(), String> {
+        let asked = Instant::now();
+        self.ask(TYPING, |reply| Event::Request { pane, text, rests, asked, reply })?
+    }
+
+    /// Hands what `text` makes of `review` to the agent that started it, or else
+    /// to one in its repository; `text` is told which of the two.
+    fn to_reviewer(&self, known: &Known, review: &nyx_review::Review, text: impl FnOnce(bool) -> String) -> Result<(), String> {
+        let takers = self.takers()?;
+        let own = known.panes.get(&review.id);
+        let (taker, own) = match takers.iter().find(|taker| own == Some(&taker.pane)) {
+            Some(own) => (asking::choose([own])?, true),
+            None => {
+                let id = repos::id(Path::new(&review.root));
+                // It is known by its id once it was looked for.
+                self.repos.ids(&known.dirs);
+                (asking::choose(self.repos.takers(&id, &takers))?, false)
+            }
+        };
+        self.request(taker.pane, text(own), true)
+    }
+
     fn reviews(&self) -> Result<Known, String> {
         self.ask(instance::ANSWER_WAIT, Event::Reviews)
     }
 }
 
 const NOT_KEPT: &str = "NyX does not keep what a repair changed: the changes of the repository have it";
-const NO_REVIEWER: &str = "NyX cannot start a review: ask the agent for one in its pane";
+const NO_NEW_AGENT: &str = "NyX cannot start an agent: choose one that runs";
+const UNSTAGED: &str = "nothing is staged: stage the files for the commit first";
+/// How long an agent may take for a commit message. The phone waits for ten
+/// minutes.
+const WRITES: Duration = Duration::from_secs(585);
 
 impl Host for Link {
     fn workspace(&self) -> Result<Workspace, String> {
@@ -229,7 +265,7 @@ impl Host for Link {
     }
 
     fn git_repos(&self) -> Result<Vec<Repo>, String> {
-        Ok(self.repos.list(&self.folders()?))
+        Ok(self.repos.list(&self.folders()?, &self.takers()?))
     }
 
     fn git_status(&self, repo: &str) -> Result<GitStatus, String> {
@@ -257,13 +293,27 @@ impl Host for Link {
         self.in_repo(repo, |repo| repos::commit(repo, message))
     }
 
-    /// Nothing in NyX does this, so a repository says that it has no agent.
-    fn git_write_message(&self, _repo: &str) -> Result<String, String> {
-        Err("NyX has no agent write messages: ask it in its pane".into())
+    /// Takes as long as the agent does: what it answers is the message.
+    fn git_write_message(&self, id: &str) -> Result<String, String> {
+        let repo = self.repo(id)?;
+        if repo.status().map_err(|why| why.to_string())?.staged.is_empty() {
+            return Err(UNSTAGED.into());
+        }
+        let takers = self.takers()?;
+        let here = self.repos.takers(id, &takers);
+        // One whose answer NyX can read, before one where the person has to.
+        let (read, not): (Vec<_>, Vec<_>) = here.into_iter().partition(|taker| taker.read);
+        let pane = asking::choose(read.into_iter().chain(not))?.pane;
+        let wait = Wait::new(&self.talks.view(pane), Instant::now());
+        self.request(pane, prompts::message(&repo.root().display().to_string()), true)?;
+        wait.answer(WRITES, || self.over.load(Ordering::Relaxed), || self.talks.view(pane))
     }
 
-    fn git_ask_to_mend(&self, _repo: &str, _refusal: &GitRefusal) -> Result<(), String> {
-        Err("NyX has no agent mend a commit: ask it in its pane".into())
+    fn git_ask_to_mend(&self, id: &str, refusal: &GitRefusal) -> Result<(), String> {
+        let repo = self.repo(id)?;
+        let takers = self.takers()?;
+        let pane = asking::choose(self.repos.takers(id, &takers))?.pane;
+        self.request(pane, prompts::mend(&repo.root().display().to_string(), refusal), true)
     }
 
     fn findings_reviews(&self) -> Result<Vec<Review>, String> {
@@ -290,8 +340,10 @@ impl Host for Link {
         self.ask(instance::ANSWER_WAIT, |reply| Event::Mark { finding, mark, asked, reply })?
     }
 
-    fn finding_review_again(&self, _finding: &str) -> Result<(), String> {
-        Err(NO_REVIEWER.into())
+    fn finding_review_again(&self, finding: &str) -> Result<(), String> {
+        let known = self.reviews()?;
+        let (review, item) = known.finding(finding)?;
+        self.to_reviewer(&known, review, |own| prompts::again(review, item, own))
     }
 
     fn findings_agents(&self) -> Result<Vec<AgentTarget>, String> {
@@ -303,22 +355,26 @@ impl Host for Link {
     }
 
     fn findings_ask_repair(&self, findings: &[String], pane: Option<u64>, note: Option<&str>) -> Result<(), String> {
-        let pane = pane.ok_or("NyX cannot start an agent: choose one that runs")?;
+        let pane = pane.ok_or(NO_NEW_AGENT)?;
         let request = self.findings_repair_text(findings)?;
         let text = match note.map(str::trim).filter(|note| !note.is_empty()) {
             Some(note) => format!("{note}\n\n{request}"),
             None => request,
         };
-        let asked = Instant::now();
-        self.ask(TYPING, |reply| Event::Request { pane, text, asked, reply })?
+        self.request(pane, text, false)
     }
 
-    fn findings_ask_review(&self, _pane: Option<u64>, _note: Option<&str>) -> Result<(), String> {
-        Err(NO_REVIEWER.into())
+    fn findings_ask_review(&self, pane: Option<u64>, note: Option<&str>) -> Result<(), String> {
+        self.request(pane.ok_or(NO_NEW_AGENT)?, prompts::review(note), true)
     }
 
-    fn findings_continue_review(&self, _review: &str) -> Result<(), String> {
-        Err(NO_REVIEWER.into())
+    fn findings_continue_review(&self, review: &str) -> Result<(), String> {
+        let known = self.reviews()?;
+        let review = known.review(review)?;
+        if review.state != nyx_review::State::Open {
+            return Err("this review is finished".into());
+        }
+        self.to_reviewer(&known, review, |own| prompts::go_on(review, own))
     }
 
     fn look_targets(&self) -> Result<Vec<LookOffer>, String> {

@@ -3,6 +3,7 @@
 //! be tested; `app::remote` gives it the panes and runs the server of
 //! `nyx_remote`. `docs/remote.md` has the whole of it.
 
+pub mod asking;
 pub mod changes;
 pub mod facts;
 pub mod front;
@@ -10,6 +11,7 @@ pub mod host;
 pub mod keys;
 pub mod look;
 pub mod panel;
+pub mod prompts;
 pub mod qr;
 pub mod repos;
 pub mod reviews;

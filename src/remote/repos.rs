@@ -13,6 +13,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use nyx_git::{CommitRefusal, Committed, DiffLimits, FileChange, Group, NotCommitted, Repo, Status};
 use nyx_remote::{CommitAnswer, CommitDone, FileDiff, GitRefusal, GitStatus};
 
+use super::asking::{self, Taker};
 use super::changes;
 
 const CLOSED: &str = "this repository is not open in a tab any more";
@@ -71,15 +72,20 @@ impl Repos {
         self.open(dirs).into_iter().find(|(known, _)| known == id).map(|(_, repo)| repo).ok_or_else(|| CLOSED.into())
     }
 
-    /// What a phone lists.
-    pub fn list(&self, dirs: &[PathBuf]) -> Vec<nyx_remote::Repo> {
+    /// The agents of `takers` that are in the repository called `id`.
+    pub fn takers<'a>(&self, id: &str, takers: &'a [Taker]) -> Vec<&'a Taker> {
+        takers.iter().filter(|taker| taker.folder.as_deref().and_then(|dir| self.id_of(dir)).is_some_and(|of| of == id)).collect()
+    }
+
+    /// What a phone lists. Of `takers` a repository names the one that would be
+    /// asked for something there.
+    pub fn list(&self, dirs: &[PathBuf], takers: &[Taker]) -> Vec<nyx_remote::Repo> {
         let told = |(id, repo): (String, Repo)| nyx_remote::Repo {
+            agent: asking::choose(self.takers(&id, takers)).ok().map(|taker| taker.name.clone()),
             id,
             name: repo.name(),
             folder: crate::app::tilde(repo.root()),
             branch: repo.head_branch().ok().flatten(),
-            // NyX has no agent write a message or mend a commit.
-            agent: None,
         };
         self.open(dirs).into_iter().map(told).collect()
     }

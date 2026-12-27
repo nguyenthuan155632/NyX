@@ -35,6 +35,8 @@ impl App {
         if state {
             self.remote_changed();
             self.findings_changed();
+            // They say which agent can do something there.
+            self.repos_changed();
         }
     }
 

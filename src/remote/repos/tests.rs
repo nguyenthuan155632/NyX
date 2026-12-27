@@ -1,6 +1,7 @@
 use nyx_remote::{ChangeKind, LineKind};
 
 use super::*;
+use crate::remote::asking::Does;
 use crate::gitpanel::branches::tests::{git, real_repo};
 
 struct World {
@@ -37,16 +38,20 @@ fn only_what_is_open_in_a_tab_has_an_id_that_counts() {
     let repos = Repos::default();
     assert_eq!(repos.id_of(&w.work), None, "no phone was told of it");
     let dirs = [w.top.clone(), inside.clone(), w.work.clone()];
-    let list = repos.list(&dirs);
+    let taker = |pane, folder: &Path, does| Taker { pane, name: format!("agent{pane}"), folder: Some(folder.into()), does, read: true };
+    let takers = [taker(1, Path::new("/"), Does::Rests), taker(2, &w.work, Does::Works), taker(3, &inside, Does::Rests)];
+    let list = repos.list(&dirs, &takers);
+    assert_eq!(list[0].agent.as_deref(), Some("agent3"), "the one with nothing to do");
+    assert_eq!(repos.list(&dirs, &takers[..2])[0].agent, None);
     assert_eq!(list.len(), 1, "two folders of one repository, and one of none: {list:?}");
-    assert_eq!((list[0].name.as_str(), list[0].branch.as_deref(), list[0].agent.as_deref()), ("work", Some("main"), None));
+    assert_eq!((list[0].name.as_str(), list[0].branch.as_deref()), ("work", Some("main")));
     assert_eq!(list[0].id, id(&w.work), "the same in the next NyX");
     assert_eq!(repos.id_of(&inside).as_deref(), Some(list[0].id.as_str()));
     assert!(repos.find(&dirs, &list[0].id).is_ok());
     assert_eq!(repos.find(&[w.top.clone()], &list[0].id), Err(CLOSED.into()), "its tab was closed");
     assert_eq!(repos.find(&dirs, "../.."), Err(CLOSED.into()));
     git(&w.work, &["checkout", "--quiet", "--detach"]);
-    assert_eq!(repos.list(&dirs)[0].branch, None);
+    assert_eq!(repos.list(&dirs, &[])[0].branch, None);
 }
 
 #[test]

@@ -30,6 +30,8 @@ pub struct Known {
     pub times: Times,
     /// Those whose terminal was closed before they were finished.
     pub left: HashSet<ReviewId>,
+    /// The panes they were started in, as far as those are open.
+    pub panes: HashMap<ReviewId, u64>,
     /// The folders of the open tabs.
     pub dirs: Vec<PathBuf>,
 }
@@ -46,6 +48,14 @@ pub fn named(name: &str) -> Option<(ReviewId, FindingId)> {
 }
 
 impl Known {
+    pub fn finding(&self, finding: &str) -> Result<(&Arc<Review>, &Item), String> {
+        self.find(finding).map(|(review, at)| (review, &*review.items[at]))
+    }
+
+    pub fn review(&self, id: &str) -> Result<&Arc<Review>, String> {
+        self.reviews.iter().find(|review| review.id.to_string() == id).ok_or_else(|| "this review is not in NyX any more".into())
+    }
+
     fn find(&self, finding: &str) -> Result<(&Arc<Review>, usize), String> {
         let (review, id) = named(finding).ok_or(GONE)?;
         let review = self.reviews.iter().find(|known| known.id == review).ok_or(GONE)?;
