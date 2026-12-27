@@ -117,8 +117,11 @@ private fun LazyListScope.group(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title, Modifier.semantics { heading() }, style = NyxType.rowTitle)
-            Text("${files.size}", Modifier.weight(1f), style = DiffType.count, color = Nyx.colors.muted)
+            // With a large font it takes two lines, and what can be pressed keeps its room.
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f, fill = false).semantics { heading() }, style = NyxType.rowTitle)
+                Text("${files.size}", style = DiffType.count, color = Nyx.colors.muted)
+            }
             if (together.isNotEmpty()) QuietButton(all, { onMove(together) }, enabled = online)
             // In a menu, as a thumb that is after the other button must not find it.
             if (onDiscardAll != null) {
