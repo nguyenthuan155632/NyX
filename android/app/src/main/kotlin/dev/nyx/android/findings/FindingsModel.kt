@@ -13,6 +13,7 @@ import dev.nyx.android.link.FindingLines
 import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.Review
+import dev.nyx.android.link.Shown
 import dev.nyx.android.link.valueOrNull
 import dev.nyx.android.words.Phrase
 import dev.nyx.android.words.notDone
@@ -21,6 +22,8 @@ import kotlinx.coroutines.launch
 
 /** What the findings show and what the person has begun there. It outlives a turn of the phone. */
 class FindingsModel(private val link: FindingsLink) : ViewModel() {
+    val shown = Shown()
+
     var reviews by mutableStateOf(link.reviews.value)
         private set
     private val all: List<Review> get() = reviews.valueOrNull().orEmpty()
@@ -61,7 +64,7 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            link.reviews.collect { new ->
+            shown.read(link.reviews) { new ->
                 val before = open
                 reviews = new
                 val after = open

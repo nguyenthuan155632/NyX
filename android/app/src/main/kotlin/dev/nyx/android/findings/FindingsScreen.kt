@@ -44,6 +44,7 @@ import dev.nyx.android.diff.pageLayout
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.Review
+import dev.nyx.android.link.WhileShown
 import dev.nyx.android.link.valueOrNull
 import dev.nyx.android.words.rememberWords
 
@@ -59,6 +60,7 @@ class PageActions(
 /** The findings of the reviews. [online] is false while the link is down: then all can be read and nothing said. */
 @Composable
 fun FindingsScreen(model: FindingsModel, now: Long, online: Boolean, bottom: Dp, actions: PageActions) {
+    WhileShown(model.shown)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val layout = pageLayout(maxWidth, maxHeight)
         val width = maxWidth

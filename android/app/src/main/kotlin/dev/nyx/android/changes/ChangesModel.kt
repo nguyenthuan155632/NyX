@@ -17,6 +17,7 @@ import dev.nyx.android.link.GitRefused
 import dev.nyx.android.link.GitStatus
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.Repo
+import dev.nyx.android.link.Shown
 import dev.nyx.android.link.valueOrNull
 import dev.nyx.android.words.Phrase
 import dev.nyx.android.words.notDone
@@ -25,12 +26,18 @@ import kotlinx.coroutines.launch
 
 /** What the Git panel shows and what the person has begun there. It outlives a turn of the phone. */
 class ChangesModel(private val link: GitLink) : ViewModel() {
+    val shown = Shown()
+
     var repos by mutableStateOf(link.repos.value)
         private set
 
-    /** The chosen repository, or the first one while none is chosen or the chosen one is gone. */
-    val repo: Repo? get() = repos.find { it.id == chosen } ?: repos.firstOrNull()
+    /**
+     * The chosen repository. While none is chosen or the chosen one is gone it is the first one, and stays that one when
+     * the others change places: what is staged and committed must not become another repository under the finger.
+     */
+    val repo: Repo? get() = repos.find { it.id == chosen } ?: repos.find { it.id == standIn } ?: repos.firstOrNull()
     private var chosen by mutableStateOf<String?>(null)
+    private var standIn by mutableStateOf<String?>(null)
 
     var status by mutableStateOf<Loaded<GitStatus>>(Loaded.Loading)
         private set
@@ -72,7 +79,7 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            link.repos.collect {
+            shown.read(link.repos) {
                 repos = it
                 follow()
             }
@@ -87,6 +94,7 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
     /** Watches the status of [repo], when that is another one than before. */
     private fun follow() {
         val id = repo?.id
+        if (id != null && id != chosen) standIn = id
         if (id == following) return
         following = id
         watch?.cancel()
@@ -95,8 +103,10 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
         status = Loaded.Loading
         if (id == null) return
         watch = viewModelScope.launch {
-            link.status(id).collect { new ->
+            shown.read(link.status(id)) { new ->
                 status = new
+                // Committed or taken back somewhere else.
+                if (new is Loaded.Ready && groups.staged.isEmpty()) refusal = null
                 if (new is Loaded.Ready) open?.let { key -> groups.follow(key)?.let { open(it) } ?: close() }
             }
         }

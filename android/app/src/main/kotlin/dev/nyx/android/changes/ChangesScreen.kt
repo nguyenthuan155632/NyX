@@ -46,6 +46,7 @@ import dev.nyx.android.findings.PageActions
 import dev.nyx.android.findings.act
 import dev.nyx.android.findings.actionsOf
 import dev.nyx.android.link.Loaded
+import dev.nyx.android.link.WhileShown
 import dev.nyx.android.words.rememberWords
 
 /**
@@ -64,7 +65,10 @@ fun ChangesScreen(
 ) {
     val words = rememberWords()
     val wrap by wraps.wrap.collectAsStateWithLifecycle()
-    var committing by rememberSaveable { mutableStateOf(false) }
+    // What is written for one repository is not committed in another.
+    var committing by rememberSaveable(model.repo?.id) { mutableStateOf(false) }
+    WhileShown(model.shown)
+    WhileShown(findings.shown)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val layout = pageLayout(maxWidth, maxHeight)
         val width = maxWidth
