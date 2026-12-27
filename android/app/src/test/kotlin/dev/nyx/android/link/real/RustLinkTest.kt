@@ -192,6 +192,36 @@ class RustLinkTest {
     }
 
     @Test
+    fun `a pairing that the Mac dropped is not tried forever, but looked at when somebody asks`() = runTest {
+        paired()
+        val link = connected()
+        mac.devices.clear()
+        mac.send(Event.Closed("removed"))
+        pass(600_000)
+        val tries = mac.connects.size
+        assertTrue("$tries", tries <= 6)
+        pass(3_600_000)
+        assertEquals(tries, mac.connects.size)
+        assertEquals(LinkState.NotKnown("Studio"), link.state.value)
+        wakes.emit(Unit)
+        pass(100)
+        assertEquals(tries + 1, mac.connects.size)
+        mac.devices += "device 1"
+        link.retry()
+        pass(100)
+        assertEquals(LinkState.Connected("Studio"), link.state.value)
+    }
+
+    @Test
+    fun `the phone connects as soon as it is paired, also while the page still says so`() = runTest {
+        val link = link()
+        link.pairAt("studio.tail1234.ts.net", "K7MPQ2")
+        pass(200)
+        assertEquals(LinkState.JustPaired("Studio"), link.state.value)
+        assertEquals(1, mac.open.size)
+    }
+
+    @Test
     fun `a Mac that does not answer is told while somebody looks, and nothing is given up`() = runTest {
         paired()
         val link = connected()

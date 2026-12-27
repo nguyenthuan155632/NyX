@@ -49,8 +49,11 @@ internal class Keeper(
 
     /** Runs until it is cancelled, whatever the Mac says. */
     suspend fun run(): Nothing {
+        var unknown = 0
         while (true) {
-            when (val outcome = connect()) {
+            val outcome = connect()
+            unknown = if (outcome == Outcome.Unknown) unknown + 1 else 0
+            when (outcome) {
                 is Outcome.Up -> {
                     failures = 0
                     pairing = pairing.reachedAt(outcome.addr, outcome.session.mac)
@@ -62,7 +65,8 @@ internal class Keeper(
                 Outcome.OtherVersion -> on.otherVersion()
                 Outcome.Down -> on.down()
             }
-            withTimeoutOrNull(pauseAfter(failures++)) { wakes.receive() }
+            // Then only pairing again helps. Whoever wants to know better opens the app or presses a button.
+            if (unknown >= UNKNOWN_TRIES) wakes.receive() else withTimeoutOrNull(pauseAfter(failures++)) { wakes.receive() }
         }
     }
 
@@ -147,6 +151,9 @@ internal class Keeper(
 
         /** Between two of [answers], while somebody looks. */
         const val CHECK_MS = 10_000L
+
+        /** How often in a row a Mac says that it does not know this phone before it is believed. */
+        private const val UNKNOWN_TRIES = 5
 
         /** How often the wait begins anew. */
         const val EVENT_MS = 30_000L
