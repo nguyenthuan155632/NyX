@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::agent::{self, AgentAnswer};
 use super::connection::Visit;
+use super::findings::{self, FindingMark};
 use super::shared::Shared;
 use super::terminal::{self, Outcome, TermInput};
 use super::watches::Mark;
@@ -55,6 +56,8 @@ pub(crate) fn answer(visit: &Visit, outbox: &Arc<Outbox>, device: DeviceId, requ
             Err(error) => Err(error),
         },
         Request::GitUnwatch { repo } => looks::unwatch(visit, outbox, &Topic::git(repo)),
+        Request::FindingsWatch => return looks::watch(visit, outbox, Topic::Findings),
+        Request::FindingsUnwatch => looks::unwatch(visit, outbox, &Topic::Findings),
         other => host(shared, other),
     };
     (outcome, Then::Nothing)
@@ -90,6 +93,20 @@ pub(crate) fn host(shared: &Shared, request: Request) -> Outcome {
         Request::GitCommit { repo, message } => git::commit(shared, &repo, &message),
         Request::GitWriteMessage { repo } => git::write_message(shared, &repo),
         Request::GitAskToMend { repo, refusal } => git::ask_to_mend(shared, &repo, &refusal),
+        Request::FindingsReviews => findings::reviews(shared),
+        Request::FindingsRefresh => findings::refresh(shared),
+        Request::FindingsLines { finding } => findings::lines(shared, &finding, false),
+        Request::FindingsLinesNow { finding } => findings::lines(shared, &finding, true),
+        Request::FindingsRepairDiff { finding } => findings::repair_diff(shared, &finding),
+        Request::FindingsAcknowledge { finding } => findings::mark(shared, &finding, FindingMark::Acknowledge),
+        Request::FindingsDismiss { finding } => findings::mark(shared, &finding, FindingMark::Dismiss),
+        Request::FindingsReopen { finding } => findings::mark(shared, &finding, FindingMark::Reopen),
+        Request::FindingsAgents => findings::agents(shared),
+        Request::FindingsRepairText { findings } => findings::repair_text(shared, &findings),
+        Request::FindingsAskRepair { findings, pane, note } => findings::ask_repair(shared, &findings, pane, note.as_deref()),
+        Request::FindingsAskReview { pane, note } => findings::ask_review(shared, pane, note.as_deref()),
+        Request::FindingsReviewAgain { finding } => findings::review_again(shared, &finding),
+        Request::FindingsContinueReview { review } => findings::continue_review(shared, &review),
         // These are done above, for the phone that asks.
         Request::Hello { .. }
         | Request::Watch
@@ -100,6 +117,8 @@ pub(crate) fn host(shared: &Shared, request: Request) -> Outcome {
         | Request::AgentClose { .. }
         | Request::GitWatch { .. }
         | Request::GitUnwatch { .. }
+        | Request::FindingsWatch
+        | Request::FindingsUnwatch
         | Request::Unknown => Err("this NyX does not know the request".into()),
     }
 }

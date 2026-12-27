@@ -76,6 +76,12 @@ pub(crate) const MAX_LIST_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_PATH: usize = 4 * 1024;
 /// Most bytes of what git or a hook printed. The last ones are sent.
 pub const MAX_WORDS: usize = 64 * 1024;
+/// Most reviews. The newest are sent.
+pub const MAX_REVIEWS: usize = 50;
+/// Most findings of a review, and most that are named in one request.
+pub const MAX_FINDINGS: usize = 500;
+/// Most agents that a request can go to, and most reviewers of a review.
+pub const MAX_TARGETS: usize = 100;
 /// Most requests that take long under way for one connection.
 pub const MAX_ERRANDS: usize = 4;
 

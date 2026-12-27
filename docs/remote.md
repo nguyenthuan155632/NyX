@@ -19,6 +19,7 @@ runtime, and is the same code on macOS and Android.
 - [The terminals](#the-terminals)
 - [The conversations of the agents](#the-conversations-of-the-agents)
 - [The repositories](#the-repositories)
+- [The reviews](#the-reviews)
 - [Limits and times](#limits-and-times)
 - [Where the paired phones are stored](#where-the-paired-phones-are-stored)
 - [How NyX uses it](#how-nyx-uses-it)
@@ -283,8 +284,8 @@ picks, and gets exactly one reply to each:
 ```
 
 The replies come in the order of the requests, but for those to what may take long:
-`git_refresh`, `git_commit` and `git_write_message` are done beside the others, and their
-replies come when they are done. There can be 4 of them under way.
+`git_refresh`, `git_commit`, `git_write_message` and `findings_refresh` are done beside the
+others, and their replies come when they are done. There can be 4 of them under way.
 
 `result` is left out when there is nothing to say.
 
@@ -304,6 +305,7 @@ replies come when they are done. There can be 4 of them under way.
 | `term` | [The terminals](#the-terminals) |
 | `agent` | [The conversations of the agents](#the-conversations-of-the-agents) |
 | `git` | [The repositories](#the-repositories) |
+| `findings` | [The reviews](#the-reviews) |
 
 It is the app that lists what it really does, in `Host::features`. A Mac that leaves
 `features` out has none of them, and a phone passes over a name that it does not know.
@@ -316,7 +318,7 @@ ends the connection. So does a first request that is not `hello`, after an error
 
 What the Mac sends on its own has no `id`: `{"t":"workspace","workspace":{…}}`,
 `term` and `term_status` of a pane that is open, `agent` of a conversation that is,
-and `git_repos` and `git_status` when they are watched. A phone passes over a `t` that it
+and `git_repos`, `git_status` and `findings` when they are watched. A phone passes over a `t` that it
 does not know.
 
 ### The workspace
@@ -527,6 +529,51 @@ different:
   place for that in the app: files after the first 5,000, or after 2 MiB, are not in it, and
   nothing says so.
 
+## The reviews
+
+A Mac with the feature `findings` has its reviews and what they found. The names are those
+of `Findings.kt` in the app. `finding` and `review` are ids, and no two findings have the
+same, of whichever review.
+
+| Request | What it does | `result` |
+| --- | --- | --- |
+| `{"t":"findings_reviews","id":2}` | Reads the reviews | A list of them, the newest first |
+| `{"t":"findings_refresh","id":3}` | Has the Mac read them again, and replies when it has | |
+| `{"t":"findings_lines","id":4,"finding":"f1"}` | Reads the lines it is about, as they were reviewed when it is stale | `{"hunk":{…},"stale":true}`, with a [hunk](#the-repositories) as in a diff. `stale` is left out when it is not |
+| `{"t":"findings_lines_now","id":5,"finding":"f1"}` | Reads what is in the place of a stale one now | The same |
+| `{"t":"findings_repair_diff","id":6,"finding":"f1"}` | Reads what a repair changed | A diff, as of `git_diff` |
+| `{"t":"findings_acknowledge","id":7,"finding":"f1"}` | Says that it is so, and stays | |
+| `{"t":"findings_dismiss","id":8,"finding":"f1"}` | Says that it does not matter | |
+| `{"t":"findings_reopen","id":9,"finding":"f1"}` | Opens it again | |
+| `{"t":"findings_agents","id":10}` | Reads who can take a request, the best choice first | `[{"pane":11,"name":"claude","note":"In shop"},{"pane":null,"name":"New agent","note":"Opens a tab"}]` |
+| `{"t":"findings_repair_text","id":11,"findings":["f1","f2"]}` | Reads the request to repair these, from 1 to 500, as an agent would get it | A string |
+| `{"t":"findings_ask_repair","id":12,"findings":["f1"],"pane":11,"note":"Gently"}` | Sends that request to the agent in the pane, or to a new one when `pane` is null or left out. `note` may be, too | |
+| `{"t":"findings_ask_review","id":13,"pane":null,"note":null}` | Asks for a review of the changes in the same way | |
+| `{"t":"findings_review_again","id":14,"finding":"f1"}` | Has the reviewer look at a stale one again | |
+| `{"t":"findings_continue_review","id":15,"review":"r1"}` | Goes on with a review that stopped early | |
+| `{"t":"findings_watch","id":16}` | Sends the reviews now and whenever they change. Again, it sends them again. After an error they are not watched | |
+| `{"t":"findings_unwatch","id":17}` | Sends them no more | |
+
+| | Fields |
+| --- | --- |
+| Review | `id`, `title`, `subject`, `repo` (the id of a repository) if that is open, `reviewers`, `state` (`Running`, `Finished` or `Stopped`), `at` (seconds since 1970), `filesRead`, `files`, `findings` |
+| Finding | `id`, `reviewer`, `severity` (`Critical`, `High`, `Medium` or `Low`), `title`, `text`, `path`, `start`, `end`, `side` (`Old` or `New`), `status` (`Open`, `Acknowledged`, `Assigned`, `Dismissed` or `Resolved`), `assignee`, `stale`, `repair` (`by`, `at`, `note`), `check` (`passed`, `by`, `note`) |
+
+What is as usual is left out: the `state` when it is `Finished`, the `side` when it is `New`,
+the `status` when it is `Open`, `stale` when it is not, a list of `findings` with nothing in
+it, and what would be null. Only the `pane` of a new agent is written as null.
+
+```
+{"t":"findings","reviews":{"type":"ready","value":[…],"readAt":1800000000},"agents":[…]}
+```
+
+`reviews` is a `Loaded`, as the status of a repository is. `agents` is what `findings_agents`
+gives: the app shows them without waiting, so it has to have them before it is asked. They
+are empty when they could not be read.
+
+When the reviews are more than may be sent, the oldest are left out, and the last findings of
+the oldest one that is there. The app has no place to say so, and nothing does.
+
 ## Limits and times
 
 | | |
@@ -550,7 +597,11 @@ different:
 | A status, or another list | 2 MiB |
 | A path, the id of a repository | 4 KiB |
 | What git or a hook printed | the last 64 KiB |
-| Message of a commit | 64 KiB |
+| Message of a commit, a note with a request | 64 KiB |
+| Reviews | 50, and 2 MiB together |
+| Findings of a review, or named at once | 500 |
+| Agents that can be asked, reviewers of a review | 100 |
+| Text of a request to repair | 512 KiB, then it is cut |
 | Requests that take long, under way for one connection | 4 |
 | Text for an agent | 64 KiB |
 | Id that a phone sends | 1 KiB |
@@ -562,7 +613,7 @@ different:
 | Longest silence, either way | 45 seconds without a whole frame |
 | `ping` of an idle phone | every 15 seconds |
 | Looks at the workspace | at most 5 a second for all phones together, and none while no phone watches. A phone that begins to watch does not wait for its first |
-| Looks at a repository | at most 5 a second for each, for all phones together, and none while no phone watches it |
+| Looks at a repository, or at the reviews | at most 5 a second for each, for all phones together, and none while no phone watches it |
 | Looks at the screen of a pane | at most 30 a second for all phones together, and always one after the last change. None while no phone has it open |
 
 ## Where the paired phones are stored
@@ -645,6 +696,7 @@ In the crate:
 | Change what a conversation has | [`src/agent.rs`](../crates/nyx-remote/src/agent.rs), and how long it may be in [`src/agent_tidy.rs`](../crates/nyx-remote/src/agent_tidy.rs) | As for the workspace, and `AgentConversation.kt` has to have it too. What has a length is cut | `tests/agent_wire.rs`, `what_is_too_much_for_a_phone_is_cut` |
 | Change how a conversation is followed | [`src/agent_news.rs`](../crates/nyx-remote/src/agent_news.rs) and [`src/latest.rs`](../crates/nyx-remote/src/latest.rs); who has one open is in [`src/server/agents.rs`](../crates/nyx-remote/src/server/agents.rs) | `news` and `apply` take the same steps. What changes while the host reads one is kept until it has | `tests/agent_flow.rs` |
 | Change what a phone has of git | [`src/git.rs`](../crates/nyx-remote/src/git.rs), and [`src/server/git.rs`](../crates/nyx-remote/src/server/git.rs) for what is checked first | As for the workspace, and `Git.kt` has to have it too. What the app gives no default is written also when it is null | `tests/git_wire.rs`, `tests/git.rs` |
+| Change what a phone has of the reviews | [`src/findings.rs`](../crates/nyx-remote/src/findings.rs), and [`src/server/findings.rs`](../crates/nyx-remote/src/server/findings.rs) for what is checked first | As for git, with `Findings.kt` | `tests/findings_wire.rs`, `tests/findings.rs` |
 | Let a phone watch something else as a whole | A `Topic` in [`src/topic.rs`](../crates/nyx-remote/src/topic.rs), and how it is read in [`src/server/looks.rs`](../crates/nyx-remote/src/server/looks.rs). When it is, and for whom, is in [`src/server/watches.rs`](../crates/nyx-remote/src/server/watches.rs) | What was asked for earlier never takes the place of what was asked for later | `a_status_that_is_watched_comes_now_and_when_it_changes` |
 | Add a request that takes long | `is_long` in [`src/server/errands.rs`](../crates/nyx-remote/src/server/errands.rs) | The others of the phone go on meanwhile, so their order means nothing | `what_takes_long_holds_up_nothing_else` |
 | Change when a code is good | `Book` in [`src/server/book.rs`](../crates/nyx-remote/src/server/book.rs) | One code at a time. A try counts before it is answered | `tests/codes.rs` |

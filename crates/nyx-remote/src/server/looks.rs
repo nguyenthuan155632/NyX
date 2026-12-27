@@ -10,6 +10,7 @@ use super::dispatch::Then;
 use super::shared::Shared;
 use super::terminal::Outcome;
 use super::watches::Watches;
+use crate::findings::{tidy_reviews, tidy_targets};
 use crate::git::tidy_repos;
 use crate::limits::MAX_WATCHED;
 use crate::loaded::Loaded;
@@ -22,6 +23,7 @@ impl Shared {
     pub(crate) fn watches(&self, topic: &Topic) -> &Watches {
         match topic {
             Topic::GitRepos | Topic::GitStatus(_) => &self.git,
+            Topic::Findings => &self.findings,
         }
     }
 
@@ -39,6 +41,12 @@ pub(crate) fn look(shared: &Shared, topic: &Topic) -> Result<FromMac, String> {
             let status = shared.host.git_status(repo)?.tidy();
             Ok(FromMac::GitStatus { repo: repo.clone(), status: Loaded::new(Ok(status), at) })
         }
+        Topic::Findings => {
+            let reviews = tidy_reviews(shared.host.findings_reviews()?);
+            // Without anybody to ask, there still is something to read.
+            let agents = shared.host.findings_agents().map(tidy_targets).unwrap_or_default();
+            Ok(FromMac::Findings { reviews: Loaded::new(Ok(reviews), at), agents })
+        }
     }
 }
 
@@ -48,6 +56,7 @@ pub(crate) fn failed(topic: &Topic, error: String) -> Option<FromMac> {
     match topic {
         Topic::GitRepos => None,
         Topic::GitStatus(repo) => Some(FromMac::GitStatus { repo: repo.clone(), status: Loaded::new(Err(error), 0) }),
+        Topic::Findings => Some(FromMac::Findings { reviews: Loaded::new(Err(error), 0), agents: Vec::new() }),
     }
 }
 

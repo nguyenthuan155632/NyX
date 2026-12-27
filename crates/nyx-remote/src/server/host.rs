@@ -1,12 +1,14 @@
 //! What the server needs of the app.
 
 use super::agent::{AgentAnswer, AgentGone, NO_AGENTS};
+use super::findings::{FindingMark, NO_FINDINGS};
 use super::git::NO_GIT;
 use super::terminal::{TermGone, TermInput, UNSUPPORTED};
 use super::Notice;
 #[cfg(doc)]
 use super::Server;
 use crate::agent::{AgentPage, AgentView, StepDetail};
+use crate::findings::{AgentTarget, FindingLines, Review};
 use crate::git::{CommitAnswer, FileDiff, GitRefusal, GitStatus, Repo};
 use crate::model::Workspace;
 use crate::term::{CloseAnswer, TermHistory, TermScreen};
@@ -158,6 +160,65 @@ pub trait Host: Send + Sync + 'static {
     fn git_ask_to_mend(&self, repo: &str, refusal: &GitRefusal) -> Result<(), String> {
         let _ = (repo, refusal);
         Err(NO_GIT.into())
+    }
+
+    /// The reviews there are, the newest first. On the server's own account they
+    /// are asked for on a thread of their own, as a status is.
+    fn findings_reviews(&self) -> Result<Vec<Review>, String> {
+        Err(NO_FINDINGS.into())
+    }
+    /// Have [`findings_reviews`](Self::findings_reviews) say what there is now,
+    /// and return once it does. It may take its time.
+    fn findings_refresh(&self) -> Result<(), String> {
+        Err(NO_FINDINGS.into())
+    }
+    /// The lines that a finding is about, as they were reviewed when it is
+    /// stale; with `now`, what is in their place now. The id comes from the
+    /// phone, here and below: there may be none with it any more.
+    fn finding_lines(&self, finding: &str, now: bool) -> Result<FindingLines, String> {
+        let _ = (finding, now);
+        Err(NO_FINDINGS.into())
+    }
+    /// What the repair of a finding changed.
+    fn finding_repair_diff(&self, finding: &str) -> Result<FileDiff, String> {
+        let _ = finding;
+        Err(NO_FINDINGS.into())
+    }
+    /// The person says this of a finding.
+    fn finding_mark(&self, finding: &str, mark: FindingMark) -> Result<(), String> {
+        let _ = (finding, mark);
+        Err(NO_FINDINGS.into())
+    }
+    /// Have the reviewer look at the lines of a stale finding again.
+    fn finding_review_again(&self, finding: &str) -> Result<(), String> {
+        let _ = finding;
+        Err(NO_FINDINGS.into())
+    }
+    /// Who can take a request, the best choice first.
+    fn findings_agents(&self) -> Result<Vec<AgentTarget>, String> {
+        Err(NO_FINDINGS.into())
+    }
+    /// The request to repair these findings, as an agent would get it. There is
+    /// at least one.
+    fn findings_repair_text(&self, findings: &[String]) -> Result<String, String> {
+        let _ = findings;
+        Err(NO_FINDINGS.into())
+    }
+    /// Send that request with the `note` of the person to the agent in `pane`,
+    /// or to a new one without.
+    fn findings_ask_repair(&self, findings: &[String], pane: Option<u64>, note: Option<&str>) -> Result<(), String> {
+        let _ = (findings, pane, note);
+        Err(NO_FINDINGS.into())
+    }
+    /// Ask the agent in `pane`, or a new one, for a review of the changes.
+    fn findings_ask_review(&self, pane: Option<u64>, note: Option<&str>) -> Result<(), String> {
+        let _ = (pane, note);
+        Err(NO_FINDINGS.into())
+    }
+    /// Go on with a review that stopped early.
+    fn findings_continue_review(&self, review: &str) -> Result<(), String> {
+        let _ = review;
+        Err(NO_FINDINGS.into())
     }
 
     /// Something changed that the app shows. Notices come one at a time, in

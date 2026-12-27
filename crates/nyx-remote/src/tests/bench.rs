@@ -1,4 +1,4 @@
-//! A Mac with repositories that a test sets.
+//! A Mac with repositories and reviews that a test sets.
 
 use std::ops::Deref;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use super::mac::{Fake, Folder, Hand, Mac, times};
 use crate::timing::Timing;
 use crate::{
-    ChangeKind, ChangedFile, CommitAnswer, FileDiff, GitRefusal, GitStatus, Host, Notice, Repo, Workspace, feature,
+    AgentTarget, ChangeKind, ChangedFile, CommitAnswer, FileDiff, FindingLines, FindingMark, GitRefusal, GitStatus, Host, Notice, Repo, Review, Workspace,
+    feature,
 };
 
 /// The repository for which the made-up host panics.
@@ -22,7 +23,10 @@ pub(super) struct Bench {
     pub diff: Mutex<FileDiff>,
     pub commit: Mutex<CommitAnswer>,
     pub message: Mutex<String>,
-    /// How often a status was asked for.
+    pub reviews: Mutex<Result<Vec<Review>, String>>,
+    pub agents: Mutex<Result<Vec<AgentTarget>, String>>,
+    pub lines: Mutex<FindingLines>,
+    /// How often a status, or the reviews, were asked for.
     pub looked: AtomicUsize,
     /// Locked by a test that wants what takes long to take long.
     pub hold: Mutex<()>,
@@ -48,7 +52,7 @@ impl Host for Bench {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::GIT]
+        &[feature::GIT, feature::FINDINGS]
     }
 
     fn git_repos(&self) -> Result<Vec<Repo>, String> {
@@ -96,6 +100,54 @@ impl Host for Bench {
         self.usual.act(format!("mend {:?} {:?} in {repo}", refusal.what, refusal.words))
     }
 
+    fn findings_reviews(&self) -> Result<Vec<Review>, String> {
+        self.looked.fetch_add(1, Ordering::SeqCst);
+        self.reviews.lock().unwrap().clone()
+    }
+
+    fn findings_refresh(&self) -> Result<(), String> {
+        self.usual.act("refresh".into())
+    }
+
+    fn finding_lines(&self, finding: &str, now: bool) -> Result<FindingLines, String> {
+        self.usual.act(format!("lines of {finding} {now}"))?;
+        Ok(self.lines.lock().unwrap().clone())
+    }
+
+    fn finding_repair_diff(&self, finding: &str) -> Result<FileDiff, String> {
+        self.usual.act(format!("repair of {finding}"))?;
+        Ok(self.diff.lock().unwrap().clone())
+    }
+
+    fn finding_mark(&self, finding: &str, mark: FindingMark) -> Result<(), String> {
+        self.usual.act(format!("{mark:?} {finding}"))
+    }
+
+    fn finding_review_again(&self, finding: &str) -> Result<(), String> {
+        self.usual.act(format!("again {finding}"))
+    }
+
+    fn findings_agents(&self) -> Result<Vec<AgentTarget>, String> {
+        self.agents.lock().unwrap().clone()
+    }
+
+    fn findings_repair_text(&self, findings: &[String]) -> Result<String, String> {
+        self.usual.act(format!("text for {findings:?}"))?;
+        Ok(self.message.lock().unwrap().clone())
+    }
+
+    fn findings_ask_repair(&self, findings: &[String], pane: Option<u64>, note: Option<&str>) -> Result<(), String> {
+        self.usual.act(format!("repair {findings:?} by {pane:?} {note:?}"))
+    }
+
+    fn findings_ask_review(&self, pane: Option<u64>, note: Option<&str>) -> Result<(), String> {
+        self.usual.act(format!("review by {pane:?} {note:?}"))
+    }
+
+    fn findings_continue_review(&self, review: &str) -> Result<(), String> {
+        self.usual.act(format!("go on with {review}"))
+    }
+
     fn notice(&self, what: Notice) {
         self.usual.notice(what);
     }
@@ -141,6 +193,9 @@ impl Works {
                 diff: Mutex::default(),
                 commit: Mutex::new(CommitAnswer::Refused(GitRefusal::default())),
                 message: Mutex::default(),
+                reviews: Mutex::new(Ok(Vec::new())),
+                agents: Mutex::new(Ok(Vec::new())),
+                lines: Mutex::default(),
                 looked: AtomicUsize::new(0),
                 hold: Mutex::default(),
             });

@@ -35,6 +35,7 @@ pub(crate) struct Shared {
     pub terms: Terms,
     pub agents: Agents,
     pub git: Watches,
+    pub findings: Watches,
     pub threads: Threads,
     book: Mutex<Book>,
 }
@@ -50,6 +51,7 @@ impl Shared {
             terms: Terms::default(),
             agents: Agents::default(),
             git: Watches::default(),
+            findings: Watches::default(),
             threads: Threads::default(),
             book: Mutex::new(Book::new(timing.code)),
             timing,
@@ -89,6 +91,7 @@ impl Shared {
         self.terms.leave(id);
         self.agents.leave(id);
         self.git.leave(id);
+        self.findings.leave(id);
         if let Some(device) = self.peers.leave(id) {
             self.devices.seen(&device, self.timing.clock.now());
             self.desk.tell(Notice::PeersChanged);

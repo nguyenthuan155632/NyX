@@ -1,6 +1,6 @@
 //! A phone as a remote for NyX: it shows what runs in the windows on the Mac,
 //! answers an agent that waits, and has the terminals of the panes, the
-//! conversations of the agents and the repositories.
+//! conversations of the agents, the repositories and the reviews.
 //!
 //! Both ends are in here. NyX has the [`Server`] and is its [`Host`]; the
 //! phone calls [`pair`] once, keeps what it gets, and opens a [`Session`] with
@@ -29,6 +29,7 @@ mod client;
 mod clip;
 pub mod code;
 mod delta;
+mod findings;
 mod frame;
 mod git;
 mod id;
@@ -62,6 +63,7 @@ pub use agent::{
     StepKind,
 };
 pub use client::{ConnectError, Credentials, Event, PairError, Paired, RequestError, Session, pair};
+pub use findings::{AgentTarget, Finding, FindingCheck, FindingLines, FindingRepair, FindingSide, FindingStatus, Review, ReviewState, Severity};
 pub use git::{ChangeKind, ChangedFile, CommitAnswer, CommitDone, DiffLine, FileDiff, GitRefusal, GitStatus, Hunk, LineKind, Repo};
 pub use id::{DeviceId, Key};
 pub use key::TermKey;
@@ -69,6 +71,6 @@ pub use link::{PairingLink, pairing_link, parse_pairing_link};
 pub use loaded::Loaded;
 pub use model::{Kind, Layout, Pane, State, Tab, Window, Workspace};
 pub use request::Request;
-pub use server::{AgentAnswer, AgentGone, Device, Host, Notice, Options, Pairing, Server, TermGone, TermInput};
+pub use server::{AgentAnswer, AgentGone, Device, FindingMark, Host, Notice, Options, Pairing, Server, TermGone, TermInput};
 pub use term::{CloseAnswer, TermColor, TermCursor, TermHistory, TermLine, TermRun, TermScreen, TermShape, TermStatus};
 pub use wire::{Reply, Welcome, feature};

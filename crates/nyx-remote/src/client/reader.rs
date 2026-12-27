@@ -35,6 +35,8 @@ impl Inner {
             }
             Request::GitWatch { repo } => self.watch(Topic::git(repo.clone())),
             Request::GitUnwatch { repo } => self.unwatch(&Topic::git(repo.clone())),
+            Request::FindingsWatch => self.watch(Topic::Findings),
+            Request::FindingsUnwatch => self.unwatch(&Topic::Findings),
             _ => {}
         }
     }
@@ -101,6 +103,7 @@ impl Inner {
                 }
                 Ok(FromMac::GitRepos { repos }) => self.see(Event::GitRepos { repos }),
                 Ok(FromMac::GitStatus { repo, status }) => self.see(Event::GitStatus { repo, status }),
+                Ok(FromMac::Findings { reviews, agents }) => self.see(Event::Findings { reviews, agents }),
                 // A newer Mac may have more to say than this knows.
                 Ok(FromMac::Unknown) => {}
                 Err(error) => return self.end(&format!("the Mac sent something this app does not understand: {error}")),

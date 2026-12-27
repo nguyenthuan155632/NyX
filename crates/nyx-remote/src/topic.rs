@@ -11,6 +11,8 @@ pub(crate) enum Topic {
     GitRepos,
     /// What changed in the one with this id.
     GitStatus(String),
+    /// The reviews, and who can take a request.
+    Findings,
 }
 
 /// What there is of a topic at one moment, as it is sent.
@@ -30,6 +32,7 @@ impl Snapshot for Shot {
         match (&self.message, &other.message) {
             // When it was read makes no difference.
             (FromMac::GitStatus { repo, status }, FromMac::GitStatus { repo: other, status: before }) => repo == other && status.says(before),
+            (FromMac::Findings { reviews, agents }, FromMac::Findings { reviews: before, agents: others }) => reviews.says(before) && agents == others,
             (message, other) => message == other,
         }
     }
@@ -41,6 +44,7 @@ impl Topic {
         match event {
             Event::GitRepos { .. } => Some(Topic::GitRepos),
             Event::GitStatus { repo, .. } => Some(Topic::GitStatus(repo.clone())),
+            Event::Findings { .. } => Some(Topic::Findings),
             Event::Workspace { .. } | Event::Term { .. } | Event::TermStatus { .. } | Event::Agent { .. } | Event::Closed { .. } => None,
         }
     }

@@ -10,6 +10,8 @@ mod bench;
 mod caps;
 mod channel;
 mod codes;
+mod findings;
+mod findings_wire;
 mod git;
 mod git_wire;
 mod mac;

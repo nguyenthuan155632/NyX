@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentView, is_false};
+use crate::findings::{AgentTarget, Review};
 use crate::git::{GitStatus, Repo};
 use crate::loaded::Loaded;
 use crate::model::Workspace;
@@ -19,7 +20,8 @@ use crate::topic::Topic;
 /// `{"t":"term_status","pane":7,"status":{"type":"closed"}}`,
 /// `{"t":"agent","pane":7,"view":{…},"reset":true}`,
 /// `{"t":"git_repos","repos":[…]}`,
-/// `{"t":"git_status","repo":"…","status":{"type":"ready","value":{…}}}` or
+/// `{"t":"git_status","repo":"…","status":{"type":"ready","value":{…}}}`,
+/// `{"t":"findings","reviews":{"type":"ready","value":[…]},"agents":[…]}` or
 /// `{"t":"closed","reason":"…"}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -46,6 +48,9 @@ pub enum Event {
     /// What changed in a repository, while that is watched. It is never
     /// [`Loaded::Loading`].
     GitStatus { repo: String, status: Loaded<GitStatus> },
+    /// The reviews, the newest first, and who can take a request, while they
+    /// are watched. They are never [`Loaded::Loading`].
+    Findings { reviews: Loaded<Vec<Review>>, agents: Vec<AgentTarget> },
     /// The session is over.
     Closed { reason: String },
 }

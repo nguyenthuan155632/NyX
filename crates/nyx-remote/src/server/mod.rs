@@ -9,6 +9,7 @@ mod desk;
 mod devices;
 mod dispatch;
 mod errands;
+mod findings;
 mod git;
 mod host;
 mod keeper;
@@ -34,6 +35,7 @@ use std::time::SystemTime;
 pub(crate) use book::Book;
 pub use agent::{AgentAnswer, AgentGone};
 pub use book::Pairing;
+pub use findings::FindingMark;
 pub use host::Host;
 pub use terminal::{TermGone, TermInput};
 #[cfg(test)]
@@ -125,6 +127,7 @@ impl Server {
         shared.spawn("remote keeper", |shared| keeper::run(&shared))?;
         shared.spawn("remote terminals", |shared| pump::run(&shared))?;
         shared.spawn("remote git", |shared| shared.git.run(&shared))?;
+        shared.spawn("remote findings", |shared| shared.findings.run(&shared))?;
         shared.spawn("remote listener", move |shared| listen::run(&shared, &listener))?;
         Ok(server)
     }
@@ -183,6 +186,13 @@ impl Server {
         self.shared.git.changed(&Topic::GitRepos);
     }
 
+    /// A review or a finding may have changed, or who can take a request for
+    /// one: an agent that began, went or has something else to do. As cheap as
+    /// [`git_changed`](Self::git_changed).
+    pub fn findings_changed(&self) {
+        self.shared.findings.changed(&Topic::Findings);
+    }
+
     /// Let phones pair, with the code that is returned. When they can already,
     /// that is the one there is.
     pub fn open_pairing(&self) -> Pairing {
@@ -223,6 +233,7 @@ impl Server {
             self.shared.desk.stop();
             self.shared.terms.stop();
             self.shared.git.stop();
+            self.shared.findings.stop();
             // Only once: later the port may be somebody else's.
             listen::wake(self.port);
         }

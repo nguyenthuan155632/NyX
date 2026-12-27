@@ -106,6 +106,38 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repo: Option<String>,
     },
+    /// The reviews there are. The reply has a list of
+    /// [`Review`](crate::Review).
+    FindingsReviews,
+    /// Read them again. The reply comes once that is done.
+    FindingsRefresh,
+    /// The lines that a finding is about; as they were reviewed when it is
+    /// stale. The reply has [`FindingLines`](crate::FindingLines).
+    FindingsLines { finding: String },
+    /// The same for what is in the place of a stale one now.
+    FindingsLinesNow { finding: String },
+    /// What a repair changed. The reply has a [`FileDiff`](crate::FileDiff).
+    FindingsRepairDiff { finding: String },
+    FindingsAcknowledge { finding: String },
+    FindingsDismiss { finding: String },
+    FindingsReopen { finding: String },
+    /// Who can take a request. The reply has a list of
+    /// [`AgentTarget`](crate::AgentTarget).
+    FindingsAgents,
+    /// The request to repair these, as an agent would get it. The reply has it.
+    FindingsRepairText { findings: Vec<String> },
+    /// Send that request to the agent in `pane`, or to a new one without.
+    FindingsAskRepair { findings: Vec<String>, pane: Option<u64>, note: Option<String> },
+    /// Ask one for a review of the changes.
+    FindingsAskReview { pane: Option<u64>, note: Option<String> },
+    /// Have the reviewer look at a stale finding again.
+    FindingsReviewAgain { finding: String },
+    /// Go on with a review that stopped early.
+    FindingsContinueReview { review: String },
+    /// Send the reviews now and whenever they change.
+    FindingsWatch,
+    /// Send them no more.
+    FindingsUnwatch,
     /// Any request that this version does not have.
     #[serde(other)]
     Unknown,

@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::agent_news::AgentNews;
 use crate::delta::News;
+use crate::findings::{AgentTarget, Review};
 use crate::git::{GitStatus, Repo};
 use crate::id::{DeviceId, Key};
 use crate::loaded::Loaded;
@@ -78,6 +79,8 @@ pub mod feature {
     pub const AGENT: &str = "agent";
     /// The repositories: every request that begins with `git_`.
     pub const GIT: &str = "git";
+    /// The reviews: every request that begins with `findings_`.
+    pub const FINDINGS: &str = "findings";
 }
 
 /// A request as it is sent.
@@ -112,6 +115,8 @@ pub(crate) enum FromMac {
     GitRepos { repos: Vec<Repo> },
     /// The status of a repository that is watched.
     GitStatus { repo: String, status: Loaded<GitStatus> },
+    /// The reviews, and who can take a request, for who watches them.
+    Findings { reviews: Loaded<Vec<Review>>, agents: Vec<AgentTarget> },
     #[serde(other)]
     Unknown,
 }
