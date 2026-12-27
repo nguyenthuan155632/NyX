@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class SubWordsTest {
     private val words = phoneWords()
-    private val agent = SubAgent("a", "Read the cart", "Explore", "Haiku 5.5", steps = 3, started = 100)
+    private val agent = SubAgent("Read the cart", "Explore", "Haiku 5.5", steps = 3, started = 100)
 
     @Test
     fun `it says what is known of it, and its time runs until it ends`() {

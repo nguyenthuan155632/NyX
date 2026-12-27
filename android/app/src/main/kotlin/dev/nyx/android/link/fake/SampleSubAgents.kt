@@ -26,9 +26,9 @@ object SampleSubAgents {
         Prompt("sp1", "Sessions end at the wrong time. Look at the table, the cart and the tests at once."),
         Message("sm1", "I’ll have three agents look at it, one for each."),
         Step("ss1", Step.Kind.Read, "Read 2 files", "src/auth"),
-        step(DONE, SubAgent("a2", "Check the sessions table", "Explore", "Haiku 5.5", SubAgent.State.Done, 12, now - 200, now - 75, report = true)),
-        step(RUNNING, SubAgent("a1", "Read the cart", "Explore", "Haiku 5.5", SubAgent.State.Running, 3, now - 45)),
-        step(FAILED, SubAgent("a3", "Run the slow tests", "general-purpose", "Opus 5.6", SubAgent.State.Failed, 1, now - 190, now - 182)),
+        step(DONE, SubAgent("Check the sessions table", "Explore", "Haiku 5.5", SubAgent.State.Done, 12, now - 200, now - 75, report = true)),
+        step(RUNNING, SubAgent("Read the cart", "Explore", "Haiku 5.5", SubAgent.State.Running, 3, now - 45)),
+        step(FAILED, SubAgent("Run the slow tests", "general-purpose", "Opus 5.6", SubAgent.State.Failed, 1, now - 190, now - 182)),
     )
 
     /** What the subagent of [item] has said and done, or null when nobody knows. */
@@ -40,7 +40,7 @@ object SampleSubAgents {
                 Step("c2", Step.Kind.Search, "Searched for expires", result = "14 matches"),
                 Step("c3", Step.Kind.Read, "Read 6 files", "src/cart"),
                 Message("c4", "The cart asks `isExpired` and has no comparison of its own. One more file."),
-                step(NESTED, SubAgent("a4", "Look for copies of the cart", "Explore", "Haiku 5.5", SubAgent.State.Running, 1, now - 8)),
+                step(NESTED, SubAgent("Look for copies of the cart", "Explore", "Haiku 5.5", SubAgent.State.Running, 1, now - 8)),
             ),
         )
         DONE -> Conversation(
@@ -68,7 +68,7 @@ object SampleSubAgents {
         folder = "~/code/api-server",
         branch = "fix/login-timeout",
         since = since,
-        agent = AskedBy("Read the cart", "Explore", RUNNING),
+        agent = AskedBy("Read the cart", RUNNING),
     )
 
     class Conversation(val status: AgentStatus, val items: List<AgentItem>)

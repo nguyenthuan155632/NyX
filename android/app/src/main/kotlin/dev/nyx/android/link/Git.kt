@@ -73,11 +73,11 @@ data class DiffLine(val kind: Kind, val old: Int?, val new: Int?, val text: Stri
 }
 
 @Serializable
-data class CommitDone(val id: String, val summary: String, val files: Int)
+data class CommitDone(val id: String, val files: Int)
 
-/** So many files were [discarded]. [undo] brings them back until [keptUntil], in Unix seconds, and only once. */
+/** So many files were [discarded]. [undo] brings them back for some days, and only once. */
 @Serializable
-data class GitDiscarded(val discarded: Int, val undo: String, @SerialName("kept_until") val keptUntil: Long)
+data class GitDiscarded(val discarded: Int, val undo: String)
 
 /** No answer came, so nobody here knows whether the Mac did it. */
 class Unheard(message: String) : Exception(message)

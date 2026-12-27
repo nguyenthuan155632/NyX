@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 class SettingsWordsTest {
     private val words = phoneWords()
     private val now = 1_797_604_320L // 18 December 2026, 14:32 UTC
-    private val info = MacInfo("Mac", "mac", "100.64.0.12", MacInfo.Route.Tailscale, now, lastSeen = null)
+    private val info = MacInfo("mac", "100.64.0.12", MacInfo.Route.Tailscale, now, lastSeen = null)
 
     @Test
     fun `a Mac is connecting for a while, then offline since it was last seen`() {

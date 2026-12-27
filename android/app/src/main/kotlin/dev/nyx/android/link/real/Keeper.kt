@@ -193,7 +193,7 @@ internal class Keeper(
             timed(handle, Request.Watch, REQUEST_MS)
             while (true) {
                 when (val event = core.nextEvent(handle, EVENT_MS)) {
-                    is Event.Closed -> return
+                    Event.Closed -> return
                     null -> on.quiet()
                     else -> on.event(event)
                 }

@@ -56,7 +56,7 @@ internal class ScriptedMac : Core {
     /** The Mac goes, and with it every session. */
     fun vanish() {
         addrs = emptySet()
-        send(Event.Closed("the Mac closed the connection"))
+        send(Event.Closed)
     }
 
     override suspend fun pair(addrs: List<String>, code: String, deviceName: String, timeoutMs: Long): Answer<Paired> {
@@ -135,12 +135,12 @@ internal class ScriptedMac : Core {
     }
 
     override suspend fun nextEvent(handle: Long, timeoutMs: Long): Event? {
-        val session = open[handle] ?: return Event.Closed("closed")
+        val session = open[handle] ?: return Event.Closed
         return withTimeoutOrNull(timeoutMs) { session.receive() }
     }
 
     override suspend fun close(handle: Long) {
-        open.remove(handle)?.trySend(Event.Closed("closed"))
+        open.remove(handle)?.trySend(Event.Closed)
     }
 
     /** What the library makes of a link is tested in `android/core`; this knows [LINK] and [LAN_LINK]. */

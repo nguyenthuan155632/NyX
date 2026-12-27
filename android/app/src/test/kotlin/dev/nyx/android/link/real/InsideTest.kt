@@ -828,7 +828,7 @@ class InsideTest {
         val git = RustGitLink(link.wire)
         pass()
         mac.replies = { ok("""{"discarded":2,"undo":"1800000000-1a2b3c4d","kept_until":1801209600}""") }
-        assertEquals(GitDiscarded(2, "1800000000-1a2b3c4d", 1801209600), git.discard("r1", listOf("src/a.rs", "new.txt")).getOrThrow())
+        assertEquals(GitDiscarded(2, "1800000000-1a2b3c4d"), git.discard("r1", listOf("src/a.rs", "new.txt")).getOrThrow())
         assertEquals("""{"t":"git_discard","repo":"r1","paths":["src/a.rs","new.txt"]}""", CoreJson.write(mac.requests.last()))
         mac.replies = { ok("null") }
         assertTrue(git.undoDiscard("r1", "1800000000-1a2b3c4d").isSuccess)

@@ -363,7 +363,7 @@ class ReadAloudTest {
 
     @Test
     fun `the Mac in the settings`() =
-        settings { PairedMacScreen("Studio", MacInfo("Studio", "studio", "100.64.0.12", MacInfo.Route.Tailscale, SINCE, null), studio, PaneSize.entries.first(), SINCE, it, {}, {}, {}) }
+        settings { PairedMacScreen("Studio", MacInfo("studio", "100.64.0.12", MacInfo.Route.Tailscale, SINCE, null), studio, PaneSize.entries.first(), SINCE, it, {}, {}, {}) }
 
     @Test
     fun `the text of the terminal`() = settings { TerminalTextScreen(TerminalText(), it, {}, {}) }

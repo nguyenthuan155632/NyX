@@ -51,8 +51,7 @@ internal object CoreJson {
             Event.Unknown
         }
     } catch (e: SerializationException) {
-        // Not the message of the exception: it quotes what is on the screen of the Mac.
-        Event.Closed("the Mac sent something this app does not understand")
+        Event.Closed
     }
 
     fun <T> answerOf(text: String?, read: (JsonObject) -> T): Answer<T> = try {

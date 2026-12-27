@@ -90,7 +90,7 @@ class FakeGitLink(
         change(repo) { files -> files - gone.toSet() }
         val undo = "${now()}-${discarded.size}"
         discarded[undo] = gone
-        return Result.success(GitDiscarded(gone.size, undo, now() + KEPT_S))
+        return Result.success(GitDiscarded(gone.size, undo))
     }
 
     override suspend fun undoDiscard(repo: String, undo: String): Result<Unit> {
@@ -106,7 +106,7 @@ class FakeGitLink(
         val staged = of(repo).value.valueOrNull()?.files.orEmpty().count { it.staged }
         if (staged == 0) return Result.failure(GitRefused(GitRefusal("Nothing is staged.", "nothing to commit")))
         change(repo) { files -> files.filterNot { it.staged } }
-        return Result.success(CommitDone("4f2a91c", message.lines().first(), staged))
+        return Result.success(CommitDone("4f2a91c", staged))
     }
 
     override suspend fun writeMessage(repo: String): Result<String> {
@@ -125,7 +125,6 @@ class FakeGitLink(
 
     companion object {
         const val REFUSED = "refuse"
-        private const val KEPT_S = 14 * 24 * 60 * 60L
         private const val GONE = "What was discarded is not kept any more: it was put back, is older than 14 days, or made room for newer"
 
         const val READ_MS = 500L

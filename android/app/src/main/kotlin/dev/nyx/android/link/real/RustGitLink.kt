@@ -102,7 +102,7 @@ internal class RustGitLink(private val wire: Wire) : GitLink {
     override suspend fun commit(repo: String, message: String): Result<CommitDone> =
         wire.read<CommitAnswer>(wire.words.text(R.string.do_commit), Request.GitCommit(repo, message), SLOWEST_MS).mapCatching {
             when (it) {
-                is CommitAnswer.Done -> CommitDone(it.id, it.summary, it.files)
+                is CommitAnswer.Done -> CommitDone(it.id, it.files)
                 is CommitAnswer.Refused -> throw GitRefused(GitRefusal(it.what, it.words))
             }
         }
@@ -117,7 +117,7 @@ internal class RustGitLink(private val wire: Wire) : GitLink {
     private sealed interface CommitAnswer {
         @Serializable
         @SerialName("done")
-        class Done(val id: String, val summary: String, val files: Int) : CommitAnswer
+        class Done(val id: String, val files: Int) : CommitAnswer
 
         @Serializable
         @SerialName("refused")

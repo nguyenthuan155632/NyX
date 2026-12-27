@@ -70,7 +70,7 @@ class CoreJsonTest {
             "agents_running":2}}""",
         ) as Event.SubAgent
         val step = event.view.items.single() as AgentItem.Step
-        assertEquals(SubAgent("a2", "Read", "Explore", "Haiku 5.5", SubAgent.State.Failed, 3, 5, 9, report = true), step.agent)
+        assertEquals(SubAgent("Read", "Explore", "Haiku 5.5", SubAgent.State.Failed, 3, 5, 9, report = true), step.agent)
         assertTrue(step.pending && event.reset)
         assertEquals(AgentInfo("Opus 5.6", "high", 14, "$0.32", "plan", "~/a", "main"), event.view.info)
         assertEquals(2, event.view.agentsRunning)
@@ -89,7 +89,7 @@ class CoreJsonTest {
         val tab = event.workspace.windows.single().tabs.single()
         assertEquals("🎉", tab.title)
         assertEquals(Layout.Split(true, 0.5f, Layout.Leaf(7), Layout.Leaf(8)), tab.layout)
-        assertEquals(Event.Closed("gone"), CoreJson.event("""{"t":"closed","reason":"gone"}"""))
+        assertEquals(Event.Closed, CoreJson.event("""{"t":"closed","reason":"gone"}"""))
     }
 
     @Test

@@ -21,17 +21,17 @@ class FakeMacInfo(
         scope.launch {
             link.collect { state ->
                 _mac.value = when (state) {
-                    is LinkState.JustPaired -> known(state.macName).copy(lastSeen = null)
-                    is LinkState.Connected -> known(state.macName).copy(lastSeen = null)
-                    is LinkState.Reconnecting -> known(state.macName).let { it.copy(lastSeen = state.lastSeen ?: it.lastSeen ?: now()) }
-                    is LinkState.VersionMismatch -> known(state.macName).copy(lastSeen = null)
-                    is LinkState.NotKnown -> known(state.macName)
+                    is LinkState.JustPaired -> known().copy(lastSeen = null)
+                    is LinkState.Connected -> known().copy(lastSeen = null)
+                    is LinkState.Reconnecting -> known().let { it.copy(lastSeen = state.lastSeen ?: it.lastSeen ?: now()) }
+                    is LinkState.VersionMismatch -> known().copy(lastSeen = null)
+                    is LinkState.NotKnown -> known()
                     else -> null
                 }
             }
         }
     }
 
-    private fun known(name: String) = _mac.value
-        ?: MacInfo(name, "macbook-pro", "100.64.0.12", MacInfo.Route.Tailscale, pairedAt = now(), lastSeen = null)
+    private fun known() = _mac.value
+        ?: MacInfo("macbook-pro", "100.64.0.12", MacInfo.Route.Tailscale, pairedAt = now(), lastSeen = null)
 }

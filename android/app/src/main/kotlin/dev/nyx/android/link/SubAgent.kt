@@ -7,7 +7,6 @@ import kotlinx.serialization.Serializable
 /** An agent that another one started, with a conversation of its own. The step that started it says how it does. */
 @Serializable
 data class SubAgent(
-    val id: String? = null,
     /** What it was started for: "Read the cart". */
     val name: ShownText,
     /** "Explore". */
@@ -32,4 +31,4 @@ data class SubAgent(
 
 /** The subagent that asks, when it is not the agent itself. [item] is the step that started it. */
 @Serializable
-data class AskedBy(val name: ShownText, val type: ShownText? = null, val item: String? = null)
+data class AskedBy(val name: ShownText, val item: String? = null)

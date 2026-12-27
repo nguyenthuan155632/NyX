@@ -74,7 +74,7 @@ internal sealed interface Event {
 
     @Serializable
     @SerialName("closed")
-    data class Closed(val reason: String) : Event
+    data object Closed : Event
 
     /** Something a newer Mac sends. It is passed over. */
     @Serializable

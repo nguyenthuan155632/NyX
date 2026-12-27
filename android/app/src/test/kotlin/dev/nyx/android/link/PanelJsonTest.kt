@@ -20,7 +20,7 @@ class PanelJsonTest {
         for (file in SampleChanges.apiServer.files + SampleChanges.web.files) {
             survives(FileDiff.serializer(), SampleChanges.diff(file.path)!!)
         }
-        survives(CommitDone.serializer(), CommitDone("4f2a91c", "Fix", 2))
+        survives(CommitDone.serializer(), CommitDone("4f2a91c", 2))
         survives(GitRefusal.serializer(), SampleChanges.refusal)
     }
 

@@ -405,7 +405,6 @@ internal class RustLink(
         val hosts = pairing.addresses.map(::hostOf)
         val up = (phase as? Phase.Paired)?.way.let { it == Way.Up || it == Way.Silent }
         _mac.value = MacInfo(
-            name = pairing.mac,
             host = hosts.find { !isTailscaleV4(it) && ':' !in it },
             address = hosts.find { isTailscaleV4(it) || ':' in it },
             route = if (pairing.addresses.firstOrNull()?.let(::isLocalAddr) == true) {

@@ -41,7 +41,7 @@ class SettingsScreenshots(private val theme: String) {
 
     private val connected = MacStatus.Connected(MAC, MacInfo.Route.Tailscale)
     private val english = VoiceStatus("en-US", "English (US)")
-    private val info = MacInfo(MAC, "macbook-pro", "100.64.0.12", MacInfo.Route.Tailscale, Paired, null)
+    private val info = MacInfo("macbook-pro", "100.64.0.12", MacInfo.Route.Tailscale, Paired, null)
 
     private fun page(name: String, destination: Destination?, waiting: Int = 0, fontScale: Float = 1f, content: @Composable (Dp) -> Unit) {
         compose.show(theme == "dark", fontScale) { MainFrame(destination, waiting, {}, content = content) }
