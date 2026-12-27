@@ -103,6 +103,18 @@ class ReconcileTest {
     }
 
     @Test
+    fun `an id that comes again in another conversation is another prompt`() {
+        sent("one")
+        assertEquals("echo 1", told(Prompt("queued:9", "one")).single().first)
+        echoes.tell(emptyList(), placesOf(emptyList(), echoes.all, echoes.places))
+        assertEquals("not read yet", 1, echoes.places.size)
+        told(Message("m9", "A new one."))
+        val echo = sent("two")
+        assertEquals(listOf("m9", echo), told(Message("m9", "A new one."), Prompt("queued:9", "two")).map { it.first })
+        assertTrue(echoes.all.isEmpty())
+    }
+
+    @Test
     fun `two in a row keep their order, also with the same words`() {
         val (first, second) = listOf(sent("again"), sent("again"))
         assertEquals(listOf(first to "again", second to "again"), told())

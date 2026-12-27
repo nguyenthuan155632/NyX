@@ -26,7 +26,6 @@ internal sealed interface Note {
     data object Asks : Note
     data object AfterAnswer : Note
     data object Uploading : Note
-    data object Handing : Note
     data object Waiting : Note
     data object TooMany : Note
 
@@ -47,7 +46,6 @@ internal fun noteOf(stage: Outgoing.Stage, problem: Problem?, pictures: List<Att
         left != null -> Note.Restarted(left)
         gone -> Note.Gone
         stage == Outgoing.Stage.AfterAnswer -> Note.AfterAnswer
-        stage == Outgoing.Stage.Handing -> Note.Handing
         problem?.why == Why.Asks -> Note.Asks
         problem?.why == Why.MayBeThere -> Note.MayBeThere(problem.message)
         // The button to send is there for another try.
@@ -65,7 +63,6 @@ internal fun AttachNote(note: Note, actions: NoteActions, modifier: Modifier = M
     Note.Asks -> Line(R.string.attach_asks, Glyphs.QuestionThin, Tone.Problem, modifier, R.string.attach_after_answer, actions.sendAfterAnswer)
     Note.AfterAnswer -> Line(R.string.attach_goes_after, Glyphs.Clock, Tone.Accent, modifier, R.string.cancel, actions.stop)
     Note.Uploading -> Line(R.string.attach_goes_soon, Glyphs.Clock, Tone.Accent, modifier, R.string.cancel, actions.stop)
-    Note.Handing -> Line(R.string.attach_handing, Glyphs.Clock, Tone.Accent, modifier)
     Note.Waiting -> Line(R.string.attach_offline, Glyphs.Offline, Tone.Problem, modifier)
     Note.TooMany -> Line(R.string.attach_too_many, Glyphs.Picture, Tone.Accent, modifier)
     Note.Gone -> Line(R.string.attach_not_here, Glyphs.Risk, Tone.Problem, modifier, R.string.close, actions.knowsGone)

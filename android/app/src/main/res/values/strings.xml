@@ -1037,7 +1037,6 @@
     <string name="attach_after_answer">Send after answering</string>
     <string name="attach_goes_after">Goes to the agent after your answer.</string>
     <string name="attach_goes_soon">Sent as soon as everything is on the Mac.</string>
-    <string name="attach_handing">Handing it to the agent</string>
     <string name="attach_offline">Goes on when the Mac is back.</string>
     <string name="attach_too_many">Up to 4 pictures and files go with one message.</string>
     <!-- After what the Mac says about it. -->

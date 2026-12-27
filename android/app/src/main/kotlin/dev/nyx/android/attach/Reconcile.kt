@@ -8,11 +8,12 @@ import dev.nyx.android.link.AgentItem.Prompt
 // Which prompt of the Mac is which text that was sent here. Pure functions.
 
 /**
- * The places that the prompts among [items] take: those in [places], and those of [echoes] whose words they have. A text can
+ * The places that the prompts among [items] take: those from [before], and those of [echoes] whose words they have. A text can
  * come back a little changed, so that counts too, but only after the ones that are the same. A prompt that was typed at the
  * Mac meanwhile has other words, and takes no place here.
  */
-internal fun placesOf(items: List<AgentItem>, echoes: List<Echo>, places: Map<String, String>): Map<String, String> {
+internal fun placesOf(items: List<AgentItem>, echoes: List<Echo>, before: Map<String, String>): Map<String, String> {
+    val places = stillThere(before, items)
     val taken = places.values.toSet()
     val free = echoes.filterTo(mutableListOf()) { it.id !in taken && it.state != Echo.State.Waiting }
     if (free.isEmpty()) return places
@@ -27,6 +28,13 @@ internal fun placesOf(items: List<AgentItem>, echoes: List<Echo>, places: Map<St
         }
     }
     return found
+}
+
+/** A place goes with its prompt: in another conversation the same id is another one. With no items they are only not read yet. */
+private fun stillThere(places: Map<String, String>, items: List<AgentItem>): Map<String, String> {
+    if (places.isEmpty() || items.isEmpty()) return places
+    val ids = items.mapTo(HashSet()) { it.id }
+    return if (places.keys.all { it in ids }) places else places.filterKeys { it in ids }
 }
 
 /**
