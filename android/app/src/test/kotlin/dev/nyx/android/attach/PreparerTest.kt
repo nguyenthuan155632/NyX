@@ -19,9 +19,13 @@ import dev.nyx.android.link.Upload
 import dev.nyx.android.settings.PictureSize
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -216,7 +220,29 @@ class PreparerTest {
                 assertTrue(job.isCancelled)
             }
         }
+        val until = System.currentTimeMillis() + 5_000
+        while (left() != before && System.currentTimeMillis() < until) Thread.sleep(10)
         assertEquals(before, left())
+    }
+
+    @Test
+    fun `an app that never gives its picture holds back no other once it is taken away`() {
+        val picture = halves(40, 40).file(Bitmap.CompressFormat.PNG)
+        file.writeBytes(picture)
+        val stuck = CountDownLatch(1)
+        val asked = CountDownLatch(1)
+        opened = { asked.countDown(); stuck.await() }
+        try {
+            runBlocking {
+                val first = launch(Dispatchers.Default) { preparer.prepare("content://gallery/1".toUri()) }
+                assertTrue(asked.await(5, TimeUnit.SECONDS))
+                opened = {}
+                first.cancel()
+                assertEquals("image/png", withTimeout(5_000) { preparer.prepare("content://gallery/2".toUri()) }.mime)
+            }
+        } finally {
+            stuck.countDown()
+        }
     }
 
     @Test

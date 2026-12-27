@@ -12,12 +12,15 @@ import dev.nyx.android.link.Upload
 import dev.nyx.android.settings.PictureSize
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 
 /** A picture or another file as the Mac takes it, in a file of its own. */
 class Prepared(val file: File, val mime: String, val name: String, val thumb: ImageBitmap?, val kind: Upload.Kind = Upload.Kind.Picture)
@@ -68,13 +71,23 @@ class Preparer(
         override suspend fun read() = making { copy(context, uri, files, limits().file) }
     }
 
-    /** Beside the main thread. What was made for something that was taken away meanwhile goes at once. */
+    /**
+     * Beside the main thread. What was made for something that was taken away meanwhile goes at once. Nobody waits for it
+     * then: the other app may never give the rest, and that must not hold back the next one.
+     */
     private suspend fun making(make: suspend () -> Prepared): Prepared {
-        var made: Prepared? = null
+        val unwanted = AtomicBoolean()
+        val made = AtomicReference<Prepared>()
+        fun clear() {
+            if (unwanted.get()) made.get()?.file?.delete()
+        }
+        val reading = CoroutineScope(work).async { make().also { made.set(it); clear() } }
         try {
-            return withContext(work) { make().also { made = it } }
+            return reading.await()
         } catch (e: CancellationException) {
-            made?.file?.delete()
+            unwanted.set(true)
+            reading.cancel()
+            clear()
             throw e
         }
     }
