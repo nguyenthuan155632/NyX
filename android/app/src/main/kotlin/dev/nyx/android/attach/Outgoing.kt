@@ -113,12 +113,6 @@ class Outgoing(
     /** The one that waits for its pictures and files, or that the Mac is just giving to the agent. */
     private var going by mutableStateOf<String?>(null)
 
-    /** Its text while it was not sent. */
-    val waiting: String? get() = going?.let(echoes::get)?.takeIf { it.state == Echo.State.Waiting }?.text
-
-    /** The texts that may not have been sent, and wait for a word of the person. The oldest first. */
-    val unsure: List<String> get() = echoes.all.filter { it.state is Echo.State.Unsure }.map { it.text }
-
     /** Whether the picture or file with this [id] is with a text that was sent, and not with the one that is written now. */
     fun isWithEcho(id: Long): Boolean = echoes.all.any { echo -> echo.attached.any { it.id == id } }
 
@@ -281,11 +275,15 @@ class Outgoing(
         if (texts.isNotEmpty() || files || earlier != null) left = Left(texts.joinToString("\n"), files || earlier?.files == true)
     }
 
-    /** What the system kept of it while the app was gone. It keeps no [files], only that there were some. */
-    fun restore(text: String, word: String?, aside: String, files: Boolean = false) {
+    /**
+     * What the system kept of it while the app was gone: the [text] in the field, and what was [said] and not told yet. It
+     * keeps no [files], only that there were some.
+     */
+    fun restore(text: String, word: String?, aside: String, files: Boolean = false, said: List<Kept> = emptyList()) {
         val now = written
         if (files && aside.isEmpty() && !used && !draft.touched) gone = true
-        if (!draft.touched && text.isNotEmpty()) {
+        if (!draft.touched && (text.isNotEmpty() || said.isNotEmpty())) {
+            echoes.again(said, words.text(R.string.agent_echo_closed))
             draft.text = text
             written = word ?: now
             if (now != null) runs(now)

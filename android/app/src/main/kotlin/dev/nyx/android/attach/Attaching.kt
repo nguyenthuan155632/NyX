@@ -13,27 +13,30 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.link.MOST_PICTURES
 import kotlinx.coroutines.flow.combine
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /** What a page needs to send pictures and [files] with its text. [takes] is false while the Mac would take neither. */
 class Attaching(val outgoing: Outgoing, val outbox: Outbox, val takes: Boolean, val files: Boolean = false)
 
-/** What was written comes back when the system had to end the app, with the run of NyX it was written for. */
+/** What was written or just sent comes back when the system had to end the app, with the run of NyX it was written for. */
 @Composable
 fun rememberDraft(outgoing: Outgoing?): Draft {
     var text by rememberSaveable { mutableStateOf("") }
     var word by rememberSaveable { mutableStateOf<String?>(null) }
     var aside by rememberSaveable { mutableStateOf("") }
     var files by rememberSaveable { mutableStateOf(false) }
+    var said by rememberSaveable { mutableStateOf("[]") }
     val draft = remember(outgoing) {
-        outgoing?.restore(text, word, aside, files)
+        outgoing?.restore(text, word, aside, files, Json.decodeFromString<List<Kept>>(said))
         outgoing?.draft ?: Draft().also { if (text.isNotEmpty()) it.text = text }
     }
     LaunchedEffect(draft) {
-        // What still waits for its pictures was not sent, and what is unsure may not have been: neither is lost with the app.
-        snapshotFlow { (outgoing?.unsure.orEmpty() + listOfNotNull(outgoing?.waiting, draft.text)).filter { it.isNotEmpty() }.joinToString("\n") to outgoing?.left }.collect { (now, left) ->
+        snapshotFlow { Triple(draft.text, outgoing?.left, outgoing?.echoes?.kept().orEmpty()) }.collect { (now, left, echoes) ->
             text = now
             word = outgoing?.written
             aside = left?.text.orEmpty()
+            said = Json.encodeToString(echoes)
         }
     }
     LaunchedEffect(outgoing) {

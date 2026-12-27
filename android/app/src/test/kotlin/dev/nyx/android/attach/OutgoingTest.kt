@@ -233,7 +233,7 @@ class OutgoingTest {
         }
         out.add(listOf(picture("a")))
         send()
-        assertEquals("look", out.waiting)
+        assertEquals("look" to Echo.State.Waiting, out.echoes.all.single().run { text to state })
         out.stop()
         assertEquals("look\nnewer", out.draft.text)
         assertEquals(1 to 0, out.free.size to out.echoes.all.size)
@@ -395,14 +395,37 @@ class OutgoingTest {
     }
 
     @Test
-    fun `what may not have been sent is among what the system keeps`() = with { out ->
-        val (first, second) = List(2) { out.echoes.add("text $it") }
-        assertEquals(emptyList<String>(), out.unsure)
-        out.giveBack(Unsent("text 0", unsure = "lost", run = null), first)
-        assertEquals(listOf("text 0"), out.unsure)
+    fun `what was sent and not told yet comes back with the app, and is known again`() = with { out ->
+        val before = List(20) { AgentItem.Prompt("p$it", "go on") }
+        out.echoes.tell(before, emptyMap())
+        val (first, second) = List(2) { out.echoes.add(listOf("go on", "and test it")[it]) }
+        out.giveBack(Unsent("go on", unsure = "Lost.", run = null), first)
         out.echoes.change(second, Echo.State.Sent)
-        out.takeBack(first)
-        assertEquals(emptyList<String>() to "text 0", out.unsure to out.draft.text)
+        out.echoes.add("still on its way")
+        out.echoes.add("", state = Echo.State.Waiting)
+        val kept = out.echoes.kept()
+        assertEquals(listOf("go on", "and test it", "still on its way"), kept.map { it.text })
+
+        fun later() = Outgoing(8, backgroundScope, phoneWords(), out.pictures, { mac }, asked)
+        val same = later()
+        same.restore("next", "a", aside = "", said = kept)
+        same.runs("a")
+        assertEquals(listOf(Echo.State.Unsure("Lost."), Echo.State.Sent, Echo.State.Unsure("Android closed NyX before the Mac answered.")), same.echoes.all.map { it.state })
+        assertEquals("next", same.draft.text)
+        // The page is drawn once more, and the app was there all the time.
+        same.restore("next", "a", aside = "", said = kept)
+        assertEquals(3, same.echoes.all.size)
+        same.echoes.tell(before, placesOf(before, same.echoes.all, same.echoes.places))
+        assertEquals("the same words from before are not it", 3, same.echoes.all.size)
+        val now = before + AgentItem.Prompt("q", "still on its way")
+        same.echoes.tell(now, placesOf(now, same.echoes.all, same.echoes.places))
+        assertEquals("it did arrive", listOf("go on", "and test it"), same.echoes.all.map { it.text })
+
+        val other = later()
+        other.restore("next", "a", aside = "", said = kept)
+        other.runs("b")
+        assertEquals("" to Left("go on\nstill on its way\nnext", files = false), other.draft.text to other.left)
+        assertTrue(other.echoes.all.isEmpty())
     }
 
     @Test

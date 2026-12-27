@@ -9,6 +9,7 @@ import dev.nyx.android.link.AgentItem.Prompt
 import dev.nyx.android.link.PictureRef
 import dev.nyx.android.link.SentFile
 import dev.nyx.android.link.Upload
+import kotlinx.serialization.Serializable
 
 /** What the person said, from Send until the conversation of the Mac has it. */
 data class Echo(
@@ -55,9 +56,19 @@ data class Echo(
     }
 }
 
+/** What the system keeps of an [Echo] when it ends the app: neither its pictures, nor what became of it since. */
+@Serializable
+data class Kept(
+    val text: String,
+    /** The last items that were there when it was kept. */
+    val after: List<String> = emptyList(),
+    val sent: Boolean = false,
+    /** Why it may not have been sent, when that was known already. */
+    val why: String? = null,
+)
+
 /**
- * What was said to one agent and is not in what the Mac tells yet. It outlives the page, not the app: after that the
- * conversation shows only what the Mac has. Everything here runs on the main thread.
+ * What was said to one agent and is not in what the Mac tells yet. It outlives the page, and the app as [kept]. Everything here runs on the main thread.
  */
 @Stable
 class Echoes {
@@ -72,7 +83,7 @@ class Echoes {
     /** Those that were told, for their pictures: those of the Mac have to be read first. */
     internal var told = emptyList<Echo>()
         private set
-    private var known = emptySet<String>()
+    private var known by mutableStateOf(emptySet<String>())
     private var read: List<AgentItem>? = null
 
     /** When those that have a place were sent. */
@@ -85,6 +96,19 @@ class Echoes {
         val echo = Echo(++last, text, attached, known, state)
         all = all + echo
         return echo.id
+    }
+
+    /** What has to be there again after the system ended the app. */
+    fun kept(): List<Kept> {
+        if (all.isEmpty()) return emptyList()
+        // It is none of those that are there now, or it would have its place.
+        val newest = known.toList().takeLast(NEWEST)
+        return all.filter { it.text.isNotBlank() }.map { Kept(it.text, newest.ifEmpty { it.known.toList() }, it.state == Echo.State.Sent, (it.state as? Echo.State.Unsure)?.message) }
+    }
+
+    /** Nobody knows here what became of those since, so they wait for their prompt or for the person. [why] says so. */
+    fun again(kept: List<Kept>, why: String) = kept.forEach {
+        all = all + Echo(++last, it.text, emptyList(), it.after.toSet(), if (it.sent) Echo.State.Sent else Echo.State.Unsure(it.why ?: why))
     }
 
     fun change(id: String, state: Echo.State) {
@@ -116,7 +140,7 @@ class Echoes {
 
     /** The Mac tells [items], and [found] is what [placesOf] says of them. Gives those that are there now. */
     fun tell(items: List<AgentItem>, found: Map<String, String>): List<Echo> {
-        if (items !== read) known = items.mapTo(HashSet()) { it.id }
+        if (items !== read) known = items.mapTo(LinkedHashSet()) { it.id }
         read = items
         if (found == places) return emptyList()
         val there = found.values.toSet()
@@ -144,5 +168,8 @@ class Echoes {
 
     private companion object {
         const val KEPT = 20
+
+        /** One of them can be taken back at the Mac. */
+        const val NEWEST = 8
     }
 }
