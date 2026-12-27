@@ -21,10 +21,16 @@ class AndroidSpeech(private val context: Context, private val language: Locale =
 
     private var recognizer: SpeechRecognizer? = null
 
+    /** The one in use works on the phone itself, and there may be another that knows more languages. */
+    private var onDevice = false
+
     override fun start() {
+        listen(create())
+    }
+
+    private fun listen(new: SpeechRecognizer?) {
         stop()
         _state.value = SpeechState()
-        val new = create()
         if (new == null) {
             _state.value = SpeechState(Phase.Missing)
             return
@@ -48,12 +54,13 @@ class AndroidSpeech(private val context: Context, private val language: Locale =
         recognizer = null
     }
 
-    private fun create(): SpeechRecognizer? = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context) ->
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-        SpeechRecognizer.isRecognitionAvailable(context) -> SpeechRecognizer.createSpeechRecognizer(context)
-        else -> null
+    private fun create(): SpeechRecognizer? {
+        onDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        return if (onDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else common()
     }
+
+    private fun common(): SpeechRecognizer? =
+        if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
 
     /** Hears only from the [source] that is in use: an old one may still have something to say. */
     private inner class Listener(private val source: SpeechRecognizer) : RecognitionListener {
@@ -78,12 +85,21 @@ class AndroidSpeech(private val context: Context, private val language: Locale =
             it.copy(phase = if (text.isEmpty()) Phase.NothingHeard else Phase.Heard, text = text)
         }
 
-        override fun onError(error: Int) = update {
+        override fun onError(error: Int) {
+            val foreign = error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
+            if (recognizer === source && onDevice && foreign) {
+                onDevice = false
+                common()?.let { return listen(it) }
+            }
+            update { it.after(error) }
+        }
+
+        private fun SpeechState.after(error: Int): SpeechState {
             val silence = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-            it.copy(
+            return copy(
                 phase = when {
                     // What was understood up to then is still worth having.
-                    it.text.isNotEmpty() -> Phase.Heard
+                    text.isNotEmpty() -> Phase.Heard
                     silence -> Phase.NothingHeard
                     else -> Phase.Failed
                 },
