@@ -32,6 +32,8 @@ fun macStatus(link: LinkState, info: MacInfo?, now: Long, triedAt: Long? = null)
             MacStatus.Offline(link.macName, info?.lastSeen)
         }
     }
+    // Still paired, but nothing can be asked of it. Home says what to do.
+    is LinkState.VersionMismatch -> MacStatus.Offline(link.macName, info?.lastSeen)
     else -> MacStatus.None
 }
 

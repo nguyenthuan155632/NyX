@@ -1,5 +1,7 @@
 package dev.nyx.android.words
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.link.Layout
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Pane.Kind
@@ -11,14 +13,21 @@ import dev.nyx.android.link.fake.SampleWorkspace
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 private const val NOW = 1_800_000_000L
 private const val MINUTE = 60L
 private const val HOUR = 60 * MINUTE
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class WordingTest {
+    private val words = ResourceWords(ApplicationProvider.getApplicationContext<Context>().resources)
+
     private fun status(kind: Kind, state: State, detail: String? = null, minutes: Long? = null) =
-        paneStatus(Pane(1, "x", kind, state, detail, minutes?.let { NOW - it * MINUTE }), NOW)
+        paneStatus(Pane(1, "x", kind, state, detail, minutes?.let { NOW - it * MINUTE }), NOW, words)
 
     private fun workspace(vararg panes: Pane) = Workspace(
         listOf(Window(1, 1, listOf(Tab(1, "api", null, null, Layout.Leaf(1), panes.toList())))),
@@ -50,32 +59,32 @@ class WordingTest {
 
     @Test
     fun `time grows from minutes to days`() {
-        assertNull(elapsed(NOW - 59, NOW))
-        assertNull("a clock that runs ahead", elapsed(NOW + 30, NOW))
-        assertEquals("1 min", elapsed(NOW - 60, NOW))
-        assertEquals("59 min", elapsed(NOW - HOUR + 1, NOW))
-        assertEquals("1 h", elapsed(NOW - HOUR, NOW))
-        assertEquals("3 h 5 min", elapsed(NOW - 3 * HOUR - 5 * MINUTE, NOW))
-        assertEquals("1 day", elapsed(NOW - 24 * HOUR, NOW))
-        assertEquals("2 days", elapsed(NOW - 50 * HOUR, NOW))
+        assertNull(elapsed(NOW - 59, NOW, words))
+        assertNull("a clock that runs ahead", elapsed(NOW + 30, NOW, words))
+        assertEquals("1 min", elapsed(NOW - 60, NOW, words))
+        assertEquals("59 min", elapsed(NOW - HOUR + 1, NOW, words))
+        assertEquals("1 h", elapsed(NOW - HOUR, NOW, words))
+        assertEquals("3 h 5 min", elapsed(NOW - 3 * HOUR - 5 * MINUTE, NOW, words))
+        assertEquals("1 day", elapsed(NOW - 24 * HOUR, NOW, words))
+        assertEquals("2 days", elapsed(NOW - 50 * HOUR, NOW, words))
     }
 
     @Test
     fun `the headline counts the agents that wait`() {
-        assertEquals(Headline("One agent is waiting"), headline(SampleWorkspace.waiting(NOW)))
+        assertEquals(Headline("One agent is waiting"), headline(SampleWorkspace.waiting(NOW), words))
         val two = workspace(pane(1, Kind.Agent, State.Waiting), pane(2, Kind.Agent, State.Waiting))
-        assertEquals("Two agents are waiting", headline(two).title)
+        assertEquals("Two agents are waiting", headline(two, words).title)
         val many = workspace(*Array(11) { pane(it.toLong(), Kind.Agent, State.Waiting) })
-        assertEquals("11 agents are waiting", headline(many).title)
+        assertEquals("11 agents are waiting", headline(many, words).title)
     }
 
     @Test
     fun `all quiet says what still runs`() {
         assertEquals(
             Headline("All quiet", "Two agents are working. You’ll hear when they need you."),
-            headline(SampleWorkspace.quiet(NOW)),
+            headline(SampleWorkspace.quiet(NOW), words),
         )
-        fun note(vararg panes: Pane) = headline(workspace(*panes)).note
+        fun note(vararg panes: Pane) = headline(workspace(*panes), words).note
         assertEquals(
             "One agent is working. You’ll hear when it needs you.",
             note(pane(1, Kind.Agent, State.Working), pane(2, Kind.Command, State.Running)),
@@ -90,7 +99,7 @@ class WordingTest {
 
     @Test
     fun `no tabs is not the same as quiet`() {
-        assertEquals("No tabs open", headline(Workspace(emptyList())).title)
+        assertEquals("No tabs open", headline(Workspace(emptyList()), words).title)
     }
 
     @Test
@@ -102,14 +111,14 @@ class WordingTest {
             pane(4, Kind.Agent, State.Waiting, NOW - 600),
         ).waitingPanes()
         assertEquals(listOf(4L, 2L, 1L), waiting.map { it.pane.id })
-        assertEquals("p4 in api", waiting.first().title)
-        assertEquals("It needs an answer from you", waiting.first().question)
+        assertEquals("p4 in api", waiting.first().title(words))
+        assertEquals("It needs an answer from you", waiting.first().question(words))
     }
 
     @Test
     fun `tabs are counted`() {
-        assertEquals("1 tab", tabCount(1))
-        assertEquals("2 tabs", tabCount(2))
-        assertEquals("0 tabs", tabCount(0))
+        assertEquals("1 tab", tabCount(1, words))
+        assertEquals("2 tabs", tabCount(2, words))
+        assertEquals("0 tabs", tabCount(0, words))
     }
 }

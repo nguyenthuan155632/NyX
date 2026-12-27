@@ -1,0 +1,147 @@
+package dev.nyx.android.home
+
+import android.content.Context
+import android.text.format.DateUtils
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
+import dev.nyx.android.design.Banner
+import dev.nyx.android.design.ButtonLook
+import dev.nyx.android.design.Divider
+import dev.nyx.android.design.EmptyState
+import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
+import dev.nyx.android.design.NyxCard
+import dev.nyx.android.design.NyxSheet
+import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.SkeletonBar
+import dev.nyx.android.design.Tone
+import dev.nyx.android.link.LinkState
+import dev.nyx.android.link.NyxLink
+import java.util.TimeZone
+
+/** The Mac is away. What is below is how it was at [lastSeen], in Unix seconds. */
+@Composable
+internal fun OfflineBanner(lastSeen: Long?, now: Long, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val text = when {
+        lastSeen == null -> stringResource(R.string.home_offline_unknown)
+        sameDay(lastSeen, now, TimeZone.getDefault()) ->
+            stringResource(R.string.home_offline_at, context.formatted(lastSeen, DateUtils.FORMAT_SHOW_TIME))
+        else -> stringResource(
+            R.string.home_offline_on,
+            context.formatted(
+                lastSeen,
+                DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH,
+            ),
+        )
+    }
+    Banner(text, Glyphs.Offline, Tone.Problem, modifier, stringResource(R.string.retry), onRetry)
+}
+
+private fun Context.formatted(seconds: Long, flags: Int): String =
+    DateUtils.formatDateTime(this, seconds * 1000, flags)
+
+/** Whether two moments, in Unix seconds, fall on the same day where the phone is. */
+internal fun sameDay(a: Long, b: Long, zone: TimeZone): Boolean {
+    fun day(seconds: Long) = Math.floorDiv(seconds * 1000 + zone.getOffset(seconds * 1000), DateUtils.DAY_IN_MILLIS)
+    return day(a) == day(b)
+}
+
+/** The Mac is connected and has no tab open. */
+@Composable
+internal fun NoTabs(home: HomeView, modifier: Modifier = Modifier) = EmptyState(
+    Glyphs.Workspace,
+    stringResource(R.string.home_empty),
+    stringResource(R.string.home_empty_text),
+    modifier,
+    bottom = home.bottom,
+) {
+    NyxButton(
+        stringResource(R.string.home_new_tab),
+        { home.actions.newTab(home.workspace?.windows?.firstOrNull()?.id ?: NyxLink.NEW_WINDOW) },
+        Modifier.fillMaxWidth(),
+        enabled = home.online,
+        glyph = Glyphs.Plus,
+    )
+}
+
+/** NyX on the Mac is too old for this app. */
+@Composable
+internal fun UpdateNeeded(home: HomeView, versions: LinkState.VersionMismatch, modifier: Modifier = Modifier) {
+    var explaining by rememberSaveable { mutableStateOf(false) }
+    EmptyState(
+        Glyphs.Refresh,
+        stringResource(R.string.home_update),
+        stringResource(R.string.home_update_text, versions.neededVersion, versions.macVersion),
+        modifier,
+        tone = Tone.Working,
+        bottom = home.bottom,
+    ) {
+        NyxButton(stringResource(R.string.try_again), home.actions.retry, Modifier.fillMaxWidth())
+        NyxButton(
+            stringResource(R.string.home_update_how),
+            { explaining = true },
+            Modifier.fillMaxWidth(),
+            ButtonLook.Outlined,
+        )
+    }
+    if (explaining) UpdateSheet(onDismiss = { explaining = false })
+}
+
+@Composable
+private fun UpdateSheet(onDismiss: () -> Unit) = NyxSheet(onDismiss) { close ->
+    Text(stringResource(R.string.home_update), Modifier.semantics { heading() }, style = NyxType.sheetTitle)
+    val steps = listOf(R.string.home_update_step_get, R.string.home_update_step_restart, R.string.home_update_step_back)
+    steps.forEachIndexed { index, step ->
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("${index + 1}", style = NyxType.listTitle, color = Nyx.colors.onTint)
+            Text(stringResource(step), style = NyxType.body, color = Nyx.colors.muted)
+        }
+    }
+    NyxButton(stringResource(R.string.done), { close {} }, Modifier.fillMaxWidth().padding(top = 6.dp))
+}
+
+/** Cards without their content, until the first snapshot. */
+internal fun LazyListScope.skeletons() {
+    for (rows in listOf(3, 2, 1)) item(key = "skeleton $rows") { SkeletonCard(rows) }
+}
+
+@Composable
+private fun SkeletonCard(rows: Int) = NyxCard(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(9.dp)) {
+            SkeletonBar(17.dp, Modifier.fillMaxWidth(0.45f))
+            SkeletonBar(12.dp, Modifier.fillMaxWidth(0.7f))
+        }
+        SkeletonBar(46.dp, Modifier.size(62.dp, 46.dp), corner = 10.dp)
+    }
+    Divider()
+    repeat(rows) { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            SkeletonBar(18.dp, Modifier.size(18.dp), corner = 9.dp)
+            // The share is of the whole card, as if the circle were not there.
+            Row(Modifier.weight(1f)) { SkeletonBar(13.dp, Modifier.fillMaxWidth((0.4f + 0.09f * row) * 1.09f)) }
+        }
+    }
+}

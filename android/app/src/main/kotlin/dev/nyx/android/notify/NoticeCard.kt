@@ -39,6 +39,7 @@ import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.settings.NotificationChoices
 import dev.nyx.android.words.elapsed
+import dev.nyx.android.words.rememberWords
 
 private val Shape = RoundedCornerShape(24.dp)
 
@@ -46,7 +47,8 @@ private val Shape = RoundedCornerShape(24.dp)
 @Composable
 fun NoticeCard(item: Posted, now: Long, modifier: Modifier = Modifier, onAction: (NoticeAction) -> Unit) {
     val colors = Nyx.colors
-    val words = item.notice.words(item.phase, NotificationChoices())
+    val language = rememberWords()
+    val words = item.notice.words(item.phase, NotificationChoices(), language)
     Column(
         modifier
             .widthIn(max = 560.dp)
@@ -70,7 +72,7 @@ fun NoticeCard(item: Posted, now: Long, modifier: Modifier = Modifier, onAction:
             }
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 // Sending and failing have just happened. Only an absent Mac has a past.
-                val ago = item.notice.since?.let { elapsed(it, now) }?.takeIf { item.phase == Phase.Offline }
+                val ago = item.notice.since?.let { elapsed(it, now, language) }?.takeIf { item.phase == Phase.Offline }
                 Text(
                     "NyX  ${item.notice.place}, ${if (ago == null) "now" else "$ago ago"}",
                     style = NyxType.destination.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal),

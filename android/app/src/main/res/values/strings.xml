@@ -1,4 +1,160 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NyX</string>
+    <string name="back">Back</string>
+
+    <!-- Pairing: the code -->
+    <string name="pair">Pair</string>
+    <string name="pair_welcome">Your Mac’s terminal, in your hand</string>
+    <string name="pair_welcome_text">Open NyX on your Mac and choose Pair phone. Then type the code it shows.</string>
+    <string name="pair_code_label">Pairing code, six characters</string>
+    <string name="pair_code_changes">The code changes every two minutes.</string>
+    <string name="pair_scan_instead">Scan the code instead</string>
+    <string name="pair_checking">Checking the code</string>
+    <string name="pair_checking_text">This takes a second.</string>
+    <string name="pair_asking">Asking your Mac</string>
+    <string name="pair_refused">That code didn’t work</string>
+    <string name="pair_refused_text">It may have changed. Look at your Mac again and type the new one.</string>
+    <string name="pair_refused_why">Wrong or expired code.</string>
+    <!-- "Wrong or expired code. 3 tries left." -->
+    <plurals name="pair_refused_tries">
+        <item quantity="one">Wrong or expired code. %1$d try left.</item>
+        <item quantity="other">Wrong or expired code. %1$d tries left.</item>
+    </plurals>
+
+    <!-- Pairing: the camera -->
+    <string name="scan_title">Point at the code</string>
+    <string name="scan_text">It is in the Pair phone window on your Mac.</string>
+    <string name="scan_type_instead">Type the code instead</string>
+    <string name="scan_camera_off">The camera is off for NyX</string>
+    <string name="scan_camera_off_text">Allow it to scan the code. You can also type the code instead.</string>
+    <string name="scan_camera_broken">The camera didn’t start</string>
+    <string name="scan_camera_broken_text">Another app may be using it. You can type the code instead.</string>
+    <string name="scan_allow_camera">Allow the camera</string>
+
+    <!-- Pairing: what came of it -->
+    <string name="pair_none">No Mac paired</string>
+    <string name="pair_none_text">Pair a Mac to see its tabs, answer agents and read changes here.</string>
+    <string name="pair_a_mac">Pair a Mac</string>
+    <string name="pair_searching">Looking for your Mac</string>
+    <string name="pair_searching_text">Keep NyX open on the Mac. This usually takes a few seconds.</string>
+    <string name="cancel">Cancel</string>
+    <string name="pair_done">Paired with %1$s</string>
+    <string name="pair_done_text">You can see its tabs and type into them. Only this phone can use this pairing.</string>
+    <string name="pair_show_tabs">Show my tabs</string>
+    <string name="try_again">Try again</string>
+    <string name="pair_no_network">Your phone is offline</string>
+    <string name="pair_no_network_text">Connect to Wi-Fi or mobile data, then pair again. Your Mac doesn’t have to be on the same Wi-Fi.</string>
+    <string name="pair_network_settings">Open network settings</string>
+    <string name="pair_unreachable">Can’t reach your Mac</string>
+    <string name="pair_unreachable_text">The code is right, but the Mac isn’t answering.</string>
+    <string name="pair_open_tailscale">Open Tailscale</string>
+    <string name="pair_enter_address">Enter the Mac’s address</string>
+    <string name="pair_check_tailscale">Check Tailscale</string>
+    <string name="pair_check_tailscale_text">It must be on, with the same account, on both the phone and the Mac.</string>
+    <string name="pair_wake_mac">Wake the Mac</string>
+    <string name="pair_wake_mac_text">NyX can’t answer while the Mac sleeps.</string>
+    <string name="pair_address_text">Tailscale lists it as the name or the IP address of your Mac.</string>
+    <string name="pair_address_label">Tailscale name or IP address of the Mac</string>
+    <string name="pair_address_example" translatable="false">macbook-pro or 100.101.102.103</string>
+    <string name="pair_address_code">The code NyX shows on the Mac</string>
+
+    <!-- Home: the headline. The number is a word up to ten. -->
+    <plurals name="home_waiting">
+        <item quantity="one">%1$s agent is waiting</item>
+        <item quantity="other">%1$s agents are waiting</item>
+    </plurals>
+    <string name="home_quiet">All quiet</string>
+    <plurals name="home_quiet_agents">
+        <item quantity="one">%1$s agent is working. You’ll hear when it needs you.</item>
+        <item quantity="other">%1$s agents are working. You’ll hear when they need you.</item>
+    </plurals>
+    <plurals name="home_quiet_commands">
+        <item quantity="one">No agent is working. %1$s command is running.</item>
+        <item quantity="other">No agent is working. %1$s commands are running.</item>
+    </plurals>
+    <string name="home_quiet_nothing">Nothing is running on your Mac.</string>
+    <string-array name="numbers">
+        <item>Zero</item>
+        <item>One</item>
+        <item>Two</item>
+        <item>Three</item>
+        <item>Four</item>
+        <item>Five</item>
+        <item>Six</item>
+        <item>Seven</item>
+        <item>Eight</item>
+        <item>Nine</item>
+        <item>Ten</item>
+    </string-array>
+
+    <!-- Home: the states of the whole screen -->
+    <string name="home_loading">Getting your tabs</string>
+    <string name="home_empty">No tabs open</string>
+    <string name="home_empty_text">NyX is running on your Mac, with nothing in it yet.</string>
+    <string name="home_update">Update NyX on your Mac</string>
+    <string name="home_update_text">This app needs NyX %1$s or later. Your Mac has %2$s.</string>
+    <string name="home_update_how">Show me how</string>
+    <string name="home_update_step_get">Get the newest NyX for your Mac and put it in the Applications folder, over the one that is there.</string>
+    <string name="home_update_step_restart">Quit NyX with ⌘Q and open it again. Until then the old version keeps running.</string>
+    <string name="home_update_step_back">Come back here and tap Try again. This phone stays paired.</string>
+    <string name="done">Done</string>
+    <string name="home_offline">Mac offline</string>
+    <string name="home_offline_at">Mac offline. This is how it was at %1$s.</string>
+    <string name="home_offline_on">Mac offline. This is how it was on %1$s.</string>
+    <string name="home_offline_unknown">Mac offline. This is how it was last.</string>
+    <string name="retry">Retry</string>
+    <string name="home_mac_connected">%1$s, connected</string>
+    <string name="home_mac_offline">%1$s, offline</string>
+
+    <!-- Home: windows, tabs and panes -->
+    <string name="home_window">Window %1$d</string>
+    <plurals name="home_tabs">
+        <item quantity="one">%1$d tab</item>
+        <item quantity="other">%1$d tabs</item>
+    </plurals>
+    <string name="home_new_tab">New tab</string>
+    <string name="home_split">Split</string>
+    <string name="home_branch">Branch</string>
+    <!-- "claude in api-server" -->
+    <string name="home_pane_in_tab">%1$s in %2$s</string>
+    <string name="home_question_unknown">It needs an answer from you</string>
+    <string name="home_just_now">just now</string>
+    <string name="home_answer">Answer</string>
+    <string name="home_conversation">Conversation</string>
+    <string name="home_see_terminal">See terminal</string>
+    <string name="home_yes">Yes</string>
+    <string name="home_no">No</string>
+    <string name="home_send">Send</string>
+
+    <!-- What a pane does -->
+    <string name="pane_waiting">Needs an answer</string>
+    <string name="pane_working">Working</string>
+    <string name="pane_running">Running</string>
+    <string name="pane_finished">Finished</string>
+    <string name="pane_failed">Failed</string>
+    <string name="pane_open">Open</string>
+    <string name="pane_idle">Idle</string>
+    <!-- "Working, 6 min" -->
+    <string name="pane_status_with">%1$s, %2$s</string>
+
+    <!-- How long ago -->
+    <string name="time_minutes">%1$d min</string>
+    <string name="time_hours">%1$d h</string>
+    <string name="time_hours_minutes">%1$d h %2$d min</string>
+    <plurals name="time_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+
+    <!-- The destinations -->
+    <string name="main_workspace">Workspace</string>
+    <string name="main_changes">Changes</string>
+    <string name="main_findings">Findings</string>
+    <string name="main_settings">Settings</string>
+    <string name="main_waiting">%1$d waiting</string>
+    <string name="main_terminal">Terminal</string>
+    <string name="main_changes_later">Reading the changes of a tab comes with a later version. Until then they are in the Git panel on your Mac.</string>
+    <string name="main_findings_later">The findings of a code review come with a later version. Until then they are in the Git panel on your Mac.</string>
+    <string name="main_terminal_later">The terminal arrives in the next version.</string>
 </resources>

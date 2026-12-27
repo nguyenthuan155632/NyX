@@ -3,9 +3,19 @@ package dev.nyx.android.pair
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.provider.Settings
 import androidx.core.net.toUri
 
 private const val TAILSCALE = "com.tailscale.ipn"
+
+/** Opens the network settings of the phone. */
+fun Context.openNetworkSettings() {
+    try {
+        startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+        startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
 
 /** Opens the Tailscale app, or its page in the store when it is not installed. */
 fun Context.openTailscale() {

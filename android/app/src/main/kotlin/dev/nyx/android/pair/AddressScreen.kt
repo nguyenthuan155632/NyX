@@ -7,11 +7,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.BackBar
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
@@ -32,22 +34,22 @@ fun AddressScreen(
     FormPage(
         top = { BackBar(onBack) },
         intro = {
-            Text("Enter the Mac’s address", Modifier.semantics { heading() }, style = NyxType.title)
+            Text(stringResource(R.string.pair_enter_address), Modifier.semantics { heading() }, style = NyxType.title)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Tailscale lists it as the name or the IP address of your Mac.",
+                stringResource(R.string.pair_address_text),
                 style = NyxType.hint,
                 color = Nyx.colors.muted,
             )
             Spacer(Modifier.height(24.dp))
         },
-        actions = { NyxButton("Pair", onPair, Modifier.fillMaxWidth(), enabled = ready) },
+        actions = { NyxButton(stringResource(R.string.pair), onPair, Modifier.fillMaxWidth(), enabled = ready) },
     ) {
         NyxField(
             value = address,
             onChange = onAddress,
-            label = "Tailscale name or IP address of the Mac",
-            placeholder = "macbook-pro or 100.101.102.103",
+            label = stringResource(R.string.pair_address_label),
+            placeholder = stringResource(R.string.pair_address_example),
             style = NyxType.path.copy(fontSize = NyxType.message.fontSize, lineHeight = NyxType.message.lineHeight),
             options = KeyboardOptions(
                 autoCorrectEnabled = false,
@@ -56,7 +58,7 @@ fun AddressScreen(
             ),
         )
         Spacer(Modifier.height(24.dp))
-        Text("The code NyX shows on the Mac", style = NyxType.label, color = Nyx.colors.muted)
+        Text(stringResource(R.string.pair_address_code), style = NyxType.label, color = Nyx.colors.muted)
         Spacer(Modifier.height(10.dp))
         CodeBoxes(entry, onEntry, onDone = { if (ready) onPair() }, alone = false)
         Spacer(Modifier.height(16.dp))

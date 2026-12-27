@@ -6,6 +6,7 @@ import dev.nyx.android.link.LinkState.Reason
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Tab
+import dev.nyx.android.link.Window
 import dev.nyx.android.link.Workspace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -19,8 +20,8 @@ import kotlinx.coroutines.launch
 /**
  * A Mac that is not there: sample content, believable delays, nothing stored.
  *
- * What a code leads to: [NO_ANSWER_CODE], [WRONG_CODE] and [EXPIRED_CODE] fail in their own way, every
- * other code pairs. [show] jumps to any state, for the debug menu.
+ * What a code leads to: [NO_ANSWER_CODE], [WRONG_CODE], [EXPIRED_CODE] and [NO_NETWORK_CODE] fail in their own
+ * way, every other code pairs. [show] jumps to any state, for the debug menu.
  */
 class FakeLink(
     private val scope: CoroutineScope,
@@ -35,35 +36,55 @@ class FakeLink(
     /** The one thing under way. A new request replaces it. */
     private var job: Job? = null
     private var nextId = 1000L
+    private var triesLeft = TRIES
 
     enum class Scene(val label: String) {
         EnterCode("Enter the code"),
+        NoMac("No Mac paired, after unpairing"),
         Searching("Looking for the Mac"),
+        Checking("Checking the code"),
         Paired("Paired"),
         NotAnswering("Can’t reach the Mac"),
         WrongCode("Wrong code"),
         CodeExpired("Code expired"),
+        NoNetwork("The phone has no network"),
         AgentWaiting("Home, an agent is waiting"),
         NothingWaiting("Home, nothing waiting"),
+        NoTabs("Home, no tabs open"),
         Loading("Home, before the first snapshot"),
-        Reconnecting("Home, reconnecting"),
+        VersionMismatch("Home, versions don’t match"),
+        Reconnecting("Home, Mac offline"),
     }
 
     fun show(scene: Scene) {
         job?.cancel()
         when (scene) {
             Scene.EnterCode -> _state.value = LinkState.Unpaired
+            Scene.NoMac -> {
+                if (_state.value !is LinkState.Connected) connected(SampleWorkspace.quiet(now()))
+                launchOnly {
+                    delay(CHANGE_MS)
+                    unpair()
+                }
+            }
             Scene.Searching -> _state.value = LinkState.Searching
+            Scene.Checking -> _state.value = LinkState.Checking
             Scene.Paired -> _state.value = LinkState.JustPaired(MAC)
             Scene.NotAnswering -> _state.value = LinkState.Unreachable(Reason.NotAnswering)
-            Scene.WrongCode -> _state.value = LinkState.Unreachable(Reason.WrongCode)
+            Scene.WrongCode -> _state.value = LinkState.Unreachable(Reason.WrongCode, TRIES)
             Scene.CodeExpired -> _state.value = LinkState.Unreachable(Reason.CodeExpired)
+            Scene.NoNetwork -> _state.value = LinkState.Unreachable(Reason.NoNetwork)
             Scene.AgentWaiting -> connected(SampleWorkspace.waiting(now()))
             Scene.NothingWaiting -> connected(SampleWorkspace.quiet(now()))
+            Scene.NoTabs -> connected(Workspace(emptyList()))
             Scene.Loading -> connected(null)
+            Scene.VersionMismatch -> {
+                _workspace.value = null
+                _state.value = LinkState.VersionMismatch(MAC, macVersion = "2.2", neededVersion = "2.4")
+            }
             Scene.Reconnecting -> {
                 _workspace.update { it ?: SampleWorkspace.quiet(now()) }
-                _state.value = LinkState.Reconnecting(MAC)
+                _state.value = LinkState.Reconnecting(MAC, lastSeen = now())
             }
         }
     }
@@ -82,6 +103,10 @@ class FakeLink(
             is LinkState.Reconnecting -> launchOnly {
                 delay(RECONNECT_MS)
                 _state.value = LinkState.Connected(MAC)
+            }
+            is LinkState.VersionMismatch -> launchOnly {
+                delay(RECONNECT_MS)
+                connected(SampleWorkspace.quiet(now()))
             }
             else -> Unit
         }
@@ -108,7 +133,11 @@ class FakeLink(
             val pane = Pane(nextId++, "shell", Pane.Kind.Shell, Pane.State.Idle)
             val tab = Tab(nextId++, "New tab", "~", null, Layout.Leaf(pane.id), listOf(pane))
             _workspace.update { old ->
-                old?.copy(windows = old.windows.map { if (it.id == window) it.copy(tabs = it.tabs + tab) else it })
+                if (window == NyxLink.NEW_WINDOW) {
+                    old?.copy(windows = old.windows + Window(nextId++, old.windows.size + 1, listOf(tab)))
+                } else {
+                    old?.copy(windows = old.windows.map { if (it.id == window) it.copy(tabs = it.tabs + tab) else it })
+                }
             }
         }
     }
@@ -123,10 +152,16 @@ class FakeLink(
     private fun search(code: String?) {
         _state.value = LinkState.Searching
         launchOnly {
-            delay(SEARCH_MS)
+            delay(SEARCH_MS - CHECK_MS)
+            val found = code != NO_ANSWER_CODE && code != NO_NETWORK_CODE
+            if (found) _state.value = LinkState.Checking
+            delay(CHECK_MS)
             _state.value = when (code) {
                 NO_ANSWER_CODE -> LinkState.Unreachable(Reason.NotAnswering)
-                WRONG_CODE -> LinkState.Unreachable(Reason.WrongCode)
+                NO_NETWORK_CODE -> LinkState.Unreachable(Reason.NoNetwork)
+                WRONG_CODE -> LinkState.Unreachable(Reason.WrongCode, triesLeft).also {
+                    triesLeft = (triesLeft - 1).coerceAtLeast(0)
+                }
                 EXPIRED_CODE -> LinkState.Unreachable(Reason.CodeExpired)
                 else -> LinkState.JustPaired(MAC)
             }
@@ -159,8 +194,13 @@ class FakeLink(
         const val NO_ANSWER_CODE = "000000"
         const val WRONG_CODE = "000001"
         const val EXPIRED_CODE = "000002"
+        const val NO_NETWORK_CODE = "000003"
 
+        private const val TRIES = 3
+
+        /** From the code to what comes of it. The last part of it is [CHECK_MS]. */
         const val SEARCH_MS = 2_600L
+        const val CHECK_MS = 900L
         const val RECONNECT_MS = 1_500L
         const val SNAPSHOT_MS = 700L
         const val CHANGE_MS = 400L

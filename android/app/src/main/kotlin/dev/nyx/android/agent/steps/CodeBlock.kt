@@ -20,7 +20,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.agent.CodeColors
 import dev.nyx.android.design.NyxType
-import dev.nyx.android.words.plural
+import dev.nyx.android.agent.plural
 
 /** The most lines shown here. The terminal has the rest. */
 private const val MOST_LINES = 120

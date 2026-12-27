@@ -15,11 +15,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
@@ -29,16 +31,16 @@ import dev.nyx.android.design.NyxType
 @Composable
 fun ChangesScreen(bottom: Dp) = LaterScreen(
     Glyphs.Changes,
-    "Changes",
-    "Reading the changes of a tab comes with a later version. Until then they are in the Git panel on your Mac.",
+    stringResource(R.string.main_changes),
+    stringResource(R.string.main_changes_later),
     bottom,
 )
 
 @Composable
 fun FindingsScreen(bottom: Dp) = LaterScreen(
     Glyphs.Findings,
-    "Findings",
-    "The findings of a code review come with a later version. Until then they are in the Git panel on your Mac.",
+    stringResource(R.string.main_findings),
+    stringResource(R.string.main_findings_later),
     bottom,
 )
 

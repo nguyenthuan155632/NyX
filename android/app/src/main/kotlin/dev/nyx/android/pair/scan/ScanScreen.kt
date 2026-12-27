@@ -21,10 +21,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.BackBar
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.Glyph
@@ -61,8 +63,8 @@ fun ScanScreen(
             Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Point at the code", Modifier.semantics { heading() }, style = NyxType.title)
-            Text("It is in the Pair phone window on your Mac.", style = NyxType.hint, color = Nyx.colors.muted)
+            Text(stringResource(R.string.scan_title), Modifier.semantics { heading() }, style = NyxType.title)
+            Text(stringResource(R.string.scan_text), style = NyxType.hint, color = Nyx.colors.muted)
         }
         Box(
             Modifier
@@ -80,18 +82,18 @@ fun ScanScreen(
                     Corners()
                 }
                 CameraAccess.Denied -> CameraNotice(
-                    "The camera is off for NyX",
-                    "Allow it to scan the code. You can also type the code instead.",
+                    stringResource(R.string.scan_camera_off),
+                    stringResource(R.string.scan_camera_off_text),
                     onAllowCamera,
                 )
                 CameraAccess.Broken -> CameraNotice(
-                    "The camera didn’t start",
-                    "Another app may be using it. You can type the code instead.",
+                    stringResource(R.string.scan_camera_broken),
+                    stringResource(R.string.scan_camera_broken_text),
                 )
             }
         }
         NyxButton(
-            "Type the code instead",
+            stringResource(R.string.scan_type_instead),
             onTypeInstead,
             Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 16.dp),
             ButtonLook.Tinted,
@@ -127,7 +129,7 @@ private fun CameraNotice(title: String, text: String, onAllow: (() -> Unit)? = n
         Text(title, style = NyxType.question, color = ViewfinderColors.ink, textAlign = TextAlign.Center)
         Text(text, style = NyxType.hint, color = ViewfinderColors.muted, textAlign = TextAlign.Center)
         if (onAllow != null) {
-            NyxButton("Allow the camera", onAllow, Modifier.padding(top = 8.dp), ButtonLook.OnViewfinder)
+            NyxButton(stringResource(R.string.scan_allow_camera), onAllow, Modifier.padding(top = 8.dp), ButtonLook.OnViewfinder)
         }
     }
 }

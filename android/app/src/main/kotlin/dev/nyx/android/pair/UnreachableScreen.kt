@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Glyph
@@ -31,40 +33,35 @@ fun NotAnsweringScreen(
     onEnterAddress: () -> Unit,
 ) = MessagePage(
     onBack = onBack,
-    headline = "Can’t reach your Mac",
-    message = "The code is right, but the Mac isn’t answering.",
+    headline = stringResource(R.string.pair_unreachable),
+    message = stringResource(R.string.pair_unreachable_text),
     picture = { DevicesPicture(Meeting.Apart) },
     actions = {
-        NyxButton("Try again", onRetry, Modifier.fillMaxWidth())
+        NyxButton(stringResource(R.string.try_again), onRetry, Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
-        NyxButton("Open Tailscale", onOpenTailscale, Modifier.fillMaxWidth(), ButtonLook.Outlined)
-        QuietButton("Enter the Mac’s address", onEnterAddress, Modifier.fillMaxWidth())
+        NyxButton(
+            stringResource(R.string.pair_open_tailscale),
+            onOpenTailscale,
+            Modifier.fillMaxWidth(),
+            ButtonLook.Outlined,
+        )
+        QuietButton(stringResource(R.string.pair_enter_address), onEnterAddress, Modifier.fillMaxWidth())
     },
 ) {
     NyxCard(Modifier.fillMaxWidth(), spacing = 14.dp) {
         Hint(
             Glyphs.Globe,
-            "Check Tailscale",
-            "It must be on, with the same account, on both the phone and the Mac.",
+            stringResource(R.string.pair_check_tailscale),
+            stringResource(R.string.pair_check_tailscale_text),
         )
         Divider()
-        Hint(Glyphs.Laptop, "Wake the Mac", "NyX can’t answer while the Mac sleeps.")
+        Hint(
+            Glyphs.Laptop,
+            stringResource(R.string.pair_wake_mac),
+            stringResource(R.string.pair_wake_mac_text),
+        )
     }
 }
-
-/** The Mac answered and turned the code down. A new code is the only way on. */
-@Composable
-fun CodeRefusedScreen(expired: Boolean, onTypeAgain: () -> Unit) = MessagePage(
-    onBack = onTypeAgain,
-    headline = if (expired) "That code has expired" else "That code didn’t match",
-    message = if (expired) {
-        "Codes last two minutes. Type the one your Mac shows now."
-    } else {
-        "Check the code in the Pair phone window on your Mac and type it again."
-    },
-    picture = { DevicesPicture(Meeting.Apart) },
-    actions = { NyxButton("Try again", onTypeAgain, Modifier.fillMaxWidth()) },
-)
 
 @Composable
 private fun Hint(glyph: Glyph, title: String, text: String) {

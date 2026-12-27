@@ -5,6 +5,7 @@ import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.words.waitingPanes
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -40,18 +41,40 @@ class FakeLinkTest {
     }
 
     @Test
-    fun `three codes fail, each in its own way`() = runTest {
+    fun `four codes fail, each in its own way`() = runTest {
         val expected = mapOf(
             "000000" to Reason.NotAnswering,
             "000001" to Reason.WrongCode,
             "000002" to Reason.CodeExpired,
+            "000003" to Reason.NoNetwork,
         )
         for ((code, reason) in expected) {
             val link = link()
             link.pair(code)
             advanceUntilIdle()
-            assertEquals(LinkState.Unreachable(reason), link.state.value)
+            assertEquals(reason, (link.state.value as LinkState.Unreachable).reason)
         }
+    }
+
+    @Test
+    fun `a found Mac checks the code, and counts the tries`() = runTest {
+        val link = link()
+        for (left in listOf(3, 2, 1, 0, 0)) {
+            link.pair(FakeLink.WRONG_CODE)
+            advanceTimeBy(FakeLink.SEARCH_MS - FakeLink.CHECK_MS + 1)
+            assertEquals(LinkState.Checking, link.state.value)
+            advanceUntilIdle()
+            assertEquals(LinkState.Unreachable(Reason.WrongCode, left), link.state.value)
+        }
+    }
+
+    @Test
+    fun `a new tab without a window opens one`() = runTest {
+        val link = link()
+        link.show(FakeLink.Scene.NoTabs)
+        link.newTab(NyxLink.NEW_WINDOW)
+        advanceUntilIdle()
+        assertEquals(listOf(1), link.workspace.value!!.windows.map { it.tabs.size })
     }
 
     @Test
@@ -84,7 +107,7 @@ class FakeLinkTest {
     fun `every scene can be shown, and a dropped link comes back`() = runTest {
         val link = link()
         FakeLink.Scene.entries.forEach(link::show)
-        assertEquals(LinkState.Reconnecting("MacBook Pro"), link.state.value)
+        assertEquals(LinkState.Reconnecting("MacBook Pro", lastSeen = 1_800_000_000), link.state.value)
         assertNotNull("the last workspace stays", link.workspace.value)
         link.retry()
         advanceUntilIdle()

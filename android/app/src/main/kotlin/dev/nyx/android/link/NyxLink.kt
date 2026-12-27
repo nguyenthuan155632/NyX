@@ -10,17 +10,31 @@ sealed interface LinkState {
     /** Looking for the Mac, or pairing with it. */
     data object Searching : LinkState
 
+    /** The Mac was found and looks at the code. */
+    data object Checking : LinkState
+
     /** Shown once, until [NyxLink.acknowledgePaired]. */
     data class JustPaired(val macName: String) : LinkState
 
-    data class Unreachable(val reason: Reason) : LinkState
+    /** [triesLeft] is how many more codes the Mac takes after a wrong one, when it says so. */
+    data class Unreachable(val reason: Reason, val triesLeft: Int? = null) : LinkState
 
     data class Connected(val macName: String) : LinkState
 
-    /** Was connected, the link dropped, trying again. */
-    data class Reconnecting(val macName: String) : LinkState
+    /** Paired, but NyX on the Mac is too old for this app: [macVersion] where [neededVersion] is the least. */
+    data class VersionMismatch(val macName: String, val macVersion: String, val neededVersion: String) : LinkState
 
-    enum class Reason { NotAnswering, WrongCode, CodeExpired }
+    /** Was connected, the link dropped, trying again. [lastSeen] is when it dropped, in Unix seconds. */
+    data class Reconnecting(val macName: String, val lastSeen: Long? = null) : LinkState
+
+    enum class Reason {
+        NotAnswering,
+        WrongCode,
+        CodeExpired,
+
+        /** The phone itself has no network. */
+        NoNetwork,
+    }
 }
 
 /** The app's only way to the NyX on the Mac. Every call returns at once; the flows tell what came of it. */
@@ -42,7 +56,7 @@ interface NyxLink {
     /** Stops searching and goes back to [LinkState.Unpaired]. */
     fun cancel()
 
-    /** From [LinkState.Unreachable] or [LinkState.Reconnecting]. */
+    /** From [LinkState.Unreachable], [LinkState.VersionMismatch] or [LinkState.Reconnecting]. */
     fun retry()
 
     /** From [LinkState.JustPaired] to [LinkState.Connected]. */
@@ -50,8 +64,14 @@ interface NyxLink {
 
     fun unpair()
 
+    /** In [NEW_WINDOW] when no window is open. */
     fun newTab(window: Long)
 
     /** Sends a line of text to a waiting agent. */
     fun answer(pane: Long, text: String)
+
+    companion object {
+        /** No window has this id: the Mac opens one. */
+        const val NEW_WINDOW = 0L
+    }
 }

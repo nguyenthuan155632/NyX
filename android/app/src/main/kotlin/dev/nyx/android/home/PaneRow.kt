@@ -16,11 +16,13 @@ import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.Pane
 import dev.nyx.android.words.paneStatus
+import dev.nyx.android.words.rememberWords
 
 /** One pane of a tab: its state, its name, and what it is doing. */
 @Composable
 fun PaneRow(pane: Pane, now: Long, onOpen: () -> Unit) {
     val colors = Nyx.colors
+    val words = rememberWords()
     val waiting = pane.state == Pane.State.Waiting
     Row(
         // The rows touch, so that each has all the height there is to tap on.
@@ -35,7 +37,7 @@ fun PaneRow(pane: Pane, now: Long, onOpen: () -> Unit) {
             },
             status = {
                 Text(
-                    paneStatus(pane, now),
+                    paneStatus(pane, now, words),
                     style = if (waiting) NyxType.smallStrong else NyxType.small,
                     color = if (waiting) colors.accent else colors.muted,
                     maxLines = 1,

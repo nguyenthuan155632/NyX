@@ -10,37 +10,40 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.indication
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
+import dev.nyx.android.debug.debugMenuGesture
+import dev.nyx.android.design.CappedFontScale
+import dev.nyx.android.design.CountBadge
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Logo
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.RailWidth
@@ -64,25 +67,24 @@ fun DestinationBar(selected: Destination, waiting: Int, onSelect: (Destination) 
     }
 }
 
-/** The same destinations at the side of a wide screen. */
+/** The same destinations at the side of a wide screen, under the mark of the app. */
 @Composable
-fun DestinationRail(selected: Destination, waiting: Int, onSelect: (Destination) -> Unit) {
-    val colors = Nyx.colors
-    Row(Modifier.fillMaxHeight().background(colors.background)) {
-        Column(
-            Modifier
-                .width(RailWidth - 1.dp)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-                .selectableGroup()
-                .padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (destination in Destination.entries) {
-                DestinationItem(destination, destination == selected, waiting, onSelect, Modifier.fillMaxWidth())
-            }
+fun DestinationRail(selected: Destination, waiting: Int, onSelect: (Destination) -> Unit, width: Dp = RailWidth) {
+    Column(
+        Modifier
+            .width(width)
+            .fillMaxHeight()
+            .background(Nyx.colors.background)
+            .verticalScroll(rememberScrollState())
+            .selectableGroup()
+            .padding(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Logo(28.dp, Modifier.padding(bottom = 18.dp).debugMenuGesture())
+        for (destination in Destination.entries) {
+            DestinationItem(destination, destination == selected, waiting, onSelect, Modifier.fillMaxWidth(), rail = true)
         }
-        Box(Modifier.width(1.dp).fillMaxHeight().background(colors.line))
     }
 }
 
@@ -93,9 +95,12 @@ private fun DestinationItem(
     waiting: Int,
     onSelect: (Destination) -> Unit,
     modifier: Modifier,
+    rail: Boolean = false,
 ) {
     val colors = Nyx.colors
-    val badge = if (destination == Destination.Workspace) waiting else 0
+    // On its own page in a rail the waiting agents are in sight.
+    val badge = if (destination == Destination.Workspace && !(rail && selected)) waiting else 0
+    val waitingText = stringResource(R.string.main_waiting, badge)
     val interactions = remember { MutableInteractionSource() }
     Column(
         modifier
@@ -106,25 +111,25 @@ private fun DestinationItem(
                 role = Role.Tab,
                 onClick = { onSelect(destination) },
             )
-            .semantics { if (badge > 0) stateDescription = "$badge waiting" }
-            .padding(top = 12.dp),
+            .semantics { if (badge > 0) stateDescription = waitingText }
+            .then(if (rail) Modifier.heightIn(min = 52.dp) else Modifier.padding(top = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             Modifier
-                .size(64.dp, 32.dp)
+                .size(if (rail) 56.dp else 64.dp, 32.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(if (selected) colors.tint else colors.background)
                 .indication(interactions, ripple(color = colors.onTint)),
             contentAlignment = Alignment.Center,
         ) {
             GlyphIcon(destination.glyph, 23.dp, if (selected) colors.onTint else colors.muted)
-            if (badge > 0) Badge(badge, Modifier.align(Alignment.TopEnd).offset(x = (-10).dp, y = 2.dp))
+            if (badge > 0) CountBadge(badge, Modifier.align(Alignment.TopEnd).offset(x = (-10).dp, y = 2.dp))
         }
-        FixedSizeText {
+        CappedFontScale {
             Text(
-                destination.label,
+                stringResource(destination.label),
                 style = if (selected) NyxType.destinationSelected else NyxType.destination,
                 color = if (selected) colors.ink else colors.muted,
                 textAlign = TextAlign.Center,
@@ -132,27 +137,4 @@ private fun DestinationItem(
             )
         }
     }
-}
-
-@Composable
-private fun Badge(count: Int, modifier: Modifier) {
-    Box(
-        modifier
-            .sizeIn(minWidth = 18.dp, minHeight = 18.dp)
-            .background(Nyx.colors.accent, CircleShape)
-            .padding(horizontal = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        FixedSizeText { Text("$count", style = NyxType.badge, color = Nyx.colors.onAccent) }
-    }
-}
-
-/** Four labels share the width of the screen, so they grow with the font size only as far as they fit. */
-@Composable
-private fun FixedSizeText(content: @Composable () -> Unit) {
-    val density = LocalDensity.current
-    CompositionLocalProvider(
-        LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f)),
-        content = content,
-    )
 }

@@ -71,6 +71,9 @@ object Glyphs {
     val Yes = Glyph(24f, 1.7f) { line("M5 12.5 l4.5 4.5 L19 7.5") }
     val No = Glyph(24f, 1.7f) { line("M6.5 6.5 l11 11 M17.5 6.5 l-11 11") }
 
+    /** Before a line that says what went wrong. */
+    val CrossSmall = Glyph(24f, 2.2f) { line("M6.5 6.5 l11 11 M17.5 6.5 l-11 11") }
+
     // The destinations.
     val Workspace = Glyph(24f, 1.7f) {
         box(3.5f, 5f, 17f, 14f, 3f)

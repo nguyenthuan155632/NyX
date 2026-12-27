@@ -15,8 +15,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 
 /** The soft card everything sits on. */
 @Composable
@@ -53,7 +55,7 @@ fun BackBar(onBack: () -> Unit, modifier: Modifier = Modifier, title: @Composabl
         modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlyphButton(Glyphs.Back, "Back", onBack)
+        GlyphButton(Glyphs.Back, stringResource(R.string.back), onBack)
         title()
     }
 }

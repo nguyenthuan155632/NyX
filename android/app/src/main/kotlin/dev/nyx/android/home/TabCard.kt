@@ -8,8 +8,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
@@ -31,7 +33,7 @@ fun TabCard(tab: Tab, now: Long, onOpen: (pane: Long) -> Unit, modifier: Modifie
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        GlyphIcon(Glyphs.Branch, 14.dp, Nyx.colors.muted, description = "Branch")
+                        GlyphIcon(Glyphs.Branch, 14.dp, Nyx.colors.muted, description = stringResource(R.string.home_branch))
                         Path(branch)
                     }
                 }

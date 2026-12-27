@@ -86,7 +86,7 @@ class LinkService : Service() {
             return@collectLatest
         }
         goForeground()
-        if (state is LinkState.Reconnecting) {
+        if (state is LinkState.Reconnecting || state is LinkState.VersionMismatch) {
             // Most drops are over in a moment and not worth a word.
             delay(OFFLINE_AFTER_MS)
             board.offline()
@@ -110,7 +110,7 @@ class LinkService : Service() {
 
     private fun goForeground() {
         val state = container.link.state.value
-        val notification = NoticeBuilder(this).connection(state.pairedMac, connected = state !is LinkState.Reconnecting)
+        val notification = NoticeBuilder(this).connection(state.pairedMac, state.connectionWord)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         } else {
@@ -131,12 +131,20 @@ class LinkService : Service() {
     }
 }
 
+private val LinkState.connectionWord: String
+    get() = when (this) {
+        is LinkState.Reconnecting -> "Reconnecting"
+        is LinkState.VersionMismatch -> "Not connected"
+        else -> "Connected"
+    }
+
 /** The name of the paired Mac, or null while there is none. */
 val LinkState.pairedMac: String?
     get() = when (this) {
         is LinkState.JustPaired -> macName
         is LinkState.Connected -> macName
         is LinkState.Reconnecting -> macName
+        is LinkState.VersionMismatch -> macName
         else -> null
     }
 

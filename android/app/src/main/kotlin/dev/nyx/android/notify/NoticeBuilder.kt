@@ -15,6 +15,8 @@ import dev.nyx.android.R
 import dev.nyx.android.design.DarkColors
 import dev.nyx.android.design.LightColors
 import dev.nyx.android.settings.NotificationChoices
+import dev.nyx.android.words.ResourceWords
+import dev.nyx.android.words.Words
 
 /** What is happening to a notice, beyond what it says. */
 sealed interface Phase {
@@ -28,8 +30,8 @@ sealed interface Phase {
     data object Offline : Phase
 }
 
-fun Notice.words(phase: Phase, choices: NotificationChoices): NoticeText = when (phase) {
-    Phase.Plain -> words(choices)
+fun Notice.words(phase: Phase, choices: NotificationChoices, words: Words): NoticeText = when (phase) {
+    Phase.Plain -> words(choices, words)
     is Phase.Sending -> sendingWords(phase.label, question)
     is Phase.Failed -> failedWords(name, question, phase.answer)
     Phase.Offline -> offlineWords(name)
@@ -39,6 +41,8 @@ private val Notice.question: String? get() = (says as? Says.Asks)?.question
 
 /** Turns notices into the notifications of Android. */
 class NoticeBuilder(private val context: Context) {
+    private val words: Words get() = ResourceWords(context.resources)
+
     /** [hidden] shows no more than a locked phone may tell, whatever the phone is set to. */
     fun build(
         notice: Notice,
@@ -49,7 +53,7 @@ class NoticeBuilder(private val context: Context) {
         hidden: Boolean = false,
     ): Notification {
         val public = compose(notice, notice.publicWords())
-        val shown = if (hidden) public else compose(notice, notice.words(phase, choices)).setSubText(notice.place)
+        val shown = if (hidden) public else compose(notice, notice.words(phase, choices, words)).setSubText(notice.place)
         if (!hidden && phase is Phase.Sending) shown.setProgress(0, 0, true)
         val lockScreen =
             if (choices.questionsOnLockScreen) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE
@@ -122,8 +126,7 @@ class NoticeBuilder(private val context: Context) {
             .build()
 
     /** The one that has to be there while the link is kept open. */
-    fun connection(macName: String?, connected: Boolean): Notification {
-        val word = if (connected) "Connected" else "Reconnecting"
+    fun connection(macName: String?, word: String): Notification {
         return base(Channels.Connection)
             .setColor(colors.muted.toArgb())
             .setContentTitle(if (macName == null) word else "$word to $macName")

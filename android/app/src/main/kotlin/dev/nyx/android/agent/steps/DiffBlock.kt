@@ -21,7 +21,7 @@ import dev.nyx.android.agent.removedLine
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.DiffLine
-import dev.nyx.android.words.plural
+import dev.nyx.android.agent.plural
 
 private const val MOST_LINES = 120
 

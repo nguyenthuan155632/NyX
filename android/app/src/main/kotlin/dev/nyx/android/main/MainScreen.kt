@@ -5,7 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -20,6 +19,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,11 +33,23 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import dev.nyx.android.AppContainer
+import dev.nyx.android.R
 import dev.nyx.android.agent.AgentScreen
+import dev.nyx.android.design.ButtonLook
+import dev.nyx.android.design.ButtonSize
+import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.LowRailWidth
 import dev.nyx.android.design.Nyx
-import dev.nyx.android.design.WideFrom
+import dev.nyx.android.design.NyxButton
+import dev.nyx.android.design.RailWidth
+import dev.nyx.android.design.WindowShape
+import dev.nyx.android.design.windowShape
 import dev.nyx.android.home.HomeActions
 import dev.nyx.android.home.WorkspaceScreen
+import dev.nyx.android.home.wide.DetailSlots
+import dev.nyx.android.home.wide.OpenPane
+import dev.nyx.android.link.LinkState
+import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.notify.FollowNotices
 import dev.nyx.android.notify.OpenRequest
@@ -51,6 +63,7 @@ import dev.nyx.android.words.waitingPanes
 fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
     val link = container.link
     val nav = rememberNavController()
+    val state by link.state.collectAsStateWithLifecycle()
     val workspace by link.workspace.collectAsStateWithLifecycle()
     val current = nav.currentBackStackEntryAsState().value?.destination
 
@@ -80,6 +93,12 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                         openSettings = { nav.select(Destination.Settings) },
                         openAgent = { window, tab, pane -> nav.navigate(AgentRoute(window, tab, pane)) },
                     ),
+                    lastSeen = (state as? LinkState.Reconnecting)?.lastSeen,
+                    mismatch = state as? LinkState.VersionMismatch,
+                    slots = DetailSlots(
+                        single = { TerminalPlace(bottom) },
+                        menu = { ToConversation(it, nav) },
+                    ),
                 )
             }
             composable<ChangesRoute> { ChangesScreen(bottom) }
@@ -87,7 +106,8 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
             composable<TerminalRoute> { entry ->
                 val route = entry.toRoute<TerminalRoute>()
                 TellOpenPane(container.notices, route.pane)
-                TerminalScreen(workspace.paneName(route), bottom, onBack = { nav.popBackStack() })
+                val terminal = stringResource(R.string.main_terminal)
+                TerminalScreen(workspace.paneName(route) ?: terminal, bottom, onBack = { nav.popBackStack() })
             }
             composable<AgentRoute> { entry ->
                 val route = entry.toRoute<AgentRoute>()
@@ -121,7 +141,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
 }
 
 /**
- * The destinations around the [content]: a bar below it, or a rail beside it on a wide screen. Without the bar
+ * The destinations around the [content]: a bar below it, or a rail beside it when the window is wide. Without the bar
  * the content reaches the bottom edge and gets the height of the system bar there, to keep its last line clear.
  */
 @Composable
@@ -131,13 +151,16 @@ fun MainFrame(
     onSelect: (Destination) -> Unit,
     content: @Composable (bottom: Dp) -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize().background(Nyx.colors.background)) {
-        val wide = maxWidth >= WideFrom
-        val bar = selected != null && !wide
+    Box(Modifier.fillMaxSize().background(Nyx.colors.background)) {
+        val shape = windowShape()
+        val bar = selected != null && !shape.hasRail
         val system = WindowInsets.systemBars.union(WindowInsets.displayCutout)
         val bottom = if (bar) 0.dp else system.asPaddingValues().calculateBottomPadding()
         Row(Modifier.windowInsetsPadding(system.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
-            if (wide && selected != null) DestinationRail(selected, waiting, onSelect)
+            if (shape.hasRail && selected != null) {
+                val width = if (shape == WindowShape.Low) LowRailWidth else RailWidth
+                DestinationRail(selected, waiting, onSelect, width)
+            }
             Column(Modifier.weight(1f)) {
                 Box(Modifier.weight(1f)) { content(bottom) }
                 if (bar) DestinationBar(selected, waiting, onSelect)
@@ -145,6 +168,23 @@ fun MainFrame(
         }
     }
 }
+
+/** Beside the tabs stands the terminal of an agent. This leads to its conversation. */
+@Composable
+private fun ToConversation(open: OpenPane, nav: NavHostController) {
+    if (open.pane.kind != Pane.Kind.Agent) return
+    NyxButton(
+        stringResource(R.string.home_conversation),
+        { nav.navigate(AgentRoute(open.window, open.tab.id, open.pane.id)) },
+        look = ButtonLook.Neutral,
+        size = ButtonSize.Small,
+    )
+}
+
+/** Holds the place of the terminal beside the tabs of a wide screen. */
+@Composable
+private fun TerminalPlace(bottom: Dp) =
+    LaterScreen(Glyphs.Workspace, null, stringResource(R.string.main_terminal_later), bottom)
 
 private fun NavDestination?.isAt(destination: Destination): Boolean =
     this?.hasRoute(destination.route::class) == true
@@ -164,9 +204,8 @@ private inline fun <reified T : Any> NavHostController.otherSide(route: T) {
     if (before?.destination?.hasRoute<T>() == true && before.toRoute<T>() == route) popBackStack() else navigate(route)
 }
 
-private fun Workspace?.paneName(route: TerminalRoute): String = this?.windows.orEmpty()
+private fun Workspace?.paneName(route: TerminalRoute): String? = this?.windows.orEmpty()
     .flatMap { it.tabs }
     .flatMap { it.panes }
     .find { it.id == route.pane }
     ?.name
-    ?: "Terminal"

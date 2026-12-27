@@ -25,7 +25,8 @@ class FakeMacInfo(
                 _mac.value = when (state) {
                     is LinkState.JustPaired -> known(state.macName).copy(lastSeen = null)
                     is LinkState.Connected -> known(state.macName).copy(lastSeen = null)
-                    is LinkState.Reconnecting -> known(state.macName).let { it.copy(lastSeen = it.lastSeen ?: now()) }
+                    is LinkState.Reconnecting -> known(state.macName).let { it.copy(lastSeen = state.lastSeen ?: it.lastSeen ?: now()) }
+                    is LinkState.VersionMismatch -> known(state.macName).copy(lastSeen = null)
                     else -> null
                 }
             }

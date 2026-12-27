@@ -33,6 +33,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 
@@ -55,6 +57,7 @@ fun CodeBoxes(
     modifier: Modifier = Modifier,
     alone: Boolean = true,
 ) {
+    val label = stringResource(R.string.pair_code_label)
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val toolbar = LocalTextToolbar.current
@@ -81,7 +84,7 @@ fun CodeBoxes(
                 if (!it.isFocused) toolbar.hide()
             }
             .onGloballyPositioned { bounds = it.boundsInRoot() }
-            .semantics { contentDescription = "Pairing code, six characters" },
+            .semantics { contentDescription = label },
         singleLine = true,
         keyboardOptions = KeyboardOptions(
             capitalization = KeyboardCapitalization.Characters,
@@ -122,12 +125,24 @@ fun CodeBoxes(
     )
 }
 
+/** The code as it was sent, in boxes that take nothing any more. The headline says what happens with it. */
+@Composable
+fun SentCode(code: String, modifier: Modifier = Modifier) =
+    Row(modifier.alpha(0.6f).clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        repeat(CodeEntry.LENGTH) { CodeBox(code.getOrNull(it), active = false) }
+    }
+
 /** The pages draw the boxes of the code with corners of 14 dp, between those of a key and of a field. */
 private val BoxShape = RoundedCornerShape(14.dp)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RowScope.CodeBox(character: Char?, active: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun RowScope.CodeBox(
+    character: Char?,
+    active: Boolean,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+) {
     val colors = Nyx.colors
     Box(
         Modifier
@@ -136,7 +151,9 @@ private fun RowScope.CodeBox(character: Char?, active: Boolean, onClick: () -> U
             .clip(BoxShape)
             .background(colors.card)
             .border(if (active) 2.dp else 1.dp, if (active) colors.accent else colors.line, BoxShape)
-            .combinedClickable(onLongClick = onLongClick, onClick = onClick),
+            .then(
+                if (onClick != null) Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick) else Modifier,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (character != null) Text(character.toString(), style = NyxType.code, color = colors.ink)

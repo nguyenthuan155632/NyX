@@ -44,7 +44,7 @@ class AgentScreenshots(private val theme: String) {
         taps: List<String> = emptyList(),
         content: @Composable () -> Unit,
     ) {
-        compose.show(dark = theme == "dark", fontScale, content)
+        compose.show(dark = theme == "dark", fontScale, content = content)
         pause(TapGate.RISE_MS + 100)
         for (tap in taps) {
             if (tap == "Speak") compose.onNodeWithContentDescription(tap).performClick()

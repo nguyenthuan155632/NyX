@@ -211,13 +211,7 @@ class NoticeBoard(
 
     private val choices get() = settings.settings.value.notifications
 
-    private val macName
-        get() = when (val state = link.state.value) {
-            is LinkState.JustPaired -> state.macName
-            is LinkState.Connected -> state.macName
-            is LinkState.Reconnecting -> state.macName
-            else -> "Mac"
-        }
+    private val macName get() = link.state.value.pairedMac ?: "Mac"
 
     companion object {
         const val CONNECTION = 1

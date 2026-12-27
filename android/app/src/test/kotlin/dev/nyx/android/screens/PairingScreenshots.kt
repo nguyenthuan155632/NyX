@@ -3,11 +3,14 @@ package dev.nyx.android.screens
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import dev.nyx.android.pair.AddressScreen
+import dev.nyx.android.pair.CheckingScreen
 import dev.nyx.android.pair.CodeEntry
-import dev.nyx.android.pair.CodeRefusedScreen
 import dev.nyx.android.pair.EnterCodeScreen
+import dev.nyx.android.pair.NoMacScreen
+import dev.nyx.android.pair.NoNetworkScreen
 import dev.nyx.android.pair.NotAnsweringScreen
 import dev.nyx.android.pair.PairedScreen
+import dev.nyx.android.pair.Refusal
 import dev.nyx.android.pair.SearchingScreen
 import dev.nyx.android.pair.scan.CameraAccess
 import dev.nyx.android.pair.scan.ScanScreen
@@ -54,10 +57,18 @@ class PairingScreenshots(private val theme: String) {
     fun macNotReachable() = picture("pair-mac-not-reachable") { NotAnsweringScreen({}, {}, {}, {}) }
 
     @Test
-    fun wrongCode() = picture("pair-wrong-code") { CodeRefusedScreen(expired = false) {} }
+    fun noMacPaired() = picture("pairing-empty-no-mac-paired") { NoMacScreen {} }
 
     @Test
-    fun codeExpired() = picture("pair-code-expired") { CodeRefusedScreen(expired = true) {} }
+    fun checkingTheCode() = picture("pairing-loading-checking-the-code") { CheckingScreen("K7M4PQ") }
+
+    @Test
+    fun wrongCode() = picture("pairing-error-wrong-code") {
+        EnterCodeScreen(CodeEntry(""), {}, {}, {}, Refusal(triesLeft = 3))
+    }
+
+    @Test
+    fun noNetwork() = picture("pairing-disconnected-phone-has-no-network") { NoNetworkScreen({}, {}) }
 
     @Test
     fun address() = picture("pair-address") { AddressScreen("", {}, CodeEntry("K7"), {}, {}, {}) }

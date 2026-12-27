@@ -8,7 +8,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.debug.DebugMenuHost
@@ -22,6 +26,8 @@ import dev.nyx.android.pair.PairFlow
 @Composable
 fun NyxApp(container: AppContainer) {
     val state by container.link.state.collectAsStateWithLifecycle()
+    var hadMac by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state) { if (state.macName != null) hadMac = true }
     DebugMenuHost(container.link) {
         AnimatedContent(
             targetState = state,
@@ -33,7 +39,7 @@ fun NyxApp(container: AppContainer) {
         ) { shown ->
             val macName = shown.macName
             if (macName == null) {
-                PairFlow(container.link, shown)
+                PairFlow(container.link, shown, unpaired = hadMac)
             } else {
                 NoticeHost(container) { MainScreen(container, macName, online = shown is LinkState.Connected) }
             }
@@ -46,5 +52,6 @@ private val LinkState.macName: String?
     get() = when (this) {
         is LinkState.Connected -> macName
         is LinkState.Reconnecting -> macName
+        is LinkState.VersionMismatch -> macName
         else -> null
     }

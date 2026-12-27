@@ -1,0 +1,57 @@
+package dev.nyx.android.home
+
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.unit.Dp
+import dev.nyx.android.link.LinkState
+import dev.nyx.android.link.Pane
+import dev.nyx.android.link.Tab
+import dev.nyx.android.link.Workspace
+import dev.nyx.android.words.WaitingPane
+import dev.nyx.android.words.waitingPanes
+
+/** What can be done on the workspace screen. */
+class HomeActions(
+    /** On a narrow screen. A wide one shows the pane beside the tabs. */
+    val openTerminal: (window: Long, tab: Long, pane: Long) -> Unit,
+    val newTab: (window: Long) -> Unit,
+    val retry: () -> Unit,
+    val openSettings: () -> Unit,
+    /** To the conversation of an agent. */
+    val openAgent: (window: Long, tab: Long, pane: Long) -> Unit,
+    /** Splits a pane. The button stays away while the link has no way to do it. */
+    val split: ((pane: Long) -> Unit)? = null,
+) {
+    /** An agent opens as a conversation, everything else as a terminal. */
+    fun open(window: Long, tab: Tab, pane: Long) {
+        val agent = tab.panes.any { it.id == pane && it.kind == Pane.Kind.Agent }
+        if (agent) openAgent(window, tab.id, pane) else openTerminal(window, tab.id, pane)
+    }
+}
+
+/** Everything the parts of the workspace screen show, and where their taps lead in the arrangement at hand. */
+@Immutable
+internal class HomeView(
+    val macName: String,
+    val online: Boolean,
+    val lastSeen: Long?,
+    val mismatch: LinkState.VersionMismatch?,
+    val workspace: Workspace?,
+    val now: Long,
+    val bottom: Dp,
+    val actions: HomeActions,
+    /** A pane was tapped: it opens on a screen of its own, or in the other half of this one. */
+    val onOpen: (window: Long, tab: Tab, pane: Long) -> Unit,
+    val onTerminal: (window: Long, tab: Long, pane: Long) -> Unit,
+) {
+    val waiting: List<WaitingPane> = workspace?.waitingPanes().orEmpty()
+
+    /** With another version on the Mac there is still a link to it. */
+    val linked: Boolean get() = online || mismatch != null
+
+    /** The same with the panes shown beside the tabs by [choose]. */
+    fun choosingWith(choose: (tab: Long, pane: Long) -> Unit) = HomeView(
+        macName, online, lastSeen, mismatch, workspace, now, bottom, actions,
+        onOpen = { _, tab, pane -> choose(tab.id, pane) },
+        onTerminal = { _, tab, pane -> choose(tab, pane) },
+    )
+}

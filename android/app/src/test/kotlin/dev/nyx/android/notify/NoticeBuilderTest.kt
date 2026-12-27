@@ -168,15 +168,15 @@ class NoticeBuilderTest {
         val summary = builder.summary("MacBook Pro", listOf(notice(Says.Finished(null))))
         assertEquals(build(Says.Asks("A?")).group, summary.group)
         assertTrue(NotificationCompat.isGroupSummary(summary))
-        assertFalse(builder.connection("MacBook Pro", true).group == summary.group)
+        assertFalse(builder.connection("MacBook Pro", "Connected").group == summary.group)
     }
 
     @Test
     fun `the connection`() {
-        val up = builder.connection("MacBook Pro", connected = true)
+        val up = builder.connection("MacBook Pro", "Connected")
         assertEquals("Connected to MacBook Pro", up.title)
         assertEquals("Connected", up.publicVersion.title)
-        assertEquals("Reconnecting to MacBook Pro", builder.connection("MacBook Pro", false).title)
+        assertEquals("Reconnecting to MacBook Pro", builder.connection("MacBook Pro", "Reconnecting").title)
         assertTrue(up.flags and Notification.FLAG_ONGOING_EVENT != 0)
         assertNull(up.actions)
         assertNotNull(up.contentIntent)

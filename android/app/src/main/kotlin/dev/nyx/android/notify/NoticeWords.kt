@@ -3,6 +3,7 @@ package dev.nyx.android.notify
 import dev.nyx.android.agent.askTitle
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.settings.NotificationChoices
+import dev.nyx.android.words.Words
 import dev.nyx.android.words.countWord
 
 /** What an answer says to the agent. */
@@ -47,8 +48,8 @@ data class NoticeText(
     val remark: String? = null,
 )
 
-fun Notice.words(choices: NotificationChoices): NoticeText = when (says) {
-    is Says.Asks -> asking(name, says, choices.answerFromNotification)
+fun Notice.words(choices: NotificationChoices, words: Words): NoticeText = when (says) {
+    is Says.Asks -> asking(name, says, choices.answerFromNotification, words)
     is Says.Finished -> NoticeText(
         "$name finished",
         says.detail,
@@ -62,7 +63,7 @@ fun Notice.words(choices: NotificationChoices): NoticeText = when (says) {
     )
 }
 
-private fun asking(name: String, says: Says.Asks, answers: Boolean): NoticeText {
+private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words): NoticeText {
     val open = NoticeAction.Open()
     val question = says.question ?: "It needs an answer from you"
     return when (val ask = says.ask) {
@@ -91,7 +92,7 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean): NoticeText 
                 askTitle(name, ask),
                 question,
                 offered.mapIndexed { index, it -> NoticeAction.Answer(it.label, Gives.Choice(index)) } + open,
-                remark = if (answers) moreAnswers(ask.options.size - offered.size) else null,
+                remark = if (answers) moreAnswers(ask.options.size - offered.size, words) else null,
             )
         }
         null -> NoticeText(
@@ -102,10 +103,10 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean): NoticeText 
     }
 }
 
-private fun moreAnswers(more: Int): String? = when {
+private fun moreAnswers(more: Int, words: Words): String? = when {
     more <= 0 -> null
     more == 1 -> "A third answer is in the app."
-    else -> "${countWord(more)} more answers are in the app."
+    else -> "${countWord(more, words)} more answers are in the app."
 }
 
 /** What a locked phone shows instead: that something happened, not what. */

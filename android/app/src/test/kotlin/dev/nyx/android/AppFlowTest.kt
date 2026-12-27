@@ -2,6 +2,7 @@ package dev.nyx.android
 
 import android.Manifest
 import android.app.NotificationManager
+import android.provider.Settings
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
@@ -84,7 +85,9 @@ class AppFlowTest {
         compose.onNodeWithText("Pair").performClick()
         settle(100)
         sees("Looking for your Mac")
-        settle(FakeLink.SEARCH_MS)
+        settle(FakeLink.SEARCH_MS - FakeLink.CHECK_MS)
+        sees("Checking the code")
+        settle(FakeLink.CHECK_MS)
         sees("Paired with MacBook Pro")
         tap("Show my tabs")
         settle(FakeLink.SNAPSHOT_MS)
@@ -108,9 +111,19 @@ class AppFlowTest {
         sees("Paired with MacBook Pro")
     }
 
+    private val leaving = listOf(
+        Scene.Searching,
+        Scene.Checking,
+        Scene.NotAnswering,
+        Scene.WrongCode,
+        Scene.CodeExpired,
+        Scene.NoNetwork,
+        Scene.Paired,
+    )
+
     @Test
     fun `back leads out of every pairing screen`() {
-        for (scene in listOf(Scene.Searching, Scene.NotAnswering, Scene.WrongCode, Scene.CodeExpired, Scene.Paired)) {
+        for (scene in leaving) {
             show(scene)
             back()
             sees("Your Mac’s terminal, in your hand")
@@ -119,10 +132,65 @@ class AppFlowTest {
 
     @Test
     fun `a wrong code is typed again`() {
+        code.performTextInput(FakeLink.WRONG_CODE)
+        settle()
+        tap("Pair")
+        settle(FakeLink.SEARCH_MS)
+        sees("That code didn’t work")
+        sees("Wrong or expired code. 3 tries left.")
+        compose.onNodeWithText("Pair").assertIsNotEnabled()
+        code.performTextInput("K7M4PQ")
+        settle()
+        tap("Pair")
+        settle(FakeLink.SEARCH_MS)
+        sees("Paired with MacBook Pro")
+    }
+
+    @Test
+    fun `a wrong code can be scanned instead`() {
         show(Scene.WrongCode)
-        sees("That code didn’t match")
-        tap("Try again")
+        tap("Scan the code instead")
+        sees("Point at the code")
+    }
+
+    @Test
+    fun `a phone without a network is sent to its settings`() {
+        show(Scene.NoNetwork)
+        sees("Your phone is offline")
+        tap("Open network settings")
+        assertEquals(Settings.ACTION_WIRELESS_SETTINGS, shadowOf(compose.activity).nextStartedActivity?.action)
+    }
+
+    @Test
+    fun `after unpairing there is no Mac, and one can be paired`() {
+        show(Scene.NothingWaiting)
+        show(Scene.NoMac)
+        settle(FakeLink.CHANGE_MS)
+        sees("No Mac paired")
+        tap("Pair a Mac")
         sees("Your Mac’s terminal, in your hand")
+        back()
+        sees("No Mac paired")
+    }
+
+    @Test
+    fun `the first tab opens from the empty workspace`() {
+        show(Scene.NoTabs)
+        sees("No tabs open")
+        tap("New tab")
+        settle(FakeLink.CHANGE_MS)
+        sees("1 tab")
+    }
+
+    @Test
+    fun `an old NyX on the Mac says how to update it`() {
+        show(Scene.VersionMismatch)
+        sees("This app needs NyX 2.4 or later. Your Mac has 2.2.")
+        tap("Show me how")
+        tap("Done")
+        tap("Try again")
+        settle(FakeLink.RECONNECT_MS)
+        sees("All quiet")
     }
 
     @Test
@@ -215,12 +283,13 @@ class AppFlowTest {
     fun `a dropped link keeps the workspace and comes back`() {
         show(Scene.AgentWaiting)
         show(Scene.Reconnecting)
-        sees("Reconnecting to MacBook Pro…")
-        sees("One agent is waiting")
+        compose.onNode(hasText("Mac offline. This is how it was at", substring = true)).assertExists()
+        sees("api-server")
+        compose.onNodeWithText("One agent is waiting").assertDoesNotExist()
         compose.onNodeWithText("Answer").assertIsNotEnabled()
-        tap("Try now")
+        tap("Retry")
         settle(FakeLink.RECONNECT_MS)
-        compose.onNodeWithText("Reconnecting to MacBook Pro…").assertDoesNotExist()
+        compose.onNodeWithText("Retry").assertDoesNotExist()
         compose.onNodeWithText("Answer").assertIsEnabled()
     }
 
