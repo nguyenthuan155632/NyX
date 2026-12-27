@@ -361,7 +361,8 @@ The replies come in the order of the requests, but for those to what may take lo
 `git_refresh`, `git_commit`, `git_write_message`, `findings_refresh`, `agent_picture`,
 `look_shot` and `note_picture` are done beside the others, and their replies come when they are
 done. There can be 4 of them under way. One more is refused, so a phone that shows many
-pictures asks for them a few at a time.
+pictures asks for them a few at a time. What a phone began goes on when its connection ends, but
+for the wait for a commit message, and counts among the 16 that all phones have together.
 
 `result` is left out when there is nothing to say.
 
@@ -895,6 +896,7 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Longest wait for the next part of a picture | 30 seconds, then the upload is let go |
 | `ping` of an idle phone | every 15 seconds |
 | Looks at the workspace | at most 5 a second for all phones together, and none while no phone watches. A phone that begins to watch does not wait for its first |
+| of them for all together, with those whose connection is gone | 16 |
 | Looks at a repository, or at the reviews | at most 5 a second for each, for all phones together, and none while no phone watches it |
 | Pictures of what a phone watches | one in 500 milliseconds at most, in 2 seconds when it does not say. None while no phone watches |
 | Looks at the screen of a pane | at most 30 a second for all phones together, and always one after the last change. None while no phone has it open |
@@ -980,7 +982,8 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
 - **What an agent is asked for** is in [`src/remote/prompts.rs`](../src/remote/prompts.rs), and who
   gets it in [`src/remote/asking.rs`](../src/remote/asking.rs). `git_write_message` waits on a
   thread of the server for the answer, for almost the ten minutes that the phone waits. The
-  answer is the last fenced block of the last thing that the agent said.
+  answer is the last fenced block of the last thing that the agent said. When the phone goes,
+  nobody waits any more.
 - **What a phone looks at** goes in two steps. The thread of the windows says what the picture is
   made of ([`src/app/remote/look.rs`](../src/app/remote/look.rs)): it asks the
   page for its picture, or has the window drawn once more into memory. A thread of the server waits

@@ -12,6 +12,7 @@ use super::agents::Agents;
 use super::book::Book;
 use super::desk::Desk;
 use super::devices::Devices;
+use super::errands::Errands;
 use super::gaze::Gaze;
 use super::notes::Notes;
 use super::peers::{PeerId, Peers};
@@ -42,6 +43,7 @@ pub(crate) struct Shared {
     pub gaze: Gaze,
     pub notes: Notes,
     pub uploads: Uploads,
+    pub errands: Errands,
     pub threads: Threads,
     book: Mutex<Book>,
 }
@@ -61,6 +63,7 @@ impl Shared {
             gaze: Gaze::default(),
             notes: Notes::default(),
             uploads: Uploads::default(),
+            errands: Errands::default(),
             threads: Threads::default(),
             book: Mutex::new(Book::new(timing.code)),
             timing,

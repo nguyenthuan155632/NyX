@@ -61,9 +61,9 @@ pub(crate) fn commit(shared: &Shared, repo: &str, message: &str) -> Outcome {
     value(shared.host.git_commit(repo, message)?.tidy())
 }
 
-pub(crate) fn write_message(shared: &Shared, repo: &str) -> Outcome {
+pub(crate) fn write_message(shared: &Shared, repo: &str, gone: &dyn Fn() -> bool) -> Outcome {
     known(repo)?;
-    let mut message = shared.host.git_write_message(repo)?;
+    let mut message = shared.host.git_write_message(repo, gone)?;
     clip::text(&mut message, MAX_REPLY);
     value(message)
 }

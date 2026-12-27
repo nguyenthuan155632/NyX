@@ -333,7 +333,7 @@ impl Host for Link {
     }
 
     /// Takes as long as the agent does: what it answers is the message.
-    fn git_write_message(&self, id: &str) -> Result<String, String> {
+    fn git_write_message(&self, id: &str, gone: &dyn Fn() -> bool) -> Result<String, String> {
         let repo = self.repo(id)?;
         if repo.status().map_err(|why| why.to_string())?.staged.is_empty() {
             return Err(UNSTAGED.into());
@@ -345,7 +345,7 @@ impl Host for Link {
         let pane = asking::choose(read.into_iter().chain(not))?.pane;
         let wait = Wait::new(&self.talks.view(pane), Instant::now());
         self.request(pane, prompts::message(&repo.root().display().to_string()), true)?;
-        wait.answer(WRITES, || self.over.load(Ordering::Relaxed), || self.talks.view(pane))
+        wait.answer(WRITES, || gone() || self.over.load(Ordering::Relaxed), || self.talks.view(pane))
     }
 
     fn git_ask_to_mend(&self, id: &str, refusal: &GitRefusal) -> Result<(), String> {

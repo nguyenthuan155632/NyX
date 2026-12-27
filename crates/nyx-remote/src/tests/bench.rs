@@ -3,6 +3,7 @@
 use std::ops::Deref;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::mac::{Fake, Folder, Hand, Mac, times};
 use crate::timing::Timing;
@@ -13,6 +14,8 @@ use crate::{
 
 /// The repository for which the made-up host panics.
 pub(super) const BROKEN: &str = "broken";
+/// The one whose agent thinks about a message for as long as somebody waits.
+pub(super) const THINKS: &str = "thinks";
 
 /// Whatever is `Err` is why it cannot be told.
 pub(super) struct Bench {
@@ -90,8 +93,14 @@ impl Host for Bench {
         Ok(self.commit.lock().unwrap().clone())
     }
 
-    fn git_write_message(&self, repo: &str) -> Result<String, String> {
+    fn git_write_message(&self, repo: &str, gone: &dyn Fn() -> bool) -> Result<String, String> {
         self.usual.act(format!("write for {repo}"))?;
+        if repo == THINKS {
+            while !gone() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            self.usual.act("nobody waits".into())?;
+        }
         let _hold = self.hold.lock();
         Ok(self.message.lock().unwrap().clone())
     }

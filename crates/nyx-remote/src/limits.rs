@@ -121,6 +121,9 @@ pub const MAX_FINDINGS: usize = 500;
 pub const MAX_TARGETS: usize = 100;
 /// Most requests that take long under way for one connection.
 pub const MAX_ERRANDS: usize = 4;
+/// Most of them for all connections together, those that are gone too: what a
+/// phone began before it went may still have to end.
+pub const MAX_ERRANDS_IN_ALL: usize = 16;
 
 /// Most bytes of a file that a phone uploads.
 pub const MAX_UPLOAD: usize = 12 * 1024 * 1024;

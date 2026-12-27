@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use super::bench::{BROKEN, Works, changed, repo};
+use super::bench::{BROKEN, THINKS, Works, changed, repo};
 use super::mac::{LONG, Mac, refused, times, until};
 use super::shell::MOMENT;
-use crate::limits::{MAX_DIFF_LINES, MAX_ERRANDS, MAX_FILES, MAX_LINE, MAX_PATH, MAX_REPLY, MAX_REPOS, MAX_WATCHED, MAX_WORDS};
+use crate::limits::{MAX_DIFF_LINES, MAX_ERRANDS, MAX_ERRANDS_IN_ALL, MAX_FILES, MAX_LINE, MAX_PATH, MAX_REPLY, MAX_REPOS, MAX_WATCHED, MAX_WORDS};
 use crate::timing::Timing;
 use crate::{
     CommitAnswer, CommitDone, DiffLine, Event, FileDiff, GitRefusal, GitStatus, Hunk, LineKind, Loaded, Repo, Request, Session, feature,
@@ -202,6 +202,45 @@ fn what_takes_long_holds_up_nothing_else() {
         drop(hold);
         assert!(under_way.into_iter().all(|one| one.join().unwrap().is_ok()));
     });
+    until("there is room again", || session.git_commit("r1", "x", LONG).is_ok());
+}
+
+#[test]
+fn what_a_phone_waited_for_ends_with_its_connection() {
+    let mac = Works::new();
+    let session = mac.session(&mac.pair("Phone"));
+    std::thread::scope(|scope| {
+        let waits = scope.spawn(|| session.git_write_message(THINKS, LONG));
+        until("the agent thinks", || mac.host.done.lock().unwrap().len() == 1);
+        std::thread::sleep(MOMENT);
+        assert_eq!(mac.host.done.lock().unwrap().len(), 1, "the phone is there");
+        session.close();
+        assert!(waits.join().unwrap().is_err());
+    });
+    until("nobody waits for it", || mac.host.done.lock().unwrap().last().is_some_and(|done| done == "nobody waits"));
+}
+
+/// Such as a commit with a slow hook, of a phone that comes back again and again.
+#[test]
+fn what_goes_on_without_its_phone_is_counted() {
+    let mac = Works::new();
+    let phone = mac.pair("Phone");
+    let hold = mac.bench.hold.lock().unwrap();
+    let begun = || mac.host.done.lock().unwrap().len();
+    for round in 1..=MAX_ERRANDS_IN_ALL / MAX_ERRANDS {
+        let session = mac.session(&phone);
+        std::thread::scope(|scope| {
+            let under_way: Vec<_> = (0..MAX_ERRANDS).map(|_| scope.spawn(|| session.git_commit("r1", "x", LONG))).collect();
+            until("all have begun", || begun() == round * MAX_ERRANDS);
+            session.close();
+            assert!(under_way.into_iter().all(|one| one.join().unwrap().is_err()));
+        });
+    }
+    let session = mac.session(&phone);
+    let error = refused(session.git_commit("r1", "x", LONG));
+    assert!(error.contains("asked for before"), "{error}");
+    assert_eq!(begun(), MAX_ERRANDS_IN_ALL);
+    drop(hold);
     until("there is room again", || session.git_commit("r1", "x", LONG).is_ok());
 }
 

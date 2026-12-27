@@ -347,7 +347,7 @@ impl Host for FakeMac {
         answer
     }
 
-    fn git_write_message(&self, _: &str) -> Result<String, String> {
+    fn git_write_message(&self, _: &str, _: &dyn Fn() -> bool) -> Result<String, String> {
         thread::sleep(Duration::from_secs(2));
         Ok("Compare session times in milliseconds\n\nNo session ever ended, as seconds were compared.".into())
     }

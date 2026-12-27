@@ -164,9 +164,10 @@ pub trait Host: Send + Sync + 'static {
         Err(NO_GIT.into())
     }
     /// Have the agent in `repo` write a message for what is staged. It may take
-    /// its time, as a commit does.
-    fn git_write_message(&self, repo: &str) -> Result<String, String> {
-        let _ = repo;
+    /// its time, as a commit does. Once `gone` says so, nobody waits for the
+    /// message any more: look now and then, and return.
+    fn git_write_message(&self, repo: &str, gone: &dyn Fn() -> bool) -> Result<String, String> {
+        let _ = (repo, gone);
         Err(NO_GIT.into())
     }
     /// Hand `refusal` to the agent in `repo`, to mend it.

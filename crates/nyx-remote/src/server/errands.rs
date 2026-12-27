@@ -8,11 +8,11 @@ use std::sync::Arc;
 use super::connection::Visit;
 use super::dispatch;
 use super::session::reply;
-use crate::limits::MAX_ERRANDS;
+use crate::limits::{MAX_ERRANDS, MAX_ERRANDS_IN_ALL};
 use crate::outbox::Outbox;
 use crate::request::Request;
 
-/// How many a connection has under way: each has one of these.
+/// How many a connection, or the server, has under way: each has one of these.
 #[derive(Default)]
 pub(crate) struct Errands(Arc<()>);
 
@@ -37,11 +37,15 @@ impl Errands {
         if Arc::strong_count(&self.0) > MAX_ERRANDS {
             return Err(format!("NyX is still busy with {MAX_ERRANDS} other things for this phone"));
         }
-        let (counted, outbox) = (self.0.clone(), outbox.clone());
+        let all = &visit.shared.errands.0;
+        if Arc::strong_count(all) > MAX_ERRANDS_IN_ALL {
+            return Err("NyX is still busy with what phones asked for before: try again shortly".into());
+        }
+        let (counted, outbox) = ((self.0.clone(), all.clone()), outbox.clone());
         let glance = if let Request::LookShot { target, .. } = &request { Some((visit.id, *target)) } else { None };
         let work = move |shared: Arc<super::shared::Shared>| {
             // Whatever comes of it, there is one reply.
-            let outcome = catch_unwind(AssertUnwindSafe(|| dispatch::host(&shared, request))).unwrap_or_else(|_| Err("something went wrong in NyX".into()));
+            let outcome = catch_unwind(AssertUnwindSafe(|| dispatch::host(&shared, request, &|| outbox.is_closed()))).unwrap_or_else(|_| Err("something went wrong in NyX".into()));
             if let (Some((peer, target)), Ok(_)) = (glance, &outcome) {
                 shared.gaze.glanced(peer, target);
             }

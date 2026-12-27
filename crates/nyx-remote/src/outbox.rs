@@ -214,6 +214,11 @@ impl Outbox {
         self.ready.notify_all();
     }
 
+    /// Whether nobody gets anything more: the connection is over.
+    pub(crate) fn is_closed(&self) -> bool {
+        lock(&self.state).closed
+    }
+
     /// Take nothing more, and end once the messages that wait are sent.
     pub(crate) fn finish(&self) {
         self.close(false);
@@ -234,22 +239,22 @@ impl Outbox {
         state.notes = None;
         if drop {
             state.messages.clear();
+            state.bytes = 0;
         }
         self.ready.notify_all();
     }
 
     fn next(&self, idle: Option<Duration>) -> Next {
-            state.bytes = 0;
         let mut state = lock(&self.state);
         let mut waited = false;
         loop {
             if let Some(message) = state.messages.pop_front() {
+                state.bytes -= message.len();
                 return Next::Message(message);
             }
             if let Some(workspace) = state.newest.take() {
                 state.shown = Some(workspace.clone());
                 return Next::Workspace(workspace);
-                state.bytes -= message.len();
             }
             if let Some(due) = state.watched() {
                 return due;

@@ -71,13 +71,14 @@ pub(crate) fn answer(visit: &Visit, outbox: &Arc<Outbox>, device: DeviceId, requ
         Request::UploadChunk { upload, seq, data } => shared.uploads.chunk(visit.id, &upload, seq, &data),
         Request::UploadEnd { upload } => uploads::end(visit, &upload),
         Request::UploadCancel { upload } => shared.uploads.cancel(visit.id, &upload),
-        other => host(shared, other),
+        other => host(shared, other, &|| false),
     };
     (outcome, Then::Nothing)
 }
 
-/// Do what needs only the host, whichever phone asks.
-pub(crate) fn host(shared: &Shared, request: Request) -> Outcome {
+/// Do what needs only the host, whichever phone asks. `gone` says whether it
+/// does not wait for the reply any more.
+pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -> Outcome {
     let host = &shared.host;
     match request {
         Request::Ping => Ok("pong".into()),
@@ -106,7 +107,7 @@ pub(crate) fn host(shared: &Shared, request: Request) -> Outcome {
         Request::GitStage { repo, paths } => git::stage(shared, &repo, &paths, true),
         Request::GitUnstage { repo, paths } => git::stage(shared, &repo, &paths, false),
         Request::GitCommit { repo, message } => git::commit(shared, &repo, &message),
-        Request::GitWriteMessage { repo } => git::write_message(shared, &repo),
+        Request::GitWriteMessage { repo } => git::write_message(shared, &repo, gone),
         Request::GitAskToMend { repo, refusal } => git::ask_to_mend(shared, &repo, &refusal),
         Request::FindingsReviews => findings::reviews(shared),
         Request::FindingsRefresh => findings::refresh(shared),
