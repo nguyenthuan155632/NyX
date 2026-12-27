@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::mac::{LONG, Mac, closed, until};
 use super::raw::{Raw, Tape, ask, gone, knock, nobody, status};
-use crate::limits::MAX_MESSAGE;
+use crate::limits::{MAX_MESSAGE, MAX_REPLY};
 use crate::preamble::Purpose;
 use crate::{ConnectError, Credentials, Key, Notice, Reply, Request, RequestError, Welcome, noise};
 
@@ -56,11 +56,15 @@ fn requests_reach_the_app_and_its_errors_come_back() {
 fn a_long_answer_arrives_whole_and_one_too_long_is_not_sent() {
     let mac = Mac::new();
     let session = mac.session(&mac.pair("Phone"));
-    let text = "0123456789".repeat(20_000);
+    let text = "0123456789".repeat(MAX_REPLY / 10);
     assert_eq!(session.request(Request::Answer { pane: 1, text: text.clone() }, LONG), Ok(ok()));
     assert_eq!(*mac.host.done.lock().unwrap(), [format!("{text:?} into 1")]);
     let error = session.request(Request::Answer { pane: 1, text: "x".repeat(MAX_MESSAGE) }, LONG);
     assert!(matches!(error, Err(RequestError::NotSent(_))));
+    // One that can be sent, and is more than an agent is given.
+    let refused = session.request(Request::Answer { pane: 1, text: "x".repeat(MAX_REPLY + 1) }, LONG).unwrap();
+    assert!(!refused.ok && refused.error.is_some_and(|why| why.contains("too long")));
+    assert_eq!(mac.host.done.lock().unwrap().len(), 1);
     assert_eq!(session.request(Request::Watch, LONG), Ok(ok()));
 }
 

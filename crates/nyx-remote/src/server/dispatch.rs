@@ -12,7 +12,9 @@ use super::terminal::{self, Outcome, TermInput};
 use super::watches::Mark;
 use super::{git, look, looks, notes, uploads};
 use crate::agent_news::Moment;
+use crate::clip::check;
 use crate::id::DeviceId;
+use crate::limits::MAX_REPLY;
 use crate::look::{LookAct, LookTarget};
 use crate::outbox::Outbox;
 use crate::term::TermScreen;
@@ -96,7 +98,7 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -
     match request {
         Request::Ping => Ok("pong".into()),
         Request::NewTab { window } => host.new_tab(window).map(Value::from),
-        Request::Answer { pane, text } => host.answer(pane, &text).map(Value::from),
+        Request::Answer { pane, text } => check("text", &text, MAX_REPLY).and_then(|()| host.answer(pane, &text)).map(Value::from),
         Request::TermHistory { pane, before, count } => terminal::history(shared, pane, before, count),
         Request::TermType { pane, text } => terminal::typed(shared, pane, text),
         Request::TermKey { pane, key, ctrl, alt, shift } => host.term_input(pane, TermInput::Key { key, ctrl, alt, shift }).map(Value::from),
