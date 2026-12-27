@@ -65,6 +65,11 @@ internal sealed interface Request {
     @SerialName("term_paste")
     data class TermPaste(val pane: Long, val text: String) : Request
 
+    /** [file] is what the Mac calls a picture that was uploaded. */
+    @Serializable
+    @SerialName("term_paste_file")
+    data class TermPasteFile(val pane: Long, val file: String) : Request
+
     @Serializable
     @SerialName("pane_split")
     data class PaneSplit(val pane: Long, val right: Boolean) : Request
@@ -96,7 +101,7 @@ internal sealed interface Request {
 
     @Serializable
     @SerialName("agent_reply")
-    data class AgentReply(val pane: Long, val text: String) : Request
+    data class AgentReply(val pane: Long, val text: String, val files: List<String> = emptyList()) : Request
 
     @Serializable
     @SerialName("agent_approve")

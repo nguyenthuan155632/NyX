@@ -26,6 +26,10 @@ class FakeTerminalLink(
     override fun open(pane: Long): TerminalSession = panes.getOrPut(pane) {
         FakeSession(pane, scope, link, FakeShell(link.workspace.value?.pane(pane)), now, edit) { nextPane++ }
     }.also { it.look() }
+
+    internal fun paste(pane: Long, text: String) {
+        panes[pane]?.paste(text)
+    }
 }
 
 internal val LinkState.isUp: Boolean get() = this is LinkState.Connected

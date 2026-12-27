@@ -1,5 +1,6 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.link.Upload
 import dev.nyx.android.link.Workspace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,6 +81,12 @@ internal class Wire(
     suspend fun askAll(requests: List<Request>, on: Session?): List<Answer<JsonElement>> {
         if (on == null || on != session.value) return requests.map { Answer.Failed(CoreError(CoreError.CLOSED)) }
         return core.requestAll(on.handle, requests, REQUEST_MS)
+    }
+
+    /** Sends a picture. [timeoutMs] is for each step of it. */
+    suspend fun upload(picture: Upload, timeoutMs: Long, onSent: (Int) -> Unit): Answer<Uploaded> {
+        val on = session.value ?: return Answer.Failed(CoreError(CoreError.CLOSED))
+        return core.upload(on.handle, picture, timeoutMs, onSent)
     }
 
     /** The same for a caller that only wants to have it. [what] is what the user wanted, as in "read the diff". */

@@ -8,6 +8,7 @@ import dev.nyx.android.link.AgentItem.Step
 import dev.nyx.android.link.AgentSession
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.LinkState
+import dev.nyx.android.link.PictureRef
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -125,6 +126,15 @@ class FakeAgentSession(
         if (!online) return
         add(Prompt(id(), text))
         goOn(text, "Thinking") { add(Message(id(), "Understood. I’ll do that first and tell you when it is done.")) }
+    }
+
+    /** What the phone sent, as an agent has it in its prompt. False while something is asked. */
+    fun hand(text: String, pictures: List<PictureRef>): Boolean {
+        if (_ask.value != null) return false
+        val labels = pictures.indices.joinToString(" ") { "[Image #${it + 1}]" }
+        add(Prompt(id(), "$labels $text".trim(), pictures))
+        goOn(text, "Looking at the picture") { add(Message(id(), "I see it. I’ll look at what draws this part.")) }
+        return true
     }
 
     override fun approve(ask: String) {

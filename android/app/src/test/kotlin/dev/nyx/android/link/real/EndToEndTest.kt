@@ -11,9 +11,11 @@ import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.LookAct
 import dev.nyx.android.link.LookNews
+import dev.nyx.android.link.NotTaken
 import dev.nyx.android.link.TermKey
 import dev.nyx.android.link.TermScreen
 import dev.nyx.android.link.TermStatus
+import dev.nyx.android.link.Upload
 import dev.nyx.android.link.pane
 import dev.nyx.android.link.panes
 import dev.nyx.android.link.valueOrNull
@@ -127,6 +129,25 @@ class EndToEndTest {
             val choice = checkNotNull(talk.ask.until { it is AgentAsk.Choice })
             agents.answers(11).choose(choice.id, 1)
             talk.ask.until { (it as? AgentAsk.Permission)?.isGrave == true }
+
+            // Pictures for the agent, and into the terminal.
+            val uploads = RustUploadLink(link.wire)
+            val drawn = Upload(File(root, SAMPLE_PICTURE).readBytes(), "image/png", "sketch.png")
+            val sent = mutableListOf<Int>()
+            val word = uploads.upload(drawn) { sent += it }.getOrThrow()
+            assertEquals(drawn.bytes.size, sent.last())
+            assertEquals(NotTaken.Why.Asks, (uploads.reply(11, "look", listOf(word)).exceptionOrNull() as NotTaken).why)
+            talk.deny(talk.ask.value!!.id)
+            talk.ask.until { it == null }
+            uploads.reply(11, "", listOf(word)).getOrThrow()
+            val prompt = talk.items.until { (it.lastOrNull { item -> item is AgentItem.Prompt } as? AgentItem.Prompt)?.pictures?.size == 1 }
+                .last { it is AgentItem.Prompt }
+            val shown = agents.picture(11, prompt.id, (prompt as AgentItem.Prompt).pictures.single().id, 800)
+            assertTrue(shown is Loaded.Ready)
+            uploads.paste(31, word).getOrThrow()
+            shell.screen.until { it.has("uploads") }
+            assertEquals(NotTaken.Why.Gone, (uploads.paste(31, "unknown").exceptionOrNull() as NotTaken).why)
+
             val step = talk.items.value.last { it is AgentItem.Step }
             talk.detail(step.id)
             talk.items.until { items -> items.any { (it as? AgentItem.Step)?.detail != null } }
@@ -181,5 +202,6 @@ class EndToEndTest {
 
     private companion object {
         const val PORT = 47699
+        const val SAMPLE_PICTURE = "assets/icon-1024.png"
     }
 }

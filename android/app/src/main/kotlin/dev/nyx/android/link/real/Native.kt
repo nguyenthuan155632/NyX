@@ -17,6 +17,21 @@ internal object Native {
 
     external fun requestAll(handle: Long, requests: String, timeoutMs: Long): String?
 
+    external fun upload(
+        handle: Long,
+        bytes: ByteArray,
+        mime: String,
+        name: String,
+        timeoutMs: Long,
+        progress: Progress,
+    ): String?
+
+    /** The library calls it back while it sends, on the thread that called [upload]. */
+    fun interface Progress {
+        /** The Mac has [there] bytes. False ends it. */
+        fun goesOn(there: Long): Boolean
+    }
+
     external fun nextEvent(handle: Long, timeoutMs: Long): String?
 
     external fun close(handle: Long)

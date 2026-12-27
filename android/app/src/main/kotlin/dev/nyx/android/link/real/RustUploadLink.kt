@@ -1,0 +1,64 @@
+package dev.nyx.android.link.real
+
+import dev.nyx.android.link.NotTaken
+import dev.nyx.android.link.NotTaken.Why
+import dev.nyx.android.link.Upload
+import dev.nyx.android.link.UploadLink
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+/** Pictures for a real Mac. */
+internal class RustUploadLink(private val wire: Wire) : UploadLink {
+    /** The Mac takes no more at once on one connection. */
+    private val turns = Semaphore(2)
+
+    override suspend fun upload(picture: Upload, onSent: (Int) -> Unit): Result<String> =
+        when (val answer = turns.withPermit { wire.upload(picture, STEP_MS) { onSent(it) } }) {
+            is Answer.Ok -> Result.success(answer.value.file)
+            is Answer.Failed -> Result.failure(notTaken("send the picture", answer.error, begun = false))
+        }
+
+    override suspend fun reply(pane: Long, text: String, files: List<String>) =
+        use("send it", Request.AgentReply(pane, text, files), REPLY_MS)
+
+    override suspend fun paste(pane: Long, file: String) =
+        use("paste the picture", Request.TermPasteFile(pane, file), REQUEST_MS)
+
+    private suspend fun use(what: String, request: Request, timeoutMs: Long): Result<Unit> {
+        val begun = wire.session.value != null
+        return when (val answer = wire.ask(request, timeoutMs)) {
+            is Answer.Ok -> Result.success(Unit)
+            is Answer.Failed -> Result.failure(notTaken(what, answer.error, begun))
+        }
+    }
+
+    private companion object {
+        /** For each part, however many there are. */
+        const val STEP_MS = 30_000L
+
+        /** The Mac pastes each picture by itself and gives the agent time to read it: 15 seconds for all of that. */
+        const val REPLY_MS = 25_000L
+    }
+}
+
+/**
+ * What an error is about. The Mac says it in words alone. With [begun] the Mac may have done what was asked although no
+ * answer came.
+ */
+internal fun notTaken(what: String, error: CoreError, begun: Boolean): NotTaken {
+    val text = error.text.orEmpty()
+    val why = when (error.kind) {
+        CoreError.REFUSED -> when {
+            "in the prompt of the agent" in text -> Why.MayBeThere
+            "Let phones send pictures" in text -> Why.Off
+            "this pane is kept on the Mac" in text -> Why.Kept
+            "answer that first" in text -> Why.Asks
+            "send it again" in text || "send the picture again" in text -> Why.Gone
+            else -> Why.Other
+        }
+        CoreError.CLOSED, CoreError.TIMED_OUT, CoreError.NOT_ANSWERING -> if (begun) Why.MayBeThere else Why.Lost
+        else -> Why.Other
+    }
+    val said = error.kind == CoreError.REFUSED && why != Why.Other && why != Why.Gone
+    return NotTaken(why, if (said) text.sentence() else couldNot(what, error))
+}

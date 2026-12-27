@@ -8,6 +8,7 @@ import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.LookLink
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.TerminalLink
+import dev.nyx.android.link.UploadLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,6 +21,7 @@ class RealMac internal constructor(rust: RustLink) {
     val git: GitLink = RustGitLink(rust.wire)
     val findings: FindingsLink = RustFindingsLink(rust.wire)
     val look: LookLink = RustLookLink(rust.wire)
+    val uploads: UploadLink = RustUploadLink(rust.wire)
 }
 
 /** [phoneName] is what the Mac lists this phone as. */

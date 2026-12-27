@@ -1,9 +1,14 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.link.Upload
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** [Core] by way of the library. The blocking calls run on threads that may wait. */
 internal class NativeCore : Core {
@@ -22,6 +27,25 @@ internal class NativeCore : Core {
 
     override suspend fun requestAll(handle: Long, requests: List<Request>, timeoutMs: Long) =
         blocking { CoreJson.replies(Native.requestAll(handle, CoreJson.writeAll(requests), timeoutMs), requests.size) }
+
+    override suspend fun upload(handle: Long, picture: Upload, timeoutMs: Long, onSent: (Int) -> Unit): Answer<Uploaded> {
+        val unwanted = AtomicBoolean()
+        val progress = Native.Progress { there ->
+            if (!unwanted.get()) onSent(there.toInt())
+            !unwanted.get()
+        }
+        val call = threads.async {
+            CoreJson.answer<Uploaded>(Native.upload(handle, picture.bytes, picture.mime, picture.name, timeoutMs, progress))
+        }
+        try {
+            return call.await()
+        } catch (e: CancellationException) {
+            unwanted.set(true)
+            // The Mac counts it until then.
+            withContext(NonCancellable) { call.join() }
+            throw e
+        }
+    }
 
     override suspend fun nextEvent(handle: Long, timeoutMs: Long) =
         blocking { Native.nextEvent(handle, timeoutMs)?.let(CoreJson::event) }
