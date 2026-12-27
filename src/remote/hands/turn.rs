@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use nyx_remote::LookMods;
 
 use super::Step;
-use crate::remote::control::{AWAY, Permit};
+use crate::remote::control::{AWAY, ENDLESS, Permit};
 
 /// Takes steps, one after the other, and rests where they say so.
 pub type Hand<'a> = Box<dyn FnMut(&Step) + 'a>;
@@ -28,6 +28,9 @@ const WAITS: Duration = Duration::from_secs(2);
 const LOOKS: Duration = Duration::from_millis(10);
 /// How often it is asked whether the Mac was locked.
 const ASKS: Duration = Duration::from_millis(50);
+/// How long one thing may take, twice what the steps for it say at most. A Mac with too much
+/// to do stretches every rest.
+pub const OVER: Duration = Duration::from_secs(10);
 /// Most that all phones do in a second, on however many connections.
 const MOST: usize = 120;
 
@@ -103,6 +106,10 @@ impl Turn<'_> {
     /// Takes these steps for as long as all of `permits` hold and the Mac is not locked:
     /// then what is held down is let go, and the rest is left.
     pub fn take(&self, steps: &[Step], permits: &[Permit]) -> Result<(), String> {
+        self.take_until(steps, permits, Instant::now() + OVER)
+    }
+
+    fn take_until(&self, steps: &[Step], permits: &[Permit], ends: Instant) -> Result<(), String> {
         let asked: Cell<Option<Instant>> = Cell::new(None);
         let over = || {
             let now = Instant::now();
@@ -111,6 +118,9 @@ impl Turn<'_> {
                 if self.desk.away() {
                     return Some(AWAY);
                 }
+            }
+            if now >= ends {
+                return Some(ENDLESS);
             }
             permits.iter().find_map(Permit::over)
         };

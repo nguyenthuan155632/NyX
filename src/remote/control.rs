@@ -20,6 +20,7 @@ pub const MOVED: &str = "The screens of the Mac changed just then: look again";
 pub const NO_KEYS: &str = "Another window on the Mac has the keys now, so the rest was not typed";
 pub const AWAY: &str = "This Mac is locked, or its screen saver runs: a phone does nothing there until somebody unlocks it at the Mac";
 pub const COVERED: &str = "This window did not come to the front on the Mac, so nothing was done";
+pub const ENDLESS: &str = "This took too long on the Mac, so the rest was not done";
 pub const NO_PAGE: &str = "Only a web page goes back, forward or reloads";
 /// What stops it from anywhere on the Mac.
 pub const STOP_KEYS: &str = "⌃⌥⌘.";

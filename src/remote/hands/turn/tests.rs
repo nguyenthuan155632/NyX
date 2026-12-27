@@ -127,6 +127,16 @@ fn a_mac_that_is_locked_gets_nothing_more() {
 }
 
 #[test]
+fn what_takes_too_long_ends_and_lets_go() {
+    let list = List { rests: true, ..List::default() };
+    let hands = Hands::on(list.clone());
+    let (turn, began) = (hands.turn().unwrap(), Instant::now());
+    let ends = began + Duration::from_millis(200);
+    assert_eq!(turn.take_until(&all(&drag(5000)), &[Permit::default()], ends), Err(ENDLESS.into()));
+    assert!(began.elapsed() < Duration::from_secs(2) && matches!(list.steps().last(), Some(Step::Up { .. })));
+}
+
+#[test]
 fn any_of_its_permits_ends_it() {
     let list = List::default();
     let hands = Hands::on(list.clone());
