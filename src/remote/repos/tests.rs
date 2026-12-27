@@ -55,7 +55,7 @@ fn files_are_staged_shown_and_taken_back() {
     let repo = Repo::open(&w.work).unwrap();
     w.write("a.txt", "one\ntwo\n");
     w.write("new.txt", "new\n");
-    assert_eq!(told(&repo), [("a.txt".into(), ChangeKind::Modified, false, 1, 0), ("new.txt".into(), ChangeKind::Untracked, false, 0, 0)]);
+    assert_eq!(told(&repo), [("a.txt".into(), ChangeKind::Modified, false, 1, 0), ("new.txt".into(), ChangeKind::Untracked, false, 1, 0)]);
 
     let (a, new) = ("a.txt".to_string(), "new.txt".to_string());
     assert!(stage(&repo, &[a.clone(), "gone.txt".into()], true).unwrap_err().contains("gone.txt"));
@@ -83,6 +83,24 @@ fn files_are_staged_shown_and_taken_back() {
     assert_eq!((renamed.kind, renamed.path.as_str(), renamed.from.as_deref()), (ChangeKind::Renamed, "b.txt", Some("a.txt")));
     stage(&repo, &["b.txt".into()], false).unwrap();
     assert_eq!(told(&repo).iter().filter(|file| file.2).count(), 0);
+}
+
+#[test]
+fn a_new_file_says_how_many_lines_it_has() {
+    let w = World::new("lines");
+    let repo = Repo::open(&w.work).unwrap();
+    w.write("empty", "");
+    w.write("large", &"line\n".repeat(500_000));
+    w.write("open", "one\ntwo");
+    w.write("picture", "\0\n\n");
+    std::os::unix::fs::symlink("open", w.work.join("to")).unwrap();
+    let lines: Vec<_> = told(&repo).into_iter().map(|(path, _, _, added, removed)| (path, added, removed)).collect();
+    let is = |path: &str, added| (path.to_string(), added, 0);
+    assert_eq!(lines, [is("empty", 0), is("large", 0), is("open", 2), is("picture", 0), is("to", 1)]);
+    // As git says once they are staged.
+    stage(&repo, &["open".into(), "to".into()], true).unwrap();
+    let staged: Vec<_> = told(&repo).into_iter().filter(|file| file.2).map(|file| (file.0, file.3)).collect();
+    assert_eq!(staged, [("open".to_string(), 2), ("to".to_string(), 1)]);
 }
 
 #[test]

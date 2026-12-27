@@ -583,6 +583,8 @@ different:
 - `readAt` is when the Mac read it. A status that is the same is not sent again, so the
   reply to `git_refresh` is what says that it still holds.
 - When the list of repositories cannot be read, nothing is sent and it is read again.
+- `added` of an untracked file is how many lines it has. A binary file, and a new one of more than
+  2 MiB, has 0 of both, as the app has no way to be told that it is not known.
 - A diff that is cut has `truncated`, also when only one of its lines was. A status has no
   place for that in the app: files after the first 5,000, or after 2 MiB, are not in it, and
   nothing says so.

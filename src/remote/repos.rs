@@ -92,8 +92,14 @@ fn groups(status: &Status) -> [(Group, &[FileChange]); 3] {
 
 pub fn status(repo: &Repo) -> Result<GitStatus, String> {
     let status = repo.status().map_err(|why| why.to_string())?;
-    let files = groups(&status).into_iter().flat_map(|(group, files)| files.iter().map(move |file| changes::file(file, group == Group::Staged)));
-    Ok(GitStatus { files: files.collect() })
+    let mut lines = changes::Lines::default();
+    let files = groups(&status).into_iter().flat_map(|(group, files)| files.iter().map(move |file| (group, file)));
+    let told = |(group, file): (Group, &FileChange)| {
+        let added = if group == Group::Untracked { lines.of(&repo.root().join(&file.path)) } else { None };
+        changes::file(file, group == Group::Staged, added)
+    };
+    // More than that are not sent.
+    Ok(GitStatus { files: files.take(nyx_remote::limits::MAX_FILES).map(told).collect() })
 }
 
 /// The file at `path`, as it is staged or as it is not.

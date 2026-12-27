@@ -1,9 +1,14 @@
 //! Files and diffs of `nyx_git` as a phone gets them.
 
+mod new;
+
 use nyx_git::{FileChange, FileStatus};
 use nyx_remote::{ChangeKind, ChangedFile, DiffLine, FileDiff, Hunk, LineKind};
 
-pub fn file(file: &FileChange, staged: bool) -> ChangedFile {
+pub use new::Lines;
+
+/// `added` are the lines of a file that is new, which git does not count.
+pub fn file(file: &FileChange, staged: bool, added: Option<u32>) -> ChangedFile {
     let kind = match file.status {
         _ if file.conflicted => ChangeKind::Conflicted,
         FileStatus::Unmerged => ChangeKind::Conflicted,
@@ -13,7 +18,7 @@ pub fn file(file: &FileChange, staged: bool) -> ChangedFile {
         FileStatus::Untracked => ChangeKind::Untracked,
         _ => ChangeKind::Modified,
     };
-    let lines = file.lines.unwrap_or(nyx_git::LineCounts { added: 0, removed: 0 });
+    let lines = file.lines.unwrap_or(nyx_git::LineCounts { added: added.unwrap_or(0), removed: 0 });
     ChangedFile {
         path: file.path.to_string_lossy().into_owned(),
         kind,
