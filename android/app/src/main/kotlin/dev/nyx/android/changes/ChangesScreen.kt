@@ -24,9 +24,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.nyx.android.R
 import dev.nyx.android.design.Banner
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
@@ -44,6 +46,7 @@ import dev.nyx.android.findings.PageActions
 import dev.nyx.android.findings.act
 import dev.nyx.android.findings.actionsOf
 import dev.nyx.android.link.Loaded
+import dev.nyx.android.words.rememberWords
 
 /**
  * The Git panel. [online] is false while the link is down: then what was read last can be read and nothing changed.
@@ -59,6 +62,7 @@ fun ChangesScreen(
     bottom: Dp,
     actions: PageActions,
 ) {
+    val words = rememberWords()
     val wrap by wraps.wrap.collectAsStateWithLifecycle()
     var committing by rememberSaveable { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -74,8 +78,8 @@ fun ChangesScreen(
 
         val offline: @Composable () -> Unit = {
             if (!connected) {
-                val text = offlineText(status?.readAt)
-                Banner(text, Glyphs.Offline, Tone.Problem, UnderBar, "Retry", actions.retry)
+                val text = offlineText(status?.readAt, words)
+                Banner(text, Glyphs.Offline, Tone.Problem, UnderBar, stringResource(R.string.retry), actions.retry)
             }
         }
         val listPage: @Composable (Modifier) -> Unit = { modifier ->
@@ -124,7 +128,7 @@ fun ChangesScreen(
                 }
             }
         }
-        val note = model.note ?: findings.note
+        val note = model.note?.text(words) ?: findings.note
         PassingNote(
             note,
             {

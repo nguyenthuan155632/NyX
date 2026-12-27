@@ -11,10 +11,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
@@ -27,7 +29,7 @@ fun FileBar(title: String, position: String?, onBack: (() -> Unit)?, below: @Com
         Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 22.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBack != null) GlyphButton(Glyphs.Back, "Back", onBack) else Spacer(Modifier.width(12.dp))
+        if (onBack != null) GlyphButton(Glyphs.Back, stringResource(R.string.back), onBack) else Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).padding(start = 4.dp, end = 8.dp)) {
             Text(
                 title,

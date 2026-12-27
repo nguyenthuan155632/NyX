@@ -18,9 +18,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
@@ -48,7 +50,7 @@ fun RepoChooser(repo: Repo, repos: List<Repo>, modifier: Modifier = Modifier, on
                 .clip(shape)
                 .background(colors.card)
                 .border(1.dp, colors.line, shape)
-                .clickable(role = Role.Button, onClickLabel = "Choose a repository") { choosing = true }
+                .clickable(role = Role.Button, onClickLabel = stringResource(R.string.changes_choose_repo)) { choosing = true }
                 .padding(horizontal = 15.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -68,9 +70,9 @@ fun RepoChooser(repo: Repo, repos: List<Repo>, modifier: Modifier = Modifier, on
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlyphIcon(Glyphs.Branch, 16.dp, colors.muted, description = "Branch")
+            GlyphIcon(Glyphs.Branch, 16.dp, colors.muted, description = stringResource(R.string.home_branch))
             Text(
-                repo.branch ?: "detached",
+                repo.branch ?: stringResource(R.string.changes_detached),
                 style = DiffType.branch,
                 color = colors.muted,
                 maxLines = 1,
@@ -80,7 +82,7 @@ fun RepoChooser(repo: Repo, repos: List<Repo>, modifier: Modifier = Modifier, on
     }
 
     if (choosing) {
-        NyxSheet({ choosing = false }, "Which repository?") { close ->
+        NyxSheet({ choosing = false }, stringResource(R.string.changes_which_repo)) { close ->
             for (it in repos) {
                 OptionRow(it.name, listOfNotNull(it.folder, it.branch).joinToString(), it.id == repo.id) {
                     close { onChoose(it.id) }

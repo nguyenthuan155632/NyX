@@ -5,6 +5,7 @@ import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.fake.FakeGitLink
 import dev.nyx.android.link.fake.SampleChanges
+import dev.nyx.android.words.phoneWords
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -20,9 +21,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class ChangesModelTest {
+    private val words = phoneWords()
     private val dispatcher = StandardTestDispatcher()
     private var away = false
 
@@ -76,7 +83,7 @@ class ChangesModelTest {
         settle()
         assertEquals(emptyList<String>(), model.staged())
         assertEquals("", model.message)
-        assertEquals("Committed 2 files as 4f2a91c", model.note)
+        assertEquals("Committed 2 files as 4f2a91c", model.note?.text(words))
         assertNull(model.open)
     }
 

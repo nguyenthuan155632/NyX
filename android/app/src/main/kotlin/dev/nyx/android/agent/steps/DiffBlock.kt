@@ -55,7 +55,7 @@ internal fun editRows(lines: List<EditLine>, language: Language?, words: Words):
                 continue
             }
         }
-        val text = shownText(line.text)
+        val text = shownText(line.text, words)
         val coloured = language?.colour(text, if (kind == DiffLine.Kind.Removed) old else new)
         if (kind != DiffLine.Kind.Added) old = coloured?.open
         if (kind != DiffLine.Kind.Removed) new = coloured?.open

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.nyx.android.R
 import dev.nyx.android.link.ChangedFile
 import dev.nyx.android.link.CommitDone
 import dev.nyx.android.link.FileDiff
@@ -17,6 +18,8 @@ import dev.nyx.android.link.GitStatus
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.Repo
 import dev.nyx.android.link.valueOrNull
+import dev.nyx.android.words.Phrase
+import dev.nyx.android.words.notDone
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -53,7 +56,7 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
         private set
 
     /** What came of the last thing that was asked for. */
-    var note by mutableStateOf<String?>(null)
+    var note by mutableStateOf<Phrase?>(null)
 
     /** The messages that are being written, one for each repository. */
     private val messages = mutableStateMapOf<String, String>()
@@ -117,7 +120,7 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
                     kept[id to key] = it
                     diff = Loaded.Ready(it)
                 }
-                .onFailure { if (kept[id to key] == null) diff = Loaded.Failed(it.words()) }
+                .onFailure { if (kept[id to key] == null) diff = Loaded.Failed(it.message.orEmpty()) }
         }
     }
 
@@ -131,7 +134,7 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
         if (refreshing) return
         refreshing = true
         viewModelScope.launch {
-            link.refresh(id).onFailure { note = it.words() }
+            link.refresh(id).onFailure { note = notDone(it) }
             refreshing = false
         }
     }
@@ -141,8 +144,8 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
         val id = repo?.id ?: return
         val (staged, unstaged) = files.partition { it.staged }
         viewModelScope.launch {
-            if (unstaged.isNotEmpty()) link.stage(id, unstaged.map { it.path }).onFailure { note = it.words() }
-            if (staged.isNotEmpty()) link.unstage(id, staged.map { it.path }).onFailure { note = it.words() }
+            if (unstaged.isNotEmpty()) link.stage(id, unstaged.map { it.path }).onFailure { note = notDone(it) }
+            if (staged.isNotEmpty()) link.unstage(id, staged.map { it.path }).onFailure { note = notDone(it) }
         }
     }
 
@@ -160,7 +163,7 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
                 }
                 .onFailure {
                     val why = (it as? GitRefused)?.refusal
-                    if (why == null) note = it.words() else if (id == repo?.id) refusal = why
+                    if (why == null) note = notDone(it) else if (id == repo?.id) refusal = why
                 }
             committing = false
             answers++
@@ -176,7 +179,7 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
             link.writeMessage(id)
                 // What the person typed meanwhile is not taken from them.
                 .onSuccess { if (messages[id] == before) messages[id] = it }
-                .onFailure { note = it.words() }
+                .onFailure { note = notDone(it) }
             writing = false
         }
     }
@@ -186,8 +189,8 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
         val refusal = refusal ?: return
         viewModelScope.launch {
             link.askToMend(repo.id, refusal)
-                .onSuccess { note = "Sent to ${repo.agent}" }
-                .onFailure { note = it.words() }
+                .onSuccess { note = Phrase { words -> words.text(R.string.sent_to, repo.agent.orEmpty()) } }
+                .onFailure { note = notDone(it) }
         }
     }
 
@@ -196,6 +199,5 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
     }
 }
 
-private fun committed(done: CommitDone) = "Committed ${files(done.files)} as ${done.id}"
-
-private fun Throwable.words(): String = message ?: "The Mac could not do that."
+private fun committed(done: CommitDone) =
+    Phrase { it.plural(R.plurals.changes_committed, done.files, done.files, done.id) }

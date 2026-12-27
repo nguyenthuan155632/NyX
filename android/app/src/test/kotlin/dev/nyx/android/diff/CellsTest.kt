@@ -1,10 +1,17 @@
 package dev.nyx.android.diff
 
+import dev.nyx.android.words.phoneWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class CellsTest {
+    private val words = phoneWords()
     private fun rows(text: String, columns: Int): List<String> {
         val breaks = breaksOf(text, columns)
         return (listOf(0) + breaks).zip(breaks + text.length).map { (from, to) -> text.substring(from, to) }
@@ -65,17 +72,17 @@ class CellsTest {
 
     @Test
     fun `tabs become spaces up to the next stop`() {
-        assertEquals("    a   b", shownText("\ta\tb"))
-        assertEquals("end", shownText("end\r"))
-        assertEquals("a·b", shownText("a\u0007b"))
+        assertEquals("    a   b", shownText("\ta\tb", words))
+        assertEquals("end", shownText("end\r", words))
+        assertEquals("a·b", shownText("a\u0007b", words))
     }
 
     @Test
     fun `a line without an end is cut and says so`() {
-        val shown = shownText("x".repeat(MAX_LETTERS + 500))
+        val shown = shownText("x".repeat(MAX_LETTERS + 500), words)
         assertEquals("x".repeat(MAX_LETTERS) + " … 500 more characters", shown)
         // Never through the middle of a letter.
-        assertTrue(shownText("x".repeat(MAX_LETTERS - 1) + "🙂🙂").startsWith("x".repeat(MAX_LETTERS - 1) + " …"))
+        assertTrue(shownText("x".repeat(MAX_LETTERS - 1) + "🙂🙂", words).startsWith("x".repeat(MAX_LETTERS - 1) + " …"))
     }
 
     @Test

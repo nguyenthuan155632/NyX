@@ -18,8 +18,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.SegmentedControl
@@ -52,4 +54,6 @@ fun <T> FilterRow(options: List<Pair<T, String>>, selected: T, modifier: Modifie
 /** Whether long lines wrap or scroll. */
 @Composable
 fun WrapSwitch(wrap: Boolean, onWrap: (Boolean) -> Unit, modifier: Modifier = Modifier) =
-    SegmentedControl(listOf(true, false), wrap, onWrap, modifier, narrow = true) { if (it) "Wrap" else "Scroll" }
+    SegmentedControl(listOf(true, false), wrap, onWrap, modifier, narrow = true) {
+        stringResource(if (it) R.string.diff_wrap else R.string.diff_scroll)
+    }

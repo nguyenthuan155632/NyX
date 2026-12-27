@@ -4,12 +4,19 @@ import dev.nyx.android.link.ChangedFile
 import dev.nyx.android.link.ChangedFile.Kind
 import dev.nyx.android.link.GitStatus
 import dev.nyx.android.link.fake.SampleChanges
+import dev.nyx.android.words.phoneWords
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import java.time.ZoneId
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class ChangeWordsTest {
+    private val words = phoneWords()
     private fun file(path: String, staged: Boolean, kind: Kind = Kind.Modified) = ChangedFile(path, kind, staged, 1, 1)
 
     @Test
@@ -46,15 +53,15 @@ class ChangeWordsTest {
     fun `what is committed in words`() {
         val staged = fileGroups(SampleChanges.apiServer).staged
         val repo = SampleChanges.repos.first()
-        assertEquals("On fix/login-timeout, 2 files, 16 added and 7 removed", commitContent(repo, staged))
-        assertEquals("On a detached HEAD, 1 file, 12 added and 4 removed", commitContent(repo.copy(branch = null), staged.take(1)))
-        assertEquals("Commit 1 file", commitLabel(1))
-        assertEquals("Stage a file to commit", commitLabel(0))
+        assertEquals("On fix/login-timeout, 2 files, 16 added and 7 removed", commitContent(repo, staged, words))
+        assertEquals("On a detached HEAD, 1 file, 12 added and 4 removed", commitContent(repo.copy(branch = null), staged.take(1), words))
+        assertEquals("Commit 1 file", commitLabel(1, words))
+        assertEquals("Stage a file to commit", commitLabel(0, words))
     }
 
     @Test
     fun `offline says when it was read`() {
-        assertEquals("Mac offline. This is how it was at 14:32.", offlineText(1_799_937_120, ZoneId.of("UTC")))
-        assertEquals("Mac offline. This is how it was last.", offlineText(null))
+        assertEquals("Mac offline. This is how it was at 14:32.", offlineText(1_799_937_120, words, ZoneId.of("UTC")))
+        assertEquals("Mac offline. This is how it was last.", offlineText(null, words))
     }
 }

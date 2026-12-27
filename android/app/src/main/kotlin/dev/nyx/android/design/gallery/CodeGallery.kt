@@ -35,6 +35,7 @@ import dev.nyx.android.link.DiffLine.Kind
 import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Hunk
+import dev.nyx.android.words.rememberWords
 
 /** Pieces of code with their colours; a piece without one has the colour of text. */
 private fun code(vararg pieces: Pair<String, Color?>): AnnotatedString = buildAnnotatedString {
@@ -67,8 +68,9 @@ private val Sample = FileDiff(
 @Composable
 internal fun DiffGallery() = BoardPart {
     val colors = Nyx.colors
+    val words = rememberWords()
     DiffLines(
-        remember { diffRows(Sample, listOf(Mark("finding", Finding.Side.New, 31, 32))) },
+        remember(words) { diffRows(Sample, words, listOf(Mark("finding", Finding.Side.New, 31, 32))) },
         Modifier.fillMaxWidth().clip(FieldShape).background(colors.card).border(1.dp, colors.line, FieldShape),
     )
 }

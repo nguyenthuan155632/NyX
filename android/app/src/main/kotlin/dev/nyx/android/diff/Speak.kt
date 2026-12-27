@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import dev.nyx.android.R
 
 /** Asks the speech input of the phone, and gives what the person said to [onText]. */
 @Composable
@@ -24,7 +25,7 @@ fun rememberSpeech(onText: (String) -> Unit): () -> Unit {
         try {
             speech.launch(ask)
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, "This phone has no speech input", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, R.string.speech_missing, Toast.LENGTH_SHORT).show()
         }
     }
 }

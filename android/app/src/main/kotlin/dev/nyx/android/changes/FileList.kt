@@ -26,12 +26,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.ChangeCount
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Glyphs
@@ -41,11 +42,13 @@ import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
 import dev.nyx.android.design.RoundButton
 import dev.nyx.android.design.SkeletonBar
+import dev.nyx.android.design.described
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.bones
 import dev.nyx.android.diff.cardRow
 import dev.nyx.android.link.ChangedFile
 import dev.nyx.android.link.ChangedFile.Kind
+import dev.nyx.android.words.rememberWords
 
 /** What is staged and what is not. [selected] is the file shown beside the list; [above] and [below] stand around the files. */
 @Composable
@@ -63,14 +66,15 @@ fun FileList(
     below: LazyListScope.() -> Unit = {},
     above: LazyListScope.() -> Unit = {},
 ) {
+    val words = rememberWords()
     LazyColumn(
         modifier.fillMaxSize().alpha(if (online) 1f else 0.6f),
         state = list,
         contentPadding = padding,
     ) {
         above()
-        group("Staged", "Unstage", groups.staged, online, narrow, selected, onOpen, onMove)
-        group("Not staged", "Stage", groups.unstaged, online, narrow, selected, onOpen, onMove)
+        group(words.text(R.string.changes_staged), words.text(R.string.changes_unstage), words.text(R.string.changes_unstage_all), groups.staged, online, narrow, selected, onOpen, onMove)
+        group(words.text(R.string.changes_not_staged), words.text(R.string.changes_stage), words.text(R.string.changes_stage_all), groups.unstaged, online, narrow, selected, onOpen, onMove)
         below()
         item { Spacer(Modifier.height(16.dp)) }
     }
@@ -79,6 +83,7 @@ fun FileList(
 private fun LazyListScope.group(
     title: String,
     action: String,
+    all: String,
     files: List<ChangedFile>,
     online: Boolean,
     narrow: Boolean,
@@ -95,7 +100,7 @@ private fun LazyListScope.group(
         ) {
             Text(title, Modifier.semantics { heading() }, style = NyxType.rowTitle)
             Text("${files.size}", Modifier.weight(1f), style = DiffType.count, color = Nyx.colors.muted)
-            QuietButton("$action all", { onMove(files) }, enabled = online)
+            QuietButton(all, { onMove(files) }, enabled = online)
         }
     }
     itemsIndexed(files, key = { _, it -> "$title ${it.path}" }) { index, file ->
@@ -148,7 +153,7 @@ private fun FileRow(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(file.name, style = DiffType.fileName, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val where = file.from?.let { "from $it" } ?: file.folder
+                    val where = file.from?.let { stringResource(R.string.changes_from, it) } ?: file.folder
                     if (where.isNotEmpty()) {
                         Text(
                             where,
@@ -166,7 +171,7 @@ private fun FileRow(
         }
         RoundButton(
             if (file.staged) Glyphs.Minus else Glyphs.Plus,
-            "$action ${file.path}",
+            stringResource(if (file.staged) R.string.changes_unstage_file else R.string.changes_stage_file, file.path),
             onMove,
             icon = 21.dp,
             color = colors.onTint,
@@ -187,13 +192,13 @@ private fun KindLetter(kind: Kind) {
     Box(
         Modifier.size(26.dp).background(ground, RoundedCornerShape(8.dp)),
         contentAlignment = Alignment.Center,
-    ) { Text(kind.letter, Modifier.semantics { contentDescription = kind.word }, style = DiffType.letter, color = color) }
+    ) { Text(kind.letter, Modifier.described(stringResource(kind.word)), style = DiffType.letter, color = color) }
 }
 
 /** Two groups that are not there yet. */
 @Composable
 fun FileBones(modifier: Modifier = Modifier) {
-    Column(modifier.bones("Reading the changes"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier.bones(stringResource(R.string.changes_reading)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for ((title, shares) in listOf(90.dp to listOf(0.6f, 0.48f), 110.dp to listOf(0.66f, 0.42f, 0.55f))) {
             SkeletonBar(15.dp, Modifier.padding(start = 4.dp, top = 16.dp, bottom = 4.dp).width(title))
             NyxCard(spacing = 22.dp) {

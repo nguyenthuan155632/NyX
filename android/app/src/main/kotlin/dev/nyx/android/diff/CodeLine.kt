@@ -16,15 +16,17 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.TerminalColors
+import dev.nyx.android.design.described
 import dev.nyx.android.link.DiffLine.Kind
 
 internal val SignWidth = 14.dp
@@ -78,14 +80,14 @@ internal fun CodeLine(line: DiffRow.Line, metrics: CodeMetrics, columns: Int, si
 @Composable
 private fun Sign(kind: Kind, metrics: CodeMetrics) {
     val (sign, meaning, color) = when (kind) {
-        Kind.Added -> Triple("+", "added", Nyx.colors.good)
-        Kind.Removed -> Triple("−", "removed", Nyx.colors.bad)
-        Kind.Context -> Triple("", "", Nyx.colors.muted)
+        Kind.Added -> Triple("+", R.string.diff_added, Nyx.colors.good)
+        Kind.Removed -> Triple("−", R.string.diff_removed, Nyx.colors.bad)
+        Kind.Context -> Triple("", null, Nyx.colors.muted)
     }
     Text(
         sign,
         Modifier.width(SignWidth).then(
-            if (sign.isEmpty()) Modifier else Modifier.semantics { contentDescription = meaning },
+            if (meaning == null) Modifier else Modifier.described(stringResource(meaning)),
         ),
         style = metrics.style.copy(fontWeight = FontWeight.SemiBold),
         color = color,

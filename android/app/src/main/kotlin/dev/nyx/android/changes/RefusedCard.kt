@@ -16,9 +16,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.GlyphIcon
@@ -44,9 +46,9 @@ fun RefusedCard(
     NyxCard(modifier.fillMaxWidth(), spacing = 10.dp) {
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
             GlyphIcon(Glyphs.CrossSmall, 19.dp, colors.bad)
-            Text("The commit didn’t go through", Modifier.semantics { heading() }, style = DiffType.groupTitle)
+            Text(stringResource(R.string.changes_refused), Modifier.semantics { heading() }, style = DiffType.groupTitle)
         }
-        Text("${refusal.what} Your message and staged files are kept.", style = DiffType.count, color = colors.muted)
+        Text(stringResource(R.string.changes_refused_text, refusal.what), style = DiffType.count, color = colors.muted)
         if (refusal.words.isNotBlank()) {
             SelectionContainer {
                 Text(
@@ -68,7 +70,7 @@ fun RefusedCard(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (agent != null) {
                 NyxButton(
-                    "Ask $agent to fix",
+                    stringResource(R.string.changes_ask_fix, agent),
                     onMend,
                     Modifier.weight(1f),
                     ButtonLook.Outlined,
@@ -77,7 +79,7 @@ fun RefusedCard(
                     inset = 8.dp,
                 )
             }
-            NyxButton("Try again", onAgain, Modifier.weight(1f), size = ButtonSize.Small, enabled = enabled)
+            NyxButton(stringResource(R.string.try_again), onAgain, Modifier.weight(1f), size = ButtonSize.Small, enabled = enabled)
         }
     }
 }

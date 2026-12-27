@@ -16,9 +16,11 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.ChangeCount
@@ -60,7 +62,7 @@ fun DiffPage(
     val index = all.indexOfFirst { it.key == file.key }
     val alone = layout == PageLayout.One
     Column(Modifier.fillMaxSize()) {
-        FileBar(file.name, "${index + 1} of ${all.size}", if (alone) model::close else null) {
+        FileBar(file.name, stringResource(R.string.position_of, index + 1, all.size), if (alone) model::close else null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (file.folder.isNotEmpty()) {
                     Text(
@@ -99,10 +101,10 @@ fun DiffPage(
                 Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp + bottom),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                for ((label, step) in listOf("Previous" to -1, "Next file" to 1)) {
+                for ((label, step) in listOf(R.string.changes_previous to -1, R.string.changes_next to 1)) {
                     val next = all.getOrNull(index + step)
                     NyxButton(
-                        label,
+                        stringResource(label),
                         { next?.let { model.open(it.key) } },
                         Modifier.weight(1f),
                         ButtonLook.Outlined,
@@ -117,7 +119,7 @@ fun DiffPage(
 /** How long lines are shown, and the button that stages the file, which is only a sign where room is short. */
 @Composable
 private fun Toolbar(staged: Boolean, online: Boolean, wrap: Boolean, onWrap: (Boolean) -> Unit, onMove: () -> Unit) {
-    val action = if (staged) "Unstage" else "Stage"
+    val action = if (staged) stringResource(R.string.changes_unstage) else stringResource(R.string.changes_stage)
     val glyph = if (staged) Glyphs.Minus else Glyphs.Plus
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         val short = maxWidth < 290.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -150,15 +152,15 @@ private fun Body(
     val instead: @Composable (String) -> Unit = { text ->
         Column(modifier.background(Nyx.colors.card).padding(20.dp), Arrangement.spacedBy(14.dp)) {
             Text(text, style = DiffType.explanation, color = Nyx.colors.muted)
-            if (diff is Loaded.Failed) NyxButton("Try again", onAgain, look = ButtonLook.Tinted, size = ButtonSize.Small)
+            if (diff is Loaded.Failed) NyxButton(stringResource(R.string.try_again), onAgain, look = ButtonLook.Tinted, size = ButtonSize.Small)
         }
     }
     when (diff) {
         Loaded.Loading -> Column(modifier.background(Nyx.colors.card)) {}
-        is Loaded.Failed -> instead(diff.message)
+        is Loaded.Failed -> instead(diff.message.ifEmpty { stringResource(R.string.mac_could_not) })
         is Loaded.Ready -> when {
-            diff.value.binary -> instead("This file is not text, so there are no lines to show.")
-            diff.value.hunks.isEmpty() -> instead("No line of this file changed.")
+            diff.value.binary -> instead(stringResource(R.string.changes_not_text))
+            diff.value.hunks.isEmpty() -> instead(stringResource(R.string.changes_no_line))
             else -> {
                 val rows = rememberDiffRows(diff.value, marks) ?: return Column(modifier.background(Nyx.colors.card)) {}
                 val code = if (large) DiffType.codeLarge else DiffType.code

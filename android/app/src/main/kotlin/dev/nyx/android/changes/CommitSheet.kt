@@ -1,6 +1,5 @@
 package dev.nyx.android.changes
 
-import dev.nyx.android.design.NyxField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,20 +14,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
+import dev.nyx.android.design.NyxField
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.RoundButton
 import dev.nyx.android.diff.joined
 import dev.nyx.android.diff.rememberSpeech
 import dev.nyx.android.link.Repo
+import dev.nyx.android.words.rememberWords
 
 /** Writes the message and commits. It goes when git has answered, whatever that is. */
 @Composable
@@ -38,20 +41,20 @@ fun CommitSheet(model: ChangesModel, repo: Repo, online: Boolean, onDismiss: () 
     val focus = remember { FocusRequester() }
     val before = remember { model.answers }
 
-    NyxSheet(onDismiss, "Commit") { close ->
+    NyxSheet(onDismiss, stringResource(R.string.changes_commit)) { close ->
         LaunchedEffect(Unit) { focus.requestFocus() }
         LaunchedEffect(model.answers) { if (model.answers != before) close {} }
 
-        Text(commitContent(repo, staged), style = NyxType.rowText, color = Nyx.colors.muted)
+        Text(commitContent(repo, staged, rememberWords()), style = NyxType.rowText, color = Nyx.colors.muted)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Message", style = NyxType.label)
+            Text(stringResource(R.string.changes_message), style = NyxType.label)
             MessageField(model.message, model::type, Modifier.focusRequester(focus), rows = 4)
-            message?.hint?.let { Text(it, style = NyxType.small, color = Nyx.colors.busy) }
+            message?.tooLong?.let { Text(stringResource(R.string.changes_long_summary, it, SUMMARY_LENGTH), style = NyxType.small, color = Nyx.colors.busy) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (repo.agent != null) {
                 NyxButton(
-                    if (model.writing) "${repo.agent} is writing it" else "Ask ${repo.agent} to write it",
+                    if (model.writing) stringResource(R.string.changes_writing, repo.agent) else stringResource(R.string.changes_ask_write, repo.agent),
                     model::writeMessage,
                     Modifier.weight(1f),
                     ButtonLook.Neutral,
@@ -61,13 +64,13 @@ fun CommitSheet(model: ChangesModel, repo: Repo, online: Boolean, onDismiss: () 
             }
             RoundButton(
                 Glyphs.Microphone,
-                "Speak",
+                stringResource(R.string.speak),
                 rememberSpeech { model.type(joined(model.message, it)) },
                 fill = Nyx.colors.sunken,
             )
         }
         NyxButton(
-            if (model.committing) "Committing" else commitLabel(staged.size),
+            if (model.committing) stringResource(R.string.changes_committing) else commitLabel(staged.size, rememberWords()),
             model::commit,
             Modifier.fillMaxWidth(),
             size = ButtonSize.Main,
@@ -88,8 +91,8 @@ fun MessageField(
 ) = NyxField(
     message,
     onMessage,
-    "Commit message",
-    "What changed, and why",
+    stringResource(R.string.changes_message_label),
+    stringResource(R.string.changes_message_hint),
     modifier,
     singleLine = false,
     minLines = rows,

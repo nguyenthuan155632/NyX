@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
+import dev.nyx.android.R
 
 /** Where the functions that choose words get them from. They stay free of Android and can be tested by themselves. */
 interface Words {
@@ -17,6 +18,11 @@ interface Words {
     fun plural(@PluralsRes id: Int, count: Int, vararg values: Any): String
 
     fun list(@ArrayRes id: Int): List<String>
+}
+
+/** Something to say, chosen where the words are not at hand, as in a view model. */
+fun interface Phrase {
+    fun text(words: Words): String
 }
 
 class ResourceWords(private val resources: Resources) : Words {
@@ -34,3 +40,6 @@ fun rememberWords(): Words {
     val resources = LocalResources.current
     return remember(resources, LocalConfiguration.current) { ResourceWords(resources) }
 }
+
+/** Why the Mac did not do what it was asked: what it said, if it said something. */
+fun notDone(error: Throwable) = Phrase { error.message ?: it.text(R.string.mac_could_not) }

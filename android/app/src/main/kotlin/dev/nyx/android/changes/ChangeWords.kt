@@ -1,10 +1,12 @@
 package dev.nyx.android.changes
 
+import androidx.annotation.StringRes
+import dev.nyx.android.R
 import dev.nyx.android.link.ChangedFile
 import dev.nyx.android.link.ChangedFile.Kind
 import dev.nyx.android.link.GitStatus
 import dev.nyx.android.link.Repo
-import dev.nyx.android.words.plural
+import dev.nyx.android.words.Words
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -52,30 +54,32 @@ val Kind.letter: String
     }
 
 /** What a screen reader says in place of the letter. */
-val Kind.word: String
+@get:StringRes
+val Kind.word: Int
     get() = when (this) {
-        Kind.Modified -> "Changed"
-        Kind.Added -> "New"
-        Kind.Untracked -> "New, not tracked yet"
-        Kind.Deleted -> "Deleted"
-        Kind.Renamed -> "Renamed"
-        Kind.Conflicted -> "In conflict"
+        Kind.Modified -> R.string.changes_changed
+        Kind.Added -> R.string.changes_new
+        Kind.Untracked -> R.string.changes_untracked
+        Kind.Deleted -> R.string.changes_deleted
+        Kind.Renamed -> R.string.changes_renamed
+        Kind.Conflicted -> R.string.changes_conflict
     }
 
-fun files(count: Int): String = "$count ${plural(count, "file", "files")}"
+fun files(count: Int, words: Words): String = words.plural(R.plurals.changes_files, count, count)
 
-fun commitLabel(staged: Int): String = if (staged == 0) "Stage a file to commit" else "Commit ${files(staged)}"
+fun commitLabel(staged: Int, words: Words): String =
+    if (staged == 0) words.text(R.string.changes_stage_first) else words.plural(R.plurals.changes_commit_files, staged, staged)
 
 /** "On fix/login-timeout, 2 files, 16 added and 7 removed". */
-fun commitContent(repo: Repo, staged: List<ChangedFile>): String {
-    val place = repo.branch?.let { "On $it" } ?: "On a detached HEAD"
+fun commitContent(repo: Repo, staged: List<ChangedFile>, words: Words): String {
+    val place = repo.branch?.let { words.text(R.string.changes_on, it) } ?: words.text(R.string.changes_on_detached)
     val added = staged.sumOf { it.added }
     val removed = staged.sumOf { it.removed }
-    return "$place, ${files(staged.size)}, $added added and $removed removed"
+    return words.text(R.string.changes_content, place, files(staged.size, words), added, removed)
 }
 
-fun offlineText(readAt: Long?, zone: ZoneId = ZoneId.systemDefault()): String {
-    if (readAt == null) return "Mac offline. This is how it was last."
+fun offlineText(readAt: Long?, words: Words, zone: ZoneId = ZoneId.systemDefault()): String {
+    if (readAt == null) return words.text(R.string.home_offline_unknown)
     val time = DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochSecond(readAt).atZone(zone))
-    return "Mac offline. This is how it was at $time."
+    return words.text(R.string.home_offline_at, time)
 }

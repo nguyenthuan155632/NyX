@@ -16,10 +16,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.EmptyState
@@ -30,6 +32,7 @@ import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.Tone
 import dev.nyx.android.diff.PageLayout
 import dev.nyx.android.link.Loaded
+import dev.nyx.android.words.rememberWords
 
 /** The repository, its changed files, and the way to commit them. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -57,7 +60,7 @@ internal fun ListPage(
             LowTitle(groups.staged.size, online && groups.staged.isNotEmpty(), onLeave, onCommit)
         } else {
             Text(
-                "Changes",
+                stringResource(R.string.main_changes),
                 Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 10.dp).semantics { heading() },
                 style = if (layout == PageLayout.One) NyxType.headline else NyxType.title,
             )
@@ -117,10 +120,10 @@ private fun LowTitle(staged: Int, enabled: Boolean, onLeave: () -> Unit, onCommi
         Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlyphButton(Glyphs.Back, "Back", onLeave)
-        Text("Changes", Modifier.weight(1f).semantics { heading() }, style = NyxType.question, maxLines = 1)
+        GlyphButton(Glyphs.Back, stringResource(R.string.back), onLeave)
+        Text(stringResource(R.string.main_changes), Modifier.weight(1f).semantics { heading() }, style = NyxType.question, maxLines = 1)
         NyxButton(
-            if (staged == 0) "Commit" else "Commit $staged",
+            if (staged == 0) stringResource(R.string.changes_commit) else stringResource(R.string.changes_commit_count, staged),
             onCommit,
             size = ButtonSize.Small,
             enabled = enabled,
@@ -142,9 +145,9 @@ private fun CommitBar(model: ChangesModel, layout: PageLayout, online: Boolean, 
             if (roomy) MessageField(model.message, model::type, enabled = online)
             NyxButton(
                 when {
-                    !online -> "Commit when the Mac is back"
-                    model.committing -> "Committing"
-                    else -> commitLabel(staged)
+                    !online -> stringResource(R.string.changes_commit_later)
+                    model.committing -> stringResource(R.string.changes_committing)
+                    else -> commitLabel(staged, rememberWords())
                 },
                 if (roomy) model::commit else onCommit,
                 Modifier.fillMaxWidth(),
@@ -161,8 +164,8 @@ private fun WithoutFiles(model: ChangesModel, online: Boolean) {
     if (repo == null) {
         EmptyState(
             Glyphs.Folder,
-            "No repository",
-            "Open a tab in a folder with a Git repository on your Mac, and its changes show up here.",
+            stringResource(R.string.changes_no_repo),
+            stringResource(R.string.changes_no_repo_text),
             tone = Tone.Quiet,
         )
         return
@@ -170,13 +173,13 @@ private fun WithoutFiles(model: ChangesModel, online: Boolean) {
     when (val status = model.status) {
         Loaded.Loading -> FileBones(Modifier.padding(top = 10.dp))
         is Loaded.Failed ->
-            EmptyState(Glyphs.Refresh, "Can’t read the changes", status.message, tone = Tone.Problem) {
-                NyxButton("Try again", model::refresh, Modifier.fillMaxWidth(), enabled = online && !model.refreshing)
+            EmptyState(Glyphs.Refresh, stringResource(R.string.changes_unreadable), status.message, tone = Tone.Problem) {
+                NyxButton(stringResource(R.string.try_again), model::refresh, Modifier.fillMaxWidth(), enabled = online && !model.refreshing)
             }
         is Loaded.Ready -> EmptyState(
             Glyphs.Yes,
-            "Nothing to commit",
-            "Everything on ${repo.branch ?: "this commit"} is committed.",
+            stringResource(R.string.changes_none),
+            repo.branch?.let { stringResource(R.string.changes_none_text, it) } ?: stringResource(R.string.changes_none_text_detached),
             tone = Tone.Finished,
         )
     }

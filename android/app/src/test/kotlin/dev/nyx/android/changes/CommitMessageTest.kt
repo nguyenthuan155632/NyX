@@ -2,7 +2,6 @@ package dev.nyx.android.changes
 
 import dev.nyx.android.design.TerminalColors
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -27,9 +26,9 @@ class CommitMessageTest {
 
     @Test
     fun `a long summary is sent with a hint`() {
-        assertNull(commitMessage("a".repeat(SUMMARY_LENGTH))?.hint)
-        assertNotNull(commitMessage("a".repeat(SUMMARY_LENGTH + 1))?.hint)
-        assertNull(commitMessage("short\n\n" + "b".repeat(200))?.hint)
+        assertNull(commitMessage("a".repeat(SUMMARY_LENGTH))?.tooLong)
+        assertEquals(SUMMARY_LENGTH + 1, commitMessage("a".repeat(SUMMARY_LENGTH + 1))?.tooLong)
+        assertNull(commitMessage("short\n\n" + "b".repeat(200))?.tooLong)
     }
 
     @Test

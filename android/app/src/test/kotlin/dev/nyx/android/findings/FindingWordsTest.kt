@@ -1,19 +1,26 @@
 package dev.nyx.android.findings
 
+import dev.nyx.android.diff.DiffRow
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Finding.Severity
 import dev.nyx.android.link.Finding.Status
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.Review
 import dev.nyx.android.link.fake.SampleFindings
-import dev.nyx.android.diff.DiffRow
+import dev.nyx.android.words.phoneWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 private const val NOW = 1_800_000_000L
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class FindingWordsTest {
+    private val words = phoneWords()
     private val reviews = SampleFindings.reviews(NOW)
     private val finding = reviews.first().findings.first()
 
@@ -108,14 +115,14 @@ class FindingWordsTest {
     @Test
     fun `the finding is there with its lines, before them and without them`() {
         val lines = SampleFindings.lines(finding)!!
-        val rows = findingRows(finding, Loaded.Ready(lines))
+        val rows = findingRows(finding, Loaded.Ready(lines), words)
         assertEquals(DiffRow.Inset(finding.id), rows.last())
         assertEquals(4, rows.count { it is DiffRow.Line && it.marked })
-        assertEquals(DiffRow.Inset(finding.id), findingRows(finding, Loaded.Loading).last())
-        assertEquals(DiffRow.Notice("Gone."), findingRows(finding, Loaded.Failed("Gone.")).first())
+        assertEquals(DiffRow.Inset(finding.id), findingRows(finding, Loaded.Loading, words).last())
+        assertEquals(DiffRow.Notice("Gone."), findingRows(finding, Loaded.Failed("Gone."), words).first())
 
         val stale = reviews[1].findings.first()
-        val then = findingRows(stale, Loaded.Ready(SampleFindings.lines(stale)!!))
+        val then = findingRows(stale, Loaded.Ready(SampleFindings.lines(stale)!!), words)
         assertEquals(DiffRow.Head("Line 60, submit, at review time"), then.first())
     }
 }

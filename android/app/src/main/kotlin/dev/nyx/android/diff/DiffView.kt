@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.FileDiff
+import dev.nyx.android.words.rememberWords
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -55,9 +56,10 @@ private const val LARGE = 400
 @Composable
 fun rememberDiffRows(diff: FileDiff, marks: List<Mark> = emptyList()): List<DiffRow>? {
     val large = diff.hunks.sumOf { it.lines.size } >= LARGE
-    if (!large) return remember(diff, marks) { diffRows(diff, marks) }
+    val words = rememberWords()
+    if (!large) return remember(diff, marks, words) { diffRows(diff, words, marks) }
     return produceState<List<DiffRow>?>(null, diff, marks) {
-        value = withContext(Dispatchers.Default) { diffRows(diff, marks) }
+        value = withContext(Dispatchers.Default) { diffRows(diff, words, marks) }
     }.value
 }
 

@@ -1,5 +1,8 @@
 package dev.nyx.android.diff
 
+import dev.nyx.android.R
+import dev.nyx.android.words.Words
+
 // Lines of code as cells of a monospace font. Everything here is pure, so a row knows its height before it is drawn.
 
 private const val TAB = 4
@@ -8,7 +11,7 @@ private const val TAB = 4
 const val MAX_LETTERS = 2_000
 
 /** The text as it is drawn: tabs as spaces, nothing that has no picture, and an end. */
-fun shownText(text: String): String {
+fun shownText(text: String, words: Words): String {
     val cut = text.length > MAX_LETTERS
     val end = if (cut && text[MAX_LETTERS - 1].isHighSurrogate()) MAX_LETTERS - 1 else MAX_LETTERS
     val shown = if (cut) text.substring(0, end) else text.removeSuffix("\r")
@@ -21,7 +24,7 @@ fun shownText(text: String): String {
                 else -> append(letter)
             }
         }
-        if (cut) append(" … ${text.length - end} more characters")
+        if (cut) append(" … ").append((text.length - end).let { words.plural(R.plurals.diff_more_letters, it, it) })
     }
 }
 

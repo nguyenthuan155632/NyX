@@ -438,4 +438,78 @@
     <string name="notice_allow_text">NyX sends two kinds: an agent needs an answer, or it finished.</string>
     <!-- "NyX  api-server, 2 min ago" -->
     <string name="notice_card_top">NyX\u0020\u0020%1$s, %2$s</string>
+
+    <!-- The changes of a repository -->
+    <string name="changes_changed">Changed</string>
+    <string name="changes_new">New</string>
+    <string name="changes_untracked">New, not tracked yet</string>
+    <string name="changes_deleted">Deleted</string>
+    <string name="changes_renamed">Renamed</string>
+    <string name="changes_conflict">In conflict</string>
+    <string name="changes_stage_first">Stage a file to commit</string>
+    <string name="changes_on">On %1$s</string>
+    <string name="changes_on_detached">On a detached HEAD</string>
+    <string name="changes_content">%1$s, %2$s, %3$s added and %4$s removed</string>
+    <string name="sent_to">Sent to %1$s</string>
+    <string name="mac_could_not">The Mac could not do that.</string>
+    <string name="changes_long_summary">The first line has %1$s letters. Git shows %2$s.</string>
+    <string name="changes_commit">Commit</string>
+    <string name="changes_commit_count">Commit %1$s</string>
+    <string name="changes_message">Message</string>
+    <string name="changes_message_label">Commit message</string>
+    <string name="changes_message_hint">What changed, and why</string>
+    <string name="changes_writing">%1$s is writing it</string>
+    <string name="changes_ask_write">Ask %1$s to write it</string>
+    <string name="changes_committing">Committing</string>
+    <string name="position_of">%1$s of %2$s</string>
+    <string name="changes_previous">Previous</string>
+    <string name="changes_next">Next file</string>
+    <string name="changes_stage">Stage</string>
+    <string name="changes_unstage">Unstage</string>
+    <string name="changes_stage_all">Stage all</string>
+    <string name="changes_unstage_all">Unstage all</string>
+    <string name="changes_stage_file">Stage %1$s</string>
+    <string name="changes_unstage_file">Unstage %1$s</string>
+    <string name="changes_staged">Staged</string>
+    <string name="changes_not_staged">Not staged</string>
+    <string name="changes_from">from %1$s</string>
+    <string name="changes_not_text">This file is not text, so there are no lines to show.</string>
+    <string name="changes_no_line">No line of this file changed.</string>
+    <string name="changes_reading">Reading the changes</string>
+    <string name="changes_commit_later">Commit when the Mac is back</string>
+    <string name="changes_no_repo">No repository</string>
+    <string name="changes_no_repo_text">Open a tab in a folder with a Git repository on your Mac, and its changes show up here.</string>
+    <string name="changes_unreadable">Can’t read the changes</string>
+    <string name="changes_none">Nothing to commit</string>
+    <string name="changes_none_text">Everything on %1$s is committed.</string>
+    <string name="changes_none_text_detached">Everything on this commit is committed.</string>
+    <string name="changes_refused">The commit didn’t go through</string>
+    <string name="changes_refused_text">%1$s Your message and staged files are kept.</string>
+    <string name="changes_ask_fix">Ask %1$s to fix</string>
+    <string name="changes_choose_repo">Choose a repository</string>
+    <string name="changes_which_repo">Which repository?</string>
+    <string name="changes_detached">detached</string>
+    <string name="diff_line">Line %1$s</string>
+    <string name="diff_cut">This diff is cut short here. All of it is in the Git panel on your Mac.</string>
+    <string name="diff_added">added</string>
+    <string name="diff_removed">removed</string>
+    <string name="diff_wrap">Wrap</string>
+    <string name="diff_scroll">Scroll</string>
+    <string name="speech_missing">This phone has no speech input</string>
+    <plurals name="changes_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <plurals name="changes_commit_files">
+        <item quantity="one">Commit %1$d file</item>
+        <item quantity="other">Commit %1$d files</item>
+    </plurals>
+    <plurals name="changes_committed">
+        <item quantity="one">Committed %1$d file as %2$s</item>
+        <item quantity="other">Committed %1$d files as %2$s</item>
+    </plurals>
+    <plurals name="diff_more_letters">
+        <item quantity="one">%1$d more character</item>
+        <item quantity="other">%1$d more characters</item>
+    </plurals>
 </resources>

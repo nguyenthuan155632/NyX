@@ -28,6 +28,8 @@ import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.FindingLines
 import dev.nyx.android.link.Loaded
+import dev.nyx.android.words.Words
+import dev.nyx.android.words.rememberWords
 
 /**
  * A finding with the lines it is about. [onBack] is null beside the list; the actions then stand in the card.
@@ -67,7 +69,8 @@ fun FindingPage(
         }
         Divider()
         val lines = model.lines
-        val rows = remember(lines, finding) { findingRows(finding, lines) }
+        val words = rememberWords()
+        val rows = remember(lines, finding, words) { findingRows(finding, lines, words) }
         DiffView(rows, wrap = true, Modifier.weight(1f), bottom = 14.dp + if (onBack == null) bottom else 0.dp) {
             FindingCard(
                 finding,
@@ -82,12 +85,12 @@ fun FindingPage(
 }
 
 /** The lines with the finding beneath them. It is there too while they are read, and when there are none. */
-fun findingRows(finding: Finding, lines: Loaded<FindingLines>): List<DiffRow> {
+fun findingRows(finding: Finding, lines: Loaded<FindingLines>, words: Words): List<DiffRow> {
     val rows = when (lines) {
         Loaded.Loading -> listOf(DiffRow.Head("Reading the lines"))
         is Loaded.Failed -> listOf(DiffRow.Notice(lines.message))
         is Loaded.Ready -> {
-            val rows = diffRows(FileDiff(finding.path, listOf(lines.value.hunk)), listOf(finding.mark()))
+            val rows = diffRows(FileDiff(finding.path, listOf(lines.value.hunk)), words, listOf(finding.mark()))
             val then = lines.value.stale
             rows.map { if (then && it is DiffRow.Head) DiffRow.Head("${it.title}, at review time") else it }
         }

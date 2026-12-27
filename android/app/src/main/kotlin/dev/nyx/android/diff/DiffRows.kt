@@ -1,10 +1,12 @@
 package dev.nyx.android.diff
 
 import androidx.compose.runtime.Immutable
+import dev.nyx.android.R
 import dev.nyx.android.link.DiffLine
 import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Hunk
+import dev.nyx.android.words.Words
 
 /** What a diff looks like from top to bottom. */
 sealed interface DiffRow {
@@ -46,19 +48,25 @@ fun Finding.mark() = Mark(id, side, start, end)
 /** With at most so many lines after a mark, what is said of it comes after the whole hunk. */
 private const val TAIL = 3
 
-fun diffRows(diff: FileDiff, marks: List<Mark> = emptyList()): List<DiffRow> = buildList {
+fun diffRows(diff: FileDiff, words: Words, marks: List<Mark> = emptyList()): List<DiffRow> = buildList {
     val language = languageOf(diff.path)
     // What is said of lines in two hunks comes once, where the lines end.
     val last = marks.associate { mark -> mark.id to diff.hunks.indexOfLast { hunk -> hunk.lines.any(mark::has) } }
     diff.hunks.forEachIndexed { index, hunk ->
-        add(DiffRow.Head(hunkTitle(hunk)))
-        addAll(lineRows(hunk, language, marks, marks.filter { last[it.id] == index }))
+        add(DiffRow.Head(hunkTitle(hunk, words)))
+        addAll(lineRows(hunk, language, words, marks, marks.filter { last[it.id] == index }))
         if (this.last() !is DiffRow.Inset && index < diff.hunks.lastIndex) add(DiffRow.Gap)
     }
-    if (diff.truncated) add(DiffRow.Notice("This diff is cut short here. All of it is in the Git panel on your Mac."))
+    if (diff.truncated) add(DiffRow.Notice(words.text(R.string.diff_cut)))
 }
 
-private fun lineRows(hunk: Hunk, language: Language?, marks: List<Mark>, ending: List<Mark>): List<DiffRow> {
+private fun lineRows(
+    hunk: Hunk,
+    language: Language?,
+    words: Words,
+    marks: List<Mark>,
+    ending: List<Mark>,
+): List<DiffRow> {
     val insets = ending.groupBy { mark ->
         val end = hunk.lines.indexOfLast(mark::has)
         if (hunk.lines.lastIndex - end <= TAIL) hunk.lines.lastIndex else end
@@ -68,7 +76,7 @@ private fun lineRows(hunk: Hunk, language: Language?, marks: List<Mark>, ending:
     var new: Stretch? = null
     return buildList {
         hunk.lines.forEachIndexed { index, line ->
-            val text = shownText(line.text)
+            val text = shownText(line.text, words)
             val removed = line.kind == DiffLine.Kind.Removed
             val coloured = language?.colour(text, if (removed) old else new)
             if (line.kind != DiffLine.Kind.Added) old = coloured?.open
@@ -88,9 +96,9 @@ private fun lineRows(hunk: Hunk, language: Language?, marks: List<Mark>, ending:
 }
 
 /** "Line 28, startRefresh". */
-fun hunkTitle(hunk: Hunk): String {
+fun hunkTitle(hunk: Hunk, words: Words): String {
     val line = if (hunk.lines.isNotEmpty() && hunk.lines.all { it.new == null }) hunk.oldStart else hunk.newStart
-    return listOfNotNull("Line ${line.coerceAtLeast(1)}", hunk.section?.let(::sectionName)).joinToString()
+    return listOfNotNull(words.text(R.string.diff_line, line.coerceAtLeast(1)), hunk.section?.let(::sectionName)).joinToString()
 }
 
 private val Named = Regex("""\b(?:fn|fun|func|function|def|class|struct|enum|trait|impl|interface|object)\s+([\w$.]+)""")
