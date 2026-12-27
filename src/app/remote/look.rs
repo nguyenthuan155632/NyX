@@ -11,7 +11,7 @@ use winit::platform::macos::MonitorHandleExtMacOS;
 
 use super::*;
 use crate::pagescript::phone;
-use crate::remote::host::{Reply, TYPING, too_late};
+use crate::remote::host::{Reply, SEEING, TYPING, too_late};
 use crate::agents::KEPT;
 use crate::remote::look::{Coming, KEPT_IN, KEPT_ON, NOT_THERE, PAGES_OFF, PRIVATE, PRIVATE_IN, PRIVATE_ON, SCREEN_OFF, Sight, VIEW_ONLY};
 use crate::webview::browser::Taken;
@@ -108,7 +108,7 @@ impl App {
     /// What a picture of `target` is made of, or why there is none. The rest is
     /// done on another thread.
     pub(super) fn look_for_phone(&mut self, event_loop: &ActiveEventLoop, target: LookTarget, asked: Instant) -> Result<Sight, String> {
-        if instance::too_late(asked, Instant::now()) {
+        if too_late(asked, SEEING, Instant::now()) {
             return Err(instance::BUSY.into());
         }
         match target.kind {

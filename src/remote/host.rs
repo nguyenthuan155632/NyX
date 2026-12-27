@@ -71,6 +71,9 @@ pub type Reply = SyncSender<Result<(), String>>;
 /// How long an answer may take to be read by the agent it is for. The other
 /// requests have `instance::ANSWER_WAIT`.
 pub const TYPING: Duration = Duration::from_secs(6);
+/// How long a picture may wait for its turn. It changes nothing, and whoever
+/// watches would see an error in its place each time NyX has much to do.
+pub const SEEING: Duration = Duration::from_secs(6);
 
 /// Whether whoever asked at `asked`, and waits for `limit`, gave up by `now` or
 /// is about to: what is done then would be done although it is said to have
@@ -144,7 +147,7 @@ impl Link {
 
     fn sight(&self, target: LookTarget) -> Result<Sight, String> {
         let asked = Instant::now();
-        self.ask(instance::ANSWER_WAIT, |reply| Event::Look { target, asked, reply })?
+        self.ask(SEEING, |reply| Event::Look { target, asked, reply })?
     }
 
     fn takers(&self) -> Result<Vec<Taker>, String> {
@@ -458,6 +461,20 @@ mod tests {
         assert_eq!(waiting.join().unwrap(), Err(QUITTING.into()));
         assert!(began.elapsed() < TYPING, "without waiting for the time that is left");
         assert_eq!(link.workspace(), Err(QUITTING.into()));
+    }
+
+    #[test]
+    fn a_picture_waits_while_the_app_has_much_to_do() {
+        let link = Link::new(|event| {
+            if let Event::Look { reply, .. } = event {
+                std::thread::spawn(move || {
+                    std::thread::sleep(instance::ANSWER_WAIT + Duration::from_millis(200));
+                    let _ = reply.try_send(Err("its turn".into()));
+                });
+            }
+            true
+        });
+        assert_eq!(link.look_shot(LookTarget::window(1), 100).err().as_deref(), Some("its turn"));
     }
 
     #[test]
