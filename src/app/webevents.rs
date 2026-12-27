@@ -353,8 +353,8 @@ impl App {
                 self.web_redraw(id);
             }
             let every = |app: &App| {
-                let shown = app.browsers.get(&id)?.visible();
                 let web = app.web(id)?;
+                let shown = app.browsers.get(&id)?.visible() || webpanes::phone_sees(web.phoned, now);
                 Some(web.looked + webpanes::look_every(shown, web.page.view().loading)?)
             };
             if every(self).is_some_and(|at| at <= now) {

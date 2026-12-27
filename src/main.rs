@@ -284,6 +284,8 @@ struct Web {
     drawn: Option<u32>,
     /// When the view was last read (see `webpanes::look_every`).
     looked: Instant,
+    /// When a phone got a picture of it, or did something in it, last.
+    phoned: Option<Instant>,
     /// What the pane shows for the person beside the page.
     tools: webtools::Tools,
     /// What the page says or asks with its own dialogs.

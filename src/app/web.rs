@@ -20,6 +20,7 @@ impl Web {
             rev: 0,
             drawn: None,
             looked: Instant::now(),
+            phoned: None,
             tools: Default::default(),
             dialogs: Default::default(),
             keeps: Keeps {

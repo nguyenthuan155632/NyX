@@ -40,6 +40,9 @@ const LOADING: Duration = Duration::from_millis(100);
 /// And how often otherwise, for the titles and addresses that change with
 /// no load.
 const LOOK: Duration = Duration::from_secs(1);
+/// How long after a phone had to do with a page that is looked at as if it was on
+/// screen.
+const PHONED: Duration = Duration::from_secs(10);
 /// Steps the progress line moves in: each rebuilds the window's chrome.
 const STEPS: f64 = 25.0;
 
@@ -600,6 +603,12 @@ pub fn look_every(shown: bool, loading: bool) -> Option<Duration> {
         (true, false) | (false, true) => Some(LOOK),
         (false, false) => None,
     }
+}
+
+/// Whether a phone sees the page, which had to do with it `last`: what the page is
+/// called is told to it, also where nothing of it shows on the Mac.
+pub fn phone_sees(last: Option<Instant>, now: Instant) -> bool {
+    last.is_some_and(|last| now.saturating_duration_since(last) < PHONED)
 }
 
 /// Whether what is due in a page `driver` has wakes NyX. While the person
@@ -1164,6 +1173,8 @@ mod tests {
         assert_eq!(look_every(true, false), Some(LOOK));
         assert_eq!(look_every(false, true), Some(LOOK));
         assert_eq!(look_every(false, false), None);
+        let now = Instant::now();
+        assert!(!phone_sees(None, now) && phone_sees(Some(now), now) && !phone_sees(Some(now), now + PHONED));
     }
 
     #[test]

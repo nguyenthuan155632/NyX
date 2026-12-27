@@ -252,6 +252,7 @@ impl App {
                 self.on_page(id, browsing::Page::hand_back);
             }
             let _ = reply.try_send(Ok(()));
+            self.phone_had(id);
             self.page_looks_different(id);
             return Ok(());
         }
@@ -271,8 +272,18 @@ impl App {
     pub(in crate::app) fn page_did(&mut self, id: u64, tag: u64, answer: Result<String, String>) {
         if let Some(What::Act(reply)) = self.remote.asks.take(id, tag) {
             let _ = reply.try_send(phone::done(answer));
+            self.phone_had(id);
             self.page_looks_different(id);
         }
+    }
+
+    /// A phone had to do with the page of pane `id`, which may be out of sight here:
+    /// it is looked at now and for a while, as it may be called something else.
+    fn phone_had(&mut self, id: u64) {
+        if let Some(web) = self.web_mut(id) {
+            web.phoned = Some(Instant::now());
+        }
+        self.look_at_page(id);
     }
 
     /// The picture of the page of pane `id` that a phone waits for.
@@ -282,6 +293,7 @@ impl App {
             && page_of(&self.panes, id).is_ok()
         {
             let _ = send.try_send(taken);
+            self.phone_had(id);
         }
     }
 
