@@ -337,6 +337,16 @@
     </plurals>
 
     <!-- The conversation of an agent -->
+    <!-- What the agent runs with: "Opus 5.6 · high · 14 % · $0.32" -->
+    <string name="agent_info_and">%1$s · %2$s</string>
+    <string name="agent_info_percent">%1$d %%</string>
+    <string name="agent_info_open">Show what it runs with</string>
+    <string name="agent_info_title">What %1$s runs with</string>
+    <string name="agent_info_model">Model</string>
+    <string name="agent_info_effort">Effort</string>
+    <string name="agent_info_context">Context</string>
+    <string name="agent_info_cost">Cost</string>
+    <string name="agent_info_mode">Mode</string>
     <string name="agent_ask">Ask %1$s</string>
     <string name="agent_reply_to">Reply to %1$s</string>
     <string name="agent_unnamed">Agent</string>

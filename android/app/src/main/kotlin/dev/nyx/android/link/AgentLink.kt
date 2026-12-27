@@ -39,6 +39,9 @@ interface AgentSession : AskAnswers {
     /** What the agent wants now, if anything. */
     val ask: StateFlow<AgentAsk?>
 
+    /** What it runs with, as far as that is known. */
+    val info: StateFlow<AgentInfo?> get() = NoInfo
+
     /** Free text, sent with Return. */
     fun reply(text: String)
 
@@ -63,4 +66,5 @@ interface AgentSession : AskAnswers {
 }
 
 private val NotReading: StateFlow<Boolean> = MutableStateFlow(false)
+private val NoInfo: StateFlow<AgentInfo?> = MutableStateFlow(null)
 private val NothingUnsent: StateFlow<String?> = MutableStateFlow(null)

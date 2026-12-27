@@ -1,6 +1,7 @@
 package dev.nyx.android.agent
 
 import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.words.clockTime
 import dev.nyx.android.words.phoneWords
@@ -61,6 +62,18 @@ class AgentWordsTest {
         assertEquals("claude wants to use mcp__db__query", permission("mcp__db__query"))
         assertEquals("claude wants to do something", permission(""))
         assertEquals("codex asks you to choose", askTitle("codex", AgentAsk.Choice("1", "Which?", emptyList()), words))
+    }
+
+    @Test
+    fun `what it runs with is said as far as it is known`() {
+        val info = AgentInfo("Opus 5.6", "high", 14, "$0.32", "plan", "~/api", "main")
+        assertEquals("Opus 5.6 · high · 14 % · $0.32", info.line(words))
+        assertEquals("Opus 5.6 · 14 %", info.shortLine(words))
+        assertEquals("plan", info.unusualMode)
+        assertEquals("0 %", AgentInfo(contextPct = 0).line(words))
+        assertEquals("GPT 5.5", AgentInfo("GPT 5.5", mode = "default").line(words))
+        assertEquals(null, AgentInfo(mode = "default").unusualMode)
+        assertEquals(null, AgentInfo(cwd = "~/api").line(words))
     }
 
     @Test

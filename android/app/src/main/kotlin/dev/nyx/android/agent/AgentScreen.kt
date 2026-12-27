@@ -56,6 +56,7 @@ fun AgentScreen(
     val ask by session.ask.collectAsStateWithLifecycle()
     val unsent by session.unsent.collectAsStateWithLifecycle()
     val readingOlder by session.readingOlder.collectAsStateWithLifecycle()
+    val info by session.info.collectAsStateWithLifecycle()
     val now = currentTime(workspace)
     val tab = workspace?.windows.orEmpty().flatMap { it.tabs }.find { tab -> tab.panes.any { it.id == pane } }
     val shown = tab?.panes?.find { it.id == pane }
@@ -82,7 +83,7 @@ fun AgentScreen(
         )
     }
 
-    AgentDebugMenu(session) { gesture ->
+    AgentDebugMenu(session) { onHoldTitle ->
         AgentPage(
             view = AgentView(
                 name = shown?.name ?: name ?: unnamed,
@@ -95,13 +96,14 @@ fun AgentScreen(
                 since = shown?.takeIf { it.state == Pane.State.Working }?.since,
                 now = now,
                 readingOlder = readingOlder,
+                info = info,
                 // Without the Mac nobody knows, and the page says already that it is away.
                 closed = workspace != null && shown == null && status !is AgentStatus.ReadOnly,
             ),
             voice = voice,
             bottom = bottom,
             actions = actions,
-            titleModifier = gesture,
+            onHoldTitle = onHoldTitle,
             terminal = terminal,
             insteadOfTerminal = insteadOfTerminal,
             pictures = open.pictures,

@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.agent.shortLine
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.Pane
@@ -39,6 +40,9 @@ fun PaneRow(pane: Pane, now: Long, onOpen: () -> Unit) {
             name = {
                 Text(pane.name, style = NyxType.paneName, maxLines = 1, overflow = TextOverflow.Ellipsis)
             },
+            about = {
+                pane.info?.shortLine(words)?.let { Text(it, style = NyxType.small, color = colors.muted, maxLines = 1) }
+            },
             status = {
                 Text(
                     paneStatus(pane, now, words),
@@ -53,12 +57,13 @@ fun PaneRow(pane: Pane, now: Long, onOpen: () -> Unit) {
 }
 
 /**
- * The name at the left and the status at the right. When both do not fit on a line, a large font puts the status
+ * The name at the left and the status at the right. What there is to say [about] the pane stands after the name, but only
+ * where all of it fits. When both do not fit on a line, a large font puts the status
  * on a line of its own; otherwise the longer one is cut, and the name keeps at least two fifths.
  */
 @Composable
-private fun NameAndStatus(name: @Composable () -> Unit, status: @Composable () -> Unit) {
-    Layout(contents = listOf(name, status), modifier = Modifier.fillMaxWidth()) { (names, statuses), constraints ->
+private fun NameAndStatus(name: @Composable () -> Unit, about: @Composable () -> Unit, status: @Composable () -> Unit) {
+    Layout(contents = listOf(name, about, status), modifier = Modifier.fillMaxWidth()) { (names, abouts, statuses), constraints ->
         val gap = 10.dp.roundToPx()
         val width = constraints.maxWidth
         val nameWidth = names.first().maxIntrinsicWidth(constraints.maxHeight)
@@ -77,9 +82,13 @@ private fun NameAndStatus(name: @Composable () -> Unit, status: @Composable () -
             val forName = if (fits) nameWidth else (width - gap - statusWidth).coerceAtLeast(width * 2 / 5)
             val left = names.first().measure(loose.copy(maxWidth = minOf(forName, nameWidth, width)))
             val right = statuses.first().measure(loose.copy(maxWidth = (width - gap - left.width).coerceAtLeast(0)))
-            val height = maxOf(left.height, right.height)
+            val more = abouts.firstOrNull()?.takeIf {
+                fits && nameWidth + gap + it.maxIntrinsicWidth(constraints.maxHeight) + 2 * gap + statusWidth <= width
+            }?.measure(loose)
+            val height = maxOf(left.height, right.height, more?.height ?: 0)
             layout(width, height) {
                 left.placeRelative(0, (height - left.height) / 2)
+                more?.placeRelative(left.width + gap, (height - more.height) / 2)
                 right.placeRelative(width - right.width, (height - right.height) / 2)
             }
         }

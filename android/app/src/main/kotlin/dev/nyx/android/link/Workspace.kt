@@ -57,6 +57,8 @@ data class Pane(
     val question: ShownText? = null,
     /** The same in detail, when the Mac knows more than the words. */
     val ask: AgentAsk? = null,
+    /** Of an agent, the model and how full its context is. */
+    val info: AgentInfo? = null,
 ) {
     @Serializable
     enum class Kind { Shell, Command, Agent, Web, Editor }

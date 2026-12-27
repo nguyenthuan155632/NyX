@@ -1,6 +1,7 @@
 package dev.nyx.android.link.real
 
 import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentLink
 import dev.nyx.android.link.AgentSession
@@ -96,6 +97,9 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
         private val _ask = MutableStateFlow<AgentAsk?>(null)
         override val ask: StateFlow<AgentAsk?> = _ask.asStateFlow()
 
+        private val _info = MutableStateFlow<AgentInfo?>(null)
+        override val info: StateFlow<AgentInfo?> = _info.asStateFlow()
+
         private val _unsent = MutableStateFlow<String?>(null)
         override val unsent: StateFlow<String?> = _unsent.asStateFlow()
 
@@ -170,6 +174,7 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             }
             val pending = view.ask != null && view.ask?.id == answered
             _ask.value = view.ask.takeUnless { pending }
+            _info.value = view.info
             _status.value = when {
                 wire.session.value == null -> AgentStatus.ReadOnly(view.status)
                 pending && view.status == AgentStatus.Waiting -> AgentStatus.Working()

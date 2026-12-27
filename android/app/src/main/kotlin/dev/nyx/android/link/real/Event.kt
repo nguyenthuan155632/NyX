@@ -1,6 +1,7 @@
 package dev.nyx.android.link.real
 
 import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.AgentTarget
@@ -82,4 +83,5 @@ internal data class Conversation(
     val status: AgentStatus,
     val items: List<AgentItem> = emptyList(),
     val ask: AgentAsk? = null,
+    val info: AgentInfo? = null,
 )

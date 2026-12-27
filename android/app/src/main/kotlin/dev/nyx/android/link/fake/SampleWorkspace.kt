@@ -1,5 +1,6 @@
 package dev.nyx.android.link.fake
 
+import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.Layout
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Pane.Kind
@@ -27,6 +28,7 @@ object SampleWorkspace {
             state = State.Waiting,
             since = now - 2 * MINUTE,
             question = "Run the database migration on staging?",
+            info = AgentInfo("Opus 5.6", contextPct = 14),
         ),
     )
 
@@ -38,7 +40,7 @@ object SampleWorkspace {
 
     fun quiet(now: Long): Workspace = workspace(
         now,
-        Pane(CLAUDE, "claude", Kind.Agent, State.Working, since = now - 6 * MINUTE),
+        Pane(CLAUDE, "claude", Kind.Agent, State.Working, since = now - 6 * MINUTE, info = AgentInfo("Opus 5.6", contextPct = 14)),
     )
 
     private fun workspace(now: Long, claude: Pane) = Workspace(
@@ -73,7 +75,7 @@ object SampleWorkspace {
         branch = "feat/new-checkout",
         layout = Layout.Split(true, 0.5f, Layout.Leaf(21), Layout.Split(false, 0.5f, Layout.Leaf(22), Layout.Leaf(WEB_PAGE))),
         panes = listOf(
-            Pane(21, "codex", Kind.Agent, State.Working, since = now - 3 * MINUTE),
+            Pane(21, "codex", Kind.Agent, State.Working, since = now - 3 * MINUTE, info = AgentInfo("GPT 5.5", contextPct = 41)),
             Pane(22, "tests", Kind.Command, State.Finished, "all passed", now - 5 * MINUTE),
             Pane(WEB_PAGE, "Checkout", Kind.Web, State.Idle, "localhost:3000/checkout"),
         ),

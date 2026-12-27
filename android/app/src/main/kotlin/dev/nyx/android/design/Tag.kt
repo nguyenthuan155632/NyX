@@ -12,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 
@@ -21,7 +22,7 @@ fun Tag(text: String, tone: Tone, modifier: Modifier = Modifier) {
     Box(
         modifier.background(tone.fill, TagShape).heightIn(min = 24.dp).padding(horizontal = 9.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, style = NyxType.tag, color = tone.content, maxLines = 1) }
+    ) { Text(text, style = NyxType.tag, color = tone.content, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 /** A number on an icon: how many wait there. */

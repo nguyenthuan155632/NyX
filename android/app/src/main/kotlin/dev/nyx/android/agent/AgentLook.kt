@@ -12,6 +12,9 @@ object AgentType {
     val status = NyxType.small.copy(fontSize = 13.5.sp, lineHeight = 18.sp)
     val statusStrong = status.copy(fontWeight = FontWeight.SemiBold)
 
+    /** What the agent runs with, as the third line of the bar: the bar gets no taller for it. */
+    val info = NyxType.small.copy(fontSize = 12.5.sp, lineHeight = 17.sp)
+
     val activity = NyxType.small.copy(fontSize = 15.sp, lineHeight = 21.sp)
     val strip = NyxType.label.copy(fontSize = 15.5.sp, lineHeight = 21.sp)
     val riskNote = NyxType.paneName.copy(fontSize = 14.5.sp)

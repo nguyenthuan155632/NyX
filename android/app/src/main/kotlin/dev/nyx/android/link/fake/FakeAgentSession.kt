@@ -1,6 +1,7 @@
 package dev.nyx.android.link.fake
 
 import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Prompt
@@ -44,6 +45,9 @@ class FakeAgentSession(
 
     private val _ask = MutableStateFlow<AgentAsk?>(null)
     override val ask: StateFlow<AgentAsk?> = _ask.asStateFlow()
+
+    private val _info = MutableStateFlow<AgentInfo?>(null)
+    override val info: StateFlow<AgentInfo?> = _info.asStateFlow()
 
     /** What the agent does next. A new answer replaces it. */
     private var play: Job? = null
@@ -211,6 +215,7 @@ class FakeAgentSession(
     private fun set(status: AgentStatus, items: List<AgentItem>, ask: AgentAsk? = null) {
         _items.value = items
         _ask.value = ask
+        _info.value = SampleConversation.info.takeIf { status !is AgentStatus.Loading && status != AgentStatus.Unavailable }
         doing.value = status
     }
 

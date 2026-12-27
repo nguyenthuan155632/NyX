@@ -163,6 +163,22 @@ class AgentScreenshots(private val theme: String) {
         Page(view(AgentStatus.Finished, SampleAnswers.pointed()))
     }
 
+    /** Beside the bar without one, which is as tall. */
+    @Test
+    fun info() = picture("agent-info") {
+        Page(view(AgentStatus.Working("Editing timeout.test.ts"), sample.working, info = sample.info))
+    }
+
+    @Test
+    fun infoOpened() = picture("agent-info-opened", taps = listOf("Opus 5.6 · high · 14 % · $0.32")) {
+        Page(view(AgentStatus.Finished, sample.finished, info = sample.info))
+    }
+
+    @Test
+    fun infoLarge() = picture("agent-info-large-font", fontScale = 2f) {
+        Page(view(AgentStatus.Finished, sample.finished, info = sample.info.copy(mode = "bypass permissions")))
+    }
+
     @Test
     fun nothingAsked() = picture("agent-empty") { Page(view(AgentStatus.Ready, emptyList())) }
 

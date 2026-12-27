@@ -2,6 +2,7 @@ package dev.nyx.android.link.fake
 
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentAsk.Option
+import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Prompt
@@ -21,6 +22,9 @@ object SampleConversation {
     private const val PLAIN = "\u001b[0m"
 
     const val STOPPED = "Its process ended with code 1. The edits it made are still there."
+
+    /** What it runs with. */
+    val info = AgentInfo("Opus 5.6", "high", 14, "$0.32", "plan", "~/code/api-server", "fix/login-timeout")
 
     val edits: List<AgentItem> = listOf(
         Prompt("p1", "The login keeps timing out before the token refreshes. Find out why and fix it."),

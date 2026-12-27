@@ -59,6 +59,7 @@ import dev.nyx.android.design.WideFrom
 import dev.nyx.android.design.dragEnds
 import dev.nyx.android.design.rememberTyping
 import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.voice.Microphone
@@ -81,6 +82,8 @@ data class AgentView(
     val now: Long = System.currentTimeMillis() / 1000,
     /** What is before the first item is on its way. */
     val readingOlder: Boolean = false,
+    /** What it runs with. */
+    val info: AgentInfo? = null,
     /** Its pane is no longer there. What was said can still be read. */
     val closed: Boolean = false,
 )
@@ -125,7 +128,7 @@ fun AgentPage(
     bottom: Dp,
     actions: AgentActions,
     modifier: Modifier = Modifier,
-    titleModifier: Modifier = Modifier,
+    onHoldTitle: (() -> Unit)? = null,
     terminal: (@Composable () -> Unit)? = null,
     /** Takes the place of the terminal, with a bar of its own. */
     insteadOfTerminal: (@Composable () -> Unit)? = null,
@@ -138,7 +141,7 @@ fun AgentPage(
         val shape = if (low) DockShape.Beside(bottom) else DockShape.Below(bottom, maxHeight * 0.75f)
         // The chat keeps its place, and with it what is open there, when the page gets wider or narrower.
         Row(Modifier.fillMaxSize()) {
-            Chat(view, voice, pictures, shape, bottom, actions, attaching, switch = !both, Modifier.weight(1f).fillMaxHeight(), titleModifier)
+            Chat(view, voice, pictures, shape, bottom, actions, attaching, switch = !both, Modifier.weight(1f).fillMaxHeight(), onHoldTitle)
             if (both) TerminalBeside(titled = insteadOfTerminal == null, insteadOfTerminal ?: terminal)
         }
     }
@@ -155,7 +158,7 @@ private fun Chat(
     attaching: Attaching?,
     switch: Boolean,
     modifier: Modifier,
-    titleModifier: Modifier,
+    onHoldTitle: (() -> Unit)?,
 ) {
     val ask = view.ask.takeUnless { view.closed }
     val online = view.status !is AgentStatus.ReadOnly
@@ -214,6 +217,7 @@ private fun Chat(
         ask != null && !writing -> Dock.Answers(ask)
         else -> Dock.Field
     }
+    var showsInfo by rememberSaveable { mutableStateOf(false) }
     val top: @Composable () -> Unit = {
         AgentTopBar(
             name = view.name,
@@ -225,7 +229,9 @@ private fun Chat(
             side = AgentSide.Chat,
             onBack = actions.back.takeIf { switch },
             onSwitch = if (switch && !view.closed) ({ actions.openTerminal() }) else null,
-            titleModifier = titleModifier,
+            onHoldTitle = onHoldTitle,
+            info = view.info,
+            onInfo = { showsInfo = true },
             onLook = (if (switch) actions.look else actions.lookBeside).takeUnless { view.closed },
         )
     }
@@ -305,6 +311,7 @@ private fun Chat(
     }
 
     AttachFieldSheet(attach)
+    if (showsInfo && view.info != null) InfoSheet(view.name, view.info) { showsInfo = false }
     OpenedOverPage(opened, view.items, pictures, online, actions.detail)
     if (wantsToSpeak && microphone.access == Microphone.Access.Denied) {
         NyxSheet(onDismiss = { wantsToSpeak = false }, dims = false) { close ->

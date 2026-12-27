@@ -1,5 +1,6 @@
 package dev.nyx.android.agent
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,8 +13,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -23,11 +26,17 @@ import dev.nyx.android.R
 import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.KeyShape
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.Segment
 import dev.nyx.android.design.Segments
+import dev.nyx.android.design.Space
+import dev.nyx.android.design.Tag
+import dev.nyx.android.design.Tone
 import dev.nyx.android.design.described
+import dev.nyx.android.link.AgentInfo
+import dev.nyx.android.words.rememberWords
 
 /** The two ways to look at the pane of an agent. */
 enum class AgentSide { Chat, Terminal }
@@ -44,7 +53,10 @@ fun AgentTopBar(
     onBack: (() -> Unit)?,
     onSwitch: ((AgentSide) -> Unit)?,
     modifier: Modifier = Modifier,
-    titleModifier: Modifier = Modifier,
+    onHoldTitle: (() -> Unit)? = null,
+    /** What it runs with, on a line of its own. A tap on the title shows all of it, with [onInfo]. */
+    info: AgentInfo? = null,
+    onInfo: () -> Unit = {},
     /** To a picture of what the agent works on. */
     onLook: (() -> Unit)? = null,
 ) {
@@ -54,15 +66,27 @@ fun AgentTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) GlyphButton(Glyphs.Back, stringResource(R.string.back), onBack) else Spacer(Modifier.width(12.dp))
-        Column(titleModifier.weight(1f)) {
-            Text(
-                name,
-                Modifier.semantics { heading() },
-                style = NyxType.cardTitle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        val line = info?.line(rememberWords())
+        val mode = info?.unusualMode
+        Column(
+            Modifier
+                .weight(1f)
+                .clip(KeyShape)
+                .then(titleTaps(onInfo.takeIf { line != null || mode != null }, onHoldTitle)),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    name,
+                    Modifier.semantics { heading() },
+                    style = NyxType.cardTitle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // The name comes first: what is cut of the mode is in the sheet.
+                if (mode != null) Tag(mode, Tone.Accent, Modifier.weight(1f, fill = false))
+            }
             Status(status)
+            if (line != null) Text(line, style = AgentType.info, color = Nyx.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (onLook != null) GlyphButton(Glyphs.Read, stringResource(R.string.look_from_here), onLook)
         if (onSwitch != null) SideSwitch(side, onSwitch)
@@ -116,3 +140,16 @@ private val Sides = listOf(
     Triple(AgentSide.Chat, Glyphs.Chat, R.string.agent_chat),
     Triple(AgentSide.Terminal, Glyphs.Prompt, R.string.agent_terminal),
 )
+
+@Composable
+private fun titleTaps(onTap: (() -> Unit)?, onHold: (() -> Unit)?): Modifier =
+    if (onTap == null && onHold == null) {
+        Modifier
+    } else {
+        Modifier.combinedClickable(
+            onClickLabel = stringResource(R.string.agent_info_open).takeIf { onTap != null },
+            role = Role.Button,
+            onLongClick = onHold,
+            onClick = onTap ?: {},
+        )
+    }

@@ -7,8 +7,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.dp
 import dev.nyx.android.agent.pictures.Pictures
 import dev.nyx.android.agent.pictures.Shot
 import dev.nyx.android.agent.voice.VoiceSource
@@ -16,6 +16,7 @@ import dev.nyx.android.attach.Attaching
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.Loaded
@@ -33,7 +34,8 @@ fun view(
     ask: AgentAsk? = null,
     name: String = "claude",
     unsent: String? = null,
-) = AgentView(name, "api-server", "~/code/api-server", status, items, ask, unsent, now = SINCE)
+    info: AgentInfo? = null,
+) = AgentView(name, "api-server", "~/code/api-server", status, items, ask, unsent, now = SINCE, info = info)
 
 /** Draws the pictures of the sample at once. */
 object DrawnPictures : Pictures {
