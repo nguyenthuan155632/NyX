@@ -28,7 +28,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** What the Git panel shows and what the person has begun there. It outlives a turn of the phone. */
-class ChangesModel(private val link: GitLink, private val saved: SavedStateHandle = SavedStateHandle()) : ViewModel() {
+class ChangesModel(private val link: GitLink, private val saved: SavedStateHandle) : ViewModel() {
     val shown = Shown()
     private val once = Once(viewModelScope)
 

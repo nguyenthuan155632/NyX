@@ -55,7 +55,7 @@ class ChangesModelTest {
 
             override suspend fun discard(repo: String, paths: List<String>) = fake.discard(repo, paths).also { asked += repo to paths }
         }
-        val model = ChangesModel(link)
+        val model = ChangesModel(link, SavedStateHandle())
         settle()
         body(model)
     }
@@ -153,7 +153,7 @@ class ChangesModelTest {
         val status = MutableStateFlow<Loaded<GitStatus>>(Loaded.Ready(files))
         val model = ChangesModel(object : GitLink by FakeGitLink(backgroundScope, { 0 }) {
             override fun status(repo: String) = status
-        })
+        }, SavedStateHandle())
         settle()
         for (without in listOf(Loaded.Failed("the disk is gone"), Loaded.Loading)) {
             model.discarding.ask(model.groups.unstaged.first())
@@ -328,7 +328,7 @@ class ChangesModelTest {
         val fake = FakeGitLink(backgroundScope) { 0 }
         val model = ChangesModel(object : GitLink by fake {
             override suspend fun askToMend(repo: String, refusal: GitRefusal): Result<Unit> = Result.success(Unit).also { asked++ }
-        })
+        }, SavedStateHandle())
         settle()
         model.type("Please refuse this")
         model.commit()

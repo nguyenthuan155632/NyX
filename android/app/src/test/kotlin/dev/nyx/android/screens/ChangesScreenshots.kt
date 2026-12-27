@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.changes.ChangesModel
 import dev.nyx.android.changes.ChangesScreen
@@ -45,7 +46,7 @@ class ChangesScreenshots(private val theme: String) {
         ChangesModel(object : GitLink by FakeGitLink(mainScope(), { PANEL_NOW }) {
             override val repos: StateFlow<List<Repo>?> = said
             override suspend fun writeMessage(repo: String) = writes()
-        })
+        }, SavedStateHandle())
     }
     private val findings by lazy { FindingsModel(FakeFindingsLink(mainScope()) { PANEL_NOW }) }
     private val wraps by lazy { WrapStore(ApplicationProvider.getApplicationContext()) }

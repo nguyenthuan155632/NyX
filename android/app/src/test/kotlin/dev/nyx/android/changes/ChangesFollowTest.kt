@@ -1,5 +1,6 @@
 package dev.nyx.android.changes
 
+import androidx.lifecycle.SavedStateHandle
 import dev.nyx.android.link.ChangedFile
 import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.GitRefusal
@@ -57,6 +58,7 @@ class ChangesFollowTest {
                 override suspend fun commit(repo: String, message: String) =
                     Result.failure<Nothing>(GitRefused(GitRefusal("pre-commit", "No.")))
             },
+            SavedStateHandle(),
         )
         runCurrent()
         body(model)

@@ -44,6 +44,9 @@ android {
         }
     }
 
+    // The words are set to English whatever the phone speaks, so no language may be left out.
+    bundle { language { enableSplit = false } }
+
     buildFeatures {
         compose = true
         buildConfig = true
