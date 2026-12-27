@@ -55,6 +55,10 @@ class ChangeWordsTest {
         val repo = SampleChanges.repos.first()
         assertEquals("On fix/login-timeout, 2 files, 16 added and 7 removed", commitContent(repo, staged, words))
         assertEquals("On a detached HEAD, 1 file, 12 added and 4 removed", commitContent(repo.copy(branch = null), staged.take(1), words))
+        val picture = ChangedFile("card.png", Kind.Added, staged = true, added = 0, removed = 0)
+        assertEquals("On fix/login-timeout, 1 file", commitContent(repo, listOf(picture), words))
+        assertEquals("On fix/login-timeout, 1 file, 3 added", commitContent(repo, listOf(picture.copy(added = 3)), words))
+        assertEquals("On fix/login-timeout, 1 file, 3 removed", commitContent(repo, listOf(picture.copy(removed = 3)), words))
         assertEquals("Commit 1 file", commitLabel(1, words))
         assertEquals("Stage a file to commit", commitLabel(0, words))
     }

@@ -70,12 +70,18 @@ fun files(count: Int, words: Words): String = words.plural(R.plurals.changes_fil
 fun commitLabel(staged: Int, words: Words): String =
     if (staged == 0) words.text(R.string.changes_stage_first) else words.plural(R.plurals.changes_commit_files, staged, staged)
 
-/** "On fix/login-timeout, 2 files, 16 added and 7 removed". */
+/** "On fix/login-timeout, 2 files, 16 added and 7 removed". Of the lines only what there is. */
 fun commitContent(repo: Repo, staged: List<ChangedFile>, words: Words): String {
     val place = repo.branch?.let { words.text(R.string.changes_on, it) } ?: words.text(R.string.changes_on_detached)
     val added = staged.sumOf { it.added }
     val removed = staged.sumOf { it.removed }
-    return words.text(R.string.changes_content, place, files(staged.size, words), added, removed)
+    val files = files(staged.size, words)
+    return when {
+        added > 0 && removed > 0 -> words.text(R.string.changes_content, place, files, added, removed)
+        added > 0 -> words.text(R.string.changes_content_added, place, files, added)
+        removed > 0 -> words.text(R.string.changes_content_removed, place, files, removed)
+        else -> words.text(R.string.changes_content_files, place, files)
+    }
 }
 
 fun offlineText(readAt: Long?, words: Words, zone: ZoneId = ZoneId.systemDefault()): String {

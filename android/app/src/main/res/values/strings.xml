@@ -508,6 +508,9 @@
     <string name="changes_on">On %1$s</string>
     <string name="changes_on_detached">On a detached HEAD</string>
     <string name="changes_content">%1$s, %2$s, %3$s added and %4$s removed</string>
+    <string name="changes_content_added">%1$s, %2$s, %3$s added</string>
+    <string name="changes_content_removed">%1$s, %2$s, %3$s removed</string>
+    <string name="changes_content_files">%1$s, %2$s</string>
     <string name="sent_to">Sent to %1$s</string>
     <string name="mac_could_not">The Mac could not do that.</string>
     <string name="changes_long_summary">The first line has %1$s letters. Git shows %2$s.</string>

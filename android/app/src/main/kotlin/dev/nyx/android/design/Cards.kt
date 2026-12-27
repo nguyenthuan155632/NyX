@@ -49,11 +49,17 @@ fun QuestionCard(
     }
 }
 
-/** How many lines were added and removed: "+12 −4". What is null is not known. */
+/** How many lines were added and removed: "+12 −4". A side without any is left out, and so is the whole of it. */
 @Composable
 fun ChangeCount(added: Int?, removed: Int?, modifier: Modifier = Modifier) {
+    val (more, less) = countWords(added, removed)
+    if (more == null && less == null) return
     Row(modifier, Arrangement.spacedBy(6.dp)) {
-        if (added != null) Text("+$added", style = NyxType.count, color = Nyx.colors.good, maxLines = 1)
-        if (removed != null) Text("−$removed", style = NyxType.count, color = Nyx.colors.bad, maxLines = 1)
+        if (more != null) Text(more, style = NyxType.count, color = Nyx.colors.good, maxLines = 1)
+        if (less != null) Text(less, style = NyxType.count, color = Nyx.colors.bad, maxLines = 1)
     }
 }
+
+/** Null is not known, and 0 says nothing: a picture or an empty file has no lines that could be counted. */
+internal fun countWords(added: Int?, removed: Int?): Pair<String?, String?> =
+    added?.takeIf { it > 0 }?.let { "+$it" } to removed?.takeIf { it > 0 }?.let { "−$it" }
