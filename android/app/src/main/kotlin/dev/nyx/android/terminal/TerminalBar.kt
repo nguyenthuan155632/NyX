@@ -136,7 +136,8 @@ fun TerminalSide(place: TerminalPlace, actions: FrameActions, end: @Composable (
                             .clip(RoundedCornerShape(10.dp))
                             .clickable(role = Role.Button, onClick = actions.more)
                             .described(stringResource(R.string.terminal_all_panes)),
-                    ) { LayoutMiniature(layout, place.panes, size = SplitSize.Large, selected = place.pane) }
+                        // Beside the button that looks at the Mac, the large one leaves no room for the last button.
+                    ) { LayoutMiniature(layout, place.panes, size = if (actions.look == null) SplitSize.Large else SplitSize.Card, selected = place.pane) }
                 }
                 Spacer(Modifier.weight(1f))
                 if (actions.look != null) GlyphButton(Glyphs.Read, stringResource(R.string.look_from_here), actions.look)
