@@ -3,6 +3,7 @@ package dev.nyx.android
 import android.Manifest
 import android.app.NotificationManager
 import android.provider.Settings
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -313,6 +314,35 @@ class AppFlowTest {
         sees("One agent is waiting")
         tap("See terminal")
         compose.onNode(hasText("claude") and isSelectable()).assertIsSelected()
+    }
+
+    /** Before the page has faded away, where it still takes taps. */
+    private fun twice(node: () -> SemanticsNodeInteraction) {
+        repeat(2) { node().performClick() }
+        settle()
+    }
+
+    @Test
+    fun `two quick taps on Back leave one page`() {
+        show(Scene.AgentWaiting)
+        compose.onNodeWithText("dev server", useUnmergedTree = true).performClick()
+        settle()
+        twice { compose.onNodeWithContentDescription("Back") }
+        sees("One agent is waiting")
+        compose.onNode(hasText("Settings") and isSelectable()).performClick()
+        settle()
+        tap("Terminal text")
+        twice { compose.onNodeWithContentDescription("Back") }
+        sees("Terminal text")
+    }
+
+    @Test
+    fun `two quick taps on a pane open it once`() {
+        show(Scene.AgentWaiting)
+        twice { compose.onNodeWithText("dev server", useUnmergedTree = true) }
+        compose.onNodeWithContentDescription("Opening the terminal").assertExists()
+        back()
+        sees("One agent is waiting")
     }
 
     @Test

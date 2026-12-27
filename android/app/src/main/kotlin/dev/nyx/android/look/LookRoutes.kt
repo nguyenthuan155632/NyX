@@ -26,7 +26,9 @@ import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.LookTarget
 import dev.nyx.android.link.Pane
 import dev.nyx.android.main.NotYet
+import dev.nyx.android.main.backFrom
 import dev.nyx.android.main.currentTime
+import dev.nyx.android.main.from
 import dev.nyx.android.notify.TellOpenNotes
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -54,20 +56,22 @@ fun NavGraphBuilder.lookPages(
     has: () -> Boolean,
     openPane: (window: Long, tab: Long, pane: Pane) -> Unit,
 ) {
-    val back: () -> Unit = { nav.popBackStack() }
-    composable<LookListRoute> {
+    composable<LookListRoute> { entry ->
+        val back = nav.backFrom(entry)
         if (!has()) return@composable NoLookYet(bottom, back)
         val connection by looks.link.state.collectAsStateWithLifecycle()
         val workspace by looks.link.workspace.collectAsStateWithLifecycle()
         val targets = rememberTargets(looks, connection is LinkState.Connected)
-        LookListPage(targets.now, workspace, bottom, back, targets.again, nav::toLook)
+        LookListPage(targets.now, workspace, bottom, back, targets.again) { nav.from(entry) { nav.toLook(it) } }
     }
     composable<LookRoute> { entry ->
+        val back = nav.backFrom(entry)
         if (!has()) return@composable NoLookYet(bottom, back)
         val route = entry.toRoute<LookRoute>()
         LookScreen(looks, LookTarget(LookTarget.Kind.valueOf(route.kind), route.id), bottom, back)
     }
     composable<NotesRoute> { entry ->
+        val back = nav.backFrom(entry)
         if (!has()) return@composable NoLookYet(bottom, back)
         TellOpenNotes(container.notices)
         val connection by looks.link.state.collectAsStateWithLifecycle()
@@ -75,7 +79,9 @@ fun NavGraphBuilder.lookPages(
         val notes by looks.inside.notes.collectAsStateWithLifecycle()
         val scope = rememberCoroutineScope()
         val open: (Long, Long, Pane) -> Unit = { window, tab, pane ->
-            if (pane.kind == Pane.Kind.Web) nav.toLook(LookTarget(LookTarget.Kind.Pane, pane.id)) else openPane(window, tab, pane)
+            nav.from(entry) {
+                if (pane.kind == Pane.Kind.Web) nav.toLook(LookTarget(LookTarget.Kind.Pane, pane.id)) else openPane(window, tab, pane)
+            }
         }
         NotesPage(
             notes,

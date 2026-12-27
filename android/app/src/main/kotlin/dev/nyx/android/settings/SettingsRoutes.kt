@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
@@ -16,7 +17,9 @@ import dev.nyx.android.AppContainer
 import dev.nyx.android.link.Feature
 import dev.nyx.android.look.RefreshSheet
 import dev.nyx.android.main.SettingsRoute
+import dev.nyx.android.main.backFrom
 import dev.nyx.android.main.currentTime
+import dev.nyx.android.main.from
 import dev.nyx.android.notify.rememberNotificationAccess
 import dev.nyx.android.words.rememberWords
 import kotlinx.serialization.Serializable
@@ -39,18 +42,20 @@ data object VoiceLanguageRoute
 /** The settings and every page they lead to. */
 fun NavGraphBuilder.settingsPages(nav: NavHostController, container: AppContainer, macName: String, bottom: Dp) {
     val store = container.settings
-    val back: () -> Unit = { nav.popBackStack() }
 
-    composable<SettingsRoute> { SettingsHome(nav, container, bottom) }
-    composable<TerminalTextRoute> {
+    composable<SettingsRoute> { entry -> SettingsHome(nav, entry, container, bottom) }
+    composable<TerminalTextRoute> { entry ->
+        val back = nav.backFrom(entry)
         val settings by store.settings.collectAsStateWithLifecycle()
         TerminalTextScreen(settings.terminal, bottom, back, store::changeTerminal)
     }
-    composable<KeyRowRoute> {
+    composable<KeyRowRoute> { entry ->
+        val back = nav.backFrom(entry)
         val settings by store.settings.collectAsStateWithLifecycle()
         KeyRowScreen(settings.keyRow, bottom, back, store::changeKeyRow)
     }
-    composable<NotificationChoicesRoute> {
+    composable<NotificationChoicesRoute> { entry ->
+        val back = nav.backFrom(entry)
         val settings by store.settings.collectAsStateWithLifecycle()
         val access = rememberNotificationAccess()
         NotificationChoicesScreen(
@@ -62,7 +67,8 @@ fun NavGraphBuilder.settingsPages(nav: NavHostController, container: AppContaine
             onChange = store::changeNotifications,
         )
     }
-    composable<PairedMacRoute> {
+    composable<PairedMacRoute> { entry ->
+        val back = nav.backFrom(entry)
         val settings by store.settings.collectAsStateWithLifecycle()
         val link by container.link.state.collectAsStateWithLifecycle()
         val info by container.link.mac.collectAsStateWithLifecycle()
@@ -81,7 +87,8 @@ fun NavGraphBuilder.settingsPages(nav: NavHostController, container: AppContaine
             onUnpair = container.link::unpair,
         )
     }
-    composable<VoiceLanguageRoute> {
+    composable<VoiceLanguageRoute> { entry ->
+        val back = nav.backFrom(entry)
         val settings by store.settings.collectAsStateWithLifecycle()
         val offer by container.voices.offer.collectAsStateWithLifecycle()
         LaunchedEffect(Unit) { container.voices.refresh() }
@@ -98,7 +105,8 @@ fun NavGraphBuilder.settingsPages(nav: NavHostController, container: AppContaine
 }
 
 @Composable
-private fun SettingsHome(nav: NavHostController, container: AppContainer, bottom: Dp) {
+private fun SettingsHome(nav: NavHostController, entry: NavBackStackEntry, container: AppContainer, bottom: Dp) {
+    fun open(page: Any) = nav.from(entry) { nav.navigate(page) }
     val settings by container.settings.settings.collectAsStateWithLifecycle()
     val link by container.link.state.collectAsStateWithLifecycle()
     val info by container.link.mac.collectAsStateWithLifecycle()
@@ -123,7 +131,7 @@ private fun SettingsHome(nav: NavHostController, container: AppContainer, bottom
         now,
         bottom,
         SettingsActions(
-            openMac = { nav.navigate(PairedMacRoute) },
+            openMac = { open(PairedMacRoute) },
             pair = { anotherMac = true },
             retry = {
                 triedAt = System.currentTimeMillis() / 1000
@@ -131,10 +139,10 @@ private fun SettingsHome(nav: NavHostController, container: AppContainer, bottom
             },
             theme = { choosingTheme = true },
             smoothScrolling = container.settings::chooseSmoothScrolling,
-            terminalText = { nav.navigate(TerminalTextRoute) },
-            keyRow = { nav.navigate(KeyRowRoute) },
-            notifications = { nav.navigate(NotificationChoicesRoute) },
-            voiceLanguage = { nav.navigate(VoiceLanguageRoute) },
+            terminalText = { open(TerminalTextRoute) },
+            keyRow = { open(KeyRowRoute) },
+            notifications = { open(NotificationChoicesRoute) },
+            voiceLanguage = { open(VoiceLanguageRoute) },
             useEnglish = { container.settings.chooseVoiceLanguage(englishTag(offer)) },
             downloadVoice = { container.voices.download(downloadTag(voice.tag, offer)) },
             lookRefresh = { choosingRefresh = true },
@@ -151,7 +159,7 @@ private fun SettingsHome(nav: NavHostController, container: AppContainer, bottom
         PictureSizeSheet(settings.pictureSize, container.settings::choosePictureSize, onDismiss = { choosingSize = false })
     }
     if (anotherMac && mac is MacStatus.Connected) {
-        OneMacSheet(mac.name, onOpenMac = { nav.navigate(PairedMacRoute) }, onDismiss = { anotherMac = false })
+        OneMacSheet(mac.name, onOpenMac = { open(PairedMacRoute) }, onDismiss = { anotherMac = false })
     }
 }
 

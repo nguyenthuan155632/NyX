@@ -136,7 +136,8 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
             enterTransition = { fadeIn(tween(180)) },
             exitTransition = { fadeOut(tween(120)) },
         ) {
-            composable<WorkspaceRoute> {
+            composable<WorkspaceRoute> { entry ->
+                val go: (() -> Unit) -> Unit = { nav.from(entry, it) }
                 WorkspaceScreen(
                     macName = macName,
                     online = online,
@@ -144,11 +145,11 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     now = currentTime(workspace),
                     bottom = bottom,
                     actions = HomeActions(
-                        openTerminal = { window, tab, pane -> nav.navigate(TerminalRoute(window, tab, pane)) },
+                        openTerminal = { window, tab, pane -> go { nav.navigate(TerminalRoute(window, tab, pane)) } },
                         newTab = link::newTab,
                         retry = link::retry,
                         openSettings = { nav.select(Destination.Settings) },
-                        openAgent = { window, tab, pane -> nav.toAgent(window, tab, pane, ::has) },
+                        openAgent = { window, tab, pane -> go { nav.toAgent(window, tab, pane, ::has) } },
                         pairAgain = link::pairAgain,
                         openTailscale = context::openTailscale,
                         answers = container.asks::answers,
@@ -159,7 +160,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     tailscaleOff = (state as? LinkState.Reconnecting)?.tailscaleOff == true,
                     notKnown = state is LinkState.NotKnown,
                     connecting = (state as? LinkState.Reconnecting)?.tried == false,
-                    look = LookEntry({ nav.navigate(LookListRoute) }, { nav.navigate(NotesRoute()) }, notes.firstOrNull(), notePictures),
+                    look = LookEntry({ go { nav.navigate(LookListRoute) } }, { go { nav.navigate(NotesRoute()) } }, notes.firstOrNull(), notePictures),
                     slots = DetailSlots(
                         single = { open ->
                             if (open.pane.isKept) {
@@ -212,7 +213,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     mutableStateOf(TerminalAt(route.window, route.tab, route.pane))
                 }
                 TellOpenPane(container.notices, at.pane)
-                val back: () -> Unit = { nav.popBackStack() }
+                val back = nav.backFrom(entry)
                 if (!has(Feature.Terminals)) return@composable NoTerminalYet(workspace.pane(at.pane), bottom, back)
                 workspace.pane(at.pane)?.takeIf { it.isKept }?.let { return@composable KeptPane(it, bottom, back) }
                 TerminalScreen(
@@ -220,7 +221,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     terminals = terminals,
                     onGo = { at = it },
                     onBack = back,
-                    onConversation = { nav.otherSide(AgentRoute(at.window, at.tab, at.pane)) }
+                    onConversation = { nav.from(entry) { nav.otherSide(AgentRoute(at.window, at.tab, at.pane)) } }
                         .takeIf { has(Feature.Agents) },
                     onLook = lookFrom(at.window, at.tab),
                 )
@@ -233,12 +234,12 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                         workspace.pane(route.pane),
                         online,
                         bottom,
-                        onBack = { nav.popBackStack() },
+                        onBack = nav.backFrom(entry),
                         onAnswer = { link.answer(route.pane, it) },
                     )
                 }
                 workspace.pane(route.pane)?.takeIf { it.isKept }?.let {
-                    return@composable KeptPane(it, bottom, onBack = { nav.popBackStack() })
+                    return@composable KeptPane(it, bottom, onBack = nav.backFrom(entry))
                 }
                 val outbox = container.outbox
                 val takesPictures = features?.contains(Feature.Uploads) == true
@@ -250,15 +251,15 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     workspace = workspace,
                     pane = route.pane,
                     bottom = bottom,
-                    onBack = { nav.popBackStack() },
-                    onTerminal = { nav.otherSide(TerminalRoute(route.window, route.tab, route.pane)) },
+                    onBack = nav.backFrom(entry),
+                    onTerminal = { nav.from(entry) { nav.otherSide(TerminalRoute(route.window, route.tab, route.pane)) } },
                     onRetry = link::retry,
                     terminal = {
                         TerminalScreen(
                             at = TerminalAt(route.window, route.tab, route.pane),
                             terminals = terminals,
                             onGo = {},
-                            onBack = { nav.popBackStack() },
+                            onBack = nav.backFrom(entry),
                             around = Around.Card,
                         )
                     },
