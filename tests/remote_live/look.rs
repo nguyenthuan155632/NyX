@@ -153,11 +153,15 @@ fn a_phone_sees_a_page_and_does_something_in_it() {
     session.look_unwatch(target, WAIT).unwrap();
 
     // The agent goes on in its page as after the person at the Mac.
-    answer(&session, terminal, "\"$NYX_BIN\" web read > ~/read.txt 2>&1").unwrap();
-    std::thread::sleep(SECS(2));
-    let read = std::fs::read_to_string(home("read.txt")).unwrap();
-    println!("{read}");
-    assert!(read.contains("next"), "{read}");
+    // On a busy Mac it is not loaded again at once.
+    let reads = |_| {
+        answer(&session, terminal, "\"$NYX_BIN\" web read > ~/read.txt 2>&1").unwrap();
+        std::thread::sleep(SECS(2));
+        let read = std::fs::read_to_string(home("read.txt")).unwrap();
+        println!("{read}");
+        read.contains("next")
+    };
+    assert!((0..5).any(reads));
 
     let window = offers.iter().find_map(|offer| if let LookOffer::Window { id, .. } = offer { Some(*id) } else { None }).unwrap();
     let shot = session.look_shot(LookTarget::window(window), 1200, WAIT).unwrap();

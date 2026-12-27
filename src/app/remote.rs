@@ -55,6 +55,8 @@ pub(crate) struct Remote {
     /// A pairing that `nyx remote pair` waits for.
     ticket: Option<command::Ticket>,
     tickets: u64,
+    /// The last code that this printed. It is good for longer when the panel has it too.
+    printed: Option<String>,
     /// What the panel shows, made anew when something of it changed.
     shown: Shown,
     said: Option<String>,

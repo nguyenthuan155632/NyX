@@ -102,6 +102,12 @@ fn code_shows<W: PartialEq>(code: bool, mut windows: impl Iterator<Item = (W, bo
     code && windows.any(|(window, open)| open && only.as_ref().is_none_or(|only| *only == window))
 }
 
+/// Whether the code that is `good` now is the one that the command `printed`: the terminal
+/// has it still when the command was stopped, and the panel in another window keeps it good.
+fn is_printed(printed: Option<&str>, good: Option<&str>) -> bool {
+    good.is_some() && printed == good
+}
+
 /// Refuses what shows `panes` when one of them is not for phones: its title at least
 /// would be seen. With what is said for a private page, and for a pane that is `kept`.
 fn all_seen<'a>(panes: impl Iterator<Item = &'a Pane>, kept: impl Fn(u64) -> bool, why: [&'static str; 2]) -> Result<(), &'static str> {
@@ -140,7 +146,9 @@ impl App {
     /// Refuses with `why` what the panel shows a code in. The command prints one in a
     /// terminal, and nobody knows in which.
     fn no_code(&self, only: Option<WindowId>, why: &'static str) -> Result<(), &'static str> {
-        if self.remote.ticket.as_ref().is_some_and(|ticket| ticket.ends(Instant::now()).is_some()) {
+        let waits = self.remote.ticket.as_ref().is_some_and(|ticket| ticket.ends(Instant::now()).is_some());
+        let good = self.remote.running.as_ref().filter(|running| running.pairing).and_then(|running| running.server.pairing());
+        if waits || is_printed(self.remote.printed.as_deref(), good.as_ref().map(|pairing| &*pairing.code)) {
             return Err(CODE_PRINTED);
         }
         let windows = self.windows.values().map(|win| (win.window.id(), win.phone.open));
@@ -399,6 +407,8 @@ mod tests {
         assert!(!code_shows(true, windows(true), Some(1)), "another window");
         assert!(!code_shows(true, windows(false), None), "the panel is closed");
         assert!(!code_shows(false, windows(true), None), "no code is good now");
+        assert!(is_printed(Some("ABCD"), Some("ABCD")), "the command was stopped, and the panel is open");
+        assert!([(Some("ABCD"), Some("EFGH")), (Some("ABCD"), None), (None, Some("EFGH")), (None, None)].iter().all(|(printed, good)| !is_printed(*printed, *good)));
     }
 
     #[test]

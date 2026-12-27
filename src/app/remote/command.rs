@@ -78,7 +78,7 @@ impl App {
         }
     }
 
-    fn pairing_told(&self, ticket: u64) -> instance::Answer {
+    fn pairing_told(&mut self, ticket: u64) -> instance::Answer {
         let running = self.remote.running.as_ref().ok_or_else(|| self.why_no_phones())?;
         let hosts = match &self.remote.way {
             Way::Asking => return Ok(Pairing::Asks(ticket).line()),
@@ -90,6 +90,7 @@ impl App {
         }
         let code = running.server.pairing().ok_or_else(|| self.why_no_phones())?.code;
         let link = pairing_link(hosts, running.server.port(), &code, &running.mac);
+        self.remote.printed = Some(code.clone());
         Ok(Pairing::Open { ticket, code, link }.line())
     }
 
