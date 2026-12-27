@@ -1,0 +1,120 @@
+use nyx_remote::{ChangeKind, LineKind};
+
+use super::*;
+use crate::gitpanel::branches::tests::{git, real_repo};
+
+struct World {
+    top: PathBuf,
+    work: PathBuf,
+}
+
+impl World {
+    fn new(name: &str) -> World {
+        let (top, _, work) = real_repo(&format!("remote-{name}"));
+        World { top, work }
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        std::fs::write(self.work.join(file), text).unwrap();
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.top);
+    }
+}
+
+fn told(repo: &Repo) -> Vec<(String, ChangeKind, bool, u32, u32)> {
+    status(repo).unwrap().files.into_iter().map(|file| (file.path, file.kind, file.staged, file.added, file.removed)).collect()
+}
+
+#[test]
+fn only_what_is_open_in_a_tab_has_an_id_that_counts() {
+    let w = World::new("open");
+    let inside = w.work.join("inside");
+    std::fs::create_dir_all(&inside).unwrap();
+    let repos = Repos::default();
+    assert_eq!(repos.id_of(&w.work), None, "no phone was told of it");
+    let dirs = [w.top.clone(), inside.clone(), w.work.clone()];
+    let list = repos.list(&dirs);
+    assert_eq!(list.len(), 1, "two folders of one repository, and one of none: {list:?}");
+    assert_eq!((list[0].name.as_str(), list[0].branch.as_deref(), list[0].agent.as_deref()), ("work", Some("main"), None));
+    assert_eq!(list[0].id, id(&w.work), "the same in the next NyX");
+    assert_eq!(repos.id_of(&inside).as_deref(), Some(list[0].id.as_str()));
+    assert!(repos.find(&dirs, &list[0].id).is_ok());
+    assert_eq!(repos.find(&[w.top.clone()], &list[0].id), Err(CLOSED.into()), "its tab was closed");
+    assert_eq!(repos.find(&dirs, "../.."), Err(CLOSED.into()));
+    git(&w.work, &["checkout", "--quiet", "--detach"]);
+    assert_eq!(repos.list(&dirs)[0].branch, None);
+}
+
+#[test]
+fn files_are_staged_shown_and_taken_back() {
+    let w = World::new("stage");
+    let repo = Repo::open(&w.work).unwrap();
+    w.write("a.txt", "one\ntwo\n");
+    w.write("new.txt", "new\n");
+    assert_eq!(told(&repo), [("a.txt".into(), ChangeKind::Modified, false, 1, 0), ("new.txt".into(), ChangeKind::Untracked, false, 0, 0)]);
+
+    let (a, new) = ("a.txt".to_string(), "new.txt".to_string());
+    assert!(stage(&repo, &[a.clone(), "gone.txt".into()], true).unwrap_err().contains("gone.txt"));
+    assert_eq!(told(&repo).iter().filter(|file| file.2).count(), 0, "none of them");
+    assert!(stage(&repo, &["../work/a.txt".into()], true).is_err());
+    stage(&repo, std::slice::from_ref(&a), true).unwrap();
+    w.write("a.txt", "one\ntwo\nthree\n");
+    assert_eq!(told(&repo)[..2], [("a.txt".into(), ChangeKind::Modified, true, 1, 0), ("a.txt".into(), ChangeKind::Modified, false, 1, 0)], "in part");
+    let added = |path: &str, staged| {
+        let lines = diff(&repo, path, staged).unwrap().hunks.into_iter().flat_map(|hunk| hunk.lines);
+        lines.filter(|line| line.kind == LineKind::Added).map(|line| (line.old, line.new, line.text)).collect::<Vec<_>>()
+    };
+    assert_eq!(added("a.txt", true), [(None, Some(2), "two".to_string())]);
+    assert_eq!(added("a.txt", false), [(None, Some(3), "three".to_string())]);
+    assert_eq!(added("new.txt", false), [(None, Some(1), "new".to_string())]);
+    assert!(diff(&repo, "new.txt", true).is_err());
+
+    stage(&repo, std::slice::from_ref(&a), false).unwrap();
+    assert!(stage(&repo, &[new], false).is_err(), "it is not staged");
+    assert_eq!(told(&repo).iter().filter(|file| file.2).count(), 0);
+    // A file that was renamed is one, and goes back as one.
+    git(&w.work, &["checkout", "--quiet", "a.txt"]);
+    git(&w.work, &["mv", "a.txt", "b.txt"]);
+    let renamed = status(&repo).unwrap().files.remove(0);
+    assert_eq!((renamed.kind, renamed.path.as_str(), renamed.from.as_deref()), (ChangeKind::Renamed, "b.txt", Some("a.txt")));
+    stage(&repo, &["b.txt".into()], false).unwrap();
+    assert_eq!(told(&repo).iter().filter(|file| file.2).count(), 0);
+}
+
+#[test]
+fn a_long_diff_is_cut_and_a_binary_one_has_no_lines() {
+    let w = World::new("long");
+    let repo = Repo::open(&w.work).unwrap();
+    w.write("long.txt", &"line\n".repeat(20_000));
+    let long = diff(&repo, "long.txt", false).unwrap();
+    assert!(long.truncated && long.hunks.iter().map(|hunk| hunk.lines.len()).sum::<usize>() <= LIMITS.max_lines);
+    w.write("picture", "\0\u{1}\0");
+    let binary = diff(&repo, "picture", false).unwrap();
+    assert!(binary.binary && binary.hunks.is_empty());
+}
+
+#[test]
+fn a_commit_is_done_or_refused_in_the_words_of_git() {
+    let w = World::new("commit");
+    let repo = Repo::open(&w.work).unwrap();
+    let CommitAnswer::Refused(refusal) = commit(&repo, "Nothing").unwrap() else { panic!("done") };
+    assert_eq!(refusal.what, "Nothing is staged.");
+    assert!(refusal.words.contains("nothing to commit"), "{}", refusal.words);
+    assert!(commit(&repo, " ").is_err());
+    w.write("a.txt", "two\n");
+    w.write("b.txt", "b\n");
+    git(&w.work, &["add", "."]);
+    let CommitAnswer::Done(done) = commit(&repo, "Say two\n\nAnd more").unwrap() else { panic!("refused") };
+    assert_eq!((done.summary.as_str(), done.files), ("Say two", 2));
+    assert!(git(&w.work, &["rev-parse", "HEAD"]).starts_with(&done.id) && done.id.len() == 7);
+}
+
+#[test]
+fn a_section_is_what_comes_after_the_numbers() {
+    assert_eq!(changes::section("@@ -1,2 +3,4 @@ fn main() {"), Some("fn main() {".into()));
+    assert_eq!((changes::section("@@ -1,2 +3,4 @@"), changes::section("no hunk")), (None, None));
+}

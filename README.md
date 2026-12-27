@@ -310,6 +310,8 @@ How these were measured, and how to run them yourself:
   shows your windows, tabs and panes with what runs in each, opens a tab, and
   types an answer for an agent. A pane opens as the terminal it is: with its
   colours and its history, and with keys, paste, split and close.
+- It also shows what changed in the repositories of your tabs, stages and commits,
+  and goes through the findings of reviews.
 - It reaches your Mac through [Tailscale](https://tailscale.com), which both need,
   encrypted, with no account and no server of ours. Nothing listens until you
   open the panel first, and never on a network: only Tailscale leads there. See

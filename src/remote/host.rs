@@ -2,13 +2,19 @@
 //! windows. The server calls this on threads of its own; the app never waits
 //! for one of them here.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
-use nyx_remote::{AgentAnswer, AgentGone, AgentPage, AgentView, CloseAnswer, Host, Notice, Picture, StepDetail, TermGone, TermHistory, TermInput, TermScreen, Workspace, feature};
+use nyx_remote::{
+    AgentAnswer, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines, FindingMark, GitRefusal, GitStatus, Host, Notice, Picture, Repo, Review, StepDetail, TermGone,
+    TermHistory, TermInput, TermScreen, Workspace, feature,
+};
 
 use super::front::Look;
+use super::repos::{self, Repos};
+use super::reviews::{Checks, Known};
 use super::route::Way;
 use crate::agents::talks::Talks;
 use super::screen::Screens;
@@ -26,6 +32,16 @@ pub enum Event {
     Input { pane: u64, input: TermInput, asked: Instant, reply: Reply },
     Split { pane: u64, right: bool, asked: Instant, reply: Reply },
     Close { pane: u64, force: bool, asked: Instant, reply: SyncSender<Result<CloseAnswer, String>> },
+    /// The folders of the open tabs.
+    Folders(SyncSender<Vec<PathBuf>>),
+    /// A phone changed something in the repository with this top folder.
+    Repo(PathBuf),
+    Reviews(SyncSender<Known>),
+    Mark { finding: String, mark: FindingMark, asked: Instant, reply: Reply },
+    /// Which agents can take a request.
+    Targets(SyncSender<Vec<AgentTarget>>),
+    /// A request for the agent in a pane.
+    Request { pane: u64, text: String, asked: Instant, reply: Reply },
     Notice(Notice),
     /// Who has the terminals of the panes.
     Looked(Vec<Look>),
@@ -58,6 +74,9 @@ pub struct Link {
     pub screens: Screens,
     /// What the agents and the person say to each other.
     pub talks: Talks,
+    pub repos: Repos,
+    /// Where the findings of the reviews are by now.
+    pub checks: Checks,
 }
 
 /// How often it is seen whether the app is still there to answer.
@@ -67,7 +86,7 @@ impl Link {
     /// `send` gives an event to the thread of the windows, and says whether it
     /// is still there.
     pub fn new(send: impl Fn(Event) -> bool + Send + Sync + 'static) -> Self {
-        Self { send: Box::new(send), over: AtomicBool::new(false), screens: Screens::default(), talks: Talks::default() }
+        Self { send: Box::new(send), over: AtomicBool::new(false), screens: Screens::default(), talks: Talks::default(), repos: Repos::default(), checks: Checks::default() }
     }
 
     /// Nothing is answered any more: whoever waits hears so at once. Before the
@@ -93,7 +112,30 @@ impl Link {
             }
         }
     }
+
+    fn folders(&self) -> Result<Vec<PathBuf>, String> {
+        self.ask(instance::ANSWER_WAIT, Event::Folders)
+    }
+
+    fn repo(&self, id: &str) -> Result<nyx_git::Repo, String> {
+        self.repos.find(&self.folders()?, id)
+    }
+
+    /// Does `work` in the repository called `id`, and has the windows see it.
+    fn in_repo<T>(&self, id: &str, work: impl FnOnce(&nyx_git::Repo) -> Result<T, String>) -> Result<T, String> {
+        let repo = self.repo(id)?;
+        let done = work(&repo);
+        (self.send)(Event::Repo(repo.root().into()));
+        done
+    }
+
+    fn reviews(&self) -> Result<Known, String> {
+        self.ask(instance::ANSWER_WAIT, Event::Reviews)
+    }
 }
+
+const NOT_KEPT: &str = "NyX does not keep what a repair changed: the changes of the repository have it";
+const NO_REVIEWER: &str = "NyX cannot start a review: ask the agent for one in its pane";
 
 impl Host for Link {
     fn workspace(&self) -> Result<Workspace, String> {
@@ -111,7 +153,7 @@ impl Host for Link {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::TERM, feature::AGENT]
+        &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS]
     }
 
     fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
@@ -171,6 +213,99 @@ impl Host for Link {
     /// How it was started is not known here.
     fn agent_restart(&self, _pane: u64) -> Result<(), String> {
         Err("NyX cannot start an agent again: start it in the terminal".into())
+    }
+
+    fn git_repos(&self) -> Result<Vec<Repo>, String> {
+        Ok(self.repos.list(&self.folders()?))
+    }
+
+    fn git_status(&self, repo: &str) -> Result<GitStatus, String> {
+        repos::status(&self.repo(repo)?)
+    }
+
+    /// Nothing is kept: a status is always read.
+    fn git_refresh(&self, repo: &str) -> Result<(), String> {
+        self.repo(repo).map(drop)
+    }
+
+    fn git_diff(&self, repo: &str, path: &str, staged: bool) -> Result<FileDiff, String> {
+        repos::diff(&self.repo(repo)?, path, staged)
+    }
+
+    fn git_stage(&self, repo: &str, paths: &[String]) -> Result<(), String> {
+        self.in_repo(repo, |repo| repos::stage(repo, paths, true))
+    }
+
+    fn git_unstage(&self, repo: &str, paths: &[String]) -> Result<(), String> {
+        self.in_repo(repo, |repo| repos::stage(repo, paths, false))
+    }
+
+    fn git_commit(&self, repo: &str, message: &str) -> Result<CommitAnswer, String> {
+        self.in_repo(repo, |repo| repos::commit(repo, message))
+    }
+
+    /// Nothing in NyX does this, so a repository says that it has no agent.
+    fn git_write_message(&self, _repo: &str) -> Result<String, String> {
+        Err("NyX has no agent write messages: ask it in its pane".into())
+    }
+
+    fn git_ask_to_mend(&self, _repo: &str, _refusal: &GitRefusal) -> Result<(), String> {
+        Err("NyX has no agent mend a commit: ask it in its pane".into())
+    }
+
+    fn findings_reviews(&self) -> Result<Vec<Review>, String> {
+        let known = self.reviews()?;
+        let repos = if known.reviews.is_empty() { Vec::new() } else { self.repos.ids(&known.dirs) };
+        Ok(self.checks.list(&known, &repos))
+    }
+
+    fn findings_refresh(&self) -> Result<(), String> {
+        self.checks.again();
+        self.findings_reviews().map(drop)
+    }
+
+    fn finding_lines(&self, finding: &str, now: bool) -> Result<FindingLines, String> {
+        self.checks.lines(&self.reviews()?, finding, now)
+    }
+
+    fn finding_repair_diff(&self, _finding: &str) -> Result<FileDiff, String> {
+        Err(NOT_KEPT.into())
+    }
+
+    fn finding_mark(&self, finding: &str, mark: FindingMark) -> Result<(), String> {
+        let (asked, finding) = (Instant::now(), finding.to_string());
+        self.ask(instance::ANSWER_WAIT, |reply| Event::Mark { finding, mark, asked, reply })?
+    }
+
+    fn finding_review_again(&self, _finding: &str) -> Result<(), String> {
+        Err(NO_REVIEWER.into())
+    }
+
+    fn findings_agents(&self) -> Result<Vec<AgentTarget>, String> {
+        self.ask(instance::ANSWER_WAIT, Event::Targets)
+    }
+
+    fn findings_repair_text(&self, findings: &[String]) -> Result<String, String> {
+        self.checks.repair_text(&self.reviews()?, findings)
+    }
+
+    fn findings_ask_repair(&self, findings: &[String], pane: Option<u64>, note: Option<&str>) -> Result<(), String> {
+        let pane = pane.ok_or("NyX cannot start an agent: choose one that runs")?;
+        let request = self.findings_repair_text(findings)?;
+        let text = match note.map(str::trim).filter(|note| !note.is_empty()) {
+            Some(note) => format!("{note}\n\n{request}"),
+            None => request,
+        };
+        let asked = Instant::now();
+        self.ask(TYPING, |reply| Event::Request { pane, text, asked, reply })?
+    }
+
+    fn findings_ask_review(&self, _pane: Option<u64>, _note: Option<&str>) -> Result<(), String> {
+        Err(NO_REVIEWER.into())
+    }
+
+    fn findings_continue_review(&self, _review: &str) -> Result<(), String> {
+        Err(NO_REVIEWER.into())
     }
 
     fn notice(&self, what: Notice) {

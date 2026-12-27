@@ -31,8 +31,10 @@ impl App {
     /// is known.
     pub(super) fn agent_changed(&mut self, id: u64, state: bool) {
         self.post_agent(id);
+        self.pane_worked(id);
         if state {
             self.remote_changed();
+            self.findings_changed();
         }
     }
 
@@ -72,5 +74,7 @@ impl App {
     pub(super) fn agent_closed(&mut self, id: u64) {
         self.agents.close(id);
         self.post_agent(id);
+        self.repos_changed();
+        self.findings_changed();
     }
 }

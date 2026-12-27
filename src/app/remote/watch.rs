@@ -45,6 +45,11 @@ impl App {
         self.remote_changed();
     }
 
+    /// A phone is connected.
+    pub(super) fn is_watched(&self) -> bool {
+        self.remote.watch.next.is_some()
+    }
+
     pub(super) fn watch_due(&mut self, now: Instant) -> Option<Instant> {
         let at = self.remote.watch.next?;
         if at > now {
@@ -91,6 +96,7 @@ impl App {
         agents.iter().for_each(|id| self.post_agent(*id));
         if self.remote.watch.fronts.take(fronts, history::now()) || !agents.is_empty() {
             self.remote_changed();
+            self.findings_changed();
         }
     }
 

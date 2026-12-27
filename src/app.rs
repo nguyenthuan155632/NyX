@@ -160,6 +160,7 @@ impl ApplicationHandler<UserEvent> for App {
                     // the panes in that repository are read again now,
                     // not at their shell's next prompt.
                     if let Some(root) = changed {
+                        self.folder_worked(&root);
                         // The focused pane, which the panel follows, even
                         // when its directory is spelt another way.
                         let mut ids: Vec<u64> = self.panes.values().filter(|p| p.git.cwd.as_ref().is_some_and(|c| c.starts_with(&root))).map(|p| p.id).collect();

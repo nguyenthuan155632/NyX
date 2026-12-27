@@ -1,0 +1,51 @@
+//! Files and diffs of `nyx_git` as a phone gets them.
+
+use nyx_git::{FileChange, FileStatus};
+use nyx_remote::{ChangeKind, ChangedFile, DiffLine, FileDiff, Hunk, LineKind};
+
+pub fn file(file: &FileChange, staged: bool) -> ChangedFile {
+    let kind = match file.status {
+        _ if file.conflicted => ChangeKind::Conflicted,
+        FileStatus::Unmerged => ChangeKind::Conflicted,
+        FileStatus::Added | FileStatus::Copied => ChangeKind::Added,
+        FileStatus::Deleted => ChangeKind::Deleted,
+        FileStatus::Renamed => ChangeKind::Renamed,
+        FileStatus::Untracked => ChangeKind::Untracked,
+        _ => ChangeKind::Modified,
+    };
+    let lines = file.lines.unwrap_or(nyx_git::LineCounts { added: 0, removed: 0 });
+    ChangedFile {
+        path: file.path.to_string_lossy().into_owned(),
+        kind,
+        staged,
+        added: lines.added,
+        removed: lines.removed,
+        from: file.orig_path.as_ref().filter(|_| kind == ChangeKind::Renamed).map(|path| path.to_string_lossy().into_owned()),
+    }
+}
+
+/// The diff of the file at `path`, which `diff` is all of.
+pub fn diff(path: &str, diff: nyx_git::Diff) -> FileDiff {
+    let truncated = diff.truncated || diff.files.iter().any(|file| file.truncated);
+    let binary = diff.files.iter().any(|file| file.binary);
+    FileDiff { path: path.into(), hunks: diff.files.iter().flat_map(|file| &file.hunks).map(hunk).collect(), truncated, binary }
+}
+
+pub fn hunk(hunk: &nyx_git::Hunk) -> Hunk {
+    Hunk { old_start: hunk.old_start, new_start: hunk.new_start, section: section(&hunk.header), lines: hunk.lines.iter().map(line).collect() }
+}
+
+/// What git writes after the numbers of `header`.
+pub fn section(header: &str) -> Option<String> {
+    let rest = header.strip_prefix("@@")?.split_once("@@")?.1.trim();
+    (!rest.is_empty()).then(|| rest.into())
+}
+
+pub fn line(line: &nyx_git::DiffLine) -> DiffLine {
+    let kind = match line.kind {
+        nyx_git::LineKind::Context => LineKind::Context,
+        nyx_git::LineKind::Added => LineKind::Added,
+        nyx_git::LineKind::Removed => LineKind::Removed,
+    };
+    DiffLine { kind, old: line.old_line, new: line.new_line, text: line.text.clone() }
+}

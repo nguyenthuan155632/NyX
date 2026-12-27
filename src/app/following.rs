@@ -229,6 +229,7 @@ impl App {
             make_again(&mut win.pilot, &win.git);
             win.window.request_redraw();
         }
+        self.reviews_came(&reviews);
     }
 
     /// Show the place `to` in the editor.

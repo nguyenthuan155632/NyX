@@ -1,5 +1,6 @@
 //! A phone against a NyX that runs: pairs with it, watches its windows, opens a
-//! tab, types in it, uses its terminals, answers an agent and is removed. It types
+//! tab, types in it, uses its terminals, answers an agent, commits, answers a review and
+//! is removed. It types
 //! into the NyX it is given, so that is one of its own, in a home folder of its own.
 //! Tailscale has to be on. One of the tests closes all tabs but one, so those of the
 //! agents come first:
@@ -20,6 +21,8 @@
 
 #[path = "remote_live/agents.rs"]
 mod agents;
+#[path = "remote_live/repos.rs"]
+mod repos;
 
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};

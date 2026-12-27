@@ -53,7 +53,7 @@ pub(super) fn ch(c: &str) -> Key {
 }
 
 /// `n` lines, but for those changed.
-pub(super) fn lines(n: u32, changed: &[(u32, &str)]) -> String {
+pub(crate) fn lines(n: u32, changed: &[(u32, &str)]) -> String {
     (1..=n).map(|i| changed.iter().find(|(at, _)| *at == i).map_or(format!("line {i};\n"), |(_, t)| format!("{t}\n"))).collect()
 }
 

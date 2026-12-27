@@ -117,6 +117,17 @@ question.
   keys: Alt is Option with `option_as_alt` on. An editor takes those too. A web page and a
   preview have no terminal to show.
 - The pane keeps the size it has on the Mac: a phone that asks for another one is told so.
+- **Read a repository and commit.** The repositories are those of the folders of your tabs.
+  The phone shows what is staged and what is not, with the lines, stages files, takes them
+  back and commits, with the hooks and as the Git user of this Mac. When git or a hook does
+  not commit, it shows all that they printed. NyX has no agent write the message.
+- **Go through the reviews** that agents publish with [`nyx review`](review.md): the
+  findings with their lines, as they are now and as they were reviewed. It acknowledges,
+  dismisses and reopens one, as you do in the Git panel, and sends the request to repair
+  some to an agent that runs in a pane. That goes as an answer does, with Return: the tap on the phone
+  is the word to begin. An agent that waits for an answer gets none.
+- NyX starts no agent and no review, for you or for a phone, and keeps no diff of what a
+  repair changed. A phone that asks for one of these is told so.
 - **Split a pane.** The new one gets the focus in its window, but the window does not come
   to the front.
 - **Close a pane.** When something runs in it, or an editor has unsaved changes, the phone is
@@ -832,6 +843,22 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   outside. `App::agent_changed` ([`src/app/agents.rs`](../src/app/agents.rs)) is called for
   every change; the rest is in [Agents in a pane](agents.md#in-nyx).
 
+- **The repositories** ([`src/remote/repos.rs`](../src/remote/repos.rs)) are read with git on
+  the threads of the server, which ask the windows only for the folders of the tabs. The id of one
+  is made of its top folder, and is looked for among the open ones each time: no id leads
+  anywhere else. Nothing is watched for a phone. `App::pane_worked`
+  ([`src/app/remote/repos.rs`](../src/app/remote/repos.rs)) is called when git was asked for the
+  status bar, when a command ends, when an agent runs a hook and when the Git panel sees a
+  change. What another program changes while none of that happens is sent when the phone
+  reads it again.
+- **The reviews** ([`src/remote/reviews.rs`](../src/remote/reviews.rs)) are those of the
+  Git panel. Whether the lines of a finding are still there takes git, so it is kept until
+  files change, and then looked for after ten times as long as the last look took. Of a pull
+  request it is told by the commits that it had when the review began. A review has no
+  time in it: NyX tells when it saw the last thing come in. One that is not finished counts
+  as stopped once its pane is closed. An agent that can take a request is one that is seen in a pane
+  and does not wait.
+
 `tests/remote_live.rs` runs a phone against a NyX that runs; how is said at its top.
 
 ## Where to change what
@@ -844,6 +871,8 @@ In NyX:
 | Change what a phone sees of a terminal | [`src/remote/screen.rs`](../src/remote/screen.rs) | It only reads: the renderer has to find what changed as it was. A pane is off the list before the server hears that it is gone | `cargo test -p nyx --bin nyx remote::screen` |
 | Change what a phone can do in a terminal | [`src/app/remote/terminals.rs`](../src/app/remote/terminals.rs) | Nothing opens a sheet on the Mac: what would be lost is the answer | `tests/remote_live.rs` |
 | Do something for a phone | An `Event` in [`src/remote/host.rs`](../src/remote/host.rs), done in [`src/app/remote/requests.rs`](../src/app/remote/requests.rs) | `too_late` first. What goes to an agent goes through `deliver` | The same, and `tests/remote_live.rs` |
+| Change what a phone does with a repository | [`src/remote/repos.rs`](../src/remote/repos.rs), called from [`src/remote/host.rs`](../src/remote/host.rs) | Never on the thread of the windows. A path of a phone has to be one that changed | `cargo test --locked -p nyx --bin nyx remote::repos`, and [`tests/remote_live/repos.rs`](../tests/remote_live/repos.rs) by hand |
+| Change what a phone does with a review | [`src/remote/reviews.rs`](../src/remote/reviews.rs) for what it reads, [`src/app/remote/findings.rs`](../src/app/remote/findings.rs) for what it says | Only what the person can say in the Git panel. A request goes to an agent through `deliver`, never to a shell | `cargo test --locked -p nyx --bin nyx remote::reviews`, and the same by hand |
 | Change the panel | `Panel` and `Shown` in [`src/remote/panel.rs`](../src/remote/panel.rs), drawn by [`src/ui/phone.rs`](../src/ui/phone.rs), gathered and carried out in [`src/app/remote/shown.rs`](../src/app/remote/shown.rs) | It asks before it removes. The squares of the QR code are whole pixels | `cargo test --locked -p nyx --bin nyx phone` |
 | Change when phones can pair | `App::sync_pairing` in [`src/app/remote.rs`](../src/app/remote.rs) | Only while a panel is open or `nyx remote pair` asks | `a_command_that_stops_asking_ends_its_pairing` |
 | Change what is done with Tailscale | `make` and `remove` in [`src/remote/route.rs`](../src/remote/route.rs); what Tailscale says is read in [`src/remote/tailscale.rs`](../src/remote/tailscale.rs) | Only the route of NyX is made or taken away. What is not understood changes nothing | `cargo test --locked -p nyx --bin nyx remote::` |

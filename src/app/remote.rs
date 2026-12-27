@@ -2,11 +2,14 @@
 //! does here, on the thread of the windows, what it asks for (see
 //! `crate::remote::host`). `snapshot` is what a phone is shown, `watch` finds
 //! out what runs in the panes, `requests` does what a phone asks for and
-//! `terminals` what it does in a terminal, `agents` what it does with an agent, `shown` is the panel and `command` is
-//! `nyx remote`.
+//! `terminals` what it does in a terminal, `agents` what it does with an agent,
+//! `repos` what it does with the repositories and `findings` with the reviews,
+//! `shown` is the panel and `command` is `nyx remote`.
 
 mod agents;
 mod command;
+mod findings;
+mod repos;
 mod requests;
 mod shown;
 mod snapshot;
@@ -33,6 +36,10 @@ pub(crate) struct Remote {
     typing: Vec<requests::Typing>,
     /// Answers that are typed as keys, in a moment.
     keys: Vec<agents::Keys>,
+    /// When something came into the reviews.
+    times: crate::remote::reviews::times::Times,
+    /// When the lines of the findings are looked for again.
+    recheck: Option<Instant>,
     /// A pairing that `nyx remote pair` waits for.
     ticket: Option<command::Ticket>,
     tickets: u64,
@@ -213,6 +220,7 @@ impl App {
         // Those who wait for an answer hear that there is none.
         self.remote.typing.clear();
         self.remote.keys.clear();
+        self.remote.recheck = None;
         self.remote.running = None;
         self.remote.ticket = None;
         self.remote.watch = Default::default();
@@ -279,6 +287,12 @@ impl App {
             Event::Input { pane, input, asked, reply } => drop(reply.try_send(self.input_from_phone(pane, input, asked))),
             Event::Split { pane, right, asked, reply } => drop(reply.try_send(self.split_for_phone(pane, right, asked))),
             Event::Close { pane, force, asked, reply } => drop(reply.try_send(self.close_for_phone(event_loop, pane, force, asked))),
+            Event::Folders(reply) => drop(reply.try_send(self.open_folders())),
+            Event::Repo(root) => self.repo_worked_on(&root),
+            Event::Reviews(reply) => drop(reply.try_send(self.known_reviews())),
+            Event::Mark { finding, mark, asked, reply } => drop(reply.try_send(self.mark_for_phone(&finding, mark, asked))),
+            Event::Targets(reply) => drop(reply.try_send(self.agent_targets())),
+            Event::Request { pane, text, asked, reply } => self.request_from_phone(pane, &text, asked, reply),
             Event::Notice(what) => self.remote_notice(what),
             Event::Looked(looks) => self.fronts_seen(looks),
             Event::Went => self.typed(),
@@ -315,7 +329,7 @@ impl App {
         self.sync_pairing(now);
         let ticket = self.remote.ticket.as_ref().and_then(|ticket| ticket.ends(now));
         let way = self.way_due(now);
-        [ticket, way, self.panel_due(now), self.watch_due(now), self.typing_due(now), self.keys_due(now)].into_iter().flatten().min()
+        [ticket, way, self.panel_due(now), self.watch_due(now), self.typing_due(now), self.keys_due(now), self.recheck_due(now)].into_iter().flatten().min()
     }
 
     /// Phones can pair exactly while a panel is open or `nyx remote pair` waits,

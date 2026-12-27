@@ -291,6 +291,7 @@ impl App {
             return;
         }
         pane.cwd = cwd;
+        self.repos_changed();
         self.tab_title_changed(id);
     }
 
@@ -362,9 +363,12 @@ impl App {
         if let Some(at) = info.remote_at {
             pane.blocks.saw_remote_at(at);
         }
-        if pane.git == info {
+        let same = pane.git == info;
+        // A file that was changed before can have other lines now.
+        self.pane_worked(id);
+        let Some(pane) = self.panes.get_mut(&id).filter(|_| !same) else {
             return;
-        }
+        };
         // A `cd`: worth saving, and found without polling.
         let moved = pane.git.cwd != info.cwd;
         // The job that set the title has ended.
