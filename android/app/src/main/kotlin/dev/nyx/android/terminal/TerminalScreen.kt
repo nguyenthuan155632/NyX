@@ -25,14 +25,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.nyx.android.attach.Outbox
 import dev.nyx.android.R
+import dev.nyx.android.attach.Outbox
 import dev.nyx.android.link.CloseAnswer
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.TermStatus
 import dev.nyx.android.link.TerminalLink
 import dev.nyx.android.link.TerminalSession
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.isStill
 import dev.nyx.android.main.currentTime
 import dev.nyx.android.settings.PaneSize
 import dev.nyx.android.settings.PaneText
@@ -69,7 +70,10 @@ class Terminals(
     val outbox: Outbox? = null,
 ) {
     /** A text on its way to the agent of a pane, which has to open first. */
-    internal var handover by mutableStateOf<Pair<Long, String>?>(null)
+    internal var handover by mutableStateOf<Handover?>(null)
+
+    /** It is for the agent that has [pane] in this [run] of NyX. */
+    internal data class Handover(val pane: Long, val text: String, val run: Int)
 }
 
 /** What stands around a terminal, and so what it has to bring itself. */
@@ -128,12 +132,18 @@ fun TerminalScreen(
 
     key(at.pane) {
         val session = remember { terminals.inside.open(at.pane) }
-        DisposableEffect(session) { onDispose { session.close() } }
-        val text = terminals.handover?.takeIf { it.first == at.pane }?.second
-        LaunchedEffect(text) {
-            if (text == null) return@LaunchedEffect
+        val handed = terminals.handover?.takeIf { it.pane == at.pane }
+        DisposableEffect(session) {
+            onDispose {
+                session.close()
+                // Not some day when the pane is opened for something else.
+                if (terminals.handover?.pane == at.pane) terminals.handover = null
+            }
+        }
+        LaunchedEffect(handed) {
+            if (handed == null) return@LaunchedEffect
             session.status.first { it == TermStatus.Live }
-            session.paste(text)
+            if (link.run.isStill(handed.run)) session.paste(handed.text)
             terminals.handover = null
         }
         PaneTerminal(
@@ -151,7 +161,7 @@ fun TerminalScreen(
             onNewTab = { follow { link.newTab(at.window) } },
             onSplit = { right -> follow { session.split(right) } },
             onSendToAgent = { agent, selected ->
-                terminals.handover = agent to selected
+                terminals.handover = Terminals.Handover(agent, selected, link.run.value.number)
                 if (agent != at.pane) goTo(agent)
             },
         )

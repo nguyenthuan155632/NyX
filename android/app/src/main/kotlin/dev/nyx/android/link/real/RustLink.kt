@@ -7,7 +7,10 @@ import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.LinkState.Reason
 import dev.nyx.android.link.MacInfo
 import dev.nyx.android.link.NyxLink
+import dev.nyx.android.link.Run
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.sameRun
+import java.security.GeneralSecurityException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -23,10 +26,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.security.GeneralSecurityException
 
 /** How this phone introduces itself. */
 internal data class Phone(val name: String, val appVersion: String)
@@ -83,6 +86,9 @@ internal class RustLink(
     private var job: Job? = null
     private var keeper: Keeper? = null
     private var lastAttempt: Attempt? = null
+
+    private val _run = MutableStateFlow(Run(sure = false))
+    override val run: StateFlow<Run> = _run.asStateFlow()
 
     /** The pairing that counts, also while another one is being tried. */
     private var saved: Pairing? = null
@@ -236,12 +242,14 @@ internal class RustLink(
     private fun another() {
         _workspace.value = null
         _features.value = null
+        _run.update { Run(it.number + 1, sure = false) }
         wire.forget()
     }
 
     /** Ends what is under way. */
     private fun rest() {
         wire.down()
+        _run.update { it.copy(sure = false) }
         keeper = null
         job?.cancel()
         job = null
@@ -326,8 +334,17 @@ internal class RustLink(
         override fun event(event: Event) {
             seen()
             move(Move.Answers)
-            if (event is Event.Changed) _workspace.value = event.workspace.withPlainNames()
+            if (event is Event.Changed) changed(event.workspace.withPlainNames())
             wire.take(event)
+        }
+
+        private fun changed(now: Workspace) {
+            val before = _workspace.value
+            _run.update {
+                val same = it.sure || before == null || sameRun(before, now)
+                Run(if (same) it.number else it.number + 1)
+            }
+            _workspace.value = now
         }
 
         override fun quiet() {
@@ -345,6 +362,7 @@ internal class RustLink(
 
         override fun down() {
             wire.down()
+            _run.update { it.copy(sure = false) }
             val off = saved?.addresses.orEmpty().none(::isLocalAddr) && network.online() && !network.tailscale()
             move(Move.Down(lastSeen, tailscaleOff = off))
             describe()

@@ -42,6 +42,9 @@ internal class ScriptedMac : Core {
     private var last = 0L
     private var paired = 0
 
+    /** What there is, as a new session is told. */
+    var workspace = Workspace(emptyList())
+
     fun send(event: Event) = open.values.forEach { it.trySend(event) }
 
     /** The Mac goes, and with it every session. */
@@ -87,7 +90,7 @@ internal class ScriptedMac : Core {
         requests += request
         refusal?.let { return Answer.Failed(it) }
         when (request) {
-            Request.Watch -> session.send(Event.Changed(Workspace(emptyList())))
+            Request.Watch -> session.send(Event.Changed(workspace))
             Request.Forget -> devices.remove(owners[handle])
             else -> Unit
         }

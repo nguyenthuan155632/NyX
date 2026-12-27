@@ -105,6 +105,9 @@ interface NyxLink {
     /** What else the Mac has for this app. Null until it was asked the first time. */
     val features: StateFlow<Set<Feature>?>
 
+    /** Tells whether the panes still have the numbers they had. */
+    val run: StateFlow<Run> get() = OnlyRun
+
     /** Where a Mac was paired last, as the user would type it. */
     val lastAddress: String? get() = null
 

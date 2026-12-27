@@ -6,11 +6,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.nyx.android.link.NotTaken
 import dev.nyx.android.link.NotTaken.Why
+import dev.nyx.android.link.OnlyRun
+import dev.nyx.android.link.Run
 import dev.nyx.android.link.UploadLink
+import dev.nyx.android.link.isStill
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -46,6 +50,7 @@ class Outgoing(
     private val uploads: () -> UploadLink,
     private val asked: Flow<Boolean>,
     val draft: Draft = Draft(),
+    private val run: StateFlow<Run> = OnlyRun,
 ) {
     enum class Stage {
         /** Nothing was sent. */
@@ -71,6 +76,9 @@ class Outgoing(
         private set
     private var job: Job? = null
 
+    /** The run of NyX in which it was sent. Another one may have another agent in this pane. */
+    private var meant = 0
+
     fun add(sources: List<PictureSource>) {
         if (stage != Stage.Handing) problem = null
         tooMany = !pictures.add(sources)
@@ -94,6 +102,7 @@ class Outgoing(
         if (stage != Stage.Writing || pictures.all.value.isEmpty()) return
         problem = null
         if (asks) return refuse(ASKS, Why.Asks)
+        meant = run.value.number
         // Whatever kept one of them may be over.
         pictures.again()
         job = scope.launch {
@@ -106,6 +115,7 @@ class Outgoing(
     fun sendAfterAnswer() {
         if (stage != Stage.Writing) return
         problem = null
+        meant = run.value.number
         stage = Stage.AfterAnswer
         job = scope.launch {
             while (true) {
@@ -144,6 +154,7 @@ class Outgoing(
                 stage = Stage.Writing
                 return null
             }
+            if (!run.isStill(meant)) return NotTaken(Why.Other, RESTARTED)
             stage = Stage.Handing
             val text = draft.text
             val failure = uploads().reply(pane, text.trim(), files.values.toList()).exceptionOrNull()
@@ -169,6 +180,8 @@ class Outgoing(
 
     companion object {
         const val SETTLES_MS = 1_000L
+
+        internal const val RESTARTED = "NyX was started again on the Mac, so this may be another agent now. Look first, then send it."
 
         /** What the page says in its place. */
         private const val ASKS = "The agent asks something now."

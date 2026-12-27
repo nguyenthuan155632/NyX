@@ -3,6 +3,8 @@ package dev.nyx.android.attach
 import dev.nyx.android.attach.Attached.State
 import dev.nyx.android.attach.Outgoing.Stage
 import dev.nyx.android.link.NotTaken.Why
+import dev.nyx.android.link.Run
+import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -15,7 +17,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 /** The pictures of a text, from the moment they are picked until the agent has them. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -23,10 +24,11 @@ class OutgoingTest {
     private val mac = ScriptedUploads()
     private val online = MutableStateFlow(true)
     private val asked = MutableStateFlow(false)
+    private val run = MutableStateFlow(Run(1))
 
     private fun with(test: suspend TestScope.(Outgoing) -> Unit) = runTest {
         val pictures = Attachments(backgroundScope, { mac }, online, StandardTestDispatcher(testScheduler))
-        test(Outgoing(7, backgroundScope, pictures, { mac }, asked))
+        test(Outgoing(7, backgroundScope, pictures, { mac }, asked, run = run))
     }
 
     private fun TestScope.pass(ms: Long) {
@@ -200,6 +202,57 @@ class OutgoingTest {
         pass(5_000)
         assertEquals(1, mac.handed.size)
         assertEquals(1, out.states.size)
+    }
+
+    @Test
+    fun `when NyX was started again nothing goes to whoever has the number of the pane now`() = with { out ->
+        asked.value = true
+        out.draft.text = "look"
+        out.add(listOf(picture("a")))
+        out.sendAfterAnswer()
+        pass(1_000)
+        // The Mac is back, and has not said yet what there is.
+        run.value = Run(1, sure = false)
+        asked.value = false
+        pass(5_000)
+        assertTrue(mac.handed.isEmpty())
+        run.value = Run(2)
+        pass(5_000)
+        assertTrue(mac.handed.isEmpty())
+        assertEquals(Stage.Writing, out.stage)
+        assertEquals(Problem(Outgoing.RESTARTED, Why.Other), out.problem)
+        assertEquals("look", out.draft.text)
+        assertEquals(1, out.states.size)
+        out.send(asks = false)
+        pass(1_000)
+        assertEquals(listOf("7 'look' [a#1]"), mac.handed)
+    }
+
+    @Test
+    fun `after a lost connection to the same run it goes on by itself`() = with { out ->
+        out.add(listOf(picture("a")))
+        out.send(asks = false)
+        run.value = Run(1, sure = false)
+        pass(5_000)
+        assertEquals(Stage.Uploading, out.stage)
+        assertTrue(mac.handed.isEmpty())
+        run.value = Run(1)
+        pass(1_000)
+        assertEquals(1, mac.handed.size)
+    }
+
+    @Test
+    fun `a path is not pasted into a terminal of the next run`() = with {
+        val pictures = Attachments(backgroundScope, { mac }, online, StandardTestDispatcher(testScheduler))
+        val pasting = Pasting(9, backgroundScope, pictures, run) { mac }
+        pasting.send(picture("a"))
+        run.value = Run(2)
+        pass(2_000)
+        assertTrue(mac.handed.isEmpty())
+        assertEquals(Why.Other, pasting.problem?.why)
+        pasting.again()
+        pass(2_000)
+        assertEquals(listOf("9 a#1"), mac.handed)
     }
 
     @Test

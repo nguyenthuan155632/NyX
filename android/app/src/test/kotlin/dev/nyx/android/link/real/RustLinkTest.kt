@@ -1,11 +1,16 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.link.Layout
 import dev.nyx.android.link.LinkReading
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.LinkState.Reason
 import dev.nyx.android.link.MacInfo
-import dev.nyx.android.link.Workspace
 import dev.nyx.android.link.NyxLink
+import dev.nyx.android.link.Pane
+import dev.nyx.android.link.Run
+import dev.nyx.android.link.Tab
+import dev.nyx.android.link.Window
+import dev.nyx.android.link.Workspace
 import dev.nyx.android.link.real.ScriptedMac.Companion.LAN_LINK
 import dev.nyx.android.link.real.ScriptedMac.Companion.LINK
 import dev.nyx.android.link.real.ScriptedMac.Companion.NAME
@@ -381,6 +386,38 @@ class RustLinkTest {
         connected()
         assertEquals(listOf(NAME, TAILSCALE), mac.connects)
         assertEquals(listOf(TAILSCALE, NAME), store.lastAddresses())
+    }
+
+    private fun workspace(vararg since: Long?) = Workspace(
+        listOf(Window(1, 1, listOf(Tab(1, "api", null, null, Layout.Leaf(1), since.mapIndexed { at, it ->
+            Pane(at + 1L, "claude", Pane.Kind.Agent, Pane.State.Finished, since = it)
+        })))),
+    )
+
+    @Test
+    fun `it knows whether NyX was started again while it was away`() = runTest {
+        paired()
+        mac.workspace = workspace(100, 200, null)
+        val link = connected()
+        val first = link.run.value
+        assertTrue(first.sure)
+        fun back(now: Workspace) {
+            mac.vanish()
+            runCurrent()
+            assertEquals(first.copy(link.run.value.number, sure = false), link.run.value)
+            mac.workspace = now
+            mac.addrs = setOf(NAME)
+            pass(15_000)
+        }
+        // One of them did something meanwhile.
+        back(workspace(100, 250, null))
+        assertEquals(first, link.run.value)
+        // The same panes to look at, but nothing is as old as it was.
+        back(workspace(900, 901, null))
+        assertEquals(Run(first.number + 1), link.run.value)
+        mac.send(Event.Changed(workspace(950, 951)))
+        pass(50)
+        assertEquals("while it is there it is one run", Run(first.number + 1), link.run.value)
     }
 
     private fun RustLink.lastSeen() = (state.value as LinkState.Reconnecting).lastSeen!! - NOW

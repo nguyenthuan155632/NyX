@@ -30,10 +30,10 @@ class Outbox(
 
     fun agent(pane: Long): Outgoing = agents.getOrPut(pane) {
         val asked = link.workspace.map { it.pane(pane)?.state == Pane.State.Waiting }.distinctUntilChanged()
-        Outgoing(pane, scope, attachments(), uploads, asked)
+        Outgoing(pane, scope, attachments(), uploads, asked, run = link.run)
     }
 
-    fun terminal(pane: Long): Pasting = terminals.getOrPut(pane) { Pasting(pane, scope, attachments(), uploads) }
+    fun terminal(pane: Long): Pasting = terminals.getOrPut(pane) { Pasting(pane, scope, attachments(), link.run, uploads) }
 
     fun source(uri: Uri, after: () -> Unit = {}): PictureSource = preparer.source(uri, after)
 
