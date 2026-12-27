@@ -32,4 +32,13 @@ class AddressTest {
         val hosts = listOf("fe80::1", "fd00::5", "192.168.1.20", "169.254.3.4").map(InetAddress::getByName)
         assertEquals(listOf("192.168.1.20:47600", "[fd00:0:0:0:0:0:0:5]:47600"), dialable(hosts, 47600))
     }
+
+    @Test
+    fun `a Mac can list more hosts`() {
+        assertEquals(
+            listOf("100.64.0.7:47600", "studio.ts.net:47600", "[fd7a::1]:47600"),
+            announced("100.64.0.7, studio.ts.net,,fd7a::1,no host", 47600),
+        )
+        assertEquals(emptyList<String>(), announced("", 47600))
+    }
 }

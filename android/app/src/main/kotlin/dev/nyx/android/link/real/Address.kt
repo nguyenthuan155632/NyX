@@ -22,11 +22,11 @@ internal fun parseAddress(typed: String): String? {
         ':' in text -> text.substringBefore(':') to text.substringAfter(':')
         else -> text to null
     }
-    if (host.isNullOrEmpty() || !host.all(::belongsInHost)) return null
+    if (host == null || !isHost(host)) return null
     val number = if (port == null) DEFAULT_PORT else port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
     return hostPort(host, number)
 }
 
 internal fun hostPort(host: String, port: Int): String = if (':' in host) "[$host]:$port" else "$host:$port"
 
-private fun belongsInHost(c: Char) = c.isLetterOrDigit() || c in ".-_:%"
+internal fun isHost(text: String): Boolean = text.isNotEmpty() && text.all { it.isLetterOrDigit() || it in ".-_:%" }

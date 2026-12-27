@@ -170,7 +170,7 @@ internal class RustLink(
     /** Tries the code at [addrs]. Null when the phone is paired, which is stored by then. */
     private suspend fun attempt(addrs: List<String>, code: String): CoreError? {
         // The Mac may pair the phone although nobody waits for it here any more, so this is not left early.
-        val answer = withContext(NonCancellable) { core.pair(addrs, code, phone.name, PAIR_MS) }
+        val answer = withContext(NonCancellable) { core.pair(addrs, code, phone.name, addrs.size * PAIR_MS) }
         val stopped = !currentCoroutineContext().isActive
         return when (answer) {
             is Answer.Failed -> answer.error
@@ -248,7 +248,9 @@ internal class RustLink(
         /** How long another Mac may take to be found after one turned the code down. */
         const val GRACE_MS = 1_500L
         const val GUESS_AFTER_MS = 2_000L
-        const val PAIR_MS = 12_000L
+
+        /** For each address. */
+        const val PAIR_MS = 5_000L
     }
 }
 

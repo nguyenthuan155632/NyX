@@ -41,6 +41,12 @@ impl FakeMac {
         let _ = self.wake.lock().unwrap().send(wake);
     }
 
+    fn works(&self) -> bool {
+        let workspace = self.workspace.lock().unwrap();
+        let mut panes = workspace.windows.iter().flat_map(|w| &w.tabs).flat_map(|t| &t.panes);
+        panes.any(|pane| pane.id == AGENT && pane.state == State::Working)
+    }
+
     /// Change the agent, and say whether it was in state `from`.
     fn agent(&self, from: State, to: State, question: Option<&str>) -> bool {
         let mut workspace = self.workspace.lock().unwrap();
@@ -141,10 +147,11 @@ fn main() -> io::Result<()> {
 fn tick(host: &FakeMac) {
     const QUESTIONS: [&str; 3] = ["Run the database migration on staging?", "Delete the 3 old branches?", "The tests pass 🎉 Commit?"];
     for question in QUESTIONS.iter().cycle() {
-        thread::sleep(WORK);
-        while !host.agent(State::Working, State::Waiting, Some(question)) {
-            thread::sleep(Duration::from_secs(1));
+        while !host.works() {
+            thread::sleep(Duration::from_millis(200));
         }
+        thread::sleep(WORK);
+        host.agent(State::Working, State::Waiting, Some(question));
         println!("the agent asks: {question}");
         host.wake(Wake::Changed);
     }
@@ -162,11 +169,12 @@ fn show_devices(server: &Server) {
     println!("devices: {}", if list.is_empty() { "none".into() } else { list.join(", ") });
 }
 
-/// Have phones on the network find this. The shell in between ends `dns-sd`
+/// Have phones on the network find this, with its hosts beside it as `h`, as in
+/// the pairing link: the network does not tell the one of Tailscale. The shell in between ends `dns-sd`
 /// once its input closes, which it does however this program ends.
 fn advertise(name: &str, port: u16) -> io::Result<Child> {
-    const KEEPER: &str = r#"/usr/bin/dns-sd -R "$0" _nyx-remote._tcp . "$1" >/dev/null 2>&1 & read -r _; kill $!"#;
-    Command::new("/bin/sh").args(["-c", KEEPER, name, &port.to_string()]).stdin(Stdio::piped()).spawn()
+    const KEEPER: &str = r#"/usr/bin/dns-sd -R "$0" _nyx-remote._tcp . "$1" "h=$2" >/dev/null 2>&1 & read -r _; kill $!"#;
+    Command::new("/bin/sh").args(["-c", KEEPER, name, &port.to_string(), &addresses().join(",")]).stdin(Stdio::piped()).spawn()
 }
 
 /// The private IPv4 addresses of this machine, the ones of Tailscale last.

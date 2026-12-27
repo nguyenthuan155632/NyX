@@ -24,6 +24,9 @@ internal fun interface Discovery {
 }
 
 private const val SERVICE = "_nyx-remote._tcp"
+
+/** The attribute of the service with the hosts of the Mac, named as in the pairing link. */
+private const val HOSTS = "h"
 private const val RESOLVE_MS = 3_000L
 private const val TAG = "NyxLink"
 
@@ -98,8 +101,16 @@ private fun addresses(info: NsdServiceInfo): List<String> {
     } else {
         listOfNotNull(info.host)
     }
-    return dialable(hosts, info.port)
+    val more = info.attributes[HOSTS]?.decodeToString().orEmpty()
+    return (dialable(hosts, info.port) + announced(more, info.port)).distinct()
 }
+
+/**
+ * The hosts a Mac lists itself, as `<host>,<host>`. The one of Tailscale among them is the way in where the
+ * phone does not reach the Wi-Fi past its VPN, and once it has left the network.
+ */
+internal fun announced(hosts: String, port: Int): List<String> =
+    hosts.split(',').map(String::trim).filter(::isHost).map { hostPort(it, port) }
 
 /** IPv4 first. Link-local addresses are left out: they need the name of an interface, which changes. */
 internal fun dialable(hosts: List<InetAddress>, port: Int): List<String> = hosts
