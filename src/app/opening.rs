@@ -93,7 +93,7 @@ impl App {
 
     /// A hidden window without tabs. `place` is a restored position (if
     /// any) and size in points; otherwise the window fits the configured
-    /// grid. `None` before the GPU is ready.
+    /// grid, as far as the screen has room. `None` before the GPU is ready.
     pub(super) fn create_window(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -127,11 +127,12 @@ impl App {
         let pad = 2.0 * cfg.padding;
         let width = cfg.cols as f32 * points.cell_w + pad + (1000.0 - probe.w);
         let height = cfg.rows as f32 * points.cell_h + pad + (1000.0 - probe.h);
+        let room = room_for_window();
         let size: LogicalSize<f64> = match place {
-            Some(Placement { size: (w, h), .. }) => LogicalSize::new(w, h),
-            None => LogicalSize::new(width.into(), height.into()),
+            // It was fitted to the screens there are.
+            Some(Placement { size, .. }) => size_within(size, None).into(),
+            None => size_within((width.into(), height.into()), room).into(),
         };
-        let size = LogicalSize::new(size.width.max(MIN_WINDOW.0), size.height.max(MIN_WINDOW.1));
         let mut attrs = Window::default_attributes()
             .with_title(TITLE)
             .with_theme(Some(winit::window::Theme::Dark))
@@ -168,8 +169,9 @@ impl App {
         // the window is still hidden.
         let scale = window.scale_factor() as f32;
         let (want_w, want_h) = window_px_for_grid(cfg, metrics, scale);
-        let want_w = want_w.max((MIN_WINDOW.0 * scale as f64).ceil() as u32);
-        let want_h = want_h.max((MIN_WINDOW.1 * scale as f64).ceil() as u32);
+        let points = |px: u32| f64::from(px) / f64::from(scale);
+        let (want_w, want_h) = size_within((points(want_w), points(want_h)), room);
+        let [want_w, want_h] = [want_w, want_h].map(|side| (side * f64::from(scale)).round() as u32);
         let current = window.inner_size();
         if place.is_none() && (current.width, current.height) != (want_w, want_h) {
             let _ = window.request_inner_size(PhysicalSize::new(want_w, want_h));

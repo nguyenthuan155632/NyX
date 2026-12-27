@@ -9,8 +9,8 @@ ligatures = true      # the font's coding ligatures (->, !=, >=), if it has any
 padding = 14.0        # space around the text of each pane, in points
 scrollback = 10000
 option_as_alt = true
-cols = 100            # initial window size, in cells
-rows = 30
+cols = 160            # size of a new window, in cells; never larger than the screen
+rows = 40
 # shell = "/bin/zsh"  # defaults to your login shell; quoted like a shell line
 #                     # ("zsh -c 'tmux new -A -s main'") or as words (["fish", "-l"])
 image_memory = 320    # MiB of decoded inline images kept per terminal

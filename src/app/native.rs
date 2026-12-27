@@ -15,6 +15,27 @@ pub(crate) fn window_px_for_grid(cfg: &Config, m: CellMetrics, scale: f32) -> (u
     (w.ceil() as u32, h.ceil() as u32)
 }
 
+/// The size for a window that is to be `size` large, where there is `room` for one on
+/// the screen. All in points.
+pub(crate) fn size_within(size: (f64, f64), room: Option<(f64, f64)>) -> (f64, f64) {
+    let room = room.unwrap_or((f64::INFINITY, f64::INFINITY));
+    (size.0.min(room.0).max(MIN_WINDOW.0), size.1.min(room.1).max(MIN_WINDOW.1))
+}
+
+/// How much room there is for a new window, in points: on the screen where macOS opens
+/// it, without the menu bar and the Dock.
+pub(super) fn room_for_window() -> Option<(f64, f64)> {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send, msg_send_id};
+    // SAFETY: AppKit's messages with the types it declares, on the main thread.
+    let screen: webview::Frame = unsafe {
+        let screen: Option<Retained<AnyObject>> = msg_send_id![class!(NSScreen), mainScreen];
+        msg_send![&screen?, visibleFrame]
+    };
+    Some((screen.w, screen.h)).filter(|(width, height)| *width > 0.0 && *height > 0.0)
+}
+
 /// Grid that fits `rect`, at least one cell.
 pub(crate) fn grid_of(m: CellMetrics, rect: Rect) -> (usize, usize) {
     let (cols, lines) = m.grid(rect.w, rect.h);

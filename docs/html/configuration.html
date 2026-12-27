@@ -21,8 +21,8 @@ ligatures = true      # the font's coding ligatures (-&gt;, !=, &gt;=), if it ha
 padding = 14.0        # space around the text of each pane, in points, 0 - 64
 scrollback = 10000    # lines kept per terminal
 option_as_alt = true
-cols = 100            # initial window size, in cells
-rows = 30
+cols = 160            # size of a new window, in cells; never larger than the screen
+rows = 40
 # shell = "/bin/zsh"  # your login shell when unset
 image_memory = 320    # MiB of decoded inline images kept per terminal
 # terminal_name = "nyx 0.1.0"
@@ -106,8 +106,8 @@ watermark = true
 <tr><td><code>padding</code></td><td>number</td><td><code>14.0</code></td><td>0 to 64</td><td>Space around the text of each pane, in points.</td></tr>
 <tr><td><code>scrollback</code></td><td>integer</td><td><code>10000</code></td><td>0 or more</td><td>Lines kept above the screen, per terminal.</td></tr>
 <tr><td><code>option_as_alt</code></td><td>boolean</td><td><code>true</code></td><td></td><td>The Option key works as Alt (Meta).</td></tr>
-<tr><td><code>cols</code></td><td>integer</td><td><code>100</code></td><td>0 to 65535</td><td>Width of a new window, in cells.</td></tr>
-<tr><td><code>rows</code></td><td>integer</td><td><code>30</code></td><td>0 to 65535</td><td>Height of a new window, in cells.</td></tr>
+<tr><td><code>cols</code></td><td>integer</td><td><code>160</code></td><td>0 to 65535</td><td>Width of a new window, in cells.</td></tr>
+<tr><td><code>rows</code></td><td>integer</td><td><code>40</code></td><td>0 to 65535</td><td>Height of a new window, in cells.</td></tr>
 <tr><td><code>shell</code></td><td>string or list of strings</td><td>unset</td><td>A program and its arguments</td><td>What runs in a new terminal. Your login shell when unset.</td></tr>
 <tr><td><code>image_memory</code></td><td>integer</td><td><code>320</code></td><td>0 or more</td><td>MiB of decoded inline images kept per terminal.</td></tr>
 <tr><td><code>terminal_name</code></td><td>string</td><td><code>"nyx &lt;version&gt;"</code></td><td>1 to 64 printable ASCII characters</td><td>The answer to a program that asks for the terminal's name.</td></tr>
@@ -133,7 +133,7 @@ watermark = true
 <p>With <code>true</code>, Option and a character send <code>ESC</code> and the character, as shells and editors expect of Alt. With <code>false</code>, Option types the special characters of your keyboard layout. The word-editing keys (<kbd>⌥</kbd><kbd>←</kbd>, <kbd>⌥</kbd><kbd>→</kbd>, <kbd>⌥</kbd><kbd>⌫</kbd>, <kbd>⌥</kbd><kbd>⌦</kbd>) work either way. See <a href="shortcuts.html">Shortcuts and menus</a>.</p>
 
 <h3>cols and rows</h3>
-<p>The size of a window that is not restored from a session. The window is made big enough for that many cells plus the padding and the bars around them. The first shell always gets at least 2 columns and 1 row.</p>
+<p>The size of a window that is not restored from a session. The window is made big enough for that many cells plus the padding and the bars around them, and no larger than the screen without the menu bar and the Dock. The first shell always gets at least 2 columns and 1 row.</p>
 
 <h3>shell</h3>
 <p>Two forms work:</p>

@@ -322,6 +322,22 @@ fn window_size_fits_the_configured_grid() {
     }
 }
 
+/// A grid that is too large for the screen makes a window as large as there is
+/// room, and never one that is smaller than a window gets.
+#[test]
+fn a_window_is_no_larger_than_the_screen_has_room() {
+    let cfg = Config::default();
+    assert_eq!((cfg.cols, cfg.rows), (160, 40));
+    let m = CellMetrics { font_px: 28.0, cell_w: 17.0, cell_h: 34.0 };
+    let whole = window_px_for_grid(&cfg, m, 2.0);
+    let points = (f64::from(whole.0) / 2.0, f64::from(whole.1) / 2.0);
+    assert_eq!(size_within(points, Some((2560.0, 1415.0))), points);
+    assert_eq!(size_within(points, None), points, "no screen is known");
+    assert_eq!(size_within(points, Some((1280.0, 700.0))), (1280.0, 700.0));
+    assert_eq!(size_within(points, Some((2560.0, 700.0))), (points.0, 700.0));
+    assert_eq!(size_within((10.0, 10.0), Some((1280.0, 700.0))), MIN_WINDOW);
+}
+
 /// Without the lock, for whatever reason, the app must leave the
 /// session alone: a lock that cannot be taken counts as a guest.
 #[test]
