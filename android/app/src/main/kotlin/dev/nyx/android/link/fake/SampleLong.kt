@@ -10,22 +10,21 @@ import dev.nyx.android.link.PictureRef.Source
 /** A conversation of a whole day, to scroll through. It is the same each time, so that it can be measured with. */
 object SampleLong {
     private const val ROUNDS = 40
-    private const val PAUSE = 1_800L
 
-    fun day(now: Long): List<AgentItem> = (0 until ROUNDS).flatMap { round(it, now - (ROUNDS - it) * PAUSE) }
+    fun day(): List<AgentItem> = (0 until ROUNDS).flatMap { round(it) }
 
     /** What comes next while it is read: a message that grows by a few words at a time. */
     fun growing(words: Int): Message =
         Message("long growing", ANSWERS[1].split(' ').let { all -> List(words) { all[it % all.size] } }.joinToString(" "))
 
-    private fun round(n: Int, at: Long): List<AgentItem> = buildList {
-        add(Prompt("d$n p", PROMPTS[n % PROMPTS.size], at = at))
+    private fun round(n: Int): List<AgentItem> = buildList {
+        add(Prompt("d$n p", PROMPTS[n % PROMPTS.size]))
         repeat(1 + n % 4) { step ->
             val kind = Step.Kind.entries[(n + step) % Step.Kind.entries.size]
             val pictures = if (n % 6 == 2 && step == 0) shots("d$n s$step", 1 + n % 4) else emptyList()
-            add(Step("d$n s$step", kind, TITLES.getValue(kind), note = "src/auth", failed = (n + step) % 7 == 3, pictures = pictures, at = at + 60))
+            add(Step("d$n s$step", kind, TITLES.getValue(kind), note = "src/auth", failed = (n + step) % 7 == 3, pictures = pictures))
         }
-        add(Message("d$n m", ANSWERS[n % ANSWERS.size], at = at + 300))
+        add(Message("d$n m", ANSWERS[n % ANSWERS.size]))
     }
 
     private fun shots(item: String, count: Int) = List(count) {

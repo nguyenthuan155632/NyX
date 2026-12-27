@@ -9,27 +9,24 @@ import dev.nyx.android.link.PictureRef.Source
 
 /** Longer conversations than those of the designs: one with all of Markdown, one with pictures. */
 object SampleAnswers {
-    private const val DAY = 86_400L
-
-    fun long(now: Long): List<AgentItem> = listOf(
-        Prompt("l1", "How does the refresh work now? Write it down for the others.", at = now - 120),
-        Step("l2", Step.Kind.Read, "Read 3 files", note = "src/auth", at = now - 100),
-        Step("l3", Step.Kind.Search, "Searched for issuedAt", at = now - 90),
-        Message("l4", ALL_OF_MARKDOWN, at = now - 60),
+    fun long(): List<AgentItem> = listOf(
+        Prompt("l1", "How does the refresh work now? Write it down for the others."),
+        Step("l2", Step.Kind.Read, "Read 3 files", note = "src/auth"),
+        Step("l3", Step.Kind.Search, "Searched for issuedAt"),
+        Message("l4", ALL_OF_MARKDOWN),
     )
 
-    fun pictures(now: Long): List<AgentItem> = listOf(
+    fun pictures(): List<AgentItem> = listOf(
         Prompt(
             "v1",
             "The sign-in page looks broken on my phone. It should look like the page on the web.",
             listOf(phone("v1:0", "signin-phone.png", Source.Prompt)),
-            at = now - DAY,
         ),
-        Step("v2", Step.Kind.Read, "Read signin.css", at = now - DAY),
-        Step("v3", Step.Kind.Read, "Read home.png", pictures = listOf(web("v3:0", "home.png", Source.Read)), at = now - DAY),
-        Message("v4", "The form has a fixed width of 480 px, wider than the phone. I’ll let it shrink.", at = now - DAY),
-        Step("v5", Step.Kind.Edit, "Edited signin.css", added = 6, removed = 2, at = now - 200),
-        Step("v6", Step.Kind.Run, "Ran pnpm build", result = "exit 0", at = now - 180),
+        Step("v2", Step.Kind.Read, "Read signin.css"),
+        Step("v3", Step.Kind.Read, "Read home.png", pictures = listOf(web("v3:0", "home.png", Source.Read))),
+        Message("v4", "The form has a fixed width of 480 px, wider than the phone. I’ll let it shrink."),
+        Step("v5", Step.Kind.Edit, "Edited signin.css", added = 6, removed = 2),
+        Step("v6", Step.Kind.Run, "Ran pnpm build", result = "exit 0"),
         Step(
             "v7",
             Step.Kind.Other,
@@ -41,9 +38,8 @@ object SampleAnswers {
                 web("v7:3", "Home, laptop", Source.Screenshot),
                 phone("v7:4", "Home, phone", Source.Screenshot),
             ),
-            at = now - 160,
         ),
-        Message("v8", "It fits now, on a small phone too. The laptop looks as before.", at = now - 120),
+        Message("v8", "It fits now, on a small phone too. The laptop looks as before."),
     )
 
     private fun phone(id: String, title: String, source: Source) = PictureRef(id, title, source, 1080, 2160)

@@ -415,8 +415,6 @@
         <item quantity="other">%1$d failed</item>
     </plurals>
     <string name="agent_thinking">Thinking</string>
-    <string name="agent_today">Today</string>
-    <string name="agent_yesterday">Yesterday</string>
     <string name="agent_reading_older">Reading earlier messages</string>
     <string name="agent_to_latest">Go to the latest</string>
     <string name="agent_show_more">Show more</string>

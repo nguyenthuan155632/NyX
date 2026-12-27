@@ -86,11 +86,11 @@ class FakeAgentSession(
             Scene.AsksRisky -> set(AgentStatus.Waiting, sample.tested, sample.risky(now()))
             Scene.AsksToChoose -> set(AgentStatus.Waiting, sample.edits, sample.choice(now()))
             Scene.Finished -> set(AgentStatus.Finished, sample.finished)
-            Scene.LongAnswer -> set(AgentStatus.Finished, SampleAnswers.long(now()))
-            Scene.Pictures -> set(AgentStatus.Finished, SampleAnswers.pictures(now()))
-            Scene.LongDay -> set(AgentStatus.Finished, SampleLong.day(now()))
+            Scene.LongAnswer -> set(AgentStatus.Finished, SampleAnswers.long())
+            Scene.Pictures -> set(AgentStatus.Finished, SampleAnswers.pictures())
+            Scene.LongDay -> set(AgentStatus.Finished, SampleLong.day())
             Scene.LongDayGoesOn -> {
-                val day = SampleLong.day(now())
+                val day = SampleLong.day()
                 set(AgentStatus.Working("Editing timeout.test.ts"), day)
                 thenPlay {
                     repeat(GROWS) {

@@ -49,9 +49,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -65,14 +62,11 @@ import dev.nyx.android.design.FieldShape
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
-import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.RoundButton
 import dev.nyx.android.design.Space
 import dev.nyx.android.design.described
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
-import dev.nyx.android.words.rememberWords
-import java.time.LocalDate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -103,7 +97,6 @@ fun ConversationList(
     items: List<AgentItem>,
     working: AgentStatus.Working?,
     online: Boolean,
-    today: LocalDate,
     pictures: Pictures,
     bottom: () -> Dp,
     end: ConversationEnd,
@@ -153,7 +146,7 @@ fun ConversationList(
     val answer = remember { { id: String -> (currentItems.find { it.id == id } as? AgentItem.Message)?.markdown.orEmpty() } }
     val currentBottom by rememberUpdatedState(bottom)
     val around = remember { Room(Space.s20, Space.s8) { currentBottom() + Space.s16 } }
-    val aboveBottom = remember { Room(Space.s8, 0.dp) { currentBottom() } }
+    val aboveBottom = remember { Room(Space.s12, 0.dp) { currentBottom() } }
     val currentToggle by rememberUpdatedState(::toggle)
     val onToggle = remember { { key: String -> currentToggle(key) } }
 
@@ -163,7 +156,7 @@ fun ConversationList(
                 InColumn(line.space) {
                     when (val content = line.content) {
                         is Line.Content.Part -> Part(content, answer, taps.message)
-                        is Line.Content.Whole -> Whole(content.entry, line.key in open, today, pictures, online, taps, onToggle)
+                        is Line.Content.Whole -> Whole(content.entry, line.key in open, pictures, online, taps, onToggle)
                     }
                 }
             }
@@ -178,10 +171,17 @@ fun ConversationList(
         AnimatedVisibility(readingOlder, Modifier.align(Alignment.TopCenter).padding(top = Space.s8), enter = fadeIn(), exit = fadeOut()) {
             ReadingOlder()
         }
-        // At the side, where few lines reach, and clear of the field.
-        Box(Modifier.align(Alignment.BottomCenter).widthIn(max = ReadingWidth).fillMaxWidth().padding(aboveBottom)) {
-            AnimatedVisibility(!follow.pinned && follow.isAway, Modifier.align(Alignment.CenterEnd), enter = fadeIn(), exit = fadeOut()) {
-                ToLatest(hasNews(items, follow.lastRead)) { scope.launch { follow.toEnd(list, animated = true) } }
+        // The conversation ends above the button instead of running on under it.
+        AnimatedVisibility(
+            !follow.pinned && follow.isAway,
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            Box(Modifier.fadesUp(Nyx.colors.background).padding(top = Space.s16).padding(aboveBottom), contentAlignment = Alignment.BottomCenter) {
+                Box(Modifier.widthIn(max = ReadingWidth).fillMaxWidth()) {
+                    ToLatest(hasNews(items, follow.lastRead), Modifier.align(Alignment.CenterEnd)) { scope.launch { follow.toEnd(list, animated = true) } }
+                }
             }
         }
     }
@@ -213,13 +213,11 @@ private class Room(private val sides: Dp, private val top: Dp, private val botto
 private fun Whole(
     entry: Entry,
     open: Boolean,
-    today: LocalDate,
     pictures: Pictures,
     online: Boolean,
     taps: ConversationTaps,
     onToggle: (String) -> Unit,
 ) = when (entry) {
-    is Entry.Day -> DayLine(dayName(entry.date, today, rememberWords()))
     is Entry.Said -> Said(entry, pictures, online, taps.picture) { taps.message(entry.prompt.id) }
     is Entry.Steps -> Column {
         StepGroup(entry.steps, open, { onToggle(entry.key) }, taps.step)
@@ -258,15 +256,6 @@ private fun QuestionStrip(question: String, onClick: () -> Unit) {
     }
 }
 
-@Composable
-private fun DayLine(name: String) = Text(
-    name,
-    Modifier.fillMaxWidth().semantics { heading() },
-    style = NyxType.tag,
-    color = Nyx.colors.muted,
-    textAlign = TextAlign.Center,
-)
-
 /** Earlier messages are on their way. */
 @Composable
 private fun ReadingOlder() {
@@ -280,10 +269,9 @@ private fun ReadingOlder() {
 
 /** Back to the end, which the person has scrolled away from. A dot says that something came meanwhile. */
 @Composable
-private fun ToLatest(news: Boolean, onClick: () -> Unit) {
+private fun ToLatest(news: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = Nyx.colors
-    // A ring of the ground keeps it apart from the words it stands beside.
-    Box(Modifier.background(colors.background, CircleShape).padding(6.dp)) {
+    Box(modifier) {
         RoundButton(
             Glyphs.ToBottom,
             stringResource(if (news) R.string.agent_new_messages else R.string.agent_to_latest),

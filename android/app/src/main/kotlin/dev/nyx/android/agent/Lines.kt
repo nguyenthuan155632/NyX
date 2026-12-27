@@ -14,7 +14,6 @@ import dev.nyx.android.agent.markdown.spaceBetween
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.Space
 import dev.nyx.android.link.AgentItem
-import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -53,7 +52,6 @@ fun linesOf(entries: List<Entry>): List<Line> = buildList {
 /** Room around what the person said, less between what the agent did and said. */
 private fun spaceAbove(above: Entry?, entry: Entry): Dp = when {
     above == null -> 0.dp
-    above is Entry.Day || entry is Entry.Day -> Space.s16
     // The line of the steps has room of its own around its words.
     above is Entry.Said && entry is Entry.Steps -> Space.s8
     above is Entry.Said || entry is Entry.Said -> Space.s20
@@ -69,7 +67,6 @@ private const val MUCH = 6_000
 @Composable
 fun rememberLines(items: List<AgentItem>): Shown {
     val keys = remember { StepKeys() }
-    val zone = remember { ZoneId.systemDefault() }
     val dark = Nyx.colors.isDark
     var ready by remember { mutableStateOf(emptyList<AgentItem>()) }
     val answers = remember(items) { items.mapNotNull { (it as? AgentItem.Message)?.markdown } }
@@ -79,5 +76,5 @@ fun rememberLines(items: List<AgentItem>): Shown {
         ready = items
     }
     val shown = if (quick) items else ready
-    return remember(shown) { Shown(shown, linesOf(entriesOf(shown, keys, zone))) }
+    return remember(shown) { Shown(shown, linesOf(entriesOf(shown, keys))) }
 }

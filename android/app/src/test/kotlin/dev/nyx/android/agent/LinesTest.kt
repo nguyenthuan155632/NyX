@@ -7,7 +7,6 @@ import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Prompt
 import dev.nyx.android.link.fake.SampleAnswers
 import dev.nyx.android.link.fake.SampleLong
-import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -19,7 +18,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class LinesTest {
-    private fun lines(vararg items: AgentItem) = linesOf(entriesOf(items.toList(), StepKeys(), ZoneOffset.UTC))
+    private fun lines(vararg items: AgentItem) = linesOf(entriesOf(items.toList(), StepKeys()))
 
     @Test
     fun `an answer has a row for each of its blocks`() {
@@ -41,7 +40,7 @@ class LinesTest {
 
     @Test
     fun `no two rows of a long day have the same key`() {
-        val lines = lines(*SampleLong.day(now = 1_800_000_000).toTypedArray())
+        val lines = lines(*SampleLong.day().toTypedArray())
         assertTrue(lines.size > 300)
         assertEquals(lines.size, lines.map { it.key }.toSet().size)
     }

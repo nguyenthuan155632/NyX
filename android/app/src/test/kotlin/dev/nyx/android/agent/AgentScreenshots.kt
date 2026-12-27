@@ -111,7 +111,7 @@ class AgentScreenshots(private val theme: String) {
 
     @Test
     fun longAnswer() {
-        picture("agent-long-answer-end") { Page(view(AgentStatus.Finished, SampleAnswers.long(SINCE))) }
+        picture("agent-long-answer-end") { Page(view(AgentStatus.Finished, SampleAnswers.long())) }
         compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(0)
         pause(600)
         capture("agent-long-answer-$theme")
@@ -125,7 +125,7 @@ class AgentScreenshots(private val theme: String) {
     fun awayFromTheEnd() = scrolledBack("agent-scrolled-back", keyboard = 0)
 
     private fun scrolledBack(name: String, keyboard: Int) {
-        compose.show(dark = theme == "dark", keyboard = keyboard) { Page(view(AgentStatus.Finished, SampleAnswers.long(SINCE))) }
+        compose.show(dark = theme == "dark", keyboard = keyboard) { Page(view(AgentStatus.Finished, SampleAnswers.long())) }
         pause(600)
         compose.onAllNodes(hasScrollToIndexAction()).onFirst().performTouchInput { swipeDown(top, bottom * 0.6f, 600) }
         pause(2_000)
@@ -134,11 +134,11 @@ class AgentScreenshots(private val theme: String) {
     }
 
     @Test
-    fun pictures() = picture("agent-pictures") { Page(view(AgentStatus.Finished, SampleAnswers.pictures(SINCE))) }
+    fun pictures() = picture("agent-pictures") { Page(view(AgentStatus.Finished, SampleAnswers.pictures())) }
 
     @Test
     fun viewer() {
-        compose.show(dark = theme == "dark") { Page(view(AgentStatus.Finished, SampleAnswers.pictures(SINCE))) }
+        compose.show(dark = theme == "dark") { Page(view(AgentStatus.Finished, SampleAnswers.pictures())) }
         pause(600)
         compose.onNodeWithContentDescription("Sign in, small phone").performClick()
         pause(600)
@@ -147,7 +147,7 @@ class AgentScreenshots(private val theme: String) {
 
     @Test
     fun picturesOnTheirWay() = picture("agent-pictures-loading") {
-        Page(view(AgentStatus.Finished, SampleAnswers.pictures(SINCE)), pictures = NoPictures)
+        Page(view(AgentStatus.Finished, SampleAnswers.pictures()), pictures = NoPictures)
     }
 
     @Test
@@ -202,10 +202,10 @@ class AgentScreenshots(private val theme: String) {
 
     @Test
     @Config(qualifiers = TABLET)
-    fun tabletLongAnswer() = picture("agent-long-answer-tablet") { Page(view(AgentStatus.Finished, SampleAnswers.long(SINCE))) }
+    fun tabletLongAnswer() = picture("agent-long-answer-tablet") { Page(view(AgentStatus.Finished, SampleAnswers.long())) }
 
     @Test
-    fun largeFontAnswer() = picture("agent-pictures-large-font", fontScale = 2f) { Page(view(AgentStatus.Working("Running pnpm test"), SampleAnswers.pictures(SINCE))) }
+    fun largeFontAnswer() = picture("agent-pictures-large-font", fontScale = 2f) { Page(view(AgentStatus.Working("Running pnpm test"), SampleAnswers.pictures())) }
 
     @Test
     @Config(qualifiers = FOLDABLE)

@@ -52,7 +52,7 @@ class AgentJsonTest {
         )
         assertEquals(
             listOf(
-                AgentItem.Prompt("1", "Fix it", at = 5),
+                AgentItem.Prompt("1", "Fix it"),
                 AgentItem.Message("2", "**Done**"),
                 AgentItem.Step(
                     "3", AgentItem.Step.Kind.Run, "Ran tests",

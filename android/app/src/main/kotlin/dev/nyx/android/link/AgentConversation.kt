@@ -50,9 +50,6 @@ sealed interface AgentStatus {
 sealed interface AgentItem {
     val id: String
 
-    /** Unix seconds when it was said or done, when the Mac tells. */
-    val at: Long?
-
     /** What the person asked for. */
     @Serializable
     @SerialName("prompt")
@@ -61,13 +58,12 @@ sealed interface AgentItem {
         /** Empty when it is only a picture. */
         val text: String,
         val pictures: List<PictureRef> = emptyList(),
-        override val at: Long? = null,
     ) : AgentItem
 
     /** What the agent says. */
     @Serializable
     @SerialName("message")
-    data class Message(override val id: String, val markdown: String, override val at: Long? = null) : AgentItem
+    data class Message(override val id: String, val markdown: String) : AgentItem
 
     /** Something the agent did. */
     @Serializable
@@ -90,7 +86,6 @@ sealed interface AgentItem {
         val detail: StepDetail? = null,
         /** What it saw: a file it read, a screenshot it took. */
         val pictures: List<PictureRef> = emptyList(),
-        override val at: Long? = null,
     ) : AgentItem {
         @Serializable
         enum class Kind { Read, Edit, Run, Search, Other }

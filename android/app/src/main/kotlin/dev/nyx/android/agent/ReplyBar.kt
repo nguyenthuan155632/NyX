@@ -71,10 +71,10 @@ fun ReplyBar(
 }
 
 /**
- * What scrolls below fades into [ground] before it reaches the field, and nothing of it is seen from there on: neither
- * beside the field nor between it and the keyboard, however high that is.
+ * What scrolls below fades into [ground] before it reaches what stands here, and nothing of it is seen from there on:
+ * neither beside the field nor between it and the keyboard, however high that is.
  */
-private fun Modifier.fadesUp(ground: Color) = drawWithCache {
+internal fun Modifier.fadesUp(ground: Color) = drawWithCache {
     val end = 28.dp.toPx()
     val fade = Brush.verticalGradient(0f to ground.copy(alpha = 0f), 0.6f to ground.copy(alpha = 0.9f), 1f to ground, endY = end)
     onDrawBehind { drawRect(fade) }

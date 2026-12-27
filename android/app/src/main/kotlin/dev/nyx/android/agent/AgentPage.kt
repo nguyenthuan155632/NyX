@@ -55,8 +55,6 @@ import dev.nyx.android.voice.Microphone
 import dev.nyx.android.voice.MicrophoneDenied
 import dev.nyx.android.voice.rememberMicrophone
 import dev.nyx.android.words.rememberWords
-import java.time.Instant
-import java.time.ZoneId
 
 /** One agent as the page shows it. [place] is the title of its tab. */
 data class AgentView(
@@ -326,7 +324,6 @@ private fun Middle(
             items = view.items,
             working = status as? AgentStatus.Working,
             online = online,
-            today = Instant.ofEpochSecond(view.now).atZone(ZoneId.systemDefault()).toLocalDate(),
             pictures = pictures,
             bottom = covered,
             end = ConversationEnd(
