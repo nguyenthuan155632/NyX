@@ -1,6 +1,9 @@
 package dev.nyx.android.home
 
 import androidx.compose.material3.Text
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -13,6 +16,7 @@ import dev.nyx.android.link.Workspace
 import dev.nyx.android.link.fake.SampleWorkspace
 import dev.nyx.android.screens.FOLDABLE
 import dev.nyx.android.screens.LARGE_TABLET
+import dev.nyx.android.screens.PHONE
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -52,6 +56,16 @@ class WideHomeTest {
                 ),
             )
         }
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun `every pane of a card is high enough for a finger`() {
+        show(SampleWorkspace.waiting(NOW))
+        val row = compose.onNode(hasText("dev server") and hasClickAction())
+        row.assertHeightIsAtLeast(48.dp)
+        row.performClick()
+        assertEquals(listOf(12L), opened)
     }
 
     @Test

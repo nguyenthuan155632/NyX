@@ -41,8 +41,7 @@ fun TabCard(tab: Tab, now: Long, onOpen: (pane: Long) -> Unit, modifier: Modifie
             LayoutMiniature(tab.layout, tab.panes)
         }
         Divider()
-        // Each row brings 4 dp of its own above and below.
-        Column(Modifier.layoutTrim(4.dp)) {
+        Column(Modifier.layoutTrim(PaneRowEdge)) {
             for (pane in tab.panes) PaneRow(pane, now, onOpen = { onOpen(pane.id) })
         }
     }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,6 +19,9 @@ import dev.nyx.android.link.Pane
 import dev.nyx.android.words.paneStatus
 import dev.nyx.android.words.rememberWords
 
+/** What a row brings above and below its text. The card takes that of the first and the last back. */
+val PaneRowEdge = 13.dp
+
 /** One pane of a tab: its state, its name, and what it is doing. */
 @Composable
 fun PaneRow(pane: Pane, now: Long, onOpen: () -> Unit) {
@@ -26,7 +30,7 @@ fun PaneRow(pane: Pane, now: Long, onOpen: () -> Unit) {
     val waiting = pane.state == Pane.State.Waiting
     Row(
         // The rows touch, so that each has all the height there is to tap on.
-        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onOpen).heightIn(min = 48.dp).padding(vertical = PaneRowEdge),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
