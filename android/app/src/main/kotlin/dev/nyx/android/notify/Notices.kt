@@ -58,13 +58,15 @@ private fun Snapshot.panes(): Map<Long, Placed> = workspace?.windows.orEmpty().f
 /**
  * What changes when the workspace goes from [before] to [after]. [before] is null for the first snapshot: agents
  * that wait are told then, work that had already finished is not. Nothing is raised for the [openPane], which
- * the user is looking at.
+ * the user is looking at. When they leave it with its question unanswered, that is told after all, quietly.
+ * [wasOpen] is the pane that was open at [before].
  */
 fun noticeChanges(
     before: Snapshot?,
     after: Snapshot,
     choices: NotificationChoices,
     openPane: Long?,
+    wasOpen: Long? = null,
 ): List<NoticeChange> {
     val old = before?.panes().orEmpty()
     val new = after.panes()
@@ -72,7 +74,7 @@ fun noticeChanges(
     return gone + new.values.mapNotNull { now ->
         val was = old[now.pane.id]
         if (now.pane.state == State.Waiting) {
-            waitingChange(was?.pane, before, now, after, choices, openPane)
+            waitingChange(was?.pane, before, now, after, choices, openPane, wasOpen)
         } else {
             endedChange(was?.pane, now, choices, openPane)
         }
@@ -86,14 +88,16 @@ private fun waitingChange(
     after: Snapshot,
     choices: NotificationChoices,
     openPane: Long?,
+    wasOpen: Long?,
 ): NoticeChange? {
     val pane = now.pane
     val says = after.asks(pane)
+    val left = pane.id == wasOpen && pane.id != openPane
     // The same words with a later beginning are a new question: the last one was answered in between.
     val stillWaiting = was?.state == State.Waiting && (was.since == pane.since || was.since == null)
     val said = if (stillWaiting) before?.asks(was) else null
     return when {
-        said == says -> null
+        said == says -> if (left && choices.needsAnswer) NoticeChange.Raise(now.notice(says), alert = false) else null
         // The ask was answered, or can't be read for a moment, and the pane has yet to say what comes next.
         said?.ask != null && says.ask == null && said.question == says.question -> null
         // What is shown for the pane is out of date, and the new question is not to be shown.

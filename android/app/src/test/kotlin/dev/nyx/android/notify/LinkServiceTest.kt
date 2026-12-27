@@ -211,11 +211,27 @@ class LinkServiceTest {
 
         container.notices.openPane.value = null
         link.show(Scene.NothingWaiting)
+        pass(LinkService.LEAVE_MS)
         pass()
         link.show(Scene.AgentWaiting)
         pass()
         container.notices.openPane.value = CLAUDE
         pass()
+        assertNotNull(up())
+    }
+
+    @Test
+    fun `a question that came while its page was open is told when the page is left`() {
+        container.notices.openPane.value = CLAUDE
+        start(Scene.AgentWaiting)
+        // Turned, or on the way to the other side of the pane.
+        container.notices.openPane.value = null
+        pass(200)
+        container.notices.openPane.value = CLAUDE
+        pass(1_000)
+        assertNull(up())
+        container.notices.openPane.value = null
+        pass(1_000)
         assertNotNull(up())
     }
 

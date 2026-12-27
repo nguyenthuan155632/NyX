@@ -98,14 +98,18 @@ class LinkService : Service() {
 
     private suspend fun watchWorkspace() {
         var before: Snapshot? = null
-        combine(container.link.workspace, container.asks.asks) { _, _ -> }.conflate().collect {
+        var wasOpen: Long? = null
+        combine(container.link.workspace, container.asks.asks, board.openPane) { _, _, _ -> }.conflate().collect {
             // A question and its details arrive one after the other. This takes them together.
-            delay(SETTLE_MS)
+            // A page that is only turned, or gives way to the other side of its pane, is back in a moment.
+            delay(if (board.openPane.value == wasOpen) SETTLE_MS else LEAVE_MS)
             val after = board.snapshot()
             if (after.workspace == null) return@collect
-            val changes = noticeChanges(before, after, container.settings.settings.value.notifications, board.openPane.value)
+            val open = board.openPane.value
+            val changes = noticeChanges(before, after, container.settings.settings.value.notifications, open, wasOpen)
             board.apply(changes, first = before == null)
             before = after
+            wasOpen = open
         }
     }
 
@@ -129,6 +133,7 @@ class LinkService : Service() {
     companion object {
         const val OFFLINE_AFTER_MS = 30_000L
         const val SETTLE_MS = 100L
+        const val LEAVE_MS = 600L
     }
 }
 

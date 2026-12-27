@@ -43,7 +43,8 @@ class NoticeChangesTest {
         after: Snapshot,
         choices: NotificationChoices = all,
         openPane: Long? = null,
-    ) = noticeChanges(before, after, choices, openPane)
+        wasOpen: Long? = null,
+    ) = noticeChanges(before, after, choices, openPane, wasOpen)
 
     private fun asking(ask: AgentAsk) = at(agent(State.Waiting, ask.question), asks = mapOf(11L to ask))
 
@@ -151,6 +152,17 @@ class NoticeChangesTest {
         assertEquals(emptyList<Raise>(), changes(working, at(agent(State.Finished)), openPane = 11).filterIsInstance<Raise>())
         assertEquals(listOf(Clear(11)), changes(waiting, at(agent(State.Waiting, "And this?")), openPane = 11))
         assertEquals(1, changes(working, waiting, openPane = 99).size)
+    }
+
+    @Test
+    fun `a question that is left unanswered on its page is told quietly`() {
+        val left = changes(waiting, waiting, wasOpen = 11).single() as Raise
+        assertEquals(Says.Asks("Run it?"), left.notice.says)
+        assertEquals(false, left.alert)
+        assertEquals(emptyList<NoticeChange>(), changes(waiting, waiting, openPane = 11, wasOpen = 11))
+        assertEquals(emptyList<NoticeChange>(), changes(waiting, waiting, openPane = 11))
+        assertEquals(emptyList<NoticeChange>(), changes(waiting, waiting, NotificationChoices(needsAnswer = false), wasOpen = 11))
+        assertEquals(emptyList<NoticeChange>(), changes(working, working, wasOpen = 11))
     }
 
     @Test
