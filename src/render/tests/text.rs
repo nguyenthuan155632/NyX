@@ -298,3 +298,48 @@ fn nerd_font_icons_never_use_al_bayan() {
         }
     }
 }
+
+/// Words shaped before are kept, whatever way they were read: a bracket in
+/// right-to-left text is the other way round from the same one in English.
+#[test]
+fn kept_words_do_not_change_what_a_row_shows() {
+    let rows = [
+        "fn add(a: u32) -> u32 { ( a ) + ( 1 ) } => <= != ... [ x ]",
+        "שלום ( עולם ) [ 12 ] <= abc ( שלום ) ...",
+        "abc ( def ) שלום ( עולם ) [ x ] ( ghi )",
+        "مرحبا ( بالعالم ) { 34 } ( abc )",
+        "a <= b < c -> d",
+        "שלום <= עולם < שלום -> עולם",
+        "abc <= def שלום <= עולם < abc < def",
+        "日本語 ( かな ) => 中文 [ 5 ]",
+        "naïve ( e\u{301} ) 👍🏽 🇻🇳 ❤\u{FE0F} \u{E0B0} \u{F418} ( ✓ )",
+    ];
+    let theme = crate::config::Colors::default().theme();
+    let mut fs = crate::startup::load_fonts();
+    let fam = resolve_family(&fs, "Menlo");
+    let m = CellMetrics { font_px: 28.0, cell_w: 17.0, cell_h: 34.0 };
+    let default = Attrs::new().family(family(fam.as_deref())).font_features(features(true));
+    let glyphs = |fs: &mut FontSystem, text: &str| {
+        let mut term = Terminal::new(80, 2, nyx_vt::Config::default());
+        term.advance(text.as_bytes());
+        let key = SnapKey { metrics: m, baseline: 20.0, focused: true, link: None };
+        let cur = CursorDraw { at: None, shape: CursorShape::Hidden, color: theme.cursor };
+        let mut row = RowSnap::default();
+        row.copy(&term, 0, &theme, key, &cur, &mut Rects(Vec::new()), &mut None);
+        let buf = shape_row(fs, &row, m, &default);
+        let run = |r: cosmic_text::LayoutRun| {
+            r.glyphs.iter().map(|g| (g.start, g.end, g.font_id, g.glyph_id, g.x, g.y, g.w, g.color_opt)).collect::<Vec<_>>()
+        };
+        buf.layout_runs().flat_map(run).collect::<Vec<_>>()
+    };
+    let alone = rows.map(|text| {
+        fs.shape_run_cache = Default::default();
+        glyphs(&mut fs, text)
+    });
+    for first in 0..rows.len() {
+        fs.shape_run_cache = Default::default();
+        for i in (first..rows.len()).chain(0..first) {
+            assert!(glyphs(&mut fs, rows[i]) == alone[i], "{:?} after {:?}", rows[i], rows[first]);
+        }
+    }
+}

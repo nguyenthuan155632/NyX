@@ -8,6 +8,9 @@ autotests = false
 [dependencies]
 arboard = "3.7.0"
 block2 = "0.5"
+# glyphon's text shaping, here to have it keep the words it shaped: see `shape` in
+# src/render/text.rs.
+cosmic-text = { version = "0.19", features = ["shape-run-cache"] }
 csv = "1.4"
 dirs = "7.0.0"
 ignore = "0.4"

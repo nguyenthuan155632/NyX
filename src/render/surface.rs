@@ -340,6 +340,9 @@ impl Surface {
         self.quads.extend_from_slice(&self.backdrops);
         let frame = self.frame;
         self.labels.retain(|_, l| l.used + 1 >= frame);
+        // Words are kept for the next frame only: output that scrolls has most of them
+        // again, and older ones would cost more to look after than they save.
+        gpu.font_system.shape_run_cache.trim(0);
 
         // Rasterize glyphs; when the atlas fills up it is emptied (and grown)
         // and everything is placed again.
@@ -660,8 +663,7 @@ impl Surface {
             if cache.preedit.is_none() || cache.preedit_text != pane.preedit {
                 let mut buf = row_buffer(m);
                 let attrs = default.clone().color(color(theme.fg));
-                buf.set_text(pane.preedit, &attrs, Shaping::Advanced, None);
-                buf.shape_until_scroll(&mut gpu.font_system, false);
+                shape(&mut gpu.font_system, &mut buf, vec![(pane.preedit, attrs.clone())], &attrs);
                 cache.preedit = Some(Shaped::new(buf));
                 cache.preedit_text.clear();
                 cache.preedit_text.push_str(pane.preedit);

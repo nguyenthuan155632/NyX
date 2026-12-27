@@ -74,9 +74,38 @@ pub(super) fn label_buffer(
     buf.set_wrap(Wrap::None);
     let mut spans = Vec::new();
     presentation_spans(fs, text, &attrs, &mut spans);
-    buf.set_rich_text(spans, &attrs, Shaping::Advanced, None);
-    buf.shape_until_scroll(fs, false);
+    shape(fs, &mut buf, spans, &attrs);
     buf
+}
+
+/// Shapes `spans` as the text of `buf`.
+///
+/// cosmic-text finds the words it shaped before by their text and look, not by the
+/// way they are read: after a line in Hebrew with a "<", the one in "a < b" would be
+/// drawn the other way round. So text with a right-to-left character neither takes
+/// words from there nor leaves any, and has a number on each character, which keeps
+/// its own words apart.
+pub(super) fn shape(fs: &mut FontSystem, buf: &mut Buffer, mut spans: Vec<(&str, Attrs)>, default: &Attrs) {
+    let kept = spans.iter().any(|(text, _)| !text.is_ascii() && text.contains(right_to_left)).then(|| {
+        let chars = spans.iter().flat_map(|(text, attrs)| {
+            text.char_indices().map(move |(i, c)| (&text[i..i + c.len_utf8()], attrs))
+        });
+        spans = chars.zip(1..).map(|((c, attrs), n)| (c, attrs.clone().metadata(n))).collect();
+        std::mem::take(&mut fs.shape_run_cache)
+    });
+    buf.set_rich_text(spans, default, Shaping::Advanced, None);
+    buf.shape_until_scroll(fs, false);
+    if let Some(kept) = kept {
+        fs.shape_run_cache = kept;
+    }
+}
+
+/// Characters that make text run from right to left: the blocks of such scripts and
+/// the marks that ask for it.
+fn right_to_left(c: char) -> bool {
+    matches!(c as u32,
+        0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF
+        | 0x200F | 0x202B | 0x202E | 0x2067)
 }
 
 /// Fonts tried in order for a symbol drawn as text that the main font lacks.
@@ -223,8 +252,7 @@ pub(super) fn shape_row(fs: &mut FontSystem, row: &RowSnap, m: CellMetrics, defa
         let attrs = span_attrs(s, default);
         presentation_spans(fs, &row.text[s.start..s.end], &attrs, &mut runs);
     }
-    buf.set_rich_text(runs, default, Shaping::Advanced, None);
-    buf.shape_until_scroll(fs, false);
+    shape(fs, &mut buf, runs, default);
     buf
 }
 
