@@ -28,7 +28,7 @@ fn shake(phone: ([u8; 32], Vec<u8>), mac: ([u8; 32], Vec<u8>)) -> (Result<Ends, 
 }
 
 /// What sends on one side, and what receives on the other.
-fn channel() -> (Sealer, Opener) {
+pub(super) fn channel() -> (Sealer, Opener) {
     let end = || ([1; 32], Purpose::Pair.preamble());
     let (phone, mac) = shake(end(), end());
     (phone.unwrap().0, mac.unwrap().1)

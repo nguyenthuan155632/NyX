@@ -13,6 +13,7 @@ mod channel;
 mod codes;
 mod findings;
 mod findings_wire;
+mod fuzz;
 mod git;
 mod git_wire;
 mod look;

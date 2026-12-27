@@ -100,7 +100,18 @@ impl Raw {
 
     /// Whether the Mac still takes something.
     pub(super) fn try_send(&mut self, message: &str) -> bool {
-        self.sealer.send(&mut self.stream, message.as_bytes()).is_ok()
+        self.try_send_bytes(message.as_bytes())
+    }
+
+    pub(super) fn try_send_bytes(&mut self, message: &[u8]) -> bool {
+        self.sealer.send(&mut self.stream, message).is_ok()
+    }
+
+    /// `message` as it would be sent, which it is not.
+    pub(super) fn sealed(&mut self, message: &[u8]) -> Vec<u8> {
+        let mut sealed = Vec::new();
+        self.sealer.send(&mut sealed, message).unwrap();
+        sealed
     }
 
     pub(super) fn receive(&mut self) -> io::Result<Vec<u8>> {
