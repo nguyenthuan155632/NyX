@@ -7,7 +7,12 @@ import dev.nyx.android.link.AgentJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class PlainSymbolsTest {
     @Test
     fun `the keys of a player become letters every phone has`() {
