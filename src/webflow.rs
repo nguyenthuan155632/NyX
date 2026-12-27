@@ -170,12 +170,6 @@ pub fn origin(url: &str) -> Option<String> {
     parts(url).map(|p| p.0)
 }
 
-/// `url` without its query and fragment, and without a name and password in it:
-/// what of an address can be told. `None` for what is not of the web.
-pub fn bare(url: &str) -> Option<String> {
-    parts(url).map(|(site, rest)| site + rest.split(['?', '#']).next().unwrap_or_default())
-}
-
 fn segments(rest: &str) -> Vec<String> {
     let path = rest.split(['?', '#']).next().unwrap_or_default();
     path.trim_matches('/').split('/').filter(|s| !s.is_empty()).map(|s| s.replace('*', "%2A")).collect()
