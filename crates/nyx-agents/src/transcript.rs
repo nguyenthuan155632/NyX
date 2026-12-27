@@ -21,6 +21,7 @@ mod claude;
 mod codex;
 mod conversation;
 pub mod limits;
+mod pasted;
 mod picture;
 mod result;
 mod tail;

@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 
 use super::picture::{Picture, PictureSource, inline};
 use super::result::{counted, diff, excerpt, of_command, output};
-use super::{Outcome, Row, StepDetail, StepKind, limits, step};
+use super::{Outcome, Row, StepDetail, StepKind, limits, pasted, step};
 use crate::text::{capped, file_name, one_line};
 
 /// What a `user` line starts with when Claude Code wrote it, not the person.
@@ -42,7 +42,7 @@ pub(super) fn rows(line: &str) -> Vec<Row> {
 fn prompt(id: &str, text: &str, pictures: Vec<Picture>) -> Option<Row> {
     let text = text.trim();
     let typed = !(text.is_empty() && pictures.is_empty()) && !NOT_TYPED.iter().any(|start| text.starts_with(start));
-    typed.then(|| Row::Prompt { id: id.to_string(), text: text.to_string(), pictures })
+    typed.then(|| Row::Prompt { id: id.to_string(), text: pasted::unmarked(text), pictures })
 }
 
 fn kind_of(block: &Value) -> Option<&str> {

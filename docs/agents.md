@@ -206,6 +206,8 @@ What holds:
   was added or changed. A step that waits for a permission is such a pending
   step. Codex writes a step only when it is done, so none of its steps is
   pending.
+- **A pasted text is shown without the marks** (`<pasted_content id="…">`) that
+  Claude Code puts around it for the agent.
 - **Files read one after another are one step**, `Read 3 files` with their names
   for its note, under the id of the first.
 - **Left out**: what the agent thinks, lines Claude Code writes for itself
