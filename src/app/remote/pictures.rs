@@ -46,6 +46,8 @@ pub(super) struct Handing {
     rest: VecDeque<Part>,
     /// What the panel says once it is done.
     news: String,
+    /// What the prompt of the agent has of it.
+    said: String,
     asked: Instant,
     reply: Reply,
 }
@@ -100,11 +102,11 @@ impl App {
         }
         self.end_words_to(id);
         let mut rest = parts(sent, text);
-        let news = news(sent, to.job.kind.program());
+        let (news, said) = (news(sent, to.job.kind.program()), said(sent, text));
         let first = rest.pop_front().ok_or("there is no picture")?;
         let step = self.paste_part(to, first)?;
         let what = if sent.iter().all(|sent| sent.file) { "the file" } else { "the picture" };
-        self.remote.handing.push(Handing { to, what, step, rest, news, asked, reply: reply.clone() });
+        self.remote.handing.push(Handing { to, what, step, rest, news, said, asked, reply: reply.clone() });
         if let Some(pane) = self.panes.get(&id) {
             self.redraw(pane.window);
         }
@@ -132,6 +134,7 @@ impl App {
                 }
                 Next::Done(done) => {
                     if done.is_ok() {
+                        self.agent_got(handing.to.pane, handing.said);
                         self.picture_came(handing.news);
                     }
                     let _ = handing.reply.try_send(done.map_err(|why| format!("{} may be in the prompt of the agent, but was not sent: {why}", handing.what)));
@@ -233,6 +236,18 @@ fn parts(sent: &[Sent], text: &str) -> VecDeque<Part> {
     parts
 }
 
+/// The same as the agent writes it down: with a label for each picture.
+fn said(sent: &[Sent], text: &str) -> String {
+    let (files, pictures): (Vec<&Sent>, Vec<&Sent>) = sent.iter().partition(|sent| sent.file);
+    let labels: Vec<String> = (1..=pictures.len()).map(|n| format!("[Image #{n}]")).collect();
+    let paths = || files.iter().map(|sent| sent.path.as_path());
+    let text = text.trim();
+    let words = if called(text).is_some() { format!("{text}\n{}", prompt::with_files(paths(), "")) } else { prompt::with_files(paths(), text) };
+    // A mention begins a line.
+    let gap = if labels.is_empty() { "" } else if files.is_empty() { " " } else { "\n" };
+    format!("{}{gap}{words}", labels.join(" ")).trim().into()
+}
+
 /// Such as "Pixel 9 sent a picture to claude · 2.0 MB".
 fn news(sent: &[Sent], to: &str) -> String {
     let from = sent.first().map_or("A phone", |sent| sent.from.as_str());
@@ -282,5 +297,15 @@ mod tests {
         assert_eq!(pasted(&[one.clone(), pdf.clone()], " /fix it"), ["text /fix ", "text it\n@/c.pdf\n", "picture /a.png"]);
         assert_eq!(pasted(&[one], "/fix it"), ["text /fix it ", "picture /a.png"]);
         assert_eq!(pasted(&[pdf], "/tmp/x is it"), ["text @/c.pdf\n/tmp/x is it"]);
+    }
+
+    #[test]
+    fn what_was_sent_reads_as_the_agent_writes_it_down() {
+        let sent = |path: &str, file| Sent { path: path.into(), from: String::new(), bytes: 1, file };
+        let (picture, pdf) = (sent("/a.png", false), sent("/c.pdf", true));
+        assert_eq!(said(&[picture.clone(), picture.clone()], " Both "), "[Image #1] [Image #2] Both");
+        assert_eq!(said(std::slice::from_ref(&picture), ""), "[Image #1]");
+        assert_eq!(said(std::slice::from_ref(&pdf), "Sum up"), "@/c.pdf\nSum up");
+        assert_eq!(said(&[picture, pdf], "Compare"), "[Image #1]\n@/c.pdf\nCompare");
     }
 }

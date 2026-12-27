@@ -14,7 +14,8 @@
 //! the same tailnet do: Tailscale forwards the port to it until it ends.
 //!
 //! It says what happens on its output, and takes commands on its input:
-//! `open` and `close` for pairing, `devices`, `note` for one more, and `quit`. The paired phones are
+//! `open` and `close` for pairing, `devices`, `note` for one more, `takeback` for the last
+//! of what waits while the agent works, as if it was edited at the Mac, and `quit`. The paired phones are
 //! kept in the folder for temporary files, so they stay paired when it is
 //! started again.
 
@@ -512,7 +513,7 @@ fn main() -> io::Result<()> {
     let hosts = route.as_ref().map_or_else(|| vec!["127.0.0.1".into(), "10.0.2.2".into()], |route| route.hosts.clone());
     println!("{name:?} listens on port {} of 127.0.0.1", server.port());
 
-    let (playing, serving, moving) = (host.clone(), host.clone(), host.clone());
+    let (playing, serving, moving, mac) = (host.clone(), host.clone(), host.clone(), host.clone());
     thread::spawn(move || talk::play(&playing, &hears));
     thread::spawn(move || serve(&serving));
     thread::spawn(move || {
@@ -560,9 +561,10 @@ fn main() -> io::Result<()> {
                 }
                 "devices" => show_devices(&server),
                 "note" => send_note(&server, &mut notes),
+                "takeback" => drop(mac.say(Said::TakeBack)),
                 "quit" => break,
                 "" => {}
-                other => println!("no command {other:?}: open, close, devices, note or quit"),
+                other => println!("no command {other:?}: open, close, devices, note, takeback or quit"),
             },
         }
     }

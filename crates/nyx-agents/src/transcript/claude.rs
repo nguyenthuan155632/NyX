@@ -4,11 +4,13 @@
 //! `user` and `assistant`: a prompt is a `user` line whose content is a text,
 //! each `text` and `tool_use` of the agent is a line of its own, and the result
 //! of a tool is a `user` line with a `tool_result`, beside which `toolUseResult`
-//! has it in a form to read.
+//! has it in a form to read. What the person says while the agent works is told by
+//! other lines first: see [`queue`](super::queue).
 
 use serde_json::{Map, Value};
 
 use super::picture::{Picture, PictureSource, inline};
+use super::queue::{self, From};
 use super::result::{counted, diff, excerpt, of_command, output};
 use super::subagent::{self, SubAgent, millis};
 use super::{Outcome, Row, StepDetail, StepKind, limits, local, pasted, refusal, step};
@@ -17,12 +19,12 @@ use crate::info::{self, Info};
 use crate::text::{capped, file_name, one_line};
 
 /// What a `user` line starts with when Claude Code wrote it, not the person.
-const NOT_TYPED: [&str; 8] = ["<command-name>", "<command-message>", "<local-command-", "<system-reminder>", "<task-notification>", "<bash-", "[Request interrupted", "Caveat: "];
+const NOT_TYPED: [&str; 9] = ["<command-name>", "<command-message>", "<local-command-", "<system-reminder>", "<task-notification>", "<agent-message", "<bash-", "[Request interrupted", "Caveat: "];
 
 /// What `line` adds to the conversation. `side`: the transcript is of a subagent.
 pub(super) fn rows(line: &str, side: bool) -> Vec<Row> {
     // Before it is parsed: most lines are neither, and some are long.
-    if !line.contains("\"user\"") && !line.contains("\"assistant\"") && !line.contains("\"permission-mode\"") && !line.contains("<task-notification>") && !local::may_be(line) {
+    if !line.contains("\"user\"") && !line.contains("\"assistant\"") && !line.contains("\"permission-mode\"") && !line.contains("\"queue-operation\"") && !line.contains("\"queued_command\"") && !local::may_be(line) {
         return Vec::new();
     }
     let Ok(Value::Object(top)) = serde_json::from_str::<Value>(line) else {
@@ -37,17 +39,24 @@ pub(super) fn rows(line: &str, side: bool) -> Vec<Row> {
     let content = top.get("message").and_then(|message| message.get("content"));
     if flag("isMeta") {
         let said = content.and_then(Value::as_str).filter(|_| side).and_then(|text| subagent::told_more(&top, text));
-        return said.and_then(|text| prompt(id, text, Vec::new())).into_iter().collect();
+        return said.and_then(|text| prompt(id, text, Vec::new(), From::Unsaid, None)).into_iter().collect();
     }
     let mut rows: Vec<Row> = Some(runs(&top)).filter(|info| !info.is_empty()).map(Row::Runs).into_iter().collect();
     rows.append(&mut match (top.get("type").and_then(Value::as_str), content) {
         (Some("user"), Some(Value::String(text))) => match local::printed(text) {
             Some(markdown) => vec![Row::Message { id: id.to_string(), markdown }],
-            None => prompt(id, text, Vec::new()).into_iter().collect(),
+            None if of_the_person(&top, side) => prompt(id, text, Vec::new(), from(&top), at(&top)).into_iter().collect(),
+            None => Vec::new(),
         },
         (Some("user"), Some(Value::Array(blocks))) => of_user(id, blocks, &top, line),
         (Some("assistant"), Some(Value::Array(blocks))) => of_assistant(id, blocks, at(&top)),
-        (Some("system"), None) => local::of_system(id, &top).into_iter().collect(),
+        (Some("system"), None) => local::of_system(id, &top),
+        (Some("queue-operation"), None) => queue::operation(&top, at(&top), said_by_person).into_iter().collect(),
+        (Some("attachment"), None) => match queue::taken_up(&top, side) {
+            Some(Value::String(text)) => prompt(id, text, Vec::new(), From::Queue(None), at(&top)).into_iter().collect(),
+            Some(Value::Array(blocks)) => prompt(id, &text_in(blocks), pictures(id, blocks, PictureSource::Prompt, line), From::Queue(None), at(&top)).into_iter().collect(),
+            _ => Vec::new(),
+        },
         _ => Vec::new(),
     });
     rows.extend(subagent::notice(&top).map(Row::Subagent));
@@ -66,11 +75,37 @@ fn runs(top: &Map<String, Value>) -> Info {
     Info { model: model.and_then(info::model), effort: text("effort").and_then(info::word), mode: text("permissionMode").and_then(info::mode), ..Info::default() }
 }
 
-fn prompt(id: &str, text: &str, pictures: Vec<Picture>) -> Option<Row> {
+/// Whether a `user` line is of the person. A plugin or a schedule writes such lines too,
+/// and to a subagent others speak.
+fn of_the_person(top: &Map<String, Value>, side: bool) -> bool {
+    let from = top.get("origin").and_then(|origin| origin.get("kind")).and_then(Value::as_str);
+    side || from.is_none_or(|from| from == "human")
+}
+
+/// Whether the prompt in a `user` line waited before it.
+fn from(top: &Map<String, Value>) -> From {
+    match top.get("promptSource").and_then(Value::as_str) {
+        Some("typed") => From::Typed,
+        Some("queued") => From::Queue(top.get("sentAtMs").and_then(Value::as_u64)),
+        _ => From::Unsaid,
+    }
+}
+
+/// `text` as the person typed it, unless Claude Code wrote it.
+fn said_by_person(text: &str) -> Option<String> {
     let command = local::typed(text);
     let text = command.as_deref().unwrap_or(text).trim();
-    let typed = !(text.is_empty() && pictures.is_empty()) && !NOT_TYPED.iter().any(|start| text.starts_with(start));
-    typed.then(|| Row::Prompt { id: id.to_string(), text: pasted::unmarked(text), pictures })
+    (!NOT_TYPED.iter().any(|start| text.starts_with(start))).then(|| pasted::unmarked(text))
+}
+
+fn prompt(id: &str, text: &str, pictures: Vec<Picture>, from: From, at: Option<Millis>) -> Option<Row> {
+    let text = said_by_person(text).filter(|text| !(text.is_empty() && pictures.is_empty()))?;
+    Some(Row::Prompt { id: id.to_string(), text, pictures, from, at })
+}
+
+/// The words among `blocks`.
+fn text_in(blocks: &[Value]) -> String {
+    blocks.iter().filter(|block| kind_of(block) == Some("text")).filter_map(|block| text_of(block, "text")).collect::<Vec<_>>().join("\n")
 }
 
 fn kind_of(block: &Value) -> Option<&str> {
@@ -104,8 +139,7 @@ fn of_user(id: &str, blocks: &[Value], top: &Map<String, Value>, line: &str) -> 
     let results: Vec<&Value> = blocks.iter().filter(|block| kind_of(block) == Some("tool_result")).collect();
     if results.is_empty() {
         // A prompt with a picture.
-        let words: Vec<&str> = blocks.iter().filter(|block| kind_of(block) == Some("text")).filter_map(|block| text_of(block, "text")).collect();
-        return prompt(id, &words.join("\n"), pictures(id, blocks, PictureSource::Prompt, line)).into_iter().collect();
+        return prompt(id, &text_in(blocks), pictures(id, blocks, PictureSource::Prompt, line), from(top), at(top)).into_iter().collect();
     }
     // What is beside the results is of the only one, when there is one.
     let beside = top.get("toolUseResult").filter(|_| results.len() == 1);
@@ -119,7 +153,7 @@ fn of_user(id: &str, blocks: &[Value], top: &Map<String, Value>, line: &str) -> 
         }
         let row = Row::Outcome { id: id.to_string(), outcome };
         // What the person said instead is a prompt like any other.
-        let words = refusal::instead(&said).and_then(|words| prompt(&format!("{id}:said"), words, Vec::new()));
+        let words = refusal::instead(&said).and_then(|words| prompt(&format!("{id}:said"), words, Vec::new(), From::Unsaid, None));
         Some(std::iter::once(row).chain(words))
     };
     let again = subagent::resumed(beside, at(top)).map(Row::Subagent);

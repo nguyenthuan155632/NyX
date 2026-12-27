@@ -23,6 +23,8 @@ pub(super) struct Typing {
     rest: Option<Payload>,
     /// When Return is pressed, once the text was read.
     press: Option<Instant>,
+    /// All of it, as the phone sent it.
+    said: String,
     asked: Instant,
     reply: Reply,
 }
@@ -75,7 +77,7 @@ impl App {
         match deliver(self.panes.get(&id), to, &Payload::plain(&first), self.went()) {
             Ok(way) => {
                 let rest = rest.map(|rest| Payload::plain(&rest));
-                self.remote.typing.push(Typing { to, way, rest, press: None, asked, reply });
+                self.remote.typing.push(Typing { to, way, rest, press: None, said: said.into(), asked, reply });
                 self.typed();
                 if let Some(pane) = self.panes.get(&id) {
                     self.redraw(pane.window);
@@ -178,11 +180,15 @@ impl App {
             // The phone was told that it did not work, and may say it again.
             let late = too_late(typing.asked, TYPING, now);
             let asks = !matches!(self.agents.takes(typing.to.pane), Ok(None));
-            let _ = typing.reply.try_send(match (late, asks) {
+            let done = match (late, asks) {
                 (true, _) => Err(LATE.into()),
                 (_, true) => Err(ASKED.into()),
                 _ => self.press_return(typing.to),
-            });
+            };
+            if done.is_ok() {
+                self.agent_got(typing.to.pane, typing.said);
+            }
+            let _ = typing.reply.try_send(done);
         }
         self.remote.typing.iter().filter_map(|typing| typing.press).min()
     }

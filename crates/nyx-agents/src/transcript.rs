@@ -28,6 +28,7 @@ pub mod limits;
 mod local;
 mod pasted;
 mod picture;
+mod queue;
 mod refusal;
 mod result;
 mod subagent;
@@ -35,6 +36,7 @@ mod tail;
 
 pub use conversation::{Conversation, Update};
 pub use picture::{Picture, PictureBytes, PicturePlace, PictureSource, read_picture};
+pub use queue::Sent;
 pub use subagent::{SubAgent, SubMeta, SubState, of_meta_name, steps_in, subagent_meta, subagent_transcript, subagents_folder};
 pub use tail::{Backward, Batch, Line, Tail, read_at};
 
@@ -42,8 +44,8 @@ pub use tail::{Backward, Batch, Line, Tail, read_at};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     /// What the person asked, with the pictures put into it. The text is empty
-    /// when there are only those.
-    Prompt { id: String, text: String, pictures: Vec<Picture> },
+    /// when there are only those. `queued`: the agent works and has not read it yet.
+    Prompt { id: String, text: String, pictures: Vec<Picture>, queued: bool },
     /// What the agent said, as Markdown.
     Message { id: String, markdown: String },
     Step(Step),
@@ -143,7 +145,9 @@ pub fn claude_transcript(config: &Path, cwd: &Path, session_id: &str) -> Option<
 pub(crate) enum Row {
     /// What it runs with from here on.
     Runs(Info),
-    Prompt { id: String, text: String, pictures: Vec<Picture> },
+    Prompt { id: String, text: String, pictures: Vec<Picture>, from: queue::From, at: Option<Millis> },
+    /// What the person said meanwhile waits, or does not any more.
+    Queue(queue::QueueNews),
     Message { id: String, markdown: String },
     /// A tool is called: a step that is pending. `file` is what it reads.
     /// `screen` when the pictures it gives back are of a screen or a page.
@@ -184,5 +188,7 @@ pub(crate) fn step(id: &str, kind: StepKind, title: String) -> Step {
 
 #[cfg(test)]
 mod picture_tests;
+#[cfg(test)]
+mod queue_tests;
 #[cfg(test)]
 mod tests;

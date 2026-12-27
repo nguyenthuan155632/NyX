@@ -70,7 +70,7 @@ fn states(items: &[AgentItem]) -> Vec<(&str, Told, Option<u32>)> {
 
 /// What is known once somebody looked for a while.
 fn later(convo: &mut Convo) -> Vec<AgentItem> {
-    convo.look().unwrap();
+    convo.look(&[]).unwrap();
     convo.view()
 }
 
@@ -90,9 +90,9 @@ fn each_subagent_is_told_with_its_step() {
     assert!(first.iter().all(|item| !matches!(item, AgentItem::Step(step) if step.pending && step.failed)), "what is gone does not run");
     // What one did so far is counted in its own transcript, of the one that works as of
     // the one that went on after it was done.
-    let news = convo.look().unwrap();
+    let news = convo.look(&[]).unwrap();
     assert_eq!(states(&news.items), [("toolu_01MORE", Running, Some(3))]);
-    assert_eq!(convo.look().unwrap().items, [], "told once");
+    assert_eq!(convo.look(&[]).unwrap().items, [], "told once");
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn the_hooks_are_the_first_to_know() {
     later(&mut convo);
     let now = |convo: &mut Convo, subs: Vec<Sub>| {
         convo.hear(&Heard { subs, ..Heard::default() });
-        convo.look().unwrap().items
+        convo.look(&[]).unwrap().items
     };
     let news = now(&mut convo, vec![heard("aruns000000000001", None, false, 500), heard("aback000000000001", None, true, 501)]);
     assert_eq!(states(&news), [("toolu_01BACK", Running, None), ("toolu_01RUNS", Done, None)]);
@@ -124,7 +124,7 @@ fn those_that_worked_go_with_the_agent() {
         let mut convo = session.open(&Heard::default());
         later(&mut convo);
         convo.hear(&gone);
-        let items = convo.look().unwrap().items;
+        let items = convo.look(&[]).unwrap().items;
         assert_eq!(states(&items).iter().map(|(item, state, _)| (*item, *state)).collect::<Vec<_>>(), [("toolu_01MORE", Failed), ("toolu_01RUNS", Failed)]);
         let AgentItem::Step(step) = &items[0] else { panic!("{items:?}") };
         assert_eq!((step.failed, step.result.as_deref(), convo.running()), (true, Some("stopped"), 0));

@@ -94,6 +94,26 @@ fn a_conversation_that_is_open_is_told_as_it_goes_on() {
     assert_eq!(desk.next(), AgentChange { status: Some(AgentStatus::Stopped { reason: None }), ..AgentChange::default() });
 }
 
+/// Its transcript says that something waits, and only NyX knows what.
+#[test]
+fn a_text_from_a_phone_is_told_once_the_transcript_says_that_it_waits() {
+    let desk = Desk::new("sent");
+    desk.talks.post(7, Some(desk.posted()));
+    desk.talks.view(7).unwrap();
+    desk.talks.sent(7, "And test it".into(), nyx_time("15:20:00.900"));
+    desk.nothing_comes();
+    let prompt = r#"{"type":"user","uuid":"p","timestamp":"2026-12-27T15:20:00.100Z","promptSource":"typed","message":{"role":"user","content":"Go"}}"#;
+    desk.add(&(r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-27T15:20:01.000Z"}"#.to_string() + "\n" + prompt + "\n"));
+    let told: Vec<_> = desk.next().upserts.into_iter().map(|item| if let AgentItem::Prompt { text, queued, .. } = item { (text, queued) } else { panic!("{item:?}") }).collect();
+    assert_eq!(told, [("Go".into(), false), ("And test it".into(), true)]);
+}
+
+/// Milliseconds since 1970 of a time on the day of the lines above.
+fn nyx_time(clock: &str) -> u64 {
+    let parts: Vec<f64> = clock.split(':').map(|part| part.parse().unwrap()).collect();
+    1_798_329_600_000 + ((parts[0] * 3600.0 + parts[1] * 60.0 + parts[2]) * 1000.0).round() as u64
+}
+
 /// An agent writes its last words down after its last hook, and NyX itself looks
 /// often while it waits for them.
 #[test]

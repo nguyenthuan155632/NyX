@@ -69,6 +69,14 @@ impl App {
         }
     }
 
+    /// A text from a phone went to the agent in pane `id`, with Return. While that works
+    /// its transcript may say only that something waits.
+    pub(super) fn agent_got(&self, id: u64, text: String) {
+        if let Some(running) = &self.remote.running {
+            running.link.talks.sent(id, text, crate::agents::millis());
+        }
+    }
+
     pub(super) fn post_agents(&self) {
         self.agents.panes().for_each(|id| self.post_agent(id));
     }

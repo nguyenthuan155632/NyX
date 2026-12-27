@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use nyx_agents::{Agent, Info};
-use nyx_agents::transcript::{Backward, Conversation, Item, StepDetail, Tail, Update, read_picture, subagents_folder};
+use nyx_agents::transcript::{Backward, Conversation, Item, Sent, StepDetail, Tail, Update, read_picture, subagents_folder};
 use nyx_remote::{AgentItem, SubState};
 use nyx_remote::limits::MAX_AGENT_ITEMS;
 
@@ -115,8 +115,9 @@ impl Convo {
         self.items.info()
     }
 
-    /// Reads on. An error is one of the file, which may not be there yet.
-    pub fn look(&mut self) -> io::Result<News> {
+    /// Reads on, with what was `sent` to the agent from a phone. An error is one of the
+    /// file, which may not be there yet.
+    pub fn look(&mut self, sent: &[Sent]) -> io::Result<News> {
         let mut news = News::default();
         let mut places: Vec<usize> = Vec::new();
         loop {
@@ -132,20 +133,21 @@ impl Convo {
                 places.clear();
                 (self.first, self.before, news.reset) = (0, self.tail.backward(), true);
             }
-            for update in batch.lines.iter().flat_map(|line| self.items.feed(line)) {
-                let (Update::Added(at) | Update::Changed(at)) = update;
-                self.came += usize::from(matches!(update, Update::Added(_)));
-                if at >= self.first && places.last() != Some(&at) {
-                    places.push(at);
+            for line in &batch.lines {
+                for update in self.items.feed(line) {
+                    news.reset |= self.takes(update, &mut places);
                 }
             }
             if !batch.more {
                 break;
             }
         }
+        for update in self.items.sent(sent) {
+            self.takes(update, &mut places);
+        }
         if news.reset {
             self.first = self.items.items().len().saturating_sub(MAX_AGENT_ITEMS);
-            places.retain(|at| *at >= self.first);
+            places = (self.first..self.items.items().len()).collect();
         }
         let shown = &self.items.items()[self.first..];
         places.extend(self.subs.look(shown).into_iter().map(|at| at + self.first));
@@ -160,6 +162,26 @@ impl Convo {
             self.forget();
         }
         Ok(news)
+    }
+
+    /// Notes in `places` what an update did. Whether all is to be told anew: a phone has
+    /// no word for one item that goes.
+    fn takes(&mut self, update: Update, places: &mut Vec<usize>) -> bool {
+        let (Update::Added(at) | Update::Changed(at) | Update::Removed(at)) = update;
+        self.came += usize::from(matches!(update, Update::Added(_)));
+        if matches!(update, Update::Removed(_)) {
+            places.retain(|place| *place != at);
+            places.iter_mut().filter(|place| **place > at).for_each(|place| *place -= 1);
+            if at < self.first {
+                self.first -= 1;
+                return false;
+            }
+            return true;
+        }
+        if at >= self.first && places.last() != Some(&at) {
+            places.push(at);
+        }
+        false
     }
 
     /// Keeps only the end, as if it was opened now.
@@ -303,16 +325,46 @@ mod tests {
         let mut convo = file.open();
         let view = convo.view();
         assert_eq!((view.len(), view.last().map(AgentItem::id)), (MAX_AGENT_ITEMS, convo.view().last().map(AgentItem::id)));
-        assert_eq!(convo.look().unwrap(), News::default());
+        assert_eq!(convo.look(&[]).unwrap(), News::default());
         file.add(&(said(500) + &reads(1)));
-        let news = convo.look().unwrap();
+        let news = convo.look(&[]).unwrap();
         assert_eq!((news.reset, news.items.len()), (false, 2));
         let pending = |item: &AgentItem| matches!(item, AgentItem::Step(step) if step.pending);
         assert_eq!(news.items.iter().map(pending).collect::<Vec<_>>(), [false, true]);
         file.add(&done(1));
-        let items = convo.look().unwrap().items;
+        let items = convo.look(&[]).unwrap().items;
         assert_eq!(ids(&items), ["r1"], "the same step, with its result");
         assert!(!pending(&items[0]));
+    }
+
+    fn waits(operation: &str, text: &str) -> String {
+        format!(r#"{{"type":"queue-operation","operation":"{operation}","timestamp":"2026-12-27T15:20:01.000Z","content":"{text}"}}"#) + "\n"
+    }
+
+    fn queued(items: &[AgentItem]) -> Vec<(&str, bool)> {
+        items.iter().filter_map(|item| if let AgentItem::Prompt { text, queued, .. } = item { Some((&**text, *queued)) } else { None }).collect()
+    }
+
+    #[test]
+    fn what_waits_is_told_and_what_is_taken_back_goes() {
+        let file = File::new("waits", &many(0..500));
+        let mut convo = file.open();
+        convo.view();
+        file.add(&(waits("enqueue", "one") + &waits("enqueue", "two") + &said(500)));
+        let news = convo.look(&[]).unwrap();
+        assert_eq!((news.reset, news.items.len(), queued(&news.items)), (false, 3, vec![("one", true), ("two", true)]));
+        let id = news.items[1].id().to_string();
+        // Read by the agent: only that item is told, and it is the same one.
+        file.add(&(r#"{"type":"attachment","uuid":"a","timestamp":"2026-12-27T15:20:01.000Z","attachment":{"type":"queued_command","prompt":"two","commandMode":"prompt","origin":{"kind":"human"}}}"#.to_string() + "\n"));
+        let news = convo.look(&[]).unwrap();
+        assert_eq!((news.reset, ids(&news.items), queued(&news.items)), (false, vec![&*id], vec![("two", false)]));
+        // Taken back, with something said in the same look: all is told anew.
+        file.add(&(said(501) + &waits("popAll", "one") + &said(502)));
+        let news = convo.look(&[]).unwrap();
+        assert_eq!((news.reset, news.items.len(), queued(&news.items)), (true, MAX_AGENT_ITEMS, vec![("two", false)]));
+        assert_eq!(ids(&news.items)[MAX_AGENT_ITEMS - 4..], [&*id, "m500", "m501", "m502"]);
+        assert_eq!(convo.view(), news.items);
+        assert_eq!(convo.look(&[]).unwrap(), News::default());
     }
 
     #[test]
@@ -322,9 +374,9 @@ mod tests {
         convo.view();
         let is = |item: &AgentItem| if let AgentItem::Step(step) = item { (step.pending, step.failed, step.result.clone()) } else { panic!("{item:?}") };
         convo.hear(&Heard { over: true, ..Heard::default() });
-        let items = convo.look().unwrap().items;
+        let items = convo.look(&[]).unwrap().items;
         assert_eq!((ids(&items), is(&items[0])), (vec!["r1"], (false, true, Some("stopped".into()))));
-        assert_eq!(convo.look().unwrap(), News::default(), "it is told once");
+        assert_eq!(convo.look(&[]).unwrap(), News::default(), "it is told once");
         assert_eq!(is(&convo.view()[1]), (false, true, Some("stopped".into())));
     }
 
@@ -337,7 +389,7 @@ mod tests {
         std::fs::write(&other, many(0..60_000)).unwrap();
         std::fs::rename(&other, &file.0).unwrap();
         let began = std::time::Instant::now();
-        let news = convo.look().unwrap();
+        let news = convo.look(&[]).unwrap();
         assert_eq!((news.reset, news.items.len(), news.items.last().map(AgentItem::id)), (true, MAX_AGENT_ITEMS, Some("m59999")));
         assert!(began.elapsed() < std::time::Duration::from_secs(4), "{:?}", began.elapsed());
     }
@@ -380,7 +432,7 @@ mod tests {
         let file = File::new("late", &(reads(1) + &many(0..300)));
         let mut convo = file.open();
         file.add(&done(1));
-        assert_eq!(convo.look().unwrap(), News::default());
+        assert_eq!(convo.look(&[]).unwrap(), News::default());
         let first = convo.view()[0].id().to_string();
         let (items, more) = convo.older(&first, 200).unwrap();
         assert_eq!((items.len(), items[0].id(), more), (101, "r1", false));
@@ -391,7 +443,7 @@ mod tests {
         let file = File::new("again", &many(0..9));
         let mut convo = file.open();
         std::fs::write(&file.0, said(77)).unwrap();
-        let news = convo.look().unwrap();
+        let news = convo.look(&[]).unwrap();
         assert_eq!((news.reset, news.items.len()), (true, 1));
         assert_eq!(convo.view(), news.items);
     }
@@ -418,9 +470,9 @@ mod tests {
         let file = File::new("later", "");
         std::fs::remove_file(&file.0).unwrap();
         let mut convo = file.open();
-        assert!(convo.look().is_err() && convo.view().is_empty());
+        assert!(convo.look(&[]).is_err() && convo.view().is_empty());
         file.add(&said(1));
-        assert_eq!(convo.look().unwrap().items.len(), 1);
+        assert_eq!(convo.look(&[]).unwrap().items.len(), 1);
     }
 
     #[test]
@@ -430,10 +482,10 @@ mod tests {
         let first = convo.view()[0].clone();
         let noise = format!(r#"{{"type":"noise","text":"{}"}}"#, "x".repeat(2_000_000)) + "\n";
         file.add(&(many(10..MOST) + &noise + &many(MOST..MOST + 100 + MAX_AGENT_ITEMS)));
-        assert_eq!(convo.look().unwrap().items.len(), MOST + 90 + MAX_AGENT_ITEMS);
+        assert_eq!(convo.look(&[]).unwrap().items.len(), MOST + 90 + MAX_AGENT_ITEMS);
         assert!(convo.items.items().len() < MOST);
         file.add(&said(9_999));
-        assert_eq!(convo.look().unwrap().items.len(), 1);
+        assert_eq!(convo.look(&[]).unwrap().items.len(), 1);
         // What is not kept is read again.
         let newest = convo.view().last().unwrap().id().to_string();
         let (items, _) = convo.older(&newest, 2 * MOST).unwrap();

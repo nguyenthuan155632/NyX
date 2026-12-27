@@ -8,6 +8,7 @@
 use serde_json::Value;
 
 use super::picture::{Picture, PictureSource};
+use super::queue::From;
 use super::result::{counted, diff, excerpt, of_command, output};
 use super::{Row, Step, StepDetail, StepKind, limits, refusal, step};
 use crate::info::{self, Info};
@@ -47,7 +48,7 @@ pub(super) fn rows(line: &str) -> Vec<Row> {
         return Vec::new();
     };
     let row = match text_of(&item, "type").unwrap_or_default() {
-        "UserMessage" => Some(words(&item)).filter(|text| !text.is_empty()).map(|text| Row::Prompt { id: id.into(), text, pictures: Vec::new() }),
+        "UserMessage" => Some(words(&item)).filter(|text| !text.is_empty()).map(|text| Row::Prompt { id: id.into(), text, pictures: Vec::new(), from: From::Typed, at: None }),
         "AgentMessage" => Some(words(&item)).filter(|text| !text.is_empty()).map(|markdown| Row::Message { id: id.into(), markdown }),
         "CommandExecution" => Some(command(id, &item)),
         "FileChange" => Some(change(id, &item)),

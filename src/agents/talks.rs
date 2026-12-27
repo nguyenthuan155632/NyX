@@ -9,6 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use nyx_agents::Agent;
+use nyx_agents::transcript::Sent;
 use nyx_agents::state::Sub;
 use nyx_remote::{AgentAsk, AgentChange, AgentGone, AgentInfo, AgentPage, AgentStatus, AgentView, Picture, StepDetail, SubState};
 
@@ -25,6 +26,10 @@ const INFO_EVERY: Duration = Duration::from_secs(1);
 /// A conversation is not closed this soon after it was asked for: the phone is
 /// only about to have it open.
 const OPENS: Duration = Duration::from_secs(10);
+
+/// So many of the texts that phones sent to a pane are kept, for its conversation to
+/// say what waits there (see [`Conversation::sent`](nyx_agents::transcript::Conversation::sent)).
+const SENT: usize = 16;
 
 /// What a pane has, as it was last said.
 #[derive(Clone, Debug, PartialEq)]
@@ -121,6 +126,7 @@ pub struct Talks {
 #[derive(Default)]
 struct Board {
     panes: HashMap<u64, Posted>,
+    sent: HashMap<u64, Vec<Sent>>,
     /// Something was posted since the thread looked.
     news: bool,
     over: bool,
@@ -140,11 +146,31 @@ impl Talks {
         let mut board = lock(&self.posted);
         match posted {
             Some(posted) => drop(board.panes.insert(pane, posted)),
-            None => drop(board.panes.remove(&pane)),
+            None => {
+                board.panes.remove(&pane);
+                board.sent.remove(&pane);
+            }
         }
         board.news = true;
         drop(board);
         self.wake.notify_all();
+    }
+
+    /// A text from a phone was typed in `pane`, with Return after it.
+    pub fn sent(&self, pane: u64, text: String, at: u64) {
+        let mut board = lock(&self.posted);
+        let sent = board.sent.entry(pane).or_default();
+        if sent.len() == SENT {
+            sent.remove(0);
+        }
+        sent.push(Sent { text, at });
+        board.news = true;
+        drop(board);
+        self.wake.notify_all();
+    }
+
+    fn sent_to(&self, pane: u64) -> Vec<Sent> {
+        lock(&self.posted).sent.get(&pane).cloned().unwrap_or_default()
     }
 
     /// Ends the thread that reads.
@@ -297,7 +323,7 @@ impl Talks {
             let mut change = match sub {
                 None => {
                     let posted = self.posted(pane);
-                    let change = talk.news(posted.as_ref());
+                    let change = talk.news(posted.as_ref(), &self.sent_to(pane));
                     for ((_, item), _) in talks.iter().filter(|((other, _), _)| *other == pane) {
                         if let Some(item) = item {
                             let now = match &posted {
@@ -314,7 +340,7 @@ impl Talks {
             // It was kept while this was read.
             if let Some(posted) = self.posted(pane).filter(|posted| posted.kept) {
                 let more = match sub {
-                    None => talk.news(Some(&posted)),
+                    None => talk.news(Some(&posted), &[]),
                     Some(_) => talk.sub_news(SubNow { paths: None, told: (AgentStatus::Unavailable, None), agent: posted.agent, heard: posted.heard() }),
                 };
                 change = then(change, more);
@@ -348,7 +374,7 @@ impl Talk {
         AgentView { status, items, ask, info: self.info.clone(), agents_running: self.running }
     }
 
-    fn news(&mut self, posted: Option<&Posted>) -> AgentChange {
+    fn news(&mut self, posted: Option<&Posted>, sent: &[Sent]) -> AgentChange {
         let mut change = AgentChange::default();
         // An agent that is gone leaves what was said, and what it ran with.
         let told = posted.map_or((AgentStatus::Stopped { reason: None }, None), Posted::told);
@@ -360,15 +386,15 @@ impl Talk {
             change.reset = true;
             change.upserts = self.convo.as_mut().map(Convo::view).unwrap_or_default();
         } else {
-            self.read_on(&mut change);
+            self.read_on(&mut change, sent);
         }
         let info = posted.map_or_else(|| self.info.clone(), |posted| posted.info(self.convo.as_ref()));
         self.tell(&mut change, told, info);
         change
     }
 
-    fn read_on(&mut self, change: &mut AgentChange) {
-        if let Some(news) = self.convo.as_mut().and_then(|convo| convo.look().ok()) {
+    fn read_on(&mut self, change: &mut AgentChange, sent: &[Sent]) {
+        if let Some(news) = self.convo.as_mut().and_then(|convo| convo.look(sent).ok()) {
             (change.reset, change.upserts) = (news.reset, news.items);
         }
     }
@@ -441,7 +467,7 @@ impl Talk {
         match (&now.paths, &mut self.convo) {
             (Some(_), Some(convo)) => {
                 convo.hear(&now.heard);
-                self.read_on(&mut change);
+                self.read_on(&mut change, &[]);
             }
             // The pane is kept on the Mac, or has another conversation.
             (None, Some(_)) => (self.convo, change.reset) = (None, true),

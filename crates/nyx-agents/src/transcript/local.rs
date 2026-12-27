@@ -1,13 +1,16 @@
 //! The commands of Claude Code in its transcript (`/compact`, or one the person made),
-//! which it writes in marks, and what one of its own printed.
+//! which it writes in marks, and what one of its own printed. So are those of the shell
+//! that the person typed after a `!`.
 
 use serde_json::{Map, Value};
 
 use super::Row;
+use super::queue::{From, QueueNews};
 use crate::commands::is_name;
 
 const NAME: &str = "command-name";
-const PRINTED: [&str; 2] = ["local-command-stdout", "local-command-stderr"];
+const PRINTED: [&str; 4] = ["local-command-stdout", "local-command-stderr", "bash-stdout", "bash-stderr"];
+const SHELL: &str = "bash-input";
 const NO_SUCH: &str = "Unknown command: ";
 
 /// Whether `line` can be one of type `system` that [`of_system`] reads.
@@ -18,6 +21,9 @@ pub(super) fn may_be(line: &str) -> bool {
 /// The command in `text`, as the person typed it.
 pub(super) fn typed(text: &str) -> Option<String> {
     let text = text.trim_start();
+    if text.starts_with("<bash-input>") {
+        return inside(text, SHELL).map(|command| format!("! {}", command.trim()));
+    }
     if !text.starts_with("<command-name>") && !text.starts_with("<command-message>") {
         return None;
     }
@@ -30,8 +36,17 @@ pub(super) fn typed(text: &str) -> Option<String> {
 /// What a command printed in the terminal, when `text` is that and it is anything.
 pub(super) fn printed(text: &str) -> Option<String> {
     let text = text.trim();
-    let mark = PRINTED.into_iter().find(|mark| text.strip_prefix('<').is_some_and(|text| text.starts_with(mark)))?;
-    let plain = plain(inside(text, mark)?);
+    let is = |mark: &&str| text.strip_prefix('<').and_then(|text| text.strip_prefix(*mark)).is_some_and(|text| text.starts_with('>'));
+    let mark = PRINTED.into_iter().find(is)?;
+    // Of the shell both are in one line.
+    let both = match text.split_once("</bash-stdout><bash-stderr>") {
+        Some((out, err)) if mark == "bash-stdout" => {
+            let (out, err) = (out.strip_prefix("<bash-stdout>")?, err.strip_suffix("</bash-stderr>").unwrap_or(err));
+            if out.is_empty() { err.to_string() } else { format!("{}\n{err}", out.trim_end_matches('\n')) }
+        }
+        _ => inside(text, mark)?.to_string(),
+    };
+    let plain = plain(&both);
     let lines: Vec<&str> = plain.lines().map(str::trim_end).collect();
     let said = lines.join("\n");
     let said = said.trim_matches('\n');
@@ -44,15 +59,18 @@ pub(super) fn printed(text: &str) -> Option<String> {
 }
 
 /// What a line of type `system` says: a command, what it printed, or that there is
-/// none of that name.
-pub(super) fn of_system(id: &str, top: &Map<String, Value>) -> Option<Row> {
-    let text = top.get("content")?.as_str()?;
+/// none of that name. That is all there is of one that waited.
+pub(super) fn of_system(id: &str, top: &Map<String, Value>) -> Vec<Row> {
+    let text = |key: &str| top.get(key).and_then(Value::as_str);
+    let (Some(kind), Some(text)) = (text("subtype"), text("content")) else { return Vec::new() };
     let message = |markdown| Row::Message { id: id.into(), markdown };
-    match top.get("subtype")?.as_str()? {
-        "local_command" => typed(text).map(|text| Row::Prompt { id: id.into(), text, pictures: Vec::new() }).or_else(|| printed(text).map(message)),
-        "informational" => text.starts_with(NO_SUCH).then(|| message(plain(text))),
+    let row = match kind {
+        "local_command" => typed(text).map(|text| Row::Prompt { id: id.into(), text, pictures: Vec::new(), from: From::Unsaid, at: None }).or_else(|| printed(text).map(message)),
+        "informational" => text.strip_prefix(NO_SUCH).map(|_| message(plain(text))),
         _ => None,
-    }
+    };
+    let ended = text.strip_prefix(NO_SUCH).map(|name| Row::Queue(QueueNews::Settled { text: name.trim().into() }));
+    ended.filter(|_| row.is_some()).into_iter().chain(row).collect()
 }
 
 /// What stands between `<mark>` and the last `</mark>`: a person can write one too.
@@ -115,6 +133,11 @@ mod tests {
         assert_eq!(is(" \u{1b}[1mUsage\u{1b}[22m  \n  ``` 4%\n").as_deref(), Some("````\n Usage\n  ``` 4%\n````"));
         assert_eq!((is(""), is(" \u{1b}[0m\n "), printed("<local-command-caveat>x</local-command-caveat>")), (None, None, None));
         assert_eq!(printed("<local-command-stderr>no</local-command-stderr>").as_deref(), Some("no"));
+        // A command of the shell.
+        assert_eq!(typed("<bash-input>ls -a</bash-input>").as_deref(), Some("! ls -a"));
+        let shell = |out: &str, err: &str| printed(&format!("<bash-stdout>{out}</bash-stdout><bash-stderr>{err}</bash-stderr>"));
+        assert_eq!((shell("a.rs", ""), shell("", "no such file"), shell("", "")), (Some("a.rs".into()), Some("no such file".into()), None));
+        assert_eq!(shell("a.rs\n", "one\n").as_deref(), Some("```\na.rs\none\n```"));
         assert!(["\u{1b}", "\u{1b}[", "\u{1b}]8", "\u{1b}[31"].iter().all(|cut| is(cut).is_none()));
     }
 

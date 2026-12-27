@@ -132,9 +132,9 @@ pub fn typed(ask: &Ask, text: &str) -> Decision {
 /// `subs` knows more of the subagents.
 pub fn item(item: &Item, subs: &Subs) -> AgentItem {
     match item {
-        Item::Prompt { id, text, pictures } => {
+        Item::Prompt { id, text, pictures, queued } => {
             let (text, files) = prompt::read(text);
-            AgentItem::Prompt { id: id.clone(), text, pictures: self::pictures(pictures), files }
+            AgentItem::Prompt { id: id.clone(), text, pictures: self::pictures(pictures), files, queued: *queued }
         }
         Item::Message { id, markdown } => AgentItem::Message { id: id.clone(), markdown: markdown.clone() },
         Item::Step(step) => AgentItem::Step(self::step(step, subs)),

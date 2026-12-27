@@ -1,9 +1,9 @@
 //! An agent that plays the same piece over and over: it works, asks for a
 //! permission, asks to choose, asks for something that cannot be undone, and
-//! is done.
+//! is done. What it is told while it works waits until the step is over.
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nyx_remote::{
     AgentAnswer, AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentFile, AgentPicture, AgentStatus, AgentStep, AgentView, AskedBy, EditKind,
@@ -31,6 +31,8 @@ pub enum Said {
     Answer(AgentAnswer),
     /// With what goes with it.
     Text(String, Sent),
+    /// At the Mac: the last that waits is taken back into the prompt.
+    TakeBack,
 }
 
 pub struct Talk {
@@ -45,7 +47,7 @@ impl Talk {
     pub fn new() -> Self {
         let items = (1..=OLD).map(|n| {
             let id = format!("i{n}");
-            if n % 2 == 1 { AgentItem::Prompt { id, text: format!("Earlier request {n}"), pictures: Vec::new(), files: Vec::new() } } else { message(id, &format!("Earlier answer **{n}**, long done.")) }
+            if n % 2 == 1 { AgentItem::Prompt { id, text: format!("Earlier request {n}"), pictures: Vec::new(), files: Vec::new(), queued: false } } else { message(id, &format!("Earlier answer **{n}**, long done.")) }
         });
         Self { view: AgentView { status: AgentStatus::Ready, items: items.collect(), ask: None, info: Some(info(14)), agents_running: 0 }, helpers: Vec::new(), last: OLD }
     }
@@ -116,6 +118,9 @@ impl Talk {
             self.view.info = info.clone();
         }
         self.view.agents_running = change.agents_running.unwrap_or(self.view.agents_running);
+        if change.reset {
+            self.view.items.clear();
+        }
         for item in &change.upserts {
             match self.view.items.iter_mut().find(|old| old.id() == item.id()) {
                 Some(old) => *old = item.clone(),
@@ -149,6 +154,10 @@ fn info(used: u8) -> AgentInfo {
     }
 }
 
+fn prompt(id: &str, text: &str, sent: &Sent, queued: bool) -> AgentItem {
+    AgentItem::Prompt { id: id.into(), text: text.into(), pictures: sent.pictures.clone(), files: sent.files.clone(), queued }
+}
+
 fn message(id: String, markdown: &str) -> AgentItem {
     AgentItem::Message { id, markdown: markdown.into() }
 }
@@ -159,7 +168,7 @@ pub fn play(mac: &FakeMac, said: &Receiver<Said>) {
     let mut request = Some(("Fix the login timeout and test it.".to_owned(), Sent::default()));
     loop {
         if let Some((text, Sent { pictures, files })) = request.take() {
-            player.add(|id| AgentItem::Prompt { id, text, pictures, files });
+            player.add(|id| AgentItem::Prompt { id, text, pictures, files, queued: false });
         }
         player.piece();
         player.tell(AgentStatus::Finished, None);
@@ -190,6 +199,7 @@ impl Player<'_> {
             }
             Said::Answer(_) => self.say("All right, I won’t run it."),
             Said::Text(text, sent) => self.heard(text, sent),
+            Said::TakeBack => {}
         }
         self.work("Thinking");
         let options = ["Log out at once", "Warn first", "Extend the session"];
@@ -200,14 +210,14 @@ impl Player<'_> {
                 let label = options.get(index as usize).map_or("nothing", |option| &option.label);
                 self.say(&format!("Expired sessions now follow **{}**.", label.to_lowercase()));
             }
-            Said::Answer(_) => {}
+            Said::Answer(_) | Said::TakeBack => {}
             Said::Text(text, sent) => self.heard(text, sent),
         }
         self.work("Cleaning up");
         let ask = AgentPermission { question: "Delete the 3 old branches?".into(), tool: "Bash".into(), command: Some("git push origin --delete old-1 old-2 old-3".into()), risky: true, ..place() };
         match self.wait(AgentAsk::Permission(ask)) {
             Said::Answer(AgentAnswer::Approve) => self.step(StepKind::Run, "Deleted 3 branches", |step| step.result = Some("done".into())),
-            Said::Answer(_) => self.say("The branches stay."),
+            Said::Answer(_) | Said::TakeBack => self.say("The branches stay."),
             Said::Text(text, sent) => self.heard(text, sent),
         }
         self.run_tests();
@@ -254,15 +264,47 @@ impl Player<'_> {
     fn work(&self, activity: &str) {
         self.help();
         self.tell(AgentStatus::Working { activity: Some(activity.into()) }, None);
-        // Something the person says meanwhile.
-        if let Ok(Said::Text(text, sent)) = self.said.recv_timeout(STEP) {
-            self.heard(text, sent);
+        // What the person says meanwhile waits until it is done with this.
+        let (end, mut waiting) = (Instant::now() + STEP, Vec::new());
+        while let Ok(said) = self.said.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            match said {
+                Said::Text(text, sent) => {
+                    let id = self.mac.talk.lock().unwrap().fresh();
+                    self.shows(prompt(&id, &text, &sent, true));
+                    waiting.push((id, text, sent));
+                }
+                Said::TakeBack => match waiting.pop() {
+                    Some((id, ..)) => self.takes_back(&id),
+                    None => println!("nothing waits"),
+                },
+                Said::Answer(_) => {}
+            }
+        }
+        for (id, text, sent) in &waiting {
+            self.shows(prompt(id, text, sent, false));
+        }
+        if let Some((.., sent)) = waiting.last() {
+            self.answers(sent);
         }
     }
 
-    fn heard(&self, text: String, Sent { pictures, files }: Sent) {
+    fn shows(&self, item: AgentItem) {
+        self.mac.agent(AgentChange { upserts: vec![item], ..AgentChange::default() });
+    }
+
+    /// The item goes. No phone knows of one that goes alone, so it gets the others anew.
+    fn takes_back(&self, id: &str) {
+        let items = self.mac.talk.lock().unwrap().view.items.iter().filter(|item| item.id() != id).cloned().collect();
+        self.mac.agent(AgentChange { upserts: items, reset: true, ..AgentChange::default() });
+    }
+
+    fn heard(&self, text: String, sent: Sent) {
+        self.add(|id| prompt(&id, &text, &sent, false));
+        self.answers(&sent);
+    }
+
+    fn answers(&self, Sent { pictures, files }: &Sent) {
         let (seen, read) = (pictures.len(), files.first().map(|file| format!("I read **{}**. I’ll keep it in mind.", file.name)));
-        self.add(|id| AgentItem::Prompt { id, text, pictures, files });
         self.say(if let Some(read) = &read { read } else if seen > 0 { "I see the picture. I’ll keep it in mind." } else { "Understood. I’ll keep that in mind." });
     }
 
@@ -311,14 +353,15 @@ impl Player<'_> {
             self.helper(|helper| helper.ask(Some(ask.clone())));
         }
         self.tell(AgentStatus::Waiting, Some(ask));
-        self.said.recv().unwrap_or(Said::Answer(AgentAnswer::Deny))
+        // Nothing waits while it asks.
+        self.said.iter().find(|said| !matches!(said, Said::TakeBack)).unwrap_or(Said::Answer(AgentAnswer::Deny))
     }
 
     /// What the person asks for next, if that comes first.
     fn rest(&self) -> Option<(String, Sent)> {
         match self.said.recv_timeout(REST) {
             Ok(Said::Text(text, sent)) => Some((text, sent)),
-            Ok(Said::Answer(_)) => None,
+            Ok(Said::Answer(_) | Said::TakeBack) => None,
             Err(RecvTimeoutError::Timeout) => Some(("Do it once more.".into(), Sent::default())),
             Err(RecvTimeoutError::Disconnected) => std::process::exit(0),
         }

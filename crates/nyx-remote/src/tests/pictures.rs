@@ -34,7 +34,7 @@ fn the_pictures_of_a_conversation_are_written_as_the_document_says() {
     both(full, r#"{"id":"t1:0","title":"login.png","source":"Read","width":800,"height":600}"#);
     both(vec![PictureSource::Prompt, PictureSource::Read, PictureSource::Tool, PictureSource::Screenshot], r#"["Prompt","Read","Tool","Screenshot"]"#);
     both(
-        AgentItem::Prompt { id: "1".into(), text: "Like this".into(), pictures: vec![AgentPicture { source: PictureSource::Prompt, ..picture("1:0") }], files: vec![] },
+        AgentItem::Prompt { id: "1".into(), text: "Like this".into(), pictures: vec![AgentPicture { source: PictureSource::Prompt, ..picture("1:0") }], files: vec![], queued: false },
         r#"{"type":"prompt","id":"1","text":"Like this","pictures":[{"id":"1:0","source":"Prompt"}]}"#,
     );
     let step = AgentStep { id: "2".into(), kind: StepKind::Other, title: "Used computer".into(), pictures: vec![picture("2:0")], ..AgentStep::default() };
@@ -83,7 +83,7 @@ fn too_many_pictures_of_an_item_are_cut() {
     let session = mac.session(&mac.pair("Phone"));
     let mut pictures = vec![picture(&"x".repeat(MAX_ID + 1))];
     pictures.extend((0..=MAX_ITEM_PICTURES).map(|i| AgentPicture { title: Some("t".repeat(MAX_LINE + 1)), ..picture(&i.to_string()) }));
-    mac.say(7, AgentItem::Prompt { id: "p".into(), text: String::new(), pictures, files: vec![] });
+    mac.say(7, AgentItem::Prompt { id: "p".into(), text: String::new(), pictures, files: vec![], queued: false });
     let view = session.agent_open(7, LONG).unwrap();
     let AgentItem::Prompt { pictures, .. } = &view.items[0] else { panic!("a prompt") };
     assert_eq!((pictures.len(), pictures[0].id.as_str()), (MAX_ITEM_PICTURES, "0"));

@@ -35,7 +35,7 @@ fn a_file_is_written_as_the_document_says() {
     assert!(read(r#""kind":"folder","name":"x""#).unwrap_err().contains("folder"));
     let told = Uploaded { file: "9f3c".into(), name: Some("Plan.pdf".into()), size: Some(4), kind: Some(UploadKind::File), ..Uploaded::default() };
     both(told, r#"{"file":"9f3c","name":"Plan.pdf","size":4,"kind":"file"}"#);
-    let prompt = |size| AgentItem::Prompt { id: "1".into(), text: "Sum it up".into(), pictures: vec![], files: vec![AgentFile { name: "Plan.pdf".into(), size, kind: UploadKind::File }] };
+    let prompt = |size| AgentItem::Prompt { id: "1".into(), text: "Sum it up".into(), pictures: vec![], files: vec![AgentFile { name: "Plan.pdf".into(), size, kind: UploadKind::File }], queued: false };
     both(prompt(Some(4)), r#"{"type":"prompt","id":"1","text":"Sum it up","files":[{"name":"Plan.pdf","size":4,"kind":"file"}]}"#);
     both(prompt(None), r#"{"type":"prompt","id":"1","text":"Sum it up","files":[{"name":"Plan.pdf","kind":"file"}]}"#);
     assert_eq!(crate::feature::UPLOAD_FILES, "upload_files");

@@ -10,8 +10,10 @@ use std::path::Path;
 
 use super::picture::{Picture, PictureBytes, PictureSource, read_picture};
 use super::subagent::{SubNews, SubWhat};
+use super::queue::{From, Queue, QueueNews, Sent};
 use super::tail::{Line, read_at};
 use super::{DetailRef, Item, Outcome, Row, Step, StepDetail, StepKind, claude, codex, limits, refusal};
+use crate::Millis;
 use crate::hook::Agent;
 use crate::info::Info;
 use crate::text::{capped, file_name, one_line};
@@ -23,6 +25,9 @@ pub enum Update {
     Added(usize),
     /// The item at this place is another than it was.
     Changed(usize),
+    /// The item that was at this place is gone, and those after it moved up: the person
+    /// took back what the agent had not read. An update after this one counts without it.
+    Removed(usize),
 }
 
 /// One file of a step that reads.
@@ -52,6 +57,8 @@ pub struct Conversation {
     screens: HashSet<String>,
     /// What was said of subagents whose step lies before what was read.
     waiting: Vec<(SubNews, DetailRef)>,
+    /// What the person said that the agent has not read yet.
+    queue: Queue,
     /// It is of a subagent.
     side: bool,
     info: Info,
@@ -59,7 +66,7 @@ pub struct Conversation {
 
 impl Conversation {
     pub fn new(agent: Agent) -> Self {
-        Self { agent, items: Vec::new(), calls: HashMap::new(), places: HashMap::new(), reads: HashMap::new(), orphans: HashMap::new(), screens: HashSet::new(), waiting: Vec::new(), side: false, info: Info::default() }
+        Self { agent, items: Vec::new(), calls: HashMap::new(), places: HashMap::new(), reads: HashMap::new(), orphans: HashMap::new(), screens: HashSet::new(), waiting: Vec::new(), queue: Queue::default(), side: false, info: Info::default() }
     }
 
     /// The conversation that a subagent has with the agent that started it, from the
@@ -91,10 +98,12 @@ impl Conversation {
                     self.info = info.over(std::mem::take(&mut self.info));
                     None
                 }
-                Row::Prompt { id, text, mut pictures } => {
+                Row::Prompt { id, text, mut pictures, from, at } => {
                     pictures.iter_mut().for_each(|picture| picture.shift(line.offset));
-                    Some(self.add(Item::Prompt { id, text: capped(&text, limits::TEXT), pictures }))
+                    updates.append(&mut self.prompt(id, capped(&text, limits::TEXT), pictures, from, at));
+                    None
                 }
+                Row::Queue(news) => self.queued(news, line.offset),
                 Row::Message { id, markdown } => Some(self.add(Item::Message { id, markdown: capped(&markdown, limits::TEXT) })),
                 Row::Call { step, file, screen } => {
                     if screen {
@@ -115,7 +124,8 @@ impl Conversation {
                     Some(self.call(step, file))
                 }
             };
-            if let Some(update) = update.filter(|update| !updates.contains(update)) {
+            // A place is not the same item any more once one before it is gone.
+            if let Some(update) = update.filter(|update| matches!(update, Update::Removed(_)) || !updates.contains(update)) {
                 updates.push(update);
             }
         }
@@ -138,6 +148,13 @@ impl Conversation {
         for (news, place) in std::mem::take(&mut self.waiting) {
             before.hear(news, place);
         }
+        let (gone, settled) = self.queue.follows(std::mem::take(&mut before.queue));
+        for id in &settled {
+            before.settle_prompt(id);
+        }
+        for id in &gone {
+            before.remove(id);
+        }
         // Files read on both sides of where the two meet are one step.
         let shift = before.items.len();
         let seam = shift.checked_sub(1).filter(|last| before.reads.contains_key(last) && self.reads.contains_key(&0));
@@ -154,6 +171,7 @@ impl Conversation {
         before.places.extend(self.places.drain());
         before.screens.extend(self.screens.drain());
         before.info = std::mem::take(&mut self.info).over(before.info);
+        before.queue = std::mem::take(&mut self.queue);
         if let Some(last) = seam {
             before.read_again(last);
         }
@@ -222,6 +240,72 @@ impl Conversation {
             (false, true) => PictureSource::Screenshot,
             (false, false) => PictureSource::Tool,
         }
+    }
+
+    /// Takes in what was `sent` to the agent from a phone, the newest last. All of it is
+    /// given each time. It is shown only where the transcript says that something waits
+    /// and not what, so never when the agent did not get it.
+    pub fn sent(&mut self, sent: &[Sent]) -> Vec<Update> {
+        let new = self.queue.guess(sent);
+        new.into_iter().map(|(id, text)| self.add(Item::Prompt { id, text, pictures: Vec::new(), queued: true })).collect()
+    }
+
+    /// The person said something, or the agent read what waited. That keeps the place it
+    /// was sent at, and its id.
+    fn prompt(&mut self, id: String, text: String, pictures: Vec<Picture>, from: From, at: Option<Millis>) -> Vec<Update> {
+        let time = at.unwrap_or(0);
+        let place = self.queue.takes(&text, from, time).and_then(|item| self.place_of(&item));
+        if let Some(at) = place {
+            let id = self.items[at].id().to_string();
+            self.items[at] = Item::Prompt { id, text, pictures, queued: false };
+            return vec![Update::Changed(at)];
+        }
+        if from != From::Typed {
+            self.queue.is_loose(&text);
+        }
+        let mut updates = Vec::new();
+        if let Some(at) = at.filter(|_| from == From::Typed) {
+            let (never, got) = self.queue.begins(at);
+            updates.extend(got.iter().filter_map(|id| self.settle_prompt(id)));
+            updates.extend(never.iter().filter_map(|id| self.remove(id)));
+        }
+        updates.push(self.add(Item::Prompt { id, text, pictures, queued: false }));
+        updates
+    }
+
+    fn queued(&mut self, news: QueueNews, offset: u64) -> Option<Update> {
+        match news {
+            QueueNews::Waits { text, at } => {
+                let (id, text) = self.queue.waits(text.map(|text| capped(&text, limits::TEXT)), at.unwrap_or(0), offset)?;
+                Some(self.add(Item::Prompt { id, text, pictures: Vec::new(), queued: true }))
+            }
+            QueueNews::Taken => {
+                self.queue.taken();
+                None
+            }
+            QueueNews::Settled { .. } => self.queue.ends(news).and_then(|id| self.settle_prompt(&id)),
+            QueueNews::Gone { .. } => self.queue.ends(news).and_then(|id| self.remove(&id)),
+        }
+    }
+
+    fn place_of(&self, id: &str) -> Option<usize> {
+        self.items.iter().rposition(|item| item.id() == id)
+    }
+
+    /// The prompt `id` does not wait any more.
+    fn settle_prompt(&mut self, id: &str) -> Option<Update> {
+        let at = self.place_of(id)?;
+        let Item::Prompt { queued, .. } = &mut self.items[at] else { return None };
+        std::mem::replace(queued, false).then_some(Update::Changed(at))
+    }
+
+    fn remove(&mut self, id: &str) -> Option<Update> {
+        let at = self.place_of(id)?;
+        self.items.remove(at);
+        let moved = |is: usize| is - usize::from(is > at);
+        self.calls.values_mut().for_each(|is| *is = moved(*is));
+        self.reads = self.reads.drain().map(|(is, members)| (moved(is), members)).collect();
+        Some(Update::Removed(at))
     }
 
     fn add(&mut self, item: Item) -> Update {

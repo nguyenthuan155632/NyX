@@ -292,6 +292,20 @@ fn a_rollout_of_codex_is_read_as_a_conversation() {
     assert!(step(&all, "i7").excerpt.as_deref().is_some_and(|end| end.lines().count() == limits::EXCERPT_LINES && end.ends_with("finished in 0.41s")));
 }
 
+/// It writes what is said within a turn as any other prompt, so it never waits here.
+#[test]
+fn what_is_said_to_codex_while_it_works_is_a_prompt_in_its_place() {
+    let item = |item: serde_json::Value| json!({ "type": "event_msg", "payload": { "type": "item_completed", "turn_id": "t1", "item": item } }).to_string();
+    let said = |id: &str, text: &str| item(json!({ "type": "UserMessage", "id": id, "client_id": id, "content": [{ "type": "text", "text": text, "text_elements": [] }] }));
+    let answer = item(json!({ "type": "AgentMessage", "id": "i3", "content": [{ "type": "Text", "text": "mango" }] }));
+    let mut all = Conversation::new(Agent::Codex);
+    for (at, text) in [said("i1", "Go"), said("i2", "Also say mango"), answer].into_iter().enumerate() {
+        assert_eq!(all.feed(&Line { offset: at as u64, text }), [Update::Added(at)]);
+    }
+    assert_eq!(told(all.items()), ["prompt i1: Go", "prompt i2: Also say mango", "message i3: mango"]);
+    assert!(all.items().iter().all(|item| !matches!(item, Item::Prompt { queued: true, .. })));
+}
+
 #[test]
 fn every_text_is_cut_to_a_length() {
     let mut all = Conversation::new(Agent::Claude);

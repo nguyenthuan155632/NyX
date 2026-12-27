@@ -157,7 +157,7 @@ mod tests {
     }
 
     fn prompt(id: &str, text: &str) -> AgentItem {
-        AgentItem::Prompt { id: id.into(), text: text.into(), pictures: Vec::new(), files: Vec::new() }
+        AgentItem::Prompt { id: id.into(), text: text.into(), pictures: Vec::new(), files: Vec::new(), queued: false }
     }
 
     fn says(id: &str, text: &str) -> AgentItem {

@@ -57,6 +57,10 @@ pub enum AgentItem {
         /// The other files that a phone sent with it. They are not in the text.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<AgentFile>,
+        /// The agent works and has not read it yet. The same item comes again without
+        /// this once it did.
+        #[serde(default, skip_serializing_if = "is_false")]
+        queued: bool,
     },
     /// What the agent says.
     Message { id: String, markdown: String },
