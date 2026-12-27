@@ -2,6 +2,7 @@ package dev.nyx.android.terminal
 
 import android.content.Context
 import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.toArgb
@@ -16,10 +17,19 @@ import dev.nyx.android.settings.TerminalFont
 import dev.nyx.android.settings.file
 import kotlin.math.roundToInt
 
-/** The font of the cells at one size, and the [grid] that comes of it. */
+/**
+ * The font of the cells at one size, and the [grid] that comes of it. What the font lacks is taken from the fonts of
+ * the phone, then from JetBrains Mono, which has more signs than most.
+ */
 class TermFont(context: Context, font: TerminalFont, size: Float, density: Density) {
+    private val faces = listOfNotNull(
+        ResourcesCompat.getFont(context, font.file),
+        ResourcesCompat.getFont(context, TerminalFont.JetBrainsMono.file).takeIf { font.file != TerminalFont.JetBrainsMono.file },
+        Typeface.MONOSPACE,
+        Typeface.SERIF,
+    )
     private val plain = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = ResourcesCompat.getFont(context, font.file)
+        typeface = faces.first()
         textSize = with(density) { size.sp.toPx() }
         // Without these two the letters would be moved to whole pixels, away from their cells.
         isSubpixelText = true
@@ -30,6 +40,18 @@ class TermFont(context: Context, font: TerminalFont, size: Float, density: Densi
         fontVariationSettings = "'wght' 400"
     }
     private val bold = Paint(plain).apply { fontVariationSettings = "'wght' 700" }
+
+    private val asked = Paint()
+    private val fallback = Fallback(faces.size, signs = if (font.file == TerminalFont.JetBrainsMono.file) 0 else 1) { face, text ->
+        asked.typeface = faces[face]
+        asked.hasGlyph(text)
+    }
+
+    /** What to draw for one character, with a font that has it. */
+    fun drawn(text: String): Drawn = fallback.of(text)
+
+    /** How wide a cell is for each pixel of the size of the text. */
+    val advance: Float get() = grid.cellWidth / plain.textSize
 
     val grid = with(density) {
         Grid(
@@ -46,8 +68,10 @@ class TermFont(context: Context, font: TerminalFont, size: Float, density: Densi
     /** From the top of a line to the base of its letters. */
     val baseline: Float = plain.fontMetrics.let { (grid.cellHeight - it.descent - it.ascent) / 2 }
 
-    fun paint(run: TermRun, color: androidx.compose.ui.graphics.Color): Paint {
+    /** [face] is that of [drawn]. */
+    fun paint(run: TermRun, color: androidx.compose.ui.graphics.Color, face: Int = 0): Paint {
         val paint = if (run.bold) bold else plain
+        if (paint.typeface != faces[face]) paint.typeface = faces[face]
         paint.color = color.toArgb()
         paint.textSkewX = if (run.italic) -0.2f else 0f
         return paint

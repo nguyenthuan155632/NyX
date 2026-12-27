@@ -51,11 +51,11 @@ class LinePainter(private val font: TermFont, private val palette: TermPalette) 
         if (shape != null) {
             shapes.draw(canvas, shape, x, y, color.toArgb())
         } else if (piece.text.isNotBlank()) {
-            val paint = font.paint(piece.run, color)
             if (piece.single) {
-                drawFitted(canvas, piece, x, y, paint)
+                val drawn = font.drawn(piece.text)
+                drawFitted(canvas, drawn.text, piece.cells, x, y, font.paint(piece.run, color, drawn.face))
             } else {
-                canvas.drawText(piece.text, x, y + font.baseline, paint)
+                canvas.drawText(piece.text, x, y + font.baseline, font.paint(piece.run, color))
             }
         }
         if (piece.run.underline) line(canvas, piece, y + font.baseline + 2 * font.thin, color)
@@ -63,15 +63,15 @@ class LinePainter(private val font: TermFont, private val palette: TermPalette) 
     }
 
     /** In the middle of its cells, and made narrower when another font draws it wider than they are. */
-    private fun drawFitted(canvas: Canvas, piece: Piece, x: Float, y: Float, paint: Paint) {
-        val room = piece.cells * grid.cellWidth
-        val width = paint.measureText(piece.text)
+    private fun drawFitted(canvas: Canvas, text: String, cells: Int, x: Float, y: Float, paint: Paint) {
+        val room = cells * grid.cellWidth
+        val width = paint.measureText(text)
         if (width > room * 1.02f) {
             paint.textScaleX = room / width
-            canvas.drawText(piece.text, x, y + font.baseline, paint)
+            canvas.drawText(text, x, y + font.baseline, paint)
             paint.textScaleX = 1f
         } else {
-            canvas.drawText(piece.text, x + (room - width) / 2, y + font.baseline, paint)
+            canvas.drawText(text, x + (room - width) / 2, y + font.baseline, paint)
         }
     }
 
