@@ -4,13 +4,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
@@ -162,6 +165,75 @@ class AgentPageTest {
         assertEquals(listOf("reply Back up first"), calls.made)
         tap("Back to the answers")
         sees("Approve once")
+    }
+
+    private fun field() = compose.onNodeWithContentDescription("Reply")
+
+    private fun typing(words: String) {
+        field().performClick()
+        field().assertIsFocused()
+        field().performTextInput(words)
+        pause()
+    }
+
+    @Test
+    fun `sending a reply leaves the field, by either button`() {
+        open(view(AgentStatus.Finished))
+        typing("Go on")
+        tapOn("Send")
+        field().assertIsNotFocused()
+        typing("And then")
+        field().performImeAction()
+        pause()
+        field().assertIsNotFocused()
+        assertEquals(listOf("reply Go on", "reply And then"), calls.made)
+    }
+
+    @Test
+    fun `an empty reply is not sent and the field is kept`() {
+        open(view(AgentStatus.Finished))
+        typing(" ")
+        field().performImeAction()
+        pause()
+        field().assertIsFocused()
+        assertEquals(emptyList<String>(), calls.made)
+    }
+
+    @Test
+    fun `dragging the conversation leaves the field and keeps what was typed`() {
+        open(view(AgentStatus.Finished, long))
+        typing("Not sent yet")
+        compose.onAllNodes(isRoot()).onLast().performTouchInput { swipeDown(startY = centerY, endY = bottom * 0.7f) }
+        pause()
+        field().assertIsNotFocused()
+        sees("Not sent yet")
+    }
+
+    @Test
+    fun `new content does not take the person to the field or out of it`() {
+        open(view(AgentStatus.Finished, long))
+        change(shown.copy(items = long + Message("41", "Message number 41")))
+        field().assertIsNotFocused()
+        typing("Meanwhile")
+        change(shown.copy(items = shown.items + Message("42", "Message number 42")))
+        field().assertIsFocused()
+        sees("Message number 42")
+    }
+
+    @Test
+    fun `only a tap in the field starts the typing`() {
+        open(permission)
+        tap("Reply with something else")
+        field().assertIsNotFocused()
+        typing("Back up first")
+        tap("Back to the answers")
+        tap("Approve once")
+        change(view(AgentStatus.Finished, sample.tested))
+        field().assertIsNotFocused()
+        typing("Speak")
+        tapOn("Speak")
+        tap("Send reply")
+        field().assertIsNotFocused()
     }
 
     @Test

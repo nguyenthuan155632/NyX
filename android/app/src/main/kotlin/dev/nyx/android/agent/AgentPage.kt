@@ -49,6 +49,8 @@ import dev.nyx.android.design.LowBelow
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.Space
 import dev.nyx.android.design.WideFrom
+import dev.nyx.android.design.dragEnds
+import dev.nyx.android.design.rememberTyping
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
@@ -152,6 +154,7 @@ private fun Chat(
     val ask = view.ask.takeUnless { view.closed }
     val online = view.status !is AgentStatus.ReadOnly
     var draft by rememberSaveable { mutableStateOf("") }
+    val typing = rememberTyping()
     var speaking by remember { mutableStateOf(false) }
     // Holds until the agent asks something else, so that the answers do not come back while a reply is on its way.
     var writing by rememberSaveable(ask?.id) { mutableStateOf(false) }
@@ -216,7 +219,7 @@ private fun Chat(
     }
     val onQuestion = remember { { toAnswers() } }
     val conversation: @Composable (covered: () -> Dp, Modifier) -> Unit = { covered, place ->
-        Middle(view, online, dock, covered, actions, pictures, opened.taps, onQuestion, place)
+        Middle(view, online, dock, covered, actions, pictures, opened.taps, onQuestion, place.dragEnds(typing))
     }
     val below: @Composable (Dock) -> Unit = { shown ->
         when (shown) {
@@ -249,7 +252,7 @@ private fun Chat(
                 onChange = { draft = it },
                 hint = if (view.status == AgentStatus.Ready) stringResource(R.string.agent_ask, view.name) else stringResource(R.string.agent_reply_to, view.name),
                 enabled = !view.closed && view.status.takesReplies(),
-                focus = writing,
+                typing = typing,
                 bottom = bottom,
                 onSpeak = {
                     if (voice.needsMicrophone && microphone.access != Microphone.Access.Granted) {

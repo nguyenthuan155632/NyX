@@ -15,8 +15,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -30,7 +28,7 @@ private val ReplyShape = RoundedCornerShape(28.dp)
 /** The words of a [ReplyField] that a screen reader says. */
 class ReplyLabels(val field: String, val speak: String, val send: String)
 
-/** A line to an agent, typed or spoken. The button to send fills with the accent once there is something to send. */
+/** A line to an agent, typed or spoken. Sending it puts the keyboard away. The button to send fills with the accent once there is something to send. */
 @Composable
 fun ReplyField(
     value: String,
@@ -42,12 +40,17 @@ fun ReplyField(
     onSpeak: (() -> Unit)? = null,
     enabled: Boolean = true,
     canSend: Boolean = value.isNotBlank(),
-    focus: FocusRequester? = null,
+    typing: Typing = rememberTyping(),
     /** It lies over what scrolls below it. */
     floats: Boolean = false,
 ) {
     val colors = Nyx.colors
     val ready = enabled && canSend
+    fun send() {
+        if (!ready) return
+        typing.putAway()
+        onSend()
+    }
     Row(
         modifier
             .then(if (floats) Modifier.shadow(10.dp, ReplyShape, ambientColor = colors.scrim, spotColor = colors.scrim) else Modifier)
@@ -63,13 +66,13 @@ fun ReplyField(
             modifier = Modifier
                 .weight(1f)
                 .align(Alignment.CenterVertically)
-                .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+                .typedInto(typing)
                 .semantics { contentDescription = labels.field },
             enabled = enabled,
             textStyle = NyxType.body.copy(color = colors.ink),
             maxLines = 6,
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { if (ready) onSend() }),
+            keyboardActions = KeyboardActions(onSend = { send() }),
             cursorBrush = SolidColor(colors.accent),
             decorationBox = { field ->
                 Box(Modifier.padding(vertical = 14.dp)) {
@@ -82,12 +85,12 @@ fun ReplyField(
         )
         val inside = Modifier.padding(vertical = 4.dp)
         if (onSpeak != null) {
-            RoundButton(Glyphs.Microphone, labels.speak, onSpeak, inside, color = colors.muted, enabled = enabled)
+            RoundButton(Glyphs.Microphone, labels.speak, { typing.putAway(); onSpeak() }, inside, color = colors.muted, enabled = enabled)
         }
         RoundButton(
             Glyphs.Send,
             labels.send,
-            onSend,
+            ::send,
             inside,
             fill = if (ready) colors.accent else colors.sunken,
             color = if (ready) colors.onAccent else colors.muted,

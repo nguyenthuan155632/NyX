@@ -30,6 +30,10 @@ import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.Tone
+import dev.nyx.android.design.Typing
+import dev.nyx.android.design.dragEnds
+import dev.nyx.android.design.rememberTyping
+import dev.nyx.android.design.typedInto
 import dev.nyx.android.diff.PageLayout
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.words.rememberWords
@@ -49,6 +53,7 @@ internal fun ListPage(
     modifier: Modifier,
     narrow: Boolean = false,
 ) {
+    val typing = rememberTyping()
     val low = layout == PageLayout.Low
     val groups = model.groups
     val hasFiles = groups.all.isNotEmpty()
@@ -69,7 +74,7 @@ internal fun ListPage(
         PullToRefreshBox(
             model.refreshing,
             { if (online) model.refresh() },
-            Modifier.weight(1f).fillMaxWidth(),
+            Modifier.weight(1f).fillMaxWidth().dragEnds(typing),
         ) {
             if (hasFiles) {
                 FileList(
@@ -109,7 +114,7 @@ internal fun ListPage(
                 }
             }
         }
-        if (hasFiles && !low) CommitBar(model, layout, online, bottom, onCommit)
+        if (hasFiles && !low) CommitBar(model, layout, online, bottom, typing, onCommit)
     }
 }
 
@@ -132,7 +137,7 @@ private fun LowTitle(staged: Int, enabled: Boolean, onLeave: () -> Unit, onCommi
 }
 
 @Composable
-private fun CommitBar(model: ChangesModel, layout: PageLayout, online: Boolean, bottom: Dp, onCommit: () -> Unit) {
+private fun CommitBar(model: ChangesModel, layout: PageLayout, online: Boolean, bottom: Dp, typing: Typing, onCommit: () -> Unit) {
     val staged = model.groups.staged.size
     val roomy = layout == PageLayout.Roomy
     val ready = staged > 0 && !model.committing && (!roomy || commitMessage(model.message) != null)
@@ -142,14 +147,14 @@ private fun CommitBar(model: ChangesModel, layout: PageLayout, online: Boolean, 
             Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + bottom),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (roomy) MessageField(model.message, model::type, enabled = online)
+            if (roomy) MessageField(model.message, model::type, Modifier.typedInto(typing), enabled = online)
             NyxButton(
                 when {
                     !online -> stringResource(R.string.changes_commit_later)
                     model.committing -> stringResource(R.string.changes_committing)
                     else -> commitLabel(staged, rememberWords())
                 },
-                if (roomy) model::commit else onCommit,
+                if (roomy) ({ typing.putAway(); model.commit() }) else onCommit,
                 Modifier.fillMaxWidth(),
                 enabled = online && ready,
             )

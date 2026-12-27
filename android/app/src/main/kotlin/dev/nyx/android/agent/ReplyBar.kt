@@ -6,13 +6,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -27,10 +24,12 @@ import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.ReplyField
 import dev.nyx.android.design.ReplyLabels
 import dev.nyx.android.design.Space
+import dev.nyx.android.design.Typing
 
 /**
  * Where the person types to the agent. [onAnswers] is there while the agent asks something and the person chose
- * to write instead: it leads back to the answers. With [focus] the keyboard comes up by itself.
+ * to write instead: it leads back to the answers. The keyboard comes up only
+ * with a tap in the field.
  */
 @Composable
 fun ReplyBar(
@@ -38,7 +37,7 @@ fun ReplyBar(
     onChange: (String) -> Unit,
     hint: String,
     enabled: Boolean,
-    focus: Boolean,
+    typing: Typing,
     bottom: Dp,
     onSpeak: () -> Unit,
     onSend: () -> Unit,
@@ -49,8 +48,6 @@ fun ReplyBar(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (onAnswers != null) NyxButton(stringResource(R.string.agent_back_to_answers), onAnswers, Modifier.padding(top = 4.dp), ButtonLook.Text, ButtonSize.Small)
-        val requester = remember { FocusRequester() }
-        if (focus) LaunchedEffect(Unit) { requester.requestFocus() }
         ReplyField(
             text,
             onChange,
@@ -64,7 +61,7 @@ fun ReplyBar(
                 .alpha(if (enabled) 1f else 0.5f),
             onSpeak,
             enabled,
-            focus = requester,
+            typing = typing,
             floats = enabled,
         )
     }

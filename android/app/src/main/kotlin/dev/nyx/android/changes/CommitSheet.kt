@@ -12,8 +12,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -31,6 +29,8 @@ import dev.nyx.android.design.NyxField
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.RoundButton
+import dev.nyx.android.design.rememberTyping
+import dev.nyx.android.design.typedInto
 import dev.nyx.android.diff.joined
 import dev.nyx.android.diff.rememberSpeech
 import dev.nyx.android.link.Repo
@@ -41,17 +41,16 @@ import dev.nyx.android.words.rememberWords
 fun CommitSheet(model: ChangesModel, repo: Repo, online: Boolean, onDismiss: () -> Unit) {
     val staged = model.groups.staged
     val message = commitMessage(model.message)
-    val focus = remember { FocusRequester() }
     val before = remember { model.answers }
 
     NyxSheet(onDismiss, stringResource(R.string.changes_commit)) { close ->
-        LaunchedEffect(Unit) { focus.requestFocus() }
+        val typing = rememberTyping()
         LaunchedEffect(model.answers) { if (model.answers != before) close {} }
 
         Text(commitContent(repo, staged, rememberWords()), style = NyxType.rowText, color = Nyx.colors.muted)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.changes_message), style = NyxType.label)
-            MessageField(model.message, model::type, Modifier.focusRequester(focus), rows = 4)
+            MessageField(model.message, model::type, Modifier.typedInto(typing), rows = 4)
             // The page and what it says are behind this sheet.
             model.note?.let { Text(it.text(rememberWords()), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = NyxType.small, color = Nyx.colors.bad) }
             message?.tooLong?.let { Text(stringResource(R.string.changes_long_summary, it, SUMMARY_LENGTH), style = NyxType.small, color = Nyx.colors.busy) }
@@ -62,23 +61,24 @@ fun CommitSheet(model: ChangesModel, repo: Repo, online: Boolean, onDismiss: () 
             if (agent != null) {
                 NyxButton(
                     stringResource(if (writer != null) R.string.changes_writing else R.string.changes_ask_write, agent),
-                    model::writeMessage,
+                    { typing.putAway(); model.writeMessage() },
                     Modifier.weight(1f),
                     ButtonLook.Neutral,
                     ButtonSize.Small,
                     enabled = online && writer == null,
                 )
             }
+            val speak = rememberSpeech { model.type(joined(model.message, it)) }
             RoundButton(
                 Glyphs.Microphone,
                 stringResource(R.string.speak),
-                rememberSpeech { model.type(joined(model.message, it)) },
+                { typing.putAway(); speak() },
                 fill = Nyx.colors.sunken,
             )
         }
         NyxButton(
             if (model.committing) stringResource(R.string.changes_committing) else commitLabel(staged.size, rememberWords()),
-            model::commit,
+            { typing.putAway(); model.commit() },
             Modifier.fillMaxWidth(),
             size = ButtonSize.Main,
             enabled = online && message != null && staged.isNotEmpty() && !model.committing,

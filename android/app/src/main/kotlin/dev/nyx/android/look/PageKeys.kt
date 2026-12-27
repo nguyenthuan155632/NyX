@@ -34,6 +34,8 @@ import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.RoundButton
 import dev.nyx.android.design.Space
 import dev.nyx.android.design.described
+import dev.nyx.android.design.rememberTyping
+import dev.nyx.android.design.typedInto
 import dev.nyx.android.link.LookAct
 import dev.nyx.android.link.LookKey
 import dev.nyx.android.link.LookWay
@@ -72,13 +74,16 @@ fun PageWays(enabled: Boolean, onAct: (LookAct) -> Unit) {
     RoundButton(Glyphs.Refresh, stringResource(R.string.look_page_reload), { onAct(LookAct.Go(LookWay.Reload)) }, color = color, enabled = enabled)
 }
 
-/** What is typed goes to the page as a whole, into what was tapped there. */
+/** What is typed goes to the page as a whole, into what was tapped there. The keyboard goes with it: the next field is
+ * tapped on the page, which it would hide. */
 @Composable
 private fun TypeInto(enabled: Boolean, onAct: (LookAct) -> Unit, modifier: Modifier) {
     var text by rememberSaveable { mutableStateOf("") }
+    val typing = rememberTyping()
     val ready = enabled && text.isNotEmpty()
     fun send() {
         if (!ready) return
+        typing.putAway()
         onAct(LookAct.Text(text))
         text = ""
     }
@@ -88,7 +93,7 @@ private fun TypeInto(enabled: Boolean, onAct: (LookAct) -> Unit, modifier: Modif
             { text = it },
             stringResource(R.string.look_type_label),
             stringResource(R.string.look_type),
-            Modifier.weight(1f),
+            Modifier.weight(1f).typedInto(typing),
             height = 48.dp,
             enabled = enabled,
             // An address, as in prose some keyboards put a space after each full stop.
