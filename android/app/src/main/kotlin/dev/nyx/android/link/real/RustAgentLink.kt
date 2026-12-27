@@ -176,7 +176,11 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             } else {
                 val first = new.items.firstOrNull()?.id
                 val gone = view.items.takeWhile { it.id != first }
-                if (first != null && gone.size < view.items.size) older = older + gone
+                if (first != null && gone.size < view.items.size) {
+                    // One that was told again went by twice, and is there as it was told last.
+                    val told = gone.mapTo(HashSet()) { it.id }
+                    older = older.filter { it.id !in told } + gone
+                }
                 val before = view.items.associateBy { it.id }
                 new.items.filter { it.id in details && before[it.id] != it }.forEach { detail(it.id) }
             }

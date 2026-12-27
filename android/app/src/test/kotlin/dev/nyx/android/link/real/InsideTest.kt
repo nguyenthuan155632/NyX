@@ -428,6 +428,10 @@ class InsideTest {
             pass()
         }
         assertEquals(listOf("a", "b"), session.items.value.map { it.id })
+        // It goes by a second time.
+        mac.send(Event.Agent(7, talk(b, c)))
+        pass()
+        assertEquals(listOf("a", "b", "c"), session.items.value.map { it.id })
     }
 
     @Test
