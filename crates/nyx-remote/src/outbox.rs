@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use crate::agent_news::{Moment, news};
 use crate::latest::{Due as Later, Latest};
-use crate::limits::{MAX_AGENTS, MAX_TERMS, MAX_WAITING, MAX_WATCHED};
+use crate::limits::{MAX_AGENTS, MAX_TERMS, MAX_WAITING, MAX_WAITING_BYTES, MAX_WATCHED};
 use crate::note::{Board, PhoneNote, Reading};
 use crate::seal::Sealer;
 use crate::sync::{lock, wait};
@@ -32,6 +32,8 @@ pub(crate) struct Outbox {
 #[derive(Default)]
 struct State {
     messages: VecDeque<Vec<u8>>,
+    /// How many bytes those have.
+    bytes: usize,
     /// The newest workspace, until it is sent.
     newest: Option<Arc<[u8]>>,
     /// The one that was sent last.
@@ -64,6 +66,11 @@ enum Next {
 }
 
 impl State {
+    /// Whether `message` can wait too. A single one always can.
+    fn has_room(&self, message: &[u8]) -> bool {
+        self.messages.is_empty() || self.messages.len() < MAX_WAITING && self.bytes + message.len() <= MAX_WAITING_BYTES
+    }
+
     /// The next of what is watched, of each kind in turn.
     fn watched(&mut self) -> Option<Next> {
         const KINDS: usize = 4;
@@ -89,9 +96,10 @@ impl Outbox {
     /// Send `message`, and with it do what makes something follow it.
     fn reply_and(&self, message: Vec<u8>, with: impl FnOnce(&mut State)) -> bool {
         let mut state = lock(&self.state);
-        if state.closed || state.messages.len() >= MAX_WAITING {
+        if state.closed || !state.has_room(&message) {
             return false;
         }
+        state.bytes += message.len();
         state.messages.push_back(message);
         with(&mut state);
         self.ready.notify_all();
@@ -231,6 +239,7 @@ impl Outbox {
     }
 
     fn next(&self, idle: Option<Duration>) -> Next {
+            state.bytes = 0;
         let mut state = lock(&self.state);
         let mut waited = false;
         loop {
@@ -240,6 +249,7 @@ impl Outbox {
             if let Some(workspace) = state.newest.take() {
                 state.shown = Some(workspace.clone());
                 return Next::Workspace(workspace);
+                state.bytes -= message.len();
             }
             if let Some(due) = state.watched() {
                 return due;
@@ -278,5 +288,25 @@ impl Outbox {
                 Next::End => return Ok(()),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_waits_is_bounded_by_its_bytes_too() {
+        let outbox = Outbox::default();
+        let large = || vec![0; MAX_WAITING_BYTES / 4];
+        assert!((0..4).all(|_| outbox.send(large())));
+        assert!(!outbox.send(vec![0]), "a phone that reads nothing");
+        assert!(matches!(outbox.next(None), Next::Message(_)));
+        assert!(outbox.send(large()) && !outbox.send(vec![0]));
+        // One message can always wait, and so can many small ones.
+        let outbox = Outbox::default();
+        assert!(outbox.send(vec![0; MAX_WAITING_BYTES + 1]));
+        let outbox = Outbox::default();
+        assert_eq!((0..=MAX_WAITING).filter(|_| outbox.send(vec![0])).count(), MAX_WAITING);
     }
 }

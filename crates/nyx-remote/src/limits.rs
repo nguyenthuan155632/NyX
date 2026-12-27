@@ -30,6 +30,9 @@ pub const TRIES_IN: std::time::Duration = std::time::Duration::from_secs(600);
 /// Most messages that wait to be sent on one connection. The workspace is not
 /// among them: only the newest of it ever waits.
 pub(crate) const MAX_WAITING: usize = 64;
+/// Most bytes of them. Pictures and diffs are large, and a phone that asks for
+/// many and reads none would have the Mac keep them all.
+pub(crate) const MAX_WAITING_BYTES: usize = 32 * 1024 * 1024;
 
 /// Most panes that one connection has open at once.
 pub const MAX_TERMS: usize = 8;

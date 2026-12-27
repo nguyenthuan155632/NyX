@@ -852,7 +852,7 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | of them from one phone | 3; one more closes its oldest |
 | Wrong codes in ten minutes | 12, then nobody pairs |
 | Longest message | 4 MiB; 4 KiB before the phone is known |
-| Replies that wait to be sent | 64 |
+| Replies that wait to be sent | 64, and 32 MiB together, or a single longer one |
 | Panes that one connection has open | 8 |
 | Conversations that one connection has open | 32 |
 | Items of a conversation, open or in one reply | 200, and 1 MiB together |
