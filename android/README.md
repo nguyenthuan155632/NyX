@@ -55,6 +55,21 @@ This builds the Rust library in `core` too (`:app:buildRustCore`) and packs it. 
 is for arm64 alone, so an emulator has to be an arm64 one. The app is in
 `app/build/outputs/apk/debug/app-debug.apk`.
 
+### The build for every day
+
+```sh
+./gradlew :app:assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+It is a quarter of the size and scrolls much more smoothly: a debug build can say nothing about speed. For now it is
+signed with the debug key of the computer it is built on. So either build can be installed over the other, and the phone
+stays paired. It is not for a store.
+
+To measure, build it with `-Pnyx.samples`. It then has the [sample content](#sample-content) too, with **A long day** to
+scroll through and **A long day that goes on** for what arrives meanwhile. `adb shell dumpsys gfxinfo dev.nyx.android` says
+how long the frames took.
+
 ## Trying it without NyX
 
 `fake_mac` is a stand-in for the Mac: a small workspace with an agent that works and asks
@@ -78,7 +93,7 @@ one away when it ends. Type `quit` to end it.
 
 ## Sample content
 
-In a debug build, hold the NyX logo to open the debug menu. **Show sample content**
+In a debug build, or any with `-Pnyx.samples`, hold the NyX logo to open the debug menu. **Show sample content**
 puts a made-up Mac in the place of yours, with everything the app can show, and
 the menu then jumps to any of its states. It lasts until the app is started again.
 Holding the name of an agent over its conversation does the same for that agent.

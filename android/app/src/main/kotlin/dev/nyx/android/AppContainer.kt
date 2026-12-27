@@ -90,7 +90,7 @@ class AppContainer(app: Application) {
 
     /** Shows sample content in place of the Mac, until the app is started again. */
     fun useSample(sample: Boolean) {
-        if (BuildConfig.DEBUG) link.sample.value = if (sample) FakeLink(scope) else null
+        if (BuildConfig.SAMPLES) link.sample.value = if (sample) FakeLink(scope) else null
     }
 }
 

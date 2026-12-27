@@ -27,7 +27,7 @@ import dev.nyx.android.link.fake.FakeLink
 
 private val LocalOpenDebugMenu = staticCompositionLocalOf<(() -> Unit)?> { null }
 
-/** A long press here opens the debug menu. Does nothing in a release build. */
+/** A long press here opens the debug menu. Does nothing in a build without sample content. */
 @Composable
 fun Modifier.debugMenuGesture(): Modifier {
     val open = LocalOpenDebugMenu.current ?: return this
@@ -45,7 +45,7 @@ fun DebugMenuHost(
     useSample: (Boolean) -> Unit,
     content: @Composable () -> Unit,
 ) {
-    if (!BuildConfig.DEBUG) return content()
+    if (!BuildConfig.SAMPLES) return content()
 
     var open by remember { mutableStateOf(false) }
     CompositionLocalProvider(LocalOpenDebugMenu provides { open = true }, content = content)

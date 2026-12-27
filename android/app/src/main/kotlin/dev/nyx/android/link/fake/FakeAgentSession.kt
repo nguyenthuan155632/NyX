@@ -61,6 +61,8 @@ class FakeAgentSession(
         Finished("Finished"),
         LongAnswer("A long answer"),
         Pictures("Pictures"),
+        LongDay("A long day"),
+        LongDayGoesOn("A long day that goes on"),
         Stopped("Stopped"),
         NothingAsked("Nothing asked yet"),
         Loading("Reading the conversation"),
@@ -86,6 +88,18 @@ class FakeAgentSession(
             Scene.Finished -> set(AgentStatus.Finished, sample.finished)
             Scene.LongAnswer -> set(AgentStatus.Finished, SampleAnswers.long(now()))
             Scene.Pictures -> set(AgentStatus.Finished, SampleAnswers.pictures(now()))
+            Scene.LongDay -> set(AgentStatus.Finished, SampleLong.day(now()))
+            Scene.LongDayGoesOn -> {
+                val day = SampleLong.day(now())
+                set(AgentStatus.Working("Editing timeout.test.ts"), day)
+                thenPlay {
+                    repeat(GROWS) {
+                        delay(GROW_MS)
+                        _items.value = day + SampleLong.growing(words = 4 * it + 4)
+                    }
+                    doing.value = AgentStatus.Finished
+                }
+            }
             Scene.Stopped -> set(AgentStatus.Stopped(sample.STOPPED), sample.edits)
             Scene.NothingAsked -> set(AgentStatus.Ready, emptyList())
             Scene.Loading -> set(AgentStatus.Loading, emptyList())
@@ -191,6 +205,8 @@ class FakeAgentSession(
         const val READ_MS = 600L
         const val DETAIL_MS = 300L
         const val STEP_MS = 2_500L
+        const val GROW_MS = 250L
+        const val GROWS = 240
     }
 }
 

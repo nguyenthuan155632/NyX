@@ -50,7 +50,7 @@ object SampleAnswers {
 
     private fun web(id: String, title: String, source: Source) = PictureRef(id, title, source, 1600, 1000)
 
-    private const val ALL_OF_MARKDOWN = """# Refreshing a session
+    const val ALL_OF_MARKDOWN = """# Refreshing a session
 
 A token lives for **15 minutes**. The timer starts at `issuedAt`, *not* when the page loads, so a page that was open for long asks in time.
 

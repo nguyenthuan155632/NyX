@@ -29,6 +29,21 @@ android {
         ndk { abiFilters += rustAbis }
     }
 
+    buildTypes {
+        debug {
+            buildConfigField("boolean", "SAMPLES", "true")
+        }
+        // The one for every day. It has the key of the debug build, so that either can be installed over the other.
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("debug")
+            // With -Pnyx.samples it has the sample content too, to measure with.
+            buildConfigField("boolean", "SAMPLES", providers.gradleProperty("nyx.samples").isPresent.toString())
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

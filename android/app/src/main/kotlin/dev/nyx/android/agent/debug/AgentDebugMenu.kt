@@ -24,11 +24,11 @@ import dev.nyx.android.link.fake.FakeAgentSession
 
 /**
  * Lets a long press on the name of the agent jump to any part of the [FakeAgentSession]. [content] gets the
- * modifier that listens for it, which does nothing in a release build or with a real link.
+ * modifier that listens for it, which does nothing in a build without sample content or with a real link.
  */
 @Composable
 fun AgentDebugMenu(session: AgentSession, content: @Composable (gesture: Modifier) -> Unit) {
-    if (!BuildConfig.DEBUG || session !is FakeAgentSession) return content(Modifier)
+    if (!BuildConfig.SAMPLES || session !is FakeAgentSession) return content(Modifier)
 
     var open by remember { mutableStateOf(false) }
     content(Modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { open = true }) })
