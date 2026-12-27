@@ -60,7 +60,12 @@ class LinkService : Service() {
 
         scope.launch { watchLink() }
         scope.launch { watchWorkspace() }
-        scope.launch { container.link.sample.collectLatest { board.notes.follow(container.look) } }
+        scope.launch {
+            // One whose picture is still on its way must not come up after the Mac is gone.
+            container.link.state.map { it.isPaired }.distinctUntilChanged().collectLatest { paired ->
+                if (paired) container.link.sample.collectLatest { board.notes.follow(container.look) }
+            }
+        }
         scope.launch {
             container.settings.settings.map { it.notifications }.distinctUntilChanged().drop(1).collect { board.redraw() }
         }

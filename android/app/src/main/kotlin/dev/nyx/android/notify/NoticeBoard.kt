@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.os.SystemClock
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.getSystemService
 import dev.nyx.android.link.LinkState
@@ -39,6 +40,9 @@ class NoticeBoard(
     private val builder = NoticeBuilder(context)
     private val posted = mutableMapOf<Long, Posted>()
 
+    /** When a question of a pane was first shown. It may have come under a finger that was on its way to the one before. */
+    private val rose = mutableMapOf<Long, Long>()
+
     /** What the Mac sends with a picture. It is no notice of a pane, and has a notification of its own. */
     val notes = NoteNotices(context, settings) { locked }
 
@@ -73,8 +77,11 @@ class NoticeBoard(
         if (first) clearOutdated()
         for (change in changes) when (change) {
             is NoticeChange.Clear -> clear(change.pane)
-            is NoticeChange.Raise ->
-                put(Posted(change.notice), alert = change.alert && !(first && isUp(change.pane)))
+            is NoticeChange.Raise -> {
+                val alert = change.alert && !(first && isUp(change.pane))
+                if (alert) rose[change.pane] = SystemClock.uptimeMillis()
+                put(Posted(change.notice), alert)
+            }
         }
     }
 
@@ -162,6 +169,7 @@ class NoticeBoard(
             if (typed != null && (posted[pane]?.phase as? Phase.Failed)?.answer?.gives != answer.gives) keep(pane, typed, false)
             return showCurrent(pane)
         }
+        if (answer.gives !is Gives.Text && SystemClock.uptimeMillis() - (rose[pane] ?: 0) < RISE_MS) return showCurrent(pane)
         if (link.state.value !is LinkState.Connected) {
             put(Posted(notice, Phase.Failed(answer)), alert = true)
             return link.retry()
@@ -291,5 +299,8 @@ class NoticeBoard(
 
         /** An answer that has not changed the pane by then did not arrive. */
         const val ARRIVE_MS = 8_000L
+
+        /** Nobody reads a question and answers it faster than this. */
+        const val RISE_MS = 600L
     }
 }

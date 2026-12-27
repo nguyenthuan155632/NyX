@@ -367,6 +367,20 @@ class LinkServiceTest {
     }
 
     @Test
+    fun `a tap that was meant for the question before does not answer the one that took its place`() {
+        start(Scene.AgentWaiting)
+        pass(NoticeBoard.RISE_MS)
+        // As one that only just came.
+        container.notices.apply(listOf(NoticeChange.Raise(container.notices.snapshot().waitingNotices().first { it.pane == CLAUDE })))
+        press("Approve")
+        assertEquals("claude needs an answer", up()?.title)
+        assertEquals(Pane.State.Waiting, claude().state)
+        pass(NoticeBoard.RISE_MS)
+        press("Approve")
+        assertEquals("Sending “Approve”", up()?.title)
+    }
+
+    @Test
     fun `an old button does not answer a newer question`() {
         start(Scene.AgentWaiting)
         val old = shadowOf(checkNotNull(up()).notification.actions[0].actionIntent).savedIntent
