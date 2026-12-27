@@ -43,6 +43,8 @@ fun WaitingCard(
     onSeeTerminal: () -> Unit,
     modifier: Modifier = Modifier,
     answers: AskAnswers? = null,
+    /** Of the card among those that wait. */
+    place: Int = 0,
 ) {
     val words = rememberWords()
     QuestionCard(
@@ -55,7 +57,7 @@ fun WaitingCard(
         // It can be answered only there, as the question says.
         if (waiting.pane.isKept) return@QuestionCard
         if (answers != null && ask != null && ask.isShort) {
-            ShortAnswers(ask, answers, online)
+            ShortAnswers(ask, answers, online, place)
             NyxButton(
                 stringResource(R.string.home_open_conversation),
                 onAnswer,
@@ -82,9 +84,9 @@ private const val MOST_COMMAND = 200
 private const val MOST_OPTIONS = 3
 
 @Composable
-private fun ShortAnswers(ask: AgentAsk, answers: AskAnswers, online: Boolean) {
-    // The card may turn into the next question under the finger.
-    val gate = rememberTapGate(ask.id)
+private fun ShortAnswers(ask: AgentAsk, answers: AskAnswers, online: Boolean, place: Int) {
+    // The card may turn into the next question under the finger, or give way to the one below it.
+    val gate = rememberTapGate(ask.id, place)
     val enabled = online && !gate.answered
     when (ask) {
         is AgentAsk.Permission -> {

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -33,7 +34,7 @@ internal fun Modifier.fadedUnless(online: Boolean): Modifier = alpha(if (online)
 
 /** [modifier] is for every card, where the list around them is not faded as a whole. */
 internal fun LazyListScope.waitingCards(home: HomeView, modifier: Modifier = Modifier) {
-    items(home.waiting, key = { "waiting ${it.pane.id}" }, contentType = { "waiting" }) {
+    itemsIndexed(home.waiting, key = { _, it -> "waiting ${it.pane.id}" }, contentType = { _, _ -> "waiting" }) { place, it ->
         WaitingCard(
             waiting = it,
             now = home.now,
@@ -42,6 +43,7 @@ internal fun LazyListScope.waitingCards(home: HomeView, modifier: Modifier = Mod
             onSeeTerminal = { home.onTerminal(it.window, it.tab.id, it.pane.id) },
             modifier = modifier,
             answers = home.actions.answers?.invoke(it.pane.id),
+            place = place,
         )
     }
 }

@@ -94,10 +94,12 @@ class TapGate {
     }
 }
 
+/** [place] is where it stands among others: one that moves up comes under a finger as one that is new does. */
 @Composable
-internal fun rememberTapGate(ask: String): TapGate {
+internal fun rememberTapGate(ask: String, place: Int = 0): TapGate {
     val gate = remember(ask) { TapGate() }
-    LaunchedEffect(gate) {
+    LaunchedEffect(gate, place) {
+        gate.ready = false
         delay(TapGate.RISE_MS)
         gate.ready = true
     }
