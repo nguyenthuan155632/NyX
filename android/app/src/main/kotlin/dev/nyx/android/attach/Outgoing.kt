@@ -100,6 +100,16 @@ class Outgoing(
         tooMany = !pictures.add(sources)
     }
 
+    /** A text without files got no answer, and is back in the field. It may have arrived, as [message] says. */
+    fun doubt(message: String) {
+        if (stage == Stage.Writing) problem = Problem(message, Why.MayBeThere)
+    }
+
+    /** The person sent a text without files, whatever was said of the one before. */
+    fun settled() {
+        if (stage == Stage.Writing) problem = null
+    }
+
     fun remove(id: Long) {
         if (stage == Stage.Handing) return
         problem = null

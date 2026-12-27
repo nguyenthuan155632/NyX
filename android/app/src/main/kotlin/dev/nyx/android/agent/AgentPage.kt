@@ -62,6 +62,7 @@ import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.Unsent
 import dev.nyx.android.voice.Microphone
 import dev.nyx.android.voice.MicrophoneDenied
 import dev.nyx.android.voice.rememberMicrophone
@@ -76,7 +77,7 @@ data class AgentView(
     val items: List<AgentItem>,
     val ask: AgentAsk?,
     /** A reply that did not get through. */
-    val unsent: String? = null,
+    val unsent: Unsent? = null,
     /** Unix seconds when its state began. */
     val since: Long? = null,
     val now: Long = System.currentTimeMillis() / 1000,
@@ -182,7 +183,8 @@ private fun Chat(
     LaunchedEffect(view.unsent) {
         val unsent = view.unsent ?: return@LaunchedEffect
         // What was written meanwhile stays, below it.
-        draft.text = below(unsent, draft.text)
+        draft.text = below(unsent.text, draft.text)
+        unsent.unsure?.let { attaching?.outgoing?.doubt(it) }
         actions.takeUnsent()
     }
     /** With what was picked, or as before when there is nothing. */
@@ -190,8 +192,13 @@ private fun Chat(
         val outgoing = attach?.outgoing?.takeIf { it.pictures.all.value.isNotEmpty() }
         // A second tap before the field is drawn empty.
         if (outgoing == null && text.isBlank()) return false
-        if (outgoing == null) actions.reply(text) else outgoing.send(asks = ask != null)
-        return outgoing == null
+        if (outgoing != null) {
+            outgoing.send(asks = ask != null)
+            return false
+        }
+        attaching?.outgoing?.settled()
+        actions.reply(text)
+        return true
     }
     val microphone = rememberMicrophone()
     // Pressed, and the user has not allowed the microphone yet.

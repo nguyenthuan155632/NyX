@@ -20,6 +20,7 @@ import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.Loaded
+import dev.nyx.android.link.Unsent
 import dev.nyx.android.link.fake.FakePictures
 import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.main.MainFrame
@@ -33,7 +34,7 @@ fun view(
     items: List<AgentItem> = SampleConversation.edits,
     ask: AgentAsk? = null,
     name: String = "claude",
-    unsent: String? = null,
+    unsent: Unsent? = null,
     info: AgentInfo? = null,
 ) = AgentView(name, "api-server", "~/code/api-server", status, items, ask, unsent, now = SINCE, info = info)
 

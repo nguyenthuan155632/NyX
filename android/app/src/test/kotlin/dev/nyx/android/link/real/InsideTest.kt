@@ -18,6 +18,7 @@ import dev.nyx.android.link.TermRun
 import dev.nyx.android.link.TermScreen
 import dev.nyx.android.link.TermStatus
 import dev.nyx.android.link.TerminalSession
+import dev.nyx.android.link.Unsent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -100,7 +101,7 @@ class InsideTest {
             talk.reply("Look at this")
             pass()
             assertEquals(listOf("type", "press Enter", "paste", "send the reply").map { "Couldn’t $it: $why." }, problems)
-            assertEquals("Look at this", talk.unsent.value)
+            assertEquals(Unsent("Look at this"), talk.unsent.value)
             talk.takeUnsent()
         }
     }
@@ -397,9 +398,25 @@ class InsideTest {
         session.reply("First")
         session.reply("Second")
         pass()
-        assertEquals("First\nSecond", session.unsent.value)
+        assertEquals(Unsent("First\nSecond"), session.unsent.value)
         session.takeUnsent()
         assertNull(session.unsent.value)
+    }
+
+    @Test
+    fun `a reply that got no answer may have arrived, and one that never left did not`() = with { link ->
+        val session = RustAgentLink(link.wire).open(7)
+        pass()
+        mac.replies = { Answer.Failed(CoreError(CoreError.CLOSED)) }
+        session.reply("Run it")
+        pass()
+        assertEquals(Unsent("Run it", "Couldn’t send the reply: the connection was lost."), session.unsent.value)
+        session.takeUnsent()
+        mac.vanish()
+        pass()
+        session.reply("Run it")
+        pass()
+        assertEquals(Unsent("Run it"), session.unsent.value)
     }
 
     @Test
@@ -427,7 +444,7 @@ class InsideTest {
 
         session.reply("Do it later")
         pass(1_000)
-        assertEquals("Do it later", session.unsent.value)
+        assertEquals(Unsent("Do it later"), session.unsent.value)
         session.takeUnsent()
         assertNull(session.unsent.value)
     }

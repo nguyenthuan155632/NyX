@@ -47,8 +47,9 @@ internal class RustUploadLink(private val wire: Wire) : UploadLink {
  */
 internal fun notTaken(what: String, error: CoreError, begun: Boolean): NotTaken {
     val text = error.text.orEmpty()
-    val why = when (error.kind) {
-        CoreError.REFUSED -> when {
+    val why = when {
+        error.leavesOpen -> if (begun) Why.MayBeThere else Why.Lost
+        error.kind == CoreError.REFUSED -> when {
             "in the prompt of the agent" in text -> Why.MayBeThere
             "Let phones send pictures" in text -> Why.Off
             "this pane is kept on the Mac" in text -> Why.Kept
@@ -56,7 +57,6 @@ internal fun notTaken(what: String, error: CoreError, begun: Boolean): NotTaken 
             "send it again" in text || "send the picture again" in text -> Why.Gone
             else -> Why.Other
         }
-        CoreError.CLOSED, CoreError.TIMED_OUT, CoreError.NOT_ANSWERING -> if (begun) Why.MayBeThere else Why.Lost
         else -> Why.Other
     }
     val said = error.kind == CoreError.REFUSED && why != Why.Other && why != Why.Gone

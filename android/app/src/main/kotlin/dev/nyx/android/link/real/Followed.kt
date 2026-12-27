@@ -33,9 +33,12 @@ internal abstract class Followed(protected val wire: Wire) {
             val request: Request,
             /** A key that is held down did it. */
             val again: Boolean,
-            val failed: (why: String) -> Unit,
+            val failed: (Failure) -> Unit,
         ) : Deed
     }
+
+    /** [why] as a sentence for the user. When it is [unsure], the Mac may have done what was asked all the same. */
+    protected class Failure(val why: String, val unsure: Boolean)
 
     private val queue = Channel<Item>(Channel.UNLIMITED)
 
@@ -128,7 +131,7 @@ internal abstract class Followed(protected val wire: Wire) {
         request: Request,
         input: Boolean = false,
         again: Boolean = false,
-        failed: (why: String) -> Unit = {},
+        failed: (Failure) -> Unit = {},
     ) {
         if (again && waitingAgain.incrementAndGet() > MOST_AGAIN) {
             waitingAgain.decrementAndGet()
@@ -150,7 +153,7 @@ internal abstract class Followed(protected val wire: Wire) {
         }
     }
 
-    private class Sending(val what: String, val input: Boolean, val request: Request, val failed: (String) -> Unit)
+    private class Sending(val what: String, val input: Boolean, val request: Request, val failed: (Failure) -> Unit)
 
     /**
      * Sends [first] and whatever else waits already, in order and without a pause for each answer: what the user did
@@ -166,12 +169,13 @@ internal abstract class Followed(protected val wire: Wire) {
             }
             sending += more.sending()
         }
+        val begun = first.on != null && first.on == wire.session.value
         val answers = wire.askAll(sending.map { it.request }, first.on)
         var lost = false
         sending.zip(answers).forEach { (sent, answer) ->
             if (answer !is Answer.Failed) return@forEach
             val why = couldNot(sent.what, answer.error)
-            sent.failed(why)
+            sent.failed(Failure(why, unsure = begun && answer.error.leavesOpen))
             // Nothing typed after it arrived as it was meant to either. That is said once.
             if (!sent.input || !lost) wire.tell(why)
             lost = lost || sent.input

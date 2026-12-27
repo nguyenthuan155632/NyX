@@ -38,6 +38,9 @@ interface AskAnswers {
     fun choose(ask: String, index: Int, refused: (why: String) -> Unit = {})
 }
 
+/** The [text] of a reply that got no "done" from the Mac. With [unsure], a sentence for the user, it may have arrived. */
+data class Unsent(val text: String, val unsure: String? = null)
+
 /** The conversation of one agent. Every call returns at once; the flows tell what came of it. */
 interface AgentSession : AskAnswers {
     val status: StateFlow<AgentStatus>
@@ -55,13 +58,13 @@ interface AgentSession : AskAnswers {
     val agentsRunning: StateFlow<Int> get() = NoneRunning
 
     /** Why there is nothing to read, in the words of the Mac. */
-    val refusal: StateFlow<String?> get() = NothingUnsent
+    val refusal: StateFlow<String?> get() = NoRefusal
 
     /** Free text, sent with Return. */
     fun reply(text: String)
 
     /** A reply that did not reach the agent, for the user to have back. */
-    val unsent: StateFlow<String?> get() = NothingUnsent
+    val unsent: StateFlow<Unsent?> get() = NothingUnsent
 
     fun takeUnsent() = Unit
 
@@ -83,4 +86,5 @@ interface AgentSession : AskAnswers {
 private val NotReading: StateFlow<Boolean> = MutableStateFlow(false)
 private val NoInfo: StateFlow<AgentInfo?> = MutableStateFlow(null)
 private val NoneRunning: StateFlow<Int> = MutableStateFlow(0)
-private val NothingUnsent: StateFlow<String?> = MutableStateFlow(null)
+private val NoRefusal: StateFlow<String?> = MutableStateFlow(null)
+private val NothingUnsent: StateFlow<Unsent?> = MutableStateFlow(null)

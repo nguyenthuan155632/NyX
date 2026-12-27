@@ -23,6 +23,9 @@ internal fun couldNot(what: String, error: CoreError): String = "Couldn’t $wha
 
 internal const val NOT_TAILSCALE = "NyX connects through Tailscale. Use your Mac’s Tailscale name."
 
+/** No answer came, which says nothing of what the Mac did with a request that was on its way. */
+internal val CoreError.leavesOpen: Boolean get() = kind == CoreError.CLOSED || kind == CoreError.TIMED_OUT || kind == CoreError.NOT_ANSWERING
+
 /** Why, as the end of a sentence without its full stop. */
 internal fun words(error: CoreError): String = when (error.kind) {
     CoreError.NOT_ANSWERING -> "the Mac isn’t answering"

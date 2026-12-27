@@ -10,6 +10,7 @@ import dev.nyx.android.link.AskAnswers
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.PictureData
 import dev.nyx.android.link.StepDetail
+import dev.nyx.android.link.Unsent
 import dev.nyx.android.link.pane
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -113,8 +114,8 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
         private val _refusal = MutableStateFlow<String?>(null)
         override val refusal: StateFlow<String?> = _refusal.asStateFlow()
 
-        private val _unsent = MutableStateFlow<String?>(null)
-        override val unsent: StateFlow<String?> = _unsent.asStateFlow()
+        private val _unsent = MutableStateFlow<Unsent?>(null)
+        override val unsent: StateFlow<Unsent?> = _unsent.asStateFlow()
 
         /** As the Mac said it last. */
         private var view = Conversation(AgentStatus.Loading)
@@ -198,9 +199,10 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             }
         }
 
-        override fun reply(text: String) = act("send the reply", Request.AgentReply(pane, text)) {
+        override fun reply(text: String) = act("send the reply", Request.AgentReply(pane, text)) { failure ->
+            val unsure = failure.why.takeIf { failure.unsure }
             // Another one may have failed just before, and not be taken yet.
-            _unsent.update { if (it == null) text else "$it\n$text" }
+            _unsent.update { if (it == null) Unsent(text, unsure) else Unsent("${it.text}\n$text", it.unsure ?: unsure) }
         }
 
         override fun takeUnsent() {
@@ -220,11 +222,11 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
                 answered = ask
                 draw()
             }
-            act("send the answer", request) { why ->
+            act("send the answer", request) { failure ->
                 answered = null
                 draw()
                 again()
-                refused(why)
+                refused(failure.why)
             }
         }
 

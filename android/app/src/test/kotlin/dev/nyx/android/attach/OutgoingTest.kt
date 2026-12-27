@@ -191,6 +191,14 @@ class OutgoingTest {
     }
 
     @Test
+    fun `a text alone that may have arrived is said over the field until the next one goes`() = with { out ->
+        out.doubt("no answer")
+        assertEquals(Note.MayBeThere("no answer"), noteOf(out.stage, out.problem, emptyList()))
+        out.settled()
+        assertNull(noteOf(out.stage, out.problem, emptyList()))
+    }
+
+    @Test
     fun `an answer has no room for pictures, and they go after it`() = with { out ->
         asked.value = true
         out.add(listOf(picture("a")))

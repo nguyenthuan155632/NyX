@@ -28,6 +28,7 @@ import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Prompt
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.Unsent
 import dev.nyx.android.link.fake.SampleAnswers
 import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.screens.PHONE
@@ -101,7 +102,7 @@ class AgentPageTest {
         val resting = view(AgentStatus.Finished, sample.tested)
         open(resting)
         compose.onNodeWithContentDescription("Reply").performTextInput("And then this")
-        change(view(AgentStatus.Finished, sample.tested, unsent = "Do that first"))
+        change(view(AgentStatus.Finished, sample.tested, unsent = Unsent("Do that first")))
         sees("Do that first\nAnd then this")
     }
 
