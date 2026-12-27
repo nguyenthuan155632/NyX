@@ -12,6 +12,7 @@ import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.GitRefusal
 import dev.nyx.android.link.GitStatus
 import dev.nyx.android.link.Loaded
+import dev.nyx.android.link.Unheard
 import dev.nyx.android.link.fake.FakeGitLink
 import dev.nyx.android.link.fake.SampleChanges
 import dev.nyx.android.link.real.NotDone
@@ -43,6 +44,9 @@ class ChangesModelTest {
     private val words = phoneWords()
     private val dispatcher = StandardTestDispatcher()
     private var away = false
+
+    /** What becomes of an undo whose answer is lost: null while none is. */
+    private var undoes: Boolean? = null
     private lateinit var mac: FakeGitLink
     private val asked = mutableListOf<Pair<String, List<String>>>()
 
@@ -59,6 +63,11 @@ class ChangesModelTest {
                 if (away) Result.failure(Exception("The Mac is away.")) else fake.diff(repo, path, staged)
 
             override suspend fun discard(repo: String, paths: List<String>) = fake.discard(repo, paths).also { asked += repo to paths }
+
+            override suspend fun undoDiscard(repo: String, undo: String): Result<Unit> {
+                if (undoes != false) fake.undoDiscard(repo, undo).also { if (undoes == null) return it }
+                return Result.failure(Unheard("The connection was lost."))
+            }
         }
         val model = ChangesModel(link, SavedStateHandle())
         settle()
@@ -128,6 +137,24 @@ class ChangesModelTest {
         assertEquals(before.toSet(), model.unstaged().toSet())
         assertEquals("1 file is back as it was", model.note?.text(words))
         assertNull(model.discarding.last)
+    }
+
+    @Test
+    fun `an undo without an answer is offered again only while the files are not back`() = test { model ->
+        val before = model.unstaged().toSet()
+        model.discarding.ask(model.groups.unstaged.first())
+        model.discarding.discard(model.discarding.question!!)
+        settle()
+        undoes = false
+        model.undoDiscard()
+        settle()
+        assertEquals(true, model.discarding.trouble?.unheard)
+        assertNotNull("it was not done", model.discarding.last)
+        undoes = true
+        model.undoDiscard()
+        settle()
+        assertEquals(before, model.unstaged().toSet())
+        assertNull("it was done", model.discarding.last)
     }
 
     @Test

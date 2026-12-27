@@ -13,7 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** What was discarded last, until something else is done. */
-data class LastDiscard(val repo: String, val done: GitDiscarded)
+data class LastDiscard(val repo: String, val done: GitDiscarded, val paths: Set<String> = emptySet())
 
 /** Why the Mac did not discard in [repo], or did not put back when it was to [undo]. When it is [unheard] it may have done it. */
 data class Trouble(val repo: String, val message: String, val undo: Boolean, val unheard: Boolean)
@@ -51,6 +51,9 @@ class Discarding(private val link: GitLink, private val scope: CoroutineScope, p
     var last by mutableStateOf<LastDiscard?>(null)
         private set
 
+    /** The [last] one, when it was to be put back and no word came of it. */
+    private var doubted: LastDiscard? = null
+
     /** The notice with the way back was not there long enough yet. */
     var told by mutableStateOf(true)
         private set
@@ -79,9 +82,16 @@ class Discarding(private val link: GitLink, private val scope: CoroutineScope, p
 
     /** The files are others now. What left them is not asked about again when it comes back: nobody would expect it. */
     fun filesChanged() {
+        seeWhatIsBack()
         val asked = asked ?: return
         val paths = asked.of(groups().unstaged).mapTo(mutableSetOf()) { it.path }
         this.asked = asked.copy(paths = paths).takeIf { paths.isNotEmpty() }
+    }
+
+    /** All of it stands in the list again, so there is nothing left to put back. */
+    private fun seeWhatIsBack() {
+        val back = doubted?.takeIf { it == last && it.paths.isNotEmpty() } ?: return
+        if (groups().unstaged.mapTo(mutableSetOf()) { it.path }.containsAll(back.paths)) last = null
     }
 
     fun leaveIt() {
@@ -100,7 +110,7 @@ class Discarding(private val link: GitLink, private val scope: CoroutineScope, p
         scope.launch {
             link.discard(repo, question.files.map { it.path })
                 .onSuccess {
-                    last = LastDiscard(repo, it)
+                    last = LastDiscard(repo, it, question.files.mapTo(mutableSetOf()) { file -> file.path })
                     told = false
                 }
                 .onFailure { trouble = Trouble(repo, it.message.orEmpty(), undo = false, unheard = it is Unheard) }
@@ -120,7 +130,11 @@ class Discarding(private val link: GitLink, private val scope: CoroutineScope, p
                     if (last == what) last = null
                     onDone()
                 }
-                .onFailure { trouble = Trouble(what.repo, it.message.orEmpty(), undo = true, unheard = it is Unheard) }
+                .onFailure {
+                    trouble = Trouble(what.repo, it.message.orEmpty(), undo = true, unheard = it is Unheard)
+                    if (it is Unheard) doubted = what
+                    seeWhatIsBack()
+                }
             work = null
         }
     }
