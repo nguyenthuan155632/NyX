@@ -230,8 +230,8 @@ class TerminalState(
         selection = Selection(Spot(view.oldest, 0), Spot(last, maxOf(1, pieces(last).usedCells())))
     }
 
-    /** The selected text. What has never been in view is read first. */
-    suspend fun selectedText(): String {
+    /** The selected text. What has never been in view is read first. Null when not all of that came. */
+    suspend fun selectedText(): String? {
         val selected = selection ?: return ""
         val top = screen?.top ?: return ""
         val lines = HashMap<Long, TermLine>()
@@ -247,6 +247,9 @@ class TerminalState(
             read.forEachIndexed { index, line -> lines[before - read.size + index] = line }
             before -= read.size
         }
+        // What the history has dropped meanwhile is not to be had any more.
+        val oldest = screen?.let { it.top - it.historySize } ?: 0
+        if (session != null && before > maxOf(selected.start.line, oldest)) return null
         return selected.text { number -> lines[number]?.let { ReadLine(it.pieces(), it.wrapped) } }
     }
 

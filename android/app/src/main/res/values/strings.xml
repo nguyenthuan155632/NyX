@@ -868,6 +868,7 @@
     <string name="terminal_copy">Copy</string>
     <string name="terminal_to_agent">Send to agent</string>
     <string name="terminal_select_all">Select all</string>
+    <string name="terminal_not_all_read">Not all of the selected text could be read from the Mac. Try again, or select less.</string>
     <string name="terminal_fit_width">Fit width</string>
     <string name="terminal_readable">Readable size</string>
     <string name="terminal_to_bottom">Jump to the bottom</string>

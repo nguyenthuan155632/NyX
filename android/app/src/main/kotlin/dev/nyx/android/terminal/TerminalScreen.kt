@@ -3,6 +3,7 @@ package dev.nyx.android.terminal
 import android.content.ClipData
 import android.content.Context
 import android.content.res.Configuration
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
@@ -251,6 +252,10 @@ private fun PaneTerminal(
     fun withSelection(use: suspend (String) -> Unit) {
         scope.launch {
             val text = terminal.selectedText()
+            if (text == null) {
+                Toast.makeText(context, R.string.terminal_not_all_read, Toast.LENGTH_LONG).show()
+                return@launch
+            }
             terminal.selection = null
             if (text.isNotEmpty()) use(text)
         }

@@ -92,4 +92,17 @@ class HistoryTest {
         pass(30_000)
         assertEquals("once is enough", times, asked.size)
     }
+
+    @Test
+    fun `a selection is all of its text, or nothing when the Mac cannot be asked for the rest`() = runTest {
+        val terminal = terminal(top = 1_000)
+        terminal.selectAll()
+        status.value = TermStatus.ReadOnly(null)
+        assertNull(terminal.selectedText())
+        status.value = TermStatus.Live
+        assertEquals((0L until 1_010).joinToString("\n"), terminal.selectedText())
+        status.value = TermStatus.ReadOnly(null)
+        terminal.selection = Selection(Spot(1_002, 0), Spot(1_003, 4))
+        assertEquals("what is on the screen is here already", "1002\n1003", terminal.selectedText())
+    }
 }
