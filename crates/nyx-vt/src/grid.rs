@@ -107,13 +107,20 @@ impl Row {
     /// `Row::new(cols)`, reusing this row's storage.
     fn recycle(mut self, cols: usize) -> Row {
         self.cells.clear();
-        self.cells.resize(cols, Cell::BLANK);
+        self.grow(cols);
         self.extras.clear();
         Row {
             cells: self.cells,
             extras: self.extras,
             ..Row::new(0)
         }
+    }
+
+    /// Add blank cells up to `cols`. A `Vec` that has to grow takes room for
+    /// twice as many, which every row of the history would keep.
+    fn grow(&mut self, cols: usize) {
+        self.cells.reserve_exact(cols - self.cells.len());
+        self.cells.resize(cols, Cell::BLANK);
     }
 
     /// Number of columns up to the last one that is not a default blank.
@@ -279,7 +286,7 @@ impl Row {
                 self.occ = cols as u16;
             }
         } else {
-            self.cells.resize(cols, Cell::BLANK);
+            self.grow(cols);
         }
         // Without reflow the row no longer ends at the margin, so it does
         // not continue on the next row any more.
@@ -1369,6 +1376,26 @@ mod tests {
             .filter(|l| !l.is_empty())
             .collect();
         assert_eq!(text.last(), Some(&"line 59 xx"));
+    }
+
+    #[test]
+    fn wider_rows_take_no_more_room_than_they_need() {
+        let mut g = Grid::new(134, 38, 1000);
+        for i in 0..1000 {
+            put(&mut g, 37, &format!("line {i}"));
+            g.scroll_up(0, 38, 1, Cell::BLANK, true);
+        }
+        let room = |g: &Grid| -> usize {
+            (0..g.history() + g.lines())
+                .map(|i| g.row_logical(i).cells.capacity())
+                .sum()
+        };
+        g.resize_reflow(144, 38, (0, 37), None, false);
+        let rows = g.history() + g.lines();
+        assert!(rows > 1000);
+        assert_eq!(room(&g), rows * 144);
+        g.resize_plain(150, 38, 37, false);
+        assert_eq!(room(&g), rows * 150);
     }
 
     #[test]
