@@ -17,6 +17,7 @@
 
 pub mod answer;
 pub mod hook;
+pub mod setup;
 pub mod state;
 mod text;
 pub mod transcript;

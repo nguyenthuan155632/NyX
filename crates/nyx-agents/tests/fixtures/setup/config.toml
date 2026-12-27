@@ -1,0 +1,18 @@
+# Codex, as Sam likes it.
+model = "gpt-5.2-codex"
+approval_policy = "on-request"   # ask before it runs anything
+
+[features]
+hooks = true
+
+[[hooks.Stop]]
+
+[[hooks.Stop.hooks]]
+type = "command"
+command = "'/Users/sam/.config/nyx/scripts/codex-nyx-hook.sh' Stop"
+
+[hooks.state]
+"stop:0" = "sha256:0f3a"
+
+[projects."/Users/sam/work/shop"]
+trust_level = "trusted"
