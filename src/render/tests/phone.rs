@@ -99,6 +99,7 @@ fn pictures_of_the_phone_panel() {
         ("phone-asks", (asks, on(&three)), (900.0, 600.0, 2.0)),
         ("phone-1x", (lit, on(&three)), (900.0, 600.0, 1.0)),
         ("phone-none", (Panel::open(), on(&[])), (900.0, 600.0, 2.0)),
+        ("phone-paused", (Panel::open(), Shown { code: None, paused: Some(crate::remote::panel::paused(std::time::Duration::from_secs(500))), ..on(&three) }), (900.0, 600.0, 2.0)),
         ("phone-least", (Panel::default(), on(&three)), (360.0, 240.0, 2.0)),
         ("phone-narrow", (lit, on(&three)), (400.0, 520.0, 2.0)),
         ("phone-low", (lit, on(&three)), (700.0, 300.0, 2.0)),
