@@ -96,6 +96,8 @@ fun LookPage(view: LookView, bottom: Dp, actions: LookActions, modifier: Modifie
     val low = maxHeight < LowBelow && maxWidth >= WideFrom
     // Over the keyboard there is no system bar to keep clear.
     val end = if (WindowInsets.ime.getBottom(LocalDensity.current) > 0) 0.dp else bottom
+    // In a small pane of a split the picture needs the room more than the keys do, until somebody types.
+    val small = maxHeight < LowBelow && WindowInsets.ime.getBottom(LocalDensity.current) == 0
     val canAct = view.online && view.state.refused == null && !view.state.paused
     if (low) {
         var typing by rememberSaveable { mutableStateOf(false) }
@@ -114,7 +116,7 @@ fun LookPage(view: LookView, bottom: Dp, actions: LookActions, modifier: Modifie
             LookBar(view, actions)
             val under = view.isPage || view.state.picture != null && view.state.refused == null
             Box(Modifier.weight(1f)) { Seen(view, if (under) 0.dp else end, actions) }
-            if (view.isPage) PageKeys(canAct, actions.act, Modifier.padding(bottom = end)) else if (under) ViewOnly(end)
+            if (view.isPage) PageKeys(canAct, actions.act, Modifier.padding(bottom = end), keys = !small) else if (under) ViewOnly(end)
         }
     }
 }

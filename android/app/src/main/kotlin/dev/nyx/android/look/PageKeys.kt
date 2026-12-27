@@ -40,7 +40,7 @@ import dev.nyx.android.link.LookWay
 
 /** Under a page: where it goes, a line to type into it, and the keys a page needs that a phone lacks. */
 @Composable
-fun PageKeys(enabled: Boolean, onAct: (LookAct) -> Unit, modifier: Modifier = Modifier, ways: Boolean = true) =
+fun PageKeys(enabled: Boolean, onAct: (LookAct) -> Unit, modifier: Modifier = Modifier, ways: Boolean = true, keys: Boolean = true) =
     Column(modifier.fillMaxWidth().background(Nyx.colors.background)) {
         Divider()
         Column(Modifier.padding(horizontal = Space.s8, vertical = Space.s8), Arrangement.spacedBy(Space.s8)) {
@@ -48,7 +48,7 @@ fun PageKeys(enabled: Boolean, onAct: (LookAct) -> Unit, modifier: Modifier = Mo
                 if (ways) PageWays(enabled, onAct)
                 TypeInto(enabled, onAct, Modifier.weight(1f))
             }
-            CappedFontScale {
+            if (keys) CappedFontScale {
                 KeyLine {
                     for ((key, label, spoken) in Keys) {
                         KeyCap(
