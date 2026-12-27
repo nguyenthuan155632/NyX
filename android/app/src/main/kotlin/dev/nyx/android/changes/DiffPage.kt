@@ -19,20 +19,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.ButtonLook
+import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.RoundButton
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.DiffView
 import dev.nyx.android.diff.FileBar
 import dev.nyx.android.diff.LineCounts
 import dev.nyx.android.diff.Mark
 import dev.nyx.android.diff.PageLayout
-import dev.nyx.android.diff.Pill
-import dev.nyx.android.diff.PillLook
-import dev.nyx.android.diff.PillSize
-import dev.nyx.android.diff.RoundButton
 import dev.nyx.android.diff.WrapSwitch
 import dev.nyx.android.diff.rememberDiffRows
 import dev.nyx.android.link.ChangedFile
@@ -101,11 +101,11 @@ fun DiffPage(
             ) {
                 for ((label, step) in listOf("Previous" to -1, "Next file" to 1)) {
                     val next = all.getOrNull(index + step)
-                    Pill(
+                    NyxButton(
                         label,
                         { next?.let { model.open(it.key) } },
                         Modifier.weight(1f),
-                        PillLook.Outlined,
+                        ButtonLook.Outlined,
                         enabled = next != null,
                     )
                 }
@@ -129,7 +129,7 @@ private fun Toolbar(staged: Boolean, online: Boolean, wrap: Boolean, onWrap: (Bo
                 val fill = if (online) Nyx.colors.tint else Nyx.colors.sunken
                 RoundButton(glyph, action, onMove, fill = fill, color = color, enabled = online)
             } else {
-                Pill(action, onMove, look = PillLook.Tinted, size = PillSize.Small, enabled = online, glyph = glyph)
+                NyxButton(action, onMove, look = ButtonLook.Tinted, size = ButtonSize.Small, enabled = online, glyph = glyph)
             }
         }
     }
@@ -150,7 +150,7 @@ private fun Body(
     val instead: @Composable (String) -> Unit = { text ->
         Column(modifier.background(Nyx.colors.card).padding(20.dp), Arrangement.spacedBy(14.dp)) {
             Text(text, style = DiffType.explanation, color = Nyx.colors.muted)
-            if (diff is Loaded.Failed) Pill("Try again", onAgain, look = PillLook.Tinted, size = PillSize.Small)
+            if (diff is Loaded.Failed) NyxButton("Try again", onAgain, look = ButtonLook.Tinted, size = ButtonSize.Small)
         }
     }
     when (diff) {

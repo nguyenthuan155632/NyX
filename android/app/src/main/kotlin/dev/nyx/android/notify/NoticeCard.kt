@@ -3,14 +3,12 @@ package dev.nyx.android.notify
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -27,15 +25,16 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.nyx.android.R
+import dev.nyx.android.design.ButtonLook
+import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.settings.NotificationChoices
 import dev.nyx.android.words.elapsed
@@ -96,30 +95,16 @@ fun NoticeCard(item: Posted, now: Long, modifier: Modifier = Modifier, onAction:
         if (words.actions.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 words.actions.forEachIndexed { index, action ->
-                    CardButton(action.label, main = index == 0, Modifier.weight(1f)) { onAction(action) }
+                    NyxButton(
+                        action.label,
+                        { onAction(action) },
+                        Modifier.weight(1f),
+                        if (index == 0) ButtonLook.Tinted else ButtonLook.Neutral,
+                        ButtonSize.Small,
+                        inset = 6.dp,
+                    )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun CardButton(label: String, main: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val colors = Nyx.colors
-    Box(
-        modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (main) colors.tint else colors.sunken)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            style = NyxType.button.copy(fontSize = 15.sp),
-            color = if (main) colors.onTint else colors.ink,
-            textAlign = TextAlign.Center,
-        )
     }
 }

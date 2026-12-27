@@ -32,6 +32,4 @@ object DiffType {
     val banner = NyxType.small.at(14f, 19f, FontWeight.Medium)
     val chip = NyxType.badge.at(12.5f, 16f)
 
-    val buttonSmall = NyxType.button.at(15f, 18f)
-    val buttonLarge = NyxType.button.at(17f, 20f)
 }

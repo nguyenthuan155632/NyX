@@ -37,10 +37,10 @@ import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxCard
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
+import dev.nyx.android.design.RoundButton
 import dev.nyx.android.diff.Bone
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.LineCounts
-import dev.nyx.android.diff.RoundButton
 import dev.nyx.android.diff.bones
 import dev.nyx.android.diff.cardRow
 import dev.nyx.android.link.ChangedFile

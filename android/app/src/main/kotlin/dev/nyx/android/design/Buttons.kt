@@ -46,6 +46,9 @@ enum class ButtonLook {
     /** Takes something away: unpair, discard. */
     Danger,
 
+    /** The second and last tap on something that cannot be undone. */
+    Grave,
+
     /** Text only, in the size of a button. */
     Text,
 }
@@ -55,6 +58,9 @@ enum class ButtonSize(internal val height: Dp, internal val radius: Dp) {
     Small(48.dp, 24.dp),
     Regular(52.dp, 26.dp),
 
+    /** The main button of a sheet, and an answer where there is little height. */
+    Main(56.dp, 28.dp),
+
     /** The answer to an agent: Approve once, Deny. */
     Answer(60.dp, 30.dp),
 }
@@ -63,7 +69,7 @@ private val ButtonSize.style: TextStyle
     get() = when (this) {
         ButtonSize.Small -> NyxType.buttonSmall
         ButtonSize.Regular -> NyxType.button
-        ButtonSize.Answer -> NyxType.buttonLarge
+        ButtonSize.Main, ButtonSize.Answer -> NyxType.buttonLarge
     }
 
 private class ButtonColors(val fill: Color, val text: Color, val border: Color = Color.Transparent)
@@ -84,19 +90,22 @@ private fun ButtonLook.colors(enabled: Boolean): ButtonColors {
         ButtonLook.OnViewfinder -> ButtonColors(Color.Transparent, ViewfinderColors.ink, ViewfinderColors.muted)
         ButtonLook.Neutral -> ButtonColors(c.sunken, c.ink)
         ButtonLook.Danger -> ButtonColors(c.badSoft, c.bad)
+        ButtonLook.Grave -> ButtonColors(c.bad, c.background)
         ButtonLook.Text -> ButtonColors(Color.Transparent, c.onTint)
     }
 }
 
+/** [inset] is the room beside the words, for a button that shares a narrow row. */
 @Composable
 fun NyxButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     look: ButtonLook = ButtonLook.Primary,
+    size: ButtonSize = ButtonSize.Regular,
     enabled: Boolean = true,
     glyph: Glyph? = null,
-    size: ButtonSize = ButtonSize.Regular,
+    inset: Dp = 20.dp,
 ) {
     val colors = look.colors(enabled)
     val shape = RoundedCornerShape(size.radius)
@@ -108,7 +117,7 @@ fun NyxButton(
                 .background(colors.fill)
                 .border(1.dp, colors.border, shape)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(horizontal = inset, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -158,6 +167,7 @@ fun RoundButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 48.dp,
+    icon: Dp = 23.dp,
     fill: Color = Color.Transparent,
     color: Color = Nyx.colors.ink,
     enabled: Boolean = true,
@@ -170,5 +180,5 @@ fun RoundButton(
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
-    ) { GlyphIcon(glyph, 23.dp, color) }
+    ) { GlyphIcon(glyph, icon, color) }
 }

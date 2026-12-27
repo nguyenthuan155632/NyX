@@ -28,13 +28,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.ButtonLook
+import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
-import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.PanelSheet
-import dev.nyx.android.diff.Pill
-import dev.nyx.android.diff.PillLook
-import dev.nyx.android.diff.PillSize
 import dev.nyx.android.diff.SpeakButton
 import dev.nyx.android.diff.joined
 import dev.nyx.android.link.Repo
@@ -59,22 +58,22 @@ fun CommitSheet(model: ChangesModel, repo: Repo, online: Boolean, onDismiss: () 
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (repo.agent != null) {
-                Pill(
+                NyxButton(
                     if (model.writing) "${repo.agent} is writing it" else "Ask ${repo.agent} to write it",
                     model::writeMessage,
                     Modifier.weight(1f),
-                    PillLook.Quiet,
-                    PillSize.Small,
+                    ButtonLook.Neutral,
+                    ButtonSize.Small,
                     enabled = online && !model.writing,
                 )
             }
             SpeakButton({ model.type(joined(model.message, it)) }, fill = Nyx.colors.sunken)
         }
-        Pill(
+        NyxButton(
             if (model.committing) "Committing" else commitLabel(staged.size),
             model::commit,
             Modifier.fillMaxWidth(),
-            size = PillSize.Large,
+            size = ButtonSize.Main,
             enabled = online && message != null && staged.isNotEmpty() && !model.committing,
         )
     }

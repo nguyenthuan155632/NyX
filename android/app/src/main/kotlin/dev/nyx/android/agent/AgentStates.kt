@@ -26,12 +26,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.ButtonLook
+import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.CardShape
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
-import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.QuietButton
 import dev.nyx.android.link.AgentStatus
 
@@ -88,7 +90,7 @@ fun NoConversation(agent: String, onTerminal: () -> Unit, modifier: Modifier = M
     "The terminal shows everything $agent says, and takes your answers too.",
     modifier,
 ) {
-    AgentButton("See terminal", onTerminal, Modifier.padding(top = 6.dp), height = 52.dp, style = NyxType.button)
+    NyxButton("See terminal", onTerminal, Modifier.padding(top = 6.dp))
 }
 
 @Composable
@@ -136,8 +138,8 @@ fun StoppedCard(agent: String, stopped: AgentStatus.Stopped, onTerminal: () -> U
         stopped.reason?.let { Text(it, style = AgentType.activity, color = colors.muted) }
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val each = Modifier.weight(1f).fillMaxHeight()
-            AgentButton("See terminal", onTerminal, each, AnswerLook.Outlined, 48.dp, AgentType.smallButton)
-            AgentButton("Start again", onRestart, each, height = 48.dp, style = AgentType.smallButton)
+            NyxButton("See terminal", onTerminal, each, ButtonLook.Outlined, ButtonSize.Small, inset = 8.dp)
+            NyxButton("Start again", onRestart, each, size = ButtonSize.Small, inset = 8.dp)
         }
     }
 }

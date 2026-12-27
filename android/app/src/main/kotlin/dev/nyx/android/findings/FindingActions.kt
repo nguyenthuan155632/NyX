@@ -11,11 +11,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.ButtonLook
+import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Glyphs
-import dev.nyx.android.diff.Pill
-import dev.nyx.android.diff.PillLook
-import dev.nyx.android.diff.PillSize
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.link.Finding
 
 enum class FindingAction(val label: String, val isMain: Boolean = false) {
@@ -62,20 +62,20 @@ fun FindingsModel.act(action: FindingAction, finding: Finding) = when (action) {
 @Composable
 private fun ActionPill(
     action: FindingAction,
-    size: PillSize,
+    size: ButtonSize,
     online: Boolean,
     onAction: (FindingAction) -> Unit,
     modifier: Modifier = Modifier,
     padding: Dp = 20.dp,
-) = Pill(
+) = NyxButton(
     action.label,
     { onAction(action) },
     modifier,
-    look = if (action.isMain) PillLook.Primary else PillLook.Outlined,
+    look = if (action.isMain) ButtonLook.Primary else ButtonLook.Outlined,
     size = size,
     enabled = online || action.isReading,
     glyph = Glyphs.Repair.takeIf { action == FindingAction.AskRepair },
-    padding = padding,
+    inset = padding,
 )
 
 /** The actions at the bottom of a page that has the finding for itself. */
@@ -88,10 +88,10 @@ fun ActionBar(actions: List<FindingAction>, online: Boolean, bottom: Dp, onActio
             Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp + bottom),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            for (action in main) ActionPill(action, PillSize.Large, online, onAction, Modifier.fillMaxWidth())
+            for (action in main) ActionPill(action, ButtonSize.Main, online, onAction, Modifier.fillMaxWidth())
             // Two of these stand side by side on a narrow phone.
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                for (action in others) ActionPill(action, PillSize.Medium, online, onAction, Modifier.weight(1f), 12.dp)
+                for (action in others) ActionPill(action, ButtonSize.Regular, online, onAction, Modifier.weight(1f), 12.dp)
             }
         }
     }
@@ -105,6 +105,6 @@ fun ActionFlow(actions: List<FindingAction>, online: Boolean, onAction: (Finding
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        for (action in actions) ActionPill(action, PillSize.Small, online, onAction)
+        for (action in actions) ActionPill(action, ButtonSize.Small, online, onAction)
     }
 }

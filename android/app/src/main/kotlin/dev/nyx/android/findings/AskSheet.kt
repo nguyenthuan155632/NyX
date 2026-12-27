@@ -25,16 +25,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
+import dev.nyx.android.design.RoundButton
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.OptionRow
 import dev.nyx.android.diff.PanelSheet
-import dev.nyx.android.diff.Pill
-import dev.nyx.android.diff.PillSize
-import dev.nyx.android.diff.RoundButton
 import dev.nyx.android.diff.SpeakButton
 import dev.nyx.android.diff.joined
 import dev.nyx.android.link.AgentTarget
@@ -77,11 +77,11 @@ fun AskSheet(
             QuietButton(if (reading) "Hide the request" else "See the request", { reading = !reading })
             if (reading) Request(text, note)
         }
-        Pill(
+        NyxButton(
             if (agent?.pane == null) "Send to a new agent" else "Send to ${agent.name}",
             ::send,
             Modifier.fillMaxWidth(),
-            size = PillSize.Large,
+            size = ButtonSize.Main,
             enabled = agent != null && online,
         )
     }

@@ -26,16 +26,16 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.diff.Banner
 import dev.nyx.android.diff.MiddleMessage
 import dev.nyx.android.diff.PageLayout
 import dev.nyx.android.diff.PassingNote
-import dev.nyx.android.diff.Pill
-import dev.nyx.android.diff.PillLook
 import dev.nyx.android.diff.pageLayout
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Loaded
@@ -180,7 +180,7 @@ private fun WithoutList(model: FindingsModel, stopped: Review?, online: Boolean)
         Loaded.Loading -> FindingBones(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         is Loaded.Failed ->
             MiddleMessage(Glyphs.Refresh, Nyx.colors.badSoft, colors.bad, "Can’t read the findings", read.message) {
-                Pill("Try again", model::refresh, Modifier.fillMaxWidth(), enabled = online)
+                NyxButton("Try again", model::refresh, Modifier.fillMaxWidth(), enabled = online)
             }
         is Loaded.Ready -> if (stopped != null) {
             MiddleMessage(
@@ -190,8 +190,8 @@ private fun WithoutList(model: FindingsModel, stopped: Review?, online: Boolean)
                 "The review stopped early",
                 stoppedNote(stopped),
             ) {
-                Pill("Continue the review", { model.continueReview(stopped) }, Modifier.fillMaxWidth(), enabled = online)
-                Pill("See what it found", { model.see(stopped) }, Modifier.fillMaxWidth(), PillLook.Outlined)
+                NyxButton("Continue the review", { model.continueReview(stopped) }, Modifier.fillMaxWidth(), enabled = online)
+                NyxButton("See what it found", { model.see(stopped) }, Modifier.fillMaxWidth(), ButtonLook.Outlined)
             }
         } else {
             MiddleMessage(
@@ -200,7 +200,7 @@ private fun WithoutList(model: FindingsModel, stopped: Review?, online: Boolean)
                 colors.good,
                 "No findings",
                 "When an agent reviews your changes, what it finds shows up here.",
-            ) { Pill("Ask for a review", model::askReview, Modifier.fillMaxWidth(), enabled = online) }
+            ) { NyxButton("Ask for a review", model::askReview, Modifier.fillMaxWidth(), enabled = online) }
         }
     }
 }

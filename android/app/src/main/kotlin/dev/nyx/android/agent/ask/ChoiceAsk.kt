@@ -21,9 +21,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.agent.AgentType
-import dev.nyx.android.agent.QuietAnswer
 import dev.nyx.android.agent.askTitle
+import dev.nyx.android.design.ButtonLook
+import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.AgentAsk
 
@@ -32,10 +34,12 @@ internal fun ChoiceAsk(agent: String, ask: AgentAsk.Choice, gate: TapGate, shape
     Panel(
         shape,
         answers = {
-            QuietAnswer(
+            NyxButton(
                 "Reply with something else",
                 { gate.pass(actions.replyInstead) },
                 Modifier.fillMaxWidth(),
+                ButtonLook.Text,
+                ButtonSize.Small,
                 enabled = !gate.answered,
             )
         },

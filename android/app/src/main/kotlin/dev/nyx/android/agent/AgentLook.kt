@@ -22,9 +22,7 @@ object AgentType {
     val command = NyxType.path.copy(fontSize = 14.sp, lineHeight = 22.sp)
     val inlineCode = NyxType.path.copy(fontSize = 14.5.sp)
 
-    val bigButton = NyxType.button.copy(fontSize = 17.sp)
     val sectionTitle = NyxType.button.copy(lineHeight = 22.sp)
-    val smallButton = NyxType.button.copy(fontSize = 15.sp)
     val option = NyxType.button.copy(fontSize = 16.5.sp, lineHeight = 22.sp)
     val optionNumber = NyxType.label.copy(fontSize = 15.sp, lineHeight = 21.sp)
 

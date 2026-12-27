@@ -23,12 +23,12 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import dev.nyx.android.agent.AgentButton
 import dev.nyx.android.agent.AgentType
-import dev.nyx.android.agent.AnswerLook
 import dev.nyx.android.agent.ask.DockShape
 import dev.nyx.android.agent.ask.Panel
+import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
 
@@ -56,13 +56,11 @@ fun VoicePanel(
         gap = 16.dp,
         answers = {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AgentButton("Cancel", onCancel, Modifier.weight(1f), AnswerLook.Outlined, 52.dp, NyxType.button)
-                AgentButton(
+                NyxButton("Cancel", onCancel, Modifier.weight(1f), ButtonLook.Outlined)
+                NyxButton(
                     "Send reply",
                     onSend,
                     Modifier.weight(1f),
-                    height = 52.dp,
-                    style = NyxType.button,
                     enabled = canSend && state.transcript.isNotBlank(),
                 )
             }

@@ -2,19 +2,15 @@ package dev.nyx.android.diff
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,91 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.nyx.android.design.Glyph
-import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
-
-/** The heights of a button: beside other things, alone, and the main one of a page. */
-enum class PillSize(val height: Dp, val style: TextStyle) {
-    Small(48.dp, DiffType.buttonSmall),
-    Medium(52.dp, NyxType.button),
-    Large(56.dp, DiffType.buttonLarge),
-}
-
-enum class PillLook { Primary, Tinted, Outlined, Quiet }
-
-private class PillColors(val fill: Color, val text: Color, val border: Color = Color.Transparent)
-
-@Composable
-private fun PillLook.colors(enabled: Boolean): PillColors {
-    val c = Nyx.colors
-    if (!enabled) return PillColors(c.sunken, c.muted)
-    return when (this) {
-        PillLook.Primary -> PillColors(c.accent, c.onAccent)
-        PillLook.Tinted -> PillColors(c.tint, c.onTint)
-        PillLook.Outlined -> PillColors(Color.Transparent, c.ink, c.muted)
-        PillLook.Quiet -> PillColors(c.sunken, c.ink)
-    }
-}
-
-@Composable
-fun Pill(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    look: PillLook = PillLook.Primary,
-    size: PillSize = PillSize.Medium,
-    enabled: Boolean = true,
-    glyph: Glyph? = null,
-    padding: Dp = 20.dp,
-) {
-    val colors = look.colors(enabled)
-    val shape = RoundedCornerShape(size.height / 2)
-    Row(
-        modifier
-            .heightIn(min = size.height)
-            .clip(shape)
-            .background(colors.fill)
-            .border(1.dp, colors.border, shape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(PaddingValues(horizontal = padding, vertical = 6.dp)),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (glyph != null) GlyphIcon(glyph, 20.dp, colors.text)
-        Text(text, style = size.style, color = colors.text, textAlign = TextAlign.Center)
-    }
-}
-
-@Composable
-fun RoundButton(
-    glyph: Glyph,
-    description: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    size: Dp = 48.dp,
-    icon: Dp = 23.dp,
-    fill: Color = Color.Transparent,
-    color: Color = Nyx.colors.ink,
-    enabled: Boolean = true,
-) {
-    Box(
-        modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(fill)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center,
-    ) { GlyphIcon(glyph, icon, color) }
-}
 
 /** A word on a soft ground, such as how bad a finding is. */
 @Composable

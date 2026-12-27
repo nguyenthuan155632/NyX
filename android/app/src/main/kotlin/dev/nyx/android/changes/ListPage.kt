@@ -21,15 +21,15 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.diff.MiddleMessage
 import dev.nyx.android.diff.PageLayout
-import dev.nyx.android.diff.Pill
-import dev.nyx.android.diff.PillSize
 import dev.nyx.android.link.Loaded
 
 /** The repository, its changed files, and the way to commit them. */
@@ -120,10 +120,10 @@ private fun LowTitle(staged: Int, enabled: Boolean, onLeave: () -> Unit, onCommi
     ) {
         GlyphButton(Glyphs.Back, "Back", onLeave)
         Text("Changes", Modifier.weight(1f).semantics { heading() }, style = NyxType.question, maxLines = 1)
-        Pill(
+        NyxButton(
             if (staged == 0) "Commit" else "Commit $staged",
             onCommit,
-            size = PillSize.Small,
+            size = ButtonSize.Small,
             enabled = enabled,
         )
     }
@@ -141,7 +141,7 @@ private fun CommitBar(model: ChangesModel, layout: PageLayout, online: Boolean, 
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (roomy) MessageField(model.message, model::type, enabled = online)
-            Pill(
+            NyxButton(
                 when {
                     !online -> "Commit when the Mac is back"
                     model.committing -> "Committing"
@@ -174,7 +174,7 @@ private fun WithoutFiles(model: ChangesModel, online: Boolean) {
         Loaded.Loading -> FileBones(Modifier.padding(top = 10.dp))
         is Loaded.Failed ->
             MiddleMessage(Glyphs.Refresh, Nyx.colors.badSoft, colors.bad, "Can’t read the changes", status.message) {
-                Pill("Try again", model::refresh, Modifier.fillMaxWidth(), enabled = online && !model.refreshing)
+                NyxButton("Try again", model::refresh, Modifier.fillMaxWidth(), enabled = online && !model.refreshing)
             }
         is Loaded.Ready -> Box {
             MiddleMessage(

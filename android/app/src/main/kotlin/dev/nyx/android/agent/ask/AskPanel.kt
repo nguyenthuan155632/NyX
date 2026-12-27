@@ -20,20 +20,19 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.nyx.android.agent.AgentButton
 import dev.nyx.android.agent.AgentType
-import dev.nyx.android.agent.AnswerLook
-import dev.nyx.android.agent.askTitle
 import dev.nyx.android.agent.clockTime
 import dev.nyx.android.agent.missedAskNote
 import dev.nyx.android.agent.missedAskTitle
+import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.AgentAsk
-import kotlinx.coroutines.delay
 import java.time.ZoneId
+import kotlinx.coroutines.delay
 
 /** The ways to answer. Each gets the id of the ask it is for. */
 class AskActions(
@@ -128,7 +127,7 @@ private fun MissedAsk(agent: String, ask: AgentAsk, shape: DockShape) {
         answers = {
             if (ask is AgentAsk.Permission) {
                 for (answer in listOf("Approve once", "Deny")) {
-                    AgentButton(answer, {}, Modifier.fillMaxWidth(), AnswerLook.Outlined, enabled = false)
+                    NyxButton(answer, {}, Modifier.fillMaxWidth(), size = ButtonSize.Answer, enabled = false)
                 }
             }
             Text(

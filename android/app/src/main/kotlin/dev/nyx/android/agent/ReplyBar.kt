@@ -36,10 +36,13 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.agent.ask.aboveSystem
+import dev.nyx.android.design.ButtonLook
+import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 
 /**
@@ -66,7 +69,7 @@ fun ReplyBar(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (line) Divider()
-        if (onAnswers != null) QuietAnswer("Back to the answers", onAnswers, Modifier.padding(top = 4.dp))
+        if (onAnswers != null) NyxButton("Back to the answers", onAnswers, Modifier.padding(top = 4.dp), ButtonLook.Text, ButtonSize.Small)
         Row(
             Modifier
                 // As wide as the conversation above, which has the same margins.

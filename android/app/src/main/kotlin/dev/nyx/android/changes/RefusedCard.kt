@@ -19,15 +19,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.ButtonLook
+import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxCard
 import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.diff.DiffType
-import dev.nyx.android.diff.Pill
-import dev.nyx.android.diff.PillLook
-import dev.nyx.android.diff.PillSize
 import dev.nyx.android.link.GitRefusal
 
 /** Git or a hook did not take the commit: what it printed, and what can be done. */
@@ -67,17 +67,17 @@ fun RefusedCard(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (agent != null) {
-                Pill(
+                NyxButton(
                     "Ask $agent to fix",
                     onMend,
                     Modifier.weight(1f),
-                    PillLook.Outlined,
-                    PillSize.Small,
+                    ButtonLook.Outlined,
+                    ButtonSize.Small,
                     enabled,
-                    padding = 8.dp,
+                    inset = 8.dp,
                 )
             }
-            Pill("Try again", onAgain, Modifier.weight(1f), size = PillSize.Small, enabled = enabled)
+            NyxButton("Try again", onAgain, Modifier.weight(1f), size = ButtonSize.Small, enabled = enabled)
         }
     }
 }

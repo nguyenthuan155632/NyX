@@ -19,15 +19,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.nyx.android.agent.AgentButton
 import dev.nyx.android.agent.AgentType
-import dev.nyx.android.agent.AnswerLook
-import dev.nyx.android.agent.QuietAnswer
 import dev.nyx.android.agent.askTitle
+import dev.nyx.android.design.ButtonLook
+import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.link.AgentAsk.Permission
@@ -47,29 +47,31 @@ internal fun PermissionAsk(agent: String, ask: Permission, gate: TapGate, shape:
                 // "Go back" is where "Approve once" was, so that a double tap approves nothing.
                 Answers(
                     shape,
-                    first = { AnswerButton("Go back", { confirming = false }, it, AnswerLook.Outlined, shape) },
+                    first = { AnswerButton("Go back", { confirming = false }, it, ButtonLook.Outlined, shape) },
                     second = {
                         val yes = "Yes, approve once"
-                        AnswerButton(yes, approve, it, AnswerLook.Risky, shape, enabled = !gate.answered)
+                        AnswerButton(yes, approve, it, ButtonLook.Grave, shape, enabled = !gate.answered)
                     },
                 )
-                QuietAnswer("Deny", deny, Modifier.fillMaxWidth(), enabled = !gate.answered)
+                NyxButton("Deny", deny, Modifier.fillMaxWidth(), ButtonLook.Text, ButtonSize.Small, enabled = !gate.answered)
             } else {
                 Answers(
                     shape,
                     first = {
                         val onApprove = { if (ask.isGrave) gate.pass { confirming = true } else approve() }
-                        val look = if (ask.isGrave) AnswerLook.Outlined else AnswerLook.Main
+                        val look = if (ask.isGrave) ButtonLook.Outlined else ButtonLook.Primary
                         AnswerButton("Approve once", onApprove, it, look, shape, Glyphs.Yes, !gate.answered)
                     },
                     second = {
-                        AnswerButton("Deny", deny, it, AnswerLook.Outlined, shape, Glyphs.No, !gate.answered)
+                        AnswerButton("Deny", deny, it, ButtonLook.Outlined, shape, Glyphs.No, !gate.answered)
                     },
                 )
-                QuietAnswer(
+                NyxButton(
                     "Reply with something else",
                     { gate.pass(actions.replyInstead) },
                     Modifier.fillMaxWidth(),
+                    ButtonLook.Text,
+                    ButtonSize.Small,
                     enabled = !gate.answered,
                 )
             }
@@ -114,22 +116,13 @@ private fun AnswerButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier,
-    look: AnswerLook,
+    look: ButtonLook,
     shape: DockShape,
     glyph: Glyph? = null,
     enabled: Boolean = true,
 ) {
-    val low = shape is DockShape.Beside
-    AgentButton(
-        text,
-        onClick,
-        modifier,
-        look,
-        if (low) 56.dp else 60.dp,
-        if (low) NyxType.button else AgentType.bigButton,
-        glyph,
-        enabled,
-    )
+    val size = if (shape is DockShape.Beside) ButtonSize.Main else ButtonSize.Answer
+    NyxButton(text, onClick, modifier, look, size, enabled, glyph)
 }
 
 /** Of a command that did not come whole. */
