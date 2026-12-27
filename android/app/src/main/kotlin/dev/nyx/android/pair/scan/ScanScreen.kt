@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
@@ -21,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -56,7 +58,9 @@ fun ScanScreen(
     onAllowCamera: () -> Unit,
     viewfinder: @Composable BoxScope.() -> Unit,
 ) = PairPaper { height ->
-    val roomy = height >= 520.dp
+    val notice = access == CameraAccess.Denied || access == CameraAccess.Broken
+    // The words of a notice and the button under them grow with the font, the picture of the camera does not.
+    val roomy = height >= 520.dp * (if (notice) LocalDensity.current.fontScale.coerceAtLeast(1f) else 1f)
     Column((if (roomy) Modifier else Modifier.verticalScroll(rememberScrollState())).navigationBarsPadding()) {
         BackBar(onBack)
         Column(
@@ -68,7 +72,7 @@ fun ScanScreen(
         }
         Box(
             Modifier
-                .then(if (roomy) Modifier.weight(1f) else Modifier.height(300.dp))
+                .then(if (roomy) Modifier.weight(1f) else if (notice) Modifier.heightIn(min = 300.dp) else Modifier.height(300.dp))
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .clip(RoundedCornerShape(28.dp))
