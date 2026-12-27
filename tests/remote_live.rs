@@ -10,7 +10,7 @@
 //! export HOME=$(mktemp -d /tmp/nyx.XXXX) NYX_LIVE=$PWD/target/NyX.app/Contents/MacOS/nyx
 //! mkdir -p "$HOME/Library/Application Support/Nyx"
 //! cp tests/remote_live/session.toml "$HOME/Library/Application Support/Nyx/"
-//! "$NYX_LIVE" setup zsh; "$NYX_LIVE" --window "$HOME" &
+//! "$NYX_LIVE" setup zsh; cat tests/remote_live/hands.zsh >> "$HOME/.zshrc"; "$NYX_LIVE" --window "$HOME" &
 //! cargo test -p nyx --test remote_live agents:: -- --ignored --nocapture --test-threads 1
 //! cargo test -p nyx --test remote_live -- --ignored --nocapture --test-threads 1 --skip agents::
 //! ```

@@ -99,7 +99,7 @@ impl App {
             let parts = [folder.map(|name| format!("In {name}")), reviewed.then(|| "started a review".into()), (taker.does == Does::Works).then(|| "at work".into())];
             AgentTarget { pane: Some(taker.pane), name: taker.name, note: parts.into_iter().flatten().collect::<Vec<_>>().join(", ") }
         };
-        self.agent_takers().into_iter().filter(|taker| taker.does != Does::Waits).map(told).collect()
+        self.agent_takers().into_iter().filter(|taker| matches!(taker.does, Does::Rests | Does::Works)).map(told).collect()
     }
 
     fn agent_taker(&self, pane: &Pane) -> Option<Taker> {
@@ -108,11 +108,12 @@ impl App {
         self.pane_that_reads(pane.id).ok()?;
         let status = self.agents.of(pane.id).map(|known| &known.state.status);
         let does = match status {
+            _ if self.agents.is_kept(pane.id) => Does::Kept,
             Some(nyx_agents::Status::Waiting) => Does::Waits,
             Some(nyx_agents::Status::Working { .. }) => Does::Works,
             _ => Does::Rests,
         };
-        let read = self.agent_posted(pane.id).is_some_and(|posted| !posted.kept && posted.transcript.is_some());
+        let read = self.agent_posted(pane.id).is_some_and(|posted| posted.transcript.is_some());
         Some(Taker { pane: pane.id, name: kind.program().into(), folder: pane.cwd.clone().or_else(|| pane.git.cwd.clone()), does, read })
     }
 
@@ -123,6 +124,8 @@ impl App {
         let status = self.agents.of(id).map(|known| &known.state.status);
         let refused = if too_late(asked, crate::remote::host::TYPING, Instant::now()) {
             Some(instance::BUSY.to_string())
+        } else if self.agents.is_kept(id) {
+            Some(crate::agents::KEPT.into())
         } else {
             match self.agent_to_answer(id) {
                 Ok(Some(_)) if status == Some(&nyx_agents::Status::Waiting) => Some(WAITS.into()),

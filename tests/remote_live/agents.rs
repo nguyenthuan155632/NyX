@@ -2,7 +2,7 @@
 //! agent, runs `nyx agent` with what was recorded of the hooks of the real one,
 //! and writes a transcript.
 
-use nyx_remote::{AgentAsk, AgentItem, AgentStatus, AgentView, StepDetail, StepKind};
+use nyx_remote::{AgentAsk, AgentItem, AgentStatus, AgentView, LookTarget, StepDetail, StepKind};
 use serde_json::{Value, json};
 
 use super::*;
@@ -116,9 +116,21 @@ impl Desk {
         let transcript = home(&format!("{agent}-{pane}.jsonl"));
         let _ = std::fs::remove_file(&transcript);
         let mut desk = Self { session, pane, agent, transcript, hooks: 0, seen: None, view: AgentView::default(), resets: 0, asked: None, patience: WAIT };
-        answer(&desk.session, pane, &format!("~/bin/{agent}")).unwrap();
+        desk.hands(&format!("~/bin/{agent}\r"));
         desk.pane_is("the agent", |pane| pane.kind == Kind::Agent && pane.name == agent);
         desk
+    }
+
+    /// Types `keys` at the Mac (see `remote_live/hands.zsh`).
+    fn hands(&self, keys: &str) {
+        let to = home(&format!("hands.{}", self.pane));
+        std::fs::write(to.with_extension("new"), keys).unwrap();
+        std::fs::rename(to.with_extension("new"), &to).unwrap();
+        let end = Instant::now() + WAIT;
+        while to.exists() {
+            assert!(Instant::now() < end, "nobody types: is hands.zsh in ~/.zshrc?");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Has the agent run a hook that is given `file` as it was recorded, with
@@ -141,6 +153,17 @@ impl Desk {
         }
         std::fs::rename(run.with_extension("new"), run).unwrap();
         Hook(out.into(), over.into())
+    }
+
+    /// Has the agent run `command`, and gives all that it printed.
+    fn has_run(&mut self, command: &str) -> String {
+        self.hooks += 1;
+        let at = |what: &str| home(&format!("ran-{}-{}.{what}", self.pane, self.hooks)).display().to_string();
+        let (out, over) = (at("out"), at("over"));
+        let run = home(&format!("run.{}", self.pane));
+        std::fs::write(run.with_extension("new"), format!("{command} > '{out}' 2>&1\necho 0 > '{over}'\n")).unwrap();
+        std::fs::rename(run.with_extension("new"), run).unwrap();
+        Hook(out.into(), over.into()).printed()
     }
 
     /// The same for one that only tells, which is over soon and says nothing.
@@ -312,6 +335,10 @@ fn a_phone_answers_what_an_agent_asks() {
     assert_eq!(hook.printed(), "");
     let waits = desk.pane_is("the first question", |pane| pane.question.as_deref() == Some("Which color do you want?"));
     assert_eq!((waits.state, waits.ask), (State::Waiting, None));
+    // Return after a "no" would pick the first answer.
+    for why in [answer(&desk.session, id, "no").unwrap_err(), desk.session.agent_reply(id, "no", WAIT).unwrap_err().to_string()] {
+        assert!(why.contains("only be answered in the terminal"), "{why}");
+    }
 
     // A request goes into its prompt, as text and Return after it.
     desk.tells("stop");
@@ -449,13 +476,13 @@ fn a_conversation_that_is_kept_stays_on_the_mac() {
     let (addr, paired) = paired("Curious phone");
     let session = Session::connect(&addr, &paired.credentials(), "test", SECS(5)).unwrap();
     session.request(Request::Watch, SECS(5)).unwrap().outcome().unwrap();
-    let id = until(&session, "the tab", |w| w.windows.iter().flat_map(|w| &w.tabs).find(|tab| tab.title.contains("kept")).map(|tab| tab.panes[0].id));
+    let (window, id) = until(&session, "the tab", |w| w.windows.iter().find_map(|w| Some((w.id, w.tabs.iter().find(|tab| tab.title.contains("kept"))?.panes[0].id))));
     let mut desk = Desk::new(session, id, "claude");
     desk.writes(&said(1));
     desk.tells("user_prompt_submit");
     desk.tells("pre_tool_use_bash");
     let works = desk.state_is(State::Working);
-    assert_eq!(works.detail, None, "not what it does");
+    assert_eq!(works.detail.as_deref(), Some("Kept on the Mac"), "not what it does");
     let hook = desk.runs("permission_request_bash", |_| {});
     assert_eq!(hook.printed(), "", "the hook does not wait");
     let waits = desk.state_is(State::Waiting);
@@ -463,10 +490,36 @@ fn a_conversation_that_is_kept_stays_on_the_mac() {
     let view = desk.opens();
     assert_eq!(view, AgentView { status: AgentStatus::Unavailable, ..AgentView::default() });
     assert!(desk.session.agent_older(id, "m1", 5, WAIT).is_err() && desk.session.agent_detail(id, "m1", WAIT).is_err());
-    let told_why = desk.session.agent_reply(id, "yes", WAIT).unwrap_err().to_string();
-    println!("{told_why}");
-    assert!(told_why.contains("kept on the Mac"));
+    let refused = |what: &str, why: Result<(), nyx_remote::RequestError>| {
+        let why = why.unwrap_err().to_string();
+        println!("{what}: {why}");
+        assert!(why.contains("kept on the Mac"), "{what}: {why}");
+    };
+    // Neither while it waits nor while it rests: nothing is typed, and nothing seen.
+    for rests in [false, true] {
+        if rests {
+            desk.tells("stop");
+            desk.state_is(State::Finished);
+        }
+        refused("a word", desk.session.agent_reply(id, "yes", WAIT));
+        assert!(answer(&desk.session, id, "yes").unwrap_err().contains("kept on the Mac"));
+        refused("the terminal", desk.session.term_open(id, WAIT).map(drop));
+        refused("its history", desk.session.term_history(id, 99, 9, WAIT).map(drop));
+        refused("keys", desk.session.term_type(id, "x", WAIT));
+        refused("Return", desk.session.term_key(id, TermKey::Enter, false, false, false, WAIT));
+        refused("a paste", desk.session.term_paste(id, "x", WAIT));
+        refused("a review", desk.session.findings_ask_review(Some(id), None, WAIT));
+        refused("its window", desk.session.look_shot(LookTarget::window(window), 400, WAIT).map(drop));
+        refused("a look at it", desk.session.look_shot(LookTarget::pane(id), 400, WAIT).map(drop));
+    }
+    assert!(desk.session.findings_agents(WAIT).unwrap().iter().all(|agent| agent.pane != Some(id)));
+    desk.has_read("");
+    // A note from there says why it does not go.
+    let note = desk.has_run("\"$NYX_BIN\" remote show --text secret");
+    assert!(note.contains("kept on the Mac"), "{note}");
+    desk.session.notes_watch(WAIT).unwrap();
+    assert!(!std::iter::from_fn(|| desk.session.next_event(Duration::from_millis(300))).any(|event| matches!(event, Event::Note { note } if note.pane == Some(id))));
     // Its shell is there for the next time.
-    desk.session.term_type(id, "\x04", WAIT).unwrap();
+    desk.hands("\x04");
     told(&["remote", "remove", &paired.device_id.to_string()]);
 }

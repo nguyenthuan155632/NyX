@@ -12,7 +12,8 @@ use winit::platform::macos::MonitorHandleExtMacOS;
 use super::*;
 use crate::pagescript::phone;
 use crate::remote::host::{Reply, TYPING, too_late};
-use crate::remote::look::{Coming, NOT_THERE, PAGES_OFF, PRIVATE, PRIVATE_IN, PRIVATE_ON, SCREEN_OFF, Sight, VIEW_ONLY};
+use crate::agents::KEPT;
+use crate::remote::look::{Coming, KEPT_IN, KEPT_ON, NOT_THERE, PAGES_OFF, PRIVATE, PRIVATE_IN, PRIVATE_ON, SCREEN_OFF, Sight, VIEW_ONLY};
 use crate::webview::browser::Taken;
 
 /// The tags of what is asked of a page for a phone start here, under those of
@@ -76,10 +77,14 @@ fn page_of(panes: &HashMap<u64, Pane>, id: u64) -> Result<&Web, &'static str> {
     if web.private() { Err(PRIVATE) } else { Ok(web) }
 }
 
-/// Whether a page among `panes` is private: whatever shows them shows its title at
-/// least.
-fn is_private<'a>(mut panes: impl Iterator<Item = &'a Pane>) -> bool {
-    panes.any(|pane| pane.web.as_ref().is_some_and(Web::private))
+/// Refuses what shows `panes` when one of them is not for phones: its title at least
+/// would be seen. With what is said for a private page, and for a pane that is `kept`.
+fn all_seen<'a>(panes: impl Iterator<Item = &'a Pane>, kept: impl Fn(u64) -> bool, why: [&'static str; 2]) -> Result<(), &'static str> {
+    let mut whys = panes.filter_map(|pane| match pane.web.as_ref().is_some_and(Web::private) {
+        true => Some(why[0]),
+        false => kept(pane.id).then_some(why[1]),
+    });
+    whys.next().map_or(Ok(()), Err)
 }
 
 impl App {
@@ -90,7 +95,7 @@ impl App {
         let panes = windows.iter().flat_map(|(_, win)| &win.tabs).flat_map(|tab| tab.tree.ids());
         let mut offers: Vec<LookOffer> = panes.filter_map(|id| Some((id, page_of(&self.panes, id).ok()?))).map(|(id, web)| LookOffer::Pane { id, title: web.title(), kind: "web".into() }).collect();
         offers.extend(windows.iter().map(|(id, win)| {
-            let title = win.tabs.get(win.active).map(|tab| self.listed_title(tab)).unwrap_or_default();
+            let title = win.tabs.get(win.active).map(|tab| self.title_told(tab)).unwrap_or_default();
             LookOffer::Window { id: *id as u64, title }
         }));
         offers.extend(event_loop.available_monitors().enumerate().map(|(at, screen)| {
@@ -118,9 +123,7 @@ impl App {
                     return Err(SCREEN_OFF.into());
                 }
                 let screen = event_loop.available_monitors().find(|screen| u64::from(screen.native_id()) == target.id).ok_or("This screen is not connected any more")?;
-                if is_private(self.panes.values()) {
-                    return Err(PRIVATE_ON.into());
-                }
+                all_seen(self.panes.values(), |id| self.agents.is_kept(id), [PRIVATE_ON, KEPT_ON])?;
                 Ok(Sight::Screen { id: screen.native_id(), width: screen.size().width, height: screen.size().height })
             }
         }
@@ -130,6 +133,9 @@ impl App {
     fn page_for_phone(&mut self, id: u64) -> Result<(), String> {
         if !self.config.remote.show_pages {
             return Err(PAGES_OFF.into());
+        }
+        if self.agents.is_kept(id) {
+            return Err(KEPT.into());
         }
         page_of(&self.panes, id)?;
         if !self.browsers.contains_key(&id)
@@ -178,9 +184,7 @@ impl App {
         let win = self.windows.values().find(is).ok_or(NOT_THERE)?;
         let wid = win.window.id();
         // Its title is in the tabs too, also while another tab shows.
-        if is_private(self.panes.values().filter(|pane| pane.window == wid)) {
-            return Err(PRIVATE_IN.into());
-        }
+        all_seen(self.panes.values().filter(|pane| pane.window == wid), |id| self.agents.is_kept(id), [PRIVATE_IN, KEPT_IN])?;
         let shown: Vec<u64> = win.rects.iter().map(|(id, _)| *id).collect();
         self.update_chrome(wid);
         let clear = self.theme.bg.map(|v| f32::from(v) / 255.0);
@@ -314,10 +318,11 @@ mod tests {
         assert!(page_of(&held.panes, own).is_ok() && page_of(&held.panes, agents).is_ok());
         assert_eq!(page_of(&held.panes, terminal).err(), Some("This pane shows no web page"));
         assert_eq!(page_of(&held.panes, 999).err(), Some(NOT_THERE));
-        assert!(!is_private(held.panes.values()));
+        let seen = |held: &Held, kept: u64| all_seen(held.panes.values(), |id| id == kept, [PRIVATE_IN, KEPT_IN]);
+        assert_eq!((seen(&held, 0), seen(&held, terminal)), (Ok(()), Err(KEPT_IN)));
         let private = held.page(Profile::Private, None);
         assert_eq!(page_of(&held.panes, private).err(), Some(PRIVATE));
-        assert!(is_private(held.panes.values()));
+        assert_eq!(seen(&held, 0), Err(PRIVATE_IN));
     }
 
     #[test]

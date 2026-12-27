@@ -5,6 +5,7 @@ use std::io::Read;
 use nyx_remote::{Note, limits::MAX_NOTE_PICTURE};
 
 use super::*;
+use crate::agents::KEPT;
 use crate::instance::remote::Show;
 use crate::remote::look::PRIVATE;
 
@@ -14,6 +15,9 @@ impl App {
     /// Says what else is to be known: nothing when a phone is there to see it.
     pub(super) fn show_note(&mut self, show: Show) -> instance::Answer {
         let pane = show.pane_of(std::process::id()).filter(|pane| self.panes.contains_key(pane));
+        if pane.is_some_and(|pane| self.agents.is_kept(pane)) {
+            return Err(KEPT.into());
+        }
         let page = pane.filter(|_| show.page).and_then(|pane| own_page(&self.panes, pane));
         if page.and_then(|page| self.web(page)).is_some_and(Web::private) {
             return Err(PRIVATE.into());

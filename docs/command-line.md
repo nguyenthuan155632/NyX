@@ -1078,8 +1078,8 @@ nyx web shot e9 /tmp/button.png | nyx remote show -   # the picture that nyx web
 - It prints nothing when a phone is there to see it. Otherwise it says on standard error that
   none is connected, or paired, and still ends with 0: NyX keeps the last 20 notes until it
   quits, and a phone that comes later shows them.
-- It ends with 1 and says why when the remote is off, when the file is no such picture, or when
-  the page is private, and with 2 when the command is wrong.
+- It ends with 1 and says why when the remote is off, when the file is no such picture, when
+  the page is private or the pane is [kept on the Mac](agents.md#what-leaves-the-mac), and with 2 when the command is wrong.
 
 ## Agents
 

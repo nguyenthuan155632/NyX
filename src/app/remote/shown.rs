@@ -61,14 +61,16 @@ impl App {
         win.phone.open.then(|| (win.phone, Shown { talk: self.talk_in(win), ..self.remote.shown.clone() }))
     }
 
-    /// The agent in the pane of `win` that has the focus.
+    /// The pane of `win` that has the focus, when an agent is in it. One that is kept
+    /// on the Mac shows without one too: else nobody could change that.
     fn talk_in(&self, win: &Win) -> Option<panel::Talk> {
         let pane = win.tabs.get(win.active)?.focus;
-        let name = match self.agents.of(pane)?.state.agent {
+        let name = self.agents.of(pane).map(|known| match known.state.agent {
             nyx_agents::Agent::Claude => "Claude",
             nyx_agents::Agent::Codex => "Codex",
-        };
-        Some(panel::Talk { pane, name, kept: self.agents.is_kept(pane) })
+        });
+        let kept = self.agents.is_kept(pane);
+        (kept || name.is_some()).then_some(panel::Talk { pane, name, kept })
     }
 
     /// Something of what the panels show changed: they are drawn again.

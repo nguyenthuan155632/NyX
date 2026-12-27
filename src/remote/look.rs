@@ -18,6 +18,8 @@ pub const SCREEN_OFF: &str = "Phones may not see the whole screen: turn on “Le
 pub const PRIVATE: &str = "This page is private: phones do not see it";
 pub const PRIVATE_IN: &str = "A private page is open in this window: close it, and it can be seen";
 pub const PRIVATE_ON: &str = "A private page is open in NyX: close it, and the screen can be seen";
+pub const KEPT_IN: &str = "A pane that is kept on the Mac is in this window: phones do not see it";
+pub const KEPT_ON: &str = "A pane that is kept on the Mac is open in NyX: phones do not see the screen meanwhile";
 pub const VIEW_ONLY: &str = "View only: a phone can do something only in a web page";
 pub const NOT_THERE: &str = "This is not open any more";
 

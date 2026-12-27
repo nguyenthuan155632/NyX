@@ -49,6 +49,8 @@ pub struct Terminal {
     pub since: Option<u64>,
     /// Its program could not start, or ended right after.
     pub ended: bool,
+    /// It is kept on the Mac: how it is, and nothing of what it does.
+    pub kept: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,8 +79,16 @@ impl Told {
 /// All that is said of a private page, wherever it is.
 pub const PRIVATE: &str = "Private";
 
+/// What is said besides of a pane that is kept there.
+pub const KEPT: &str = "Kept on the Mac";
+
 pub fn told(facts: Facts) -> Told {
     match facts {
+        Facts::Terminal(terminal) if terminal.kept => {
+            // An agent is told by its name, and nothing else that runs is.
+            let program = terminal.program.clone().filter(|_| terminal.was_agent);
+            Told { detail: Some(KEPT.into()), question: None, ..of_terminal(Terminal { program, ..terminal }) }
+        }
         Facts::Page { private: true, .. } => Told::new(PRIVATE, Kind::Web, State::Idle),
         Facts::Page { title, .. } => Told::new(title, Kind::Web, State::Idle),
         Facts::File { name, ended } => Told::new(name, Kind::Editor, if ended { State::Failed } else { State::Idle }),
@@ -197,6 +207,18 @@ mod tests {
         let works = AgentNote { activity: Some("Running make".into()), ..note(State::Working) };
         let told = terminal(Terminal { note: Some(works), ..Terminal::default() });
         assert_eq!((&*told.name, told.kind, told.detail.as_deref()), ("codex", Kind::Agent, Some("Running make")));
+    }
+
+    #[test]
+    fn of_a_pane_that_is_kept_only_how_it_is_is_told() {
+        let kept = |t: Terminal| terminal(Terminal { kept: true, ..t });
+        let told = |name: &str, kind, state| Told { detail: Some(KEPT.into()), ..Told::new(name, kind, state) };
+        let note = AgentNote { agent: "claude", state: State::Waiting, activity: None, question: Some("Delete it?".into()), since: 95 };
+        assert_eq!(kept(Terminal { note: Some(note), ..Terminal::default() }), Told { since: Some(95), ..told("claude", Kind::Agent, State::Waiting) });
+        assert_eq!(kept(Terminal { running: true, program: Some("cargo".into()), ..Terminal::default() }), told("command", Kind::Command, State::Running));
+        assert_eq!(kept(Terminal { program: Some("cargo".into()), last: last(Some(1)), ..Terminal::default() }), told("shell", Kind::Shell, State::Failed));
+        assert_eq!(kept(Terminal { program: Some("claude".into()), was_agent: true, last: last(Some(0)), ..Terminal::default() }), told("claude", Kind::Agent, State::Finished));
+        assert_eq!(kept(Terminal::default()), told("shell", Kind::Shell, State::Idle));
     }
 
     #[test]

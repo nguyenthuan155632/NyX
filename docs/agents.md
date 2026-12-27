@@ -390,12 +390,26 @@ remote already has, and only for a pane that phone looks at. A transcript has
 your prompts, the agent's answers, commands, their output and diffs of your
 files in it, cut as said above, and the pictures that you and its tools put there.
 
-**Keep on the Mac**, at the bottom of the [Phone panel](remote.md#on-the-mac), is for the agent
-in the pane with the focus. A phone then sees that it works, waits or has finished, and not
-what it does or asks. The conversation is unavailable, no answer is taken, and the hook
-does not wait. **Let phones read it** undoes that, and it is how each pane begins. NyX remembers it with the
-session. **The terminal of the pane is still shown to a phone that opens it**, with
-whatever is on it.
+**Keep on the Mac**, at the bottom of the [Phone panel](remote.md#on-the-mac), is for the
+pane with the focus, when an agent is in it. Phones then see that there is a pane which is "Kept on the
+Mac", and that its agent works, waits or has finished. They see and do nothing else with it:
+
+- The conversation, what the agent does and what it asks are not sent, and the hook does not wait.
+- The terminal is not shown, neither the screen nor the lines above it. A phone that has it
+  open is told why it ends.
+- Nothing from a phone is typed there: no text, no key, no answer, and no request for a commit
+  message, a repair or a review.
+- A window of NyX that has the pane in it cannot be looked at, nor a screen while the pane is
+  open anywhere, as with a [private page](remote.md#what-leaves-the-mac).
+- `nyx remote show` is refused there, and the notes that came from the pane are forgotten.
+  One that a phone has already stays on that phone.
+- The tab is called by its folder, or by the name you gave it, and not by what the agent
+  calls it. When something runs, a phone that closes the pane hears only that.
+
+**Let phones see it** undoes that, and it is how each pane begins. NyX remembers it with the
+session, and the switch is there also after the agent has ended. What the agent does outside of its pane is
+not covered: a web page that it opened beside it, a review that it publishes, and the files it
+changes.
 
 The crate itself opens the transcript it is given and, when a picture is asked for that
 Codex looked at, the file that the transcript names. It opens nothing else.

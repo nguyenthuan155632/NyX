@@ -23,9 +23,9 @@ pub enum Deed {
     Keep,
     /// Copies the link that the QR code has.
     CopyLink,
-    /// Keeps the conversation of the agent in this pane on the Mac.
+    /// Keeps this pane on the Mac: phones neither see nor use it.
     Hide(u64),
-    /// Lets the phones read it again.
+    /// Lets the phones have it again.
     Show(u64),
     /// Whether phones get pictures of NyX's pages and windows from now on.
     Pages(bool),
@@ -43,7 +43,7 @@ impl Deed {
             Deed::Keep => "Keep",
             Deed::CopyLink => "Copy link",
             Deed::Hide(_) => "Keep on the Mac",
-            Deed::Show(_) => "Let phones read it",
+            Deed::Show(_) => "Let phones see it",
         }
     }
 }
@@ -82,12 +82,13 @@ pub struct Phone {
     pub seen: String,
 }
 
-/// The agent in the pane that has the focus.
+/// The pane that has the focus, when an agent is in it or it is kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Talk {
     pub pane: u64,
-    pub name: &'static str,
-    /// Its conversation stays on the Mac.
+    /// Its agent.
+    pub name: Option<&'static str>,
+    /// It stays on the Mac.
     pub kept: bool,
 }
 

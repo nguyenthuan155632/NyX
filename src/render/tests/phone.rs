@@ -21,7 +21,7 @@ fn on(names: &[&str]) -> Shown {
         code: Some(Code { text: "ABC 234".into(), left: 102, qr: Qr::of(LINK).map(Arc::new) }),
         place: "studio.tail1234.ts.net".into(),
         phones: phones.collect(),
-        talk: Some(Talk { pane: 7, name: "Claude", kept: false }),
+        talk: Some(Talk { pane: 7, name: Some("Claude"), kept: false }),
         sights: Sights { pages: true, screen: false },
         said: None,
     }
@@ -94,7 +94,7 @@ fn pictures_of_the_phone_panel() {
     let failed = "Port 47600 is in use by another program. Set another port under [remote] in the config file.";
     for (name, both, size) in [
         ("phone", (Panel::open(), Shown { said: Some("Paired with Pixel 9".into()), ..on(&three) }), (1440.0, 700.0, 2.0)),
-        ("phone-kept", (Panel::open(), Shown { talk: Some(Talk { pane: 7, name: "Codex", kept: true }), ..on(&three) }), (900.0, 700.0, 2.0)),
+        ("phone-kept", (Panel::open(), Shown { talk: Some(Talk { pane: 7, name: Some("Codex"), kept: true }), ..on(&three) }), (900.0, 700.0, 2.0)),
         ("phone-asks", (asks, on(&three)), (900.0, 600.0, 2.0)),
         ("phone-1x", (lit, on(&three)), (900.0, 600.0, 1.0)),
         ("phone-none", (Panel::open(), on(&[])), (900.0, 600.0, 2.0)),

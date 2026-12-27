@@ -66,10 +66,12 @@ impl App {
         self.agent_changed(id, false);
     }
 
-    /// Keeps the conversation of pane `id` on the Mac, or no longer.
+    /// Keeps pane `id` on the Mac, or no longer: what phones see of it now is
+    /// taken from them.
     pub(super) fn keep_agent(&mut self, id: u64, keep: bool) {
         self.agents.keep(id, keep);
         self.agent_changed(id, true);
+        self.kept_changed(id, keep);
         self.mark_session();
     }
 

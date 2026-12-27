@@ -49,7 +49,8 @@ cuts the phone off at once; it has to pair again. ↑ ↓ go through the phones,
 to remove the lit one, ↩ removes it and Esc keeps it. Esc closes the panel.
 
 At the bottom is the agent in the pane with the focus, if there is one. **Keep on the Mac**
-hides what it says and asks from the phones, and **Let phones read it** undoes that: see
+keeps that pane from the phones, with its terminal and all that the agent says and asks, and
+**Let phones see it** undoes that: see
 [what leaves the Mac](agents.md#what-leaves-the-mac).
 
 Under it are two switches for what a phone may [look at](#looking-at-the-mac):
@@ -101,6 +102,7 @@ the focus, and how the panes share its room. Of a pane:
 | A file in an editor | The name of the file | Idle |
 | A web page | Its title | Idle |
 | A private web page | `Private`, and nothing else of it leaves NyX | Idle |
+| A pane that is [kept on the Mac](agents.md#what-leaves-the-mac) | `claude` or `codex`, else `shell` or `command`, with "Kept on the Mac" | As it is |
 
 How a command ended is told until the next one starts there or you go to the pane:
 it gets the focus, or its window does. One that ends in the pane you are in is told
@@ -139,8 +141,8 @@ question.
   agent in a pane whose folder is in the repository, and that has nothing to do. It gets a
   request with Return, as an answer does. The message is what it answers, and goes into the field
   on the phone: nothing is committed. NyX reads it from the
-  [conversation](#the-conversations-of-the-agents), so without the hooks of `nyx setup`, or when
-  that is kept on the Mac, the agent is asked and you read its answer in the pane.
+  [conversation](#the-conversations-of-the-agents), so without the hooks of `nyx setup` the agent is
+  asked and you read its answer in the pane. An agent that is kept on the Mac is not asked.
 - **Go through the reviews** that agents publish with [`nyx review`](review.md): the
   findings with their lines, as they are now and as they were reviewed. It acknowledges,
   dismisses and reopens one, as you do in the Git panel, and sends the request to repair
@@ -689,6 +691,8 @@ once it is sent. These are the rules for the app on the Mac, as the crate cannot
   show one is refused, or has nothing in its place. NyX refuses the window as long as a
   private tab is open in it, as its title and address may show, and the screens as long as one is
   open anywhere.
+- **A pane that is kept on the Mac** is dealt with in the same way: no picture of its window, nor of
+  a screen while it is open.
 - Windows and screens are only to look at. What is done to one is refused, with words that
   say so. So is what is done to a private page.
 - The error of a refusal reaches the phone as it is, for the person to read. It says what to do:
@@ -767,6 +771,8 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 - The Mac keeps the last 20 in memory, and fewer when their pictures have more than 64 MiB
   together. They are gone when the remote is turned off or NyX quits. The picture of a note that
   is not kept is refused.
+- NyX takes none from a pane that is [kept on the Mac](agents.md#what-leaves-the-mac), and forgets
+  those it has when a pane becomes one (`Server::forget_notes`).
 - A picture is a PNG, JPEG, WebP or GIF of at most 20 MiB. Anything else is refused as it is
   handed in, so no other file gets to a phone by mistake.
 - A phone that is slow misses the notes that were dropped before it could take them.
@@ -923,16 +929,16 @@ In NyX:
 
 | Task | Start at | Rule | Test |
 | --- | --- | --- | --- |
-| Tell more of a pane | `Facts` and `told` in [`src/remote/facts.rs`](../src/remote/facts.rs), filled by `App::facts` in [`src/app/remote/snapshot.rs`](../src/app/remote/snapshot.rs) | Of a private page only `Private`. The snapshot does not wait for the system or the disk | `cargo test --locked -p nyx --bin nyx remote::` |
-| Change what a phone sees of a terminal | [`src/remote/screen.rs`](../src/remote/screen.rs) | It only reads: the renderer has to find what changed as it was. A pane is off the list before the server hears that it is gone | `cargo test -p nyx --bin nyx remote::screen` |
+| Tell more of a pane | `Facts` and `told` in [`src/remote/facts.rs`](../src/remote/facts.rs), filled by `App::facts` in [`src/app/remote/snapshot.rs`](../src/app/remote/snapshot.rs) | Of a private page only `Private`, and of a pane that is kept only how it is. The snapshot does not wait for the system or the disk | `cargo test --locked -p nyx --bin nyx remote::` |
+| Change what a phone sees of a terminal | [`src/remote/screen.rs`](../src/remote/screen.rs) | It only reads: the renderer has to find what changed as it was. A pane is off the list, or kept, before the server hears that it is gone | `cargo test -p nyx --bin nyx remote::screen` |
 | Change what a phone can do in a terminal | [`src/app/remote/terminals.rs`](../src/app/remote/terminals.rs) | Nothing opens a sheet on the Mac: what would be lost is the answer | `tests/remote_live.rs` |
-| Do something for a phone | An `Event` in [`src/remote/host.rs`](../src/remote/host.rs), done in [`src/app/remote/requests.rs`](../src/app/remote/requests.rs) | `too_late` first. What goes to an agent goes through `deliver` | The same, and `tests/remote_live.rs` |
+| Do something for a phone | An `Event` in [`src/remote/host.rs`](../src/remote/host.rs), done in [`src/app/remote/requests.rs`](../src/app/remote/requests.rs) | `too_late` first, and nothing in a pane that is kept (`Agents::takes`). What goes to an agent goes through `deliver` | The same, and `tests/remote_live.rs` |
 | Change what a phone does with a repository | [`src/remote/repos.rs`](../src/remote/repos.rs), called from [`src/remote/host.rs`](../src/remote/host.rs) | Never on the thread of the windows. A path of a phone has to be one that changed | `cargo test --locked -p nyx --bin nyx remote::repos`, and [`tests/remote_live/repos.rs`](../tests/remote_live/repos.rs) by hand |
 | Change what a phone does with a review | [`src/remote/reviews.rs`](../src/remote/reviews.rs) for what it reads, [`src/app/remote/findings.rs`](../src/app/remote/findings.rs) for what it says | Only what the person can say in the Git panel. A request goes to an agent through `deliver`, never to a shell | `cargo test --locked -p nyx --bin nyx remote::reviews`, and the same by hand |
-| Change what a phone can look at | [`src/app/remote/look.rs`](../src/app/remote/look.rs) for what there is and who may, [`src/remote/look.rs`](../src/remote/look.rs) for the picture | `page_of` first: nothing private. The thread of the windows waits for no picture, and a refusal names the switch | `cargo test --locked -p nyx --bin nyx look`, and [`tests/remote_live/look.rs`](../tests/remote_live/look.rs) by hand |
+| Change what a phone can look at | [`src/app/remote/look.rs`](../src/app/remote/look.rs) for what there is and who may, [`src/remote/look.rs`](../src/remote/look.rs) for the picture | `page_of` and `all_seen` first: nothing private, and no pane that is kept. The thread of the windows waits for no picture, and a refusal names the switch | `cargo test --locked -p nyx --bin nyx look`, and [`tests/remote_live/look.rs`](../tests/remote_live/look.rs) by hand |
 | Change what a tap or a key does in a page | [`assets/phone.js`](../assets/phone.js), asked by [`src/pagescript/phone.rs`](../src/pagescript/phone.rs) | The same in both engines, and no agent notices more of it than of the person's hand | `cargo test -p nyx --test webkit -- --ignored phone-` and `cargo test -p nyx --bin nyx phone_page_ -- --ignored` |
 | Change what an agent is asked for | [`src/remote/prompts.rs`](../src/remote/prompts.rs) | What others wrote is quoted or fenced. Only an agent with nothing to do is asked | `cargo test --locked -p nyx --bin nyx remote::`, and [`tests/remote_live/asks.rs`](../tests/remote_live/asks.rs) by hand |
-| Change what `nyx remote show` sends | [`src/cli/remote/show.rs`](../src/cli/remote/show.rs) and [`src/app/remote/notes.rs`](../src/app/remote/notes.rs) | The picture goes by a file of its own, which is gone afterwards. No private page | `cargo test --locked -p nyx --bin nyx remote::` |
+| Change what `nyx remote show` sends | [`src/cli/remote/show.rs`](../src/cli/remote/show.rs) and [`src/app/remote/notes.rs`](../src/app/remote/notes.rs) | The picture goes by a file of its own, which is gone afterwards. No private page, and nothing from a pane that is kept | `cargo test --locked -p nyx --bin nyx remote::` |
 | Change the panel | `Panel` and `Shown` in [`src/remote/panel.rs`](../src/remote/panel.rs), drawn by [`src/ui/phone.rs`](../src/ui/phone.rs), gathered and carried out in [`src/app/remote/shown.rs`](../src/app/remote/shown.rs) | It asks before it removes. The squares of the QR code are whole pixels | `cargo test --locked -p nyx --bin nyx phone` |
 | Change when phones can pair | `App::sync_pairing` in [`src/app/remote.rs`](../src/app/remote.rs) | Only while a panel is open or `nyx remote pair` asks | `a_command_that_stops_asking_ends_its_pairing` |
 | Change what is done with Tailscale | `make` and `remove` in [`src/remote/route.rs`](../src/remote/route.rs); what Tailscale says is read in [`src/remote/tailscale.rs`](../src/remote/tailscale.rs) | Only the route of NyX is made or taken away. What is not understood changes nothing | `cargo test --locked -p nyx --bin nyx remote::` |

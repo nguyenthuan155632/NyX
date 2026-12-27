@@ -98,6 +98,11 @@ impl Notes {
         }))
     }
 
+    /// Forget the notes that are from `pane`.
+    pub(crate) fn forget(&self, pane: u64) {
+        self.change(|state| ((), state.board.notes.iter().filter(|note| note.pane != Some(pane)).cloned().collect()));
+    }
+
     pub(crate) fn board(&self) -> Arc<Board> {
         lock(&self.0).board.clone()
     }

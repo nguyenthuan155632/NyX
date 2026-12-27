@@ -34,7 +34,7 @@ const SHOWS: Duration = Duration::from_millis(700);
 
 const GONE: &str = "this is not asked any more";
 const NOBODY: &str = "there is no agent in this pane";
-const KEPT: &str = "the conversation of this pane is kept on the Mac";
+pub const KEPT: &str = "this pane is kept on the Mac: a phone neither sees nor uses it";
 /// Return would pick one of the answers in the terminal, and most often a yes.
 const WAITS: &str = "the agent waits for something that can only be answered in the terminal";
 const AT_THE_MAC: &str = "this can only be answered in the terminal: the hook that takes an answer from a phone does not wait";
@@ -55,7 +55,7 @@ pub fn of_kind(kind: AgentKind) -> Agent {
 #[derive(Default)]
 pub struct Agents {
     panes: HashMap<u64, Known>,
-    /// Panes whose conversation stays on the Mac.
+    /// Panes that phones neither see nor use.
     kept: HashSet<u64>,
     /// What a program wrote of itself (OSC 7501) where no agent is known yet.
     said: HashMap<u64, (String, u64)>,
@@ -138,7 +138,7 @@ impl Agents {
         self.kept.contains(&pane)
     }
 
-    /// Keeps the conversation of `pane` on the Mac, or no longer.
+    /// Keeps `pane` on the Mac, or no longer.
     pub fn keep(&mut self, pane: u64, keep: bool) {
         if keep {
             self.kept.insert(pane);

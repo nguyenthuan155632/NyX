@@ -28,7 +28,7 @@ pub struct Posted {
     pub transcript: Option<PathBuf>,
     pub status: AgentStatus,
     pub ask: Option<AgentAsk>,
-    /// The conversation stays on the Mac.
+    /// The pane is kept on the Mac.
     pub kept: bool,
 }
 

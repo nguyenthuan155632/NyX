@@ -237,6 +237,12 @@ impl Server {
         self.shared.notes.add(note, self.shared.timing.clock.now())
     }
 
+    /// Forget the notes from `pane`: a phone that comes later gets none of them,
+    /// and their pictures are gone. A phone that has one keeps what it has.
+    pub fn forget_notes(&self, pane: u64) {
+        self.shared.notes.forget(pane);
+    }
+
     /// Let phones pair, with the code that is returned. When they can already,
     /// that is the one there is.
     pub fn open_pairing(&self) -> Pairing {

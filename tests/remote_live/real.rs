@@ -147,21 +147,33 @@ fn the_real_claude_is_answered_from_a_phone() {
 fn the_real_claude_is_kept_on_the_mac() {
     let Ok(start) = std::env::var("NYX_CLAUDE") else { return println!("skipped: no NYX_CLAUDE") };
     let (addr, paired) = paired("Curious phone");
-    let session = Session::connect(&addr, &paired.credentials(), "test", SECS(5)).unwrap();
-    session.request(Request::Watch, SECS(5)).unwrap().outcome().unwrap();
-    let id = until(&session, "the tab", |w| w.windows.iter().flat_map(|w| &w.tabs).find(|tab| tab.title.contains("kept")).map(|tab| tab.panes[0].id));
-    let mut desk = Desk::real(session, id, &start);
+    // It asks once whether a folder is trusted, which is answered where it can be seen.
+    let (session, other) = in_a_new_tab(&addr, &paired);
+    let mut desk = Desk::real(session, other, &start);
+    desk.leaves();
+    desk.pane_is("its end", |pane| pane.state != State::Working && pane.state != State::Waiting);
+    let kept = |w: &Workspace| w.windows.iter().flat_map(|w| &w.tabs).find(|tab| tab.title.contains("kept")).map(|tab| tab.panes[0].id);
+    desk.session.request(Request::Watch, SECS(5)).unwrap().outcome().unwrap();
+    let id = until(&desk.session, "the tab", kept);
+    desk.pane = id;
+    desk.hands(&format!("cd {}\r", desk.transcript.display()));
+    desk.hands(&format!("{start}\r"));
+    desk.pane_is("the agent", |pane| pane.kind == Kind::Agent);
+    std::thread::sleep(SECS(8));
     assert_eq!(desk.opens().status, AgentStatus::Unavailable);
-    // Typed, as at the Mac: a phone cannot say anything to it.
-    desk.session.term_type(id, "Run exactly this one shell command, nothing else, then stop: touch secret.txt", WAIT).unwrap();
+    // Typed at the Mac: a phone cannot say anything to it.
+    desk.hands("Run exactly this one shell command, nothing else, then stop: touch secret.txt");
     std::thread::sleep(SECS(1));
-    desk.session.term_key(id, TermKey::Enter, false, false, false, WAIT).unwrap();
+    desk.hands("\r");
     let waits = desk.state_is(State::Waiting);
     println!("{waits:?}");
-    assert_eq!((waits.question, waits.ask, waits.detail), (None, None, None));
-    desk.session.term_type(id, "1", WAIT).unwrap();
+    assert_eq!((waits.question, waits.ask, waits.detail.as_deref()), (None, None, Some("Kept on the Mac")));
+    desk.hands("1");
     desk.state_is(State::Finished);
     assert!(desk.made("secret.txt") && desk.view.items.is_empty());
-    desk.leaves();
+    for _ in 0..2 {
+        std::thread::sleep(SECS(1));
+        desk.hands("\x03");
+    }
     told(&["remote", "remove", &paired.device_id.to_string()]);
 }

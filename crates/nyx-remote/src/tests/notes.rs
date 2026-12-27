@@ -78,6 +78,19 @@ fn a_note_reaches_who_watches_and_who_comes_later() {
 }
 
 #[test]
+fn the_notes_of_a_pane_can_be_taken_back() {
+    let mac = Gallery::new();
+    let session = mac.session(&mac.pair("Phone"));
+    let shown = |title: &str, pane| mac.server.show(Note { pane, picture: png(100), ..note(title) }).unwrap();
+    let (one, _, other) = (shown("one", Some(7)), shown("none", None), shown("other", Some(8)));
+    mac.server.forget_notes(7);
+    session.notes_watch(LONG).unwrap();
+    assert_eq!((titles(&session, 2), session.next_event(MOMENT)), (vec!["none".to_string(), "other".into()], None));
+    assert!(refused(session.note_picture(one, 800, LONG)).contains("not kept any more"));
+    session.note_picture(other, 800, LONG).unwrap();
+}
+
+#[test]
 fn the_picture_of_a_note_is_what_the_app_makes_of_it() {
     let mac = Gallery::new();
     let session = mac.session(&mac.pair("Phone"));

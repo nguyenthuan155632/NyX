@@ -27,11 +27,14 @@ pub enum Does {
     Works,
     /// It asks the person something.
     Waits,
+    /// Its pane is kept on the Mac, so no phone has it do anything.
+    Kept,
 }
 
 const NOBODY: &str = "no agent runs in this repository: start one in a tab there";
 pub const WAITS: &str = "the agent waits for an answer: answer it first";
 pub const NOT_READ: &str = "the agent was asked, but NyX cannot read what it answers: look in its pane (nyx setup lets NyX read it)";
+const IS_KEPT: &str = "the agent here is kept on the Mac: ask it there";
 const NO_ANSWER: &str = "the agent stopped without a message: look at its conversation";
 const ENDED: &str = "the agent ended before it answered";
 const TOO_LONG: &str = "the agent is not done yet: its message will be in its conversation";
@@ -47,8 +50,9 @@ pub fn choose<'a>(takers: impl IntoIterator<Item = &'a Taker>) -> Result<&'a Tak
         match taker.does {
             Does::Rests => return Ok(taker),
             Does::Works => why = works(&taker.name),
-            Does::Waits if why == NOBODY => why = WAITS.into(),
-            Does::Waits => {}
+            Does::Waits if why == NOBODY || why == IS_KEPT => why = WAITS.into(),
+            Does::Kept if why == NOBODY => why = IS_KEPT.into(),
+            Does::Waits | Does::Kept => {}
         }
     }
     Err(why)
@@ -149,6 +153,7 @@ mod tests {
         assert_eq!(of(&[Does::Works, Does::Waits]), Err("claude is at work: ask again when it is done".into()));
         assert_eq!(of(&[Does::Waits]), Err(WAITS.into()));
         assert_eq!(of(&[]), Err(NOBODY.into()));
+        assert_eq!((of(&[Does::Kept]), of(&[Does::Kept, Does::Waits]), of(&[Does::Kept, Does::Rests])), (Err(IS_KEPT.into()), Err(WAITS.into()), Ok(1)));
     }
 
     fn prompt(id: &str, text: &str) -> AgentItem {

@@ -7,40 +7,47 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use nyx_images::PLACEHOLDER;
-use nyx_remote::{TermColor, TermCursor, TermGone, TermHistory, TermLine, TermRun, TermScreen, TermShape};
+use nyx_remote::{TermColor, TermCursor, TermGone, TermHistory, TermLine, TermRun, TermScreen, TermShape, TermStatus};
 use nyx_vt::{Cell, Color, ColorKind, CursorShape, Flags, Palette, Row, Terminal, UnderlineStyle};
 
+use crate::agents::KEPT;
 use crate::terminal::SharedTerm;
 
 /// The terminals of the panes, by the number of the pane. The thread of the
-/// windows keeps it as the panes are.
+/// windows keeps it as the panes are. `None` is one that is kept on the Mac.
 #[derive(Default)]
-pub struct Screens(Mutex<HashMap<u64, Arc<SharedTerm>>>);
+pub struct Screens(Mutex<HashMap<u64, Option<Arc<SharedTerm>>>>);
 
 impl Screens {
-    /// These are there now. Which of those before are gone.
-    pub fn keep<'a>(&self, now: impl Iterator<Item = (u64, &'a Arc<SharedTerm>)> + Clone) -> Vec<u64> {
+    /// These are there now, but for those that are `kept`. Which are over for a
+    /// phone since, and why.
+    pub fn keep<'a>(&self, now: impl Iterator<Item = (u64, &'a Arc<SharedTerm>)>, kept: impl Fn(u64) -> bool) -> Vec<(u64, TermStatus)> {
+        let now: HashMap<u64, _> = now.map(|(id, term)| (id, (!kept(id)).then(|| term.clone()))).collect();
         let mut terms = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let gone: Vec<u64> = terms.keys().copied().filter(|id| now.clone().all(|(there, _)| there != *id)).collect();
-        for id in &gone {
-            terms.remove(id);
-        }
-        for (id, term) in now {
-            terms.entry(id).or_insert_with(|| term.clone());
-        }
-        gone
+        let over = |(id, had): (&u64, &Option<_>)| match now.get(id) {
+            None => Some((*id, TermStatus::Closed)),
+            Some(None) if had.is_some() => Some((*id, TermStatus::Failed { message: KEPT.into() })),
+            Some(_) => None,
+        };
+        let over = terms.iter().filter_map(over).collect();
+        *terms = now;
+        over
     }
 
-    fn of(&self, pane: u64) -> Option<Arc<SharedTerm>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&pane).cloned()
+    fn of(&self, pane: u64) -> Result<Arc<SharedTerm>, TermGone> {
+        let terms = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        terms.get(&pane).ok_or(TermGone::Closed)?.clone().ok_or_else(|| TermGone::Failed(KEPT.into()))
     }
 
     pub fn screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
-        Ok(whole(&*self.of(pane).ok_or(TermGone::Closed)?, screen))
+        Ok(whole(&*self.of(pane)?, screen))
     }
 
     pub fn history(&self, pane: u64, before: u64, count: u32) -> Result<TermHistory, String> {
-        let term = self.of(pane).ok_or("this pane is closed, or has no terminal")?;
+        let term = self.of(pane).map_err(|gone| match gone {
+            TermGone::Failed(why) => why,
+            _ => "this pane is closed, or has no terminal".into(),
+        })?;
         let guard = term.lock();
         Ok(history(&guard.term, before, count))
     }

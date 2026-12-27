@@ -18,7 +18,7 @@ const BUTTON_H: f32 = 26.0;
 const LABEL_H: f32 = 32.0;
 /// The code and what is said with it, without a QR code beside it.
 const CODE_H: f32 = 118.0;
-/// The agent of the pane, and who reads its conversation.
+/// The agent of the pane, and whether phones have it.
 const TALK_H: f32 = 56.0;
 /// What phones may look at: two switches.
 const SIGHTS_H: f32 = 76.0;
@@ -169,14 +169,14 @@ fn draw_sights(ui: &mut Ui, sights: Sights, r: Rect) {
     }
 }
 
-/// Whether the phones read what is said with the agent of the pane.
+/// Whether the phones have the pane, with its agent.
 fn draw_talk(ui: &mut Ui, talk: &Talk, r: Rect) {
     let (s, cy) = (ui.s, r.y + r.h / 2.0);
     let deed = if talk.kept { Deed::Show(talk.pane) } else { Deed::Hide(talk.pane) };
     let room = (button(ui, deed, "", r.x + r.w, cy, TEXT) - 12.0 * s - r.x).max(0.0);
-    let name = ellipsize(ui, &format!("{} in this pane", talk.name), Font::UiMedium, 13.0 * s, room);
+    let name = ellipsize(ui, &talk.name.map_or("This pane".into(), |name| format!("{name} in this pane")), Font::UiMedium, 13.0 * s, room);
     label(&mut ui.over, r.x, cy - 8.5 * s, name, (Font::UiMedium, 13.0 * s, TEXT), Some(room));
-    let under = if talk.kept { "Its conversation stays on the Mac" } else { "Phones read its conversation" };
+    let under = if talk.kept { "Kept on the Mac: phones do not see it" } else { "Phones see and answer it" };
     let under = ellipsize(ui, under, Font::Ui, 12.0 * s, room);
     label(&mut ui.over, r.x, cy + 8.5 * s, under, (Font::Ui, 12.0 * s, if talk.kept { MINT } else { STATUS }), Some(room));
 }

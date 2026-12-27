@@ -32,7 +32,7 @@ impl App {
         let panes = tab.tree.ids().into_iter().filter_map(|id| Some(self.pane_told(self.panes.get(&id)?))).collect::<Vec<_>>();
         Some(TabTold {
             id: tab.id,
-            title: self.listed_title(tab),
+            title: self.title_told(tab),
             folder: folder.map(tilde),
             branch: git.and_then(|git| git.branch.clone()),
             layout: shape::layout(&walk)?,
@@ -40,9 +40,20 @@ impl App {
         })
     }
 
+    /// What a phone is told a tab is called. Of a pane that is kept on the Mac not
+    /// what its program calls itself: with an agent that is what it works on.
+    pub(super) fn title_told(&self, tab: &Tab) -> String {
+        if tab.name.is_some() || !self.agents.is_kept(tab.focus) {
+            return self.listed_title(tab);
+        }
+        let cwd = self.panes.get(&tab.focus).and_then(|pane| pane.cwd.as_deref());
+        tabs::title(&tabs::TitleParts { cwd, home: tabs::home(), ..Default::default() })
+    }
+
     fn pane_told(&self, pane: &Pane) -> Told {
         let now = told(self.facts(pane));
-        let ask = (now.state == State::Waiting && !self.agents.is_kept(pane.id)).then(|| self.agent_posted(pane.id)?.ask).flatten();
+        let kept = self.agents.is_kept(pane.id);
+        let ask = (now.state == State::Waiting && !kept).then(|| self.agent_posted(pane.id)?.ask).flatten();
         Told { id: pane.id, name: now.name, kind: now.kind, state: now.state, detail: now.detail, since: now.since, question: now.question, ask }
     }
 
@@ -51,7 +62,9 @@ impl App {
             let private = web.private();
             return Facts::Page { title: if private { String::new() } else { web.title() }, private };
         }
-        if let Some(file) = pane.editor_file().or(pane.path.as_deref().filter(|_| pane.editor.is_some()))
+        let kept = self.agents.is_kept(pane.id);
+        if !kept
+            && let Some(file) = pane.editor_file().or(pane.path.as_deref().filter(|_| pane.editor.is_some()))
             && let Some(name) = file.file_name()
         {
             return Facts::File { name: status::clean(&name.to_string_lossy()), ended: pane.ended };
@@ -75,7 +88,8 @@ impl App {
         let seen_since = seen.filter(|seen| seen.front != Front::Shell).map(|seen| seen.since);
         Facts::Terminal(Terminal {
             agent,
-            note: known.and_then(|known| crate::agents::told::note(known, self.agents.is_kept(pane.id))),
+            note: known.and_then(|known| crate::agents::told::note(known, kept)),
+            kept,
             running: runs || seen_since.is_some(),
             program,
             was_agent,
