@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -23,8 +24,21 @@ internal object CoreJson {
     /** What a call gave back: `{"ok":true,…}` or `{"ok":false,"error":{…}}`. */
     inline fun <reified T> answer(text: String?): Answer<T> = answerOf(text) { json.decodeFromJsonElement<T>(it) }
 
+    fun writeAll(requests: List<Request>): String = json.encodeToString(requests)
+
     /** The reply to a request. */
-    fun reply(text: String?): Answer<JsonElement> = answerOf(text) { it["result"] ?: JsonNull }
+    fun reply(text: String?): Answer<JsonElement> = answerOf(text, ::result)
+
+    /** The replies to [count] requests. What keeps all of them from being asked is the answer to each. */
+    fun replies(text: String?, count: Int): List<Answer<JsonElement>> {
+        val all = answerOf(text) { it.getValue("answers").jsonArray.map { answer -> read(answer, ::result) } }
+        return when (all) {
+            is Answer.Ok -> if (all.value.size == count) all.value else List(count) { unreadable() }
+            is Answer.Failed -> List(count) { all }
+        }
+    }
+
+    private fun result(answer: JsonObject): JsonElement = answer["result"] ?: JsonNull
 
     inline fun <reified T> read(result: JsonElement): T = json.decodeFromJsonElement(result)
 
@@ -42,16 +56,17 @@ internal object CoreJson {
     }
 
     fun <T> answerOf(text: String?, read: (JsonObject) -> T): Answer<T> = try {
-        val answer = json.parseToJsonElement(text ?: throw SerializationException("nothing")).jsonObject
-        if (answer["ok"]?.jsonPrimitive?.booleanOrNull == true) {
-            Answer.Ok(read(answer))
-        } else {
-            Answer.Failed(json.decodeFromJsonElement(answer.getValue("error")))
-        }
+        read(json.parseToJsonElement(text ?: throw SerializationException("nothing")), read)
     } catch (e: IllegalArgumentException) {
         unreadable()
     } catch (e: NoSuchElementException) {
         unreadable()
+    }
+
+    private fun <T> read(json: JsonElement, read: (JsonObject) -> T): Answer<T> {
+        val answer = json.jsonObject
+        val ok = answer["ok"]?.jsonPrimitive?.booleanOrNull == true
+        return if (ok) Answer.Ok(read(answer)) else Answer.Failed(this.json.decodeFromJsonElement(answer.getValue("error")))
     }
 
     private fun unreadable() = Answer.Failed(CoreError(CoreError.OTHER, "something went wrong inside the app"))

@@ -56,6 +56,17 @@ pub extern "system" fn Java_dev_nyx_android_link_real_Native_request<'a>(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_nyx_android_link_real_Native_requestAll<'a>(
+    env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    handle: jlong,
+    requests: JString<'a>,
+    timeout_ms: jlong,
+) -> JString<'a> {
+    string(env, |env| Ok(Some(calls::request_all(handle, &requests.try_to_string(env)?, timeout_ms))))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_nyx_android_link_real_Native_nextEvent<'a>(env: EnvUnowned<'a>, _this: JObject<'a>, handle: jlong, timeout_ms: jlong) -> JString<'a> {
     string(env, |_| Ok(calls::next_event(handle, timeout_ms)))
 }

@@ -23,21 +23,22 @@ class TerminalKeys(
         val (strokes, after) = held.type(text)
         val changed = held.any
         held = after
-        strokes.forEach(::send)
+        strokes.forEach { send(it) }
         return changed
     }
 
-    override fun press(key: TermKey, ctrl: Boolean, alt: Boolean, shift: Boolean) {
+    override fun press(key: TermKey, ctrl: Boolean, alt: Boolean, shift: Boolean, again: Boolean) {
         val stroke = held.press(key, ctrl, alt, shift)
         held = held.used()
-        send(stroke)
+        send(stroke, again)
     }
 
     override fun paste() = onPaste()
 
-    fun extra(action: KeyAction, onSpeak: () -> Unit) {
+    /** [again] is set while the key is held down. */
+    fun extra(action: KeyAction, again: Boolean, onSpeak: () -> Unit) {
         when (action) {
-            is KeyAction.Press -> press(action.key, action.ctrl, shift = action.shift)
+            is KeyAction.Press -> press(action.key, action.ctrl, shift = action.shift, again = again)
             is KeyAction.Type -> type(action.text)
             KeyAction.HoldCtrl -> held = held.tapCtrl(SystemClock.uptimeMillis())
             KeyAction.HoldAlt -> held = held.tapAlt(SystemClock.uptimeMillis())
@@ -46,10 +47,10 @@ class TerminalKeys(
         }
     }
 
-    private fun send(stroke: Stroke) {
+    private fun send(stroke: Stroke, again: Boolean = false) {
         when (stroke) {
             is Stroke.Text -> session.type(stroke.text)
-            is Stroke.Press -> session.key(stroke.key, stroke.ctrl, stroke.alt, stroke.shift)
+            is Stroke.Press -> session.key(stroke.key, stroke.ctrl, stroke.alt, stroke.shift, again)
         }
         onTyped()
     }

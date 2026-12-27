@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::net::TcpStream;
 use std::sync::atomic::AtomicU64;
-use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -71,6 +71,37 @@ pub(super) struct Waiting {
     pub closed: Option<String>,
 }
 
+const FULL: &str = "too much waits to be sent to the Mac";
+
+/// A request that is on its way. Whoever drops it does not hear what came of it.
+pub struct Pending<'a> {
+    inner: &'a Inner,
+    id: u64,
+    wait: Receiver<Reply>,
+}
+
+impl Pending<'_> {
+    /// Wait for the reply, for `timeout` at most.
+    pub fn wait(self, timeout: Duration) -> Result<Reply, RequestError> {
+        match self.wait.recv_timeout(timeout) {
+            Ok(reply) => Ok(reply),
+            Err(RecvTimeoutError::Timeout) => Err(self.failed(RequestError::TimedOut)),
+            Err(RecvTimeoutError::Disconnected) => Err(self.failed(RequestError::NotSent(FULL.into()))),
+        }
+    }
+
+    /// `error`, or that the session is over when that is why.
+    fn failed(&self, error: RequestError) -> RequestError {
+        lock(&self.inner.waiting).closed.clone().map_or(error, RequestError::Closed)
+    }
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        lock(&self.inner.waiting).calls.remove(&self.id);
+    }
+}
+
 impl Session {
     /// Connect to the Mac at `addr`, a `host:port`, and say hello. All of it
     /// takes `timeout` at most.
@@ -86,6 +117,13 @@ impl Session {
     /// Ask for something and wait for the reply, for `timeout` at most. That
     /// the Mac does not do it is a [`Reply`] too, one that is not `ok`.
     pub fn request(&self, request: Request, timeout: Duration) -> Result<Reply, RequestError> {
+        self.send(request)?.wait(timeout)
+    }
+
+    /// Ask for something, and wait for the reply later. Requests go to the Mac
+    /// in the order in which this is called, so several can be on their way at
+    /// once: that takes one round trip, not one for each.
+    pub fn send(&self, request: Request) -> Result<Pending<'_>, RequestError> {
         let id = self.inner.fresh();
         let message = wire::bytes(&Call { id, request: &request });
         if message.len() > MAX_MESSAGE {
@@ -99,20 +137,14 @@ impl Session {
             }
             waiting.calls.insert(id, reply);
         }
+        let pending = Pending { inner: &self.inner, id, wait };
         // Before it is sent: the reply may be here before `send` returns.
         self.inner.asks(id, &request);
-        let sent = self.inner.outbox.send(message);
-        if !sent {
-            self.inner.unsent(id);
+        if self.inner.outbox.send(message) {
+            return Ok(pending);
         }
-        let error = match sent.then(|| wait.recv_timeout(timeout)) {
-            Some(Ok(reply)) => return Ok(reply),
-            Some(Err(RecvTimeoutError::Timeout)) => RequestError::TimedOut,
-            Some(Err(RecvTimeoutError::Disconnected)) | None => RequestError::NotSent("too much waits to be sent to the Mac".into()),
-        };
-        let mut waiting = lock(&self.inner.waiting);
-        waiting.calls.remove(&id);
-        Err(waiting.closed.clone().map_or(error, RequestError::Closed))
+        self.inner.unsent(id);
+        Err(pending.failed(RequestError::NotSent(FULL.into())))
     }
 
     /// Wait for the next event, for `timeout` at most; `None` when there was

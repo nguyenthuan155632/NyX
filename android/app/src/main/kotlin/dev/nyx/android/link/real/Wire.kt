@@ -76,6 +76,12 @@ internal class Wire(
         return core.request(on.handle, request, timeoutMs)
     }
 
+    /** Several in order, for the time of one. */
+    suspend fun askAll(requests: List<Request>, on: Session?): List<Answer<JsonElement>> {
+        if (on == null || on != session.value) return requests.map { Answer.Failed(CoreError(CoreError.CLOSED)) }
+        return core.requestAll(on.handle, requests, REQUEST_MS)
+    }
+
     /** The same for a caller that only wants to have it. [what] is what the user wanted, as in "read the diff". */
     suspend inline fun <reified T> read(what: String, request: Request, timeoutMs: Long = REQUEST_MS): Result<T> =
         when (val answer = ask(request, timeoutMs)) {

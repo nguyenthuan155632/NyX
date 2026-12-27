@@ -30,6 +30,9 @@ internal class ScriptedMac : Core {
 
     val connects = mutableListOf<String>()
     val requests = mutableListOf<Request>()
+
+    /** How many came at once each time. */
+    val batches = mutableListOf<Int>()
     val open = mutableMapOf<Long, Channel<Event>>()
     private val owners = mutableMapOf<Long, String>()
     private var last = 0L
@@ -85,6 +88,15 @@ internal class ScriptedMac : Core {
         }
         delay(requestMs)
         return replies(request)
+    }
+
+    override suspend fun requestAll(handle: Long, requests: List<Request>, timeoutMs: Long): List<Answer<JsonElement>> {
+        batches += requests.size
+        // They are on their way together.
+        val wait = requestMs
+        requestMs = 0
+        delay(wait)
+        return requests.map { request(handle, it, timeoutMs) }.also { requestMs = wait }
     }
 
     override suspend fun nextEvent(handle: Long, timeoutMs: Long): Event? {

@@ -48,7 +48,7 @@ private const val WIDE_ROW = 16
 
 /** The keys a phone keyboard does not have, as the user put them together. */
 @Composable
-fun ExtraKeys(row: KeyRow, held: HeldKeys, enabled: Boolean, wide: Boolean, onKey: (Key) -> Unit) {
+fun ExtraKeys(row: KeyRow, held: HeldKeys, enabled: Boolean, wide: Boolean, onKey: (Key, again: Boolean) -> Unit) {
     val haptics = LocalHapticFeedback.current
     val lines = if (wide) row.keys.chunked(WIDE_ROW) else keyLines(row.keys)
     val inLine = lines.firstOrNull()?.size ?: return
@@ -70,9 +70,9 @@ fun ExtraKeys(row: KeyRow, held: HeldKeys, enabled: Boolean, wide: Boolean, onKe
                         else -> Hold.Off
                     }
                     val repeats = (action as? KeyAction.Press)?.repeats == true && (row.repeatArrows || !key.isArrow)
-                    ExtraKey(key, hold, enabled, repeats, Modifier.weight(1f)) {
+                    ExtraKey(key, hold, enabled, repeats, Modifier.weight(1f)) { again ->
                         if (row.buzz) haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                        onKey(key)
+                        onKey(key, again)
                     }
                 }
                 // The keys of a line that is not full are as wide as those above them.
@@ -91,7 +91,7 @@ private fun ExtraKey(
     enabled: Boolean,
     repeats: Boolean,
     modifier: Modifier,
-    onPress: () -> Unit,
+    onPress: (again: Boolean) -> Unit,
 ) {
     val colors = Nyx.colors
     val on = hold != Hold.Off
@@ -102,7 +102,7 @@ private fun ExtraKey(
             .clip(Shape)
             .background(if (on) colors.accent else colors.card)
             .border(1.dp, if (on) colors.accent else colors.line, Shape)
-            .then(if (repeats) Modifier.repeating(enabled, onPress) else Modifier.clickable(enabled, onClick = onPress))
+            .then(if (repeats) Modifier.repeating(enabled, onPress) else Modifier.clickable(enabled) { onPress(false) })
             .semantics {
                 role = Role.Button
                 contentDescription = key.spoken
@@ -119,18 +119,18 @@ private fun ExtraKey(
 
 /** Presses once, and after a moment again and again until it is let go. */
 @Composable
-private fun Modifier.repeating(enabled: Boolean, onPress: () -> Unit): Modifier {
+private fun Modifier.repeating(enabled: Boolean, onPress: (again: Boolean) -> Unit): Modifier {
     if (!enabled) return this
     val press by rememberUpdatedState(onPress)
     val scope = rememberCoroutineScope()
     return pointerInput(Unit) {
         detectTapGestures(
             onPress = {
-                press()
+                press(false)
                 val again = scope.launch {
                     delay(400)
                     while (true) {
-                        press()
+                        press(true)
                         delay(55)
                     }
                 }
@@ -140,7 +140,7 @@ private fun Modifier.repeating(enabled: Boolean, onPress: () -> Unit): Modifier 
         )
     }.semantics {
         onClick {
-            press()
+            press(false)
             true
         }
     }

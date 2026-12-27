@@ -26,7 +26,7 @@ class TerminalInputConnectionTest {
             return ctrl.also { ctrl = false }
         }
 
-        override fun press(key: TermKey, ctrl: Boolean, alt: Boolean, shift: Boolean) {
+        override fun press(key: TermKey, ctrl: Boolean, alt: Boolean, shift: Boolean, again: Boolean) {
             sent += "<${key.name}>"
         }
 

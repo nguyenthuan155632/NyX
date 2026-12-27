@@ -49,7 +49,7 @@ class FrameActions(
     val retry: () -> Unit = {},
     val newTab: () -> Unit = {},
     val closePane: () -> Unit = {},
-    val key: (Key) -> Unit = {},
+    val key: (Key, again: Boolean) -> Unit = { _, _ -> },
     val surface: SurfaceActions = SurfaceActions(),
     val selection: SelectionActions = SelectionActions({}, {}, {}),
 )

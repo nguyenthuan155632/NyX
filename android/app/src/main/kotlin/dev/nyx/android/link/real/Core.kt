@@ -15,6 +15,9 @@ internal interface Core {
     /** The reply of the Mac: what was asked for, or null in JSON when there is nothing to say. */
     suspend fun request(handle: Long, request: Request, timeoutMs: Long): Answer<JsonElement>
 
+    /** The same for several, which the Mac gets in this order and at once. There is an answer for each. */
+    suspend fun requestAll(handle: Long, requests: List<Request>, timeoutMs: Long): List<Answer<JsonElement>>
+
     /** Null when nothing came in time. A session that is over says so every time. */
     suspend fun nextEvent(handle: Long, timeoutMs: Long): Event?
 

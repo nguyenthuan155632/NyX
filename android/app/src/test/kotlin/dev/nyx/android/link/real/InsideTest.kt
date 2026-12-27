@@ -161,6 +161,27 @@ class InsideTest {
     }
 
     @Test
+    fun `what waits goes at once, and a key that is let go does not run on`() = with { link ->
+        terminals()
+        val pane = RustTerminalLink(link.wire).open(7)
+        pass()
+        mac.requestMs = 1_000
+        pane.key(TermKey.Backspace)
+        runCurrent()
+        // The keyboard rewrites a word, and then its delete key is held down for a while.
+        repeat(5) { pane.key(TermKey.Backspace) }
+        pane.type("tiếng")
+        repeat(40) { pane.key(TermKey.Backspace, again = true) }
+        pass(2_100)
+        assertEquals("one round trip for the first, one for the rest", listOf(1, 10), mac.batches)
+        assertEquals(1 + 5 + 4, asked<Request.TermKeyPress>().size)
+        // The next hold is not counted against what was sent by then.
+        repeat(3) { pane.key(TermKey.Left, again = true) }
+        pass(2_000)
+        assertEquals(3, asked<Request.TermKeyPress>().count { it.key == TermKey.Left })
+    }
+
+    @Test
     fun `after a piece that was lost the rest is not typed`() = with { link ->
         mac.replies = { if (it is Request.TermOpen) ok(screenJson("$")) else if (it is Request.TermType) no("no") else ok("null") }
         val pane = RustTerminalLink(link.wire).open(7)

@@ -118,8 +118,8 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
 
         override fun type(text: String) = typed(text)
 
-        override fun key(key: TermKey, ctrl: Boolean, alt: Boolean, shift: Boolean) =
-            act("press ${key.name}", Request.TermKeyPress(pane, key, ctrl, alt, shift), input = true)
+        override fun key(key: TermKey, ctrl: Boolean, alt: Boolean, shift: Boolean, again: Boolean) =
+            act("press ${key.name}", Request.TermKeyPress(pane, key, ctrl, alt, shift), input = true, again = again)
 
         override fun paste(text: String) = when {
             text.encodeToByteArray().size > MOST_PASTED -> wire.tell("That text is too long to paste from here.")

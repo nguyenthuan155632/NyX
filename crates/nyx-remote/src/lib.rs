@@ -62,7 +62,7 @@ pub use agent::{
     AgentAsk, AgentChange, AgentChoice, AgentItem, AgentOption, AgentPage, AgentPermission, AgentStatus, AgentStep, AgentView, EditKind, EditLine, StepDetail,
     StepKind,
 };
-pub use client::{ConnectError, Credentials, Event, PairError, Paired, RequestError, Session, pair};
+pub use client::{ConnectError, Credentials, Event, PairError, Paired, Pending, RequestError, Session, pair};
 pub use findings::{AgentTarget, Finding, FindingCheck, FindingLines, FindingRepair, FindingSide, FindingStatus, Review, ReviewState, Severity};
 pub use git::{ChangeKind, ChangedFile, CommitAnswer, CommitDone, DiffLine, FileDiff, GitRefusal, GitStatus, Hunk, LineKind, Repo};
 pub use id::{DeviceId, Key};

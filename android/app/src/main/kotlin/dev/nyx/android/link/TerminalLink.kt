@@ -27,7 +27,14 @@ interface TerminalSession {
     /** Text as it was typed. It holds no line break: Return is [TermKey.Enter]. */
     fun type(text: String)
 
-    fun key(key: TermKey, ctrl: Boolean = false, alt: Boolean = false, shift: Boolean = false)
+    /** [again] is for a key that is held down and pressed once more by that: such a one may be left out. */
+    fun key(
+        key: TermKey,
+        ctrl: Boolean = false,
+        alt: Boolean = false,
+        shift: Boolean = false,
+        again: Boolean = false,
+    )
 
     /** Text from elsewhere, which the program in the pane may treat as one piece. */
     fun paste(text: String)

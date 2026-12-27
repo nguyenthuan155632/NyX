@@ -15,6 +15,8 @@ internal object Native {
 
     external fun request(handle: Long, request: String, timeoutMs: Long): String?
 
+    external fun requestAll(handle: Long, requests: String, timeoutMs: Long): String?
+
     external fun nextEvent(handle: Long, timeoutMs: Long): String?
 
     external fun close(handle: Long)

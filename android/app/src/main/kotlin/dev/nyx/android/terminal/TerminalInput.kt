@@ -25,7 +25,7 @@ interface KeySink {
     /** Returns true when a held key made something else of it than text. */
     fun type(text: String): Boolean
 
-    fun press(key: TermKey, ctrl: Boolean = false, alt: Boolean = false, shift: Boolean = false)
+    fun press(key: TermKey, ctrl: Boolean = false, alt: Boolean = false, shift: Boolean = false, again: Boolean = false)
 
     fun paste()
 }
@@ -147,7 +147,10 @@ internal class TerminalInputNode(
             composer.finish()
             when (stroke) {
                 is Stroke.Text -> sink.type(stroke.text)
-                is Stroke.Press -> sink.press(stroke.key, stroke.ctrl, stroke.alt, stroke.shift)
+                is Stroke.Press -> {
+                    val again = native.repeatCount > 0
+                    sink.press(stroke.key, stroke.ctrl, stroke.alt, stroke.shift, again)
+                }
             }
         }
         return true

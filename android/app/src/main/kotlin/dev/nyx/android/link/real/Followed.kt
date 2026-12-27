@@ -4,6 +4,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * One thing the Mac tells about for as long as somebody looks at it: a terminal, a conversation, a repository.
@@ -30,6 +31,8 @@ internal abstract class Followed(protected val wire: Wire) {
             override val input: Boolean,
             val what: String,
             val request: Request,
+            /** A key that is held down did it. */
+            val again: Boolean,
             val failed: () -> Unit,
         ) : Deed
     }
@@ -38,6 +41,8 @@ internal abstract class Followed(protected val wire: Wire) {
 
     /** Taken from the [queue] already, but not done. */
     private var next: Item? = null
+    /** How many [Item.Act]s of keys that are held down wait. */
+    private val waitingAgain = AtomicInteger()
     private var readers = 0
 
     /** The session on which the Mac was asked to tell. */
@@ -114,43 +119,91 @@ internal abstract class Followed(protected val wire: Wire) {
         text.pieces(MOST_TYPED).forEach { queue.trySend(Item.Typed(on, it)) }
     }
 
-    /** Sends [request]. When it fails the user is told, and [failed] is called. */
-    protected fun act(what: String, request: Request, input: Boolean = false, failed: () -> Unit = {}) {
-        queue.trySend(Item.Act(wire.session.value, input, what, request, failed))
+    /**
+     * Sends [request]. When it fails the user is told, and [failed] is called. With [again] it is left out when
+     * several like it wait: a key that is let go must not run on.
+     */
+    protected fun act(
+        what: String,
+        request: Request,
+        input: Boolean = false,
+        again: Boolean = false,
+        failed: () -> Unit = {},
+    ) {
+        if (again && waitingAgain.incrementAndGet() > MOST_AGAIN) {
+            waitingAgain.decrementAndGet()
+            return
+        }
+        queue.trySend(Item.Act(wire.session.value, input, what, request, again, failed))
     }
 
-    private suspend fun work(item: Item) = when (item) {
-        Item.Settle -> settle()
-        is Item.Typed -> carry(item, "type", typing(item.text + typedNext(item)))
-        is Item.Act -> carry(item, item.what, item.request, item.failed)
+    private fun take(): Item? = (next ?: queue.tryReceive().getOrNull())?.also {
+        next = null
+        if (it is Item.Act && it.again) waitingAgain.decrementAndGet()
     }
 
-    /** What was typed while the last request was on its way goes in one. */
+    private suspend fun work(item: Item) {
+        if (item is Item.Act && item.again) waitingAgain.decrementAndGet()
+        when (item) {
+            Item.Settle -> settle()
+            is Item.Deed -> carry(item)
+        }
+    }
+
+    private class Sending(val what: String, val input: Boolean, val request: Request, val failed: () -> Unit)
+
+    /**
+     * Sends [first] and whatever else waits already, in order and without a pause for each answer: what the user did
+     * while the last requests were on their way takes one more round trip, however much it is.
+     */
+    private suspend fun carry(first: Item.Deed) {
+        val sending = mutableListOf(first.sending())
+        while (sending.size < MOST_AT_ONCE) {
+            val more = take() ?: break
+            if (more !is Item.Deed || more.on != first.on) {
+                putBack(more)
+                break
+            }
+            sending += more.sending()
+        }
+        val answers = wire.askAll(sending.map { it.request }, first.on)
+        var lost = false
+        sending.zip(answers).forEach { (sent, answer) ->
+            if (answer !is Answer.Failed) return@forEach
+            sent.failed()
+            // Nothing typed after it arrived as it was meant to either. That is said once.
+            if (!sent.input || !lost) wire.tell(couldNot(sent.what, answer.error))
+            lost = lost || sent.input
+        }
+        if (lost) drop()
+    }
+
+    private fun putBack(item: Item) {
+        next = item
+        if (item is Item.Act && item.again) waitingAgain.incrementAndGet()
+    }
+
+    private fun Item.Deed.sending() = when (this) {
+        is Item.Typed -> Sending("type", input, typing(text + typedNext(this))) {}
+        is Item.Act -> Sending(what, input, request, failed)
+    }
+
+    /** What was typed right after it goes in the same request. */
     private fun typedNext(first: Item.Typed): String = buildString {
         while (true) {
-            val more = queue.tryReceive().getOrNull() ?: break
+            val more = take() ?: break
             if (more !is Item.Typed || more.on != first.on || first.text.length + length + more.text.length > MOST_TYPED) {
-                next = more
+                putBack(more)
                 break
             }
             append(more.text)
         }
     }
 
-    private suspend fun carry(deed: Item.Deed, what: String, request: Request, failed: () -> Unit = {}) {
-        val answer = wire.ask(request, on = deed.on)
-        if (answer !is Answer.Failed) return
-        if (deed.input) drop()
-        failed()
-        wire.tell(couldNot(what, answer.error))
-    }
-
     /** Forgets what was typed since: a command that lacks a piece must not run. */
     private fun drop() {
-        val rest = generateSequence(next) { null } + generateSequence { queue.tryReceive().getOrNull() }
-        val kept = rest.toList().filterNot { it is Item.Deed && it.input }
-        next = null
-        kept.forEach { queue.trySend(it) }
+        val rest = generateSequence { take() }.toList()
+        rest.filterNot { it is Item.Deed && it.input }.forEach { queue.trySend(it) }
     }
 
     private suspend fun settle() {
@@ -196,6 +249,12 @@ internal abstract class Followed(protected val wire: Wire) {
     private companion object {
         /** Characters. The Mac takes 4 KiB, and none has more than 3 bytes. */
         const val MOST_TYPED = 1_000
+
+        /** The library takes 64 that wait to be sent, for everything there is. */
+        const val MOST_AT_ONCE = 32
+
+        /** What still comes after a key is let go: a fifth of a second of it. */
+        const val MOST_AGAIN = 4
 
         /** After a try that got no answer. */
         const val AGAIN_MS = 2_000L

@@ -82,7 +82,7 @@ internal class FakeSession(
 
     override fun paste(text: String) = act { shell.type(text.replace('\n', ' ')) }
 
-    override fun key(key: TermKey, ctrl: Boolean, alt: Boolean, shift: Boolean) = act {
+    override fun key(key: TermKey, ctrl: Boolean, alt: Boolean, shift: Boolean, again: Boolean) = act {
         val wasPrinting = shell.printing
         when (shell.key(key, ctrl)) {
             FakeShell.Effect.None -> Unit

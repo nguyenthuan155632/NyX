@@ -20,6 +20,9 @@ internal class NativeCore : Core {
     override suspend fun request(handle: Long, request: Request, timeoutMs: Long) =
         blocking { CoreJson.reply(Native.request(handle, CoreJson.write(request), timeoutMs)) }
 
+    override suspend fun requestAll(handle: Long, requests: List<Request>, timeoutMs: Long) =
+        blocking { CoreJson.replies(Native.requestAll(handle, CoreJson.writeAll(requests), timeoutMs), requests.size) }
+
     override suspend fun nextEvent(handle: Long, timeoutMs: Long) =
         blocking { Native.nextEvent(handle, timeoutMs)?.let(CoreJson::event) }
 

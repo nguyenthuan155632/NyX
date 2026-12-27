@@ -1,6 +1,7 @@
 package dev.nyx.android.terminal
 
 import android.content.Context
+import android.os.SystemClock
 import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.view.View
@@ -19,6 +20,7 @@ internal class TerminalInputConnection(
     private val restart: () -> Unit,
 ) : BaseInputConnection(view, true) {
     private val field = SpannableStringBuilder()
+    private var deletedAt = 0L
 
     override fun getEditable(): Editable = field
 
@@ -53,7 +55,10 @@ internal class TerminalInputConnection(
         delete(beforeLength, afterLength)
 
     private fun delete(before: Int, after: Int): Boolean {
-        if (before > 0) send(composer.deleteBefore(before))
+        // What a word that is open lacks has to arrive, or its next version corrects the wrong letters.
+        val again = before == 1 && composer.word.isEmpty() && SystemClock.uptimeMillis() - deletedAt < HELD_MS
+        deletedAt = SystemClock.uptimeMillis()
+        if (before > 0) send(composer.deleteBefore(before), again)
         repeat(after) { sink().press(TermKey.Delete) }
         return true
     }
@@ -76,8 +81,8 @@ internal class TerminalInputConnection(
         tellCursor()
     }
 
-    private fun send(edit: TypedEdit) {
-        repeat(edit.erase) { sink().press(TermKey.Backspace) }
+    private fun send(edit: TypedEdit, again: Boolean = false) {
+        repeat(edit.erase) { sink().press(TermKey.Backspace, again = again) }
         // With Ctrl or Alt held it became a key, and the keyboard must not go on with that letter.
         if (edit.text.isNotEmpty() && sink().type(edit.text)) restart()
         tellCursor()
@@ -88,5 +93,10 @@ internal class TerminalInputConnection(
         val open = composer.word.isNotEmpty()
         val manager = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         manager?.updateSelection(view, end, end, if (open) 0 else -1, if (open) end else -1)
+    }
+
+    private companion object {
+        /** Faster than anybody taps: the delete key of the keyboard is held down, which it does not say. */
+        const val HELD_MS = 90L
     }
 }

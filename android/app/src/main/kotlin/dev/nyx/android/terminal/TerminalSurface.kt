@@ -131,7 +131,7 @@ fun TerminalSurface(
 
 private object NoSink : KeySink {
     override fun type(text: String) = false
-    override fun press(key: TermKey, ctrl: Boolean, alt: Boolean, shift: Boolean) = Unit
+    override fun press(key: TermKey, ctrl: Boolean, alt: Boolean, shift: Boolean, again: Boolean) = Unit
     override fun paste() = Unit
 }
 

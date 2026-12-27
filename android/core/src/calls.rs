@@ -2,10 +2,10 @@
 //! none panics.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use nyx_remote::{Credentials, Event, Request, Session};
-use serde_json::json;
+use nyx_remote::{Credentials, Event, Reply, Request, RequestError, Session};
+use serde_json::{Value, json};
 
 use crate::answer::{Failure, answer};
 use crate::sessions;
@@ -44,16 +44,42 @@ pub(crate) fn connect(addr: &str, credentials: &str, app_version: &str, timeout_
 /// `{"ok":true,"result":…}`. The Mac saying no is the error `refused`.
 pub(crate) fn request(handle: i64, request: &str, timeout_ms: i64) -> String {
     answer(|| {
-        let request = match serde_json::from_str(request) {
-            Ok(Request::Unknown) => return Err(Failure::new("other", "this app does not know that request")),
-            Ok(request) => request,
-            Err(error) => return Err(Failure::unreadable("the request", error)),
-        };
+        let request = known(serde_json::from_str(request).map_err(|e| Failure::unreadable("the request", e))?)?;
         let session = sessions::get(handle).ok_or_else(|| Failure::new("closed", CLOSED))?;
-        let reply = session.request(request, millis(timeout_ms)).map_err(|e| Failure::of(&e))?;
-        let result = reply.outcome().map_err(|why| Failure::new("refused", why))?;
-        Ok(json!({ "result": result }))
+        result(session.request(request, millis(timeout_ms)))
     })
+}
+
+/// The same for a list of requests, which the Mac gets in this order and at
+/// once: that takes one round trip for all of them.
+///
+/// `{"ok":true,"answers":[…]}`, with what [`request`] gives for each.
+pub(crate) fn request_all(handle: i64, requests: &str, timeout_ms: i64) -> String {
+    answer(|| {
+        let requests: Vec<Request> = serde_json::from_str(requests).map_err(|e| Failure::unreadable("the requests", e))?;
+        let session = sessions::get(handle).ok_or_else(|| Failure::new("closed", CLOSED))?;
+        let until = Instant::now() + millis(timeout_ms);
+        let sent: Vec<_> = requests.into_iter().map(|request| known(request).map(|request| session.send(request))).collect();
+        let answers = sent.into_iter().map(|sent| {
+            let left = until.saturating_duration_since(Instant::now());
+            read(&answer(|| result(sent?.and_then(|pending| pending.wait(left)))))
+        });
+        Ok(json!({ "answers": answers.collect::<Vec<_>>() }))
+    })
+}
+
+fn known(request: Request) -> Result<Request, Failure> {
+    if request == Request::Unknown { Err(Failure::new("other", "this app does not know that request")) } else { Ok(request) }
+}
+
+fn result(reply: Result<Reply, RequestError>) -> Result<Value, Failure> {
+    let result = reply.map_err(|e| Failure::of(&e))?.outcome().map_err(|why| Failure::new("refused", why))?;
+    Ok(json!({ "result": result }))
+}
+
+/// What [`answer`] wrote.
+fn read(answer: &str) -> Value {
+    serde_json::from_str(answer).unwrap_or_default()
 }
 
 /// Wait for what the Mac sends on its own, as [`Event`] has it: `{"t":"workspace","workspace":{…}}`,

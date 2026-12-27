@@ -349,3 +349,22 @@ fn a_conversation_is_opened_followed_and_answered() {
     assert_eq!(late["error"]["text"], "the agent asks something else now");
     calls::close(session);
 }
+
+#[test]
+fn many_requests_go_in_order_and_each_has_its_answer() {
+    let mac = Mac::new();
+    let session = mac.session();
+    let typed: Vec<_> = (0..30).map(|n| json!({ "t": "term_type", "pane": 7, "text": n.to_string() })).collect();
+    let answers = read(&calls::request_all(session, &json!(typed).to_string(), LONG));
+    assert_eq!(answers["answers"], json!(vec![json!({ "ok": true, "result": null }); 30]));
+    let expected: Vec<_> = (0..30).map(|n| format!("Type(\"{n}\")")).collect();
+    assert_eq!(*mac.host.done.lock().unwrap(), expected);
+
+    let mixed = r#"[{"t":"new_tab","window":9},{"t":"dance"},{"t":"new_tab","window":1}]"#;
+    let answers = read(&calls::request_all(session, mixed, LONG));
+    assert_eq!(kind(&answers["answers"][0]), "refused");
+    assert_eq!(kind(&answers["answers"][1]), "other");
+    assert_eq!(answers["answers"][2]["ok"], true);
+    calls::close(session);
+    assert_eq!(kind(&read(&calls::request_all(session, "[]", LONG))), "closed");
+}

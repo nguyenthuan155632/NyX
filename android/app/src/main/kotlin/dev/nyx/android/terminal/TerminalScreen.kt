@@ -219,7 +219,7 @@ private fun PaneTerminal(
             retry = link::retry,
             newTab = onNewTab,
             closePane = { closePane(force = false) },
-            key = { keys.extra(it.action, onSpeak = { sheet = Sheet.Voice }) },
+            key = { key, again -> keys.extra(key.action, again, onSpeak = { sheet = Sheet.Voice }) },
             surface = SurfaceActions(
                 pinch = { pinching = it },
                 pinched = {

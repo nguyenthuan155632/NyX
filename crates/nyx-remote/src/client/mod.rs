@@ -26,4 +26,4 @@ pub(crate) use events::Events;
 pub(crate) use held::{Held, Outcome};
 #[cfg(test)]
 pub(crate) use session::connect_with;
-pub use session::{Credentials, Session};
+pub use session::{Credentials, Pending, Session};
