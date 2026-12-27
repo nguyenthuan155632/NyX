@@ -62,6 +62,8 @@ pub enum Event {
     Offers { phone: DeviceId, reply: SyncSender<Vec<LookOffer>> },
     /// What a picture is made of.
     Look { target: LookTarget, asked: Instant, reply: SyncSender<Result<Sight, String>> },
+    /// Whether it may still be seen, once the picture was taken.
+    Seen { target: LookTarget, reply: Reply },
     /// The person does this in a page that they look at.
     Act { target: LookTarget, act: LookAct, asked: Instant, reply: Reply },
     /// What `phone` does to a window or a screen; `None` while the window comes to
@@ -480,13 +482,12 @@ impl Host for Link {
 
     fn look_shot(&self, target: LookTarget, max: u32) -> Result<Shot, String> {
         let sight = self.sight(target)?;
-        if target.kind != LookKind::Screen {
-            return look::shot(sight, max);
+        if target.kind == LookKind::Screen {
+            look::screen::allowed(instance::state_dir().map(|dir| dir.join(super::ASKED)).as_deref())?;
         }
-        look::screen::allowed(instance::state_dir().map(|dir| dir.join(super::ASKED)).as_deref())?;
         let shot = look::shot(sight, max)?;
-        // A private page may have come into it meanwhile.
-        self.sight(target).map(|_| shot)
+        // Something private may have come into it meanwhile.
+        self.ask(SEEING, |reply| Event::Seen { target, reply })?.map(|()| shot)
     }
 
     fn look_act_by(&self, phone: DeviceId, target: LookTarget, act: LookAct) -> Result<(), String> {
@@ -640,6 +641,30 @@ mod tests {
             true
         });
         assert_eq!(link.look_shot(LookTarget::window(1), 100).err().as_deref(), Some("its turn"));
+    }
+
+    /// A page may take seconds for its picture.
+    #[test]
+    fn a_picture_that_may_not_be_seen_by_the_time_it_is_there_is_not_sent() {
+        for still in [Ok(()), Err(look::KEPT_IN.to_string())] {
+            let says = still.clone();
+            let link = Link::new(move |event| {
+                match event {
+                    Event::Look { reply, .. } => {
+                        let (send, picture) = mpsc::sync_channel(1);
+                        let png = nyx_sight::Image { width: 2, height: 2, rgb: vec![9; 12] }.to_png().unwrap();
+                        send.send(Some(crate::webview::browser::Taken::Png(png.into()))).unwrap();
+                        let _ = reply.try_send(Ok(Sight::Page { size: (2.0, 2.0), picture }));
+                    }
+                    Event::Seen { reply, .. } => drop(reply.try_send(says.clone())),
+                    _ => {}
+                }
+                true
+            });
+            for target in [LookTarget::pane(1), LookTarget::window(1)] {
+                assert_eq!(link.look_shot(target, 100).map(drop), still);
+            }
+        }
     }
 
     #[test]

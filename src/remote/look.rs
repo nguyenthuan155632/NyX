@@ -20,6 +20,8 @@ pub const PRIVATE_IN: &str = "A private page is open in this window: close it, a
 pub const PRIVATE_ON: &str = "A private page is open in NyX: close it, and the screen can be seen";
 pub const KEPT_IN: &str = "A pane that is kept on the Mac is in this window: phones do not see it";
 pub const KEPT_ON: &str = "A pane that is kept on the Mac is open in NyX: phones do not see the screen meanwhile";
+pub const CODE_IN: &str = "The Phone panel shows a code that pairs a phone in this window: close it, and the window can be seen";
+pub const CODE_ON: &str = "The Phone panel of NyX shows a code that pairs a phone: close it, and the screen can be seen";
 pub const PAGE_TAKES: &str = "A page takes a tap, a scroll, text and a few keys from a phone, and nothing held down with them";
 pub const NOT_THERE: &str = "This is not open any more";
 

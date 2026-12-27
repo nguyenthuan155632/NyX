@@ -371,6 +371,7 @@ impl App {
             }
             Event::StopControl => self.stop_control(),
             Event::Look { target, asked, reply } => drop(reply.try_send(self.look_for_phone(event_loop, target, asked))),
+            Event::Seen { target, reply } => drop(reply.try_send(self.still_seen(event_loop, target))),
             Event::Act { target, act, asked, reply } => self.act_for_phone(target, &act, asked, reply),
             Event::Notice(what) => self.remote_notice(what),
             Event::Looked(looks) => self.fronts_seen(looks),

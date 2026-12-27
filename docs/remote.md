@@ -897,6 +897,9 @@ once it is sent. These are the rules for the app on the Mac, as the crate cannot
   open anywhere.
 - **A pane that is kept on the Mac** is dealt with in the same way: no picture of its window, nor of
   a screen while it is open.
+- **A code that pairs a phone** is in no picture: while the Phone panel shows one, its window is refused and
+  so is every screen. Whoever has one phone would have as many as they like.
+- All of that is asked again once the picture is there, as it can take seconds.
 - Windows and screens are only to look at until the person lets phones
   [control the Mac](#controlling-the-mac). What is done to one is refused until then, with words
   that say so. What is done to a private page always is.

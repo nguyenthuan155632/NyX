@@ -13,7 +13,7 @@ use super::*;
 use crate::pagescript::phone;
 use crate::remote::host::{Reply, SEEING, TYPING, too_late};
 use crate::agents::KEPT;
-use crate::remote::look::{Coming, KEPT_IN, KEPT_ON, NOT_THERE, PAGES_OFF, PAGE_TAKES, PRIVATE, PRIVATE_IN, PRIVATE_ON, SCREEN_OFF, Sight};
+use crate::remote::look::{CODE_IN, CODE_ON, Coming, KEPT_IN, KEPT_ON, NOT_THERE, PAGES_OFF, PAGE_TAKES, PRIVATE, PRIVATE_IN, PRIVATE_ON, SCREEN_OFF, Sight};
 use crate::webview::browser::Taken;
 
 /// The tags of what is asked of a page for a phone start here, under those of
@@ -112,6 +112,9 @@ pub(super) fn allowed_window(app: &App, number: u64) -> Result<WindowId, &'stati
     }
     let is = |win: &&Win| listed_number(&win.window).is_some_and(|of| of as u64 == number);
     let wid = app.windows.values().find(is).ok_or(NOT_THERE)?.window.id();
+    if app.shows_code(|win| win.window.id() == wid) {
+        return Err(CODE_IN);
+    }
     // Its title is in the tabs too, also while another tab shows.
     all_seen(app.panes.values().filter(|pane| pane.window == wid), |id| app.agents.is_kept(id), [PRIVATE_IN, KEPT_IN])?;
     Ok(wid)
@@ -124,8 +127,30 @@ impl App {
             return Err(SCREEN_OFF);
         }
         let screen = event_loop.available_monitors().find(|screen| u64::from(screen.native_id()) == id).ok_or("This screen is not connected any more")?;
+        if self.shows_code(|_| true) {
+            return Err(CODE_ON);
+        }
         all_seen(self.panes.values(), |id| self.agents.is_kept(id), [PRIVATE_ON, KEPT_ON])?;
         Ok(screen)
+    }
+
+    /// Whether the panel of one of these windows shows the code for another phone: whoever
+    /// has one phone would have as many as they like.
+    fn shows_code(&self, of: impl Fn(&Win) -> bool) -> bool {
+        self.remote.shown.code.is_some() && self.windows.values().any(|win| win.phone.open && of(win))
+    }
+
+    /// Whether phones may still see `target`, of which a picture was just taken: that took
+    /// its time, in which the person may have opened something private.
+    pub(super) fn still_seen(&self, event_loop: &ActiveEventLoop, target: LookTarget) -> Result<(), String> {
+        match target.kind {
+            LookKind::Pane if !self.config.remote.show_pages => Err(PAGES_OFF),
+            LookKind::Pane if self.agents.is_kept(target.id) => Err(KEPT),
+            LookKind::Pane => page_of(&self.panes, target.id).map(drop),
+            LookKind::Window => allowed_window(self, target.id).map(drop),
+            LookKind::Screen => self.allowed_screen(event_loop, target.id).map(drop),
+        }
+        .map_err(String::from)
     }
 
     /// The pages, the windows and the screens, as `phone` may use them. A private page is
