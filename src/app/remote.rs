@@ -81,9 +81,12 @@ pub(crate) struct Remote {
     awake: Option<(Instant, SystemTime)>,
 }
 
-/// How often it is seen whether the way through Tailscale is still there, how
-/// often while it is not, and how often while the panel says so.
-const SEES: [Duration; 3] = [Duration::from_secs(300), Duration::from_secs(30), Duration::from_secs(3)];
+/// How often it is seen whether the way through Tailscale is still there: while a phone
+/// came by it, and while none is here, which may be because it is gone. How often while
+/// it is not there, and how often while the panel says so.
+const SEES: [Duration; 4] = [Duration::from_secs(300), Duration::from_secs(60), Duration::from_secs(30), Duration::from_secs(3)];
+/// How soon after the last phone left it is.
+const LEFT: Duration = Duration::from_secs(5);
 /// How long after a start that failed the next one is: the port may be free by
 /// then, or the file put right.
 const RETRIES: Duration = Duration::from_secs(30);
@@ -195,7 +198,7 @@ impl App {
         if let Some(route) = self.route() {
             route.open(port);
         }
-        self.remote.again = Some(Instant::now() + SEES[1]);
+        self.remote.again = Some(Instant::now() + SEES[2]);
     }
 
     /// The thread that has the route, from the first time that it is needed.
@@ -213,14 +216,19 @@ impl App {
             return;
         }
         let every = match way {
-            Way::Open(_) => SEES[0],
-            _ if self.windows.values().any(|win| win.phone.open) => SEES[2],
-            _ => SEES[1],
+            Way::Open(_) if self.a_phone_is_here() => SEES[0],
+            Way::Open(_) => SEES[1],
+            _ if self.windows.values().any(|win| win.phone.open) => SEES[3],
+            _ => SEES[2],
         };
         self.remote.again = Some(Instant::now() + every);
         self.remote.way = way;
         self.sync_pairing(Instant::now());
         self.show_phones();
+    }
+
+    fn a_phone_is_here(&self) -> bool {
+        self.remote.running.as_ref().is_some_and(|running| running.server.devices().iter().any(|phone| phone.connected))
     }
 
     /// Sees after the way when it is time to, and after the Mac slept.

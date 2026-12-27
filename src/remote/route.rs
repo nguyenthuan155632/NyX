@@ -84,6 +84,8 @@ impl Route {
 /// Does what is asked until nobody can ask any more.
 fn keep(asked: &Receiver<Order>, note: &Path, find: impl Fn() -> Option<Tailscale>, tell: impl Fn(Way)) {
     let mut has = noted(note);
+    // It is looked for again only after it did not work, as it is asked every minute.
+    let mut known: Option<Tailscale> = None;
     let leave = |has: &mut Option<u16>| {
         if has.is_some_and(|port| remove(find(), port)) {
             *has = None;
@@ -97,8 +99,10 @@ fn keep(asked: &Receiver<Order>, note: &Path, find: impl Fn() -> Option<Tailscal
                 if has.is_some_and(|other| other != port) {
                     leave(&mut has);
                 }
-                let way = find().map_or(Way::Closed(ABSENT.into()), |tailscale| make(&tailscale, port));
+                let tailscale = known.take().or_else(&find);
+                let way = tailscale.as_ref().map_or(Way::Closed(ABSENT.into()), |tailscale| make(tailscale, port));
                 if matches!(way, Way::Open(_)) {
+                    known = tailscale;
                     has = Some(port);
                     if noted(note) != has && let Err(error) = std::fs::write(note, port.to_string()) {
                         eprintln!("nyx: a crash would leave the route for phones in Tailscale: {error}");
@@ -241,6 +245,25 @@ esac
         let fake = Fake::new("made");
         assert_eq!(fake.after(vec![Order::Open(47600), Order::Open(47600)]), [open(), open()]);
         assert_eq!(fake.asked(), "made removed ");
+    }
+
+    /// Somebody ran `tailscale serve reset` while NyX runs.
+    #[test]
+    fn a_route_that_was_taken_away_is_made_again() {
+        let fake = Fake::new("reset");
+        let (send, asked) = mpsc::channel();
+        send.send(Order::Open(47600)).unwrap();
+        let (send, times) = (Mutex::new(Some(send)), std::cell::Cell::new(0));
+        keep(&asked, &fake.0.join("note"), || Tailscale::at(&fake.0.join("tailscale")), |way| {
+            assert_eq!(way, open());
+            fake.has("serve", &SERVE.replace("47600", "47699"));
+            times.set(times.get() + 1);
+            match times.get() {
+                1 => send.lock().unwrap().as_ref().unwrap().send(Order::Open(47600)).unwrap(),
+                _ => *send.lock().unwrap() = None,
+            }
+        });
+        assert_eq!(fake.asked(), "made made ");
     }
 
     #[test]

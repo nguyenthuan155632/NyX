@@ -22,7 +22,10 @@ pub(super) struct Watch {
 
 impl App {
     pub(super) fn phones_came_or_went(&mut self) {
-        let here = self.remote.running.as_ref().is_some_and(|running| running.server.devices().iter().any(|phone| phone.connected));
+        let here = self.a_phone_is_here();
+        // It may have left because the way is gone.
+        let soon = Instant::now() + super::LEFT;
+        self.remote.again = self.remote.again.map(|at| if here { at } else { at.min(soon) });
         let watch = &mut self.remote.watch;
         match (here, watch.next) {
             (true, None) => watch.next = Some(Instant::now()),
