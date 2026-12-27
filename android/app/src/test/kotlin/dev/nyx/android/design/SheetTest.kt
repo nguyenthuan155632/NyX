@@ -4,6 +4,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -33,5 +38,28 @@ class SheetTest {
         compose.mainClock.advanceTimeBy(2_000)
         assertEquals(1, sent)
         assertEquals(1, gone)
+    }
+
+    @Test
+    fun `what a tap was for is done when the app is left while the sheet slides away, and not later`() {
+        var sent = 0
+        val page = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry(this)
+        }
+        page.lifecycle.currentState = Lifecycle.State.RESUMED
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides page) {
+                NyxTheme { NyxSheet({}) { close -> NyxButton("Send", { close { sent++ } }) } }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("Send").performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(0, sent)
+        compose.runOnUiThread { page.lifecycle.currentState = Lifecycle.State.CREATED }
+        assertEquals(1, sent)
+        compose.mainClock.advanceTimeBy(2_000)
+        assertEquals(1, sent)
     }
 }

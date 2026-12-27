@@ -24,12 +24,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.launch
 
 /**
  * A bottom sheet, in the colour of a card: fields on it are filled with the background. [dims] darkens what is
- * behind it. [content] gets a function that slides the sheet away and then does what it is given.
+ * behind it. [content] gets a function that slides the sheet away and then does what it is given. When the app is left
+ * meanwhile that is done at once: nothing moves there, and it would be done when the person comes back, whenever that is.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,6 +49,8 @@ fun NyxSheet(
     val scope = rememberCoroutineScope()
     // Its buttons can still be tapped while it slides away.
     val leaving = remember { AtomicBoolean(false) }
+    val rest = remember { AtomicReference<(() -> Unit)?>(null) }
+    LifecycleStartEffect(rest) { onStopOrDispose { rest.getAndSet(null)?.invoke() } }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheet,
@@ -59,9 +64,12 @@ fun NyxSheet(
         SheetBody(scrolls) {
             if (title != null) Text(title, Modifier.semantics { heading() }, style = NyxType.sheetTitle)
             content { then ->
-                if (leaving.compareAndSet(false, true)) scope.launch { sheet.hide() }.invokeOnCompletion {
-                    onDismiss()
-                    then()
+                if (leaving.compareAndSet(false, true)) {
+                    rest.set {
+                        onDismiss()
+                        then()
+                    }
+                    scope.launch { sheet.hide() }.invokeOnCompletion { rest.getAndSet(null)?.invoke() }
                 }
             }
         }
