@@ -65,7 +65,15 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
     private var reading: Job? = null
 
     /** A question to an agent that is being put together. */
-    data class Asking(val finding: Finding?, val agents: List<AgentTarget>, val text: String?)
+    data class Asking(val finding: Finding?, val agents: List<AgentTarget>, val text: String?, val note: String = "") {
+        /** What it is about. */
+        val key: String get() = finding?.id ?: "review"
+    }
+
+    /** What was written for an agent and did not get there, by [Asking.key]. */
+    private val notes = mutableMapOf<String, String>()
+
+    private fun Asking.withNote() = copy(note = notes[key].orEmpty())
 
     init {
         viewModelScope.launch {
@@ -168,7 +176,7 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
     fun continueReview(review: Review) = act(review.id) { link.continueReview(review.id) }
 
     fun askRepair(finding: Finding) {
-        asking = Asking(finding, link.agents.value, null)
+        asking = Asking(finding, link.agents.value, null).withNote()
         viewModelScope.launch {
             val text = link.repairText(listOf(finding.id)).getOrNull()
             asking?.let { if (it.finding?.id == finding.id) asking = it.copy(text = text) }
@@ -176,7 +184,7 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
     }
 
     fun askReview() {
-        asking = Asking(null, link.agents.value, null)
+        asking = Asking(null, link.agents.value, null).withNote()
     }
 
     fun stopAsking() {
@@ -188,12 +196,13 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
         val said = Phrase {
             if (agent.pane == null) it.text(R.string.sent_to_new) else it.text(R.string.sent_to, agent.name)
         }
-        act(asked.finding?.id ?: "review", said) {
-            if (asked.finding == null) {
+        act(asked.key, said) {
+            val sent = if (asked.finding == null) {
                 link.askReview(agent.pane, words)
             } else {
                 link.askRepair(listOf(asked.finding.id), agent.pane, words)
             }
+            sent.onSuccess { notes -= asked.key }.onFailure { notes[asked.key] = note }
         }
     }
 

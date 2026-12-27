@@ -68,6 +68,7 @@ import dev.nyx.android.design.Tag
 import dev.nyx.android.design.Tone
 import dev.nyx.android.design.UnderBar
 import dev.nyx.android.design.WideFrom
+import dev.nyx.android.design.restsHere
 import dev.nyx.android.link.LookAct
 import dev.nyx.android.words.rememberWords
 
@@ -107,18 +108,23 @@ fun LookPage(view: LookView, bottom: Dp, actions: LookActions, modifier: Modifie
     val end = if (WindowInsets.ime.getBottom(LocalDensity.current) > 0) 0.dp else bottom
     // In a small pane of a split the picture needs the room more than the keys do, until somebody types.
     val small = maxHeight < LowBelow && WindowInsets.ime.getBottom(LocalDensity.current) == 0
-    val back = view.state.untyped?.let { Untyped(it, actions.takeUntyped) }
+    val line = rememberTypeLine()
+    LaunchedEffect(view.state.untyped) {
+        line.takeBack(view.state.untyped ?: return@LaunchedEffect)
+        actions.takeUntyped()
+    }
     val canAct = view.online && view.state.refused == null && !view.state.paused
     if (low) {
         var typing by rememberSaveable { mutableStateOf(false) }
-        Row {
+        // Without the line nothing else takes the keys of who was typing as the phone was turned.
+        Row(if (view.isPage && !typing) Modifier.restsHere(line.typing) else Modifier) {
             SideBar(view, canAct, typing, { typing = it }, actions)
             Column(Modifier.weight(1f)) {
                 Box(Modifier.weight(1f)) {
                     Seen(view, end, actions)
                     if (view.state.picture != null) Caption(view, Modifier.align(Alignment.BottomEnd).padding(Space.s12))
                 }
-                if (view.isPage && typing) PageKeys(canAct, actions.act, Modifier.padding(bottom = end), ways = false, back = back)
+                if (view.isPage && typing) PageKeys(canAct, actions.act, line, Modifier.padding(bottom = end), ways = false)
             }
         }
     } else {
@@ -126,7 +132,7 @@ fun LookPage(view: LookView, bottom: Dp, actions: LookActions, modifier: Modifie
             LookBar(view, actions)
             val under = view.isPage || view.state.picture != null && view.state.refused == null
             Box(Modifier.weight(1f)) { Seen(view, if (under) 0.dp else end, actions) }
-            if (view.isPage) PageKeys(canAct, actions.act, Modifier.padding(bottom = end), keys = !small, back = back) else if (under) ViewOnly(end)
+            if (view.isPage) PageKeys(canAct, actions.act, line, Modifier.padding(bottom = end), keys = !small) else if (under) ViewOnly(end)
         }
     }
 }

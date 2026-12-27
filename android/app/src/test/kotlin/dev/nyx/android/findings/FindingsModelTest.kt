@@ -65,6 +65,29 @@ class FindingsModelTest {
     }
 
     @Test
+    fun `what was written for an agent is there again when it did not get to one`() = runTest(dispatcher) {
+        var works = false
+        val fake = FakeFindingsLink(backgroundScope) { 0 }
+        val model = FindingsModel(object : FindingsLink by fake {
+            override suspend fun askReview(pane: Long?, note: String?): Result<Unit> = if (works) Result.success(Unit) else Result.failure(Exception("No."))
+        })
+        fun send(note: String) {
+            model.send(checkNotNull(model.asking), SampleFindings.agents.first(), note)
+            model.stopAsking()
+            testScheduler.advanceTimeBy(2_000)
+        }
+        model.askReview()
+        assertEquals("", model.asking?.note)
+        send("look at the locks")
+        model.askReview()
+        assertEquals("look at the locks", model.asking?.note)
+        works = true
+        send("look at the locks")
+        model.askReview()
+        assertEquals("", model.asking?.note)
+    }
+
+    @Test
     fun `who can be asked is up to date while the question is put together`() = test { model ->
         model.askReview()
         assertEquals(SampleFindings.agents, model.asking?.agents)

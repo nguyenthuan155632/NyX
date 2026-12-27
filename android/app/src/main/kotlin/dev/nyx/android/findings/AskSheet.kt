@@ -40,7 +40,7 @@ fun AskSheet(
 ) {
     // Not its place: the list changes while the sheet is open, and the request must not go to a neighbour.
     var chosen by rememberSaveable { mutableStateOf(asked.agents.firstOrNull()?.key) }
-    var note by rememberSaveable { mutableStateOf("") }
+    var note by rememberSaveable { mutableStateOf(asked.note) }
     var speaking by remember { mutableStateOf(false) }
     var reading by rememberSaveable { mutableStateOf(false) }
     val agent = asked.agents.find { it.key == chosen }
