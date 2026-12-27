@@ -173,6 +173,8 @@ class SettingsFlowTest {
         tap("Unpair this Mac")
         tap("Unpair")
         assertEquals(LinkState.Unpaired, link.state.value)
+        sees("No Mac paired")
+        tap("Pair a Mac")
         sees("Your Mac’s terminal, in your hand")
     }
 

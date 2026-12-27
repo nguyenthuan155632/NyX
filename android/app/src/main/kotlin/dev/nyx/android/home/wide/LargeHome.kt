@@ -86,7 +86,7 @@ private fun TabColumn(home: HomeView) = LazyColumn(
             MacStatus(home.macName, home.online, home.actions.openSettings)
         }
     }
-    if (!home.online) item(key = "offline") { OfflineBanner(home, Modifier) }
+    if (!home.online) item(key = "offline") { OfflineBanner(home) }
     if (home.workspace == null) {
         item(key = "loading") { LoadingHeadline() }
         skeletons()

@@ -63,22 +63,24 @@ fun WorkspaceScreen(
 @Composable
 private fun WholeScreen(home: HomeView, content: @Composable () -> Unit) = Column(Modifier.fillMaxSize()) {
     HomeHeader(home.macName, home.linked, home.actions.openSettings)
-    if (!home.linked) OfflineBanner(home)
+    if (!home.linked) OfflineBanner(home, UnderHeader)
     content()
 }
+
+private val UnderHeader = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
 
 @Composable
 internal fun OfflineBanner(
     home: HomeView,
-    modifier: Modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+    modifier: Modifier = Modifier,
 ) = OfflineBanner(home.lastSeen, home.now, home.actions.retry, modifier)
 
 /** The tabs under each other, as on a phone. It is also the left half of a foldable. */
 @Composable
-internal fun HomeColumn(home: HomeView, columns: Int = 1, modifier: Modifier = Modifier) = Column(modifier) {
+internal fun HomeColumn(home: HomeView, modifier: Modifier = Modifier, columns: Int = 1) = Column(modifier) {
     val loading = home.workspace == null
     HomeHeader(home.macName, home.online, home.actions.openSettings)
-    if (!home.online) OfflineBanner(home)
+    if (!home.online) OfflineBanner(home, UnderHeader)
     LazyColumn(
         Modifier.fillMaxSize().fadedUnless(home.online),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp + home.bottom),

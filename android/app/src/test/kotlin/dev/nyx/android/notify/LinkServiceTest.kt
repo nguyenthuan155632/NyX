@@ -177,6 +177,16 @@ class LinkServiceTest {
     }
 
     @Test
+    fun `a Mac with another version stays paired, but is not connected`() {
+        start(Scene.NothingWaiting)
+        link.show(Scene.VersionMismatch)
+        pass()
+        val connection = shadowOf(service.get()).lastForegroundNotification
+        assertEquals("Not connected to MacBook Pro", connection.extras.getString(Notification.EXTRA_TITLE))
+        assertTrue(!shadowOf(service.get()).isStoppedBySelf)
+    }
+
+    @Test
     fun `a dropped link is told after a while, and forgotten when it is back`() {
         start(Scene.AgentWaiting)
         link.show(Scene.Reconnecting)

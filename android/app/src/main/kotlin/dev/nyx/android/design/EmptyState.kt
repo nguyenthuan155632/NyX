@@ -78,5 +78,5 @@ fun EmptyState(
 
 /** Holds the place of a text or a picture that is still on its way. Decoration: say in words what is awaited. */
 @Composable
-fun SkeletonBar(height: Dp, modifier: Modifier = Modifier.fillMaxWidth(), corner: Dp = 7.dp) =
+fun SkeletonBar(height: Dp, modifier: Modifier = Modifier, corner: Dp = 7.dp) =
     Box(modifier.height(height).background(Nyx.colors.sunken, RoundedCornerShape(corner)))

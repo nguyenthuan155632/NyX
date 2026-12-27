@@ -21,6 +21,9 @@ class SettingsWordsTest {
         assertEquals(MacStatus.Connecting("Mac"), macStatus(state, gone, now + 60, triedAt = now + 55))
         assertEquals(MacStatus.Offline("Mac", null), macStatus(state, null, now))
         assertEquals(MacStatus.None, macStatus(LinkState.Unpaired, null, now))
+        assertEquals(MacStatus.None, macStatus(LinkState.Checking, null, now))
+        // Still paired, so its page has to stay within reach.
+        assertEquals(MacStatus.Offline("Mac", null), macStatus(LinkState.VersionMismatch("Mac", "2.2", "2.4"), null, now))
     }
 
     @Test

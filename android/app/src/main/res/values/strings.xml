@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">NyX</string>
     <string name="back">Back</string>
 
@@ -123,9 +123,6 @@
     <string name="home_answer">Answer</string>
     <string name="home_conversation">Conversation</string>
     <string name="home_see_terminal">See terminal</string>
-    <string name="home_yes">Yes</string>
-    <string name="home_no">No</string>
-    <string name="home_send">Send</string>
 
     <!-- What a pane does -->
     <string name="pane_waiting">Needs an answer</string>
@@ -152,7 +149,8 @@
     <string name="main_changes">Changes</string>
     <string name="main_findings">Findings</string>
     <string name="main_settings">Settings</string>
-    <string name="main_waiting">%1$d waiting</string>
+    <!-- The same for one as for many. -->
+    <string name="main_waiting" tools:ignore="PluralsCandidate">%1$d waiting</string>
     <string name="main_terminal">Terminal</string>
     <string name="main_changes_later">Reading the changes of a tab comes with a later version. Until then they are in the Git panel on your Mac.</string>
     <string name="main_findings_later">The findings of a code review come with a later version. Until then they are in the Git panel on your Mac.</string>

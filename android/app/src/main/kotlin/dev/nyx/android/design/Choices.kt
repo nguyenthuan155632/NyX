@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 
 /**
@@ -63,7 +64,7 @@ fun NyxSwitch(
             .border(2.dp, if (checked) Color.Transparent else colors.muted, CircleShape),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.offset(x = left).size(knob).background(if (checked) colors.onAccent else colors.muted, CircleShape))
+        Box(Modifier.offset { IntOffset(left.roundToPx(), 0) }.size(knob).background(if (checked) colors.onAccent else colors.muted, CircleShape))
     }
 }
 

@@ -35,7 +35,7 @@ internal fun LowHome(home: HomeView) = Row(Modifier.fillMaxSize()) {
         contentPadding = PaddingValues(start = 4.dp, end = 16.dp, top = 16.dp, bottom = end),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (!home.online) item(key = "offline") { OfflineBanner(home, Modifier) }
+        if (!home.online) item(key = "offline") { OfflineBanner(home) }
         when {
             home.workspace == null -> item(key = "headline") {
                 Text(
