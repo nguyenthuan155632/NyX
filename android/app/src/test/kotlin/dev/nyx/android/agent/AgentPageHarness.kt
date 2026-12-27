@@ -6,12 +6,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.agent.pictures.Pictures
 import dev.nyx.android.agent.pictures.Shot
-import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.attach.Attaching
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.TerminalColors
@@ -24,6 +24,8 @@ import dev.nyx.android.link.Unsent
 import dev.nyx.android.link.fake.FakePictures
 import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.main.MainFrame
+import dev.nyx.android.voice.LocalVoice
+import dev.nyx.android.voice.ScriptedSpeech
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** The pictures show it in the time zone of the machine, so not as the 14:32 of the design. */
@@ -42,24 +44,6 @@ fun view(
 object DrawnPictures : Pictures {
     override fun kept(shot: Shot) = FakePictures.draw(shot.ref, 1024).asImageBitmap()
     override suspend fun load(shot: Shot, side: Int) = Loaded.Ready(kept(shot))
-}
-
-/** Hears what a test says. */
-class ScriptedVoice(heard: String = "") : VoiceSource {
-    override val language = "English (US)"
-    override val needsMicrophone = false
-    override val problem = MutableStateFlow<Int?>(null)
-    override val listening = MutableStateFlow(false)
-    override val transcript = MutableStateFlow(heard)
-    override val level = MutableStateFlow(1f)
-
-    override fun start() {
-        listening.value = true
-    }
-
-    override fun stop() {
-        listening.value = false
-    }
 }
 
 /** Notes every call, in words. */
@@ -81,12 +65,14 @@ class Calls {
 @Composable
 fun Page(
     view: AgentView,
-    voice: VoiceSource = ScriptedVoice(),
+    speech: ScriptedSpeech = ScriptedSpeech(),
     calls: Calls = Calls(),
     pictures: Pictures = DrawnPictures,
     attaching: Attaching? = null,
     terminal: (@Composable () -> Unit)? = null,
-) = MainFrame(null, 0, {}) { bottom -> AgentPage(view, voice, bottom, calls.actions, terminal = terminal, pictures = pictures, attaching = attaching) }
+) = CompositionLocalProvider(LocalVoice provides speech.voice()) {
+    MainFrame(null, 0, {}) { bottom -> AgentPage(view, bottom, calls.actions, terminal = terminal, pictures = pictures, attaching = attaching) }
+}
 
 /** Stands where the terminal goes, which is not built here. */
 @Composable

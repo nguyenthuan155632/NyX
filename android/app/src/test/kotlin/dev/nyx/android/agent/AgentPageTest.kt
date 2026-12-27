@@ -1,5 +1,7 @@
 package dev.nyx.android.agent
 
+import android.Manifest
+import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
@@ -23,6 +25,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.agent.ask.TapGate
 import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Prompt
@@ -34,12 +37,15 @@ import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.screens.PHONE
 import dev.nyx.android.screens.settle
 import dev.nyx.android.screens.show
+import dev.nyx.android.voice.ScriptedSpeech
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -50,12 +56,15 @@ class AgentPageTest {
 
     private val sample = SampleConversation
     private val calls = Calls()
-    private val voice = ScriptedVoice("Not yet.")
+    private val speech = ScriptedSpeech("Not yet.")
     private var shown by mutableStateOf(view(AgentStatus.Loading, emptyList()))
+
+    @Before
+    fun allow() = shadowOf(ApplicationProvider.getApplicationContext<Application>()).grantPermissions(Manifest.permission.RECORD_AUDIO)
 
     private fun open(view: AgentView, millis: Long = 1_000) {
         shown = view
-        compose.show(dark = false) { Page(shown, voice, calls) }
+        compose.show(dark = false) { Page(shown, speech, calls) }
         pause(millis)
     }
 
@@ -160,7 +169,7 @@ class AgentPageTest {
     fun `a reply stays open when the page gets room for the terminal`() {
         var width by mutableStateOf(500.dp)
         shown = permission
-        compose.show(dark = false) { Box(Modifier.width(width)) { Page(shown, voice, calls, terminal = { TerminalStandIn() }) } }
+        compose.show(dark = false) { Box(Modifier.width(width)) { Page(shown, speech, calls, terminal = { TerminalStandIn() }) } }
         pause(1_000)
         tap("Reply with something else")
         compose.runOnUiThread { width = 1100.dp }
@@ -274,22 +283,28 @@ class AgentPageTest {
         field().assertIsNotFocused()
         typing("Speak")
         tapOn("Speak")
-        tap("Send reply")
+        tap("Stop")
         field().assertIsNotFocused()
     }
 
     @Test
-    fun `a spoken reply is sent only when asked to`() {
+    fun `a spoken reply lands in the field and is sent only by hand`() {
         open(view(AgentStatus.Finished))
+        // A sheet needs its window laid out before it slides in.
+        compose.mainClock.autoAdvance = true
         tapOn("Speak")
         sees("Not yet.")
         tap("Cancel")
-        assertEquals(false, voice.listening.value)
-        assertEquals(emptyList<String>(), calls.made)
+        assertEquals(false, speech.state.value.isOpen)
+        misses("Not yet.")
+        typing("No.")
         tapOn("Speak")
-        tap("Send reply")
-        assertEquals(listOf("reply Not yet."), calls.made)
-        assertEquals(false, voice.listening.value)
+        tap("Stop")
+        assertEquals(false, speech.state.value.isOpen)
+        sees("No. Not yet.")
+        assertEquals(emptyList<String>(), calls.made)
+        tapOn("Send")
+        assertEquals(listOf("reply No. Not yet."), calls.made)
     }
 
     @Test

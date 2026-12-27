@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
+import dev.nyx.android.R
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.link.CloseAnswer
 import dev.nyx.android.link.TermScreen
@@ -35,6 +36,7 @@ import dev.nyx.android.terminal.TerminalState
 import dev.nyx.android.terminal.place
 import dev.nyx.android.voice.MicrophoneDenied
 import dev.nyx.android.voice.SpeechState
+import dev.nyx.android.voice.VoiceActions
 import dev.nyx.android.voice.VoiceContent
 import dev.nyx.android.voice.spokenToTyped
 import java.util.Calendar
@@ -266,6 +268,21 @@ class TerminalScreenshots(private val theme: String) {
     fun voiceNothingHeard() = sheet("voice-typing-nothing-heard") { VoiceSample(SpeechState(SpeechState.Phase.NothingHeard)) }
 
     @Test
+    fun voiceVietnamese() = sheet("voice-typing-vietnamese") {
+        VoiceSample(SpeechState(SpeechState.Phase.Listening, "Sửa lỗi đăng nhập hết hạn rồi chạy lại các bài kiểm tra", levels), "Vietnamese (VN)")
+    }
+
+    @Test
+    fun voiceLanguageMissing() = sheet("voice-typing-language-missing") {
+        VoiceSample(SpeechState(SpeechState.Phase.Failed, why = SpeechState.Why.Language), "Vietnamese (VN)")
+    }
+
+    @Test
+    fun voiceStopped() = sheet("voice-typing-stopped") {
+        VoiceSample(SpeechState(SpeechState.Phase.Heard, "git status", why = SpeechState.Why.Quiet))
+    }
+
+    @Test
     fun voiceDenied() = sheet("voice-typing-denied") {
         NyxSheet({}, dims = false) { MicrophoneDenied({}, {}) }
     }
@@ -294,8 +311,16 @@ class TerminalScreenshots(private val theme: String) {
         ).map { (it - 6) / 58f }
 
         @Composable
-        private fun VoiceSample(state: SpeechState) = NyxSheet({}, dims = false) {
-            VoiceContent(state, "English (US)", ::spokenToTyped, "Type it", "It is typed, not run. Press ↵ yourself.", {}, {}, {})
+        private fun VoiceSample(state: SpeechState, tongue: String = "English (US)") = NyxSheet({}, dims = false) {
+            VoiceContent(
+                state,
+                tongue,
+                if (tongue.startsWith("English")) ::spokenToTyped else null,
+                R.string.voice_say,
+                "Type it",
+                "It is typed, not run. Press ↵ yourself.",
+                VoiceActions(),
+            )
         }
 
         @JvmStatic

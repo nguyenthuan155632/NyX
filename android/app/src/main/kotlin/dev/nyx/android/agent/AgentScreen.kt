@@ -15,7 +15,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.nyx.android.R
 import dev.nyx.android.agent.debug.AgentDebugMenu
 import dev.nyx.android.agent.pictures.PictureStore
-import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.attach.Attaching
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentLink
@@ -37,7 +36,6 @@ private class OpenConversation(agents: AgentLink, pane: Long) : ViewModel() {
 @Composable
 fun AgentScreen(
     agents: AgentLink,
-    voice: VoiceSource,
     workspace: Workspace?,
     pane: Long,
     bottom: Dp,
@@ -105,7 +103,6 @@ fun AgentScreen(
                 // Without the Mac nobody knows, and the page says already that it is away.
                 closed = workspace != null && shown == null && status !is AgentStatus.ReadOnly,
             ),
-            voice = voice,
             bottom = bottom,
             actions = actions,
             onHoldTitle = onHoldTitle,

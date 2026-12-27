@@ -13,10 +13,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.attach.incomingFiles
 import dev.nyx.android.design.NyxTheme
+import dev.nyx.android.voice.LocalVoice
 import dev.nyx.android.main.FastDisplay
 import dev.nyx.android.main.preferFastDisplay
 import dev.nyx.android.notify.NoticeLinks
@@ -49,7 +51,7 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
             LaunchedEffect(settings.smoothScrolling) { fastDisplay.isOn = settings.smoothScrolling }
-            NyxTheme(dark) { NyxApp(container) }
+            NyxTheme(dark) { CompositionLocalProvider(LocalVoice provides container.voice) { NyxApp(container) } }
         }
     }
 

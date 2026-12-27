@@ -1,6 +1,5 @@
 package dev.nyx.android.agent
 
-import dev.nyx.android.agent.voice.barHeight
 import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Step
 import dev.nyx.android.link.StepDetail
@@ -56,11 +55,5 @@ class ConversationTest {
         for (dot in 0..2) assertEquals(1f, dotStrength(dot, 0f))
         assertEquals(0.3f, dotStrength(1, 0.5f), 0.001f)
         assertTrue(dotStrength(0, 0.5f) > dotStrength(1, 0.5f))
-    }
-
-    @Test
-    fun `a bar is a dot in silence and never grows past its height`() {
-        assertEquals(4f, barHeight(40f, 0f))
-        assertEquals(40f, barHeight(40f, 3f))
     }
 }

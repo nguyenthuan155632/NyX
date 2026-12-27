@@ -17,7 +17,6 @@ import dev.nyx.android.agent.pictures.NoPictures
 import dev.nyx.android.agent.sub.SubAgentActions
 import dev.nyx.android.agent.sub.SubAgentPage
 import dev.nyx.android.agent.sub.SubAgentView
-import dev.nyx.android.agent.voice.FakeVoiceSource
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Step
 import dev.nyx.android.link.AgentStatus
@@ -32,6 +31,7 @@ import dev.nyx.android.screens.capture
 import dev.nyx.android.screens.settle
 import dev.nyx.android.screens.show
 import dev.nyx.android.words.rememberWords
+import dev.nyx.android.voice.ScriptedSpeech
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -93,7 +93,7 @@ class AgentScreenshots(private val theme: String) {
     fun replyByVoice() = picture(
         "agent-reply-by-voice",
         taps = listOf("Reply with something else", "Speak"),
-    ) { Page(permission, ScriptedVoice(FakeVoiceSource.SENTENCE)) }
+    ) { Page(permission, ScriptedSpeech("Not yet. Back up the staging database first, then ask me again.")) }
 
     @Test
     fun replyInWords() = picture("agent-reply-in-words", taps = listOf("Reply with something else")) { Page(permission) }

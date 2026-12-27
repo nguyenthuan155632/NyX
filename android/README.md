@@ -138,7 +138,7 @@ parts together and `main/MainScreen` leads from page to page.
 | `agent` | The conversation of an agent and its questions. `agent/sub` is that of a subagent |
 | `attach` | Pictures and files on their way to the Mac. `Preparer` makes a file of what was picked: upright, smaller, without where it was taken; any other file is copied as it is (`Documents`). `Attachments` sends it, `Outgoing` hands it to an agent with the text, `Pasting` to a terminal, and `Outbox` keeps both for every pane |
 | `terminal` | A pane as a terminal: drawing, keys, selection |
-| `voice` | Speech recognition, and spoken words as typed commands |
+| `voice` | Speech recognition, and spoken words as typed commands. `Dictation` starts a recogniser again after every pause, until the person stops it; `VoiceSheet` puts the text into the field |
 | `changes`, `findings`, `diff` | The Git panel, the findings of a review, and the lines both show |
 | `look` | Pictures of a page, a window or a screen of the Mac, and what the Mac sent. `LookModel` decides when something is watched |
 | `notify` | Notifications and the service that keeps the link open |

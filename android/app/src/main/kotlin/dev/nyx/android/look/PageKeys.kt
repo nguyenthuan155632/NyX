@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -36,9 +37,11 @@ import dev.nyx.android.design.Space
 import dev.nyx.android.design.described
 import dev.nyx.android.design.rememberTyping
 import dev.nyx.android.design.typedInto
+import dev.nyx.android.diff.joined
 import dev.nyx.android.link.LookAct
 import dev.nyx.android.link.LookKey
 import dev.nyx.android.link.LookWay
+import dev.nyx.android.voice.VoiceSheet
 
 /** Under a page: where it goes, a line to type into it, and the keys a page needs that a phone lacks. */
 @Composable
@@ -80,6 +83,8 @@ fun PageWays(enabled: Boolean, onAct: (LookAct) -> Unit) {
 private fun TypeInto(enabled: Boolean, onAct: (LookAct) -> Unit, modifier: Modifier) {
     var text by rememberSaveable { mutableStateOf("") }
     val typing = rememberTyping()
+    var speaking by remember { mutableStateOf(false) }
+    if (speaking) VoiceSheet({ text = joined(text, it) }, { speaking = false })
     val ready = enabled && text.isNotEmpty()
     fun send() {
         if (!ready) return
@@ -99,6 +104,13 @@ private fun TypeInto(enabled: Boolean, onAct: (LookAct) -> Unit, modifier: Modif
             // An address, as in prose some keyboards put a space after each full stop.
             options = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Send),
             actions = KeyboardActions(onSend = { send() }),
+        )
+        RoundButton(
+            Glyphs.Microphone,
+            stringResource(R.string.speak),
+            { typing.putAway(); speaking = true },
+            color = Nyx.colors.muted,
+            enabled = enabled,
         )
         RoundButton(
             Glyphs.Send,

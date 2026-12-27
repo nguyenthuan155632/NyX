@@ -39,7 +39,6 @@ import dev.nyx.android.settings.PaneSize
 import dev.nyx.android.settings.PaneText
 import dev.nyx.android.settings.SettingsStore
 import dev.nyx.android.voice.VoiceSheet
-import dev.nyx.android.voice.spokenLanguage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -298,7 +297,8 @@ private fun PaneTerminal(
         Sheet.Voice -> VoiceSheet(
             onResult = { keys.type(it) },
             onDismiss = { sheet = null },
-            language = spokenLanguage(settings.voiceLanguage),
+            hint = R.string.voice_say,
+            command = true,
         )
     }
 }

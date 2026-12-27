@@ -10,7 +10,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -32,8 +34,8 @@ import dev.nyx.android.design.RoundButton
 import dev.nyx.android.design.rememberTyping
 import dev.nyx.android.design.typedInto
 import dev.nyx.android.diff.joined
-import dev.nyx.android.diff.rememberSpeech
 import dev.nyx.android.link.Repo
+import dev.nyx.android.voice.VoiceSheet
 import dev.nyx.android.words.rememberWords
 
 /** Writes the message and commits. It goes when git has answered, whatever that is. */
@@ -43,6 +45,7 @@ fun CommitSheet(model: ChangesModel, repo: Repo, online: Boolean, onDismiss: () 
     val message = commitMessage(model.message)
     val before = remember { model.answers }
 
+    var speaking by remember { mutableStateOf(false) }
     NyxSheet(onDismiss, stringResource(R.string.changes_commit)) { close ->
         val typing = rememberTyping()
         LaunchedEffect(model.answers) { if (model.answers != before) close {} }
@@ -68,11 +71,10 @@ fun CommitSheet(model: ChangesModel, repo: Repo, online: Boolean, onDismiss: () 
                     enabled = online && writer == null,
                 )
             }
-            val speak = rememberSpeech { model.type(joined(model.message, it)) }
             RoundButton(
                 Glyphs.Microphone,
                 stringResource(R.string.speak),
-                { typing.putAway(); speak() },
+                { typing.putAway(); speaking = true },
                 fill = Nyx.colors.sunken,
             )
         }
@@ -83,6 +85,7 @@ fun CommitSheet(model: ChangesModel, repo: Repo, online: Boolean, onDismiss: () 
             size = ButtonSize.Main,
             enabled = online && message != null && staged.isNotEmpty() && !model.committing,
         )
+        if (speaking) VoiceSheet({ model.type(joined(model.message, it)) }, { speaking = false })
     }
 }
 

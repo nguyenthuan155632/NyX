@@ -250,7 +250,6 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                 var beside by rememberSaveable { mutableStateOf(false) }
                 AgentScreen(
                     agents = container.agents,
-                    voice = container.replyVoice,
                     workspace = workspace,
                     pane = route.pane,
                     bottom = bottom,

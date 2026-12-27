@@ -1,84 +1,128 @@
 package dev.nyx.android.voice
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.R
 import dev.nyx.android.design.NyxSheet
+import dev.nyx.android.voice.SpeechState.Phase
 import java.util.Locale
 
 /**
- * Listens and gives [onResult] the text once the user accepts it. The sheet asks for the microphone the first
- * time. [typedAs] turns what was said into what is typed and shows it; with null the words are taken as they are.
- * [accept] is the word on the button.
+ * Listens until the person taps Stop, and gives [onResult] the text, which goes into a field and is not sent. The sheet
+ * asks for the microphone the first time. Whatever ends it but Cancel, what was said is not lost.
+ *
+ * A [command] is for a terminal, which has no field to read it over in: it stays here after Stop, as it will be typed.
  */
 @Composable
 fun VoiceSheet(
     onResult: (String) -> Unit,
     onDismiss: () -> Unit,
-    typedAs: ((String) -> String)? = ::spokenToTyped,
-    accept: String = stringResource(R.string.voice_type),
-    note: String? = stringResource(R.string.voice_note),
-    language: Locale = Locale.getDefault(),
-    speech: SpeechInput = rememberSpeech(language),
+    @StringRes hint: Int = R.string.voice_say_text,
+    command: Boolean = false,
+    voice: Voice = LocalVoice.current,
 ) {
+    val speech = voice.speech
     val microphone = rememberMicrophone()
+    val state by speech.state.collectAsStateWithLifecycle()
+    val language = voice.language()
+    // What the recogniser said for a text before this one is still there until it starts.
+    var begun by remember { mutableStateOf(false) }
+    var stopped by remember { mutableStateOf(false) }
+    var given by remember { mutableStateOf(false) }
+    val result by rememberUpdatedState(onResult)
+    val dismiss by rememberUpdatedState(onDismiss)
+
+    fun give() {
+        val text = speech.state.value.text
+        if (begun && !given && text.isNotBlank()) result(text)
+        given = true
+    }
     LaunchedEffect(microphone.access) {
         when (microphone.access) {
             Microphone.Access.Unknown -> microphone.ask()
-            Microphone.Access.Granted -> speech.start()
+            Microphone.Access.Granted -> if (!begun) {
+                voice.speak()
+                begun = true
+            }
             Microphone.Access.Denied -> Unit
         }
     }
     DisposableEffect(speech) { onDispose { speech.stop() } }
-    // The microphone never stays open behind another app. What was heard to the end waits for the person.
+    // The microphone never stays open behind another app.
     LifecycleStartEffect(speech) {
         onStopOrDispose {
-            if (speech.state.value.phase in Open && microphone.access == Microphone.Access.Granted) {
+            if (begun && speech.state.value.isOpen) {
                 speech.stop()
-                onDismiss()
+                val said = speech.state.value.text.isNotBlank()
+                if (!command) give()
+                if (!command || !said) dismiss()
             }
         }
     }
+    // Nobody touches the phone while they speak to it, and a dark screen would end it.
+    val view = LocalView.current
+    DisposableEffect(view, state.isOpen) {
+        view.keepScreenOn = state.isOpen
+        onDispose { view.keepScreenOn = false }
+    }
 
-    val state by speech.state.collectAsStateWithLifecycle()
-    NyxSheet(onDismiss, dims = false) { close ->
+    NyxSheet(
+        onDismiss = {
+            speech.stop()
+            if (!command) give()
+            onDismiss()
+        },
+        dims = false,
+    ) { close ->
         if (microphone.access == Microphone.Access.Denied) {
             MicrophoneDenied(onCancel = { close {} }, onAllow = microphone::askAgain)
-        } else {
-            VoiceContent(
-                state = state,
-                language = remember(language) { languageName(language) },
-                typedAs = typedAs,
-                accept = accept,
-                note = note,
-                onAgain = speech::start,
-                onCancel = { close {} },
-                onAccept = { text -> close { onResult(text) } },
-            )
+            return@NyxSheet
         }
+        LaunchedEffect(stopped, state.phase) {
+            if (stopped && !command && state.phase == Phase.Heard) close {}
+        }
+        val typed: ((String) -> String)? = if (command && language.language == Locale.ENGLISH.language) ::spokenToTyped else null
+        VoiceContent(
+            state = if (begun) state else SpeechState(),
+            language = remember(language) { languageName(language) },
+            typedAs = typed,
+            hint = hint,
+            accept = stringResource(if (command) R.string.voice_type else R.string.voice_take),
+            note = if (command) stringResource(R.string.voice_note) else null,
+            actions = VoiceActions(
+                onStop = {
+                    stopped = true
+                    speech.finish()
+                },
+                onAgain = {
+                    stopped = false
+                    // With words there it goes on behind them.
+                    voice.speak(keep = state.text.isNotEmpty())
+                },
+                onCancel = {
+                    given = true
+                    close {}
+                },
+                onAccept = { text ->
+                    if (!command) {
+                        close {}
+                    } else {
+                        given = true
+                        close { onResult(text) }
+                    }
+                },
+            ),
+        )
     }
 }
-
-private val Open = setOf(SpeechState.Phase.Starting, SpeechState.Phase.Listening)
-
-@Composable
-fun rememberSpeech(language: Locale): SpeechInput {
-    val context = LocalContext.current
-    return remember(context, language) { AndroidSpeech(context, language) }
-}
-
-/** "English (US)". */
-fun languageName(locale: Locale): String {
-    val language = locale.getDisplayLanguage(Locale.ENGLISH)
-    return if (locale.country.isEmpty()) language else "$language (${locale.country})"
-}
-
-/** The language of a setting: null follows the phone. */
-fun spokenLanguage(tag: String?): Locale = if (tag == null) Locale.getDefault() else Locale.forLanguageTag(tag)

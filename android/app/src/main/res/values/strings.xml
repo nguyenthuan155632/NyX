@@ -506,11 +506,9 @@
     <string name="agent_step_closed">Closed</string>
     <string name="open">Open</string>
     <string name="close">Close</string>
-    <string name="agent_send_reply">Send reply</string>
     <string name="voice_listening">Listening</string>
     <string name="voice_not_listening">Not listening</string>
     <string name="voice_again">Speak again</string>
-    <string name="agent_say_reply">Say your reply</string>
     <plurals name="agent_lines_earlier">
         <item quantity="one">%1$d earlier line is in the terminal</item>
         <item quantity="other">%1$d earlier lines are in the terminal</item>
@@ -625,7 +623,6 @@
     <string name="diff_removed">removed</string>
     <string name="diff_wrap">Wrap</string>
     <string name="diff_scroll">Scroll</string>
-    <string name="speech_missing">This phone has no speech input</string>
     <plurals name="changes_files">
         <item quantity="one">%1$d file</item>
         <item quantity="other">%1$d files</item>
@@ -776,6 +773,18 @@
     <string name="voice_starting">Getting ready</string>
     <string name="voice_heard">Heard</string>
     <string name="voice_say">Say a command</string>
+    <string name="voice_say_text">Say it in your own words</string>
+    <string name="voice_stop">Stop</string>
+    <string name="voice_ending">Writing down the last words</string>
+    <!-- The words go into the field, where they can be read over before they are sent -->
+    <string name="voice_take">Use the text</string>
+    <string name="voice_go_on">Go on</string>
+    <string name="voice_drop">Throw it away</string>
+    <string name="voice_no_language">This phone doesn’t understand %1$s now. The settings of NyX say whether it can be downloaded.</string>
+    <string name="voice_no_network">%1$s needs the network on this phone, and it can’t be reached.</string>
+    <string name="voice_quiet">Nobody said anything for 2 minutes, so NyX stopped listening.</string>
+    <string name="voice_busy">Another app is using speech recognition. Try again in a moment.</string>
+    <string name="voice_not_allowed">Speech recognition isn’t allowed to use the microphone on this phone.</string>
     <string name="voice_nothing">Nothing was heard</string>
     <string name="voice_failed">Speech recognition stopped</string>
     <string name="voice_missing">This phone has no speech recognition</string>

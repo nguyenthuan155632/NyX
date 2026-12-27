@@ -34,7 +34,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.R
 import dev.nyx.android.agent.ask.AskActions
@@ -42,9 +41,6 @@ import dev.nyx.android.agent.ask.AskPanel
 import dev.nyx.android.agent.ask.DockShape
 import dev.nyx.android.agent.pictures.NoPictures
 import dev.nyx.android.agent.pictures.Pictures
-import dev.nyx.android.agent.voice.VoicePanel
-import dev.nyx.android.agent.voice.VoiceSource
-import dev.nyx.android.agent.voice.VoiceState
 import dev.nyx.android.attach.AttachFieldSheet
 import dev.nyx.android.attach.Attaching
 import dev.nyx.android.attach.NoteActions
@@ -58,14 +54,13 @@ import dev.nyx.android.design.Space
 import dev.nyx.android.design.WideFrom
 import dev.nyx.android.design.dragEnds
 import dev.nyx.android.design.rememberTyping
+import dev.nyx.android.diff.joined
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.Unsent
-import dev.nyx.android.voice.Microphone
-import dev.nyx.android.voice.MicrophoneDenied
-import dev.nyx.android.voice.rememberMicrophone
+import dev.nyx.android.voice.VoiceSheet
 import dev.nyx.android.words.rememberWords
 
 /** One agent as the page shows it. [place] is the title of its tab. */
@@ -116,7 +111,6 @@ class AgentActions(
 internal sealed interface Dock {
     data class Answers(val ask: AgentAsk) : Dock
     data object Field : Dock
-    data object Voice : Dock
 }
 
 /** From this width on, the conversation and the terminal stand beside each other. */
@@ -129,7 +123,6 @@ internal val BothFrom = 840.dp
 @Composable
 fun AgentPage(
     view: AgentView,
-    voice: VoiceSource,
     bottom: Dp,
     actions: AgentActions,
     modifier: Modifier = Modifier,
@@ -146,7 +139,7 @@ fun AgentPage(
         val shape = if (low) DockShape.Beside(bottom) else DockShape.Below(bottom, maxHeight * 0.75f)
         // The chat keeps its place, and with it what is open there, when the page gets wider or narrower.
         Row(Modifier.fillMaxSize()) {
-            Chat(view, voice, pictures, shape, bottom, actions, attaching, switch = !both, Modifier.weight(1f).fillMaxHeight(), onHoldTitle)
+            Chat(view, pictures, shape, bottom, actions, attaching, switch = !both, Modifier.weight(1f).fillMaxHeight(), onHoldTitle)
             if (both) TerminalBeside(titled = insteadOfTerminal == null, insteadOfTerminal ?: terminal)
         }
     }
@@ -155,7 +148,6 @@ fun AgentPage(
 @Composable
 private fun Chat(
     view: AgentView,
-    voice: VoiceSource,
     pictures: Pictures,
     shape: DockShape,
     bottom: Dp,
@@ -176,10 +168,6 @@ private fun Chat(
     var writingTo by rememberSaveable { mutableStateOf<String?>(null) }
     val writing = ask != null && writingTo == ask.id
 
-    fun speak() {
-        voice.start()
-        speaking = true
-    }
     LaunchedEffect(view.unsent) {
         val unsent = view.unsent ?: return@LaunchedEffect
         // What was written meanwhile stays, below it.
@@ -200,31 +188,9 @@ private fun Chat(
         actions.reply(text)
         return true
     }
-    val microphone = rememberMicrophone()
-    // Pressed, and the user has not allowed the microphone yet.
-    var wantsToSpeak by remember { mutableStateOf(false) }
-    LaunchedEffect(wantsToSpeak, microphone.access) {
-        if (!wantsToSpeak || microphone.access != Microphone.Access.Granted) return@LaunchedEffect
-        wantsToSpeak = false
-        speak()
-    }
-
-    // The microphone never stays open behind another app.
-    LifecycleStartEffect(voice) {
-        onStopOrDispose {
-            if (speaking) voice.stop()
-            speaking = false
-        }
-    }
-    fun stopSpeaking() {
-        voice.stop()
-        speaking = false
-    }
     BackHandler(enabled = writing) { writingTo = null }
-    BackHandler(enabled = speaking) { stopSpeaking() }
 
     val dock = when {
-        speaking -> Dock.Voice
         ask != null && !writing -> Dock.Answers(ask)
         else -> Dock.Field
     }
@@ -247,10 +213,7 @@ private fun Chat(
         )
     }
     val opened = rememberOpened(actions.openSub)
-    val toAnswers by rememberUpdatedState {
-        stopSpeaking()
-        writingTo = null
-    }
+    val toAnswers by rememberUpdatedState { writingTo = null }
     val onQuestion = remember { { toAnswers() } }
     val conversation: @Composable (covered: () -> Dp, Modifier) -> Unit = { covered, place ->
         Middle(view, online, dock, covered, actions, pictures, opened.taps, onQuestion, place.dragEnds(typing))
@@ -264,30 +227,6 @@ private fun Chat(
                 shape,
                 AskActions(actions.approve, actions.deny, actions.choose, replyInstead = { writingTo = shown.ask.id }),
             )
-            Dock.Voice -> {
-                val listening by voice.listening.collectAsStateWithLifecycle()
-                val transcript by voice.transcript.collectAsStateWithLifecycle()
-                val level by voice.level.collectAsStateWithLifecycle()
-                val problem by voice.problem.collectAsStateWithLifecycle()
-                VoicePanel(
-                    VoiceState(listening, transcript, level, voice.language, problem),
-                    canSend = online,
-                    shape = shape,
-                    onAgain = voice::start,
-                    onCancel = ::stopSpeaking,
-                    onSend = {
-                        val said = transcript.trim()
-                        // With pictures it all goes at once, also what was typed before.
-                        if (attach?.outgoing?.pictures?.all?.value.isNullOrEmpty()) {
-                            send(said)
-                        } else {
-                            draft.text = below(draft.text, said)
-                            send(draft.text)
-                        }
-                        stopSpeaking()
-                    },
-                )
-            }
             Dock.Field -> ReplyBar(
                 text = draft.text,
                 onChange = { draft.text = it },
@@ -295,14 +234,7 @@ private fun Chat(
                 enabled = !view.closed && view.status.takesReplies(),
                 typing = typing,
                 bottom = bottom,
-                onSpeak = {
-                    if (voice.needsMicrophone && microphone.access != Microphone.Access.Granted) {
-                        wantsToSpeak = true
-                        if (microphone.access == Microphone.Access.Unknown) microphone.ask()
-                    } else {
-                        speak()
-                    }
-                },
+                onSpeak = { speaking = true },
                 onSend = {
                     if (send(draft.text.trim())) draft.text = ""
                 },
@@ -325,11 +257,8 @@ private fun Chat(
     AttachFieldSheet(attach)
     if (showsInfo && view.info != null) InfoSheet(view.name, view.info) { showsInfo = false }
     OpenedOverPage(opened, view.items, pictures, online, actions.detail)
-    if (wantsToSpeak && microphone.access == Microphone.Access.Denied) {
-        NyxSheet(onDismiss = { wantsToSpeak = false }, dims = false) { close ->
-            MicrophoneDenied(onCancel = { close {} }, onAllow = microphone::askAgain)
-        }
-    }
+    // Into the field, to be read over: only the person sends it.
+    if (speaking) VoiceSheet({ draft.text = joined(draft.text, it) }, { speaking = false })
 
     if (shape is DockShape.Beside && dock != Dock.Field) {
         Row(modifier) {

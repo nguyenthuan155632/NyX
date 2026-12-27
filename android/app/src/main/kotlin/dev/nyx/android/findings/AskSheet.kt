@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -26,8 +27,8 @@ import dev.nyx.android.design.ReplyLabels
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.OptionRow
 import dev.nyx.android.diff.joined
-import dev.nyx.android.diff.rememberSpeech
 import dev.nyx.android.link.AgentTarget
+import dev.nyx.android.voice.VoiceSheet
 
 /** Chooses who repairs a finding, or who reviews, and shows what they are sent. */
 @Composable
@@ -40,6 +41,7 @@ fun AskSheet(
     // Not its place: the list changes while the sheet is open, and the request must not go to a neighbour.
     var chosen by rememberSaveable { mutableStateOf(asked.agents.firstOrNull()?.key) }
     var note by rememberSaveable { mutableStateOf("") }
+    var speaking by remember { mutableStateOf(false) }
     var reading by rememberSaveable { mutableStateOf(false) }
     val agent = asked.agents.find { it.key == chosen }
 
@@ -66,9 +68,10 @@ fun AskSheet(
                 stringResource(R.string.main_answer_send),
             ),
             ::send,
-            onSpeak = rememberSpeech { note = joined(note, it) },
+            onSpeak = { speaking = true },
             canSend = agent != null && online && note.isNotBlank(),
         )
+        if (speaking) VoiceSheet({ note = joined(note, it) }, { speaking = false })
         asked.text?.let { text ->
             QuietButton(
                 stringResource(if (reading) R.string.ask_hide_request else R.string.ask_see_request),

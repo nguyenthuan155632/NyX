@@ -2,9 +2,8 @@ package dev.nyx.android
 
 import android.app.Application
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
-import dev.nyx.android.agent.voice.PhoneVoiceSource
-import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.attach.Incoming
 import dev.nyx.android.attach.Outbox
 import dev.nyx.android.attach.PictureFiles
@@ -32,7 +31,9 @@ import dev.nyx.android.notify.NoticeBoard
 import dev.nyx.android.settings.PhoneVoiceLanguages
 import dev.nyx.android.settings.SettingsStore
 import dev.nyx.android.settings.VoiceLanguages
-import dev.nyx.android.voice.AndroidSpeech
+import dev.nyx.android.voice.AndroidRecognisers
+import dev.nyx.android.voice.Dictation
+import dev.nyx.android.voice.Voice
 import dev.nyx.android.voice.spokenLanguage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -96,16 +97,12 @@ class AppContainer(app: Application) {
     /** Shared by another app, until the user has said to which pane they go. */
     val shared = MutableStateFlow<List<Incoming>>(emptyList())
 
-    /** Hears the replies that are spoken. */
-    val replyVoice: VoiceSource = PhoneVoiceSource(
-        scope,
-        spoken = { spokenLanguage(settings.settings.value.voiceLanguage) },
-        listener = { AndroidSpeech(app, it) },
-    )
-
     val asks = WaitingAsks({ agents }, link.sampleWorkspace, scope)
     val wraps = WrapStore(app)
     val voices: VoiceLanguages = PhoneVoiceLanguages(app)
+    val voice = Voice(Dictation(AndroidRecognisers(app), scope, SystemClock::elapsedRealtime)) {
+        spokenLanguage(settings.settings.value.voiceLanguage)
+    }
     val notices = NoticeBoard(app, link, asks, settings) { pane, text -> outbox.agent(pane).draft.add(text) }
     val service = LinkServiceControl(app, link, scope)
 
