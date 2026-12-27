@@ -1,0 +1,61 @@
+package dev.nyx.android.terminal
+
+import android.content.Context
+import android.graphics.Paint
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.res.ResourcesCompat
+import dev.nyx.android.R
+import dev.nyx.android.link.TermRun
+import kotlin.math.roundToInt
+
+/** The font of the cells at one size, and the [grid] that comes of it. */
+class TermFont(context: Context, size: Float, density: Density) {
+    private val plain = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = ResourcesCompat.getFont(context, R.font.jetbrains_mono)
+        textSize = with(density) { size.sp.toPx() }
+        // Without these two the letters would be moved to whole pixels, away from their cells.
+        isSubpixelText = true
+        isLinearText = true
+        hinting = Paint.HINTING_OFF
+        // No ligatures: every character stays in its own cell.
+        fontFeatureSettings = "'calt' 0, 'liga' 0"
+        fontVariationSettings = "'wght' 400"
+    }
+    private val bold = Paint(plain).apply { fontVariationSettings = "'wght' 700" }
+
+    val grid = with(density) {
+        Grid(
+            cellWidth = plain.measureText("0".repeat(100)) / 100,
+            cellHeight = TextSizes.lineHeight(size).sp.toPx().roundToInt().toFloat(),
+            sidePadding = 14.dp.toPx(),
+            endPadding = 12.dp.toPx(),
+        )
+    }
+
+    /** The width of the lines the terminal draws itself. */
+    val thin: Float = with(density) { 1.dp.toPx() }.roundToInt().coerceAtLeast(1).toFloat()
+
+    /** From the top of a line to the base of its letters. */
+    val baseline: Float = plain.fontMetrics.let { (grid.cellHeight - it.descent - it.ascent) / 2 }
+
+    fun paint(run: TermRun, color: androidx.compose.ui.graphics.Color): Paint {
+        val paint = if (run.bold) bold else plain
+        paint.color = color.toArgb()
+        paint.textSkewX = if (run.italic) -0.2f else 0f
+        return paint
+    }
+}
+
+@Composable
+fun rememberTermFont(size: Float): TermFont {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    return remember(context, size, density) { TermFont(context, size, density) }
+}

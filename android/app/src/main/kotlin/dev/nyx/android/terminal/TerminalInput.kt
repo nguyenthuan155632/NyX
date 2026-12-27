@@ -1,0 +1,159 @@
+package dev.nyx.android.terminal
+
+import android.content.Context
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusEventModifierNode
+import androidx.compose.ui.focus.FocusState
+import androidx.compose.ui.input.key.KeyInputModifierNode
+import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.platform.PlatformTextInputModifierNode
+import androidx.compose.ui.platform.establishTextInputSession
+import dev.nyx.android.link.TermKey
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/** Takes what the keyboards send, on the screen or attached. */
+interface KeySink {
+    /** Returns true when a held key made something else of it than text. */
+    fun type(text: String): Boolean
+
+    fun press(key: TermKey, ctrl: Boolean = false, alt: Boolean = false, shift: Boolean = false)
+
+    fun paste()
+}
+
+/** Asks for the keyboard. It only comes up while the terminal has the focus. */
+class KeyboardRequest {
+    internal var node: TerminalInputNode? = null
+
+    fun show() {
+        node?.showKeyboard()
+    }
+}
+
+/** Sends typing to [sink] while the terminal has the focus. It goes before the modifier that makes it focusable. */
+fun Modifier.terminalInput(sink: KeySink, enabled: Boolean, request: KeyboardRequest): Modifier =
+    this then TerminalInputElement(sink, enabled, request)
+
+private data class TerminalInputElement(
+    val sink: KeySink,
+    val enabled: Boolean,
+    val request: KeyboardRequest,
+) : ModifierNodeElement<TerminalInputNode>() {
+    override fun create() = TerminalInputNode(sink, enabled, request)
+
+    override fun update(node: TerminalInputNode) = node.update(sink, enabled, request)
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "terminalInput"
+    }
+}
+
+internal class TerminalInputNode(
+    private var sink: KeySink,
+    private var enabled: Boolean,
+    private var request: KeyboardRequest,
+) : Modifier.Node(), PlatformTextInputModifierNode, FocusEventModifierNode, KeyInputModifierNode {
+    private val composer = Composer()
+    private var focused = false
+    private var session: Job? = null
+    private var view: View? = null
+
+    override fun onAttach() {
+        request.node = this
+    }
+
+    override fun onDetach() {
+        if (request.node === this) request.node = null
+        session = null
+        view = null
+        focused = false
+    }
+
+    fun update(sink: KeySink, enabled: Boolean, request: KeyboardRequest) {
+        if (this.request.node === this) this.request.node = null
+        this.request = request
+        request.node = this
+        val otherPane = this.sink !== sink
+        this.sink = sink
+        this.enabled = enabled
+        if (otherPane) restart()
+        follow()
+    }
+
+    override fun onFocusEvent(focusState: FocusState) {
+        if (focused == focusState.isFocused) return
+        focused = focusState.isFocused
+        follow()
+    }
+
+    /** Listens to the keyboard exactly while there is something to type into. */
+    private fun follow() {
+        if (focused && enabled) {
+            if (session?.isActive == true) return
+            session = coroutineScope.launch {
+                establishTextInputSession {
+                    this@TerminalInputNode.view = view
+                    // Runs once the request below is in place.
+                    view.post { showKeyboard() }
+                    startInputMethod(request())
+                }
+            }
+        } else {
+            session?.cancel()
+            session = null
+        }
+    }
+
+    fun showKeyboard() {
+        val view = view ?: return
+        if (session?.isActive == true) view.inputMethods()?.showSoftInput(view, 0)
+    }
+
+    /** Makes the keyboard forget the word it holds open. */
+    private fun restart() {
+        composer.finish()
+        val view = view ?: return
+        if (session?.isActive == true) view.post { view.inputMethods()?.restartInput(view) }
+    }
+
+    private fun request() = PlatformTextInputMethodRequest { attributes ->
+        // Plain text, not a password: keyboards that build letters from several keys keep doing so.
+        attributes.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        attributes.imeOptions = EditorInfo.IME_ACTION_NONE or
+            EditorInfo.IME_FLAG_NO_FULLSCREEN or
+            EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        attributes.initialSelStart = 0
+        attributes.initialSelEnd = 0
+        composer.finish()
+        TerminalInputConnection(checkNotNull(view), composer, { sink }, ::restart)
+    }
+
+    override fun onKeyEvent(event: ComposeKeyEvent): Boolean {
+        if (!enabled) return false
+        val native = event.nativeKeyEvent
+        val stroke = hardwareStroke(native.keyCode, native.metaState, native::getUnicodeChar) ?: return false
+        if (native.action == KeyEvent.ACTION_DOWN) {
+            // A key of an attached keyboard ends the word of the one on the screen.
+            composer.finish()
+            when (stroke) {
+                is Stroke.Text -> sink.type(stroke.text)
+                is Stroke.Press -> sink.press(stroke.key, stroke.ctrl, stroke.alt, stroke.shift)
+            }
+        }
+        return true
+    }
+
+    override fun onPreKeyEvent(event: ComposeKeyEvent) = false
+}
+
+private fun View.inputMethods() = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager

@@ -16,7 +16,6 @@ import dev.nyx.android.link.Workspace
 import dev.nyx.android.link.fake.SampleWorkspace
 import dev.nyx.android.main.Destination
 import dev.nyx.android.main.MainFrame
-import dev.nyx.android.terminal.TerminalScreen
 import dev.nyx.android.words.waitingPanes
 import org.junit.Rule
 import org.junit.Test
@@ -125,9 +124,6 @@ class HomeScreenshots(private val theme: String) {
         onNodeWithText(button).performClick()
         waitForIdle()
     }
-
-    @Test
-    fun terminal() = page("terminal", null) { TerminalScreen("claude", it) {} }
 
     companion object {
         @JvmStatic

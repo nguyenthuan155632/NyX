@@ -1,0 +1,120 @@
+package dev.nyx.android.terminal
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.GlyphButton
+import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxType
+
+/** The tab and its branch, with everything that can be done to the pane behind the three dots. */
+@Composable
+fun TerminalBar(place: TerminalPlace, onBack: () -> Unit, onMore: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(60.dp).padding(start = 4.dp, end = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlyphButton(Glyphs.Back, "Back", onBack)
+        Column(Modifier.weight(1f)) {
+            Text(
+                place.title,
+                Modifier.semantics { heading() },
+                style = NyxType.cardTitle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            place.tab?.branch?.let { branch ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlyphIcon(Glyphs.Branch, 13.dp, Nyx.colors.muted)
+                    Text(
+                        branch,
+                        style = NyxType.path,
+                        color = Nyx.colors.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        GlyphButton(TerminalGlyphs.More, "More", onMore)
+    }
+}
+
+/** What the bar and the strip hold, in a column beside the terminal of a wide screen. */
+@Composable
+fun TerminalSide(place: TerminalPlace, onBack: () -> Unit, onPane: (Long) -> Unit, onMore: () -> Unit) {
+    val colors = Nyx.colors
+    Row(Modifier.fillMaxHeight().background(colors.background)) {
+        Column(
+            Modifier.width(190.dp).fillMaxHeight().padding(top = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                Modifier.heightIn(min = 48.dp).padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlyphButton(Glyphs.Back, "Back", onBack)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        place.title,
+                        Modifier.semantics { heading() },
+                        style = TerminalType.sideTitle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    place.tab?.branch?.let {
+                        Text(it, style = TerminalType.sideBranch, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (pane in place.panes) SidePane(pane, pane.id == place.pane) { onPane(pane.id) }
+            }
+            place.tab?.layout?.let { layout ->
+                Box(
+                    Modifier
+                        .padding(start = 16.dp, bottom = 14.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button, onClick = onMore)
+                        .semantics { contentDescription = "All panes" },
+                ) { PaneMap(layout, place.panes, place.pane, 5.dp, 10.dp, 20.dp, Modifier.size(110.dp, 64.dp)) }
+            } ?: Spacer(Modifier.height(14.dp))
+        }
+        Box(Modifier.width(1.dp).fillMaxHeight().background(colors.line))
+    }
+}

@@ -177,6 +177,9 @@ class FakeLink(
         }
     }
 
+    /** What was done on the Mac by something else than this link. */
+    fun change(edit: (Workspace) -> Workspace) = _workspace.update { it?.let(edit) }
+
     private fun search(code: String?, address: String = ADDRESS) {
         _state.value = LinkState.Searching(address)
         launchOnly {

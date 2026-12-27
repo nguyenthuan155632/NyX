@@ -1,0 +1,152 @@
+package dev.nyx.android.terminal
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.ButtonLook
+import dev.nyx.android.design.Glyph
+import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxButton
+import dev.nyx.android.design.NyxType
+import dev.nyx.android.home.StateIcon
+import dev.nyx.android.link.Pane
+import dev.nyx.android.voice.CardSheet
+import dev.nyx.android.words.paneStatus
+
+class PaneActions(
+    val open: (Long) -> Unit,
+    val split: (right: Boolean) -> Unit,
+    val newTab: () -> Unit,
+    val close: () -> Unit,
+)
+
+/** The split of the tab with what each pane does. [enabled] is false while nothing can be changed. */
+@Composable
+fun PanesSheet(place: TerminalPlace, now: Long, enabled: Boolean, actions: PaneActions, onDismiss: () -> Unit) {
+    CardSheet(onDismiss) { close ->
+        Text(
+            "Panes in ${place.title}",
+            Modifier.semantics { heading() },
+            style = NyxType.question,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        place.tab?.layout?.let { layout ->
+            Box(Modifier.fillMaxWidth().height(maxOf(212.dp, 106.dp * layout.stacked()))) {
+                PaneSplit(layout, 8.dp) { id ->
+                    val pane = place.panes.find { it.id == id }
+                    if (pane != null) PaneCard(pane, id == place.pane, now) { close { actions.open(id) } }
+                }
+            }
+        }
+        val here = enabled && place.current != null
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val action = Modifier.weight(1f)
+            Action(TerminalGlyphs.SplitRight, "Split right", here, action) { close { actions.split(true) } }
+            Action(TerminalGlyphs.SplitDown, "Split down", here, action) { close { actions.split(false) } }
+            Action(Glyphs.Plus, "New tab", enabled, action) { close(actions.newTab) }
+            Action(TerminalGlyphs.Close, "Close", here, action, bad = true) { close(actions.close) }
+        }
+        Text("Closing a pane that is running something asks first.", style = NyxType.small, color = Nyx.colors.muted)
+    }
+}
+
+@Composable
+private fun PaneCard(pane: Pane, here: Boolean, now: Long, onOpen: () -> Unit) {
+    val colors = Nyx.colors
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .clip(shape)
+            .background(if (here) colors.tint else colors.sunken)
+            .border(if (here) 2.dp else 1.dp, if (here) colors.accent else colors.line, shape)
+            .clickable(role = Role.Button, onClick = onOpen)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+            StateIcon(pane.state, 17.dp)
+            Text(pane.name, style = NyxType.rowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(
+            if (here) "You are here" else cardStatus(pane, now),
+            style = TerminalType.cardStatus,
+            color = if (here) colors.ink else colors.muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** A card has less room than a row of the workspace: of a running command only its name is said. */
+private fun cardStatus(pane: Pane, now: Long): String =
+    pane.detail?.takeIf { pane.state == Pane.State.Running && it.isNotBlank() } ?: paneStatus(pane, now)
+
+@Composable
+private fun Action(
+    glyph: Glyph,
+    text: String,
+    enabled: Boolean,
+    modifier: Modifier,
+    bad: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val color = if (bad) Nyx.colors.bad else Nyx.colors.ink
+    Column(
+        modifier
+            .heightIn(min = 76.dp)
+            .alpha(if (enabled) 1f else 0.5f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (bad) softBad else Nyx.colors.sunken)
+            .clickable(enabled, role = Role.Button, onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        GlyphIcon(glyph, 23.dp, color)
+        Text(text, style = NyxType.smallMedium, color = color, textAlign = TextAlign.Center)
+    }
+}
+
+/** Asked when the pane is running [command]. */
+@Composable
+fun ClosePaneSheet(name: String, command: String, onClose: () -> Unit, onDismiss: () -> Unit) {
+    CardSheet(onDismiss) { close ->
+        Text("Close $name?", Modifier.semantics { heading() }, style = NyxType.question)
+        Text(
+            if (command == name) "It is still running. Closing the pane stops it." else
+                "$command is still running. Closing the pane stops it.",
+            style = NyxType.note,
+            color = Nyx.colors.muted,
+        )
+        Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            NyxButton("Close pane", { close(onClose) }, Modifier.fillMaxWidth())
+            NyxButton("Keep it", { close {} }, Modifier.fillMaxWidth(), ButtonLook.Outlined)
+        }
+    }
+}

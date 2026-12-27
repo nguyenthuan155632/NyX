@@ -22,22 +22,24 @@ const val TABLET = "w1024dp-h768dp-land-xhdpi"
 /** Where the pictures go, from the folder of the module. */
 internal const val FOLDER = "build/outputs/roborazzi"
 
-/** The bars the design leaves room for: 24 dp of gesture bar, and a status bar that differs by device. */
-private fun systemBars(status: Int) = WindowInsetsCompat.Builder()
+/** The bars the design leaves room for: 24 dp of gesture bar, and a [status] bar that differs by device. All in dp. */
+private fun systemBars(status: Int, keyboard: Int) = WindowInsetsCompat.Builder()
     .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, status * 2, 0, 0))
     .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 24 * 2))
+    .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard * 2))
     .build()
 
 fun ComposeContentTestRule.show(
     dark: Boolean,
     fontScale: Float = 1f,
     status: Int = 36,
+    keyboard: Int = 0,
     content: @Composable () -> Unit,
 ) {
     mainClock.autoAdvance = false
     setContent {
         DeviceConfigurationOverride(
-            DeviceConfigurationOverride.WindowInsets(systemBars(status)) then
+            DeviceConfigurationOverride.WindowInsets(systemBars(status, keyboard)) then
                 DeviceConfigurationOverride.FontScale(fontScale),
         ) { NyxTheme(dark, content) }
     }

@@ -146,8 +146,15 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
             composable<TerminalRoute> { entry ->
                 val route = entry.toRoute<TerminalRoute>()
                 TellOpenPane(container.notices, route.pane)
-                val terminal = stringResource(R.string.main_terminal)
-                TerminalScreen(workspace.paneName(route) ?: terminal, bottom, onBack = { nav.popBackStack() })
+                TerminalScreen(
+                    window = route.window,
+                    tab = route.tab,
+                    pane = route.pane,
+                    link = link,
+                    terminals = container.terminals,
+                    store = container.terminalSettings,
+                    onBack = { nav.popBackStack() },
+                )
             }
             composable<AgentRoute> { entry ->
                 val route = entry.toRoute<AgentRoute>()
@@ -253,8 +260,6 @@ private inline fun <reified T : Any> NavHostController.otherSide(route: T) {
     val before = previousBackStackEntry
     if (before?.destination?.hasRoute<T>() == true && before.toRoute<T>() == route) popBackStack() else navigate(route)
 }
-
-private fun Workspace?.paneName(route: TerminalRoute): String? = pane(route.pane)?.name
 
 private fun Workspace?.pane(id: Long): Pane? = this?.windows.orEmpty()
     .flatMap { it.tabs }

@@ -10,17 +10,20 @@ import dev.nyx.android.link.AgentLink
 import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.SwitchLink
+import dev.nyx.android.link.TerminalLink
 import dev.nyx.android.link.WaitingAsks
 import dev.nyx.android.link.fake.FakeAgentLink
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeGitLink
 import dev.nyx.android.link.fake.FakeLink
+import dev.nyx.android.link.fake.FakeTerminalLink
 import dev.nyx.android.link.real.realLink
 import dev.nyx.android.notify.LinkServiceControl
 import dev.nyx.android.notify.NoticeBoard
 import dev.nyx.android.settings.PhoneVoiceLanguages
 import dev.nyx.android.settings.SettingsStore
 import dev.nyx.android.settings.VoiceLanguages
+import dev.nyx.android.terminal.TerminalStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +40,7 @@ class AppContainer(app: Application) {
     val agents: AgentLink = FakeAgentLink(scope, link)
     val git: GitLink = FakeGitLink(scope)
     val findings: FindingsLink = FakeFindingsLink(scope)
+    val terminals: TerminalLink = FakeTerminalLink(scope, link)
 
     /** Hears the replies that are spoken. */
     val replyVoice: VoiceSource = FakeVoiceSource(scope)
@@ -45,6 +49,7 @@ class AppContainer(app: Application) {
 
     val asks = WaitingAsks(agents, link.sampleWorkspace, scope)
     val wraps = WrapStore(app)
+    val terminalSettings = TerminalStore(app)
     val voices: VoiceLanguages = PhoneVoiceLanguages(app)
     val notices = NoticeBoard(app, link, asks, settings)
 

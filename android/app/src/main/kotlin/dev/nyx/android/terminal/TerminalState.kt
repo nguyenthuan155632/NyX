@@ -1,0 +1,148 @@
+package dev.nyx.android.terminal
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
+import dev.nyx.android.link.TermLine
+import dev.nyx.android.link.TermScreen
+import dev.nyx.android.link.TerminalSession
+import kotlinx.coroutines.flow.filterNotNull
+
+/** What the surface of one pane shows: its screen, how far it is scrolled, and what is selected. */
+@Stable
+class TerminalState(private val session: TerminalSession?, screen: TermScreen? = null) {
+    var screen by mutableStateOf(screen)
+        private set
+    var size by mutableStateOf(IntSize.Zero)
+    var grid by mutableStateOf<Grid?>(null)
+    var scroll by mutableFloatStateOf(0f)
+        private set
+    var selection by mutableStateOf<Selection?>(null)
+
+    private val scrollback = Scrollback()
+
+    /** Changes when lines were read, for those who draw them. */
+    private var read by mutableIntStateOf(0)
+
+    /** The placed characters of the lines seen last. Most lines are the same from one screen to the next. */
+    private val pieces = object : LinkedHashMap<TermLine, List<Piece>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<TermLine, List<Piece>>) = size > MOST_PLACED
+    }
+
+    val viewport: Viewport? by derivedStateOf {
+        val screen = this.screen ?: return@derivedStateOf null
+        val grid = this.grid ?: return@derivedStateOf null
+        if (size.height == 0) return@derivedStateOf null
+        Viewport(grid, size.height, screen.top, screen.historySize, usedRows(screen), scroll)
+    }
+
+    val scrolledUp: Boolean by derivedStateOf { scroll > (grid?.cellHeight ?: 0f) / 2 }
+
+    fun show(new: TermScreen) {
+        val old = screen
+        if (old != null) {
+            val renumbered = scrollback.moved(old, new)
+            if (renumbered) {
+                selection = null
+            } else {
+                val height = grid?.cellHeight ?: 0f
+                scroll = follow(scroll, old.top, new.top, height, hold = selection != null)
+            }
+        }
+        screen = new
+        scroll = scroll.coerceAtMost(viewport?.maxScroll ?: 0f)
+        // Lines the history has dropped cannot stay selected.
+        selection?.let { if (it.start.line < new.top - new.historySize) selection = null }
+    }
+
+    /** Moves the text down by [delta] pixels and returns how much of it was possible. */
+    fun scrollBy(delta: Float): Float {
+        val before = scroll
+        scroll = (scroll + delta).coerceIn(0f, viewport?.maxScroll ?: 0f)
+        return scroll - before
+    }
+
+    fun toBottom() {
+        scroll = 0f
+    }
+
+    fun line(number: Long): TermLine? {
+        val screen = this.screen ?: return null
+        if (number >= screen.top) return screen.lines.getOrNull((number - screen.top).toInt())
+        read
+        return scrollback[number]
+    }
+
+    fun pieces(number: Long): List<Piece> =
+        line(number)?.let { line -> pieces.getOrPut(line) { line.pieces() } }.orEmpty()
+
+    /** Reads the lines that come into view, for as long as the terminal is shown. */
+    suspend fun readHistory() {
+        val session = this.session ?: return
+        snapshotFlow {
+            read
+            val view = viewport ?: return@snapshotFlow null
+            // Half a page ahead, so that a slow scroll never meets a gap.
+            val ahead = maxOf(view.oldest, view.visible.first - Scrollback.PAGE / 2)
+            scrollback.missing(ahead..minOf(view.visible.last, view.top - 1))?.let { it to screen?.cols }
+        }.filterNotNull().collect { (before, cols) ->
+            val lines = session.history(before, Scrollback.PAGE)
+            if (screen?.cols != cols) return@collect
+            scrollback.add(before, Scrollback.PAGE, lines)
+            read++
+        }
+    }
+
+    fun spotAt(position: Offset): Spot? {
+        val view = viewport ?: return null
+        val last = maxOf(view.top + view.used - 1, view.oldest)
+        val line = view.lineAt(position.y).coerceIn(view.oldest, last)
+        val col = ((position.x - view.grid.sidePadding) / view.grid.cellWidth).toInt()
+        return Spot(line, col.coerceIn(0, (screen?.cols ?: 1) - 1))
+    }
+
+    fun wordAt(position: Offset): Selection? = spotAt(position)?.let { wordAt(it, pieces(it.line)) }
+
+    fun selectAll() {
+        val view = viewport ?: return
+        val last = view.top + view.used - 1
+        selection = Selection(Spot(view.oldest, 0), Spot(last, maxOf(1, pieces(last).usedCells())))
+    }
+
+    /** The selected text. What has never been in view is read first. */
+    suspend fun selectedText(): String {
+        val selected = selection ?: return ""
+        val top = screen?.top ?: return ""
+        val lines = HashMap<Long, TermLine>()
+        for (number in selected.lines) line(number)?.let { lines[number] = it }
+        var before = minOf(selected.end.line + 1, top)
+        while (session != null && before > selected.start.line) {
+            if (before - 1 in lines) {
+                before--
+                continue
+            }
+            val read = session.history(before, Scrollback.PAGE)
+            if (read.isEmpty()) break
+            read.forEachIndexed { index, line -> lines[before - read.size + index] = line }
+            before -= read.size
+        }
+        return selected.text { number -> lines[number]?.let { ReadLine(it.pieces(), it.wrapped) } }
+    }
+
+    private companion object {
+        const val MOST_PLACED = 600
+    }
+}
+
+/** The rows down to the last one with text on it, or to the cursor. */
+internal fun usedRows(screen: TermScreen): Int {
+    val text = screen.lines.indexOfLast { line -> line.runs.any { it.text.isNotBlank() || it.inverse } } + 1
+    return maxOf(text, if (screen.cursor.visible) screen.cursor.row + 1 else 0).coerceAtLeast(1)
+}

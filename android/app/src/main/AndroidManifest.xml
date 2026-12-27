@@ -13,10 +13,16 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- The camera only scans the pairing code, which can be typed instead. -->
     <uses-feature
         android:name="android.hardware.camera.any"
+        android:required="false" />
+
+    <!-- Voice typing is one more way to type. -->
+    <uses-feature
+        android:name="android.hardware.microphone"
         android:required="false" />
 
     <!-- "Open Tailscale" has to see whether the app is installed. -->
