@@ -23,6 +23,7 @@ mod conversation;
 pub mod limits;
 mod pasted;
 mod picture;
+mod refusal;
 mod result;
 mod tail;
 
@@ -64,7 +65,9 @@ pub struct Step {
     /// first. It stays the same when the result comes.
     pub id: String,
     pub kind: StepKind,
-    /// As "Read 3 files", "Edited timeout.ts", "Ran pnpm test auth".
+    /// As "Read 3 files", "Edited timeout.ts", "Ran pnpm test auth". While it is
+    /// pending "Run pnpm test auth", and "Denied pnpm test auth" when it was not
+    /// let run.
     pub title: String,
     /// What the agent said of it, or the files that were read.
     pub note: Option<String>,
@@ -142,6 +145,8 @@ pub(crate) enum Row {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Outcome {
     pub failed: bool,
+    /// It was not let run.
+    pub refused: bool,
     pub result: Option<String>,
     pub excerpt: Option<String>,
     pub added: Option<u32>,

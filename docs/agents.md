@@ -195,7 +195,9 @@ file is its own bookkeeping, and one session can be tens of megabytes.
 - `Prompt { id, text, pictures }`: what the person asked;
 - `Message { id, markdown }`: what the agent said;
 - `Step`: something it did, with a `kind` (`Read`, `Edit`, `Run`, `Search`,
-  `Other`), a `title` (`Read 3 files`, `Edited timeout.ts`, `Ran pnpm test auth`),
+  `Other`), a `title` (`Read 3 files`, `Edited timeout.ts`, `Ran pnpm test auth`;
+  `Run pnpm test auth` while it is pending, and `Denied pnpm test auth` where it was
+  not let run),
   a `note`, the lines `added` and `removed`, a `result`, `failed`, `pending`, an
   `excerpt` of its output, a `detail_ref` and its `pictures`.
 
@@ -206,6 +208,9 @@ What holds:
   was added or changed. A step that waits for a permission is such a pending
   step. Codex writes a step only when it is done, so none of its steps is
   pending.
+- **What was not let run did not run.** Its step is `failed`, says `Denied …` and has
+  `not run` or `not done` for its result, with the reason only where a rule gave one.
+  What the person said instead, from a phone or at the Mac, follows as a `Prompt`.
 - **A pasted text is shown without the marks** (`<pasted_content id="…">`) that
   Claude Code puts around it for the agent.
 - **Files read one after another are one step**, `Read 3 files` with their names

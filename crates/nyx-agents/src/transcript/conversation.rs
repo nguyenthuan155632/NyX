@@ -10,7 +10,7 @@ use std::path::Path;
 
 use super::picture::{Picture, PictureBytes, PictureSource, read_picture};
 use super::tail::{Line, read_at};
-use super::{DetailRef, Item, Outcome, Row, Step, StepDetail, StepKind, claude, codex, limits};
+use super::{DetailRef, Item, Outcome, Row, Step, StepDetail, StepKind, claude, codex, limits, refusal};
 use crate::hook::Agent;
 use crate::text::{capped, file_name, one_line};
 
@@ -30,6 +30,7 @@ struct Member {
     file: String,
     pending: bool,
     failed: bool,
+    refused: bool,
 }
 
 /// See the module.
@@ -208,10 +209,12 @@ impl Conversation {
             // The same line twice, as when a file is read again from its start.
             return Update::Changed(self.calls[&step.id]);
         }
+        let mut refused = false;
         if let Some((mut outcome, place)) = self.orphans.remove(&step.id) {
             if outcome.detail {
                 self.places.insert(step.id.clone(), place);
             }
+            refused = outcome.refused;
             let source = self.source(&step.id, step.kind == StepKind::Read);
             let pictures = named(std::mem::take(&mut outcome.pictures), source, file.as_deref());
             settle(&mut step, Outcome { pictures, ..outcome }, place);
@@ -220,7 +223,7 @@ impl Conversation {
             self.calls.insert(step.id.clone(), self.items.len());
             return self.add(Item::Step(step));
         };
-        let member = Member { call: step.id.clone(), file, pending: step.pending, failed: step.failed };
+        let member = Member { call: step.id.clone(), file, pending: step.pending, failed: step.failed, refused };
         let last = self.items.len().wrapping_sub(1);
         if let (Some(Item::Step(before)), Some(members)) = (self.items.last_mut(), self.reads.get_mut(&last)) {
             before.pictures.append(&mut step.pictures);
@@ -247,7 +250,7 @@ impl Conversation {
         };
         let mut file = None;
         if let Some(member) = self.reads.get_mut(&at).and_then(|members| members.iter_mut().find(|member| member.call == id)) {
-            (member.pending, member.failed) = (false, outcome.failed);
+            (member.pending, member.failed, member.refused) = (false, outcome.failed, outcome.refused);
             file = Some(member.file.clone());
         }
         let source = self.source(id, file.is_some());
@@ -277,6 +280,11 @@ impl Conversation {
             [one] => one_line(&format!("Read {one}"), limits::TITLE),
             many => format!("Read {} files", many.len()),
         };
+        let refused = members.iter().all(|member| member.refused);
+        if refused {
+            step.title = refusal::settled(&step.title, true);
+        }
+        step.result = refused.then(|| refusal::result(step.kind));
         step.note = (names.len() > 1).then(|| capped(&names.join(", "), limits::NOTE));
         step.pending = members.iter().any(|member| member.pending);
         step.failed = members.iter().any(|member| member.failed);
@@ -287,12 +295,10 @@ impl Conversation {
 fn settle(step: &mut Step, outcome: Outcome, place: DetailRef) {
     step.pending = false;
     step.failed = outcome.failed;
-    step.result = outcome.result.map(|result| capped(&result, limits::NOTE));
+    step.result = if outcome.refused { Some(refusal::result(step.kind)) } else { outcome.result.map(|result| capped(&result, limits::NOTE)) };
     step.excerpt = outcome.excerpt;
     (step.added, step.removed) = (outcome.added, outcome.removed);
-    if let Some(title) = outcome.title {
-        step.title = one_line(&title, limits::TITLE);
-    }
+    step.title = one_line(&outcome.title.unwrap_or_else(|| refusal::settled(&step.title, outcome.refused)), limits::TITLE);
     step.detail_ref = outcome.detail.then_some(place);
     step.pictures = outcome.pictures;
 }

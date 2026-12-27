@@ -92,7 +92,7 @@ fn a_transcript_of_claude_is_read_as_a_conversation() {
             "Edit toolu_w1: Created timeouts.md | +3 -0 | detail",
             "Search toolu_g1: Searched for TIMEOUT_MS",
             "prompt u30: Now build it.",
-            "Run toolu_p1: Ran pnpm build | note Build the project | pending",
+            "Run toolu_p1: Run pnpm build | note Build the project | pending",
         ]
     );
     assert_eq!(step(&all, "toolu_b1").excerpt.as_deref(), Some("> shop@1.0.0 test\n> vitest run auth\n\n ✓ test/auth.test.ts (25 tests) 412ms\n\n Test Files  1 passed (1)\n      Tests  25 passed (25)\n   Duration  1.02s"));
@@ -184,7 +184,7 @@ fn a_tail_from_the_end_shows_what_comes_and_then_what_was() {
     assert!(tail.poll(1 << 20).unwrap().lines.is_empty());
     file.append(&CLAUDE[cut..]);
     tail.poll(1 << 20).unwrap().lines.iter().for_each(|line| drop(all.feed(line)));
-    assert_eq!(told(all.items()), ["prompt u30: Now build it.", "Run toolu_p1: Ran pnpm build | note Build the project | pending"]);
+    assert_eq!(told(all.items()), ["prompt u30: Now build it.", "Run toolu_p1: Run pnpm build | note Build the project | pending"]);
     // The half of a line at its end is given once it is whole.
     file.append("xt\",\"text\":\"Built.\"}]}}\n");
     tail.poll(1 << 20).unwrap().lines.iter().for_each(|line| drop(all.feed(line)));
@@ -193,10 +193,73 @@ fn a_tail_from_the_end_shows_what_comes_and_then_what_was() {
     all.prepend(&back.page(8 * 1024).unwrap());
     assert!(!back.done() && all.items().len() > 3 && matches!(&all.items()[all.items().len() - 3], Item::Prompt { .. }));
     all.keep_last(2);
-    assert_eq!(told(all.items()), ["Run toolu_p1: Ran pnpm build | note Build the project | pending", "message u32: Built."]);
+    assert_eq!(told(all.items()), ["Run toolu_p1: Run pnpm build | note Build the project | pending", "message u32: Built."]);
     assert_eq!(all.feed(&Line { offset: 0, text: json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "toolu_p1", "content": "ok" }] }, "toolUseResult": { "stdout": "ok", "stderr": "" } }).to_string() }), [Update::Changed(0)]);
     all.clear();
     assert!(all.items().is_empty() && all.place("toolu_p1").is_none());
+}
+
+/// The lines of a call of `tool` and of its result `said`, refused in this way.
+fn refused(tool: &str, input: serde_json::Value, said: &str, kind: Option<&str>) -> [Line; 2] {
+    let call = json!({ "type": "assistant", "uuid": "a", "message": { "content": [{ "type": "tool_use", "id": "t1", "name": tool, "input": input }] } });
+    let mut result = json!({ "type": "user", "uuid": "b", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t1", "is_error": true, "content": said }] }, "toolUseResult": format!("Error: {said}") });
+    if let Some(kind) = kind {
+        result["toolDenialKind"] = kind.into();
+    }
+    [call, result].map(|line| Line { offset: 0, text: line.to_string() })
+}
+
+#[test]
+fn a_step_that_was_not_let_run_does_not_say_that_it_ran() {
+    let steps = |lines: [Line; 2]| {
+        let mut all = Conversation::new(Agent::Claude);
+        all.feed(&lines[0]);
+        let asked = told(all.items());
+        all.feed(&lines[1]);
+        // The same line twice says the same.
+        let once = told(all.items())[0].clone();
+        all.feed(&lines[1]);
+        assert_eq!(told(all.items())[0], once);
+        (asked, once)
+    };
+    let bash = || json!({ "command": "touch wrong.txt" });
+    let (asked, denied) = steps(refused("Bash", bash(), crate::answer::DENIED, Some("permission-rule")));
+    assert_eq!((&*asked[0], &*denied), ("Run t1: Run touch wrong.txt | pending", "Run t1: Denied touch wrong.txt | result not run | failed"));
+    // An older Claude Code says it with the words alone.
+    assert_eq!(steps(refused("Edit", json!({ "file_path": "/w/a.ts" }), "The user doesn't want to proceed with this tool use. The tool use was rejected", None)).1, "Edit t1: Denied a.ts | result not done | failed");
+    assert_eq!(steps(refused("Read", json!({ "file_path": "/w/a.ts" }), "Permission denied", Some("user-rejected"))).1, "Read t1: Denied a.ts | result not done | failed");
+    assert_eq!(steps(refused("Grep", json!({ "pattern": "x" }), "no", Some("cancelled"))).1, "Search t1: Denied x | result not done | failed | detail");
+    // Why a rule said no is shown. What was interrupted, or failed, did run.
+    assert!(steps(refused("Bash", bash(), "Reason: it deletes", Some("automode-blocked"))).1.ends_with("failed | detail"));
+    assert_eq!(steps(refused("Bash", bash(), "Exit code 1", None)).1, "Run t1: Ran touch wrong.txt | result exit 1 | failed | detail");
+    assert!(steps(refused("Bash", bash(), "stopped", Some("interrupted"))).1.starts_with("Run t1: Ran touch"));
+}
+
+#[test]
+fn what_codex_was_not_let_do_was_not_done() {
+    let one = |item: serde_json::Value| {
+        let mut all = Conversation::new(Agent::Codex);
+        all.feed(&Line { offset: 0, text: json!({ "payload": { "type": "item_completed", "item": item } }).to_string() });
+        told(all.items()).remove(0)
+    };
+    assert_eq!(one(json!({ "type": "CommandExecution", "id": "i", "command": ["zsh", "-lc", "rm a"], "status": "declined" })), "Run i: Denied rm a | result not run | failed");
+    let change = json!({ "type": "FileChange", "id": "i", "status": "declined", "changes": { "/w/a.ts": { "type": "add", "content": "x" } } });
+    assert_eq!(one(change), "Edit i: Denied a.ts | result not done | +1 -0 | failed | detail");
+}
+
+#[test]
+fn what_the_person_said_instead_is_in_the_conversation() {
+    let said = format!("{}use pnpm", crate::answer::INSTEAD);
+    let lines = refused("Bash", json!({ "command": "npm i" }), &said, Some("permission-rule"));
+    let mut all = Conversation::new(Agent::Claude);
+    all.feed(&lines[0]);
+    assert_eq!(all.feed(&lines[1]), [Update::Changed(0), Update::Added(1)]);
+    assert_eq!(told(all.items()), ["Run t1: Denied npm i | result not run | failed", "prompt t1:said: use pnpm"]);
+    // Also where the call is found only later, further up.
+    let mut late = Conversation::new(Agent::Claude);
+    late.feed(&lines[1]);
+    late.prepend(&lines[..1]);
+    assert_eq!(told(late.items()), told(all.items()));
 }
 
 #[test]

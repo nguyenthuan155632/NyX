@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::picture::{Picture, PictureSource};
 use super::result::{counted, diff, excerpt, of_command, output};
-use super::{Row, Step, StepDetail, StepKind, limits, step};
+use super::{Row, Step, StepDetail, StepKind, limits, refusal, step};
 use crate::text::{capped, file_name, one_line};
 
 /// The item in `line`, when it is one that was completed.
@@ -95,9 +95,10 @@ fn command(id: &str, item: &Value) -> Row {
         Some(query) => (StepKind::Search, format!("Searched for {query}")),
         None => (StepKind::Run, format!("Ran {}", one_line(typed(item).lines().next().unwrap_or_default(), 60))),
     };
-    let mut step = done(step(id, kind, title));
+    let declined = text_of(item, "status") == Some("declined");
+    let mut step = done(step(id, kind, if declined { format!("Denied {}", one_line(typed(item).lines().next().unwrap_or_default(), 60)) } else { title }));
     step.failed = failed;
-    step.result = of_command(text, exit).map(|result| capped(&result, limits::NOTE));
+    step.result = if declined { Some(refusal::result(kind)) } else { of_command(text, exit).map(|result| capped(&result, limits::NOTE)) };
     step.excerpt = excerpt(text);
     Row::Done { step, file: None, detail: !text.trim().is_empty() }
 }
@@ -140,6 +141,11 @@ fn change(id: &str, item: &Value) -> Row {
     (step.added, step.removed) = (Some(added), Some(removed));
     step.note = (files.len() > 1).then(|| capped(&files.iter().map(|(path, _)| file_name(path)).collect::<Vec<_>>().join(", "), limits::NOTE));
     step.failed = matches!(text_of(item, "status"), Some("failed" | "declined"));
+    if text_of(item, "status") == Some("declined") {
+        let what = if let [(path, _)] = files.as_slice() { file_name(path).to_string() } else { format!("{} files", files.len()) };
+        step.title = one_line(&format!("Denied {what}"), limits::TITLE);
+        step.result = Some(refusal::result(StepKind::Edit));
+    }
     Row::Done { step, file: None, detail: any }
 }
 

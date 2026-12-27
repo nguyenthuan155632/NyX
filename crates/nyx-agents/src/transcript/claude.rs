@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 
 use super::picture::{Picture, PictureSource, inline};
 use super::result::{counted, diff, excerpt, of_command, output};
-use super::{Outcome, Row, StepDetail, StepKind, limits, pasted, step};
+use super::{Outcome, Row, StepDetail, StepKind, limits, pasted, refusal, step};
 use crate::text::{capped, file_name, one_line};
 
 /// What a `user` line starts with when Claude Code wrote it, not the person.
@@ -83,10 +83,18 @@ fn of_user(id: &str, blocks: &[Value], top: &Map<String, Value>, line: &str) -> 
     let beside = top.get("toolUseResult").filter(|_| results.len() == 1);
     let row = |block: &&Value| {
         let id = text_of(block, "tool_use_id")?;
-        let outcome = Outcome { pictures: given(id, block, beside, line), ..outcome(block, beside) };
-        Some(Row::Outcome { id: id.to_string(), outcome })
+        let said = said(block);
+        let mut outcome = Outcome { pictures: given(id, block, beside, line), ..outcome(block, beside) };
+        outcome.refused = outcome.failed && refusal::is_refused(top, &said);
+        if outcome.refused && refusal::is_a_no(&said) {
+            (outcome.excerpt, outcome.detail) = (None, false);
+        }
+        let row = Row::Outcome { id: id.to_string(), outcome };
+        // What the person said instead is a prompt like any other.
+        let words = refusal::instead(&said).and_then(|words| prompt(&format!("{id}:said"), words, Vec::new()));
+        Some(std::iter::once(row).chain(words))
     };
-    results.iter().filter_map(row).collect()
+    results.iter().filter_map(row).flatten().collect()
 }
 
 fn of_assistant(id: &str, blocks: &[Value]) -> Vec<Row> {
@@ -109,18 +117,18 @@ fn call(id: &str, tool: &str, input: &Value) -> Option<Row> {
     let file = field("file_path").or(field("notebook_path"));
     let named = |verb: &str| format!("{verb} {}", file.map_or("a file", file_name));
     let (kind, title) = match tool {
-        "Bash" | "PowerShell" => (StepKind::Run, format!("Ran {}", one_line(field("command").unwrap_or_default().lines().next().unwrap_or_default(), 60))),
+        "Bash" | "PowerShell" => (StepKind::Run, format!("Run {}", one_line(field("command").unwrap_or_default().lines().next().unwrap_or_default(), 60))),
         "Read" => (StepKind::Read, named("Read")),
-        "Edit" | "MultiEdit" | "NotebookEdit" => (StepKind::Edit, named("Edited")),
-        "Write" => (StepKind::Edit, named("Wrote")),
-        "Grep" | "Glob" | "WebSearch" | "ToolSearch" => (StepKind::Search, format!("Searched for {}", field("pattern").or(field("query")).unwrap_or("something"))),
+        "Edit" | "MultiEdit" | "NotebookEdit" => (StepKind::Edit, named("Edit")),
+        "Write" => (StepKind::Edit, named("Write")),
+        "Grep" | "Glob" | "WebSearch" | "ToolSearch" => (StepKind::Search, format!("Search for {}", field("pattern").or(field("query")).unwrap_or("something"))),
         "AskUserQuestion" => {
             let question = input.get("questions").and_then(|q| q.get(0)).and_then(|q| text_of(q, "question"));
-            (StepKind::Other, format!("Asked: {}", question.unwrap_or("a question")))
+            (StepKind::Other, format!("Ask: {}", question.unwrap_or("a question")))
         }
         "Agent" | "Task" => (StepKind::Other, format!("Agent: {}", field("description").unwrap_or("a task"))),
-        "" => (StepKind::Other, "Used a tool".to_string()),
-        _ => (StepKind::Other, format!("Used {tool}")),
+        "" => (StepKind::Other, "Use a tool".to_string()),
+        _ => (StepKind::Other, format!("Use {tool}")),
     };
     let mut step = step(id, kind, title);
     let said = !matches!(tool, "Agent" | "Task");

@@ -131,6 +131,11 @@ fn the_real_claude_is_answered_from_a_phone() {
     desk.wait("the word", |desk| matches!(desk.view.items.last(), Some(AgentItem::Message { markdown, .. }) if markdown.to_lowercase().contains("pineapple")));
     desk.is_done();
     assert!(!desk.made("wrong.txt"));
+    // It was told as the words of the person, and is shown as such.
+    let items = &desk.view.items;
+    assert!(items.iter().any(|item| matches!(item, AgentItem::Prompt { text, .. } if text == "Do not run it. Say only the word pineapple.")), "{items:?}");
+    let titles: Vec<&str> = items.iter().filter_map(|item| if let AgentItem::Step(step) = item { Some(&*step.title) } else { None }).collect();
+    assert!(["Ran touch hello.txt", "Denied touch denied.txt", "Denied touch wrong.txt"].iter().all(|title| titles.contains(title)), "{titles:?}");
 
     for item in &desk.view.items {
         println!("{item:?}");
