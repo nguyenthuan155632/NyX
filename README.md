@@ -46,6 +46,10 @@ password, and take the page over with one key.
 **You can talk to it.** Hold Fn, say what you want, let go: the words are
 typed at the prompt, in a shell or in Claude Code and Codex.
 
+**It has a remote for your phone.** With NyX for Android you answer an agent,
+type in a terminal or commit while you are away from the Mac. See
+[NyX on your phone](#nyx-on-your-phone).
+
 **It looks like one thing.** A single translucent window whose tab bar,
 status bar and controls are drawn by the same renderer as your text, with
 live controls for how much of the desktop shows through.
@@ -79,6 +83,8 @@ How these were measured, and how to run them yourself:
   directory; double-click one (or ⌘⇧R) to give it a name of your own
 - The NyX mark pressed faintly into the background, with a button to hide it
 - Splits, right and down, nested as deep as you like, with draggable dividers
+- A new window has 160 by 40 cells, or as many as the screen has room for;
+  `cols` and `rows` in the [config](docs/configuration.md) change that
 - Session restore: quit, relaunch, and your windows, tabs, splits and
   directories are back, with files open in NyX's editor at the same line
 
@@ -178,6 +184,8 @@ How these were measured, and how to run them yourself:
 - ⇧⌘G shows the repository of the focused pane in a panel on the right:
   the branch and how far it is from its upstream, the changed files, and
   commit, push, pull and fetch without leaving the window.
+- ⌫ discards what is not staged of a file, after asking, and `z` takes that
+  back. What was discarded is kept on this Mac for up to 14 days.
 - Pull requests on GitHub, read through `gh`: lists for Open, Mine, Review
   requested and Draft, a new pull request, and a review of the changed
   files, unified or split, with what you have viewed kept.
@@ -305,27 +313,75 @@ How these were measured, and how to run them yourself:
   <img src="docs/screenshots/pilot.png" width="820" alt="Pilot's strip under a terminal: two targets picked in its text, A over seven lines and B over one of them, a question that names both, the agent it goes to, and the buttons to copy it or put it in that agent's prompt">
 </p>
 
-**Follow your agents from a phone**
-- **Phone** in the title bar (⇧⌘I) pairs a phone with a short code or a QR code. It
-  shows your windows, tabs and panes with what runs in each, opens a tab, and
-  types an answer for an agent. A pane opens as the terminal it is: with its
-  colours and its history, and with keys, paste, split and close.
-- It sends a photo or a screenshot to the agent in a pane, or its path to a terminal.
-- It also shows what changed in the repositories of your tabs, stages and commits,
-  and goes through the findings of reviews. An agent can write the message for it.
-- It looks at your web pages and at the windows of NyX, and taps and types in a page. The whole
-  screen only once you allow that. `nyx remote show` sends it a picture.
-- It reaches your Mac through [Tailscale](https://tailscale.com), which both need,
-  encrypted, with no account and no server of ours. Nothing listens until you
-  open the panel first, and never on a network: only Tailscale leads there. See
-  [docs/remote.md](docs/remote.md).
-
 **A command for your scripts**
 - `nyx DIR` opens a directory from any shell, `nyx edit FILE:LINE` edits a
   file in the terminal and `nyx preview FILE` shows one as a preview.
 - `nyx tabs` lists the running app's tabs and `nyx tab` switches between
   them, for scripts and other programs. See
   [docs/command-line.md](docs/command-line.md).
+
+## NyX on your phone
+
+NyX for Android is a remote for the NyX on your Mac, not a terminal of its own:
+what you see and type on the phone is in the panes that are open on the Mac.
+
+<p align="center">
+  <img src="docs/screenshots/phone-terminal.png" width="820" alt="Four screens of NyX for Android. Pairing: the Mac's name in Tailscale and three of the six characters of the code. The workspace: an agent that waits to run a command, with buttons to approve or deny it, above the tabs and panes of a window. A terminal with two pictures among its text and a row of keys under it. Voice typing over a terminal, with the spoken words and the git command they will be typed as">
+</p>
+
+**Pair it once**
+- **Phone** in the title bar (⇧⌘I) shows a code of six characters, good for two
+  minutes. Type it, scan the QR code beside it, or send yourself the link
+  (**Copy link**).
+- The two talk over your own [Tailscale](https://tailscale.com) network, which
+  has to be on at both ends. Nothing listens until you open that panel the first
+  time, and then only on the Mac itself: Tailscale leads your phone there, and
+  nothing is open to the internet.
+- What they say is encrypted from end to end, with a key of its own for each
+  phone. There is no account and no server of ours.
+
+**What you can do from it**
+- **Terminals.** See your windows, tabs and panes with what runs in each. Open
+  one to type, paste, read back, split or close it. Pictures that a program
+  draws there show too.
+- **Agents, as a chat.** Claude Code and Codex answer in Markdown, with their
+  steps folded. Allow, deny or choose in the app or from the notification. What
+  you send while the agent works shows as queued. Send it pictures and files, and
+  complete its commands after a `/`. You see its model, effort, context and cost,
+  as far as it tells them, and each subagent of Claude Code has a conversation of
+  its own to read.
+- **Changes and findings.** Read a diff, stage, commit, and discard with Undo. Go
+  through what a review found, and have an agent repair it.
+- **Look.** See a web page, a window of NyX or, once you allow it, a whole
+  screen. In a page you can also tap, scroll and type. `nyx remote show` sends
+  the phone a note, with a picture if you like, from a script or an agent.
+- **Voice and notifications.** Speak instead of typing, with the speech
+  recognition of the phone. Notifications come over the same connection, without
+  a push service.
+
+<p align="center">
+  <img src="docs/screenshots/phone-agent.png" width="820" alt="Four conversations with Claude Code on the phone. A finished answer with a list and a block of code, and its steps folded into single lines. A question whether it may run a database migration, with the command, Approve once, Deny and a field for another reply. Three subagents in one card: one done, one working and one failed. A screenshot sent from the phone with a few words under it, while the agent looks at it">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/phone-changes.png" width="820" alt="Four more screens of the phone. The changed files of a repository under a question whether to discard the changes to one, which are kept on the Mac for 14 days. A finding of a review under the lines it is about, with buttons to ask an agent to repair it, acknowledge it or dismiss it. A checkout page of the Mac with keys and a field to type into it. Notes that the Mac sent, two of them with a picture">
+</p>
+
+**The Mac decides**
+- The Phone panel has a switch for each: **Let phones see NyX's pages and
+  windows** and **Let phones send pictures and files** are on until you turn them
+  off, and **Let phones see the whole screen** is off until you turn it on.
+- **Keep on the Mac** hides the pane of an agent: its terminal, what it says and
+  what it asks. Private web pages are never shown.
+- **Remove** cuts a phone off at once, and **Turn off** does it for all. A paired
+  phone can type in your terminals as if you sat at the Mac, so pair only your own.
+
+**Get it**
+- There is no store release. You build the app from `android/` and install it
+  yourself, on a 64-bit ARM phone with Android 8 or later: see
+  [android/README.md](android/README.md).
+- For the chat, the agent needs the hooks that `nyx setup` installs. All that a
+  phone can do and is told is in [docs/remote.md](docs/remote.md).
 
 ## NyX and the others
 
@@ -337,12 +393,14 @@ How these were measured, and how to run them yourself:
 | Tabs, splits, search, file finder, sidebar, editor | built in | built in, through a multiplexer, or another app |
 | Git panel with pull requests and reviews | built in | another app |
 | Web pages beside the terminal, driven by a coding agent while you watch | built in | another browser, and a tool to drive it |
+| Terminals and agents from an Android phone | an app of its own, over your Tailscale network | another app or service |
 | Voice typing into the prompt | built in, with your own ElevenLabs key | another app |
 | Coding-agent status in the bar | built in, one command | script it yourself, where a status bar exists |
 | Glass window with live controls | built in | varies |
 | Configuration | one short file | large option surface |
 
-NyX is for the Mac only, and it has no plugin system or scripting language.
+NyX is for the Mac only, with the phone as its remote, and it has no plugin
+system or scripting language.
 If you need Linux or Windows builds, or a scripting API, a larger terminal is
 the better choice today.
 
@@ -370,7 +428,7 @@ nyx ~/work/project                                    # open a directory from an
 Some features use what is on your Mac already, and are simply not there
 without it: pull requests in the Git panel need GitHub's `gh`, signed in;
 Chrome pages need Google Chrome, Chromium or Edge; voice typing needs an
-ElevenLabs key with the Speech to Text permission.
+ElevenLabs key with the Speech to Text permission; a phone needs Tailscale.
 
 ## Learn more
 
@@ -391,6 +449,7 @@ ElevenLabs key with the Speech to Text permission.
 | [Voice typing](docs/voice.md) | Hold Fn, speak, let go (or ⇧⌘M): the spoken commands, the language button, the key it needs |
 | [Pilot](docs/pilot.md) | ⇧⌘P: point at text, lines or parts of a page, ask Claude Code or Codex about them, and what is shared |
 | [Phones](docs/remote.md) | ⇧⌘I: pair a phone, what it is told and what it can do, and how the two talk |
+| [NyX for Android](android/README.md) | Building the phone app, what works with a real Mac, and trying it without one |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |
 | [Prompt](docs/prompt.md) | A Starship prompt in the status bar's colours, and how to set it up |
