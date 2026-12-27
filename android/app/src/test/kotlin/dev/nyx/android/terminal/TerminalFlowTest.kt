@@ -3,6 +3,7 @@ package dev.nyx.android.terminal
 import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
+import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -208,10 +209,22 @@ class TerminalFlowTest {
     }
 
     /** What the system does to join a keyboard to the view with the focus. */
-    private fun connect(): InputConnection? = compose.runOnUiThread {
+    private fun connect(info: EditorInfo = EditorInfo()): InputConnection? = compose.runOnUiThread {
         fun View.all(): List<View> =
             listOf(this) + if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).all() } else emptyList()
-        compose.activity.window.decorView.all().firstNotNullOfOrNull { it.onCreateInputConnection(EditorInfo()) }
+        compose.activity.window.decorView.all().firstNotNullOfOrNull { it.onCreateInputConnection(info) }
+    }
+
+    /** In plain text some put a space after each full stop, and "review.sh" becomes "review. sh". */
+    @Test
+    fun `the keyboard is told that this is no prose`() {
+        open("dev server")
+        terminal.performClick()
+        settle()
+        val info = EditorInfo()
+        connect(info)
+        assertEquals(InputType.TYPE_TEXT_VARIATION_URI, info.inputType and InputType.TYPE_MASK_VARIATION)
+        assertTrue(info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
     }
 
     @Test

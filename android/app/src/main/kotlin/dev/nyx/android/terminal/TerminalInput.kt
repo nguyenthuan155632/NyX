@@ -150,8 +150,11 @@ internal class TerminalInputNode(
     }
 
     private fun request() = PlatformTextInputMethodRequest { attributes ->
-        // Plain text, not a password: keyboards that build letters from several keys keep doing so.
-        attributes.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        // An address, as in plain text some keyboards put a space after each full stop: "review. sh". Not a password:
+        // keyboards that build letters from several keys keep doing so.
+        attributes.inputType = InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_VARIATION_URI or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         attributes.imeOptions = EditorInfo.IME_ACTION_NONE or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or
             EditorInfo.IME_FLAG_NO_EXTRACT_UI or

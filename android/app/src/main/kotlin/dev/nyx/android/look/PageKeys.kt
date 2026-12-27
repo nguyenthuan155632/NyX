@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.design.CappedFontScale
@@ -90,7 +91,8 @@ private fun TypeInto(enabled: Boolean, onAct: (LookAct) -> Unit, modifier: Modif
             Modifier.weight(1f),
             height = 48.dp,
             enabled = enabled,
-            options = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
+            // An address, as in prose some keyboards put a space after each full stop.
+            options = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Send),
             actions = KeyboardActions(onSend = { send() }),
         )
         RoundButton(
