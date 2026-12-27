@@ -112,12 +112,14 @@ internal class Wire(
         }
 
     /** For what has no answer but that it was done. */
-    suspend fun act(what: String, request: Request, timeoutMs: Long = REQUEST_MS): Result<Unit> =
-        when (val answer = ask(request, timeoutMs)) {
-            is Answer.Failed -> Result.failure(NotDone(couldNot(what, answer.error)))
+    suspend fun act(what: String, request: Request, timeoutMs: Long = REQUEST_MS): Result<Unit> {
+        val on = session.value
+        return when (val answer = ask(request, timeoutMs, on)) {
+            is Answer.Failed -> Result.failure(NotDone(couldNot(what, answer.error), unsure = on != null && answer.error.leavesOpen))
             is Answer.Ok -> Result.success(Unit)
         }
+    }
 }
 
-/** The Mac did not do it. The message is a sentence for the user. */
-internal class NotDone(message: String) : Exception(message)
+/** The Mac did not do it, or nobody knows whether it did when it is [unsure]. The message is a sentence for the user. */
+internal class NotDone(message: String, val unsure: Boolean = false) : Exception(message)

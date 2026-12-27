@@ -26,7 +26,12 @@ sealed interface Phase {
     data class Sending(val label: String) : Phase
 
     /** [answer] is the one that did not arrive. */
-    data class Failed(val answer: NoticeAction.Answer, val why: String? = null) : Phase
+    data class Failed(
+        val answer: NoticeAction.Answer,
+        val why: String? = null,
+        /** It was on its way, and nobody knows whether it arrived. */
+        val unsure: Boolean = false,
+    ) : Phase
 
     /** The link is down, so the question cannot be answered. */
     data object Offline : Phase

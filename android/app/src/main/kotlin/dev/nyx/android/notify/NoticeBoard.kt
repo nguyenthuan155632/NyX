@@ -9,6 +9,7 @@ import androidx.core.content.getSystemService
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.WaitingAsks
+import dev.nyx.android.link.real.NotDone
 import dev.nyx.android.settings.SettingsStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -151,7 +152,7 @@ class NoticeBoard(
         put(Posted(notice, Phase.Sending(answer.label)), alert = false)
         val refusal = MutableStateFlow<String?>(null)
         send(notice, answer.gives) { refusal.value = it }.onFailure { why ->
-            if (posted[pane]?.phase is Phase.Sending) put(Posted(notice, Phase.Failed(answer, why.message)), alert = true)
+            if (posted[pane]?.phase is Phase.Sending) put(Posted(notice, Phase.Failed(answer, why.message, unsure = (why as? NotDone)?.unsure == true)), alert = true)
             return
         }
         val arrived = withTimeoutOrNull(ARRIVE_MS) {
@@ -166,7 +167,7 @@ class NoticeBoard(
         }
         // Another change may have taken the place of the notice meanwhile, and that one counts.
         if (posted[pane]?.phase !is Phase.Sending) return
-        if (arrived == true) clear(pane) else put(Posted(notice, Phase.Failed(answer, refusal.value)), alert = true)
+        if (arrived == true) clear(pane) else put(Posted(notice, Phase.Failed(answer, refusal.value, unsure = refusal.value == null)), alert = true)
     }
 
     /** Through the conversation, by the id of the ask. A question that is only known by its words gets a line of text. */

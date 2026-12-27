@@ -162,7 +162,7 @@ fun sendingWords(label: String, question: String?, words: Words) =
     NoticeText(words.text(R.string.notice_sending, label), question, emptyList())
 
 fun failedWords(name: String, question: String?, failed: Phase.Failed, words: Words) = NoticeText(
-    words.text(R.string.notice_not_sent),
+    words.text(if (failed.unsure) R.string.notice_not_sure else R.string.notice_not_sent),
     failed.why ?: if (question == null) words.text(R.string.notice_still_waiting, name) else words.text(R.string.notice_still_waiting_for, name, question),
     listOf(NoticeAction.SendAgain(failed.answer), NoticeAction.Open()),
     // What was typed is nowhere else.

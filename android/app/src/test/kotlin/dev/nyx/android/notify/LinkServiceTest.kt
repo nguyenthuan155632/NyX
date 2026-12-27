@@ -30,7 +30,10 @@ import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 
 /** The service with the fake Mac behind it: what goes up in the shade, and what the buttons there do. */
 @RunWith(RobolectricTestRunner::class)
@@ -208,7 +211,16 @@ class LinkServiceTest {
         deliver(approve)
         link.show(Scene.Reconnecting)
         pass(100)
-        assertEquals("Your answer didn’t arrive", up()?.title)
+        assertEquals("Your answer may not have arrived", up()?.title)
+    }
+
+    @Test
+    fun `the system is let go before it calls the app hanging, however long the Mac takes`() = runTest {
+        val answering = launch { delay(20_000) }
+        letGoAfter(answering) { assertTrue(testScheduler.currentTime < 10_000) }
+        assertTrue(answering.isActive)
+        answering.join()
+        letGoAfter(launch { delay(300) }) { assertEquals(20_300, testScheduler.currentTime) }
     }
 
     @Test
