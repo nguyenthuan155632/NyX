@@ -315,8 +315,8 @@ pub trait Host: Send + Sync + 'static {
     fn upload_begins(&self) -> Result<(), String> {
         Ok(())
     }
-    /// Keep the picture or the file that a phone uploaded, and give the word by which it
-    /// asks for it from then on. Nobody can be able to guess that, and it says
+    /// Keep the picture or the file that a phone uploaded, and give the word by
+    /// which it asks for it from then on. Nobody can be able to guess that, and it says
     /// nothing of where the file is.
     fn upload_store(&self, upload: Upload) -> Result<String, String> {
         let _ = upload;

@@ -1,6 +1,6 @@
 //! What phones are uploading. A picture or another file is in memory until all of
-//! it is here and is what was said of it, and only then the host gets it. An upload that
-//! breaks a rule is over, and so is one of which nothing more comes or whose
+//! it is here and is what was said of it, and only then the host gets it. An upload
+//! that breaks a rule is over, and so is one of which nothing more comes or whose
 //! connection ends: whatever way it ends, its bytes are let go.
 
 use std::sync::Mutex;

@@ -1,8 +1,8 @@
 //! What a phone does with a picture or a file that it sent (see
-//! `crate::remote::uploads`). An agent gets the path of it pasted, as it does of a file that is dropped on
-//! a terminal, takes that for the picture and puts a label in its prompt. Each
-//! path is a paste of its own, as with text around it none is taken for one. Then
-//! comes what the person says of it, with the other files mentioned before that (see
+//! `crate::remote::uploads`). An agent gets the path of a picture pasted, as it does
+//! of a file that is dropped on a terminal, takes that for the picture and puts a
+//! label in its prompt. Each path is a paste of its own, as with text around it none
+//! is taken for one. Then comes what the person says of it, with the other files mentioned before that (see
 //! `uploads::prompt`), and Return: with the checks of a reply (see `requests`) before
 //! each of these. A terminal gets the path and no Return.
 
