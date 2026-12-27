@@ -121,7 +121,8 @@ fun TerminalSurface(
                 text = AnnotatedString(state.visibleText())
                 onClick(if (sink == null) null else typing) { type(); true }
                 if (onPicture != null) {
-                    customActions = state.pictures.inView.mapIndexed { index, picture ->
+                    // The others come into reach by scrolling, or from one that is open.
+                    customActions = state.pictures.inView.take(MOST_ACTIONS).mapIndexed { index, picture ->
                         CustomAccessibilityAction(openPicture.format(index + 1)) { onPicture(picture); true }
                     }
                 }
@@ -205,6 +206,9 @@ private fun cursorIsLit(state: TerminalState, shown: Boolean): State<Boolean> {
 }
 
 private const val BLINK_MS = 560L
+
+/** With more, the app ends as soon as a screen reader, or a password manager, looks at the terminal. */
+private const val MOST_ACTIONS = 31
 
 /** For a screen reader: the lines in view. */
 private fun TerminalState.visibleText(): String =
