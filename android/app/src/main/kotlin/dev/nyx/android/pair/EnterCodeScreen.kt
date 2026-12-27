@@ -14,8 +14,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -53,59 +58,64 @@ fun EnterCodeScreen(
     onScan: () -> Unit,
     onPaste: () -> Unit,
     refusal: Refusal? = null,
-) = FormPage(
-    top = { Spacer(Modifier.height(40.dp)) },
-    intro = {
-        if (refusal == null) {
-            CodeIntro(stringResource(R.string.pair_welcome), stringResource(R.string.pair_welcome_text))
-        } else {
-            CodeIntro(stringResource(R.string.pair_refused), stringResource(R.string.pair_refused_text))
-        }
-    },
-    actions = {
-        // The keyboard leaves little room, and whoever types has chosen not to scan.
-        if (!WindowInsets.isImeVisible) {
-            NyxButton(
-                stringResource(R.string.pair_scan_instead),
-                onScan,
-                Modifier.fillMaxWidth(),
-                ButtonLook.Tinted,
-                glyph = Glyphs.Scan,
-            )
-        }
-        NyxButton(stringResource(R.string.pair), onPair, Modifier.fillMaxWidth(), enabled = entry.isComplete && address.isNotBlank())
-    },
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            stringResource(R.string.pair_address_label),
-            Modifier.weight(1f).clearAndSetSemantics {},
-            style = NyxType.label,
-            color = Nyx.colors.muted,
+    var atAddress by remember { mutableStateOf(false) }
+    FormPage(
+        // Above the keyboard the line below the code just fits without this.
+        top = { Spacer(Modifier.height(if (WindowInsets.isImeVisible) 4.dp else 40.dp)) },
+        intro = {
+            if (refusal == null) {
+                CodeIntro(stringResource(R.string.pair_welcome), stringResource(R.string.pair_welcome_text))
+            } else {
+                CodeIntro(stringResource(R.string.pair_refused), stringResource(R.string.pair_refused_text))
+            }
+        },
+        actions = {
+            // The keyboard leaves little room, and whoever types has chosen not to scan.
+            if (!WindowInsets.isImeVisible) {
+                NyxButton(
+                    stringResource(R.string.pair_scan_instead),
+                    onScan,
+                    Modifier.fillMaxWidth(),
+                    ButtonLook.Tinted,
+                    glyph = Glyphs.Scan,
+                )
+            }
+            NyxButton(stringResource(R.string.pair), onPair, Modifier.fillMaxWidth(), enabled = entry.isComplete && address.isNotBlank())
+        },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.pair_address_label),
+                Modifier.weight(1f).clearAndSetSemantics {},
+                style = NyxType.label,
+                color = Nyx.colors.muted,
+            )
+            QuietButton(stringResource(R.string.pair_paste_link), onPaste)
+        }
+        NyxField(
+            value = address,
+            onChange = onAddress,
+            label = stringResource(R.string.pair_address_label),
+            placeholder = stringResource(R.string.pair_address_example),
+            modifier = Modifier.onFocusChanged { atAddress = it.hasFocus },
+            style = NyxType.path.copy(fontSize = NyxType.message.fontSize, lineHeight = NyxType.message.lineHeight),
+            options = KeyboardOptions(
+                autoCorrectEnabled = false,
+                keyboardType = KeyboardType.Uri,
+                imeAction = ImeAction.Next,
+            ),
         )
-        QuietButton(stringResource(R.string.pair_paste_link), onPaste)
+        Spacer(Modifier.height(20.dp))
+        CodeBoxes(entry, onEntry, onDone = { if (address.isNotBlank()) onPair() }, alone = address.isNotBlank() && !atAddress)
+        Spacer(Modifier.height(14.dp))
+        if (refusal == null) {
+            Text(stringResource(R.string.pair_code_changes), style = NyxType.small, color = Nyx.colors.muted)
+        } else {
+            RefusalLine(refusal)
+        }
+        Spacer(Modifier.height(16.dp))
     }
-    NyxField(
-        value = address,
-        onChange = onAddress,
-        label = stringResource(R.string.pair_address_label),
-        placeholder = stringResource(R.string.pair_address_example),
-        style = NyxType.path.copy(fontSize = NyxType.message.fontSize, lineHeight = NyxType.message.lineHeight),
-        options = KeyboardOptions(
-            autoCorrectEnabled = false,
-            keyboardType = KeyboardType.Uri,
-            imeAction = ImeAction.Next,
-        ),
-    )
-    Spacer(Modifier.height(20.dp))
-    CodeBoxes(entry, onEntry, onDone = { if (address.isNotBlank()) onPair() }, alone = address.isNotBlank())
-    Spacer(Modifier.height(14.dp))
-    if (refusal == null) {
-        Text(stringResource(R.string.pair_code_changes), style = NyxType.small, color = Nyx.colors.muted)
-    } else {
-        RefusalLine(refusal)
-    }
-    Spacer(Modifier.height(16.dp))
 }
 
 /** The Mac was found and looks at [code]. It is empty after a scan, and then there is nothing to show of it. */

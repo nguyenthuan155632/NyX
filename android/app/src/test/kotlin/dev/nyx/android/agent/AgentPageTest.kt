@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import dev.nyx.android.agent.ask.TapGate
 import dev.nyx.android.link.AgentItem.Message
+import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.screens.PHONE
@@ -195,6 +196,18 @@ class AgentPageTest {
         pause(2_000)
         sees("Message number 42")
         misses("New messages")
+    }
+
+    @Test
+    fun `what the person says brings the end back`() {
+        val items = listOf(AgentItem.Prompt("0", "Begin")) + long
+        open(view(AgentStatus.Finished, items))
+        compose.onAllNodes(isRoot()).onLast().performTouchInput { swipeDown(startY = centerY, endY = bottom * 0.8f) }
+        pause(2_000)
+        misses("Message number 40")
+        change(shown.copy(items = items + AgentItem.Prompt("41", "Go on")))
+        pause(2_000)
+        sees("Go on")
     }
 
     @Test

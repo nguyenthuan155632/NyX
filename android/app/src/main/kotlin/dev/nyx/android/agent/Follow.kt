@@ -1,5 +1,6 @@
 package dev.nyx.android.agent
 
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -13,6 +14,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.link.AgentItem
@@ -76,6 +78,15 @@ fun rememberFollow(items: List<AgentItem>, activity: String?, extra: Any?): Pair
     }
     LaunchedEffect(follow.pinned, items) { if (follow.pinned) follow.lastRead = items.lastOrNull()?.id }
     return list to follow
+}
+
+/** Moves the row with [key] up until it is whole, or its top is at the top. */
+suspend fun LazyListState.reveal(key: Any) {
+    // It is measured with what it now holds in the frame after this one.
+    repeat(2) { withFrameNanos {} }
+    val row = layoutInfo.visibleItemsInfo.find { it.key == key } ?: return
+    val hidden = row.offset + row.size - (layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding)
+    if (hidden > 0) animateScrollBy(minOf(hidden, row.offset - layoutInfo.viewportStartOffset).toFloat())
 }
 
 private fun LazyListState.end(): ListEnd {

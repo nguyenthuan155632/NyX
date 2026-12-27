@@ -6,6 +6,9 @@ import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.ExtractedText
+import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import dev.nyx.android.link.TermKey
 
@@ -22,7 +25,27 @@ internal class TerminalInputConnection(
     private val field = SpannableStringBuilder()
     private var deletedAt = 0L
 
+    /** What the keyboard asked to be told about, until it asks for something else. */
+    private var watched: ExtractedTextRequest? = null
+
     override fun getEditable(): Editable = field
+
+    /**
+     * Some keyboards ask here what the field holds. Without an answer they go by their memory, and open a word
+     * again that went to the pane long ago.
+     */
+    override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText {
+        if (flags and InputConnection.GET_EXTRACTED_TEXT_MONITOR != 0) watched = request
+        return extracted()
+    }
+
+    private fun extracted() = ExtractedText().apply {
+        text = field.toString()
+        partialStartOffset = -1
+        partialEndOffset = -1
+        selectionStart = field.length
+        selectionEnd = field.length
+    }
 
     override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean {
         val edit = composer.compose(text.toString())
@@ -76,6 +99,14 @@ internal class TerminalInputConnection(
         return true
     }
 
+    /** Drops the open word on this side. Returns false when there was none. */
+    fun forget(): Boolean {
+        val held = composer.word.isNotEmpty() || field.isNotEmpty()
+        composer.finish()
+        if (held) empty()
+        return held
+    }
+
     private fun empty() {
         field.clear()
         tellCursor()
@@ -83,8 +114,12 @@ internal class TerminalInputConnection(
 
     private fun send(edit: TypedEdit, again: Boolean = false) {
         repeat(edit.erase) { sink().press(TermKey.Backspace, again = again) }
-        // With Ctrl or Alt held it became a key, and the keyboard must not go on with that letter.
-        if (edit.text.isNotEmpty() && sink().type(edit.text)) restart()
+        // With Ctrl or Alt held it became a key, and the keyboard must not go on with that letter. A letter left in
+        // the field is read back from there and opened as a word again, whatever a restart says.
+        if (edit.text.isNotEmpty() && sink().type(edit.text)) {
+            forget()
+            restart()
+        }
         tellCursor()
     }
 
@@ -92,6 +127,7 @@ internal class TerminalInputConnection(
         val end = field.length
         val open = composer.word.isNotEmpty()
         val manager = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        watched?.let { manager?.updateExtractedText(view, it.token, extracted()) }
         manager?.updateSelection(view, end, end, if (open) 0 else -1, if (open) end else -1)
     }
 

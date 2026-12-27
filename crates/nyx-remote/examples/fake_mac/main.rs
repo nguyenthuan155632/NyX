@@ -105,6 +105,8 @@ impl FakeMac {
             if pane.state != state {
                 pane.since = Some(now());
             }
+            // A Mac without the conversation knows a question by its words alone.
+            let ask = ask.filter(|_| self.features.contains(&feature::AGENT));
             (pane.state, pane.question, pane.ask) = (state, question, ask);
         });
         self.wake(Wake::Agent(change));

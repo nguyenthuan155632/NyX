@@ -47,7 +47,8 @@ class TerminalState(private val session: TerminalSession?, screen: TermScreen? =
         val screen = this.screen ?: return@derivedStateOf null
         val grid = this.grid ?: return@derivedStateOf null
         if (size.height == 0) return@derivedStateOf null
-        Viewport(grid, size.height, screen.top, screen.historySize, usedRows(screen), scroll, pan)
+        val used = usedRows(screen)
+        Viewport(grid, size.height, screen.top, screen.historySize, used, scroll, pan, full = used >= screen.rows)
     }
 
     val scrolledUp: Boolean by derivedStateOf { scroll > (grid?.cellHeight ?: 0f) / 2 }

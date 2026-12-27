@@ -35,8 +35,15 @@ class TerminalKeys(
 
     override fun paste() = onPaste()
 
+    private var endWord: () -> Unit = {}
+
+    override fun onEndOfWord(end: () -> Unit) {
+        endWord = end
+    }
+
     /** [again] is set while the key is held down. */
     fun extra(action: KeyAction, again: Boolean, onSpeak: () -> Unit) {
+        if (action != KeyAction.HoldCtrl && action != KeyAction.HoldAlt) endWord()
         when (action) {
             is KeyAction.Press -> press(action.key, action.ctrl, shift = action.shift, again = again)
             is KeyAction.Type -> type(action.text)

@@ -17,6 +17,16 @@ class GridTest {
     }
 
     @Test
+    fun `a full screen lower than the view stands at the bottom, below its history`() {
+        val full = view().copy(full = true)
+        assertEquals("the last line ends at the bottom", 212f, full.y(1_005))
+        assertEquals(994L..1_004L, full.visible)
+        assertEquals("the oldest line can come to the top", 12f, full.copy(scroll = full.maxScroll).y(900))
+        assertEquals("all of a short history shows from the top", 12f, view(history = 2).copy(full = true).y(998))
+        assertEquals("a cleared screen begins at the top", 12f, view().y(1_000))
+    }
+
+    @Test
     fun `larger text has fewer cells`() {
         fun fit(size: Float) = Grid(size * 0.6f, TextSizes.lineHeight(size).toFloat(), 14f, 12f).fit(412, 602)
         assertEquals(Fit(51, 31), fit(12.5f))

@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -85,12 +86,27 @@ fun ConversationList(
         readOlder()
     }
 
+    // What was opened near the bottom comes up from below, and again when its lines have been read.
+    var opened by remember { mutableStateOf<String?>(null) }
+    val detail = opened?.let { id -> items.filterIsInstance<AgentItem.Step>().find { it.id == id }?.detail }
+    LaunchedEffect(opened, detail) { opened?.let { list.reveal(it) } }
+
+    // Whoever says something wants to see it, and what comes of it, wherever they had been reading.
+    val said = items.lastOrNull { it is AgentItem.Prompt }?.id
+    var seenSaid by remember { mutableStateOf(said) }
+    LaunchedEffect(said) {
+        if (said != null && seenSaid != null && said != seenSaid) follow.toEnd(list, animated = true)
+        seenSaid = said
+    }
+
     fun toggle(id: String) {
         if (id in open) {
             open = open - id
+            opened = null
         } else {
             follow.letGo()
             open = open + id
+            opened = id
         }
     }
 

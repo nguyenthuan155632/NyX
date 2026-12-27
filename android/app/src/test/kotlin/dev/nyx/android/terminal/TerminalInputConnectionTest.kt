@@ -3,6 +3,7 @@ package dev.nyx.android.terminal
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.link.TermKey
 import org.junit.Assert.assertEquals
@@ -76,6 +77,27 @@ class TerminalInputConnectionTest {
         keyboard.setComposingText("c", 1)
         assertEquals(listOf("Ctrl-c"), sent)
         assertEquals(1, restarts)
+        assertEquals("nothing is left to open again", "", keyboard.getTextBeforeCursor(10, 0).toString())
+    }
+
+    @Test
+    fun `a keyboard that asks what the field holds is told the open word only`() {
+        fun held() = keyboard.getExtractedText(ExtractedTextRequest(), 0).text.toString()
+        keyboard.setComposingText("ti", 1)
+        assertEquals("ti", held())
+        keyboard.commitText("ti", 1)
+        assertEquals("", held())
+    }
+
+    @Test
+    fun `a word that another key ended is not opened again`() {
+        keyboard.setComposingText("ec", 1)
+        assertEquals(true, keyboard.forget())
+        assertEquals("", keyboard.getExtractedText(null, 0).text.toString())
+        keyboard.setComposingText("a", 1)
+        assertEquals(listOf("ec", "a"), sent)
+        keyboard.commitText("a", 1)
+        assertEquals(false, keyboard.forget())
     }
 
     @Test

@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.PlatformTextInputModifierNode
 import androidx.compose.ui.platform.establishTextInputSession
+import androidx.core.view.inputmethod.EditorInfoCompat
 import dev.nyx.android.link.TermKey
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -28,6 +29,9 @@ interface KeySink {
     fun press(key: TermKey, ctrl: Boolean = false, alt: Boolean = false, shift: Boolean = false, again: Boolean = false)
 
     fun paste()
+
+    /** Gives the way to [end] the word a keyboard holds open, for keys that do not come from it. */
+    fun onEndOfWord(end: () -> Unit) = Unit
 }
 
 /** Asks for the keyboard. It only comes up while the terminal has the focus. */
@@ -66,15 +70,18 @@ internal class TerminalInputNode(
     private var focused = false
     private var session: Job? = null
     private var view: View? = null
+    private var connection: TerminalInputConnection? = null
 
     override fun onAttach() {
         request.node = this
+        sink.onEndOfWord(::endWord)
     }
 
     override fun onDetach() {
         if (request.node === this) request.node = null
         session = null
         view = null
+        connection = null
         focused = false
     }
 
@@ -84,6 +91,7 @@ internal class TerminalInputNode(
         request.node = this
         val otherPane = this.sink !== sink
         this.sink = sink
+        sink.onEndOfWord(::endWord)
         this.enabled = enabled
         if (otherPane) restart()
         follow()
@@ -125,6 +133,12 @@ internal class TerminalInputNode(
         if (session?.isActive == true) view.post { view.inputMethods()?.restartInput(view) }
     }
 
+    /** Another key comes in between. What the keyboard does to its word after that would hit the wrong letters. */
+    private fun endWord() {
+        composer.finish()
+        if (connection?.forget() == true) restart()
+    }
+
     private fun request() = PlatformTextInputMethodRequest { attributes ->
         // Plain text, not a password: keyboards that build letters from several keys keep doing so.
         attributes.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -134,8 +148,9 @@ internal class TerminalInputNode(
             EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         attributes.initialSelStart = 0
         attributes.initialSelEnd = 0
+        EditorInfoCompat.setInitialSurroundingText(attributes, "")
         composer.finish()
-        TerminalInputConnection(checkNotNull(view), composer, { sink }, ::restart)
+        TerminalInputConnection(checkNotNull(view), composer, { sink }, ::restart).also { connection = it }
     }
 
     override fun onKeyEvent(event: ComposeKeyEvent): Boolean {
@@ -144,7 +159,7 @@ internal class TerminalInputNode(
         val stroke = hardwareStroke(native.keyCode, native.metaState, native::getUnicodeChar) ?: return false
         if (native.action == KeyEvent.ACTION_DOWN) {
             // A key of an attached keyboard ends the word of the one on the screen.
-            composer.finish()
+            endWord()
             when (stroke) {
                 is Stroke.Text -> sink.type(stroke.text)
                 is Stroke.Press -> {

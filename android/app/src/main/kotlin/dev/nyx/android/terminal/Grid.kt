@@ -44,9 +44,18 @@ data class Viewport(
     val scroll: Float,
     /** How far the lines are moved to the left, when they are longer than the view is wide. */
     val pan: Float = 0f,
+    /** Every row of the screen is used, so what is above it belongs to the same output. */
+    val full: Boolean = false,
 ) {
+    /**
+     * Where the screen begins while nothing is scrolled. A full screen that is lower than the view stands at the
+     * bottom, with the history above it. One that was cleared stays at the top.
+     */
     private val rest: Float
-        get() = minOf(grid.topPadding, height - used * grid.cellHeight)
+        get() {
+            val above = if (full) historySize * grid.cellHeight else 0f
+            return minOf(grid.topPadding + above, height - used * grid.cellHeight)
+        }
 
     /** The left edge of a column. */
     fun x(col: Int): Float = grid.x(col) - pan
