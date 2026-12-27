@@ -1,0 +1,79 @@
+//! What a phone is shown of NyX: the windows, their tabs, and what each pane
+//! is doing.
+//!
+//! The names of the fields are the protocol, and a phone reads them as they
+//! are here. A field that is added is passed over by an older phone. A new
+//! [`Kind`], [`State`] or form of [`Layout`] is not: it needs a new version of
+//! the protocol.
+
+use serde::{Deserialize, Serialize};
+
+/// Everything a phone is shown, at one moment.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Workspace {
+    pub windows: Vec<Window>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Window {
+    pub id: u64,
+    /// As the person counts the windows, from 1.
+    pub number: u32,
+    pub tabs: Vec<Tab>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Tab {
+    pub id: u64,
+    pub title: String,
+    pub folder: Option<String>,
+    pub branch: Option<String>,
+    pub layout: Layout,
+    /// The panes that `layout` names.
+    pub panes: Vec<Pane>,
+}
+
+/// How the panes of a tab share its room.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Layout {
+    /// The pane with this id has all of it.
+    Pane { pane: u64 },
+    /// Two parts. With `vertical` they are side by side, `first` on the left;
+    /// without, `first` is above. `ratio` is the share of `first`, from 0 to 1.
+    Split { vertical: bool, ratio: f32, first: Box<Layout>, second: Box<Layout> },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pane {
+    pub id: u64,
+    pub name: String,
+    pub kind: Kind,
+    pub state: State,
+    /// More on what it does, such as the command that runs.
+    pub detail: Option<String>,
+    /// When it came to be in this state, in seconds since 1970.
+    pub since: Option<u64>,
+    /// What an agent asks, while it is [`State::Waiting`].
+    pub question: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    Shell,
+    Command,
+    Agent,
+    Web,
+    Editor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum State {
+    Idle,
+    Running,
+    Working,
+    /// An agent asks something and goes on once it is answered.
+    Waiting,
+    Finished,
+    Failed,
+}

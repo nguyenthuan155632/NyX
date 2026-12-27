@@ -1,0 +1,110 @@
+//! A paired phone that is connected: its requests one after the other, and
+//! beside them whatever is sent to it.
+
+use std::io::{self, Write};
+use std::net::{Shutdown, TcpStream};
+use std::sync::Arc;
+use std::thread;
+
+use super::connection::Visit;
+use super::dispatch::{self, Then};
+use super::pairing::failed;
+use crate::frame;
+use crate::id::DeviceId;
+use crate::incoming::Incoming;
+use crate::noise::{self, Failure};
+use crate::outbox::Outbox;
+use crate::preamble::{Purpose, Status};
+use crate::timed::{self, Timed};
+use crate::wire::{self, FromMac, Numbered, Reply, Request};
+
+pub(crate) fn serve(visit: &Visit, mut io: Timed, device: DeviceId) -> io::Result<()> {
+    let shared = &visit.shared;
+    let Some(key) = shared.devices.key(&device) else {
+        return visit.refuse(&mut io, Status::UnknownDevice);
+    };
+    io.write_all(&[Status::Ok as u8])?;
+    let proved = match noise::hear(&mut io, &key.0, &Purpose::Session(device).preamble()) {
+        Ok(proved) => proved,
+        Err(Failure::Key) => return visit.wrong_key(&mut io),
+        Err(Failure::Io(error)) => return Err(error),
+    };
+    let (mut sealer, mut opener) = proved.answer(&mut io).map_err(failed)?;
+
+    // What was heard so far may be a recording of the phone. This cannot be:
+    // it is sealed with keys that are new on both sides.
+    let first = opener.message(|body| frame::read(&mut io, body))?;
+    let Some((id, request)) = wire::read_call(&first) else { return Ok(()) };
+    if !matches!(request, Ok(Request::Hello { .. })) {
+        let error = Err("the first request has to be hello".into());
+        sealer.send(&mut io, &reply(id, error))?;
+        timed::part(&visit.stream, shared.timing.refusal);
+        return Ok(());
+    }
+    let outbox = Arc::new(Outbox::default());
+    if !shared.meet(visit.id, device, &outbox) {
+        return Ok(());
+    }
+    outbox.send(reply(id, serde_json::to_value(&shared.welcome).map_err(|error| error.to_string())));
+
+    let mut incoming = Incoming::new(visit.stream.clone(), opener, shared.timing.silence);
+    thread::scope(|scope| {
+        let writer = thread::Builder::new().name("remote writer".into()).spawn_scoped(scope, || {
+            let sent = outbox.run(&visit.stream, &mut sealer, shared.timing.silence, None);
+            if sent.is_err() {
+                let _ = visit.stream.shutdown(Shutdown::Both);
+            }
+        })?;
+        let _ending = Ending { outbox: &outbox, stream: &visit.stream };
+        if listen(visit, device, &mut incoming, &outbox) {
+            outbox.finish();
+            let _ = writer.join();
+            timed::part(&visit.stream, shared.timing.refusal);
+        }
+        Ok(())
+    })
+}
+
+/// Ends the writer once nobody listens to the phone any more, also when that is
+/// because the host panicked: its thread is waited for.
+struct Ending<'a> {
+    outbox: &'a Outbox,
+    stream: &'a TcpStream,
+}
+
+impl Drop for Ending<'_> {
+    fn drop(&mut self) {
+        self.outbox.abandon();
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
+/// Do what the phone asks until the connection ends. Whether that is because
+/// the phone was told goodbye, which still has to be sent.
+fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Outbox) -> bool {
+    while let Ok(message) = incoming.next() {
+        let Some((id, request)) = wire::read_call(&message) else { return false };
+        let (outcome, then) = match request {
+            Ok(request) => dispatch::answer(visit, device, request),
+            Err(error) => (Err(error), Then::Nothing),
+        };
+        // A phone that leaves this many replies unread has stopped listening.
+        if !outbox.send(reply(id, outcome)) {
+            return false;
+        }
+        match then {
+            Then::Nothing => {}
+            Then::Watch => {
+                outbox.show_again();
+                let first = visit.shared.peers.watch(visit.id);
+                visit.shared.desk.watch(first);
+            }
+            Then::Close => return true,
+        }
+    }
+    false
+}
+
+fn reply(id: u64, outcome: Result<serde_json::Value, String>) -> Vec<u8> {
+    wire::bytes(&FromMac::Reply(Numbered { id, reply: Reply::from(outcome) }))
+}

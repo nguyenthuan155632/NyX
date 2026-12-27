@@ -1,0 +1,185 @@
+//! The side of the Mac: it waits for phones, pairs them, shows them the
+//! workspace and does what they ask through its [`Host`].
+
+mod book;
+mod connection;
+mod desk;
+mod devices;
+mod dispatch;
+mod keeper;
+mod listen;
+mod pairing;
+mod peers;
+mod session;
+mod shared;
+mod store;
+mod threads;
+
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::SystemTime;
+
+#[cfg(test)]
+pub(crate) use book::Book;
+pub use book::Pairing;
+#[cfg(test)]
+pub(crate) use listen::welcome;
+#[cfg(test)]
+pub(crate) use store::{read as read_store, write as write_store};
+
+use crate::id::DeviceId;
+use crate::model::Workspace;
+use crate::timing::Timing;
+use shared::Shared;
+
+/// NyX, as the server needs it. Everything here is called on a thread of the
+/// server, never on the one that calls a method of [`Server`], so a host may
+/// hold a lock while it calls one. It may block for a moment: that holds up
+/// the phone that asked, and for [`workspace`](Host::workspace) and
+/// [`notice`](Host::notice) what the phones are shown, but nothing else.
+pub trait Host: Send + Sync + 'static {
+    /// What there is now. After an error it is asked for again a second later.
+    fn workspace(&self) -> Result<Workspace, String>;
+    /// Open a tab in the window with this id.
+    fn new_tab(&self, window: u64) -> Result<(), String>;
+    /// Type `text` into the pane of an agent that waits, and press Return.
+    /// `text` is as the phone sent it.
+    fn answer(&self, pane: u64, text: &str) -> Result<(), String>;
+    /// Something changed that the app shows. Notices come one at a time, in
+    /// their order.
+    fn notice(&self, what: Notice);
+}
+
+/// What changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// A phone was paired. [`Notice::DevicesChanged`] comes after it.
+    Paired { device: Device },
+    /// [`Server::devices`] has others now.
+    DevicesChanged,
+    /// There is another code while pairing is open: the time of the last one
+    /// was up, it was used, or it was tried wrong too often.
+    CodeChanged,
+    /// A device connected, or went.
+    PeersChanged,
+}
+
+/// A phone that was paired.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    pub id: DeviceId,
+    /// As the phone calls itself.
+    pub name: String,
+    pub paired_at: SystemTime,
+    /// When it last connected or went. In whole seconds.
+    pub last_seen: SystemTime,
+    pub connected: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// Where to listen; 0 for any port that is free.
+    pub port: u16,
+    /// The file with the paired devices. It holds their keys, and only the
+    /// user can read it.
+    pub store: PathBuf,
+    /// What the phones call this Mac.
+    pub mac_name: String,
+    pub nyx_version: String,
+}
+
+/// What only tests set.
+#[derive(Clone, Default)]
+pub(crate) struct Setup {
+    pub timing: Timing,
+    /// Listen on 127.0.0.1 alone, for which no firewall asks anybody.
+    pub loopback: bool,
+}
+
+/// The server, for as long as this is kept: it stops when dropped.
+pub struct Server {
+    pub(crate) shared: Arc<Shared>,
+    port: u16,
+}
+
+impl Server {
+    /// Listen for phones. Fails when the port is taken, or when the file with
+    /// the devices is there and cannot be read: to go on without it would
+    /// unpair every phone.
+    pub fn start(options: Options, host: Arc<dyn Host>) -> io::Result<Self> {
+        Self::start_with(options, host, Setup::default())
+    }
+
+    pub(crate) fn start_with(options: Options, host: Arc<dyn Host>, setup: Setup) -> io::Result<Self> {
+        let listener = listen::bind(options.port, setup.loopback)?;
+        let port = listener.local_addr()?.port();
+        let shared = Arc::new(Shared::new(options, host, setup.timing)?);
+        // Dropped on an error below, this ends the thread that runs already.
+        let server = Self { shared: shared.clone(), port };
+        shared.spawn("remote keeper", |shared| keeper::run(&shared))?;
+        shared.spawn("remote listener", move |shared| listen::run(&shared, &listener))?;
+        Ok(server)
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// The workspace may have changed. Cheap, and right to call too often: the
+    /// host is asked at most five times a second, only while a phone watches,
+    /// and what a phone has already is not sent to it again.
+    pub fn changed(&self) {
+        self.shared.desk.changed();
+    }
+
+    /// Let phones pair, with the code that is returned. When they can already,
+    /// that is the one there is.
+    pub fn open_pairing(&self) -> Pairing {
+        let pairing = self.shared.book(|book, now| book.open(now));
+        self.shared.desk.poke();
+        pairing
+    }
+
+    /// The code that is good now, while pairing is open.
+    pub fn pairing(&self) -> Option<Pairing> {
+        self.shared.book(|book, _| book.pairing())
+    }
+
+    /// Let no more phones pair. The code is void.
+    pub fn close_pairing(&self) {
+        self.shared.book(|book, _| book.close());
+    }
+
+    /// The paired devices, in the order they were paired.
+    pub fn devices(&self) -> Vec<Device> {
+        let connected = self.shared.peers.connected();
+        self.shared.devices.list().iter().map(|record| record.device(connected.contains(&record.id))).collect()
+    }
+
+    /// Unpair a device and close its connections at once. `false` when there
+    /// is none with this id. With an error the device is out as long as this
+    /// server runs, but the file still has it.
+    pub fn remove(&self, device: &DeviceId) -> io::Result<bool> {
+        self.shared.remove(device, None)
+    }
+
+    /// Close the port and every connection, and end all threads. A call to
+    /// the host that is under way gets a second to return; after that it is
+    /// left to end by itself, so a host that waits for the thread that calls
+    /// this does not hang. Nothing starts again.
+    pub fn stop(&self) {
+        if self.shared.peers.stop() {
+            self.shared.desk.stop();
+            // Only once: later the port may be somebody else's.
+            listen::wake(self.port);
+        }
+        self.shared.threads.wait(self.shared.timing.stop);
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}

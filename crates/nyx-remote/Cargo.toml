@@ -1,0 +1,19 @@
+[package]
+name = "nyx-remote"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "A phone as a remote for NyX: pairing, the encrypted channel, the server in the app and the client on the phone"
+publish = false
+
+[dependencies]
+getrandom = "0.4"
+hkdf = "0.13"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+# Only what Noise_NNpsk0_25519_ChaChaPoly_SHA256 needs, all of it in Rust.
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-curve25519", "use-getrandom", "use-sha2"] }
+# The same code as 0.4.0, on the curve25519-dalek, sha2 and hkdf that snow and
+# this crate use. 0.4.0 would bring an older one of each along.
+spake2 = { version = "=0.5.0-pre.0", features = ["getrandom"] }

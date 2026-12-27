@@ -1,0 +1,38 @@
+//! How much of everything is taken. What comes over the network is never
+//! trusted, so each of these is checked before anything is kept or allocated.
+
+/// The version of the protocol. It is in the preamble, so a Mac tells a phone
+/// of another version so before anything else is said.
+pub const PROTOCOL: u8 = 1;
+
+/// Most bytes of one message, either way.
+pub const MAX_MESSAGE: usize = 4 * 1024 * 1024;
+/// Most bytes of what a phone says before it is known: its name as it is
+/// paired, or its `hello`.
+pub(crate) const MAX_FIRST: usize = 4 * 1024;
+
+/// Most connections at once.
+pub const MAX_PEERS: usize = 8;
+/// Most of them that have not proved yet who they are.
+pub const MAX_STRANGERS: usize = 4;
+/// Most of them from one device. A phone that changed networks leaves dead
+/// ones behind; its new one closes the oldest.
+pub const MAX_PER_DEVICE: usize = 3;
+
+/// How many wrong tries make a code void.
+pub const MAX_FAILURES: u32 = 3;
+
+/// Most messages that wait to be sent on one connection. The workspace is not
+/// among them: only the newest of it ever waits.
+pub(crate) const MAX_WAITING: usize = 64;
+
+/// Longest name of a phone or of a Mac, in characters.
+pub(crate) const MAX_NAME: usize = 64;
+
+/// `name` as it is shown and stored: on one line, not longer than
+/// [`MAX_NAME`], and `without` when nothing is left of it.
+pub(crate) fn name(name: &str, without: &str) -> String {
+    let clean: String = name.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !c.is_control()).collect();
+    let cut: String = clean.trim().chars().take(MAX_NAME).collect();
+    if cut.is_empty() { without.into() } else { cut }
+}
