@@ -13,7 +13,7 @@ use super::*;
 use crate::pagescript::phone;
 use crate::remote::host::{Reply, SEEING, TYPING, too_late};
 use crate::agents::KEPT;
-use crate::remote::look::{CODE_IN, CODE_ON, Coming, KEPT_IN, KEPT_ON, NOT_THERE, PAGES_OFF, PRIVATE, PRIVATE_IN, PRIVATE_ON, SCREEN_OFF, Sight, VIEW_ONLY};
+use crate::remote::look::{CODE_IN, CODE_ON, CODE_PRINTED, Coming, KEPT_IN, KEPT_ON, NOT_THERE, PAGES_OFF, PRIVATE, PRIVATE_IN, PRIVATE_ON, SCREEN_OFF, Sight, VIEW_ONLY};
 use crate::webview::browser::Taken;
 
 /// The tags of what is asked of a page for a phone start here, under those of
@@ -137,8 +137,12 @@ impl App {
         Ok(screen)
     }
 
-    /// Refuses with `why` what the panel shows a code in.
+    /// Refuses with `why` what the panel shows a code in. The command prints one in a
+    /// terminal, and nobody knows in which.
     fn no_code(&self, only: Option<WindowId>, why: &'static str) -> Result<(), &'static str> {
+        if self.remote.ticket.as_ref().is_some_and(|ticket| ticket.ends(Instant::now()).is_some()) {
+            return Err(CODE_PRINTED);
+        }
         let windows = self.windows.values().map(|win| (win.window.id(), win.phone.open));
         if code_shows(self.remote.shown.code.is_some(), windows, only) { Err(why) } else { Ok(()) }
     }

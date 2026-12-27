@@ -22,6 +22,7 @@ pub const KEPT_IN: &str = "A pane that is kept on the Mac is in this window: pho
 pub const KEPT_ON: &str = "A pane that is kept on the Mac is open in NyX: phones do not see the screen meanwhile";
 pub const CODE_IN: &str = "The Phone panel shows a code that pairs a phone in this window: close it, and the window can be seen";
 pub const CODE_ON: &str = "The Phone panel of NyX shows a code that pairs a phone: close it, and the screen can be seen";
+pub const CODE_PRINTED: &str = "`nyx remote pair` shows a code that pairs a phone on this Mac: once it has ended, this can be seen";
 pub const VIEW_ONLY: &str = "View only: a phone can do something only in a web page";
 pub const NOT_THERE: &str = "This is not open any more";
 

@@ -903,7 +903,8 @@ once it is sent. These are the rules for the app on the Mac, as the crate cannot
 - **A pane that is kept on the Mac** is dealt with in the same way: no picture of its window, nor of
   a screen while it is open.
 - **A code that pairs a phone** is in no picture: while the Phone panel shows one, its window is refused and
-  so is every screen. Whoever has one phone would have as many as they like.
+  so is every screen. While `nyx remote pair` waits, all windows and screens are, as it prints one in some
+  terminal. Whoever has one phone would have as many as they like.
 - All of that is asked again once the picture is there, as it can take seconds.
 - Windows and screens are only to look at. What is done to one is refused, with words that
   say so. So is what is done to a private page.

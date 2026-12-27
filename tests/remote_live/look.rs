@@ -170,6 +170,19 @@ fn a_phone_sees_a_page_and_does_something_in_it() {
         };
         assert!(why.unwrap_err().to_string().contains("View only"));
     }
+    // No phone sees the code for another one.
+    let mut pairing = nyx(&["remote", "pair"]).stdout(Stdio::piped()).spawn().unwrap();
+    let mut lines = BufReader::new(pairing.stdout.take().unwrap()).lines().map(Result::unwrap);
+    assert!(lines.any(|line| line.starts_with("Link: ")));
+    assert!(session.look_shot(LookTarget::window(window), 1200, WAIT).unwrap_err().to_string().contains("shows a code that pairs a phone"));
+    session.look_shot(target, 1200, WAIT).unwrap();
+    pairing.kill().unwrap();
+    pairing.wait().unwrap();
+    let end = Instant::now() + SECS(20);
+    while session.look_shot(LookTarget::window(window), 1200, WAIT).is_err() {
+        assert!(Instant::now() < end, "it can be seen again");
+        std::thread::sleep(SECS(1));
+    }
     assert!(session.look_shot(LookTarget::pane(terminal), 600, WAIT).unwrap_err().to_string().contains("no web page"));
     assert!(session.look_shot(LookTarget::pane(999_999), 600, WAIT).is_err());
 
