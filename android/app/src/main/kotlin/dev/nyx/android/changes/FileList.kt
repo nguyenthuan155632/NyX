@@ -92,7 +92,7 @@ private fun LazyListScope.group(
     onMove: (List<ChangedFile>) -> Unit,
 ) {
     if (files.isEmpty()) return
-    item(key = title) {
+    item(key = title, contentType = "group") {
         Row(
             Modifier.padding(start = 4.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -103,7 +103,7 @@ private fun LazyListScope.group(
             QuietButton(all, { onMove(files) }, enabled = online)
         }
     }
-    itemsIndexed(files, key = { _, it -> "$title ${it.path}" }) { index, file ->
+    itemsIndexed(files, key = { _, it -> "$title ${it.path}" }, contentType = { _, _ -> "file" }) { index, file ->
         val first = index == 0
         val last = index == files.lastIndex
         Column(

@@ -30,7 +30,7 @@ class FakeShell(pane: Pane?) {
 
     init {
         output += when {
-            printing -> earlierRequests() + SampleTerminal.devServer
+            printing -> earlierWork() + earlierRequests() + SampleTerminal.devServer
             pane?.kind == Pane.Kind.Agent -> SampleTerminal.agentPane
             pane?.name == "shell" && pane.id == 13L -> SampleTerminal.shell
             else -> emptyList()
@@ -136,6 +136,9 @@ class FakeShell(pane: Pane?) {
         val end = (before - dropped).coerceIn(0, above.toLong()).toInt()
         return all.subList((end - count).coerceAtLeast(0), end)
     }
+
+    /** Far above: colours, signs and wide letters, as much as a long day leaves behind. */
+    private fun earlierWork() = List(15) { SampleTerminal.styles + SampleTerminal.agentPane }.flatten()
 
     private fun earlierRequests() = (0 until 180).map { minute ->
         term(SampleTerminal.serverLine("%02d:%02d:07".format(11 + minute / 60, minute % 60), minute % 60))

@@ -33,7 +33,7 @@ internal fun Modifier.fadedUnless(online: Boolean): Modifier = alpha(if (online)
 
 /** [modifier] is for every card, where the list around them is not faded as a whole. */
 internal fun LazyListScope.waitingCards(home: HomeView, modifier: Modifier = Modifier) {
-    items(home.waiting, key = { "waiting ${it.pane.id}" }) {
+    items(home.waiting, key = { "waiting ${it.pane.id}" }, contentType = { "waiting" }) {
         WaitingCard(
             waiting = it,
             now = home.now,
@@ -49,10 +49,10 @@ internal fun LazyListScope.waitingCards(home: HomeView, modifier: Modifier = Mod
 /** The windows with their tabs, in [columns]. */
 internal fun LazyListScope.windows(home: HomeView, columns: Int = 1, modifier: Modifier = Modifier) {
     for (window in home.workspace?.windows.orEmpty()) {
-        item(key = "window ${window.id}") {
+        item(key = "window ${window.id}", contentType = "window") {
             WindowHeader(window, home.online, onNewTab = { home.actions.newTab(window.id) }, modifier)
         }
-        items(window.tabs.chunked(columns), key = { "tab ${it.first().id}" }) { row ->
+        items(window.tabs.chunked(columns), key = { "tab ${it.first().id}" }, contentType = { "tab" }) { row ->
             Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 for (tab in row) {
                     TabCard(tab, home.now, onOpen = { home.onOpen(window.id, tab, it) }, Modifier.weight(1f))

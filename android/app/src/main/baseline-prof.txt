@@ -1,0 +1,24 @@
+# What is compiled when the app is installed and not only after it has run for a while: everything of the pages that
+# scroll, and what they are given. The libraries bring rules of their own.
+HSPLdev/nyx/android/*;->**(**)**
+HSPLdev/nyx/android/agent/**;->**(**)**
+HSPLdev/nyx/android/changes/**;->**(**)**
+HSPLdev/nyx/android/design/**;->**(**)**
+HSPLdev/nyx/android/diff/**;->**(**)**
+HSPLdev/nyx/android/findings/**;->**(**)**
+HSPLdev/nyx/android/home/**;->**(**)**
+HSPLdev/nyx/android/link/*;->**(**)**
+HSPLdev/nyx/android/link/real/**;->**(**)**
+HSPLdev/nyx/android/main/**;->**(**)**
+HSPLdev/nyx/android/terminal/**;->**(**)**
+HSPLdev/nyx/android/words/**;->**(**)**
+Ldev/nyx/android/*;
+Ldev/nyx/android/agent/**;
+Ldev/nyx/android/changes/**;
+Ldev/nyx/android/design/**;
+Ldev/nyx/android/diff/**;
+Ldev/nyx/android/findings/**;
+Ldev/nyx/android/home/**;
+Ldev/nyx/android/link/*;
+Ldev/nyx/android/main/**;
+Ldev/nyx/android/terminal/**;

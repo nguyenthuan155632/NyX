@@ -94,8 +94,9 @@ switch to the terminal are theirs. The rest reads as a chat:
   table and code scroll sideways in their own box and never widen the page.
 - Steps between two messages are one line in words. Pictures stand below that line, never inside it. What the agent does
   now is the last line, with `WorkingDots`.
-- The reply field floats over the end of the conversation, which fades out below it. When the agent asks, the sheet
-  with the answers takes its place, and its last row leads to the field.
+- The reply field floats over the end of the conversation, which fades out below it. From the field down to the keyboard
+  there is only the ground. Under the bar at the top the text fades out too. When the agent asks, the sheet with the
+  answers takes the place of the field, and its last row leads to the field.
 - The list keeps to its end only while the person is there. Else a round button leads back, with a dot for news.
 - Holding a message offers to copy it or to select its text. What a held finger does is among the actions of a screen
   reader too.

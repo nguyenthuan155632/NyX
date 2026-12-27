@@ -65,7 +65,7 @@ fun FindingList(
         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp + bottom),
     ) {
         val running = reviews.filter { it.state == Review.State.Running }
-        itemsIndexed(running, key = { _, it -> "running ${it.id}" }) { _, it ->
+        itemsIndexed(running, key = { _, it -> "running ${it.id}" }, contentType = { _, _ -> "running" }) { _, it ->
             RunningCard(it, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp))
         }
         if (reviews.all { it.findings.isEmpty() }) {
@@ -84,7 +84,7 @@ private fun LazyListScope.review(
     selected: String?,
     model: FindingsModel,
 ) {
-    item(key = "review ${review.id}") {
+    item(key = "review ${review.id}", contentType = "review") {
         Row(
             Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -104,7 +104,7 @@ private fun LazyListScope.review(
         }
     }
     val last = review.findings.lastIndex
-    itemsIndexed(review.findings, key = { _, it -> "${review.id} ${it.id}" }) { index, finding ->
+    itemsIndexed(review.findings, key = { _, it -> "${review.id} ${it.id}" }, contentType = { _, _ -> "finding" }) { index, finding ->
         FindingRow(finding, index == 0, index == last, finding.id == selected) { model.open(finding) }
     }
 }

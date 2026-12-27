@@ -68,7 +68,14 @@ stays paired. It is not for a store.
 
 To measure, build it with `-Pnyx.samples`. It then has the [sample content](#sample-content) too, with **A long day** to
 scroll through and **A long day that goes on** for what arrives meanwhile. `adb shell dumpsys gfxinfo dev.nyx.android` says
-how long the frames took.
+how long the frames took. The log of **dev server** in the sample is a terminal with a long history.
+
+`app/src/main/baseline-prof.txt` names what is compiled ahead. Android does that by itself some time after installing. To
+have it at once, start the app and then:
+
+```sh
+adb shell cmd package compile -m speed-profile -f dev.nyx.android
+```
 
 ## Trying it without NyX
 

@@ -226,11 +226,9 @@ class TerminalFlowTest {
     @Test
     fun `scrolling up shows the history and stays there while the server prints`() {
         open("dev server")
-        repeat(4) {
-            terminal.performTouchInput { swipeDown() }
-            settle()
-        }
-        settle(1_000)
+        terminal.performTouchInput { swipeDown() }
+        // Until the fling has come to rest.
+        repeat(4) { settle() }
         val before = shown
         assertTrue(before, before.lines().count { it.contains("GET  /items/") } > 10)
         assertFalse(before, before.contains("/auth/refresh"))
