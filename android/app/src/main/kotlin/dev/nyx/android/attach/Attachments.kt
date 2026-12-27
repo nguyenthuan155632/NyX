@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -120,9 +121,9 @@ class Attachments(
         work.job = scope.launch { send(id, made) }
     }
 
-    /** Waits until the Mac has all of them, and says what it calls each, by its id. Null when one failed. */
-    suspend fun files(): Map<Long, String>? {
-        val done = all.first { all -> all.all { it.state is Attached.State.There } || all.any { it.state is Attached.State.Failed } }
+    /** Waits until the Mac has all of them, or [only] these, and says what it calls each, by its id. Null when one failed. */
+    suspend fun files(only: Set<Long>? = null): Map<Long, String>? {
+        val done = all.map { all -> all.filter { only == null || it.id in only } }.first { all -> all.all { it.state is Attached.State.There } || all.any { it.state is Attached.State.Failed } }
         return done.associate { it.id to ((it.state as? Attached.State.There)?.file ?: return null) }
     }
 

@@ -62,6 +62,8 @@ sealed interface AgentItem {
         val pictures: List<PictureRef> = emptyList(),
         /** Other files that went with it. */
         val files: List<SentFile> = emptyList(),
+        /** The agent works, and has not read it yet. Only a newer Mac says so. */
+        val queued: Boolean = false,
     ) : AgentItem
 
     /** What the agent says. */

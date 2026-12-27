@@ -62,6 +62,7 @@ import dev.nyx.android.agent.steps.StepGroup
 import dev.nyx.android.agent.sub.ReportButton
 import dev.nyx.android.agent.sub.SubAgentGroup
 import dev.nyx.android.agent.sub.TeamLook
+import dev.nyx.android.attach.Echo
 import dev.nyx.android.design.FieldShape
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
@@ -87,6 +88,9 @@ data class ConversationEnd(
     /** To what a subagent found. */
     val onReport: (() -> Unit)? = null,
 )
+
+/** How far what was sent from here is, by its name in the conversation, and the way back into the field. */
+class EchoLook(val states: Map<String, Echo.State> = emptyMap(), val onTakeBack: (id: String) -> Unit = {})
 
 /** What a tap or a held finger in the conversation opens. */
 class ConversationTaps(
@@ -123,11 +127,12 @@ fun ConversationList(
     /** The step to go to, once. */
     jump: String? = null,
     onJumped: () -> Unit = {},
+    echoes: EchoLook = EchoLook(),
 ) {
     var open by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val shown = rememberLines(items)
     val lines = shown.lines
-    val (list, follow) = rememberFollow(shown.items, working?.activity, Triple(end.question, end.stopped, working != null))
+    val (list, follow) = rememberFollow(shown.items, working?.activity, listOf(end.question, end.stopped, working != null, echoes.states.values.filterIsInstance<Echo.State.Unsure>()))
     val scope = rememberCoroutineScope()
     val over = with(LocalDensity.current) { 32.dp.roundToPx() }
 
@@ -191,7 +196,7 @@ fun ConversationList(
                 InColumn(line.space) {
                     when (val content = line.content) {
                         is Line.Content.Part -> Part(content, answer, taps.message)
-                        is Line.Content.Whole -> Whole(content.entry, line.key in open, pictures, online, TeamLook(now, online, end.closed, asking), taps, onToggle)
+                        is Line.Content.Whole -> Whole(content.entry, line.key in open, pictures, online, TeamLook(now, online, end.closed, asking), taps, echoes, onToggle)
                     }
                 }
             }
@@ -254,9 +259,10 @@ private fun Whole(
     online: Boolean,
     team: TeamLook,
     taps: ConversationTaps,
+    echoes: EchoLook,
     onToggle: (String) -> Unit,
 ) = when (entry) {
-    is Entry.Said -> Said(entry, pictures, online, taps.picture, { taps.pointed(entry.prompt.id, it) }) { taps.message(entry.prompt.id) }
+    is Entry.Said -> Said(entry, pictures, online, echoes.states[entry.key], { echoes.onTakeBack(entry.key) }, taps.picture, { taps.pointed(entry.prompt.id, it) }) { taps.message(entry.prompt.id) }
     is Entry.Steps -> Column {
         StepGroup(entry.steps, open, { onToggle(entry.key) }, taps.step)
         if (entry.shots.isNotEmpty()) {

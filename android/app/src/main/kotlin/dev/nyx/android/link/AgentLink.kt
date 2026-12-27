@@ -66,8 +66,11 @@ interface AgentSession : AskAnswers {
     /** Why there is nothing to read, in the words of the Mac. */
     val refusal: StateFlow<String?> get() = NoRefusal
 
-    /** Free text, sent with Return. [done] is called when the agent has it, on the thread of the link. */
-    fun reply(text: String, done: () -> Unit = {})
+    /**
+     * Free text, sent with Return. [done] is called when the agent has it, on the thread of the link. When it does not get
+     * there [failed] has it, or [unsent] without one.
+     */
+    fun reply(text: String, failed: ((Unsent) -> Unit)? = null, done: () -> Unit = {})
 
     /** What can be typed after a "/", none when the Mac does not say, and null when it cannot be asked. */
     suspend fun commands(): List<AgentCommand>? = emptyList()

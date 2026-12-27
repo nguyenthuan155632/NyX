@@ -1,6 +1,7 @@
 package dev.nyx.android.agent
 
 import androidx.compose.foundation.layout.Column
+import dev.nyx.android.attach.Echo
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
@@ -234,14 +235,6 @@ class AgentScreenshots(private val theme: String) {
         Page(view(AgentStatus.Finished, sample.finished, info = sample.info))
     }
 
-    private fun attaching(): Attaching {
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        val scope = CoroutineScope(Dispatchers.Main.immediate)
-        val files = PictureFiles(app)
-        val outgoing = Outgoing(11, scope, phoneWords(), Attachments(scope, phoneWords(), { ScriptedUploads() }, flowOf(true)), { ScriptedUploads() }, flowOf(false))
-        return Attaching(outgoing, Outbox(scope, phoneWords(), FakeLink(scope), { ScriptedUploads() }, Preparer(app, files, { PictureSize.Large }), files), takes = true)
-    }
-
     /** Nothing said yet, and the field has the caret: all of the three lines and of the hint is there. */
     private fun begun(name: String, fontScale: Float = 1f) {
         compose.show(dark = theme == "dark", fontScale, keyboard = 300) {
@@ -261,6 +254,19 @@ class AgentScreenshots(private val theme: String) {
 
     @Test
     fun begunLarge() = begun("agent-begun-large-font", fontScale = 2f)
+
+    /** What was sent from here, from its first moment on, and one that waits at the Mac. */
+    @Test
+    fun echoes() {
+        val attaching = attaching()
+        val said = attaching.outgoing.echoes
+        said.add("And why did nobody see it?").let { said.change(it, Echo.State.Sent) }
+        said.add("Then look at the other branch.").let { said.change(it, Echo.State.Unsure("Couldn’t send the reply: the connection was lost.")) }
+        said.add("Also run the linter.")
+        val queued = AgentItem.Prompt("q", "Look at the tablet too.", queued = true)
+        said.tell(sample.working + queued, emptyMap())
+        picture("agent-echoes") { Page(view(AgentStatus.Working("Editing timeout.test.ts"), sample.working + queued, info = sample.info), attaching = attaching) }
+    }
 
     @Test
     fun infoLarge() = picture("agent-info-large-font", fontScale = 2f) {

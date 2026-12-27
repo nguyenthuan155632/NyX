@@ -137,7 +137,7 @@ parts together and `main/MainScreen` leads from page to page.
 | `pair` | The first screen, the scanner, links that are pasted, shared or opened |
 | `home` | The workspace. `home/wide` is for foldables and tablets |
 | `agent` | The conversation of an agent and its questions. `agent/sub` is that of a subagent, `agent/commands` what is offered after a `/`: a part of a name is completed there and never sent |
-| `attach` | Pictures and files on their way to the Mac. `Preparer` makes a file of what was picked: upright, smaller, without where it was taken; any other file is copied as it is (`Documents`). `Attachments` sends it, `Outgoing` hands it to an agent with the text, `Pasting` to a terminal, and `Outbox` keeps both for every pane |
+| `attach` | Pictures and files on their way to the Mac. `Preparer` makes a file of what was picked: upright, smaller, without where it was taken; any other file is copied as it is (`Documents`). `Attachments` sends it, `Outgoing` hands it to an agent with the text, `Echoes` keeps what was said until the Mac tells it (`Reconcile`), `Pasting` to a terminal, and `Outbox` keeps both for every pane |
 | `terminal` | A pane as a terminal: drawing, keys, selection |
 | `voice` | Speech recognition, and spoken words as typed commands. `Dictation` starts a recogniser again after every pause, until the person stops it; `VoiceSheet` puts the text into the field |
 | `changes`, `findings`, `diff` | The Git panel, the findings of a review, and the lines both show |

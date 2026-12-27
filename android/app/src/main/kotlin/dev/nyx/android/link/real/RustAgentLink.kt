@@ -234,10 +234,11 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             }
         }
 
-        override fun reply(text: String, done: () -> Unit) {
+        override fun reply(text: String, failed: ((Unsent) -> Unit)?, done: () -> Unit) {
             val run = wire.session.value?.run
             act(wire.words.text(R.string.do_send_the_reply), Request.AgentReply(pane, text), done = done) { failure ->
                 val unsure = failure.why.takeIf { failure.unsure }
+                if (failed != null) return@act failed(Unsent(text, unsure, run))
                 // Another one may have failed just before, and not be taken yet.
                 _unsent.update { if (it == null) Unsent(text, unsure, run) else Unsent("${it.text}\n$text", it.unsure ?: unsure, it.run ?: run) }
             }

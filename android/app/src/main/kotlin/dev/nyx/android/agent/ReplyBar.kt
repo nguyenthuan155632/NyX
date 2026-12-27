@@ -62,12 +62,12 @@ fun ReplyBar(
     /** Between the conversation and the field. */
     over: (@Composable (Modifier) -> Unit)? = null,
 ) {
-    val pictures = attach?.outgoing?.pictures?.all?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val every = attach?.outgoing?.pictures?.all?.collectAsStateWithLifecycle()?.value.orEmpty()
+    // Those of a text that was sent stand with it in the conversation.
+    val pictures = every.filterNot { attach?.outgoing?.isWithEcho(it.id) == true }
     val stage = attach?.outgoing?.stage ?: Outgoing.Stage.Writing
-    val note = attach?.outgoing?.let { noteOf(it.stage, it.problem, pictures, it.tooMany, it.left, it.gone) }
-    // What the Mac is just giving to the agent does not change any more.
-    val handing = stage == Outgoing.Stage.Handing
-    val canAdd = enabled && !handing && pictures.size < MOST_PICTURES
+    val note = attach?.outgoing?.let { noteOf(it.stage, it.problem, every, it.tooMany, it.left, it.gone) }
+    val canAdd = enabled && every.size < MOST_PICTURES
     Column(
         Modifier.fillMaxWidth().fadesUp(Nyx.colors.background).aboveSystem(bottom),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -91,7 +91,7 @@ fun ReplyBar(
                     .padding(start = Space.s12, end = Space.s12, top = if (note == null) top else 0.dp, bottom = Space.s12)
                     .alpha(if (enabled) 1f else 0.5f),
                 onSpeak,
-                enabled && !handing,
+                enabled,
                 canSend = offer?.holdsBack != true && stage == Outgoing.Stage.Writing && (text.isNotBlank() || pictures.isNotEmpty()),
                 typing = typing,
                 // A part of a name is never sent: the agent would run what it takes it for.
@@ -116,14 +116,14 @@ fun ReplyBar(
                                 { offer.begin(); typing.begin() },
                                 inside,
                                 if (attach?.takes == true) Leading.Second else Leading.Alone,
-                                enabled = enabled && !handing,
+                                enabled = enabled,
                             )
                         }
                     }
                 } else {
                     null
                 },
-                above = if (pictures.isNotEmpty() && attach != null) ({ AttachedRow(pictures, !handing, attach.outgoing::remove) }) else null,
+                above = if (pictures.isNotEmpty() && attach != null) ({ AttachedRow(pictures, canRemove = true, attach.outgoing::remove) }) else null,
             )
         }
     }

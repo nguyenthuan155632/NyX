@@ -106,6 +106,21 @@ class Outgoing(
     /** The run of NyX in which it was sent. Another one may have another agent in this pane. */
     private var meant = 0
 
+    /** What was said and is not in the conversation of the Mac yet. */
+    val echoes = Echoes()
+
+    /** The one that waits for its pictures and files, or that the Mac is just giving to the agent. */
+    private var going by mutableStateOf<String?>(null)
+
+    /** Its text while it was not sent. */
+    val waiting: String? get() = going?.let(echoes::get)?.takeIf { it.state == Echo.State.Waiting }?.text
+
+    /** Whether the picture or file with this [id] is with a text that was sent, and not with the one that is written now. */
+    fun isWithEcho(id: Long): Boolean = echoes.all.any { echo -> echo.attached.any { it.id == id } }
+
+    /** What goes with the text that is written now. */
+    val free: List<Attached> get() = pictures.all.value.filter { !isWithEcho(it.id) }
+
     fun add(sources: List<Source>) {
         if (stage != Stage.Handing) problem = null
         used = true
@@ -113,17 +128,40 @@ class Outgoing(
         tooMany = !pictures.add(sources)
     }
 
+    /** The conversation of the Mac has these: nothing of them is kept here. */
+    fun told(echoes: List<Echo>) = echoes.forEach { echo -> echo.attached.forEach { pictures.remove(it.id) } }
+
+    /** Puts a text that may not have been sent back into the field, with its pictures and files. Only a tap does. */
+    fun takeBack(id: String) {
+        val echo = echoes[id]?.takeIf { it.state is Echo.State.Unsure } ?: return
+        echoes.remove(id)
+        putBefore(echo.text)
+    }
+
+    private fun putBefore(text: String) {
+        draft.text = listOf(text, draft.text).filter { it.isNotBlank() }.joinToString("\n")
+    }
+
     /**
-     * A reply without files came back. It goes above what was written since. One for an earlier run of NyX is put aside, as
-     * somebody else may be in the pane now.
+     * A reply without files came back. It goes above what was written since, and its [echo] goes. One for an earlier run of
+     * NyX is put aside, as somebody else may be in the pane now. One that may have arrived stays where it stands in the
+     * conversation, and says so.
      */
-    fun giveBack(unsent: Unsent) {
+    fun giveBack(unsent: Unsent, echo: String? = null) {
         val now = written
+        if (echo != null) {
+            // It did arrive.
+            if (echoes[echo] == null && unsent.unsure != null) return
+            if (unsent.unsure != null && (unsent.run == null || now == null || unsent.run == now)) {
+                return echoes.change(echo, Echo.State.Unsure(unsent.unsure))
+            }
+            echoes.remove(echo)
+        }
         if (unsent.run != null && now != null && unsent.run != now) {
             left = Left(listOfNotNull(left?.text?.ifEmpty { null }, unsent.text).joinToString("\n"), left?.files == true)
             return
         }
-        draft.text = listOf(unsent.text, draft.text).filter { it.isNotBlank() }.joinToString("\n")
+        putBefore(unsent.text)
         unsent.unsure?.let(::doubt)
     }
 
@@ -148,7 +186,8 @@ class Outgoing(
         problem = null
         tooMany = false
         pictures.remove(id)
-        if (pictures.all.value.isEmpty()) stop()
+        val left = pictures.all.value.map { it.id }
+        if (going?.let(echoes::get)?.attached?.any { it.id !in left } == true || left.isEmpty()) stop()
     }
 
     fun again() {
@@ -158,10 +197,11 @@ class Outgoing(
 
     /** Sends the draft with the pictures. [asks] is what the page knows of the agent. */
     fun send(asks: Boolean) {
-        if (stage != Stage.Writing || pictures.all.value.isEmpty()) return
+        if (stage != Stage.Writing || free.isEmpty()) return
         problem = null
         if (asks) return refuse(words.text(R.string.attach_asks_now), Why.Asks)
         meant = run.value.number
+        pack()?.let { return refuse(it.message.orEmpty(), it.why) }
         // Whatever kept one of them may be over.
         pictures.again()
         job = scope.launch {
@@ -181,8 +221,9 @@ class Outgoing(
                 asked.first { !it }
                 // The answer is on its way itself.
                 delay(SETTLES_MS)
-                val refusal = hand() ?: return@launch
+                val refusal = pack() ?: hand() ?: return@launch
                 if (refusal.why != Why.Asks) return@launch refuse(refusal.message.orEmpty(), refusal.why)
+                unpack()
                 stage = Stage.AfterAnswer
             }
         }
@@ -192,7 +233,27 @@ class Outgoing(
     fun stop() {
         if (stage == Stage.Handing) return
         job?.cancel()
+        unpack()
         stage = Stage.Writing
+    }
+
+    /** What is written stands in the conversation from now on, and the field is empty. */
+    private fun pack(): NotTaken? {
+        val text = draft.text.trim()
+        // The agent would run what is first in its menu.
+        if (text == "/") return NotTaken(Why.Other, words.text(R.string.attach_slash_alone))
+        going = echoes.add(text, free, Echo.State.Waiting)
+        draft.text = ""
+        return null
+    }
+
+    /** It did not go, and is back in the field. */
+    private fun unpack() {
+        val echo = going?.let(echoes::get)
+        going = null
+        if (echo == null) return
+        echoes.remove(echo.id)
+        putBefore(echo.text)
     }
 
     /** The Mac calls its run [word]. After another one the pictures and files go, and the text is put aside. */
@@ -200,10 +261,15 @@ class Outgoing(
         val before = written
         written = word
         if (before == null || before == word) return
+        unpack()
+        // What is on its way comes back by itself.
+        val unsure = echoes.all.filter { it.state is Echo.State.Unsure }
+        unsure.asReversed().forEach { putBefore(it.text) }
+        val sending = echoes.all.filter { it.state == Echo.State.Sending }.map { it.id }
         val text = draft.text.trim()
         val files = pictures.all.value.isNotEmpty() || gone
         val earlier = left
-        forget()
+        drop { it.id !in sending }
         val texts = listOfNotNull(earlier?.text?.ifEmpty { null }, text.ifEmpty { null })
         if (texts.isNotEmpty() || files || earlier != null) left = Left(texts.joinToString("\n"), files || earlier?.files == true)
     }
@@ -228,7 +294,14 @@ class Outgoing(
     }
 
     fun forget() {
+        drop { true }
+        echoes.clear()
+    }
+
+    private fun drop(echo: (Echo) -> Boolean) {
         job?.cancel()
+        going = null
+        echoes.all.filter(echo).forEach { echoes.remove(it.id) }
         stage = Stage.Writing
         problem = null
         left = null
@@ -238,38 +311,49 @@ class Outgoing(
         pictures.clear()
     }
 
-    /** Null when that was all: it arrived, or one of them failed and says so itself. */
+    /** Null when that was all: it arrived, or may have, or one of the files failed and says so itself. */
     private suspend fun hand(): NotTaken? {
+        val id = going ?: return null
+        val mine = echoes[id]?.attached.orEmpty().map { it.id }.toSet()
         var forgotten = false
         while (true) {
             stage = Stage.Uploading
-            val files = pictures.files()
+            val files = pictures.files(mine)
             if (files.isNullOrEmpty()) {
+                unpack()
                 stage = Stage.Writing
                 return null
             }
             if (!run.isStill(meant)) return NotTaken(Why.Other, words.text(R.string.attach_other_agent))
-            val text = draft.text
-            // It can be typed until now, and the agent would run what is first in its menu.
-            if (text.trim() == "/") return NotTaken(Why.Other, words.text(R.string.attach_slash_alone))
             stage = Stage.Handing
-            val failure = uploads().reply(pane, text.trim(), files.values.toList()).exceptionOrNull()
+            echoes.show(id, pictures.all.value.filter { it.id in mine })
+            echoes.change(id, Echo.State.Sending)
+            val text = echoes[id]?.text.orEmpty()
+            val failure = uploads().reply(pane, text, files.values.toList()).exceptionOrNull()
             if (failure == null) {
-                // What was added meanwhile is for the next one.
-                draft.text = draft.text.removePrefix(text).trimStart()
+                echoes.change(id, Echo.State.Sent)
                 files.keys.forEach(pictures::remove)
                 tooMany = false
+                going = null
                 stage = Stage.Writing
                 return null
             }
             val refusal = failure as? NotTaken ?: NotTaken(Why.Other, failure.message.orEmpty())
+            if (refusal.why == Why.MayBeThere) {
+                echoes.change(id, Echo.State.Unsure(refusal.message.orEmpty()))
+                going = null
+                stage = Stage.Writing
+                return null
+            }
             if (refusal.why != Why.Gone || forgotten) return refusal
             forgotten = true
+            echoes.change(id, Echo.State.Waiting)
             pictures.lost()
         }
     }
 
     private fun refuse(message: String, why: Why) {
+        unpack()
         stage = Stage.Writing
         problem = Problem(message, why)
     }

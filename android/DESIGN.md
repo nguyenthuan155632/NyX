@@ -95,6 +95,9 @@ switch to the terminal are theirs. The rest reads as a chat:
 
 - One column on the `background`, at most `ReadingWidth` wide and in the middle of a wide screen. No cards, no dividers.
 - What the person said is a bubble at the right in `said`, up to 85 % of the width. After 8 lines it folds.
+- It is there with the tap on Send, paler until the Mac has it, and the prompt that the Mac tells takes its place in the same
+  frame. "Queued" is below one that the agent has not read. One that is refused goes back into the field. One that may have
+  arrived says so below, and only a tap puts it back. An answer to a question is not shown before the agent has it.
 - What the agent says has no frame: a document in `AgentType.reading`, with headings, lists, quotes, tables and code. A
   table and code scroll sideways in their own box and never widen the page.
 - Steps between two messages are one line in words. Those that were denied, and those that are not done yet, are counted apart. Pictures stand below that line, never inside it. What the agent does

@@ -3,6 +3,7 @@ package dev.nyx.android.attach
 import dev.nyx.android.R
 import dev.nyx.android.attach.Attached.State
 import dev.nyx.android.attach.Outgoing.Stage
+import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.NotTaken.Why
 import dev.nyx.android.link.Run
 import dev.nyx.android.link.Unsent
@@ -192,10 +193,76 @@ class OutgoingTest {
         out.add(listOf(picture("a")))
         out.send(asks = false)
         pass(5_000)
-        assertEquals(Note.MayBeThere("no: MayBeThere"), noteOf(out.stage, out.problem, out.pictures.all.value))
         assertTrue(mac.handed.isEmpty())
-        assertEquals("look", out.draft.text)
-        assertEquals(1, out.states.size)
+        val echo = out.echoes.all.single()
+        assertEquals("look" to Echo.State.Unsure("no: MayBeThere"), echo.text to echo.state)
+        assertEquals("it stands in the conversation, and not in the field too", "" to emptyList<Attached>(), out.draft.text to out.free)
+        assertNull(noteOf(out.stage, out.problem, out.pictures.all.value))
+        out.draft.text = "newer"
+        out.takeBack(echo.id)
+        assertEquals("look\nnewer", out.draft.text)
+        assertEquals(1, out.free.size)
+        assertTrue(out.echoes.all.isEmpty())
+        pass(5_000)
+        assertTrue(mac.handed.isEmpty())
+    }
+
+    @Test
+    fun `what is sent leaves the field at once, and stands in the conversation with its pictures`() = with { out ->
+        out.draft.text = " what is this? "
+        out.add(listOf(picture("a"), document("notes.txt")))
+        out.send(asks = false)
+        assertEquals("" to emptyList<Attached>(), out.draft.text to out.free)
+        assertEquals("what is this?" to Echo.State.Waiting, out.echoes.all.single().let { it.text to it.state })
+        out.draft.text = "the next one"
+        pass(3_000)
+        assertEquals(listOf("7 'what is this?' [a#1, notes.txt#2]"), mac.handed)
+        val echo = out.echoes.all.single()
+        assertEquals(Echo.State.Sent, echo.state)
+        assertEquals(1 to listOf("notes.txt"), echo.prompt.pictures.size to echo.prompt.files.map { it.name })
+        assertEquals("the next one", out.draft.text)
+        assertTrue(out.states.isEmpty())
+    }
+
+    @Test
+    fun `what is stopped or refused goes back into the field with everything`() = with { out ->
+        fun send() {
+            out.draft.text = "look"
+            out.send(asks = false)
+            out.draft.text = "newer"
+        }
+        out.add(listOf(picture("a")))
+        send()
+        assertEquals("look", out.waiting)
+        out.stop()
+        assertEquals("look\nnewer", out.draft.text)
+        assertEquals(1 to 0, out.free.size to out.echoes.all.size)
+        mac.useFails += Why.Kept
+        send()
+        pass(5_000)
+        assertEquals("look\nnewer", out.draft.text)
+        assertEquals(1 to 0, out.free.size to out.echoes.all.size)
+        assertEquals(Problem("no: Kept", Why.Kept), out.problem)
+        assertTrue(mac.handed.isEmpty())
+    }
+
+    @Test
+    fun `a text alone goes back when it is refused, and stays where it is when it may have arrived`() = with { out ->
+        out.runs("a")
+        val (refused, lost, told) = listOf("one", "two", "three").map { out.echoes.add(it) }
+        out.giveBack(Unsent("one", run = "a"), refused)
+        assertEquals("one", out.draft.text)
+        out.giveBack(Unsent("two", "It may have arrived.", run = "a"), lost)
+        assertEquals("one", out.draft.text)
+        assertEquals(Echo.State.Unsure("It may have arrived."), out.echoes[lost]?.state)
+        // The Mac told it before the connection was lost.
+        out.echoes.tell(listOf(AgentItem.Prompt("p", "three")), mapOf("p" to told))
+        out.giveBack(Unsent("three", "It may have arrived.", run = "a"), told)
+        assertEquals("one", out.draft.text)
+        // Somebody else may be in the pane now.
+        out.runs("b")
+        assertEquals("" to Left("two\none", files = false), out.draft.text to out.left)
+        assertTrue(out.echoes.all.isEmpty())
     }
 
     @Test

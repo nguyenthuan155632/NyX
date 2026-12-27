@@ -37,7 +37,7 @@ private class OpenConversation(agents: AgentLink, pane: Long) : ViewModel() {
     private val _menus = Channel<Boolean>(Channel.CONFLATED)
     val menus = _menus.receiveAsFlow()
 
-    fun replyForMenu(text: String, leaves: Boolean) = session.reply(text) { _menus.trySend(leaves) }
+    fun replyForMenu(text: String, leaves: Boolean) = session.reply(text, done = { _menus.trySend(leaves) })
 
     val pictures = PictureStore { item, picture, side -> agents.picture(pane, item, picture, side) }
 
@@ -87,7 +87,7 @@ fun AgentScreen(
         AgentActions(
             back = onBack,
             openTerminal = onTerminal,
-            reply = { session.reply(it) },
+            reply = { text, sent -> session.reply(text, sent?.failed, sent?.done ?: {}) },
             replyForMenu = open::replyForMenu,
             approve = session::approve,
             deny = session::deny,

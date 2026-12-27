@@ -51,6 +51,7 @@ import dev.nyx.android.agent.sub.TeamSheet
 import dev.nyx.android.agent.sub.teamOf
 import dev.nyx.android.attach.AttachFieldSheet
 import dev.nyx.android.attach.Attaching
+import dev.nyx.android.attach.Echo
 import dev.nyx.android.attach.NoteActions
 import dev.nyx.android.attach.OnPicture
 import dev.nyx.android.attach.dropsPictures
@@ -97,7 +98,8 @@ data class AgentView(
 class AgentActions(
     val back: () -> Unit,
     val openTerminal: () -> Unit,
-    val reply: (String) -> Unit,
+    /** `sent` hears what becomes of it. */
+    val reply: (text: String, sent: Sent?) -> Unit,
     val approve: (ask: String) -> Unit,
     val deny: (ask: String) -> Unit,
     val choose: (ask: String, index: Int) -> Unit,
@@ -105,7 +107,7 @@ class AgentActions(
     val restart: () -> Unit,
     val retry: () -> Unit,
     /** The same for a command that opens a menu in the terminal. The page is left for it when it `leaves`. */
-    val replyForMenu: (text: String, leaves: Boolean) -> Unit = { text, _ -> reply(text) },
+    val replyForMenu: (text: String, leaves: Boolean) -> Unit = { text, _ -> reply(text, null) },
     val takeUnsent: () -> Unit = {},
     /** Reads what is before the first item. */
     val older: () -> Unit = {},
@@ -116,6 +118,9 @@ class AgentActions(
     /** The same on a screen that is wide enough to show it beside the conversation. */
     val lookBeside: (() -> Unit)? = look,
 )
+
+/** Hears whether the agent has a text, or why it has not. */
+class Sent(val done: () -> Unit, val failed: (Unsent) -> Unit)
 
 /** What is below the conversation, or beside it. */
 internal sealed interface Dock {
@@ -158,8 +163,8 @@ fun AgentPage(
 
 @Composable
 private fun Chat(
-    view: AgentView,
-    pictures: Pictures,
+    told: AgentView,
+    macPictures: Pictures,
     shape: DockShape,
     bottom: Dp,
     actions: AgentActions,
@@ -169,6 +174,9 @@ private fun Chat(
     modifier: Modifier,
     onHoldTitle: (() -> Unit)?,
 ) {
+    val echoed = rememberEchoed(attaching?.outgoing, told, macPictures)
+    val pictures = echoed.pictures
+    val view = remember(told, echoed) { if (echoed.items === told.items) told else told.copy(items = echoed.items) }
     val ask = view.ask.takeUnless { view.closed }
     val online = view.status !is AgentStatus.ReadOnly
     val draft = rememberDraft(attaching?.outgoing)
@@ -192,7 +200,7 @@ private fun Chat(
 
     /** With what was picked, or as before when there is nothing. */
     fun send(text: String): Boolean {
-        val outgoing = attach?.outgoing?.takeIf { it.pictures.all.value.isNotEmpty() }
+        val outgoing = attach?.outgoing?.takeIf { it.free.isNotEmpty() }
         // A second tap before the field is drawn empty.
         if (outgoing == null && text.isBlank()) return false
         if (outgoing != null) {
@@ -200,7 +208,16 @@ private fun Chat(
             return false
         }
         attaching?.outgoing?.settled()
-        if (offer.opensMenu(text)) actions.replyForMenu(text, switch) else actions.reply(text)
+        val said = attaching?.outgoing
+        when {
+            offer.opensMenu(text) -> actions.replyForMenu(text, switch)
+            // An answer to what is asked is not shown before the agent has it.
+            ask != null || said == null -> actions.reply(text, null)
+            else -> {
+                val echo = said.echoes.add(text)
+                actions.reply(text, Sent({ said.echoes.change(echo, Echo.State.Sent) }) { said.giveBack(it, echo) })
+            }
+        }
         return true
     }
     BackHandler(enabled = writing) { writingTo = null }
@@ -240,7 +257,21 @@ private fun Chat(
     val toAnswers by rememberUpdatedState { writingTo = null }
     val onQuestion = remember { { toAnswers() } }
     val conversation: @Composable (covered: () -> Dp, Modifier) -> Unit = { covered, place ->
-        Middle(view, online, dock, covered, actions, pictures, opened.taps, onQuestion, place.dragEnds(typing), asking, jump) { jump = null }
+        Middle(
+            view,
+            online,
+            dock,
+            covered,
+            actions,
+            pictures,
+            opened.taps,
+            onQuestion,
+            place.dragEnds(typing),
+            asking,
+            jump,
+            { jump = null },
+            EchoLook(echoed.states) { attaching?.outgoing?.takeBack(it) },
+        )
     }
     val below: @Composable (Dock) -> Unit = { shown ->
         when (shown) {
@@ -353,6 +384,7 @@ private fun Middle(
     asking: String?,
     jump: String?,
     onJumped: () -> Unit,
+    echoes: EchoLook,
 ) {
     val status = view.status
     val last = if (status is AgentStatus.ReadOnly) status.last else status
@@ -380,6 +412,7 @@ private fun Middle(
             asking = asking,
             jump = jump,
             onJumped = onJumped,
+            echoes = echoes,
         )
     }
     val aside = modifier.padding(bottom = covered())

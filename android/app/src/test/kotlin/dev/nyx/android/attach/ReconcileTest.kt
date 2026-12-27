@@ -1,0 +1,131 @@
+package dev.nyx.android.attach
+
+import dev.nyx.android.link.AgentItem
+import dev.nyx.android.link.AgentItem.Message
+import dev.nyx.android.link.AgentItem.Prompt
+import dev.nyx.android.link.PictureRef
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** What was sent from here stands in the conversation exactly once, whatever the Mac makes of it. */
+class ReconcileTest {
+    private val before = listOf(Prompt("p1", "go on"), Message("m1", "Done."))
+    private val echoes = Echoes().also { it.tell(before, emptyMap()) }
+
+    private fun sent(text: String): String = echoes.add(text).also { echoes.change(it, Echo.State.Sent) }
+
+    /** The rows once the Mac tells [items]. */
+    private fun told(vararg items: AgentItem): List<Pair<String, String>> {
+        val all = before + items
+        echoes.tell(all, placesOf(all, echoes.all, echoes.places))
+        return rows(all)
+    }
+
+    private fun settle(vararg items: AgentItem, idle: Boolean = false): List<Pair<String, String>> {
+        val all = before + items
+        echoes.settle(all, idle)
+        return rows(all)
+    }
+
+    private fun rows(items: List<AgentItem>) =
+        withEchoes(items, echoes.all, echoes.places).drop(before.size).map { it.id to ((it as? Prompt)?.text ?: (it as Message).markdown) }
+
+    @Test
+    fun `it is at the end at once, and the prompt of the Mac takes its place and its name`() {
+        val echo = echoes.add("Fix the login")
+        assertEquals(listOf(echo to "Fix the login"), told())
+        assertEquals("before the Mac has answered", listOf(echo to "Fix the login"), told(Prompt("p2", "Fix the login")))
+        assertTrue(echoes.all.isEmpty())
+        assertEquals(listOf(echo to "Fix the login", "m2" to "Yes."), told(Prompt("p2", "Fix the login"), Message("m2", "Yes.")))
+    }
+
+    @Test
+    fun `the same words from before are another prompt`() {
+        val echo = sent("go on")
+        assertEquals(listOf(echo to "go on"), told())
+        assertEquals(1, echoes.all.size)
+    }
+
+    @Test
+    fun `it is known again when an agent or the Mac changed it a little`() {
+        val changed = mapOf(
+            "look  at this\n" to Prompt("a", "[Image #1] look at this", listOf(PictureRef("x"))),
+            "read it" to Prompt("b", "@/tmp/nyx/notes.txt\nread it"),
+            "" to Prompt("c", "[Image #2]", listOf(PictureRef("y"))),
+            "/review the last commit" to Prompt("d", "/review the last commit "),
+            "word ".repeat(30) + "end" to Prompt("e", "word ".repeat(20).trim() + "…"),
+            "Fix the login on the phone, please" to Prompt("f", "Fix the login on the phone"),
+        )
+        for ((text, prompt) in changed) {
+            val echo = sent(text)
+            assertEquals(echo to prompt.text, told(prompt).single())
+            assertTrue(echoes.all.isEmpty())
+        }
+    }
+
+    @Test
+    fun `one that is queued takes the place, and keeps it when the agent reads it`() {
+        val echo = sent("Also run the linter")
+        val all = before + Prompt("queued:1", "Also run the linter", queued = true)
+        echoes.tell(all, placesOf(all, echoes.all, echoes.places))
+        assertEquals(true, (withEchoes(all, echoes.all, echoes.places).last() as Prompt).queued)
+        assertEquals(listOf(echo to "Also run the linter"), told(Prompt("queued:1", "Also run the linter")))
+    }
+
+    @Test
+    fun `two in a row keep their order, also with the same words`() {
+        val (first, second) = listOf(sent("again"), sent("again"))
+        assertEquals(listOf(first to "again", second to "again"), told())
+        assertEquals(listOf(first to "again", second to "again"), told(Prompt("p2", "again")))
+        assertEquals(listOf(second), echoes.all.map { it.id })
+        assertEquals(listOf(first to "again", second to "again"), told(Prompt("p2", "again"), Prompt("p3", "again")))
+    }
+
+    @Test
+    fun `what was typed at the Mac meanwhile takes no place`() {
+        val echo = sent("Fix the login")
+        val typed = Prompt("p2", "What time is it?")
+        assertEquals(listOf("p2" to "What time is it?", echo to "Fix the login"), told(typed))
+        assertEquals(listOf("p2" to "What time is it?", echo to "Fix the login"), told(typed, Prompt("p3", "Fix the login")))
+        assertEquals("nothing is left for later", listOf("p2" to "What time is it?", echo to "Fix the login"), settle(typed, Prompt("p3", "Fix the login")))
+    }
+
+    @Test
+    fun `after a while the next prompt takes the place, whatever it says`() {
+        val (first, second) = listOf(sent("one two three"), sent("four five six"))
+        val other = Prompt("p2", "something else")
+        assertEquals(3, told(other).size)
+        assertEquals(listOf(first to "something else", second to "four five six"), settle(other))
+        assertEquals("the second waits for its own", listOf(second), echoes.all.map { it.id })
+    }
+
+    @Test
+    fun `what was not sent, or may not have been, gives its place to nothing else`() {
+        val waiting = echoes.add("with a picture", state = Echo.State.Waiting)
+        val unsure = echoes.add("hello there").also { echoes.change(it, Echo.State.Unsure("lost")) }
+        val same = Prompt("p2", "with a picture")
+        assertEquals(listOf("p2" to "with a picture", waiting to "with a picture", unsure to "hello there"), settle(same, idle = true))
+        // It did arrive.
+        assertEquals(listOf("p2", unsure, waiting), told(same, Prompt("p3", "hello there")).map { it.first })
+    }
+
+    @Test
+    fun `one that was refused is gone`() {
+        val (first, second) = listOf(sent("one"), sent("two"))
+        echoes.remove(first)
+        assertEquals(listOf(second to "two"), told())
+    }
+
+    @Test
+    fun `a command that leaves no trace goes once the agent has nothing to do`() {
+        sent("/clear")
+        assertEquals(1, settle(idle = false).size)
+        assertEquals(0, settle(idle = true).size)
+        // It was the end of the conversation.
+        val said = sent("hello there")
+        val new = listOf<AgentItem>(Message("n1", "Hello."))
+        echoes.settle(new, idle = true)
+        assertTrue(echoes[said] == null && echoes.places.isEmpty())
+    }
+}

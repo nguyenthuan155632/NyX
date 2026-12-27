@@ -8,12 +8,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -34,6 +39,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso
 import dev.nyx.android.agent.ask.TapGate
 import dev.nyx.android.agent.commands.CommandBook
+import dev.nyx.android.attach.Attaching
 import dev.nyx.android.link.AgentCommand
 import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Prompt
@@ -69,6 +75,7 @@ class AgentPageTest {
     private val sample = SampleConversation
     private val calls = Calls()
     private val speech = ScriptedSpeech("Not yet.")
+    private var attaching: Attaching? = null
     private var asked = 0
     private var offered: List<AgentCommand>? = SampleCommands.all
     private val commands = CommandBook { asked++; offered }
@@ -79,7 +86,7 @@ class AgentPageTest {
 
     private fun open(view: AgentView, millis: Long = 1_000) {
         shown = view
-        compose.show(dark = false) { Page(shown, speech, calls, commands = commands) }
+        compose.show(dark = false) { Page(shown, speech, calls, commands = commands, attaching = attaching) }
         pause(millis)
     }
 
@@ -584,6 +591,59 @@ class AgentPageTest {
         change(shown.copy(items = items + AgentItem.Prompt("41", "Go on")))
         pause(2_000)
         sees("Go on")
+    }
+
+    private val prompts get() = compose.onAllNodesWithText("Go on")
+
+    @Test
+    fun `what is sent is there at once, and the prompt of the Mac takes its place`() {
+        attaching = attaching()
+        open(view(AgentStatus.Working(), long))
+        typing("Go on")
+        tapOn("Send")
+        prompts.assertCountEquals(1)
+        sees("Go on")
+        compose.onNodeWithText("Go on").assert(hasStateDescription("Sending"))
+        val place = compose.onNodeWithText("Go on").getBoundsInRoot()
+        compose.runOnUiThread { calls.sent!!.done() }
+        pause()
+        compose.onNodeWithText("Go on").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        // In no frame there are two of them or none.
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { shown = shown.copy(items = long + AgentItem.Prompt("41", "Go on", queued = false)) }
+        repeat(20) {
+            compose.mainClock.advanceTimeByFrame()
+            prompts.assertCountEquals(1)
+            assertEquals(place, compose.onNodeWithText("Go on").getBoundsInRoot())
+        }
+    }
+
+    @Test
+    fun `what may not have been sent says so where it stands, and only a tap puts it back`() {
+        attaching = attaching()
+        open(view(AgentStatus.Finished, long))
+        typing("Go on")
+        tapOn("Send")
+        compose.runOnUiThread { calls.sent!!.failed(Unsent("Go on", "Couldn’t send the reply: the connection was lost.")) }
+        compose.waitForIdle()
+        pause(2_000)
+        sees("May not have been sent")
+        sees("Reply to claude")
+        tap("Put it back in the field")
+        misses("May not have been sent")
+        holds("Go on")
+        assertEquals(listOf("reply Go on"), calls.made)
+    }
+
+    @Test
+    fun `an answer in the field is not shown before the agent has it`() {
+        attaching = attaching()
+        open(permission)
+        tap("Reply with something else")
+        typing("Go on")
+        tapOn("Send")
+        prompts.assertCountEquals(0)
+        assertEquals(listOf("reply Go on"), calls.made)
     }
 
     @Test

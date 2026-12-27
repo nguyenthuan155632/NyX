@@ -397,6 +397,10 @@
     <string name="agent_report">Report</string>
     <string name="agent_report_reading">Reading the report…</string>
     <string name="agent_report_gone">The conversation has gone on since, and this report is not at hand any more.</string>
+    <string name="agent_echo_sending">Sending</string>
+    <string name="agent_echo_queued">Queued</string>
+    <string name="agent_echo_unsure">May not have been sent</string>
+    <string name="agent_echo_take_back">Put it back in the field</string>
     <string name="agent_answer_may_be_there">This answer may have arrived already. Look before you send it again.</string>
     <!-- A file that went with a message. Tapping it says this. -->
     <string name="agent_file_on_mac">This file is on the Mac. It can’t be opened from the phone.</string>

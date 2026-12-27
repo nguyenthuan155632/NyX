@@ -13,6 +13,7 @@ import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.PictureRef
 import dev.nyx.android.link.SentFile
 import dev.nyx.android.link.SubAgent
+import dev.nyx.android.link.Unsent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -138,7 +139,7 @@ class FakeAgentSession(
 
     override suspend fun commands(): List<AgentCommand>? = SampleCommands.all
 
-    override fun reply(text: String, done: () -> Unit) {
+    override fun reply(text: String, failed: ((Unsent) -> Unit)?, done: () -> Unit) {
         if (!online) return
         add(Prompt(id(), text))
         done()
