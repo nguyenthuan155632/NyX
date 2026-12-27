@@ -256,7 +256,7 @@ class AgentPageTest {
     @Test
     fun `a picture opens over the page, among all the others`() {
         open(view(AgentStatus.Finished, SampleAnswers.pictures(SINCE)))
-        compose.onNodeWithContentDescription("Sign in, laptop, and 2 more").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Sign in, laptop, and 2 more pictures").assertIsDisplayed()
         tapOn("Sign in, small phone")
         sees("3 of 7")
         compose.onAllNodes(isRoot()).onLast().performTouchInput { swipeLeft() }

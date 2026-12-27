@@ -426,7 +426,10 @@
     <string name="agent_picture_read">Picture it read</string>
     <string name="agent_picture_tool">Picture</string>
     <string name="agent_picture_screenshot">Screenshot</string>
-    <string name="agent_picture_more">%1$s, and %2$d more</string>
+    <plurals name="agent_picture_more">
+        <item quantity="one">%1$s, and %2$d more picture</item>
+        <item quantity="other">%1$s, and %2$d more pictures</item>
+    </plurals>
     <string name="agent_picture_retry">%1$s can’t be shown. Try again</string>
     <string name="agent_picture_place">%1$d of %2$d</string>
     <string name="agent_picture_failed">This picture can’t be shown.</string>
