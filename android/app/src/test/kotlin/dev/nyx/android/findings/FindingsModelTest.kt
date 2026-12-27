@@ -1,10 +1,13 @@
 package dev.nyx.android.findings
 
+import dev.nyx.android.R
 import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeFindingsLink.Scene
 import dev.nyx.android.link.fake.SampleFindings
+import dev.nyx.android.link.real.NotDone
+import dev.nyx.android.words.Words
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -86,6 +89,29 @@ class FindingsModelTest {
         send("look at the locks")
         model.askReview()
         assertEquals("", model.asking?.note)
+    }
+
+    @Test
+    fun `a request that got no answer may have arrived, and one that was refused has not`() = runTest(dispatcher) {
+        val numbers = object : Words {
+            override fun text(id: Int, vararg values: Any) = "$id"
+            override fun plural(id: Int, count: Int, vararg values: Any) = "$id"
+            override fun list(id: Int) = emptyList<String>()
+        }
+        var failure = NotDone("Couldn’t ask.", unsure = true)
+        val fake = FakeFindingsLink(backgroundScope) { 0 }
+        val model = FindingsModel(object : FindingsLink by fake {
+            override suspend fun askReview(pane: Long?, note: String?): Result<Unit> = Result.failure(failure)
+        })
+        fun said(): String {
+            model.askReview()
+            model.send(checkNotNull(model.asking), SampleFindings.agents.first(), "")
+            testScheduler.advanceTimeBy(2_000)
+            return checkNotNull(model.note).text(numbers)
+        }
+        assertEquals("Couldn’t ask. ${R.string.agent_may_have_it}", said())
+        failure = NotDone("Couldn’t ask.")
+        assertEquals("Couldn’t ask.", said())
     }
 
     @Test

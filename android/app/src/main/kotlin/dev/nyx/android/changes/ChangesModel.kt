@@ -24,6 +24,7 @@ import dev.nyx.android.link.Shown
 import dev.nyx.android.link.valueOrNull
 import dev.nyx.android.words.Phrase
 import dev.nyx.android.words.notDone
+import dev.nyx.android.words.notSent
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -250,7 +251,7 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
         once.run(refusal) {
             link.askToMend(repo.id, refusal)
                 .onSuccess { note = Phrase { words -> words.text(R.string.sent_to, repo.agent.orEmpty()) } }
-                .onFailure { note = notDone(it) }
+                .onFailure { note = notSent(it) }
         }
     }
 

@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import dev.nyx.android.R
+import dev.nyx.android.link.real.NotDone
 
 /** Where the functions that choose words get them from. They stay free of Android and can be tested by themselves. */
 interface Words {
@@ -43,3 +44,9 @@ fun rememberWords(): Words {
 
 /** Why the Mac did not do what it was asked: what it said, if it said something. */
 fun notDone(error: Throwable) = Phrase { error.message ?: it.text(R.string.mac_could_not) }
+
+/** The same for what goes to an agent, which would do it twice. */
+fun notSent(error: Throwable) = Phrase { words ->
+    val why = notDone(error).text(words)
+    if ((error as? NotDone)?.unsure == true) "$why ${words.text(R.string.agent_may_have_it)}" else why
+}

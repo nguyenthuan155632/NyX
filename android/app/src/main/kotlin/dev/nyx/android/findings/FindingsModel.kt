@@ -18,6 +18,7 @@ import dev.nyx.android.link.Shown
 import dev.nyx.android.link.valueOrNull
 import dev.nyx.android.words.Phrase
 import dev.nyx.android.words.notDone
+import dev.nyx.android.words.notSent
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -201,7 +202,7 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
         val said = Phrase {
             if (agent.pane == null) it.text(R.string.sent_to_new) else it.text(R.string.sent_to, agent.name)
         }
-        val begun = act(asked.key, said) {
+        val begun = act(asked.key, said, ::notSent) {
             notes -= asked.key
             val sent = if (asked.finding == null) {
                 link.askReview(agent.pane, words)
@@ -217,9 +218,9 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
     }
 
     /** [about] is what is changed: a second tap on it is not for something else. */
-    private fun act(about: String, done: Phrase? = null, what: suspend () -> Result<Unit>): Boolean = once.run(about) {
+    private fun act(about: String, done: Phrase? = null, failed: (Throwable) -> Phrase = ::notDone, what: suspend () -> Result<Unit>): Boolean = once.run(about) {
         what()
             .onSuccess { if (done != null) note = done }
-            .onFailure { note = notDone(it) }
+            .onFailure { note = failed(it) }
     }
 }
