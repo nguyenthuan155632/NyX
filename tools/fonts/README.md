@@ -27,6 +27,8 @@ cd no-mark-left-behind
 - The Android app carries Regular and Bold as
   `android/app/src/main/res/font/no_mark_left_behind*.ttf`. Copy them from
   `dist/` after a build.
+- It is under the SIL Open Font License:
+  `android/licenses/NoMarkLeftBehind-OFL.txt`.
 - On a Mac, copy `dist/*.ttf` to `~/Library/Fonts` and set
   `font_family = "No Mark Left Behind"` in `~/.config/nyx/config.toml`.
 
