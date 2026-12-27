@@ -7,11 +7,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use nyx_images::PLACEHOLDER;
-use nyx_remote::{TermColor, TermCursor, TermGone, TermHistory, TermLine, TermRun, TermScreen, TermShape, TermStatus};
+use nyx_remote::{Picture, TermColor, TermCursor, TermGone, TermHistory, TermLine, TermRun, TermScreen, TermShape, TermStatus};
 use nyx_vt::{Cell, Color, ColorKind, CursorShape, Flags, Palette, Row, Terminal, UnderlineStyle};
 
+use super::inlaid;
 use crate::agents::KEPT;
-use crate::terminal::SharedTerm;
+use crate::terminal::{PaneTerm, SharedTerm};
 
 /// The terminals of the panes, by the number of the pane. The thread of the
 /// windows keeps it as the panes are. `None` is one that is kept on the Mac.
@@ -40,20 +41,45 @@ impl Screens {
     }
 
     pub fn screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
-        let screen = whole(&*self.of(pane)?, screen);
+        let (mut screen, placed) = whole(&*self.of(pane)?, |held| {
+            let screen = screen(&held.term);
+            let placed = inlaid::placed(&held.images, &held.term, screen.top..screen.top + u64::from(screen.rows));
+            (screen, placed)
+        });
+        (screen.pictures, screen.pictures_left_out) = inlaid::told(placed, screen.top, screen.rows);
         // It may have been kept or closed meanwhile.
         self.of(pane).map(|_| screen)
     }
 
     pub fn history(&self, pane: u64, before: u64, count: u32) -> Result<TermHistory, String> {
-        let there = || {
-            self.of(pane).map_err(|gone| match gone {
-                TermGone::Failed(why) => why,
-                _ => "this pane is closed, or has no terminal".into(),
-            })
+        let (mut history, placed) = {
+            let term = self.there(pane)?;
+            let held = term.lock();
+            let history = history(&held.term, before, count);
+            let placed = inlaid::placed(&held.images, &held.term, history.first..history.first + history.lines.len() as u64);
+            (history, placed)
         };
-        let history = history(&there()?.lock().term, before, count);
-        there().map(|_| history)
+        (history.pictures, history.pictures_left_out) = inlaid::told(placed, history.first, history.lines.len() as u32);
+        self.there(pane).map(|_| history)
+    }
+
+    /// The picture that one of the two above calls `picture`.
+    pub fn picture(&self, pane: u64, picture: &str, max: u32) -> Result<Picture, String> {
+        let (has, under) = {
+            let term = self.there(pane)?;
+            let held = term.lock();
+            (held.images.held(&held.term), held.term.palette().background().to_array())
+        };
+        let made = inlaid::picture(&has, picture, max, under);
+        self.there(pane)?;
+        made
+    }
+
+    fn there(&self, pane: u64) -> Result<Arc<SharedTerm>, String> {
+        self.of(pane).map_err(|gone| match gone {
+            TermGone::Failed(why) => why,
+            _ => "this pane is closed, or has no terminal".into(),
+        })
     }
 }
 
@@ -62,13 +88,13 @@ impl Screens {
 const DRAWS: Duration = Duration::from_millis(200);
 
 /// Reads `term` when no screen is half drawn.
-fn whole<T>(term: &SharedTerm, read: impl Fn(&Terminal) -> T) -> T {
+fn whole<T>(term: &SharedTerm, read: impl Fn(&PaneTerm) -> T) -> T {
     let until = Instant::now() + DRAWS;
     loop {
         let guard = term.lock();
         let now = Instant::now();
         if now >= until || !half_drawn(&guard.term, now) {
-            return read(&guard.term);
+            return read(&guard);
         }
         drop(guard);
         std::thread::sleep(Duration::from_millis(4));
@@ -89,7 +115,7 @@ fn screen(term: &Terminal) -> TermScreen {
         lines: lines.collect(),
         cursor: cursor(term),
         history_size: term.history_len() as u32,
-        revision: 0,
+        ..TermScreen::default()
     }
 }
 
@@ -98,7 +124,7 @@ fn screen(term: &Terminal) -> TermScreen {
 fn history(term: &Terminal, before: u64, count: u32) -> TermHistory {
     let grid = term.grid();
     let range = TermHistory::range(before, count, grid.oldest_abs()..grid.scrolled());
-    TermHistory { first: range.start, lines: range.filter_map(|at| grid.row_abs(at)).map(|row| line(row, term.palette())).collect() }
+    TermHistory { first: range.start, lines: range.filter_map(|at| grid.row_abs(at)).map(|row| line(row, term.palette())).collect(), ..TermHistory::default() }
 }
 
 fn cursor(term: &Terminal) -> TermCursor {

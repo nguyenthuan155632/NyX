@@ -426,9 +426,9 @@ impl Images {
         self.lock().placed(term, lines)
     }
 
-    /// The images that have a placement of either kind, on both screens.
-    pub fn held(&self) -> Vec<Held> {
-        self.lock().held()
+    /// The images that have a placement of either kind, on both screens of `term`.
+    pub fn held(&self, term: &Terminal) -> Vec<Held> {
+        self.lock().held(term)
     }
 }
 

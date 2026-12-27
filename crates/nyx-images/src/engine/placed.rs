@@ -158,12 +158,15 @@ impl Engine {
     }
 
     /// The images that a placement shows, or could, on both screens.
-    pub(crate) fn held(&self) -> Vec<Held> {
+    pub(crate) fn held(&self, term: &Terminal) -> Vec<Held> {
+        let on = &self.stores[term.is_alt_screen() as usize];
+        // What the text took with it since the last command is not placed.
+        let there: HashSet<u32> = term.placements().iter().map(|p| p.placement_id).collect();
         let of = |store: &Store| {
-            let metas = store.metas.values().map(|m| m.image);
-            let placed: HashSet<u32> = metas
-                .chain(store.virtuals.iter().map(|v| v.image))
-                .collect();
+            let gone = |id: &u32| std::ptr::eq(store, on) && !there.contains(id);
+            let metas = store.metas.iter().filter(|(id, _)| !gone(id));
+            let virtuals = store.virtuals.iter().map(|v| v.image);
+            let placed: HashSet<u32> = metas.map(|(_, m)| m.image).chain(virtuals).collect();
             let images = placed.iter().filter_map(|id| store.images.get(id));
             images.filter_map(Image::held).collect::<Vec<_>>()
         };

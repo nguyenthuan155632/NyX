@@ -241,7 +241,7 @@ impl Host for Link {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::TERM, feature::AGENT, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES]
+        &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES]
     }
 
     fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
@@ -250,6 +250,10 @@ impl Host for Link {
 
     fn term_history(&self, pane: u64, before: u64, count: u32) -> Result<TermHistory, String> {
         self.screens.history(pane, before, count)
+    }
+
+    fn term_picture(&self, pane: u64, picture: &str, max: u32) -> Result<Picture, String> {
+        self.screens.picture(pane, picture, max)
     }
 
     fn term_input(&self, pane: u64, input: TermInput) -> Result<(), String> {

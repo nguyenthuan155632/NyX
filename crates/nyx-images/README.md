@@ -78,7 +78,7 @@ impl Images {
     pub fn pixels(&self, uid: u64) -> Option<Arc<Pixels>>;
 
     pub fn placed(&self, term: &Terminal, lines: Range<u64>) -> Vec<Placed>; // to show them elsewhere
-    pub fn held(&self) -> Vec<Held>;
+    pub fn held(&self, term: &Terminal) -> Vec<Held>;
 
     pub fn set_cell_size(&self, width: u32, height: u32);
     pub fn budget(&self) -> usize;

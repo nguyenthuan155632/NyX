@@ -1755,6 +1755,7 @@ dependencies = [
  "qrcode",
  "serde",
  "serde_json",
+ "sha2",
  "sys-locale",
  "toml",
  "toml_edit",

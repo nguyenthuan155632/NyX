@@ -2,6 +2,7 @@
 //! files, so whatever it knows can be sent, also what a phone could not show.
 
 mod canvas;
+mod pixels;
 
 use std::ffi::{c_char, c_void};
 use std::ptr;
@@ -12,6 +13,7 @@ use nyx_remote::limits::MAX_PICTURE;
 use nyx_remote::{Mime, Picture};
 
 pub use canvas::{jpeg, small, together};
+pub use pixels::pixels;
 
 /// A file up to this size is sent as it is when its picture is small enough, and
 /// one with holes in it stays a PNG.
@@ -21,6 +23,7 @@ const LIGHT: usize = 512 * 1024;
 const MOST_PIXELS: u64 = 200_000_000;
 /// How long one waits for others that are read.
 const WAITS: Duration = Duration::from_secs(20);
+const TOO_MANY: &str = "NyX has several large pictures to read just now: try again";
 
 /// The pixels of the pictures that are read now.
 static READ_NOW: Room = Room::new(MOST_PIXELS);
@@ -69,7 +72,7 @@ pub fn scaled(bytes: &[u8], max: u32) -> Result<Picture, String> {
         return Err(format!("this picture is too large to send: {width} × {height} pixels"));
     }
     // Until it is written again: what is read of it may be as large.
-    let _inside = READ_NOW.enter(u64::from(width) * u64::from(height), WAITS).ok_or("NyX has several large pictures to read just now: try again")?;
+    let _inside = READ_NOW.enter(u64::from(width) * u64::from(height), WAITS).ok_or(TOO_MANY)?;
     let image = source.image(max.clamp(1, width.max(height))).ok_or_else(cannot)?;
     let sent = |mime, data| Picture { mime, data, width: image.width(), height: image.height() };
     if width.max(height) <= max && bytes.len() <= LIGHT && let Some(mime) = shown(bytes) {

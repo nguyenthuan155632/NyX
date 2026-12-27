@@ -15,25 +15,25 @@ const TOO_LARGE: &str = "this picture is too large to send";
 /// AppKit's CGRect.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Area {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
+pub(super) struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
 }
 
 /// A picture that is drawn on. What nothing is drawn on is black.
-struct Canvas {
+pub(super) struct Canvas {
     context: Held,
     height: f64,
 }
 
 impl Canvas {
-    fn new(width: u32, height: u32) -> Option<Self> {
+    pub fn new(width: u32, height: u32) -> Option<Self> {
         // SAFETY: with no memory given CoreGraphics takes its own; the colour
         // space is held for the call.
         let context = unsafe {
-            let space = Held::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
+            let space = srgb()?;
             Held::new(CGBitmapContextCreate(ptr::null_mut(), width as usize, height as usize, 8, 0, space.0.cast_mut(), NO_ALPHA_LAST))?
         };
         unsafe { CGContextSetInterpolationQuality(context.0, HIGH) };
@@ -46,7 +46,7 @@ impl Canvas {
         Area { x, y: self.height - y - h, w, h }
     }
 
-    fn fill(&self, r: Rect, [red, green, blue]: [f64; 3]) {
+    pub fn fill(&self, r: Rect, [red, green, blue]: [f64; 3]) {
         // SAFETY: a context that is alive, as below.
         unsafe {
             CGContextSetRGBFillColor(self.context.0, red, green, blue, 1.0);
@@ -55,13 +55,18 @@ impl Canvas {
     }
 
     /// Draws `image` over all of `r`.
-    fn draw(&self, image: &Image, r: Rect) {
+    pub fn draw(&self, image: &Image, r: Rect) {
         unsafe { CGContextDrawImage(self.context.0, self.area(r), image.0.0) }
     }
 
-    fn image(&self) -> Option<Image> {
+    pub fn image(&self) -> Option<Image> {
         Held::new(unsafe { CGBitmapContextCreateImage(self.context.0) }).map(Image)
     }
+}
+
+pub(super) fn srgb() -> Option<Held> {
+    // SAFETY: the name is a constant of the framework.
+    Held::new(unsafe { CGColorSpaceCreateWithName(kCGColorSpaceSRGB) })
 }
 
 /// How large `width` by `height` is with at most `max` on its longest side; never
@@ -131,7 +136,7 @@ impl Image {
         unsafe {
             let data = Held::new(super::CFDataCreate(ptr::null(), bytes.as_ptr(), bytes.len() as isize))?;
             let provider = Held::new(CGDataProviderCreateWithCFData(data.0))?;
-            let space = Held::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
+            let space = srgb()?;
             let image = CGImageCreate(*width as usize, *height as usize, 8, 32, *across as usize, space.0.cast_mut(), BGRA, provider.0.cast_mut(), ptr::null(), false, 0);
             Held::new(image).map(Self)
         }
@@ -139,11 +144,11 @@ impl Image {
 }
 
 /// `kCGImageAlphaNoneSkipLast`.
-const NO_ALPHA_LAST: u32 = 5;
+pub(super) const NO_ALPHA_LAST: u32 = 5;
 /// `kCGBitmapByteOrder32Little` with `kCGImageAlphaPremultipliedFirst`.
 const BGRA: u32 = (2 << 12) | 2;
 /// `kCGInterpolationHigh`.
-const HIGH: i32 = 3;
+pub(super) const HIGH: i32 = 3;
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -154,15 +159,15 @@ unsafe extern "C" {
 unsafe extern "C" {
     static kCGColorSpaceSRGB: Ref;
     fn CGColorSpaceCreateWithName(name: Ref) -> *mut c_void;
-    fn CGBitmapContextCreate(data: *mut c_void, width: usize, height: usize, bits: usize, across: usize, space: *mut c_void, info: u32) -> *mut c_void;
+    pub(super) fn CGBitmapContextCreate(data: *mut c_void, width: usize, height: usize, bits: usize, across: usize, space: *mut c_void, info: u32) -> *mut c_void;
     fn CGBitmapContextCreateImage(context: Ref) -> Ref;
-    fn CGContextSetInterpolationQuality(context: Ref, quality: i32);
+    pub(super) fn CGContextSetInterpolationQuality(context: Ref, quality: i32);
     fn CGContextSetRGBFillColor(context: Ref, red: f64, green: f64, blue: f64, alpha: f64);
     fn CGContextFillRect(context: Ref, area: Area);
-    fn CGContextDrawImage(context: Ref, area: Area, image: Ref);
+    pub(super) fn CGContextDrawImage(context: Ref, area: Area, image: Ref);
     fn CGDataProviderCreateWithCFData(data: Ref) -> Ref;
     #[allow(clippy::too_many_arguments)]
-    fn CGImageCreate(
+    pub(super) fn CGImageCreate(
         width: usize,
         height: usize,
         bits: usize,

@@ -210,6 +210,9 @@ impl ApplicationHandler<UserEvent> for App {
                     return;
                 };
                 let redraw = pane.term.lock().poll_images();
+                if redraw {
+                    self.screen_changed(id);
+                }
                 if redraw
                     && let Some(win) = self.windows.get(&pane.window)
                 {

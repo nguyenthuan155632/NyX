@@ -10,6 +10,8 @@
 mod agents;
 mod command;
 mod findings;
+#[cfg(test)]
+mod inlaid_tests;
 pub(super) mod look;
 mod notes;
 mod pictures;

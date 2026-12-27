@@ -142,7 +142,7 @@ question.
   asked any more is refused.
 - A web page, a preview, an editor and a pane whose program has ended take no answer.
 - **Use a terminal.** The phone shows the screen of a pane as it is on the Mac, wherever
-  you have scrolled to there, and reads the lines above it. It types, pastes and presses
+  you have scrolled to there, with the pictures in it, and reads the lines above it. It types, pastes and presses
   keys: Alt is Option with `option_as_alt` on. An editor takes those too. A web page and a
   preview have no terminal to show.
 - The pane keeps the size it has on the Mac: a phone that asks for another one is told so.
@@ -370,7 +370,7 @@ picks, and gets exactly one reply to each:
 
 The replies come in the order of the requests, but for those to what may take long:
 `git_refresh`, `git_commit`, `git_discard`, `git_undo_discard`, `git_write_message`,
-`findings_refresh`, `agent_picture`,
+`findings_refresh`, `agent_picture`, `term_picture`,
 `look_shot` and `note_picture` are done beside the others, and their replies come when they are
 done. There can be 4 of them under way. One more is refused, so a phone that shows many
 pictures asks for them a few at a time. What a phone began goes on when its connection ends, but
@@ -392,6 +392,7 @@ for the wait for a commit message, and counts among the 16 that all phones have 
 | Name | What it has |
 | --- | --- |
 | `term` | [The terminals](#the-terminals) |
+| `term_pictures` | [The pictures in them](#the-pictures-in-a-terminal) |
 | `agent` | [The conversations of the agents](#the-conversations-of-the-agents) |
 | `git` | [The repositories](#the-repositories) |
 | `git_discard` | [Discarding changes](#discarding-changes) there |
@@ -451,6 +452,7 @@ has these requests.
 | `{"t":"term_open","id":2,"pane":7}` | Sends the screen of the pane now and whenever it changes. Again, it sends all of it again. After an error the pane is not open | The [screen](#the-screen) |
 | `{"t":"term_close","id":3,"pane":7}` | Sends it no more. The end of the connection does the same for all | |
 | `{"t":"term_history","id":4,"pane":7,"before":1200,"count":100}` | Reads the up to `count` lines just above line number `before` | `{"first":1100,"lines":[…]}`: the number of the first one, and the lines, the oldest first |
+| `{"t":"term_picture","id":12,"pane":7,"picture":"9f3c…","max":800}` | Reads a [picture in the terminal](#the-pictures-in-a-terminal). Only with the feature `term_pictures` | `{"mime":"image/png","data":"<base64>","width":800,"height":500}` |
 | `{"t":"term_type","id":5,"pane":7,"text":"ls"}` | Types the text | |
 | `{"t":"term_key","id":6,"pane":7,"key":"c","ctrl":true,"alt":false,"shift":false}` | Presses a key. `ctrl`, `alt` and `shift` may be left out | |
 | `{"t":"term_paste","id":7,"pane":7,"text":"…"}` | Pastes the text | |
@@ -475,7 +477,7 @@ that are missing are the oldest, and `first` says where to go on.
 
 | | Fields |
 | --- | --- |
-| Screen | `cols`, `rows`, `top`, `lines`, `cursor`, `historySize`, `revision` |
+| Screen | `cols`, `rows`, `top`, `lines`, `cursor`, `historySize`, `revision`, and `pictures` with `picturesLeftOut` when [there are any](#the-pictures-in-a-terminal) |
 | Line | `runs`, and `wrapped` when it goes on in the next one |
 | Run | `text`, and what is not as usual: `fg` and `bg`, `bold`, `italic`, `underline`, `dim`, `inverse`, `strike`, `wide` |
 | Colour | `{"type":"default"}`, `{"type":"ansi","index":<0 to 15>}` or `{"type":"rgb","value":<0xRRGGBB, as a number>}` |
@@ -521,6 +523,63 @@ out: it skips the screens between, and what it gets next follows what it has.
 
 The client in `crates/nyx-remote` does all of this. It gives the app whole screens
 only, and of each pane only the newest that the app has not taken.
+
+### The pictures in a terminal
+
+What a program draws among its text, such as the previews of an agent that read pictures. A
+Mac with the feature `term_pictures` says where each of them is, in a screen and in a reply
+with history, and the phone asks for the picture itself:
+
+```
+"pictures":[
+  {"id":"9f3c5b…","row":11,"col":3,"rows":8,"cols":24,"width":320,"height":200},
+  {"id":"07aa41….0.0.64.64","row":-2,"col":30,"rows":4,"cols":8,"width":64,"height":64,"z":-1,"fill":true,
+   "clip":{"row":0,"col":30,"rows":2,"cols":6}}],
+"picturesLeftOut":{"count":104,"row":12,"col":40}
+```
+
+| | Fields |
+| --- | --- |
+| Picture | `id`, the box of cells that it has: `row`, `col`, `rows`, `cols`, and its size in pixels: `width`, `height`. When it is not as usual: `z`, `fill`, `clip` |
+| Clip | `row`, `col`, `rows`, `cols` |
+| Left out | `count`, `row`, `col` |
+
+- `row` and `col` are counted as the lines are that come with it: from `top` in a screen, from
+  `first` in the history. So line number `top + row`, or `first + row`, is the one it begins
+  in, and that number stays. `row` is below 0 when the box begins above these lines, and the box
+  can end below them, or to the right of the last column. The whole box is told always, never the
+  part of it that is in the lines.
+- The picture is drawn as large as fits into its box without changing its shape, and in the
+  middle of it. With `fill` it is pulled to fill the box.
+- It shows only in the cells of `clip`, or else in all of its box that is in the lines: the
+  program wrote over the others. One picture can be there several times with the same box and
+  another `clip`.
+- They come in the order in which they are drawn. Below 0, `z` is under the text, and else over
+  it. The cells under a picture are blank in `lines`, or have what the program wrote there.
+- `id` stands for these pixels: the same picture has the same one wherever and whenever it is
+  drawn, and no other ever gets it. So a phone can keep what it read for as long as it likes. It
+  is at most 128 bytes, and what is in it means nothing.
+- At most 100 are told of in one screen or reply: the first ones as one reads. `picturesLeftOut`
+  says how many more there are, and the cell where the first of them shows.
+- A picture that is still being read by the Mac comes with a later screen.
+
+In a `delta` the pictures move up by `scroll` with the rows, and those that are above the
+screen then are gone. When that is not all, `pictures` has all that there are now, also when
+there are none (`[]`), with `picturesLeftOut` beside it. Without `pictures` nothing else
+changed.
+
+`term_picture` takes long, as [`agent_picture`](#pictures-in-it) does. `max` is the longest side
+that the phone has use for, in pixels, from 1 to 8,192; a picture is never made larger. It is a
+PNG when one can see through it, and else a PNG or a JPEG, whichever is smaller. One that can be
+seen through and is too large for that is a JPEG on the background of the terminal. Of one that
+moves it is the first frame, as on the Mac. A picture is there for as long as its line is kept, on the screen, in the
+history or on the other screen of the terminal, and one that is placed in cells of its own until the
+program deletes or replaces it. After that, and in a pane that is kept on the
+Mac, the reply is an error.
+
+NyX draws what comes in the protocol of kitty (PNG, RGB and RGBA; in the text, from a file or
+from memory; placed at the cursor or in cells of their own) and in that of iTerm2 (PNG, JPEG and
+GIF). It draws no Sixel.
 
 ## The conversations of the agents
 
@@ -1114,6 +1173,8 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Pictures of one item | 32 |
 | A picture, as it is sent | 2,359,296 bytes, which are 3 MiB of base64 |
 | The longest side that a phone can ask for | 8,192 pixels |
+| Pictures that are told of in a screen, or in a reply with history | 100 |
+| The id of one | 128 bytes, or it is not told of |
 | Pixels of the pictures that are read | 200 million, and so many at the same time for all phones together |
 | What a command printed | the last 512 KiB |
 | Lines of a diff | 5,000, and 1 MiB together |
@@ -1210,6 +1271,12 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   terminal locked for that long only, and waits up to 200 ms for a program that draws its
   screen in one go. `App::screen_changed` is called for all output. A key becomes the bytes that
   it sends on the Mac in [`src/remote/keys.rs`](../src/remote/keys.rs).
+- **The pictures in them** ([`src/remote/inlaid.rs`](../src/remote/inlaid.rs)) come from where the
+  renderer has them. With the terminal locked only their places are read. The pixels are shared,
+  not copied: a thread of the server hashes them once for as long as NyX has the picture, which
+  is its name, and makes them small when a phone asks
+  ([`src/picture/pixels.rs`](../src/picture/pixels.rs)). Nothing is kept for a phone. A large
+  picture is decoded beside the terminal, so `App::screen_changed` is called when it is done, too.
 - **What runs in the panes** is looked at every 2 seconds and a quarter of a second
   after a command started or ended, on a thread of its own, while a phone is
   connected ([`src/app/remote/watch.rs`](../src/app/remote/watch.rs)). With none connected
@@ -1260,6 +1327,7 @@ In NyX:
 | --- | --- | --- | --- |
 | Tell more of a pane | `Facts` and `told` in [`src/remote/facts.rs`](../src/remote/facts.rs), filled by `App::facts` in [`src/app/remote/snapshot.rs`](../src/app/remote/snapshot.rs) | Of a private page only `Private`, and of a pane that is kept only how it is. The snapshot does not wait for the system or the disk | `cargo test --locked -p nyx --bin nyx remote::` |
 | Change what a phone sees of a terminal | [`src/remote/screen.rs`](../src/remote/screen.rs) | It only reads: the renderer has to find what changed as it was. A pane is off the list, or kept, before the server hears that it is gone | `cargo test -p nyx --bin nyx remote::screen` |
+| Change what a phone sees of the pictures in a terminal | [`src/remote/inlaid.rs`](../src/remote/inlaid.rs), and `placed` in [`crates/nyx-images`](../crates/nyx-images/src/engine/placed.rs) for where they are | No pixel is read under the lock of the terminal, nor on the thread of the windows. A name stands for the same pixels for ever | `cargo test -p nyx --bin nyx inlaid`, and [`tests/remote_live/inlaid.rs`](../tests/remote_live/inlaid.rs) by hand |
 | Change what a phone can do in a terminal | [`src/app/remote/terminals.rs`](../src/app/remote/terminals.rs) | Nothing opens a sheet on the Mac: what would be lost is the answer | `tests/remote_live.rs` |
 | Do something for a phone | An `Event` in [`src/remote/host.rs`](../src/remote/host.rs), done in [`src/app/remote/requests.rs`](../src/app/remote/requests.rs) | `too_late` first, and nothing in a pane that is kept (`Agents::takes`). What goes to an agent goes through `deliver` | The same, and `tests/remote_live.rs` |
 | Change what a phone does with a repository | [`src/remote/repos.rs`](../src/remote/repos.rs), called from [`src/remote/host.rs`](../src/remote/host.rs) | Never on the thread of the windows. A path of a phone has to be one that changed | `cargo test --locked -p nyx --bin nyx remote::repos`, and [`tests/remote_live/repos.rs`](../tests/remote_live/repos.rs) by hand |
@@ -1282,6 +1350,7 @@ In the crate:
 | Change the workspace | [`src/model.rs`](../crates/nyx-remote/src/model.rs) | A field may be added, and none renamed or taken away: apps that are installed read them. A new `kind`, `state` or form of layout is not understood by them, and needs a new version | `the_workspace_is_written_as_the_phone_reads_it` |
 | Add a family of requests | A name in `feature` of `src/wire.rs`, which `Host::features` gives. The methods of `Host` have a body that refuses | A host without it still compiles, and a phone asks only a Mac that has the name | `an_app_without_terminals_says_that_it_has_none` |
 | Change what a screen has | [`src/term.rs`](../crates/nyx-remote/src/term.rs), and `Delta` in [`src/delta.rs`](../crates/nyx-remote/src/delta.rs) when it is not in the lines | As for the workspace. `news` and `apply` take the same steps, and `looks_like` has every field that shows | `tests/term_wire.rs`, `the_phone_always_shows_what_the_mac_does` |
+| Change what is told of the pictures in a terminal | [`src/term_picture.rs`](../crates/nyx-remote/src/term_picture.rs) | Both ends move them with the rows in the same way, and leave out what does not show | `tests/term_pictures.rs`, `the_phone_always_shows_what_the_mac_does` |
 | Change when a terminal is looked at, and by whom | [`src/server/terms.rs`](../crates/nyx-remote/src/server/terms.rs) and [`src/server/pump.rs`](../crates/nyx-remote/src/server/pump.rs); what each phone still has to be sent is in [`src/views.rs`](../crates/nyx-remote/src/views.rs) | `term_changed` never waits for the host or a phone. A pane counts as unchanged before the host is asked, not after | `tests/term_flow.rs` |
 | Change what a conversation has | [`src/agent.rs`](../crates/nyx-remote/src/agent.rs), and how long it may be in [`src/agent_tidy.rs`](../crates/nyx-remote/src/agent_tidy.rs) | As for the workspace, and `AgentConversation.kt` has to have it too. What has a length is cut | `tests/agent_wire.rs`, `what_is_too_much_for_a_phone_is_cut` |
 | Change what is said of a picture, or how one is sent | `AgentPicture` in [`src/agent.rs`](../crates/nyx-remote/src/agent.rs), and [`src/picture.rs`](../crates/nyx-remote/src/picture.rs) | Its bytes are never in a conversation. The host scales, the crate only refuses | `tests/pictures.rs` |

@@ -38,6 +38,8 @@ pulldown-cmark = { version = "0.13.6", default-features = false, features = ["ht
 qrcode = { version = "0.15", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+# Names the pictures in a terminal for a phone by their pixels, which are many.
+sha2 = "0.11"
 sys-locale = "0.3"
 toml = "1.2.3"
 toml_edit = "0.25"

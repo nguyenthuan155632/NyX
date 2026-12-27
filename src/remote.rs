@@ -9,6 +9,7 @@ pub mod changes;
 pub mod facts;
 pub mod front;
 pub mod host;
+pub mod inlaid;
 pub mod keys;
 pub mod labels;
 pub mod look;

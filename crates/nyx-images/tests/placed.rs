@@ -102,19 +102,20 @@ fn what_is_cleared_replaced_or_on_the_other_screen_is_not_there() {
     t.feed(b"\x1b[?1049h");
     assert!(seen(&t).is_empty());
     t.feed(&image("a=T,i=3"));
-    assert_eq!((seen(&t).len(), t.images.held().len()), (1, 2));
+    assert_eq!((seen(&t).len(), t.images.held(&t.term).len()), (1, 2));
     // The other screen keeps its own until it is entered again.
     t.feed(b"\x1b[?1049l");
     assert_eq!(
         (
             seen(&t).len(),
             seen(&t)[0].held.known(),
-            t.images.held().len()
+            t.images.held(&t.term).len()
         ),
         (1, None, 2)
     );
-    t.feed(b"\x1b[2J");
-    assert_eq!((seen(&t).len(), t.images.held().len()), (0, 1));
+    // Text takes it away as well, before any other command is read.
+    t.term.advance(b"\x1b[2J");
+    assert_eq!((seen(&t).len(), t.images.held(&t.term).len()), (0, 1));
 }
 
 #[test]
@@ -167,7 +168,7 @@ fn placeholder_cells_make_one_box() {
     let all = seen(&t);
     let [one] = &all[..] else { panic!("{all:?}") };
     assert_eq!((one.whole, one.shown), (area(0, 2, 3, 6), area(0, 2, 3, 6)));
-    assert_eq!(t.images.held().len(), 1);
+    assert_eq!(t.images.held(&t.term).len(), 1);
 
     // Partly in the history: each has its rows of the same box.
     t.feed(b"\r\n\n\n\n");
