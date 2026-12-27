@@ -70,7 +70,7 @@ class NoteNoticesTest {
     fun `the newest is up with its picture, silent, in its own channel`() = test {
         come(1, 2, 3)
         assertEquals("note 3", title)
-        assertEquals("text, with a picture", up?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+        assertEquals("text (with a picture)", up?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString())
         assertEquals(Channels.Pictures, up?.channelId)
         assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(Channels.Pictures).importance)
         assertNotNull(up?.extras?.get(Notification.EXTRA_PICTURE))

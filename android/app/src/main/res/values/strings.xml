@@ -442,6 +442,12 @@
     <string name="agent_copy">Copy</string>
     <string name="agent_select">Select text</string>
     <string name="agent_code">Code</string>
+    <!-- What the person pointed at on the Mac: "A  Terminal  1 failed" -->
+    <string name="agent_pointed_terminal">Terminal</string>
+    <string name="agent_pointed_file">File</string>
+    <string name="agent_pointed_diff">Git diff</string>
+    <string name="agent_pointed_web">Web page</string>
+    <string name="agent_pointed_open">Show all of it</string>
     <string name="agent_copy_code">Copy the code</string>
     <string name="agent_copied">Copied</string>
     <string name="agent_picture_prompt">Your picture</string>
@@ -831,8 +837,8 @@
     <!-- What the person typed on a notification -->
     <string name="notice_your_answer">“%1$s”</string>
     <string name="notice_with_picture">With a picture</string>
-    <!-- "Step 3 of 5, with a picture" -->
-    <string name="notice_text_with_picture">%1$s, with a picture</string>
+    <!-- "Step 3 of 5. (with a picture)" -->
+    <string name="notice_text_with_picture">%1$s (with a picture)</string>
     <!-- A question and the command it is about, on one line -->
     <string name="notice_about">%1$s %2$s</string>
     <string name="notice_public_note">Your Mac sent something</string>
