@@ -166,7 +166,9 @@ private fun Chat(
     val typing = rememberTyping()
     var speaking by remember { mutableStateOf(false) }
     // Holds until the agent asks something else, so that the answers do not come back while a reply is on its way.
-    var writing by rememberSaveable(ask?.id) { mutableStateOf(false) }
+    // It is kept by the ask, which is not known for a moment after the app or the connection came back.
+    var writingTo by rememberSaveable { mutableStateOf<String?>(null) }
+    val writing = ask != null && writingTo == ask.id
 
     fun speak() {
         voice.start()
@@ -206,7 +208,7 @@ private fun Chat(
         voice.stop()
         speaking = false
     }
-    BackHandler(enabled = writing) { writing = false }
+    BackHandler(enabled = writing) { writingTo = null }
     BackHandler(enabled = speaking) { stopSpeaking() }
 
     val dock = when {
@@ -232,7 +234,7 @@ private fun Chat(
     val opened = rememberOpened()
     val toAnswers by rememberUpdatedState {
         stopSpeaking()
-        writing = false
+        writingTo = null
     }
     val onQuestion = remember { { toAnswers() } }
     val conversation: @Composable (covered: () -> Dp, Modifier) -> Unit = { covered, place ->
@@ -245,7 +247,7 @@ private fun Chat(
                 shown.ask,
                 online,
                 shape,
-                AskActions(actions.approve, actions.deny, actions.choose, replyInstead = { writing = true }),
+                AskActions(actions.approve, actions.deny, actions.choose, replyInstead = { writingTo = shown.ask.id }),
             )
             Dock.Voice -> {
                 val listening by voice.listening.collectAsStateWithLifecycle()
@@ -289,14 +291,14 @@ private fun Chat(
                 onSend = {
                     if (send(draft.text.trim())) draft.text = ""
                 },
-                onAnswers = if (ask != null) ({ writing = false }) else null,
+                onAnswers = if (ask != null) ({ writingTo = null }) else null,
                 attach = attach,
                 noteActions = NoteActions(
                     again = { attach?.outgoing?.again() },
                     openTerminal = actions.openTerminal,
                     sendAfterAnswer = {
                         attach?.outgoing?.sendAfterAnswer()
-                        writing = false
+                        writingTo = null
                     },
                     stop = { attach?.outgoing?.stop() },
                 ),

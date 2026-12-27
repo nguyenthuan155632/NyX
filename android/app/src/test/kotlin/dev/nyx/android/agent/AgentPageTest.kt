@@ -139,6 +139,18 @@ class AgentPageTest {
     }
 
     @Test
+    fun `a reply in place of an answer stays open when the ask is read again`() {
+        open(permission)
+        tap("Reply with something else")
+        change(view(AgentStatus.Loading, sample.tested))
+        change(permission)
+        misses("Approve once")
+        sees("Back to the answers")
+        change(risky)
+        sees("Approve once")
+    }
+
+    @Test
     fun `a new ask starts from its own question`() {
         open(risky)
         tap("Approve once")
