@@ -16,6 +16,7 @@ import dev.nyx.android.R
 import dev.nyx.android.agent.debug.AgentDebugMenu
 import dev.nyx.android.agent.pictures.PictureStore
 import dev.nyx.android.agent.voice.VoiceSource
+import dev.nyx.android.attach.Attaching
 import dev.nyx.android.link.AgentLink
 import dev.nyx.android.link.AgentSession
 import dev.nyx.android.link.AgentStatus
@@ -46,6 +47,7 @@ fun AgentScreen(
     insteadOfTerminal: (@Composable () -> Unit)? = null,
     onLook: (() -> Unit)? = null,
     onLookBeside: (() -> Unit)? = onLook,
+    attaching: Attaching? = null,
 ) {
     val open = viewModel(key = "conversation $pane") { OpenConversation(agents, pane) }
     val session = open.session
@@ -103,6 +105,7 @@ fun AgentScreen(
             terminal = terminal,
             insteadOfTerminal = insteadOfTerminal,
             pictures = open.pictures,
+            attaching = attaching,
         )
     }
 }

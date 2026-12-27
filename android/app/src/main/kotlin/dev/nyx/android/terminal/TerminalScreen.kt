@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.nyx.android.attach.Outbox
 import dev.nyx.android.R
 import dev.nyx.android.link.CloseAnswer
 import dev.nyx.android.link.NyxLink
@@ -60,7 +61,13 @@ data class TerminalAt(val window: Long, val tab: Long, val pane: Long) {
 }
 
 /** What every terminal of the app shares. */
-class Terminals(val link: NyxLink, val inside: TerminalLink, val settings: SettingsStore) {
+class Terminals(
+    val link: NyxLink,
+    val inside: TerminalLink,
+    val settings: SettingsStore,
+    /** For the pictures that go into them. */
+    val outbox: Outbox? = null,
+) {
     /** A text on its way to the agent of a pane, which has to open first. */
     internal var handover by mutableStateOf<Pair<Long, String>?>(null)
 }
@@ -134,6 +141,7 @@ fun TerminalScreen(
             session = session,
             link = link,
             store = terminals.settings,
+            outbox = terminals.outbox,
             around = around,
             startTyping = keepTyping,
             onBack = onBack,
@@ -156,6 +164,7 @@ private fun PaneTerminal(
     session: TerminalSession,
     link: NyxLink,
     store: SettingsStore,
+    outbox: Outbox?,
     around: Around,
     startTyping: Boolean,
     onBack: () -> Unit,
@@ -173,11 +182,13 @@ private fun PaneTerminal(
     val settings by store.settings.collectAsStateWithLifecycle()
     val status by session.status.collectAsStateWithLifecycle()
     val terminal = remember { TerminalState(session, session.screen.value) }
+    val pasting = rememberTerminalPictures(outbox, link, place.pane)
+    val pasteCopied by rememberUpdatedState(pasting?.pasteCopied)
     val keys = remember {
         TerminalKeys(
             session,
             onPaste = {
-                scope.launch {
+                if (pasteCopied?.invoke() == true) terminal.toBottom() else scope.launch {
                     val text = clipboard.getClipEntry()?.clipData?.text(context)
                     if (!text.isNullOrEmpty()) session.paste(text)
                     terminal.toBottom()
@@ -221,11 +232,14 @@ private fun PaneTerminal(
     }
 
     TerminalFrame(
-        FrameState(place, status, terminal, settings, keys.held, pinching, keys, startTyping, around, width),
+        FrameState(place, status, terminal, settings, keys.held, pinching, keys, startTyping, around, width, pasting?.state),
         FrameActions(
             back = onBack,
             conversation = onConversation,
             look = onLook,
+            picture = pasting?.choose,
+            pictureAgain = { pasting?.pasting?.again() },
+            pictureCancel = { pasting?.pasting?.cancel() },
             more = { sheet = Sheet.Panes },
             pane = onPane,
             retry = link::retry,

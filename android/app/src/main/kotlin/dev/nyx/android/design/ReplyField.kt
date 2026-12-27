@@ -3,6 +3,7 @@ package dev.nyx.android.design
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -43,6 +44,10 @@ fun ReplyField(
     typing: Typing = rememberTyping(),
     /** It lies over what scrolls below it. */
     floats: Boolean = false,
+    /** A button before the text. */
+    start: (@Composable (Modifier) -> Unit)? = null,
+    /** What goes with the text, over it. */
+    above: (@Composable () -> Unit)? = null,
 ) {
     val colors = Nyx.colors
     val ready = enabled && canSend
@@ -51,50 +56,53 @@ fun ReplyField(
         typing.putAway()
         onSend()
     }
-    Row(
+    Column(
         modifier
             .then(if (floats) Modifier.shadow(10.dp, ReplyShape, ambientColor = colors.scrim, spotColor = colors.scrim) else Modifier)
             .background(colors.card, ReplyShape)
             .border(1.dp, colors.line, ReplyShape)
             .heightIn(min = 56.dp)
-            .padding(start = 20.dp, end = 4.dp),
-        verticalAlignment = Alignment.Bottom,
+            .padding(start = if (start == null) 20.dp else 4.dp, end = 4.dp),
     ) {
-        BasicTextField(
-            value = value,
-            onValueChange = onChange,
-            modifier = Modifier
-                .weight(1f)
-                .align(Alignment.CenterVertically)
-                .typedInto(typing)
-                .semantics { contentDescription = labels.field },
-            enabled = enabled,
-            textStyle = NyxType.body.copy(color = colors.ink),
-            maxLines = 6,
-            keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { send() }),
-            cursorBrush = SolidColor(colors.accent),
-            decorationBox = { field ->
-                Box(Modifier.padding(vertical = 14.dp)) {
-                    if (value.isEmpty()) {
-                        Text(placeholder, style = NyxType.body, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (above != null) Box(Modifier.padding(start = if (start == null) 0.dp else 10.dp, end = 10.dp, top = 14.dp)) { above() }
+        Row(verticalAlignment = Alignment.Bottom) {
+            val inside = Modifier.padding(vertical = 4.dp)
+            start?.invoke(inside)
+            BasicTextField(
+                value = value,
+                onValueChange = onChange,
+                modifier = Modifier
+                    .weight(1f)
+                    .align(Alignment.CenterVertically)
+                    .typedInto(typing)
+                    .semantics { contentDescription = labels.field },
+                enabled = enabled,
+                textStyle = NyxType.body.copy(color = colors.ink),
+                maxLines = 6,
+                keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { send() }),
+                cursorBrush = SolidColor(colors.accent),
+                decorationBox = { field ->
+                    Box(Modifier.padding(vertical = 14.dp)) {
+                        if (value.isEmpty()) {
+                            Text(placeholder, style = NyxType.body, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        field()
                     }
-                    field()
-                }
-            },
-        )
-        val inside = Modifier.padding(vertical = 4.dp)
-        if (onSpeak != null) {
-            RoundButton(Glyphs.Microphone, labels.speak, { typing.putAway(); onSpeak() }, inside, color = colors.muted, enabled = enabled)
+                },
+            )
+            if (onSpeak != null) {
+                RoundButton(Glyphs.Microphone, labels.speak, { typing.putAway(); onSpeak() }, inside, color = colors.muted, enabled = enabled)
+            }
+            RoundButton(
+                Glyphs.Send,
+                labels.send,
+                ::send,
+                inside,
+                fill = if (ready) colors.accent else colors.sunken,
+                color = if (ready) colors.onAccent else colors.muted,
+                enabled = ready,
+            )
         }
-        RoundButton(
-            Glyphs.Send,
-            labels.send,
-            ::send,
-            inside,
-            fill = if (ready) colors.accent else colors.sunken,
-            color = if (ready) colors.onAccent else colors.muted,
-            enabled = ready,
-        )
     }
 }

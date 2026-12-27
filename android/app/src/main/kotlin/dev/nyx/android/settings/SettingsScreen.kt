@@ -44,6 +44,8 @@ class SettingsActions(
     val useEnglish: () -> Unit = {},
     val downloadVoice: () -> Unit = {},
     val lookRefresh: () -> Unit = {},
+    /** Null while the Mac takes no pictures. */
+    val pictureSize: (() -> Unit)? = null,
 )
 
 @Composable
@@ -95,6 +97,15 @@ fun SettingsScreen(
             RowDivider(afterGlyph = true)
             ListRow(stringResource(R.string.settings_voice_language), note = voice.line, glyph = Glyphs.Microphone, onClick = actions.voiceLanguage)
             if (voice.missing) MissingVoice(voice, actions)
+            if (actions.pictureSize != null) {
+                RowDivider(afterGlyph = true)
+                ListRow(
+                    stringResource(R.string.settings_picture_size),
+                    note = stringResource(settings.pictureSize.label),
+                    glyph = Glyphs.Picture,
+                    onClick = actions.pictureSize,
+                )
+            }
         }
         SettingsGroup(stringResource(R.string.settings_looking)) {
             ListRow(
@@ -170,6 +181,17 @@ fun ThemeSheet(theme: ThemeChoice, onChoose: (ThemeChoice) -> Unit, onDismiss: (
         }
     }
 }
+
+@Composable
+fun PictureSizeSheet(size: PictureSize, onChoose: (PictureSize) -> Unit, onDismiss: () -> Unit) =
+    NyxSheet(onDismiss, stringResource(R.string.settings_picture_size)) {
+        SettingsGroup(null, Modifier.selectableGroup()) {
+            for (choice in PictureSize.entries) {
+                if (choice.ordinal > 0) RowDivider()
+                ChoiceRow(stringResource(choice.label), stringResource(choice.note), chosen = choice == size) { onChoose(choice) }
+            }
+        }
+    }
 
 /** The link holds one Mac, so another one has to take its place. */
 @Composable

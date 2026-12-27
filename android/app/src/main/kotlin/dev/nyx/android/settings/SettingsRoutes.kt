@@ -13,6 +13,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import dev.nyx.android.AppContainer
+import dev.nyx.android.link.Feature
 import dev.nyx.android.look.RefreshSheet
 import dev.nyx.android.main.SettingsRoute
 import dev.nyx.android.main.currentTime
@@ -106,6 +107,8 @@ private fun SettingsHome(nav: NavHostController, container: AppContainer, bottom
     var triedAt by rememberSaveable { mutableStateOf<Long?>(null) }
     var choosingTheme by rememberSaveable { mutableStateOf(false) }
     var choosingRefresh by rememberSaveable { mutableStateOf(false) }
+    var choosingSize by rememberSaveable { mutableStateOf(false) }
+    val features by container.link.features.collectAsStateWithLifecycle()
     var anotherMac by rememberSaveable { mutableStateOf(false) }
     val now = currentTime(link to triedAt)
     val mac = macStatus(link, info, now, triedAt)
@@ -135,6 +138,7 @@ private fun SettingsHome(nav: NavHostController, container: AppContainer, bottom
             useEnglish = { container.settings.chooseVoiceLanguage(englishTag(offer)) },
             downloadVoice = { container.voices.download(downloadTag(voice.tag, offer)) },
             lookRefresh = { choosingRefresh = true },
+            pictureSize = { choosingSize = true }.takeIf { Feature.Uploads in features.orEmpty() },
         ),
     )
     if (choosingTheme) {
@@ -142,6 +146,9 @@ private fun SettingsHome(nav: NavHostController, container: AppContainer, bottom
     }
     if (choosingRefresh) {
         RefreshSheet(settings.lookRefresh, container.settings::chooseLookRefresh, onDismiss = { choosingRefresh = false })
+    }
+    if (choosingSize) {
+        PictureSizeSheet(settings.pictureSize, container.settings::choosePictureSize, onDismiss = { choosingSize = false })
     }
     if (anotherMac && mac is MacStatus.Connected) {
         OneMacSheet(mac.name, onOpenMac = { nav.navigate(PairedMacRoute) }, onDismiss = { anotherMac = false })

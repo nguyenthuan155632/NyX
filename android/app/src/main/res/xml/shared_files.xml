@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only pictures the user shares are put there. -->
+<!-- Only pictures the user shares are put in the first, and only photos on their way to the Mac in the second. -->
 <paths>
     <cache-path
         name="pictures"
         path="shared/" />
+    <cache-path
+        name="camera"
+        path="attach/camera/" />
 </paths>

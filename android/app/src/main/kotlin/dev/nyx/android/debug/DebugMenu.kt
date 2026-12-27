@@ -22,8 +22,10 @@ import dev.nyx.android.BuildConfig
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.FindingsLink
+import dev.nyx.android.link.UploadLink
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeLink
+import dev.nyx.android.link.fake.FakeUploadLink
 
 private val LocalOpenDebugMenu = staticCompositionLocalOf<(() -> Unit)?> { null }
 
@@ -36,12 +38,13 @@ fun Modifier.debugMenuGesture(): Modifier {
 
 /**
  * Lets [content] open a menu that swaps the Mac for sample content, and jumps to any state of the [sample] and
- * of its [findings].
+ * of its [findings], and lets the next of its [uploads] go wrong.
  */
 @Composable
 fun DebugMenuHost(
     sample: FakeLink?,
     findings: FindingsLink,
+    uploads: UploadLink,
     useSample: (Boolean) -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -57,6 +60,9 @@ fun DebugMenuHost(
                     for (scene in FakeLink.Scene.entries) Choice(scene.label) { close { sample.show(scene) } }
                     if (findings is FakeFindingsLink) {
                         for (scene in FakeFindingsLink.Scene.entries) Choice(scene.label) { close { findings.show(scene) } }
+                    }
+                    if (uploads is FakeUploadLink) {
+                        for (hitch in FakeUploadLink.Hitch.entries) Choice(hitch.label) { close { uploads.next = hitch } }
                     }
                     Choice("Back to the real Mac") { close { useSample(false) } }
                 }

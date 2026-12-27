@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import dev.nyx.android.agent.pictures.Pictures
 import dev.nyx.android.agent.pictures.Shot
 import dev.nyx.android.agent.voice.VoiceSource
+import dev.nyx.android.attach.Attaching
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.link.AgentAsk
@@ -80,8 +81,9 @@ fun Page(
     voice: VoiceSource = ScriptedVoice(),
     calls: Calls = Calls(),
     pictures: Pictures = DrawnPictures,
+    attaching: Attaching? = null,
     terminal: (@Composable () -> Unit)? = null,
-) = MainFrame(null, 0, {}) { bottom -> AgentPage(view, voice, bottom, calls.actions, terminal = terminal, pictures = pictures) }
+) = MainFrame(null, 0, {}) { bottom -> AgentPage(view, voice, bottom, calls.actions, terminal = terminal, pictures = pictures, attaching = attaching) }
 
 /** Stands where the terminal goes, which is not built here. */
 @Composable

@@ -1,0 +1,176 @@
+package dev.nyx.android.attach
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.nyx.android.link.NotTaken
+import dev.nyx.android.link.NotTaken.Why
+import dev.nyx.android.link.UploadLink
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+/** What is being written to an agent. It outlives the page, so that nothing is lost on the way to the terminal and back. */
+@Stable
+class Draft {
+    private var written by mutableStateOf("")
+
+    /** Something was written since the app was started. */
+    var touched = false
+        private set
+
+    var text: String
+        get() = written
+        set(value) {
+            written = value
+            touched = true
+        }
+}
+
+/** Why what was sent did not get through. */
+data class Problem(val message: String, val why: Why)
+
+/**
+ * A text with pictures on its way to the agent in [pane]. What did not arrive stays here, all of it. [asked] says
+ * whether the agent asks something, as an answer has no room for a picture.
+ */
+@Stable
+class Outgoing(
+    private val pane: Long,
+    private val scope: CoroutineScope,
+    val pictures: Attachments,
+    private val uploads: () -> UploadLink,
+    private val asked: Flow<Boolean>,
+    val draft: Draft = Draft(),
+) {
+    enum class Stage {
+        /** Nothing was sent. */
+        Writing,
+
+        /** Send was pressed, and the pictures are not all on the Mac yet. */
+        Uploading,
+
+        /** The Mac gives it to the agent. It cannot be stopped any more. */
+        Handing,
+
+        /** It goes once the agent has its answer. */
+        AfterAnswer,
+    }
+
+    var stage by mutableStateOf(Stage.Writing)
+        private set
+    var problem by mutableStateOf<Problem?>(null)
+        private set
+
+    /** Some of what was added last was left out for want of room. */
+    var tooMany by mutableStateOf(false)
+        private set
+    private var job: Job? = null
+
+    fun add(sources: List<PictureSource>) {
+        if (stage != Stage.Handing) problem = null
+        tooMany = !pictures.add(sources)
+    }
+
+    fun remove(id: Long) {
+        if (stage == Stage.Handing) return
+        problem = null
+        tooMany = false
+        pictures.remove(id)
+        if (pictures.all.value.isEmpty()) stop()
+    }
+
+    fun again() {
+        problem = null
+        pictures.again()
+    }
+
+    /** Sends the draft with the pictures. [asks] is what the page knows of the agent. */
+    fun send(asks: Boolean) {
+        if (stage != Stage.Writing || pictures.all.value.isEmpty()) return
+        problem = null
+        if (asks) return refuse(ASKS, Why.Asks)
+        // Whatever kept one of them may be over.
+        pictures.again()
+        job = scope.launch {
+            val refusal = hand() ?: return@launch
+            refuse(refusal.message.orEmpty(), refusal.why)
+        }
+    }
+
+    /** The same, as soon as the agent has the answer to what it asks now. */
+    fun sendAfterAnswer() {
+        if (stage != Stage.Writing) return
+        problem = null
+        stage = Stage.AfterAnswer
+        job = scope.launch {
+            while (true) {
+                asked.first { !it }
+                // The answer is on its way itself.
+                delay(SETTLES_MS)
+                val refusal = hand() ?: return@launch
+                if (refusal.why != Why.Asks) return@launch refuse(refusal.message.orEmpty(), refusal.why)
+                stage = Stage.AfterAnswer
+            }
+        }
+    }
+
+    /** Back to writing, unless the Mac has it already. */
+    fun stop() {
+        if (stage == Stage.Handing) return
+        job?.cancel()
+        stage = Stage.Writing
+    }
+
+    fun forget() {
+        job?.cancel()
+        stage = Stage.Writing
+        problem = null
+        draft.text = ""
+        pictures.clear()
+    }
+
+    /** Null when that was all: it arrived, or a picture failed and says so itself. */
+    private suspend fun hand(): NotTaken? {
+        var forgotten = false
+        while (true) {
+            stage = Stage.Uploading
+            val files = pictures.files()
+            if (files.isNullOrEmpty()) {
+                stage = Stage.Writing
+                return null
+            }
+            stage = Stage.Handing
+            val text = draft.text
+            val failure = uploads().reply(pane, text.trim(), files.values.toList()).exceptionOrNull()
+            if (failure == null) {
+                // What was added meanwhile is for the next one.
+                draft.text = draft.text.removePrefix(text).trimStart()
+                files.keys.forEach(pictures::remove)
+                tooMany = false
+                stage = Stage.Writing
+                return null
+            }
+            val refusal = failure as? NotTaken ?: NotTaken(Why.Other, failure.message.orEmpty())
+            if (refusal.why != Why.Gone || forgotten) return refusal
+            forgotten = true
+            pictures.lost()
+        }
+    }
+
+    private fun refuse(message: String, why: Why) {
+        stage = Stage.Writing
+        problem = Problem(message, why)
+    }
+
+    companion object {
+        const val SETTLES_MS = 1_000L
+
+        /** What the page says in its place. */
+        private const val ASKS = "The agent asks something now."
+    }
+}

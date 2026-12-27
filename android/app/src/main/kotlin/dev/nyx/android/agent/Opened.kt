@@ -46,7 +46,7 @@ internal fun OpenedOverPage(opened: Opened, items: List<AgentItem>, pictures: Pi
     }
     opened.of(Opened.MESSAGE)?.let { id ->
         when (val item = items.find { it.id == id }) {
-            is AgentItem.Prompt -> MessageSheet(item.text, isMarkdown = false, opened::close)
+            is AgentItem.Prompt -> MessageSheet(item.said, isMarkdown = false, opened::close)
             is AgentItem.Message -> MessageSheet(item.markdown, isMarkdown = true, opened::close)
             else -> Unit
         }

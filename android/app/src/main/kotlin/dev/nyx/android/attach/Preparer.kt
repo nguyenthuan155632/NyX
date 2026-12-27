@@ -1,0 +1,107 @@
+package dev.nyx.android.attach
+
+import android.content.ContentResolver
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.scale
+import dev.nyx.android.R
+import dev.nyx.android.link.MOST_UPLOADED
+import dev.nyx.android.settings.PictureSize
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+
+/** A picture as the Mac takes it, in a file of its own. */
+class Prepared(val file: File, val mime: String, val name: String, val thumb: ImageBitmap?)
+
+/** This cannot be sent, and trying once more changes nothing. The message is a sentence for the user. */
+class Unfit(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/** What gives a picture, off the main thread. */
+typealias PictureSource = suspend () -> Prepared
+
+/** Makes a file for the Mac of whatever the user picked, beside the main thread. */
+class Preparer(
+    private val context: Context,
+    private val files: PictureFiles,
+    private val size: () -> PictureSize,
+    private val work: CoroutineDispatcher = Dispatchers.IO,
+) {
+    /** A large photo takes a hundred megabytes while it is open. */
+    private val turns = Semaphore(1)
+
+    /** [after] is called once [uri] was read, or could not be. */
+    fun source(uri: Uri, after: () -> Unit = {}): PictureSource = {
+        try {
+            prepare(uri)
+        } finally {
+            after()
+            files.drop(uri, context)
+        }
+    }
+
+    suspend fun prepare(uri: Uri): Prepared = turns.withPermit {
+        withContext(work) {
+            files.clean()
+            if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw Unfit(context.getString(R.string.attach_no_picture))
+            try {
+                make(uri)
+            } catch (e: OutOfMemoryError) {
+                throw Unfit(context.getString(R.string.attach_too_large), e)
+            } catch (e: IOException) {
+                throw Unfit(context.getString(R.string.attach_no_picture), e)
+            } catch (e: SecurityException) {
+                // The app it came from has taken it back.
+                throw Unfit(context.getString(R.string.attach_gone), e)
+            } catch (e: RuntimeException) {
+                // Whatever that app throws comes through to here.
+                throw Unfit(context.getString(R.string.attach_no_picture), e)
+            }
+        }
+    }
+
+    private fun make(uri: Uri): Prepared {
+        val size = size()
+        val decoded = context.contentResolver.decode(uri, size.longest)
+        val aim = if (size == PictureSize.Original) MOST_UPLOADED else AIM
+        val encoded = encode(decoded.bitmap, wasPng = decoded.mime == "image/png", aim)
+            ?: throw Unfit(context.getString(R.string.attach_too_large))
+        val file = files.prepared().apply { writeBytes(encoded.bytes) }
+        val (width, height) = fitted(decoded.bitmap.width, decoded.bitmap.height, THUMB)
+        return Prepared(file, encoded.mime, nameOf(uri), decoded.bitmap.scale(width, height).asImageBitmap())
+    }
+
+    private fun nameOf(uri: Uri): String {
+        val name = try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        } catch (_: RuntimeException) {
+            // Whatever the app that has the picture throws.
+            null
+        }
+        return plainName(name, context.getString(R.string.attach_photo))
+    }
+
+    private companion object {
+        /** What a picture should have at most. The Mac takes more. */
+        const val AIM = 3 * 1024 * 1024
+
+        /** The longest side of a small one, in pixels. */
+        const val THUMB = 320
+    }
+}
+
+/** Without its ending. A name that is only a number, or none of the user's, says nothing. */
+internal fun plainName(name: String?, otherwise: String): String =
+    name?.substringBeforeLast('.')?.trim()?.take(64)?.takeIf { given -> given.any(Char::isLetter) && !Given.matches(given) } ?: otherwise
+
+/** As this app calls a photo of the camera. */
+private val Given = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")

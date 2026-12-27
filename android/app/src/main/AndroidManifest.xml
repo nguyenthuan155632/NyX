@@ -71,9 +71,16 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- Pictures for an agent or a terminal of the Mac. The app asks for which one. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
 
-        <!-- Hands a picture the user shares to the app they choose, and nothing else. -->
+        <!-- Hands a picture the user shares to the app they choose, and takes a photo from the camera app. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.shared"

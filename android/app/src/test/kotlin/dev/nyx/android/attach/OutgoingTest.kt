@@ -1,0 +1,233 @@
+package dev.nyx.android.attach
+
+import dev.nyx.android.attach.Attached.State
+import dev.nyx.android.attach.Outgoing.Stage
+import dev.nyx.android.link.NotTaken.Why
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** The pictures of a text, from the moment they are picked until the agent has them. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class OutgoingTest {
+    private val mac = ScriptedUploads()
+    private val online = MutableStateFlow(true)
+    private val asked = MutableStateFlow(false)
+
+    private fun with(test: suspend TestScope.(Outgoing) -> Unit) = runTest {
+        val pictures = Attachments(backgroundScope, { mac }, online, StandardTestDispatcher(testScheduler))
+        test(Outgoing(7, backgroundScope, pictures, { mac }, asked))
+    }
+
+    private fun TestScope.pass(ms: Long) {
+        advanceTimeBy(ms)
+        runCurrent()
+    }
+
+    private val Outgoing.states get() = pictures.all.value.map { it.state }
+
+    @Test
+    fun `a picture is sent as it is added, and says how far it is`() = with { out ->
+        out.add(listOf(picture("a")))
+        pass(250)
+        assertEquals(listOf(State.Sending(0.5f)), out.states)
+        pass(300)
+        assertEquals(listOf(State.There("a#1")), out.states)
+        assertTrue(mac.handed.isEmpty())
+    }
+
+    @Test
+    fun `sending waits for the pictures, and what arrived is gone from here`() = with { out ->
+        var file: File? = null
+        out.add(listOf(suspend { picture("a")().also { file = it.file } }, picture("b")))
+        out.draft.text = " what is this? "
+        pass(50)
+        out.send(asks = false)
+        pass(1)
+        assertEquals(Stage.Uploading, out.stage)
+        pass(400)
+        assertEquals(Stage.Handing, out.stage)
+        pass(200)
+        assertEquals(listOf("7 'what is this?' [a#1, b#2]"), mac.handed)
+        assertEquals(Stage.Writing, out.stage)
+        assertEquals("", out.draft.text)
+        assertTrue(out.states.isEmpty())
+        assertFalse(file!!.exists())
+    }
+
+    @Test
+    fun `what is added while the Mac hands it over is for the next text`() = with { out ->
+        mac.handMs = 5_000
+        out.add(listOf(picture("a")))
+        pass(500)
+        out.send(asks = false)
+        pass(100)
+        out.add(listOf(picture("b")))
+        pass(6_000)
+        assertEquals(listOf("7 '' [a#1]"), mac.handed)
+        assertEquals(listOf(State.There("b#2")), out.states)
+    }
+
+    @Test
+    fun `no more than four, and it says so`() = with { out ->
+        out.add(List(3) { picture("$it") })
+        assertFalse(out.tooMany)
+        out.add(List(2) { picture("more $it") })
+        assertTrue(out.tooMany)
+        assertEquals(4, out.states.size)
+        out.remove(out.pictures.all.value.first().id)
+        assertFalse(out.tooMany)
+    }
+
+    @Test
+    fun `taking a picture out gives its upload up, and stops what waited for it`() = with { out ->
+        out.add(listOf(picture("a")))
+        pass(150)
+        out.send(asks = false)
+        out.remove(out.pictures.all.value.single().id)
+        pass(1_000)
+        assertEquals(1, mac.givenUp)
+        assertTrue(mac.uploads.isEmpty() && mac.handed.isEmpty())
+        assertEquals(Stage.Writing, out.stage)
+    }
+
+    @Test
+    fun `an upload that is cut off begins anew when the Mac is back`() = with { out ->
+        mac.uploadFails += Why.Lost
+        out.add(listOf(picture("a")))
+        out.send(asks = false)
+        pass(410)
+        online.value = false
+        assertEquals(listOf(State.Waiting), out.states)
+        pass(60_000)
+        assertEquals(listOf(State.Waiting), out.states)
+        assertEquals(Note.Waiting, noteOf(out.stage, out.problem, out.pictures.all.value))
+        online.value = true
+        pass(1_000)
+        assertEquals(listOf("7 '' [a#1]"), mac.handed)
+    }
+
+    @Test
+    fun `a refused upload keeps everything and can be tried again`() = with { out ->
+        mac.uploadFails += Why.Off
+        out.draft.text = "look"
+        out.add(listOf(picture("a")))
+        out.send(asks = false)
+        pass(1_000)
+        assertEquals(listOf(State.Failed("no: Off", Why.Off)), out.states)
+        assertEquals(Note.Failed("no: Off", again = true), noteOf(out.stage, out.problem, out.pictures.all.value))
+        assertEquals(Stage.Writing, out.stage)
+        assertEquals("look", out.draft.text)
+        mac.uploadFails += Why.Off
+        out.again()
+        pass(1_000)
+        assertEquals(listOf(State.Failed("no: Off", Why.Off)), out.states)
+        out.send(asks = false)
+        pass(1_000)
+        assertEquals(listOf("7 'look' [a#1]"), mac.handed)
+    }
+
+    @Test
+    fun `what is no picture says so, and is not tried again`() = with { out ->
+        out.add(listOf(suspend { throw Unfit("no picture") }))
+        pass(10)
+        assertEquals(Note.Failed("no picture", again = false), noteOf(out.stage, out.problem, out.pictures.all.value))
+    }
+
+    @Test
+    fun `a picture the Mac forgot is sent once more by itself, and only once`() = with { out ->
+        mac.useFails += Why.Gone
+        out.add(listOf(picture("a")))
+        out.send(asks = false)
+        pass(2_000)
+        assertEquals(listOf("a", "a"), mac.uploads)
+        assertEquals(listOf("7 '' [a#2]"), mac.handed)
+
+        mac.useFails += listOf(Why.Gone, Why.Gone)
+        out.add(listOf(picture("b")))
+        out.send(asks = false)
+        pass(3_000)
+        assertEquals(1, mac.handed.size)
+        assertEquals(Problem("no: Gone", Why.Gone), out.problem)
+        assertEquals(1, out.states.size)
+    }
+
+    @Test
+    fun `it may be in the prompt, so nothing is sent again by itself`() = with { out ->
+        mac.useFails += Why.MayBeThere
+        out.draft.text = "look"
+        out.add(listOf(picture("a")))
+        out.send(asks = false)
+        pass(5_000)
+        assertEquals(Note.MayBeThere("no: MayBeThere"), noteOf(out.stage, out.problem, out.pictures.all.value))
+        assertTrue(mac.handed.isEmpty())
+        assertEquals("look", out.draft.text)
+        assertEquals(1, out.states.size)
+    }
+
+    @Test
+    fun `an answer has no room for pictures, and they go after it`() = with { out ->
+        asked.value = true
+        out.add(listOf(picture("a")))
+        out.send(asks = true)
+        assertEquals(Note.Asks, noteOf(out.stage, out.problem, out.pictures.all.value))
+        out.sendAfterAnswer()
+        pass(60_000)
+        assertEquals(Stage.AfterAnswer, out.stage)
+        assertTrue(mac.handed.isEmpty())
+        asked.value = false
+        // It asks the next thing before the page knows.
+        mac.useFails += Why.Asks
+        pass(5_000)
+        assertEquals(listOf("7 '' [a#1]"), mac.handed)
+        assertNull(out.problem)
+
+        asked.value = true
+        out.add(listOf(picture("b")))
+        out.sendAfterAnswer()
+        out.stop()
+        asked.value = false
+        pass(5_000)
+        assertEquals(1, mac.handed.size)
+        assertEquals(1, out.states.size)
+    }
+
+    @Test
+    fun `into a terminal goes one picture, whose path is pasted`() = with {
+        val pictures = Attachments(backgroundScope, { mac }, online, StandardTestDispatcher(testScheduler))
+        val pasting = Pasting(9, backgroundScope, pictures) { mac }
+        mac.useFails += Why.Gone
+        pasting.send(picture("a"))
+        pass(2_000)
+        assertEquals(listOf("9 a#2"), mac.handed)
+        assertTrue(pictures.all.value.isEmpty())
+
+        pasting.send(picture("b"))
+        pass(150)
+        pasting.send(picture("c"))
+        pass(2_000)
+        assertEquals("9 c#3", mac.handed.last())
+
+        mac.useFails += Why.Other
+        pasting.send(picture("d"))
+        pass(2_000)
+        assertEquals("no: Other", pasting.problem?.message)
+        pasting.again()
+        pass(2_000)
+        assertEquals("9 d#4", mac.handed.last())
+        pasting.send(picture("e"))
+        pasting.cancel()
+        pass(2_000)
+        assertEquals("9 d#4", mac.handed.last())
+    }
+}

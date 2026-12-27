@@ -15,16 +15,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.R
 import dev.nyx.android.agent.ask.aboveSystem
+import dev.nyx.android.attach.AttachField
+import dev.nyx.android.attach.AttachNote
+import dev.nyx.android.attach.AttachedRow
+import dev.nyx.android.attach.NoteActions
+import dev.nyx.android.attach.Outgoing
+import dev.nyx.android.attach.TakesPictures
+import dev.nyx.android.attach.noteOf
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.ReplyField
 import dev.nyx.android.design.ReplyLabels
+import dev.nyx.android.design.RoundButton
 import dev.nyx.android.design.Space
 import dev.nyx.android.design.Typing
+import dev.nyx.android.link.MOST_PICTURES
 
 /**
  * Where the person types to the agent. [onAnswers] is there while the agent asks something and the person chose
@@ -42,28 +53,57 @@ fun ReplyBar(
     onSpeak: () -> Unit,
     onSend: () -> Unit,
     onAnswers: (() -> Unit)?,
+    attach: AttachField? = null,
+    noteActions: NoteActions? = null,
 ) {
+    val pictures = attach?.outgoing?.pictures?.all?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val stage = attach?.outgoing?.stage ?: Outgoing.Stage.Writing
+    val note = attach?.outgoing?.let { noteOf(it.stage, it.problem, pictures, it.tooMany) }
+    // What the Mac is just giving to the agent does not change any more.
+    val handing = stage == Outgoing.Stage.Handing
+    val canAdd = enabled && !handing && pictures.size < MOST_PICTURES
     Column(
         Modifier.fillMaxWidth().fadesUp(Nyx.colors.background).aboveSystem(bottom),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (onAnswers != null) NyxButton(stringResource(R.string.agent_back_to_answers), onAnswers, Modifier.padding(top = 4.dp), ButtonLook.Text, ButtonSize.Small)
-        ReplyField(
-            text,
-            onChange,
-            hint,
-            ReplyLabels(stringResource(R.string.agent_reply), stringResource(R.string.speak), stringResource(R.string.main_answer_send)),
-            onSend,
-            Modifier
-                // A little wider than the words of the conversation.
-                .widthIn(max = ReadingWidth + 24.dp)
-                .padding(start = Space.s12, end = Space.s12, top = if (onAnswers == null) Space.s16 else 0.dp, bottom = Space.s12)
-                .alpha(if (enabled) 1f else 0.5f),
-            onSpeak,
-            enabled,
-            typing = typing,
-            floats = enabled,
-        )
+        val top = if (onAnswers == null) Space.s16 else 0.dp
+        val side = Modifier.widthIn(max = ReadingWidth + 24.dp).padding(horizontal = Space.s12)
+        if (note != null && noteActions != null) AttachNote(note, noteActions, side.padding(top = top, bottom = Space.s8))
+        TakesPictures(attach?.takeIf { it.takes && enabled }?.onPicture) {
+            ReplyField(
+                text,
+                onChange,
+                hint,
+                ReplyLabels(stringResource(R.string.agent_reply), stringResource(R.string.speak), stringResource(R.string.main_answer_send)),
+                onSend,
+                Modifier
+                    // A little wider than the words of the conversation.
+                    .widthIn(max = ReadingWidth + 24.dp)
+                    .padding(start = Space.s12, end = Space.s12, top = if (note == null) top else 0.dp, bottom = Space.s12)
+                    .alpha(if (enabled) 1f else 0.5f),
+                onSpeak,
+                enabled && !handing,
+                canSend = stage == Outgoing.Stage.Writing && (text.isNotBlank() || pictures.isNotEmpty()),
+                typing = typing,
+                floats = enabled,
+                start = if (attach?.takes == true) {
+                    { inside ->
+                        RoundButton(
+                            Glyphs.Plus,
+                            stringResource(R.string.attach_add),
+                            { typing.putAway(); attach.choose() },
+                            inside.alpha(if (canAdd || !enabled) 1f else 0.4f),
+                            color = Nyx.colors.muted,
+                            enabled = canAdd,
+                        )
+                    }
+                } else {
+                    null
+                },
+                above = if (pictures.isNotEmpty() && attach != null) ({ AttachedRow(pictures, !handing, attach.outgoing::remove) }) else null,
+            )
+        }
     }
 }
 

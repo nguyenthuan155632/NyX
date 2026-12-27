@@ -64,6 +64,8 @@ class SettingsStore(
 
     fun chooseLookRefresh(refresh: LookRefresh) = update { it.copy(lookRefresh = refresh) }
 
+    fun choosePictureSize(size: PictureSize) = update { it.copy(pictureSize = size) }
+
     fun rememberAskedToNotify() = update { it.copy(askedToNotify = true) }
 
     private fun read(): Settings = try {

@@ -819,4 +819,54 @@
     <string name="notice_channel_pictures">Progress pictures</string>
     <string name="notice_channel_pictures_text">An agent or a script on the Mac shows how far it is.</string>
     <string name="notice_public_note">Your Mac sent something</string>
+
+    <!-- Pictures for the Mac -->
+    <string name="attach_add">Add a picture</string>
+    <string name="attach_send">Send a picture</string>
+    <string name="attach_title">Add a picture</string>
+    <string name="attach_library">Photo library</string>
+    <string name="attach_camera">Camera</string>
+    <string name="attach_camera_denied">Allow the camera for NyX in the settings of the phone first</string>
+    <string name="attach_paste">Paste from clipboard</string>
+    <string name="attach_no_app">No app on this phone can do that</string>
+    <string name="attach_photo">Photo</string>
+    <string name="attach_one">Picture</string>
+    <!-- "Picture 1 of 3" -->
+    <string name="attach_picture">Picture %1$d of %2$d</string>
+    <!-- "Remove Picture 1 of 3" -->
+    <string name="attach_remove">Remove %1$s</string>
+    <string name="attach_preparing">Preparing the picture</string>
+    <string name="attach_waiting">Waiting for the Mac</string>
+    <string name="attach_sending">%1$d%% sent</string>
+    <string name="attach_there">On the Mac</string>
+    <string name="attach_pasting">Pasting its path</string>
+    <string name="attach_pasted">The path of the picture is in the terminal. Return was not pressed.</string>
+    <string name="attach_no_picture">This is not a picture the phone can read.</string>
+    <string name="attach_too_large">This picture is too large, even when it is made smaller.</string>
+    <string name="attach_gone">The other app no longer lets NyX read this picture. Pick it again.</string>
+    <string name="attach_asks">An answer can’t have pictures.</string>
+    <string name="attach_after_answer">Send after answering</string>
+    <string name="attach_goes_after">Goes to the agent after your answer.</string>
+    <string name="attach_goes_soon">Sent as soon as the pictures are on the Mac.</string>
+    <string name="attach_handing">Handing it to the agent</string>
+    <string name="attach_offline">Goes on when the Mac is back.</string>
+    <string name="attach_too_many">Up to 4 pictures go with one message.</string>
+    <!-- After what the Mac says about it. -->
+    <string name="attach_may_be_there">%1$s Look at the terminal before you send it again.</string>
+    <string name="attach_open_terminal">Open terminal</string>
+    <plurals name="attach_share_title">
+        <item quantity="one">Send the picture to</item>
+        <item quantity="other">Send %1$d pictures to</item>
+    </plurals>
+    <string name="attach_share_no_mac">Pair NyX with your Mac first, then share it again.</string>
+    <string name="attach_share_away">The Mac is not connected. This goes on when it is back.</string>
+    <string name="attach_share_none">NyX on the Mac is too old to take pictures from a phone. Update it there.</string>
+    <string name="attach_share_no_place">No agent or terminal is open on the Mac that could take this.</string>
+    <string name="settings_picture_size">Picture size</string>
+    <string name="settings_picture_original">Original</string>
+    <string name="settings_picture_original_note">As large as the Mac takes it, up to 12 MB</string>
+    <string name="settings_picture_large">Large</string>
+    <string name="settings_picture_large_note">2560 pixels on the longest side</string>
+    <string name="settings_picture_medium">Medium</string>
+    <string name="settings_picture_medium_note">1600 pixels on the longest side</string>
 </resources>

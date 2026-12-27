@@ -45,6 +45,12 @@ import dev.nyx.android.agent.pictures.Pictures
 import dev.nyx.android.agent.voice.VoicePanel
 import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.agent.voice.VoiceState
+import dev.nyx.android.attach.AttachFieldSheet
+import dev.nyx.android.attach.Attaching
+import dev.nyx.android.attach.NoteActions
+import dev.nyx.android.attach.dropsPictures
+import dev.nyx.android.attach.rememberAttachField
+import dev.nyx.android.attach.rememberDraft
 import dev.nyx.android.design.LowBelow
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.Space
@@ -123,6 +129,7 @@ fun AgentPage(
     /** Takes the place of the terminal, with a bar of its own. */
     insteadOfTerminal: (@Composable () -> Unit)? = null,
     pictures: Pictures = NoPictures,
+    attaching: Attaching? = null,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val low = maxHeight < LowBelow && maxWidth >= WideFrom
@@ -130,11 +137,11 @@ fun AgentPage(
         val shape = if (low) DockShape.Beside(bottom) else DockShape.Below(bottom, maxHeight * 0.75f)
         if (both) {
             Row {
-                Chat(view, voice, pictures, shape, bottom, actions, switch = false, Modifier.weight(1f), titleModifier)
+                Chat(view, voice, pictures, shape, bottom, actions, attaching, switch = false, Modifier.weight(1f), titleModifier)
                 TerminalBeside(titled = insteadOfTerminal == null, insteadOfTerminal ?: terminal)
             }
         } else {
-            Chat(view, voice, pictures, shape, bottom, actions, switch = true, Modifier.fillMaxSize(), titleModifier)
+            Chat(view, voice, pictures, shape, bottom, actions, attaching, switch = true, Modifier.fillMaxSize(), titleModifier)
         }
     }
 }
@@ -147,13 +154,15 @@ private fun Chat(
     shape: DockShape,
     bottom: Dp,
     actions: AgentActions,
+    attaching: Attaching?,
     switch: Boolean,
     modifier: Modifier,
     titleModifier: Modifier,
 ) {
     val ask = view.ask.takeUnless { view.closed }
     val online = view.status !is AgentStatus.ReadOnly
-    var draft by rememberSaveable { mutableStateOf("") }
+    val draft = rememberDraft(attaching?.outgoing?.draft)
+    val attach = rememberAttachField(attaching)
     val typing = rememberTyping()
     var speaking by remember { mutableStateOf(false) }
     // Holds until the agent asks something else, so that the answers do not come back while a reply is on its way.
@@ -166,8 +175,14 @@ private fun Chat(
     LaunchedEffect(view.unsent) {
         val unsent = view.unsent ?: return@LaunchedEffect
         // What was written meanwhile stays, below it.
-        draft = if (draft.isBlank()) unsent else "$unsent\n$draft"
+        draft.text = below(unsent, draft.text)
         actions.takeUnsent()
+    }
+    /** With what was picked, or as before when there is nothing. */
+    fun send(text: String): Boolean {
+        val outgoing = attach?.outgoing?.takeIf { it.pictures.all.value.isNotEmpty() }
+        if (outgoing == null) actions.reply(text) else outgoing.send(asks = ask != null)
+        return outgoing == null
     }
     val microphone = rememberMicrophone()
     // Pressed, and the user has not allowed the microphone yet.
@@ -242,14 +257,21 @@ private fun Chat(
                     onAgain = voice::start,
                     onCancel = ::stopSpeaking,
                     onSend = {
-                        actions.reply(transcript.trim())
+                        val said = transcript.trim()
+                        // With pictures it all goes at once, also what was typed before.
+                        if (attach?.outgoing?.pictures?.all?.value.isNullOrEmpty()) {
+                            send(said)
+                        } else {
+                            draft.text = below(draft.text, said)
+                            send(draft.text)
+                        }
                         stopSpeaking()
                     },
                 )
             }
             Dock.Field -> ReplyBar(
-                text = draft,
-                onChange = { draft = it },
+                text = draft.text,
+                onChange = { draft.text = it },
                 hint = if (view.status == AgentStatus.Ready) stringResource(R.string.agent_ask, view.name) else stringResource(R.string.agent_reply_to, view.name),
                 enabled = !view.closed && view.status.takesReplies(),
                 typing = typing,
@@ -263,14 +285,24 @@ private fun Chat(
                     }
                 },
                 onSend = {
-                    actions.reply(draft.trim())
-                    draft = ""
+                    if (send(draft.text.trim())) draft.text = ""
                 },
                 onAnswers = if (ask != null) ({ writing = false }) else null,
+                attach = attach,
+                noteActions = NoteActions(
+                    again = { attach?.outgoing?.again() },
+                    openTerminal = actions.openTerminal,
+                    sendAfterAnswer = {
+                        attach?.outgoing?.sendAfterAnswer()
+                        writing = false
+                    },
+                    stop = { attach?.outgoing?.stop() },
+                ),
             )
         }
     }
 
+    AttachFieldSheet(attach)
     OpenedOverPage(opened, view.items, pictures, online, actions.detail)
     if (wantsToSpeak && microphone.access == Microphone.Access.Denied) {
         NyxSheet(onDismiss = { wantsToSpeak = false }, dims = false) { close ->
@@ -288,7 +320,7 @@ private fun Chat(
             Box(Modifier.width(420.dp).fillMaxHeight()) { DockContent(dock, below) }
         }
     } else {
-        Column(modifier) {
+        Column(modifier.dropsPictures(attach?.takeIf { it.takes && online && !view.closed }?.onPicture)) {
             top()
             if (!online) OfflineBanner(actions.retry)
             // The conversation goes on under what floats over its end.
@@ -302,6 +334,9 @@ private fun Chat(
         }
     }
 }
+
+/** Two texts, one below the other. */
+private fun below(first: String, second: String) = listOf(first, second).filter { it.isNotBlank() }.joinToString("\n")
 
 /** A new panel rises from below; the conversation makes room for it at once. */
 @Composable

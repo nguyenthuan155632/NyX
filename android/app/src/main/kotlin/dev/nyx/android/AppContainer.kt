@@ -1,10 +1,14 @@
 package dev.nyx.android
 
 import android.app.Application
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import dev.nyx.android.agent.voice.PhoneVoiceSource
 import dev.nyx.android.agent.voice.VoiceSource
+import dev.nyx.android.attach.Outbox
+import dev.nyx.android.attach.PictureFiles
+import dev.nyx.android.attach.Preparer
 import dev.nyx.android.changes.WrapStore
 import dev.nyx.android.link.AgentLink
 import dev.nyx.android.link.FindingsLink
@@ -12,13 +16,16 @@ import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.LookLink
 import dev.nyx.android.link.SwitchLink
 import dev.nyx.android.link.TerminalLink
+import dev.nyx.android.link.UploadLink
 import dev.nyx.android.link.WaitingAsks
 import dev.nyx.android.link.fake.FakeAgentLink
+import dev.nyx.android.link.fake.FakeAlbum
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeGitLink
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeLookLink
 import dev.nyx.android.link.fake.FakeTerminalLink
+import dev.nyx.android.link.fake.FakeUploadLink
 import dev.nyx.android.link.real.realMac
 import dev.nyx.android.notify.LinkServiceControl
 import dev.nyx.android.notify.NoticeBoard
@@ -31,6 +38,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 /** What lives as long as the app, wired by hand. */
 class AppContainer(app: Application) {
@@ -47,15 +55,23 @@ class AppContainer(app: Application) {
         val findings: FindingsLink,
         val terminals: TerminalLink,
         val look: LookLink,
+        val uploads: UploadLink,
+        val outbox: Outbox,
     )
 
     private val samples by lazy {
+        val album = FakeAlbum()
+        val agents = FakeAgentLink(scope, link, album)
+        val terminals = FakeTerminalLink(scope, link, edit = { link.sample.value?.change(it) })
+        val uploads = FakeUploadLink(link, album, agents, terminals)
         Samples(
-            FakeAgentLink(scope, link),
+            agents,
             FakeGitLink(scope),
             FakeFindingsLink(scope),
-            FakeTerminalLink(scope, link, edit = { link.sample.value?.change(it) }),
+            terminals,
             FakeLookLink(scope, link),
+            uploads,
+            Outbox(scope, link, { uploads }, preparer, pictureFiles),
         )
     }
     private val sampling get() = link.sample.value != null
@@ -66,8 +82,19 @@ class AppContainer(app: Application) {
     val findings: FindingsLink get() = if (sampling) samples.findings else mac.findings
     val terminals: TerminalLink get() = if (sampling) samples.terminals else mac.terminals
     val look: LookLink get() = if (sampling) samples.look else mac.look
+    val uploads: UploadLink get() = if (sampling) samples.uploads else mac.uploads
 
     val settings = SettingsStore.of(app, scope)
+
+    private val pictureFiles = PictureFiles(app)
+    private val preparer = Preparer(app, pictureFiles, size = { settings.settings.value.pictureSize })
+    private val macOutbox = Outbox(scope, mac.link, { mac.uploads }, preparer, pictureFiles)
+
+    /** The pictures on their way to its panes. */
+    val outbox: Outbox get() = if (sampling) samples.outbox else macOutbox
+
+    /** Shared by another app, until the user has said to which pane they go. */
+    val pictures = MutableStateFlow<List<Uri>>(emptyList())
 
     /** Hears the replies that are spoken. */
     val replyVoice: VoiceSource = PhoneVoiceSource(
@@ -85,6 +112,7 @@ class AppContainer(app: Application) {
     val pairLink = MutableStateFlow<String?>(null)
 
     init {
+        scope.launch(Dispatchers.IO) { pictureFiles.clean() }
         LinkServiceControl(app, link, scope)
     }
 

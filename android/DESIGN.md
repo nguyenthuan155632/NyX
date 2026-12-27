@@ -49,8 +49,9 @@ Colour is never the only sign: a state has an icon or a word beside its colour.
 | Split picture | `SplitPicture` with a `SplitSize`, `LayoutMiniature` for the panes of a tab | `sunken`, `accent` | How a tab is split, in small. |
 | Split | `SplitPanes` | | Real content in the places of a `Layout`. |
 | Pane strip | `PaneStrip` (package `terminal`) | `tint` | Switches between the panes of a tab. It scrolls when the names do not fit. |
-| Keys | `KeyPad`, `KeyLine`, `KeyCap`; `ExtraKeys` (package `terminal`) puts them together | `sunken`, `card`, `KeyShape` | The keys a phone keyboard lacks. `KeyboardKey` stands after them, as high as all their lines, and puts the keyboard away or brings it back. |
-| Reply field | `ReplyField` | `card`, `line`, `accent` | Writes to an agent: type, speak, send, all in one pill. With `floats` it lies over what scrolls below it. Also the note to an agent that repairs. |
+| Keys | `KeyPad`, `KeyLine`, `KeyCap`; `ExtraKeys` (package `terminal`) puts them together | `sunken`, `card`, `KeyShape` | The keys a phone keyboard lacks. `KeyboardKey` stands after them, as high as all their lines, and puts the keyboard away or brings it back. While the Mac takes pictures, the key for one stands over it, or before it where there is only one line. |
+| Reply field | `ReplyField` | `card`, `line`, `accent` | Writes to an agent: type, speak, send, all in one pill. With `floats` it lies over what scrolls below it. Also the note to an agent that repairs. `start` is a button before the text, `above` what goes with it. |
+| Attached pictures | `AttachedRow`, `AttachedThumb`, `AttachNote` (package `attach`) | `PictureColors`, `sunken`, `bad` | What goes with a text: small pictures in the pill, over the text. A ring fills while one is sent. The note over the pill says what is wrong and what helps; one at a time. |
 | Field | `NyxField` | `card`, `FieldShape` | One line of text, or more with `minLines`. On a sheet pass `fill = Nyx.colors.background`. |
 | Switch, segments | `NyxSwitch`, `SegmentedControl`, `Segments` with `Segment` for icons | `accent`, `sunken` | On or off; one of two to four. |
 | List | `SectionTitle`, `ListCard`, `ListRow`, `RowDivider` | `card`, `line` | Settings and files. |
@@ -102,6 +103,16 @@ switch to the terminal are theirs. The rest reads as a chat:
 - The list keeps to its end only while the person is there. Else a round button leads back, with a dot for news.
 - Holding a message offers to copy it or to select its text. What a held finger does is among the actions of a screen
   reader too.
+
+## Pictures for the Mac
+
+- A picture is sent as soon as it is picked, so that sending the text takes no time. The ring on it says how far it is.
+- Nothing that was written or picked is lost: whatever goes wrong, both stay in the field until the agent has them, also
+  on the way to the terminal and back.
+- What the Mac says about it is shown in its own words. A button stands beside it only when there is something to do.
+- When a picture may be in the prompt already, nothing is sent again by itself: the way to the terminal is offered.
+- `[Image #1]` in a prompt stands for the picture above the bubble, so the bubble leaves it out.
+- The path in a terminal is pasted without Return: what becomes of it is up to the person.
 
 ## Pictures of the Mac
 

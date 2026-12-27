@@ -1,0 +1,137 @@
+package dev.nyx.android.attach
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.activity.result.contract.ActivityResultContracts.TakePicture
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.core.content.ContextCompat
+import androidx.core.content.getSystemService
+import androidx.core.net.toUri
+import dev.nyx.android.R
+import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.ListCard
+import dev.nyx.android.design.ListRow
+import dev.nyx.android.design.NyxSheet
+import dev.nyx.android.design.RowDivider
+import dev.nyx.android.link.MOST_PICTURES
+
+/** The ways to a picture. [paste] is there while the clipboard holds one. */
+class Picking(
+    val library: () -> Unit,
+    val camera: () -> Unit,
+    val paste: (() -> Unit)?,
+    /** The camera app opens only for an app that may use the camera itself, as this one asks for it to scan the code. */
+    val cameraAllowed: Boolean = true,
+)
+
+/** Asks where the pictures come from, for up to [room] of them. [onPicked] is called when there are some. */
+@Composable
+fun AttachSheet(room: Int, files: PictureFiles, onPicked: (List<Uri>) -> Unit, onDismiss: () -> Unit, open: Boolean) {
+    val picking = rememberPicking(open, room, files, onPicked)
+    if (open) PickingSheet(picking, onDismiss)
+}
+
+@Composable
+fun PickingSheet(picking: Picking, onDismiss: () -> Unit) = NyxSheet(onDismiss, stringResource(R.string.attach_title)) { close ->
+    ListCard {
+        ListRow(stringResource(R.string.attach_library), glyph = Glyphs.Picture, onClick = { close(picking.library) })
+        RowDivider(afterGlyph = true)
+        ListRow(
+            stringResource(R.string.attach_camera),
+            note = if (picking.cameraAllowed) null else stringResource(R.string.attach_camera_denied),
+            glyph = Glyphs.Camera,
+            onClick = { close(picking.camera) },
+        )
+        if (picking.paste != null) {
+            RowDivider(afterGlyph = true)
+            ListRow(stringResource(R.string.attach_paste), glyph = Glyphs.Paste, onClick = { close(picking.paste) })
+        }
+    }
+}
+
+@Composable
+private fun rememberPicking(open: Boolean, room: Int, files: PictureFiles, onPicked: (List<Uri>) -> Unit): Picking {
+    val context = LocalContext.current
+    val picked by rememberUpdatedState(onPicked)
+    fun give(uris: List<Uri>) {
+        if (uris.isNotEmpty()) picked(uris)
+    }
+    val several = rememberLauncherForActivityResult(PickMultipleVisualMedia(MOST_PICTURES)) { give(it) }
+    val one = rememberLauncherForActivityResult(PickVisualMedia()) { give(listOfNotNull(it)) }
+    // The camera app may take so much room that this one is started again.
+    var photo by rememberSaveable { mutableStateOf<String?>(null) }
+    val take = rememberLauncherForActivityResult(TakePicture()) { taken ->
+        val uri = photo?.toUri()
+        photo = null
+        if (uri != null) if (taken) give(listOf(uri)) else files.drop(uri, context)
+    }
+    fun start(what: () -> Unit) = try {
+        what()
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, R.string.attach_no_app, Toast.LENGTH_SHORT).show()
+    }
+    // Asked as the sheet opens: the user may have copied something or allowed the camera meanwhile.
+    val allowed = remember(open) { context.mayUseCamera() }
+    val copied = remember(open) { open && context.copiedPicture() }
+    return Picking(
+        library = {
+            start {
+                if (room > 1) {
+                    several.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly, maxItems = room))
+                } else {
+                    one.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                }
+            }
+        },
+        camera = {
+            if (context.mayUseCamera()) {
+                start {
+                    val uri = files.photo(context)
+                    photo = uri.toString()
+                    take.launch(uri)
+                }
+            } else {
+                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+            }
+        },
+        paste = if (copied) ({ give(context.copiedPictures()) }) else null,
+        cameraAllowed = allowed,
+    )
+}
+
+private fun Context.mayUseCamera(): Boolean =
+    ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+internal fun ClipDescription?.hasPicture(): Boolean = this?.hasMimeType("image/*") == true
+
+/** Only what kind of thing is copied, which Android does not tell the user of. */
+internal fun Context.copiedPicture(): Boolean {
+    val copied = getSystemService<ClipboardManager>()?.primaryClipDescription
+    return copied.hasPicture() && copied?.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) != true
+}
+
+/** Reads the clipboard, for a tap that asks for it. */
+internal fun Context.copiedPictures(): List<Uri> {
+    val clip = getSystemService<ClipboardManager>()?.primaryClip ?: return emptyList()
+    return (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+}

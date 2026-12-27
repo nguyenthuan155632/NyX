@@ -1,0 +1,47 @@
+package dev.nyx.android.attach
+
+import android.net.Uri
+import dev.nyx.android.link.LinkState
+import dev.nyx.android.link.NyxLink
+import dev.nyx.android.link.Pane
+import dev.nyx.android.link.UploadLink
+import dev.nyx.android.link.pane
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+/** What is on its way to each pane of the Mac, for as long as the app runs. */
+class Outbox(
+    private val scope: CoroutineScope,
+    private val link: NyxLink,
+    private val uploads: () -> UploadLink,
+    private val preparer: Preparer,
+    val files: PictureFiles,
+) {
+    private val agents = mutableMapOf<Long, Outgoing>()
+    private val terminals = mutableMapOf<Long, Pasting>()
+    private val online = link.state.map { it is LinkState.Connected }.distinctUntilChanged()
+
+    init {
+        // The panes of the next Mac have the same numbers.
+        scope.launch { link.state.collect { if (it is LinkState.Unpaired || it is LinkState.JustPaired) forget() } }
+    }
+
+    fun agent(pane: Long): Outgoing = agents.getOrPut(pane) {
+        val asked = link.workspace.map { it.pane(pane)?.state == Pane.State.Waiting }.distinctUntilChanged()
+        Outgoing(pane, scope, attachments(), uploads, asked)
+    }
+
+    fun terminal(pane: Long): Pasting = terminals.getOrPut(pane) { Pasting(pane, scope, attachments(), uploads) }
+
+    fun source(uri: Uri, after: () -> Unit = {}): PictureSource = preparer.source(uri, after)
+
+    /** What was written to a Mac that is gone is nothing for another one. */
+    fun forget() {
+        agents.values.forEach { it.forget() }
+        terminals.values.forEach { it.cancel() }
+    }
+
+    private fun attachments() = Attachments(scope, uploads, online)
+}

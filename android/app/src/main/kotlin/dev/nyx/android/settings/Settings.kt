@@ -29,6 +29,7 @@ data class Settings(
     /** The user has answered the page that asks to allow notifications, so it does not come up by itself again. */
     val askedToNotify: Boolean = false,
     val lookRefresh: LookRefresh = LookRefresh.TwoSeconds,
+    val pictureSize: PictureSize = PictureSize.Large,
 )
 
 enum class ThemeChoice(@StringRes val label: Int) {
@@ -43,6 +44,14 @@ enum class LookRefresh(@StringRes val label: Int, val everyMs: Long?) {
     TwoSeconds(R.string.settings_refresh_2, 2_000),
     FiveSeconds(R.string.settings_refresh_5, 5_000),
     WhenAsked(R.string.settings_refresh_asked, null),
+}
+
+/** How large a picture is that goes to the Mac. [longest] is the most pixels of its longest side. */
+enum class PictureSize(@StringRes val label: Int, @StringRes val note: Int, val longest: Int) {
+    /** As far as the phone can open it: a photo of 48 megapixels has these. */
+    Original(R.string.settings_picture_original, R.string.settings_picture_original_note, 8_064),
+    Large(R.string.settings_picture_large, R.string.settings_picture_large_note, 2_560),
+    Medium(R.string.settings_picture_medium, R.string.settings_picture_medium_note, 1_600),
 }
 
 /** How the text of a terminal looks. */

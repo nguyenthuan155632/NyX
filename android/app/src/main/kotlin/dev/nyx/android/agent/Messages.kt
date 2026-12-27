@@ -53,7 +53,7 @@ internal fun Said(entry: Entry.Said, pictures: Pictures, online: Boolean, onPict
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Column(Modifier.fillMaxWidth(0.85f), Arrangement.spacedBy(Space.s8), Alignment.End) {
             if (entry.shots.isNotEmpty()) PictureRow(entry.shots, pictures, online, onPicture)
-            if (entry.prompt.text.isNotBlank()) Bubble(entry.prompt.text, onHold)
+            if (entry.prompt.said.isNotBlank()) Bubble(entry.prompt.said, onHold)
         }
     }
 

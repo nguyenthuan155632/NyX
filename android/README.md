@@ -29,6 +29,7 @@ its place.
 | Changes (`git`) | live | the page says so |
 | Findings (`findings`) | live | the page says so |
 | Pictures of the Mac (`look`) | a page, a window or a screen, followed while it is in view; a page takes taps and text; what the Mac sent, with a silent notification | the page says so |
+| Pictures for the Mac (`upload`) | **+** beside the reply takes up to 4 from the library, the camera or the clipboard; other apps, the keyboard and a drag bring them too. In a terminal the picture key pastes the path of one | nothing offers it |
 | Notifications | buttons for what an agent asks | the plain question, with a text field |
 
 When the connection is lost, all of them keep what they showed last and go on as soon as
@@ -103,7 +104,7 @@ one away when it ends. Type `quit` to end it.
 
 In a debug build, or any with `-Pnyx.samples`, hold the NyX logo to open the debug menu. **Show sample content**
 puts a made-up Mac in the place of yours, with everything the app can show, and
-the menu then jumps to any of its states. It lasts until the app is started again.
+the menu then jumps to any of its states. It also lets the next picture that is sent go wrong. It lasts until the app is started again.
 Holding the name of an agent over its conversation does the same for that agent.
 
 ## Where things are
@@ -117,6 +118,7 @@ parts together and `main/MainScreen` leads from page to page.
 | `pair` | The first screen, the scanner, links that are pasted, shared or opened |
 | `home` | The workspace. `home/wide` is for foldables and tablets |
 | `agent` | The conversation of an agent and its questions |
+| `attach` | Pictures on their way to the Mac. `Preparer` makes a file of what was picked: upright, smaller, without where it was taken. `Attachments` sends it, `Outgoing` hands it to an agent with the text, `Pasting` to a terminal, and `Outbox` keeps both for every pane |
 | `terminal` | A pane as a terminal: drawing, keys, selection |
 | `voice` | Speech recognition, and spoken words as typed commands |
 | `changes`, `findings`, `diff` | The Git panel, the findings of a review, and the lines both show |

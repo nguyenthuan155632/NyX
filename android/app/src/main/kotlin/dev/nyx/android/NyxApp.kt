@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.nyx.android.attach.SharedPicturesHost
 import dev.nyx.android.debug.DebugMenuHost
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.home.ProblemBar
@@ -33,7 +34,7 @@ fun NyxApp(container: AppContainer) {
     val sample by link.sample.collectAsStateWithLifecycle()
     var hadMac by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state) { if (state.macName != null) hadMac = true }
-    DebugMenuHost(sample, container.findings, container::useSample) {
+    DebugMenuHost(sample, container.findings, container.uploads, container::useSample) {
         AnimatedContent(
             targetState = state,
             modifier = Modifier.fillMaxSize().background(Nyx.colors.background),
@@ -50,6 +51,13 @@ fun NyxApp(container: AppContainer) {
             }
         }
         PairLinkHost(link, container.pairLink, paired = state.pairedMac)
+        SharedPicturesHost(
+            link,
+            container.pictures,
+            onAgent = { pane, uris -> container.outbox.run { agent(pane).add(uris.map { source(it) }) } },
+            onTerminal = { pane, uri -> container.outbox.run { terminal(pane).send(source(uri)) } },
+            onOpen = { container.notices.request.value = it },
+        )
         ProblemBar(link.problems)
     }
 }

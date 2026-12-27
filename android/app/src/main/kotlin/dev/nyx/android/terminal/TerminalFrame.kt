@@ -39,6 +39,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
+import dev.nyx.android.attach.PastingState
+import dev.nyx.android.attach.PastingStrip
 import dev.nyx.android.design.CappedFontScale
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.WideFrom
@@ -59,6 +61,10 @@ class FrameActions(
     val more: () -> Unit = {},
     /** To a picture of the page beside this pane, or of its window. */
     val look: (() -> Unit)? = null,
+    /** Asks for a picture to send. Null while the Mac takes none. */
+    val picture: (() -> Unit)? = null,
+    val pictureAgain: () -> Unit = {},
+    val pictureCancel: () -> Unit = {},
     val pane: (Long) -> Unit = {},
     val retry: () -> Unit = {},
     val newTab: () -> Unit = {},
@@ -82,6 +88,8 @@ class FrameState(
     val around: Around = Around.Screen,
     /** How large the text is of a pane that keeps the size it has on the Mac. Null when the pane takes that of the phone. */
     val width: PaneText? = null,
+    /** A picture on its way into it. */
+    val pasting: PastingState? = null,
 )
 
 /** The terminal with its bar above and the panes and keys below, or with the bar and the panes at its side. */
@@ -116,13 +124,16 @@ fun TerminalFrame(state: FrameState, actions: FrameActions) {
                 state.held.note(serverRuns = running == true, rememberWords())?.let { HeldNote(it) }
                 val live = state.status == TermStatus.Live && state.hasTerminal
                 CappedFontScale {
+                    if (state.pasting != null) PastingStrip(state.pasting, actions.pictureAgain, actions.pictureCancel)
                     ExtraKeys(
                         state.settings.keyRow,
                         state.held,
                         live,
                         wide,
                         end = { height ->
-                            KeyboardKey(typing, height, live || typing) { if (typing) keyboard.hide() else keyboard.show() }
+                            EndKeys(height, actions.picture?.let { choose -> { keyboard.hide(); choose() } }, live) { left ->
+                                KeyboardKey(typing, left, live || typing) { if (typing) keyboard.hide() else keyboard.show() }
+                            }
                         },
                         onKey = actions.key,
                     )

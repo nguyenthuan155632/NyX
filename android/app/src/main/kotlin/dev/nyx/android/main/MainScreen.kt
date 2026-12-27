@@ -44,6 +44,7 @@ import dev.nyx.android.agent.AgentScreen
 import dev.nyx.android.agent.pictures.PictureStore
 import dev.nyx.android.changes.ChangesModel
 import dev.nyx.android.changes.ChangesScreen
+import dev.nyx.android.attach.Attaching
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.GlyphButton
@@ -101,7 +102,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
     fun has(feature: Feature) = features?.contains(feature) != false
     val sample by link.sample.collectAsStateWithLifecycle()
     val sampling = sample != null
-    val terminals = remember(container, sampling) { Terminals(link, container.terminals, container.settings) }
+    val terminals = remember(container, sampling) { Terminals(link, container.terminals, container.settings, container.outbox) }
     val context = LocalContext.current
     val reviews by remember(sampling) { container.findings.reviews }.collectAsStateWithLifecycle()
     val looks = remember(container, sampling) { Looks(link, container.look, container.settings) }
@@ -237,6 +238,8 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                 workspace.pane(route.pane)?.takeIf { it.isKept }?.let {
                     return@composable KeptPane(it, bottom, onBack = { nav.popBackStack() })
                 }
+                val outbox = container.outbox
+                val takesPictures = features?.contains(Feature.Uploads) == true
                 // The look in the place of the terminal, on a screen that shows both sides.
                 var beside by rememberSaveable { mutableStateOf(false) }
                 AgentScreen(
@@ -264,6 +267,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     },
                     onLook = lookFrom(route.window, route.tab),
                     onLookBeside = if (has(Feature.Look)) ({ beside = !beside }) else null,
+                    attaching = remember(outbox, route.pane, takesPictures) { Attaching(outbox.agent(route.pane), outbox, takesPictures) },
                 )
             }
             settingsPages(nav, container, macName, bottom)
