@@ -164,6 +164,8 @@ fun failedWords(name: String, question: String?, failed: Phase.Failed, words: Wo
     words.text(R.string.notice_not_sent),
     failed.why ?: if (question == null) words.text(R.string.notice_still_waiting, name) else words.text(R.string.notice_still_waiting_for, name, question),
     listOf(NoticeAction.SendAgain(failed.answer), NoticeAction.Open()),
+    // What was typed is nowhere else.
+    remark = (failed.answer.gives as? Gives.Text)?.let { words.text(R.string.notice_your_answer, it.text) },
 )
 
 fun offlineWords(name: String, words: Words) = NoticeText(

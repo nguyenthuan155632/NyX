@@ -106,14 +106,14 @@ class AppContainer(app: Application) {
     val asks = WaitingAsks({ agents }, link.sampleWorkspace, scope)
     val wraps = WrapStore(app)
     val voices: VoiceLanguages = PhoneVoiceLanguages(app)
-    val notices = NoticeBoard(app, link, asks, settings)
+    val notices = NoticeBoard(app, link, asks, settings) { pane, text -> outbox.agent(pane).draft.add(text) }
+    val service = LinkServiceControl(app, link, scope)
 
     /** A text that should be a pairing link, scanned, pasted, shared or opened, until the user has decided on it. */
     val pairLink = MutableStateFlow<String?>(null)
 
     init {
         scope.launch(Dispatchers.IO) { pictureFiles.clean() }
-        LinkServiceControl(app, link, scope)
     }
 
     /** Shows sample content in place of the Mac, until the app is started again. */

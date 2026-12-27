@@ -33,6 +33,11 @@ class Draft {
             written = value
             touched = true
         }
+
+    /** Puts [more] below what is there. */
+    fun add(more: String) {
+        text = if (text.isBlank()) more else "$text\n$more"
+    }
 }
 
 /** Why what was sent did not get through. */

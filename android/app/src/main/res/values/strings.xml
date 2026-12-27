@@ -182,6 +182,7 @@
     <string name="main_changes_not_yet">NyX on your Mac doesn’t send the changed files to a phone yet.</string>
     <string name="main_findings_not_yet">NyX on your Mac doesn’t send the findings of a review to a phone yet.</string>
     <string name="main_agent_not_yet">NyX on your Mac doesn’t send the conversation of an agent to a phone yet.</string>
+    <string name="main_answer_late">It is not asking any more. Your text is kept for the next question.</string>
     <string name="main_answer_field">Type your answer</string>
     <string name="main_answer_send">Send</string>
     <string name="main_terminal_not_yet">NyX on your Mac doesn’t send its terminals to a phone yet.</string>
@@ -827,6 +828,8 @@
     <string name="notes_open_pane">Open the pane</string>
     <string name="notice_channel_pictures">Progress pictures</string>
     <string name="notice_channel_pictures_text">An agent or a script on the Mac shows how far it is.</string>
+    <!-- What the person typed on a notification -->
+    <string name="notice_your_answer">“%1$s”</string>
     <string name="notice_with_picture">With a picture</string>
     <!-- "Step 3 of 5, with a picture" -->
     <string name="notice_text_with_picture">%1$s, with a picture</string>

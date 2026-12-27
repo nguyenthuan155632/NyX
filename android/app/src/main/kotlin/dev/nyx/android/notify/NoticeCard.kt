@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.nyx.android.R
@@ -85,6 +86,9 @@ fun NoticeCard(item: Posted, now: Long, modifier: Modifier = Modifier, onAction:
                 Text(words.title, style = NyxType.button.copy(lineHeight = 21.sp))
                 words.text?.let {
                     Text(it, style = NyxType.note.copy(fontSize = 15.sp, lineHeight = 21.sp), color = colors.muted)
+                }
+                if (item.phase is Phase.Failed) words.remark?.let {
+                    Text(it, style = NyxType.note.copy(fontSize = 15.sp, lineHeight = 21.sp), maxLines = 4, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

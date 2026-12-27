@@ -1,5 +1,6 @@
 package dev.nyx.android
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -75,6 +76,26 @@ class RealMacFlowTest {
         compose.onNodeWithContentDescription("Send").performClick()
         compose.onNodeWithText(why).assertExists()
         compose.onNodeWithText("the second one").assertExists()
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
+    }
+
+    @Test
+    fun `an answer that came too late is kept with the reason, and for the next question`() {
+        val asking = Pane(7, "claude", Pane.Kind.Agent, Pane.State.Waiting, question = "Delete it?")
+        val pane = mutableStateOf(asking)
+        val why = "Couldn’t send the answer: the agent does not wait for an answer."
+        compose.setContent {
+            NyxTheme(false) { PlainAgentScreen(pane.value, online = true, 0.dp, onBack = {}, onAnswer = { Result.failure(Exception(why)) }) }
+        }
+        compose.onNodeWithContentDescription("Type your answer").performTextInput("only the old ones")
+        compose.onNodeWithContentDescription("Send").performClick()
+        pane.value = asking.copy(state = Pane.State.Working, question = null)
+        compose.onNodeWithText("only the old ones").assertExists()
+        compose.onNodeWithText(why).assertExists()
+        compose.onNodeWithText("Delete it?").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        pane.value = asking.copy(question = "Which ones?")
+        compose.onNodeWithText("only the old ones").assertExists()
         compose.onNodeWithContentDescription("Send").assertIsEnabled()
     }
 }

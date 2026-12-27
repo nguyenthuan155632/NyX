@@ -168,6 +168,39 @@ class LinkServiceTest {
     }
 
     @Test
+    fun `a typed answer that did not arrive is shown, and kept once the question is gone`() {
+        link.show(Scene.AgentWaiting)
+        service = Robolectric.buildService(LinkService::class.java).create().startCommand(0, 1)
+        pass(LinkService.SETTLE_MS + 50)
+        link.show(Scene.Reconnecting)
+        pass()
+        press("Reply", typed = "Only on my branch")
+        assertEquals("Your answer didn’t arrive", up()?.title)
+        val big = up()?.notification?.extras?.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+        assertTrue(big, "“Only on my branch”" in big)
+        assertEquals("", container.outbox.agent(CLAUDE).draft.text)
+        link.show(Scene.NothingWaiting)
+        pass(1_000)
+        assertNull(up())
+        assertEquals("Only on my branch", container.outbox.agent(CLAUDE).draft.text)
+    }
+
+    @Test
+    fun `after the phone was started the link is kept once Android allows it`() {
+        link.show(Scene.NothingWaiting)
+        pass()
+        // What the app asked for while it started was refused.
+        while (shadowOf(app).nextStartedService != null) Unit
+        StartReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertEquals(LinkService::class.java.name, shadowOf(app).nextStartedService?.component?.className)
+        container.link.unpair()
+        pass()
+        while (shadowOf(app).nextStartedService != null) Unit
+        StartReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test
     fun `a link that drops under an answer is told`() {
         start(Scene.AgentWaiting)
         val approve = shadowOf(checkNotNull(up()).notification.actions[0].actionIntent).savedIntent

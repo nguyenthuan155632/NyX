@@ -29,6 +29,8 @@ class NoticeBoard(
     private val link: NyxLink,
     private val asks: WaitingAsks,
     private val settings: SettingsStore,
+    /** Takes an answer that was typed on a notification, did not arrive, and has no question any more. */
+    private val keep: (pane: Long, text: String) -> Unit = { _, _ -> },
 ) {
     private val compat = NotificationManagerCompat.from(context)
     private val manager = checkNotNull(context.getSystemService<NotificationManager>())
@@ -75,10 +77,15 @@ class NoticeBoard(
     }
 
     fun clear(pane: Long) {
-        posted.remove(pane)
+        posted.remove(pane)?.let(::rescue)
         if (_card.value?.notice?.pane == pane) _card.value = null
         compat.cancel(tag(pane), NOTICE)
         updateSummary()
+    }
+
+    private fun rescue(item: Posted) {
+        val typed = (item.phase as? Phase.Failed)?.answer?.gives as? Gives.Text ?: return
+        keep(item.notice.pane, typed.text)
     }
 
     fun clearAll() {
@@ -99,7 +106,7 @@ class NoticeBoard(
     /** Swept away: it does not come back with the next redraw. An answer under way still tells how it ended. */
     fun dismissed(pane: Long) {
         if (posted[pane]?.phase is Phase.Sending) return
-        posted.remove(pane)
+        posted.remove(pane)?.let(::rescue)
         updateSummary()
     }
 
@@ -183,7 +190,9 @@ class NoticeBoard(
 
     private fun put(item: Posted, alert: Boolean) {
         val pane = item.notice.pane
-        posted[pane] = item
+        val before = posted.put(pane, item)
+        // The same answer goes once more, or this is about something else.
+        if (before != null && item.phase == Phase.Plain) rescue(before)
         when {
             item.phase is Phase.Sending || item.phase is Phase.Failed -> _card.value = item
             _card.value?.notice?.pane == pane -> _card.value = null

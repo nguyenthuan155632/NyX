@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import androidx.core.content.ContextCompat
+import dev.nyx.android.NyxApplication
 import dev.nyx.android.link.NyxLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -26,7 +27,7 @@ class LinkServiceControl(private val app: Application, private val link: NyxLink
         // Android refuses a start from the background. Coming to the front is the next chance.
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
-                if (link.state.value.isPaired) start()
+                startIfPaired()
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
@@ -36,6 +37,10 @@ class LinkServiceControl(private val app: Application, private val link: NyxLink
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
+    }
+
+    fun startIfPaired() {
+        if (link.state.value.isPaired) start()
     }
 
     private fun start() {
@@ -48,12 +53,13 @@ class LinkServiceControl(private val app: Application, private val link: NyxLink
 }
 
 /**
- * Wakes the app after the phone restarted or the app was updated. There is nothing more to do here: the app
- * starts, finds the pairing, and [LinkServiceControl] starts the service.
+ * Wakes the app after the phone restarted or the app was updated. The service is started from here once more: while the
+ * app itself starts Android still refuses that, and allows it only when this is called.
  */
 class StartReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         Log.i("NyX", "Started by the phone: ${intent.action}")
+        (context.applicationContext as NyxApplication).container.service.startIfPaired()
     }
 }

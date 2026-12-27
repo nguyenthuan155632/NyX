@@ -67,13 +67,15 @@ fun PlainAgentScreen(pane: Pane?, online: Boolean, bottom: Dp, onBack: () -> Uni
             Text(pane?.name.orEmpty(), style = NyxType.rowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         val asks = pane?.state == Pane.State.Waiting
+        // They outlive the question: an answer that came too late is still the person's text.
+        var text by rememberSaveable { mutableStateOf("") }
+        var sending by remember { mutableStateOf(false) }
+        var refused by rememberSaveable { mutableStateOf<String?>(null) }
+        val shows = asks || text.isNotBlank()
         Box(Modifier.weight(1f)) {
-            NotYet(Glyphs.Workspace, R.string.main_agent_not_yet, if (asks) 0.dp else bottom)
+            NotYet(Glyphs.Workspace, R.string.main_agent_not_yet, if (shows) 0.dp else bottom)
         }
-        if (pane == null || !asks) return@Column
-        var text by rememberSaveable(pane.id, pane.question) { mutableStateOf("") }
-        var sending by remember(pane.id, pane.question) { mutableStateOf(false) }
-        var refused by remember(pane.id, pane.question) { mutableStateOf<String?>(null) }
+        if (!shows) return@Column
         val scope = rememberCoroutineScope()
         Column(
             Modifier
@@ -81,7 +83,7 @@ fun PlainAgentScreen(pane: Pane?, online: Boolean, bottom: Dp, onBack: () -> Uni
                 .widthIn(max = 560.dp)
                 .padding(start = 16.dp, end = 16.dp, bottom = 16.dp + bottom),
         ) {
-            pane.question?.let { question ->
+            pane?.question?.takeIf { asks }?.let { question ->
                 NyxCard(Modifier.fillMaxWidth().padding(bottom = 12.dp)) { Text(question, style = NyxType.body) }
             }
             val labels = ReplyLabels(
@@ -91,7 +93,10 @@ fun PlainAgentScreen(pane: Pane?, online: Boolean, bottom: Dp, onBack: () -> Uni
             )
             ReplyField(
                 text,
-                { text = it },
+                {
+                    text = it
+                    refused = null
+                },
                 stringResource(R.string.main_answer_field),
                 labels,
                 onSend = {
@@ -103,9 +108,9 @@ fun PlainAgentScreen(pane: Pane?, online: Boolean, bottom: Dp, onBack: () -> Uni
                         sending = false
                     }
                 },
-                enabled = online && !sending,
+                enabled = online && asks && !sending,
             )
-            refused?.let { why ->
+            (refused ?: if (asks) null else stringResource(R.string.main_answer_late))?.let { why ->
                 Text(
                     why,
                     Modifier.padding(horizontal = 4.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
