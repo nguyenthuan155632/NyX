@@ -171,6 +171,18 @@ class NoticeBuilderTest {
     }
 
     @Test
+    @Config(sdk = [30])
+    fun `a phone that would not ask to be unlocked has no answers while it is locked`() {
+        val open = choices.copy(questionsOnLockScreen = true)
+        fun buttons(phase: Phase, locked: Boolean) = builder.build(notice(asks(migration)), "MacBook Pro", open, phase, locked = locked).buttons
+        val failed = Phase.Failed(NoticeAction.Answer("Approve", Gives.Approval))
+        assertEquals(listOf("Open"), buttons(Phase.Plain, locked = true))
+        assertEquals(listOf("Open"), buttons(failed, locked = true))
+        assertEquals(listOf("Approve", "Deny", "Open"), buttons(Phase.Plain, locked = false))
+        assertEquals(listOf("Send again", "Open"), buttons(failed, locked = false))
+    }
+
+    @Test
     fun `an answer on its way, lost, or impossible`() {
         val sending = build(asks(migration), phase = Phase.Sending("Approve"))
         assertEquals("Sending “Approve”", sending.title)

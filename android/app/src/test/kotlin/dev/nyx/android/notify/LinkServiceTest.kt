@@ -1,8 +1,10 @@
 package dev.nyx.android.notify
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.service.notification.StatusBarNotification
@@ -302,7 +304,8 @@ class LinkServiceTest {
         val waiting = link.workspace.value
         val kept = mutableListOf<String>()
         startedAgain(Scene.Loading, kept).press(reply, typed = "Only on my branch")
-        assertEquals("claude needs an answer", up()?.title)
+        assertEquals("Sending “Only on my branch”", up()?.title)
+        assertEquals(null, up()?.notification?.actions?.map { it.title.toString() })
         link.show(Scene.AgentWaiting)
         link.change { checkNotNull(waiting) }
         pass(2 * LinkService.SETTLE_MS + 50)
@@ -311,6 +314,81 @@ class LinkServiceTest {
         assertEquals(Pane.State.Working, claude().state)
         assertNull(up())
         assertEquals(emptyList<String>(), kept)
+    }
+
+    @Test
+    fun `an answer pressed again before it could go is sent once, and what else was typed is kept`() {
+        link.show(Scene.AgentWaiting)
+        service = Robolectric.buildService(LinkService::class.java).create().startCommand(0, 1)
+        pass(LinkService.SETTLE_MS + 50)
+        val reply = checkNotNull(up()).notification.actions.first { it.title.toString() == "Reply" }
+        val waiting = link.workspace.value
+        val kept = mutableListOf<String>()
+        val again = startedAgain(Scene.Loading, kept)
+        again.press(reply, typed = "Only on my branch")
+        again.press(reply, typed = "Only on my branch")
+        assertEquals(emptyList<String>(), kept)
+        again.press(reply, typed = "And on main")
+        assertEquals(listOf("And on main"), kept)
+        assertEquals("Sending “Only on my branch”", up()?.title)
+        link.show(Scene.AgentWaiting)
+        link.change { checkNotNull(waiting) }
+        pass(2 * LinkService.SETTLE_MS + 50)
+        // A second one would be refused, as the question has its answer.
+        link.answerRefusal = "It asks nothing any more."
+        pass(FakeLink.CHANGE_MS + 200)
+        assertEquals(listOf("And on main"), kept)
+    }
+
+    @Test
+    fun `an answer that was on its way when the app was ended says that nobody knows of it, and is kept`() {
+        link.show(Scene.AgentWaiting)
+        service = Robolectric.buildService(LinkService::class.java).create().startCommand(0, 1)
+        pass(LinkService.SETTLE_MS + 50)
+        press("Reply", typed = "Only on my branch")
+        val sending = checkNotNull(up()).notification
+        val kept = mutableListOf<String>()
+        val again = startedAgain(Scene.NotKnown, kept)
+        // The one that sent it is gone in the middle of it.
+        manager.notify("pane:$CLAUDE", NoticeBoard.NOTICE, sending)
+        assertEquals("Sending “Only on my branch”", up()?.title)
+        repeat(2) {
+            container.scope.launch { again.endLeftSending() }
+            pass(NoticeBoard.ARRIVE_MS)
+        }
+        assertEquals("Your answer may have been sent", up()?.title)
+        assertEquals(false, up()?.notification?.extras?.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+        assertEquals(listOf("Only on my branch"), kept)
+    }
+
+    @Test
+    fun `unlocking shows the question again, also while Android still calls the phone locked`() {
+        start(Scene.AgentWaiting)
+        val keyguard = shadowOf(app.getSystemService(KeyguardManager::class.java))
+        keyguard.setIsDeviceSecure(true)
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        pass()
+        assertEquals("An agent needs an answer", up()?.title)
+        keyguard.setIsDeviceLocked(true)
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+        pass()
+        assertEquals("An agent needs an answer", up()?.title)
+        app.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        pass()
+        assertEquals("claude needs an answer", up()?.title)
+        // The one who says so on a phone is neither this app nor the system, which this test cannot show.
+        val lock = shadowOf(app).registeredReceivers.first { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) }
+        assertEquals(Context.RECEIVER_EXPORTED, lock.flags and (Context.RECEIVER_EXPORTED or Context.RECEIVER_NOT_EXPORTED))
+    }
+
+    @Test
+    fun `a screen that is on again before it was locked shows the question`() {
+        start(Scene.AgentWaiting)
+        container.notices.locked = true
+        assertEquals("An agent needs an answer", up()?.title)
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+        pass()
+        assertEquals("claude needs an answer", up()?.title)
     }
 
     @Test

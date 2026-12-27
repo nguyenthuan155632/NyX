@@ -4,6 +4,7 @@ import android.app.Notification
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Typeface
+import android.os.Build
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.StyleSpan
@@ -11,6 +12,7 @@ import android.text.style.TypefaceSpan
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
+import androidx.core.os.bundleOf
 import dev.nyx.android.R
 import dev.nyx.android.design.DarkColors
 import dev.nyx.android.design.LightColors
@@ -23,7 +25,9 @@ import dev.nyx.android.words.inEnglish
 /** What is happening to a notice, beyond what it says. */
 sealed interface Phase {
     data object Plain : Phase
-    data class Sending(val label: String) : Phase
+
+    /** [typed] is there when the answer is no button. */
+    data class Sending(val label: String, val typed: String? = null) : Phase
 
     /** [answer] is the one that did not arrive. */
     data class Failed(
@@ -37,12 +41,30 @@ sealed interface Phase {
     data object Offline : Phase
 }
 
+/** What a notice that is being answered keeps with it, for the app that finds it after the system ended the one before. */
+data class LeftSending(val name: String, val questionKey: String, val typed: String?) {
+    fun asExtras() = bundleOf(NAME to name, QUESTION to questionKey, TYPED to typed)
+
+    companion object {
+        const val NAME = "dev.nyx.android.sending"
+        private const val QUESTION = "dev.nyx.android.question"
+        private const val TYPED = "dev.nyx.android.typed"
+
+        fun of(shown: Notification): LeftSending? {
+            val name = shown.extras.getString(NAME) ?: return null
+            return LeftSending(name, shown.extras.getString(QUESTION).orEmpty(), shown.extras.getString(TYPED))
+        }
+    }
+}
+
 fun Notice.words(phase: Phase, choices: NotificationChoices, words: Words): NoticeText = when (phase) {
     Phase.Plain -> words(choices, words)
     is Phase.Sending -> sendingWords(phase.label, question, words)
     is Phase.Failed -> failedWords(name, question, phase, words)
     Phase.Offline -> offlineWords(name, words)
 }
+
+private val NoticeAction.answers get() = this is NoticeAction.Answer || this is NoticeAction.SendAgain || this is NoticeAction.Reply
 
 private val Notice.question: String? get() = (says as? Says.Asks)?.question
 
@@ -58,10 +80,15 @@ class NoticeBuilder(private val context: Context) {
         phase: Phase = Phase.Plain,
         alert: Boolean = true,
         hidden: Boolean = false,
+        locked: Boolean = false,
     ): Notification {
         val public = compose(notice, notice.publicWords(words))
-        val shown = if (hidden) public else compose(notice, notice.words(phase, choices, words)).setSubText(notice.place)
+        val said = notice.words(phase, choices, words)
+        // Before Android 12 a locked phone does not ask to be unlocked for a button.
+        val buttons = if (locked && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) said.actions.filterNot { it.answers } else said.actions
+        val shown = if (hidden) public else compose(notice, said.copy(actions = buttons)).setSubText(notice.place)
         if (!hidden && phase is Phase.Sending) shown.setProgress(0, 0, true)
+        if (phase is Phase.Sending) shown.addExtras(LeftSending(notice.name, notice.questionKey, phase.typed).asExtras())
         val lockScreen =
             if (choices.questionsOnLockScreen) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE
         return shown
@@ -73,6 +100,27 @@ class NoticeBuilder(private val context: Context) {
             .setSilent(!notice.hasSound)
             .setAutoCancel(notice.says !is Says.Asks)
             .build()
+    }
+
+    /** The same as [shown], from before the app was started again, while the Mac is waited for to send [answer]. [shown] stays as it is. */
+    fun sending(shown: Notification, answer: NoticeAction.Answer): Notification = Notification.Builder.recoverBuilder(context, shown.clone())
+        .setContentTitle(words.text(R.string.notice_sending, answer.label))
+        .setProgress(0, 0, true)
+        .setOnlyAlertOnce(true)
+        .build()
+        // The builder leaves those that were there.
+        .apply { actions = null }
+
+    /** What was [shown] as on its way when the system ended the app, with word that nobody knows whether it arrived. */
+    fun notSure(shown: Notification, left: LeftSending): Notification = words.text(R.string.notice_look_first, left.name).let { text ->
+        Notification.Builder.recoverBuilder(context, shown)
+            .setContentTitle(words.text(R.string.notice_not_sure))
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setProgress(0, 0, false)
+            .setOnlyAlertOnce(false)
+            .build()
+            .apply { extras.remove(LeftSending.NAME) }
     }
 
     /** The same as [shown], from before the app was started again, with word that the answer to it did not arrive. */
@@ -113,9 +161,7 @@ class NoticeBuilder(private val context: Context) {
         }
         val button = NotificationCompat.Action.Builder(0, action.label(words), intent).setAllowGeneratedReplies(false)
         // An answer makes something happen on the Mac, so a locked phone asks to be unlocked first.
-        if (action is NoticeAction.Answer || action is NoticeAction.SendAgain || action is NoticeAction.Reply) {
-            button.setAuthenticationRequired(true)
-        }
+        if (action.answers) button.setAuthenticationRequired(true)
         if (action is NoticeAction.Reply) {
             button.addRemoteInput(RemoteInput.Builder(NoticeLinks.ReplyKey).setLabel(words.text(R.string.notice_type_answer)).build())
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)

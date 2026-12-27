@@ -41,7 +41,11 @@ class LinkService : Service() {
 
     private val lock = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            board.locked = isLocked(screenOff = intent.action == Intent.ACTION_SCREEN_OFF)
+            board.locked = when (intent.action) {
+                // It is sent as the lock goes, when Android may still call the phone locked.
+                Intent.ACTION_USER_PRESENT -> false
+                else -> isLocked(screenOff = intent.action == Intent.ACTION_SCREEN_OFF)
+            }
         }
     }
 
@@ -54,12 +58,18 @@ class LinkService : Service() {
         // First of all: Android stops an app that promised a foreground service and is slow to show one.
         goForeground()
 
-        val locking = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_USER_PRESENT) }
-        ContextCompat.registerReceiver(this, lock, locking, ContextCompat.RECEIVER_NOT_EXPORTED)
+        val locking = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_USER_PRESENT)
+            // A screen that is touched again soon enough was never locked, and nobody says that it is unlocked.
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        // What says that the phone was unlocked is an app of its own to Android. No other may send any of these.
+        ContextCompat.registerReceiver(this, lock, locking, ContextCompat.RECEIVER_EXPORTED)
         board.locked = isLocked(screenOff = false)
 
         scope.launch { watchLink() }
         scope.launch { watchWorkspace() }
+        scope.launch { board.endLeftSending() }
         scope.launch {
             // One whose picture is still on its way must not come up after the Mac is gone.
             container.link.state.map { it.isPaired }.distinctUntilChanged().collectLatest { paired ->
@@ -140,7 +150,7 @@ class LinkService : Service() {
     /** With the screen off the phone is about to be locked, if it has a lock at all. */
     private fun isLocked(screenOff: Boolean): Boolean {
         val keyguard = getSystemService<KeyguardManager>() ?: return false
-        return if (screenOff) keyguard.isDeviceSecure else keyguard.isDeviceLocked
+        return if (screenOff) keyguard.isDeviceSecure else keyguard.isDeviceLocked || keyguard.isDeviceSecure && keyguard.isKeyguardLocked
     }
 
     companion object {

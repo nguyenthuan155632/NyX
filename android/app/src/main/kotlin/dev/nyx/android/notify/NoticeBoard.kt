@@ -43,6 +43,9 @@ class NoticeBoard(
     /** When a question of a pane was first shown. It may have come under a finger that was on its way to the one before. */
     private val rose = mutableMapOf<Long, Long>()
 
+    /** The answers that are on their way, or wait for the Mac to go, by the pane and its question. */
+    private val going = mutableMapOf<Pair<Long, String>, Gives>()
+
     /** What the Mac sends with a picture. It is no notice of a pane, and has a notification of its own. */
     val notes = NoteNotices(context, settings) { locked }
 
@@ -160,7 +163,26 @@ class NoticeBoard(
 
     /** Sends an answer given on a notification, and shows how it goes there. */
     suspend fun answer(pane: Long, questionKey: String, answer: NoticeAction.Answer) {
-        if (!knowsPanes()) return notReached(pane, answer)
+        val question = pane to questionKey
+        going[question]?.let { first ->
+            // Pressed again while nothing seemed to happen. One question gets one answer.
+            if (answer.gives is Gives.Text && answer.gives != first) keep(pane, answer.gives.text, false)
+            return
+        }
+        going[question] = answer.gives
+        try {
+            give(pane, questionKey, answer)
+        } finally {
+            going -= question
+        }
+    }
+
+    private suspend fun give(pane: Long, questionKey: String, answer: NoticeAction.Answer) {
+        if (!knowsPanes()) {
+            val shown = shown(pane)
+            if (shown != null) post(tag(pane), builder.sending(shown, answer))
+            if (!learnsPanes()) return notReached(pane, answer, shown)
+        }
         val notice = snapshot().answerable(pane, questionKey)
         if (notice == null) {
             // Whoever typed it began before the question went, or the app was started for it and knows of none yet.
@@ -174,7 +196,7 @@ class NoticeBoard(
             put(Posted(notice, Phase.Failed(answer)), alert = true)
             return link.retry()
         }
-        put(Posted(notice, Phase.Sending(answer.label)), alert = false)
+        put(Posted(notice, Phase.Sending(answer.label, (answer.gives as? Gives.Text)?.text)), alert = false)
         val refusal = MutableStateFlow<Refusal?>(null)
         send(notice, answer.gives) { why, unsure -> refusal.value = Refusal(why, unsure) }.onFailure { why ->
             val failed = Posted(notice, Phase.Failed(answer, why.message, unsure = (why as? NotDone)?.unsure == true))
@@ -199,10 +221,12 @@ class NoticeBoard(
 
     /**
      * The system ended the app and started it again, and its notifications stayed up: what they ask is only known once the
-     * Mac has said it. False when it is not there to say it.
+     * Mac has said it.
      */
-    private suspend fun knowsPanes(): Boolean {
-        if (link.workspace.value != null || !link.state.value.isPaired) return true
+    private fun knowsPanes() = link.workspace.value != null || !link.state.value.isPaired
+
+    /** False when the Mac is not there to say it. */
+    private suspend fun learnsPanes(): Boolean {
         val known = withTimeoutOrNull(ARRIVE_MS) {
             combine(link.workspace, link.state) { workspace, state ->
                 when {
@@ -218,11 +242,28 @@ class NoticeBoard(
     }
 
     /** Nothing is known of the notice but how it looks, so it stays as it is and says that the answer did not arrive. */
-    private fun notReached(pane: Long, answer: NoticeAction.Answer) {
+    private fun notReached(pane: Long, answer: NoticeAction.Answer, shown: Notification?) {
         (answer.gives as? Gives.Text)?.let { keep(pane, it.text, false) }
-        manager.activeNotifications.find { it.tag == tag(pane) && it.id == NOTICE }?.let { post(it.tag, builder.notSent(it.notification)) }
+        if (shown != null) post(tag(pane), builder.notSent(shown))
         link.retry()
     }
+
+    /** The system ended the app while answers were on their way. The Mac knows what became of them, when it is there. */
+    suspend fun endLeftSending() {
+        val left = manager.activeNotifications.filter { it.id == NOTICE && posted.keys.none { pane -> tag(pane) == it.tag } }
+            .mapNotNull { up -> LeftSending.of(up.notification)?.let { up to it } }
+        if (left.isEmpty()) return
+        val known = knowsPanes() || learnsPanes()
+        for ((up, sending) in left) {
+            val pane = up.tag.substringAfter(':').toLongOrNull() ?: continue
+            // What is asked no more was answered, and the service has taken it down.
+            if (known && snapshot().waitingNotices().none { it.pane == pane && it.questionKey == sending.questionKey }) continue
+            sending.typed?.let { keep(pane, it, true) }
+            if (!known) shown(pane)?.let { post(up.tag, builder.notSure(it, sending)) }
+        }
+    }
+
+    private fun shown(pane: Long): Notification? = manager.activeNotifications.find { it.tag == tag(pane) && it.id == NOTICE }?.notification
 
     private class Refusal(val why: String, val unsure: Boolean)
 
@@ -260,7 +301,7 @@ class NoticeBoard(
 
     private fun show(item: Posted, alert: Boolean) {
         val hidden = locked && !choices.questionsOnLockScreen
-        post(tag(item.notice.pane), builder.build(item.notice, macName, choices, item.phase, alert, hidden))
+        post(tag(item.notice.pane), builder.build(item.notice, macName, choices, item.phase, alert, hidden, locked))
     }
 
     private fun updateSummary() {
