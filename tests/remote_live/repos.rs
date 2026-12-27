@@ -1,6 +1,6 @@
 //! A repository and a review of it, on a phone.
 
-use nyx_remote::{ChangeKind, CommitAnswer, Finding, FindingStatus, GitStatus, LineKind, Loaded, Review};
+use nyx_remote::{ChangeKind, CommitAnswer, DiscardKind, Finding, FindingStatus, GitStatus, LineKind, Loaded, LookKind, LookOffer, LookTarget, Review};
 
 use super::*;
 
@@ -54,6 +54,65 @@ fn status(session: &Session, what: &str, is: impl Fn(&GitStatus) -> bool) -> Git
         }
     }
     panic!("{what} never came: {last:?}");
+}
+
+/// Only in the repository that it makes. With `NYX_SHOTS` it keeps pictures of the
+/// window, for a look at the Git panel when that is open.
+#[test]
+#[ignore = "types into a NyX that runs; see the top of the file"]
+fn changes_are_discarded_and_had_back() {
+    let (addr, paired) = paired("Live discarding test");
+    let (session, _, dir, repo) = in_a_repository(&addr, &paired, "discarded");
+    assert!(session.welcome().has(feature::GIT_DISCARD));
+    session.git_watch(Some(&repo), WAIT).unwrap();
+    status(&session, "nothing changed", |status| status.files.is_empty());
+    std::fs::write(dir.join("a.txt"), "staged\n").unwrap();
+    git(&dir, &["add", "a.txt"]);
+    std::fs::write(dir.join("a.txt"), "edited\r\n").unwrap();
+    std::fs::create_dir_all(dir.join("new")).unwrap();
+    std::fs::write(dir.join("new/b c.txt"), "new\n").unwrap();
+    session.git_refresh(&repo, WAIT).unwrap();
+    let before = status(&session, "changed", |status| status.files.len() == 3);
+    println!("{before:?}");
+    let does: Vec<_> = before.files.iter().map(|file| (file.path.as_str(), file.staged, file.discard)).collect();
+    assert_eq!(does, [("a.txt", true, None), ("a.txt", false, Some(DiscardKind::Restore)), ("new/b c.txt", false, Some(DiscardKind::Remove))]);
+    seen(&session, "changed");
+
+    let paths = ["a.txt".to_string(), "new/b c.txt".to_string()];
+    let done = session.git_discard(&repo, &paths, WAIT).unwrap();
+    println!("{done:?}");
+    assert_eq!(done.discarded, 2);
+    let after = status(&session, "discarded", |status| status.files.len() == 1);
+    assert!(after.files[0].staged && after.files[0].discard.is_none());
+    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "staged\n");
+    assert!(!dir.join("new").exists());
+    let why = session.git_discard(&repo, &paths[..1], WAIT).unwrap_err().to_string();
+    assert!(why.contains("a.txt is staged: unstage it first"), "{why}");
+
+    session.git_undo_discard(&repo, &done.undo, WAIT).unwrap();
+    assert_eq!(status(&session, "had back", |status| status.files.len() == 3), before);
+    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "edited\r\n");
+    assert_eq!(std::fs::read_to_string(dir.join("new/b c.txt")).unwrap(), "new\n");
+
+    // Newer work is not written over.
+    let done = session.git_discard(&repo, &paths, WAIT).unwrap();
+    std::fs::write(dir.join("a.txt"), "newer\n").unwrap();
+    let why = session.git_undo_discard(&repo, &done.undo, WAIT).unwrap_err().to_string();
+    println!("{why}");
+    assert!(why.contains("a.txt changed after it was discarded, so nothing was put back"), "{why}");
+    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "newer\n");
+    assert!(!dir.join("new").exists(), "nothing of it");
+}
+
+/// A picture of each window, in the folder `NYX_SHOTS`.
+fn seen(session: &Session, name: &str) {
+    let Some(folder) = std::env::var_os("NYX_SHOTS").map(std::path::PathBuf::from) else { return };
+    std::thread::sleep(SECS(2));
+    for (i, offer) in session.look_targets(WAIT).unwrap().into_iter().enumerate() {
+        let LookOffer::Window { id, .. } = offer else { continue };
+        let shot = session.look_shot(LookTarget { kind: LookKind::Window, id }, 2400, WAIT).unwrap();
+        std::fs::write(folder.join(format!("{name}-{i}.jpg")), &shot.data).unwrap();
+    }
 }
 
 #[test]
