@@ -330,6 +330,7 @@ fn a_subagent_goes_on_where_its_session_does() {
     let other = Session::new("sub-moved");
     add(&other.file("amore000000000001"), &uses(9));
     desk.talks.post(7, Some(Posted { transcript: Some(other.path()), ..desk.posted() }));
-    let change = desk.next_of("toolu_01MORE");
-    assert!(change.reset && told(&change.upserts).contains(&"Run ls 9".into()), "{change:?}");
+    // What the one before did may still be told first.
+    let change = std::iter::repeat_with(|| desk.next_of("toolu_01MORE")).find(|change| change.reset).unwrap();
+    assert!(told(&change.upserts).contains(&"Run ls 9".into()), "{change:?}");
 }

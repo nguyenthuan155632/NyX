@@ -132,7 +132,7 @@ impl Convo {
             for update in batch.lines.iter().flat_map(|line| self.items.feed(line)) {
                 let (Update::Added(at) | Update::Changed(at)) = update;
                 self.came += usize::from(matches!(update, Update::Added(_)));
-                if at >= self.first && !places.contains(&at) {
+                if at >= self.first && places.last() != Some(&at) {
                     places.push(at);
                 }
             }
@@ -300,8 +300,26 @@ mod tests {
         file.add(&(said(500) + &reads(1)));
         let news = convo.look().unwrap();
         assert_eq!((news.reset, news.items.len()), (false, 2));
+        let pending = |item: &AgentItem| matches!(item, AgentItem::Step(step) if step.pending);
+        assert_eq!(news.items.iter().map(pending).collect::<Vec<_>>(), [false, true]);
         file.add(&done(1));
-        assert_eq!(ids(&convo.look().unwrap().items), ["r1"], "the same step, with its result");
+        let items = convo.look().unwrap().items;
+        assert_eq!(ids(&items), ["r1"], "the same step, with its result");
+        assert!(!pending(&items[0]));
+    }
+
+    /// Every phone waits for its conversation meanwhile.
+    #[test]
+    fn a_long_file_that_is_another_one_is_read_in_a_moment() {
+        let file = File::new("replaced", &many(0..10));
+        let mut convo = file.open();
+        let other = file.0.with_extension("other");
+        std::fs::write(&other, many(0..60_000)).unwrap();
+        std::fs::rename(&other, &file.0).unwrap();
+        let began = std::time::Instant::now();
+        let news = convo.look().unwrap();
+        assert_eq!((news.reset, news.items.len(), news.items.last().map(AgentItem::id)), (true, MAX_AGENT_ITEMS, Some("m59999")));
+        assert!(began.elapsed() < std::time::Duration::from_secs(4), "{:?}", began.elapsed());
     }
 
     #[test]
