@@ -14,6 +14,7 @@ import dev.nyx.android.link.StepDetail
 import dev.nyx.android.link.SubAgent
 import dev.nyx.android.link.Unsent
 import dev.nyx.android.link.pane
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -192,15 +193,21 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
          * those that are thought to work are read again: else they would work here forever.
          */
         private fun lookAtOlderAgents() {
-            for (step in older.filter { it.works }) wire.scope.launch {
-                val after = (older + view.items).let { all -> all.getOrNull(all.indexOfFirst { it.id == step.id } + 1) } ?: return@launch
-                val page = wire.read<Page>("read on", Request.AgentOlder(pane, after.id, 1, sub)).getOrNull() ?: return@launch
-                val now = page.items.find { it.id == step.id } ?: return@launch
-                older = older.map { if (it.id == now.id) now else it }
-                draw()
+            looking?.cancel()
+            // One after the other: there may be hundreds.
+            looking = wire.scope.launch {
+                for (step in older.filter { it.works }) {
+                    val after = (older + view.items).let { all -> all.getOrNull(all.indexOfFirst { it.id == step.id } + 1) } ?: continue
+                    val page = wire.read<Page>("read on", Request.AgentOlder(pane, after.id, 1, sub)).getOrNull() ?: continue
+                    val now = page.items.find { it.id == step.id } ?: continue
+                    if (now == step) continue
+                    older = older.map { if (it.id == now.id) now else it }
+                    draw()
+                }
             }
         }
 
+        private var looking: Job? = null
         private val AgentItem.works get() = (this as? AgentItem.Step)?.agent?.state == SubAgent.State.Running
 
         private fun draw() {
