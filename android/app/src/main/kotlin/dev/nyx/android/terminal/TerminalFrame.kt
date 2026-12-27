@@ -40,7 +40,6 @@ class FrameActions(
     val retry: () -> Unit = {},
     val newTab: () -> Unit = {},
     val closePane: () -> Unit = {},
-    val startAgain: () -> Unit = {},
     val key: (ExtraKey) -> Unit = {},
     val surface: SurfaceActions = SurfaceActions(),
     val selection: SelectionActions = SelectionActions({}, {}, {}),
@@ -115,7 +114,7 @@ private fun ColumnScope.Middle(state: FrameState, palette: TermPalette, actions:
         }
         is TermStatus.Failed -> {
             Fill { Surface(state, palette, actions, live = false) }
-            FailedPanel(actions.closePane, actions.startAgain)
+            FailedPanel(actions.closePane, actions.newTab)
         }
     }
 }

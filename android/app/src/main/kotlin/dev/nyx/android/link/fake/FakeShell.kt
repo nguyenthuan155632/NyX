@@ -88,11 +88,6 @@ class FakeShell(pane: Pane?) {
         return Effect.None
     }
 
-    fun restart() {
-        clear()
-        revision++
-    }
-
     private fun enter(suffix: String = "") {
         if (!printing || input.isNotEmpty() || suffix.isNotEmpty()) print(inputLine(suffix))
         input = ""

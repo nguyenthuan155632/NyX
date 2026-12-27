@@ -116,13 +116,6 @@ internal class FakeSession(
         return CloseAnswer.Closed
     }
 
-    override fun restart() {
-        failure = null
-        shell.restart()
-        show()
-        _status.value = TermStatus.Live
-    }
-
     private fun act(change: () -> Unit) {
         if (!live) return
         change()

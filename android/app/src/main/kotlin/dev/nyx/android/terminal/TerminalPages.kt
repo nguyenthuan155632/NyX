@@ -94,7 +94,7 @@ fun NoTerminalPage(
 
 /** Below the last output of a shell that did not start. */
 @Composable
-fun FailedPanel(onClosePane: () -> Unit, onStartAgain: () -> Unit) {
+fun FailedPanel(onClosePane: () -> Unit, onNewTab: () -> Unit) {
     Column(Modifier.background(Nyx.colors.card)) {
         Divider()
         Column(
@@ -104,7 +104,7 @@ fun FailedPanel(onClosePane: () -> Unit, onStartAgain: () -> Unit) {
             Text("The shell didn’t start", Modifier.semantics { heading() }, style = NyxType.question)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 NyxButton("Close pane", onClosePane, Modifier.weight(1f), ButtonLook.Outlined)
-                NyxButton("Start again", onStartAgain, Modifier.weight(1f))
+                NyxButton("New tab", onNewTab, Modifier.weight(1f))
             }
         }
     }

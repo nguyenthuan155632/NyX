@@ -118,7 +118,10 @@ sealed interface TermStatus {
     @SerialName("closed")
     data object Closed : TermStatus
 
-    /** The shell did not start. Its last output, if there is any, is on the screen. */
+    /**
+     * The shell ended right after it began. The pane stays with its last output until it is closed: NyX does not
+     * start a shell again in the same pane.
+     */
     @Serializable
     @SerialName("failed")
     data class Failed(val message: String) : TermStatus
@@ -130,10 +133,10 @@ sealed interface CloseAnswer {
     @SerialName("closed")
     data object Closed : CloseAnswer
 
-    /** Nothing was closed: [command] is still running. */
+    /** Nothing was closed: something is still running, [command] if its name is known. */
     @Serializable
     @SerialName("running")
-    data class Running(val command: String) : CloseAnswer
+    data class Running(val command: String? = null) : CloseAnswer
 
     /** Nothing was closed: the Mac did not answer. */
     @Serializable

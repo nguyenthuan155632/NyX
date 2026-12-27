@@ -135,11 +135,11 @@ private fun Action(
 
 /** Asked when the pane is running [command]. */
 @Composable
-fun ClosePaneSheet(name: String, command: String, onClose: () -> Unit, onDismiss: () -> Unit) {
+fun ClosePaneSheet(name: String, command: String?, onClose: () -> Unit, onDismiss: () -> Unit) {
     CardSheet(onDismiss) { close ->
         Text("Close $name?", Modifier.semantics { heading() }, style = NyxType.question)
         Text(
-            if (command == name) "It is still running. Closing the pane stops it." else
+            if (command == null || command == name) "It is still running. Closing the pane stops it." else
                 "$command is still running. Closing the pane stops it.",
             style = NyxType.note,
             color = Nyx.colors.muted,

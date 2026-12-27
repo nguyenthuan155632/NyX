@@ -40,9 +40,6 @@ interface TerminalSession {
     /** Without [force], a pane that is running something stays open and the answer says what it runs. */
     suspend fun closePane(force: Boolean): CloseAnswer
 
-    /** Starts the shell again after [TermStatus.Failed]. */
-    fun restart()
-
     /** The screen was left. The pane lives on. */
     fun close()
 }

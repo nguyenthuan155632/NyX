@@ -181,7 +181,6 @@ private fun PaneTerminal(
             retry = link::retry,
             newTab = onNewTab,
             closePane = { closePane(force = false) },
-            startAgain = session::restart,
             key = { keys.extra(it.action, onSpeak = { sheet = Sheet.Voice }) },
             surface = SurfaceActions(
                 pinch = { pinching = it },
@@ -226,7 +225,7 @@ private fun PaneTerminal(
 
 private sealed interface Sheet {
     data object Panes : Sheet
-    data class Close(val command: String) : Sheet
+    data class Close(val command: String?) : Sheet
     data object Voice : Sheet
 }
 

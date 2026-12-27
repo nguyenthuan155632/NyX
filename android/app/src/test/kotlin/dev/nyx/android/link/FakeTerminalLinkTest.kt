@@ -91,14 +91,15 @@ class FakeTerminalLinkTest {
     }
 
     @Test
-    fun `a shell that failed starts again`() = runTest {
+    fun `a shell that failed takes no more keys and can be closed`() = runTest {
         val (shell, _) = open(13)
         shell.type("exit 127")
         shell.key(TermKey.Enter)
         assertEquals(TermStatus.Failed("The shell stopped with code 127."), shell.status.value)
-        shell.restart()
-        assertEquals(TermStatus.Live, shell.status.value)
-        assertEquals("❯ ", shell.lastLine)
+        val last = shell.lastLine
+        shell.type("x")
+        assertEquals(last, shell.lastLine)
+        assertEquals(CloseAnswer.Closed, shell.closePane(force = false))
     }
 
     @Test
