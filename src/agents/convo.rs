@@ -113,7 +113,7 @@ impl Convo {
         self.before = Backward::new(&self.path, self.tail.offset());
         self.fill();
         // The first one may be a part of what it was.
-        self.first = first.and_then(|id| self.place(&id)).unwrap_or(0).max(1);
+        self.first = first.and_then(|id| self.place(&id)).unwrap_or(0).max(1).min(self.items.items().len());
     }
 
     fn place(&self, id: &str) -> Option<usize> {
@@ -251,6 +251,13 @@ mod tests {
         assert_eq!((news.reset, news.items.len()), (false, 2));
         file.add(&done(1));
         assert_eq!(ids(&convo.look().unwrap().items), ["r1"], "the same step, with its result");
+    }
+
+    #[test]
+    fn a_file_with_nothing_to_show_in_its_end_is_no_panic() {
+        let mut convo = File::new("nothing", &"{\"type\":\"noise\"}\n".repeat(9)).open();
+        convo.forget();
+        assert_eq!(convo.view(), []);
     }
 
     #[test]
