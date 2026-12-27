@@ -203,8 +203,9 @@ there still has to pair.
   there, and `tailscale serve status --json` who has the port. When it leads to NyX already
   nothing is done. When it leads anywhere else, or Funnel opens it to the internet, NyX
   changes nothing and says so. It never touches another route.
-- It looks again every 5 minutes, after the Mac slept, and when the panel opens; every 30 seconds
-  while there is no way.
+- It looks again every 5 minutes while a phone is connected, every minute while none is and a moment after
+  the last one left, after the Mac slept, and when the panel opens; every 30 seconds while there is no way.
+  A route that somebody took away is made again then. When that fails the panel says why.
 - When you turn the remote off or quit NyX, it runs `tailscale serve --tcp=47600 off`, which takes
   away that route alone. After a crash the route stays, and leads nowhere. The next
   NyX goes on with it, or takes it away when the remote is off by then.
@@ -870,8 +871,10 @@ once it is sent. These are the rules for the app on the Mac, as the crate cannot
 | `{"t":"look_nav","id":10,"target":{…},"do":"back"}` | Goes `back` or `forward`, or does a `reload` | |
 
 `kind` is `web` for a page, which is the only one that can be tapped, `terminal`, or a word
-that a phone may not know. `url` is where a page is: the scheme, the host and the path. The query
-and the fragment are never sent, nor a name and password, as they may be secrets. It is left out for
+that a phone may not know. `url` is where a page is: the scheme and the host, and the path only of one on the Mac itself or in
+a private network (`localhost`, names without a dot or that end with `.local`, `.internal` or `.test`, private
+addresses and those of Tailscale), as the path of a link to choose a new password is as good as one. The query
+and the fragment are never sent, nor a name and password. It is left out for
 what is not of the web, while phones may not see the pages, and by an older NyX. A page that is
 private or kept on the Mac is not in the list. `acts` is there, and true, when this phone could do
 something to the window or the screen now. It can change at any time, so a refusal still has to be shown.
@@ -1021,6 +1024,7 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Pictures of one item | 32 |
 | A picture, as it is sent | 2,359,296 bytes, which are 3 MiB of base64 |
 | The longest side that a phone can ask for | 8,192 pixels |
+| Pixels of the pictures that are read | 200 million, and so many at the same time for all phones together |
 | What a command printed | the last 512 KiB |
 | Lines of a diff | 5,000, and 1 MiB together |
 | Things that one connection watches, such as a status | 32 |

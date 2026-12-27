@@ -21,6 +21,7 @@ use crate::webview::browser::Taken;
 const TAG: u64 = 1 << 61;
 /// Whoever asked has given up long ago.
 const FORGOTTEN: Duration = Duration::from_secs(20);
+const CLOSED: &str = "The page was closed";
 
 /// What pages were asked for.
 #[derive(Default)]
@@ -55,6 +56,17 @@ impl Asks {
         let at = self.open.iter().position(|ask| (ask.pane, ask.tag) == (pane, tag))?;
         Some(self.open.swap_remove(at).what)
     }
+
+    /// The page of `pane` is closed, and answers nothing any more: whoever waits for it
+    /// hears so now.
+    fn closed(&mut self, pane: u64) {
+        for ask in self.open.extract_if(.., |ask| ask.pane == pane) {
+            match ask.what {
+                What::Shot(send) => drop(send.try_send(None)),
+                What::Act(reply) => drop(reply.try_send(Err(CLOSED.into()))),
+            }
+        }
+    }
 }
 
 /// Whether a page answers for a phone with this tag.
@@ -79,7 +91,7 @@ fn page_of(panes: &HashMap<u64, Pane>, id: u64) -> Result<&Web, &'static str> {
 
 /// The page `web` in pane `id`, with its address where phones see the pages.
 fn offer(id: u64, web: &Web, seen: bool) -> LookOffer {
-    let url = seen.then(|| crate::webflow::bare(web.url())).flatten();
+    let url = seen.then(|| crate::remote::address::told(web.url())).flatten();
     LookOffer::Pane { id, title: web.title(), kind: "web".into(), url }
 }
 
@@ -289,6 +301,11 @@ impl App {
         }
     }
 
+    /// Pane `id` was closed.
+    pub(in crate::app) fn page_closed(&mut self, id: u64) {
+        self.remote.asks.closed(id);
+    }
+
     /// A phone had to do with the page of pane `id`, which may be out of sight here:
     /// it is looked at now and for a while, as it may be called something else.
     fn phone_had(&mut self, id: u64) {
@@ -373,11 +390,17 @@ mod tests {
             let LookOffer::Pane { url, .. } = offer(page, held.web(page), seen) else { panic!("no page") };
             url
         };
-        assert_eq!(told("https://me:pass@Shop.test:8443/cart/7?token=abc#key=def", true).as_deref(), Some("https://shop.test:8443/cart/7"));
-        assert_eq!(told("http://localhost:3000?code=1", true).as_deref(), Some("http://localhost:3000"));
-        assert_eq!(told("https://shop.test/#/reset/abc", true).as_deref(), Some("https://shop.test/"));
+        assert_eq!(told("https://me:pass@Shop.example:8443/reset/9f8a7b?token=abc#key=def", true).as_deref(), Some("https://shop.example:8443"));
+        assert_eq!(told("https://100.200.1.1/a", true).as_deref(), Some("https://100.200.1.1"));
+        assert_eq!(told("http://localhost:3000/cart/7?code=1", true).as_deref(), Some("http://localhost:3000/cart/7"));
+        for near in ["http://192.168.1.4/a", "http://100.101.102.103:5173/a", "http://[::1]:3000/a", "http://studio.local/a", "http://nas/a", "https://shop.test/a"] {
+            assert_eq!(told(&format!("{near}#/reset/abc"), true).as_deref(), Some(near));
+        }
         for other in ["", "about:blank", "file:///Users/me/a.html", "data:text/html,secret"] {
             assert_eq!(told(other, true), None, "{other}");
+        }
+        for far in ["http://8.8.8.8/a", "https://localhost.example/a", "http://[2606:4700::1111]/a", "http://0x7f.1/a"] {
+            assert_eq!(told(far, true).as_deref(), far.strip_suffix("/a"));
         }
         assert_eq!(told("https://shop.test/", false), None, "phones do not see the pages");
     }
@@ -391,6 +414,19 @@ mod tests {
         assert!(asks.take(8, tag).is_none() && asks.take(7, tag + 1).is_none());
         assert!(asks.take(7, tag).is_some() && asks.take(7, tag).is_none());
         assert!(coming.recv().is_err(), "dropped, nothing comes");
+    }
+
+    #[test]
+    fn whoever_waits_for_a_page_that_closes_hears_it_at_once() {
+        let mut asks = Asks::default();
+        let ((send, coming), (reply, done), (other, waits)) = (sync_channel(1), sync_channel(1), sync_channel(1));
+        asks.add(7, What::Shot(send));
+        asks.add(7, What::Act(reply));
+        asks.add(8, What::Act(other));
+        asks.closed(7);
+        assert_eq!(done.try_recv(), Ok(Err(CLOSED.into())));
+        assert!(matches!(coming.try_recv(), Ok(None)), "no picture, which is not to say that it is private");
+        assert!(waits.try_recv().is_err() && asks.open.len() == 1);
     }
 
     #[test]
