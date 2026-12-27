@@ -17,9 +17,10 @@
 //!
 //! Those with the real Claude Code are skipped without `NYX_CLAUDE`, the command that
 //! starts it with the hooks of `nyx setup claude`, such as
-//! `env HOME=/Users/me PATH=$PATH claude --model sonnet --setting-sources project,local
-//! --settings hooks.json`: in the home folder of the test it is not signed in. They cost
-//! a few short turns.
+//! `env HOME=/Users/me PATH=$PATH claude --model sonnet --permission-mode manual
+//! --setting-sources project,local --settings hooks.json`: in the home folder of the test
+//! it is not signed in, and in another mode it does not ask. They cost a few short turns.
+//! Start that NyX without the variables of another Claude Code (`CLAUDE…`) around it.
 
 #[path = "remote_live/agents.rs"]
 mod agents;
