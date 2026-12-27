@@ -34,8 +34,17 @@ class LinesTest {
     fun `the rows that were there stay as they are while an answer grows`() {
         val before = lines(Message("m", "First.\n\nSecond."))
         val after = lines(Message("m", "First.\n\nSecond.\n\nThird."))
-        assertEquals(before, after.take(2))
+        assertEquals(before.first(), after.first())
+        assertEquals(before.map { it.key to it.content }, after.take(2).map { it.key to it.content })
         assertEquals(3, after.size)
+    }
+
+    @Test
+    fun `no row that was there changes when earlier ones are read, also not by the space around it`() {
+        val now = arrayOf(Prompt("p", "Why?"), Message("m", "First.\n\n# Second"), Prompt("q", "And then?"))
+        for (earlier in listOf(Message("m0", "Done."), Prompt("p0", "Begin"))) {
+            assertEquals(lines(*now), lines(earlier, *now).drop(1))
+        }
     }
 
     @Test

@@ -213,7 +213,7 @@ fun ConversationList(
     Box(modifier) {
         LazyColumn(Modifier.fillMaxSize().fadesUnderTheBar(list, Nyx.colors.background), state = list, contentPadding = around) {
             items(lines, key = { it.key }, contentType = { it.kind }) { line ->
-                InColumn(line.space) {
+                InColumn(below = line.space) {
                     when (val content = line.content) {
                         is Line.Content.Part -> Part(content, answer, taps.message)
                         is Line.Content.Whole -> Whole(content.entry, line.key in open, pictures, online, TeamLook(now, online, end.closed, asking), taps, echoes, onToggle)
@@ -303,12 +303,12 @@ private fun goesOn(last: AgentItem?, space: Dp): Dp = when {
 }
 
 private fun LazyListScope.extra(key: String, space: Dp, content: @Composable () -> Unit) =
-    item(key = "end $key", contentType = key) { InColumn(space, content) }
+    item(key = "end $key", contentType = key) { InColumn(above = space, content = content) }
 
 /** One row, no wider than reads well. */
 @Composable
-private fun InColumn(space: Dp, content: @Composable () -> Unit) =
-    Box(Modifier.fillMaxWidth().padding(top = space), contentAlignment = Alignment.TopCenter) {
+private fun InColumn(above: Dp = 0.dp, below: Dp = 0.dp, content: @Composable () -> Unit) =
+    Box(Modifier.fillMaxWidth().padding(top = above, bottom = below), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.widthIn(max = ReadingWidth).fillMaxWidth()) { content() }
     }
 

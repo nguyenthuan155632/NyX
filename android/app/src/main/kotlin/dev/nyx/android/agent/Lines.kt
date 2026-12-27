@@ -19,7 +19,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * One row of the list. An answer has a row for each of its blocks, so that a long one comes into view piece by piece
- * and not in a single frame. [space] is above it.
+ * and not in a single frame. [space] is below it, for the next one: so no row that is there changes when earlier ones are read.
  */
 data class Line(val key: String, val content: Content, val space: Dp) {
     /** Rows of the same kind take over from each other what they are made of. */
@@ -35,23 +35,22 @@ data class Line(val key: String, val content: Content, val space: Dp) {
 
 fun linesOf(entries: List<Entry>): List<Line> = buildList {
     entries.forEachIndexed { index, entry ->
-        val space = spaceAbove(entries.getOrNull(index - 1), entry)
+        val below = entries.getOrNull(index + 1)?.let { spaceBetween(entry, it) } ?: 0.dp
         if (entry !is Entry.Answer) {
-            add(Line(entry.key, Line.Content.Whole(entry), space))
+            add(Line(entry.key, Line.Content.Whole(entry), below))
             return@forEachIndexed
         }
         val blocks = Documents.of(entry.message.markdown)
         blocks.forEachIndexed { at, block ->
             // The first keeps the key of the message: whatever comes after it only adds rows.
             val key = if (at == 0) entry.key else "${entry.key} block $at"
-            add(Line(key, Line.Content.Part(entry.message.id, block), if (at == 0) space else spaceBetween(blocks[at - 1], block)))
+            add(Line(key, Line.Content.Part(entry.message.id, block), blocks.getOrNull(at + 1)?.let { spaceBetween(block, it) } ?: below))
         }
     }
 }
 
 /** Room around what the person said, less between what the agent did and said. */
-private fun spaceAbove(above: Entry?, entry: Entry): Dp = when {
-    above == null -> 0.dp
+private fun spaceBetween(above: Entry, entry: Entry): Dp = when {
     // The line of the steps has room of its own around its words.
     above is Entry.Said && entry is Entry.Steps -> Space.s8
     above is Entry.Said || entry is Entry.Said -> Space.s20
