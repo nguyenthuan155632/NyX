@@ -10,9 +10,11 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key as ComposeKey
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
@@ -24,9 +26,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
@@ -167,6 +172,20 @@ class TerminalFlowTest {
         key("Pipe")
         assertTrue("the keys stay and still type", shown.endsWith("❯ |"))
         assertFalse(inputMethods.isSoftInputVisible)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h892dp-xhdpi-keysexposed-qwerty")
+    fun `an attached keyboard types at once, and after going to another pane`() {
+        open("shell")
+        terminal.assertIsFocused()
+        compose.onRoot().performKeyInput { pressKey(ComposeKey.X) }
+        settle()
+        assertTrue(shown, shown.endsWith("❯ x"))
+        key("All panes")
+        tap("Split right")
+        settle(2_000)
+        terminal.assertIsFocused()
     }
 
     @Test

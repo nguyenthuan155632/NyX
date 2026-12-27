@@ -103,7 +103,7 @@ fun TerminalFrame(state: FrameState, actions: FrameActions) {
         val widthButton: @Composable () -> Unit = {
             if (state.width != null && state.hasTerminal) WidthButton(state.width, actions.surface.otherWidth)
         }
-        val keyboard = remember { TerminalKeyboard(starts = state.startTyping) }
+        val keyboard = remember { TerminalKeyboard(starts = state.startTyping, alone = state.around == Around.Screen) }
         val typing = WindowInsets.isImeVisible
         BackHandler(typing, keyboard::hide)
         Row {

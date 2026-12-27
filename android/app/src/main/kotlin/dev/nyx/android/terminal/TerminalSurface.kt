@@ -84,7 +84,8 @@ fun TerminalSurface(
         if (sink != null) keyboard.show()
     }
     val canType = sink != null
-    LaunchedEffect(keyboard, canType) { if (canType) keyboard.start() }
+    val attached = hasAttachedKeyboard()
+    LaunchedEffect(keyboard, canType, attached) { if (canType) keyboard.start(attached) }
     val onTap by rememberUpdatedState { if (state.selection != null) state.selection = null else type() }
 
     val name = stringResource(R.string.agent_terminal)
