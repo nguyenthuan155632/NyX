@@ -6,7 +6,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
@@ -22,6 +21,7 @@ import dev.nyx.android.main.currentTime
 import dev.nyx.android.main.from
 import dev.nyx.android.notify.rememberNotificationAccess
 import dev.nyx.android.words.rememberWords
+import java.util.Locale
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -164,4 +164,4 @@ private fun SettingsHome(nav: NavHostController, entry: NavBackStackEntry, conta
 }
 
 @Composable
-private fun phoneLanguage(): String = LocalConfiguration.current.locales[0].toLanguageTag()
+private fun phoneLanguage(): String = Locale.getDefault().toLanguageTag()

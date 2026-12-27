@@ -39,6 +39,7 @@ import dev.nyx.android.design.Tone
 import dev.nyx.android.design.UnderBar
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.NyxLink
+import dev.nyx.android.words.inPhoneLanguage
 import java.util.TimeZone
 
 /** The Mac is away. What is below is how it was at [lastSeen], in Unix seconds. */
@@ -65,7 +66,7 @@ internal fun OfflineBanner(lastSeen: Long?, now: Long, onRetry: () -> Unit, modi
 internal fun NotAnswering() = Banner(stringResource(R.string.home_not_answering), Glyphs.Offline, Tone.Working, UnderBar)
 
 private fun Context.formatted(seconds: Long, flags: Int): String =
-    DateUtils.formatDateTime(this, seconds * 1000, flags)
+    DateUtils.formatDateTime(inPhoneLanguage(), seconds * 1000, flags)
 
 /** Whether two moments, in Unix seconds, fall on the same day where the phone is. */
 internal fun sameDay(a: Long, b: Long, zone: TimeZone): Boolean {

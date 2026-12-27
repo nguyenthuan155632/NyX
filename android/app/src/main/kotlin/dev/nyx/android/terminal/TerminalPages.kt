@@ -36,6 +36,7 @@ import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.Tone
 import dev.nyx.android.design.UnderBar
 import dev.nyx.android.design.described
+import dev.nyx.android.words.inPhoneLanguage
 import java.util.Date
 
 /** Bars where the first lines will be. */
@@ -116,7 +117,7 @@ fun FailedPanel(onClosePane: () -> Unit, onNewTab: () -> Unit) {
 @Composable
 fun OfflineBanner(since: Long?, onRetry: () -> Unit) {
     val context = LocalContext.current
-    val time = since?.let { DateFormat.getTimeFormat(context).format(Date(it * 1000)) }
+    val time = since?.let { DateFormat.getTimeFormat(context.inPhoneLanguage()).format(Date(it * 1000)) }
     val text = when (time) {
         null -> stringResource(R.string.home_offline_unknown)
         else -> stringResource(R.string.home_offline_at, time)

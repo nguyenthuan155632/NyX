@@ -1,5 +1,6 @@
 package dev.nyx.android
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -21,9 +22,12 @@ import dev.nyx.android.main.preferFastDisplay
 import dev.nyx.android.notify.NoticeLinks
 import dev.nyx.android.pair.incomingPairLink
 import dev.nyx.android.settings.ThemeChoice
+import dev.nyx.android.words.inEnglish
 
 class MainActivity : ComponentActivity() {
     private val fastDisplay = FastDisplay { window.preferFastDisplay(it) }
+
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(base.inEnglish())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

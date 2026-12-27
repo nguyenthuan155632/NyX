@@ -18,6 +18,7 @@ import dev.nyx.android.link.LinkState
 import dev.nyx.android.settings.NotificationChoices
 import dev.nyx.android.words.ResourceWords
 import dev.nyx.android.words.Words
+import dev.nyx.android.words.inEnglish
 
 /** What is happening to a notice, beyond what it says. */
 sealed interface Phase {
@@ -42,7 +43,7 @@ private val Notice.question: String? get() = (says as? Says.Asks)?.question
 
 /** Turns notices into the notifications of Android. */
 class NoticeBuilder(private val context: Context) {
-    private val words: Words get() = ResourceWords(context.resources)
+    private val words: Words get() = ResourceWords(context.inEnglish().resources)
 
     /** [hidden] shows no more than a locked phone may tell, whatever the phone is set to. */
     fun build(
