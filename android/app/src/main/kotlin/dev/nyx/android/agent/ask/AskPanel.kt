@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.agent.AgentType
 import dev.nyx.android.agent.asker
-import dev.nyx.android.agent.missedAskNote
 import dev.nyx.android.agent.missedAskTitle
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.GlyphIcon
@@ -161,7 +160,8 @@ private fun MissedAsk(agent: String, ask: AgentAsk, shape: DockShape) {
                 }
             }
             Text(
-                missedAskNote(ask, rememberWords()),
+                // An answer may have arrived just before, or was given at the Mac.
+                stringResource(R.string.agent_before_lost),
                 Modifier.fillMaxWidth(),
                 style = NyxType.rowText,
                 color = Nyx.colors.muted,

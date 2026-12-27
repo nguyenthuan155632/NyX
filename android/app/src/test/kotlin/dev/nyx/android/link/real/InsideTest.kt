@@ -679,6 +679,24 @@ class InsideTest {
     }
 
     @Test
+    fun `an answer that got no word back is told as one that may have arrived`() = with { link ->
+        mac.replies = {
+            when (it) {
+                is Request.AgentOpen -> ok("""{"status":{"type":"waiting"},"items":[],"ask":{"type":"permission","id":"ask 1","question":"Run it?","tool":"Bash"}}""")
+                is Request.AgentApprove -> Answer.Failed(CoreError(CoreError.CLOSED))
+                else -> ok("null")
+            }
+        }
+        val told = "Couldn’t send the answer: the connection was lost. This answer may have arrived already. Look before you send it again."
+        conversation(link).approve("ask 1")
+        pass()
+        assertEquals("from its page", listOf(told), problems)
+        RustAgentLink(link.wire).answers(7).approve("ask 1")
+        pass()
+        assertEquals("from outside", listOf(told, told), problems)
+    }
+
+    @Test
     fun `a picture is asked for in the size it is shown in`() = with { link ->
         mac.replies = {
             when {

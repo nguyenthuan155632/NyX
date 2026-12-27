@@ -26,6 +26,9 @@ internal fun Words.couldNot(what: String, error: CoreError): String = text(R.str
 /** No answer came, which says nothing of what the Mac did with a request that was on its way. */
 internal val CoreError.leavesOpen: Boolean get() = kind == CoreError.CLOSED || kind == CoreError.TIMED_OUT || kind == CoreError.NOT_ANSWERING
 
+/** What is said of an answer to an agent that got no word back. [why] alone would sound as if it had not arrived. */
+internal fun Words.answerMayBeThere(why: String): String = "$why ${text(R.string.agent_answer_may_be_there)}"
+
 /** Why, as the end of a sentence without its full stop. */
 internal fun Words.why(error: CoreError): String = when (error.kind) {
     CoreError.NOT_ANSWERING -> text(R.string.why_not_answering)

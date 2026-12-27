@@ -76,11 +76,6 @@ fun askTitle(agent: String, ask: AgentAsk, words: Words): String = when (ask) {
 fun missedAskTitle(agent: String, time: String?, words: Words): String =
     if (time == null) words.text(R.string.agent_was_waiting, agent) else words.text(R.string.agent_was_waiting_at, agent, time)
 
-fun missedAskNote(ask: AgentAsk, words: Words): String = when (ask) {
-    is AgentAsk.Permission -> words.text(R.string.agent_nothing_approved)
-    is AgentAsk.Choice -> words.text(R.string.agent_nothing_chosen)
-}
-
 private fun wants(agent: String, ask: AgentAsk.Permission, words: Words): String = when (ask.tool.lowercase()) {
     "bash", "shell", "exec" -> {
         val pushes = ask.command.orEmpty().startsWith("git push")

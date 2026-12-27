@@ -184,9 +184,10 @@ internal abstract class Followed(protected val wire: Wire) {
         sending.zip(answers).forEach { (sent, answer) ->
             if (answer !is Answer.Failed) return@forEach sent.done()
             val why = wire.words.couldNot(sent.what, answer.error)
-            sent.failed(Failure(why, unsure = begun && answer.error.leavesOpen))
+            val unsure = begun && answer.error.leavesOpen
+            sent.failed(Failure(why, unsure))
             // Nothing typed after it arrived as it was meant to either. That is said once.
-            if (!sent.input || !lost) wire.tell(why)
+            if (!sent.input || !lost) wire.tell(if (unsure && sent.request.isAnswer) wire.words.answerMayBeThere(why) else why)
             lost = lost || sent.input
         }
         if (lost) drop()
@@ -287,3 +288,6 @@ internal fun String.pieces(most: Int): List<String> {
     }
     return pieces
 }
+
+/** Given to what an agent asks, by a tap. */
+private val Request.isAnswer get() = this is Request.AgentApprove || this is Request.AgentDeny || this is Request.AgentChoose

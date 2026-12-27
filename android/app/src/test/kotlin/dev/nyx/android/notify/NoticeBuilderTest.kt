@@ -201,7 +201,7 @@ class NoticeBuilderTest {
 
         val offline = build(asks(migration), phase = Phase.Offline)
         assertEquals("Mac offline while claude waits", offline.title)
-        assertEquals("Open it when your Mac is back. Nothing was approved.", offline.text)
+        assertEquals("Open it when your Mac is back.", offline.text)
         assertEquals(listOf("Check now", "Open"), offline.buttons)
     }
 

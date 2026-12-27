@@ -604,7 +604,7 @@ class AgentPageTest {
         open(permission.copy(status = AgentStatus.ReadOnly(AgentStatus.Waiting)))
         sees("Mac offline. Answers can’t be sent now.")
         compose.onNodeWithText("Approve once").assertIsNotEnabled()
-        sees("It is still waiting. Nothing was approved.")
+        sees("That was before the connection was lost. Your Mac knows what happened since.")
         tap("Retry")
         assertEquals(listOf("retry"), calls.made)
     }

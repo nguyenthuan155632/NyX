@@ -77,8 +77,9 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
                 val plain = text?.let { Request.Answer(pane, it) }
                 wire.act(wire.words.text(R.string.do_send_the_answer), if (structured || plain == null) request else plain)
                     .onFailure {
-                        wire.tell(it.message.orEmpty())
-                        refused(it.message.orEmpty(), (it as? NotDone)?.unsure == true)
+                        val unsure = (it as? NotDone)?.unsure == true
+                        wire.tell(if (unsure) wire.words.answerMayBeThere(it.message.orEmpty()) else it.message.orEmpty())
+                        refused(it.message.orEmpty(), unsure)
                     }
             }
         }
