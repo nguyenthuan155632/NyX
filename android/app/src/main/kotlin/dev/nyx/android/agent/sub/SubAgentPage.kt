@@ -117,6 +117,7 @@ fun SubAgentPage(view: SubAgentView, pictures: Pictures, bottom: Dp, actions: Su
                 readingOlder = view.readingOlder,
                 modifier = rest.alpha(if (online) 1f else 0.6f),
                 now = view.now,
+                asking = view.ask?.agent?.item,
             )
             last == AgentStatus.Loading -> ReadingSkeleton(rest)
             else -> EmptyState(

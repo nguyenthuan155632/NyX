@@ -58,6 +58,8 @@ fun ReplyBar(
     attach: AttachField? = null,
     noteActions: NoteActions? = null,
     offer: CommandOffer? = null,
+    /** Between the conversation and the field. */
+    over: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val pictures = attach?.outgoing?.pictures?.all?.collectAsStateWithLifecycle()?.value.orEmpty()
     val stage = attach?.outgoing?.stage ?: Outgoing.Stage.Writing
@@ -70,8 +72,10 @@ fun ReplyBar(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (onAnswers != null) NyxButton(stringResource(R.string.agent_back_to_answers), onAnswers, Modifier.padding(top = 4.dp), ButtonLook.Text, ButtonSize.Small)
-        val top = if (onAnswers == null) Space.s16 else 0.dp
+        val first = if (onAnswers == null) Space.s16 else 0.dp
         val side = Modifier.widthIn(max = ReadingWidth + 24.dp).padding(horizontal = Space.s12)
+        over?.invoke(side.padding(top = first, bottom = Space.s8))
+        val top = if (over == null) first else 0.dp
         if (note != null && noteActions != null) AttachNote(note, noteActions, side.padding(top = top, bottom = Space.s8))
         TakesPictures(attach?.takeIf { it.takes && enabled }?.onPicture) {
             ReplyField(

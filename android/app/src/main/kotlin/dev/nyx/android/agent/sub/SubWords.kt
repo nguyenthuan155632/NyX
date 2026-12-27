@@ -24,6 +24,17 @@ fun SubAgent.stateWord(words: Words): String = words.text(
     },
 )
 
+/** At the end of its row: "45 s", "Failed · 8 s", or how it does when nobody knows for how long. */
+fun SubAgent.ending(now: Long, words: Words, closed: Boolean): String? = when {
+    closed && state == State.Running -> words.text(R.string.agent_closed)
+    state == State.Failed -> joined(listOf(stateWord(words), time(now, words)), words)
+    else -> time(now, words) ?: stateWord(words)
+}
+
+/** What a screen reader says of its state. */
+internal fun SubAgent.stateIn(look: TeamLook, words: Words): String =
+    if (look.closed && state == State.Running) words.text(R.string.agent_closed) else stateWord(words)
+
 /**
  * Under its name: "Working · 3 steps · 45 s". What the step says goes before the [status] of the conversation. When its
  * pane is [closed], nobody hears any more how it ends.

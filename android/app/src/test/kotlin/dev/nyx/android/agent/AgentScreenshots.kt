@@ -2,6 +2,9 @@ package dev.nyx.android.agent
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -25,6 +28,7 @@ import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.fake.SampleAnswers
 import dev.nyx.android.link.fake.SampleCommands
 import dev.nyx.android.link.fake.SampleConversation
+import dev.nyx.android.link.SubAgent
 import dev.nyx.android.link.fake.SampleSubAgents
 import dev.nyx.android.main.MainFrame
 import dev.nyx.android.screens.PHONE
@@ -232,6 +236,40 @@ class AgentScreenshots(private val theme: String) {
         Page(view(AgentStatus.Waiting, agents, SampleSubAgents.ask(SINCE)))
     }
 
+    /** The rows of a group, one with a name that is cut in its middle. */
+    @Test
+    fun subAgentsUnfolded() = picture("agent-subagents-unfolded", taps = listOf("3 agents · 1 working · 1 done · 1 failed")) {
+        Page(view(AgentStatus.Working(), longNamed).copy(agentsRunning = 1))
+    }
+
+    @Test
+    fun subAgentsAfter() = picture("agent-subagents-after") {
+        Page(view(AgentStatus.Finished, agents.map { if (it is Step && it.agent != null) it.copy(agent = it.agent.copy(state = SubAgent.State.Done, ended = SINCE)) else it }))
+    }
+
+    private val longNamed = agents.map {
+        if (it.id == SampleSubAgents.DONE) (it as Step).copy(agent = it.agent!!.copy(name = "Check the sessions table of the staging database and its copies in Oregon")) else it
+    }
+
+    private fun team(name: String, items: List<AgentItem>, fontScale: Float = 1f, ask: Boolean = false, running: Int = 1) {
+        compose.show(dark = theme == "dark", fontScale) {
+            Page(view(if (ask) AgentStatus.Waiting else AgentStatus.Working(), items, if (ask) SampleSubAgents.ask(SINCE) else null).copy(agentsRunning = running))
+        }
+        compose.onAllNodes(hasClickLabel("show them"))[0].performClick()
+        compose.settle()
+        pause(1_000)
+        capture("$name-$theme")
+    }
+
+    @Test
+    fun team() = team("agent-team", longNamed, running = 3)
+
+    @Test
+    fun teamAsks() = team("agent-team-asks", agents, ask = true)
+
+    @Test
+    fun teamLargeFont() = team("agent-team-large-font", longNamed, fontScale = 2f)
+
     private fun sub(id: String, status: AgentStatus? = null, items: List<AgentItem>? = null): SubAgentView {
         val step = agents.find { it.id == id } as Step
         val talk = SampleSubAgents.of(id, SINCE)
@@ -333,4 +371,8 @@ class AgentScreenshots(private val theme: String) {
         @Parameters(name = "{0}")
         fun themes() = listOf("light", "dark")
     }
+}
+
+internal fun hasClickLabel(label: String) = SemanticsMatcher("can be clicked to $label") {
+    it.config.getOrNull(SemanticsActions.OnClick)?.label == label
 }

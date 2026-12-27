@@ -98,6 +98,15 @@ suspend fun LazyListState.reveal(key: Any) {
     if (hidden > 0) animateScrollBy(minOf(hidden, row.offset - layoutInfo.viewportStartOffset).toFloat())
 }
 
+/** Moves up what has the [key] until its row [at] of [rows], all of one height, is in view. */
+suspend fun LazyListState.revealRow(key: Any, at: Int, rows: Int) {
+    repeat(2) { withFrameNanos {} }
+    val item = layoutInfo.visibleItemsInfo.find { it.key == key } ?: return
+    val bottom = item.offset + item.size / rows * (at + 1)
+    val hidden = bottom - (layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding)
+    if (hidden > 0) animateScrollBy(hidden.toFloat())
+}
+
 private fun LazyListState.end(): ListEnd {
     val info = layoutInfo
     val last = info.visibleItemsInfo.lastOrNull()

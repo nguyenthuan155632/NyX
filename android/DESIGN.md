@@ -96,8 +96,12 @@ switch to the terminal are theirs. The rest reads as a chat:
   table and code scroll sideways in their own box and never widen the page.
 - Steps between two messages are one line in words. Those that were denied, and those that are not done yet, are counted apart. Pictures stand below that line, never inside it. What the agent does
   now is the last line, with `WorkingDots`.
-- A subagent is a card of its own between the lines of steps: its state, what it is for, its type, model, steps and time.
-  It opens its conversation, which looks the same and has no field, as nobody writes to a subagent.
+- Subagents started one after the other are one row between the lines of steps, "3 agents · 2 working · 1 done", which
+  unfolds to a line for each: its state, its name, cut in the middle, and its time. A single one is only its line.
+- All of them are in the sheet "Agents": who asks first, then who works, then who was the last to end, each with its
+  type, model, steps and time, and a way back to where it was started. The count beside the state of the agent opens it,
+  also when all are done, and so does the line over the field, which is there while one works and the Mac is reached.
+- A subagent opens its conversation, which looks the same and has no field, as nobody writes to a subagent.
 - Under the name stands in one quiet line what the agent runs with. Only a mode that is not the usual one gets a tag.
 - The reply field floats over the end of the conversation, which fades out below it. From the field down to the keyboard
   there is only the ground. Under the bar at the top the text fades out too. When the agent asks, the sheet with the

@@ -44,6 +44,12 @@ import dev.nyx.android.agent.commands.CommandsOver
 import dev.nyx.android.agent.commands.rememberCommandOffer
 import dev.nyx.android.agent.pictures.NoPictures
 import dev.nyx.android.agent.pictures.Pictures
+import dev.nyx.android.agent.sub.TeamBar
+import dev.nyx.android.agent.sub.TeamCount
+import dev.nyx.android.agent.sub.TeamLook
+import dev.nyx.android.agent.sub.TeamPill
+import dev.nyx.android.agent.sub.TeamSheet
+import dev.nyx.android.agent.sub.teamOf
 import dev.nyx.android.attach.AttachFieldSheet
 import dev.nyx.android.attach.Attaching
 import dev.nyx.android.attach.NoteActions
@@ -204,6 +210,12 @@ private fun Chat(
         ask != null && !writing -> Dock.Answers(ask)
         else -> Dock.Field
     }
+    val asking = ask?.agent?.item
+    val team = remember(view.items, asking) { teamOf(view.items, asking) }
+    val count = remember(team, view.agentsRunning, view.closed) { TeamCount.of(team.map { it.agent }, view.agentsRunning, view.closed) }
+    var showsTeam by rememberSaveable { mutableStateOf(false) }
+    // The step that started a subagent, to scroll to.
+    var jump by remember { mutableStateOf<String?>(null) }
     var showsInfo by rememberSaveable { mutableStateOf(false) }
     val top: @Composable () -> Unit = {
         AgentTopBar(
@@ -211,7 +223,8 @@ private fun Chat(
             status = if (view.closed) {
                 StatusLine(stringResource(R.string.agent_closed), StatusTone.Quiet)
             } else {
-                statusLine(view.status, view.place, rememberWords(), view.since, view.now, view.agentsRunning)
+                // Its place gives way to the subagents: there is one line.
+                statusLine(view.status, view.place.takeIf { count.all == 0 }, rememberWords(), view.since, view.now)
             },
             side = AgentSide.Chat,
             onBack = actions.back.takeIf { switch },
@@ -220,13 +233,14 @@ private fun Chat(
             info = view.info,
             onInfo = { showsInfo = true },
             onLook = (if (switch) actions.look else actions.lookBeside).takeUnless { view.closed },
+            team = if (count.all > 0) ({ TeamPill(count, short = view.status != AgentStatus.Finished, { showsTeam = true }, it) }) else null,
         )
     }
     val opened = rememberOpened(actions.openSub)
     val toAnswers by rememberUpdatedState { writingTo = null }
     val onQuestion = remember { { toAnswers() } }
     val conversation: @Composable (covered: () -> Dp, Modifier) -> Unit = { covered, place ->
-        Middle(view, online, dock, covered, actions, pictures, opened.taps, onQuestion, place.dragEnds(typing))
+        Middle(view, online, dock, covered, actions, pictures, opened.taps, onQuestion, place.dragEnds(typing), asking, jump) { jump = null }
     }
     val below: @Composable (Dock) -> Unit = { shown ->
         when (shown) {
@@ -251,6 +265,7 @@ private fun Chat(
                 onAnswers = if (ask != null) ({ writingTo = null }) else null,
                 attach = attach,
                 offer = offer,
+                over = if (online && count.working > 0) ({ TeamBar(count.working, asking != null, { typing.putAway(); showsTeam = true }, it) }) else null,
                 noteActions = NoteActions(
                     again = { attach?.outgoing?.again() },
                     openTerminal = actions.openTerminal,
@@ -267,6 +282,9 @@ private fun Chat(
 
     AttachFieldSheet(attach)
     if (showsInfo && view.info != null) InfoSheet(view.name, view.info) { showsInfo = false }
+    if (showsTeam) {
+        TeamSheet(team, count, TeamLook(view.now, online, view.closed, asking), actions.openSub, { jump = it.id }) { showsTeam = false }
+    }
     OpenedOverPage(opened, view.items, pictures, online, actions.detail)
     // Into the field, to be read over: only the person sends it.
     if (speaking) VoiceSheet({ draft.text = joined(draft.text, it) }, { speaking = false })
@@ -329,6 +347,9 @@ private fun Middle(
     taps: ConversationTaps,
     onQuestion: () -> Unit,
     modifier: Modifier,
+    asking: String?,
+    jump: String?,
+    onJumped: () -> Unit,
 ) {
     val status = view.status
     val last = if (status is AgentStatus.ReadOnly) status.last else status
@@ -353,6 +374,9 @@ private fun Middle(
             readingOlder = view.readingOlder,
             modifier = modifier.alpha(if (online) 1f else 0.6f),
             now = view.now,
+            asking = asking,
+            jump = jump,
+            onJumped = onJumped,
         )
     }
     val aside = modifier.padding(bottom = covered())

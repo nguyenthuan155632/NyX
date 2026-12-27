@@ -41,8 +41,19 @@ class EntriesTest {
     fun `a subagent stands for itself between the steps`() {
         val agent = step("a").copy(agent = SubAgent(name = "Read the cart"))
         val entries = entriesOf(listOf(step("1"), agent, step("2"), step("3")), StepKeys())
-        assertEquals(listOf("steps 1", "a", "steps 2"), entries.map { it.key })
-        assertEquals("Read the cart", (entries[1] as Entry.Agent).agent.name)
+        assertEquals(listOf("steps 1", "steps a", "steps 2"), entries.map { it.key })
+        assertEquals("Read the cart", (entries[1] as Entry.Agents).steps.single().agent?.name)
+    }
+
+    @Test
+    fun `subagents started one after the other are one row, which keeps its key as more come`() {
+        fun agent(id: String) = step(id).copy(agent = SubAgent(name = id))
+        val known = StepKeys()
+        assertEquals(listOf("steps a"), keys(listOf(agent("a")), known))
+        val items = listOf(agent("a"), agent("b"), Message("m", "Hm"), agent("c"))
+        val entries = entriesOf(items, known)
+        assertEquals(listOf("steps a", "m", "steps c"), entries.map { it.key })
+        assertEquals(listOf("a", "b"), (entries[0] as Entry.Agents).steps.map { it.id })
     }
 
     /** The Mac says so of a step now. Before, only its title told. */

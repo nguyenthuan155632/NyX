@@ -59,6 +59,8 @@ fun AgentTopBar(
     onInfo: () -> Unit = {},
     /** To a picture of what the agent works on. */
     onLook: (() -> Unit)? = null,
+    /** Beside the status: the way to its subagents. */
+    team: (@Composable (Modifier) -> Unit)? = null,
 ) {
     Row(
         modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 10.dp),
@@ -85,7 +87,10 @@ fun AgentTopBar(
                 // The name comes first: what is cut of the mode is in the sheet.
                 if (mode != null) Tag(mode, Tone.Accent, Modifier.weight(1f, fill = false))
             }
-            Status(status)
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalAlignment = Alignment.CenterVertically) {
+                Status(status, Modifier.weight(1f, fill = false))
+                team?.invoke(Modifier)
+            }
             if (line != null) Text(line, style = AgentType.info, color = Nyx.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (onLook != null) GlyphButton(Glyphs.Read, stringResource(R.string.look_from_here), onLook)
@@ -94,10 +99,10 @@ fun AgentTopBar(
 }
 
 @Composable
-private fun Status(line: StatusLine) {
+private fun Status(line: StatusLine, modifier: Modifier = Modifier) {
     val colors = Nyx.colors
     Row(
-        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        modifier.semantics { liveRegion = LiveRegionMode.Polite },
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

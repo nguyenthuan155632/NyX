@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
@@ -59,7 +60,8 @@ import dev.nyx.android.agent.pictures.Shot
 import dev.nyx.android.agent.steps.LiveStep
 import dev.nyx.android.agent.steps.StepGroup
 import dev.nyx.android.agent.sub.ReportButton
-import dev.nyx.android.agent.sub.SubAgentCard
+import dev.nyx.android.agent.sub.SubAgentGroup
+import dev.nyx.android.agent.sub.TeamLook
 import dev.nyx.android.design.FieldShape
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
@@ -116,12 +118,18 @@ fun ConversationList(
     modifier: Modifier = Modifier,
     /** Unix seconds, from which on the time of the subagents runs. */
     now: Long = System.currentTimeMillis() / 1000,
+    /** The step whose subagent asks. */
+    asking: String? = null,
+    /** The step to go to, once. */
+    jump: String? = null,
+    onJumped: () -> Unit = {},
 ) {
     var open by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val shown = rememberLines(items)
     val lines = shown.lines
     val (list, follow) = rememberFollow(shown.items, working?.activity, Triple(end.question, end.stopped, working != null))
     val scope = rememberCoroutineScope()
+    val over = with(LocalDensity.current) { 32.dp.roundToPx() }
 
     // Each time what was the first item comes near the top, whatever is before it is read.
     val readOlder by rememberUpdatedState(onOlder)
@@ -134,6 +142,21 @@ fun ConversationList(
     // What was unfolded near the bottom comes up from below.
     var opened by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(opened) { opened?.let { list.reveal(it) } }
+
+    val currentLines by rememberUpdatedState(lines)
+    LaunchedEffect(jump) {
+        if (jump == null) return@LaunchedEffect
+        val at = currentLines.indexOfFirst { it.members.any { step -> step.id == jump } }
+        if (at >= 0) {
+            follow.letGo()
+            val line = currentLines[at]
+            if (line.key !in open) open = open + line.key
+            // A little below the bar at the top, where the last lines fade.
+            list.animateScrollToItem(at, -over)
+            list.revealRow(line.key, line.members.indexOfFirst { it.id == jump } + 1, line.members.size + 1)
+        }
+        onJumped()
+    }
 
     // Whoever says something wants to see it, and what comes of it, wherever they had been reading.
     val said = items.lastOrNull { it is AgentItem.Prompt }?.id
@@ -168,7 +191,7 @@ fun ConversationList(
                 InColumn(line.space) {
                     when (val content = line.content) {
                         is Line.Content.Part -> Part(content, answer, taps.message)
-                        is Line.Content.Whole -> Whole(content.entry, line.key in open, pictures, online, end.closed, now, taps, onToggle)
+                        is Line.Content.Whole -> Whole(content.entry, line.key in open, pictures, online, TeamLook(now, online, end.closed, asking), taps, onToggle)
                     }
                 }
             }
@@ -229,8 +252,7 @@ private fun Whole(
     open: Boolean,
     pictures: Pictures,
     online: Boolean,
-    closed: Boolean,
-    now: Long,
+    team: TeamLook,
     taps: ConversationTaps,
     onToggle: (String) -> Unit,
 ) = when (entry) {
@@ -241,11 +263,13 @@ private fun Whole(
             PictureRow(entry.shots, pictures, online, taps.picture, Modifier.padding(top = Space.s4, bottom = Space.s8))
         }
     }
-    is Entry.Agent -> SubAgentCard(entry.agent, now, online, closed) { taps.agent(entry.step) }
+    is Entry.Agents -> SubAgentGroup(entry.steps, open, team, { onToggle(entry.key) }, taps.agent)
     is Entry.Answer -> Unit
 }
 
 /** Above what it does now: nothing below a line of steps, which has room of its own. */
+private val Line.members: List<AgentItem.Step> get() = ((content as? Line.Content.Whole)?.entry as? Entry.Agents)?.steps.orEmpty()
+
 private fun goesOn(last: AgentItem?, space: Dp): Dp = when {
     last !is AgentItem.Step -> space
     last.agent != null -> Space.s8

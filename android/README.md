@@ -25,7 +25,7 @@ its place.
 | --- | --- | --- |
 | Pairing, the workspace, new tabs | always there | |
 | Terminal (`term`) | live, with its history; it keeps the size of the window on the Mac, so a wide one scrolls sideways | the page says so |
-| Conversation of an agent (`agent`) | live, with answers and replies; under the name the model, the effort, the context and the cost, and a tap shows the rest. Each subagent has a card, which leads to its own conversation, to read; a question of one says who asks | a line of text answers it, or its terminal opens |
+| Conversation of an agent (`agent`) | live, with answers and replies; under the name the model, the effort, the context and the cost, and a tap shows the rest. Its subagents are a row where they were started, and one tap away from anywhere: from the bar at the top and, while one works, from a line over the field. Each leads to its own conversation, to read; a question of one says who asks | a line of text answers it, or its terminal opens |
 | Changes (`git`) | live | the page says so |
 | Findings (`findings`) | live | the page says so |
 | Pictures of the Mac (`look`) | a page, a window or a screen, followed while it is in view; a page takes taps and text; what the Mac sent, with a silent notification | the page says so |

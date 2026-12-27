@@ -37,6 +37,8 @@ fun NyxSheet(
     onDismiss: () -> Unit,
     title: String? = null,
     dims: Boolean = true,
+    /** Not when a list in it does. */
+    scrolls: Boolean = true,
     content: @Composable ColumnScope.(close: (then: () -> Unit) -> Unit) -> Unit,
 ) {
     val colors = Nyx.colors
@@ -54,7 +56,7 @@ fun NyxSheet(
         scrimColor = if (dims) colors.scrim else Color.Transparent,
         dragHandle = { SheetHandle() },
     ) {
-        SheetBody {
+        SheetBody(scrolls) {
             if (title != null) Text(title, Modifier.semantics { heading() }, style = NyxType.sheetTitle)
             content { then ->
                 if (leaving.compareAndSet(false, true)) scope.launch { sheet.hide() }.invokeOnCompletion {
@@ -67,12 +69,12 @@ fun NyxSheet(
 }
 
 @Composable
-fun SheetBody(content: @Composable ColumnScope.() -> Unit) {
+fun SheetBody(scrolls: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
             .imePadding()
-            .verticalScroll(rememberScrollState())
+            .then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         content = content,

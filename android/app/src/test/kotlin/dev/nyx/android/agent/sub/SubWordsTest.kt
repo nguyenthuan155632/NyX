@@ -28,6 +28,14 @@ class SubWordsTest {
     }
 
     @Test
+    fun `its row ends with its time, or with how it does when nobody knows that`() {
+        assertEquals("45 s", agent.ending(145, words, closed = false))
+        assertEquals("Failed · 8 s", agent.copy(state = SubAgent.State.Failed, ended = 108).ending(900, words, closed = false))
+        assertEquals("Done", SubAgent(name = "x", state = SubAgent.State.Done).ending(900, words, closed = false))
+        assertEquals("Closed", agent.ending(145, words, closed = true))
+    }
+
+    @Test
     fun `nothing runs on in a closed pane`() {
         assertEquals("Explore · Haiku 5.5 · 3 steps", agent.facts(145, words, closed = true))
         assertEquals("Explore · Haiku 5.5 · 3 steps · 25 s", agent.copy(state = SubAgent.State.Done, ended = 125).facts(145, words, closed = true))

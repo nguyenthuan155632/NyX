@@ -350,6 +350,28 @@
         <item quantity="one">%1$d agent still working</item>
         <item quantity="other">%1$d agents still working</item>
     </plurals>
+    <plurals name="agent_subs_done">
+        <item quantity="one">%1$d agent done</item>
+        <item quantity="other">%1$d agents done</item>
+    </plurals>
+    <plurals name="agent_subs_at_work">
+        <item quantity="one">%1$d agent working</item>
+        <item quantity="other">%1$d agents working</item>
+    </plurals>
+    <!-- "3 agents · 2 working · 1 done" -->
+    <string name="agent_subs_working">%1$d working</string>
+    <string name="agent_subs_done">%1$d done</string>
+    <string name="agent_subs_failed">%1$d failed</string>
+    <string name="agent_subs_title">Agents</string>
+    <string name="agent_subs_show">show them</string>
+    <!-- Those that are not in the list: the Mac only counts them -->
+    <plurals name="agent_subs_elsewhere">
+        <item quantity="one">%1$d more works. It was started further up, or by one of these.</item>
+        <item quantity="other">%1$d more work. They were started further up, or by some of these.</item>
+    </plurals>
+    <string name="agent_sub_asks_short">Asks</string>
+    <string name="agent_sub_more">More about %1$s</string>
+    <string name="agent_sub_jump">Jump to where it was started</string>
     <plurals name="agent_sub_steps">
         <item quantity="one">%1$d step</item>
         <item quantity="other">%1$d steps</item>

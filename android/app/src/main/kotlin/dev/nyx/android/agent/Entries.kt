@@ -5,7 +5,6 @@ import dev.nyx.android.agent.pictures.shotsOf
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Step
 import dev.nyx.android.link.PilotPrompt
-import dev.nyx.android.link.SubAgent
 
 // What the page makes of the items: messages, and steps folded together. Pure functions.
 
@@ -24,10 +23,8 @@ sealed interface Entry {
         override val key get() = message.id
     }
 
-    /** A subagent, by the step that started it. */
-    data class Agent(val step: Step, val agent: SubAgent) : Entry {
-        override val key get() = step.id
-    }
+    /** The subagents that were started one after the other, by the steps that did it. */
+    data class Agents(override val key: String, val steps: List<Step>) : Entry
 
     /** Everything the agent did between two messages. */
     data class Steps(override val key: String, val steps: List<Step>) : Entry {
@@ -54,23 +51,24 @@ class StepKeys {
 fun entriesOf(items: List<AgentItem>, keys: StepKeys): List<Entry> {
     val entries = mutableListOf<Entry>()
     val steps = mutableListOf<Step>()
+    /** Whether [steps] started subagents. The two kinds do not mix. */
+    var agents = false
     val taken = mutableSetOf<String>()
 
     fun endSteps() {
         if (steps.isEmpty()) return
         val key = keys.of(steps, taken)
         taken += key
-        entries += Entry.Steps(key, steps.toList())
+        entries += if (agents) Entry.Agents(key, steps.toList()) else Entry.Steps(key, steps.toList())
         steps.clear()
     }
 
     for (item in items) {
         when (item) {
-            is Step -> if (item.agent == null) {
+            is Step -> {
+                if (agents != (item.agent != null)) endSteps()
+                agents = item.agent != null
                 steps += item
-            } else {
-                endSteps()
-                entries += Entry.Agent(item, item.agent)
             }
             is AgentItem.Prompt -> {
                 endSteps()

@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
@@ -35,12 +37,15 @@ import dev.nyx.android.agent.commands.CommandBook
 import dev.nyx.android.link.AgentCommand
 import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Prompt
+import dev.nyx.android.link.AgentItem.Step
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.SubAgent
 import dev.nyx.android.link.Unsent
 import dev.nyx.android.link.fake.SampleAnswers
 import dev.nyx.android.link.fake.SampleCommands
 import dev.nyx.android.link.fake.SampleConversation
+import dev.nyx.android.link.fake.SampleSubAgents
 import dev.nyx.android.screens.PHONE
 import dev.nyx.android.screens.settle
 import dev.nyx.android.screens.show
@@ -123,6 +128,60 @@ class AgentPageTest {
         compose.onNodeWithContentDescription("Reply").performTextInput("And then this")
         change(view(AgentStatus.Finished, sample.tested, unsent = Unsent("Do that first")))
         sees("Do that first\nAnd then this")
+    }
+
+    private val withAgents = long + SampleSubAgents.items(SINCE) + (50..90).map { Message("$it", "Message number $it") }
+
+    /** A sheet moves only with a clock that runs. */
+    private fun openTeam(at: Int) {
+        compose.mainClock.autoAdvance = true
+        compose.onAllNodes(hasClickLabel("show them"))[at].performClick()
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `the subagents are one tap away at the end of a long conversation, above and below`() {
+        open(view(AgentStatus.Working(), withAgents).copy(agentsRunning = 1))
+        sees("Message number 90")
+        sees("1 agent working")
+        compose.onAllNodes(hasClickLabel("show them")).assertCountEquals(2)
+        openTeam(1)
+        tap("Check the sessions table")
+        compose.waitForIdle()
+        assertEquals(listOf("open ${SampleSubAgents.DONE}"), calls.made)
+    }
+
+    @Test
+    fun `from the list of subagents one gets to where one was started`() {
+        open(view(AgentStatus.Working(), withAgents).copy(agentsRunning = 1))
+        misses("Run the slow tests")
+        openTeam(0)
+        compose.onNodeWithContentDescription("More about Run the slow tests").performClick()
+        compose.onNodeWithText("Jump to where it was started").performClick()
+        compose.waitForIdle()
+        sees("Run the slow tests")
+        sees("3 agents · 1 working · 1 done · 1 failed")
+        misses("Message number 90")
+        assertEquals(emptyList<String>(), calls.made)
+    }
+
+    @Test
+    fun `when all are done only the bar at the top leads to them`() {
+        val done = withAgents.map { if (it is Step && it.agent != null) it.copy(agent = it.agent.copy(state = SubAgent.State.Done)) else it }
+        open(view(AgentStatus.Working(), withAgents).copy(agentsRunning = 1))
+        change(view(AgentStatus.Finished, done))
+        misses("1 agent working")
+        compose.onAllNodesWithText("3 agents done")[0].assertIsDisplayed()
+        compose.onAllNodes(hasClickLabel("show them")).assertCountEquals(1)
+        // The room it took is given back, and the last message is still in view.
+        sees("Message number 90")
+    }
+
+    @Test
+    fun `nothing is said to work while the Mac is not reached`() {
+        open(view(AgentStatus.ReadOnly(AgentStatus.Working()), withAgents).copy(agentsRunning = 1))
+        misses("1 agent working")
+        sees("1 agent")
     }
 
     private fun type(text: String) {
