@@ -3,6 +3,7 @@ package dev.nyx.android.findings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.nyx.android.R
@@ -23,7 +24,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** What the findings show and what the person has begun there. It outlives a turn of the phone. */
-class FindingsModel(private val link: FindingsLink) : ViewModel() {
+class FindingsModel(private val link: FindingsLink, private val saved: SavedStateHandle? = null) : ViewModel() {
     val shown = Shown()
     private val once = Once(viewModelScope)
 
@@ -36,7 +37,7 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
     /** The findings in the order of the list, which Next and "1 of 5" follow. */
     val listed: List<Finding> get() = all.flatMap { it.sorted() }
 
-    private var openId by mutableStateOf<String?>(null)
+    private var openId by mutableStateOf(saved?.get<String>(OPEN))
     val open: Finding? get() = listed.find { it.id == openId }
 
     var lines by mutableStateOf<Loaded<FindingLines>>(Loaded.Loading)
@@ -82,13 +83,15 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
     private fun Asking.withNote() = copy(note = notes[key].orEmpty())
 
     init {
+        // It was open when the system ended the app.
+        open?.let(::read)
         viewModelScope.launch {
             shown.read(link.reviews) { new ->
                 val before = open
                 reviews = new
                 val after = open
                 // The lines stay as they are while only the words about them change.
-                if (after != null && before != null && after.linesKey != before.linesKey) read(after)
+                if (after != null && after.linesKey != before?.linesKey) read(after)
             }
         }
     }
@@ -110,12 +113,14 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
     fun open(finding: Finding) {
         if (finding.id == openId) return
         openId = finding.id
+        saved?.set(OPEN, finding.id)
         read(finding)
     }
 
     fun close() {
         reading?.cancel()
         openId = null
+        saved?.set(OPEN, null)
         forgetRepair()
     }
 
@@ -222,5 +227,9 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
         what()
             .onSuccess { if (done != null) note = done }
             .onFailure { note = failed(it) }
+    }
+
+    private companion object {
+        const val OPEN = "open"
     }
 }

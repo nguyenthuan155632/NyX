@@ -74,6 +74,21 @@ class ChangesModelTest {
     private fun ChangesModel.staged() = groups.staged.map { it.name }
 
     @Test
+    fun `the open file is open again when the system ended the app`() = runTest(dispatcher) {
+        val saved = SavedStateHandle()
+        fun model(keeps: SavedStateHandle) = ChangesModel(FakeGitLink(backgroundScope, { 0 }), keeps).also { settle() }
+        val file = model(saved).run { groups.unstaged.first().also { open(it.key) } }
+        fun kept() = SavedStateHandle(saved.keys().associateWith { saved.get<Any>(it) })
+        val again = model(kept())
+        assertEquals(file.key, again.open)
+        assertTrue(again.diff is Loaded.Ready)
+        again.close()
+        val filled = SavedStateHandle()
+        model(filled).fill(file.key)
+        assertNull("nobody chose it", model(SavedStateHandle(filled.keys().associateWith { filled.get<Any>(it) })).open)
+    }
+
+    @Test
     fun `staging moves a file and the open diff follows it`() = test { model ->
         val file = model.groups.unstaged.first()
         model.open(file.key)

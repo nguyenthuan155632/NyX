@@ -86,6 +86,9 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
         override fun removeEldestEntry(eldest: Map.Entry<Pair<String, FileKey>, FileDiff>) = size > KEPT
     }
     private var following: String? = null
+
+    /** What the person had open when the system ended the app: the repository, the path, and "staged" when it was that. */
+    private var wasOpen: List<String>? = saved.get<ArrayList<String>>(OPEN)
     private var watch: Job? = null
     private var reading: Job? = null
 
@@ -116,6 +119,8 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
         refusal = null
         status = Loaded.Loading
         if (id == null) return
+        wasOpen?.let { (repo, path, staged) -> if (repo == id) open(FileKey(path, staged == STAGED)) }
+        wasOpen = null
         watch = viewModelScope.launch {
             shown.read(link.status(id)) { new ->
                 status = new
@@ -164,6 +169,7 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
         if (key.path != open?.path) diff = Loaded.Loading
         if (key != open && before != null) diff = Loaded.Ready(before)
         open = key
+        saved[OPEN] = if (fills) null else arrayListOf(id, key.path, if (key.staged) STAGED else "")
         reading?.cancel()
         reading = viewModelScope.launch {
             link.diff(id, key.path, key.staged)
@@ -178,6 +184,7 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
     fun close() {
         reading?.cancel()
         open = null
+        saved[OPEN] = null
     }
 
     fun refresh() {
@@ -259,6 +266,8 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
         const val KEPT = 20
         const val CHOSEN = "chosen"
         const val MESSAGES = "messages"
+        const val OPEN = "open"
+        const val STAGED = "staged"
     }
 }
 

@@ -1,8 +1,10 @@
 package dev.nyx.android.findings
 
+import androidx.lifecycle.SavedStateHandle
 import dev.nyx.android.R
 import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.FindingsLink
+import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeFindingsLink.Scene
 import dev.nyx.android.link.fake.SampleFindings
@@ -53,6 +55,20 @@ class FindingsModelTest {
     private fun TestScope.open(model: FindingsModel, id: String) {
         model.open(model.listed.first { it.id == id })
         testScheduler.advanceTimeBy(1_000)
+    }
+
+    @Test
+    fun `the open finding is open again when the system ended the app`() = runTest(dispatcher) {
+        val saved = SavedStateHandle()
+        fun model(keeps: SavedStateHandle) = FindingsModel(FakeFindingsLink(backgroundScope) { 0 }, keeps).also { testScheduler.advanceTimeBy(1_000) }
+        val first = model(saved)
+        val finding = first.listed.first()
+        first.open(finding)
+        val again = model(SavedStateHandle(mapOf("open" to saved.get<String>("open"))))
+        assertEquals(finding.id, again.open?.id)
+        assertTrue(again.lines is Loaded.Ready)
+        first.close()
+        assertNull(model(SavedStateHandle(mapOf("open" to saved.get<String>("open")))).open)
     }
 
     @Test
