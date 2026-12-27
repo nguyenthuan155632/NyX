@@ -438,6 +438,9 @@ internal class RustLink(
 /** For a Mac that is near. */
 internal const val CONNECT_MS = 5_000L
 
-/** For the farthest one: the Mac itself waits no longer than 10 seconds for what the phone says. */
-internal const val LONG_CONNECT_MS = 15_000L
+/**
+ * For the farthest one. Opening takes four round trips, and the Mac waits 10 seconds for the two of them that it sees: none
+ * that takes longer than 5 seconds can work.
+ */
+internal const val LONG_CONNECT_MS = 20_000L
 internal const val REQUEST_MS = 10_000L
