@@ -187,6 +187,8 @@ private fun Chat(
     // It is kept by the ask, which is not known for a moment after the app or the connection came back.
     var writingTo by rememberSaveable { mutableStateOf<String?>(null) }
     val writing = ask != null && writingTo == ask.id
+    // How often something was sent from here.
+    var said by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(view.unsent) {
         val unsent = view.unsent ?: return@LaunchedEffect
@@ -203,19 +205,20 @@ private fun Chat(
         val outgoing = attach?.outgoing?.takeIf { it.free.isNotEmpty() }
         // A second tap before the field is drawn empty.
         if (outgoing == null && text.isBlank()) return false
+        said++
         if (outgoing != null) {
             outgoing.send(asks = ask != null)
             return false
         }
         attaching?.outgoing?.settled()
-        val said = attaching?.outgoing
+        val way = attaching?.outgoing
         when {
             offer.opensMenu(text) -> actions.replyForMenu(text, switch)
             // An answer to what is asked is not shown before the agent has it.
-            ask != null || said == null -> actions.reply(text, null)
+            ask != null || way == null -> actions.reply(text, null)
             else -> {
-                val echo = said.echoes.add(text)
-                actions.reply(text, Sent({ said.echoes.change(echo, Echo.State.Sent) }) { said.giveBack(it, echo) })
+                val echo = way.echoes.add(text)
+                actions.reply(text, Sent({ way.echoes.change(echo, Echo.State.Sent) }) { way.giveBack(it, echo) })
             }
         }
         return true
@@ -272,7 +275,7 @@ private fun Chat(
             asking,
             jump,
             { jump = null },
-            EchoLook(echoed.states) { attaching?.outgoing?.takeBack(it) },
+            EchoLook(echoed.states, said) { attaching?.outgoing?.takeBack(it) },
         ) { teamSeen = it }
     }
     val below: @Composable (Dock) -> Unit = { shown ->

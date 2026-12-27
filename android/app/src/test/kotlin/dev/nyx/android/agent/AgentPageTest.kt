@@ -582,14 +582,45 @@ class AgentPageTest {
     }
 
     @Test
-    fun `what the person says brings the end back`() {
+    fun `what the person says brings the end back, and what others say does not`() {
+        attaching = attaching()
         val items = listOf(AgentItem.Prompt("0", "Begin")) + long
         open(view(AgentStatus.Finished, items))
         compose.onAllNodes(isRoot()).onLast().performTouchInput { swipeDown(startY = centerY, endY = bottom * 0.8f) }
         pause(2_000)
         misses("Message number 40")
-        change(shown.copy(items = items + AgentItem.Prompt("41", "Go on")))
+        change(shown.copy(items = items + AgentItem.Prompt("41", "Typed at the Mac")))
         pause(2_000)
+        misses("Typed at the Mac")
+        typing("Go on")
+        tapOn("Send")
+        pause(2_000)
+        sees("Go on")
+        compose.onAllNodes(isRoot()).onLast().performTouchInput { swipeDown(startY = centerY, endY = bottom * 0.8f) }
+        pause(2_000)
+        misses("Typed at the Mac")
+        compose.runOnUiThread { calls.sent!!.failed(Unsent("Go on", null)) }
+        compose.waitForIdle()
+        pause(2_000)
+        misses("Typed at the Mac")
+        holds("Go on")
+    }
+
+    @Test
+    fun `what was just sent does not stand alone where the conversation is being read again`() {
+        attaching = attaching()
+        attaching!!.outgoing.echoes.add("Go on")
+        open(view(AgentStatus.Loading, emptyList()))
+        prompts.assertCountEquals(0)
+        change(view(AgentStatus.Working(), long))
+        sees("Go on")
+    }
+
+    @Test
+    fun `to an agent that was asked nothing yet it is the first`() {
+        attaching = attaching()
+        attaching!!.outgoing.echoes.add("Go on")
+        open(view(AgentStatus.Ready, emptyList()))
         sees("Go on")
     }
 

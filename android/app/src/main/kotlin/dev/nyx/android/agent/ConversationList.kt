@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,8 +93,11 @@ data class ConversationEnd(
     val onReport: (() -> Unit)? = null,
 )
 
-/** How far what was sent from here is, by its name in the conversation, and the way back into the field. */
-class EchoLook(val states: Map<String, Echo.State> = emptyMap(), val onTakeBack: (id: String) -> Unit = {})
+/**
+ * How far what was sent from here is, by its name in the conversation, and the way back into the field. [said] is another
+ * number each time something is sent.
+ */
+class EchoLook(val states: Map<String, Echo.State> = emptyMap(), val said: Int = 0, val onTakeBack: (id: String) -> Unit = {})
 
 /** What a tap or a held finger in the conversation opens. */
 class ConversationTaps(
@@ -179,12 +183,12 @@ fun ConversationList(
         onJumped()
     }
 
-    // Whoever says something wants to see it, and what comes of it, wherever they had been reading.
-    val said = items.lastOrNull { it is AgentItem.Prompt }?.id
-    var seenSaid by remember { mutableStateOf(said) }
-    LaunchedEffect(said) {
-        if (said != null && seenSaid != null && said != seenSaid) follow.toEnd(list, animated = true)
-        seenSaid = said
+    // Whoever says something wants to see it, and what comes of it, wherever they had been reading. What is typed at the Mac or
+    // on another phone, and what goes from the end again, moves nobody who reads.
+    var seenSaid by remember { mutableIntStateOf(echoes.said) }
+    LaunchedEffect(echoes.said) {
+        if (echoes.said != seenSaid) follow.toEnd(list, animated = true)
+        seenSaid = echoes.said
     }
 
     fun toggle(key: String) {
