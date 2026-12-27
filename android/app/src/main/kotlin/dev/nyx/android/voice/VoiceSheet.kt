@@ -69,7 +69,11 @@ fun VoiceSheet(
                 speech.stop()
                 val said = speech.state.value.text.isNotBlank()
                 if (!command) give()
-                if (!command || !said) dismiss()
+                if (!command || !said) {
+                    dismiss()
+                    // Nothing is drawn any more that would forget it, and the next sheet has to begin by itself.
+                    begun = false
+                }
             }
         }
     }

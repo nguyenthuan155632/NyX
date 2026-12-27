@@ -5,6 +5,11 @@ import android.app.Application
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -112,6 +117,40 @@ class VoiceSheetTest {
         assertFalse(speech.state.value.isOpen)
         tap("Type it")
         assertEquals(listOf("git status"), typed)
+    }
+
+    @Test
+    fun `after the phone was turned while it listened the next sheet listens again`() {
+        // The activity is stopped, keeps what it knows, and is made anew: nothing is drawn in between.
+        val shown = mutableStateOf(true)
+        lateinit var registry: SaveableStateRegistry
+        var kept: Map<String, List<Any?>>? = null
+        val voice = speech.voice()
+        val there = mutableStateOf(true)
+        compose.setContent {
+            if (there.value) {
+                registry = remember { SaveableStateRegistry(kept) { true } }
+                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                    NyxTheme { if (shown.value) VoiceSheet({ typed += it }, { shown.value = false }, command = true, voice = voice) }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertTrue(speech.state.value.isOpen)
+        compose.mainClock.autoAdvance = false
+        leave()
+        kept = registry.performSave()
+        compose.mainClock.autoAdvance = true
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        there.value = false
+        compose.waitForIdle()
+        there.value = true
+        compose.waitForIdle()
+        assertFalse(speech.state.value.isOpen)
+        shown.value = true
+        compose.waitForIdle()
+        assertTrue(shown.value)
+        assertTrue(speech.state.value.isOpen)
     }
 
     @Test
