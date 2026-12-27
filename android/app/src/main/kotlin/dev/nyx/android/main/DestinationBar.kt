@@ -132,18 +132,20 @@ private fun DestinationItem(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            Modifier
-                .size(if (rail) 56.dp else 64.dp, 32.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(if (selected) colors.tint else colors.background)
-                .indication(interactions, ripple(color = colors.onTint)),
-            contentAlignment = Alignment.Center,
-        ) {
-            GlyphIcon(destination.glyph, 23.dp, if (selected) colors.onTint else colors.muted)
+        Box {
+            Box(
+                Modifier
+                    .size(if (rail) 56.dp else 64.dp, 32.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (selected) colors.tint else colors.background)
+                    .indication(interactions, ripple(color = colors.onTint)),
+                contentAlignment = Alignment.Center,
+            ) {
+                GlyphIcon(destination.glyph, 23.dp, if (selected) colors.onTint else colors.muted)
+            }
             if (badge > 0) CountBadge(
                 badge,
-                // A long number grows away from the icon.
+                // A long number grows away from the icon, and out of the shape behind it.
                 Modifier.align(Alignment.TopEnd).offset(x = (-10).dp, y = 2.dp).width(18.dp).wrapContentWidth(Alignment.Start, unbounded = true),
             )
         }
