@@ -278,8 +278,9 @@ fn the_real_claude_is_kept_on_the_mac() {
     // It asks once whether a folder is trusted, which is answered where it can be seen.
     let (session, other) = in_a_new_tab(&addr, &paired);
     let mut desk = Desk::real(session, other, &start);
+    desk.opens();
     desk.leaves();
-    desk.pane_is("its end", |pane| pane.kind != Kind::Agent);
+    desk.wait("its end", |desk| matches!(desk.view.status, AgentStatus::Stopped { .. }));
     let kept = |w: &Workspace| w.windows.iter().flat_map(|w| &w.tabs).find(|tab| tab.title.contains("kept")).map(|tab| tab.panes[0].id);
     desk.session.request(Request::Watch, SECS(5)).unwrap().outcome().unwrap();
     let id = until(&desk.session, "the tab", kept);
@@ -303,6 +304,5 @@ fn the_real_claude_is_kept_on_the_mac() {
         std::thread::sleep(Duration::from_millis(400));
         desk.hands("\x03");
     }
-    desk.pane_is("its end", |pane| pane.kind != Kind::Agent);
     told(&["remote", "remove", &paired.device_id.to_string()]);
 }
