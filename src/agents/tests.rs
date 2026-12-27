@@ -141,6 +141,24 @@ fn codex_is_answered_with_keys_once_it_shows_its_question() {
 }
 
 #[test]
+fn a_text_is_typed_only_where_return_picks_nothing() {
+    let mut pane = Pane::new();
+    assert_eq!(pane.agents.takes(7), Ok(None), "no agent is known there");
+    pane.hears("user_prompt_submit");
+    assert_eq!(pane.agents.takes(7), Ok(None));
+    let id = pane.asks();
+    assert_eq!(pane.agents.takes(7).unwrap().map(|ask| &ask.id), Some(&id));
+    // Only that it waits is known: "no" and Return would be a yes.
+    let mut pane = Pane::new();
+    pane.hears("notification_permission");
+    assert_eq!((pane.status(), pane.agents.takes(7)), (&Status::Waiting, Err(WAITS)));
+    pane.hears("stop");
+    assert_eq!(pane.agents.takes(7), Ok(None));
+    pane.agents.keep(7, true);
+    assert_eq!(pane.agents.takes(7), Err(KEPT));
+}
+
+#[test]
 fn a_conversation_that_is_kept_says_only_how_it_is() {
     let mut pane = Pane::new();
     let id = pane.asks();

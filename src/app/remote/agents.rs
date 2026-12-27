@@ -17,7 +17,6 @@ use crate::remote::host::{Reply, TYPING, too_late};
 /// How long after Escape a text can go into the prompt of Codex.
 const CLOSES: Duration = Duration::from_millis(500);
 
-const WAITS: &str = "the agent waits for something that can only be answered in the terminal";
 const NO_AGENT: &str = "there is no agent in this pane";
 
 /// Keys on their way to Codex.
@@ -100,36 +99,31 @@ impl App {
     /// Something the person says to the agent in pane `id`: the answer to what
     /// it asks, or its next request.
     pub(super) fn agent_reply_from_phone(&mut self, id: u64, text: &str, asked: Instant, reply: Reply) {
-        let refused = match self.agents.of(id).map(|known| &known.state) {
-            _ if text.trim().is_empty() => Some("the text is empty"),
-            Some(state) if state.status == nyx_agents::Status::Waiting => {
-                if let Some(ask) = &state.ask {
-                    let ask = ask.id.clone();
-                    return self.decide(id, ask, &Decision::Reply { text: text.into() }, asked, reply);
-                }
-                // What it waits for is not known: a text could pick something.
-                Some(WAITS)
+        if text.trim().is_empty() {
+            return drop(reply.try_send(Err("the text is empty".into())));
+        }
+        match self.agents.takes(id) {
+            Err(why) => drop(reply.try_send(Err(why.into()))),
+            Ok(Some(ask)) => {
+                let ask = ask.id.clone();
+                self.decide(id, ask, &Decision::Reply { text: text.into() }, asked, reply);
             }
+            Ok(None) if matches!(self.agent_to_answer(id), Ok(Some(_))) => self.type_for_phone(id, text, asked, reply),
             // A shell would run it.
-            _ => (!matches!(self.agent_to_answer(id), Ok(Some(_)))).then_some(NO_AGENT),
-        };
-        match refused {
-            Some(why) => drop(reply.try_send(Err(why.into()))),
-            None => self.type_for_phone(id, text, asked, reply),
+            Ok(None) => drop(reply.try_send(Err(NO_AGENT.into()))),
         }
     }
 
     /// An answer for what waits in pane `id`, from a phone that knows only the
     /// question.
     pub(super) fn answer_from_phone(&mut self, id: u64, text: &str, asked: Instant, reply: Reply) {
-        let known = self.agents.of(id).filter(|_| !self.agents.is_kept(id));
-        let ask = known.filter(|known| known.state.status == nyx_agents::Status::Waiting).and_then(|known| known.state.ask.as_ref());
-        match ask.filter(|ask| !ask.needs_terminal && !text.trim().is_empty()) {
-            Some(ask) => {
+        match self.agents.takes(id) {
+            Err(why) => drop(reply.try_send(Err(why.into()))),
+            Ok(Some(ask)) => {
                 let (id_of, decision) = (ask.id.clone(), told::typed(ask, text));
                 self.decide(id, id_of, &decision, asked, reply);
             }
-            None => self.type_for_phone(id, text, asked, reply),
+            Ok(None) => self.type_for_phone(id, text, asked, reply),
         }
     }
 

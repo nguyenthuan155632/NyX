@@ -15,7 +15,8 @@ use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant, SystemTime};
 
 use nyx_agents::answer::{self, Typed, codex_keys, is_current, is_pending};
-use nyx_agents::{Agent, AgentState, Decision, HookEvent, Kind};
+use nyx_agents::state::Ask;
+use nyx_agents::{Agent, AgentState, Decision, HookEvent, Kind, Status};
 
 pub use sight::Sight;
 
@@ -24,7 +25,7 @@ use crate::pilot::destination::AgentKind;
 
 /// A hook that did not ask for this long does not wait any more. It asks every
 /// 300 ms.
-const WAITS: Duration = Duration::from_millis(2500);
+const LISTENS: Duration = Duration::from_millis(2500);
 /// How long an answer is kept for the hook to fetch it.
 const FETCHES: Duration = Duration::from_millis(2500);
 /// Codex shows its question only when its hook is over. Keys typed before are
@@ -34,6 +35,8 @@ const SHOWS: Duration = Duration::from_millis(700);
 const GONE: &str = "this is not asked any more";
 const NOBODY: &str = "there is no agent in this pane";
 const KEPT: &str = "the conversation of this pane is kept on the Mac";
+/// Return would pick one of the answers in the terminal, and most often a yes.
+const WAITS: &str = "the agent waits for something that can only be answered in the terminal";
 const AT_THE_MAC: &str = "this can only be answered in the terminal: the hook that takes an answer from a phone does not wait";
 
 /// Milliseconds since 1970.
@@ -195,6 +198,17 @@ impl Agents {
         (Told::Pending(id.into()), false)
     }
 
+    /// What a text is that a phone says in `pane`: the answer to the question it
+    /// gets, or with `None` one that is typed, with Return after it. An error where
+    /// it can be neither.
+    pub fn takes(&self, pane: u64) -> Result<Option<&Ask>, &'static str> {
+        if self.kept.contains(&pane) {
+            return Err(KEPT);
+        }
+        let Some(known) = self.panes.get(&pane).filter(|known| known.state.status == Status::Waiting) else { return Ok(None) };
+        known.state.ask.as_ref().filter(|ask| !ask.needs_terminal).map(Some).ok_or(WAITS)
+    }
+
     /// The person answers question `id` of the agent in `pane`. For
     /// [`How::Fetched`] `reply` is told how it went, else the caller tells it.
     pub fn answer(&mut self, pane: u64, id: &str, decision: &Decision, reply: &SyncSender<Result<(), String>>, at: Instant) -> Result<How, String> {
@@ -208,7 +222,7 @@ impl Agents {
             return Ok(How::Typed(typed, known.asked.map_or(at, |asked| (asked + SHOWS).max(at))));
         }
         let json = answer::claude_output(ask, decision).map_err(|why| why.to_string())?;
-        if !known.waits.iter().any(|(waits, last)| waits == id && at.saturating_duration_since(*last) < WAITS) {
+        if !known.waits.iter().any(|(waits, last)| waits == id && at.saturating_duration_since(*last) < LISTENS) {
             return Err(AT_THE_MAC.into());
         }
         if known.decided.is_some() {

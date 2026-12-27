@@ -24,6 +24,8 @@ pub(super) struct Typing {
 }
 
 const LATE: &str = "the answer is in the prompt of the agent, but was not sent: that took too long";
+const ASKS: &str = "the agent asks something now: answer that first";
+const ASKED: &str = "the text is in the prompt of the agent, but was not sent: the agent asks something now";
 
 impl App {
     pub(super) fn tab_for_phone(&mut self, window: u64, asked: Instant) -> Result<(), String> {
@@ -42,6 +44,10 @@ impl App {
         if too_late(asked, TYPING, Instant::now()) {
             let _ = reply.try_send(Err(instance::BUSY.into()));
             return;
+        }
+        // The Return would be the answer to what it asks.
+        if let Err(why) = self.agents.takes(id).and_then(|ask| ask.map_or(Ok(()), |_| Err(ASKS))) {
+            return drop(reply.try_send(Err(why.into())));
         }
         let text = Payload::plain(text);
         let agent = match self.agent_to_answer(id) {
@@ -138,7 +144,12 @@ impl App {
         for typing in self.remote.typing.extract_if(.., due).collect::<Vec<_>>() {
             // The phone was told that it did not work, and may say it again.
             let late = too_late(typing.asked, TYPING, now);
-            let _ = typing.reply.try_send(if late { Err(LATE.into()) } else { self.press_return(typing.to) });
+            let asks = !matches!(self.agents.takes(typing.to.pane), Ok(None));
+            let _ = typing.reply.try_send(match (late, asks) {
+                (true, _) => Err(LATE.into()),
+                (_, true) => Err(ASKED.into()),
+                _ => self.press_return(typing.to),
+            });
         }
         self.remote.typing.iter().filter_map(|typing| typing.press).min()
     }
