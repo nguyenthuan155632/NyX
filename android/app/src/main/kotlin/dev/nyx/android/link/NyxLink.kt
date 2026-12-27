@@ -82,6 +82,7 @@ enum class Feature(val id: String) {
     Agents("agent"),
     Git("git"),
     Findings("findings"),
+    Look("look"),
 }
 
 /** The app's only way to the NyX on the Mac. Every call returns at once; the flows tell what came of it. */

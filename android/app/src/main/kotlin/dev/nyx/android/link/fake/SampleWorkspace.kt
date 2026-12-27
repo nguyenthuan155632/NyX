@@ -15,6 +15,9 @@ object SampleWorkspace {
     private const val MINUTE = 60L
     private const val CLAUDE = 11L
 
+    /** The pane with a web page, which can be looked at. */
+    const val WEB_PAGE = 23L
+
     fun waiting(now: Long): Workspace = workspace(
         now,
         Pane(
@@ -62,10 +65,11 @@ object SampleWorkspace {
         title = "web",
         folder = "~/code/web",
         branch = "feat/new-checkout",
-        layout = Layout.Split(true, 0.5f, Layout.Leaf(21), Layout.Leaf(22)),
+        layout = Layout.Split(true, 0.5f, Layout.Leaf(21), Layout.Split(false, 0.5f, Layout.Leaf(22), Layout.Leaf(WEB_PAGE))),
         panes = listOf(
             Pane(21, "codex", Kind.Agent, State.Working, since = now - 3 * MINUTE),
             Pane(22, "tests", Kind.Command, State.Finished, "all passed", now - 5 * MINUTE),
+            Pane(WEB_PAGE, "Checkout", Kind.Web, State.Idle, "localhost:3000/checkout"),
         ),
     )
 

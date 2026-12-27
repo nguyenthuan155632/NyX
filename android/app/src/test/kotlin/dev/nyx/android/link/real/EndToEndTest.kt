@@ -85,7 +85,7 @@ class EndToEndTest {
             link.state.until { it is LinkState.JustPaired }
             link.acknowledgePaired()
             link.workspace.until { it != null }
-            assertEquals(Feature.entries.toSet(), link.features.value)
+            assertEquals(Feature.entries.toSet() - Feature.Look, link.features.value)
 
             // The terminal.
             val shell = terminals.open(31)

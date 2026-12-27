@@ -9,6 +9,7 @@ import dev.nyx.android.changes.WrapStore
 import dev.nyx.android.link.AgentLink
 import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.GitLink
+import dev.nyx.android.link.LookLink
 import dev.nyx.android.link.SwitchLink
 import dev.nyx.android.link.TerminalLink
 import dev.nyx.android.link.WaitingAsks
@@ -16,6 +17,7 @@ import dev.nyx.android.link.fake.FakeAgentLink
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeGitLink
 import dev.nyx.android.link.fake.FakeLink
+import dev.nyx.android.link.fake.FakeLookLink
 import dev.nyx.android.link.fake.FakeTerminalLink
 import dev.nyx.android.link.real.realMac
 import dev.nyx.android.notify.LinkServiceControl
@@ -39,7 +41,13 @@ class AppContainer(app: Application) {
     /** How the app reaches the Mac. Everybody holds this one; only the debug menu changes what is behind it. */
     val link = SwitchLink(mac.link, scope)
 
-    private class Samples(val agents: AgentLink, val git: GitLink, val findings: FindingsLink, val terminals: TerminalLink)
+    private class Samples(
+        val agents: AgentLink,
+        val git: GitLink,
+        val findings: FindingsLink,
+        val terminals: TerminalLink,
+        val look: LookLink,
+    )
 
     private val samples by lazy {
         Samples(
@@ -47,6 +55,7 @@ class AppContainer(app: Application) {
             FakeGitLink(scope),
             FakeFindingsLink(scope),
             FakeTerminalLink(scope, link, edit = { link.sample.value?.change(it) }),
+            FakeLookLink(scope, link),
         )
     }
     private val sampling get() = link.sample.value != null
@@ -56,6 +65,7 @@ class AppContainer(app: Application) {
     val git: GitLink get() = if (sampling) samples.git else mac.git
     val findings: FindingsLink get() = if (sampling) samples.findings else mac.findings
     val terminals: TerminalLink get() = if (sampling) samples.terminals else mac.terminals
+    val look: LookLink get() = if (sampling) samples.look else mac.look
 
     val settings = SettingsStore.of(app, scope)
 

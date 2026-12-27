@@ -7,12 +7,14 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use nyx_remote::{
-    AgentAnswer, AgentChange, AgentGone, AgentItem, AgentStatus, AgentStep, AgentView, CloseAnswer, Host, Kind, Layout, Mime, Notice, Options, Pane, Picture, Server, State,
+    AgentAnswer, AgentChange, AgentGone, AgentItem, AgentStatus, AgentStep, AgentView, CloseAnswer, Host, Kind, Layout, LookAct, LookOffer, LookTarget, Mime, Notice, Options, Pane, Picture, Server, Shot, Size, State,
     StepDetail, Tab, TermGone, TermHistory, TermInput, TermLine, TermRun, TermScreen, TermStatus, Window, Workspace, feature, pairing_link,
 };
 use serde_json::{Value, json};
 
 use crate::calls;
+
+mod look;
 
 /// Longer than anything here takes.
 const LONG: i64 = 20_000;
@@ -23,6 +25,8 @@ struct Fake {
     done: Mutex<Vec<String>>,
     /// The lines of the terminal of pane 7, which has no other.
     lines: Mutex<Vec<String>>,
+    /// Why no picture can be taken.
+    dark: Mutex<Option<String>>,
 }
 
 impl Fake {
@@ -54,7 +58,7 @@ impl Host for Fake {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::TERM, feature::AGENT]
+        &[feature::TERM, feature::AGENT, feature::LOOK]
     }
 
     fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
@@ -96,6 +100,23 @@ impl Host for Fake {
 
     fn agent_answer(&self, _: u64, ask: &str, answer: AgentAnswer) -> Result<(), String> {
         if ask == "old" { Err("the agent asks something else now".into()) } else { self.did(format!("{answer:?} {ask}")) }
+    }
+
+    fn look_targets(&self) -> Result<Vec<LookOffer>, String> {
+        Ok(vec![LookOffer::Pane { id: 7, title: "Shop".into(), kind: "web".into() }, LookOffer::Screen { id: 1, name: "Built-in".into(), width: 3024, height: 1964 }])
+    }
+
+    fn look_shot(&self, _: LookTarget, max: u32) -> Result<Shot, String> {
+        if let Some(why) = self.dark.lock().unwrap().clone() {
+            return Err(why);
+        }
+        // Another picture for each thing that was done.
+        let done = self.done.lock().unwrap().len() as u8;
+        Ok(Shot { mime: Mime::Jpeg, data: vec![1, 2, done], width: max, height: 1, taken: 0, of: Size { width: 3024, height: 1964 } })
+    }
+
+    fn look_act(&self, target: LookTarget, act: LookAct) -> Result<(), String> {
+        if target.id == 7 { self.did(format!("{act:?}")) } else { Err("a screen can only be looked at".into()) }
     }
 
     fn notice(&self, _: Notice) {}
@@ -293,7 +314,7 @@ fn result(session: i64, request: Value) -> Value {
 fn the_app_hears_what_else_the_mac_has() {
     let mac = Mac::new();
     let answer = mac.connect(&mac.pair());
-    assert_eq!(answer["features"], json!(["term", "agent"]));
+    assert_eq!(answer["features"], json!(["term", "agent", "look"]));
     calls::close(answer["handle"].as_i64().unwrap());
 }
 

@@ -6,6 +6,8 @@ import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.AgentTarget
 import dev.nyx.android.link.GitStatus
 import dev.nyx.android.link.Loaded
+import dev.nyx.android.link.LookTarget
+import dev.nyx.android.link.PhoneNote
 import dev.nyx.android.link.Repo
 import dev.nyx.android.link.Review
 import dev.nyx.android.link.TermScreen
@@ -50,6 +52,19 @@ internal sealed interface Event {
     @Serializable
     @SerialName("findings")
     data class Findings(val reviews: Loaded<List<Review>>, val agents: List<AgentTarget> = emptyList()) : Event
+
+    @Serializable
+    @SerialName("look")
+    class Look(val target: LookTarget, val shot: WireShot) : Event
+
+    /** No picture can be taken now. The Mac goes on trying. */
+    @Serializable
+    @SerialName("look_failed")
+    data class LookFailed(val target: LookTarget, val error: String) : Event
+
+    @Serializable
+    @SerialName("note")
+    data class Note(val note: PhoneNote) : Event
 
     @Serializable
     @SerialName("closed")

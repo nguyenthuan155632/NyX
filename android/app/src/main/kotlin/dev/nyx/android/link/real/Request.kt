@@ -1,6 +1,9 @@
 package dev.nyx.android.link.real
 
 import dev.nyx.android.link.GitRefusal
+import dev.nyx.android.link.LookKey
+import dev.nyx.android.link.LookTarget
+import dev.nyx.android.link.LookWay
 import dev.nyx.android.link.TermKey
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
@@ -202,4 +205,54 @@ internal sealed interface Request {
     @Serializable
     @SerialName("findings_continue_review")
     data class FindingsContinueReview(val review: String) : Request
+
+    @Serializable
+    @SerialName("look_targets")
+    data object LookTargets : Request
+
+    /** [max] is the most pixels the longest side may have. */
+    @Serializable
+    @SerialName("look_shot")
+    data class LookShot(val target: LookTarget, val max: Int) : Request
+
+    /** [every] is in milliseconds. */
+    @Serializable
+    @SerialName("look_watch")
+    data class LookWatch(val target: LookTarget, val max: Int, val every: Long) : Request
+
+    @Serializable
+    @SerialName("look_unwatch")
+    data class LookUnwatch(val target: LookTarget) : Request
+
+    @Serializable
+    @SerialName("look_tap")
+    data class LookTap(val target: LookTarget, val x: Float, val y: Float) : Request
+
+    @Serializable
+    @SerialName("look_scroll")
+    data class LookScroll(val target: LookTarget, val dx: Float, val dy: Float) : Request
+
+    @Serializable
+    @SerialName("look_text")
+    data class LookText(val target: LookTarget, val text: String) : Request
+
+    @Serializable
+    @SerialName("look_key")
+    data class LookPress(val target: LookTarget, val key: LookKey) : Request
+
+    @Serializable
+    @SerialName("look_nav")
+    data class LookGo(val target: LookTarget, @SerialName("do") val way: LookWay) : Request
+
+    @Serializable
+    @SerialName("notes_watch")
+    data object NotesWatch : Request
+
+    @Serializable
+    @SerialName("note_picture")
+    data class NotePicture(val note: Long, val max: Int) : Request
+
+    @Serializable
+    @SerialName("notes_clear")
+    data object NotesClear : Request
 }

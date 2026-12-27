@@ -20,7 +20,7 @@ internal class ScriptedMac : Core {
     var refusal: CoreError? = null
     var pairMs = 100L
     var requestMs = 0L
-    var features = listOf("term", "agent", "git", "findings")
+    var features = listOf("term", "agent", "git", "findings", "look")
 
     /** What it says to a request. */
     var replies: (Request) -> Answer<JsonElement> = { Answer.Ok(JsonNull) }
