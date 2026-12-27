@@ -12,9 +12,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.nyx.android.link.fake.FakeLink.Scene
 import dev.nyx.android.link.fake.FakeLookLink
@@ -72,7 +72,9 @@ class LookFlowTest {
     }
 
     private fun toPage() {
-        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Checkout"))
+        // By hand: the clock stands still, and a scroll by the test itself would wait for it.
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performTouchInput { swipeUp() }
+        settle()
         tap("Checkout")
     }
 
