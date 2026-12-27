@@ -41,7 +41,7 @@ fun PairFlow(link: NyxLink, state: LinkState, unpaired: Boolean = false, onLink:
     var address by rememberSaveable { mutableStateOf(link.lastAddress.orEmpty()) }
     val context = LocalContext.current
 
-    // An attempt has begun: whatever comes next starts from the first step, with empty boxes.
+    // An attempt has begun, also one from a link: whatever comes next starts from the first step, with empty boxes.
     LaunchedEffect(state) {
         if (state is LinkState.Searching) {
             step = Step.TypeCode
@@ -51,7 +51,8 @@ fun PairFlow(link: NyxLink, state: LinkState, unpaired: Boolean = false, onLink:
 
     fun pair() {
         sent = entry.text
-        link.pairAt(address.trim(), entry.text)
+        // A Mac nearby can refuse the code before a frame has shown that it was searched for.
+        if (link.pairAt(address.trim(), entry.text)) entry = CodeEntry()
     }
 
     fun scan() {

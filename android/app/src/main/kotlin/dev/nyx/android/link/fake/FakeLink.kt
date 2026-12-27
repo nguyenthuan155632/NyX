@@ -122,7 +122,10 @@ class FakeLink(
 
     override fun pairScanned(payload: String) = search(code = null)
 
-    override fun pairAt(address: String, code: String) = search(code, address)
+    override fun pairAt(address: String, code: String): Boolean {
+        search(code, address)
+        return true
+    }
 
     override fun pairAgain() {
         if (_state.value is LinkState.NotKnown) _state.value = LinkState.PairAgain(MAC)

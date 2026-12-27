@@ -104,7 +104,10 @@ internal class RustLink(
     }
 
     /** A code alone does not say where the Mac is. This tries where it was the last time. */
-    override fun pair(code: String) = lastAddress?.let { pairAt(it, code) } ?: tell("Type your Mac’s Tailscale name.")
+    override fun pair(code: String) {
+        val address = lastAddress ?: return tell("Type your Mac’s Tailscale name.")
+        pairAt(address, code)
+    }
 
     override suspend fun readLink(payload: String): LinkReading = when (val link = core.parsePairingLink(payload)) {
         is Answer.Failed -> LinkReading.NoLink
@@ -123,12 +126,14 @@ internal class RustLink(
         }
     }
 
-    override fun pairAt(address: String, code: String) {
-        when (val dial = rules.read(address)) {
+    override fun pairAt(address: String, code: String): Boolean {
+        val dial = rules.read(address)
+        when (dial) {
             is Dial.At -> scope.launch { start(Attempt(listOf(dial.addr), code)) }
             Dial.Elsewhere -> tell(NOT_TAILSCALE)
             Dial.NoAddress -> tell("“$address” isn’t a name or an IP address.")
         }
+        return dial is Dial.At
     }
 
     override fun pairAgain() {

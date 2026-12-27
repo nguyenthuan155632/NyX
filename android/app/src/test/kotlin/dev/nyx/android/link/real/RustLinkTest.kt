@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -142,8 +143,8 @@ class RustLinkTest {
     @Test
     fun `an address outside of the tailnet is refused with a reason`() = runTest {
         val link = link()
-        link.pairAt("192.168.1.20", "K7MPQ2")
-        link.pairAt("my mac", "K7MPQ2")
+        assertFalse(link.pairAt("192.168.1.20", "K7MPQ2"))
+        assertFalse(link.pairAt("my mac", "K7MPQ2"))
         pass(100)
         assertEquals(LinkState.Unpaired, link.state.value)
         assertEquals(listOf(NOT_TAILSCALE, "“my mac” isn’t a name or an IP address."), problems)

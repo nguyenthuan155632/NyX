@@ -113,8 +113,8 @@ interface NyxLink {
     /** Pairs as a link says that was scanned, pasted, shared or opened. */
     fun pairScanned(payload: String)
 
-    /** The user typed the Mac's address by hand. */
-    fun pairAt(address: String, code: String)
+    /** The user typed the Mac's address by hand. False when it is no address to try, which is told. */
+    fun pairAt(address: String, code: String): Boolean
 
     /** From [LinkState.NotKnown] to [LinkState.PairAgain]. */
     fun pairAgain()
