@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.nyx.android.R
@@ -16,6 +17,7 @@ import dev.nyx.android.link.GitRefusal
 import dev.nyx.android.link.GitRefused
 import dev.nyx.android.link.GitStatus
 import dev.nyx.android.link.Loaded
+import dev.nyx.android.link.Once
 import dev.nyx.android.link.Repo
 import dev.nyx.android.link.Shown
 import dev.nyx.android.link.valueOrNull
@@ -25,8 +27,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** What the Git panel shows and what the person has begun there. It outlives a turn of the phone. */
-class ChangesModel(private val link: GitLink) : ViewModel() {
+class ChangesModel(private val link: GitLink, private val saved: SavedStateHandle = SavedStateHandle()) : ViewModel() {
     val shown = Shown()
+    private val once = Once(viewModelScope)
 
     /** Null while the Mac has not said which there are. */
     private var known by mutableStateOf(link.repos.value)
@@ -40,7 +43,7 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
      * the others change places: what is staged and committed must not become another repository under the finger.
      */
     val repo: Repo? get() = repos.find { it.id == chosen } ?: repos.find { it.id == standIn } ?: repos.firstOrNull()
-    private var chosen by mutableStateOf<String?>(null)
+    private var chosen by mutableStateOf(saved.get<String>(CHOSEN))
     private var standIn by mutableStateOf<String?>(null)
 
     var status by mutableStateOf<Loaded<GitStatus>>(Loaded.Loading)
@@ -70,8 +73,8 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
     /** What came of the last thing that was asked for. */
     var note by mutableStateOf<Phrase?>(null)
 
-    /** The messages that are being written, one for each repository. */
-    private val messages = mutableStateMapOf<String, String>()
+    /** The messages that are being written, one for each repository. They outlive the process. */
+    private val messages = mutableStateMapOf<String, String>().apply { putAll(saved.get<HashMap<String, String>>(MESSAGES).orEmpty()) }
     val message: String get() = messages[repo?.id].orEmpty()
 
     /** The diffs that were read, to have them while the Mac is away. */
@@ -93,6 +96,7 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
 
     fun choose(id: String) {
         chosen = id
+        saved[CHOSEN] = id
         follow()
     }
 
@@ -119,7 +123,12 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
 
     fun type(message: String) {
         note = null
-        repo?.let { messages[it.id] = message }
+        repo?.let { write(it.id, message) }
+    }
+
+    private fun write(id: String, message: String?) {
+        if (message == null) messages.remove(id) else messages[id] = message
+        saved[MESSAGES] = HashMap(messages)
     }
 
     fun open(key: FileKey) {
@@ -173,7 +182,7 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
         viewModelScope.launch {
             link.commit(id, message.text)
                 .onSuccess {
-                    messages.remove(id)
+                    write(id, null)
                     if (id == repo?.id) refusal = null
                     note = committed(it)
                 }
@@ -195,7 +204,7 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
         viewModelScope.launch {
             link.writeMessage(id)
                 // What the person typed meanwhile is not taken from them.
-                .onSuccess { if (messages[id] == before) messages[id] = it }
+                .onSuccess { if (messages[id] == before) write(id, it) }
                 .onFailure { note = notDone(it) }
             writer = null
         }
@@ -204,7 +213,7 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
     fun askToMend() {
         val repo = repo ?: return
         val refusal = refusal ?: return
-        viewModelScope.launch {
+        once.run(refusal) {
             link.askToMend(repo.id, refusal)
                 .onSuccess { note = Phrase { words -> words.text(R.string.sent_to, repo.agent.orEmpty()) } }
                 .onFailure { note = notDone(it) }
@@ -213,6 +222,8 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
 
     private companion object {
         const val KEPT = 20
+        const val CHOSEN = "chosen"
+        const val MESSAGES = "messages"
     }
 }
 

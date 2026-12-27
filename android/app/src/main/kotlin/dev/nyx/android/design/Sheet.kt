@@ -17,12 +17,14 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.launch
 
 /**
@@ -40,6 +42,8 @@ fun NyxSheet(
     val colors = Nyx.colors
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    // Its buttons can still be tapped while it slides away.
+    val leaving = remember { AtomicBoolean(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheet,
@@ -53,7 +57,7 @@ fun NyxSheet(
         SheetBody {
             if (title != null) Text(title, Modifier.semantics { heading() }, style = NyxType.sheetTitle)
             content { then ->
-                scope.launch { sheet.hide() }.invokeOnCompletion {
+                if (leaving.compareAndSet(false, true)) scope.launch { sheet.hide() }.invokeOnCompletion {
                     onDismiss()
                     then()
                 }

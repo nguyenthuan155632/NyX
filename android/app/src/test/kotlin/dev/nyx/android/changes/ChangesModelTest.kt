@@ -1,7 +1,9 @@
 package dev.nyx.android.changes
 
+import androidx.lifecycle.SavedStateHandle
 import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.GitLink
+import dev.nyx.android.link.GitRefusal
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.fake.FakeGitLink
 import dev.nyx.android.link.fake.SampleChanges
@@ -149,5 +151,44 @@ class ChangesModelTest {
         model.open(first)
         settle()
         assertNotNull((model.diff as? Loaded.Ready)?.value)
+    }
+
+    @Test
+    fun `what was typed and the chosen repository are there again after the process was gone`() = runTest(dispatcher) {
+        val link = FakeGitLink(backgroundScope) { 0 }
+        val saved = SavedStateHandle()
+        val before = ChangesModel(link, saved)
+        settle()
+        val other = before.repos.last()
+        before.choose(other.id)
+        before.type("Fix the clock")
+        settle()
+
+        val after = ChangesModel(link, SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) }))
+        settle()
+        assertEquals(other.id, after.repo?.id)
+        assertEquals("Fix the clock", after.message)
+    }
+
+    @Test
+    fun `two quick taps ask an agent once to mend a commit`() = runTest(dispatcher) {
+        var asked = 0
+        val fake = FakeGitLink(backgroundScope) { 0 }
+        val model = ChangesModel(object : GitLink by fake {
+            override suspend fun askToMend(repo: String, refusal: GitRefusal): Result<Unit> = Result.success(Unit).also { asked++ }
+        })
+        settle()
+        model.type("Please refuse this")
+        model.commit()
+        settle()
+        repeat(2) {
+            model.askToMend()
+            testScheduler.advanceTimeBy(100)
+        }
+        settle()
+        assertEquals(1, asked)
+        model.askToMend()
+        settle()
+        assertEquals("later it can be asked again", 2, asked)
     }
 }

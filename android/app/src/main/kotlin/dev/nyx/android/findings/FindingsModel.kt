@@ -12,6 +12,7 @@ import dev.nyx.android.link.Finding
 import dev.nyx.android.link.FindingLines
 import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.Loaded
+import dev.nyx.android.link.Once
 import dev.nyx.android.link.Review
 import dev.nyx.android.link.Shown
 import dev.nyx.android.link.valueOrNull
@@ -23,6 +24,7 @@ import kotlinx.coroutines.launch
 /** What the findings show and what the person has begun there. It outlives a turn of the phone. */
 class FindingsModel(private val link: FindingsLink) : ViewModel() {
     val shown = Shown()
+    private val once = Once(viewModelScope)
 
     var reviews by mutableStateOf(link.reviews.value)
         private set
@@ -151,19 +153,19 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
         seen = seen + review.id
     }
 
-    fun refresh() = act { link.refresh() }
+    fun refresh() = act("refresh") { link.refresh() }
 
-    fun acknowledge(finding: Finding) = act { link.acknowledge(finding.id) }
+    fun acknowledge(finding: Finding) = act(finding.id) { link.acknowledge(finding.id) }
 
-    fun dismiss(finding: Finding) = act { link.dismiss(finding.id) }
+    fun dismiss(finding: Finding) = act(finding.id) { link.dismiss(finding.id) }
 
-    fun reopen(finding: Finding) = act { link.reopen(finding.id) }
+    fun reopen(finding: Finding) = act(finding.id) { link.reopen(finding.id) }
 
-    fun reviewAgain(finding: Finding) = act({ it.text(R.string.finding_looks_again, finding.reviewer) }) {
+    fun reviewAgain(finding: Finding) = act(finding.id, { it.text(R.string.finding_looks_again, finding.reviewer) }) {
         link.reviewAgain(finding.id)
     }
 
-    fun continueReview(review: Review) = act { link.continueReview(review.id) }
+    fun continueReview(review: Review) = act(review.id) { link.continueReview(review.id) }
 
     fun askRepair(finding: Finding) {
         asking = Asking(finding, link.agents.value, null)
@@ -186,7 +188,7 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
         val said = Phrase {
             if (agent.pane == null) it.text(R.string.sent_to_new) else it.text(R.string.sent_to, agent.name)
         }
-        act(said) {
+        act(asked.finding?.id ?: "review", said) {
             if (asked.finding == null) {
                 link.askReview(agent.pane, words)
             } else {
@@ -195,11 +197,10 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
         }
     }
 
-    private fun act(done: Phrase? = null, what: suspend () -> Result<Unit>) {
-        viewModelScope.launch {
-            what()
-                .onSuccess { if (done != null) note = done }
-                .onFailure { note = notDone(it) }
-        }
+    /** [about] is what is changed: a second tap on it is not for something else. */
+    private fun act(about: String, done: Phrase? = null, what: suspend () -> Result<Unit>) = once.run(about) {
+        what()
+            .onSuccess { if (done != null) note = done }
+            .onFailure { note = notDone(it) }
     }
 }

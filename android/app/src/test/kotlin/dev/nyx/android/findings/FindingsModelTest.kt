@@ -87,4 +87,19 @@ class FindingsModelTest {
         assertFalse(model.showsRepair)
         assertNull("nothing is said about it", model.note)
     }
+
+    @Test
+    fun `two quick taps ask for one more look`() = runTest(dispatcher) {
+        var asked = 0
+        fake = FakeFindingsLink(backgroundScope) { 0 }
+        val model = FindingsModel(object : FindingsLink by fake {
+            override suspend fun reviewAgain(finding: String): Result<Unit> = Result.success(Unit).also { asked++ }
+        })
+        testScheduler.advanceTimeBy(1_000)
+        repeat(2) {
+            model.reviewAgain(model.listed.first())
+            testScheduler.advanceTimeBy(100)
+        }
+        assertEquals(1, asked)
+    }
 }

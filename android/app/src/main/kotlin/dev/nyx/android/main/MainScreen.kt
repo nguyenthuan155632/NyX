@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -197,7 +198,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
             }
             composable<ChangesRoute> {
                 if (!has(Feature.Git)) return@composable NotYet(Glyphs.Changes, R.string.main_changes_not_yet, bottom)
-                val changes = viewModel(key = "changes $sampling") { ChangesModel(container.git) }
+                val changes = viewModel(key = "changes $sampling") { ChangesModel(container.git, createSavedStateHandle()) }
                 val found = viewModel(key = "findings $sampling") { FindingsModel(container.findings) }
                 val now = currentTime(reviews)
                 ChangesScreen(changes, found, container.wraps, now, online, bottom, actions(Destination.Changes))
