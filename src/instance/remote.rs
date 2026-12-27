@@ -1,10 +1,14 @@
 //! The request of `nyx remote`: which phones are paired, pair another, remove
-//! one. The words are checked here, for the command as it is typed and for the
-//! app as it comes.
+//! one, show them something. The words are checked here, for the command as it is
+//! typed and for the app as it comes.
+
+mod note;
 
 use std::time::Duration;
 
 use super::Timing;
+
+pub use note::Show;
 
 pub(super) const HEADER: &str = "nyx 1 remote ";
 /// Longest name or id of a phone that is looked for.
@@ -22,6 +26,8 @@ pub enum Order {
     Wait(u64),
     /// Unpair a phone, by its id or its name.
     Remove(String),
+    /// Send the phones a note.
+    Show(Show),
 }
 
 /// How it goes with a pairing, as `Wait` and `Pair` are answered.
@@ -44,6 +50,7 @@ impl Order {
             ["pair"] => Ok(Order::Pair),
             ["wait", ticket] if ticket.bytes().all(|b| b.is_ascii_digit()) => ticket.parse().map(Order::Wait).map_err(|_| "bad ticket".into()),
             ["remove", phone] if !phone.trim().is_empty() && phone.len() <= MAX_WORD => Ok(Order::Remove(phone.into())),
+            ["show", ref words @ ..] => Show::parse(words).map(Order::Show).ok_or_else(|| "bad note".into()),
             _ => Err("bad remote request".into()),
         }
     }
@@ -54,6 +61,7 @@ impl Order {
             Order::Pair => vec!["pair".into()],
             Order::Wait(ticket) => vec!["wait".into(), ticket.to_string()],
             Order::Remove(phone) => vec!["remove".into(), phone.clone()],
+            Order::Show(show) => show.words(),
         }
     }
 }
@@ -111,7 +119,10 @@ mod tests {
 
     #[test]
     fn what_is_asked_comes_as_it_was_sent() {
-        for order in [Order::Status, Order::Pair, Order::Wait(7), Order::Remove("Pixel \"9\"\nof Lan".into())] {
+        let words = Show { title: "a=b".into(), text: Some("page\n=".into()), ..Show::default() };
+        let picture = Show { title: "The cart".into(), pane: Some("12:3".into()), file: Some("/tmp/a b=.png".into()), page: true, ..Show::default() };
+        assert_eq!((picture.pane_of(12), picture.pane_of(13), words.pane_of(12)), (Some(3), None, None));
+        for order in [Order::Status, Order::Pair, Order::Wait(7), Order::Remove("Pixel \"9\"\nof Lan".into()), Order::Show(words), Order::Show(picture)] {
             let sent = Duration::from_millis(1234);
             match decode_request(&encode(&order, sent)) {
                 Ok(Request::Remote(ask)) => assert_eq!((ask.order, ask.timing.sent), (order, Some(sent))),
@@ -132,6 +143,11 @@ mod tests {
             "nyx 1 remote sent=1\n[\"wait\",\"+1\"]",
             "nyx 1 remote sent=1\n[\"wait\",\"\"]",
             "nyx 1 remote sent=1\n[\"remove\",\" \"]",
+            "nyx 1 remote sent=1\n[\"show\"]",
+            "nyx 1 remote sent=1\n[\"show\",\"title= \"]",
+            "nyx 1 remote sent=1\n[\"show\",\"title=a\",\"file=a.png\"]",
+            "nyx 1 remote sent=1\n[\"show\",\"title=a\",\"pane=3\"]",
+            "nyx 1 remote sent=1\n[\"show\",\"title=a\",\"x\"]",
         ] {
             assert!(decode_request(bad.as_bytes()).is_err(), "{bad:?}");
         }

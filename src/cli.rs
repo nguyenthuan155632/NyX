@@ -44,7 +44,7 @@ Usage:
   nyx web COMMAND [ARGS...] [--timeout SECONDS]
   nyx review COMMAND [ARGS...]
   nyx pilot point REFERENCE LABEL | clear REFERENCE
-  nyx remote [pair | remove PHONE]
+  nyx remote [pair | remove PHONE | show ...]
   nyx agent claude|codex EVENT
   nyx --help | --version
 
@@ -78,8 +78,8 @@ Commands:
            agent running in a pane (nyx review help)
   pilot    show the person which of the things they shared with NyX Pilot
            an agent talks about, from that agent (nyx pilot help)
-  remote   say which phones are paired with NyX, pair another or remove one
-           (nyx remote help)
+  remote   say which phones are paired with NyX, pair another or remove one,
+           show them a picture (nyx remote help)
   agent    what the hooks of Claude Code and Codex run to say what they do
            (nyx agent help)
 

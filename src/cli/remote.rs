@@ -1,5 +1,7 @@
 //! `nyx remote`: the phones that are paired with the running app.
 
+mod show;
+
 use std::io::Write;
 use std::time::{Duration, Instant};
 
@@ -20,8 +22,16 @@ Usage:
                              time is over. Turns the remote on when it is off
   nyx remote remove PHONE    unpair a phone, by its name or by its id as
                              nyx remote prints it. It is cut off at once
+  nyx remote show [--title TEXT] [--text TEXT] [--pane] [--page | FILE | -]
+                             show something on the phones: the picture in FILE or
+                             on standard input (PNG, JPEG, WebP or GIF, at most
+                             20 MiB), the page beside this terminal with --page,
+                             or only TEXT. It says which pane it is from when it
+                             runs in one; --pane has it fail elsewhere. Prints
+                             nothing, unless no phone is there to see it yet
 
-NyX and Tailscale have to be running. The Phone button in its title bar does the same.
+NyX and Tailscale have to be running. The Phone button in its title bar does the
+same but for show.
 Exits with 1 when it did not work, and says why on standard error.
 ";
 
@@ -31,6 +41,7 @@ pub enum Command {
     Status,
     Pair,
     Remove(String),
+    Show(show::Note),
 }
 
 pub(super) fn parse(args: &[&OsString]) -> Result<Cli, String> {
@@ -41,8 +52,10 @@ pub(super) fn parse(args: &[&OsString]) -> Result<Cli, String> {
         ["pair"] => Command::Pair,
         ["remove", phone] if !phone.trim().is_empty() => Command::Remove(phone.into()),
         ["help" | "-h" | "--help"] => return Ok(Cli::Help(HELP)),
+        ["show", "help" | "-h" | "--help"] => return Ok(Cli::Help(HELP)),
+        ["show", ref words @ ..] => Command::Show(show::parse(words)?),
         ["remove", ..] => return Err("usage: nyx remote remove PHONE (its name in quotes, or its id)".into()),
-        _ => return Err("usage: nyx remote [pair | remove PHONE]".into()),
+        _ => return Err("usage: nyx remote [pair | remove PHONE | show ...]".into()),
     }))
 }
 
@@ -52,6 +65,8 @@ pub fn run(command: &Command) -> i32 {
         Command::Status => ask(&Order::Status).map(|told| print!("{told}")),
         Command::Remove(phone) => ask(&Order::Remove(phone.clone())).map(|told| print!("{told}")),
         Command::Pair => pair(),
+        // Not on standard output: it is no result.
+        Command::Show(note) => show::send(note, |name| std::env::var_os(name), shoot, ask_here).map(|told| eprint!("{told}")),
     };
     match done {
         Ok(()) => 0,
@@ -107,10 +122,34 @@ fn pair() -> Result<(), String> {
     }
 }
 
+/// Saves the page beside this terminal, as `nyx web shot` does.
+fn shoot(to: &Path) -> Result<(), String> {
+    let env = |name: &str| std::env::var_os(name);
+    let session = web_session(None, &env)?;
+    let words = vec!["shot".to_string(), to.to_str().ok_or("the folder for temporary files has no name in UTF-8")?.into()];
+    let reply = web_reply(words, None, session.as_deref(), env)?;
+    if to.is_file() { Ok(()) } else { Err(reply.trim_start_matches("error").trim().into()) }
+}
+
 fn ask(order: &Order) -> Result<String, String> {
     let state = instance::state_dir().ok_or("no application support directory")?;
+    ask_at(&instance::socket_path(&state), order)
+}
+
+/// Asks the app this shell runs in, or without one the app there is.
+fn ask_here(order: &Order) -> Result<String, String> {
+    match std::env::var_os("NYX_SOCKET").filter(|socket| !socket.is_empty()) {
+        Some(socket) => ask_at(Path::new(&socket), order),
+        None => ask(order),
+    }
+}
+
+fn ask_at(socket: &Path, order: &Order) -> Result<String, String> {
     let request = encode(order, instance::uptime());
-    instance::ask(&instance::socket_path(&state), &request).map_err(|err| match err.kind() {
+    if request.len() > instance::MAX_REQUEST {
+        return Err("the text is too long".into());
+    }
+    instance::ask(socket, &request).map_err(|err| match err.kind() {
         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => instance::BUSY.into(),
         _ => err.to_string(),
     })
@@ -130,7 +169,8 @@ mod tests {
         assert_eq!(parsed(&[]), Ok(Cli::Remote(Command::Status)));
         assert_eq!(parsed(&["pair"]), Ok(Cli::Remote(Command::Pair)));
         assert_eq!(parsed(&["remove", "Pixel 9"]), Ok(Cli::Remote(Command::Remove("Pixel 9".into()))));
-        assert_eq!(parsed(&["--help"]), Ok(Cli::Help(HELP)));
+        assert!(matches!(parsed(&["show", "--text", "Done"]), Ok(Cli::Remote(Command::Show(_)))));
+        assert_eq!((parsed(&["--help"]), parsed(&["show", "--help"])), (Ok(Cli::Help(HELP)), Ok(Cli::Help(HELP))));
         for bad in [&["remove"][..], &["remove", ""], &["remove", "Pixel", "9"], &["pair", "x"], &["add"]] {
             assert!(parsed(bad).is_err_and(|why| why.starts_with("usage: nyx remote")), "{bad:?}");
         }

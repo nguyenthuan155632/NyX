@@ -4,13 +4,14 @@
 //! out what runs in the panes, `requests` does what a phone asks for and
 //! `terminals` what it does in a terminal, `agents` what it does with an agent,
 //! `repos` what it does with the repositories and `findings` with the reviews,
-//! `look` what it looks at,
+//! `look` what it looks at and `notes` what an agent shows it,
 //! `shown` is the panel and `command` is `nyx remote`.
 
 mod agents;
 mod command;
 mod findings;
 pub(super) mod look;
+mod notes;
 mod repos;
 mod requests;
 mod shown;

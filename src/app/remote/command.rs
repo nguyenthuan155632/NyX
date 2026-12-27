@@ -65,10 +65,11 @@ impl App {
                 self.remove_phone(phone.id)?;
                 Ok(format!("Removed {}\n", one_line(&phone.name)))
             }
+            Order::Show(show) => self.show_note(show),
         }
     }
 
-    fn why_no_phones(&self) -> String {
+    pub(super) fn why_no_phones(&self) -> String {
         match self.remote_status() {
             Status::Failed(why) => why,
             Status::Elsewhere => "another NyX runs, which has the phones".into(),
