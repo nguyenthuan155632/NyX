@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
+import dev.nyx.android.design.CappedFontScale
 import dev.nyx.android.design.ChangeCount
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Glyphs
@@ -194,7 +195,7 @@ private fun KindLetter(kind: Kind) {
     Box(
         Modifier.size(26.dp).background(ground, RoundedCornerShape(8.dp)),
         contentAlignment = Alignment.Center,
-    ) { Text(kind.letter, Modifier.described(stringResource(kind.word)), style = DiffType.letter, color = color) }
+    ) { CappedFontScale { Text(kind.letter, Modifier.described(stringResource(kind.word)), style = DiffType.letter, color = color) } }
 }
 
 /** Two groups that are not there yet. */

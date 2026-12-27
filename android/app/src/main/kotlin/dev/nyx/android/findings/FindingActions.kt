@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -95,9 +96,13 @@ fun ActionBar(actions: List<FindingAction>, online: Boolean, bottom: Dp, onActio
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             for (action in main) ActionPill(action, ButtonSize.Main, online, onAction, Modifier.fillMaxWidth())
-            // Two of these stand side by side on a narrow phone.
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                for (action in others) ActionPill(action, ButtonSize.Regular, online, onAction, Modifier.weight(1f), 12.dp)
+            // Two of these stand side by side on a narrow phone, unless its letters are so large that a word would break.
+            if (LocalDensity.current.fontScale > 1.3f) {
+                for (action in others) ActionPill(action, ButtonSize.Regular, online, onAction, Modifier.fillMaxWidth(), 12.dp)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (action in others) ActionPill(action, ButtonSize.Regular, online, onAction, Modifier.weight(1f), 12.dp)
+                }
             }
         }
     }
