@@ -157,13 +157,19 @@ impl Talks {
         lock(&self.posted).panes.get(&pane).cloned()
     }
 
+    /// What was read of `pane`, unless that is kept by now: reading takes its time.
+    fn still<T>(&self, pane: u64, read: T) -> Option<T> {
+        let kept = lock(&self.posted).panes.get(&pane).is_some_and(|posted| posted.kept);
+        (!kept).then_some(read)
+    }
+
     pub fn view(&self, pane: u64) -> Result<AgentView, AgentGone> {
         let posted = self.posted(pane).ok_or(AgentGone::Closed)?;
         // What the thread is about to tell is told by it, but for what is not to be seen
         // any more: that is gone from now on.
         let view = self.with_talk(pane, &posted, |talk| if posted.is(talk.convo.as_ref()) { talk.view() } else { posted.nothing_yet() });
         self.wake.notify_all();
-        Ok(view)
+        Ok(self.still(pane, view).unwrap_or_else(|| Posted { kept: true, ..posted }.nothing_yet()))
     }
 
     /// The same for the subagent that the step `item` started.
@@ -171,7 +177,7 @@ impl Talks {
         let posted = self.posted(pane).ok_or(AgentGone::Closed)?;
         let view = self.with_sub(pane, item, &posted, Talk::view).ok_or(AgentGone::Closed)?;
         self.wake.notify_all();
-        Ok(view)
+        self.still(pane, view).ok_or(AgentGone::Closed)
     }
 
     /// Does something with the conversation of `pane`, which is read when it was
@@ -220,10 +226,11 @@ impl Talks {
     fn with<T>(&self, pane: u64, sub: Option<&str>, does: impl FnOnce(&mut Convo) -> Result<T, String>) -> Result<T, String> {
         let posted = self.posted(pane).ok_or(GONE)?;
         // It may be another one by now, which the thread is about to tell.
-        match sub {
+        let read = match sub {
             None => self.with_talk(pane, &posted, |talk| does(talk.convo.as_mut().filter(|convo| posted.is(Some(convo))).ok_or(GONE)?)),
             Some(item) => self.with_sub(pane, item, &posted, |talk| does(talk.convo.as_mut().ok_or(NO_SUB)?)).ok_or(NO_SUB)?,
-        }
+        };
+        self.still(pane, read).ok_or(GONE)?
     }
 
     pub fn older(&self, pane: u64, sub: Option<&str>, before: &str, count: u32) -> Result<AgentPage, String> {
@@ -238,7 +245,7 @@ impl Talks {
     /// It is made smaller once nobody waits for the conversation any more.
     pub fn picture(&self, pane: u64, sub: Option<&str>, item: &str, picture: &str, max: u32) -> Result<Picture, String> {
         let bytes = self.with(pane, sub, |convo| convo.picture(item, picture))?;
-        picture::scaled(&bytes, max)
+        self.still(pane, picture::scaled(&bytes, max)).ok_or(GONE)?
     }
 
     /// Tells `viewers` what is new until [`end`](Self::end), or until they are
@@ -287,7 +294,7 @@ impl Talks {
             if !talk.read {
                 continue;
             }
-            let change = match sub {
+            let mut change = match sub {
                 None => {
                     let posted = self.posted(pane);
                     let change = talk.news(posted.as_ref());
@@ -304,11 +311,33 @@ impl Talks {
                 }
                 Some(_) => subs.remove(whose).map(|now| talk.sub_news(now)).unwrap_or_default(),
             };
+            // It was kept while this was read.
+            if let Some(posted) = self.posted(pane).filter(|posted| posted.kept) {
+                let more = match sub {
+                    None => talk.news(Some(&posted)),
+                    Some(_) => talk.sub_news(SubNow { paths: None, told: (AgentStatus::Unavailable, None), agent: posted.agent, heard: posted.heard() }),
+                };
+                change = then(change, more);
+            }
             // With the lock held: whoever opens it now is told this first.
             if change != AgentChange::default() {
                 viewers.changed(pane, sub, change);
             }
         }
+    }
+}
+
+/// `first` and then `more` of the same conversation, as one.
+fn then(first: AgentChange, more: AgentChange) -> AgentChange {
+    let mut upserts = if more.reset { Vec::new() } else { first.upserts };
+    upserts.extend(more.upserts);
+    AgentChange {
+        status: more.status.or(first.status),
+        ask: more.ask.or(first.ask),
+        info: more.info.or(first.info),
+        agents_running: more.agents_running.or(first.agents_running),
+        upserts,
+        reset: first.reset || more.reset,
     }
 }
 

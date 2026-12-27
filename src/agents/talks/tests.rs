@@ -284,6 +284,45 @@ fn what_is_kept_is_gone_before_the_thread_has_looked() {
     assert_eq!(talks.sub(7, "toolu_01MORE"), Err(AgentGone::Closed));
 }
 
+/// The file is large, or another phone has it read just then.
+#[test]
+fn what_is_kept_while_it_is_read_does_not_get_out() {
+    let (desk, _session) = with_subs("kept-meanwhile");
+    let open = |posted: &Posted| desk.talks.post(7, Some(posted.clone()));
+    let (item, shown) = ("toolu_01MORE".to_string(), desk.posted());
+    open(&shown);
+    assert!(!desk.talks.view(7).unwrap().items.is_empty() && desk.talks.sub(7, &item).is_ok());
+    let kept = Posted { kept: true, ..shown.clone() };
+    let read = desk.talks.with(7, None, |_| {
+        open(&kept);
+        Ok("what was said")
+    });
+    assert_eq!(read, Err(GONE.into()));
+    // Both wait for the conversation, which is read, as the pane is kept.
+    for sub in [false, true] {
+        open(&shown);
+        std::thread::sleep(EVERY / 2);
+        let _ = (desk.talks.view(7), desk.talks.sub(7, &item));
+        let talk = lock(&desk.talks.open).get(&(7, None)).unwrap().clone();
+        let held = lock(&talk);
+        let (talks, item) = (desk.talks.clone(), item.clone());
+        let asks = std::thread::spawn(move || if sub { talks.sub(7, &item).map(|view| view.items) } else { talks.view(7).map(|view| view.items) });
+        std::thread::sleep(EVERY / 4);
+        open(&kept);
+        drop(held);
+        assert_eq!(asks.join().unwrap(), if sub { Err(AgentGone::Closed) } else { Ok(Vec::new()) });
+    }
+}
+
+#[test]
+fn what_was_read_of_a_kept_pane_is_no_part_of_what_is_told() {
+    let item = |id: &str| AgentItem::Message { id: id.into(), markdown: id.into() };
+    let read = AgentChange { status: Some(AgentStatus::Finished), upserts: vec![item("a")], agents_running: Some(2), ..AgentChange::default() };
+    let kept = AgentChange { status: Some(AgentStatus::Unavailable), reset: true, ..AgentChange::default() };
+    assert_eq!(then(read.clone(), kept.clone()), AgentChange { agents_running: Some(2), ..kept });
+    assert_eq!(then(read.clone(), AgentChange::default()), read);
+}
+
 #[test]
 fn a_subagent_goes_on_where_its_session_does() {
     let (desk, _session) = with_subs("sub-moves");
