@@ -1,5 +1,8 @@
 package dev.nyx.android.look
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,21 +25,26 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -135,7 +143,7 @@ private fun LookBar(view: LookView, actions: LookActions) = Row(
 ) {
     if (actions.back != null) GlyphButton(Glyphs.Back, stringResource(R.string.back), actions.back) else Spacer(Modifier.width(12.dp))
     Title(view, actions.pick, Modifier.weight(1f))
-    GlyphButton(Glyphs.Camera, stringResource(R.string.look_refresh), actions.refresh)
+    RefreshButton(view.state.check == Check.Asking, actions.refresh)
     GlyphButton(Glyphs.More, stringResource(R.string.look_more), actions.more)
 }
 
@@ -165,9 +173,30 @@ private fun Age(view: LookView) = Row(
     horizontalArrangement = Arrangement.spacedBy(6.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    Text(view.state.line(view.now, rememberWords()), style = NyxType.small, color = Nyx.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    if (view.state.loading && view.online) WorkingDots(14.dp)
+    // Heard only when somebody asked: a line that counts seconds would never be quiet.
+    val said = if (view.state.check != null) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier
+    Text(view.state.line(view.now, rememberWords()), said, style = NyxType.small, color = Nyx.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (view.state.loading && view.online || view.state.check == Check.Asking) WorkingDots(14.dp)
 }
+
+/** It turns while a picture is on its way. */
+@Composable
+private fun RefreshButton(turns: Boolean, onRefresh: () -> Unit) {
+    val turn = remember { Animatable(0f) }
+    LaunchedEffect(turns) {
+        // The turn that has begun is finished.
+        if (!turns && turn.value > 0f) turn.animateTo(FULL_TURN, tween(TURN_MS / 2))
+        turn.snapTo(0f)
+        while (turns) {
+            turn.animateTo(FULL_TURN, tween(TURN_MS, easing = LinearEasing))
+            turn.snapTo(0f)
+        }
+    }
+    GlyphButton(Glyphs.Refresh, stringResource(R.string.look_refresh), onRefresh, Modifier.graphicsLayer { rotationZ = turn.value })
+}
+
+private const val FULL_TURN = 360f
+private const val TURN_MS = 700
 
 @Composable
 private fun SideBar(view: LookView, canAct: Boolean, typing: Boolean, onTyping: (Boolean) -> Unit, actions: LookActions) = Column(
@@ -176,7 +205,7 @@ private fun SideBar(view: LookView, canAct: Boolean, typing: Boolean, onTyping: 
 ) {
     if (actions.back != null) GlyphButton(Glyphs.Back, stringResource(R.string.back), actions.back)
     GlyphButton(Glyphs.Read, stringResource(R.string.look_pick), actions.pick)
-    GlyphButton(Glyphs.Camera, stringResource(R.string.look_refresh), actions.refresh)
+    RefreshButton(view.state.check == Check.Asking, actions.refresh)
     GlyphButton(Glyphs.More, stringResource(R.string.look_more), actions.more)
     if (view.isPage) {
         GlyphButton(Glyphs.Pencil, stringResource(R.string.look_type_label), { onTyping(!typing) })
@@ -215,6 +244,9 @@ private fun Seen(view: LookView, bottom: Dp, actions: LookActions) = Column(Modi
             stringResource(R.string.look_offline), Glyphs.Offline, Tone.Problem, UnderBar, stringResource(R.string.retry), actions.reconnect,
         )
         state.notDone != null -> Banner(state.notDone, Glyphs.Risk, Tone.Working, UnderBar, stringResource(R.string.look_fine), actions.forgetNotDone)
+        state.check is Check.Failed && state.refused == null -> Banner(
+            state.check.why ?: stringResource(R.string.look_no_answer), Glyphs.Risk, Tone.Working, UnderBar, stringResource(R.string.look_fine), actions.forgetNotDone,
+        )
     }
     Box(Modifier.weight(1f).fillMaxWidth()) {
         when {

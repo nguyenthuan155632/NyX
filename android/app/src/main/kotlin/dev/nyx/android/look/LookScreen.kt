@@ -75,8 +75,8 @@ fun LookScreen(looks: Looks, first: LookTarget, bottom: Dp, onBack: (() -> Unit)
         // In the background nothing is watched. It begins anew with the return.
         owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.look(settings.lookRefresh.everyMs) }
     }
-    LaunchedEffect(state.notDone) {
-        if (state.notDone != null) {
+    LaunchedEffect(state.notDone, state.check) {
+        if (state.notDone != null || state.check is Check.Failed) {
             delay(NOT_DONE_MS)
             model.forgetNotDone()
         }

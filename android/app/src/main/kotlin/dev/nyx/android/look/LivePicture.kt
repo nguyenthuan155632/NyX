@@ -41,12 +41,12 @@ import dev.nyx.android.design.Nyx
 class PageTouch(val tap: (Offset) -> Unit, val scroll: (dx: Float, dy: Float) -> Unit)
 
 /**
- * The picture, as large as it fits, to bring closer and to move. With [touch] it is a page: a tap is a click there,
+ * The picture, as large as it fits and at the top, to bring closer and to move. With [touch] it is a page: a tap is a click there,
  * and what a finger moves beyond the edge of the picture scrolls the page.
  */
 @Composable
 fun LivePicture(picture: ImageBitmap, name: String, touch: PageTouch?, modifier: Modifier = Modifier) {
-    var zoom by remember { mutableStateOf(Zoom()) }
+    var held by remember { mutableStateOf(Zoom(atTop = true)) }
     val taps = remember { mutableStateListOf<Pair<Int, Offset>>() }
     var count by remember { mutableIntStateOf(0) }
     val down = stringResource(R.string.look_scroll_down)
@@ -57,7 +57,9 @@ fun LivePicture(picture: ImageBitmap, name: String, touch: PageTouch?, modifier:
         if (view.isEmpty()) return@BoxWithConstraints
         val whole = fitted(picture.width.toFloat() / picture.height, view)
         // The phone was turned: what was moved to where it was makes no sense any more.
-        LaunchedEffect(view) { zoom = Zoom() }
+        LaunchedEffect(view) { held = Zoom(atTop = true) }
+        // A picture of another shape stands somewhere else.
+        val zoom = held.within(whole, view)
         Image(
             picture,
             null,
@@ -74,7 +76,7 @@ fun LivePicture(picture: ImageBitmap, name: String, touch: PageTouch?, modifier:
                 }
                 .enlarging(
                     zoom, whole, view,
-                    onZoom = { zoom = it },
+                    onZoom = { held = it },
                     onTap = touch?.let {
                         { at ->
                             zoom.placeOf(at, whole, view)?.let { place ->

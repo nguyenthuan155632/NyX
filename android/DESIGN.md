@@ -108,6 +108,9 @@ switch to the terminal are theirs. The rest reads as a chat:
 The picture is the page: it has all the room, on `sunken`, and what belongs to it stays at
 the edges (package `look`).
 
+- The picture stands at the top, so what is free is below it.
+- A tap on refresh always answers: the button turns, and then the line says that it was checked and nothing changed, or
+  that it is new. What fails is said over the picture, which stays.
 - The line under the name says how old the picture is. A picture is sent only when it
   changed, so after a while without one the line says that it is live and the same, not that
   it is old.

@@ -18,5 +18,5 @@ internal fun Workspace.withPlainNames() = Workspace(
 
 internal fun String.plainName(): String = Mark.replaceFirst(this, "").ifBlank { this }
 
-/** Dots of a Braille cell, quarters of a circle and the stars of Claude Code. */
-private val Mark = Regex("^\\s*[\\u2800-\\u28FF\\u25D0-\\u25D3\\u2722\\u2733\\u2736\\u273B\\u273D\\u00B7]\\s+")
+/** Dots of a Braille cell, quarters of a circle and the stars of Claude Code, also when they are asked to be drawn as text. */
+private val Mark = Regex("^\\s*[\\u2800-\\u28FF\\u25D0-\\u25D3\\u2722\\u2733\\u2736\\u273B\\u273D\\u00B7]\\uFE0E?\\uFE0F?\\s+")

@@ -61,11 +61,12 @@ class LookModelTest {
         val acts = mutableListOf<LookAct>()
         var answer: Result<Unit> = Result.success(Unit)
         var shot: Result<LookShot> = Result.success(picture())
+        var takesMs = 100L
 
         override suspend fun targets(): Result<List<LookOffer>> = Result.success(emptyList())
         override suspend fun shot(target: LookTarget, maxSide: Int): Result<LookShot> {
             shots++
-            delay(100)
+            delay(takesMs)
             return shot
         }
 
@@ -187,6 +188,76 @@ class LookModelTest {
     }
 
     @Test
+    fun `refresh says that nothing has changed, or shows what has`() = test { model ->
+        mac.news.emit(LookNews.Shot(picture()))
+        runCurrent()
+        val first = model.state.value
+        pass(5_000)
+        model.refresh()
+        assertEquals("the tap is seen at once", Check.Asking, model.state.value.check)
+        pass(LookModel.MARK_MS)
+        assertEquals(1, mac.shots)
+        assertEquals(Check.Same(testScheduler.currentTime), model.state.value.check)
+        assertEquals("it is as old as before", first.at, model.state.value.at)
+
+        mac.shot = Result.success(picture(width = 30))
+        model.refresh()
+        pass(LookModel.MARK_MS)
+        assertEquals(Check.Changed(testScheduler.currentTime), model.state.value.check)
+        assertEquals(30, model.state.value.picture?.width)
+    }
+
+    @Test
+    fun `what the watch brings meanwhile is a change too`() = test { model ->
+        mac.news.emit(LookNews.Shot(picture()))
+        runCurrent()
+        mac.shot = Result.success(picture(width = 30))
+        model.refresh()
+        mac.news.emit(LookNews.Shot(picture(width = 30)))
+        pass(LookModel.MARK_MS)
+        assertEquals(Check.Changed(testScheduler.currentTime), model.state.value.check)
+    }
+
+    @Test
+    fun `refresh is heard right after a touch on the page`() = test { model ->
+        model.tap(Offset(0.5f, 0.5f))
+        pass(100)
+        assertTrue("the page may still answer", model.state.value.loading)
+        model.refresh()
+        pass(LookModel.MARK_MS)
+        assertEquals(1, mac.shots)
+    }
+
+    @Test
+    fun `a refresh that fails says why and leaves the picture`() = test { model ->
+        mac.news.emit(LookNews.Shot(picture()))
+        runCurrent()
+        mac.shot = Result.failure(IllegalStateException("The page is private."))
+        model.refresh()
+        pass(LookModel.MARK_MS)
+        assertEquals(Check.Failed(testScheduler.currentTime, "The page is private."), model.state.value.check)
+        assertNotNull(model.state.value.picture)
+        assertNull(model.state.value.refused)
+
+        mac.takesMs = LookModel.CHECK_MS * 2
+        model.refresh()
+        pass(LookModel.CHECK_MS)
+        assertEquals(Check.Failed(testScheduler.currentTime, null), model.state.value.check)
+        model.forgetNotDone()
+        assertNull(model.state.value.check)
+    }
+
+    @Test
+    fun `refresh ends the pause`() = test { model ->
+        pass(LookModel.PAUSE_MS + 1_000)
+        assertTrue(model.state.value.paused)
+        model.refresh()
+        runCurrent()
+        assertFalse(model.state.value.paused)
+        assertEquals(1, mac.watching)
+    }
+
+    @Test
     fun `scrolling goes together while the Mac is busy, in order with the rest`() = test { model ->
         model.act(LookAct.Scroll(0f, 0.25f))
         runCurrent()
@@ -218,10 +289,10 @@ class LookModelTest {
     }
 
     private companion object {
-        fun picture(): LookShot {
+        fun picture(width: Int = 20): LookShot {
             val out = ByteArrayOutputStream()
-            createBitmap(20, 10).compress(Bitmap.CompressFormat.PNG, 100, out)
-            return LookShot(PictureData(out.toByteArray(), "image/png"), 20, 10)
+            createBitmap(width, 10).compress(Bitmap.CompressFormat.PNG, 100, out)
+            return LookShot(PictureData(out.toByteArray(), "image/png"), width, 10)
         }
     }
 }

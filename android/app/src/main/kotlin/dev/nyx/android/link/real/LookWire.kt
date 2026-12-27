@@ -27,9 +27,11 @@ internal class WireOffer(
     val kind: String? = null,
     val width: Int? = null,
     val height: Int? = null,
+    /** Not every NyX tells it. */
+    val url: String? = null,
 ) {
     fun offer(): LookOffer? = when (type) {
-        "pane" -> LookOffer(LookTarget(LookTarget.Kind.Pane, id), title.plainName(), isWeb = kind == "web")
+        "pane" -> LookOffer(LookTarget(LookTarget.Kind.Pane, id), title.plainName(), isWeb = kind == "web", address = url)
         "window" -> LookOffer(LookTarget(LookTarget.Kind.Window, id), title.plainName())
         "screen" -> LookOffer(LookTarget(LookTarget.Kind.Screen, id), name, width = width, height = height)
         else -> null

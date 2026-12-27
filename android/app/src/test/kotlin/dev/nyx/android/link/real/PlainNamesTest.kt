@@ -9,6 +9,7 @@ class PlainNamesTest {
         assertEquals("Claude Code", "◑ Claude Code".plainName())
         assertEquals("Read the notes", "✳ Read the notes".plainName())
         assertEquals("codex", "⠙ codex".plainName())
+        assertEquals("Read the notes", "✳\uFE0E Read the notes".plainName())
     }
 
     @Test

@@ -748,12 +748,23 @@
     <string name="look_none">Nothing to look at</string>
     <string name="look_none_text">Open a web page or a window in NyX on your Mac, and it shows up here.</string>
     <string name="look_unreadable">Can’t read what there is</string>
-    <string name="look_refresh">Take a new picture</string>
+    <string name="look_refresh">Look again</string>
     <string name="look_more">More</string>
     <string name="look_first">Waiting for the first picture</string>
     <string name="look_nothing">No picture</string>
     <!-- "Updated 3 s ago" -->
     <string name="look_updated">Updated %1$s ago</string>
+    <string name="look_checking">Checking…</string>
+    <string name="look_updated_now">Updated just now</string>
+    <string name="look_checked_now">Checked just now · no change</string>
+    <!-- "Checked 5 min ago · no change" -->
+    <string name="look_checked">Checked %1$s ago · no change</string>
+    <string name="look_check_failed">No new picture</string>
+    <string name="look_no_answer">Your Mac didn’t answer in time. This is the last picture.</string>
+    <!-- Under a page whose address is not known: "In the tab web" -->
+    <string name="look_in_tab">In the tab %1$s</string>
+    <!-- "Window 1 · 3 tabs" -->
+    <string name="look_window_tabs">%1$s · %2$s</string>
     <!-- "Live, the same for 2 min" -->
     <string name="look_same">Live, the same for %1$s</string>
     <string name="look_seconds">%1$d s</string>

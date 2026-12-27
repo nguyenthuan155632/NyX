@@ -31,6 +31,19 @@ class ZoomMappingTest {
     }
 
     @Test
+    fun `at the top there is nothing above the picture, however close it is`() {
+        val top = Zoom(atTop = true).within(picture, view)
+        assertPlace(0f, 0f, top.placeOf(Offset(0f, 0f), picture, view))
+        assertPlace(1f, 1f, top.placeOf(Offset(1000f, 500f), picture, view))
+        assertNull(top.placeOf(Offset(500f, 501f), picture, view))
+        val near = top.toggled(Offset(-300f, -800f), picture, view)
+        assertEquals(0f, near.viewOf(Offset(0f, 0f), picture, view).y, 0.01f)
+        assertEquals("1000 by 500 five times as large fills the view", 0f, top.by(5f, Offset(0f, -1000f), Offset.Zero, picture, view).viewOf(Offset(0f, 0f), picture, view).y, 0.01f)
+        assertEquals(top, near.toggled(Offset.Zero, picture, view))
+        assertEquals("a finger still scrolls the page", Offset(10f, -40f), top.beyond(Offset(10f, -40f), picture, view))
+    }
+
+    @Test
     fun `beside the picture is no place`() {
         assertNull(Zoom().placeOf(Offset(500f, 749f), picture, view))
         assertNull(Zoom().placeOf(Offset(500f, 1251f), picture, view))

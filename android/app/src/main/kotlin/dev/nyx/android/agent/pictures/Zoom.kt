@@ -4,19 +4,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
 
-/** How a picture is enlarged and moved, from the middle of the [view]. Pure, so that it can be tested by itself. */
-data class Zoom(val scale: Float = 1f, val moved: Offset = Offset.Zero) {
+/**
+ * How a picture is enlarged and moved, from the middle of the [view]. One that is lower than the view stands in its
+ * middle, or with [atTop] at its top. Pure, so that it can be tested by itself.
+ */
+data class Zoom(val scale: Float = 1f, val moved: Offset = Offset.Zero, val atTop: Boolean = false) {
     val isOn: Boolean get() = scale > 1.01f
 
     /** What is under [at], counted from the middle of the view, stays under the fingers. */
     fun by(factor: Float, at: Offset, pan: Offset, picture: Size, view: Size): Zoom {
         val next = (scale * factor).coerceIn(1f, MOST)
-        return Zoom(next, at + pan - (at - moved) * (next / scale)).within(picture, view)
+        return copy(scale = next, moved = at + pan - (at - moved) * (next / scale)).within(picture, view)
     }
 
     /** A double tap: closer to [at], or back to all of it. */
     fun toggled(at: Offset, picture: Size, view: Size): Zoom =
-        if (isOn) Zoom() else by(DOUBLE_TAP, at, Offset.Zero, picture, view)
+        if (isOn) Zoom(atTop = atTop).within(picture, view) else by(DOUBLE_TAP, at, Offset.Zero, picture, view)
 
     /** What is left of [pan] once the edge of the picture is reached. */
     fun beyond(pan: Offset, picture: Size, view: Size): Offset = moved + pan - copy(moved = moved + pan).within(picture, view).moved
@@ -36,10 +39,11 @@ data class Zoom(val scale: Float = 1f, val moved: Offset = Offset.Zero) {
         view.center + moved + Offset((place.x - 0.5f) * picture.width, (place.y - 0.5f) * picture.height) * scale
 
     /** The edges of the picture never leave a gap that the view could fill. */
-    private fun within(picture: Size, view: Size): Zoom {
+    fun within(picture: Size, view: Size): Zoom {
         val x = ((picture.width * scale - view.width) / 2).coerceAtLeast(0f)
-        val y = ((picture.height * scale - view.height) / 2).coerceAtLeast(0f)
-        return copy(moved = Offset(moved.x.coerceIn(-x, x), moved.y.coerceIn(-y, y)))
+        val y = (picture.height * scale - view.height) / 2
+        val down = if (y >= 0) moved.y.coerceIn(-y, y) else if (atTop) y else 0f
+        return copy(moved = Offset(moved.x.coerceIn(-x, x), down))
     }
 
     companion object {

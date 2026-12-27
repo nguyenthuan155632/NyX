@@ -64,6 +64,8 @@ data class LookOffer(
     /** Of a screen, in pixels. */
     val width: Int? = null,
     val height: Int? = null,
+    /** Of a page, when the Mac tells it. */
+    val address: String? = null,
 )
 
 /** A picture of a target. [width] and [height] are its own. */

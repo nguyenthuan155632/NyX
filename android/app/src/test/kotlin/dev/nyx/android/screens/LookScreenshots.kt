@@ -16,6 +16,7 @@ import dev.nyx.android.link.PhoneNote
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeLookLink
 import dev.nyx.android.link.fake.SampleWorkspace
+import dev.nyx.android.look.Check
 import dev.nyx.android.look.LookActions
 import dev.nyx.android.look.LookListPage
 import dev.nyx.android.look.LookPage
@@ -86,6 +87,15 @@ class LookScreenshots(private val theme: String) {
 
     @Test
     fun aPageThatRefuses() = page("look-page-not-done", seen(page).copy(notDone = "This page is private."))
+
+    @Test
+    fun aPageThatWasChecked() = page("look-page-checked", seen(page).copy(check = Check.Same(NOW - 1_000)))
+
+    @Test
+    fun aPageThatIsChecked() = page("look-page-checking", seen(page).copy(check = Check.Asking))
+
+    @Test
+    fun aPageWithoutAnAnswer() = page("look-page-no-answer", seen(page).copy(check = Check.Failed(NOW - 1_000, null)))
 
     @Test
     fun theScreen() = page("look-screen", seen(screen), "Built-in display", isPage = false)

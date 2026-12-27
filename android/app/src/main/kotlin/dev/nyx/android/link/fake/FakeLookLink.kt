@@ -58,7 +58,7 @@ class FakeLookLink(
         val windows = link.workspace.value?.windows.orEmpty()
         val panes = windows.flatMap { it.tabs }.flatMap { it.panes }
         return Result.success(
-            panes.filter { it.kind == Pane.Kind.Web }.map { LookOffer(LookTarget(Kind.Pane, it.id), it.name, isWeb = true) } +
+            panes.filter { it.kind == Pane.Kind.Web }.map { LookOffer(LookTarget(Kind.Pane, it.id), it.name, isWeb = true, address = "http://localhost:5173/checkout?step=2") } +
                 windows.map { window -> LookOffer(LookTarget(Kind.Window, window.id), window.tabs.joinToString { it.title }) } +
                 LookOffer(LookTarget(Kind.Screen, SCREEN), "Built-in display", width = 3024, height = 1964) +
                 LookOffer(LookTarget(Kind.Screen, CLOSED_SCREEN), "Studio Display", width = 5120, height = 2880),

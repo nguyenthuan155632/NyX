@@ -124,11 +124,6 @@ object Glyphs {
         line("M2.5 12 S6 5.5 12 5.5 S21.5 12 21.5 12 S18 18.5 12 18.5 S2.5 12 2.5 12 z")
         circle(12f, 12f, 2.8f)
     }
-    /** A new picture of what is looked at. */
-    val Camera = Glyph(24f, 1.7f) {
-        line("M4 8 h3.6 l1.6 -2.5 h5.6 L16.4 8 H20 v11 H4 z")
-        circle(12f, 13.2f, 3.3f)
-    }
 
     /** Through the pages of a browser. The arrow without a shaft leads out of a screen. */
     val PageBack = Glyph(24f, 1.7f) { line("M19 12 H5 M11 6 l-6 6 l6 6") }

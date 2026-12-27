@@ -53,7 +53,11 @@ class LookPlacesTest {
         assertTrue(isPage(page, null, workspace))
         assertFalse(isPage(LookTarget(Kind.Pane, 22), null, workspace))
         assertFalse(isPage(LookTarget(Kind.Window, 1), null, workspace))
-        assertEquals("web", lookNote(LookOffer(page, "Cart", isWeb = true), workspace, words))
+        assertEquals("In the tab web", lookNote(LookOffer(page, "Cart", isWeb = true), workspace, words))
+        val there = LookOffer(page, "Cart", isWeb = true, address = "http://localhost:5173/cart?token=1")
+        assertEquals("localhost:5173/cart", lookNote(there, workspace, words))
+        val tabs = workspace.windows.first().tabs.size
+        assertEquals("Window 1 · $tabs tabs", lookNote(LookOffer(LookTarget(Kind.Window, 1), "api-server"), workspace, words))
         assertNull(lookNote(LookOffer(LookTarget(Kind.Screen, 1), "Built-in"), workspace, words))
     }
 
@@ -74,6 +78,28 @@ class LookPlacesTest {
         assertEquals("Paused", live.copy(paused = true).line(13_000, words))
         assertEquals("Waiting for the first picture", LookState().line(0, words))
         assertEquals("No picture", LookState(refused = "No.").line(0, words))
+    }
+
+    @Test
+    fun `an address is short and tells no secret`() {
+        assertEquals("example.com", shortAddress("https://example.com/"))
+        assertEquals("example.com/a/b", shortAddress("https://sam:secret@example.com/a/b?key=1#there"))
+        assertEquals("medium.com/@sam/post", shortAddress("https://medium.com/@sam/post"))
+        assertNull(shortAddress("about:blank"))
+        assertNull(shortAddress(""))
+    }
+
+    @Test
+    fun `the line says what came of a tap on refresh, and then how the picture is`() {
+        val live = LookState(at = 10_000, live = true, loading = false)
+        assertEquals("Checking…", live.copy(check = Check.Asking).line(60_000, words))
+        assertEquals("Updated just now", live.copy(check = Check.Changed(60_000)).line(61_000, words))
+        val same = live.copy(check = Check.Same(60_000))
+        assertEquals("Checked just now · no change", same.line(69_000, words))
+        assertEquals("Live, the same for 1 min", same.line(71_000, words))
+        assertEquals("Checked 2 min ago · no change", same.copy(live = false).line(180_000, words))
+        assertEquals("No new picture", live.copy(check = Check.Failed(60_000, null)).line(61_000, words))
+        assertEquals("Live, the same for 1 min", live.copy(check = Check.Failed(60_000, null)).line(75_000, words))
     }
 
     @Test

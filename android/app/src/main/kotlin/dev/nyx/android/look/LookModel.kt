@@ -9,6 +9,7 @@ import dev.nyx.android.link.LookLink
 import dev.nyx.android.link.LookNews
 import dev.nyx.android.link.LookShot
 import dev.nyx.android.link.LookTarget
+import dev.nyx.android.link.PictureData
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Looks at one [target], and passes on what is done to it. Everything here runs on the main thread. */
 class LookModel(
@@ -39,6 +41,7 @@ class LookModel(
 
     private var everyMs: Long? = null
     private var asking: Job? = null
+    private var checking: Job? = null
 
     private val acts = ArrayDeque<LookAct>()
     private val more = Channel<Unit>(Channel.CONFLATED)
@@ -89,12 +92,37 @@ class LookModel(
         awake.value = true
     }
 
-    /** One picture now, whatever else comes. After a no it is also watched again. */
+    /**
+     * One picture now, whatever else comes, and a word about what came of it: mostly nothing has changed. After a no
+     * it is also watched again. What fails leaves the picture that is there.
+     */
     fun refresh() {
-        touched()
+        resume()
         if (_state.value.refused != null) link.again(target)
-        if (asking?.isActive == true) return
-        ask()
+        if (checking?.isActive == true) return
+        asking?.cancel()
+        val before = _state.value.file
+        _state.update { it.copy(check = Check.Asking, notDone = null, loading = false) }
+        checking = viewModelScope.launch {
+            val mark = launch { delay(MARK_MS) }
+            val read = withTimeoutOrNull(CHECK_MS) { link.shot(target, side) }
+            val shot = read?.getOrNull()
+            // The Mac makes the same file of what looks the same.
+            val same = shot != null && before != null && before.bytes.contentEquals(shot.picture.bytes)
+            if (shot != null) if (same) _state.update { it.copy(refused = null, lost = false) } else show(shot)
+            mark.join()
+            when {
+                shot == null -> failed(read?.exceptionOrNull()?.message)
+                same -> _state.update { it.copy(check = Check.Same(now())) }
+                else -> _state.update { it.copy(check = Check.Changed(now())) }
+            }
+        }
+    }
+
+    /** Without [why] there was no answer in time. */
+    private fun failed(why: String?) = _state.update {
+        val refused = if (it.picture == null) why ?: it.refused else it.refused
+        it.copy(check = Check.Failed(now(), why), refused = refused, loading = false)
     }
 
     private fun ask(afterMs: Long = 0) {
@@ -174,10 +202,11 @@ class LookModel(
     /** Nobody sees it any more. */
     fun forgetPicture() {
         asking?.cancel()
+        checking?.cancel()
         _state.value = LookState()
     }
 
-    fun forgetNotDone() = _state.update { it.copy(notDone = null) }
+    fun forgetNotDone() = _state.update { it.copy(notDone = null, check = it.check.takeUnless { check -> check is Check.Failed }) }
 
     companion object {
         const val PAUSE_MS = 5 * 60_000L
@@ -186,6 +215,12 @@ class LookModel(
 
         /** What a page takes to show what was done to it. */
         const val ACTED_MS = 500L
+
+        /** How long somebody waits for a picture they asked for. */
+        const val CHECK_MS = 12_000L
+
+        /** The least that the sign of it is seen. */
+        const val MARK_MS = 400L
         private const val NOTHING_MS = 3_000L
         private const val SCROLL_MS = 80L
     }
