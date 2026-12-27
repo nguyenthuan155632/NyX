@@ -1,8 +1,11 @@
 package dev.nyx.android.agent
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -19,6 +22,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.unit.dp
 import dev.nyx.android.agent.ask.TapGate
 import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Prompt
@@ -148,6 +152,22 @@ class AgentPageTest {
         sees("Back to the answers")
         change(risky)
         sees("Approve once")
+    }
+
+    @Test
+    @Config(qualifiers = "w1200dp-h800dp")
+    fun `a reply stays open when the page gets room for the terminal`() {
+        var width by mutableStateOf(500.dp)
+        shown = permission
+        compose.show(dark = false) { Box(Modifier.width(width)) { Page(shown, voice, calls, terminal = { TerminalStandIn() }) } }
+        pause(1_000)
+        tap("Reply with something else")
+        compose.runOnUiThread { width = 1100.dp }
+        compose.waitForIdle()
+        pause(1_000)
+        sees("> the terminal")
+        sees("Back to the answers")
+        misses("Approve once")
     }
 
     @Test

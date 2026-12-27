@@ -136,13 +136,10 @@ fun AgentPage(
         val low = maxHeight < LowBelow && maxWidth >= WideFrom
         val both = terminal != null && maxWidth >= BothFrom && !low
         val shape = if (low) DockShape.Beside(bottom) else DockShape.Below(bottom, maxHeight * 0.75f)
-        if (both) {
-            Row {
-                Chat(view, voice, pictures, shape, bottom, actions, attaching, switch = false, Modifier.weight(1f), titleModifier)
-                TerminalBeside(titled = insteadOfTerminal == null, insteadOfTerminal ?: terminal)
-            }
-        } else {
-            Chat(view, voice, pictures, shape, bottom, actions, attaching, switch = true, Modifier.fillMaxSize(), titleModifier)
+        // The chat keeps its place, and with it what is open there, when the page gets wider or narrower.
+        Row(Modifier.fillMaxSize()) {
+            Chat(view, voice, pictures, shape, bottom, actions, attaching, switch = !both, Modifier.weight(1f).fillMaxHeight(), titleModifier)
+            if (both) TerminalBeside(titled = insteadOfTerminal == null, insteadOfTerminal ?: terminal)
         }
     }
 }
