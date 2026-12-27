@@ -101,7 +101,7 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
             _status.value = TermStatus.Live
         }
 
-        override suspend fun history(before: Long, count: Int): TermHistory {
+        override suspend fun history(before: Long, count: Int): TermHistory? {
             val pages = ArrayDeque<TermHistory>()
             var above = before
             var left = count
@@ -113,10 +113,10 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
                 left -= page.lines.size
                 if (page.lines.size < most) break
             }
-            return pages.joined(above)
+            return if (pages.isEmpty()) null else pages.joined(above)
         }
 
-        /** Null when the Mac does not answer. Lines that end somewhere else have no place here either. */
+        /** Null when the Mac does not answer. */
         private suspend fun page(before: Long, count: Int): TermHistory? {
             val page = lines(before, count) ?: return null
             if (page.picturesLeftOut == null) return page
@@ -131,9 +131,10 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
             return TermHistory(page.first, page.lines, all.pictures.distinct(), all.picturesLeftOut)
         }
 
+        /** Lines that end somewhere else have no place here: then there are none. */
         private suspend fun lines(before: Long, count: Int): TermHistory? =
             wire.read<TermHistory>(wire.words.text(R.string.do_read_the_history), Request.TermHistory(pane, before, count)).getOrNull()
-                ?.takeIf { it.first + it.lines.size == before }
+                ?.let { if (it.first + it.lines.size == before) it else TermHistory(before) }
 
         override suspend fun picture(id: String, maxSide: Int): TermShot = when (val answer = wire.picture(Request.TermPicture(pane, id, maxSide))) {
             is Loaded.Ready -> TermShot.Ready(answer.value)

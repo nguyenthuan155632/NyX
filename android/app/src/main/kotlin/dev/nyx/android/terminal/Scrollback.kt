@@ -19,6 +19,21 @@ class Scrollback {
     private val pictures = HashMap<Long, List<Slice>>()
     private val leavingPictures = HashMap<Long, List<Slice>>()
 
+    /** From the first to the last that left the screen and was read since. */
+    private var fresh = LongRange.EMPTY
+
+    val hasFresh: Boolean get() = !fresh.isEmpty()
+
+    /**
+     * The lines that were read so soon after they had left the screen that the Mac may not have told all their pictures: one
+     * that it has yet to decode comes with a later screen, and they are in none. At most the last [PAGE] of them, once.
+     */
+    fun takeFresh(): LongRange {
+        val lines = maxOf(fresh.first, fresh.last - PAGE + 1, end)..fresh.last
+        fresh = LongRange.EMPTY
+        return lines
+    }
+
     /** No line below this number could be had. */
     private var end = Long.MIN_VALUE
 
@@ -66,7 +81,7 @@ class Scrollback {
         read.lines.forEachIndexed { index, line ->
             val number = first + index
             lines[number] = line
-            leaving.remove(number)
+            if (leaving.remove(number) != null) fresh = if (fresh.isEmpty()) number..number else minOf(fresh.first, number)..maxOf(fresh.last, number)
             leavingPictures.remove(number)
             val here = shown[number]
             if (here == null) pictures.remove(number) else pictures[number] = here
@@ -88,6 +103,7 @@ class Scrollback {
         pictures.clear()
         leavingPictures.clear()
         leftOut.clear()
+        fresh = LongRange.EMPTY
         end = Long.MIN_VALUE
     }
 

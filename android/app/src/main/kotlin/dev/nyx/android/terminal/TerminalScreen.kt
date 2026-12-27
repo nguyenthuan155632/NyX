@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.R
 import dev.nyx.android.attach.Outbox
 import dev.nyx.android.link.CloseAnswer
+import dev.nyx.android.link.Feature
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.TermStatus
 import dev.nyx.android.link.TerminalLink
@@ -226,6 +227,9 @@ private fun PaneTerminal(
     val currentPlace by rememberUpdatedState(place)
 
     LaunchedEffect(Unit) { session.screen.collect { if (it != null) terminal.show(it) } }
+    val features by link.features.collectAsStateWithLifecycle()
+    val picturesComeLate = Feature.TerminalPictures in features.orEmpty() && status == TermStatus.Live
+    LaunchedEffect(picturesComeLate) { if (picturesComeLate) terminal.readLatePictures() }
     val keepsSize = !session.canResize || settings.paneSize == PaneSize.KeepMac
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val width = widthOf(settings.paneTexts[place.pane], landscape).takeIf { keepsSize }

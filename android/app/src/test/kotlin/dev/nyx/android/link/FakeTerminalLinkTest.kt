@@ -49,7 +49,7 @@ class FakeTerminalLinkTest {
         val (server, _) = open(12)
         val first = server.screen.value!!
         assertTrue(first.historySize > 0)
-        val above = server.history(first.top, 3)
+        val above = server.history(first.top, 3)!!
         assertEquals(3, above.lines.size)
         advanceTimeBy(5_000)
         val later = server.screen.value!!

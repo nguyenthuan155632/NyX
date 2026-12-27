@@ -20,9 +20,9 @@ interface TerminalSession {
     /**
      * Up to [count] lines that end just above line number [before], oldest first. The numbers are those of
      * [TermScreen.top], so an answer stays right when the pane prints meanwhile. Fewer lines, or none, come back
-     * where the history ends or the Mac does not answer.
+     * where the history ends, and null when the Mac does not answer.
      */
-    suspend fun history(before: Long, count: Int): TermHistory
+    suspend fun history(before: Long, count: Int): TermHistory?
 
     /** Reads a picture of the screen or of the history, with at most [maxSide] pixels on its longest side. */
     suspend fun picture(id: String, maxSide: Int): TermShot = TermShot.Failed("")

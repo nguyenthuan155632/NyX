@@ -260,13 +260,15 @@ class InsideTest {
         }
         val pane = RustTerminalLink(link.wire).open(7)
         pass()
-        val lines = pane.history(before = 1_000, count = 800).lines
+        val lines = pane.history(before = 1_000, count = 800)!!.lines
         assertEquals("200", lines.first().runs.single().text)
         assertEquals("999", lines.last().runs.single().text)
         assertEquals(800, lines.size)
-        assertEquals(100, pane.history(before = 200, count = 800).lines.size)
+        assertEquals(100, pane.history(before = 200, count = 800)!!.lines.size)
         mac.replies = { ok("""{"first":5,"lines":[]}""") }
-        assertTrue(pane.history(before = 1_000, count = 10).lines.isEmpty())
+        assertTrue(pane.history(before = 1_000, count = 10)!!.lines.isEmpty())
+        mac.replies = { no("busy") }
+        assertNull("it can be asked for again", pane.history(before = 1_000, count = 10))
     }
 
     @Test
@@ -288,7 +290,7 @@ class InsideTest {
         }
         val pane = RustTerminalLink(link.wire).open(7)
         pass()
-        val history = pane.history(before = 1_000, count = 100)
+        val history = pane.history(before = 1_000, count = 100)!!
         assertEquals((900L..990L step 10).toList(), history.pictures.map { history.first + it.row })
         assertEquals(null, history.picturesLeftOut)
         assertEquals(4, asked<Request.TermHistory>().size)

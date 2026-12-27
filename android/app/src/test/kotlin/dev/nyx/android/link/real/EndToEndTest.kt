@@ -111,7 +111,7 @@ class EndToEndTest {
             shell.type("seq 700")
             shell.key(TermKey.Enter)
             val screen = checkNotNull(shell.screen.until { it.has("700") })
-            val lines = shell.history(screen.top, 650)
+            val lines = shell.history(screen.top, 650)!!
             assertEquals(650, lines.lines.size)
 
             // The pictures in a terminal, on the screen and after they went up.
@@ -127,7 +127,7 @@ class EndToEndTest {
             gallery.type("seq 100")
             gallery.key(TermKey.Enter)
             val after = checkNotNull(gallery.screen.until { it.has("100") && it?.pictures?.isEmpty() == true })
-            val above = gallery.history(after.top, 500)
+            val above = gallery.history(after.top, 500)!!
             assertEquals(line, above.first + above.pictures.first { it.id == wide.id }.row)
             assertEquals("all are told of, in several parts", 152, above.pictures.size)
             assertEquals(null, above.picturesLeftOut)

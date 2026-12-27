@@ -12,11 +12,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import dev.nyx.android.link.TermLine
 import dev.nyx.android.link.TermScreen
+import dev.nyx.android.link.TermStatus
 import dev.nyx.android.link.TerminalSession
 import dev.nyx.android.terminal.pictures.InlaidPictures
 import dev.nyx.android.terminal.pictures.PaneShots
 import kotlin.math.ceil
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 
 /** What the surface of one pane shows: its screen, how far it is scrolled, and what is selected. */
 @Stable
@@ -165,15 +168,38 @@ class TerminalState(
     suspend fun readHistory() {
         val session = this.session ?: return
         snapshotFlow {
-            read
+            // Another one each time, so that the same lines are asked for again when they did not come.
+            val turn = read
             val view = viewport ?: return@snapshotFlow null
             // Half a page ahead, so that a slow scroll never meets a gap.
             val ahead = maxOf(view.oldest, view.visible.first - Scrollback.PAGE / 2)
-            scrollback.missing(ahead..minOf(view.visible.last, view.top - 1))?.let { it to screen?.cols }
+            scrollback.missing(ahead..minOf(view.visible.last, view.top - 1))?.let { Triple(it, screen?.cols, turn) }
         }.filterNotNull().collect { (before, cols) ->
             val lines = session.history(before, Scrollback.PAGE)
-            if (screen?.cols != cols) return@collect
-            scrollback.add(before, Scrollback.PAGE, lines)
+            if (lines == null) {
+                // They are still to come: once the Mac is back, or after a moment when it is only slow.
+                session.status.first { it == TermStatus.Live }
+                delay(AGAIN_MS)
+            } else if (screen?.cols == cols) {
+                scrollback.add(before, Scrollback.PAGE, lines)
+            }
+            read++
+        }
+    }
+
+    /** Reads what has just left the screen once more, for the pictures that the Mac was still decoding then. */
+    suspend fun readLatePictures() {
+        val session = this.session ?: return
+        while (true) {
+            snapshotFlow { read; scrollback.hasFresh }.first { it }
+            delay(LATE_MS)
+            val cols = screen?.cols
+            val lines = scrollback.takeFresh()
+            val count = (lines.last - lines.first + 1).toInt()
+            if (count <= 0) continue
+            val now = session.history(lines.last + 1, count) ?: continue
+            if (screen?.cols != cols || now.lines.size < count) continue
+            scrollback.add(lines.last + 1, count, now)
             read++
         }
     }
@@ -208,7 +234,7 @@ class TerminalState(
                 before--
                 continue
             }
-            val read = session.history(before, Scrollback.PAGE).lines
+            val read = session.history(before, Scrollback.PAGE)?.lines.orEmpty()
             if (read.isEmpty()) break
             read.forEachIndexed { index, line -> lines[before - read.size + index] = line }
             before -= read.size
@@ -219,6 +245,10 @@ class TerminalState(
     private companion object {
         const val MOST_PLACED = 600
         const val AFTER_CURSOR = 4
+        const val AGAIN_MS = 2_000L
+
+        /** No picture takes the Mac as long as this. */
+        const val LATE_MS = 4_000L
     }
 }
 
