@@ -40,10 +40,32 @@ class SidewaysTest {
         val terminal = terminal(cursor = 99)
         assertEquals(620f, terminal.pan)
         terminal.panBy(620f)
-        terminal.show(sample.copy(cursor = TermCursor(row = 0, col = 98)))
+        terminal.show(sample.copy(cursor = TermCursor(row = 0, col = 90)))
         assertEquals(0f, terminal.pan)
         terminal.toBottom()
-        assertEquals(610f, terminal.pan)
+        assertEquals(570f, terminal.pan)
+    }
+
+    @Test
+    fun `the cursor comes into view again when the text or the keyboard changes the room`() {
+        val terminal = terminal(cursor = 60)
+        assertEquals("with four columns after it", 270f, terminal.pan)
+        terminal.size = IntSize(300, 600)
+        assertEquals(370f, terminal.pan)
+        terminal.grid = Grid(5f, 10f, 10f, 10f)
+        assertEquals("all columns up to the cursor are in view", 185f, terminal.pan)
+    }
+
+    @Test
+    fun `smaller text that fits has nothing to move, and larger text keeps the columns in view`() {
+        val terminal = terminal()
+        terminal.panBy(-100f)
+        terminal.grid = Grid(20f, 40f, 10f, 10f)
+        assertEquals(200f, terminal.pan)
+        assertEquals(1420f, terminal.beyond)
+        terminal.grid = Grid(3f, 6f, 10f, 10f)
+        assertEquals(0f, terminal.pan)
+        assertEquals(0f, terminal.beyond)
     }
 
     @Test

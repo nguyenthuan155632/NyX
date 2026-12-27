@@ -39,6 +39,7 @@ class GridTest {
         assertEquals(12.5f, TextSizes.pinched(12.5f, 1.01f))
         assertEquals(20f, TextSizes.pinched(12.5f, 9f))
         assertEquals(9f, TextSizes.pinched(12.5f, 0.1f))
+        assertEquals(7f, TextSizes.pinched(12.5f, 0.1f, smallest = 7f))
     }
 
     @Test

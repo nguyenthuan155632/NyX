@@ -42,9 +42,9 @@ import dev.nyx.android.home.LayoutMiniature
 import dev.nyx.android.home.StateIcon
 import dev.nyx.android.link.Pane
 
-/** The panes of the tab above the keys: the split as a picture, and a chip for each pane. */
+/** The panes of the tab above the keys: the split as a picture, a chip for each pane, and what stands at the [end]. */
 @Composable
-fun PaneStrip(place: TerminalPlace, onPane: (Long) -> Unit, onAll: () -> Unit) {
+fun PaneStrip(place: TerminalPlace, onPane: (Long) -> Unit, onAll: () -> Unit, end: @Composable () -> Unit = {}) {
     val layout = place.tab?.layout ?: return
     Column(Modifier.fillMaxWidth().background(Nyx.colors.background)) {
         Divider()
@@ -68,6 +68,7 @@ fun PaneStrip(place: TerminalPlace, onPane: (Long) -> Unit, onAll: () -> Unit) {
                     for (pane in place.panes) Chip(pane, pane.id == place.pane) { onPane(pane.id) }
                 }
             }
+            end()
         }
     }
 }

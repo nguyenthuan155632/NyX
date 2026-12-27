@@ -20,8 +20,29 @@ import kotlinx.coroutines.flow.filterNotNull
 class TerminalState(private val session: TerminalSession?, screen: TermScreen? = null) {
     var screen by mutableStateOf(screen)
         private set
-    var size by mutableStateOf(IntSize.Zero)
-    var grid by mutableStateOf<Grid?>(null)
+    private var _size by mutableStateOf(IntSize.Zero)
+    var size: IntSize
+        get() = _size
+        set(new) {
+            _size = new
+            settleSideways()
+        }
+
+    private var _grid by mutableStateOf<Grid?>(null)
+
+    /** With another size of the text, the same columns and lines stay in view. */
+    var grid: Grid?
+        get() = _grid
+        set(new) {
+            val old = _grid
+            if (old == new) return
+            _grid = new
+            if (old != null && new != null) {
+                pan *= new.cellWidth / old.cellWidth
+                scroll *= new.cellHeight / old.cellHeight
+            }
+            settleSideways()
+        }
     var scroll by mutableFloatStateOf(0f)
         private set
     var selection by mutableStateOf<Selection?>(null)
@@ -99,11 +120,20 @@ class TerminalState(private val session: TerminalSession?, screen: TermScreen? =
         return before - pan
     }
 
+    /** How far the lines go on past the right edge, in pixels. */
+    val beyond: Float get() = (maxPan() - pan).coerceAtLeast(0f)
+
+    private fun settleSideways() {
+        pan = pan.coerceAtMost(maxPan())
+        if (withCursor) showCursor()
+    }
+
     private fun showCursor() {
         val cursor = screen?.cursor ?: return
         val grid = this.grid ?: return
         val left = cursor.col * grid.cellWidth
-        val right = left + grid.cellWidth + 2 * grid.sidePadding - size.width
+        // What stands at the very edge fades out there, so a few columns after the cursor come along.
+        val right = left + (1 + AFTER_CURSOR) * grid.cellWidth + 2 * grid.sidePadding - size.width
         if (cursor.visible) pan = pan.coerceIn(right.coerceAtMost(left), left).coerceIn(0f, maxPan())
     }
 
@@ -172,6 +202,7 @@ class TerminalState(private val session: TerminalSession?, screen: TermScreen? =
 
     private companion object {
         const val MOST_PLACED = 600
+        const val AFTER_CURSOR = 4
     }
 }
 

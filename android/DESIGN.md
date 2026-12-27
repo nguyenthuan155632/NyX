@@ -100,6 +100,19 @@ switch to the terminal are theirs. The rest reads as a chat:
 - Holding a message offers to copy it or to select its text. What a held finger does is among the actions of a screen
   reader too.
 
+## The text of a terminal
+
+A pane that keeps the size it has on the Mac can be wider than the phone. `TextWidth.kt` decides how large its text is:
+
+- `Readable` is the size of the settings, and `Fit` as small as all columns need, but never below 7 sp. Upright a pane
+  starts with the first, sideways with the second. `WidthButton`, or two taps with two fingers, goes between them.
+- A pinch gives the pane a size of its own. What was chosen is remembered for each pane.
+- Where lines go on, that edge fades out, and a thin bar shows the place while they move. The view stays with the cursor
+  until a finger moves it, and goes back to it with the next key.
+
+No cell shows an empty box: `Fallback` tries the font, the fonts of the phone and a sign that looks alike, in this order.
+The keys of a player (`⏵`, `⏺`) take the sign that looks alike first, as phones have only coloured pictures of them.
+
 ## Wide screens
 
 `WorkspaceScreen` picks the arrangement. What other features draw beside the tabs

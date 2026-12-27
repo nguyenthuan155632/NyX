@@ -681,6 +681,8 @@
     <string name="terminal_copy">Copy</string>
     <string name="terminal_to_agent">Send to agent</string>
     <string name="terminal_select_all">Select all</string>
+    <string name="terminal_fit_width">Fit width</string>
+    <string name="terminal_readable">Readable size</string>
     <string name="terminal_to_bottom">Jump to the bottom</string>
     <string name="terminal_type">Type</string>
     <string name="terminal_opening">Opening the terminal</string>

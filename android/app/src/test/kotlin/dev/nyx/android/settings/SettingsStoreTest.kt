@@ -61,11 +61,24 @@ class SettingsStoreTest {
         store.changeNotifications { it.copy(finishes = false, longCommand = true, questionsOnLockScreen = true) }
         store.chooseVoiceLanguage("ja-JP")
         store.choosePaneSize(PaneSize.KeepMac)
+        store.choosePaneText(7, PaneText(PaneText.Mode.Free, 8.5f))
         store.rememberAskedToNotify()
 
         assertEquals(store.settings.value, store().settings.value)
         assertEquals("ja-JP", store().settings.value.voiceLanguage)
         assertEquals(listOf(Key.Mic, Key.Esc, Key.CtrlC), store().settings.value.keyRow.keys)
+    }
+
+    @Test
+    fun `the text of many panes is remembered, but not for ever`() = runTest {
+        val store = store()
+        for (pane in 1L..150L) store.choosePaneText(pane, PaneText(PaneText.Mode.Fit))
+        store.choosePaneText(60, PaneText(PaneText.Mode.Readable))
+        store.choosePaneText(151, PaneText(PaneText.Mode.Fit))
+        val kept = store.settings.value.paneTexts
+        assertEquals(100, kept.size)
+        assertEquals(PaneText.Mode.Readable, kept.getValue(60).mode)
+        assertFalse(51L in kept)
     }
 
     @Test

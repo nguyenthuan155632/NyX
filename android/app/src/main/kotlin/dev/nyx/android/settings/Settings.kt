@@ -22,6 +22,8 @@ data class Settings(
     /** The BCP 47 tag of the language spoken when typing by voice, such as "en-US". Null follows the phone. */
     val voiceLanguage: String? = null,
     val paneSize: PaneSize = PaneSize.FitPhone,
+    /** The text of the panes it was changed for, the one changed last at the end. */
+    val paneTexts: Map<Long, PaneText> = emptyMap(),
     /** The user has answered the page that asks to allow notifications, so it does not come up by itself again. */
     val askedToNotify: Boolean = false,
 )
@@ -95,6 +97,25 @@ data class NotificationChoices(
 ) {
     companion object {
         const val LongCommandSeconds = 60L
+    }
+}
+
+/** How large the text of one pane is, while the pane keeps the size it has on the Mac. */
+@Serializable
+data class PaneText(
+    val mode: Mode = Mode.Readable,
+    /** In sp, for [Mode.Free]. */
+    val size: Float? = null,
+) {
+    enum class Mode {
+        /** That of the settings. Long lines go on past the edge. */
+        Readable,
+
+        /** As small as it takes for all columns to be in view. */
+        Fit,
+
+        /** Set with two fingers. */
+        Free,
     }
 }
 

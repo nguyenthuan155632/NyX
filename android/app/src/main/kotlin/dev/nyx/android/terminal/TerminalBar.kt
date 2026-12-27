@@ -94,7 +94,7 @@ fun TerminalBar(place: TerminalPlace, status: TermStatus, actions: FrameActions)
 
 /** What the bar and the strip hold, in a column beside the terminal of a wide screen. */
 @Composable
-fun TerminalSide(place: TerminalPlace, actions: FrameActions) {
+fun TerminalSide(place: TerminalPlace, actions: FrameActions, end: @Composable () -> Unit = {}) {
     val colors = Nyx.colors
     Row(Modifier.fillMaxHeight().background(colors.background)) {
         Column(
@@ -128,15 +128,18 @@ fun TerminalSide(place: TerminalPlace, actions: FrameActions) {
             if (place.current?.kind == Pane.Kind.Agent && actions.conversation != null) {
                 Box(Modifier.padding(start = 16.dp)) { SideSwitch(AgentSide.Terminal) { actions.conversation.invoke() } }
             }
-            place.tab?.layout?.let { layout ->
-                Box(
-                    Modifier
-                        .padding(start = 16.dp, bottom = 14.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(role = Role.Button, onClick = actions.more)
-                        .described(stringResource(R.string.terminal_all_panes)),
-                ) { LayoutMiniature(layout, place.panes, size = SplitSize.Large, selected = place.pane) }
-            } ?: Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, bottom = 14.dp), verticalAlignment = Alignment.Bottom) {
+                place.tab?.layout?.let { layout ->
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Button, onClick = actions.more)
+                            .described(stringResource(R.string.terminal_all_panes)),
+                    ) { LayoutMiniature(layout, place.panes, size = SplitSize.Large, selected = place.pane) }
+                }
+                Spacer(Modifier.weight(1f))
+                end()
+            }
         }
         Box(Modifier.width(1.dp).fillMaxHeight().background(colors.line))
     }

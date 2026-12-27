@@ -8,9 +8,10 @@ import kotlin.math.roundToInt
 /** The sizes two fingers can give the text: those of the settings. */
 object TextSizes {
     /** To half steps, within what can be read. */
-    fun snap(size: Float): Float = ((size * 2).roundToInt() / 2f).coerceIn(TerminalText.Smallest, TerminalText.Largest)
+    fun snap(size: Float, smallest: Float = TerminalText.Smallest): Float =
+        ((size * 2).roundToInt() / 2f).coerceIn(smallest, TerminalText.Largest)
 
-    fun pinched(start: Float, zoom: Float): Float = snap(start * zoom)
+    fun pinched(start: Float, zoom: Float, smallest: Float = TerminalText.Smallest): Float = snap(start * zoom, smallest)
 
     /** 12.5 has lines of 19 and 13.5 has lines of 21. */
     fun lineHeight(size: Float): Int = (size * TerminalLineHeight).roundToInt()

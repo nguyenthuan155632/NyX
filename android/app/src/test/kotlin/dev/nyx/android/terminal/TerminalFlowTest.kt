@@ -36,6 +36,8 @@ import dev.nyx.android.link.fake.FakeLink.Scene
 import dev.nyx.android.sampleLink
 import dev.nyx.android.screens.capture
 import dev.nyx.android.settings.Key
+import dev.nyx.android.settings.PaneSize
+import dev.nyx.android.settings.PaneText
 import dev.nyx.android.settings.TerminalText
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -190,6 +192,41 @@ class TerminalFlowTest {
         compose.onNodeWithText("columns", substring = true).assertDoesNotExist()
     }
 
+    private val texts get() = app.container.settings.settings.value.paneTexts.values.map { it.mode }
+
+    @Test
+    fun `a pane that keeps its size goes between fitting and readable text`() {
+        compose.runOnUiThread { app.container.settings.choosePaneSize(PaneSize.KeepMac) }
+        open("dev server")
+        key("Fit width")
+        assertEquals(listOf(PaneText.Mode.Fit), texts)
+        terminal.performTouchInput {
+            repeat(2) {
+                down(0, center - Offset(80f, 0f))
+                down(1, center + Offset(80f, 0f))
+                advanceEventTime(40)
+                up(0)
+                up(1)
+                advanceEventTime(80)
+            }
+        }
+        settle()
+        assertEquals("two fingers tapped twice", listOf(PaneText.Mode.Readable), texts)
+        compose.onNodeWithContentDescription("Fit width").assertExists()
+    }
+
+    @Test
+    fun `a pinch gives such a pane a size of its own`() {
+        compose.runOnUiThread { app.container.settings.choosePaneSize(PaneSize.KeepMac) }
+        open("dev server")
+        terminal.performTouchInput {
+            pinch(center - Offset(160f, 0f), center - Offset(60f, 0f), center + Offset(160f, 0f), center + Offset(60f, 0f))
+        }
+        settle(200)
+        assertEquals(listOf(PaneText.Mode.Free), texts)
+        assertEquals("the others keep theirs", TerminalText().size, app.container.settings.settings.value.terminal.size)
+    }
+
     @Test
     fun `the keys above the keyboard are those of the settings`() {
         compose.runOnUiThread { app.container.settings.changeKeyRow { it.copy(keys = listOf(Key.Tilde, Key.CtrlC)) } }
@@ -220,7 +257,7 @@ class TerminalFlowTest {
         tap("Conversation")
         settle(2_000)
         terminal.assertExists()
-        compose.onNodeWithText("Editing timeout.test.ts").assertExists()
+        compose.onNodeWithText("Editing timeout.test.ts…").assertExists()
         capture("terminal-beside-the-conversation")
     }
 

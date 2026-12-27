@@ -16,6 +16,7 @@ import dev.nyx.android.link.fake.SampleWorkspace
 import dev.nyx.android.main.Destination
 import dev.nyx.android.main.MainFrame
 import dev.nyx.android.settings.Settings as Chosen
+import dev.nyx.android.settings.PaneText
 import dev.nyx.android.settings.TerminalColours
 import dev.nyx.android.settings.TerminalText
 import dev.nyx.android.terminal.Around
@@ -73,9 +74,13 @@ class TerminalScreenshots(private val theme: String) {
         selection: Selection? = null,
         keyboard: Int = 0,
         fontScale: Float = 1f,
+        width: PaneText? = null,
     ) {
-        val terminal = TerminalState(null, screen).also { it.selection = selection }
-        val state = FrameState(workspace.place(1, 1, pane), status, terminal, settings, held, pinching)
+        val terminal = TerminalState(null, screen).also {
+            it.selection = selection
+            it.keepsSize = width != null
+        }
+        val state = FrameState(workspace.place(1, 1, pane), status, terminal, settings, held, pinching, width = width)
         compose.show(theme == "dark", fontScale, keyboard = keyboard) {
             MainFrame(null, 0, {}) { TerminalFrame(state, actions) }
         }
@@ -123,6 +128,35 @@ class TerminalScreenshots(private val theme: String) {
         repeat(3) { compose.mainClock.advanceTimeByFrame() }
         compose.waitForIdle()
         capture("terminal-scrolled-up-$theme")
+    }
+
+    @Test
+    fun wideReadable() = wide("terminal-wide-readable", PaneText.Mode.Readable)
+
+    @Test
+    fun wideFit() = wide("terminal-wide-fit", PaneText.Mode.Fit)
+
+    @Test
+    @Config(qualifiers = PHONE_LANDSCAPE)
+    fun wideReadableLandscape() = wide("landscape-terminal-wide-readable", PaneText.Mode.Readable)
+
+    @Test
+    @Config(qualifiers = PHONE_LANDSCAPE)
+    fun wideFitLandscape() = wide("landscape-terminal-wide-fit", PaneText.Mode.Fit)
+
+    /** A pane of 180 columns, just moved back to its left edge, so that the bar shows. */
+    private fun wide(name: String, mode: PaneText.Mode) {
+        val terminal = TerminalState(null, SampleTerminal.wide()).also { it.keepsSize = true }
+        val state = FrameState(workspace.place(1, 1, SHELL), TermStatus.Live, terminal, Chosen(), width = PaneText(mode))
+        compose.show(theme == "dark") { MainFrame(null, 0, {}) { TerminalFrame(state, actions) } }
+        repeat(4) { compose.mainClock.advanceTimeByFrame() }
+        compose.runOnIdle { terminal.panBy(20_000f) }
+        repeat(2) { compose.mainClock.advanceTimeByFrame() }
+        compose.runOnIdle { terminal.panBy(-120f) }
+        repeat(2) { compose.mainClock.advanceTimeByFrame() }
+        compose.runOnIdle { terminal.panBy(120f) }
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        capture("$name-$theme")
     }
 
     @Test

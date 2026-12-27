@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -39,7 +40,9 @@ import dev.nyx.android.design.WideFrom
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.TermStatus
 import dev.nyx.android.settings.Key
+import dev.nyx.android.settings.PaneText
 import dev.nyx.android.settings.Settings
+import dev.nyx.android.settings.TerminalText
 import dev.nyx.android.words.rememberWords
 import kotlin.math.roundToInt
 
@@ -70,6 +73,8 @@ class FrameState(
     /** The keyboard was up when the pane was switched, and comes back for this one. */
     val startTyping: Boolean = false,
     val around: Around = Around.Screen,
+    /** How large the text is of a pane that keeps the size it has on the Mac. Null when the pane takes that of the phone. */
+    val width: PaneText? = null,
 )
 
 /** The terminal with its bar above and the panes and keys below, or with the bar and the panes at its side. */
@@ -85,12 +90,15 @@ fun TerminalFrame(state: FrameState, actions: FrameActions) {
     ) {
         val wide = maxWidth >= WideFrom
         val alone = state.around == Around.Screen
+        val widthButton: @Composable () -> Unit = {
+            if (state.width != null && state.hasTerminal) WidthButton(state.width, actions.surface.otherWidth)
+        }
         Row {
-            if (alone && wide) TerminalSide(state.place, actions)
+            if (alone && wide) TerminalSide(state.place, actions, widthButton)
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 if (alone && !wide) TerminalBar(state.place, state.status, actions)
                 Middle(state, palette, actions)
-                if (state.around == Around.Beside || alone && !wide) CappedFontScale { PaneStrip(state.place, actions.pane, actions.more) }
+                if (state.around == Around.Beside || alone && !wide) CappedFontScale { PaneStrip(state.place, actions.pane, actions.more, widthButton) }
                 val running = state.place.current?.let { it.kind == Pane.Kind.Command && it.state == Pane.State.Running }
                 state.held.note(serverRuns = running == true, rememberWords())?.let { HeldNote(it) }
                 val typing = state.status == TermStatus.Live && state.hasTerminal
@@ -161,7 +169,7 @@ private fun ColumnScope.Fill(content: @Composable () -> Unit) {
 @Composable
 private fun Surface(state: FrameState, palette: TermPalette, actions: FrameActions, live: Boolean) {
     val terminal = state.terminal
-    val textSize = state.pinching ?: state.settings.terminal.size
+    val textSize = state.pinching ?: state.textSize()
     Box(Modifier.fillMaxSize()) {
         TerminalSurface(
             state = terminal,
@@ -173,14 +181,38 @@ private fun Surface(state: FrameState, palette: TermPalette, actions: FrameActio
             startTyping = state.startTyping,
             actions = actions.surface,
             modifier = Modifier.fillMaxSize(),
+            smallest = if (state.width == null) TerminalText.Smallest else FLOOR_SIZE,
         )
         SelectionOverlay(terminal, actions.selection)
         if (terminal.scrolledUp && terminal.selection == null) {
             ToBottomButton(terminal::toBottom, Modifier.align(Alignment.BottomEnd).padding(12.dp))
+        }
+        // Such a terminal has no strip and no side that could hold the button.
+        if (state.around == Around.Card && state.width != null && terminal.selection == null) {
+            Box(Modifier.align(Alignment.TopEnd).padding(6.dp).background(Nyx.colors.card, CircleShape)) {
+                WidthButton(state.width, actions.surface.otherWidth)
+            }
         }
         if (state.pinching != null) {
             val columns = terminal.grid?.fit(terminal.size.width, terminal.size.height)?.cols ?: 0
             SizeIndicator(state.pinching, columns, Modifier.align(BiasAlignment(0f, -0.16f)))
         }
     }
+}
+
+/** The size of the text while no finger changes it. */
+@Composable
+private fun FrameState.textSize(): Float {
+    val readable = settings.terminal.size
+    if (width?.mode != PaneText.Mode.Fit) return width?.sizeWith(readable, readable) ?: readable
+    val density = LocalDensity.current
+    val font = rememberTermFont(settings.terminal.font, readable)
+    // Read this way, new output does not compose the page again.
+    val fitting by remember(terminal, font, density) {
+        derivedStateOf {
+            val room = terminal.size.width - 2 * font.grid.sidePadding
+            fittingSize(terminal.screen?.cols ?: 0, room, font.advance, readable) { with(density) { it.toSp().value } }
+        }
+    }
+    return width.sizeWith(readable, fitting)
 }

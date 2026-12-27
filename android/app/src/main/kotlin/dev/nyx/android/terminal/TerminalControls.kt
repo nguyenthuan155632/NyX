@@ -22,11 +22,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
+import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.described
+import dev.nyx.android.settings.PaneText
 import dev.nyx.android.settings.points
 import dev.nyx.android.words.rememberWords
 
@@ -62,6 +64,14 @@ fun SizeIndicator(size: Float, columns: Int, modifier: Modifier = Modifier) {
         Text(points(size, rememberWords()), style = TerminalType.indicator)
         Text(pluralStringResource(R.plurals.terminal_columns, columns, columns), style = TerminalType.note, color = colors.muted)
     }
+}
+
+/** To the other width of the text: it shows and says what a tap leads to. */
+@Composable
+fun WidthButton(now: PaneText, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val fits = now.other().mode == PaneText.Mode.Fit
+    val name = stringResource(if (fits) R.string.terminal_fit_width else R.string.terminal_readable)
+    GlyphButton(if (fits) Glyphs.FitWidth else Glyphs.Letters, name, onClick, modifier)
 }
 
 /** Leads back to the newest output. Shown while the terminal is scrolled up. */

@@ -105,6 +105,24 @@ object SampleTerminal {
         TermLine(listOf(TermRun("true colour", fg = TermColor.Rgb(0xE07A5F), bg = TermColor.Rgb(0x203040)))),
     )
 
+    /** The end of an agent's screen on a wide pane of the Mac, with signs that few fonts have. */
+    fun wide(cols: Int = 180): TermScreen {
+        val rule = "─".repeat(cols)
+        val lines = listOf(
+            "{g:⏺} I moved the token check in front of the retry, so a request that comes back with 401 is sent once more with a fresh token and never with the one that has just expired.",
+            "",
+            "{g:⏺} Bash(pnpm vitest run src/auth --reporter=verbose --coverage --coverage.reporter=text-summary)",
+            "  {k:⎿}  {g:✓} src/auth/token.test.ts {k:(12 tests)}   {g:✓} src/auth/session.test.ts {k:(8 tests)}   {g:✓} src/auth/timeout.test.ts {k:(5 tests)}   {k:Duration  2.31s}",
+            "",
+            "{y:✻} Worked for 1m 12s",
+            "",
+            "{k:$rule}",
+        ).map(::term)
+        val foot = listOf("{k:$rule}", "  {m:⏵⏵ bypass permissions on} {k:(shift+tab to cycle)}".padEnd(cols - 14) + "{k:Context left until auto-compact: 34%}").map(::term)
+        val prompt = "❯ now do the same for the refresh that runs in the background, and add a test for the case where both of them expire within the same second"
+        return TermScreen(cols, lines.size + 1 + foot.size, lines + term(prompt) + foot, TermCursor(row = lines.size, col = prompt.length))
+    }
+
     fun serverLine(time: String, count: Int): String =
         "{k:$time }{g:200} GET  /items/${210 + count}         ${4 + count % 6}ms"
 

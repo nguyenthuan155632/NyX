@@ -38,6 +38,7 @@ import androidx.compose.ui.text.AnnotatedString
 import dev.nyx.android.R
 import dev.nyx.android.link.TermKey
 import dev.nyx.android.settings.TerminalFont
+import dev.nyx.android.settings.TerminalText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
@@ -46,6 +47,8 @@ class SurfaceActions(
     /** While two fingers change the text size. */
     val pinch: (size: Float) -> Unit = {},
     val pinched: () -> Unit = {},
+    /** Two fingers tapped twice. */
+    val otherWidth: () -> Unit = {},
     /** To the pane before (-1) or after (1) this one. */
     val swipe: (Int) -> Unit = {},
 )
@@ -62,6 +65,8 @@ fun TerminalSurface(
     startTyping: Boolean,
     actions: SurfaceActions,
     modifier: Modifier = Modifier,
+    /** Where a pinch ends, in sp. */
+    smallest: Float = TerminalText.Smallest,
 ) {
     val font = rememberTermFont(textFont, textSize)
     val painter = remember(font, palette) { LinePainter(font, palette) }
@@ -73,6 +78,8 @@ fun TerminalSurface(
     val lit by cursorIsLit(state, showCursor)
     val currentActions by rememberUpdatedState(actions)
     val currentSize by rememberUpdatedState(textSize)
+    val currentSmallest by rememberUpdatedState(smallest)
+    val bar by sidewaysBar(state)
     val haptics = LocalHapticFeedback.current
 
     fun type() {
@@ -107,8 +114,10 @@ fun TerminalSurface(
             .pointerInput(state) {
                 detectPinch(
                     size = { currentSize },
+                    smallest = { currentSmallest },
                     onPinch = { currentActions.pinch(it) },
                     onEnd = { currentActions.pinched() },
+                    onDoubleTap = { currentActions.otherWidth() },
                 )
             },
     ) {
@@ -129,6 +138,8 @@ fun TerminalSurface(
                     painter.drawCursor(canvas.nativeCanvas, cursor, state.pieces(line), view.y(line))
                 }
             } }
+            drawEdges(view.pan, state.beyond, palette.background)
+            drawSidewaysBar(view.pan, state.beyond, palette.faint, bar)
         }
     }
 }

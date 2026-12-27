@@ -55,6 +55,11 @@ class SettingsStore(
 
     fun choosePaneSize(size: PaneSize) = update { it.copy(paneSize = size) }
 
+    fun choosePaneText(pane: Long, text: PaneText) = update {
+        val others = (it.paneTexts - pane).entries.toList().takeLast(MOST_PANES - 1).associate { (id, chosen) -> id to chosen }
+        it.copy(paneTexts = others + (pane to text))
+    }
+
     fun rememberAskedToNotify() = update { it.copy(askedToNotify = true) }
 
     private fun read(): Settings = try {
@@ -82,6 +87,9 @@ class SettingsStore(
     }
 
     companion object {
+        /** Panes come and go. Those chosen for long ago are forgotten. */
+        private const val MOST_PANES = 100
+
         fun of(context: Context, scope: CoroutineScope) =
             SettingsStore(File(context.filesDir, "settings.json"), scope, fallback = earlierSettings(context))
 

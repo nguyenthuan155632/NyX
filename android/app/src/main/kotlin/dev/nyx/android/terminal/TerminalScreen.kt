@@ -2,6 +2,7 @@ package dev.nyx.android.terminal
 
 import android.content.ClipData
 import android.content.Context
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
@@ -19,6 +20,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -32,6 +34,7 @@ import dev.nyx.android.link.TerminalSession
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.main.currentTime
 import dev.nyx.android.settings.PaneSize
+import dev.nyx.android.settings.PaneText
 import dev.nyx.android.settings.SettingsStore
 import dev.nyx.android.voice.VoiceSheet
 import dev.nyx.android.voice.spokenLanguage
@@ -189,6 +192,8 @@ private fun PaneTerminal(
 
     LaunchedEffect(Unit) { session.screen.collect { if (it != null) terminal.show(it) } }
     val keepsSize = !session.canResize || settings.paneSize == PaneSize.KeepMac
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val width = widthOf(settings.paneTexts[place.pane], landscape).takeIf { keepsSize }
     SideEffect { terminal.keepsSize = keepsSize }
     if (!keepsSize) ReportSize(terminal, session, live = status == TermStatus.Live, pinching = pinching != null)
     BackHandler(terminal.selection != null) { terminal.selection = null }
@@ -213,7 +218,7 @@ private fun PaneTerminal(
     }
 
     TerminalFrame(
-        FrameState(place, status, terminal, settings, keys.held, pinching, keys, startTyping, around),
+        FrameState(place, status, terminal, settings, keys.held, pinching, keys, startTyping, around, width),
         FrameActions(
             back = onBack,
             conversation = onConversation,
@@ -227,12 +232,14 @@ private fun PaneTerminal(
                 pinch = { pinching = it },
                 pinched = {
                     val size = pinching
-                    if (size != null) store.changeTerminal { it.copy(size = size) }
+                    if (size != null && keepsSize) store.choosePaneText(place.pane, PaneText(PaneText.Mode.Free, size))
+                    if (size != null && !keepsSize) store.changeTerminal { it.copy(size = size) }
                     scope.launch {
                         delay(700)
                         if (pinching == size) pinching = null
                     }
                 },
+                otherWidth = { if (width != null) store.choosePaneText(place.pane, width.other()) },
                 swipe = { step -> if (around != Around.Card) currentPlace.neighbour(step)?.let(onPane) },
             ),
             selection = SelectionActions(
