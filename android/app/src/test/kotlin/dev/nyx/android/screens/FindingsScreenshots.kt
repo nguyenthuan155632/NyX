@@ -5,7 +5,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.nyx.android.findings.FindingsModel
 import dev.nyx.android.findings.FindingsScreen
-import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeFindingsLink.Scene
 import dev.nyx.android.link.fake.SampleFindings

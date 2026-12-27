@@ -6,7 +6,6 @@ import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Finding.Severity
 import dev.nyx.android.link.Finding.Status
 import dev.nyx.android.link.FindingLines
-import dev.nyx.android.link.Hunk
 import dev.nyx.android.link.Review
 
 /** The content of the designs of the review findings. Times are in Unix seconds. */

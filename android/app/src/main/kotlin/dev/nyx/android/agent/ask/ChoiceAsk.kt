@@ -18,10 +18,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import dev.nyx.android.R
 import dev.nyx.android.agent.AgentType
 import dev.nyx.android.agent.askTitle
 import dev.nyx.android.design.Nyx

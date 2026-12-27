@@ -10,7 +10,6 @@ import dev.nyx.android.link.LookLink
 import dev.nyx.android.link.LookNews
 import dev.nyx.android.link.LookShot
 import dev.nyx.android.link.LookTarget
-import dev.nyx.android.link.PictureData
 import dev.nyx.android.link.Untyped
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers

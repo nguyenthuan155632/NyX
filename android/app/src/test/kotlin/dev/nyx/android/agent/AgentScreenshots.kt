@@ -2,21 +2,7 @@ package dev.nyx.android.agent
 
 import androidx.compose.foundation.layout.Column
 import dev.nyx.android.attach.Echo
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CoroutineScope
-import dev.nyx.android.settings.PictureSize
-import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.AgentInfo
-import dev.nyx.android.attach.ScriptedUploads
-import dev.nyx.android.attach.Preparer
-import dev.nyx.android.attach.PictureFiles
-import dev.nyx.android.attach.Outgoing
-import dev.nyx.android.attach.Outbox
-import dev.nyx.android.attach.Attachments
-import dev.nyx.android.attach.Attaching
-import androidx.test.core.app.ApplicationProvider
-import android.app.Application
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
@@ -59,7 +45,6 @@ import dev.nyx.android.screens.settle
 import dev.nyx.android.screens.show
 import dev.nyx.android.words.rememberWords
 import dev.nyx.android.voice.ScriptedSpeech
-import dev.nyx.android.words.phoneWords
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith

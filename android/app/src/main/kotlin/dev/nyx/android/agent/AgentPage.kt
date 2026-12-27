@@ -34,7 +34,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.R
 import dev.nyx.android.agent.ask.AskActions
 import dev.nyx.android.agent.ask.AskPanel
@@ -58,7 +57,6 @@ import dev.nyx.android.attach.dropsPictures
 import dev.nyx.android.attach.rememberAttachField
 import dev.nyx.android.attach.rememberDraft
 import dev.nyx.android.design.LowBelow
-import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.Space
 import dev.nyx.android.design.WideFrom
 import dev.nyx.android.design.dragEnds

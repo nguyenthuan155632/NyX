@@ -20,7 +20,6 @@ import dev.nyx.android.NyxApplication
 import dev.nyx.android.sampleLink
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.fake.FakeAgentSession
-import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeLink.Scene
 import dev.nyx.android.notify.NoticeLinks
 import dev.nyx.android.notify.OpenRequest

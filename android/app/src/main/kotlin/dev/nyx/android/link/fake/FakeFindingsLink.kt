@@ -1,6 +1,5 @@
 package dev.nyx.android.link.fake
 
-import dev.nyx.android.link.AgentTarget
 import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Finding.Status
