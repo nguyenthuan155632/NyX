@@ -24,6 +24,7 @@
 
 mod address;
 mod agent;
+mod agent_command;
 mod agent_news;
 mod agent_tidy;
 mod base64;
@@ -72,6 +73,7 @@ pub use agent::{
     AgentAsk, AgentChange, AgentChoice, AgentFile, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, AskedBy, EditKind, EditLine,
     PictureSource, StepDetail, StepKind, SubAgent, SubState,
 };
+pub use agent_command::{AgentCommand, AgentCommands, CommandOpens, CommandSource};
 pub use client::{ConnectError, Credentials, Event, PairError, Paired, Pending, RequestError, Session, pair};
 pub use findings::{AgentTarget, Finding, FindingCheck, FindingLines, FindingRepair, FindingSide, FindingStatus, Review, ReviewState, Severity};
 pub use git::{ChangeKind, ChangedFile, CommitAnswer, CommitDone, DiffLine, FileDiff, GitRefusal, GitStatus, Hunk, LineKind, Repo};

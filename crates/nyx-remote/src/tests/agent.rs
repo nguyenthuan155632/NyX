@@ -225,6 +225,7 @@ fn an_app_without_conversations_says_that_it_has_none() {
     assert_eq!(refused(session.agent_older(7, "1", 1, LONG)), no);
     assert_eq!(refused(session.agent_detail(7, "1", LONG)), no);
     assert_eq!(refused(session.agent_reply(7, "x", LONG)), no);
+    assert_eq!(refused(session.agent_commands(7, LONG)), no);
     assert_eq!(refused(session.agent_approve(7, "a", LONG)), no);
     assert_eq!(refused(session.agent_deny(7, "a", LONG)), no);
     assert_eq!(refused(session.agent_choose(7, "a", 0, LONG)), no);

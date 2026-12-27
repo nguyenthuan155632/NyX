@@ -11,6 +11,7 @@ use crate::measure;
 #[cfg(doc)]
 use super::Server;
 use crate::agent::{AgentPage, AgentView, StepDetail};
+use crate::agent_command::AgentCommands;
 use crate::findings::{AgentTarget, FindingLines, Review};
 use crate::git::{CommitAnswer, FileDiff, GitRefusal, GitStatus, Repo};
 use crate::look::{LookAct, LookOffer, LookTarget, Shot};
@@ -128,6 +129,12 @@ pub trait Host: Send + Sync + 'static {
     /// Give the agent `text`, and press Return.
     fn agent_reply(&self, pane: u64, text: &str) -> Result<(), String> {
         let _ = (pane, text);
+        Err(NO_AGENTS.into())
+    }
+    /// What can be typed after a `/` to the agent. What the file of a command says of
+    /// itself, never what it tells the agent.
+    fn agent_commands(&self, pane: u64) -> Result<AgentCommands, String> {
+        let _ = pane;
         Err(NO_AGENTS.into())
     }
     /// Answer the ask with the id `ask`. Only the host knows what the agent asks

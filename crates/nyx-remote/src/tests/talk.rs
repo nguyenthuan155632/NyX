@@ -9,7 +9,7 @@ use std::time::Instant;
 use super::mac::{Fake, Folder, Hand, LONG, Mac, times};
 use crate::limits::MAX_AGENT_ITEMS;
 use crate::{
-    AgentAnswer, AgentAsk, AgentChange, AgentGone, AgentInfo, AgentItem, AgentPage, AgentPermission, AgentStatus, AgentView, EditKind, EditLine, Event, Host, Mime, Notice, Picture, Session,
+    AgentAnswer, AgentAsk, AgentChange, AgentCommands, AgentGone, AgentInfo, AgentItem, AgentPage, AgentPermission, AgentStatus, AgentView, EditKind, EditLine, Event, Host, Mime, Notice, Picture, Session,
     StepDetail, Workspace, feature,
 };
 
@@ -68,6 +68,7 @@ pub(super) struct Talk {
     pub meanwhile: Mutex<Option<Box<dyn FnMut() + Send>>>,
     pub detail: Mutex<StepDetail>,
     pub picture: Mutex<Picture>,
+    pub commands: Mutex<AgentCommands>,
 }
 
 impl Host for Talk {
@@ -135,6 +136,11 @@ impl Host for Talk {
         self.usual.act(format!("reply of {} bytes to {pane}", text.len()))
     }
 
+    fn agent_commands(&self, pane: u64) -> Result<AgentCommands, String> {
+        self.usual.act(format!("commands of {pane}"))?;
+        Ok(self.commands.lock().unwrap().clone())
+    }
+
     fn agent_answer(&self, pane: u64, ask: &str, answer: AgentAnswer) -> Result<(), String> {
         let mut panes = self.panes.lock().unwrap();
         let said = panes.get_mut(&pane).ok_or("there is no such pane")?;
@@ -180,7 +186,7 @@ impl Office {
             let panes = (1..=40).map(|pane| (pane, Said::default())).collect();
             let detail = Mutex::new(StepDetail::Diff { lines: vec![line] });
             let picture = Picture { mime: Mime::Png, data: super::pictures::PNG.into(), width: 3, height: 2 };
-            let talk = Arc::new(Talk { usual, panes: Mutex::new(panes), subs: Mutex::default(), read: AtomicUsize::new(0), meanwhile: Mutex::default(), detail, picture: Mutex::new(picture) });
+            let talk = Arc::new(Talk { usual, panes: Mutex::new(panes), subs: Mutex::default(), read: AtomicUsize::new(0), meanwhile: Mutex::default(), detail, picture: Mutex::new(picture), commands: Mutex::default() });
             made = Some(talk.clone());
             talk
         });

@@ -6,6 +6,7 @@ use std::time::Duration;
 use super::error::RequestError;
 use super::session::Session;
 use crate::agent::{AgentPage, AgentView, StepDetail};
+use crate::agent_command::AgentCommands;
 use crate::picture::Picture;
 use crate::request::Request;
 
@@ -84,6 +85,12 @@ impl Session {
     /// those `text` may be empty.
     pub fn agent_reply_with(&self, pane: u64, text: &str, files: &[String], timeout: Duration) -> Result<(), RequestError> {
         self.tell(Request::AgentReply { pane, text: text.into(), files: files.into() }, timeout)
+    }
+
+    /// What can be typed after a `/` to the agent in `pane`. A Mac of before does not
+    /// know this and refuses it.
+    pub fn agent_commands(&self, pane: u64, timeout: Duration) -> Result<AgentCommands, RequestError> {
+        self.ask(Request::AgentCommands { pane }, timeout)
     }
 
     /// Let the agent do what it asks for in `ask`. The Mac refuses this and the

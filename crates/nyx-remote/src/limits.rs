@@ -50,6 +50,11 @@ pub const MAX_SIDE: u32 = 1000;
 pub const MAX_AGENTS: usize = 32;
 /// Most conversations of subagents one phone has open at once, beside those.
 pub const MAX_AGENT_SUBS: usize = 8;
+/// Most commands of an agent that are sent.
+pub const MAX_COMMANDS: usize = 500;
+/// Most characters of the name of one, and of each other text of it.
+pub const MAX_COMMAND_NAME: usize = 120;
+pub const MAX_COMMAND_WORDS: usize = 200;
 /// Most items of a conversation that are sent at once: those of an open one,
 /// and those in one reply.
 pub const MAX_AGENT_ITEMS: usize = 200;

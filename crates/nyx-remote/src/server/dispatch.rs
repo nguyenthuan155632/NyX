@@ -102,6 +102,7 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -
         Request::AgentDetail { pane, item, sub } => agent::detail(shared, pane, sub.as_deref(), &item),
         Request::AgentPicture { pane, item, picture, max, sub } => agent::picture(shared, pane, sub.as_deref(), &item, &picture, max),
         Request::AgentReply { pane, text, files } => agent::reply(shared, pane, &text, &files),
+        Request::AgentCommands { pane } => agent::commands(shared, pane),
         Request::AgentApprove { pane, ask } => agent::answer(shared, pane, &ask, AgentAnswer::Approve),
         Request::AgentDeny { pane, ask } => agent::answer(shared, pane, &ask, AgentAnswer::Deny),
         Request::AgentChoose { pane, ask, index } => agent::answer(shared, pane, &ask, AgentAnswer::Choose(index)),

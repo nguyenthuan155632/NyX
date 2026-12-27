@@ -4,6 +4,7 @@
 //! tests set.
 
 mod agent;
+mod agent_command;
 mod agent_flow;
 mod agent_subs;
 mod agent_wire;

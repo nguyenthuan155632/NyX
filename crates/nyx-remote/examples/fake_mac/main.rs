@@ -20,6 +20,7 @@
 
 mod album;
 mod changes;
+mod commands;
 mod helper;
 mod shell;
 mod sights;
@@ -36,7 +37,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use nyx_remote::{
-    AgentAnswer, AgentAsk, AgentChange, AgentGone, AgentPage, AgentStatus, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines,
+    AgentAnswer, AgentAsk, AgentChange, AgentCommands, AgentGone, AgentPage, AgentStatus, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines,
     FindingMark, GitRefusal, GitStatus, Host, Kind, Layout, LookAct, LookOffer, LookTarget, Note, Notice, Options, Pane, Picture, Repo, Review, Server, Shot, State, StepDetail, Tab, TermColor, TermGone,
     TermHistory, TermInput, TermScreen, TermStatus, Upload, Window, Workspace, feature, pairing_link,
 };
@@ -301,6 +302,11 @@ impl Host for FakeMac {
     fn agent_reply(&self, _: u64, text: &str) -> Result<(), String> {
         println!("request: reply {text:?}");
         self.say(Said::Text(text.into(), Sent::default()))
+    }
+
+    fn agent_commands(&self, pane: u64) -> Result<AgentCommands, String> {
+        println!("request: the commands of {pane}");
+        if pane == AGENT { Ok(commands::all()) } else { Err("there is no agent in this pane".into()) }
     }
 
     /// The path of a picture goes with the text, as it does to an agent in a

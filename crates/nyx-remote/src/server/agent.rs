@@ -149,6 +149,11 @@ pub(crate) fn reply(shared: &Shared, pane: u64, text: &str, files: &[String]) ->
     shared.host.agent_reply_with(pane, text, files).map(Value::from)
 }
 
+/// Read from the files of the person, so it can take a while.
+pub(crate) fn commands(shared: &Shared, pane: u64) -> Outcome {
+    value(shared.host.agent_commands(pane)?.tidy())
+}
+
 pub(crate) fn answer(shared: &Shared, pane: u64, ask: &str, answer: AgentAnswer) -> Outcome {
     check("id", ask, MAX_ID)?;
     shared.host.agent_answer(pane, ask, answer).map(Value::from)

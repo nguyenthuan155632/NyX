@@ -52,6 +52,7 @@ const REQUESTS: &[&str] = &[
     r#"{"t":"agent_sub","id":1,"pane":7,"item":"a"}"#,
     r#"{"t":"agent_sub_close","id":1,"pane":7,"item":"a"}"#,
     r#"{"t":"agent_reply","id":1,"pane":7,"text":"go on","files":["ab"]}"#,
+    r#"{"t":"agent_commands","id":1,"pane":7}"#,
     r#"{"t":"agent_approve","id":1,"pane":7,"ask":"a"}"#,
     r#"{"t":"agent_choose","id":1,"pane":7,"ask":"a","index":1}"#,
     r#"{"t":"agent_restart","id":1,"pane":7}"#,
