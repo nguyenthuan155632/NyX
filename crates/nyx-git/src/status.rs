@@ -393,7 +393,7 @@ pub(crate) fn numstat_record<'a>(record: &'a [u8], rest: &mut impl Iterator<Item
 }
 
 /// Puts numstat counts on the matching files.
-fn join_counts(files: &mut [FileChange], numstat: Vec<Numstat>) {
+pub(crate) fn join_counts(files: &mut [FileChange], numstat: Vec<Numstat>) {
     let by_path: HashMap<PathBuf, Option<LineCounts>> = numstat.into_iter().map(|n| (n.path, n.lines)).collect();
     for file in files {
         if let Some(lines) = by_path.get(&file.path) {

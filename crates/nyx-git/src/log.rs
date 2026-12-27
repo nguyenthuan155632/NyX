@@ -8,7 +8,7 @@ use crate::diff::{Diff, DiffLimits, mark_cut, parse_diff};
 use crate::error::{Error, Result};
 use crate::repo::Repo;
 use crate::run::{Output, broke_off, bytes_to_path, check_rev, line, records, rows};
-use crate::status::{DIFF_OPTIONS, FileChange, FileStatus, numstat_record};
+use crate::status::{DIFF_OPTIONS, FileChange, FileStatus, join_counts, numstat_record};
 
 /// What kind of ref a label names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -235,12 +235,15 @@ pub(crate) fn parse_raw_numstat(bytes: &[u8]) -> Result<Vec<FileChange>> {
             counts.push(numstat_record(part, &mut parts)?);
         }
     }
-    // Both lists come in the same order; match by path anyway, to be safe.
-    for n in counts {
-        if let Some(f) = files.iter_mut().find(|f| f.path == n.path) {
+    // Both lists come in the same order, so the counts of a file are at its
+    // place. Should they not be, they are looked up by path.
+    if files.iter().map(|f| &f.path).eq(counts.iter().map(|n| &n.path)) {
+        for (f, n) in files.iter_mut().zip(counts) {
             f.lines = n.lines;
             f.binary = n.lines.is_none();
         }
+    } else {
+        join_counts(&mut files, counts);
     }
     Ok(files)
 }
@@ -539,5 +542,27 @@ mod tests {
         assert_eq!((files[1].status, files[1].binary, files[1].lines), (FileStatus::Added, true, None));
         assert_eq!((files[2].status, &files[2].path, files[2].orig_path.as_ref()), (FileStatus::Renamed, &p("new dir/x.rs"), Some(&p("old dir/x.rs"))));
         assert_eq!(files[2].lines.map(|l| (l.added, l.removed)), Some((0, 0)));
+    }
+
+    /// A commit of a whole folder of packages: with a search of all files for
+    /// each count, this took seconds.
+    #[test]
+    fn counts_of_a_huge_commit() {
+        const FILES: usize = 50_000;
+        let name = |i: usize| format!("lib/site-packages/pkg/module_{i:05}.py");
+        let raw: String = (0..FILES).map(|i| format!(":000000 100644 0000000 1111111 A\0{}\0", name(i))).collect();
+        let count = |i: usize| format!("{i}\t0\t{}\0", name(i));
+        let in_order: String = (0..FILES).map(count).collect();
+        let turned_round: String = (0..FILES).rev().map(count).collect();
+        for counts in [in_order, turned_round] {
+            let start = std::time::Instant::now();
+            let files = parse_raw_numstat(format!("{raw}{counts}").as_bytes()).unwrap();
+            let took = start.elapsed();
+            assert_eq!(files.len(), FILES);
+            for (i, f) in files.iter().enumerate() {
+                assert_eq!(f.lines.map(|l| (l.added, l.removed)), Some((i as u32, 0)), "{:?}", f.path);
+            }
+            assert!(took.as_secs() < 2, "{took:?}");
+        }
     }
 }
