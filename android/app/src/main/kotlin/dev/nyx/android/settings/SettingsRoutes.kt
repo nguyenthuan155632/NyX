@@ -4,8 +4,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
@@ -164,4 +166,7 @@ private fun SettingsHome(nav: NavHostController, entry: NavBackStackEntry, conta
 }
 
 @Composable
-private fun phoneLanguage(): String = Locale.getDefault().toLanguageTag()
+private fun phoneLanguage(): String = remember(LocalConfiguration.current) { languageNow() }
+
+/** Of the phone: the page itself counts in English. */
+private fun languageNow() = Locale.getDefault().toLanguageTag()
