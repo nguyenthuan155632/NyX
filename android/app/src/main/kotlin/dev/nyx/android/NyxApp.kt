@@ -55,7 +55,7 @@ fun NyxApp(container: AppContainer) {
         SharedFilesHost(
             link,
             container.shared,
-            onAgent = { pane, shared -> container.outbox.run { agent(pane).add(shared.map { source(it) }) } },
+            onAgent = { pane, shared -> container.outbox.run { agent(pane).bring(shared.map { source(it) }) } },
             onTerminal = { pane, shared -> container.outbox.run { terminal(pane).send(source(shared)) } },
             onOpen = { container.notices.request.value = it },
         )

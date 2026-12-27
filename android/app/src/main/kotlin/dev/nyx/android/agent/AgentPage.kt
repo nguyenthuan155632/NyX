@@ -192,6 +192,13 @@ private fun Chat(
     var begins by remember { mutableStateOf(false) }
     // It was for that question, and not for whatever brings the field later.
     LaunchedEffect(ask?.id) { begins = false }
+    val brought = attaching?.outgoing?.brought == true && view.status != AgentStatus.Loading
+    LaunchedEffect(brought) {
+        if (!brought) return@LaunchedEffect
+        // The answers would cover it.
+        writingTo = ask?.id
+        attaching?.outgoing?.seen()
+    }
     // How often something was sent from here.
     var said by remember { mutableIntStateOf(0) }
 

@@ -45,6 +45,8 @@ import androidx.test.espresso.Espresso
 import dev.nyx.android.agent.ask.TapGate
 import dev.nyx.android.agent.commands.CommandBook
 import dev.nyx.android.attach.Attaching
+import dev.nyx.android.attach.Source
+import dev.nyx.android.attach.Unfit
 import dev.nyx.android.link.AgentCommand
 import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Prompt
@@ -741,6 +743,19 @@ class AgentPageTest {
         misses("May not have been sent")
         holds("Go on")
         assertEquals(listOf("reply Go on"), calls.made)
+    }
+
+    @Test
+    fun `what another app shared is in view although the agent asks something`() {
+        attaching = attaching()
+        attaching!!.outgoing.bring(listOf(Source { throw Unfit("Nothing in it.") }))
+        open(view(AgentStatus.Loading, emptyList()))
+        change(permission)
+        pause(1_000)
+        sees("Nothing in it.")
+        misses("Approve once")
+        tap("Back to the answers")
+        sees("Approve once")
     }
 
     @Test

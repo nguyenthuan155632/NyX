@@ -142,6 +142,20 @@ class Outgoing(
         tooMany = !pictures.add(sources, room)
     }
 
+    /** Another app gave them, and the page was not open to show it. */
+    var brought by mutableStateOf(false)
+        private set
+
+    fun bring(sources: List<Source>) {
+        add(sources)
+        brought = true
+    }
+
+    /** The page shows them. */
+    fun seen() {
+        brought = false
+    }
+
     /** The conversation of the Mac has these: nothing of them is kept here. */
     fun told(echoes: List<Echo>) = echoes.forEach { echo -> echo.attached.forEach { pictures.remove(it.id) } }
 
