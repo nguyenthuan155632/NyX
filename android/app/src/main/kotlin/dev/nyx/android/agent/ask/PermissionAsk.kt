@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -16,7 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.agent.AgentButton
 import dev.nyx.android.agent.AgentGlyphs
@@ -142,28 +143,25 @@ private fun Place(ask: Permission, shape: DockShape) {
     // Lying on its side, the phone has room for the folder only. For a risky command the branch matters.
     val branch = ask.branch?.takeIf { shape is DockShape.Below || ask.risky }
     if (ask.folder == null && branch == null) return
-    val muted = Nyx.colors.muted
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        ask.folder?.let {
-            GlyphIcon(AgentGlyphs.Folder, 16.dp, muted, description = "Folder")
-            PlaceName(it, Modifier.weight(1f, fill = false))
-        }
-        branch?.let {
-            GlyphIcon(Glyphs.Branch, 15.dp, muted, description = "Branch")
-            PlaceName(it, Modifier.weight(1f, fill = false))
-        }
+    // Never cut: where a command runs belongs to what is approved.
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        ask.folder?.let { PlaceName(AgentGlyphs.Folder, 16.dp, "Folder", it) }
+        branch?.let { PlaceName(Glyphs.Branch, 15.dp, "Branch", it) }
     }
 }
 
 @Composable
-private fun PlaceName(text: String, modifier: Modifier) = Text(
-    text,
-    modifier,
-    style = NyxType.path,
-    color = Nyx.colors.muted,
-    maxLines = 1,
-    overflow = TextOverflow.Ellipsis,
-)
+private fun PlaceName(glyph: Glyph, size: Dp, kind: String, name: String) = Row(
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    GlyphIcon(glyph, size, Nyx.colors.muted, description = kind)
+    Text(name, style = NyxType.path, color = Nyx.colors.muted)
+}
 
 @Composable
 private fun RiskNote() = Row(

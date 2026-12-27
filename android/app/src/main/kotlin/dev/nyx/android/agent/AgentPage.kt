@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -93,11 +94,11 @@ fun AgentPage(
         val shape = if (low) DockShape.Beside(bottom) else DockShape.Below(bottom, maxHeight * 0.75f)
         if (both) {
             Row {
-                Chat(view, voice, shape, bottom, actions, titleModifier, switch = false, Modifier.weight(1f))
+                Chat(view, voice, shape, bottom, actions, switch = false, Modifier.weight(1f), titleModifier)
                 TerminalBeside(terminal)
             }
         } else {
-            Chat(view, voice, shape, bottom, actions, titleModifier, switch = true, Modifier.fillMaxSize())
+            Chat(view, voice, shape, bottom, actions, switch = true, Modifier.fillMaxSize(), titleModifier)
         }
     }
 }
@@ -109,14 +110,14 @@ private fun Chat(
     shape: DockShape,
     bottom: Dp,
     actions: AgentActions,
-    titleModifier: Modifier,
     switch: Boolean,
     modifier: Modifier,
+    titleModifier: Modifier,
 ) {
     val ask = view.ask
     val online = view.status !is AgentStatus.ReadOnly
     var draft by rememberSaveable { mutableStateOf("") }
-    var speaking by rememberSaveable { mutableStateOf(false) }
+    var speaking by remember { mutableStateOf(false) }
     // Holds until the agent asks something else, so that the answers do not come back while a reply is on its way.
     var writing by rememberSaveable(ask?.id) { mutableStateOf(false) }
 

@@ -16,7 +16,7 @@ import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.main.MainFrame
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/** 14:32 in the time zone the tests run in is not known, so the pictures only show some time. */
+/** The pictures show it in the time zone of the machine, so not as the 14:32 of the design. */
 const val SINCE = 1_800_000_000L
 
 fun view(

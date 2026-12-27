@@ -68,7 +68,8 @@ fun ReplyBar(
         if (onAnswers != null) QuietAnswer("Back to the answers", onAnswers, Modifier.padding(top = 4.dp))
         Row(
             Modifier
-                .widthIn(max = ReadingWidth)
+                // As wide as the conversation above, which has the same margins.
+                .widthIn(max = ReadingWidth + 32.dp)
                 .padding(start = 16.dp, end = 16.dp, top = if (onAnswers == null) 10.dp else 0.dp, bottom = 6.dp)
                 .alpha(if (enabled) 1f else 0.5f),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

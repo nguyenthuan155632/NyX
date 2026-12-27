@@ -134,7 +134,7 @@ private fun Prompt(text: String) = Box(Modifier.fillMaxWidth(), contentAlignment
         Text(
             text,
             Modifier
-                .widthIn(max = 300.dp)
+                .widthIn(max = 332.dp)
                 .background(Nyx.colors.sunken, RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             style = NyxType.note,

@@ -17,7 +17,7 @@ private class OpenConversation(val session: AgentSession) : ViewModel() {
     override fun onCleared() = session.close()
 }
 
-/** The conversation of the agent in [pane]. */
+/** The conversation of the agent in [pane]. [terminal] is its terminal, for screens wide enough to show both. */
 @Composable
 fun AgentScreen(
     agents: AgentLink,
@@ -28,6 +28,7 @@ fun AgentScreen(
     onBack: () -> Unit,
     onTerminal: () -> Unit,
     onRetry: () -> Unit,
+    terminal: (@Composable () -> Unit)? = null,
 ) {
     val session = viewModel(key = "conversation $pane") { OpenConversation(agents.open(pane)) }.session
     val status by session.status.collectAsStateWithLifecycle()
@@ -59,6 +60,7 @@ fun AgentScreen(
                 retry = onRetry,
             ),
             titleModifier = gesture,
+            terminal = terminal,
         )
     }
 }
