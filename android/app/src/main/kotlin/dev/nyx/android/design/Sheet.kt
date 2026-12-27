@@ -21,10 +21,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
+import dev.nyx.android.R
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.launch
@@ -89,11 +92,13 @@ fun SheetBody(scrolls: Boolean = true, content: @Composable ColumnScope.() -> Un
     )
 }
 
-/** The handle of a sheet, with the room around it. */
+/** The handle of a sheet, with the room around it. A tap on it closes the sheet, and that is what a screen reader says. */
 @Composable
 fun SheetHandle() {
+    val says = stringResource(R.string.sheet_handle)
     Box(
         Modifier
+            .semantics { contentDescription = says }
             .padding(top = 12.dp, bottom = 18.dp)
             .size(36.dp, 4.dp)
             .background(Nyx.colors.muted.copy(alpha = 0.5f), CircleShape),

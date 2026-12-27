@@ -1,6 +1,7 @@
 package dev.nyx.android.design
 
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
@@ -37,6 +38,15 @@ class SheetTest {
         send.performSemanticsAction(SemanticsActions.OnClick)
         compose.mainClock.advanceTimeBy(2_000)
         assertEquals(1, sent)
+        assertEquals(1, gone)
+    }
+
+    @Test
+    fun `its handle says what a tap on it does`() {
+        var gone = 0
+        compose.setContent { NyxTheme { NyxSheet({ gone++ }) { NyxButton("Send", {}) } } }
+        compose.onNodeWithContentDescription("Close this sheet").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
         assertEquals(1, gone)
     }
 

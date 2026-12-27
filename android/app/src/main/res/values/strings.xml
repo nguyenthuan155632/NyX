@@ -554,6 +554,7 @@
     <string name="agent_step_closed">Closed</string>
     <string name="open">Open</string>
     <string name="close">Close</string>
+    <string name="sheet_handle">Close this sheet</string>
     <string name="voice_listening">Listening</string>
     <string name="voice_not_listening">Not listening</string>
     <string name="voice_again">Speak again</string>
