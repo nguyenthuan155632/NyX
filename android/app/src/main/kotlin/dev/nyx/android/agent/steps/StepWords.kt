@@ -7,21 +7,36 @@ import dev.nyx.android.words.Words
 
 // What the line over folded steps says. Pure functions.
 
-/** "Read 3 files, edited 2, ran 4 commands". A step that is alone speaks for itself. */
+/** "Read 3 files, edited 2, ran 4 commands, 1 denied". A step that is alone speaks for itself. */
 fun stepsInWords(steps: List<Step>, words: Words): String {
     steps.singleOrNull()?.let { return it.title }
-    val read = filesOf(steps, Kind.Read)
-    val edited = filesOf(steps, Kind.Edit)
-    fun count(kind: Kind) = steps.count { it.kind == kind }
+    val denied = steps.count { it.denied }
+    val (waiting, done) = steps.filterNot { it.denied }.partition { it.pending }
+    val read = filesOf(done, Kind.Read)
+    val edited = filesOf(done, Kind.Edit)
+    fun count(kind: Kind) = done.count { it.kind == kind }
     val parts = listOf(
         R.plurals.agent_steps_read to read,
         (if (read > 0) R.plurals.agent_steps_edited_too else R.plurals.agent_steps_edited) to edited,
         R.plurals.agent_steps_searched to count(Kind.Search),
         R.plurals.agent_steps_ran to count(Kind.Run),
         R.plurals.agent_steps_other to count(Kind.Other),
+        R.plurals.agent_steps_denied to denied,
+        R.plurals.agent_steps_waiting to waiting.size,
     ).filter { it.second > 0 }.map { (text, count) -> words.plural(text, count, count) }
     return parts.reduce { line, part -> words.text(R.string.agent_steps_and, line, part) }.replaceFirstChar { it.uppercase() }
 }
+
+/** It was not let run. The Mac says that in the title alone, and calls it failed as well. */
+internal val Step.denied: Boolean get() = failed && title.startsWith("Denied ")
+
+/**
+ * It runs, or waits for the person, which only its title says: "Run" where it is "Ran" once it is done. A file that is
+ * being read is called the same before and after.
+ */
+internal val Step.pending: Boolean get() = title.substringBefore(' ') in Doing
+
+private val Doing = setOf("Run", "Edit", "Write", "Search", "Ask:", "Use")
 
 /** The same file counts once, and "Read 3 files" as three. */
 private fun filesOf(steps: List<Step>, kind: Kind): Int {

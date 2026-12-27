@@ -55,6 +55,18 @@ class EntriesTest {
     }
 
     @Test
+    fun `what was denied or is not done yet was not done`() {
+        val denied = step("d", title = "Denied npm i").copy(failed = true)
+        val waits = step("w", title = "Run npm test")
+        assertEquals("Ran 1 command, 1 denied, 1 not done yet", stepsInWords(listOf(step("1"), denied, waits), words))
+        val doing = listOf("Edit a.ts", "Write b.ts", "Search for x", "Ask: Which one?", "Use browser").map { step(it, Step.Kind.Other, it) }
+        assertEquals("5 not done yet", stepsInWords(doing, words))
+        assertEquals("2 denied", stepsInWords(listOf(denied, denied.copy(id = "e", kind = Step.Kind.Edit)), words))
+        assertEquals("Denied npm i", stepsInWords(listOf(denied), words))
+        assertEquals("Denied" to "npm i", targetOf(denied.title))
+    }
+
+    @Test
     fun `a title is what was done, and to what`() {
         assertEquals("Ran" to "pnpm test auth", targetOf("Ran pnpm test auth"))
         assertNull(targetOf("Thinking"))

@@ -46,10 +46,11 @@ import dev.nyx.android.words.rememberWords
 @Composable
 fun StepGroup(steps: List<Step>, open: Boolean, onToggle: () -> Unit, onStep: (Step) -> Unit) {
     val colors = Nyx.colors
-    val failed = steps.count { it.failed }
+    val alone = steps.singleOrNull()
+    // Those that were denied are counted for themselves.
+    val failed = steps.count { it.failed && (alone != null || !it.denied) }
     val turn by animateFloatAsState(if (open) 90f else 0f, label = "turn")
     val state = stringResource(if (open) R.string.agent_step_open else R.string.agent_step_closed)
-    val alone = steps.singleOrNull()
     Column {
         Row(
             Modifier

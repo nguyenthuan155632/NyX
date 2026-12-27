@@ -420,6 +420,14 @@
         <item quantity="one">took %1$d other step</item>
         <item quantity="other">took %1$d other steps</item>
     </plurals>
+    <plurals name="agent_steps_denied">
+        <item quantity="one">%1$d denied</item>
+        <item quantity="other">%1$d denied</item>
+    </plurals>
+    <plurals name="agent_steps_waiting">
+        <item quantity="one">%1$d not done yet</item>
+        <item quantity="other">%1$d not done yet</item>
+    </plurals>
     <plurals name="agent_steps_failed">
         <item quantity="one">%1$d failed</item>
         <item quantity="other">%1$d failed</item>
