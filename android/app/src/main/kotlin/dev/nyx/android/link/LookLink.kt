@@ -101,7 +101,7 @@ sealed interface LookAct {
 class Untyped(message: String, val rest: String) : Exception(message)
 
 @Serializable
-enum class LookKey { Enter, Backspace, Tab, Esc, Up, Down, Left, Right }
+enum class LookKey { Enter, Backspace, Tab, Esc, Up, Down }
 
 @Serializable
 enum class LookWay {

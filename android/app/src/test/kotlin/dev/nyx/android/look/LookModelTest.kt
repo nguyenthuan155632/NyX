@@ -1,7 +1,6 @@
 package dev.nyx.android.look
 
 import android.graphics.Bitmap
-import androidx.compose.ui.geometry.Offset
 import androidx.core.graphics.createBitmap
 import androidx.lifecycle.ViewModelStore
 import dev.nyx.android.link.Loaded
@@ -168,7 +167,7 @@ class LookModelTest {
         model.refresh()
         pass(200)
         assertEquals("one under way is enough", 2, mac.shots)
-        model.tap(Offset(0.5f, 0.5f))
+        model.act(LookAct.Tap(0.5f, 0.5f))
         pass(LookModel.ACTED_MS + 300)
         assertEquals("what was done is seen", 3, mac.shots)
     }
@@ -222,7 +221,7 @@ class LookModelTest {
 
     @Test
     fun `refresh is heard right after a touch on the page`() = test { model ->
-        model.tap(Offset(0.5f, 0.5f))
+        model.act(LookAct.Tap(0.5f, 0.5f))
         pass(100)
         assertTrue("the page may still answer", model.state.value.loading)
         model.refresh()
@@ -264,7 +263,7 @@ class LookModelTest {
         model.act(LookAct.Scroll(0f, 0.25f))
         runCurrent()
         repeat(3) { model.act(LookAct.Scroll(0f, 0.25f)) }
-        model.tap(Offset(0.1f, 0.2f))
+        model.act(LookAct.Tap(0.1f, 0.2f))
         model.act(LookAct.Text("a"))
         pass(1_000)
         assertEquals(
@@ -276,7 +275,7 @@ class LookModelTest {
     @Test
     fun `after one that failed the rest is not done`() = test { model ->
         mac.answer = Result.failure(IllegalStateException("This page is private."))
-        model.tap(Offset(0.1f, 0.2f))
+        model.act(LookAct.Tap(0.1f, 0.2f))
         model.act(LookAct.Text("a"))
         pass(1_000)
         assertEquals(1, mac.acts.size)
@@ -296,7 +295,7 @@ class LookModelTest {
         assertEquals("ending", model.state.value.untyped)
         model.takeUntyped()
         mac.answer = Result.success(Unit)
-        model.tap(Offset(0.1f, 0.2f))
+        model.act(LookAct.Tap(0.1f, 0.2f))
         pass(1_000)
         assertNull(model.state.value.notDone)
         assertTrue("the page may answer with a new picture", model.state.value.loading)

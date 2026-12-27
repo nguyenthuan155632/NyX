@@ -1,6 +1,5 @@
 package dev.nyx.android.look
 
-import androidx.compose.ui.geometry.Offset
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.nyx.android.agent.pictures.decode
@@ -154,9 +153,6 @@ class LookModel(
             }
         }
     }
-
-    /** [place] is a part of the picture, see [LookAct]. */
-    fun tap(place: Offset) = act(LookAct.Tap(place.x, place.y))
 
     fun act(act: LookAct) {
         touched()
