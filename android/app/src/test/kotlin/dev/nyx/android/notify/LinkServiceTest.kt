@@ -189,6 +189,21 @@ class LinkServiceTest {
     }
 
     @Test
+    fun `a typed answer is kept when its question went before the Mac refused it`() {
+        link.show(Scene.AgentWaiting)
+        service = Robolectric.buildService(LinkService::class.java).create().startCommand(0, 1)
+        pass(LinkService.SETTLE_MS + 50)
+        link.answerRefusal = "It asks nothing any more."
+        press("Reply", typed = "Only on my branch")
+        assertEquals("Sending “Only on my branch”", up()?.title)
+        // Somebody answered at the Mac.
+        link.show(Scene.NothingWaiting)
+        pass(FakeLink.CHANGE_MS + 1_000)
+        assertNull(up())
+        assertEquals("Only on my branch", container.outbox.agent(CLAUDE).draft.text)
+    }
+
+    @Test
     fun `an answer that got no word from the Mac may have been sent, whatever the reason says`() {
         start(Scene.AgentWaiting)
         val talk = container.agents.open(CLAUDE) as FakeAgentSession

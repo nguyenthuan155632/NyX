@@ -158,7 +158,9 @@ class NoticeBoard(
         put(Posted(notice, Phase.Sending(answer.label)), alert = false)
         val refusal = MutableStateFlow<Refusal?>(null)
         send(notice, answer.gives) { why, unsure -> refusal.value = Refusal(why, unsure) }.onFailure { why ->
-            if (posted[pane]?.phase is Phase.Sending) put(Posted(notice, Phase.Failed(answer, why.message, unsure = (why as? NotDone)?.unsure == true)), alert = true)
+            val failed = Posted(notice, Phase.Failed(answer, why.message, unsure = (why as? NotDone)?.unsure == true))
+            // Without its question there is no place to say it, but what was typed is kept all the same.
+            if (posted[pane]?.phase is Phase.Sending) put(failed, alert = true) else rescue(failed)
             return
         }
         val arrived = withTimeoutOrNull(ARRIVE_MS) {

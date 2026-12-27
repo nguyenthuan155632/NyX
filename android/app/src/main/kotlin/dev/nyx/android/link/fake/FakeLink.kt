@@ -182,7 +182,14 @@ class FakeLink(
         }
     }
 
+    /** Why the next answers are not taken, which is told after [CHANGE_MS]. */
+    var answerRefusal: String? = null
+
     override suspend fun answer(pane: Long, text: String): Result<Unit> {
+        answerRefusal?.let {
+            delay(CHANGE_MS)
+            return Result.failure(Exception(it))
+        }
         scope.launch {
             delay(CHANGE_MS)
             changePane(pane) { it.copy(state = Pane.State.Working, since = now(), question = null) }
