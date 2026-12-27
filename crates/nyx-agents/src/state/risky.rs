@@ -143,7 +143,12 @@ fn pipelines(command: &str) -> Vec<Vec<String>> {
                 chars.next();
                 all.push(vec![String::new()]);
             }
-            (None, '|') => all.last_mut().expect("never empty").push(String::new()),
+            (None, '|') => {
+                chars.next_if_eq(&'&');
+                all.last_mut().expect("never empty").push(String::new());
+            }
+            // One that goes on behind the next, and not a part of `2>&1` or `&>`.
+            (None, '&') if chars.peek() != Some(&'>') && !part(&mut all).ends_with(['>', '<']) => all.push(vec![String::new()]),
             _ => part(&mut all).push(c),
         }
     }
