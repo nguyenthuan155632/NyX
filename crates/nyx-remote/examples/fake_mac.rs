@@ -112,10 +112,10 @@ fn main() -> io::Result<()> {
     let store = std::env::temp_dir().join("nyx-fake-mac").join("devices.json");
     println!("paired phones: {}", store.display());
     let options = Options { port, store, mac_name: name.clone(), nyx_version: env!("CARGO_PKG_VERSION").into() };
-    let server = Server::start(options, host.clone())?;
+    let server = Server::start_on_loopback(options, host.clone())?;
     let route = if flags.is_empty() { None } else { Some(Route::open(server.port())?) };
     let hosts = route.as_ref().map_or_else(|| vec!["127.0.0.1".into(), "10.0.2.2".into()], |route| route.hosts.clone());
-    println!("{name:?} listens on port {}", server.port());
+    println!("{name:?} listens on port {} of 127.0.0.1", server.port());
 
     let ticking = host.clone();
     thread::spawn(move || tick(&ticking));
