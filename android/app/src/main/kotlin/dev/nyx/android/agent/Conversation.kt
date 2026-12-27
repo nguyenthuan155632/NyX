@@ -5,10 +5,6 @@ import dev.nyx.android.link.AgentItem.Step
 
 // How the conversation stands on the screen and what follows its end. Pure functions.
 
-/** Steps stand close together; a command, whose output may show, stands apart from what was read and edited. */
-fun closeTogether(above: AgentItem?, below: AgentItem?): Boolean =
-    above is Step && below is Step && (above.kind == Step.Kind.Run) == (below.kind == Step.Kind.Run)
-
 /** Where the last rows of a list are. The offsets are in pixels, down from the top of what is seen. */
 data class ListEnd(val rows: Int, val lastSeen: Int, val lastBottom: Int, val viewBottom: Int)
 

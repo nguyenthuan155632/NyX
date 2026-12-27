@@ -6,6 +6,7 @@ import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.Pane
 import dev.nyx.android.words.Words
+import dev.nyx.android.words.elapsed
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -18,11 +19,15 @@ enum class StatusTone { Quiet, Working, Waiting, Finished, Stopped }
 /** The line under the name of the agent. */
 data class StatusLine(val text: String, val tone: StatusTone)
 
-/** [place] is the title of the tab the agent is in. */
-fun statusLine(status: AgentStatus, place: String?, words: Words): StatusLine = when (status) {
+/** [place] is the title of the tab the agent is in. While it works, it says for how long, if [since] is known. */
+fun statusLine(status: AgentStatus, place: String?, words: Words, since: Long? = null, now: Long = 0): StatusLine = when (status) {
     AgentStatus.Loading -> StatusLine(words.text(R.string.agent_opening), StatusTone.Quiet)
     AgentStatus.Ready -> StatusLine(words.within(R.string.agent_ready, R.string.agent_ready_in, place), StatusTone.Quiet)
-    is AgentStatus.Working -> StatusLine(words.within(R.string.pane_working, R.string.agent_working_in, place), StatusTone.Working)
+    is AgentStatus.Working -> {
+        val works = words.within(R.string.pane_working, R.string.agent_working_in, place)
+        val time = since?.let { elapsed(it, now, words) }
+        StatusLine(if (time == null) works else words.text(R.string.agent_working_for, works, time), StatusTone.Working)
+    }
     AgentStatus.Waiting -> StatusLine(words.text(R.string.agent_waiting), StatusTone.Waiting)
     AgentStatus.Finished -> StatusLine(words.text(R.string.pane_finished), StatusTone.Finished)
     is AgentStatus.Stopped -> StatusLine(words.text(R.string.agent_stopped), StatusTone.Stopped)

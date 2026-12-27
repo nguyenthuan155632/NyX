@@ -3,6 +3,9 @@ package dev.nyx.android.agent.markdown
 private const val ESCAPABLE = "\\`*_[]()#+-.!~|<>{}"
 private val Link = Regex("""\[([^\[\]]+)]\((https?://[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)""")
 
+/** An address that is written out. What ends a sentence is not part of it. */
+private val Address = Regex("""https?://[^\s<>"`|]*[^\s<>"`|.,;:!?'*_)\]]""")
+
 /** Splits a paragraph into runs of one look each. A mark without its partner is shown as it is. */
 fun parseInline(text: String): List<Span> {
     val spans = mutableListOf<Span>()
@@ -61,6 +64,15 @@ private fun read(text: String, look: Span, into: MutableList<Span>) {
                     endPlain()
                     read(link.groupValues[1], look.copy(link = link.groupValues[2]), into)
                     at = link.range.last + 1
+                    continue
+                }
+            }
+            'h' -> {
+                val address = if (look.link == null && text.getOrNull(at - 1)?.isLetterOrDigit() != true) Address.matchAt(text, at) else null
+                if (address != null) {
+                    endPlain()
+                    into += look.copy(text = address.value, link = address.value)
+                    at = address.range.last + 1
                     continue
                 }
             }

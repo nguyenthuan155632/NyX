@@ -69,14 +69,7 @@ internal fun PermissionAsk(agent: String, ask: Permission, gate: TapGate, shape:
                         AnswerButton(stringResource(R.string.home_deny), deny, it, ButtonLook.Outlined, shape, Glyphs.No, !gate.answered)
                     },
                 )
-                NyxButton(
-                    stringResource(R.string.agent_reply_else),
-                    { gate.pass(actions.replyInstead) },
-                    Modifier.fillMaxWidth(),
-                    ButtonLook.Text,
-                    ButtonSize.Small,
-                    enabled = !gate.answered,
-                )
+                ReplyInstead(enabled = !gate.answered) { gate.pass(actions.replyInstead) }
             }
         },
     ) {

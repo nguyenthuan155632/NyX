@@ -44,13 +44,13 @@ Colour is never the only sign: a state has an icon or a word beside its colour.
 | Tag | `Tag` with a `Tone` | soft colours, `TagShape` | A short fact, such as a severity. `Tone.Grave` has the full colour. |
 | Badge | `CountBadge` | `accent` | A number on an icon. |
 | Question card | `QuestionCard` | `accent`, `QuestionShape` | An agent waits. Nothing else fills a card with the accent. |
-| Step card | `StepCard` (package `agent.steps`), `ChangeCount` | `card`, `line` | One step of an agent, which opens to show what it changed or printed. |
+| Folded steps | `StepGroup` (package `agent.steps`), `ChangeCount` | `muted` | What an agent did between two messages, on one quiet line. Unfolded, each step has a line that opens its sheet. |
 | Tab card | `NyxCard`, `Divider` | `card`, `CardShape` | Any other card. |
 | Split picture | `SplitPicture` with a `SplitSize`, `LayoutMiniature` for the panes of a tab | `sunken`, `accent` | How a tab is split, in small. |
 | Split | `SplitPanes` | | Real content in the places of a `Layout`. |
 | Pane strip | `PaneStrip` (package `terminal`) | `tint` | Switches between the panes of a tab. It scrolls when the names do not fit. |
 | Keys | `KeyPad`, `KeyLine`, `KeyCap`; `ExtraKeys` (package `terminal`) puts them together | `sunken`, `card`, `KeyShape` | The keys a phone keyboard lacks. |
-| Reply field | `ReplyField` | `card`, `accent` | Writes to an agent: type, speak, send. Also the note to an agent that repairs. |
+| Reply field | `ReplyField` | `card`, `line`, `accent` | Writes to an agent: type, speak, send, all in one pill. With `floats` it lies over what scrolls below it. Also the note to an agent that repairs. |
 | Field | `NyxField` | `card`, `FieldShape` | One line of text, or more with `minLines`. On a sheet pass `fill = Nyx.colors.background`. |
 | Switch, segments | `NyxSwitch`, `SegmentedControl`, `Segments` with `Segment` for icons | `accent`, `sunken` | On or off; one of two to four. |
 | List | `SectionTitle`, `ListCard`, `ListRow`, `RowDivider` | `card`, `line` | Settings and files. |
@@ -73,11 +73,32 @@ These look like something above and are not, so they stay where they are:
   sends. `ChoiceRow` (`settings`) is a row of a `ListCard`.
 - `FilterRow` (`diff`) scrolls sideways with any number of choices. `SegmentedControl` fits two to four.
 - `BubbleButton` (`terminal`) stands on the dark bubble over a selection, close to others like it.
+- `CodeBox` (`agent.markdown`) is code in an answer: part of a document, so it follows the theme (`sunken`), has the name
+  of its language and a button to copy it. `CodeBlock` is what a terminal printed.
+- `ReplyInstead` (`agent.ask`) has the shape of a `ReplyField` but is a button: it leads from the answers to the field.
+- `PictureViewer` (`agent.pictures`) is dark in both themes, with `PictureColors`, like the camera with `ViewfinderColors`.
 - `CodeBlock` (`agent.steps`) and the output on `RefusedCard` (`changes`) are always dark, as in a terminal: they use
   `TerminalColors.Dark` in both themes.
 - `cardRow` (`diff`) draws a card in pieces, one for each row of a lazy list. `ListCard` holds all of its rows.
 - `AgentType`, `TerminalType` and `DiffType` have the sizes that only one feature uses. A size that two of them need
   belongs in `NyxType`.
+
+## The conversation of an agent
+
+It began as the boards in `design/android/agent-view/`. The paper, the serif question, the sheet with the answers and the
+switch to the terminal are theirs. The rest reads as a chat:
+
+- One column on the `background`, at most `ReadingWidth` wide and in the middle of a wide screen. No cards, no dividers.
+- What the person said is a bubble at the right in `said`, up to 85 % of the width. After 8 lines it folds.
+- What the agent says has no frame: a document in `AgentType.reading`, with headings, lists, quotes, tables and code. A
+  table and code scroll sideways in their own box and never widen the page.
+- Steps between two messages are one line in words. Pictures stand below that line, never inside it. What the agent does
+  now is the last line, with `WorkingDots`.
+- The reply field floats over the end of the conversation, which fades out below it. When the agent asks, the sheet
+  with the answers takes its place, and its last row leads to the field.
+- The list keeps to its end only while the person is there. Else a round button leads back, with a dot for news.
+- Holding a message offers to copy it or to select its text. What a held finger does is among the actions of a screen
+  reader too.
 
 ## Wide screens
 

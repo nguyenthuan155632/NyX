@@ -13,13 +13,17 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
 import dev.nyx.android.agent.ask.TapGate
 import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.fake.SampleAnswers
 import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.screens.PHONE
+import dev.nyx.android.screens.settle
 import dev.nyx.android.screens.show
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -171,10 +175,13 @@ class AgentPageTest {
     @Test
     fun `opening a step asks for its detail`() {
         open(view(AgentStatus.Finished))
+        misses("Edited session.ts")
+        tap("Read 3 files, edited 2")
         tap("Edited session.ts")
+        compose.settle()
         sees("Reading…")
         assertEquals(listOf("detail s3"), calls.made)
-        tap("Edited session.ts")
+        change(shown.copy(items = shown.items.map { if (it is AgentItem.Step) it.copy(detail = sample.detail(it)) else it }))
         misses("Reading…")
     }
 
@@ -184,18 +191,18 @@ class AgentPageTest {
         sees("Message number 40")
         change(shown.copy(items = long + Message("41", "Message number 41")))
         sees("Message number 41")
-        misses("New messages")
+        compose.onNodeWithContentDescription("Go to the latest").assertDoesNotExist()
 
         compose.onAllNodes(isRoot()).onLast().performTouchInput { swipeDown(startY = centerY, endY = bottom * 0.8f) }
         pause(2_000)
         misses("Message number 41")
-        misses("New messages")
+        compose.onNodeWithContentDescription("Go to the latest").assertIsDisplayed()
         change(shown.copy(items = shown.items + Message("42", "Message number 42")))
         misses("Message number 42")
-        tap("New messages")
+        tapOn("New messages")
         pause(2_000)
         sees("Message number 42")
-        misses("New messages")
+        compose.onNodeWithContentDescription("New messages").assertDoesNotExist()
     }
 
     @Test
@@ -215,5 +222,47 @@ class AgentPageTest {
         open(view(AgentStatus.Working("Thinking"), long))
         change(view(AgentStatus.Waiting, long, sample.permission(SINCE)))
         sees("Message number 40")
+    }
+
+    @Test
+    fun `a failed step makes its line say so, and what goes on is below`() {
+        open(view(AgentStatus.Working("Running pnpm test auth"), sample.working.dropLast(1)))
+        sees("Read 3 files, edited 2, ran 1 command · 1 failed")
+        sees("Running pnpm test auth…")
+        change(view(AgentStatus.Working(), sample.working))
+        sees("Thinking…")
+    }
+
+    @Test
+    fun `a long prompt is folded`() {
+        val text = (1..20).joinToString("\n") { "Line $it" }
+        open(view(AgentStatus.Finished, listOf(AgentItem.Prompt("1", text))))
+        tap("Show more")
+        tap("Show less")
+        sees("Show more")
+    }
+
+    @Test
+    fun `holding a message offers to copy it`() {
+        open(view(AgentStatus.Finished, long.take(1)))
+        compose.onNodeWithText("Message number 1").performTouchInput { longClick() }
+        compose.settle()
+        sees("Select text")
+        tap("Copy")
+        compose.settle()
+        misses("Select text")
+    }
+
+    @Test
+    fun `a picture opens over the page, among all the others`() {
+        open(view(AgentStatus.Finished, SampleAnswers.pictures(SINCE)))
+        compose.onNodeWithContentDescription("Sign in, laptop, and 2 more").assertIsDisplayed()
+        tapOn("Sign in, small phone")
+        sees("3 of 7")
+        compose.onAllNodes(isRoot()).onLast().performTouchInput { swipeLeft() }
+        pause(1_500)
+        sees("4 of 7")
+        tapOn("Close")
+        misses("4 of 7")
     }
 }

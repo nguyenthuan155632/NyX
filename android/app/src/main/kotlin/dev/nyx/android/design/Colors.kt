@@ -28,6 +28,8 @@ data class NyxColors(
     /** The soft form of the accent: a secondary button, the selected destination. */
     val tint: Color,
     val onTint: Color,
+    /** Behind what the person said: the accent, as thin as it gets. */
+    val said: Color,
     /** Finished, added. */
     val good: Color,
     /** An agent at work, a finding of medium weight. */
@@ -72,6 +74,7 @@ val LightColors = NyxColors(
     onAccent = Color(0xFFFFFFFF),
     tint = Color(0xFFF6E1D6),
     onTint = Color(0xFF7E3218),
+    said = Color(0xFFF7E6DB),
     good = Color(0xFF4C6638),
     busy = Color(0xFF7F5510),
     running = Color(0xFF456079),
@@ -97,6 +100,7 @@ val DarkColors = NyxColors(
     onAccent = Color(0xFF2A140A),
     tint = Color(0xFF4A2C1F),
     onTint = Color(0xFFF6C4AC),
+    said = Color(0xFF3B2920),
     good = Color(0xFFA9C08D),
     busy = Color(0xFFE0B565),
     running = Color(0xFF9DB5D0),
@@ -110,6 +114,15 @@ val DarkColors = NyxColors(
     removedLine = Color(0xFF3C2622),
     scrim = Color(0xFF000000).copy(alpha = 0.55f),
 )
+
+/** Behind a picture that has the screen for itself, dark in both themes as well. */
+object PictureColors {
+    val ground = Color(0xFF12100E)
+    val frame = Color(0xFF2D2823)
+    val ink = Color(0xFFF1EADF)
+    val muted = Color(0xFFB5AA9C)
+    val accent = Color(0xFFF6C4AC)
+}
 
 /** The camera view is dark in both themes. */
 object ViewfinderColors {

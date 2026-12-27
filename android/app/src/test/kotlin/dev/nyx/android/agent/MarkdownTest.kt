@@ -1,6 +1,11 @@
 package dev.nyx.android.agent
 
 import dev.nyx.android.agent.markdown.Block
+import dev.nyx.android.agent.markdown.Block.Cell
+import dev.nyx.android.agent.markdown.Block.Quote
+import dev.nyx.android.agent.markdown.Block.Rule
+import dev.nyx.android.agent.markdown.Block.Side
+import dev.nyx.android.agent.markdown.Block.Table
 import dev.nyx.android.agent.markdown.Block.Code
 import dev.nyx.android.agent.markdown.Block.Heading
 import dev.nyx.android.agent.markdown.Block.Item
@@ -24,7 +29,7 @@ class MarkdownTest {
 
     @Test
     fun `headings and rules`() =
-        assertBlocks("## Done ##\ntext\n---\nmore", Heading(2, words("Done")), Paragraph(words("text")), Paragraph(words("more")))
+        assertBlocks("## Done ##\ntext\n---\nmore", Heading(2, words("Done")), Paragraph(words("text")), Rule, Paragraph(words("more")))
 
     @Test
     fun `lists keep their depth, their numbers and their second lines`() = assertBlocks(
@@ -40,7 +45,7 @@ class MarkdownTest {
     fun `code is left as it is written`() = assertBlocks(
         "Run\n```sh\n  a **b**\n\n# c\n```\nend",
         Paragraph(words("Run")),
-        Code("  a **b**\n\n# c"),
+        Code("  a **b**\n\n# c", "sh"),
         Paragraph(words("end")),
     )
 
@@ -48,11 +53,48 @@ class MarkdownTest {
     fun `a longer fence holds a shorter one`() = assertBlocks("````\n```\nx\n```\n````", Code("```\nx\n```"))
 
     @Test
-    fun `code that is still being written runs to the end`() = assertBlocks("```kotlin\nval a", Code("val a"))
+    fun `code that is still being written runs to the end`() = assertBlocks("```kotlin\nval a", Code("val a", "kotlin"))
 
     @Test
-    fun `a table is shown as code`() =
-        assertBlocks("| a | b |\n|---|---|\n| 1 | 2 |", Code("| a | b |\n|---|---|\n| 1 | 2 |"))
+    fun `a table has a side for each column, and as many cells in each row`() = assertBlocks(
+        "| a | b | c |\n|---|:-:|--:|\n| `x|y` | 2 |\n| 1 | 2 | 3 | 4 |\nend",
+        Table(
+            cells("a", "b", "c"),
+            listOf(listOf(Cell(listOf(Span("x|y", code = true))), Cell(words("2"), Side.Middle), Cell(emptyList(), Side.End)), cells("1", "2", "3")),
+        ),
+        Paragraph(words("end")),
+    )
+
+    private fun cells(vararg texts: String) = texts.zip(listOf(Side.Start, Side.Middle, Side.End)) { text, side -> Cell(words(text), side) }
+
+    @Test
+    fun `bars without a line of dashes are words`() = assertBlocks("a | b\nc | d", Paragraph(words("a | b\nc | d")))
+
+    @Test
+    fun `a quote holds blocks of its own`() = assertBlocks(
+        "> One\n> - two\n>> three\n\nend",
+        Quote(listOf(Paragraph(words("One")), Item(0, "•", words("two")), Quote(listOf(Paragraph(words("three")))))),
+        Paragraph(words("end")),
+    )
+
+    @Test
+    fun `quotes without an end do not go on for ever`() = assertEquals(1, parseMarkdown(">".repeat(20_000)).size)
+
+    @Test
+    fun `code and words under an item are set in with it`() = assertBlocks(
+        "1. one\n   - inner\n\n   ```\n   x\n     y\n   ```\n\n   more\n\nend",
+        Item(0, "1.", words("one")),
+        Item(1, "•", words("inner")),
+        Code("x\n  y", depth = 1),
+        Paragraph(words("more"), depth = 1),
+        Paragraph(words("end")),
+    )
+
+    @Test
+    fun `an address that is written out is a link, without the end of the sentence`() {
+        assertSpans("See https://a.dev/x?y=1. Or", Span("See "), Span("https://a.dev/x?y=1", link = "https://a.dev/x?y=1"), Span(". Or"))
+        assertSpans("**https://a.dev**", Span("https://a.dev", bold = true, link = "https://a.dev"))
+    }
 
     @Test
     fun `nothing gives nothing`() = assertBlocks("  \n\n")

@@ -1,9 +1,16 @@
 package dev.nyx.android.agent.ask
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,9 +20,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -119,6 +128,24 @@ internal fun AskQuestion(text: String, shape: DockShape) = Text(
     Modifier.semantics { heading() },
     style = if (shape is DockShape.Beside) AgentType.lowQuestion else NyxType.question,
 )
+
+/** Where the reply goes on other pages, in its shape. It leads to the field itself. */
+@Composable
+internal fun ReplyInstead(enabled: Boolean, onClick: () -> Unit) {
+    val colors = Nyx.colors
+    val shape = RoundedCornerShape(28.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(shape)
+            .background(colors.background)
+            .border(1.dp, colors.line, shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) { Text(stringResource(R.string.agent_reply_else), style = NyxType.body, color = colors.muted) }
+}
 
 /** While the link is down the question can be read, but not answered. */
 @Composable

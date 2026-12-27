@@ -110,7 +110,7 @@ private fun codeText(line: DiffRow.Line, columns: Int, colors: TerminalColors): 
 }
 
 /** The colours of code are those of the terminal that goes with the theme. */
-private fun TerminalColors.of(token: Token): Color = when (token) {
+internal fun TerminalColors.of(token: Token): Color = when (token) {
     Token.Keyword -> magenta
     Token.Call -> blue
     Token.Text -> green

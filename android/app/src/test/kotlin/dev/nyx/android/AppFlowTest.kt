@@ -72,6 +72,9 @@ class AppFlowTest {
 
     private fun sees(text: String) = compose.onNodeWithText(text).assertExists()
 
+    /** For how long is said too. */
+    private fun works(place: String) = compose.onNodeWithText("Working in $place", substring = true).assertExists()
+
     private fun back() {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         settle()
@@ -264,21 +267,21 @@ class AppFlowTest {
         compose.onNodeWithText("codex", useUnmergedTree = true).performClick()
         settle()
         settle(FakeAgentSession.READ_MS)
-        sees("Working in web")
-        sees("Editing timeout.test.ts")
+        works("web")
+        sees("Editing timeout.test.ts…")
         compose.onNodeWithContentDescription("Terminal").performClick()
         settle()
         compose.onNodeWithContentDescription("Opening the terminal").assertExists()
-        sees("Working in web")
+        works("web")
         compose.onNodeWithContentDescription("Chat").performClick()
         settle()
-        sees("Editing timeout.test.ts")
-        sees("Working in web")
+        sees("Editing timeout.test.ts…")
+        works("web")
         show(Scene.Reconnecting)
         sees("Last seen working")
         tap("Retry")
         settle(FakeLink.RECONNECT_MS)
-        sees("Working in web")
+        works("web")
         back()
         sees("All quiet")
     }
@@ -293,7 +296,7 @@ class AppFlowTest {
         settle()
         compose.activityRule.scenario.recreate()
         settle()
-        sees("Editing timeout.test.ts")
+        sees("Editing timeout.test.ts…")
         sees("Try again")
     }
 

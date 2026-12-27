@@ -8,12 +8,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.asImageBitmap
+import dev.nyx.android.agent.pictures.Pictures
+import dev.nyx.android.agent.pictures.Shot
 import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.Loaded
+import dev.nyx.android.link.fake.FakePictures
 import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.main.MainFrame
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +31,13 @@ fun view(
     items: List<AgentItem> = SampleConversation.edits,
     ask: AgentAsk? = null,
     name: String = "claude",
-) = AgentView(name, "api-server", "~/code/api-server", status, items, ask)
+) = AgentView(name, "api-server", "~/code/api-server", status, items, ask, now = SINCE)
+
+/** Draws the pictures of the sample at once. */
+object DrawnPictures : Pictures {
+    override fun kept(shot: Shot) = FakePictures.draw(shot.ref, 1024).asImageBitmap()
+    override suspend fun load(shot: Shot, side: Int) = Loaded.Ready(kept(shot))
+}
 
 /** Hears what a test says. */
 class ScriptedVoice(heard: String = "") : VoiceSource {
@@ -67,8 +78,9 @@ fun Page(
     view: AgentView,
     voice: VoiceSource = ScriptedVoice(),
     calls: Calls = Calls(),
+    pictures: Pictures = DrawnPictures,
     terminal: (@Composable () -> Unit)? = null,
-) = MainFrame(null, 0, {}) { bottom -> AgentPage(view, voice, bottom, calls.actions, terminal = terminal) }
+) = MainFrame(null, 0, {}) { bottom -> AgentPage(view, voice, bottom, calls.actions, terminal = terminal, pictures = pictures) }
 
 /** Stands where the terminal goes, which is not built here. */
 @Composable

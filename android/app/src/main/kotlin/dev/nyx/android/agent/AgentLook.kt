@@ -17,7 +17,16 @@ object AgentType {
     val riskNote = NyxType.paneName.copy(fontSize = 14.5.sp)
 
     val command = NyxType.path.copy(fontSize = 14.sp, lineHeight = 22.sp)
-    val inlineCode = NyxType.path.copy(fontSize = 14.5.sp)
+    val inlineCode = NyxType.path.copy(fontSize = 15.sp)
+
+    /** What the agent and the person say. The three headings are those of an answer. */
+    val reading = NyxType.lead
+    val heading1 = NyxType.lead.copy(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
+    val heading2 = NyxType.lead.copy(fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold)
+    val heading3 = NyxType.lead.copy(fontWeight = FontWeight.SemiBold)
+    val table = NyxType.status
+    val code = NyxType.diff
+    val steps = NyxType.status
 
     val sectionTitle = NyxType.button.copy(lineHeight = 22.sp)
     val option = NyxType.button.copy(fontSize = 16.5.sp, lineHeight = 22.sp)

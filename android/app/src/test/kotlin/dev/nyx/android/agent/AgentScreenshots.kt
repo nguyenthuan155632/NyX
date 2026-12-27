@@ -5,18 +5,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import dev.nyx.android.agent.ask.TapGate
 import dev.nyx.android.agent.voice.FakeVoiceSource
 import dev.nyx.android.link.AgentItem.Step
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.words.rememberWords
+import dev.nyx.android.agent.pictures.NoPictures
+import dev.nyx.android.link.fake.SampleAnswers
 import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.main.MainFrame
 import dev.nyx.android.screens.PHONE
 import dev.nyx.android.screens.PHONE_LANDSCAPE
 import dev.nyx.android.screens.TABLET
 import dev.nyx.android.screens.capture
+import dev.nyx.android.screens.settle
 import dev.nyx.android.screens.show
 import org.junit.Rule
 import org.junit.Test
@@ -50,7 +56,7 @@ class AgentScreenshots(private val theme: String) {
         for (tap in taps) {
             if (tap == "Speak") compose.onNodeWithContentDescription(tap).performClick()
             else compose.onNodeWithText(tap).performClick()
-            pause(600)
+            compose.settle()
         }
         capture("$name-$theme")
     }
@@ -88,11 +94,41 @@ class AgentScreenshots(private val theme: String) {
     fun finished() = picture("agent-finished") { Page(view(AgentStatus.Finished, sample.finished)) }
 
     @Test
-    fun stepsOpened() {
+    fun stepsUnfolded() = picture("agent-steps-unfolded", taps = listOf("Read 3 files, edited 2, ran 1 command · 1 failed")) {
+        Page(view(AgentStatus.Working("Running pnpm test auth"), sample.working))
+    }
+
+    @Test
+    fun stepOpened() {
         val opened = sample.working.map { if (it is Step) it.copy(detail = sample.detail(it)) else it }
-        picture("agent-steps-opened", taps = listOf("Edited timeout.ts", "Ran pnpm test auth")) {
-            Page(view(AgentStatus.Finished, opened.drop(3)))
+        picture("agent-step-opened", taps = listOf("Read 3 files, edited 2, ran 1 command · 1 failed", "Edited timeout.ts")) {
+            Page(view(AgentStatus.Finished, opened))
         }
+    }
+
+    @Test
+    fun longAnswer() {
+        picture("agent-long-answer-end") { Page(view(AgentStatus.Finished, SampleAnswers.long(SINCE))) }
+        compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(0)
+        pause(600)
+        capture("agent-long-answer-$theme")
+    }
+
+    @Test
+    fun pictures() = picture("agent-pictures") { Page(view(AgentStatus.Finished, SampleAnswers.pictures(SINCE))) }
+
+    @Test
+    fun viewer() {
+        compose.show(dark = theme == "dark") { Page(view(AgentStatus.Finished, SampleAnswers.pictures(SINCE))) }
+        pause(600)
+        compose.onNodeWithContentDescription("Sign in, small phone").performClick()
+        pause(600)
+        capture("agent-picture-viewer-$theme")
+    }
+
+    @Test
+    fun picturesOnTheirWay() = picture("agent-pictures-loading") {
+        Page(view(AgentStatus.Finished, SampleAnswers.pictures(SINCE)), pictures = NoPictures)
     }
 
     @Test
@@ -144,6 +180,13 @@ class AgentScreenshots(private val theme: String) {
     fun landscapeWorking() = picture("landscape-agent-working") {
         Page(view(AgentStatus.Working("Editing timeout.test.ts"), sample.working))
     }
+
+    @Test
+    @Config(qualifiers = TABLET)
+    fun tabletLongAnswer() = picture("agent-long-answer-tablet") { Page(view(AgentStatus.Finished, SampleAnswers.long(SINCE))) }
+
+    @Test
+    fun largeFontAnswer() = picture("agent-pictures-large-font", fontScale = 2f) { Page(view(AgentStatus.Working("Running pnpm test"), SampleAnswers.pictures(SINCE))) }
 
     @Test
     @Config(qualifiers = FOLDABLE)

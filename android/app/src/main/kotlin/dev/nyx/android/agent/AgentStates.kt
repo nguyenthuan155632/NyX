@@ -49,20 +49,18 @@ fun ReadingSkeleton(modifier: Modifier = Modifier) = Column(
     modifier
         .fillMaxSize()
         .described(stringResource(R.string.agent_reading))
-        .padding(horizontal = 16.dp, vertical = 12.dp),
+        .padding(horizontal = 20.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
 ) {
     SkeletonBar(64.dp, Modifier.align(Alignment.End).width(230.dp), corner = 20.dp)
-    for (part in listOf(0.94f, 0.88f, 0.4f, CARD, CARD, CARD, 0.9f, 0.62f)) {
-        if (part == CARD) {
-            SkeletonBar(46.dp, Modifier.fillMaxWidth(), corner = 14.dp)
-        } else {
-            SkeletonBar(14.dp, Modifier.fillMaxWidth(part))
-        }
+    for (part in listOf(0.94f, 0.88f, 0.4f, STEPS, 0.9f, 0.97f, 0.62f)) {
+        val around = if (part == STEPS) Modifier.padding(vertical = 10.dp) else Modifier
+        SkeletonBar(14.dp, around.fillMaxWidth(part))
     }
 }
 
-private const val CARD = -1f
+/** The line of the folded steps, with room around it. */
+private const val STEPS = 0.5f
 
 @Composable
 fun NothingAsked(agent: String, folder: String?, modifier: Modifier = Modifier) =

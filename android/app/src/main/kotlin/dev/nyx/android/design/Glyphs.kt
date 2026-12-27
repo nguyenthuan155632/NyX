@@ -90,6 +90,12 @@ object Glyphs {
         line("M3.5 12 h17")
     }
     val ToBottom = Glyph(24f, 1.7f) { line("M12 5 v13 M6 12.5 l6 6 l6 -6") }
+    val Picture = Glyph(24f, 1.7f) {
+        box(3.5f, 5f, 17f, 14f, 3f)
+        circle(8.5f, 9.8f, 1.5f)
+        line("M4 17 l5 -4 l3 2.5 l4 -4.5 l4.5 4.5")
+    }
+    val Select = Glyph(24f, 1.7f) { line("M12 5 v14 M8.5 3.5 c2 0 3.5 0.5 3.5 2 c0 -1.5 1.5 -2 3.5 -2 M8.5 20.5 c2 0 3.5 -0.5 3.5 -2 c0 1.5 1.5 2 3.5 2") }
     val Folder = Glyph(24f, 1.7f) { line("M3.5 6.5 h6 l2 2.5 h9 v9.5 h-17 z") }
     val Down = Glyph(24f, 1.7f) { line("M5.5 9 l6.5 6.5 L18.5 9") }
     val Minus = Glyph(24f, 1.7f) { line("M5 12 h14") }

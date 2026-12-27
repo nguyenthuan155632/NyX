@@ -24,10 +24,7 @@ import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.agent.AgentType
 import dev.nyx.android.agent.askTitle
-import dev.nyx.android.design.ButtonLook
-import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Nyx
-import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.words.rememberWords
@@ -37,14 +34,7 @@ internal fun ChoiceAsk(agent: String, ask: AgentAsk.Choice, gate: TapGate, shape
     Panel(
         shape,
         answers = {
-            NyxButton(
-                stringResource(R.string.agent_reply_else),
-                { gate.pass(actions.replyInstead) },
-                Modifier.fillMaxWidth(),
-                ButtonLook.Text,
-                ButtonSize.Small,
-                enabled = !gate.answered,
-            )
+            ReplyInstead(enabled = !gate.answered) { gate.pass(actions.replyInstead) }
         },
     ) {
         AskHeader(askTitle(agent, ask, rememberWords()))

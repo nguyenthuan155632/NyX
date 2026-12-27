@@ -26,6 +26,10 @@ class Follow(pinned: Boolean = true, lastRead: String? = null) {
     var pinned by mutableStateOf(pinned)
         internal set
 
+    /** The end is out of view, so there is somewhere to go back to. */
+    var isAway by mutableStateOf(false)
+        internal set
+
     /** The item that was the last when the end was last in view. */
     var lastRead by mutableStateOf(lastRead)
         internal set
@@ -64,6 +68,7 @@ fun rememberFollow(items: List<AgentItem>, activity: String?, extra: Any?): Pair
 
     LaunchedEffect(list, slack) {
         snapshotFlow { atEnd(list.end(), slack) to list.isScrollInProgress }.collect { (atEnd, scrolling) ->
+            follow.isAway = !atEnd
             follow.pinned = staysPinned(follow.pinned, atEnd, scrolling)
         }
     }
@@ -72,7 +77,7 @@ fun rememberFollow(items: List<AgentItem>, activity: String?, extra: Any?): Pair
     LaunchedEffect(newest) { if (follow.pinned) follow.toEnd(list) }
     // The keyboard and the panel with the answers take room from below.
     LaunchedEffect(list) {
-        snapshotFlow { list.layoutInfo.viewportSize.height }.distinctUntilChanged().collect {
+        snapshotFlow { list.layoutInfo.run { viewportSize.height to afterContentPadding } }.distinctUntilChanged().collect {
             if (follow.pinned) follow.toEnd(list)
         }
     }

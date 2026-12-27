@@ -9,13 +9,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.nyx.android.R
 import dev.nyx.android.agent.debug.AgentDebugMenu
+import dev.nyx.android.agent.pictures.PictureStore
 import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.link.AgentLink
 import dev.nyx.android.link.AgentSession
+import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.main.currentTime
 
 /** Keeps the conversation open while the phone is turned, and closes it with the screen. */
-private class OpenConversation(val session: AgentSession) : ViewModel() {
+private class OpenConversation(agents: AgentLink, pane: Long) : ViewModel() {
+    val session: AgentSession = agents.open(pane)
+    val pictures = PictureStore { item, picture, side -> agents.picture(pane, item, picture, side) }
+
     override fun onCleared() = session.close()
 }
 
@@ -32,23 +38,30 @@ fun AgentScreen(
     onRetry: () -> Unit,
     terminal: (@Composable () -> Unit)? = null,
 ) {
-    val session = viewModel(key = "conversation $pane") { OpenConversation(agents.open(pane)) }.session
+    val open = viewModel(key = "conversation $pane") { OpenConversation(agents, pane) }
+    val session = open.session
     val status by session.status.collectAsStateWithLifecycle()
     val items by session.items.collectAsStateWithLifecycle()
     val ask by session.ask.collectAsStateWithLifecycle()
     val unsent by session.unsent.collectAsStateWithLifecycle()
+    val readingOlder by session.readingOlder.collectAsStateWithLifecycle()
+    val now = currentTime(workspace)
     val tab = workspace?.windows.orEmpty().flatMap { it.tabs }.find { tab -> tab.panes.any { it.id == pane } }
+    val shown = tab?.panes?.find { it.id == pane }
 
     AgentDebugMenu(session) { gesture ->
         AgentPage(
             view = AgentView(
-                name = tab?.panes?.find { it.id == pane }?.name ?: stringResource(R.string.agent_unnamed),
+                name = shown?.name ?: stringResource(R.string.agent_unnamed),
                 place = tab?.title,
                 folder = tab?.folder,
                 status = status,
                 items = items,
                 ask = ask,
                 unsent = unsent,
+                since = shown?.takeIf { it.state == Pane.State.Working }?.since,
+                now = now,
+                readingOlder = readingOlder,
             ),
             voice = voice,
             bottom = bottom,
@@ -67,6 +80,7 @@ fun AgentScreen(
             ),
             titleModifier = gesture,
             terminal = terminal,
+            pictures = open.pictures,
         )
     }
 }

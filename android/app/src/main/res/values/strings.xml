@@ -337,6 +337,7 @@
     <string name="agent_ready">Ready</string>
     <string name="agent_ready_in">Ready in %1$s</string>
     <string name="agent_working_in">Working in %1$s</string>
+    <string name="agent_working_for">%1$s · %2$s</string>
     <string name="agent_waiting">Waiting for you</string>
     <string name="agent_stopped">Stopped</string>
     <string name="agent_only_terminal">Only the terminal can be shown</string>
@@ -378,6 +379,58 @@
     <string name="agent_folder">Folder</string>
     <string name="agent_step_reading">Reading…</string>
     <string name="agent_step_offline">Can’t be read while your Mac is offline.</string>
+    <string name="agent_step_failed">Failed</string>
+    <string name="agent_steps_and">%1$s, %2$s</string>
+    <plurals name="agent_steps_read">
+        <item quantity="one">read %1$d file</item>
+        <item quantity="other">read %1$d files</item>
+    </plurals>
+    <plurals name="agent_steps_edited">
+        <item quantity="one">edited %1$d file</item>
+        <item quantity="other">edited %1$d files</item>
+    </plurals>
+    <!-- After the number of files that were read -->
+    <plurals name="agent_steps_edited_too">
+        <item quantity="one">edited %1$d</item>
+        <item quantity="other">edited %1$d</item>
+    </plurals>
+    <plurals name="agent_steps_searched">
+        <item quantity="one">searched once</item>
+        <item quantity="other">searched %1$d times</item>
+    </plurals>
+    <plurals name="agent_steps_ran">
+        <item quantity="one">ran %1$d command</item>
+        <item quantity="other">ran %1$d commands</item>
+    </plurals>
+    <plurals name="agent_steps_other">
+        <item quantity="one">took %1$d other step</item>
+        <item quantity="other">took %1$d other steps</item>
+    </plurals>
+    <plurals name="agent_steps_failed">
+        <item quantity="one">%1$d failed</item>
+        <item quantity="other">%1$d failed</item>
+    </plurals>
+    <string name="agent_thinking">Thinking</string>
+    <string name="agent_today">Today</string>
+    <string name="agent_yesterday">Yesterday</string>
+    <string name="agent_reading_older">Reading earlier messages</string>
+    <string name="agent_to_latest">Go to the latest</string>
+    <string name="agent_show_more">Show more</string>
+    <string name="agent_show_less">Show less</string>
+    <string name="agent_copy">Copy</string>
+    <string name="agent_select">Select text</string>
+    <string name="agent_code">Code</string>
+    <string name="agent_copy_code">Copy the code</string>
+    <string name="agent_copied">Copied</string>
+    <string name="agent_picture_prompt">Your picture</string>
+    <string name="agent_picture_read">Picture it read</string>
+    <string name="agent_picture_tool">Picture</string>
+    <string name="agent_picture_screenshot">Screenshot</string>
+    <string name="agent_picture_more">%1$s, and %2$d more</string>
+    <string name="agent_picture_retry">%1$s can’t be shown. Try again</string>
+    <string name="agent_picture_place">%1$d of %2$d</string>
+    <string name="agent_picture_failed">This picture can’t be shown.</string>
+    <string name="agent_picture_reading">Reading the picture</string>
     <string name="agent_step_open">Open</string>
     <string name="agent_step_closed">Closed</string>
     <string name="open">Open</string>

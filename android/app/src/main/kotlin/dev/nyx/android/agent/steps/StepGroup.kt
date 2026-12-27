@@ -1,0 +1,170 @@
+package dev.nyx.android.agent.steps
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
+import dev.nyx.android.agent.AgentType
+import dev.nyx.android.agent.WorkingDots
+import dev.nyx.android.design.ChangeCount
+import dev.nyx.android.design.Glyph
+import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.KeyShape
+import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.Space
+import dev.nyx.android.link.AgentItem.Step
+import dev.nyx.android.words.rememberWords
+
+/** The steps between two messages as one quiet line. Unfolded, each has a line of its own that leads to its detail. */
+@Composable
+fun StepGroup(steps: List<Step>, open: Boolean, onToggle: () -> Unit, onStep: (Step) -> Unit) {
+    val colors = Nyx.colors
+    val failed = steps.count { it.failed }
+    val turn by animateFloatAsState(if (open) 90f else 0f, label = "turn")
+    val state = stringResource(if (open) R.string.agent_step_open else R.string.agent_step_closed)
+    val alone = steps.singleOrNull()
+    Column {
+        Row(
+            Modifier
+                .clip(KeyShape)
+                .clickable(
+                    onClickLabel = stringResource(if (open) R.string.close else R.string.open),
+                    role = Role.Button,
+                    onClick = { if (alone != null) onStep(alone) else onToggle() },
+                )
+                .semantics { if (alone == null) stateDescription = state }
+                .heightIn(min = Space.touch)
+                .padding(end = Space.s8),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GlyphIcon((steps.lastOrNull { it.kind != Step.Kind.Other } ?: steps.last()).kind.glyph(), 18.dp, if (failed > 0) colors.bad else colors.muted)
+            Text(
+                buildAnnotatedString {
+                    append(stepsInWords(steps, rememberWords()))
+                    if (failed > 0) {
+                        append(" · ")
+                        val words = alone?.result ?: pluralStringResource(R.plurals.agent_steps_failed, failed, failed)
+                        withStyle(SpanStyle(colors.bad)) { append(words) }
+                    }
+                },
+                Modifier.weight(1f, fill = false),
+                style = AgentType.steps,
+                color = colors.muted,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            GlyphIcon(Glyphs.Forward, 13.dp, colors.muted, Modifier.graphicsLayer { rotationZ = turn })
+        }
+        if (open && alone == null) for (step in steps) StepLine(step) { onStep(step) }
+    }
+}
+
+@Composable
+private fun StepLine(step: Step, onClick: () -> Unit) {
+    val colors = Nyx.colors
+    val target = targetOf(step.title)
+    val failed = stringResource(R.string.agent_step_failed)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(KeyShape)
+            .clickable(onClickLabel = stringResource(R.string.open), role = Role.Button, onClick = onClick)
+            .semantics { if (step.failed) stateDescription = failed }
+            .heightIn(min = Space.touch)
+            .padding(start = 28.dp, end = Space.s8),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlyphIcon(step.kind.glyph(), 16.dp, colors.muted)
+        Text(
+            buildAnnotatedString {
+                if (target == null) {
+                    append(step.title)
+                } else {
+                    withStyle(SpanStyle(colors.muted)) { append(target.first) }
+                    append(" ")
+                    append(target.second)
+                }
+            },
+            Modifier.weight(1f),
+            style = AgentType.steps,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        (step.result ?: step.note)?.let {
+            Text(
+                it,
+                Modifier.widthIn(max = 130.dp),
+                style = NyxType.path,
+                color = if (step.failed) colors.bad else colors.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (step.added != null || step.removed != null) ChangeCount(step.added, step.removed)
+        if (step.failed) GlyphIcon(Glyphs.CrossSmall, 14.dp, colors.bad)
+    }
+}
+
+/** What the agent does at this moment. Without an [activity] it thinks. */
+@Composable
+fun LiveStep(activity: String?) = Row(
+    Modifier.heightIn(min = 32.dp).semantics { liveRegion = LiveRegionMode.Polite },
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    val colors = Nyx.colors
+    val what = activity?.trimEnd('…', '.')?.ifBlank { null } ?: stringResource(R.string.agent_thinking)
+    val target = targetOf(what)
+    WorkingDots(18.dp)
+    Text(
+        buildAnnotatedString {
+            append(target?.first ?: what)
+            if (target != null) {
+                append(" ")
+                withStyle(SpanStyle(colors.ink)) { append(target.second) }
+            }
+            append("…")
+        },
+        style = AgentType.steps,
+        color = colors.muted,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+internal fun Step.Kind.glyph(): Glyph = when (this) {
+    Step.Kind.Read -> Glyphs.Read
+    Step.Kind.Edit -> Glyphs.Pencil
+    Step.Kind.Run -> Glyphs.Prompt
+    Step.Kind.Search -> Glyphs.Search
+    Step.Kind.Other -> Glyphs.Other
+}

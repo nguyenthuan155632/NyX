@@ -15,7 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
-import dev.nyx.android.agent.steps.StepCard
+import dev.nyx.android.agent.steps.StepGroup
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.EmptyState
 import dev.nyx.android.design.Glyphs
@@ -47,7 +47,7 @@ internal fun CardGallery() = BoardPart {
         }
     }
     val step = AgentItem.Step("edit", Kind.Edit, "Edited timeout.ts", added = 12, removed = 4)
-    StepCard(step, open = false, online = true, onToggle = {}, onDetail = {})
+    StepGroup(listOf(step, step.copy(id = "run", kind = Kind.Run, title = "Ran pnpm test")), open = true, onToggle = {}, onStep = {})
 }
 
 @Composable

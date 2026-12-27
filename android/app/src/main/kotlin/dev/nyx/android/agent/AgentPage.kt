@@ -16,16 +16,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -35,6 +40,8 @@ import dev.nyx.android.R
 import dev.nyx.android.agent.ask.AskActions
 import dev.nyx.android.agent.ask.AskPanel
 import dev.nyx.android.agent.ask.DockShape
+import dev.nyx.android.agent.pictures.NoPictures
+import dev.nyx.android.agent.pictures.Pictures
 import dev.nyx.android.agent.voice.VoicePanel
 import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.agent.voice.VoiceState
@@ -49,6 +56,8 @@ import dev.nyx.android.voice.Microphone
 import dev.nyx.android.voice.MicrophoneDenied
 import dev.nyx.android.voice.rememberMicrophone
 import dev.nyx.android.words.rememberWords
+import java.time.Instant
+import java.time.ZoneId
 
 /** One agent as the page shows it. [place] is the title of its tab. */
 data class AgentView(
@@ -60,6 +69,11 @@ data class AgentView(
     val ask: AgentAsk?,
     /** A reply that did not get through. */
     val unsent: String? = null,
+    /** Unix seconds when its state began. */
+    val since: Long? = null,
+    val now: Long = System.currentTimeMillis() / 1000,
+    /** What is before the first item is on its way. */
+    val readingOlder: Boolean = false,
 )
 
 class AgentActions(
@@ -100,6 +114,7 @@ fun AgentPage(
     modifier: Modifier = Modifier,
     titleModifier: Modifier = Modifier,
     terminal: (@Composable () -> Unit)? = null,
+    pictures: Pictures = NoPictures,
 ) {
     BoxWithConstraints(modifier.fillMaxSize().background(Nyx.colors.background)) {
         val low = maxHeight < LowBelow && maxWidth >= WideFrom
@@ -107,11 +122,11 @@ fun AgentPage(
         val shape = if (low) DockShape.Beside(bottom) else DockShape.Below(bottom, maxHeight * 0.75f)
         if (both) {
             Row {
-                Chat(view, voice, shape, bottom, actions, switch = false, Modifier.weight(1f), titleModifier)
+                Chat(view, voice, pictures, shape, bottom, actions, switch = false, Modifier.weight(1f), titleModifier)
                 TerminalBeside(terminal)
             }
         } else {
-            Chat(view, voice, shape, bottom, actions, switch = true, Modifier.fillMaxSize(), titleModifier)
+            Chat(view, voice, pictures, shape, bottom, actions, switch = true, Modifier.fillMaxSize(), titleModifier)
         }
     }
 }
@@ -120,6 +135,7 @@ fun AgentPage(
 private fun Chat(
     view: AgentView,
     voice: VoiceSource,
+    pictures: Pictures,
     shape: DockShape,
     bottom: Dp,
     actions: AgentActions,
@@ -174,15 +190,16 @@ private fun Chat(
     val top: @Composable () -> Unit = {
         AgentTopBar(
             name = view.name,
-            status = statusLine(view.status, view.place, rememberWords()),
+            status = statusLine(view.status, view.place, rememberWords(), view.since, view.now),
             side = AgentSide.Chat,
             onBack = actions.back.takeIf { switch },
             onSwitch = if (switch) ({ actions.openTerminal() }) else null,
             titleModifier = titleModifier,
         )
     }
-    val conversation: @Composable (Modifier) -> Unit = { place ->
-        Middle(view, online, shape, dock, bottom, actions, onQuestion = { stopSpeaking(); writing = false }, place)
+    val opened = rememberOpened()
+    val conversation: @Composable (Dp, Modifier) -> Unit = { covered, place ->
+        Middle(view, online, dock, covered, actions, pictures, opened.taps, onQuestion = { stopSpeaking(); writing = false }, place)
     }
     val below: @Composable (Dock) -> Unit = { shown ->
         when (shown) {
@@ -215,7 +232,6 @@ private fun Chat(
                 onChange = { draft = it },
                 hint = if (view.status == AgentStatus.Ready) stringResource(R.string.agent_ask, view.name) else stringResource(R.string.agent_reply_to, view.name),
                 enabled = view.status.takesReplies(),
-                line = view.status.takesReplies() && view.items.isNotEmpty(),
                 focus = writing,
                 bottom = bottom,
                 onSpeak = {
@@ -235,6 +251,7 @@ private fun Chat(
         }
     }
 
+    OpenedOverPage(opened, view.items, pictures, online, actions.detail)
     if (wantsToSpeak && microphone.access == Microphone.Access.Denied) {
         NyxSheet(onDismiss = { wantsToSpeak = false }, dims = false) { close ->
             MicrophoneDenied(onCancel = { close {} }, onAllow = microphone::askAgain)
@@ -246,7 +263,7 @@ private fun Chat(
             Column(Modifier.weight(1f)) {
                 top()
                 if (!online) OfflineBanner(actions.retry)
-                conversation(Modifier.weight(1f))
+                conversation(bottom, Modifier.weight(1f))
             }
             Box(Modifier.width(420.dp).fillMaxHeight()) { DockContent(dock, below) }
         }
@@ -254,8 +271,12 @@ private fun Chat(
         Column(modifier) {
             top()
             if (!online) OfflineBanner(actions.retry)
-            conversation(Modifier.weight(1f))
-            DockContent(dock, below)
+            // The conversation goes on under what floats over its end.
+            Box(Modifier.weight(1f)) {
+                var covered by remember { mutableIntStateOf(0) }
+                conversation(with(LocalDensity.current) { covered.toDp() }, Modifier.fillMaxSize())
+                Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { covered = it.height }) { DockContent(dock, below) }
+            }
         }
     }
 }
@@ -276,25 +297,26 @@ private fun DockContent(dock: Dock, content: @Composable (Dock) -> Unit) = Anima
 private fun Middle(
     view: AgentView,
     online: Boolean,
-    shape: DockShape,
     dock: Dock,
-    bottom: Dp,
+    covered: Dp,
     actions: AgentActions,
+    pictures: Pictures,
+    taps: ConversationTaps,
     onQuestion: () -> Unit,
     modifier: Modifier,
 ) {
     val status = view.status
     val last = if (status is AgentStatus.ReadOnly) status.last else status
-    val beside = shape is DockShape.Beside
+    val aside = modifier.padding(bottom = covered)
     when {
         view.items.isNotEmpty() -> ConversationList(
             agent = view.name,
             items = view.items,
             working = status as? AgentStatus.Working,
             online = online,
-            gap = if (beside) 12.dp else 16.dp,
-            // Only beside a panel does the conversation itself reach down to the system bar.
-            bottom = if (beside && dock != Dock.Field) bottom else 0.dp,
+            today = Instant.ofEpochSecond(view.now).atZone(ZoneId.systemDefault()).toLocalDate(),
+            pictures = pictures,
+            bottom = covered,
             end = ConversationEnd(
                 question = view.ask?.question?.takeIf { dock !is Dock.Answers },
                 onQuestion = onQuestion,
@@ -302,13 +324,14 @@ private fun Middle(
                 onTerminal = actions.openTerminal,
                 onRestart = actions.restart,
             ),
-            onDetail = actions.detail,
+            taps = taps,
             onOlder = actions.older,
+            readingOlder = view.readingOlder,
             modifier = modifier.alpha(if (online) 1f else 0.6f),
         )
-        last == null || last == AgentStatus.Loading -> ReadingSkeleton(modifier)
-        last == AgentStatus.Unavailable -> NoConversation(view.name, actions.openTerminal, modifier)
-        else -> NothingAsked(view.name, view.folder, modifier)
+        last == null || last == AgentStatus.Loading -> ReadingSkeleton(aside)
+        last == AgentStatus.Unavailable -> NoConversation(view.name, actions.openTerminal, aside)
+        else -> NothingAsked(view.name, view.folder, aside)
     }
 }
 

@@ -17,15 +17,6 @@ class ConversationTest {
     private val said = Message("4", "Done")
 
     @Test
-    fun `reads and edits stand close, a command apart`() {
-        assertTrue(closeTogether(read, edit))
-        assertTrue(closeTogether(run, run))
-        assertFalse(closeTogether(edit, run))
-        assertFalse(closeTogether(said, edit))
-        assertFalse(closeTogether(null, edit))
-    }
-
-    @Test
     fun `the end is in view when the last row is, give or take the slack`() {
         val end = ListEnd(rows = 5, lastSeen = 4, lastBottom = 1000, viewBottom = 1000)
         assertTrue(atEnd(end, slack = 20))

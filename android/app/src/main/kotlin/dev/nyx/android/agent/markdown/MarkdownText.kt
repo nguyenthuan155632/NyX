@@ -10,6 +10,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -20,51 +24,79 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.agent.AgentType
-import dev.nyx.android.agent.steps.CodeBlock
+import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxColors
-import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.Space
 
+/** How far each list is set in. */
+private val Step = 22.dp
+
+/** An answer as a document. */
 @Composable
 fun MarkdownText(markdown: String, modifier: Modifier = Modifier) {
-    val colors = Nyx.colors
     val blocks = remember(markdown) { parseMarkdown(markdown) }
-    Column(modifier) {
-        blocks.forEachIndexed { index, block ->
-            if (index > 0) Spacer(Modifier.height(if (block is Block.Item && blocks[index - 1] is Block.Item) 4.dp else 10.dp))
-            when (block) {
-                is Block.Paragraph -> Words(block.spans, NyxType.message, colors)
-                is Block.Heading -> Words(
-                    block.spans,
-                    if (block.level <= 2) NyxType.cardTitle else NyxType.message.copy(fontWeight = FontWeight.SemiBold),
-                    colors,
-                    Modifier.semantics { heading() },
-                )
-                is Block.Item -> Row(Modifier.padding(start = 16.dp * block.depth.coerceAtMost(4))) {
-                    Text(
-                        block.marker,
-                        Modifier.widthIn(min = 20.dp).padding(end = 6.dp),
-                        style = NyxType.message,
-                        color = colors.muted,
-                        textAlign = TextAlign.Start,
-                    )
-                    Words(block.spans, NyxType.message, colors, Modifier.weight(1f))
-                }
-                is Block.Code -> CodeBlock(block.text)
-            }
-        }
-    }
+    Column(modifier) { Blocks(blocks, Nyx.colors.ink) }
 }
 
 @Composable
-private fun Words(spans: List<Span>, style: TextStyle, colors: NyxColors, modifier: Modifier = Modifier) =
-    Text(remember(spans, colors) { styled(spans, colors) }, modifier, style = style)
+private fun Blocks(blocks: List<Block>, color: Color): Unit = blocks.forEachIndexed { index, block ->
+    if (index > 0) Spacer(Modifier.height(spaceBetween(blocks[index - 1], block)))
+    when (block) {
+        is Block.Paragraph -> Words(block.spans, AgentType.reading, color, Modifier.setIn(block.depth))
+        is Block.Heading -> Words(block.spans, headingStyle(block.level), color, Modifier.semantics { heading() })
+        is Block.Item -> Row(Modifier.setIn(block.depth)) {
+            Text(
+                block.marker,
+                Modifier.widthIn(min = Step).padding(end = 6.dp),
+                style = AgentType.reading,
+                color = Nyx.colors.muted,
+            )
+            Words(block.spans, AgentType.reading, color, Modifier.weight(1f))
+        }
+        is Block.Code -> CodeBox(block.text, block.language, Modifier.setIn(block.depth))
+        is Block.Quote -> Quote { Blocks(block.blocks, Nyx.colors.muted) }
+        is Block.Table -> TableBox(block)
+        Block.Rule -> Divider(Modifier.padding(vertical = Space.s8))
+    }
+}
+
+private fun Modifier.setIn(depth: Int) = padding(start = Step * depth.coerceAtMost(4))
+
+private fun spaceBetween(above: Block, below: Block): Dp = when {
+    below is Block.Heading -> 22.dp
+    above is Block.Heading -> 8.dp
+    above is Block.Item && below is Block.Item -> 6.dp
+    else -> Space.s12
+}
+
+private fun headingStyle(level: Int): TextStyle = when (level) {
+    1 -> AgentType.heading1
+    2 -> AgentType.heading2
+    else -> AgentType.heading3
+}
+
+@Composable
+private fun Quote(content: @Composable () -> Unit) {
+    val line = Nyx.colors.line
+    Column(
+        Modifier
+            .drawBehind { drawRoundRect(line, size = Size(3.dp.toPx(), size.height), cornerRadius = CornerRadius(2.dp.toPx())) }
+            .padding(start = Space.s16),
+    ) { content() }
+}
+
+@Composable
+internal fun Words(spans: List<Span>, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+    val colors = Nyx.colors
+    Text(remember(spans, colors) { styled(spans, colors) }, modifier, style = style, color = color)
+}
 
 private fun styled(spans: List<Span>, colors: NyxColors): AnnotatedString = buildAnnotatedString {
     for (span in spans) {

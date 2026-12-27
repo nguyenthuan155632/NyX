@@ -27,6 +27,13 @@ class AgentWordsTest {
     }
 
     @Test
+    fun `work that takes longer says how long`() {
+        fun after(seconds: Long) = statusLine(AgentStatus.Working(), "web", words, since = 1_000, now = 1_000 + seconds).text
+        assertEquals("Working in web", after(30))
+        assertEquals("Working in web · 2 min", after(150))
+    }
+
+    @Test
     fun `without a place the status stands alone`() {
         assertEquals("Working", status(AgentStatus.Working(), null).text)
         assertEquals("Ready", status(AgentStatus.Ready, " ").text)
