@@ -10,10 +10,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::agent_news::AgentNews;
+use crate::clip;
 use crate::delta::News;
 use crate::findings::{AgentTarget, Review};
 use crate::git::{GitStatus, Repo};
 use crate::id::{DeviceId, Key};
+use crate::limits::MAX_LINE;
 use crate::loaded::Loaded;
 use crate::look::{LookTarget, Shot};
 use crate::model::Workspace;
@@ -167,11 +169,16 @@ pub(crate) fn bytes(message: &impl Serialize) -> Vec<u8> {
 pub(crate) fn read_call(bytes: &[u8]) -> Option<(u64, Result<Request, String>)> {
     let value: Value = serde_json::from_slice(bytes).ok()?;
     let id = value.get("id")?.as_u64()?;
-    let name = value.get("t")?.as_str()?.to_owned();
+    // They come back in a reply, and may be as long as a message.
+    let short = |mut text: String| {
+        clip::text(&mut text, MAX_LINE);
+        text
+    };
+    let name = short(value.get("t")?.as_str()?.to_owned());
     let request = match Request::deserialize(value) {
         Ok(Request::Unknown) => Err(format!("this NyX does not know the request {name:?}")),
         Ok(request) => Ok(request),
-        Err(error) => Err(format!("the request {name:?} is not as it should be: {error}")),
+        Err(error) => Err(format!("the request {name:?} is not as it should be: {}", short(error.to_string()))),
     };
     Some((id, request))
 }

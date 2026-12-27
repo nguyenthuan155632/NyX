@@ -175,3 +175,12 @@ fn a_name_is_one_short_line() {
     assert_eq!(limits::name(" \u{7}\n", "Phone"), "Phone");
     assert_eq!(limits::name(&"é".repeat(200), "Phone").chars().count(), limits::MAX_NAME);
 }
+
+#[test]
+fn what_is_said_of_a_bad_request_is_short() {
+    let long = "x".repeat(1024 * 1024);
+    for text in [format!(r#"{{"id":4,"t":"{long}"}}"#), format!(r#"{{"id":4,"t":"term_key","pane":7,"key":"{long}"}}"#), format!(r#"{{"id":4,"t":"git_status","repo":7,"{long}":1}}"#)] {
+        let why = wire::read_call(text.as_bytes()).unwrap().1.unwrap_err();
+        assert!(why.len() < 10_000, "{} bytes", why.len());
+    }
+}
