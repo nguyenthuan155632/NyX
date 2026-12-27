@@ -185,6 +185,17 @@ class PanelFlowTest {
     }
 
     @Test
+    fun `the bar counts the findings that are left`() {
+        compose.onNodeWithText("4").assertExists()
+        tap("Findings")
+        tap("Refresh can fire twice if the tab wakes up")
+        tap("Dismiss")
+        back()
+        compose.onNodeWithText("3").assertExists()
+        compose.onNodeWithText("4").assertDoesNotExist()
+    }
+
+    @Test
     fun `a stale finding shows its lines then and now`() {
         tap("Findings")
         tap("Card form posts before validation")
