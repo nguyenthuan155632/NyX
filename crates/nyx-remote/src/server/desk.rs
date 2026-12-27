@@ -33,7 +33,7 @@ pub(crate) enum Job {
     Tell(Notice),
     /// Ask for the workspace and show it.
     Show,
-    /// Look at the pairing code, and come back.
+    /// Look at the pairing code and at the uploads, and come back.
     Look,
     End,
 }

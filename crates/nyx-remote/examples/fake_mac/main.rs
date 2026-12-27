@@ -1,7 +1,7 @@
 //! A Mac that is not NyX, to try the app for the phone with: a small workspace
 //! that changes by itself, with an agent that asks something now and then,
-//! terminals that echo what is typed, changed files, a review, a page to look at and
-//! notes with a picture. With `--bare` it has only the workspace, as a NyX of before would.
+//! terminals that echo what is typed, changed files, a review, a page to look at,
+//! notes with a picture, and a folder for the pictures that a phone sends. With `--bare` it has only the workspace, as a NyX of before would.
 //!
 //! ```text
 //! cargo run -p nyx-remote --example fake_mac -- [--tailscale] [--bare] [port] [name]
@@ -16,6 +16,7 @@
 //! kept in the folder for temporary files, so they stay paired when it is
 //! started again.
 
+mod album;
 mod changes;
 mod shell;
 mod sights;
@@ -33,10 +34,11 @@ use serde_json::Value;
 
 use nyx_remote::{
     AgentAnswer, AgentAsk, AgentChange, AgentGone, AgentPage, AgentStatus, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines,
-    FindingMark, GitRefusal, GitStatus, Host, Kind, Layout, LookAct, LookOffer, LookTarget, Note, Notice, Options, Pane, Repo, Review, Server, Shot, State, StepDetail, Tab, TermColor, TermGone,
-    TermHistory, TermInput, TermScreen, TermStatus, Window, Workspace, feature, pairing_link,
+    FindingMark, GitRefusal, GitStatus, Host, Kind, Layout, LookAct, LookOffer, LookTarget, Note, Notice, Options, Pane, Picture, Repo, Review, Server, Shot, State, StepDetail, Tab, TermColor, TermGone,
+    TermHistory, TermInput, TermScreen, TermStatus, Upload, Window, Workspace, feature, pairing_link,
 };
 
+use album::Album;
 use changes::{Changes, Reviews};
 use shell::{Outcome, Shell, run};
 use sights::{PAGE, Sights};
@@ -74,6 +76,7 @@ struct FakeMac {
     changes: Mutex<Changes>,
     reviews: Arc<Mutex<Reviews>>,
     sights: Mutex<Sights>,
+    album: Mutex<Album>,
     wake: Mutex<Sender<Wake>>,
 }
 
@@ -196,7 +199,7 @@ impl Host for FakeMac {
         if pane != AGENT || self.talk.lock().unwrap().ask().is_none() {
             return Err(format!("pane {pane} does not wait for an answer"));
         }
-        self.say(Said::Text(text.into()))
+        self.say(Said::Text(text.into(), Vec::new()))
     }
 
     fn features(&self) -> &'static [&'static str] {
@@ -270,7 +273,34 @@ impl Host for FakeMac {
 
     fn agent_reply(&self, _: u64, text: &str) -> Result<(), String> {
         println!("request: reply {text:?}");
-        self.say(Said::Text(text.into()))
+        self.say(Said::Text(text.into(), Vec::new()))
+    }
+
+    /// The path goes with the text, as it does to an agent in a terminal.
+    fn agent_reply_with(&self, _: u64, text: &str, files: &[String]) -> Result<(), String> {
+        println!("request: reply {text:?} with {files:?}");
+        if self.talk.lock().unwrap().ask().is_some() {
+            return Err("the agent asks something now: answer that first".into());
+        }
+        let (paths, pictures) = {
+            let album = self.album.lock().unwrap();
+            (files.iter().map(|file| album.path(file)).collect::<Result<Vec<_>, _>>()?, files.iter().map(|file| album.shown(file)).collect::<Result<_, _>>()?)
+        };
+        self.say(Said::Text([paths, vec![text.into()]].concat().join("\n").trim_end().into(), pictures))
+    }
+
+    fn agent_picture(&self, _: u64, item: &str, picture: &str, max: u32) -> Result<Picture, String> {
+        println!("request: {picture} of {item} at {max}");
+        self.album.lock().unwrap().picture(picture)
+    }
+
+    fn upload_store(&self, upload: Upload) -> Result<String, String> {
+        self.album.lock().unwrap().store(upload)
+    }
+
+    fn term_paste_file(&self, pane: u64, file: &str) -> Result<(), String> {
+        let path = self.album.lock().unwrap().path(file)?;
+        self.term_input(pane, TermInput::Paste(path))
     }
 
     fn agent_answer(&self, _: u64, ask: &str, answer: AgentAnswer) -> Result<(), String> {
@@ -323,7 +353,7 @@ impl Host for FakeMac {
     }
 
     fn git_ask_to_mend(&self, _: &str, refusal: &GitRefusal) -> Result<(), String> {
-        self.say(Said::Text(format!("Mend this: {}", refusal.what)))
+        self.say(Said::Text(format!("Mend this: {}", refusal.what), Vec::new()))
     }
 
     fn findings_reviews(&self) -> Result<Vec<Review>, String> {
@@ -414,7 +444,7 @@ fn main() -> io::Result<()> {
     let (sender, wakes) = mpsc::channel();
     let (said, hears) = mpsc::channel();
     let host = Arc::new(FakeMac {
-        features: if has("--bare") { &[] } else { &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS, feature::LOOK] },
+        features: if has("--bare") { &[] } else { &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS, feature::LOOK, feature::UPLOAD] },
         workspace: Mutex::new(workspace()),
         shells: Mutex::new(shells()),
         talk: Mutex::new(Talk::new()),
@@ -422,6 +452,7 @@ fn main() -> io::Result<()> {
         changes: Mutex::new(Changes::new()),
         reviews: Arc::new(Mutex::new(Reviews::new())),
         sights: Mutex::new(Sights::default()),
+        album: Mutex::default(),
         wake: Mutex::new(sender.clone()),
     });
     let store = std::env::temp_dir().join("nyx-fake-mac").join("devices.json");

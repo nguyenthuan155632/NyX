@@ -119,6 +119,18 @@ pub const MAX_TARGETS: usize = 100;
 /// Most requests that take long under way for one connection.
 pub const MAX_ERRANDS: usize = 4;
 
+/// Most bytes of a file that a phone uploads.
+pub const MAX_UPLOAD: usize = 12 * 1024 * 1024;
+/// Most bytes of it in one request. What else the phone asks for waits behind
+/// it, so it is far less than a message may have.
+pub const MAX_UPLOAD_CHUNK: usize = 512 * 1024;
+/// Most uploads that one connection has under way.
+pub const MAX_UPLOADS: usize = 2;
+/// Most of them for all connections together.
+pub const MAX_UPLOADS_IN_ALL: usize = 4;
+/// Most files that go with one text for an agent.
+pub const MAX_REPLY_FILES: usize = 4;
+
 /// Longest name of a phone or of a Mac, in characters.
 pub(crate) const MAX_NAME: usize = 64;
 

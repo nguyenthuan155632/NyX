@@ -37,6 +37,8 @@ pub(crate) struct Timing {
     pub frame: Duration,
     /// The least time between two shots of what a phone looks at.
     pub look: Duration,
+    /// How long an upload is kept of which nothing more comes.
+    pub upload: Duration,
     /// How long a peer that is turned away has to take the answer.
     pub refusal: Duration,
     /// How long `stop` waits for calls to the host that are under way.
@@ -55,6 +57,7 @@ impl Default for Timing {
             retry: Duration::from_secs(1),
             frame: Duration::from_millis(33),
             look: Duration::from_millis(500),
+            upload: Duration::from_secs(30),
             refusal: Duration::from_millis(250),
             stop: Duration::from_secs(1),
         }

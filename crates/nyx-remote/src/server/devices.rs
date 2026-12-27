@@ -33,6 +33,10 @@ impl Devices {
         lock(&self.list).iter().find(|record| record.id == *device).map(|record| record.key.clone())
     }
 
+    pub(crate) fn name(&self, device: &DeviceId) -> Option<String> {
+        lock(&self.list).iter().find(|record| record.id == *device).map(|record| record.name.clone())
+    }
+
     /// Pair a device that calls itself `name`. It is paired only once the
     /// file has it.
     pub(crate) fn add(&self, name: &str, now: SystemTime) -> io::Result<Record> {

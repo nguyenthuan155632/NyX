@@ -18,6 +18,7 @@ mod reader;
 mod session;
 mod talks;
 mod terminal;
+mod upload;
 
 pub use error::{ConnectError, PairError, RequestError};
 pub use events::Event;

@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::git::GitRefusal;
 use crate::key::TermKey;
+use crate::base64;
 use crate::look::{LookKey, LookNav, LookTarget};
+use crate::picture::Mime;
+use crate::upload::UploadKind;
 
 /// What a phone asks. A new one is a variant here and an arm in `answer` of
 /// `server/dispatch.rs`.
@@ -49,6 +52,8 @@ pub enum Request {
     /// Text from elsewhere, which the program in the pane may take as one
     /// piece.
     TermPaste { pane: u64, text: String },
+    /// Paste the path of a file that this phone uploaded, without Return.
+    TermPasteFile { pane: u64, file: String },
     /// Give the terminal of this pane another size.
     TermResize { pane: u64, cols: u32, rows: u32 },
     /// Open a pane to the right of this one, or below it.
@@ -69,8 +74,14 @@ pub enum Request {
     /// A picture of an item, with a longest side of `max` pixels. The reply has
     /// a [`Picture`](crate::Picture).
     AgentPicture { pane: u64, item: String, picture: String, max: u32 },
-    /// Text for the agent, sent with Return.
-    AgentReply { pane: u64, text: String },
+    /// Text for the agent, sent with Return, with the `files` that this phone
+    /// uploaded before it. With one of those the text may be empty.
+    AgentReply {
+        pane: u64,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<String>,
+    },
     /// Let it do what it asks for in `ask`. This and the two after it do
     /// nothing when that is not what it asks any more.
     AgentApprove { pane: u64, ask: String },
@@ -175,6 +186,29 @@ pub enum Request {
     NotePicture { note: u64, max: u32 },
     /// Forget all notes.
     NotesClear,
+    /// A file of `size` bytes comes, whose SHA-256 is `sha256`, in 64
+    /// hexadecimal digits. `name` is only to be shown. The reply has an
+    /// [`UploadBegun`](crate::UploadBegun).
+    UploadBegin {
+        kind: UploadKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        mime: Mime,
+        size: u64,
+        sha256: String,
+    },
+    /// The next bytes of it. `seq` is 0 for the first, and one more for each
+    /// after it.
+    UploadChunk {
+        upload: String,
+        seq: u32,
+        #[serde(with = "base64")]
+        data: Vec<u8>,
+    },
+    /// That was all of it. The reply has an [`Uploaded`](crate::Uploaded).
+    UploadEnd { upload: String },
+    /// Forget what came of it.
+    UploadCancel { upload: String },
     /// Any request that this version does not have.
     #[serde(other)]
     Unknown,

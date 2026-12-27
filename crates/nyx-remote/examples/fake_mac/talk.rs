@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use nyx_remote::{
-    AgentAnswer, AgentAsk, AgentChange, AgentChoice, AgentItem, AgentOption, AgentPage, AgentPermission, AgentStatus, AgentStep, AgentView, EditKind,
+    AgentAnswer, AgentAsk, AgentChange, AgentChoice, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, EditKind,
     EditLine, StepDetail, StepKind,
 };
 
@@ -21,7 +21,8 @@ const OLD: usize = 120;
 /// What the person did.
 pub enum Said {
     Answer(AgentAnswer),
-    Text(String),
+    /// With the pictures that go with it.
+    Text(String, Vec<AgentPicture>),
 }
 
 pub struct Talk {
@@ -110,10 +111,10 @@ fn message(id: String, markdown: &str) -> AgentItem {
 /// The agent, for as long as the program runs.
 pub fn play(mac: &FakeMac, said: &Receiver<Said>) {
     let player = Player { mac, said };
-    let mut request = Some("Fix the login timeout and test it.".to_owned());
+    let mut request = Some(("Fix the login timeout and test it.".to_owned(), Vec::new()));
     loop {
-        if let Some(text) = request.take() {
-            player.add(|id| AgentItem::Prompt { id, text, pictures: Vec::new() });
+        if let Some((text, pictures)) = request.take() {
+            player.add(|id| AgentItem::Prompt { id, text, pictures });
         }
         player.piece();
         player.tell(AgentStatus::Finished, None);
@@ -140,7 +141,7 @@ impl Player<'_> {
                 self.step(StepKind::Run, &format!("Ran {command}"), |step| step.result = Some("done".into()));
             }
             Said::Answer(_) => self.say("All right, I won’t run it."),
-            Said::Text(text) => self.heard(text),
+            Said::Text(text, pictures) => self.heard(text, pictures),
         }
         self.work("Thinking");
         let options = ["Log out at once", "Warn first", "Extend the session"];
@@ -152,14 +153,14 @@ impl Player<'_> {
                 self.say(&format!("Expired sessions now follow **{}**.", label.to_lowercase()));
             }
             Said::Answer(_) => {}
-            Said::Text(text) => self.heard(text),
+            Said::Text(text, pictures) => self.heard(text, pictures),
         }
         self.work("Cleaning up");
         let ask = AgentPermission { question: "Delete the 3 old branches?".into(), tool: "Bash".into(), command: Some("git push origin --delete old-1 old-2 old-3".into()), risky: true, ..place() };
         match self.wait(AgentAsk::Permission(ask)) {
             Said::Answer(AgentAnswer::Approve) => self.step(StepKind::Run, "Deleted 3 branches", |step| step.result = Some("done".into())),
             Said::Answer(_) => self.say("The branches stay."),
-            Said::Text(text) => self.heard(text),
+            Said::Text(text, pictures) => self.heard(text, pictures),
         }
         self.work("Running pnpm test auth");
         self.step(StepKind::Run, "Ran pnpm test auth", |step| step.result = Some("25 passed".into()));
@@ -169,14 +170,15 @@ impl Player<'_> {
     fn work(&self, activity: &str) {
         self.tell(AgentStatus::Working { activity: Some(activity.into()) }, None);
         // Something the person says meanwhile.
-        if let Ok(Said::Text(text)) = self.said.recv_timeout(STEP) {
-            self.heard(text);
+        if let Ok(Said::Text(text, pictures)) = self.said.recv_timeout(STEP) {
+            self.heard(text, pictures);
         }
     }
 
-    fn heard(&self, text: String) {
-        self.add(|id| AgentItem::Prompt { id, text, pictures: Vec::new() });
-        self.say("Understood. I’ll keep that in mind.");
+    fn heard(&self, text: String, pictures: Vec<AgentPicture>) {
+        let seen = pictures.len();
+        self.add(|id| AgentItem::Prompt { id, text, pictures });
+        self.say(if seen > 0 { "I see the picture. I’ll keep it in mind." } else { "Understood. I’ll keep that in mind." });
     }
 
     fn say(&self, text: &str) {
@@ -212,11 +214,11 @@ impl Player<'_> {
     }
 
     /// What the person asks for next, if that comes first.
-    fn rest(&self) -> Option<String> {
+    fn rest(&self) -> Option<(String, Vec<AgentPicture>)> {
         match self.said.recv_timeout(REST) {
-            Ok(Said::Text(text)) => Some(text),
+            Ok(Said::Text(text, pictures)) => Some((text, pictures)),
             Ok(Said::Answer(_)) => None,
-            Err(RecvTimeoutError::Timeout) => Some("Do it once more.".into()),
+            Err(RecvTimeoutError::Timeout) => Some(("Do it once more.".into(), Vec::new())),
             Err(RecvTimeoutError::Disconnected) => std::process::exit(0),
         }
     }

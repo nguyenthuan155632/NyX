@@ -49,7 +49,13 @@ impl Session {
     }
 
     pub fn agent_reply(&self, pane: u64, text: &str, timeout: Duration) -> Result<(), RequestError> {
-        self.tell(Request::AgentReply { pane, text: text.into() }, timeout)
+        self.agent_reply_with(pane, text, &[], timeout)
+    }
+
+    /// The same with `files` that [`upload`](Self::upload) gave. With one of
+    /// those `text` may be empty.
+    pub fn agent_reply_with(&self, pane: u64, text: &str, files: &[String], timeout: Duration) -> Result<(), RequestError> {
+        self.tell(Request::AgentReply { pane, text: text.into(), files: files.into() }, timeout)
     }
 
     /// Let the agent do what it asks for in `ask`. The Mac refuses this and the

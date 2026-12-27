@@ -85,6 +85,9 @@ pub mod feature {
     pub const FINDINGS: &str = "findings";
     /// Pictures of the Mac: every request that begins with `look_` or `note`.
     pub const LOOK: &str = "look";
+    /// Pictures from a phone: every request that begins with `upload_`,
+    /// `term_paste_file`, and the `files` of `agent_reply`.
+    pub const UPLOAD: &str = "upload";
 }
 
 /// A request as it is sent.

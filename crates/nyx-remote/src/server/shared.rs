@@ -17,6 +17,7 @@ use super::notes::Notes;
 use super::peers::{PeerId, Peers};
 use super::terms::Terms;
 use super::threads::Threads;
+use super::uploads::Uploads;
 use super::watches::Watches;
 use super::{Host, Notice, Options};
 use crate::id::DeviceId;
@@ -40,6 +41,7 @@ pub(crate) struct Shared {
     pub findings: Watches,
     pub gaze: Gaze,
     pub notes: Notes,
+    pub uploads: Uploads,
     pub threads: Threads,
     book: Mutex<Book>,
 }
@@ -58,6 +60,7 @@ impl Shared {
             findings: Watches::default(),
             gaze: Gaze::default(),
             notes: Notes::default(),
+            uploads: Uploads::default(),
             threads: Threads::default(),
             book: Mutex::new(Book::new(timing.code)),
             timing,
@@ -100,6 +103,7 @@ impl Shared {
         self.findings.leave(id);
         self.gaze.leave(id);
         self.notes.leave(id);
+        self.uploads.leave(id);
         if let Some(device) = self.peers.leave(id) {
             self.devices.seen(&device, self.timing.clock.now());
             self.desk.tell(Notice::PeersChanged);

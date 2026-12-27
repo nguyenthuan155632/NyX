@@ -37,4 +37,6 @@ mod term_delta;
 mod term_flow;
 mod term_wire;
 mod terminal;
+mod upload;
+mod upload_wire;
 mod watching;

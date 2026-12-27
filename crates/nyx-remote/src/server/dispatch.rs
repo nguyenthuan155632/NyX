@@ -10,7 +10,7 @@ use super::findings::{self, FindingMark};
 use super::shared::Shared;
 use super::terminal::{self, Outcome, TermInput};
 use super::watches::Mark;
-use super::{git, look, looks, notes};
+use super::{git, look, looks, notes, uploads};
 use crate::agent_news::Moment;
 use crate::id::DeviceId;
 use crate::look::{LookAct, LookTarget};
@@ -67,6 +67,10 @@ pub(crate) fn answer(visit: &Visit, outbox: &Arc<Outbox>, device: DeviceId, requ
         Request::LookWatch { target, max, every } => return look::watch(visit, outbox, target, max, every),
         Request::LookUnwatch { target } => look::unwatch(visit, outbox, &target),
         Request::NotesWatch => return notes::watch(visit, outbox),
+        Request::UploadBegin { kind, name, mime, size, sha256 } => uploads::begin(visit, &device, uploads::Plan { kind, name, mime, size, sha256 }),
+        Request::UploadChunk { upload, seq, data } => shared.uploads.chunk(visit.id, &upload, seq, &data),
+        Request::UploadEnd { upload } => uploads::end(visit, &upload),
+        Request::UploadCancel { upload } => shared.uploads.cancel(visit.id, &upload),
         other => host(shared, other),
     };
     (outcome, Then::Nothing)
@@ -83,13 +87,14 @@ pub(crate) fn host(shared: &Shared, request: Request) -> Outcome {
         Request::TermType { pane, text } => terminal::typed(shared, pane, text),
         Request::TermKey { pane, key, ctrl, alt, shift } => host.term_input(pane, TermInput::Key { key, ctrl, alt, shift }).map(Value::from),
         Request::TermPaste { pane, text } => terminal::pasted(shared, pane, text),
+        Request::TermPasteFile { pane, file } => uploads::paste(shared, pane, &file),
         Request::TermResize { pane, cols, rows } => terminal::resize(shared, pane, cols, rows),
         Request::PaneSplit { pane, right } => host.pane_split(pane, right).map(Value::from),
         Request::PaneClose { pane, force } => terminal::close_pane(shared, pane, force),
         Request::AgentOlder { pane, before, count } => agent::older(shared, pane, &before, count),
         Request::AgentDetail { pane, item } => agent::detail(shared, pane, &item),
         Request::AgentPicture { pane, item, picture, max } => agent::picture(shared, pane, &item, &picture, max),
-        Request::AgentReply { pane, text } => agent::reply(shared, pane, &text),
+        Request::AgentReply { pane, text, files } => agent::reply(shared, pane, &text, &files),
         Request::AgentApprove { pane, ask } => agent::answer(shared, pane, &ask, AgentAnswer::Approve),
         Request::AgentDeny { pane, ask } => agent::answer(shared, pane, &ask, AgentAnswer::Deny),
         Request::AgentChoose { pane, ask, index } => agent::answer(shared, pane, &ask, AgentAnswer::Choose(index)),
@@ -141,6 +146,10 @@ pub(crate) fn host(shared: &Shared, request: Request) -> Outcome {
         | Request::LookWatch { .. }
         | Request::LookUnwatch { .. }
         | Request::NotesWatch
+        | Request::UploadBegin { .. }
+        | Request::UploadChunk { .. }
+        | Request::UploadEnd { .. }
+        | Request::UploadCancel { .. }
         | Request::Unknown => Err("this NyX does not know the request".into()),
     }
 }

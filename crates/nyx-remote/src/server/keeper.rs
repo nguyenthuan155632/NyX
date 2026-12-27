@@ -1,8 +1,10 @@
 //! The one thread that speaks to the host on the server's own account: it
 //! tells it what changed, asks for the workspace and shows it to the phones,
-//! and makes a new pairing code when the time of the last one is up.
+//! makes a new pairing code when the time of the last one is up, and forgets the
+//! uploads of which nothing more comes.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use super::desk::Job;
 use super::shared::Shared;
@@ -14,7 +16,8 @@ pub(crate) fn run(shared: &Shared) {
     loop {
         // This alone makes the new code, and leaves the notice of it.
         let left = shared.book(|book, now| book.left(now));
-        match shared.desk.next(left) {
+        let idle = shared.uploads.tidy(Instant::now(), shared.timing.upload);
+        match shared.desk.next([left, idle].into_iter().flatten().min()) {
             Job::Tell(notice) => shared.host.notice(notice),
             Job::Show => show(shared),
             Job::Look => {}

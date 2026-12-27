@@ -132,7 +132,7 @@ pub(super) struct Mac {
 /// may have to wait for. Nothing writes to the folder once a server stopped:
 /// it is waited for.
 pub(super) fn times() -> Timing {
-    Timing { handshake: LONG, silence: LONG, ping: LONG, stop: LONG, gap: Duration::from_millis(20), retry: Duration::from_millis(20), frame: Duration::from_millis(10), look: Duration::from_millis(20), ..Timing::default() }
+    Timing { handshake: LONG, silence: LONG, ping: LONG, stop: LONG, gap: Duration::from_millis(20), retry: Duration::from_millis(20), frame: Duration::from_millis(10), look: Duration::from_millis(20), upload: LONG, ..Timing::default() }
 }
 
 impl Mac {

@@ -58,6 +58,7 @@ mod term;
 mod timed;
 mod timing;
 mod topic;
+mod upload;
 mod views;
 mod wire;
 
@@ -80,6 +81,7 @@ pub use model::{Kind, Layout, Pane, State, Tab, Window, Workspace};
 pub use note::{Note, PhoneNote};
 pub use picture::{Mime, Picture, Size};
 pub use request::Request;
-pub use server::{AgentAnswer, AgentGone, Device, FindingMark, Host, Notice, Options, Pairing, Server, TermGone, TermInput};
+pub use server::{AgentAnswer, AgentGone, Device, FindingMark, Host, Notice, Options, Pairing, Server, TermGone, TermInput, Upload};
 pub use term::{CloseAnswer, TermColor, TermCursor, TermHistory, TermLine, TermRun, TermScreen, TermShape, TermStatus};
+pub use upload::{UploadBegun, UploadKind, Uploaded};
 pub use wire::{Reply, Welcome, feature};

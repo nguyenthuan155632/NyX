@@ -9,6 +9,7 @@ use super::connection::Visit;
 use super::dispatch::Then;
 use super::shared::Shared;
 use super::terminal::{Outcome, value};
+use super::uploads;
 use crate::clip::check;
 use crate::limits::{MAX_AGENT_ITEMS, MAX_AGENTS, MAX_ID, MAX_REPLY};
 use crate::outbox::Outbox;
@@ -110,9 +111,13 @@ pub(crate) fn picture(shared: &Shared, pane: u64, item: &str, id: &str, max: u32
     value(read)
 }
 
-pub(crate) fn reply(shared: &Shared, pane: u64, text: &str) -> Outcome {
+pub(crate) fn reply(shared: &Shared, pane: u64, text: &str, files: &[String]) -> Outcome {
     check("text", text, MAX_REPLY)?;
-    shared.host.agent_reply(pane, text).map(Value::from)
+    if files.is_empty() {
+        return shared.host.agent_reply(pane, text).map(Value::from);
+    }
+    uploads::known(shared, files)?;
+    shared.host.agent_reply_with(pane, text, files).map(Value::from)
 }
 
 pub(crate) fn answer(shared: &Shared, pane: u64, ask: &str, answer: AgentAnswer) -> Outcome {

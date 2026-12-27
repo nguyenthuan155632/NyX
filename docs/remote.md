@@ -18,6 +18,7 @@ runtime, and is the same code on macOS and Android.
 - [Messages](#messages)
 - [The terminals](#the-terminals)
 - [The conversations of the agents](#the-conversations-of-the-agents)
+- [Pictures from a phone](#pictures-from-a-phone)
 - [The repositories](#the-repositories)
 - [The reviews](#the-reviews)
 - [Looking at the Mac](#looking-at-the-mac)
@@ -378,6 +379,7 @@ pictures asks for them a few at a time.
 | `git` | [The repositories](#the-repositories) |
 | `findings` | [The reviews](#the-reviews) |
 | `look` | [Looking at the Mac](#looking-at-the-mac) |
+| `upload` | [Pictures from a phone](#pictures-from-a-phone) |
 
 It is the app that lists what it really does, in `Host::features`. A Mac that leaves
 `features` out has none of them, and a phone passes over a name that it does not know.
@@ -425,6 +427,7 @@ has these requests.
 | `{"t":"term_type","id":5,"pane":7,"text":"ls"}` | Types the text | |
 | `{"t":"term_key","id":6,"pane":7,"key":"c","ctrl":true,"alt":false,"shift":false}` | Presses a key. `ctrl`, `alt` and `shift` may be left out | |
 | `{"t":"term_paste","id":7,"pane":7,"text":"…"}` | Pastes the text | |
+| `{"t":"term_paste_file","id":11,"pane":7,"file":"9f3c…"}` | Pastes the path of a [picture that the phone sent](#pictures-from-a-phone), as a shell takes it and without Return. Only with the feature `upload` | |
 | `{"t":"term_resize","id":8,"pane":7,"cols":50,"rows":20}` | Gives the terminal another size | |
 | `{"t":"pane_split","id":9,"pane":7,"right":true}` | Opens a pane to the right, or below. It is in the next workspace | |
 | `{"t":"pane_close","id":10,"pane":7,"force":false}` | Closes the pane. Without `force`, not when something runs in it | `{"type":"closed"}`, or `{"type":"running","command":"vim"}`, where `command` may be null |
@@ -501,7 +504,7 @@ has it but part by part, and takes answers for it. The names are those of
 | `{"t":"agent_older","id":4,"pane":7,"before":"i9","count":50}` | Reads the up to `count` items just before the one with the id `before` | `{"items":[…],"more":true}`: the oldest first, and whether there are others before them |
 | `{"t":"agent_detail","id":5,"pane":7,"item":"i9"}` | Reads what a step did | `{"type":"diff","lines":[…]}` or `{"type":"output","text":"…"}` |
 | `{"t":"agent_picture","id":11,"pane":7,"item":"i9","picture":"i9:0","max":1200}` | Reads a [picture](#pictures-in-it) of an item, with at most `max` pixels on its longest side, from 1 to 8,192 | `{"mime":"image/jpeg","data":"<base64>","width":1200,"height":800}` |
-| `{"t":"agent_reply","id":6,"pane":7,"text":"Go on"}` | Gives the agent the text, with Return | |
+| `{"t":"agent_reply","id":6,"pane":7,"text":"Go on"}` | Gives the agent the text, with Return. With the feature `upload` there may be `files` beside it: [pictures that the phone sent](#pictures-from-a-phone) | |
 | `{"t":"agent_approve","id":7,"pane":7,"ask":"a1"}` | Lets it do what it asks for | |
 | `{"t":"agent_deny","id":8,"pane":7,"ask":"a1"}` | Does not let it | |
 | `{"t":"agent_choose","id":9,"pane":7,"ask":"a1","index":1}` | Takes an option, counted from 0 | |
@@ -574,6 +577,38 @@ The client in `crates/nyx-remote` gives the app the whole each time, and only th
 it has not taken: `{"t":"agent","pane":7,"view":{"status":…,"items":[…],"ask":…},"reset":true}`.
 `reset` is there after `agent_open` too, and says that older items the app has read do not
 belong before these. Without it they do, and so do those that went by `drop`.
+
+## Pictures from a phone
+
+A Mac with the feature `upload` takes pictures from a phone: a photo or a screenshot for the agent
+in a pane, or for whatever takes a path in a terminal. The phone sends the picture first, gets a
+word for it, and then says what becomes of it.
+
+| Request | What it does | `result` |
+| --- | --- | --- |
+| `{"t":"upload_begin","id":2,"kind":"image","name":"Login.png","mime":"image/png","size":183204,"sha256":"<64 hex digits>"}` | Says what comes. `size` is in bytes, `sha256` is of all of them, and `name` is only to be shown and may be left out | `{"upload":"u1"}` |
+| `{"t":"upload_chunk","id":3,"upload":"u1","seq":0,"data":"<base64>"}` | The next bytes. `seq` is 0 for the first part and one more for each after it | |
+| `{"t":"upload_end","id":4,"upload":"u1"}` | That was all of it | `{"file":"9f3c…","width":1080,"height":2400}` |
+| `{"t":"upload_cancel","id":5,"upload":"u1"}` | Forgets what came of it. It is `ok` also when there is no such upload | |
+| `{"t":"agent_reply","id":6,"pane":7,"text":"The button is cut off","files":["9f3c…"]}` | Gives the agent the pictures and the text, with Return. The text may be empty, and there are up to 4 pictures | |
+| `{"t":"term_paste_file","id":7,"pane":7,"file":"9f3c…"}` | Pastes the path into the terminal, without Return | |
+
+- `kind` is always `image`, and `mime` is `image/png`, `image/jpeg`, `image/webp` or
+  `image/gif`. A phone turns a HEIC into one of these. What the first bytes say has to be the same.
+- `size` is at most 12 MiB, and a part has at most 512 KiB before it is base64. Everything else
+  that the phone asks for waits behind a part, so smaller ones are better: the client in the crate
+  sends 256 KiB at a time, three of them ahead of the replies.
+- A part that comes out of turn, is too long, or is more than was said ends the upload, and so does an
+  `upload_end` when bytes are missing or the SHA-256 is another. The error says which. The phone
+  begins again then.
+- One connection has 2 uploads under way at most, and all together have 4. One of which nothing comes for 30
+  seconds is let go, and so are those of a connection that ends. The bytes are in memory until
+  all of them are here, and take only the room of what came.
+- `upload` is a word of this connection. `file` is one of the app, good on every
+  connection for as long as the app keeps the picture. Nobody can guess it, and it says nothing of where the
+  file is. No request has a path in it, and the `name` is cut to one line of 64 characters and never
+  used as one.
+- The app can refuse at `upload_begin`, before anything is sent, and again when the picture is used.
 
 ## The repositories
 
@@ -824,11 +859,15 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Text for an agent | 64 KiB |
 | Id that a phone sends | 1 KiB |
 | Text to type | 4 KiB |
+| A picture from a phone | 12 MiB, in parts of at most 512 KiB |
+| Pictures under way | 2 for one connection, 4 for all together |
+| Pictures with one text for an agent | 4 |
 | Text to paste | 256 KiB |
 | Lines of history in one reply | 500 |
 | Columns and rows that a phone can give a terminal | 1 to 1,000 |
 | From the connection to `hello`, or to the end of pairing | 10 seconds, however little comes at a time |
 | Longest silence, either way | 45 seconds without a whole frame |
+| Longest wait for the next part of a picture | 30 seconds, then the upload is let go |
 | `ping` of an idle phone | every 15 seconds |
 | Looks at the workspace | at most 5 a second for all phones together, and none while no phone watches. A phone that begins to watch does not wait for its first |
 | Looks at a repository, or at the reviews | at most 5 a second for each, for all phones together, and none while no phone watches it |
@@ -967,6 +1006,7 @@ In the crate:
 | Change what can be looked at, or what is done to a page | [`src/look.rs`](../crates/nyx-remote/src/look.rs), and [`src/server/look.rs`](../crates/nyx-remote/src/server/look.rs) for what is checked first | The words of the host reach the phone as they are. What is private is for the host to keep | `tests/look_wire.rs`, `tests/look.rs` |
 | Change when a picture is taken, and for whom | [`src/server/plan.rs`](../crates/nyx-remote/src/server/plan.rs), which has no clock, and its thread in [`src/server/gaze.rs`](../crates/nyx-remote/src/server/gaze.rs) | Nobody asks the host while nobody watches | `tests/look_plan.rs`, `tests/look_flow.rs` |
 | Change what a note has, or how many are kept | [`src/note.rs`](../crates/nyx-remote/src/note.rs) and [`src/server/notes.rs`](../crates/nyx-remote/src/server/notes.rs) | Whoever sends one waits for no phone. Only what is a picture is taken for one | `tests/notes.rs` |
+| Change what a phone can upload, or how | [`src/upload.rs`](../crates/nyx-remote/src/upload.rs), and [`src/server/uploads.rs`](../crates/nyx-remote/src/server/uploads.rs) for the rules | The host gets a picture only once it is whole and is what was said. However an upload ends, its bytes go | `tests/upload_wire.rs`, `tests/upload.rs` |
 | Add a request that takes long | `is_long` in [`src/server/errands.rs`](../crates/nyx-remote/src/server/errands.rs) | The others of the phone go on meanwhile, so their order means nothing | `what_takes_long_holds_up_nothing_else` |
 | Change when a code is good | `Book` in [`src/server/book.rs`](../crates/nyx-remote/src/server/book.rs) | One code at a time. A try counts before it is answered | `tests/codes.rs` |
 | Change how a phone is paired | [`src/server/pairing.rs`](../crates/nyx-remote/src/server/pairing.rs) and [`src/client/pairing.rs`](../crates/nyx-remote/src/client/pairing.rs), which mirror each other; the key is made in [`src/spake.rs`](../crates/nyx-remote/src/spake.rs) | The phone proves that it has the code before the Mac does. It needs a new version, and a new salt | `tests/pairing.rs` |

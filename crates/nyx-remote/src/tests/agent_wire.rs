@@ -147,7 +147,7 @@ fn requests_about_conversations_are_written_as_the_document_says() {
         (Request::AgentClose { pane: 7 }, r#"{"id":4,"t":"agent_close","pane":7}"#),
         (Request::AgentOlder { pane: 7, before: "i9".into(), count: 50 }, r#"{"id":4,"t":"agent_older","pane":7,"before":"i9","count":50}"#),
         (Request::AgentDetail { pane: 7, item: "i9".into() }, r#"{"id":4,"t":"agent_detail","pane":7,"item":"i9"}"#),
-        (Request::AgentReply { pane: 7, text: "Go on".into() }, r#"{"id":4,"t":"agent_reply","pane":7,"text":"Go on"}"#),
+        (Request::AgentReply { pane: 7, text: "Go on".into(), files: Vec::new() }, r#"{"id":4,"t":"agent_reply","pane":7,"text":"Go on"}"#),
         (Request::AgentApprove { pane: 7, ask: "a".into() }, r#"{"id":4,"t":"agent_approve","pane":7,"ask":"a"}"#),
         (Request::AgentDeny { pane: 7, ask: "a".into() }, r#"{"id":4,"t":"agent_deny","pane":7,"ask":"a"}"#),
         (Request::AgentChoose { pane: 7, ask: "a".into(), index: 1 }, r#"{"id":4,"t":"agent_choose","pane":7,"ask":"a","index":1}"#),

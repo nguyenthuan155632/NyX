@@ -5,6 +5,7 @@ use super::findings::{FindingMark, NO_FINDINGS};
 use super::git::NO_GIT;
 use super::look::NO_LOOK;
 use super::terminal::{TermGone, TermInput, UNSUPPORTED};
+use super::uploads::{NO_UPLOAD, Upload};
 use super::Notice;
 use crate::measure;
 #[cfg(doc)]
@@ -271,6 +272,34 @@ pub trait Host: Send + Sync + 'static {
         picture::fits(bytes.len())?;
         let (_, of) = measure::read(bytes).ok_or("this picture cannot be read")?;
         Ok(Shot { mime, data: bytes.into(), width: of.width, height: of.height, taken: 0, of })
+    }
+
+    /// A phone is about to upload a picture: whether it may, and else why not.
+    /// It is asked before anything of the picture comes, and only when
+    /// [`features`](Self::features) has [`feature::UPLOAD`](crate::feature::UPLOAD).
+    fn upload_begins(&self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Keep the picture that a phone uploaded, and give the word by which it
+    /// asks for it from then on. Nobody can be able to guess that, and it says
+    /// nothing of where the file is.
+    fn upload_store(&self, upload: Upload) -> Result<String, String> {
+        let _ = upload;
+        Err(NO_UPLOAD.into())
+    }
+    /// [`agent_reply`](Self::agent_reply) with these files, each a word of
+    /// [`upload_store`](Self::upload_store) or something that a phone made up.
+    /// There is at least one, and at most
+    /// [`MAX_REPLY_FILES`](crate::limits::MAX_REPLY_FILES); `text` may be empty.
+    fn agent_reply_with(&self, pane: u64, text: &str, files: &[String]) -> Result<(), String> {
+        let _ = (pane, text, files);
+        Err(NO_UPLOAD.into())
+    }
+    /// Paste the path of `file`, as a shell takes it, into the terminal of
+    /// `pane`, without Return.
+    fn term_paste_file(&self, pane: u64, file: &str) -> Result<(), String> {
+        let _ = (pane, file);
+        Err(NO_UPLOAD.into())
     }
 
     /// Something changed that the app shows. Notices come one at a time, in
