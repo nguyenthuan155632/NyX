@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import dev.nyx.android.link.TermLine
@@ -81,6 +82,13 @@ class TerminalState(
         if (size.height == 0) return@derivedStateOf null
         val used = usedRows(screen)
         Viewport(grid, size.height, screen.top, screen.historySize, used, scroll, pan, full = used >= screen.rows)
+    }
+
+    private val visible: LongRange by derivedStateOf(structuralEqualityPolicy()) { viewport?.visible ?: LongRange.EMPTY }
+
+    /** The lines in view, for a screen reader. Put together only when others come into view, and not while they move. */
+    val visibleText: String by derivedStateOf {
+        visible.joinToString("\n") { line -> pieces(line).joinToString("") { it.text }.trimEnd() }
     }
 
     val scrolledUp: Boolean by derivedStateOf { scroll > (grid?.cellHeight ?: 0f) / 2 }

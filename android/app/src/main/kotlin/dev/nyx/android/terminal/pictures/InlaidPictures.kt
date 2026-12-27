@@ -7,6 +7,7 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.geometry.Offset
 import dev.nyx.android.terminal.Scrollback
 import dev.nyx.android.terminal.TerminalState
+import kotlin.math.floor
 
 /** The pictures among the text of a terminal. [read] is asked so that lines of the [scrollback] that are new count. */
 @Stable
@@ -83,9 +84,23 @@ class InlaidPictures(private val state: TerminalState, private val scrollback: S
         return found
     }
 
-    /** Those that can be opened, from the top. */
-    val inView: List<Placed>
-        get() = buildList { each { if (it.placed.z >= 0) add(it.placed) } }.distinctBy { it.id }.inReadingOrder()
+    private val lines: LongRange by derivedStateOf(structuralEqualityPolicy()) {
+        state.viewport?.let { it.lineAt(0f)..it.lineAt(it.height - 1f) } ?: LongRange.EMPTY
+    }
+
+    private val columns: IntRange by derivedStateOf(structuralEqualityPolicy()) {
+        val view = state.viewport ?: return@derivedStateOf IntRange.EMPTY
+        fun at(x: Float) = floor((view.pan + x - view.grid.sidePadding) / view.grid.cellWidth).toInt()
+        at(0f)..at(state.size.width - 1f)
+    }
+
+    /** Those with a cell in view that can be opened, from the top. Like the text, they are looked for only when others may be. */
+    val inView: List<Placed> by derivedStateOf {
+        near.filter { it.placed.z >= 0 && it.first <= lines.last && it.last >= lines.first && it.placed.shown.isIn(columns) }
+            .map { it.placed }.distinctBy { it.id }.inReadingOrder()
+    }
+
+    private fun Cells.isIn(columns: IntRange) = col <= columns.last && col + cols > columns.first
 
     /** All that are near, to go from one to the next. */
     fun toOpen(): List<Placed> = near.map { it.placed }.filter { it.z >= 0 }.distinctBy { it.id }.inReadingOrder()
