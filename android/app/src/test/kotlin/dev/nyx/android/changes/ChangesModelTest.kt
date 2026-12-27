@@ -2,15 +2,18 @@ package dev.nyx.android.changes
 
 import androidx.lifecycle.SavedStateHandle
 import dev.nyx.android.changes.discard.Trouble
+import dev.nyx.android.link.ChangedFile
 import dev.nyx.android.link.FileDiff
 import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.GitRefusal
+import dev.nyx.android.link.GitStatus
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.fake.FakeGitLink
 import dev.nyx.android.link.fake.SampleChanges
 import dev.nyx.android.words.phoneWords
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -142,6 +145,26 @@ class ChangesModelTest {
         mac.undoDiscard(SampleChanges.API, again.undo)
         settle()
         assertEquals("what came since is not a part of it", all.size - 1, model.discarding.question!!.files.size)
+    }
+
+    @Test
+    fun `a question does not come back after the files could not be read for a while`() = runTest(dispatcher) {
+        val files = GitStatus(SampleChanges.apiServer.files.map { it.copy(discard = ChangedFile.Discard.Restore.takeUnless { _ -> it.staged }) })
+        val status = MutableStateFlow<Loaded<GitStatus>>(Loaded.Ready(files))
+        val model = ChangesModel(object : GitLink by FakeGitLink(backgroundScope, { 0 }) {
+            override fun status(repo: String) = status
+        })
+        settle()
+        for (without in listOf(Loaded.Failed("the disk is gone"), Loaded.Loading)) {
+            model.discarding.ask(model.groups.unstaged.first())
+            assertNotNull(model.discarding.question)
+            status.value = without
+            settle()
+            assertNull(model.discarding.question)
+            status.value = Loaded.Ready(files)
+            settle()
+            assertNull("nobody asked again", model.discarding.question)
+        }
     }
 
     @Test

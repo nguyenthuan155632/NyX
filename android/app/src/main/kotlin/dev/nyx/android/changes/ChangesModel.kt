@@ -118,7 +118,8 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
         watch = viewModelScope.launch {
             shown.read(link.status(id)) { new ->
                 status = new
-                if (new is Loaded.Ready) discarding.filesChanged()
+                // While the files are not known nothing is asked about, and nothing is once they are known again.
+                if (new is Loaded.Ready) discarding.filesChanged() else discarding.leaveIt()
                 // Committed or taken back somewhere else.
                 if (new is Loaded.Ready && groups.staged.isEmpty()) refusal = null
                 if (new is Loaded.Ready) open?.let { key -> groups.follow(key)?.let(::read) ?: close() }

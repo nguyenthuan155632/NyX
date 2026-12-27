@@ -114,6 +114,7 @@ class ChangesScreenshots(private val theme: String) {
         compose.onNodeWithText("legacy.ts").performTouchInput { swipeLeft() }
         compose.settle()
         compose.onNodeWithText("It goes back to the last commit.").assertExists()
+        compose.onNodeWithText("In the repository api-server").assertExists()
         take("discard-asks")
         assertEquals(3, model.groups.unstaged.size)
         compose.onNodeWithText("Cancel").performClick()

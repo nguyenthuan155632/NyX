@@ -639,6 +639,7 @@
         <item quantity="one">Discard the changes to %1$d file?</item>
         <item quantity="other">Discard the changes to %1$d files?</item>
     </plurals>
+    <string name="discard_in">In the repository %1$s</string>
     <string name="discard_more">and %1$d more</string>
     <string name="discard_to_commit">It goes back to the last commit.</string>
     <string name="discard_to_staged">It goes back to what is staged of it.</string>

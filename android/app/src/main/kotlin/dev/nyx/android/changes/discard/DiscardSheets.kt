@@ -21,16 +21,16 @@ import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.words.rememberWords
 
-/** The question before anything is discarded, and what went wrong with it. */
+/** The question before anything is discarded in the repository called [repo], and what went wrong with it. */
 @Composable
-internal fun DiscardSheets(discarding: Discarding, online: Boolean) {
-    discarding.question?.let { DiscardSheet(it, online, discarding::discard, discarding::leaveIt) }
+internal fun DiscardSheets(discarding: Discarding, repo: String?, online: Boolean) {
+    discarding.question?.let { DiscardSheet(it, repo, online, discarding::discard, discarding::leaveIt) }
     discarding.trouble?.let { TroubleSheet(it, discarding::knowsTrouble) }
 }
 
 /** To leave everything as it is is the large button: this is one of the few things here that take something away. */
 @Composable
-private fun DiscardSheet(question: Question, online: Boolean, onDiscard: (Question) -> Unit, onDismiss: () -> Unit) {
+private fun DiscardSheet(question: Question, repo: String?, online: Boolean, onDiscard: (Question) -> Unit, onDismiss: () -> Unit) {
     val words = rememberWords()
     val gate = rememberTapGate("discard")
     NyxSheet(onDismiss, question.title(words)) { close ->
@@ -38,6 +38,8 @@ private fun DiscardSheet(question: Question, online: Boolean, onDiscard: (Questi
             for (name in question.named(words)) {
                 Text(name, style = NyxType.path, color = Nyx.colors.muted, maxLines = 1, overflow = TextOverflow.StartEllipsis)
             }
+            // Two repositories can have a file of the same path.
+            if (repo != null) Text(stringResource(R.string.discard_in, repo), style = NyxType.small, color = Nyx.colors.muted, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (sentence in question.outcome(words)) Text(sentence, style = NyxType.note)
