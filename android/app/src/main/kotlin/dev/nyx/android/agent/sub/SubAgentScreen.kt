@@ -57,7 +57,7 @@ fun SubAgentScreen(
         SubAgentActions(onBack, onRetry, session::detail, session::older, { open.parent.detail(item) }, onOpen, onAnswer)
     }
     SubAgentPage(
-        SubAgentView(step?.agent?.name ?: name, step, status, items, ask, info, refusal, currentTime(items), readingOlder, closed && status !is AgentStatus.ReadOnly),
+        SubAgentView(step?.agent?.name ?: name, step, status, items, ask, info, refusal, currentTime(items), readingOlder, closed && status !is AgentStatus.ReadOnly, stepGone = step == null && around.isNotEmpty()),
         open.pictures,
         bottom,
         actions,

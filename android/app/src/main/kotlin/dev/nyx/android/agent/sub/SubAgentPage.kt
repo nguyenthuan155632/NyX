@@ -59,6 +59,8 @@ data class SubAgentView(
     val readingOlder: Boolean = false,
     /** The pane of the agent that started it is no longer there. */
     val closed: Boolean = false,
+    /** That conversation is there, and the step is not in it any more. */
+    val stepGone: Boolean = false,
 )
 
 class SubAgentActions(
@@ -132,19 +134,19 @@ fun SubAgentPage(view: SubAgentView, pictures: Pictures, bottom: Dp, actions: Su
     }
 
     if (showsInfo && view.info != null) InfoSheet(view.name, view.info) { showsInfo = false }
-    if (showsReport) ReportSheet(view.step?.detail, online, actions.report) { showsReport = false }
+    if (showsReport) ReportSheet(view.step?.detail, view.stepGone, online, actions.report) { showsReport = false }
     OpenedOverPage(opened, view.items, pictures, online, actions.detail)
 }
 
 @Composable
-private fun ReportSheet(detail: StepDetail?, online: Boolean, onRead: () -> Unit, onDismiss: () -> Unit) {
-    if (detail.isMissing && online) LaunchedEffect(Unit) { onRead() }
+private fun ReportSheet(detail: StepDetail?, gone: Boolean, online: Boolean, onRead: () -> Unit, onDismiss: () -> Unit) {
+    if (detail.isMissing && online && !gone) LaunchedEffect(Unit) { onRead() }
     NyxSheet(onDismiss, stringResource(R.string.agent_report)) {
         if (detail is StepDetail.Output) {
             MarkdownText(detail.text, Modifier.padding(bottom = 8.dp))
         } else {
             Text(
-                detail.missing(online, R.string.agent_report_reading),
+                if (gone) stringResource(R.string.agent_report_gone) else detail.missing(online, R.string.agent_report_reading),
                 style = NyxType.small,
                 color = Nyx.colors.muted,
             )

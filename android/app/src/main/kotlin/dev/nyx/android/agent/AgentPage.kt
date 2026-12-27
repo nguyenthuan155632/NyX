@@ -290,7 +290,9 @@ private fun Chat(
 
     AttachFieldSheet(attach)
     if (showsInfo && view.info != null) InfoSheet(view.name, view.info) { showsInfo = false }
-    if (showsTeam) {
+    // With a new conversation all of them are gone, and the sheet does not come up again with the next one.
+    LaunchedEffect(count.all == 0, view.items.isEmpty()) { if (count.all == 0 && view.items.isNotEmpty()) showsTeam = false }
+    if (showsTeam && count.all > 0) {
         TeamSheet(team, count, TeamLook(view.now, online, view.closed, asking), actions.openSub, { jump = it.id }) { showsTeam = false }
     }
     OpenedOverPage(opened, view.items, pictures, online, actions.detail)

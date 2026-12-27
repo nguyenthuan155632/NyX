@@ -16,6 +16,7 @@ import dev.nyx.android.link.Unheard
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.Repo
 import dev.nyx.android.link.StepDetail
+import dev.nyx.android.link.SubAgent
 import dev.nyx.android.link.TermKey
 import dev.nyx.android.link.TermLine
 import dev.nyx.android.link.TermRun
@@ -381,6 +382,34 @@ class InsideTest {
         pass()
         assertEquals(listOf(Request.AgentSubClose(7, "t1")), asked<Request.AgentSubClose>())
         assertEquals(emptyList<Request>(), asked<Request.AgentClose>())
+    }
+
+    @Test
+    fun `a subagent that ends far above the newest does not work forever`() = with { link ->
+        fun team(state: String) =
+            """{"type":"step","id":"t1","kind":"Other","title":"Agent","agent":{"name":"Explore","state":"$state"}}"""
+        var state = "running"
+        mac.replies = {
+            when (it) {
+                is Request.AgentOpen -> ok("""{"status":{"type":"working"},"ask":null,"agents_running":1,"items":[${team("running")},{"type":"message","id":"m1","markdown":"A"}]}""")
+                is Request.AgentOlder -> ok("""{"items":[${team(state)}],"more":true}""")
+                else -> ok("null")
+            }
+        }
+        val session = conversation(link)
+        fun agent() = (session.items.value.first { it.id == "t1" } as AgentItem.Step).agent?.state
+        val later = arrayOf<AgentItem>(AgentItem.Message("m1", "A"), AgentItem.Message("m2", "B"))
+        mac.send(Event.Agent(7, talk(*later).copy(agentsRunning = 1)))
+        pass()
+        assertEquals("nothing ended", 0, asked<Request.AgentOlder>().size)
+        assertEquals(SubAgent.State.Running, agent())
+
+        state = "done"
+        mac.send(Event.Agent(7, talk(*later).copy(agentsRunning = 0)))
+        pass()
+        assertEquals(Request.AgentOlder(7, "m1", 1), asked<Request.AgentOlder>().single())
+        assertEquals(SubAgent.State.Done, agent())
+        assertEquals(listOf("t1", "m1", "m2"), session.items.value.map { it.id })
     }
 
     @Test

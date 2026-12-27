@@ -11,6 +11,7 @@ import dev.nyx.android.link.AskAnswers
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.PictureData
 import dev.nyx.android.link.StepDetail
+import dev.nyx.android.link.SubAgent
 import dev.nyx.android.link.Unsent
 import dev.nyx.android.link.pane
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -179,10 +180,28 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             }
             none = new.status == AgentStatus.Unavailable && none
             if (!none) _refusal.value = null
+            val fewer = new.agentsRunning < view.agentsRunning
             view = new
             if (new.ask?.id != answered) answered = null
             draw()
+            if (fewer && !reset) lookAtOlderAgents()
         }
+
+        /**
+         * One of the subagents is done. Of a step that is no longer among the newest the Mac says only that, by the count, so
+         * those that are thought to work are read again: else they would work here forever.
+         */
+        private fun lookAtOlderAgents() {
+            for (step in older.filter { it.works }) wire.scope.launch {
+                val after = (older + view.items).let { all -> all.getOrNull(all.indexOfFirst { it.id == step.id } + 1) } ?: return@launch
+                val page = wire.read<Page>("read on", Request.AgentOlder(pane, after.id, 1, sub)).getOrNull() ?: return@launch
+                val now = page.items.find { it.id == step.id } ?: return@launch
+                older = older.map { if (it.id == now.id) now else it }
+                draw()
+            }
+        }
+
+        private val AgentItem.works get() = (this as? AgentItem.Step)?.agent?.state == SubAgent.State.Running
 
         private fun draw() {
             _items.value = (older + view.items).map { item ->
