@@ -235,8 +235,10 @@ internal class RustLink(
     override suspend fun answer(pane: Long, text: String): Result<Unit> = wire.act(words.text(R.string.do_send_the_answer), Request.Answer(pane, text))
 
     private suspend fun asked(what: String, request: Request) {
-        val answer = keeper?.request(request) ?: Answer.Failed(CoreError(CoreError.CLOSED))
-        if (answer is Answer.Failed) tell(words.couldNot(what, answer.error))
+        val answer = keeper?.request(request) ?: return tell(words.couldNot(what, CoreError(CoreError.CLOSED)))
+        if (answer !is Answer.Failed) return
+        val why = words.couldNot(what, answer.error)
+        tell(if (answer.error.leavesOpen) words.mayBeDone(why) else why)
     }
 
     private fun tell(problem: String) {

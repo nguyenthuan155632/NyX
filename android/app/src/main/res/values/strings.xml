@@ -1085,6 +1085,8 @@
 
     <!-- What the link to the Mac says when something did not work. The first %1$s is one of "do_…", the second one of "why_…". -->
     <string name="link_could_not">Couldn’t %1$s: %2$s.</string>
+    <!-- Behind the one above, when no answer came to what somebody did -->
+    <string name="link_may_be_done">It may have been done all the same. Look before you try again.</string>
     <string name="link_not_understood">Couldn’t %1$s: this app does not understand the answer.</string>
     <string name="link_no_pairing">Pairing didn’t work: %1$s.</string>
     <string name="link_not_tailscale">NyX connects through Tailscale. Use your Mac’s Tailscale name.</string>
@@ -1094,7 +1096,7 @@
     <string name="link_no_link">That isn’t a pairing link from NyX.</string>
     <string name="link_no_window">Opening a window is not supported by this Mac yet. Open one there first.</string>
     <string name="link_not_stored">This phone couldn’t store the pairing, so it lasts until the app is closed.</string>
-    <string name="link_still_listed">Couldn’t reach %1$s, so it still lists this phone. Remove it there.</string>
+    <string name="link_still_listed">Couldn’t reach %1$s, so it may still list this phone. Remove it there.</string>
     <string name="link_paste_long">That text is too long to paste from here.</string>
     <string name="link_picture_not_understood">This app does not understand the picture.</string>
     <string name="link_no_picture">Couldn’t read the picture.</string>

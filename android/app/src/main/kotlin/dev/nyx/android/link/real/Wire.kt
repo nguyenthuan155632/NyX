@@ -111,7 +111,8 @@ internal class Wire(
             is Answer.Ok -> try {
                 Result.success(CoreJson.read<T>(answer.value))
             } catch (e: IllegalArgumentException) {
-                Result.failure(NotDone(words.text(R.string.link_not_understood, what)))
+                // It was no refusal.
+                Result.failure(NotDone(words.text(R.string.link_not_understood, what), unsure = true))
             }
         }
     }

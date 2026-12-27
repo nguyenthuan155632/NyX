@@ -51,8 +51,8 @@ internal fun Words.notTaken(what: String, error: CoreError, begun: Boolean): Not
     val text = error.text.orEmpty()
     val why = when {
         error.leavesOpen -> if (begun) Why.MayBeThere else Why.Lost
+        error.inPrompt -> Why.MayBeThere
         error.kind == CoreError.REFUSED -> when {
-            "in the prompt of the agent" in text -> Why.MayBeThere
             "Let phones send pictures" in text -> Why.Off
             "this pane is kept on the Mac" in text -> Why.Kept
             "answer that first" in text -> Why.Asks

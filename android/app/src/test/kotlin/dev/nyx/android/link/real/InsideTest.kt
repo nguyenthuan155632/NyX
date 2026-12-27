@@ -697,6 +697,45 @@ class InsideTest {
     }
 
     @Test
+    fun `what got no word back is told as something that may have been done`() = with { link ->
+        val maybe = "It may have been done all the same. Look before you try again."
+        mac.replies = { if (it is Request.TermOpen) ok(screenJson("$")) else Answer.Failed(CoreError(CoreError.CLOSED)) }
+        val pane = RustTerminalLink(link.wire).open(7)
+        pass()
+        pane.key(TermKey.Enter)
+        pass()
+        pane.paste("make deploy\n")
+        pass()
+        val closing = async { pane.closePane(force = false) }
+        pass()
+        assertEquals(CloseAnswer.Unreachable, closing.await())
+        link.newTab(1)
+        pass()
+        assertEquals(
+            listOf("press Enter", "paste", "close the pane", "open a tab").map { "Couldn’t $it: the connection was lost. $maybe" },
+            problems,
+        )
+        problems.clear()
+        // What never left was not done.
+        mac.vanish()
+        pass()
+        pane.key(TermKey.Enter)
+        link.newTab(2)
+        pass(2_000)
+        assertEquals(listOf("Couldn’t press Enter: the connection was lost.", "Couldn’t open a tab: the connection was lost.").sorted(), problems.sorted())
+    }
+
+    @Test
+    fun `a reply that got as far as the prompt is one that may have arrived`() = with { link ->
+        val session = RustAgentLink(link.wire).open(7)
+        pass()
+        mac.replies = { no("the answer is in the prompt of the agent, but was not sent: that took too long") }
+        session.reply("Run it")
+        pass()
+        assertEquals("Couldn’t send the reply: the answer is in the prompt of the agent, but was not sent: that took too long.", session.unsent.value?.unsure)
+    }
+
+    @Test
     fun `a picture is asked for in the size it is shown in`() = with { link ->
         mac.replies = {
             when {
