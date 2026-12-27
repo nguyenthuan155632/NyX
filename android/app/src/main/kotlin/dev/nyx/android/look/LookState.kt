@@ -46,6 +46,7 @@ fun LookState.line(now: Long, words: Words): String {
     if (paused) return words.text(R.string.look_paused_short)
     val at = at ?: return words.text(if (refused != null || lost) R.string.look_nothing else R.string.look_first)
     val seconds = seconds(at, now)
+    if (seconds == 0) return words.text(R.string.look_updated_now)
     val ago = span(seconds, words)
     // The Mac sends nothing while it looks the same, so an old picture of something that is watched is right.
     val same = live && !lost && refused == null && seconds >= SAME_AFTER
