@@ -65,6 +65,18 @@ data class NoticeText(
     val remark: String? = null,
 )
 
+/** The one line of a notification that is not opened: the question, and the command it is about. */
+fun NoticeText.line(words: Words): String? {
+    val command = command?.trim()?.replace(Blanks, " ")?.takeIf { it.isNotEmpty() } ?: return text
+    if (text == null) return command.short()
+    return if (command in text) text else words.text(R.string.notice_about, text, command.short())
+}
+
+private fun String.short() = if (length <= MOST_IN_LINE) this else take(MOST_IN_LINE - 1).trimEnd() + "…"
+
+private val Blanks = Regex("\\s+")
+private const val MOST_IN_LINE = 80
+
 fun Notice.words(choices: NotificationChoices, words: Words): NoticeText = when (says) {
     is Says.Asks -> asking(name, says, choices.answerFromNotification, words)
     is Says.Finished -> NoticeText(
@@ -93,7 +105,7 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words
                     listOf(NoticeAction.Open(R.string.notice_open_to_answer)),
                     remark = words.text(if (ask.isCut) R.string.notice_cut else R.string.notice_grave),
                 )
-                !answers -> NoticeText(title, question, listOf(open), ask.command)
+                !answers -> NoticeText(title, question, listOf(open), ask.command?.take(MOST_COMMAND))
                 else -> NoticeText(
                     title,
                     question,
@@ -102,7 +114,7 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words
                         NoticeAction.Answer(words.text(R.string.home_deny), Gives.Denial),
                         open,
                     ),
-                    ask.command,
+                    ask.command?.take(MOST_COMMAND),
                 )
             }
         }

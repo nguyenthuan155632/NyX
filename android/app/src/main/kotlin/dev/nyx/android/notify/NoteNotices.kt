@@ -89,9 +89,14 @@ class NoteNotices(
         val public = base(up.note).setContentTitle(context.getString(R.string.notice_public_note))
         val open = settings.settings.value.notifications.questionsOnLockScreen
         if (locked() && !open) return public.build()
+        val line = when {
+            up.note.picture == null -> up.note.text
+            up.note.text.isNullOrBlank() -> context.getString(R.string.notice_with_picture)
+            else -> context.getString(R.string.notice_text_with_picture, up.note.text)
+        }
         val full = base(up.note)
             .setContentTitle(up.note.title)
-            .setContentText(up.note.text)
+            .setContentText(line)
             .setVisibility(if (open) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(public.build())
             .setOnlyAlertOnce(!alert)
@@ -99,8 +104,8 @@ class NoteNotices(
             full.setLargeIcon(up.picture).setStyle(
                 NotificationCompat.BigPictureStyle().bigPicture(up.picture).bigLargeIcon(null as Bitmap?).setSummaryText(up.note.text),
             )
-        } else if (up.note.text != null) {
-            full.setStyle(NotificationCompat.BigTextStyle().bigText(up.note.text))
+        } else if (line != null) {
+            full.setStyle(NotificationCompat.BigTextStyle().bigText(line))
         }
         return full.build()
     }

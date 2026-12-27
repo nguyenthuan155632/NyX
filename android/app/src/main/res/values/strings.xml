@@ -827,6 +827,11 @@
     <string name="notes_open_pane">Open the pane</string>
     <string name="notice_channel_pictures">Progress pictures</string>
     <string name="notice_channel_pictures_text">An agent or a script on the Mac shows how far it is.</string>
+    <string name="notice_with_picture">With a picture</string>
+    <!-- "Step 3 of 5, with a picture" -->
+    <string name="notice_text_with_picture">%1$s, with a picture</string>
+    <!-- A question and the command it is about, on one line -->
+    <string name="notice_about">%1$s %2$s</string>
     <string name="notice_public_note">Your Mac sent something</string>
 
     <!-- Pictures for the Mac -->

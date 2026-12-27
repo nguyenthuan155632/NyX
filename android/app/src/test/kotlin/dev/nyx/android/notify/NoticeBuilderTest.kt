@@ -48,7 +48,7 @@ class NoticeBuilderTest {
     fun `a permission question`() {
         val built = build(asks(migration))
         assertEquals("claude needs an answer", built.title)
-        assertEquals("Run the database migration on staging?", built.text)
+        assertEquals("Run the database migration on staging? pnpm db:migrate --env staging", built.text)
         assertEquals("Run the database migration on staging?\npnpm db:migrate --env staging", built.big)
         assertEquals("api-server", built.place)
         assertEquals(listOf("Approve", "Deny", "Open"), built.buttons)
@@ -58,6 +58,15 @@ class NoticeBuilderTest {
         assertTrue(built.actions[0].isAuthenticationRequired)
         assertTrue(built.actions[1].isAuthenticationRequired)
         assertFalse(built.actions[2].isAuthenticationRequired)
+    }
+
+    @Test
+    fun `a long command is cut, and one that the question has is not said twice`() {
+        val long = migration.copy(command = "echo\n  " + "x".repeat(5_000))
+        val built = build(asks(long))
+        assertEquals("Run the database migration on staging? echo " + "x".repeat(74) + "…", built.text)
+        assertTrue("${built.big?.length}", checkNotNull(built.big).length < 1_100)
+        assertEquals("Run ls?", build(asks(migration.copy(question = "Run ls?", command = "ls"))).text)
     }
 
     @Test

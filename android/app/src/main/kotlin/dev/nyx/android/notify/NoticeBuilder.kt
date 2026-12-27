@@ -73,7 +73,7 @@ class NoticeBuilder(private val context: Context) {
         val builder = base(notice.channel)
             .setColor(if (notice.says is Says.Asks) colors.accent.toArgb() else colors.muted.toArgb())
             .setContentTitle(says.title)
-            .setContentText(says.text)
+            .setContentText(says.line(words))
             .setContentIntent(NoticeLinks.open(context, notice.target))
             .setDeleteIntent(NoticeLinks.dismissed(context, notice.pane))
             .setAllowSystemGeneratedContextualActions(false)
