@@ -36,7 +36,7 @@ fn a_review_goes_to_the_git_panel() {
         assert!(text.contains(part), "{part}: {text}");
     }
     assert_eq!(review(None), review(Some("  ")));
-    assert!(text.contains("review that, and not the working tree") && text.contains("--pr NUMBER"), "{text}");
+    assert!(text.contains("review that, and not the working tree") && text.contains("--pr NUMBER") && text.contains("in the folder of that repository"), "{text}");
     assert!(review(None).starts_with("Review the current changes in this repository"));
 }
 

@@ -66,6 +66,8 @@ pub fn review(note: Option<&str>) -> String {
         Some(note) => format!(
             "Review what is asked for here:\n\n{note}\n\n\
              When that names what to review (a pull request, a branch, a commit), review that, and not the working tree. \
+             When it is of another repository than this one, run `nyx review` in the folder of that repository on this Mac, \
+             and when it is not on this Mac, write what you find in your answer. \
              When it names nothing, review {CURRENT}"
         ),
         None => format!("Review {CURRENT}"),
