@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 use crate::error::{Error, Result};
 use crate::repo::Repo;
 use crate::run::{broke_off, bytes_to_path, line, records};
+use crate::turns;
 
 /// How a file changed. [`letter`](FileStatus::letter) gives the one-letter
 /// form shown in the panel.
@@ -88,6 +89,9 @@ pub struct FileChange {
     pub binary: bool,
     /// The file has unresolved conflicts.
     pub conflicted: bool,
+    /// It is a submodule. Said only of files of the working tree.
+    #[serde(default)]
+    pub submodule: bool,
 }
 
 impl FileChange {
@@ -239,6 +243,7 @@ fn change(path: &[u8], orig: Option<&[u8]>, status: FileStatus) -> FileChange {
         lines: None,
         binary: false,
         conflicted: status == FileStatus::Unmerged,
+        submodule: false,
     }
 }
 
@@ -304,13 +309,13 @@ pub(crate) fn parse_porcelain(bytes: &[u8]) -> Result<Porcelain> {
             b'1' => {
                 // 1 XY sub mH mI mW hH hI path
                 let (f, path) = fields(record, 8)?;
-                push_ordinary(f[1], path, None, &mut staged, &mut unstaged)?;
+                push_ordinary((f[1], f[2]), path, None, &mut staged, &mut unstaged)?;
             }
             b'2' => {
                 // 2 XY sub mH mI mW hH hI Xscore path NUL origPath
                 let (f, path) = fields(record, 9)?;
                 let orig = records.next().filter(|name| !name.is_empty()).ok_or_else(broke_off)?;
-                push_ordinary(f[1], path, Some(orig), &mut staged, &mut unstaged)?;
+                push_ordinary((f[1], f[2]), path, Some(orig), &mut staged, &mut unstaged)?;
             }
             b'u' => {
                 // u XY sub m1 m2 m3 mW h1 h2 h3 path
@@ -340,15 +345,21 @@ pub(crate) fn parse_porcelain(bytes: &[u8]) -> Result<Porcelain> {
     Ok(Porcelain { head, upstream, staged, unstaged, untracked })
 }
 
-fn push_ordinary(xy: &[u8], path: &[u8], orig: Option<&[u8]>, staged: &mut Vec<FileChange>, unstaged: &mut Vec<FileChange>) -> Result<()> {
+/// `sub` is `N...` but for a submodule, where it begins with `S`.
+fn push_ordinary((xy, sub): (&[u8], &[u8]), path: &[u8], orig: Option<&[u8]>, staged: &mut Vec<FileChange>, unstaged: &mut Vec<FileChange>) -> Result<()> {
     let &[x, y] = xy else { return Err(broke_off()) };
+    let submodule = sub.starts_with(b"S");
+    let change = |orig: Option<&[u8]>, status| {
+        let orig = orig.filter(|_| matches!(status, FileStatus::Renamed | FileStatus::Copied));
+        FileChange { submodule, ..change(path, orig, status) }
+    };
     if let Some(status) = FileStatus::from_letter(x) {
-        staged.push(change(path, orig.filter(|_| matches!(status, FileStatus::Renamed | FileStatus::Copied)), status));
+        staged.push(change(orig, status));
     }
     if let Some(status) = FileStatus::from_letter(y) {
         // The worktree side of a staged rename is the new path, unrenamed.
         let orig = if x == b'.' { orig } else { None };
-        unstaged.push(change(path, orig.filter(|_| matches!(status, FileStatus::Renamed | FileStatus::Copied)), status));
+        unstaged.push(change(orig, status));
     }
     Ok(())
 }
@@ -447,11 +458,10 @@ impl Repo {
             let staged = s.spawn(|| read().arg("diff").args(DIFF_OPTIONS).args(["--cached", "--numstat", "-z"]).run());
             let unstaged = s.spawn(|| read().arg("diff").args(DIFF_OPTIONS).args(["--numstat", "-z"]).run());
             let base = s.spawn(|| self.base_branch(self.read_timeout.min(HINT_TIMEOUT)));
-            let porcelain = read().args(["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--find-renames"]).run();
-            (porcelain, staged.join(), unstaged.join(), base.join())
+            (self.porcelain(), staged.join(), unstaged.join(), base.join())
         });
         let joined = |r: std::thread::Result<Result<Vec<u8>>>| r.unwrap_or_else(|_| Err(Error::Other("A git reader thread panicked".into())));
-        let mut p = parse_porcelain(&porcelain?)?;
+        let mut p = porcelain?;
         join_counts(&mut p.staged, parse_numstat(&joined(staged)?)?);
         join_counts(&mut p.unstaged, parse_numstat(&joined(unstaged)?)?);
         let base = base.ok().and_then(Result::ok).flatten().map(|b| b.name);
@@ -466,6 +476,12 @@ impl Repo {
             unstaged: p.unstaged,
             untracked: p.untracked,
         })
+    }
+
+    /// What changed in the working tree, without line counts.
+    pub(crate) fn porcelain(&self) -> Result<Porcelain> {
+        let out = self.read_at_most(MAX_STATUS).args(["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--find-renames"]).run()?;
+        parse_porcelain(&out)
     }
 
     /// Stages files (`git add`), including deletions.
@@ -498,6 +514,7 @@ impl Repo {
         if message.trim().is_empty() {
             return Err(Error::Other("The commit message is empty".into()));
         }
+        let _turn = turns::commit(self.git_dir());
         self.write()
             .args(["commit", "--quiet", "--cleanup=whitespace", "--file=-"])
             .stdin(message.as_bytes().to_vec())
@@ -520,6 +537,7 @@ mod tests {
         let out = b"# branch.oid 1111111111111111111111111111111111111111\0# branch.head feat/x\0# branch.upstream origin/feat/x\0# branch.ab +2 -1\0\
 1 M. N... 100644 100644 100644 aaa bbb crates/a b.rs\0\
 1 .M N... 100644 100644 100644 aaa aaa view.rs\0\
+1 .M SCM. 160000 160000 160000 aaa aaa lib\0\
 1 MM N... 100644 100644 100644 aaa bbb both.rs\0\
 1 A. N... 000000 100644 100644 000 bbb new.rs\0\
 1 .D N... 100644 100644 000000 aaa aaa gone.rs\0\
@@ -536,8 +554,9 @@ u UU N... 100644 100644 100644 100644 a b c conflict.rs\0\
             summary(&st.staged),
             [('M', p("crates/a b.rs"), None), ('M', p("both.rs"), None), ('A', p("new.rs"), None), ('R', p("to.rs"), Some(p("from.rs")))]
         );
-        assert_eq!(summary(&st.unstaged), [('M', p("view.rs"), None), ('M', p("both.rs"), None), ('D', p("gone.rs"), None), ('U', p("conflict.rs"), None)]);
-        assert!(st.unstaged[3].conflicted && !st.unstaged[0].conflicted);
+        assert_eq!(summary(&st.unstaged), [('M', p("view.rs"), None), ('M', p("lib"), None), ('M', p("both.rs"), None), ('D', p("gone.rs"), None), ('U', p("conflict.rs"), None)]);
+        assert!(st.unstaged[4].conflicted && !st.unstaged[0].conflicted);
+        assert!(st.unstaged[1].submodule && !st.unstaged[0].submodule);
         assert_eq!(summary(&st.untracked), [('?', p("docs/new file.md"), None)]);
     }
 

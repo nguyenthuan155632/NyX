@@ -8,6 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use crate::error::{Error, Result};
 use crate::repo::Repo;
 use crate::run::Output;
+use crate::turns;
 
 /// What came of a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,7 +50,9 @@ impl Repo {
         if message.trim().is_empty() {
             return Err(Error::Other("The commit message is empty".into()));
         }
+        let turn = turns::commit(self.git_dir());
         let out = self.write().args(["commit", "--quiet", "--cleanup=whitespace", "--file=-"]).stdin(message.as_bytes().to_vec()).output()?;
+        drop(turn);
         if !out.status.success() {
             return Ok(Committed::Refused(CommitRefusal { why: why(&out, || self.has_commit_hook()), words: words(&out) }));
         }

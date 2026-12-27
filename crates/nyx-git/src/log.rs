@@ -230,6 +230,7 @@ pub(crate) fn parse_raw_numstat(bytes: &[u8]) -> Result<Vec<FileChange>> {
                 lines: None,
                 binary: false,
                 conflicted: status == FileStatus::Unmerged,
+                submodule: false,
             });
         } else {
             counts.push(numstat_record(part, &mut parts)?);
