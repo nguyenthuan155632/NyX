@@ -111,14 +111,14 @@ fn a_phone_controls_nothing_without_the_switch_and_the_permission() {
 struct Log(std::path::PathBuf, usize);
 
 impl Log {
-    fn new(&self) -> Vec<String> {
+    fn since(&self) -> Vec<String> {
         std::fs::read_to_string(&self.0).unwrap_or_default().lines().skip(self.1).map(String::from).collect()
     }
 
     /// Something is done by now.
     fn begins(&self) {
         let end = Instant::now() + WAIT;
-        while self.new().len() < 10 {
+        while self.since().len() < 10 {
             assert!(Instant::now() < end, "nothing is done");
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -128,12 +128,12 @@ impl Log {
     fn let_go(&mut self) {
         // A phone that is removed hears it before the hand has.
         std::thread::sleep(Duration::from_millis(200));
-        let done = self.new();
+        let done = self.since();
         println!("{} steps, and at the end {}", done.len(), done.last().unwrap());
         assert!(done.iter().filter(|step| step.starts_with("Down")).count() == 1 && done.last().unwrap().starts_with("Up"), "{done:#?}");
         assert!(done.len() < 200, "it went on to its end");
         std::thread::sleep(Duration::from_millis(500));
-        assert_eq!(self.new().len(), done.len());
+        assert_eq!(self.since().len(), done.len());
         self.1 += done.len();
     }
 }
@@ -143,7 +143,7 @@ impl Log {
 fn what_a_phone_does_ends_as_soon_as_it_may_not_go_on() {
     let Some(path) = std::env::var_os("NYX_HAND_LOG") else { return println!("skipped: no NYX_HAND_LOG") };
     let mut log = Log(path.into(), 0);
-    log.1 = log.new().len();
+    log.1 = log.since().len();
     switch(None);
     let (addr, phone) = paired("Hand");
     let (_, other) = paired("Other hand");
@@ -154,7 +154,7 @@ fn what_a_phone_does_ends_as_soon_as_it_may_not_go_on() {
     let screen = watcher.look_targets(WAIT).unwrap().iter().find_map(|offer| if let LookOffer::Screen { id, acts: true, .. } = offer { Some(LookTarget::screen(*id)) } else { None }).expect("a screen that takes something");
     let (from, to) = (LookPlace { x: 0.1, y: 0.1 }, LookPlace { x: 0.9, y: 0.9 });
     let drags = |session: &Session| session.look_drag(screen, from, to, SECS(5), WAIT).unwrap_err().to_string();
-    assert!(drags(&session).contains("Look at the screen from this phone first") && log.new().is_empty());
+    assert!(drags(&session).contains("Look at the screen from this phone first") && log.since().is_empty());
 
     // The phone looks away.
     watcher.look_watch(screen, 600, SECS(10), WAIT).unwrap();
