@@ -12,7 +12,12 @@ use crate::remote::control::STOPPED;
 pub struct List {
     pub seen: Arc<Mutex<Vec<Step>>>,
     pub away: Arc<AtomicBool>,
+    /// The button is not down.
+    pub up: Arc<AtomicBool>,
     pub rests: bool,
+    /// Asked after each step, with what it said.
+    pub looks: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    pub there: Arc<Mutex<Vec<bool>>>,
 }
 
 impl List {
@@ -28,11 +33,16 @@ impl Desk for List {
                 std::thread::sleep(Duration::from_millis(*ms));
             }
             self.seen.lock().unwrap().push(step.clone());
+            self.there.lock().unwrap().extend(self.looks.as_ref().map(|looks| looks()));
         }))
     }
 
     fn away(&self) -> bool {
         self.away.load(Ordering::SeqCst)
+    }
+
+    fn is_down(&self, _button: LookButton) -> bool {
+        !self.up.load(Ordering::SeqCst)
     }
 }
 

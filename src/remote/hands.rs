@@ -5,6 +5,7 @@
 
 pub mod away;
 pub mod keys;
+pub mod marker;
 pub mod post;
 pub mod turn;
 pub mod ward;

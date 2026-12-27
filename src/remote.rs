@@ -40,6 +40,8 @@ pub const ROUTE: &str = "remote-route";
 pub const ASKED: &str = "screen-asked";
 /// The same for clicking and typing outside of NyX.
 pub const ASKED_CONTROL: &str = "control-asked";
+/// Is there while a phone holds a button of the mouse down.
+pub const HELD: &str = "remote-held";
 
 /// What a pane keeps for the phones.
 #[derive(Debug, Default)]

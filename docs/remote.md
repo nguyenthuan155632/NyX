@@ -972,6 +972,10 @@ panel says so, and the others are left. So do turning off the screen, the remote
 own mouse and keyboard go on working meanwhile, and stop nothing. NyX writes in its log
 which phone controls the Mac, and never what it did.
 
+Should NyX be killed while a phone drags, the button would stay down. So the file `remote-held` in the state folder is
+there while one is down, and the next NyX lets go of it as it starts: once, within ten minutes, and only when macOS says
+that it is down still, NyX has the permission and the Mac is not locked.
+
 A window of NyX comes to the front before something is done to it. When it does not within a
 second, or something lies over that place, it is refused.
 

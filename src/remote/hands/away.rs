@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
 use objc2::{class, msg_send, msg_send_id, sel};
 
@@ -21,6 +21,11 @@ static SAVES: AtomicBool = AtomicBool::new(false);
 
 /// From any thread.
 pub fn is_away() -> bool {
+    // A thread of the server has no pool of its own, and asks this again and again.
+    SAVES.load(Ordering::SeqCst) || autoreleasepool(|_| session_is_away())
+}
+
+fn session_is_away() -> bool {
     // SAFETY: the dictionary is ours to release, and one of Foundation as well.
     let session: Option<Retained<AnyObject>> = unsafe { Retained::from_raw(CGSessionCopyCurrentDictionary()) };
     let says = session.map(|session| {
@@ -34,7 +39,7 @@ pub fn is_away() -> bool {
             }
         }
     });
-    SAVES.load(Ordering::SeqCst) || says.is_none_or(|says| locked(says))
+    says.is_none_or(|says| locked(says))
 }
 
 /// What `says` of the session means. One that is locked says so, and one that is not
@@ -46,6 +51,8 @@ fn locked(says: impl Fn(&str) -> Option<bool>) -> bool {
 /// Hears from now on when the screen saver starts and ends. On the main thread, as often
 /// as one likes.
 pub fn watch() {
+    // Whoever turns this on sits at the Mac: an end that was missed holds nothing up for good.
+    SAVES.store(false, Ordering::SeqCst);
     thread_local!(static WATCHES: Cell<bool> = const { Cell::new(false) });
     if WATCHES.replace(true) {
         return;

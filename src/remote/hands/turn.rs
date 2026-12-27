@@ -4,12 +4,14 @@
 
 use std::cell::Cell;
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, TryLockError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use nyx_remote::LookMods;
+use nyx_remote::{LookButton, LookMods};
 
-use super::Step;
+use super::marker::{self, Marker};
+use super::{Step, post};
 use crate::remote::control::{AWAY, ENDLESS, Permit};
 
 /// Takes steps, one after the other, and rests where they say so.
@@ -20,6 +22,8 @@ pub trait Desk: Send + Sync {
     fn hand(&self) -> Result<Hand<'_>, String>;
     /// Whether nobody can be there: see [`super::away`].
     fn away(&self) -> bool;
+    /// Whether this button of the mouse is down.
+    fn is_down(&self, button: LookButton) -> bool;
 }
 
 /// How long a phone waits while another one, or it itself on another connection, does
@@ -39,18 +43,37 @@ const TOO_MUCH: &str = "That is too much at once for this Mac";
 
 pub struct Hands {
     desk: Box<dyn Desk>,
+    marker: Marker,
     /// When something was done in the last second. Whoever holds this has the hand.
     done: Mutex<VecDeque<Instant>>,
 }
 
 impl Default for Hands {
     fn default() -> Self {
+        // No test of this crate moves the mouse of whoever runs it.
+        if cfg!(test) {
+            return Self::on(Nowhere);
+        }
+        let marker = Marker::at(held());
         #[cfg(debug_assertions)]
         if let Some(paper) = paper::Paper::new() {
-            return Self::on(paper);
+            return Self::on(paper).with_marker(marker);
         }
-        // No test of this crate moves the mouse of whoever runs it.
-        if cfg!(test) { Self::on(Nowhere) } else { Self::on(super::post::Mac) }
+        Self::on(post::Mac).with_marker(marker)
+    }
+}
+
+fn held() -> Option<PathBuf> {
+    Some(crate::instance::state_dir()?.join(crate::remote::HELD))
+}
+
+/// Lets go of the button that the NyX before this one held down for a phone as it was
+/// killed. Before any phone gets here.
+pub fn let_go_of_the_last() {
+    if let Some(path) = held().filter(|path| path.exists())
+        && marker::let_go(&path, &*Hands::default().desk, post::allowed(), post::pointer, SystemTime::now())
+    {
+        eprintln!("nyx: let go of the mouse, which a phone held as NyX ended");
     }
 }
 
@@ -65,17 +88,26 @@ impl Desk for Nowhere {
     fn away(&self) -> bool {
         false
     }
+
+    fn is_down(&self, _button: LookButton) -> bool {
+        false
+    }
 }
 
 /// The hand of one phone, until this is dropped.
 pub struct Turn<'a> {
     desk: &'a dyn Desk,
+    marker: &'a Marker,
     _done: MutexGuard<'a, VecDeque<Instant>>,
 }
 
 impl Hands {
     pub fn on(desk: impl Desk + 'static) -> Self {
-        Self { desk: Box::new(desk), done: Mutex::default() }
+        Self { desk: Box::new(desk), marker: Marker::default(), done: Mutex::default() }
+    }
+
+    pub fn with_marker(self, marker: Marker) -> Self {
+        Self { marker, ..self }
     }
 
     /// Waits for the hand. What is to be done is looked at only after that, as another
@@ -98,7 +130,7 @@ impl Hands {
             return Err(TOO_MUCH.into());
         }
         done.push_back(now);
-        Ok(Turn { desk: &*self.desk, _done: done })
+        Ok(Turn { desk: &*self.desk, marker: &self.marker, _done: done })
     }
 }
 
@@ -126,7 +158,12 @@ impl Turn<'_> {
         };
         // Before anything is made for it.
         over().map_or(Ok(()), Err)?;
-        walk(steps, over, &mut *self.desk.hand()?)
+        let mut hand = self.desk.hand()?;
+        walk(steps, over, &mut |step| {
+            self.marker.before(step);
+            hand(step);
+            self.marker.after(step);
+        })
     }
 }
 
@@ -214,6 +251,11 @@ pub mod paper {
 
         fn away(&self) -> bool {
             away::is_away()
+        }
+
+        /// Nothing says otherwise.
+        fn is_down(&self, _button: super::LookButton) -> bool {
+            true
         }
     }
 }

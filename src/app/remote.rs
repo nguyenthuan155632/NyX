@@ -140,6 +140,10 @@ fn why(port: u16, error: &std::io::Error) -> String {
 impl App {
     /// The windows are there: from now on phones are let in, if they are to be.
     pub(in crate::app) fn remote_ready(&mut self) {
+        // Before any phone gets here.
+        if self.has_phones() {
+            crate::remote::hands::turn::let_go_of_the_last();
+        }
         if self.config.remote.on() && self.remote.running.is_none() && self.remote.failed.is_none() {
             self.start_remote();
         }

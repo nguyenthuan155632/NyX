@@ -18,6 +18,7 @@ use super::{Frame, Point, Step, away};
 /// Of the macros of CoreGraphics, by what they are for.
 const HID: u32 = 0;
 const PRIVATE: i32 = -1;
+const SESSION: i32 = 0;
 const PIXELS: u32 = 0;
 const CLICKS: u32 = 1;
 const BUTTON: u32 = 3;
@@ -42,6 +43,7 @@ struct CgRect {
 unsafe extern "C" {
     fn CGEventSourceCreate(state: i32) -> *const c_void;
     fn CGEventSourceSetLocalEventsSuppressionInterval(source: *const c_void, seconds: f64);
+    fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
     fn CGEventCreate(source: *const c_void) -> *const c_void;
     fn CGEventCreateMouseEvent(source: *const c_void, kind: u32, at: CgPoint, button: u32) -> *const c_void;
     fn CGEventCreateKeyboardEvent(source: *const c_void, code: u16, down: bool) -> *const c_void;
@@ -147,6 +149,11 @@ impl Desk for Mac {
 
     fn away(&self) -> bool {
         away::is_away()
+    }
+
+    fn is_down(&self, button: LookButton) -> bool {
+        // SAFETY: it takes two numbers. This state is that of all sources together.
+        unsafe { CGEventSourceButtonState(SESSION, of(button).1) }
     }
 }
 
