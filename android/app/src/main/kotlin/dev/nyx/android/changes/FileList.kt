@@ -180,8 +180,11 @@ private fun FileRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            KindLetter(file.kind)
-            Menu(menu, { menu = false }, actions.map { MenuItem(it.label, it.glyph, it.grave, online, it.onAction) })
+            // In a box of its own: a menu takes a place in the row all the same.
+            Box {
+                KindLetter(file.kind)
+                Menu(menu, { menu = false }, actions.map { MenuItem(it.label, it.glyph, it.grave, online, it.onAction) })
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(file.name, style = DiffType.fileName, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
