@@ -140,6 +140,7 @@ fn picture_name(name: Option<&str>, mime: Mime) -> String {
     };
     let name = name.unwrap_or_default();
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let stem = names::latin(stem);
     let words: Vec<&str> = stem.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty()).collect();
     let stem: String = words.join("-").chars().take(NAME).collect();
     let stem = stem.trim_end_matches('-');
@@ -244,7 +245,7 @@ mod tests {
         assert_eq!(name("Screenshot 2026-12-27 at 10.12.PNG"), "Screenshot-2026-12-27-at-10-12.jpg");
         assert_eq!((name("../../etc/passwd"), name("a/b/c.png")), ("picture.jpg".into(), "a-b-c.jpg".into()));
         assert_eq!(name("-rf $(reboot);'x"), "rf-reboot-x.jpg");
-        assert_eq!((name("ảnh.png"), name(".png"), name("\u{202e}")), ("nh.jpg".into(), "picture.jpg".into(), "picture.jpg".into()));
+        assert_eq!((name("ảnh.png"), name(".png"), name("\u{202e}")), ("anh.jpg".into(), "picture.jpg".into(), "picture.jpg".into()));
         assert_eq!(name(&"long ".repeat(40)).len(), "long-".len() * 8 - 1 + ".jpg".len());
         assert_eq!(picture_name(None, Mime::Webp), "picture.webp");
     }

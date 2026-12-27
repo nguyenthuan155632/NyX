@@ -418,6 +418,19 @@ pub(crate) fn composed(text: &str) -> String {
     ns_text(&whole).unwrap_or_else(|| text.to_string())
 }
 
+/// `text` with the accents of each letter after it, as characters of their own. From any
+/// thread.
+pub(crate) fn decomposed(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_string();
+    }
+    objc2::rc::autoreleasepool(|_| {
+        // SAFETY: an NSString answers it with another.
+        let apart: Retained<AnyObject> = unsafe { msg_send_id![&nsstring(text), decomposedStringWithCanonicalMapping] };
+        ns_text(&apart).unwrap_or_else(|| text.to_string())
+    })
+}
+
 /// A `file:` NSURL for `path`, any bytes in it kept.
 unsafe fn file_url(path: &Path, dir: bool) -> Option<Retained<AnyObject>> {
     let bytes = CString::new(path.as_os_str().as_bytes()).ok()?;

@@ -726,7 +726,7 @@ passes over both, and its pictures go as they always did.
 ### What NyX does with a picture
 
 - It writes the picture to `~/Library/Caches/Nyx/phone-uploads/<random>/<name>.<ext>`, which only your user
-  can read. The name has letters, digits and `-` alone, made of what the phone called it, and the ending is
+  can read. The name has letters, digits and `-` alone, made of what the phone called it (a Latin letter loses its accents), and the ending is
   that of what the picture is. NyX deletes one after 7 days, as it starts and when the next one comes, and the oldest
   before that when all of them have more than 200 MiB.
 - `file` is good until NyX quits. After that, or once the picture was deleted, the phone is told to send it again.
@@ -752,7 +752,7 @@ All of that holds, but for this:
   an agent.
 - **It has its own name, in a plain form.** `Plan Q3.PDF` is `~/Library/Caches/Nyx/phone-uploads/<random>/Plan_Q3.pdf`,
   so an agent that gets several can tell the invoice from the contract. The name has ASCII letters, digits,
-  `-`, `_` and `.` alone: each run of anything else is one `_`. It begins with no dot or dash and has at most 60 characters
+  `-`, `_` and `.` alone. A Latin letter loses its accents, so `Thư gửi.docx` is `Thu_gui.docx`, and each run of anything else is one `_`. It begins with no dot or dash and has at most 60 characters
   before the ending. The ending stays, in small letters, when it is 1 to 10 letters and digits: programs go by
   it. Without such an ending the dots become `_` too. Where no letter or digit is left, as of `請求書.pdf`, it is
   `phone_file.pdf`. What the phone called the file is written beside it as an extended attribute, to be shown.
