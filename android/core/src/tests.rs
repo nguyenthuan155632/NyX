@@ -45,7 +45,7 @@ fn line(text: &str) -> TermLine {
 
 impl Host for Fake {
     fn workspace(&self) -> Result<Workspace, String> {
-        let pane = Pane { id: 7, name: "agent".into(), kind: Kind::Agent, state: State::Waiting, detail: None, since: Some(1_800_000_000), question: Some("Go on? 🚀".into()), ask: None };
+        let pane = Pane { id: 7, name: "agent".into(), kind: Kind::Agent, state: State::Waiting, detail: None, since: Some(1_800_000_000), question: Some("Go on? 🚀".into()), ask: None, info: None };
         let title = self.title.lock().unwrap().clone();
         let tab = Tab { id: 3, title, folder: None, branch: None, layout: Layout::Pane { pane: 7 }, panes: vec![pane] };
         Ok(Workspace { windows: vec![Window { id: 1, number: 1, tabs: vec![tab] }] })
@@ -90,7 +90,7 @@ impl Host for Fake {
 
     fn agent_view(&self, _: u64) -> Result<AgentView, AgentGone> {
         let step = AgentStep { id: "s1".into(), title: "Edited a.rs".into(), ..AgentStep::default() };
-        Ok(AgentView { status: AgentStatus::Working { activity: None }, items: vec![AgentItem::Step(step)], ask: None })
+        Ok(AgentView { status: AgentStatus::Working { activity: None }, items: vec![AgentItem::Step(step)], ..AgentView::default() })
     }
 
     fn agent_detail(&self, _: u64, item: &str) -> Result<StepDetail, String> {
@@ -123,7 +123,7 @@ impl Host for Fake {
     }
 
     fn look_targets(&self) -> Result<Vec<LookOffer>, String> {
-        Ok(vec![LookOffer::Pane { id: 7, title: "Shop".into(), kind: "web".into(), url: None }, LookOffer::Screen { id: 1, name: "Built-in".into(), width: 3024, height: 1964 }])
+        Ok(vec![LookOffer::Pane { id: 7, title: "Shop".into(), kind: "web".into(), url: None }, LookOffer::Screen { id: 1, name: "Built-in".into(), width: 3024, height: 1964, acts: false }])
     }
 
     fn look_shot(&self, _: LookTarget, max: u32) -> Result<Shot, String> {

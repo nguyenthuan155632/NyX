@@ -1,6 +1,6 @@
 //! Pictures of what is on the Mac, what is done to a page, and notes.
 
-use nyx_remote::Note;
+use nyx_remote::{LookAct, LookKey, LookMods, LookNav, Note};
 use serde_json::{Value, json};
 
 use super::{LONG, Mac, event_where, kind, read, result};
@@ -51,8 +51,14 @@ fn a_page_is_watched_and_shows_what_is_done_to_it() {
     for act in acts {
         assert_eq!(read(&calls::request(session, act, LONG))["ok"], true, "{act}");
     }
-    let done = ["Tap { x: 0.5, y: 1.0 }", "Scroll { dx: 0.0, dy: -0.5 }", r#"Text("Tiếng Việt 🚀")"#, "Key(Backspace)", "Nav(Reload)"];
-    assert_eq!(*mac.host.done.lock().unwrap(), done);
+    let done = [
+        LookAct::Tap { x: 0.5, y: 1.0, mods: LookMods::NONE },
+        LookAct::Scroll { dx: 0.0, dy: -0.5 },
+        LookAct::Text("Tiếng Việt 🚀".into()),
+        LookAct::Key(LookKey::Backspace, LookMods::NONE),
+        LookAct::Nav(LookNav::Reload),
+    ];
+    assert_eq!(*mac.host.done.lock().unwrap(), done.map(|act| format!("{act:?}")));
     let changed = event_where(session, |event| event["t"] == "look" && event["shot"]["data"] == "AQIF");
     assert_eq!(changed["target"], page());
 
