@@ -48,6 +48,10 @@ connected, else when it was last here. **Remove** asks once, in the row, and the
 cuts the phone off at once; it has to pair again. ↑ ↓ go through the phones, ⌘⌫ asks
 to remove the lit one, ↩ removes it and Esc keeps it. Esc closes the panel.
 
+At the bottom is the agent in the pane with the focus, if there is one. **Keep on the Mac**
+hides what it says and asks from the phones, and **Let phones read it** undoes that: see
+[what leaves the Mac](agents.md#what-leaves-the-mac).
+
 When the remote cannot be on, the panel says why:
 
 - The port is taken. NyX does not take another by itself, as your phones would not
@@ -90,7 +94,10 @@ too, as you may have left the Mac. NyX knows how a command ended when the shell 
 so, which [`nyx setup zsh`](status-bar.md) has it do. Without that a pane goes from
 Running to Idle.
 
-NyX tells that an agent has the terminal, and not yet whether it waits for you.
+With the hooks of [`nyx setup`](agents.md#setting-it-up) an agent is Working, Waiting with
+what it asks, Finished or Idle, and the phone reads its
+[conversation](#the-conversations-of-the-agents). Without them NyX sees less of it, and no
+question.
 
 ### What a phone can do
 
@@ -101,6 +108,9 @@ NyX tells that an agent has the terminal, and not yet whether it waits for you.
   ended, has an editor open or does not take pasted text, nothing is typed and the phone
   is told why. For a shell, or another program that runs in it, text and Return go in one piece.
   Control characters are taken out first.
+- **Answer what an agent asks.** Allow, deny, choose, or say something else. Claude Code gets
+  that through its hook, Codex as a key; see [Agents in a pane](agents.md#in-nyx). What is not
+  asked any more is refused.
 - A web page, a preview, an editor and a pane whose program has ended take no answer.
 - **Use a terminal.** The phone shows the screen of a pane as it is on the Mac, wherever
   you have scrolled to there, and reads the lines above it. It types, pastes and presses
@@ -137,8 +147,8 @@ there still has to pair.
 - It looks again every 5 minutes, after the Mac slept, and when the panel opens; every 30 seconds
   while there is no way.
 - When you turn the remote off or quit NyX, it runs `tailscale serve --tcp=47600 off`, which takes
-  away that route alone. After a crash the route stays. It leads nowhere then, and the next
-  NyX finds it and goes on with it.
+  away that route alone. After a crash the route stays, and leads nowhere. The next
+  NyX goes on with it, or takes it away when the remote is off by then.
 
 To see the route, and to take it away by hand:
 
@@ -797,7 +807,10 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   too long ago is not done any more, as the phone was told that it failed.
 - **The route** in Tailscale is made and taken away by one thread
   ([`src/remote/route.rs`](../src/remote/route.rs)), which runs `tailscale` with 5 seconds for each
-  answer. NyX waits for it only as it quits, for at most 2 seconds.
+  answer. NyX waits for it only as it quits, for at most 2 seconds. The port is written into
+  `remote-route`, beside the paired phones, while there is a route. So the one of a NyX that
+  crashed is taken away at the next start when the remote is off then, and one that you
+  made yourself never is.
 - **The workspace** is made when the server asks for it
   ([`src/app/remote/snapshot.rs`](../src/app/remote/snapshot.rs)), from what NyX knows
   already. `App::remote_changed` tells the server that something may be different. It is
@@ -814,10 +827,10 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   after a command started or ended, on a thread of its own, while a phone is
   connected ([`src/app/remote/watch.rs`](../src/app/remote/watch.rs)). With none connected
   nothing is looked at.
-- **An agent can say how it is** with an `AgentNote`
-  ([`src/remote/facts.rs`](../src/remote/facts.rs)) in `Pane::kept`: its state, what it
-  asks and since when. A note goes before what is seen from outside, and ends with the
-  command. Nothing sets one yet.
+- **How an agent is** comes from its hooks, as an `AgentNote`
+  ([`src/remote/facts.rs`](../src/remote/facts.rs)). It goes before what is seen from
+  outside. `App::agent_changed` ([`src/app/agents.rs`](../src/app/agents.rs)) is called for
+  every change; the rest is in [Agents in a pane](agents.md#in-nyx).
 
 `tests/remote_live.rs` runs a phone against a NyX that runs; how is said at its top.
 

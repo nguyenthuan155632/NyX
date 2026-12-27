@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 
 use super::*;
 
+mod real;
+
 /// Stands in for an agent, by the name it is compiled to. It writes what it reads
 /// to `log.<pane>`, and runs each script that is put at `run.<pane>`.
 const STAND_IN: &str = r#"
@@ -74,6 +76,8 @@ struct Desk {
     resets: usize,
     /// What was asked last, which may still be what was seen last.
     asked: Option<String>,
+    /// How long it may take.
+    patience: Duration,
 }
 
 /// A hook that was run: where what it printed goes, and its end.
@@ -110,7 +114,7 @@ impl Desk {
         let _ = std::fs::remove_file(home(&format!("log.{pane}")));
         let transcript = home(&format!("{agent}-{pane}.jsonl"));
         let _ = std::fs::remove_file(&transcript);
-        let mut desk = Self { session, pane, agent, transcript, hooks: 0, seen: None, view: AgentView::default(), resets: 0, asked: None };
+        let mut desk = Self { session, pane, agent, transcript, hooks: 0, seen: None, view: AgentView::default(), resets: 0, asked: None, patience: WAIT };
         answer(&desk.session, pane, &format!("~/bin/{agent}")).unwrap();
         desk.pane_is("the agent", |pane| pane.kind == Kind::Agent && pane.name == agent);
         desk
@@ -152,7 +156,7 @@ impl Desk {
 
     /// Takes in what comes until `is` holds.
     fn wait(&mut self, what: &str, is: impl Fn(&Self) -> bool) {
-        let end = Instant::now() + WAIT;
+        let end = Instant::now() + self.patience;
         while !is(self) {
             assert!(Instant::now() < end, "{what} never came: {:#?}\n{:#?}", self.seen, self.view);
             match self.session.next_event(Duration::from_millis(200)) {

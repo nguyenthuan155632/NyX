@@ -9,9 +9,9 @@ no socket, starts no thread and draws nothing: it takes what an agent wrote (to 
 hook, to its transcript, to its terminal) and says what that means. It depends on
 `serde` and `serde_json` alone, and is the same code wherever it is built.
 
-**What is there, and what is not yet.** The crate and its tests are there. NyX
-does not use it yet: the `nyx agent` command below, the state a pane keeps and
-what a phone is sent are still to be written, and this page says how.
+NyX has one `AgentState` for each pane in `Agents` ([`src/agents.rs`](../src/agents.rs)),
+which belongs to the thread of the windows. How it gets there and what is made of it
+is under [In NyX](#in-nyx).
 
 - [The signals](#the-signals)
 - [The state](#the-state)
@@ -20,6 +20,7 @@ what a phone is sent are still to be written, and this page says how.
 - [The conversation](#the-conversation)
 - [Setting it up](#setting-it-up)
 - [The `nyx agent` command](#the-nyx-agent-command)
+- [In NyX](#in-nyx)
 - [When something fails](#when-something-fails)
 - [What leaves the Mac](#what-leaves-the-mac)
 - [What is not verified](#what-is-not-verified)
@@ -276,6 +277,12 @@ and prints nothing, so the hooks can stay when the agent runs in another termina
   `SessionEnd`. The file is changed as text and nothing outside the block is
   touched. Codex runs a hook only after you allowed it with `/hooks`.
 
+`nyx setup claude` and `nyx setup codex` add them together with the status bar, and
+`--remove` takes both away; a backup of the file is kept beside it. For Codex the block is
+taken out first and put back at the end, so that nothing of the status bar gets into it. A
+status line that is somebody else's stays, and the hooks are added all the same. Codex
+is told of in the output: **its hooks do nothing until you trust them with `/hooks`**.
+
 Adding twice is adding once. Hooks of an older form are replaced. `claude_remove`
 and `codex_remove` take away what was added and nothing else. A file that is not
 understood (no JSON, `hooks` written as a value in TOML, marks that are no pair) is
@@ -283,8 +290,9 @@ refused with the reason, and left as it is.
 
 ## The `nyx agent` command
 
-`nyx agent <claude|codex> <event>` is what the hooks run. **It does not exist
-yet.** This is what it has to do.
+`nyx agent <claude|codex> <event>` is what the hooks run
+([`src/cli/agent.rs`](../src/cli/agent.rs), and [`src/instance/agent.rs`](../src/instance/agent.rs)
+for what is sent).
 
 1. Read the standard input to its end, at most 4 MiB. Take `NYX_PANE` and
    `NYX_SOCKET` from the environment. Without them, or when the socket does not
@@ -294,11 +302,15 @@ yet.** This is what it has to do.
    `hook::slim` of the input. When that is still longer than a request may be
    (64 KiB): send nothing and exit.
 3. The app checks that the sender runs in that pane, as it does for `nyx pilot`,
-   reads the body with `hook::parse`, and applies it to the state of the pane.
+   reads the body with `hook::parse`, and applies it to the state of the pane. An
+   agent that runs under the agent of the pane, such as a `claude -p` that it
+   started, says nothing of the pane and is not heard.
 4. The app answers `ok` and an empty body, and the command exits. That is all
    for every event of Codex and for every event of Claude Code but one.
 5. For Claude Code's `PermissionRequest` with a question that can be answered,
-   the app answers `ok` and `pending <ask id>`. The command then asks, over a new
+   the app answers `ok` and `pending <ask id>`, when a phone could answer: the remote
+   is on and the conversation is not [kept on the Mac](#what-leaves-the-mac). Else it is
+   done like any other event. The command then asks, over a new
    connection every 300 ms, with `nyx 1 agent <pane> claude` and the body
    `{"result":"<ask id>"}`, until the body of the answer is one of
    - `decision` and a newline, then the JSON of `claude_output`: print that JSON
@@ -323,6 +335,37 @@ On the app's side, an answer from a phone for `<ask id>` is: `is_current`, then
 `claude_output` and keep it for the command to fetch (Claude Code), or `may_type`,
 `codex_keys` and write them to the pane (Codex); then `withdraw`.
 
+## In NyX
+
+- **Whose state it is.** The agent that has the terminal of the pane, by its process.
+  When that ends, the state is `Stopped`, whatever the hooks said last.
+- **The other signals.** The session file is read together with what runs in the
+  panes, every 2 seconds, only while a phone is connected
+  ([`src/agents/sight.rs`](../src/agents/sight.rs)). `OSC 7501` comes with the output.
+  An agent of which nothing was heard at all is `Working` while it has the terminal, as
+  one was before there were hooks.
+- **What a phone is told** is made in [`src/agents/told.rs`](../src/agents/told.rs): the
+  state and the question of the pane, the question of the conversation, its items and
+  the numbers of the lines in a diff. A plan is put into the question, as it is what the
+  person says yes to.
+- **The conversation** is read by one thread ([`src/agents/talks.rs`](../src/agents/talks.rs)),
+  every 400 ms and after each hook, and only while a phone has it open. It begins with the
+  end of the transcript; older pages, the detail of a step and pictures are read when they are
+  asked for. After 4,000 new items it keeps only the end again.
+- **A picture** is made as small as the phone wants it, by macOS
+  ([`src/picture.rs`](../src/picture.rs)). It becomes a JPEG, or stays a PNG where one can see
+  through it. A file of up to 512 KiB that is small enough is sent as it is.
+- **An answer to Claude Code** is kept for the hook that waits. When that did not ask for
+  2.5 seconds it is gone, and the answer is refused. Nothing is typed for it: a key would
+  choose whatever is lit there by then.
+- **An answer to Codex** is typed 700 ms after its question was heard at the soonest, as
+  it shows it only then. The check and the key are one step on the thread of the
+  windows. A text after it goes the way of every other: pasted as one, and Return
+  once it was read.
+- **A text without a question** goes into the prompt. When the agent waits for something
+  that NyX does not know, or none is in front, it is refused: a shell would run it.
+- `agent_restart` is refused. NyX does not know how the agent was started.
+
 ## When something fails
 
 | What | What happens |
@@ -345,8 +388,14 @@ Nothing of this leaves the Mac on its own. The state and the conversation are
 sent only to a phone that was [paired](remote.md#pairing), over the connection the
 remote already has, and only for a pane that phone looks at. A transcript has
 your prompts, the agent's answers, commands, their output and diffs of your
-files in it, cut as said above, and the pictures that you and its tools put there. A switch to turn the conversation off for one pane
-is planned; until it is there, pair only a phone that may read all of it.
+files in it, cut as said above, and the pictures that you and its tools put there.
+
+**Keep on the Mac**, at the bottom of the [Phone panel](remote.md#on-the-mac), is for the agent
+in the pane with the focus. A phone then sees that it works, waits or has finished, and not
+what it does or asks. The conversation is unavailable, no answer is taken, and the hook
+does not wait. **Let phones read it** undoes that, and it is how each pane begins. NyX remembers it with the
+session. **The terminal of the pane is still shown to a phone that opens it**, with
+whatever is on it.
 
 The crate itself opens the transcript it is given and, when a picture is asked for that
 Codex looked at, the file that the transcript names. It opens nothing else.
@@ -357,6 +406,8 @@ What the state is made of is handed to it.
 These were built from the documentation or from memory, not from a run:
 
 - Approving `ExitPlanMode` from a hook.
+- Everything of Codex in NyX: it was tried with recorded hooks and a program that stands
+  in for it, not with Codex.
 - Codex: Escape for *No*, and a text typed after it. Only `y` was tried.
 - Codex's own question tools. They are marked `needs_terminal`.
 - A subagent's question: that its hook events name the subagent, and that its
@@ -368,10 +419,19 @@ These were built from the documentation or from memory, not from a run:
 - What Codex writes for a picture in a prompt, or for one that a tool gave back.
 - Codex does not promise the format of its rollout files.
 
+With the real Claude Code 2.1.358 these were run from a phone: allowing, denying,
+choosing an option, answering in other words, an answer at the Mac, a prompt, the
+conversation with a diff and an output, and a pane that is kept.
+
 ## Where to change what
 
 | To change | Start in | The rule to keep | Check |
 |---|---|---|---|
+| When a hook waits, and what an answer does | [`src/agents.rs`](../src/agents.rs) | An answer counts once, and only for the question that waits | `cargo test -p nyx --bin nyx agents::` |
+| What a phone is told of an agent | [`src/agents/told.rs`](../src/agents/told.rs) | Of a pane that is kept only its state | `cargo test -p nyx --bin nyx agents::` |
+| How an open conversation is followed | [`src/agents/convo.rs`](../src/agents/convo.rs), and [`src/agents/talks.rs`](../src/agents/talks.rs) for whom | The thread of the windows waits for no file. An item that a phone was not given is not told as new | `cargo test -p nyx --bin nyx agents::` |
+| What is typed for a phone, and when | [`src/app/remote/agents.rs`](../src/app/remote/agents.rs) | The check and the write are one step | `tests/remote_live/agents.rs` |
+| What `nyx agent` sends and prints | [`src/cli/agent.rs`](../src/cli/agent.rs) | It ends with 0, and prints nothing but a decision | `cargo test -p nyx --bin nyx agent` |
 | What a hook event means | `crates/nyx-agents/src/hook.rs` | Unknown input never fails: it is `Other`, or ignored | `cargo test -p nyx-agents hook::` |
 | How the status follows events | `src/state.rs` in the crate | A subagent changes nothing but questions. `since` changes with the kind of status only | `cargo test -p nyx-agents state::` |
 | What counts as risky | `src/state/risky.rs` | Explicit, and no when unsure | `cargo test -p nyx-agents risky` |

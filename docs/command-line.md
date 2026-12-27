@@ -1057,6 +1057,13 @@ you stop it, no phone can pair any more a few seconds later, unless the panel is
 `nyx remote remove` takes the name, the id, or at least the first four digits of the id.
 A name that two phones have is refused.
 
+## Agents
+
+`nyx agent <claude|codex> <event>` is run by the hooks that `nyx setup` adds, not by you. It
+reads what the hook was given, tells NyX, and waits only when Claude Code asks for
+permission and a phone may answer. It always ends with 0 and prints nothing but a
+decision. See [Agents in a pane](agents.md#the-nyx-agent-command).
+
 ## Requests over the socket
 
 The same requests go straight over `nyx.sock`, one per connection: write the
@@ -1070,6 +1077,7 @@ request, shut down the writing side, read the answer to the end.
 | `nyx 1 web <pane>\n` then the words after `nyx web` as a JSON array of strings | `ok\n` then the reply, `ok\npending <ticket>`, or for a session that waits for its turn `ok\nqueued <ticket>` |
 | `nyx 1 review <pane>\n` then a JSON object, see [the messages of `nyx review`](review-agents.md#between-the-command-and-nyx) | `ok\n` then a JSON object |
 | `nyx 1 pilot <pane>\n` then the words after `nyx pilot` as a JSON array of strings | `ok\n` |
+| `nyx 1 agent <pane> <claude\|codex> sent=<ms>\n` then the JSON object of a hook, or `{"result":"<ask>"}` | `ok\n`, then nothing, `pending <ask>`, `gone`, or `decision` and a line with the JSON for the hook |
 | `nyx 1 remote sent=<ms>\n` then `["status"]`, `["pair"]`, `["wait","<ticket>"]` or `["remove","<phone>"]` | `ok\n` then what `nyx remote` prints; for `pair` and `wait` a line `asks` and ticket while Tailscale is asked, `open`, ticket, code and link, or `paired` and the name, or `over`, separated by tabs |
 
 `batch` and `flow` are no requests: `nyx web` sends their steps one by one.
@@ -1086,7 +1094,7 @@ the answer is something else, from the same pane and with the same session, or t
 ticket is not known; `nyx web` does so after 5 ms at first and every
 100 ms at the slowest. A pane of a NyX
 that has quit gets `ok\n` and nothing more. `review` and `pilot` take `<pane>` and
-` sent=<ms>` as `web` does, and no session. `pilot` has to be sent by a process in
+` sent=<ms>` as `web` does, and no session. `pilot` and `agent` have to be sent by a process in
 that pane, which keeps its end open until the answer comes. A request the app cannot carry out (an
 unknown window or tab, a malformed line) is answered with `error <reason>\n`,
 and so is one the app cannot answer within two seconds (`error NyX is

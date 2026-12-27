@@ -13,6 +13,10 @@
 //! cargo test -p nyx --test remote_live agents:: -- --ignored --nocapture --test-threads 1
 //! cargo test -p nyx --test remote_live -- --ignored --nocapture --test-threads 1 --skip agents::
 //! ```
+//!
+//! Those with the real Claude Code are skipped without `NYX_CLAUDE`, the command that
+//! starts it with the hooks of `nyx setup claude`, such as
+//! `claude --model sonnet --permission-mode default`. They cost a few short turns.
 
 #[path = "remote_live/agents.rs"]
 mod agents;

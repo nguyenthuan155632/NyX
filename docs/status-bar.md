@@ -176,8 +176,8 @@ update the installed scripts.
 | Target | What it does |
 |---|---|
 | `scripts` | install or update the scripts in `~/.config/nyx/scripts` |
-| `claude` | `statusLine` and a `SessionEnd` hook in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) |
-| `codex` | `SessionStart`, `Stop`, `SessionEnd` hooks in `~/.codex/config.toml` (or `$CODEX_HOME`) |
+| `claude` | `statusLine` and a `SessionEnd` hook in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`), and the [hooks that tell NyX what the agent does](agents.md#setting-it-up) |
+| `codex` | `SessionStart`, `Stop`, `SessionEnd` hooks in `~/.codex/config.toml` (or `$CODEX_HOME`), and those that tell NyX what the agent does |
 | `zsh` | the OSC 133 marks above, in a marked block of `~/.zshrc`; not by default |
 | `path` | a `nyx` link to the app's binary in `~/.local/bin`; not by default |
 
