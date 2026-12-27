@@ -75,6 +75,12 @@ class NoticeBuilder(private val context: Context) {
             .build()
     }
 
+    /** The same as [shown], from before the app was started again, with word that the answer to it did not arrive. */
+    fun notSent(shown: Notification): Notification = Notification.Builder.recoverBuilder(context, shown)
+        .setContentTitle(words.text(R.string.notice_not_sent))
+        .setOnlyAlertOnce(false)
+        .build()
+
     private fun compose(notice: Notice, says: NoticeText): NotificationCompat.Builder {
         val builder = base(notice.channel)
             .setColor(if (notice.says is Says.Asks) colors.accent.toArgb() else colors.muted.toArgb())

@@ -11,6 +11,7 @@ import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.WaitingAsks
 import dev.nyx.android.link.real.NotDone
 import dev.nyx.android.settings.SettingsStore
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -84,6 +85,9 @@ class NoticeBoard(
         updateSummary()
     }
 
+    /** None of the panes is there any more. */
+    fun clearPanes() = posted.keys.toList().forEach(::clear)
+
     private fun rescue(item: Posted) {
         val failed = item.phase as? Phase.Failed ?: return
         val typed = failed.answer.gives as? Gives.Text ?: return
@@ -149,6 +153,7 @@ class NoticeBoard(
 
     /** Sends an answer given on a notification, and shows how it goes there. */
     suspend fun answer(pane: Long, questionKey: String, answer: NoticeAction.Answer) {
+        if (!knowsPanes()) return notReached(pane, answer)
         val notice = snapshot().answerable(pane, questionKey)
         if (notice == null) {
             // Whoever typed it began before the question went, or the app was started for it and knows of none yet.
@@ -182,6 +187,33 @@ class NoticeBoard(
         // Another change may have taken the place of the notice meanwhile, and that one counts.
         if (posted[pane]?.phase !is Phase.Sending) return
         if (arrived == true) clear(pane) else put(Posted(notice, Phase.Failed(answer, refusal.value?.why, unsure = refusal.value?.unsure != false)), alert = true)
+    }
+
+    /**
+     * The system ended the app and started it again, and its notifications stayed up: what they ask is only known once the
+     * Mac has said it. False when it is not there to say it.
+     */
+    private suspend fun knowsPanes(): Boolean {
+        if (link.workspace.value != null || !link.state.value.isPaired) return true
+        val known = withTimeoutOrNull(ARRIVE_MS) {
+            combine(link.workspace, link.state) { workspace, state ->
+                when {
+                    workspace != null || !state.isPaired -> true
+                    state is LinkState.Connected || (state as? LinkState.Reconnecting)?.tried == false -> null
+                    else -> false
+                }
+            }.first { it != null }
+        }
+        // The service draws what waits first.
+        if (known == true) delay(2 * LinkService.SETTLE_MS)
+        return known == true
+    }
+
+    /** Nothing is known of the notice but how it looks, so it stays as it is and says that the answer did not arrive. */
+    private fun notReached(pane: Long, answer: NoticeAction.Answer) {
+        (answer.gives as? Gives.Text)?.let { keep(pane, it.text, false) }
+        manager.activeNotifications.find { it.tag == tag(pane) && it.id == NOTICE }?.let { post(it.tag, builder.notSent(it.notification)) }
+        link.retry()
     }
 
     private class Refusal(val why: String, val unsure: Boolean)

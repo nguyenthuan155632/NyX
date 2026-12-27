@@ -99,12 +99,20 @@ class LinkService : Service() {
     private suspend fun watchWorkspace() {
         var before: Snapshot? = null
         var wasOpen: Long? = null
+        var run = container.link.run.value.number
         combine(container.link.workspace, container.asks.asks, board.openPane) { _, _, _ -> }.conflate().collect {
             // A question and its details arrive one after the other. This takes them together.
             // A page that is only turned, or gives way to the other side of its pane, is back in a moment.
             delay(if (board.openPane.value == wasOpen) SETTLE_MS else LEAVE_MS)
             val after = board.snapshot()
             if (after.workspace == null) return@collect
+            // NyX was started again: the same numbers are other panes now.
+            val now = container.link.run.value.number
+            if (now != run && before != null) {
+                board.clearPanes()
+                before = null
+            }
+            run = now
             val open = board.openPane.value
             val changes = noticeChanges(before, after, container.settings.settings.value.notifications, open, wasOpen)
             board.apply(changes, first = before == null)

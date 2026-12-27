@@ -13,6 +13,7 @@ import dev.nyx.android.NyxApplication
 import dev.nyx.android.sampleLink
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.Pane
+import dev.nyx.android.link.Run
 import dev.nyx.android.link.fake.FakeAgentSession
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeLink.Scene
@@ -233,6 +234,83 @@ class LinkServiceTest {
         pass(1_000)
         assertNull(up())
         assertEquals("Only on my branch", container.outbox.agent(CLAUDE).draft.text)
+    }
+
+    @Test
+    fun `what the panes of an earlier NyX had to say goes with them`() {
+        start(Scene.NothingWaiting)
+        fun turn(state: Pane.State) = link.change { old ->
+            old.copy(windows = old.windows.map { window ->
+                window.copy(tabs = window.tabs.map { tab -> tab.copy(panes = tab.panes.map { if (it.id == CLAUDE) it.copy(state = state, question = null) else it }) })
+            })
+        }
+        turn(Pane.State.Working)
+        pass()
+        turn(Pane.State.Finished)
+        pass()
+        assertEquals("claude finished", up()?.title)
+        // The one with this number is idle in the next NyX, which alone would leave it up.
+        link.run.value = Run(1)
+        turn(Pane.State.Idle)
+        pass()
+        assertNull(up())
+        assertTrue(manager.activeNotifications.none { it.tag == "mac" })
+    }
+
+    /** The system ended the app and started it anew: what was up stays up, and nothing is known of it. */
+    private fun startedAgain(scene: Scene, kept: MutableList<String> = mutableListOf()): NoticeBoard {
+        service.destroy()
+        link.show(scene)
+        pass()
+        return NoticeBoard(app, container.link, container.asks, container.settings) { _, text, _ -> kept += text }
+    }
+
+    private fun NoticeBoard.press(action: Notification.Action, typed: String? = null) {
+        val press = NoticeLinks.press(shadowOf(action.actionIntent).savedIntent, typed) as NoticeLinks.Press.Answer
+        container.scope.launch { answer(press.pane, press.questionKey, press.answer) }
+        pass(50)
+    }
+
+    @Test
+    fun `an answer given before the Mac is reached again after a new start says that it did not arrive`() {
+        start(Scene.AgentWaiting)
+        val asked = up()?.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        startedAgain(Scene.NotKnown).press(checkNotNull(up()).notification.actions.first { it.title.toString() == "Approve" })
+        assertEquals("Your answer didn’t arrive", up()?.title)
+        assertEquals(asked, up()?.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+        assertEquals(listOf("Approve", "Deny", "Open"), up()?.notification?.actions?.map { it.title.toString() })
+    }
+
+    @Test
+    fun `a typed answer is kept too when the Mac is not reached after a new start`() {
+        link.show(Scene.AgentWaiting)
+        service = Robolectric.buildService(LinkService::class.java).create().startCommand(0, 1)
+        pass(LinkService.SETTLE_MS + 50)
+        val kept = mutableListOf<String>()
+        val reply = checkNotNull(up()).notification.actions.first { it.title.toString() == "Reply" }
+        startedAgain(Scene.NotKnown, kept).press(reply, typed = "Only on my branch")
+        assertEquals("Your answer didn’t arrive", up()?.title)
+        assertEquals(listOf("Only on my branch"), kept)
+    }
+
+    @Test
+    fun `an answer given while the first word of the Mac is on its way after a new start is sent then`() {
+        link.show(Scene.AgentWaiting)
+        service = Robolectric.buildService(LinkService::class.java).create().startCommand(0, 1)
+        pass(LinkService.SETTLE_MS + 50)
+        val reply = checkNotNull(up()).notification.actions.first { it.title.toString() == "Reply" }
+        val waiting = link.workspace.value
+        val kept = mutableListOf<String>()
+        startedAgain(Scene.Loading, kept).press(reply, typed = "Only on my branch")
+        assertEquals("claude needs an answer", up()?.title)
+        link.show(Scene.AgentWaiting)
+        link.change { checkNotNull(waiting) }
+        pass(2 * LinkService.SETTLE_MS + 50)
+        assertEquals("Sending “Only on my branch”", up()?.title)
+        pass(FakeLink.CHANGE_MS + 200)
+        assertEquals(Pane.State.Working, claude().state)
+        assertNull(up())
+        assertEquals(emptyList<String>(), kept)
     }
 
     @Test
