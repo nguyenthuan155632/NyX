@@ -39,7 +39,7 @@ import dev.nyx.android.design.NyxType
 @Composable
 fun TerminalBar(place: TerminalPlace, onBack: () -> Unit, onMore: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().height(60.dp).padding(start = 4.dp, end = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

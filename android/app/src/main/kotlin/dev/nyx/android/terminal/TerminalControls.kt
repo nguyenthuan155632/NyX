@@ -14,12 +14,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Nyx
@@ -38,6 +41,16 @@ fun TerminalButton(text: String, palette: TermPalette, onClick: () -> Unit) {
             .padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
     ) { Text(text, style = NyxType.button, color = palette.text) }
+}
+
+/** Keys and chips share the width of the screen, so they grow with the font size only as far as they fit. */
+@Composable
+fun FittingText(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.25f)),
+        content = content,
+    )
 }
 
 /** The text size while two fingers change it, and how many columns the pane will have. */

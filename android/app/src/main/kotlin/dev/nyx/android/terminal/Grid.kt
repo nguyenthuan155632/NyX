@@ -21,11 +21,11 @@ object TextSizes {
 }
 
 /** The cells of the terminal on the view, in pixels. */
-data class Grid(val cellWidth: Float, val cellHeight: Float, val sidePadding: Float, val endPadding: Float) {
+data class Grid(val cellWidth: Float, val cellHeight: Float, val sidePadding: Float, val topPadding: Float) {
     /** How many columns and rows a view has room for. */
     fun fit(width: Int, height: Int): Fit = Fit(
         cols = floor((width - 2 * sidePadding) / cellWidth + 0.001f).toInt().coerceAtLeast(2),
-        rows = floor((height - 2 * endPadding) / cellHeight + 0.001f).toInt().coerceAtLeast(1),
+        rows = floor((height - topPadding) / cellHeight + 0.001f).toInt().coerceAtLeast(1),
     )
 
     fun x(col: Int): Float = sidePadding + col * cellWidth
@@ -48,7 +48,7 @@ data class Viewport(
     val scroll: Float,
 ) {
     private val rest: Float
-        get() = minOf(grid.endPadding, height - grid.endPadding - used * grid.cellHeight)
+        get() = minOf(grid.topPadding, height - used * grid.cellHeight)
 
     /** The top edge of a line. */
     fun y(line: Long): Float = rest + (line - top) * grid.cellHeight + scroll
@@ -56,7 +56,7 @@ data class Viewport(
     fun lineAt(y: Float): Long = top + floor((y - rest - scroll) / grid.cellHeight).toLong()
 
     val maxScroll: Float
-        get() = (historySize * grid.cellHeight + grid.endPadding - rest).coerceAtLeast(0f)
+        get() = (historySize * grid.cellHeight + grid.topPadding - rest).coerceAtLeast(0f)
 
     val oldest: Long get() = top - historySize
 

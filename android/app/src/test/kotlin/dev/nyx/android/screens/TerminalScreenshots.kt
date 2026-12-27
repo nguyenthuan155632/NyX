@@ -3,7 +3,7 @@ package dev.nyx.android.screens
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.link.CloseAnswer
 import dev.nyx.android.link.TermScreen
@@ -110,8 +110,10 @@ class TerminalScreenshots(private val theme: String) {
         val state = FrameState(workspace.place(1, 1, SHELL), TermStatus.Live, terminal, TerminalSettings())
         compose.show(theme == "dark") { MainFrame(null, 0, {}) { TerminalFrame(state, FrameActions()) } }
         compose.mainClock.advanceTimeByFrame()
-        terminal.scrollBy(200f)
-        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle { terminal.scrollBy(200f) }
+        compose.waitForIdle()
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        compose.waitForIdle()
         capture("terminal-scrolled-up-$theme")
     }
 

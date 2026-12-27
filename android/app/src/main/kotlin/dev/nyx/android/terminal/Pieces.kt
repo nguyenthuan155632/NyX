@@ -42,7 +42,8 @@ fun TermLine.pieces(): List<Piece> {
 /** What a reader sees as one character: letters with their marks, joined emoji. */
 private fun TermRun.clusters(): List<String> {
     if (text.all { it.isSimple() }) return text.map(Char::toString)
-    val breaks = BreakIterator.getCharacterInstance().apply { setText(text) }
+    val breaks = BreakIterator.getCharacterInstance()
+    breaks.setText(text)
     return buildList {
         var start = breaks.first()
         var end = breaks.next()

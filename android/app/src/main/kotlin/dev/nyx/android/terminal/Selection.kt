@@ -19,12 +19,10 @@ data class Selection(val start: Spot, val end: Spot) {
         return if (shown > from) from until shown else null
     }
 
-    /** Moves one of the ends to the cell at [spot]. The two may cross, and at least one cell stays selected. */
-    fun moved(handle: Handle, spot: Spot): Pair<Selection, Handle> = when (handle) {
-        Handle.Start ->
-            if (spot < end) Selection(spot, end) to Handle.Start else Selection(end.before(), spot.after()) to Handle.End
-        Handle.End ->
-            if (spot >= start) Selection(start, spot.after()) to Handle.End else Selection(spot, start.after()) to Handle.Start
+    /** With one of the ends at the cell at [spot]. It stops at the other end, and at least one cell stays selected. */
+    fun moved(handle: Handle, spot: Spot): Selection = when (handle) {
+        Handle.Start -> copy(start = minOf(spot, end.before()))
+        Handle.End -> copy(end = maxOf(spot, start).after())
     }
 
     enum class Handle { Start, End }

@@ -297,12 +297,14 @@ class AppFlowTest {
         show(Scene.AgentWaiting)
         compose.onNodeWithText("dev server", useUnmergedTree = true).performClick()
         settle()
-        sees("The terminal arrives in the next version.")
-        sees("dev server")
+        compose.onNodeWithContentDescription("Opening the terminal").assertExists()
+        settle(1_000)
+        compose.onNodeWithContentDescription("Terminal").assertExists()
+        sees("api-server")
         back()
         sees("One agent is waiting")
         tap("See terminal")
-        sees("claude")
+        compose.onNodeWithText("claude").assertIsSelected()
     }
 
     @Test

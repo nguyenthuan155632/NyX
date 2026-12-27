@@ -3,7 +3,9 @@ package dev.nyx.android.terminal
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -17,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -24,7 +27,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -46,11 +52,11 @@ class SelectionActions(
 
 /** The two handles of the selection and what can be done with it. Lies exactly over the surface. */
 @Composable
-fun SelectionOverlay(state: TerminalState, palette: TermPalette, actions: SelectionActions) {
+fun SelectionOverlay(state: TerminalState, actions: SelectionActions) {
     if (state.selection == null) return
     var dragging by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
-        for (handle in Handle.entries) HandleKnob(state, palette, handle) { dragging = it }
+        for (handle in Handle.entries) HandleKnob(state, handle) { dragging = it }
         if (!dragging) SelectionBubble(state, actions)
     }
 }
@@ -69,7 +75,7 @@ private val Knob = 22.dp
 private val Reach = 12.dp
 
 @Composable
-private fun HandleKnob(state: TerminalState, palette: TermPalette, handle: Handle, onDrag: (Boolean) -> Unit) {
+private fun HandleKnob(state: TerminalState, handle: Handle, onDrag: (Boolean) -> Unit) {
     if (state.tip(handle) == null) return
     val round = Knob / 2
     val shape = if (handle == Handle.Start) {
@@ -81,39 +87,45 @@ private fun HandleKnob(state: TerminalState, palette: TermPalette, handle: Handl
         val left = if (handle == Handle.Start) tip.x - Knob.toPx() else tip.x
         return Offset(left - Reach.toPx(), tip.y - Reach.toPx())
     }
+    var placed by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
     Box(
         Modifier
             .offset { state.tip(handle)?.let { corner(it).round() } ?: IntOffset.Zero }
+            .onPlaced { placed = it }
             .pointerInput(state, handle) {
-                // The two may change places while one is dragged past the other.
-                var moving = handle
-                var grab = Offset.Zero
-                fun finger(position: Offset) = state.tip(handle)?.let { corner(it) + position }
-                detectDragGestures(
-                    onDragStart = { position ->
-                        moving = handle
-                        grab = finger(position)?.minus(state.tip(handle) ?: Offset.Zero) ?: Offset.Zero
-                        onDrag(true)
-                    },
-                    onDragEnd = { onDrag(false) },
-                    onDragCancel = { onDrag(false) },
-                ) { change, _ ->
-                    change.consume()
-                    val grid = state.grid ?: return@detectDragGestures
-                    val tip = finger(change.position)?.minus(grab) ?: return@detectDragGestures
-                    // From the corner of the cell into the cell that is meant.
-                    val inside = Offset(if (moving == Handle.Start) grid.cellWidth / 2 else -grid.cellWidth / 2, -grid.cellHeight / 2)
-                    val spot = state.spotAt(tip + inside) ?: return@detectDragGestures
-                    val (selection, now) = state.selection?.moved(moving, spot) ?: return@detectDragGestures
-                    // The knob under the finger keeps its end, so the crossing only moves the other one.
-                    if (now == moving) state.selection = selection
+                // The knob moves under the finger. Where it was last drawn is what the position is measured from.
+                fun finger(position: Offset) = placed?.let { it.positionInParent() + position }
+                // Without waiting for a certain distance: the knob follows from the first touch.
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    val tip = state.tip(handle) ?: return@awaitEachGesture
+                    val grab = (finger(down.position) ?: tip) - tip
+                    onDrag(true)
+                    try {
+                        drag(down.id) { change ->
+                            change.consume()
+                            finger(change.position)?.let { state.moveEnd(handle, it - grab) }
+                        }
+                    } finally {
+                        onDrag(false)
+                    }
                 }
             }
             .semantics { contentDescription = if (handle == Handle.Start) "Start of the selection" else "End of the selection" }
             .padding(Reach)
             .size(Knob)
-            .background(palette.cursor, shape),
+            .background(Nyx.colors.accent, shape),
     )
+}
+
+/** Puts an end of the selection where the tip of its knob is. An end stops where the other one is. */
+private fun TerminalState.moveEnd(handle: Handle, tip: Offset) {
+    val grid = this.grid ?: return
+    // From the corner of the cell into the cell that is meant.
+    val inside = Offset(if (handle == Handle.Start) grid.cellWidth / 2 else -grid.cellWidth / 2, -grid.cellHeight / 2)
+    val spot = spotAt(tip + inside) ?: return
+    selection = selection?.moved(handle, spot)
 }
 
 @Composable
@@ -143,8 +155,10 @@ private fun TerminalState.bubblePlace(width: Int, height: Int, density: Density)
     val view = viewport ?: return IntOffset.Zero
     val selected = selection ?: return IntOffset.Zero
     val gap = 13.dp.toPx()
-    val left = view.grid.x(if (selected.start.line == selected.end.line) selected.start.col else 0)
-    val right = view.grid.x(if (selected.start.line == selected.end.line) selected.end.col else screen?.cols ?: 0)
+    val shown = maxOf(selected.start.line, view.visible.first)..minOf(selected.end.line, view.visible.last)
+    val columns = shown.mapNotNull { selected.columns(it, pieces(it).usedCells()) }
+    val left = view.grid.x(columns.minOfOrNull { it.first } ?: 0)
+    val right = view.grid.x((columns.maxOfOrNull { it.last } ?: 0) + 1)
     val margin = minOf(24.dp.toPx(), (size.width - width) / 2f).coerceAtLeast(0f)
     val x = ((left + right - width) / 2).coerceIn(margin, maxOf(margin, size.width - width - margin))
 

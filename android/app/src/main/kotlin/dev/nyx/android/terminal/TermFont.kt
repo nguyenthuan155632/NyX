@@ -35,7 +35,7 @@ class TermFont(context: Context, size: Float, density: Density) {
             cellWidth = plain.measureText("0".repeat(100)) / 100,
             cellHeight = TextSizes.lineHeight(size).sp.toPx().roundToInt().toFloat(),
             sidePadding = 14.dp.toPx(),
-            endPadding = 12.dp.toPx(),
+            topPadding = 12.dp.toPx(),
         )
     }
 

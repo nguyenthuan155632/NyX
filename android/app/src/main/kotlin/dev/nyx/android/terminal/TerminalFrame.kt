@@ -19,7 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
@@ -51,6 +55,8 @@ class FrameState(
     val held: HeldKeys = HeldKeys(),
     val pinching: Float? = null,
     val sink: KeySink? = null,
+    /** The keyboard was up when the pane was switched, and comes back for this one. */
+    val startTyping: Boolean = false,
 )
 
 /** The terminal with its bar above and the panes and keys below, or with the bar and the panes at its side. */
@@ -64,10 +70,11 @@ fun TerminalFrame(state: FrameState, actions: FrameActions) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 if (!wide) TerminalBar(state.place, actions.back, actions.more)
                 Middle(state, palette, actions)
-                if (!wide) PaneStrip(state.place, actions.pane, actions.more)
+                if (!wide) FittingText { PaneStrip(state.place, actions.pane, actions.more) }
                 val running = state.place.current?.let { it.kind == Pane.Kind.Command && it.state == Pane.State.Running }
                 state.held.note(serverRuns = running == true)?.let { HeldNote(it) }
-                ExtraKeys(state.settings.keys, state.held, state.status == TermStatus.Live && state.hasTerminal, wide, actions.key)
+                val typing = state.status == TermStatus.Live && state.hasTerminal
+                FittingText { ExtraKeys(state.settings.keys, state.held, typing, wide, actions.key) }
                 // The keyboard, or the system bar when it is away.
                 val below = WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
                 Spacer(Modifier.fillMaxWidth().background(Nyx.colors.sunken).windowInsetsBottomHeight(below))
@@ -93,7 +100,9 @@ private fun ColumnScope.Middle(state: FrameState, palette: TermPalette, actions:
         }
         TermStatus.Opening -> Fill { OpeningPage(palette) }
         TermStatus.Live -> Fill {
-            if (state.terminal.screen == null) OpeningPage(palette) else Surface(state, palette, actions, live = true)
+            // Asked this way, a new screen does not compose the page again.
+            val empty by remember(state.terminal) { derivedStateOf { state.terminal.screen == null } }
+            if (empty) OpeningPage(palette) else Surface(state, palette, actions, live = true)
         }
         is TermStatus.ReadOnly -> {
             OfflineBanner(status.since, actions.retry)
@@ -127,16 +136,17 @@ private fun Surface(state: FrameState, palette: TermPalette, actions: FrameActio
             textSize = textSize,
             showCursor = live,
             sink = state.sink.takeIf { live },
+            startTyping = state.startTyping,
             actions = actions.surface,
             modifier = Modifier.fillMaxSize(),
         )
-        SelectionOverlay(terminal, palette, actions.selection)
+        SelectionOverlay(terminal, actions.selection)
         if (terminal.scrolledUp && terminal.selection == null) {
             ToBottomButton(terminal::toBottom, Modifier.align(Alignment.BottomEnd).padding(12.dp))
         }
         if (state.pinching != null) {
             val columns = terminal.grid?.fit(terminal.size.width, terminal.size.height)?.cols ?: 0
-            SizeIndicator(state.pinching, columns, Modifier.align(Alignment.Center))
+            SizeIndicator(state.pinching, columns, Modifier.align(BiasAlignment(0f, -0.16f)))
         }
     }
 }

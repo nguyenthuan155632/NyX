@@ -54,6 +54,7 @@ fun TerminalSurface(
     textSize: Float,
     showCursor: Boolean,
     sink: KeySink?,
+    startTyping: Boolean,
     actions: SurfaceActions,
     modifier: Modifier = Modifier,
 ) {
@@ -69,12 +70,13 @@ fun TerminalSurface(
     val currentSize by rememberUpdatedState(textSize)
     val haptics = LocalHapticFeedback.current
 
-    fun startTyping() {
+    fun type() {
         if (sink == null) return
         focus.requestFocus()
         keyboard.show()
     }
-    val onTap by rememberUpdatedState { if (state.selection != null) state.selection = null else startTyping() }
+    LaunchedEffect(Unit) { if (startTyping) type() }
+    val onTap by rememberUpdatedState { if (state.selection != null) state.selection = null else type() }
 
     Box(
         modifier
@@ -84,7 +86,7 @@ fun TerminalSurface(
             .semantics {
                 contentDescription = "Terminal"
                 text = AnnotatedString(state.visibleText())
-                onClick(if (sink == null) null else "Type") { startTyping(); true }
+                onClick(if (sink == null) null else "Type") { type(); true }
             }
             .focusRequester(focus)
             .terminalInput(sink ?: NoSink, enabled = sink != null, keyboard)

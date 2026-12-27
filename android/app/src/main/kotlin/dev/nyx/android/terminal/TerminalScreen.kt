@@ -3,11 +3,14 @@ package dev.nyx.android.terminal
 import android.content.ClipData
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -17,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.link.CloseAnswer
 import dev.nyx.android.link.NyxLink
@@ -48,11 +52,19 @@ fun TerminalScreen(
     store: TerminalStore,
     onBack: () -> Unit,
 ) {
-    var tabId by rememberSaveable { mutableStateOf(tab) }
-    var paneId by rememberSaveable { mutableStateOf(pane) }
+    var tabId by rememberSaveable { mutableLongStateOf(tab) }
+    var paneId by rememberSaveable { mutableLongStateOf(pane) }
     val workspace by link.workspace.collectAsStateWithLifecycle()
     val place = remember(workspace, window, tabId, paneId) { workspace.place(window, tabId, paneId) }
     val scope = rememberCoroutineScope()
+
+    val keyboard = WindowInsets.ime
+    val density = LocalDensity.current
+    var keepTyping by remember { mutableStateOf(false) }
+    fun goTo(pane: Long) {
+        keepTyping = keyboard.getBottom(density) > 0
+        paneId = pane
+    }
 
     /** A text on its way to the agent of another pane, which has to open first. */
     var forAgent by remember { mutableStateOf<String?>(null) }
@@ -67,7 +79,7 @@ fun TerminalScreen(
                     .allPanes(window).first { it.second !in known }
             } ?: return@launch
             tabId = added.first
-            paneId = added.second
+            goTo(added.second)
         }
     }
 
@@ -86,11 +98,12 @@ fun TerminalScreen(
             link = link,
             store = store,
             onBack = onBack,
-            onPane = { paneId = it },
+            startTyping = keepTyping,
+            onPane = ::goTo,
             onNewTab = { follow { link.newTab(window) } },
             onSplit = { right -> follow { session.split(right) } },
             onSendToAgent = { agent, text ->
-                paneId = agent
+                goTo(agent)
                 forAgent = text
             },
         )
@@ -103,6 +116,7 @@ private fun PaneTerminal(
     session: TerminalSession,
     link: NyxLink,
     store: TerminalStore,
+    startTyping: Boolean,
     onBack: () -> Unit,
     onPane: (Long) -> Unit,
     onNewTab: () -> Unit,
@@ -159,7 +173,7 @@ private fun PaneTerminal(
     }
 
     TerminalFrame(
-        FrameState(place, status, terminal, settings, keys.held, pinching, keys),
+        FrameState(place, status, terminal, settings, keys.held, pinching, keys, startTyping),
         FrameActions(
             back = onBack,
             more = { sheet = Sheet.Panes },
