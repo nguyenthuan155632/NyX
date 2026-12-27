@@ -1,0 +1,173 @@
+package dev.nyx.android.link.real
+
+import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentItem
+import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.CloseAnswer
+import dev.nyx.android.link.Feature
+import dev.nyx.android.link.Finding
+import dev.nyx.android.link.GitRefused
+import dev.nyx.android.link.LinkState
+import dev.nyx.android.link.TermKey
+import dev.nyx.android.link.TermScreen
+import dev.nyx.android.link.TermStatus
+import dev.nyx.android.link.pane
+import dev.nyx.android.link.panes
+import dev.nyx.android.link.valueOrNull
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+/**
+ * The whole way: these links, the Rust library built for this computer, and `fake_mac` at the other end. It runs
+ * when the two are built and `NYX_END_TO_END=1` is set; the README says how.
+ */
+class EndToEndTest {
+    private val root = File("../..").canonicalFile
+    private val library = File(root, "android/core/target/debug")
+    private val folder = Files.createTempDirectory("nyx-end-to-end").toFile()
+    private val problems = mutableListOf<String>()
+
+    private inner class FakeMac {
+        private val process = ProcessBuilder("$root/target/debug/examples/fake_mac", "$PORT")
+            .redirectErrorStream(true)
+            .apply { environment()["TMPDIR"] = folder.path }
+            .start()
+        private val output = process.inputStream.bufferedReader()
+        val code = generateSequence { output.readLine() }.first { it.startsWith("code: ") }.removePrefix("code: ")
+
+        init {
+            Thread { runCatching { output.forEachLine {} } }.start()
+        }
+
+        fun stop() {
+            process.destroy()
+            process.waitFor()
+        }
+    }
+
+    private suspend fun <T> Flow<T>.until(what: (T) -> Boolean): T = withTimeout(30_000) { first(what) }
+
+    private fun TermScreen?.has(text: String) =
+        this?.lines.orEmpty().any { line -> text in line.runs.joinToString("") { it.text } }
+
+    @Test
+    fun `a Mac is paired, read, typed into, answered and found again`() = runBlocking {
+        assumeTrue(System.getenv("NYX_END_TO_END") == "1")
+        assertTrue("build core first", File(library, System.mapLibraryName("nyx_core")).exists())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+        var mac = FakeMac()
+        try {
+            val link = RustLink(
+                NativeCore(), MemoryStore(), ScriptedNetwork(), emptyFlow(), Phone("Pixel", "0.1.0"),
+                DialRules(local = true), scope,
+            )
+            scope.launch { link.problems.collect { problems += it } }
+            val terminals = RustTerminalLink(link.wire)
+            val agents = RustAgentLink(link.wire)
+            val git = RustGitLink(link.wire)
+            val findings = RustFindingsLink(link.wire)
+
+            link.pairAt("127.0.0.1:$PORT", mac.code)
+            link.state.until { it is LinkState.JustPaired }
+            link.acknowledgePaired()
+            link.workspace.until { it != null }
+            assertEquals(Feature.entries.toSet(), link.features.value)
+
+            // The terminal.
+            val shell = terminals.open(31)
+            shell.status.until { it == TermStatus.Live }
+            "echo Tiếng Việt 🎉".forEach { shell.type(it.toString()) }
+            shell.key(TermKey.Enter)
+            shell.screen.until { it.has("Tiếng Việt 🎉") }
+            shell.type("seq 700")
+            shell.key(TermKey.Enter)
+            val screen = checkNotNull(shell.screen.until { it.has("700") })
+            val lines = shell.history(screen.top, 650)
+            assertEquals(650, lines.size)
+            shell.type("colours")
+            shell.key(TermKey.Enter)
+            shell.screen.until { it.has("inverse") }
+            shell.type("wide")
+            shell.key(TermKey.Enter)
+            shell.screen.until { it.has("日本語") }
+
+            // Another pane, and away again.
+            shell.split(right = true)
+            val added = link.workspace.until { it.panes().size == 5 }.panes().last { it.id > 100 }.id
+            assertEquals(CloseAnswer.Closed, terminals.open(added).closePane(force = false))
+            assertEquals(CloseAnswer.Running("pnpm dev"), terminals.open(12).closePane(force = false))
+
+            // The conversation.
+            val talk = agents.open(11)
+            talk.status.until { it is AgentStatus.Working }
+            talk.older()
+            talk.items.until { it.size > 60 }
+            val ask = checkNotNull(link.workspace.until { it.pane(11)?.ask != null }.pane(11)?.ask)
+            assertTrue(ask is AgentAsk.Permission)
+            talk.approve("an old one")
+            talk.approve(ask.id)
+            val choice = checkNotNull(talk.ask.until { it is AgentAsk.Choice })
+            agents.answers(11).choose(choice.id, 1)
+            talk.ask.until { (it as? AgentAsk.Permission)?.isGrave == true }
+            val step = talk.items.value.last { it is AgentItem.Step }
+            talk.detail(step.id)
+            talk.items.until { items -> items.any { (it as? AgentItem.Step)?.detail != null } }
+
+            // The repositories and the review.
+            val looking = scope.launch {
+                launch { git.repos.collect {} }
+                launch { findings.reviews.collect {} }
+            }
+            val repo = git.repos.until { it.isNotEmpty() }.first().id
+            val watching = scope.launch { git.status(repo).collect {} }
+            val file = git.status(repo).until { it.valueOrNull() != null }.valueOrNull()!!.files.first { !it.staged }
+            git.diff(repo, file.path, staged = false).getOrThrow()
+            git.stage(repo, listOf(file.path)).getOrThrow()
+            git.status(repo).until { status -> status.valueOrNull()?.files?.find { it.path == file.path }?.staged == true }
+            assertTrue(git.commit(repo, "refuse this").exceptionOrNull() is GitRefused)
+            assertEquals(2, git.commit(repo, "Fix it").getOrThrow().files)
+            val finding = findings.reviews.until { it.valueOrNull() != null }.valueOrNull()!!.first().findings.first()
+            findings.acknowledge(finding.id).getOrThrow()
+            findings.reviews.until { reviews ->
+                reviews.valueOrNull()?.first()?.findings?.first()?.status == Finding.Status.Acknowledged
+            }
+            findings.lines(finding.id).getOrThrow()
+            assertEquals(2, findings.agents().size)
+
+            // The Mac goes and comes back.
+            mac.stop()
+            shell.status.until { it is TermStatus.ReadOnly }
+            assertTrue(shell.screen.value.has("日本語"))
+            mac = FakeMac()
+            link.retry()
+            shell.status.until { it == TermStatus.Live }
+            shell.screen.until { !it.has("日本語") }
+            talk.status.until { it is AgentStatus.Working }
+            assertEquals(listOf("Couldn’t send the answer: the agent asks something else now."), problems)
+            looking.cancel()
+            watching.cancel()
+        } finally {
+            scope.cancel()
+            mac.stop()
+            folder.deleteRecursively()
+        }
+    }
+
+    private companion object {
+        const val PORT = 47699
+    }
+}

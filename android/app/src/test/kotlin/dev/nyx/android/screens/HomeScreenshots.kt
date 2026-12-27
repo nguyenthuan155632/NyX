@@ -11,9 +11,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.home.HomeActions
 import dev.nyx.android.home.WorkspaceScreen
+import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AskAnswers
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.link.fake.SampleWorkspace
+import dev.nyx.android.link.fake.changePane
 import dev.nyx.android.main.Destination
 import dev.nyx.android.main.MainFrame
 import dev.nyx.android.words.waitingPanes
@@ -50,6 +53,28 @@ class HomeScreenshots(private val theme: String) {
 
     @Test
     fun anAgentIsWaiting() = home("home-an-agent-is-waiting", waiting)
+
+    @Test
+    fun toApproveHere() = home(
+        "home-to-approve-here",
+        waiting.asking(AgentAsk.Permission("a", "Run the database migration on staging?", "Bash", "pnpm db:migrate --env staging")),
+    )
+
+    @Test
+    fun toChooseHere() = home(
+        "home-to-choose-here",
+        waiting.asking(
+            AgentAsk.Choice(
+                "a",
+                "What should happen to an expired session?",
+                listOf("Log out at once", "Warn first", "Extend the session").map { AgentAsk.Option(it) },
+            ),
+        ),
+    )
+
+    private fun Workspace.asking(ask: AgentAsk) = changePane(waitingPanes().first().pane.id) {
+        it.copy(question = ask.question, ask = ask)
+    }
 
     @Test
     fun nothingWaiting() = home("home-nothing-waiting", quiet)
@@ -141,9 +166,15 @@ private fun Home(workspace: Workspace?, online: Boolean, mismatch: LinkState.Ver
             workspace = workspace,
             now = NOW,
             bottom = bottom,
-            actions = HomeActions({ _, _, _ -> }, {}, {}, {}, { _, _, _ -> }, split = {}),
+            actions = HomeActions({ _, _, _ -> }, {}, {}, {}, { _, _, _ -> }, split = {}, answers = { NoAnswers }),
             lastSeen = NOW - 60,
             mismatch = mismatch,
         )
     }
+}
+
+private object NoAnswers : AskAnswers {
+    override fun approve(ask: String) = Unit
+    override fun deny(ask: String) = Unit
+    override fun choose(ask: String, index: Int) = Unit
 }

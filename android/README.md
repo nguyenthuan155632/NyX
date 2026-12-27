@@ -119,3 +119,12 @@ draw the pages, but write pictures only when asked to:
 
 They go to `app/build/outputs/roborazzi`. The library has tests of its own against a real
 server: `cargo test` in `core`.
+
+`EndToEndTest` goes the whole way, from the links of the app through the library to
+`fake_mac`. It is skipped unless it is asked for:
+
+```sh
+(cd core && cargo build)
+./gradlew :app:buildFakeMac
+NYX_END_TO_END=1 ./gradlew :app:testDebugUnitTest --tests '*EndToEndTest'
+```

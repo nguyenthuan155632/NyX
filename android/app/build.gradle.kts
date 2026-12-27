@@ -76,6 +76,12 @@ val rustCore = tasks.register<RustCoreTask>("buildRustCore") {
     ndk = androidComponents.sdkComponents.sdkDirectory.map { it.dir("ndk/$ndkRelease") }
 }
 
+// For EndToEndTest, which needs the library as this computer has it.
+tasks.withType<Test>().configureEach {
+    systemProperty("java.library.path", file("../core/target/debug").path)
+    inputs.property("endToEnd", System.getenv("NYX_END_TO_END").orEmpty())
+}
+
 // A Mac to try the app with, for the machine this is built on: ../../target/debug/examples/fake_mac.
 tasks.register<Exec>("buildFakeMac") {
     workingDir = file("../..")
