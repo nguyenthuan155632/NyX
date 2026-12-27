@@ -1,13 +1,15 @@
 //! The phones that are paired with NyX: runs the server of `nyx_remote`, and
 //! does here, on the thread of the windows, what it asks for (see
 //! `crate::remote::host`). `snapshot` is what a phone is shown, `watch` finds
-//! out what runs in the panes, `requests` does what a phone asks for, `shown`
-//! is the panel and `command` is `nyx remote`.
+//! out what runs in the panes, `requests` does what a phone asks for and
+//! `terminals` what it does in a terminal, `shown` is the panel and `command` is
+//! `nyx remote`.
 
 mod command;
 mod requests;
 mod shown;
 mod snapshot;
+mod terminals;
 mod watch;
 
 use std::sync::Arc;
@@ -111,6 +113,7 @@ impl App {
             Ok(running) => {
                 self.remote.running = Some(running);
                 self.remote.failed = None;
+                self.keep_screens();
                 self.see_way();
             }
             Err(why) => {
@@ -231,6 +234,7 @@ impl App {
     pub(in crate::app) fn remote_changed(&self) {
         if let Some(running) = &self.remote.running {
             running.server.changed();
+            self.keep_screens();
         }
     }
 
@@ -244,13 +248,16 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn remote_event(&mut self, event: Event) {
+    pub(in crate::app) fn remote_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         match event {
             Event::Workspace(reply) => drop(reply.try_send(self.remote_workspace())),
             Event::NewTab { window, asked, reply } => {
                 let _ = reply.try_send(self.tab_for_phone(window, asked));
             }
             Event::Answer { pane, text, asked, reply } => self.answer_from_phone(pane, &text, asked, reply),
+            Event::Input { pane, input, asked, reply } => drop(reply.try_send(self.input_from_phone(pane, input, asked))),
+            Event::Split { pane, right, asked, reply } => drop(reply.try_send(self.split_for_phone(pane, right, asked))),
+            Event::Close { pane, force, asked, reply } => drop(reply.try_send(self.close_for_phone(event_loop, pane, force, asked))),
             Event::Notice(what) => self.remote_notice(what),
             Event::Looked(looks) => self.fronts_seen(looks),
             Event::Went => self.typed(),

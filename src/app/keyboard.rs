@@ -485,7 +485,7 @@ impl App {
 
 /// Put the view of `term` where typing goes: at the bottom of its screen, with
 /// nothing selected. Whether that shows.
-fn to_typing(term: &mut nyx_vt::Terminal) -> bool {
+pub(super) fn to_typing(term: &mut nyx_vt::Terminal) -> bool {
     let shows = term.display_offset() != 0 || term.has_selection();
     term.scroll_display(Scroll::Bottom);
     term.clear_selection();

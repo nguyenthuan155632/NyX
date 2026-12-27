@@ -70,19 +70,25 @@ impl App {
         }
     }
 
+    /// Pane `id`, when a program there reads what is typed.
+    pub(super) fn pane_that_reads(&self, id: u64) -> Result<&Pane, String> {
+        let pane = self.panes.get(&id).ok_or("this pane is closed")?;
+        let not = if pane.web.is_some() {
+            "this pane shows a web page: nothing can be typed there"
+        } else if pane.ended {
+            "the program in this pane has ended"
+        } else if pane.preview.is_some() {
+            "this pane shows a preview: nothing can be typed there"
+        } else {
+            return Ok(pane);
+        };
+        Err(not.into())
+    }
+
     /// The agent that has the terminal of pane `id`; `None` when that is a shell
     /// or another program, and an error when nothing is to be typed there.
     fn agent_to_answer(&self, id: u64) -> Result<Option<Agent>, String> {
-        let pane = self.panes.get(&id).ok_or("this pane is closed")?;
-        if pane.web.is_some() {
-            return Err("this pane shows a web page, which takes no answer".into());
-        }
-        if pane.ended {
-            return Err("the program in this pane has ended".into());
-        }
-        if pane.preview.is_some() {
-            return Err("this pane shows a preview, which takes no answer".into());
-        }
+        let pane = self.pane_that_reads(id)?;
         if pane.editing || pane.editor.is_some() {
             return Err("this pane has an editor open, which takes no answer".into());
         }

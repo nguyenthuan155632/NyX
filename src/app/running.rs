@@ -52,6 +52,7 @@ impl App {
                 if let Some(pane) = self.focused(wid) {
                     pane.term.lock().clear_scrollback();
                     pane.write(&b"\x0c"[..]);
+                    self.screen_changed(pane.id);
                     self.redraw(wid);
                 }
             }

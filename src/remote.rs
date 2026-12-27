@@ -6,9 +6,11 @@
 pub mod facts;
 pub mod front;
 pub mod host;
+pub mod keys;
 pub mod panel;
 pub mod qr;
 pub mod route;
+pub mod screen;
 pub mod shape;
 pub mod tailscale;
 

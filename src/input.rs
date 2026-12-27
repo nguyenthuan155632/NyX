@@ -12,6 +12,20 @@ pub fn encode_key(
     mode: TermMode,
     option_as_alt: bool,
 ) -> Option<Vec<u8>> {
+    if mode.contains(TermMode::APP_KEYPAD)
+        && event.location == KeyLocation::Numpad
+        && !(mods.shift_key() || mods.control_key() || (mods.alt_key() && option_as_alt))
+        && let PhysicalKey::Code(code) = event.physical_key
+        && let Some(seq) = keypad_application(code)
+    {
+        return Some(seq.as_bytes().to_vec());
+    }
+    encode(&event.logical_key, event.text_with_all_modifiers(), mods, mode, option_as_alt)
+}
+
+/// Bytes for `key`, wherever it was pressed. `text` is what a character key
+/// types with `mods`.
+pub fn encode(key: &Key, text: Option<&str>, mods: ModifiersState, mode: TermMode, option_as_alt: bool) -> Option<Vec<u8>> {
     let shift = mods.shift_key();
     let alt = mods.alt_key() && option_as_alt;
     let ctrl = mods.control_key();
@@ -36,22 +50,14 @@ pub fn encode_key(
             format!("\x1b[{n}~")
         }
     };
-    if mode.contains(TermMode::APP_KEYPAD)
-        && event.location == KeyLocation::Numpad
-        && m == 1
-        && let PhysicalKey::Code(code) = event.physical_key
-        && let Some(seq) = keypad_application(code)
-    {
-        return Some(seq.as_bytes().to_vec());
-    }
     let app = mode.contains(TermMode::APP_CURSOR);
     let esc = |s: &str| if alt { format!("\x1b{s}") } else { s.to_string() };
 
-    if let Some(seq) = editing_key(&event.logical_key, mods) {
+    if let Some(seq) = editing_key(key, mods) {
         return Some(seq.to_vec());
     }
 
-    let out = match &event.logical_key {
+    let out = match key {
         Key::Named(key) => match key {
             NamedKey::Enter => enter(shift, alt, ctrl).into(),
             NamedKey::Escape => escape(alt).into(),
@@ -90,7 +96,7 @@ pub fn encode_key(
         Key::Character(c) if ctrl && !mods.super_key() && ctrl_symbol(c).is_some() => {
             esc(&ctrl_symbol(c).map(char::from)?.to_string())
         }
-        _ => esc(event.text_with_all_modifiers()?),
+        _ => esc(text?),
     };
     Some(out.into_bytes())
 }

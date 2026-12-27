@@ -58,12 +58,14 @@ impl App {
                         self.redraw(wid);
                         self.terminal_ended(id);
                         self.remote_changed();
+                        self.screen_ended(id);
                     }
                     _ => self.close_pane(event_loop, id),
                 }
                 self.drive_closing(event_loop);
             }
             nyx_pty::Event::Wakeup => {
+                self.screen_changed(id);
                 self.pane_output(id);
                 if self.closing.as_ref().is_some_and(|c| c.current() == Some(id)) {
                     self.drive_closing(event_loop);

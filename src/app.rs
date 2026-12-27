@@ -191,7 +191,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Review(message, reply, asked) => {
                 let _ = reply.try_send(self.review_request(*message, asked));
             }
-            UserEvent::Remote(event) => self.remote_event(event),
+            UserEvent::Remote(event) => self.remote_event(event_loop, event),
             UserEvent::PilotAnswer(wid, ticket, came) => self.pilot_answer(wid, ticket, came),
             UserEvent::PilotAgents(wid, look, places) => self.agents_came(wid, look, &places),
             UserEvent::PilotWent(wid) => self.pilot_went(wid),
