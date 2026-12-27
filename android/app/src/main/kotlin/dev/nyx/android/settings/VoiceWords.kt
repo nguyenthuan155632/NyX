@@ -11,7 +11,10 @@ data class VoiceStatus(
     /** The recogniser does not have the language yet. */
     val missing: Boolean = false,
     val downloading: Boolean = false,
-)
+) {
+    /** English can take the place of the language that is missing. */
+    val canBeEnglish: Boolean get() = !sameLanguage(tag, "en")
+}
 
 /** [phone] is the language of the phone, which counts while nothing is chosen. */
 fun voiceStatus(chosen: String?, phone: String, offer: VoiceOffer?, words: Words): VoiceStatus {

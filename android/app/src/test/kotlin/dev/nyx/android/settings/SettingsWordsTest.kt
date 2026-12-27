@@ -75,6 +75,8 @@ class SettingsWordsTest {
         val missing = voiceStatus("ja-JP", "en-US", offer, words)
         assertEquals("Japanese isn’t on this phone yet", missing.line)
         assertTrue(missing.missing)
+        assertTrue(missing.canBeEnglish)
+        assertFalse(voiceStatus("en-US", "en-US", VoiceOffer(downloadable = listOf("en-US")), words).canBeEnglish)
         val coming = offer.copy(downloadable = emptyList(), downloading = listOf("ja-JP"))
         assertTrue(voiceStatus("ja-JP", "en-US", coming, words).downloading)
     }

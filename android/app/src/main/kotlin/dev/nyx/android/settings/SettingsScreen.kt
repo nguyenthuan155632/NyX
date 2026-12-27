@@ -161,7 +161,7 @@ private fun MissingVoice(voice: VoiceStatus, actions: SettingsActions) = Row(
     Modifier.padding(start = 17.dp, end = 17.dp, top = 4.dp, bottom = 12.dp),
     horizontalArrangement = Arrangement.spacedBy(10.dp),
 ) {
-    NyxButton(stringResource(R.string.settings_use_english), actions.useEnglish, Modifier.weight(1f), ButtonLook.Outlined)
+    if (voice.canBeEnglish) NyxButton(stringResource(R.string.settings_use_english), actions.useEnglish, Modifier.weight(1f), ButtonLook.Outlined)
     NyxButton(
         if (voice.downloading) stringResource(R.string.settings_downloading) else stringResource(R.string.settings_download),
         actions.downloadVoice,
