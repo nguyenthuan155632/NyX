@@ -1,0 +1,110 @@
+package dev.nyx.android.findings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.Divider
+import dev.nyx.android.diff.DiffGlyphs
+import dev.nyx.android.diff.Pill
+import dev.nyx.android.diff.PillLook
+import dev.nyx.android.diff.PillSize
+import dev.nyx.android.link.Finding
+
+enum class FindingAction(val label: String, val isMain: Boolean = false) {
+    AskRepair("Ask an agent to repair", isMain = true),
+    SeeRepair("See the repair", isMain = true),
+    ReviewAgain("Review these lines again", isMain = true),
+    Acknowledge("Acknowledge"),
+    SeeNow("See lines now"),
+    SeeThen("See lines then"),
+    Reopen("Reopen"),
+    Dismiss("Dismiss"),
+}
+
+/** What can be done about a finding. [now] is whether the lines of now are shown for a stale one. */
+fun actionsOf(finding: Finding, now: Boolean = false): List<FindingAction> = when (finding.standing) {
+    Standing.Open, Standing.Failed, Standing.Assigned ->
+        listOf(FindingAction.AskRepair, FindingAction.Acknowledge, FindingAction.Dismiss)
+    Standing.Acknowledged -> listOf(FindingAction.AskRepair, FindingAction.Reopen, FindingAction.Dismiss)
+    Standing.Repaired -> listOf(FindingAction.SeeRepair, FindingAction.Reopen)
+    Standing.Stale -> listOf(
+        FindingAction.ReviewAgain,
+        if (now) FindingAction.SeeThen else FindingAction.SeeNow,
+        FindingAction.Dismiss,
+    )
+    Standing.Dismissed -> listOf(FindingAction.Reopen)
+}
+
+/** Reading is possible without the Mac. */
+private val FindingAction.isReading get() = when (this) {
+    FindingAction.SeeRepair, FindingAction.SeeNow, FindingAction.SeeThen -> true
+    else -> false
+}
+
+fun FindingsModel.act(action: FindingAction, finding: Finding) = when (action) {
+    FindingAction.AskRepair -> askRepair(finding)
+    FindingAction.SeeRepair -> showRepair()
+    FindingAction.ReviewAgain -> reviewAgain(finding)
+    FindingAction.Acknowledge -> acknowledge(finding)
+    FindingAction.SeeNow, FindingAction.SeeThen -> turn()
+    FindingAction.Reopen -> reopen(finding)
+    FindingAction.Dismiss -> dismiss(finding)
+}
+
+@Composable
+private fun ActionPill(
+    action: FindingAction,
+    size: PillSize,
+    online: Boolean,
+    onAction: (FindingAction) -> Unit,
+    modifier: Modifier = Modifier,
+    padding: Dp = 20.dp,
+) = Pill(
+    action.label,
+    { onAction(action) },
+    modifier,
+    look = if (action.isMain) PillLook.Primary else PillLook.Outlined,
+    size = size,
+    enabled = online || action.isReading,
+    glyph = DiffGlyphs.Repair.takeIf { action == FindingAction.AskRepair },
+    padding = padding,
+)
+
+/** The actions at the bottom of a page that has the finding for itself. */
+@Composable
+fun ActionBar(actions: List<FindingAction>, online: Boolean, bottom: Dp, onAction: (FindingAction) -> Unit) {
+    val (main, others) = actions.partition { it.isMain }
+    Column {
+        Divider()
+        Column(
+            Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp + bottom),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            for (action in main) ActionPill(action, PillSize.Large, online, onAction, Modifier.fillMaxWidth())
+            // Two of these stand side by side on a narrow phone.
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (action in others) ActionPill(action, PillSize.Medium, online, onAction, Modifier.weight(1f), 12.dp)
+            }
+        }
+    }
+}
+
+/** The same actions inside of the card, where the finding stands beside its list. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ActionFlow(actions: List<FindingAction>, online: Boolean, onAction: (FindingAction) -> Unit) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        for (action in actions) ActionPill(action, PillSize.Small, online, onAction)
+    }
+}

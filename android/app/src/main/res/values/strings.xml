@@ -152,7 +152,6 @@
     <!-- The same for one as for many. -->
     <string name="main_waiting" tools:ignore="PluralsCandidate">%1$d waiting</string>
     <string name="main_terminal">Terminal</string>
-    <string name="main_changes_later">Reading the changes of a tab comes with a later version. Until then they are in the Git panel on your Mac.</string>
-    <string name="main_findings_later">The findings of a code review come with a later version. Until then they are in the Git panel on your Mac.</string>
+    <string name="main_findings_left" tools:ignore="PluralsCandidate">%1$d left</string>
     <string name="main_terminal_later">The terminal arrives in the next version.</string>
 </resources>

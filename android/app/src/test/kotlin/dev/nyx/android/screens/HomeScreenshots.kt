@@ -14,9 +14,7 @@ import dev.nyx.android.home.WorkspaceScreen
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.link.fake.SampleWorkspace
-import dev.nyx.android.main.ChangesScreen
 import dev.nyx.android.main.Destination
-import dev.nyx.android.main.FindingsScreen
 import dev.nyx.android.main.MainFrame
 import dev.nyx.android.terminal.TerminalScreen
 import dev.nyx.android.words.waitingPanes
@@ -47,7 +45,7 @@ class HomeScreenshots(private val theme: String) {
     }
 
     private fun page(name: String, destination: Destination?, content: @Composable (Dp) -> Unit) {
-        show { MainFrame(destination, 0, {}, content) }
+        show { MainFrame(destination, 0, {}) { content(it) } }
         capture("$name-$theme")
     }
 
@@ -127,12 +125,6 @@ class HomeScreenshots(private val theme: String) {
         onNodeWithText(button).performClick()
         waitForIdle()
     }
-
-    @Test
-    fun changes() = page("changes", Destination.Changes) { ChangesScreen(it) }
-
-    @Test
-    fun findings() = page("findings", Destination.Findings) { FindingsScreen(it) }
 
     @Test
     fun terminal() = page("terminal", null) { TerminalScreen("claude", it) {} }

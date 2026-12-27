@@ -20,14 +20,14 @@ import dev.nyx.android.agent.addedLine
 import dev.nyx.android.agent.removedLine
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
-import dev.nyx.android.link.DiffLine
-import dev.nyx.android.agent.plural
+import dev.nyx.android.link.EditLine
+import dev.nyx.android.words.plural
 
 private const val MOST_LINES = 120
 
 /** The lines of an edit, looking as they do in the Git panel. Long lines wrap. */
 @Composable
-fun DiffBlock(lines: List<DiffLine>, modifier: Modifier = Modifier) {
+fun DiffBlock(lines: List<EditLine>, modifier: Modifier = Modifier) {
     val colors = Nyx.colors
     val shape = RoundedCornerShape(10.dp)
     Column(
@@ -41,12 +41,12 @@ fun DiffBlock(lines: List<DiffLine>, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun DiffRow(line: DiffLine) {
+private fun DiffRow(line: EditLine) {
     val colors = Nyx.colors
-    if (line.kind == DiffLine.Kind.Gap) return Note("⋯")
+    if (line.kind == EditLine.Kind.Gap) return Note("⋯")
     val (fill, sign, signColor) = when (line.kind) {
-        DiffLine.Kind.Added -> Triple(addedLine, "+", colors.good)
-        DiffLine.Kind.Removed -> Triple(removedLine, "−", colors.bad)
+        EditLine.Kind.Added -> Triple(addedLine, "+", colors.good)
+        EditLine.Kind.Removed -> Triple(removedLine, "−", colors.bad)
         else -> Triple(Color.Transparent, "", colors.muted)
     }
     Row(Modifier.fillMaxWidth().background(fill).padding(end = 12.dp)) {

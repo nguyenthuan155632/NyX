@@ -6,11 +6,11 @@ import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Prompt
 import dev.nyx.android.link.AgentItem.Step
-import dev.nyx.android.link.DiffLine
-import dev.nyx.android.link.DiffLine.Kind.Added
-import dev.nyx.android.link.DiffLine.Kind.Gap
-import dev.nyx.android.link.DiffLine.Kind.Removed
-import dev.nyx.android.link.DiffLine.Kind.Same
+import dev.nyx.android.link.EditLine
+import dev.nyx.android.link.EditLine.Kind.Added
+import dev.nyx.android.link.EditLine.Kind.Gap
+import dev.nyx.android.link.EditLine.Kind.Removed
+import dev.nyx.android.link.EditLine.Kind.Same
 import dev.nyx.android.link.StepDetail
 
 /** The conversation of the agent designs. */
@@ -103,16 +103,16 @@ object SampleConversation {
     }
 
     private val edit = listOf(
-        DiffLine(Same, "export function startRefresh(token) {", 28),
-        DiffLine(Removed, "  const ttl = 15 * 60_000", 29),
-        DiffLine(Removed, "  setTimeout(refresh, ttl - EARLY)", 30),
-        DiffLine(Added, "  const age = Date.now() - token.issuedAt", 29),
-        DiffLine(Added, "  const left = token.ttl - age - EARLY", 30),
-        DiffLine(Added, "  setTimeout(refresh, Math.max(0, left))", 31),
-        DiffLine(Same, "}", 32),
-        DiffLine(Gap, ""),
-        DiffLine(Same, "export function stopRefresh() {", 41),
-        DiffLine(Added, "  clearTimeout(timer)", 42),
+        EditLine(Same, "export function startRefresh(token) {", 28),
+        EditLine(Removed, "  const ttl = 15 * 60_000", 29),
+        EditLine(Removed, "  setTimeout(refresh, ttl - EARLY)", 30),
+        EditLine(Added, "  const age = Date.now() - token.issuedAt", 29),
+        EditLine(Added, "  const left = token.ttl - age - EARLY", 30),
+        EditLine(Added, "  setTimeout(refresh, Math.max(0, left))", 31),
+        EditLine(Same, "}", 32),
+        EditLine(Gap, ""),
+        EditLine(Same, "export function stopRefresh() {", 41),
+        EditLine(Added, "  clearTimeout(timer)", 42),
     )
 
     private const val failedRun = "$DIM> vitest run auth$PLAIN\n\n" +

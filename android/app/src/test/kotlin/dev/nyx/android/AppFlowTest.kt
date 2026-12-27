@@ -292,15 +292,4 @@ class AppFlowTest {
         compose.onNodeWithText("Retry").assertDoesNotExist()
         compose.onNodeWithText("Answer").assertIsEnabled()
     }
-
-    @Test
-    fun `the destinations not built yet say so`() {
-        show(Scene.NothingWaiting)
-        tap("Changes")
-        compose.onNode(hasText("comes with a later version", substring = true)).assertExists()
-        tap("Findings")
-        compose.onNode(hasText("come with a later version", substring = true)).assertExists()
-        back()
-        sees("All quiet")
-    }
 }

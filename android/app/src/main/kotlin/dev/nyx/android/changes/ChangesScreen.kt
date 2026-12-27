@@ -1,0 +1,146 @@
+package dev.nyx.android.changes
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.nyx.android.design.Nyx
+import dev.nyx.android.diff.Banner
+import dev.nyx.android.diff.DiffGlyphs
+import dev.nyx.android.diff.PageLayout
+import dev.nyx.android.diff.PassingNote
+import dev.nyx.android.diff.diffColors
+import dev.nyx.android.diff.mark
+import dev.nyx.android.diff.pageLayout
+import dev.nyx.android.findings.ActionFlow
+import dev.nyx.android.findings.AskIfAsked
+import dev.nyx.android.findings.FindingCard
+import dev.nyx.android.findings.FindingsModel
+import dev.nyx.android.findings.PageActions
+import dev.nyx.android.findings.act
+import dev.nyx.android.findings.actionsOf
+import dev.nyx.android.link.Loaded
+
+/**
+ * The Git panel. [online] is false while the link is down: then what was read last can be read and nothing changed.
+ * With room beside the files, the [findings] of a file stand in its diff.
+ */
+@Composable
+fun ChangesScreen(
+    model: ChangesModel,
+    findings: FindingsModel,
+    wraps: WrapStore,
+    now: Long,
+    online: Boolean,
+    bottom: Dp,
+    actions: PageActions,
+) {
+    val wrap by wraps.wrap.collectAsStateWithLifecycle()
+    var committing by rememberSaveable { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val layout = pageLayout(maxWidth, maxHeight)
+        val width = maxWidth
+        val status = model.status as? Loaded.Ready
+        val connected = online && status?.stale != true
+        val groups = model.groups
+        val list = rememberLazyListState()
+        val fill = layout == PageLayout.Low || layout == PageLayout.One && model.open != null
+        LaunchedEffect(fill) { actions.fillScreen(fill) }
+        BackHandler(layout == PageLayout.One && model.open != null, model::close)
+
+        val offline: @Composable () -> Unit = {
+            if (!connected) {
+                Banner(
+                    DiffGlyphs.Offline,
+                    offlineText(status?.readAt),
+                    diffColors.softBad,
+                    Nyx.colors.bad,
+                    action = "Retry",
+                    onAction = actions.retry,
+                )
+            }
+        }
+        val listPage: @Composable (Modifier) -> Unit = { modifier ->
+            val narrow = layout.listWidth(width) < 300.dp
+            val commit = { committing = true }
+            ListPage(model, layout, connected, list, bottom, actions.leave, commit, offline, modifier, narrow)
+        }
+        val diffPage: @Composable (FileKey) -> Unit = { key ->
+            groups.all.find { it.key == key }?.let { file ->
+                val inside = if (layout == PageLayout.Roomy) findings.at(model.repo?.id, file.path) else emptyList()
+                DiffPage(
+                    model,
+                    file,
+                    layout,
+                    connected,
+                    wrap,
+                    wraps::choose,
+                    bottom,
+                    remember(inside) { inside.map { it.mark() } },
+                    if (layout == PageLayout.One) offline else ({}),
+                ) { id ->
+                    inside.find { it.id == id }?.let { finding ->
+                        FindingCard(finding, now, Modifier.padding(12.dp)) {
+                            ActionFlow(actionsOf(finding), connected) { findings.act(it, finding) }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (layout == PageLayout.One) {
+            AnimatedContent(
+                model.open,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                contentKey = { it != null },
+                label = "file",
+            ) { open -> if (open == null) listPage(Modifier.fillMaxSize()) else diffPage(open) }
+        } else {
+            val first = groups.all.firstOrNull()?.key
+            LaunchedEffect(model.open == null, first) { if (model.open == null && first != null) model.open(first) }
+            Row(Modifier.fillMaxSize()) {
+                listPage(if (first != null) Modifier.width(layout.listWidth(width)) else Modifier.weight(1f))
+                if (first != null) {
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(Nyx.colors.line))
+                    Box(Modifier.weight(1f)) { model.open?.let { diffPage(it) } }
+                }
+            }
+        }
+        val note = model.note ?: findings.note
+        PassingNote(
+            note,
+            {
+                model.note = null
+                findings.note = null
+            },
+            Modifier.align(Alignment.BottomCenter).padding(bottom = bottom),
+        )
+    }
+
+    val repo = model.repo
+    if (committing && repo != null) CommitSheet(model, repo, online) { committing = false }
+    AskIfAsked(findings, online)
+}

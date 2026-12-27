@@ -21,7 +21,9 @@ import androidx.compose.ui.unit.dp
 import dev.nyx.android.BuildConfig
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.NyxLink
+import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeLink
 
 private val LocalOpenDebugMenu = staticCompositionLocalOf<(() -> Unit)?> { null }
@@ -33,9 +35,9 @@ fun Modifier.debugMenuGesture(): Modifier {
     return pointerInput(open) { detectTapGestures(onLongPress = { open() }) }
 }
 
-/** Lets [content] open a menu that jumps to any state of the [FakeLink]. */
+/** Lets [content] open a menu that jumps to any state of the [FakeLink], and of the [findings] when they are fake too. */
 @Composable
-fun DebugMenuHost(link: NyxLink, content: @Composable () -> Unit) {
+fun DebugMenuHost(link: NyxLink, findings: FindingsLink, content: @Composable () -> Unit) {
     if (!BuildConfig.DEBUG || link !is FakeLink) return content()
 
     var open by remember { mutableStateOf(false) }
@@ -44,16 +46,17 @@ fun DebugMenuHost(link: NyxLink, content: @Composable () -> Unit) {
         NyxSheet(onDismiss = { open = false }) { close ->
             Text("Show a state", style = NyxType.question)
             Column {
-                for (scene in FakeLink.Scene.entries) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clickable { close { link.show(scene) } },
-                        contentAlignment = Alignment.CenterStart,
-                    ) { Text(scene.label, style = NyxType.note) }
+                for (scene in FakeLink.Scene.entries) SceneRow(scene.label) { close { link.show(scene) } }
+                if (findings is FakeFindingsLink) {
+                    for (scene in FakeFindingsLink.Scene.entries) SceneRow(scene.label) { close { findings.show(scene) } }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun SceneRow(label: String, onClick: () -> Unit) = Box(
+    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick),
+    contentAlignment = Alignment.CenterStart,
+) { Text(label, style = NyxType.note) }

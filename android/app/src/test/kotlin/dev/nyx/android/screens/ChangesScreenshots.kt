@@ -1,0 +1,171 @@
+package dev.nyx.android.screens
+
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.test.core.app.ApplicationProvider
+import dev.nyx.android.changes.ChangesModel
+import dev.nyx.android.changes.ChangesScreen
+import dev.nyx.android.changes.FileKey
+import dev.nyx.android.changes.WrapStore
+import dev.nyx.android.findings.FindingsModel
+import dev.nyx.android.link.fake.FakeFindingsLink
+import dev.nyx.android.link.fake.FakeGitLink
+import dev.nyx.android.link.fake.SampleChanges
+import dev.nyx.android.main.Destination
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.ParameterizedRobolectricTestRunner.Parameters
+import org.robolectric.annotation.Config
+
+/** Every page and state of the designs of the Git panel. */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = PHONE)
+class ChangesScreenshots(private val theme: String) {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val model by lazy { ChangesModel(FakeGitLink(mainScope()) { PANEL_NOW }) }
+    private val findings by lazy { FindingsModel(FakeFindingsLink(mainScope()) { PANEL_NOW }) }
+    private val wraps by lazy { WrapStore(ApplicationProvider.getApplicationContext()) }
+    private val timeout = FileKey("src/auth/timeout.ts", staged = true)
+
+    @Before
+    fun hours() = holdTimeZone()
+
+    private fun show(online: Boolean = true, fontScale: Float = 1f, wait: Boolean = true) {
+        compose.show(theme == "dark", fontScale) {
+            PanelHost(Destination.Changes) { bottom, actions ->
+                ChangesScreen(model, findings, wraps, PANEL_NOW, online, bottom, actions)
+            }
+        }
+        if (wait) compose.settle()
+    }
+
+    private fun take(name: String) = capture("changes-$name-$theme")
+
+    private fun openTimeout(wrap: Boolean = true) {
+        wraps.choose(wrap)
+        show()
+        model.open(timeout)
+        compose.settle()
+    }
+
+    @Test
+    fun files() {
+        show()
+        take("files")
+    }
+
+    @Test
+    fun wrapped() {
+        openTimeout()
+        take("diff-wrapped")
+    }
+
+    @Test
+    fun sideways() {
+        openTimeout(wrap = false)
+        take("diff-sideways")
+        compose.onNodeWithText("Line 47, refresh").performTouchInput { swipeLeft() }
+        compose.settle()
+        take("diff-sideways-moved")
+    }
+
+    @Test
+    fun otherLanguage() {
+        show()
+        model.open(FileKey("src/auth/session.ts", staged = true))
+        compose.settle()
+        take("diff-another-file")
+    }
+
+    @Test
+    fun commit() {
+        show()
+        model.type(SampleChanges.message)
+        compose.settle()
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Commit 2 files").performClick()
+        compose.waitForIdle()
+        take("commit")
+    }
+
+    @Test
+    fun empty() {
+        show()
+        model.choose(SampleChanges.INFRA)
+        compose.settle()
+        take("empty")
+    }
+
+    @Test
+    fun loading() {
+        show(wait = false)
+        take("loading")
+    }
+
+    @Test
+    fun refused() {
+        show()
+        model.type("Please refuse this")
+        model.commit()
+        compose.settle()
+        take("refused")
+    }
+
+    @Test
+    fun offline() {
+        show(online = false)
+        take("offline")
+    }
+
+    @Test
+    fun chooser() {
+        show()
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("api-server").performClick()
+        compose.waitForIdle()
+        take("chooser")
+    }
+
+    @Test
+    fun largeFont() {
+        show(fontScale = 1.6f)
+        take("files-large-font")
+    }
+
+    @Test
+    @Config(qualifiers = PHONE_LANDSCAPE)
+    fun landscape() {
+        show()
+        take("landscape")
+    }
+
+    @Test
+    @Config(qualifiers = WIDE_TABLET)
+    fun tablet() {
+        show()
+        model.type("Refresh the token before it expires")
+        compose.settle()
+        take("tablet")
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h900dp-xhdpi")
+    fun narrowTablet() {
+        show()
+        take("narrow-tablet")
+    }
+
+    companion object {
+        @JvmStatic
+        @Parameters(name = "{0}")
+        fun themes() = listOf("light", "dark")
+    }
+}

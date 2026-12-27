@@ -24,25 +24,8 @@ import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
-import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
-
-@Composable
-fun ChangesScreen(bottom: Dp) = LaterScreen(
-    Glyphs.Changes,
-    stringResource(R.string.main_changes),
-    stringResource(R.string.main_changes_later),
-    bottom,
-)
-
-@Composable
-fun FindingsScreen(bottom: Dp) = LaterScreen(
-    Glyphs.Findings,
-    stringResource(R.string.main_findings),
-    stringResource(R.string.main_findings_later),
-    bottom,
-)
 
 /** Says plainly that there is nothing here yet. */
 @Composable

@@ -43,7 +43,7 @@ class SettingsScreenshots(private val theme: String) {
     private val info = MacInfo(MAC, "macbook-pro", "100.64.0.12", MacInfo.Route.Tailscale, Paired, null)
 
     private fun page(name: String, destination: Destination?, waiting: Int = 0, fontScale: Float = 1f, content: @Composable (Dp) -> Unit) {
-        compose.show(theme == "dark", fontScale) { MainFrame(destination, waiting, {}, content) }
+        compose.show(theme == "dark", fontScale) { MainFrame(destination, waiting, {}, content = content) }
         capture("$name-$theme")
     }
 
@@ -158,7 +158,7 @@ class SettingsScreenshots(private val theme: String) {
 
     /** The clock runs by itself here: a sheet needs its window laid out before it slides in. */
     private fun sheet(name: String, open: () -> Unit, content: @Composable (Dp) -> Unit) {
-        compose.show(theme == "dark") { MainFrame(null, 0, {}, content) }
+        compose.show(theme == "dark") { MainFrame(null, 0, {}, content = content) }
         compose.mainClock.autoAdvance = true
         open()
         compose.waitForIdle()

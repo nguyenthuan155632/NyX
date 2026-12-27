@@ -1,0 +1,219 @@
+package dev.nyx.android.changes
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.Divider
+import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxCard
+import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.QuietButton
+import dev.nyx.android.diff.Bone
+import dev.nyx.android.diff.DiffGlyphs
+import dev.nyx.android.diff.DiffType
+import dev.nyx.android.diff.LineCounts
+import dev.nyx.android.diff.RoundButton
+import dev.nyx.android.diff.bones
+import dev.nyx.android.diff.cardRow
+import dev.nyx.android.diff.diffColors
+import dev.nyx.android.link.ChangedFile
+import dev.nyx.android.link.ChangedFile.Kind
+
+/** What is staged and what is not. [selected] is the file shown beside the list; [above] and [below] stand around the files. */
+@Composable
+fun FileList(
+    groups: FileGroups,
+    online: Boolean,
+    selected: FileKey?,
+    list: LazyListState,
+    padding: PaddingValues,
+    onOpen: (FileKey) -> Unit,
+    onMove: (List<ChangedFile>) -> Unit,
+    modifier: Modifier = Modifier,
+    /** Whether the counts have to share a line with the folder. */
+    narrow: Boolean = false,
+    below: LazyListScope.() -> Unit = {},
+    above: LazyListScope.() -> Unit = {},
+) {
+    LazyColumn(
+        modifier.fillMaxSize().alpha(if (online) 1f else 0.6f),
+        state = list,
+        contentPadding = padding,
+    ) {
+        above()
+        group("Staged", "Unstage", groups.staged, online, narrow, selected, onOpen, onMove)
+        group("Not staged", "Stage", groups.unstaged, online, narrow, selected, onOpen, onMove)
+        below()
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+private fun LazyListScope.group(
+    title: String,
+    action: String,
+    files: List<ChangedFile>,
+    online: Boolean,
+    narrow: Boolean,
+    selected: FileKey?,
+    onOpen: (FileKey) -> Unit,
+    onMove: (List<ChangedFile>) -> Unit,
+) {
+    if (files.isEmpty()) return
+    item(key = title) {
+        Row(
+            Modifier.padding(start = 4.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, Modifier.semantics { heading() }, style = NyxType.rowTitle)
+            Text("${files.size}", Modifier.weight(1f), style = DiffType.count, color = Nyx.colors.muted)
+            QuietButton("$action all", { onMove(files) }, enabled = online)
+        }
+    }
+    itemsIndexed(files, key = { _, it -> "$title ${it.path}" }) { index, file ->
+        val first = index == 0
+        val last = index == files.lastIndex
+        Column(
+            Modifier
+                .animateItem()
+                .cardRow(first, last)
+                .padding(start = 1.dp, end = 1.dp, top = if (first) 5.dp else 0.dp, bottom = if (last) 5.dp else 0.dp),
+        ) {
+            SwipeRow(action, online, { onMove(listOf(file)) }) {
+                FileRow(file, action, online, narrow, file.key == selected, { onOpen(file.key) }) { onMove(listOf(file)) }
+            }
+            if (!last) Divider(Modifier.padding(start = 52.dp, end = 4.dp))
+        }
+    }
+}
+
+@Composable
+private fun FileRow(
+    file: ChangedFile,
+    action: String,
+    online: Boolean,
+    narrow: Boolean,
+    selected: Boolean,
+    onOpen: () -> Unit,
+    onMove: () -> Unit,
+) {
+    val colors = Nyx.colors
+    Row(
+        Modifier
+            .padding(horizontal = 4.dp)
+            .background(if (selected) colors.sunken else colors.card, RoundedCornerShape(15.dp)),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier
+                .weight(1f)
+                .heightIn(min = 60.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onOpen)
+                .semantics { this.selected = selected }
+                .padding(start = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KindLetter(file.kind)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(file.name, style = DiffType.fileName, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val where = file.from?.let { "from $it" } ?: file.folder
+                    if (where.isNotEmpty()) {
+                        Text(
+                            where,
+                            Modifier.weight(1f, fill = false),
+                            style = DiffType.folder,
+                            color = colors.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.StartEllipsis,
+                        )
+                    }
+                    if (narrow) LineCounts(file.added, file.removed)
+                }
+            }
+            if (!narrow) LineCounts(file.added, file.removed)
+        }
+        RoundButton(
+            if (file.staged) DiffGlyphs.Minus else Glyphs.Plus,
+            "$action ${file.path}",
+            onMove,
+            icon = 21.dp,
+            color = colors.onTint,
+            enabled = online,
+        )
+    }
+}
+
+@Composable
+private fun KindLetter(kind: Kind) {
+    val colors = Nyx.colors
+    val soft = diffColors
+    val (ground, color) = when (kind) {
+        Kind.Modified -> soft.softBusy to colors.busy
+        Kind.Added, Kind.Untracked -> soft.softGood to colors.good
+        Kind.Renamed -> soft.softRunning to colors.running
+        Kind.Deleted, Kind.Conflicted -> soft.softBad to colors.bad
+    }
+    Box(
+        Modifier.size(26.dp).background(ground, RoundedCornerShape(8.dp)),
+        contentAlignment = Alignment.Center,
+    ) { Text(kind.letter, Modifier.semantics { contentDescription = kind.word }, style = DiffType.letter, color = color) }
+}
+
+/** Two groups that are not there yet. */
+@Composable
+fun FileBones(modifier: Modifier = Modifier) {
+    Column(modifier.bones("Reading the changes"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for ((title, shares) in listOf(90.dp to listOf(0.6f, 0.48f), 110.dp to listOf(0.66f, 0.42f, 0.55f))) {
+            Bone(title, 15.dp, Modifier.padding(start = 4.dp, top = 16.dp, bottom = 4.dp))
+            NyxCard(spacing = 22.dp) {
+                for (share in shares) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Bone(26.dp, 26.dp, radius = 8.dp)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Bone(share, 14.dp)
+                            Bone(0.3f, 11.dp)
+                        }
+                        Bone(54.dp, 13.dp)
+                    }
+                }
+            }
+        }
+    }
+}

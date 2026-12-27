@@ -48,9 +48,9 @@ import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.RailWidth
 
-/** The destinations at the bottom of a narrow screen. [waiting] is how many agents wait for an answer. */
+/** The destinations at the bottom of a narrow screen. [waiting] is how many agents wait for an answer, [findings] how many are left. */
 @Composable
-fun DestinationBar(selected: Destination, waiting: Int, onSelect: (Destination) -> Unit) {
+fun DestinationBar(selected: Destination, waiting: Int, onSelect: (Destination) -> Unit, findings: Int = 0) {
     val system = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Column(Modifier.background(Nyx.colors.background)) {
         Divider()
@@ -61,7 +61,7 @@ fun DestinationBar(selected: Destination, waiting: Int, onSelect: (Destination) 
                 .padding(start = 8.dp, end = 8.dp, bottom = (system + 2.dp).coerceAtLeast(12.dp)),
         ) {
             for (destination in Destination.entries) {
-                DestinationItem(destination, destination == selected, waiting, onSelect, Modifier.weight(1f))
+                DestinationItem(destination, destination == selected, waiting, onSelect, Modifier.weight(1f), findings)
             }
         }
     }
@@ -69,7 +69,13 @@ fun DestinationBar(selected: Destination, waiting: Int, onSelect: (Destination) 
 
 /** The same destinations at the side of a wide screen, under the mark of the app. */
 @Composable
-fun DestinationRail(selected: Destination, waiting: Int, onSelect: (Destination) -> Unit, width: Dp = RailWidth) {
+fun DestinationRail(
+    selected: Destination,
+    waiting: Int,
+    onSelect: (Destination) -> Unit,
+    findings: Int = 0,
+    width: Dp = RailWidth,
+) {
     Column(
         Modifier
             .width(width)
@@ -83,7 +89,7 @@ fun DestinationRail(selected: Destination, waiting: Int, onSelect: (Destination)
     ) {
         Logo(28.dp, Modifier.padding(bottom = 18.dp).debugMenuGesture())
         for (destination in Destination.entries) {
-            DestinationItem(destination, destination == selected, waiting, onSelect, Modifier.fillMaxWidth(), rail = true)
+            DestinationItem(destination, destination == selected, waiting, onSelect, Modifier.fillMaxWidth(), findings, rail = true)
         }
     }
 }
@@ -95,12 +101,21 @@ private fun DestinationItem(
     waiting: Int,
     onSelect: (Destination) -> Unit,
     modifier: Modifier,
+    findings: Int,
     rail: Boolean = false,
 ) {
     val colors = Nyx.colors
-    // On its own page in a rail the waiting agents are in sight.
-    val badge = if (destination == Destination.Workspace && !(rail && selected)) waiting else 0
-    val waitingText = stringResource(R.string.main_waiting, badge)
+    // On their own page in a rail the waiting agents and the findings are in sight.
+    val badge = when {
+        rail && selected -> 0
+        destination == Destination.Workspace -> waiting
+        destination == Destination.Findings -> findings
+        else -> 0
+    }
+    val badgeText = stringResource(
+        if (destination == Destination.Findings) R.string.main_findings_left else R.string.main_waiting,
+        badge,
+    )
     val interactions = remember { MutableInteractionSource() }
     Column(
         modifier
@@ -111,7 +126,7 @@ private fun DestinationItem(
                 role = Role.Tab,
                 onClick = { onSelect(destination) },
             )
-            .semantics { if (badge > 0) stateDescription = waitingText }
+            .semantics { if (badge > 0) stateDescription = badgeText }
             .then(if (rail) Modifier.heightIn(min = 52.dp) else Modifier.padding(top = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

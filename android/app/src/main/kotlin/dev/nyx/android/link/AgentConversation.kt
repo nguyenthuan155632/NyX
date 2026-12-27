@@ -89,7 +89,7 @@ sealed interface AgentItem {
 sealed interface StepDetail {
     @Serializable
     @SerialName("diff")
-    data class Diff(val lines: List<DiffLine>) : StepDetail
+    data class Diff(val lines: List<EditLine>) : StepDetail
 
     /** What a command printed. May carry the colour codes of a terminal. */
     @Serializable
@@ -99,7 +99,7 @@ sealed interface StepDetail {
 
 /** One line of an edit. [number] is its line in the new file, or in the old one when it was removed. */
 @Serializable
-data class DiffLine(val kind: Kind, val text: String, val number: Int? = null) {
+data class EditLine(val kind: Kind, val text: String, val number: Int? = null) {
     @Serializable
     enum class Kind { Same, Added, Removed, Gap }
 }

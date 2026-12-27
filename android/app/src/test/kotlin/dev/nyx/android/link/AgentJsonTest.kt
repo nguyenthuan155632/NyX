@@ -60,7 +60,7 @@ class AgentJsonTest {
                 ),
                 AgentItem.Step(
                     "4", AgentItem.Step.Kind.Edit, "Edited a.ts",
-                    added = 1, removed = 0, detail = StepDetail.Diff(listOf(DiffLine(DiffLine.Kind.Added, "x", 7))),
+                    added = 1, removed = 0, detail = StepDetail.Diff(listOf(EditLine(EditLine.Kind.Added, "x", 7))),
                 ),
             ),
             items,

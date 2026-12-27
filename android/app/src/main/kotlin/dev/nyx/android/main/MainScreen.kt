@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -35,6 +38,8 @@ import androidx.navigation.toRoute
 import dev.nyx.android.AppContainer
 import dev.nyx.android.R
 import dev.nyx.android.agent.AgentScreen
+import dev.nyx.android.changes.ChangesModel
+import dev.nyx.android.changes.ChangesScreen
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Glyphs
@@ -44,6 +49,10 @@ import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.RailWidth
 import dev.nyx.android.design.WindowShape
 import dev.nyx.android.design.windowShape
+import dev.nyx.android.findings.FindingsModel
+import dev.nyx.android.findings.FindingsScreen
+import dev.nyx.android.findings.PageActions
+import dev.nyx.android.findings.findingsLeft
 import dev.nyx.android.home.HomeActions
 import dev.nyx.android.home.WorkspaceScreen
 import dev.nyx.android.home.wide.DetailSlots
@@ -51,6 +60,7 @@ import dev.nyx.android.home.wide.OpenPane
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.valueOrNull
 import dev.nyx.android.notify.FollowNotices
 import dev.nyx.android.notify.OpenRequest
 import dev.nyx.android.notify.TellOpenPane
@@ -67,11 +77,21 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
     val workspace by link.workspace.collectAsStateWithLifecycle()
     val current = nav.currentBackStackEntryAsState().value?.destination
 
+    val reviews by container.findings.reviews.collectAsStateWithLifecycle()
+    // The destinations whose page has the screen for itself just now.
+    val filled = remember { mutableStateMapOf<Destination, Boolean>() }
+    fun actions(destination: Destination) = PageActions(
+        retry = link::retry,
+        leave = { nav.select(Destination.Workspace) },
+        fillScreen = { filled[destination] = it },
+    )
+
     MainFrame(
         // Null on the terminal, which has the screen for itself.
-        selected = Destination.entries.find { current.isAt(it) },
+        selected = Destination.entries.find { current.isAt(it) && filled[it] != true },
         waiting = workspace?.waitingPanes().orEmpty().size,
         onSelect = nav::select,
+        findings = findingsLeft(reviews.valueOrNull().orEmpty()),
     ) { bottom ->
         NavHost(
             nav,
@@ -101,8 +121,16 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     ),
                 )
             }
-            composable<ChangesRoute> { ChangesScreen(bottom) }
-            composable<FindingsRoute> { FindingsScreen(bottom) }
+            composable<ChangesRoute> {
+                val changes = viewModel { ChangesModel(container.git) }
+                val found = viewModel { FindingsModel(container.findings) }
+                val now = currentTime(reviews)
+                ChangesScreen(changes, found, container.wraps, now, online, bottom, actions(Destination.Changes))
+            }
+            composable<FindingsRoute> {
+                val found = viewModel { FindingsModel(container.findings) }
+                FindingsScreen(found, currentTime(reviews), online, bottom, actions(Destination.Findings))
+            }
             composable<TerminalRoute> { entry ->
                 val route = entry.toRoute<TerminalRoute>()
                 TellOpenPane(container.notices, route.pane)
@@ -149,6 +177,7 @@ fun MainFrame(
     selected: Destination?,
     waiting: Int,
     onSelect: (Destination) -> Unit,
+    findings: Int = 0,
     content: @Composable (bottom: Dp) -> Unit,
 ) {
     Box(Modifier.fillMaxSize().background(Nyx.colors.background)) {
@@ -159,11 +188,11 @@ fun MainFrame(
         Row(Modifier.windowInsetsPadding(system.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
             if (shape.hasRail && selected != null) {
                 val width = if (shape == WindowShape.Low) LowRailWidth else RailWidth
-                DestinationRail(selected, waiting, onSelect, width)
+                DestinationRail(selected, waiting, onSelect, findings, width)
             }
             Column(Modifier.weight(1f)) {
                 Box(Modifier.weight(1f)) { content(bottom) }
-                if (bar) DestinationBar(selected, waiting, onSelect)
+                if (bar) DestinationBar(selected, waiting, onSelect, findings)
             }
         }
     }

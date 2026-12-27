@@ -69,5 +69,3 @@ fun emptyNote(agent: String, folder: String?): String =
 fun clockTime(unix: Long, zone: ZoneId, hours24: Boolean): String =
     DateTimeFormatter.ofPattern(if (hours24) "HH:mm" else "h:mm a", Locale.US)
         .format(Instant.ofEpochSecond(unix).atZone(zone))
-
-internal fun plural(count: Int, one: String, many: String): String = if (count == 1) one else many

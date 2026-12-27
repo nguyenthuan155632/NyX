@@ -90,3 +90,6 @@ fun tabCount(count: Int, words: Words): String = words.plural(R.plurals.home_tab
 
 /** A number at the start of a sentence: a word up to ten, digits above. */
 fun countWord(count: Int, words: Words): String = words.list(R.array.numbers).getOrNull(count) ?: count.toString()
+
+/** For the features whose texts are not in the resources yet. */
+fun plural(count: Int, one: String, many: String): String = if (count == 1) one else many

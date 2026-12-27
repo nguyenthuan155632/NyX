@@ -1,0 +1,60 @@
+package dev.nyx.android.changes
+
+import dev.nyx.android.link.ChangedFile
+import dev.nyx.android.link.ChangedFile.Kind
+import dev.nyx.android.link.GitStatus
+import dev.nyx.android.link.fake.SampleChanges
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import java.time.ZoneId
+
+class ChangeWordsTest {
+    private fun file(path: String, staged: Boolean, kind: Kind = Kind.Modified) = ChangedFile(path, kind, staged, 1, 1)
+
+    @Test
+    fun `files are grouped in the order of git`() {
+        val groups = fileGroups(SampleChanges.apiServer)
+        assertEquals(listOf("timeout.ts", "session.ts"), groups.staged.map { it.name })
+        assertEquals(listOf("timeout.test.ts", "clock.ts", "legacy.ts"), groups.unstaged.map { it.name })
+        assertEquals(5, groups.all.size)
+    }
+
+    @Test
+    fun `a conflict comes first`() {
+        val status = GitStatus(listOf(file("a", false), file("b", false, Kind.Conflicted), file("c", false)))
+        assertEquals(listOf("b", "a", "c"), fileGroups(status).unstaged.map { it.path })
+    }
+
+    @Test
+    fun `an open file is followed to the other group`() {
+        val groups = fileGroups(GitStatus(listOf(file("a", true), file("b", true), file("b", false))))
+        assertEquals(FileKey("a", true), groups.follow(FileKey("a", false)))
+        assertEquals(FileKey("b", false), groups.follow(FileKey("b", false)))
+        assertNull(groups.follow(FileKey("gone", false)))
+    }
+
+    @Test
+    fun `a path is a name and a folder`() {
+        assertEquals("src/auth/" to "timeout.ts", file("src/auth/timeout.ts", true).let { it.folder to it.name })
+        assertEquals("" to "README.md", file("README.md", true).let { it.folder to it.name })
+        // An untracked folder comes as one entry.
+        assertEquals("a/" to "b", file("a/b/", false).let { it.folder to it.name })
+    }
+
+    @Test
+    fun `what is committed in words`() {
+        val staged = fileGroups(SampleChanges.apiServer).staged
+        val repo = SampleChanges.repos.first()
+        assertEquals("On fix/login-timeout, 2 files, 16 added and 7 removed", commitContent(repo, staged))
+        assertEquals("On a detached HEAD, 1 file, 12 added and 4 removed", commitContent(repo.copy(branch = null), staged.take(1)))
+        assertEquals("Commit 1 file", commitLabel(1))
+        assertEquals("Stage a file to commit", commitLabel(0))
+    }
+
+    @Test
+    fun `offline says when it was read`() {
+        assertEquals("Mac offline. This is how it was at 14:32.", offlineText(1_799_937_120, ZoneId.of("UTC")))
+        assertEquals("Mac offline. This is how it was last.", offlineText(null))
+    }
+}
