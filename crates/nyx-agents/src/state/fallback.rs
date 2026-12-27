@@ -105,3 +105,6 @@ impl AgentState {
         self.settle(&before, now)
     }
 }
+
+#[cfg(test)]
+mod tests;
