@@ -8,9 +8,9 @@ import kotlinx.coroutines.launch
 class Once(private val scope: CoroutineScope) {
     private val going = mutableSetOf<Any>()
 
-    /** [key] tells one button from another. */
-    fun run(key: Any, what: suspend () -> Unit) {
-        if (!going.add(key)) return
+    /** [key] tells one button from another. False when the last one is not over: then nothing is done. */
+    fun run(key: Any, what: suspend () -> Unit): Boolean {
+        if (!going.add(key)) return false
         scope.launch {
             try {
                 what()
@@ -20,6 +20,7 @@ class Once(private val scope: CoroutineScope) {
                 going -= key
             }
         }
+        return true
     }
 
     private companion object {

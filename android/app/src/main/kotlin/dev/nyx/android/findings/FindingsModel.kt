@@ -73,6 +73,11 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
     /** What was written for an agent and did not get there, by [Asking.key]. */
     private val notes = mutableMapOf<String, String>()
 
+    /** Behind what is kept already: neither was sent. */
+    private fun keep(key: String, note: String) {
+        notes[key] = listOfNotNull(notes[key], note).filter { it.isNotBlank() }.distinct().joinToString("\n")
+    }
+
     private fun Asking.withNote() = copy(note = notes[key].orEmpty())
 
     init {
@@ -196,18 +201,23 @@ class FindingsModel(private val link: FindingsLink) : ViewModel() {
         val said = Phrase {
             if (agent.pane == null) it.text(R.string.sent_to_new) else it.text(R.string.sent_to, agent.name)
         }
-        act(asked.key, said) {
+        val begun = act(asked.key, said) {
+            notes -= asked.key
             val sent = if (asked.finding == null) {
                 link.askReview(agent.pane, words)
             } else {
                 link.askRepair(listOf(asked.finding.id), agent.pane, words)
             }
-            sent.onSuccess { notes -= asked.key }.onFailure { notes[asked.key] = note }
+            sent.onFailure { keep(asked.key, note) }
         }
+        if (begun) return
+        // The one before has no answer yet, and this may be another text.
+        keep(asked.key, note)
+        this.note = Phrase { it.text(R.string.ask_busy) }
     }
 
     /** [about] is what is changed: a second tap on it is not for something else. */
-    private fun act(about: String, done: Phrase? = null, what: suspend () -> Result<Unit>) = once.run(about) {
+    private fun act(about: String, done: Phrase? = null, what: suspend () -> Result<Unit>): Boolean = once.run(about) {
         what()
             .onSuccess { if (done != null) note = done }
             .onFailure { note = notDone(it) }

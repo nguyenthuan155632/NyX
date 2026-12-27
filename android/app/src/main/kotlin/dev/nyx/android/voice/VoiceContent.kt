@@ -66,6 +66,8 @@ fun VoiceContent(
     accept: String,
     note: String?,
     actions: VoiceActions,
+    /** Whether it can be taken now. The words stay until then. */
+    ready: Boolean = true,
 ) {
     val colors = Nyx.colors
     val result = typedAs?.invoke(state.text) ?: state.text
@@ -103,7 +105,7 @@ fun VoiceContent(
                 }
                 result.isNotBlank() -> {
                     NyxButton(stringResource(R.string.voice_go_on), actions.onAgain, Modifier.weight(1f), ButtonLook.Outlined, ButtonSize.Main)
-                    NyxButton(accept, { actions.onAccept(result) }, Modifier.weight(1f), size = ButtonSize.Main)
+                    NyxButton(accept, { actions.onAccept(result) }, Modifier.weight(1f), size = ButtonSize.Main, enabled = ready)
                 }
                 else -> {
                     NyxButton(stringResource(R.string.cancel), actions.onCancel, Modifier.weight(1f), ButtonLook.Outlined, ButtonSize.Main)

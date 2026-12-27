@@ -7,6 +7,7 @@ import dev.nyx.android.link.fake.FakeFindingsLink.Scene
 import dev.nyx.android.link.fake.SampleFindings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.resetMain
@@ -85,6 +86,33 @@ class FindingsModelTest {
         send("look at the locks")
         model.askReview()
         assertEquals("", model.asking?.note)
+    }
+
+    @Test
+    fun `a second request while the first has no answer is not dropped without a word`() = runTest(dispatcher) {
+        val sent = mutableListOf<String?>()
+        val fake = FakeFindingsLink(backgroundScope) { 0 }
+        val model = FindingsModel(object : FindingsLink by fake {
+            override suspend fun askReview(pane: Long?, note: String?): Result<Unit> {
+                delay(10_000)
+                sent += note
+                return Result.success(Unit)
+            }
+        })
+        fun send(note: String) {
+            model.askReview()
+            model.send(checkNotNull(model.asking), SampleFindings.agents.first(), note)
+            model.stopAsking()
+            testScheduler.advanceTimeBy(1_000)
+        }
+        send("look at the locks")
+        assertNull(model.note)
+        send("and at the queue")
+        assertTrue("it says so", model.note != null)
+        testScheduler.advanceTimeBy(12_000)
+        assertEquals(listOf<String?>("look at the locks"), sent)
+        model.askReview()
+        assertEquals("and at the queue", model.asking?.note)
     }
 
     @Test

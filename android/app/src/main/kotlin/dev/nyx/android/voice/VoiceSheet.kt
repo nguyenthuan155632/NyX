@@ -31,6 +31,8 @@ fun VoiceSheet(
     onDismiss: () -> Unit,
     @StringRes hint: Int = R.string.voice_say_text,
     command: Boolean = false,
+    /** Of a [command]: whether the terminal takes it now. */
+    ready: Boolean = true,
     voice: Voice = LocalVoice.current,
 ) {
     val speech = voice.speech
@@ -109,7 +111,8 @@ fun VoiceSheet(
             typedAs = typed,
             hint = hint,
             accept = stringResource(if (command) R.string.voice_type else R.string.voice_take),
-            note = if (command) stringResource(R.string.voice_note) else null,
+            note = if (command) stringResource(if (ready) R.string.voice_note else R.string.voice_wait) else null,
+            ready = ready,
             actions = VoiceActions(
                 onStop = {
                     stopped = true

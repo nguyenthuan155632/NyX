@@ -313,7 +313,7 @@ private fun PaneTerminal(
         )
     }
     opened?.let { ShotViewer(it, session, shots, online = status !is TermStatus.ReadOnly) { opened = null } }
-    if (speaking) VoiceSheet({ keys.type(it) }, { speaking = false }, hint = R.string.voice_say, command = true)
+    if (speaking) VoiceSheet({ keys.type(it) }, { speaking = false }, hint = R.string.voice_say, command = true, ready = status == TermStatus.Live)
 }
 
 private sealed interface Sheet {

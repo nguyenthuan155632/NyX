@@ -11,6 +11,7 @@ import dev.nyx.android.link.LookNews
 import dev.nyx.android.link.LookShot
 import dev.nyx.android.link.LookTarget
 import dev.nyx.android.link.PictureData
+import dev.nyx.android.link.Untyped
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -181,7 +182,8 @@ class LookModel(
                 },
                 { error ->
                     // What was meant to come after it makes no sense without it.
-                    val texts = (listOf(act) + acts).filterIsInstance<LookAct.Text>().map { it.text }
+                    val own = (error as? Untyped)?.rest ?: (act as? LookAct.Text)?.text
+                    val texts = listOfNotNull(own) + acts.filterIsInstance<LookAct.Text>().map { it.text }
                     acts.clear()
                     _state.update { it.copy(notDone = error.message, loading = false, untyped = (listOfNotNull(it.untyped) + texts).reduceOrNull(::joined)) }
                 },

@@ -97,6 +97,9 @@ sealed interface LookAct {
     data class Go(val way: LookWay) : LookAct
 }
 
+/** The [rest] of a [LookAct.Text] did not get into the page, as far as anybody knows. The [message] is for the person. */
+class Untyped(message: String, val rest: String) : Exception(message)
+
 @Serializable
 enum class LookKey { Enter, Backspace, Tab, Esc, Up, Down, Left, Right }
 

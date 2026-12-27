@@ -9,6 +9,7 @@ import dev.nyx.android.link.LookTarget
 import dev.nyx.android.link.LookTarget.Kind
 import dev.nyx.android.link.LookWay
 import dev.nyx.android.link.PhoneNote
+import dev.nyx.android.link.Untyped
 import dev.nyx.android.words.phoneWords
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -22,6 +23,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -196,6 +198,24 @@ class LookLinkTest {
         )
         mac.replies = { no("a window can only be looked at") }
         assertEquals("A window can only be looked at.", look.act(page, LookAct.Tap(0f, 0f)).exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun `of a long text only what did not get into the page comes back`() = with { look ->
+        pass()
+        val text = "a".repeat(1_000) + "b".repeat(1_000) + "c"
+        mac.replies = { if (it is Request.LookText && it.text.startsWith("b")) no("the page is gone") else ok("null") }
+        val refused = look.act(page, LookAct.Text(text)).exceptionOrNull() as Untyped
+        assertEquals("b".repeat(1_000) + "c", refused.rest)
+        assertEquals("The page is gone.", refused.message)
+        mac.replies = { Answer.Failed(CoreError(CoreError.TIMED_OUT)) }
+        val unsure = look.act(page, LookAct.Text("sam")).exceptionOrNull() as Untyped
+        assertEquals("sam", unsure.rest)
+        assertTrue(unsure.message, "may have it already" in unsure.message.orEmpty())
+        mac.vanish()
+        pass()
+        val away = look.act(page, LookAct.Text("sam")).exceptionOrNull() as Untyped
+        assertFalse("it was never on its way", "may have it already" in away.message.orEmpty())
     }
 
     @Test

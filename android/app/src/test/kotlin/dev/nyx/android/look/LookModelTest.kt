@@ -14,6 +14,7 @@ import dev.nyx.android.link.LookShot
 import dev.nyx.android.link.LookTarget
 import dev.nyx.android.link.PhoneNote
 import dev.nyx.android.link.PictureData
+import dev.nyx.android.link.Untyped
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -289,6 +290,11 @@ class LookModelTest {
         assertEquals("a b c", model.state.value.untyped)
         model.takeUntyped()
         assertNull(model.state.value.untyped)
+        mac.answer = Result.failure(Untyped("The page is gone.", rest = "ending"))
+        model.act(LookAct.Text("beginning and ending"))
+        pass(1_000)
+        assertEquals("ending", model.state.value.untyped)
+        model.takeUntyped()
         mac.answer = Result.success(Unit)
         model.tap(Offset(0.1f, 0.2f))
         pass(1_000)

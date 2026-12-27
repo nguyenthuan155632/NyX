@@ -749,6 +749,7 @@
 
     <!-- The findings of a review -->
     <string name="and">%1$s and %2$s</string>
+    <string name="ask_busy">Not sent: the one before it is still on its way. What you wrote is kept.</string>
     <string name="sent_to_new">Sent to a new agent</string>
     <string name="finding_open">Open</string>
     <string name="finding_failed">Still happens</string>
@@ -901,6 +902,7 @@
     <string name="voice_allow">Allow</string>
     <string name="voice_type">Type it</string>
     <string name="voice_note">It is typed, not run. Press ↵ yourself.</string>
+    <string name="voice_wait">The terminal can’t be typed into just now. The words stay here.</string>
 
     <!-- Looking at the Mac -->
     <string name="look_at_mac">Look at the Mac</string>
@@ -952,6 +954,7 @@
     <string name="look_page_reload">Reload the page</string>
     <string name="look_type">Type here</string>
     <string name="look_type_label">Type into the page</string>
+    <string name="look_may_be_there">The page may have it already. Look before you type it again.</string>
     <string name="look_type_send">Type it</string>
     <string name="look_key_backspace">Backspace</string>
     <string name="look_key_enter">Enter</string>

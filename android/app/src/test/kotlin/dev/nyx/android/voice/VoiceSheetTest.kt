@@ -112,6 +112,27 @@ class VoiceSheetTest {
     }
 
     @Test
+    fun `a command waits while the terminal cannot be typed into`() {
+        val ready = mutableStateOf(true)
+        val voice = speech.voice()
+        compose.setContent {
+            NyxTheme { if (dismissed == 0) VoiceSheet({ typed += it }, { dismissed++ }, command = true, ready = ready.value, voice = voice) }
+        }
+        compose.waitForIdle()
+        says("git status")
+        tap("Stop")
+        ready.value = false
+        compose.waitForIdle()
+        tap("Type it")
+        assertEquals(emptyList<String>(), typed)
+        assertEquals(0, dismissed)
+        ready.value = true
+        compose.waitForIdle()
+        tap("Type it")
+        assertEquals(listOf("git status"), typed)
+    }
+
+    @Test
     fun `a command that was heard is still there after the phone was turned`() {
         // The voice outlives the activity, and the sheet is made anew.
         val turned = StateRestorationTester(compose)
