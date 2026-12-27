@@ -13,6 +13,7 @@ import dev.nyx.android.link.pane
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -173,7 +174,10 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
             }
         }
 
-        override fun reply(text: String) = act("send the reply", Request.AgentReply(pane, text)) { _unsent.value = text }
+        override fun reply(text: String) = act("send the reply", Request.AgentReply(pane, text)) {
+            // Another one may have failed just before, and not be taken yet.
+            _unsent.update { if (it == null) text else "$it\n$text" }
+        }
 
         override fun takeUnsent() {
             _unsent.value = null

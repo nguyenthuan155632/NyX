@@ -181,6 +181,8 @@ private fun Chat(
     /** With what was picked, or as before when there is nothing. */
     fun send(text: String): Boolean {
         val outgoing = attach?.outgoing?.takeIf { it.pictures.all.value.isNotEmpty() }
+        // A second tap before the field is drawn empty.
+        if (outgoing == null && text.isBlank()) return false
         if (outgoing == null) actions.reply(text) else outgoing.send(asks = ask != null)
         return outgoing == null
     }

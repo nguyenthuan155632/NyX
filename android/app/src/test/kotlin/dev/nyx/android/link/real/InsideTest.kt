@@ -345,6 +345,19 @@ class InsideTest {
     }
 
     @Test
+    fun `two replies that both fail come back, neither in the place of the other`() = with { link ->
+        val session = RustAgentLink(link.wire).open(7)
+        pass()
+        mac.replies = { no("no") }
+        session.reply("First")
+        session.reply("Second")
+        pass()
+        assertEquals("First\nSecond", session.unsent.value)
+        session.takeUnsent()
+        assertNull(session.unsent.value)
+    }
+
+    @Test
     fun `an answer the Mac does not take is told, and the conversation read again`() = with { link ->
         mac.replies = {
             when (it) {

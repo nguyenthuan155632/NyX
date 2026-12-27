@@ -190,6 +190,15 @@ class AgentPageTest {
     }
 
     @Test
+    fun `two quick taps on Send send once, and nothing empty`() {
+        open(view(AgentStatus.Finished))
+        typing("Go on")
+        repeat(2) { compose.onNodeWithContentDescription("Send").performClick() }
+        pause()
+        assertEquals(listOf("reply Go on"), calls.made)
+    }
+
+    @Test
     fun `an empty reply is not sent and the field is kept`() {
         open(view(AgentStatus.Finished))
         typing(" ")
