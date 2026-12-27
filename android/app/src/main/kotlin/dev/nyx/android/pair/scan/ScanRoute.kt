@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -29,20 +30,34 @@ private const val NO_DIALOG_MS = 400L
 @Composable
 fun ScanRoute(onCode: (String) -> Unit, onTypeInstead: () -> Unit) {
     val context = LocalContext.current
+    // Both outlive a turn of the phone, which would ask again otherwise: a second refusal is for good.
+    var asked by rememberSaveable { mutableStateOf(false) }
+    var refused by rememberSaveable { mutableStateOf(false) }
     var access by remember {
-        mutableStateOf(if (context.mayUseCamera()) CameraAccess.Granted else CameraAccess.Asking)
+        mutableStateOf(
+            when {
+                context.mayUseCamera() -> CameraAccess.Granted
+                refused -> CameraAccess.Denied
+                else -> CameraAccess.Asking
+            },
+        )
     }
     // When the user pressed "Allow the camera", or null when the screen asked by itself.
     var pressedAt by remember { mutableStateOf<Long?>(null) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         access = if (granted) CameraAccess.Granted else CameraAccess.Denied
+        refused = !granted
+        // It can be taken away again, and then has to be asked for.
+        asked = !granted
         // After a second refusal the system says no at once, without its dialog. Only its settings help then.
         val unasked = pressedAt?.let { SystemClock.elapsedRealtime() - it < NO_DIALOG_MS } == true
         if (!granted && unasked) context.openAppSettings()
     }
 
     LaunchedEffect(Unit) {
-        if (access == CameraAccess.Asking) ask.launch(Manifest.permission.CAMERA)
+        if (access != CameraAccess.Asking || asked) return@LaunchedEffect
+        asked = true
+        ask.launch(Manifest.permission.CAMERA)
     }
     // The user may have allowed it in the system settings meanwhile.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
