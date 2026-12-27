@@ -647,6 +647,19 @@ class AgentPageTest {
     }
 
     @Test
+    fun `the bar over the field is there while the row of the subagents is not in view`() {
+        open(view(AgentStatus.Working(), SampleSubAgents.items(SINCE)).copy(agentsRunning = 1))
+        sees("3 agents · 1 working · 1 done · 1 failed")
+        misses("1 agent working")
+        change(view(AgentStatus.Working(), SampleSubAgents.items(SINCE) + long).copy(agentsRunning = 1))
+        sees("1 agent working")
+        sees("Message number 40")
+        // Those that another subagent started have no row here.
+        change(view(AgentStatus.Working(), long).copy(agentsRunning = 1))
+        sees("1 agent working")
+    }
+
+    @Test
     fun `the panel with the answers does not hide the end`() {
         open(view(AgentStatus.Working("Thinking"), long))
         change(view(AgentStatus.Waiting, long, sample.permission(SINCE)))

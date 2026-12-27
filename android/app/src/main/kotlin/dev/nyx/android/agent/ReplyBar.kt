@@ -1,11 +1,21 @@
 package dev.nyx.android.agent
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -61,6 +71,8 @@ fun ReplyBar(
     offer: CommandOffer? = null,
     /** Between the conversation and the field. */
     over: (@Composable (Modifier) -> Unit)? = null,
+    /** Whether it is needed now. It fades, and the room it takes is there from its first moment to its last. */
+    overShown: Boolean = true,
 ) {
     val every = attach?.outgoing?.pictures?.all?.collectAsStateWithLifecycle()?.value.orEmpty()
     // Those of a text that was sent stand with it in the conversation.
@@ -75,8 +87,12 @@ fun ReplyBar(
         if (onAnswers != null) NyxButton(stringResource(R.string.agent_back_to_answers), onAnswers, Modifier.padding(top = 4.dp), ButtonLook.Text, ButtonSize.Small)
         val first = if (onAnswers == null) Space.s16 else 0.dp
         val side = Modifier.widthIn(max = ReadingWidth + 24.dp).padding(horizontal = Space.s12)
-        over?.invoke(side.padding(top = first, bottom = Space.s8))
-        val top = if (over == null) first else 0.dp
+        val there = remember { MutableTransitionState(over != null && overShown) }
+        there.targetState = over != null && overShown
+        var last by remember { mutableStateOf(over) }
+        if (over != null) SideEffect { last = over }
+        AnimatedVisibility(there, enter = fadeIn(tween(FADE_MS)), exit = fadeOut(tween(FADE_MS))) { (over ?: last)?.invoke(side.padding(top = first, bottom = Space.s8)) }
+        val top = if (there.currentState || there.targetState) 0.dp else first
         if (note != null && noteActions != null) AttachNote(note, noteActions, side.padding(top = top, bottom = Space.s8))
         TakesPictures(attach?.takeIf { it.takes && enabled }?.onPicture) {
             ReplyField(
@@ -128,6 +144,8 @@ fun ReplyBar(
         }
     }
 }
+
+private const val FADE_MS = 150
 
 /**
  * What scrolls below fades into [ground] before it reaches what stands here, and nothing of it is seen from there on:

@@ -232,6 +232,8 @@ private fun Chat(
     var showsTeam by rememberSaveable { mutableStateOf(false) }
     // The step that started a subagent, to scroll to.
     var jump by remember { mutableStateOf<String?>(null) }
+    // Whether the row of those that work is in view: then nothing over the field has to say the same.
+    var teamSeen by remember { mutableStateOf(true) }
     var showsInfo by rememberSaveable { mutableStateOf(false) }
     val top: @Composable () -> Unit = {
         AgentTopBar(
@@ -271,7 +273,7 @@ private fun Chat(
             jump,
             { jump = null },
             EchoLook(echoed.states) { attaching?.outgoing?.takeBack(it) },
-        )
+        ) { teamSeen = it }
     }
     val below: @Composable (Dock) -> Unit = { shown ->
         when (shown) {
@@ -296,6 +298,7 @@ private fun Chat(
                 onAnswers = if (ask != null) ({ writingTo = null }) else null,
                 attach = attach,
                 offer = offer,
+                overShown = !teamSeen || view.items.isEmpty(),
                 over = if (online && count.working > 0) ({ TeamBar(count.working, asking != null, { typing.putAway(); showsTeam = true }, it) }) else null,
                 noteActions = NoteActions(
                     again = { attach?.outgoing?.again() },
@@ -385,6 +388,7 @@ private fun Middle(
     jump: String?,
     onJumped: () -> Unit,
     echoes: EchoLook,
+    onTeamSeen: (Boolean) -> Unit,
 ) {
     val status = view.status
     val last = if (status is AgentStatus.ReadOnly) status.last else status
@@ -413,6 +417,7 @@ private fun Middle(
             jump = jump,
             onJumped = onJumped,
             echoes = echoes,
+            onTeamSeen = onTeamSeen,
         )
     }
     val aside = modifier.padding(bottom = covered())

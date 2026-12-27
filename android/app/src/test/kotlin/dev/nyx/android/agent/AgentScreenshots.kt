@@ -350,7 +350,7 @@ class AgentScreenshots(private val theme: String) {
     fun teamAsks() = team("agent-team-asks", agents, ask = true)
 
     @Test
-    fun teamLargeFont() = team("agent-team-large-font", longNamed, fontScale = 2f)
+    fun teamLargeFont() = team("agent-team-large-font", longNamed + List(20) { AgentItem.Message("later $it", "Later message $it") }, fontScale = 2f)
 
     private fun sub(id: String, status: AgentStatus? = null, items: List<AgentItem>? = null): SubAgentView {
         val step = agents.find { it.id == id } as Step

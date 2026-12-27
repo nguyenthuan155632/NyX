@@ -72,6 +72,9 @@ import dev.nyx.android.design.Space
 import dev.nyx.android.design.described
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.SubAgent
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -128,6 +131,8 @@ fun ConversationList(
     jump: String? = null,
     onJumped: () -> Unit = {},
     echoes: EchoLook = EchoLook(),
+    /** Whether a row of subagents that work is in view. */
+    onTeamSeen: (Boolean) -> Unit = {},
 ) {
     var open by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val shown = rememberLines(items)
@@ -149,6 +154,17 @@ fun ConversationList(
     LaunchedEffect(opened) { opened?.let { list.reveal(it) } }
 
     val currentLines by rememberUpdatedState(lines)
+    val onSeen by rememberUpdatedState(onTeamSeen)
+    LaunchedEffect(list) {
+        snapshotFlow {
+            val atWork = currentLines.filter { line -> line.members.any { it.agent?.state == SubAgent.State.Running } }.mapTo(HashSet<Any>()) { it.key }
+            val info = list.layoutInfo
+            // Nothing was laid out yet.
+            if (info.totalItemsCount == 0) return@snapshotFlow null
+            val end = info.viewportEndOffset - info.afterContentPadding
+            info.visibleItemsInfo.any { it.key in atWork && minOf(it.offset + it.size, end) - maxOf(it.offset, 0) >= minOf(it.size, over) }
+        }.filterNotNull().distinctUntilChanged().collect { onSeen(it) }
+    }
     LaunchedEffect(jump) {
         if (jump == null) return@LaunchedEffect
         val at = currentLines.indexOfFirst { it.members.any { step -> step.id == jump } }

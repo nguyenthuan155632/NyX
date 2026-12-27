@@ -106,7 +106,8 @@ switch to the terminal are theirs. The rest reads as a chat:
   unfolds to a line for each: its state, its name, cut in the middle, and its time. A single one is only its line.
 - All of them are in the sheet "Agents": who asks first, then who works, then who was the last to end, each with its
   type, model, steps and time, and a way back to where it was started. The action with their number in the bar opens it,
-  also when all are done, and so does the line over the field, which is there while one works and the Mac is reached.
+  also when all are done, and so does the line over the field. That one is there while one works, the Mac is reached and
+  their row in the conversation is not in view; it fades, and nothing jumps for it.
 - A subagent opens its conversation, which looks the same and has no field, as nobody writes to a subagent.
 - The bar has two lines: the name, with a quiet tag only for a mode that is not the usual one, and the state with the
   essentials, "Finished · Opus 5.6 · 14 %". The state is never cut; a long model is, in its middle. A tap shows the rest.
