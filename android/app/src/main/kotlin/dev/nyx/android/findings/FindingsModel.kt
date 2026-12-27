@@ -174,11 +174,11 @@ class FindingsModel(private val link: FindingsLink, private val saved: SavedStat
 
     fun refresh() = act("refresh") { link.refresh() }
 
-    fun acknowledge(finding: Finding) = act(finding.id) { link.acknowledge(finding.id) }
+    fun acknowledge(finding: Finding) = act(finding.id, failed = ::notMarked) { link.acknowledge(finding.id) }
 
-    fun dismiss(finding: Finding) = act(finding.id) { link.dismiss(finding.id) }
+    fun dismiss(finding: Finding) = act(finding.id, failed = ::notMarked) { link.dismiss(finding.id) }
 
-    fun reopen(finding: Finding) = act(finding.id) { link.reopen(finding.id) }
+    fun reopen(finding: Finding) = act(finding.id, failed = ::notMarked) { link.reopen(finding.id) }
 
     fun reviewAgain(finding: Finding) = act(finding.id, { it.text(R.string.finding_looks_again, finding.reviewer) }, ::notSent) {
         link.reviewAgain(finding.id)
@@ -228,6 +228,8 @@ class FindingsModel(private val link: FindingsLink, private val saved: SavedStat
             .onSuccess { if (done != null) note = done }
             .onFailure { note = failed(it) }
     }
+
+    private fun notMarked(error: Throwable) = notDone(error, R.string.link_may_be_done)
 
     private companion object {
         const val OPEN = "open"

@@ -203,8 +203,8 @@ class ChangesModel(private val link: GitLink, private val saved: SavedStateHandl
         val (staged, unstaged) = files.partition { it.staged }
         discarding.forget()
         viewModelScope.launch {
-            if (unstaged.isNotEmpty()) link.stage(id, unstaged.map { it.path }).onFailure { note = notDone(it) }
-            if (staged.isNotEmpty()) link.unstage(id, staged.map { it.path }).onFailure { note = notDone(it) }
+            if (unstaged.isNotEmpty()) link.stage(id, unstaged.map { it.path }).onFailure { note = notDone(it, R.string.link_may_be_done) }
+            if (staged.isNotEmpty()) link.unstage(id, staged.map { it.path }).onFailure { note = notDone(it, R.string.link_may_be_done) }
         }
     }
 
