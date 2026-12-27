@@ -320,6 +320,8 @@ impl App {
         // Dropped without a word it is one that is not to be seen.
         if let Some(What::Shot(send)) = self.remote.asks.take(id, tag)
             && page_of(&self.panes, id).is_ok()
+            && self.config.remote.show_pages
+            && !self.agents.is_kept(id)
         {
             let _ = send.try_send(taken);
             self.phone_had(id);
