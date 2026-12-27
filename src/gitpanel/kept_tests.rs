@@ -76,7 +76,7 @@ fn waiting(p: &Panel) -> Vec<(&'static str, &'static str)> {
 }
 
 fn status(file: &str) -> Status {
-    let change = FileChange { path: file.into(), orig_path: None, status: FileStatus::Modified, lines: None, binary: false, conflicted: false };
+    let change = FileChange { path: file.into(), orig_path: None, status: FileStatus::Modified, lines: None, binary: false, conflicted: false, submodule: false };
     Status {
         head: Head::Branch { name: "main".into(), sha: Some("c41d0aa0123456789".into()) },
         upstream: None,

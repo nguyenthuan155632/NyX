@@ -8,7 +8,7 @@ use std::time::Duration;
 use super::mac::{Fake, Folder, Hand, Mac, times};
 use crate::timing::Timing;
 use crate::{
-    AgentTarget, ChangeKind, ChangedFile, CommitAnswer, FileDiff, FindingLines, FindingMark, GitRefusal, GitStatus, Host, Notice, Repo, Review, Workspace,
+    AgentTarget, ChangeKind, ChangedFile, CommitAnswer, FileDiff, FindingLines, FindingMark, GitDiscarded, GitRefusal, GitStatus, Host, Notice, Repo, Review, Workspace,
     feature,
 };
 
@@ -55,7 +55,7 @@ impl Host for Bench {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::GIT, feature::FINDINGS]
+        &[feature::GIT, feature::GIT_DISCARD, feature::FINDINGS]
     }
 
     fn git_repos(&self) -> Result<Vec<Repo>, String> {
@@ -84,6 +84,15 @@ impl Host for Bench {
 
     fn git_unstage(&self, repo: &str, paths: &[String]) -> Result<(), String> {
         self.usual.act(format!("unstage {paths:?} of {repo}"))
+    }
+
+    fn git_discard(&self, repo: &str, paths: &[String]) -> Result<GitDiscarded, String> {
+        self.usual.act(format!("discard {paths:?} of {repo}"))?;
+        Ok(GitDiscarded { discarded: paths.len() as u32, undo: "u1".into(), kept_until: 1_800_000_000 })
+    }
+
+    fn git_undo_discard(&self, repo: &str, undo: &str) -> Result<(), String> {
+        self.usual.act(format!("undo {undo} of {repo}"))
     }
 
     fn git_commit(&self, repo: &str, message: &str) -> Result<CommitAnswer, String> {
@@ -168,7 +177,7 @@ pub(super) fn repo(id: &str) -> Repo {
 
 /// A status with one changed file, at `path`.
 pub(super) fn changed(path: &str) -> GitStatus {
-    GitStatus { files: vec![ChangedFile { path: path.into(), kind: ChangeKind::Modified, staged: false, added: 3, removed: 1, from: None }] }
+    GitStatus { files: vec![ChangedFile { path: path.into(), kind: ChangeKind::Modified, staged: false, added: 3, removed: 1, from: None, discard: None }] }
 }
 
 /// A [`Mac`] whose host is a [`Bench`].

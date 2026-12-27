@@ -38,7 +38,7 @@ use serde_json::Value;
 
 use nyx_remote::{
     AgentAnswer, AgentAsk, AgentChange, AgentCommands, AgentGone, AgentPage, AgentStatus, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines,
-    FindingMark, GitRefusal, GitStatus, Host, Kind, Layout, LookAct, LookOffer, LookTarget, Note, Notice, Options, Pane, Picture, Repo, Review, Server, Shot, State, StepDetail, Tab, TermColor, TermGone,
+    FindingMark, GitDiscarded, GitRefusal, GitStatus, Host, Kind, Layout, LookAct, LookOffer, LookTarget, Note, Notice, Options, Pane, Picture, Repo, Review, Server, Shot, State, StepDetail, Tab, TermColor, TermGone,
     TermHistory, TermInput, TermScreen, TermStatus, Upload, Window, Workspace, feature, pairing_link,
 };
 
@@ -371,6 +371,20 @@ impl Host for FakeMac {
         Ok(())
     }
 
+    fn git_discard(&self, repo: &str, paths: &[String]) -> Result<GitDiscarded, String> {
+        println!("request: discard {paths:?}");
+        let done = self.changes.lock().unwrap().discard(repo, paths);
+        self.wake(Wake::Git(repo.into()));
+        done
+    }
+
+    fn git_undo_discard(&self, repo: &str, undo: &str) -> Result<(), String> {
+        println!("request: undo the discard {undo}");
+        let done = self.changes.lock().unwrap().undo_discard(repo, undo);
+        self.wake(Wake::Git(repo.into()));
+        done
+    }
+
     fn git_commit(&self, repo: &str, message: &str) -> Result<CommitAnswer, String> {
         println!("request: commit {message:?}");
         let answer = self.changes.lock().unwrap().commit(repo, message);
@@ -477,8 +491,8 @@ fn main() -> io::Result<()> {
     let host = Arc::new(FakeMac {
         features: match () {
             () if has("--bare") => &[],
-            () if has("--pictures-only") => &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
-            () => &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
+            () if has("--pictures-only") => &[feature::TERM, feature::AGENT, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
+            () => &[feature::TERM, feature::AGENT, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
         },
         workspace: Mutex::new(workspace()),
         shells: Mutex::new(shells()),

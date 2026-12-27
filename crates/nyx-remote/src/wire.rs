@@ -94,6 +94,9 @@ pub mod feature {
     pub const AGENT: &str = "agent";
     /// The repositories: every request that begins with `git_`.
     pub const GIT: &str = "git";
+    /// Discarding changes there: `git_discard` and `git_undo_discard`, and the
+    /// `discard` of a file of a status.
+    pub const GIT_DISCARD: &str = "git_discard";
     /// The reviews: every request that begins with `findings_`.
     pub const FINDINGS: &str = "findings";
     /// Pictures of the Mac: every request that begins with `look_` or `note`.

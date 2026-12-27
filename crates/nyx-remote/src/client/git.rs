@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::error::RequestError;
 use super::session::Session;
-use crate::git::{CommitAnswer, FileDiff, GitRefusal, GitStatus, Repo};
+use crate::git::{CommitAnswer, FileDiff, GitDiscarded, GitRefusal, GitStatus, Repo};
 use crate::request::Request;
 
 /// Each of these waits for the reply, for `timeout` at most. When the Mac says
@@ -38,6 +38,17 @@ impl Session {
 
     pub fn git_unstage(&self, repo: &str, paths: &[String], timeout: Duration) -> Result<(), RequestError> {
         self.tell(Request::GitUnstage { repo: repo.into(), paths: paths.into() }, timeout)
+    }
+
+    /// Discard what is not staged of these files, and remove those that are new.
+    /// All of them or none.
+    pub fn git_discard(&self, repo: &str, paths: &[String], timeout: Duration) -> Result<GitDiscarded, RequestError> {
+        self.ask(Request::GitDiscard { repo: repo.into(), paths: paths.into() }, timeout)
+    }
+
+    /// Take a discard back, with the `undo` of its reply.
+    pub fn git_undo_discard(&self, repo: &str, undo: &str, timeout: Duration) -> Result<(), RequestError> {
+        self.tell(Request::GitUndoDiscard { repo: repo.into(), undo: undo.into() }, timeout)
     }
 
     /// Commit what is staged. That git or a hook refuses is no error but a

@@ -13,7 +13,7 @@ use super::Server;
 use crate::agent::{AgentPage, AgentView, StepDetail};
 use crate::agent_command::AgentCommands;
 use crate::findings::{AgentTarget, FindingLines, Review};
-use crate::git::{CommitAnswer, FileDiff, GitRefusal, GitStatus, Repo};
+use crate::git::{CommitAnswer, FileDiff, GitDiscarded, GitRefusal, GitStatus, Repo};
 use crate::look::{LookAct, LookOffer, LookTarget, Shot};
 use crate::model::Workspace;
 use crate::picture::{self, Mime, Picture};
@@ -182,6 +182,21 @@ pub trait Host: Send + Sync + 'static {
     }
     fn git_unstage(&self, repo: &str, paths: &[String]) -> Result<(), String> {
         let _ = (repo, paths);
+        Err(NO_GIT.into())
+    }
+    /// Discard what is not staged of these files, and remove those that are new:
+    /// all of them, or none with a sentence that says why. There is at least one.
+    /// What is lost is kept, so that it can be taken back. It may take its time,
+    /// as a commit does.
+    /// A host that does it has [`feature::GIT_DISCARD`](crate::feature::GIT_DISCARD).
+    fn git_discard(&self, repo: &str, paths: &[String]) -> Result<GitDiscarded, String> {
+        let _ = (repo, paths);
+        Err(NO_GIT.into())
+    }
+    /// Take back the discard that was given `undo`, when the files are as it left
+    /// them.
+    fn git_undo_discard(&self, repo: &str, undo: &str) -> Result<(), String> {
+        let _ = (repo, undo);
         Err(NO_GIT.into())
     }
     /// Commit what is staged. That git or a hook does not do it is no error, but

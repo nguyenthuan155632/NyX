@@ -42,6 +42,30 @@ pub struct ChangedFile {
     /// Where a file that was renamed was before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// What discarding this change does, when it can be discarded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discard: Option<DiscardKind>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscardKind {
+    /// The file goes back to what is staged of it, or else to the last commit.
+    Restore,
+    /// The file is new, and is removed.
+    Remove,
+}
+
+/// What came of a discard.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitDiscarded {
+    /// How many files.
+    pub discarded: u32,
+    /// What takes it back, in the same repository.
+    pub undo: String,
+    /// Until when that is kept, in seconds since 1970. Much that is discarded
+    /// later can make it go sooner.
+    pub kept_until: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

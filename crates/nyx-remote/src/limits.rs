@@ -114,6 +114,8 @@ pub const MAX_WATCHED: usize = 32;
 pub const MAX_REPOS: usize = 200;
 /// Most files of a repository that are sent, or named in one request.
 pub const MAX_FILES: usize = 5000;
+/// Most files that one request discards.
+pub const MAX_DISCARDS: usize = 1000;
 /// Most bytes of a list, as it is written.
 pub(crate) const MAX_LIST_BYTES: usize = 2 * 1024 * 1024;
 /// Most bytes of a path, and of the name of a repository.

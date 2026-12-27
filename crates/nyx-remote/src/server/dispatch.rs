@@ -113,6 +113,8 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -
         Request::GitDiff { repo, path, staged } => git::diff(shared, &repo, &path, staged),
         Request::GitStage { repo, paths } => git::stage(shared, &repo, &paths, true),
         Request::GitUnstage { repo, paths } => git::stage(shared, &repo, &paths, false),
+        Request::GitDiscard { repo, paths } => git::discard(shared, &repo, &paths),
+        Request::GitUndoDiscard { repo, undo } => git::undo_discard(shared, &repo, &undo),
         Request::GitCommit { repo, message } => git::commit(shared, &repo, &message),
         Request::GitWriteMessage { repo } => git::write_message(shared, &repo, gone),
         Request::GitAskToMend { repo, refusal } => git::ask_to_mend(shared, &repo, &refusal),

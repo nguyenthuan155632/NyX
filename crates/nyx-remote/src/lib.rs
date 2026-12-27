@@ -76,7 +76,7 @@ pub use agent::{
 pub use agent_command::{AgentCommand, AgentCommands, CommandOpens, CommandSource};
 pub use client::{ConnectError, Credentials, Event, PairError, Paired, Pending, RequestError, Session, pair};
 pub use findings::{AgentTarget, Finding, FindingCheck, FindingLines, FindingRepair, FindingSide, FindingStatus, Review, ReviewState, Severity};
-pub use git::{ChangeKind, ChangedFile, CommitAnswer, CommitDone, DiffLine, FileDiff, GitRefusal, GitStatus, Hunk, LineKind, Repo};
+pub use git::{ChangeKind, ChangedFile, CommitAnswer, CommitDone, DiffLine, DiscardKind, FileDiff, GitDiscarded, GitRefusal, GitStatus, Hunk, LineKind, Repo};
 pub use id::{DeviceId, Key};
 pub use key::TermKey;
 pub use link::{PairingLink, pairing_link, parse_pairing_link};

@@ -136,6 +136,7 @@ impl App {
         // Also where no phone comes any more.
         if self.has_phones() {
             crate::remote::uploads::clean();
+            crate::discards::clean();
         }
         // The NyX before this one crashed, and phones are not to get here now.
         if self.remote.running.is_none() && self.has_phones() && route_note().is_some_and(|note| Route::is_left(&note)) {

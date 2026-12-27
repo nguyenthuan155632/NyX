@@ -1,4 +1,4 @@
-use nyx_remote::{ChangeKind, LineKind};
+use nyx_remote::{ChangeKind, DiscardKind, LineKind};
 
 use super::*;
 use crate::remote::asking::Does;
@@ -88,6 +88,36 @@ fn files_are_staged_shown_and_taken_back() {
     assert_eq!((renamed.kind, renamed.path.as_str(), renamed.from.as_deref()), (ChangeKind::Renamed, "b.txt", Some("a.txt")));
     stage(&repo, &["b.txt".into()], false).unwrap();
     assert_eq!(told(&repo).iter().filter(|file| file.2).count(), 0);
+}
+
+#[test]
+fn files_are_discarded_and_had_back() {
+    let w = World::new("discard");
+    let repo = Repo::open(&w.work).unwrap();
+    w.write("a.txt", "one\ntwo\n");
+    git(&w.work, &["add", "a.txt"]);
+    w.write("a.txt", "one\ntwo\nthree\n");
+    w.write("new.txt", "new\n");
+    w.write("staged.txt", "staged\n");
+    git(&w.work, &["add", "staged.txt"]);
+    let does = || status(&repo).unwrap().files.into_iter().map(|file| (file.path, file.staged, file.discard)).collect::<Vec<_>>();
+    let is = |path: &str, staged, discard| (path.to_string(), staged, discard);
+    let before = [is("a.txt", true, None), is("staged.txt", true, None), is("a.txt", false, Some(DiscardKind::Restore)), is("new.txt", false, Some(DiscardKind::Remove))];
+    assert_eq!(does(), before);
+
+    let paths = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    assert_eq!(discard(&repo, &paths(&["a.txt", "staged.txt"])).unwrap_err(), "staged.txt is staged: unstage it first");
+    assert_eq!(discard(&repo, &paths(&["new.txt", "../work/a.txt"])).unwrap_err(), "../work/a.txt has no changes to discard");
+    assert_eq!(does(), before, "none of them");
+    let done = discard(&repo, &paths(&["a.txt", "new.txt"])).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    assert_eq!((done.discarded, (done.kept_until - now).div_ceil(24 * 60 * 60)), (2, 14));
+    assert_eq!(does(), before[..2], "what is staged stays");
+    assert_eq!(std::fs::read_to_string(w.work.join("a.txt")).unwrap(), "one\ntwo\n");
+    undo_discard(&repo, &done.undo).unwrap();
+    assert_eq!(does(), before);
+    assert!(undo_discard(&repo, &done.undo).unwrap_err().starts_with("What was discarded is not kept any more"));
+    assert!(undo_discard(&repo, "../..").is_err());
 }
 
 #[test]

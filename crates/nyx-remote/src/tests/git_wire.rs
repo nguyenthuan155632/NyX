@@ -5,7 +5,7 @@ use super::agent_wire::{both, requests};
 use super::bench::repo;
 use crate::wire::{self, FromMac};
 use crate::{
-    ChangeKind, ChangedFile, CommitAnswer, CommitDone, DiffLine, Event, FileDiff, GitRefusal, GitStatus, Hunk, LineKind, Loaded, Repo, Request, feature,
+    ChangeKind, ChangedFile, CommitAnswer, CommitDone, DiffLine, DiscardKind, Event, FileDiff, GitDiscarded, GitRefusal, GitStatus, Hunk, LineKind, Loaded, Repo, Request, feature,
 };
 
 #[test]
@@ -16,7 +16,7 @@ fn a_repository_is_written_as_the_phone_reads_it() {
 }
 
 fn status() -> GitStatus {
-    let file = |path: &str, kind, staged, from: Option<&str>| ChangedFile { path: path.into(), kind, staged, added: 3, removed: 0, from: from.map(Into::into) };
+    let file = |path: &str, kind, staged, from: Option<&str>| ChangedFile { path: path.into(), kind, staged, added: 3, removed: 0, from: from.map(Into::into), discard: None };
     GitStatus { files: vec![file("a.rs", ChangeKind::Modified, false, None), file("b.rs", ChangeKind::Renamed, true, Some("c.rs"))] }
 }
 
@@ -39,6 +39,16 @@ fn a_status_and_its_push_are_written_as_the_phone_reads_them() {
     let text = r#"{"t":"git_repos","repos":[{"id":"r1","name":"shop","folder":"~/shop","branch":"main"}]}"#;
     both(FromMac::GitRepos { repos: vec![repo("r1")] }, text);
     both(Event::GitRepos { repos: vec![repo("r1")] }, text);
+}
+
+/// A Mac that says nothing of it does not discard the change.
+#[test]
+fn what_discarding_does_is_written_as_the_document_says() {
+    let file = |kind, discard| ChangedFile { path: "a.rs".into(), kind, staged: false, added: 3, removed: 0, from: None, discard };
+    both(file(ChangeKind::Modified, Some(DiscardKind::Restore)), r#"{"path":"a.rs","kind":"Modified","staged":false,"added":3,"removed":0,"discard":"restore"}"#);
+    both(file(ChangeKind::Untracked, Some(DiscardKind::Remove)), r#"{"path":"a.rs","kind":"Untracked","staged":false,"added":3,"removed":0,"discard":"remove"}"#);
+    both(file(ChangeKind::Conflicted, None), r#"{"path":"a.rs","kind":"Conflicted","staged":false,"added":3,"removed":0}"#);
+    both(GitDiscarded { discarded: 4, undo: "1800000000-1a2b3c4d".into(), kept_until: 1_801_209_600 }, r#"{"discarded":4,"undo":"1800000000-1a2b3c4d","kept_until":1801209600}"#);
 }
 
 #[test]
@@ -79,6 +89,8 @@ fn requests_about_repositories_are_written_as_the_document_says() {
         (Request::GitDiff { repo: repo(), path: "a.rs".into(), staged: true }, r#"{"id":4,"t":"git_diff","repo":"r1","path":"a.rs","staged":true}"#),
         (Request::GitStage { repo: repo(), paths: paths() }, r#"{"id":4,"t":"git_stage","repo":"r1","paths":["a.rs"]}"#),
         (Request::GitUnstage { repo: repo(), paths: paths() }, r#"{"id":4,"t":"git_unstage","repo":"r1","paths":["a.rs"]}"#),
+        (Request::GitDiscard { repo: repo(), paths: paths() }, r#"{"id":4,"t":"git_discard","repo":"r1","paths":["a.rs"]}"#),
+        (Request::GitUndoDiscard { repo: repo(), undo: "u1".into() }, r#"{"id":4,"t":"git_undo_discard","repo":"r1","undo":"u1"}"#),
         (Request::GitCommit { repo: repo(), message: "Fix".into() }, r#"{"id":4,"t":"git_commit","repo":"r1","message":"Fix"}"#),
         (Request::GitWriteMessage { repo: repo() }, r#"{"id":4,"t":"git_write_message","repo":"r1"}"#),
         (Request::GitAskToMend { repo: repo(), refusal }, r#"{"id":4,"t":"git_ask_to_mend","repo":"r1","refusal":{"what":"No.","words":"lint"}}"#),
@@ -89,5 +101,5 @@ fn requests_about_repositories_are_written_as_the_document_says() {
     ]);
     let null = wire::read_call(br#"{"t":"git_watch","id":4,"repo":null}"#).unwrap().1;
     assert_eq!(null, Ok(Request::GitWatch { repo: None }));
-    assert_eq!(feature::GIT, "git");
+    assert_eq!((feature::GIT, feature::GIT_DISCARD), ("git", "git_discard"));
 }

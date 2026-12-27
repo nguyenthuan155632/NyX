@@ -23,6 +23,8 @@ pub(crate) fn is_long(request: &Request) -> bool {
         Request::GitRefresh { .. }
             | Request::FindingsRefresh
             | Request::GitCommit { .. }
+            | Request::GitDiscard { .. }
+            | Request::GitUndoDiscard { .. }
             | Request::GitWriteMessage { .. }
             | Request::AgentCommands { .. }
             | Request::AgentPicture { .. }

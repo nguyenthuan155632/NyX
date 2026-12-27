@@ -2,13 +2,13 @@
 
 mod new;
 
-use nyx_git::{FileChange, FileStatus};
-use nyx_remote::{ChangeKind, ChangedFile, DiffLine, FileDiff, Hunk, LineKind};
+use nyx_git::{Discard, FileChange, FileStatus, Group};
+use nyx_remote::{ChangeKind, ChangedFile, DiffLine, DiscardKind, FileDiff, Hunk, LineKind};
 
 pub use new::Lines;
 
 /// `added` are the lines of a file that is new, which git does not count.
-pub fn file(file: &FileChange, staged: bool, added: Option<u32>) -> ChangedFile {
+pub fn file(file: &FileChange, group: Group, added: Option<u32>) -> ChangedFile {
     let kind = match file.status {
         _ if file.conflicted => ChangeKind::Conflicted,
         FileStatus::Unmerged => ChangeKind::Conflicted,
@@ -22,10 +22,14 @@ pub fn file(file: &FileChange, staged: bool, added: Option<u32>) -> ChangedFile 
     ChangedFile {
         path: file.path.to_string_lossy().into_owned(),
         kind,
-        staged,
+        staged: group == Group::Staged,
         added: lines.added,
         removed: lines.removed,
         from: file.orig_path.as_ref().filter(|_| kind == ChangeKind::Renamed).map(|path| path.to_string_lossy().into_owned()),
+        discard: file.discard(group).ok().map(|does| match does {
+            Discard::Restore => DiscardKind::Restore,
+            Discard::Remove => DiscardKind::Remove,
+        }),
     }
 }
 

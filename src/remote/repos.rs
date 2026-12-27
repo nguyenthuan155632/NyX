@@ -11,10 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use nyx_git::{CommitRefusal, Committed, DiffLimits, FileChange, Group, NotCommitted, Repo, Status};
-use nyx_remote::{CommitAnswer, CommitDone, FileDiff, GitRefusal, GitStatus};
+use nyx_remote::{CommitAnswer, CommitDone, FileDiff, GitDiscarded, GitRefusal, GitStatus};
 
 use super::asking::{self, Taker};
 use super::changes;
+use crate::discards;
 
 const CLOSED: &str = "this repository is not open in a tab any more";
 /// As much of a diff as is sent, and a little for what a line has around it.
@@ -102,7 +103,7 @@ pub fn status(repo: &Repo) -> Result<GitStatus, String> {
     let files = groups(&status).into_iter().flat_map(|(group, files)| files.iter().map(move |file| (group, file)));
     let told = |(group, file): (Group, &FileChange)| {
         let added = if group == Group::Untracked { lines.of(&repo.root().join(&file.path)) } else { None };
-        changes::file(file, group == Group::Staged, added)
+        changes::file(file, group, added)
     };
     // More than that are not sent.
     Ok(GitStatus { files: files.take(nyx_remote::limits::MAX_FILES).map(told).collect() })
@@ -130,6 +131,18 @@ pub fn stage(repo: &Repo, paths: &[String], staged: bool) -> Result<(), String> 
     }
     let done = if staged { repo.stage(&whole) } else { repo.unstage(&whole) };
     done.map_err(|why| why.to_string())
+}
+
+/// Discards what is not staged of the files at `paths`: all of them or none.
+pub fn discard(repo: &Repo, paths: &[String]) -> Result<GitDiscarded, String> {
+    let paths: Vec<&Path> = paths.iter().map(Path::new).collect();
+    let done = discards::needed().and_then(|kept| repo.discard(&paths, &kept)).map_err(|why| why.to_string())?;
+    let until = done.until.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    Ok(GitDiscarded { discarded: (done.restored + done.removed) as u32, undo: done.id, kept_until: until })
+}
+
+pub fn undo_discard(repo: &Repo, undo: &str) -> Result<(), String> {
+    discards::needed().and_then(|kept| repo.undo_discard(undo, &kept)).map(drop).map_err(|why| why.to_string())
 }
 
 pub fn commit(repo: &Repo, message: &str) -> Result<CommitAnswer, String> {

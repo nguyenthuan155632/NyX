@@ -17,7 +17,7 @@ fn ch(c: &str) -> Key {
 
 fn change(path: &str, status: FileStatus) -> FileChange {
     let lines = (status != FileStatus::Untracked).then_some(LineCounts { added: 3, removed: 1 });
-    FileChange { path: path.into(), orig_path: None, status, lines, binary: false, conflicted: false }
+    FileChange { path: path.into(), orig_path: None, status, lines, binary: false, conflicted: false, submodule: false }
 }
 
 fn branch(name: &str) -> Head {

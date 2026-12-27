@@ -369,7 +369,8 @@ picks, and gets exactly one reply to each:
 ```
 
 The replies come in the order of the requests, but for those to what may take long:
-`git_refresh`, `git_commit`, `git_write_message`, `findings_refresh`, `agent_picture`,
+`git_refresh`, `git_commit`, `git_discard`, `git_undo_discard`, `git_write_message`,
+`findings_refresh`, `agent_picture`,
 `look_shot` and `note_picture` are done beside the others, and their replies come when they are
 done. There can be 4 of them under way. One more is refused, so a phone that shows many
 pictures asks for them a few at a time. What a phone began goes on when its connection ends, but
@@ -393,6 +394,7 @@ for the wait for a commit message, and counts among the 16 that all phones have 
 | `term` | [The terminals](#the-terminals) |
 | `agent` | [The conversations of the agents](#the-conversations-of-the-agents) |
 | `git` | [The repositories](#the-repositories) |
+| `git_discard` | [Discarding changes](#discarding-changes) there |
 | `findings` | [The reviews](#the-reviews) |
 | `look` | [Looking at the Mac](#looking-at-the-mac) |
 | `upload` | [Pictures and files from a phone](#pictures-and-files-from-a-phone): the pictures |
@@ -824,6 +826,8 @@ them. `repo` is the `id` of one. The names are those of `Git.kt` in the app.
 | `{"t":"git_diff","id":5,"repo":"r1","path":"src/a.rs","staged":false}` | Reads what changed in a file: what is staged of it, or what is not | `{"path":"src/a.rs","hunks":[…]}`, and `truncated` or `binary` when it is so |
 | `{"t":"git_stage","id":6,"repo":"r1","paths":["src/a.rs"]}` | Stages these files, from 1 to 5,000 | |
 | `{"t":"git_unstage","id":7,"repo":"r1","paths":["src/a.rs"]}` | Takes them back | |
+| `{"t":"git_discard","id":13,"repo":"r1","paths":["src/a.rs","new.txt"]}` | [Discards](#discarding-changes) what is not staged of these files, from 1 to 1,000 | `{"discarded":2,"undo":"1800000000-1a2b3c4d","kept_until":1801209600}` |
+| `{"t":"git_undo_discard","id":14,"repo":"r1","undo":"1800000000-1a2b3c4d"}` | Takes that back | |
 | `{"t":"git_commit","id":8,"repo":"r1","message":"Fix it"}` | Commits what is staged | `{"type":"done","id":"4f2a91c","summary":"Fix it","files":2}`, or `{"type":"refused","what":"A hook refused.","words":"lint: 1 error"}` |
 | `{"t":"git_write_message","id":9,"repo":"r1"}` | Has the agent there write a message for what is staged | The message, a string |
 | `{"t":"git_ask_to_mend","id":10,"repo":"r1","refusal":{"what":"…","words":"…"}}` | Hands what git said to the agent there | |
@@ -835,9 +839,63 @@ and `words` are what they printed. An error means that it was not even tried.
 
 | | Fields |
 | --- | --- |
-| File | `path`, `kind` (`Modified`, `Added`, `Deleted`, `Renamed`, `Untracked` or `Conflicted`), `staged`, `added`, `removed`, and `from` for one that was renamed |
+| File | `path`, `kind` (`Modified`, `Added`, `Deleted`, `Renamed`, `Untracked` or `Conflicted`), `staged`, `added`, `removed`, `from` for one that was renamed, and `discard` (`restore` or `remove`) for one that [can be discarded](#discarding-changes) |
 | Hunk | `oldStart`, `newStart`, `section` if git names one, `lines` |
 | Line | `kind` (`Context`, `Added` or `Removed`), `old`, `new`, `text`. `old` is null for one that was added, `new` for one that was removed |
+
+### Discarding changes
+
+A Mac with the feature `git_discard` discards a change that is not staged. A phone asks the person
+first, and `discard` of the file says what to tell them:
+
+| `discard` | What becomes of the file |
+| --- | --- |
+| `restore` | It goes back to what is staged of it, or else to the last commit. One that was deleted is there again |
+| `remove` | It is new to Git, and is removed |
+| not there | NyX does not discard it: it is staged, has conflicts, was renamed, or is a submodule or a repository of its own |
+
+- What is staged is never touched. Of a file that is staged in part, `git_status` has two entries:
+  only the one with `staged` false has a `discard`.
+- All of the `paths` are discarded, or none. Each has to be one that `git_status` lists, as it is
+  written there.
+- What is lost is kept on the Mac for 14 days: `kept_until` says when these are over, in seconds since
+  1970. It goes sooner when what is discarded later needs its room, as 200 MB are kept in all.
+- `git_undo_discard` puts all of it back, or nothing. It works once, and only while the files are as
+  the discard left them.
+- The status is sent again after both to who watches it.
+
+An error is a sentence for the person. These are all of them, where `src/a.rs` stands for the file:
+
+| `error` of `git_discard` | |
+| --- | --- |
+| `src/a.rs is staged: unstage it first` | Nothing of it is unstaged |
+| `src/a.rs has no changes to discard` | It is not in the status any more, or was never |
+| `src/a.rs is ignored by Git, and NyX does not discard it` | |
+| `src/a.rs has conflicts: resolve them first` | |
+| `src/a.rs is a submodule: discard its changes in its own folder` | |
+| `src/ is a repository of its own: NyX does not remove it` | |
+| `src/a.rs is in src, a repository of its own: discard it there` | |
+| `src/a.rs was renamed, which NyX does not discard: stage it, or rename it back` | Of `git add --intent-to-add` |
+| `src/a.rs is new to Git and has nothing to go back to: stage it, or unstage it first` | The same |
+| `There is a folder where src/a.rs was: move it away first` | |
+| `src is not a folder any more, so src/a.rs has no place: move it away first` | |
+| `src/a.rs is behind src, a link that NyX does not follow` | |
+| `src/a.rs is neither a file nor a link, and NyX cannot keep it` | |
+| `These files have 73 MB, and NyX keeps at most 50 MB of one discard: choose fewer` | |
+| `A commit is being made in this repository: try again when it is done` | One that NyX makes, with its hooks |
+| `Git is at work in this repository (it has an index.lock): try again when it is done` | Any other |
+| `src/a.rs changed just now, so nothing was discarded` | |
+| `…. Nothing was discarded` | Git failed, and said this |
+
+| `error` of `git_undo_discard` | |
+| --- | --- |
+| `src/a.rs changed after it was discarded, so nothing was put back. What was discarded is kept in ~/Library/Caches/Nyx/discarded/…` | |
+| `What was discarded is not kept any more: it was put back, is older than 14 days, or made room for newer` | Also for an `undo` of another repository |
+
+A disk that is full or cannot be read has its own words in both. How the Mac does it is in
+[Git panel](git.md#discarding-changes).
+
+### Watching them
 
 What is watched comes as a whole each time, right after the reply and then when it is
 different:
@@ -1160,7 +1218,8 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   ([`src/app/remote/repos.rs`](../src/app/remote/repos.rs)) is called when git was asked for the
   status bar, when a command ends, when an agent runs a hook and when the Git panel sees a
   change. What another program changes while none of that happens is sent when the phone
-  reads it again.
+  reads it again. What a phone discards goes the way of the Git panel (`Repo::discard`), with the
+  same copies.
 - **The reviews** ([`src/remote/reviews.rs`](../src/remote/reviews.rs)) are those of the
   Git panel. Whether the lines of a finding are still there takes git, so it is kept until
   files change, and then looked for after ten times as long as the last look took, but after 20 seconds at most. Of a pull

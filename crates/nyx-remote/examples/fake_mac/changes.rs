@@ -1,8 +1,8 @@
 //! Repositories with a few changes, and a review of them.
 
 use nyx_remote::{
-    AgentTarget, ChangeKind, ChangedFile, CommitAnswer, CommitDone, DiffLine, FileDiff, Finding, FindingLines, FindingMark, FindingRepair, FindingStatus,
-    GitRefusal, GitStatus, Hunk, LineKind, Repo, Review, Severity,
+    AgentTarget, ChangeKind, ChangedFile, CommitAnswer, CommitDone, DiffLine, DiscardKind, FileDiff, Finding, FindingLines, FindingMark, FindingRepair, FindingStatus,
+    GitDiscarded, GitRefusal, GitStatus, Hunk, LineKind, Repo, Review, Severity,
 };
 
 use crate::{AGENT, now};
@@ -25,11 +25,16 @@ pub struct Changes {
     api: Vec<ChangedFile>,
     web: Vec<ChangedFile>,
     commits: usize,
+    /// What was discarded, by its undo.
+    discarded: Vec<(String, String, Vec<ChangedFile>)>,
 }
+
+/// As long as NyX keeps it.
+const KEPT: u64 = 14 * 24 * 60 * 60;
 
 impl Changes {
     pub fn new() -> Self {
-        let file = |path: &str, kind, staged, added, removed| ChangedFile { path: path.into(), kind, staged, added, removed, from: None };
+        let file = |path: &str, kind, staged, added, removed| ChangedFile { path: path.into(), kind, staged, added, removed, from: None, discard: None };
         Self {
             api: vec![
                 file("src/auth/session.ts", ChangeKind::Modified, true, 9, 2),
@@ -39,6 +44,7 @@ impl Changes {
             ],
             web: vec![file("app/login/page.tsx", ChangeKind::Modified, false, 5, 1)],
             commits: 0,
+            discarded: Vec::new(),
         }
     }
 
@@ -51,7 +57,42 @@ impl Changes {
     }
 
     pub fn status(&mut self, repo: &str) -> Result<GitStatus, String> {
-        Ok(GitStatus { files: self.files(repo)?.clone() })
+        let mut files = self.files(repo)?.clone();
+        for file in &mut files {
+            file.discard = match file.kind {
+                _ if file.staged => None,
+                ChangeKind::Untracked => Some(DiscardKind::Remove),
+                ChangeKind::Modified | ChangeKind::Deleted => Some(DiscardKind::Restore),
+                _ => None,
+            };
+        }
+        Ok(GitStatus { files })
+    }
+
+    /// All of them or none, as NyX does.
+    pub fn discard(&mut self, repo: &str, paths: &[String]) -> Result<GitDiscarded, String> {
+        let undo = format!("{}-{:08x}", now(), self.discarded.len());
+        let files = self.files(repo)?;
+        for path in paths {
+            match files.iter().filter(|file| file.path == *path).map(|file| file.staged).min() {
+                Some(false) => {}
+                Some(true) => return Err(format!("{path} is staged: unstage it first")),
+                None => return Err(format!("{path} has no changes to discard")),
+            }
+        }
+        let (gone, left): (Vec<_>, Vec<_>) = files.drain(..).partition(|file| !file.staged && paths.contains(&file.path));
+        *files = left;
+        let discarded = gone.len() as u32;
+        self.discarded.push((undo.clone(), repo.into(), gone));
+        Ok(GitDiscarded { discarded, undo, kept_until: now() + KEPT })
+    }
+
+    pub fn undo_discard(&mut self, repo: &str, undo: &str) -> Result<(), String> {
+        let at = self.discarded.iter().position(|(id, of, _)| id == undo && of == repo);
+        let at = at.ok_or("What was discarded is not kept any more: it was put back, is older than 14 days, or made room for newer")?;
+        let (_, _, files) = self.discarded.remove(at);
+        self.files(repo)?.extend(files);
+        Ok(())
     }
 
     pub fn stage(&mut self, repo: &str, paths: &[String], staged: bool) -> Result<(), String> {

@@ -128,6 +128,11 @@ pub enum Request {
     GitDiff { repo: String, path: String, staged: bool },
     GitStage { repo: String, paths: Vec<String> },
     GitUnstage { repo: String, paths: Vec<String> },
+    /// Discard what is not staged of these files, and remove those that are new.
+    /// All of them or none. The reply has a [`GitDiscarded`](crate::GitDiscarded).
+    GitDiscard { repo: String, paths: Vec<String> },
+    /// Take back a discard, with what its reply had as `undo`.
+    GitUndoDiscard { repo: String, undo: String },
     /// Commit what is staged. The reply has a
     /// [`CommitAnswer`](crate::CommitAnswer), also when git refuses.
     GitCommit { repo: String, message: String },

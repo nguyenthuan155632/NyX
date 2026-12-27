@@ -12,6 +12,7 @@ mod closing;
 mod commands;
 mod config;
 mod confirm;
+mod discards;
 mod editors;
 mod emoji;
 mod files;

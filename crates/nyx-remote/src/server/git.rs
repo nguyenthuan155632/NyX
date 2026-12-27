@@ -6,7 +6,7 @@ use super::shared::Shared;
 use super::terminal::{Outcome, value};
 use crate::clip::{self, check};
 use crate::git::{GitRefusal, tidy_repos};
-use crate::limits::{MAX_FILES, MAX_LINE, MAX_PATH, MAX_REPLY, MAX_WORDS};
+use crate::limits::{MAX_DISCARDS, MAX_FILES, MAX_LINE, MAX_PATH, MAX_REPLY, MAX_WORDS};
 use crate::topic::Topic;
 
 pub(crate) const NO_GIT: &str = "this NyX does not show repositories";
@@ -44,15 +44,32 @@ pub(crate) fn diff(shared: &Shared, repo: &str, path: &str, staged: bool) -> Out
     value(shared.host.git_diff(repo, path, staged)?.tidy())
 }
 
+/// From 1 to `most` paths, none of them too long.
+fn check_paths(paths: &[String], most: usize) -> Result<(), String> {
+    if paths.is_empty() || paths.len() > most {
+        return Err(format!("from 1 to {most} files can be named at once, not {}", paths.len()));
+    }
+    paths.iter().try_for_each(|path| check("path", path, MAX_PATH))
+}
+
 /// Stage these, or take them back.
 pub(crate) fn stage(shared: &Shared, repo: &str, paths: &[String], staged: bool) -> Outcome {
     known(repo)?;
-    if paths.is_empty() || paths.len() > MAX_FILES {
-        return Err(format!("from 1 to {MAX_FILES} files can be named at once, not {}", paths.len()));
-    }
-    paths.iter().try_for_each(|path| check("path", path, MAX_PATH))?;
+    check_paths(paths, MAX_FILES)?;
     let host = &shared.host;
     if staged { host.git_stage(repo, paths) } else { host.git_unstage(repo, paths) }.map(Value::from)
+}
+
+pub(crate) fn discard(shared: &Shared, repo: &str, paths: &[String]) -> Outcome {
+    known(repo)?;
+    check_paths(paths, MAX_DISCARDS)?;
+    value(shared.host.git_discard(repo, paths)?)
+}
+
+pub(crate) fn undo_discard(shared: &Shared, repo: &str, undo: &str) -> Outcome {
+    known(repo)?;
+    check("undo", undo, MAX_LINE)?;
+    shared.host.git_undo_discard(repo, undo).map(Value::from)
 }
 
 pub(crate) fn commit(shared: &Shared, repo: &str, message: &str) -> Outcome {

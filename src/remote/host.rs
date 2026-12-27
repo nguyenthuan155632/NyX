@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant, SystemTime};
 
 use nyx_remote::{
-    AgentAnswer, AgentCommands, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines, FindingMark, GitRefusal, GitStatus, Host, LookAct, LookKind, LookOffer, LookTarget, Mime, Notice,
+    AgentAnswer, AgentCommands, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines, FindingMark, GitDiscarded, GitRefusal, GitStatus, Host, LookAct, LookKind, LookOffer, LookTarget, Mime, Notice,
     Picture, Repo, Review, Shot, Size, StepDetail, TermGone,
     TermHistory, TermInput, TermScreen, Upload, Workspace, feature,
 };
@@ -241,7 +241,7 @@ impl Host for Link {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES]
+        &[feature::TERM, feature::AGENT, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES]
     }
 
     fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
@@ -370,6 +370,14 @@ impl Host for Link {
 
     fn git_unstage(&self, repo: &str, paths: &[String]) -> Result<(), String> {
         self.in_repo(repo, |repo| repos::stage(repo, paths, false))
+    }
+
+    fn git_discard(&self, repo: &str, paths: &[String]) -> Result<GitDiscarded, String> {
+        self.in_repo(repo, |repo| repos::discard(repo, paths))
+    }
+
+    fn git_undo_discard(&self, repo: &str, undo: &str) -> Result<(), String> {
+        self.in_repo(repo, |repo| repos::undo_discard(repo, undo))
     }
 
     fn git_commit(&self, repo: &str, message: &str) -> Result<CommitAnswer, String> {

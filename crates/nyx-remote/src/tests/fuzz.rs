@@ -59,6 +59,8 @@ const REQUESTS: &[&str] = &[
     r#"{"t":"git_repos","id":1}"#,
     r#"{"t":"git_diff","id":1,"repo":"a","path":"b","staged":true}"#,
     r#"{"t":"git_stage","id":1,"repo":"a","paths":["b","c"]}"#,
+    r#"{"t":"git_discard","id":1,"repo":"a","paths":["b","c"]}"#,
+    r#"{"t":"git_undo_discard","id":1,"repo":"a","undo":"b"}"#,
     r#"{"t":"git_commit","id":1,"repo":"a","message":"b"}"#,
     r#"{"t":"git_ask_to_mend","id":1,"repo":"a","refusal":{"what":"b","words":"c"}}"#,
     r#"{"t":"git_watch","id":1,"repo":"a"}"#,

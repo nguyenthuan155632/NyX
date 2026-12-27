@@ -5,10 +5,10 @@ use std::time::Duration;
 use super::bench::{BROKEN, THINKS, Works, changed, repo};
 use super::mac::{LONG, Mac, refused, times, until};
 use super::shell::MOMENT;
-use crate::limits::{MAX_DIFF_LINES, MAX_ERRANDS, MAX_ERRANDS_IN_ALL, MAX_FILES, MAX_LINE, MAX_PATH, MAX_REPLY, MAX_REPOS, MAX_WATCHED, MAX_WORDS};
+use crate::limits::{MAX_DIFF_LINES, MAX_DISCARDS, MAX_ERRANDS, MAX_ERRANDS_IN_ALL, MAX_FILES, MAX_LINE, MAX_PATH, MAX_REPLY, MAX_REPOS, MAX_WATCHED, MAX_WORDS};
 use crate::timing::Timing;
 use crate::{
-    CommitAnswer, CommitDone, DiffLine, Event, FileDiff, GitRefusal, GitStatus, Hunk, LineKind, Loaded, Repo, Request, Session, feature,
+    CommitAnswer, CommitDone, DiffLine, Event, FileDiff, GitDiscarded, GitRefusal, GitStatus, Hunk, LineKind, Loaded, Repo, Request, Session, feature,
 };
 
 /// The status that `session` is told next.
@@ -37,6 +37,10 @@ fn what_a_phone_asks_of_git_reaches_the_app() {
     assert_eq!(session.git_diff("r1", "a.rs", true, LONG).unwrap(), diff);
     session.git_stage("r1", &paths(&["a.rs", "b c.rs"]), LONG).unwrap();
     session.git_unstage("r1", &paths(&["a.rs"]), LONG).unwrap();
+    assert!(session.welcome().has(feature::GIT_DISCARD));
+    let discarded = session.git_discard("r1", &paths(&["a.rs", "b c.rs"]), LONG).unwrap();
+    assert_eq!(discarded, GitDiscarded { discarded: 2, undo: "u1".into(), kept_until: 1_800_000_000 });
+    session.git_undo_discard("r1", "u1", LONG).unwrap();
     session.git_refresh("r1", LONG).unwrap();
     // What git says is an answer, not an error.
     let refusal = GitRefusal { what: "A hook refused.".into(), words: "lint: 1 error".into() };
@@ -52,6 +56,8 @@ fn what_a_phone_asks_of_git_reaches_the_app() {
         "diff a.rs of r1 true",
         "stage [\"a.rs\", \"b c.rs\"] of r1",
         "unstage [\"a.rs\"] of r1",
+        "discard [\"a.rs\", \"b c.rs\"] of r1",
+        "undo u1 of r1",
         "refresh r1",
         "commit \"Fix\\n\\nit\" in r1",
         "mend \"A hook refused.\" \"lint: 1 error\" in r1",
@@ -64,6 +70,8 @@ fn what_a_phone_asks_of_git_reaches_the_app() {
     assert_eq!(refused(session.git_diff("r1", "a.rs", true, LONG)), "not now");
     assert_eq!(refused(session.git_stage("r1", &paths(&["a"]), LONG)), "not now");
     assert_eq!(refused(session.git_unstage("r1", &paths(&["a"]), LONG)), "not now");
+    assert_eq!(refused(session.git_discard("r1", &paths(&["a"]), LONG)), "not now");
+    assert_eq!(refused(session.git_undo_discard("r1", "u1", LONG)), "not now");
     assert_eq!(refused(session.git_refresh("r1", LONG)), "not now");
     assert_eq!(refused(session.git_commit("r1", "x", LONG)), "not now");
     assert_eq!(refused(session.git_write_message("r1", LONG)), "not now");
@@ -264,6 +272,8 @@ fn what_is_too_much_from_a_phone_never_reaches_git() {
         refused(session.git_refresh(&long, LONG)),
         refused(session.git_diff("r1", &long, true, LONG)),
         refused(session.git_stage("r1", std::slice::from_ref(&long), LONG)),
+        refused(session.git_discard("r1", std::slice::from_ref(&long), LONG)),
+        refused(session.git_undo_discard("r1", &long, LONG)),
         refused(session.git_commit("r1", &"x".repeat(MAX_REPLY + 1), LONG)),
         refused(session.git_write_message(&long, LONG)),
         refused(session.git_ask_to_mend("r1", &words(MAX_LINE + 1, 1), LONG)),
@@ -272,6 +282,8 @@ fn what_is_too_much_from_a_phone_never_reaches_git() {
     assert!(refusals.iter().all(|why| why.contains("too long")), "{refusals:?}");
     assert!(refused(session.git_stage("r1", &[], LONG)).contains("from 1 to"));
     assert!(refused(session.git_unstage("r1", &vec!["a".into(); MAX_FILES + 1], LONG)).contains("from 1 to"));
+    assert!(refused(session.git_discard("r1", &[], LONG)).contains("from 1 to 1000"));
+    assert!(refused(session.git_discard("r1", &vec!["a".into(); MAX_DISCARDS + 1], LONG)).contains("from 1 to 1000"));
     assert_eq!((mac.host.done.lock().unwrap().len(), mac.bench.looked()), (0, 0));
     session.git_ask_to_mend("r1", &words(MAX_LINE, MAX_WORDS), LONG).unwrap();
 }
@@ -329,6 +341,8 @@ fn an_app_without_repositories_says_that_it_has_none() {
     assert_eq!(refused(session.git_diff("r1", "a", true, LONG)), no);
     assert_eq!(refused(session.git_stage("r1", &paths(&["a"]), LONG)), no);
     assert_eq!(refused(session.git_unstage("r1", &paths(&["a"]), LONG)), no);
+    assert_eq!(refused(session.git_discard("r1", &paths(&["a"]), LONG)), no);
+    assert_eq!(refused(session.git_undo_discard("r1", "u1", LONG)), no);
     assert_eq!(refused(session.git_commit("r1", "x", LONG)), no);
     assert_eq!(refused(session.git_write_message("r1", LONG)), no);
     assert_eq!(refused(session.git_ask_to_mend("r1", &GitRefusal::default(), LONG)), no);
