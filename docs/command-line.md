@@ -1031,6 +1031,7 @@ terminal. NyX has to be running.
 nyx remote                      # is it on, where, and which phones are paired
 nyx remote pair                 # let a phone pair for two minutes
 nyx remote remove "Pixel 9"     # unpair one, by its name or its id
+nyx remote show cart.png        # show something on the phones
 ```
 
 `nyx remote` prints a line for each thing it has to say, its parts separated by tabs:
@@ -1056,6 +1057,29 @@ you stop it, no phone can pair any more a few seconds later, unless the panel is
 
 `nyx remote remove` takes the name, the id, or at least the first four digits of the id.
 A name that two phones have is refused.
+
+### Show something on the phones
+
+`nyx remote show` sends the paired phones a [note](remote.md#notes): a picture, a few words, or
+both.
+
+```sh
+nyx remote show --title "The cart" cart.png       # a PNG, JPEG, WebP or GIF of at most 20 MiB
+nyx remote show --title "The cart" - < cart.png   # the same from standard input
+nyx remote show --page --title "After the fix"    # the page beside this terminal, as it is now
+nyx remote show --text "All tests pass"           # only words
+nyx web shot e9 /tmp/button.png | nyx remote show -   # the picture that nyx web just saved
+```
+
+- `--title` can be left out: it is the name of the file then, or the first line of a `--text`
+  that comes without a picture.
+- In a pane of NyX the note says which one it is from. With `--pane` the command fails where that is
+  not known.
+- It prints nothing when a phone is there to see it. Otherwise it says on standard error that
+  none is connected, or paired, and still ends with 0: NyX keeps the last 20 notes until it
+  quits, and a phone that comes later shows them.
+- It ends with 1 and says why when the remote is off, when the file is no such picture, or when
+  the page is private, and with 2 when the command is wrong.
 
 ## Agents
 

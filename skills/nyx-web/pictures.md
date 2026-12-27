@@ -37,3 +37,8 @@ To act by what you see:
    a new picture after the page moved.
 
 Keep a picture for the person: `nyx web shot /tmp/page.png`.
+
+To show the person on their phone what you see, run `nyx remote show --title "What it is" FILE.png`,
+or `nyx remote show --page --title "What it is"` for this page as it is now. Do that when they ask
+to see it or are away, and when it is done, not after each step. It needs no page: any PNG, JPEG,
+WebP or GIF will do, and `--text "…"` goes with it or alone. It prints nothing when a phone got it.

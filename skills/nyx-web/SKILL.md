@@ -51,6 +51,7 @@ nyx web back | forward | reload
 nyx web scroll [up|down|top|bottom] [N] [REF]   # N screens; REF: that list or box
 nyx web status              # where the page is and who drives it
 nyx web shot FILE.png       # save what the page shows now
+nyx remote show --page --title "The cart" # show it on the person's phone; or a FILE.png
 nyx web point REF... "TEXT" # show the person these elements, with TEXT beside the first; --off takes it away
 nyx web batch 'STEP' 'STEP'...  # several of these in one call
 nyx web flow list               # the saved workflows, and what each needs

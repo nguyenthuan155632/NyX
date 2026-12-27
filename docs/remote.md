@@ -52,6 +52,18 @@ At the bottom is the agent in the pane with the focus, if there is one. **Keep o
 hides what it says and asks from the phones, and **Let phones read it** undoes that: see
 [what leaves the Mac](agents.md#what-leaves-the-mac).
 
+Under it are two switches for what a phone may [look at](#looking-at-the-mac):
+
+- **Let phones see NyX's pages and windows** is on until you turn it off.
+- **Let phones see the whole screen** is off until you turn it on, as a screen can have anything
+  on it. macOS has to allow it too: the first time a phone asks, NyX has macOS ask you, and never
+  again. Later you allow it in System Settings › Privacy & Security › Screen & System Audio
+  Recording. A NyX that you built and installed anew may have to be allowed again there.
+
+A phone that looks at something comes first in the list and says so, as in
+"Is looking at a window of NyX", also for a few seconds after it took one picture.
+A low window leaves the switches out; they are in the config too.
+
 When the remote cannot be on, the panel says why:
 
 - The port is taken. NyX does not take another by itself, as your phones would not
@@ -67,6 +79,8 @@ When the remote cannot be on, the panel says why:
 [remote]
 enabled = true    # written when you open the panel first, or turn it on or off there
 port = 47600
+show_pages = true      # the two switches
+show_screen = false
 ```
 
 `nyx remote` does the same from a terminal: see
@@ -120,13 +134,27 @@ question.
 - **Read a repository and commit.** The repositories are those of the folders of your tabs.
   The phone shows what is staged and what is not, with the lines, stages files, takes them
   back and commits, with the hooks and as the Git user of this Mac. When git or a hook does
-  not commit, it shows all that they printed. NyX has no agent write the message.
+  not commit, it shows all that they printed.
+- **Have an agent write the commit message, or mend a commit** that was refused. That is an
+  agent in a pane whose folder is in the repository, and that has nothing to do. It gets a
+  request with Return, as an answer does. The message is what it answers, and goes into the field
+  on the phone: nothing is committed. NyX reads it from the
+  [conversation](#the-conversations-of-the-agents), so without the hooks of `nyx setup`, or when
+  that is kept on the Mac, the agent is asked and you read its answer in the pane.
 - **Go through the reviews** that agents publish with [`nyx review`](review.md): the
   findings with their lines, as they are now and as they were reviewed. It acknowledges,
   dismisses and reopens one, as you do in the Git panel, and sends the request to repair
   some to an agent that runs in a pane. That goes as an answer does, with Return: the tap on the phone
   is the word to begin. An agent that waits for an answer gets none.
-- NyX starts no agent and no review, for you or for a phone, and keeps no diff of what a
+- **Ask for a review**, have a finding looked at again, or have a review that stopped
+  go on. An agent that has nothing to do is told to do that and to publish what it finds with
+  `nyx review`. The last two go to the agent that started the review. When its pane
+  is closed they go to another one in that repository, which starts a new review of the same.
+- An agent that is at work or waits for an answer gets none of these requests, and a shell
+  never does: the phone is told why.
+- **Look** at the web pages, at the windows of NyX and at the screens, and tap, scroll, type and
+  go back in a page: see [Looking at the Mac](#looking-at-the-mac).
+- NyX starts no agent, for you or for a phone, and keeps no diff of what a
   repair changed. A phone that asks for one of these is told so.
 - **Split a pane.** The new one gets the focus in its window, but the window does not come
   to the front.
@@ -347,7 +375,7 @@ pictures asks for them a few at a time.
 
 It is the app that lists what it really does, in `Host::features`. A Mac that leaves
 `features` out has none of them, and a phone passes over a name that it does not know.
-All of them are in `crates/nyx-remote`. NyX itself has `term` so far, and names no other.
+All of them are in `crates/nyx-remote`. NyX does what all of these names stand for.
 
 A request that the Mac does not know, or that lacks something, gets a reply with
 an error, and the connection stays. So a newer phone can ask an older Mac and
@@ -638,8 +666,16 @@ the oldest one that is there. The app has no place to say so, and nothing does.
 
 A Mac with the feature `look` sends pictures of a pane, of a window of NyX or of a whole
 screen, takes clicks and text for a web page, and passes on [notes](#notes) with a picture that
-something on the Mac sends. **NyX does not name it yet**: the crate has both ends, and the app
-has still to take the pictures.
+something on the Mac sends.
+
+- **A page** is shown as large as it is in its pane, also when its tab is behind another one. What
+  the person does in it from the phone is done as with the hand: an agent that drives the page
+  goes on, and its references stay as they were. A tap at a field gives it the
+  keys, and text goes to the field that has them. Back, forward and reload take the page from
+  the agent for that moment and give it back.
+- **A window** is what NyX draws, with the pages in their places. macOS is not
+  asked for that, so it needs no permission. It is seen also when something covers it.
+- **A screen** needs macOS 14, the switch and the permission of macOS.
 
 ### What leaves the Mac
 
@@ -650,7 +686,9 @@ once it is sent. These are the rules for the app on the Mac, as the crate cannot
 
 - **A private web page is never offered**, and never shot: the id comes from the phone, and may
   be that of one that is private or became so. A picture of a window or a screen that would
-  show one is refused, or has nothing in its place.
+  show one is refused, or has nothing in its place. NyX refuses the window as long as a
+  private tab is open in it, as its title and address may show, and the screens as long as one is
+  open anywhere.
 - Windows and screens are only to look at. What is done to one is refused, with words that
   say so. So is what is done to a private page.
 - The error of a refusal reaches the phone as it is, for the person to read. It says what to do:
@@ -702,12 +740,15 @@ What is watched comes like this:
 - The app is asked for pictures on a thread that does nothing else, and only while a phone
   watches. Phones that watch the same in the same size share them.
 - When the app says that something looks different (`Server::look_changed`), the next picture
-  is taken at once, but not within 500 milliseconds after the last.
+  is taken at once, but not within 500 milliseconds after the last. NyX says so when a page
+  came or finished loading, and when it did what the phone asked for.
+- `Server::looks` says which phone looks at what, for the person at the Mac.
 
 ### Notes
 
 Anything on the Mac can show the phones something: an agent how far it is, a script what came
-out. NyX hands it to `Server::show`, and the phones that watch the notes get it at once.
+out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it to NyX and that to
+`Server::show`, and the phones that watch the notes get it at once.
 
 | Request | What it does | `result` |
 | --- | --- | --- |
@@ -860,6 +901,19 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   time in it: NyX tells when it saw the last thing come in. One that is not finished counts
   as stopped once its pane is closed. An agent that can take a request is one that is seen in a pane
   and does not wait.
+- **What an agent is asked for** is in [`src/remote/prompts.rs`](../src/remote/prompts.rs), and who
+  gets it in [`src/remote/asking.rs`](../src/remote/asking.rs). `git_write_message` waits on a
+  thread of the server for the answer, for almost the ten minutes that the phone waits. The
+  answer is the last fenced block of the last thing that the agent said.
+- **What a phone looks at** goes in two steps. The thread of the windows says what the picture is
+  made of ([`src/app/remote/look.rs`](../src/app/remote/look.rs)): it asks the
+  page for its picture, or has the window drawn once more into memory. A thread of the server waits
+  for these, puts them together and makes a JPEG
+  ([`src/remote/look.rs`](../src/remote/look.rs), [`src/picture/canvas.rs`](../src/picture/canvas.rs)).
+  Whether a page is private is looked at again when its picture comes, and for a screen once more
+  after it was taken.
+- **What is done in a page** is [`assets/phone.js`](../assets/phone.js), which uses the steps of
+  `nyx web` without the numbers that these give to elements.
 
 `tests/remote_live.rs` runs a phone against a NyX that runs; how is said at its top.
 
@@ -875,6 +929,10 @@ In NyX:
 | Do something for a phone | An `Event` in [`src/remote/host.rs`](../src/remote/host.rs), done in [`src/app/remote/requests.rs`](../src/app/remote/requests.rs) | `too_late` first. What goes to an agent goes through `deliver` | The same, and `tests/remote_live.rs` |
 | Change what a phone does with a repository | [`src/remote/repos.rs`](../src/remote/repos.rs), called from [`src/remote/host.rs`](../src/remote/host.rs) | Never on the thread of the windows. A path of a phone has to be one that changed | `cargo test --locked -p nyx --bin nyx remote::repos`, and [`tests/remote_live/repos.rs`](../tests/remote_live/repos.rs) by hand |
 | Change what a phone does with a review | [`src/remote/reviews.rs`](../src/remote/reviews.rs) for what it reads, [`src/app/remote/findings.rs`](../src/app/remote/findings.rs) for what it says | Only what the person can say in the Git panel. A request goes to an agent through `deliver`, never to a shell | `cargo test --locked -p nyx --bin nyx remote::reviews`, and the same by hand |
+| Change what a phone can look at | [`src/app/remote/look.rs`](../src/app/remote/look.rs) for what there is and who may, [`src/remote/look.rs`](../src/remote/look.rs) for the picture | `page_of` first: nothing private. The thread of the windows waits for no picture, and a refusal names the switch | `cargo test --locked -p nyx --bin nyx look`, and [`tests/remote_live/look.rs`](../tests/remote_live/look.rs) by hand |
+| Change what a tap or a key does in a page | [`assets/phone.js`](../assets/phone.js), asked by [`src/pagescript/phone.rs`](../src/pagescript/phone.rs) | The same in both engines, and no agent notices more of it than of the person's hand | `cargo test -p nyx --test webkit -- --ignored phone-` and `cargo test -p nyx --bin nyx phone_page_ -- --ignored` |
+| Change what an agent is asked for | [`src/remote/prompts.rs`](../src/remote/prompts.rs) | What others wrote is quoted or fenced. Only an agent with nothing to do is asked | `cargo test --locked -p nyx --bin nyx remote::`, and [`tests/remote_live/asks.rs`](../tests/remote_live/asks.rs) by hand |
+| Change what `nyx remote show` sends | [`src/cli/remote/show.rs`](../src/cli/remote/show.rs) and [`src/app/remote/notes.rs`](../src/app/remote/notes.rs) | The picture goes by a file of its own, which is gone afterwards. No private page | `cargo test --locked -p nyx --bin nyx remote::` |
 | Change the panel | `Panel` and `Shown` in [`src/remote/panel.rs`](../src/remote/panel.rs), drawn by [`src/ui/phone.rs`](../src/ui/phone.rs), gathered and carried out in [`src/app/remote/shown.rs`](../src/app/remote/shown.rs) | It asks before it removes. The squares of the QR code are whole pixels | `cargo test --locked -p nyx --bin nyx phone` |
 | Change when phones can pair | `App::sync_pairing` in [`src/app/remote.rs`](../src/app/remote.rs) | Only while a panel is open or `nyx remote pair` asks | `a_command_that_stops_asking_ends_its_pairing` |
 | Change what is done with Tailscale | `make` and `remove` in [`src/remote/route.rs`](../src/remote/route.rs); what Tailscale says is read in [`src/remote/tailscale.rs`](../src/remote/tailscale.rs) | Only the route of NyX is made or taken away. What is not understood changes nothing | `cargo test --locked -p nyx --bin nyx remote::` |

@@ -173,7 +173,10 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    fn sent(note: &Note, pane: Option<&str>) -> (Result<String, String>, Option<(Show, Option<Vec<u8>>)>) {
+    /// What the app was asked, and what was in the file then.
+    type Asked = Option<(Show, Option<Vec<u8>>)>;
+
+    fn sent(note: &Note, pane: Option<&str>) -> (Result<String, String>, Asked) {
         let got = RefCell::new(None);
         let env = |name: &str| pane.filter(|_| name == "NYX_PANE").map(OsString::from);
         let shoot = |to: &Path| std::fs::write(to, b"a page").map_err(|why| why.to_string());
