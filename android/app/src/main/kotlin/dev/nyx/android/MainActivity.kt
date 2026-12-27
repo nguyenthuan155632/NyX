@@ -2,8 +2,10 @@ package dev.nyx.android
 
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.view.MotionEvent
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -57,6 +59,13 @@ class MainActivity : ComponentActivity() {
         follow(intent)
     }
 
+    /** Null also when the other app does not let this one ask. */
+    private fun typeOf(uri: Uri): String? = try {
+        contentResolver.getType(uri)
+    } catch (_: SecurityException) {
+        null
+    }
+
     /**
      * Goes where the notification that was tapped points to, or asks about the pairing link or the pictures that
      * came from another app.
@@ -65,6 +74,8 @@ class MainActivity : ComponentActivity() {
         val container = (application as NyxApplication).container
         NoticeLinks.openRequest(intent)?.let { container.notices.request.value = it }
         incomingPairLink(intent)?.let { container.pairLink.value = it }
-        incomingPictures(intent).takeIf { it.isNotEmpty() }?.let { container.pictures.value = it }
+        incomingPictures(intent, ::typeOf)?.let {
+            if (it.isEmpty()) Toast.makeText(this, R.string.attach_share_no_picture, Toast.LENGTH_LONG).show() else container.pictures.value = it
+        }
     }
 }

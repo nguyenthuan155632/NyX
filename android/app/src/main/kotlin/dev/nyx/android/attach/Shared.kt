@@ -29,17 +29,22 @@ import dev.nyx.android.link.Workspace
 import dev.nyx.android.notify.OpenRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/** The pictures another app shared, or an empty list when [intent] is about something else. */
-fun incomingPictures(intent: Intent?): List<Uri> {
-    if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return emptyList()
-    if (intent.type?.startsWith("image/") != true) return emptyList()
+/**
+ * The pictures another app shared, or null when [intent] is about something else. Together with other files Android
+ * offers them to this app too, and then [typeOf] tells which are pictures.
+ */
+fun incomingPictures(intent: Intent?, typeOf: (Uri) -> String?): List<Uri>? {
+    if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+    val type = intent.type ?: return null
+    val mixed = type == "*/*"
+    if (!mixed && !type.startsWith("image/")) return null
     val uris = when (intent.action) {
         Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
         Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-        else -> emptyList()
+        else -> return null
     }
     // Anything else could lead to a file of this app.
-    return uris.filter { it.scheme == ContentResolver.SCHEME_CONTENT }
+    return uris.filter { it.scheme == ContentResolver.SCHEME_CONTENT && (!mixed || typeOf(it)?.startsWith("image/") == true) }
 }
 
 /** Where a picture can go. */

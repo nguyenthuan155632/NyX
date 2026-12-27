@@ -883,6 +883,7 @@
     </plurals>
     <string name="attach_share_no_mac">Pair NyX with your Mac first, then share it again.</string>
     <string name="attach_share_away">The Mac is not connected. This goes on when it is back.</string>
+    <string name="attach_share_no_picture">NyX takes pictures only.</string>
     <string name="attach_share_none">NyX on the Mac is too old to take pictures from a phone. Update it there.</string>
     <string name="attach_share_no_place">No agent or terminal is open on the Mac that could take this.</string>
     <string name="settings_picture_size">Picture size</string>

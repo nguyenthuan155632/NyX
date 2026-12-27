@@ -33,15 +33,31 @@ class SharedTest {
 
     @Test
     fun `shared pictures are taken, and nothing else`() {
-        assertEquals(listOf(one), incomingPictures(share(one)))
+        assertEquals(listOf(one), pictures(share(one)))
         assertNull(incomingPairLink(share(one).putExtra(Intent.EXTRA_TEXT, "from the web")))
         val several = Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/*")
             .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(one, "content://gallery/2".toUri()))
-        assertEquals(2, incomingPictures(several).size)
-        assertTrue(incomingPictures(share("file:///data/data/dev.nyx.android/files/pairing".toUri())).isEmpty())
-        assertTrue(incomingPictures(share(one, "text/plain")).isEmpty())
-        assertTrue(incomingPictures(share(one).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)).isEmpty())
-        assertTrue(incomingPictures(null).isEmpty())
+        assertEquals(2, pictures(several)?.size)
+        assertEquals(emptyList<Uri>(), pictures(share("file:///data/data/dev.nyx.android/files/pairing".toUri())))
+        assertNull(pictures(share(one, "text/plain")))
+        assertNull(pictures(share(one).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)))
+        assertNull(pictures(null))
+    }
+
+    @Test
+    fun `pictures are taken out of a share with other files`() {
+        val mixed = Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*")
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf("content://gallery/clip.mp4".toUri(), one, "content://gallery/hidden".toUri()))
+        assertEquals(listOf(one), pictures(mixed))
+        assertEquals("and that there is none is known", emptyList<Uri>(), pictures(share("content://gallery/clip.mp4".toUri(), "*/*")))
+    }
+
+    private fun pictures(intent: Intent?) = incomingPictures(intent) { uri ->
+        when {
+            uri == one -> "image/png"
+            "mp4" in uri.path.orEmpty() -> "video/mp4"
+            else -> null
+        }
     }
 
     @Test
