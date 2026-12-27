@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -39,11 +41,16 @@ import dev.nyx.android.words.plainSymbols
 /** How far each list is set in. */
 private val Step = 22.dp
 
-/** An answer as a document. */
+/** Whether symbols are shown as letters. Not where a text is selected: what is copied keeps what it was made of. */
+internal val LocalPlainSymbols = staticCompositionLocalOf { true }
+
+/** An answer as a document. With [exact] its symbols stay what they are, to be selected and copied. */
 @Composable
-fun MarkdownText(markdown: String, modifier: Modifier = Modifier) {
+fun MarkdownText(markdown: String, modifier: Modifier = Modifier, exact: Boolean = false) {
     val blocks = remember(markdown) { Documents.of(markdown) }
-    Column(modifier) { Blocks(blocks, Nyx.colors.ink) }
+    CompositionLocalProvider(LocalPlainSymbols provides !exact) {
+        Column(modifier) { Blocks(blocks, Nyx.colors.ink) }
+    }
 }
 
 @Composable
@@ -102,10 +109,11 @@ private fun Quote(content: @Composable () -> Unit) {
 @Composable
 internal fun Words(spans: List<Span>, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
     val colors = Nyx.colors
-    Text(remember(spans, colors) { styled(spans, colors) }, modifier, style = style, color = color)
+    val plain = LocalPlainSymbols.current
+    Text(remember(spans, colors, plain) { styled(spans, colors, plain) }, modifier, style = style, color = color)
 }
 
-private fun styled(spans: List<Span>, colors: NyxColors): AnnotatedString = buildAnnotatedString {
+private fun styled(spans: List<Span>, colors: NyxColors, plain: Boolean): AnnotatedString = buildAnnotatedString {
     for (span in spans) {
         var look = SpanStyle(
             fontWeight = if (span.bold) FontWeight.SemiBold else null,
@@ -116,11 +124,12 @@ private fun styled(spans: List<Span>, colors: NyxColors): AnnotatedString = buil
                 .copy(background = colors.sunken)
         }
         val link = span.link
+        val text = if (plain) plainSymbols(span.text) else span.text
         if (link == null) {
-            withStyle(look) { append(plainSymbols(span.text)) }
+            withStyle(look) { append(text) }
         } else {
             val shown = look.merge(SpanStyle(colors.onTint, textDecoration = TextDecoration.Underline))
-            withLink(LinkAnnotation.Url(link, TextLinkStyles(shown))) { append(plainSymbols(span.text)) }
+            withLink(LinkAnnotation.Url(link, TextLinkStyles(shown))) { append(text) }
         }
     }
 }

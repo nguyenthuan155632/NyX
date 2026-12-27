@@ -49,7 +49,8 @@ internal fun CodeBox(code: String, language: String?, modifier: Modifier = Modif
             copied = false
         }
     }
-    val shown = remember(code, language, colors.isDark) { Documents.code(code, language, colors.isDark) }
+    val plain = LocalPlainSymbols.current
+    val shown = remember(code, language, colors.isDark, plain) { Documents.code(code, language, colors.isDark, plain) }
     // Its lines are cut where they scroll, so the corners need no clip.
     Column(modifier.fillMaxWidth().background(colors.sunken, FieldShape)) {
         Row(Modifier.padding(start = Space.s16, end = Space.s4), verticalAlignment = Alignment.CenterVertically) {

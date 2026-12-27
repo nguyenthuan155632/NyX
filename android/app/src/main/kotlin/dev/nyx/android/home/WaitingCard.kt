@@ -108,7 +108,7 @@ private fun ShortAnswers(ask: AgentAsk, answers: AskAnswers, online: Boolean) {
         }
         is AgentAsk.Choice -> ask.options.forEachIndexed { index, option ->
             NyxButton(
-                option.label,
+                option.shown,
                 { gate.answer { answers.choose(ask.id, index) } },
                 Modifier.widthIn(max = 480.dp).fillMaxWidth(),
                 ButtonLook.OnAccent,

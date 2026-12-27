@@ -1,6 +1,7 @@
 package dev.nyx.android.link
 
 import dev.nyx.android.words.ShownText
+import dev.nyx.android.words.plainSymbols
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -173,7 +174,14 @@ sealed interface AgentAsk {
     ) : AgentAsk
 
     @Serializable
-    data class Option(val label: ShownText, val note: ShownText? = null)
+    data class Option(
+        /** As the agent wrote it, as it may be sent back in so many words. */
+        val label: String,
+        val note: ShownText? = null,
+    ) {
+        /** The [label] to be read here. */
+        val shown: String get() = plainSymbols(label)
+    }
 }
 
 /** Reads and writes the parts of a conversation. A newer Mac may send fields this app does not know yet. */

@@ -113,7 +113,7 @@ internal fun MessageSheet(text: String, isMarkdown: Boolean, onDismiss: () -> Un
     val copy = rememberCopy()
     NyxSheet(onDismiss, title = if (selecting) stringResource(R.string.agent_select) else null) { close ->
         if (selecting) {
-            SelectionContainer { if (isMarkdown) MarkdownText(text) else Text(text, style = NyxType.lead) }
+            SelectionContainer { if (isMarkdown) MarkdownText(text, exact = true) else Text(text, style = NyxType.lead) }
         } else {
             Column {
                 ListRow(stringResource(R.string.agent_copy), glyph = Glyphs.Copy, onClick = {

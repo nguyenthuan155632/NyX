@@ -69,7 +69,7 @@ internal fun Options(options: List<AgentAsk.Option>, enabled: Boolean, onChoose:
                 )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(option.label, style = AgentType.option, color = if (enabled) colors.ink else colors.muted)
+                Text(option.shown, style = AgentType.option, color = if (enabled) colors.ink else colors.muted)
                 option.note?.let { Text(it, style = NyxType.rowText, color = colors.muted) }
             }
         }

@@ -1,5 +1,7 @@
 package dev.nyx.android.words
 
+import dev.nyx.android.agent.markdown.Documents
+import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentJson
 import org.junit.Assert.assertEquals
@@ -32,5 +34,14 @@ class PlainSymbolsTest {
     fun `what the Mac says of a step comes with letters`() {
         val step = AgentJson.decodeFromString<AgentItem>("""{"type":"step","id":"1","kind":"Run","title":"⏺ make","excerpt":"⏹ \u001b[31mfailed"}""")
         assertEquals("● make" to "■ \u001b[31mfailed", (step as AgentItem.Step).title to step.excerpt)
+    }
+
+    @Test
+    fun `what may be sent or copied stays as it was written`() {
+        val option = AgentJson.decodeFromString<AgentAsk.Option>("""{"label":"⏺ Run it ✔"}""")
+        assertEquals("⏺ Run it ✔", option.label)
+        assertEquals("● Run it ✔\uFE0E", option.shown)
+        assertEquals("✔ done", Documents.code("✔ done", null, dark = false, plain = false).text)
+        assertEquals("✔\uFE0E done", Documents.code("✔ done", null, dark = false).text)
     }
 }
