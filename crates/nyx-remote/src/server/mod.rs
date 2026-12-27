@@ -89,11 +89,12 @@ pub struct Options {
     pub nyx_version: String,
 }
 
-/// What only tests set.
+/// What most apps leave as it is.
 #[derive(Clone, Default)]
 pub(crate) struct Setup {
     pub timing: Timing,
-    /// Listen on 127.0.0.1 alone, for which no firewall asks anybody.
+    /// Listen on 127.0.0.1 alone, for which no firewall asks anybody. Not only
+    /// tests: see [`Server::start_on_loopback`].
     pub loopback: bool,
 }
 
@@ -109,6 +110,13 @@ impl Server {
     /// unpair every phone.
     pub fn start(options: Options, host: Arc<dyn Host>) -> io::Result<Self> {
         Self::start_with(options, host, Setup::default())
+    }
+
+    /// As [`start`](Self::start), but on 127.0.0.1 alone: nothing on any network
+    /// reaches the port. For phones that come through a forwarder on this
+    /// machine, as `tailscale serve` is one.
+    pub fn start_on_loopback(options: Options, host: Arc<dyn Host>) -> io::Result<Self> {
+        Self::start_with(options, host, Setup { loopback: true, ..Setup::default() })
     }
 
     pub(crate) fn start_with(options: Options, host: Arc<dyn Host>, setup: Setup) -> io::Result<Self> {

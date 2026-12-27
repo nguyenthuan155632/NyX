@@ -3,10 +3,10 @@
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
-use super::mac::{LONG, Mac, closed, times, title, until};
+use super::mac::{Folder, LONG, Mac, closed, times, title, until};
 use super::raw::{Raw, gone, knock};
 use crate::timing::Timing;
-use crate::{ConnectError, Request};
+use crate::{ConnectError, Options, Request, Server};
 
 /// Less than any time that a connection may take, and than `stop` waits.
 const PROMPT: Duration = Duration::from_secs(5);
@@ -52,6 +52,16 @@ fn a_server_that_is_dropped_is_stopped() {
     drop(mac);
     assert_eq!(closed(&session), "the Mac closed the connection");
     assert!(TcpStream::connect(addr).is_err());
+}
+
+#[test]
+fn on_loopback_no_network_reaches_it() {
+    let (mac, folder) = (Mac::new(), Folder::new());
+    let options = Options { port: 0, store: folder.path().join("devices.json"), mac_name: "Studio".into(), nyx_version: "1".into() };
+    let server = Server::start_on_loopback(options, mac.host.clone()).unwrap();
+    assert!(TcpStream::connect(("127.0.0.1", server.port())).is_ok());
+    // A server on every address answers here too.
+    assert!(TcpStream::connect(("::1", server.port())).is_err());
 }
 
 /// The thread that stops the server may be the one the host waits for.
