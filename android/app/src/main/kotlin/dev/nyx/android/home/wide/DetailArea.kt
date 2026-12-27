@@ -3,6 +3,7 @@ package dev.nyx.android.home.wide
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -10,15 +11,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
+import dev.nyx.android.design.EmptyState
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
@@ -65,15 +67,20 @@ internal data class Chosen(val tab: Long, val pane: Long) {
     }
 }
 
-/** What to show for [chosen]. Before any choice, and once that pane is gone, it is what needs the user most. */
+/**
+ * What to show for [chosen], which may have moved to another tab. Before any choice it is what needs the user most. Null
+ * when that pane was closed: another one in its place would get the keys that were meant for it.
+ */
 internal fun Workspace.openPane(chosen: Chosen?): OpenPane? {
     val tabs = windows.flatMap { window -> window.tabs.map { window.id to it } }
-    val (window, tab) = tabs.find { it.second.id == chosen?.tab }
-        ?: waitingPanes().firstOrNull()?.let { it.window to it.tab }
+    if (chosen != null) {
+        val (window, tab) = tabs.find { (_, tab) -> tab.panes.any { it.id == chosen.pane } } ?: return null
+        return OpenPane(window, tab, tab.panes.first { it.id == chosen.pane })
+    }
+    val (window, tab) = waitingPanes().firstOrNull()?.let { it.window to it.tab }
         ?: tabs.firstOrNull { it.second.panes.isNotEmpty() }
         ?: return null
-    val pane = tab.panes.find { it.id == chosen?.pane } ?: tab.mainPane() ?: return null
-    return OpenPane(window, tab, pane)
+    return OpenPane(window, tab, tab.mainPane() ?: return null)
 }
 
 /** Remembers the choice, the first one too, and gives the pane to show with the function that chooses another. */
@@ -87,6 +94,18 @@ internal fun rememberOpenPane(workspace: Workspace?): Pair<OpenPane?, (tab: Long
     SideEffect { if (shown != null) chosen = shown }
     return open?.copy(choose = choose) to choose
 }
+
+/** Without any there is nothing to open. */
+internal val Workspace.hasPanes: Boolean get() = windows.any { window -> window.tabs.any { it.panes.isNotEmpty() } }
+
+/** In the place of a pane that was closed, until the user opens another. */
+@Composable
+internal fun ClosedPane(bottom: Dp) = EmptyState(
+    Glyphs.Prompt,
+    stringResource(R.string.home_pane_closed),
+    stringResource(R.string.home_pane_closed_text),
+    bottom = bottom,
+)
 
 /** The name of a tab and its branch, at the start of the bar over its panes. */
 @Composable

@@ -71,6 +71,8 @@ internal fun LargeHome(home: HomeView, slots: DetailSlots) {
                     }
                 }
                 slots.below(open)
+            } else if (home.workspace?.hasPanes == true) {
+                ClosedPane(home.bottom)
             }
         }
     }

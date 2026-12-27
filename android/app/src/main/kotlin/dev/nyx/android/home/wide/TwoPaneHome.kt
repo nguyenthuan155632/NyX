@@ -42,6 +42,8 @@ internal fun TwoPaneHome(home: HomeView, slots: DetailSlots) {
                     CompositionLocalProvider(LocalNow provides home.now) { slots.single(open) }
                 }
                 slots.below(open)
+            } else if (home.workspace?.hasPanes == true) {
+                ClosedPane(home.bottom)
             }
         }
     }

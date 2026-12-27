@@ -4,6 +4,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -21,6 +22,7 @@ import dev.nyx.android.link.fake.SampleWorkspace
 import dev.nyx.android.screens.FOLDABLE
 import dev.nyx.android.screens.LARGE_TABLET
 import dev.nyx.android.screens.PHONE
+import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -31,7 +33,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.util.TimeZone
 
 private const val NOW = 1_800_000_000L
 
@@ -127,12 +128,26 @@ class WideHomeTest {
     }
 
     @Test
+    @Config(qualifiers = FOLDABLE)
+    fun `a pane that was closed leaves its place until another is opened`() {
+        val all = SampleWorkspace.waiting(NOW)
+        var now by mutableStateOf(all)
+        show { now }
+        val first = checkNotNull(all.openPane(null)).pane.id
+        compose.runOnUiThread {
+            now = Workspace(all.windows.map { window -> window.copy(tabs = window.tabs.map { tab -> tab.copy(panes = tab.panes.filter { it.id != first }) }) })
+        }
+        compose.onNodeWithText("This pane was closed").assertExists()
+        compose.onAllNodes(hasText("single", substring = true)).assertCountEquals(0)
+    }
+
+    @Test
     fun `without a choice the pane that waits is shown`() {
         val waiting = SampleWorkspace.waiting(NOW)
         assertEquals(11L, waiting.openPane(null)?.pane?.id)
         assertEquals(22L, waiting.openPane(Chosen(tab = 2, pane = 22))?.pane?.id)
-        assertEquals("the pane is gone", 2L, waiting.openPane(Chosen(tab = 2, pane = 99))?.tab?.id)
-        assertEquals("the tab is gone", 1L, waiting.openPane(Chosen(tab = 9, pane = 99))?.tab?.id)
+        assertEquals("it went to another tab", 2L, waiting.openPane(Chosen(tab = 9, pane = 22))?.tab?.id)
+        assertNull("another one would get its keys", waiting.openPane(Chosen(tab = 2, pane = 99)))
         assertNull(Workspace(emptyList()).openPane(null))
     }
 
