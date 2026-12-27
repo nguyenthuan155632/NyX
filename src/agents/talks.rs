@@ -172,6 +172,8 @@ impl Talks {
     pub fn run<V: Viewers>(&self, viewers: impl Fn() -> Option<V>) {
         loop {
             let mut board = lock(&self.posted);
+            // Whoever asks for a view wakes this too, and may do so all the time.
+            let next = Instant::now() + EVERY;
             while !board.over && !board.news {
                 // Without one open there is nothing to look at.
                 if lock(&self.open).is_empty() {
@@ -179,9 +181,9 @@ impl Talks {
                     // One was opened, perhaps.
                     break;
                 }
-                let (back, waited) = self.wake.wait_timeout(board, EVERY).unwrap_or_else(PoisonError::into_inner);
+                let (back, waited) = self.wake.wait_timeout(board, next.saturating_duration_since(Instant::now())).unwrap_or_else(PoisonError::into_inner);
                 board = back;
-                if waited.timed_out() {
+                if waited.timed_out() || Instant::now() >= next {
                     break;
                 }
             }

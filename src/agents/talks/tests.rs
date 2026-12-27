@@ -93,6 +93,22 @@ fn a_conversation_that_is_open_is_told_as_it_goes_on() {
     assert_eq!(desk.next(), AgentChange { status: Some(AgentStatus::Stopped { reason: None }), ..AgentChange::default() });
 }
 
+/// An agent writes its last words down after its last hook, and NyX itself looks
+/// often while it waits for them.
+#[test]
+fn whoever_asks_all_the_time_does_not_keep_it_from_being_read() {
+    let desk = Desk::new("asked");
+    desk.talks.post(7, Some(desk.posted()));
+    desk.talks.view(7).unwrap();
+    desk.nothing_comes();
+    desk.add(&said("two"));
+    let end = Instant::now() + EVERY * 5;
+    while desk.talks.view(7).unwrap().items.len() < 2 {
+        assert!(Instant::now() < end, "it is never read again");
+        std::thread::sleep(EVERY / 4);
+    }
+}
+
 #[test]
 fn one_that_is_kept_on_the_mac_goes_from_the_phone() {
     let desk = Desk::new("kept");
