@@ -177,6 +177,15 @@ class AgentPageTest {
         sees("Message number 90")
     }
 
+    /** Beside the buttons of the bar there is no room for both in words. */
+    @Test
+    fun `that others go on after the agent is said in full, and its own end by a tick`() {
+        open(view(AgentStatus.Finished, withAgents).copy(agentsRunning = 1))
+        sees("1 agent still working")
+        misses("Finished")
+        compose.onNodeWithContentDescription("Finished").assertIsDisplayed()
+    }
+
     @Test
     fun `nothing is said to work while the Mac is not reached`() {
         open(view(AgentStatus.ReadOnly(AgentStatus.Working()), withAgents).copy(agentsRunning = 1))

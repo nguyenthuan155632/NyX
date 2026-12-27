@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -102,7 +103,10 @@ fun AgentTopBar(
 private fun Status(line: StatusLine, modifier: Modifier = Modifier) {
     val colors = Nyx.colors
     Row(
-        modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        modifier.semantics {
+            liveRegion = LiveRegionMode.Polite
+            if (line.glyphOnly) contentDescription = line.text
+        },
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -113,7 +117,7 @@ private fun Status(line: StatusLine, modifier: Modifier = Modifier) {
             StatusTone.Finished -> GlyphIcon(Glyphs.Finished, 14.dp, colors.good)
             StatusTone.Stopped -> GlyphIcon(Glyphs.Cross, 14.dp, colors.bad)
         }
-        Text(
+        if (!line.glyphOnly) Text(
             line.text,
             style = when (line.tone) {
                 StatusTone.Quiet -> AgentType.statusQuiet

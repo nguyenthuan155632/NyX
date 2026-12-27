@@ -12,8 +12,8 @@ import dev.nyx.android.words.elapsed
 
 enum class StatusTone { Quiet, Working, Waiting, Finished, Stopped }
 
-/** The line under the name of the agent. */
-data class StatusLine(val text: String, val tone: StatusTone)
+/** The line under the name of the agent. With [glyphOnly] its text is only read aloud, as what is beside it says more. */
+data class StatusLine(val text: String, val tone: StatusTone, val glyphOnly: Boolean = false)
 
 /** [place] is the title of the tab the agent is in. While it works, it says for how long, if [since] is known. */
 fun statusLine(status: AgentStatus, place: String?, words: Words, since: Long? = null, now: Long = 0): StatusLine = when (status) {
