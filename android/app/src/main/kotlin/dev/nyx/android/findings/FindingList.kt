@@ -33,7 +33,6 @@ import dev.nyx.android.design.NyxCard
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
 import dev.nyx.android.diff.Bone
-import dev.nyx.android.diff.DiffGlyphs
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.FilterRow
 import dev.nyx.android.diff.bones
@@ -142,7 +141,7 @@ private fun FindingRow(finding: Finding, first: Boolean, last: Boolean, selected
                     overflow = TextOverflow.StartEllipsis,
                 )
             }
-            GlyphIcon(DiffGlyphs.Onward, 17.dp, colors.muted, Modifier.padding(top = 26.dp))
+            GlyphIcon(Glyphs.Forward, 17.dp, colors.muted, Modifier.padding(top = 26.dp))
         }
         if (!last) Divider(Modifier.padding(start = 16.dp, end = 14.dp))
     }

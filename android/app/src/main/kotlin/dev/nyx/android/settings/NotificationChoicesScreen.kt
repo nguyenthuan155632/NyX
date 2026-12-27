@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxCard
@@ -62,7 +63,7 @@ fun NotificationChoicesScreen(
     }
     NyxCard(Modifier.fillMaxWidth()) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlyphIcon(SettingsGlyphs.Hint, 21.dp, Nyx.colors.muted)
+            GlyphIcon(Glyphs.QuestionThin, 21.dp, Nyx.colors.muted)
             Text(
                 "The small “Connected” notification keeps the link open. " +
                     "Android needs it, so it can’t be turned off, but it stays silent.",

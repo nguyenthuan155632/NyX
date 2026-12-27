@@ -26,7 +26,6 @@ import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
-import dev.nyx.android.diff.DiffGlyphs
 import dev.nyx.android.diff.MiddleMessage
 import dev.nyx.android.diff.PageLayout
 import dev.nyx.android.diff.Pill
@@ -163,7 +162,7 @@ private fun WithoutFiles(model: ChangesModel, online: Boolean) {
     val repo = model.repo
     if (repo == null) {
         MiddleMessage(
-            DiffGlyphs.Folder,
+            Glyphs.Folder,
             colors.sunken,
             colors.muted,
             "No repository",
@@ -174,12 +173,12 @@ private fun WithoutFiles(model: ChangesModel, online: Boolean) {
     when (val status = model.status) {
         Loaded.Loading -> FileBones(Modifier.padding(top = 10.dp))
         is Loaded.Failed ->
-            MiddleMessage(DiffGlyphs.Again, Nyx.colors.badSoft, colors.bad, "Can’t read the changes", status.message) {
+            MiddleMessage(Glyphs.Refresh, Nyx.colors.badSoft, colors.bad, "Can’t read the changes", status.message) {
                 Pill("Try again", model::refresh, Modifier.fillMaxWidth(), enabled = online && !model.refreshing)
             }
         is Loaded.Ready -> Box {
             MiddleMessage(
-                DiffGlyphs.Done,
+                Glyphs.Yes,
                 Nyx.colors.goodSoft,
                 colors.good,
                 "Nothing to commit",

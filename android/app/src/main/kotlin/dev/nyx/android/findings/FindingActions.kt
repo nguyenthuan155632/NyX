@@ -12,7 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.Divider
-import dev.nyx.android.diff.DiffGlyphs
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.diff.Pill
 import dev.nyx.android.diff.PillLook
 import dev.nyx.android.diff.PillSize
@@ -74,7 +74,7 @@ private fun ActionPill(
     look = if (action.isMain) PillLook.Primary else PillLook.Outlined,
     size = size,
     enabled = online || action.isReading,
-    glyph = DiffGlyphs.Repair.takeIf { action == FindingAction.AskRepair },
+    glyph = Glyphs.Repair.takeIf { action == FindingAction.AskRepair },
     padding = padding,
 )
 

@@ -38,7 +38,6 @@ import dev.nyx.android.design.NyxCard
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
 import dev.nyx.android.diff.Bone
-import dev.nyx.android.diff.DiffGlyphs
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.LineCounts
 import dev.nyx.android.diff.RoundButton
@@ -165,7 +164,7 @@ private fun FileRow(
             if (!narrow) LineCounts(file.added, file.removed)
         }
         RoundButton(
-            if (file.staged) DiffGlyphs.Minus else Glyphs.Plus,
+            if (file.staged) Glyphs.Minus else Glyphs.Plus,
             "$action ${file.path}",
             onMove,
             icon = 21.dp,

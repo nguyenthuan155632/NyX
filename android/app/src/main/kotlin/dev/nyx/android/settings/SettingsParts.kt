@@ -40,6 +40,7 @@ import dev.nyx.android.design.CardShape
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 
@@ -132,7 +133,7 @@ internal fun SettingsRow(
     glyph: Glyph? = null,
     onClick: (() -> Unit)? = null,
     end: @Composable () -> Unit = {
-        if (onClick != null) GlyphIcon(SettingsGlyphs.Chevron, 17.dp, Nyx.colors.muted)
+        if (onClick != null) GlyphIcon(Glyphs.Forward, 17.dp, Nyx.colors.muted)
     },
 ) = Row(
     modifier
@@ -159,7 +160,7 @@ internal fun ChoiceRow(title: String, note: String? = null, chosen: Boolean, onC
     Modifier.selectable(chosen, role = Role.RadioButton, onClick = onChoose),
 ) {
     Box(Modifier.size(22.dp)) {
-        if (chosen) GlyphIcon(SettingsGlyphs.Chosen, 22.dp, Nyx.colors.onTint)
+        if (chosen) GlyphIcon(Glyphs.Done, 22.dp, Nyx.colors.onTint)
     }
 }
 

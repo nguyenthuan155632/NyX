@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.terminal.Selection.Handle
 
@@ -146,7 +147,7 @@ private fun SelectionBubble(state: TerminalState, actions: SelectionActions) {
             .border(1.dp, colors.line, shape)
             .padding(horizontal = 7.dp, vertical = 1.dp),
     ) {
-        BubbleButton("Copy", actions.copy, TerminalGlyphs.Copy)
+        BubbleButton("Copy", actions.copy, Glyphs.Copy)
         actions.sendToAgent?.let { BubbleButton("Send to agent", it) }
         BubbleButton("Select all", actions.selectAll)
     }

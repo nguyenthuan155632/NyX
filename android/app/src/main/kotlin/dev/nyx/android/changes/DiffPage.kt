@@ -23,7 +23,6 @@ import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
-import dev.nyx.android.diff.DiffGlyphs
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.DiffView
 import dev.nyx.android.diff.FileBar
@@ -119,7 +118,7 @@ fun DiffPage(
 @Composable
 private fun Toolbar(staged: Boolean, online: Boolean, wrap: Boolean, onWrap: (Boolean) -> Unit, onMove: () -> Unit) {
     val action = if (staged) "Unstage" else "Stage"
-    val glyph = if (staged) DiffGlyphs.Minus else Glyphs.Plus
+    val glyph = if (staged) Glyphs.Minus else Glyphs.Plus
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         val short = maxWidth < 290.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
         Row(verticalAlignment = Alignment.CenterVertically) {

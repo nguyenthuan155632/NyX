@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.agent.AgentButton
-import dev.nyx.android.agent.AgentGlyphs
 import dev.nyx.android.agent.AgentType
 import dev.nyx.android.agent.AnswerLook
 import dev.nyx.android.agent.QuietAnswer
@@ -61,10 +60,10 @@ internal fun PermissionAsk(agent: String, ask: Permission, gate: TapGate, shape:
                     first = {
                         val onApprove = { if (ask.isGrave) gate.pass { confirming = true } else approve() }
                         val look = if (ask.isGrave) AnswerLook.Outlined else AnswerLook.Main
-                        AnswerButton("Approve once", onApprove, it, look, shape, AgentGlyphs.Yes, !gate.answered)
+                        AnswerButton("Approve once", onApprove, it, look, shape, Glyphs.Yes, !gate.answered)
                     },
                     second = {
-                        AnswerButton("Deny", deny, it, AnswerLook.Outlined, shape, AgentGlyphs.No, !gate.answered)
+                        AnswerButton("Deny", deny, it, AnswerLook.Outlined, shape, Glyphs.No, !gate.answered)
                     },
                 )
                 QuietAnswer(
@@ -159,7 +158,7 @@ private fun Place(ask: Permission, shape: DockShape) {
         verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        ask.folder?.let { PlaceName(AgentGlyphs.Folder, 16.dp, "Folder", it) }
+        ask.folder?.let { PlaceName(Glyphs.Folder, 16.dp, "Folder", it) }
         branch?.let { PlaceName(Glyphs.Branch, 15.dp, "Branch", it) }
     }
 }
@@ -182,6 +181,6 @@ private fun RiskNote(text: String) = Row(
     horizontalArrangement = Arrangement.spacedBy(12.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    GlyphIcon(AgentGlyphs.Risk, 21.dp, Nyx.colors.bad)
+    GlyphIcon(Glyphs.Risk, 21.dp, Nyx.colors.bad)
     Text(text, style = AgentType.riskNote)
 }

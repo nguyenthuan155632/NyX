@@ -20,10 +20,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxCard
 import dev.nyx.android.design.TerminalColors
-import dev.nyx.android.diff.DiffGlyphs
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.Pill
 import dev.nyx.android.diff.PillLook
@@ -43,7 +43,7 @@ fun RefusedCard(
     val colors = Nyx.colors
     NyxCard(modifier.fillMaxWidth(), spacing = 10.dp) {
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
-            GlyphIcon(DiffGlyphs.CrossBold, 19.dp, colors.bad)
+            GlyphIcon(Glyphs.CrossSmall, 19.dp, colors.bad)
             Text("The commit didn’t go through", Modifier.semantics { heading() }, style = DiffType.groupTitle)
         }
         Text("${refusal.what} Your message and staged files are kept.", style = DiffType.count, color = colors.muted)

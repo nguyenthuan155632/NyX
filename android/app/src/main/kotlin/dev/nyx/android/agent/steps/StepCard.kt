@@ -23,10 +23,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.nyx.android.agent.AgentGlyphs
 import dev.nyx.android.agent.AgentType
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.AgentItem.Step
@@ -97,14 +97,14 @@ private fun Header(step: Step, open: Boolean, onToggle: () -> Unit) {
                 step.removed?.let { Text("−$it", style = AgentType.count, color = colors.bad) }
             }
         }
-        GlyphIcon(AgentGlyphs.Open, 15.dp, colors.muted, Modifier.graphicsLayer { rotationZ = turn })
+        GlyphIcon(Glyphs.Forward, 15.dp, colors.muted, Modifier.graphicsLayer { rotationZ = turn })
     }
 }
 
 private fun Step.Kind.glyph(): Glyph = when (this) {
-    Step.Kind.Read -> AgentGlyphs.Read
-    Step.Kind.Edit -> AgentGlyphs.Edit
-    Step.Kind.Run -> AgentGlyphs.Terminal
-    Step.Kind.Search -> AgentGlyphs.Search
-    Step.Kind.Other -> AgentGlyphs.Other
+    Step.Kind.Read -> Glyphs.Read
+    Step.Kind.Edit -> Glyphs.Pencil
+    Step.Kind.Run -> Glyphs.Prompt
+    Step.Kind.Search -> Glyphs.Search
+    Step.Kind.Other -> Glyphs.Other
 }

@@ -74,6 +74,43 @@ object Glyphs {
     /** Before a line that says what went wrong. */
     val CrossSmall = Glyph(24f, 2.2f) { line("M6.5 6.5 l11 11 M17.5 6.5 l-11 11") }
 
+    // Not all of these are in the design: it has no search, no "other" step and no way back to the newest line.
+    /** [Tick] and [CrossSmall] at the size of a line of text. */
+    val Done = Glyph(24f, 2.2f) { line("M5 12.5 l4.5 4.5 L19 7.5") }
+    val Moon = Glyph(24f, 1.7f) { line("M19.5 14 A8 8 0 1 1 9.5 4.5 A6.5 6.5 0 0 0 19.5 14 z") }
+    val Letters = Glyph(24f, 1.7f) { line("M4 18 L9 6 l5 12 M5.7 14 h6.6 M15.5 18 l2.7 -7 l2.8 7 M16.5 15.5 h3.5") }
+    val Prompt = Glyph(24f, 1.7f) { line("M5 7 l5 5 l-5 5 M12.5 18 H19") }
+    val Bell = Glyph(24f, 1.7f) { line("M6 16.5 V11 a6 6 0 0 1 12 0 v5.5 l1.5 1.5 h-15 z M10 20.5 h4") }
+    val Copy = Glyph(24f, 1.7f) {
+        box(8.5f, 8.5f, 11f, 11f, 2.5f)
+        line("M15.5 5.5 H6 A1.5 1.5 0 0 0 4.5 7 v9")
+    }
+    val SplitDown = Glyph(24f, 1.7f) {
+        box(3.5f, 5f, 17f, 14f, 3f)
+        line("M3.5 12 h17")
+    }
+    val ToBottom = Glyph(24f, 1.7f) { line("M12 5 v13 M6 12.5 l6 6 l6 -6") }
+    val Folder = Glyph(24f, 1.7f) { line("M3.5 6.5 h6 l2 2.5 h9 v9.5 h-17 z") }
+    val Down = Glyph(24f, 1.7f) { line("M5.5 9 l6.5 6.5 L18.5 9") }
+    val Minus = Glyph(24f, 1.7f) { line("M5 12 h14") }
+    val Repair = Glyph(24f, 1.7f) {
+        line(
+            "M14.5 6.5 a4 4 0 0 1 5 -1 l-2.6 2.6 l1.5 1.5 L21 7 a4 4 0 0 1 -5.5 5 L8 19.5 a2 2 0 0 1 -3 -3 " +
+                "L12.5 9 a4 4 0 0 1 2 -2.5 z",
+        )
+    }
+    val Chat = Glyph(24f, 1.7f) { line("M4 5.5 h16 v11 h-9 L6.5 20 v-3.5 H4 z") }
+    val Read = Glyph(24f, 1.7f) {
+        line("M2.5 12 S6 5.5 12 5.5 S21.5 12 21.5 12 S18 18.5 12 18.5 S2.5 12 2.5 12 z")
+        circle(12f, 12f, 2.8f)
+    }
+    val Search = Glyph(24f, 1.7f) {
+        circle(10.5f, 10.5f, 6f)
+        line("M15 15 l5 5")
+    }
+    val Other = Glyph(24f, 1.7f) { line("M6 12 h0.01 M12 12 h0.01 M18 12 h0.01") }
+    val Risk = Glyph(24f, 1.7f) { line("M12 4 L21 19.5 H3 z M12 10 v4.5 M12 17 h0.01") }
+
     // The destinations.
     val Workspace = Glyph(24f, 1.7f) {
         box(3.5f, 5f, 17f, 14f, 3f)

@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 
@@ -66,7 +67,7 @@ fun SizeIndicator(size: Float, columns: Int, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlyphIcon(TerminalGlyphs.TextSize, 20.dp, colors.onTint)
+        GlyphIcon(Glyphs.Letters, 20.dp, colors.onTint)
         Text(TextSizes.label(size), style = TerminalType.indicator)
         Text("$columns columns", style = TerminalType.note, color = colors.muted)
     }
@@ -85,5 +86,5 @@ fun ToBottomButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Jump to the bottom" },
         contentAlignment = Alignment.Center,
-    ) { GlyphIcon(TerminalGlyphs.ToBottom, 22.dp, colors.ink) }
+    ) { GlyphIcon(Glyphs.ToBottom, 22.dp, colors.ink) }
 }

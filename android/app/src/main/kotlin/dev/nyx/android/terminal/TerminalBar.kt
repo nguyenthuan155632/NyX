@@ -83,7 +83,7 @@ fun TerminalBar(place: TerminalPlace, status: TermStatus, actions: FrameActions)
                 }
             }
         }
-        GlyphButton(TerminalGlyphs.More, "More", actions.more)
+        GlyphButton(Glyphs.More, "More", actions.more)
     }
 }
 

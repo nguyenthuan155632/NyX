@@ -68,10 +68,10 @@ fun PanesSheet(place: TerminalPlace, now: Long, enabled: Boolean, actions: PaneA
         val here = enabled && place.current != null
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val action = Modifier.weight(1f)
-            Action(TerminalGlyphs.SplitRight, "Split right", here, action) { close { actions.split(true) } }
-            Action(TerminalGlyphs.SplitDown, "Split down", here, action) { close { actions.split(false) } }
+            Action(Glyphs.Split, "Split right", here, action) { close { actions.split(true) } }
+            Action(Glyphs.SplitDown, "Split down", here, action) { close { actions.split(false) } }
             Action(Glyphs.Plus, "New tab", enabled, action) { close(actions.newTab) }
-            Action(TerminalGlyphs.Close, "Close", here, action, bad = true) { close(actions.close) }
+            Action(Glyphs.No, "Close", here, action, bad = true) { close(actions.close) }
         }
         Text("Closing a pane that is running something asks first.", style = NyxType.small, color = Nyx.colors.muted)
     }

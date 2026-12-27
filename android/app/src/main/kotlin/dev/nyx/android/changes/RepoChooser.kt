@@ -25,7 +25,6 @@ import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
-import dev.nyx.android.diff.DiffGlyphs
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.OptionRow
 import dev.nyx.android.diff.PanelSheet
@@ -54,7 +53,7 @@ fun RepoChooser(repo: Repo, repos: List<Repo>, modifier: Modifier = Modifier, on
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlyphIcon(DiffGlyphs.Folder, 18.dp, colors.muted)
+            GlyphIcon(Glyphs.Folder, 18.dp, colors.muted)
             Text(
                 repo.name,
                 Modifier.weight(1f, fill = false),
@@ -62,7 +61,7 @@ fun RepoChooser(repo: Repo, repos: List<Repo>, modifier: Modifier = Modifier, on
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            GlyphIcon(DiffGlyphs.Down, 15.dp, colors.muted)
+            GlyphIcon(Glyphs.Down, 15.dp, colors.muted)
         }
         Row(
             Modifier.weight(1f),

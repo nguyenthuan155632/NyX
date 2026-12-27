@@ -26,14 +26,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
-
-private val Bell = Glyph(24f, 1.7f) { line("M6 16.5 V11 a6 6 0 0 1 12 0 v5.5 l1.5 1.5 h-15 z M10 20.5 h4") }
 
 /** Says what the notifications are for, before Android asks. */
 @Composable
@@ -56,7 +54,7 @@ fun AllowNotificationsScreen(onAllow: () -> Unit, onNotNow: () -> Unit) = Box(
         Box(
             Modifier.padding(bottom = 6.dp).size(76.dp).background(colors.tint, RoundedCornerShape(28.dp)),
             contentAlignment = Alignment.Center,
-        ) { GlyphIcon(Bell, 34.dp, colors.onTint) }
+        ) { GlyphIcon(Glyphs.Bell, 34.dp, colors.onTint) }
         Text(
             "Hear when an agent needs you",
             Modifier.padding(horizontal = 40.dp).semantics { heading() },

@@ -55,16 +55,16 @@ fun SettingsScreen(
     )
     SettingsGroup("Paired Macs") { MacRows(mac, now, actions) }
     SettingsGroup("Look") {
-        SettingsRow("Theme", settings.theme.label, glyph = SettingsGlyphs.Moon, onClick = actions.theme)
+        SettingsRow("Theme", settings.theme.label, glyph = Glyphs.Moon, onClick = actions.theme)
         RowLine(indented = true)
         SettingsRow(
             "Terminal text",
             terminalLine(settings.terminal),
-            glyph = SettingsGlyphs.Letters,
+            glyph = Glyphs.Letters,
             onClick = actions.terminalText,
         )
         RowLine(indented = true)
-        SettingsRow("Key row", keyRowLine(settings.keyRow), glyph = SettingsGlyphs.Prompt, onClick = actions.keyRow)
+        SettingsRow("Key row", keyRowLine(settings.keyRow), glyph = Glyphs.Prompt, onClick = actions.keyRow)
     }
     // The design leaves these out while there is no Mac to hear from.
     if (mac is MacStatus.Connected || mac is MacStatus.Connecting) {
@@ -72,11 +72,11 @@ fun SettingsScreen(
             SettingsRow(
                 "Notifications",
                 notificationsLine(settings.notifications, notificationsAllowed),
-                glyph = SettingsGlyphs.Bell,
+                glyph = Glyphs.Bell,
                 onClick = actions.notifications,
             )
             RowLine(indented = true)
-            SettingsRow("Voice language", voice.line, glyph = SettingsGlyphs.Mic, onClick = actions.voiceLanguage)
+            SettingsRow("Voice language", voice.line, glyph = Glyphs.Microphone, onClick = actions.voiceLanguage)
             if (voice.missing) MissingVoice(voice, actions)
         }
     }
@@ -115,7 +115,7 @@ private fun ColumnScope.MacRows(mac: MacStatus, now: Long, actions: SettingsActi
                 )
             }
             RowLine(indented = true)
-            SettingsRow("Try again", null, glyph = SettingsGlyphs.Again, onClick = actions.retry)
+            SettingsRow("Try again", null, glyph = Glyphs.Refresh, onClick = actions.retry)
         }
     }
 }

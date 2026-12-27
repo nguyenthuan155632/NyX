@@ -31,7 +31,6 @@ import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.diff.Banner
-import dev.nyx.android.diff.DiffGlyphs
 import dev.nyx.android.diff.MiddleMessage
 import dev.nyx.android.diff.PageLayout
 import dev.nyx.android.diff.PassingNote
@@ -141,7 +140,7 @@ private fun Detail(
 
 @Composable
 private fun OfflineBanner(onRetry: () -> Unit) = Banner(
-    DiffGlyphs.Offline,
+    Glyphs.Offline,
     "Mac offline. You can read, but not repair.",
     Nyx.colors.badSoft,
     Nyx.colors.bad,
@@ -180,12 +179,12 @@ private fun WithoutList(model: FindingsModel, stopped: Review?, online: Boolean)
     when (val read = model.reviews) {
         Loaded.Loading -> FindingBones(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         is Loaded.Failed ->
-            MiddleMessage(DiffGlyphs.Again, Nyx.colors.badSoft, colors.bad, "Can’t read the findings", read.message) {
+            MiddleMessage(Glyphs.Refresh, Nyx.colors.badSoft, colors.bad, "Can’t read the findings", read.message) {
                 Pill("Try again", model::refresh, Modifier.fillMaxWidth(), enabled = online)
             }
         is Loaded.Ready -> if (stopped != null) {
             MiddleMessage(
-                DiffGlyphs.Again,
+                Glyphs.Refresh,
                 Nyx.colors.badSoft,
                 colors.bad,
                 "The review stopped early",

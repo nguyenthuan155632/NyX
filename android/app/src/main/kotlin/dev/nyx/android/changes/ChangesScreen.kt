@@ -27,9 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.diff.Banner
-import dev.nyx.android.diff.DiffGlyphs
 import dev.nyx.android.diff.PageLayout
 import dev.nyx.android.diff.PassingNote
 import dev.nyx.android.diff.mark
@@ -73,7 +73,7 @@ fun ChangesScreen(
         val offline: @Composable () -> Unit = {
             if (!connected) {
                 Banner(
-                    DiffGlyphs.Offline,
+                    Glyphs.Offline,
                     offlineText(status?.readAt),
                     Nyx.colors.badSoft,
                     Nyx.colors.bad,

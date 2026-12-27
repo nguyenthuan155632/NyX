@@ -25,10 +25,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
-import dev.nyx.android.diff.DiffGlyphs
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.OptionRow
 import dev.nyx.android.diff.PanelSheet
@@ -64,7 +64,7 @@ fun AskSheet(
             NoteField(note, { note = it }, Modifier.weight(1f))
             val ready = agent != null && online && note.isNotBlank()
             RoundButton(
-                DiffGlyphs.Up,
+                Glyphs.Send,
                 "Send",
                 ::send,
                 size = 52.dp,

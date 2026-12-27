@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.nyx.android.design.CardShape
 import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 
@@ -136,8 +137,8 @@ internal fun MovableKeys(keys: List<Key>, onMove: (Key, Int) -> Unit, onTap: (Ke
 @Composable
 fun KeyFace(key: Key, size: TextUnit, color: Color, inRow: Boolean = false) {
     when (key) {
-        Key.Paste -> GlyphIcon(SettingsGlyphs.Paste, 20.dp, color)
-        Key.Mic -> GlyphIcon(SettingsGlyphs.Mic, 20.dp, color)
+        Key.Paste -> GlyphIcon(Glyphs.Paste, 20.dp, color)
+        Key.Mic -> GlyphIcon(Glyphs.Microphone, 20.dp, color)
         else -> BasicText(
             if (inRow) key.short else key.face,
             Modifier.padding(horizontal = if (inRow) 2.dp else 0.dp),

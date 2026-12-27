@@ -198,7 +198,7 @@ private fun NewMessages(onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlyphIcon(AgentGlyphs.Down, 18.dp, colors.onTint)
+        GlyphIcon(Glyphs.ToBottom, 18.dp, colors.onTint)
         Text("New messages", style = NyxType.label, color = colors.onTint)
     }
 }

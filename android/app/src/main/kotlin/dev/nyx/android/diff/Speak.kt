@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 
 /** Types what the person says, through the speech input of the phone. */
@@ -31,7 +32,7 @@ fun SpeakButton(
         if (result.resultCode == Activity.RESULT_OK && !words.isNullOrBlank()) onText(words)
     }
     RoundButton(
-        DiffGlyphs.Microphone,
+        Glyphs.Microphone,
         "Speak",
         {
             val ask = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)

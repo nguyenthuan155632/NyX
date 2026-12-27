@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import dev.nyx.android.agent.ask.aboveSystem
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 
@@ -84,7 +85,7 @@ fun ReplyBar(
                     .clickable(enabled = ready, role = Role.Button, onClick = onSend)
                     .semantics { contentDescription = "Send" },
                 contentAlignment = Alignment.Center,
-            ) { GlyphIcon(AgentGlyphs.Send, 23.dp, if (ready) colors.onAccent else colors.muted) }
+            ) { GlyphIcon(Glyphs.Send, 23.dp, if (ready) colors.onAccent else colors.muted) }
         }
     }
 }
@@ -139,6 +140,6 @@ private fun Field(
                 .clickable(enabled = enabled, role = Role.Button, onClick = onSpeak)
                 .semantics { contentDescription = "Speak" },
             contentAlignment = Alignment.Center,
-        ) { GlyphIcon(AgentGlyphs.Speak, 23.dp, colors.muted) }
+        ) { GlyphIcon(Glyphs.Microphone, 23.dp, colors.muted) }
     }
 }

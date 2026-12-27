@@ -47,7 +47,7 @@ fun OfflineBanner(onRetry: () -> Unit) = Row(
     verticalAlignment = Alignment.CenterVertically,
 ) {
     val bad = Nyx.colors.bad
-    GlyphIcon(AgentGlyphs.Offline, 21.dp, bad)
+    GlyphIcon(Glyphs.Offline, 21.dp, bad)
     Text("Mac offline. Answers can’t be sent now.", Modifier.weight(1f), style = AgentType.banner)
     QuietButton("Retry", onRetry, color = bad)
 }
@@ -78,12 +78,12 @@ private const val CARD = -1f
 
 @Composable
 fun NothingAsked(agent: String, folder: String?, modifier: Modifier = Modifier) =
-    Centred(AgentGlyphs.Chat, "Nothing here yet", emptyNote(agent, folder), modifier)
+    Centred(Glyphs.Chat, "Nothing here yet", emptyNote(agent, folder), modifier)
 
 /** The conversation can't be shown, but the terminal can. */
 @Composable
 fun NoConversation(agent: String, onTerminal: () -> Unit, modifier: Modifier = Modifier) = Centred(
-    AgentGlyphs.Terminal,
+    Glyphs.Prompt,
     "Can’t read this conversation",
     "The terminal shows everything $agent says, and takes your answers too.",
     modifier,

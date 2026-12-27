@@ -115,8 +115,8 @@ internal fun SideSwitch(side: AgentSide, onSwitch: (AgentSide) -> Unit) {
             .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Segment(AgentGlyphs.Chat, "Chat", side == AgentSide.Chat) { onSwitch(AgentSide.Chat) }
-        Segment(AgentGlyphs.Terminal, "Terminal", side == AgentSide.Terminal) { onSwitch(AgentSide.Terminal) }
+        Segment(Glyphs.Chat, "Chat", side == AgentSide.Chat) { onSwitch(AgentSide.Chat) }
+        Segment(Glyphs.Prompt, "Terminal", side == AgentSide.Terminal) { onSwitch(AgentSide.Terminal) }
     }
 }
 

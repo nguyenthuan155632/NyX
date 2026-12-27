@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
@@ -72,7 +73,7 @@ fun NoTerminalPage(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            GlyphIcon(TerminalGlyphs.Prompt, 36.dp, palette.faint)
+            GlyphIcon(Glyphs.Prompt, 36.dp, palette.faint)
             Text(
                 title,
                 Modifier.semantics { heading() },
@@ -124,7 +125,7 @@ fun OfflineBanner(since: Long?, onRetry: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlyphIcon(TerminalGlyphs.Offline, 21.dp, Nyx.colors.bad)
+        GlyphIcon(Glyphs.Offline, 21.dp, Nyx.colors.bad)
         Text(
             if (time == null) "Mac offline. This is how it was last." else "Mac offline. This is how it was at $time.",
             Modifier.weight(1f),

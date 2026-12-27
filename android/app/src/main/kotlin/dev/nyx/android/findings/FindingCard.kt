@@ -21,10 +21,10 @@ import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.diff.Chip
-import dev.nyx.android.diff.DiffGlyphs
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Finding.Severity
@@ -93,11 +93,11 @@ fun FindingCard(
         }
         finding.repair?.let {
             Divider()
-            Said(DiffGlyphs.DoneBold, colors.good, repairNote(it, now))
+            Said(Glyphs.Done, colors.good, repairNote(it, now))
         }
         finding.check?.let {
             Said(
-                if (it.passed) DiffGlyphs.DoneBold else DiffGlyphs.CrossBold,
+                if (it.passed) Glyphs.Done else Glyphs.CrossSmall,
                 if (it.passed) colors.good else colors.bad,
                 checkNote(it),
             )
