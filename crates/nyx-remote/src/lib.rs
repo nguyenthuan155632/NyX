@@ -31,6 +31,7 @@ mod client;
 mod clip;
 pub mod code;
 mod delta;
+mod file_name;
 mod findings;
 mod frame;
 mod git;
@@ -60,6 +61,7 @@ mod timed;
 mod timing;
 mod topic;
 mod upload;
+mod upload_limits;
 mod views;
 mod whose;
 mod wire;
@@ -68,7 +70,7 @@ mod wire;
 mod tests;
 
 pub use agent::{
-    AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, AskedBy, EditKind, EditLine,
+    AgentAsk, AgentChange, AgentChoice, AgentFile, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, AskedBy, EditKind, EditLine,
     PictureSource, StepDetail, StepKind, SubAgent, SubState,
 };
 pub use client::{ConnectError, Credentials, Event, PairError, Paired, Pending, RequestError, Session, pair};
@@ -84,7 +86,8 @@ pub use model::{Kind, Layout, Pane, State, Tab, Window, Workspace};
 pub use note::{Note, PhoneNote};
 pub use picture::{Mime, Picture, Size};
 pub use request::Request;
-pub use server::{AgentAnswer, AgentGone, Device, FindingMark, Host, Notice, Options, Pairing, Server, TermGone, TermInput, Upload};
+pub use server::{AgentAnswer, AgentGone, Device, FindingMark, Host, Notice, Options, Pairing, Server, TermGone, TermInput, Upload, UploadIs};
 pub use term::{CloseAnswer, TermColor, TermCursor, TermHistory, TermLine, TermRun, TermScreen, TermShape, TermStatus};
 pub use upload::{UploadBegun, UploadKind, Uploaded};
+pub use upload_limits::UploadLimits;
 pub use wire::{Reply, Welcome, feature};

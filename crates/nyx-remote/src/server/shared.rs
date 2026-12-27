@@ -52,7 +52,7 @@ impl Shared {
     pub(crate) fn new(options: Options, host: Arc<dyn Host>, timing: Timing) -> io::Result<Self> {
         Ok(Self {
             host,
-            welcome: Welcome { mac: limits::name(&options.mac_name, "Mac"), nyx: options.nyx_version, proto: PROTOCOL, features: Vec::new() },
+            welcome: Welcome { mac: limits::name(&options.mac_name, "Mac"), nyx: options.nyx_version, proto: PROTOCOL, features: Vec::new(), limits: None },
             devices: Devices::load(options.store)?,
             peers: Peers::default(),
             desk: Desk::default(),

@@ -7,7 +7,6 @@ use crate::key::TermKey;
 use crate::base64;
 use crate::look::{LookKey, LookNav, LookTarget};
 use crate::look_hand::{LookButton, LookMods, LookPlace};
-use crate::picture::Mime;
 use crate::upload::UploadKind;
 
 /// What a phone asks. A new one is a variant here and an arm in `answer` of
@@ -237,13 +236,16 @@ pub enum Request {
     /// Forget all notes.
     NotesClear,
     /// A file of `size` bytes comes, whose SHA-256 is `sha256`, in 64
-    /// hexadecimal digits. `name` is only to be shown. The reply has an
+    /// hexadecimal digits. `name` is only to be shown, and a file that is no
+    /// picture has to have one. `mime` is that of a [`Mime`](crate::Mime) for a
+    /// picture; of a file it is not looked at. The reply has an
     /// [`UploadBegun`](crate::UploadBegun).
     UploadBegin {
         kind: UploadKind,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
-        mime: Mime,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        mime: String,
         size: u64,
         sha256: String,
     },

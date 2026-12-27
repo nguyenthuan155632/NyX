@@ -46,7 +46,7 @@ pub use host::Host;
 #[cfg(test)]
 pub(crate) use plan::{Due, Plan};
 pub use terminal::{TermGone, TermInput};
-pub use uploads::Upload;
+pub use uploads::{Upload, UploadIs};
 #[cfg(test)]
 pub(crate) use listen::welcome;
 #[cfg(test)]

@@ -134,16 +134,18 @@ pub const MAX_ERRANDS: usize = 4;
 /// phone began before it went may still have to end.
 pub const MAX_ERRANDS_IN_ALL: usize = 16;
 
-/// Most bytes of a file that a phone uploads.
+/// Most bytes of a picture that a phone uploads.
 pub const MAX_UPLOAD: usize = 12 * 1024 * 1024;
-/// Most bytes of it in one request. What else the phone asks for waits behind
+/// The same of any other file.
+pub const MAX_UPLOAD_FILE: usize = 32 * 1024 * 1024;
+/// Most bytes of either in one request. What else the phone asks for waits behind
 /// it, so it is far less than a message may have.
 pub const MAX_UPLOAD_CHUNK: usize = 512 * 1024;
 /// Most uploads that one connection has under way.
 pub const MAX_UPLOADS: usize = 2;
 /// Most of them for all connections together.
 pub const MAX_UPLOADS_IN_ALL: usize = 4;
-/// Most files that go with one text for an agent.
+/// Most files that go with one text for an agent, pictures among them.
 pub const MAX_REPLY_FILES: usize = 4;
 
 /// Longest name of a phone or of a Mac, in characters.

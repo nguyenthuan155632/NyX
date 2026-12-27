@@ -22,7 +22,7 @@ pub struct Remote {
     /// And of a whole screen, with whatever else is on it: only the person turns
     /// that on.
     pub show_screen: bool,
-    /// Phones send pictures, for an agent or a terminal.
+    /// Phones send pictures and other files, for an agent or a terminal.
     pub take_pictures: bool,
 }
 
@@ -51,7 +51,7 @@ pub fn save_remote(on: bool) -> Result<(), String> {
 }
 
 /// Writes to it whether phones see the pages and windows, and the screen, and
-/// whether they send pictures.
+/// whether they send pictures and files.
 pub fn save_shown(pages: bool, screen: bool, pictures: bool) -> Result<(), String> {
     write(path().ok_or("no home directory")?, &[("show_pages", pages), ("show_screen", screen), ("take_pictures", pictures)])
 }

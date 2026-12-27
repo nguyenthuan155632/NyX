@@ -36,9 +36,9 @@ pub enum Event {
     Answer { pane: u64, text: String, asked: Instant, reply: Reply },
     AgentAnswer { pane: u64, ask: String, answer: AgentAnswer, asked: Instant, reply: Reply },
     AgentReply { pane: u64, text: String, asked: Instant, reply: Reply },
-    /// Whether phones may send pictures.
+    /// Whether phones may send pictures and files.
     Pictures(SyncSender<bool>),
-    /// Pictures for the agent in a pane, with what the person says of them.
+    /// Pictures and files for the agent in a pane, with what the person says of them.
     AgentPictures { pane: u64, pictures: Vec<Sent>, text: String, asked: Instant, reply: Reply },
     /// The path of one, for the terminal of a pane.
     PastePicture { pane: u64, picture: Sent, asked: Instant, reply: Reply },
@@ -111,7 +111,7 @@ pub struct Link {
     pub repos: Repos,
     /// Where the findings of the reviews are by now.
     pub checks: Checks,
-    /// The pictures that phones sent.
+    /// The pictures and files that phones sent.
     uploads: Uploads,
     /// Which phones may control this Mac, and what does it for them.
     gate: Gate,
@@ -262,7 +262,7 @@ impl Host for Link {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS, feature::LOOK, feature::UPLOAD]
+        &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES]
     }
 
     fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
@@ -334,7 +334,7 @@ impl Host for Link {
         self.takes_pictures()
     }
 
-    /// It may have been turned off while the picture came.
+    /// It may have been turned off while it came.
     fn upload_store(&self, upload: Upload) -> Result<String, String> {
         self.takes_pictures()?;
         self.uploads.store(&upload, SystemTime::now())

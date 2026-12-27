@@ -11,6 +11,7 @@ use nyx_remote::{AgentAsk, AgentChoice, AgentInfo, AgentItem, AgentOption, Agent
 use super::Known;
 use super::subs::Subs;
 use crate::remote::AgentNote;
+use crate::remote::uploads::prompt;
 
 /// The tool that shows a plan, which says nothing without it.
 const PLAN: &str = "ExitPlanMode";
@@ -131,7 +132,10 @@ pub fn typed(ask: &Ask, text: &str) -> Decision {
 /// `subs` knows more of the subagents.
 pub fn item(item: &Item, subs: &Subs) -> AgentItem {
     match item {
-        Item::Prompt { id, text, pictures } => AgentItem::Prompt { id: id.clone(), text: text.clone(), pictures: self::pictures(pictures) },
+        Item::Prompt { id, text, pictures } => {
+            let (text, files) = prompt::read(text);
+            AgentItem::Prompt { id: id.clone(), text, pictures: self::pictures(pictures), files }
+        }
         Item::Message { id, markdown } => AgentItem::Message { id: id.clone(), markdown: markdown.clone() },
         Item::Step(step) => AgentItem::Step(self::step(step, subs)),
     }

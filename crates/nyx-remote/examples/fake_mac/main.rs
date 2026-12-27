@@ -1,10 +1,12 @@
 //! A Mac that is not NyX, to try the app for the phone with: a small workspace
 //! that changes by itself, with an agent that asks something now and then,
 //! terminals that echo what is typed, changed files, a review, a page to look at,
-//! notes with a picture, and a folder for the pictures that a phone sends. With `--bare` it has only the workspace, as a NyX of before would.
+//! notes with a picture, and a folder for the pictures and files that a phone sends.
+//! With `--bare` it has only the workspace, as a NyX of before would, and with
+//! `--pictures-only` it takes no other files.
 //!
 //! ```text
-//! cargo run -p nyx-remote --example fake_mac -- [--tailscale] [--bare] [port] [name]
+//! cargo run -p nyx-remote --example fake_mac -- [--tailscale] [--bare] [--pictures-only] [port] [name]
 //! ```
 //!
 //! Without the flag only a debug build of the app reaches it: from the emulator,
@@ -44,7 +46,7 @@ use album::Album;
 use changes::{Changes, Reviews};
 use shell::{Outcome, Shell, run};
 use sights::{PAGE, Sights};
-use talk::{Said, Talk};
+use talk::{Said, Sent, Talk};
 
 /// Not the one of NyX, which may be running beside this.
 const PORT: u16 = 47601;
@@ -210,7 +212,7 @@ impl Host for FakeMac {
         if pane != AGENT || self.talk.lock().unwrap().ask().is_none() {
             return Err(format!("pane {pane} does not wait for an answer"));
         }
-        self.say(Said::Text(text.into(), Vec::new()))
+        self.say(Said::Text(text.into(), Sent::default()))
     }
 
     fn features(&self) -> &'static [&'static str] {
@@ -299,20 +301,18 @@ impl Host for FakeMac {
 
     fn agent_reply(&self, _: u64, text: &str) -> Result<(), String> {
         println!("request: reply {text:?}");
-        self.say(Said::Text(text.into(), Vec::new()))
+        self.say(Said::Text(text.into(), Sent::default()))
     }
 
-    /// The path goes with the text, as it does to an agent in a terminal.
+    /// The path of a picture goes with the text, as it does to an agent in a
+    /// terminal. That of another file is taken out of it again, as NyX does.
     fn agent_reply_with(&self, _: u64, text: &str, files: &[String]) -> Result<(), String> {
         println!("request: reply {text:?} with {files:?}");
         if self.talk.lock().unwrap().ask().is_some() {
             return Err("the agent asks something now: answer that first".into());
         }
-        let (paths, pictures) = {
-            let album = self.album.lock().unwrap();
-            (files.iter().map(|file| album.path(file)).collect::<Result<Vec<_>, _>>()?, files.iter().map(|file| album.shown(file)).collect::<Result<_, _>>()?)
-        };
-        self.say(Said::Text([paths, vec![text.into()]].concat().join("\n").trim_end().into(), pictures))
+        let (paths, sent) = self.album.lock().unwrap().sent(files)?;
+        self.say(Said::Text([paths, vec![text.into()]].concat().join("\n").trim_end().into(), sent))
     }
 
     fn agent_picture(&self, _: u64, item: &str, picture: &str, max: u32) -> Result<Picture, String> {
@@ -379,7 +379,7 @@ impl Host for FakeMac {
     }
 
     fn git_ask_to_mend(&self, _: &str, refusal: &GitRefusal) -> Result<(), String> {
-        self.say(Said::Text(format!("Mend this: {}", refusal.what), Vec::new()))
+        self.say(Said::Text(format!("Mend this: {}", refusal.what), Sent::default()))
     }
 
     fn findings_reviews(&self) -> Result<Vec<Review>, String> {
@@ -459,8 +459,8 @@ impl Host for FakeMac {
 
 fn main() -> io::Result<()> {
     let (flags, args): (Vec<_>, Vec<_>) = std::env::args().skip(1).partition(|arg| arg.starts_with("--"));
-    if let Some(flag) = flags.iter().find(|flag| !["--tailscale", "--bare"].contains(&flag.as_str())) {
-        return Err(io::Error::other(format!("no flag {flag}: there are --tailscale and --bare")));
+    if let Some(flag) = flags.iter().find(|flag| !["--tailscale", "--bare", "--pictures-only"].contains(&flag.as_str())) {
+        return Err(io::Error::other(format!("no flag {flag}: there are --tailscale, --bare and --pictures-only")));
     }
     let has = |name: &str| flags.iter().any(|flag| flag == name);
     let mut args = args.into_iter();
@@ -470,7 +470,11 @@ fn main() -> io::Result<()> {
     let (sender, wakes) = mpsc::channel();
     let (said, hears) = mpsc::channel();
     let host = Arc::new(FakeMac {
-        features: if has("--bare") { &[] } else { &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS, feature::LOOK, feature::UPLOAD] },
+        features: match () {
+            () if has("--bare") => &[],
+            () if has("--pictures-only") => &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
+            () => &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
+        },
         workspace: Mutex::new(workspace()),
         shells: Mutex::new(shells()),
         talk: Mutex::new(Talk::new()),

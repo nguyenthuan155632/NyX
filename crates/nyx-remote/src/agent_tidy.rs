@@ -35,9 +35,13 @@ impl AgentItem {
 
     pub(crate) fn tidy(mut self) -> Option<Self> {
         match &mut self {
-            AgentItem::Prompt { text, pictures, .. } => {
+            AgentItem::Prompt { text, pictures, files, .. } => {
                 clip::text(text, MAX_SAID);
                 tidy_pictures(pictures);
+                files.truncate(MAX_ITEM_PICTURES);
+                for file in files {
+                    clip::text(&mut file.name, MAX_LINE);
+                }
             }
             AgentItem::Message { markdown, .. } => {
                 clip::text(markdown, MAX_SAID);

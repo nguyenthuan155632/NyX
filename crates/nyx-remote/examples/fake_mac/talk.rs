@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use nyx_remote::{
-    AgentAnswer, AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, AskedBy, EditKind,
+    AgentAnswer, AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentFile, AgentPicture, AgentStatus, AgentStep, AgentView, AskedBy, EditKind,
     EditLine, StepDetail, StepKind,
 };
 
@@ -19,11 +19,18 @@ const STEP: Duration = Duration::from_secs(3);
 const REST: Duration = Duration::from_secs(45);
 const OLD: usize = 120;
 
+/// What a phone sent with a text.
+#[derive(Default)]
+pub struct Sent {
+    pub pictures: Vec<AgentPicture>,
+    pub files: Vec<AgentFile>,
+}
+
 /// What the person did.
 pub enum Said {
     Answer(AgentAnswer),
-    /// With the pictures that go with it.
-    Text(String, Vec<AgentPicture>),
+    /// With what goes with it.
+    Text(String, Sent),
 }
 
 pub struct Talk {
@@ -38,7 +45,7 @@ impl Talk {
     pub fn new() -> Self {
         let items = (1..=OLD).map(|n| {
             let id = format!("i{n}");
-            if n % 2 == 1 { AgentItem::Prompt { id, text: format!("Earlier request {n}"), pictures: Vec::new() } } else { message(id, &format!("Earlier answer **{n}**, long done.")) }
+            if n % 2 == 1 { AgentItem::Prompt { id, text: format!("Earlier request {n}"), pictures: Vec::new(), files: Vec::new() } } else { message(id, &format!("Earlier answer **{n}**, long done.")) }
         });
         Self { view: AgentView { status: AgentStatus::Ready, items: items.collect(), ask: None, info: Some(info(14)), agents_running: 0 }, helpers: Vec::new(), last: OLD }
     }
@@ -149,10 +156,10 @@ fn message(id: String, markdown: &str) -> AgentItem {
 /// The agent, for as long as the program runs.
 pub fn play(mac: &FakeMac, said: &Receiver<Said>) {
     let player = Player { mac, said };
-    let mut request = Some(("Fix the login timeout and test it.".to_owned(), Vec::new()));
+    let mut request = Some(("Fix the login timeout and test it.".to_owned(), Sent::default()));
     loop {
-        if let Some((text, pictures)) = request.take() {
-            player.add(|id| AgentItem::Prompt { id, text, pictures });
+        if let Some((text, Sent { pictures, files })) = request.take() {
+            player.add(|id| AgentItem::Prompt { id, text, pictures, files });
         }
         player.piece();
         player.tell(AgentStatus::Finished, None);
@@ -182,7 +189,7 @@ impl Player<'_> {
                 self.step(StepKind::Run, &format!("Ran {command}"), |step| step.result = Some("done".into()));
             }
             Said::Answer(_) => self.say("All right, I won’t run it."),
-            Said::Text(text, pictures) => self.heard(text, pictures),
+            Said::Text(text, sent) => self.heard(text, sent),
         }
         self.work("Thinking");
         let options = ["Log out at once", "Warn first", "Extend the session"];
@@ -194,14 +201,14 @@ impl Player<'_> {
                 self.say(&format!("Expired sessions now follow **{}**.", label.to_lowercase()));
             }
             Said::Answer(_) => {}
-            Said::Text(text, pictures) => self.heard(text, pictures),
+            Said::Text(text, sent) => self.heard(text, sent),
         }
         self.work("Cleaning up");
         let ask = AgentPermission { question: "Delete the 3 old branches?".into(), tool: "Bash".into(), command: Some("git push origin --delete old-1 old-2 old-3".into()), risky: true, ..place() };
         match self.wait(AgentAsk::Permission(ask)) {
             Said::Answer(AgentAnswer::Approve) => self.step(StepKind::Run, "Deleted 3 branches", |step| step.result = Some("done".into())),
             Said::Answer(_) => self.say("The branches stay."),
-            Said::Text(text, pictures) => self.heard(text, pictures),
+            Said::Text(text, sent) => self.heard(text, sent),
         }
         self.work("Running pnpm test auth");
         self.step(StepKind::Run, "Ran pnpm test auth", |step| step.result = Some("25 passed".into()));
@@ -249,15 +256,15 @@ impl Player<'_> {
         self.help();
         self.tell(AgentStatus::Working { activity: Some(activity.into()) }, None);
         // Something the person says meanwhile.
-        if let Ok(Said::Text(text, pictures)) = self.said.recv_timeout(STEP) {
-            self.heard(text, pictures);
+        if let Ok(Said::Text(text, sent)) = self.said.recv_timeout(STEP) {
+            self.heard(text, sent);
         }
     }
 
-    fn heard(&self, text: String, pictures: Vec<AgentPicture>) {
-        let seen = pictures.len();
-        self.add(|id| AgentItem::Prompt { id, text, pictures });
-        self.say(if seen > 0 { "I see the picture. I’ll keep it in mind." } else { "Understood. I’ll keep that in mind." });
+    fn heard(&self, text: String, Sent { pictures, files }: Sent) {
+        let (seen, read) = (pictures.len(), files.first().map(|file| format!("I read **{}**. I’ll keep it in mind.", file.name)));
+        self.add(|id| AgentItem::Prompt { id, text, pictures, files });
+        self.say(if let Some(read) = &read { read } else if seen > 0 { "I see the picture. I’ll keep it in mind." } else { "Understood. I’ll keep that in mind." });
     }
 
     fn say(&self, text: &str) {
@@ -299,11 +306,11 @@ impl Player<'_> {
     }
 
     /// What the person asks for next, if that comes first.
-    fn rest(&self) -> Option<(String, Vec<AgentPicture>)> {
+    fn rest(&self) -> Option<(String, Sent)> {
         match self.said.recv_timeout(REST) {
-            Ok(Said::Text(text, pictures)) => Some((text, pictures)),
+            Ok(Said::Text(text, sent)) => Some((text, sent)),
             Ok(Said::Answer(_)) => None,
-            Err(RecvTimeoutError::Timeout) => Some(("Do it once more.".into(), Vec::new())),
+            Err(RecvTimeoutError::Timeout) => Some(("Do it once more.".into(), Sent::default())),
             Err(RecvTimeoutError::Disconnected) => std::process::exit(0),
         }
     }

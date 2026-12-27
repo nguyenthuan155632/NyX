@@ -9,6 +9,7 @@ use super::*;
 
 mod asks;
 mod at_once;
+mod files;
 mod pictures;
 mod real;
 mod subs;

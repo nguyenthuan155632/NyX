@@ -1,5 +1,5 @@
-//! What phones are uploading. A picture is in memory until all of it is here
-//! and is what was said of it, and only then the host gets it. An upload that
+//! What phones are uploading. A picture or another file is in memory until all of
+//! it is here and is what was said of it, and only then the host gets it. An upload that
 //! breaks a rule is over, and so is one of which nothing more comes or whose
 //! connection ends: whatever way it ends, its bytes are let go.
 
@@ -13,39 +13,48 @@ use super::peers::PeerId;
 use super::shared::Shared;
 use super::terminal::{Outcome, value};
 use crate::clip::check;
+use crate::file_name;
 use crate::id::DeviceId;
-use crate::limits::{self, MAX_ID, MAX_REPLY_FILES, MAX_UPLOAD, MAX_UPLOAD_CHUNK, MAX_UPLOADS, MAX_UPLOADS_IN_ALL};
+use crate::limits::{self, MAX_ID, MAX_REPLY_FILES, MAX_UPLOAD_CHUNK, MAX_UPLOADS, MAX_UPLOADS_IN_ALL};
 use crate::measure;
-use crate::picture::{Mime, Size};
+use crate::picture::{self, Mime, Size};
 use crate::sync::lock;
 use crate::upload::{Sum, UploadBegun, UploadKind, Uploaded, read_sum};
 use crate::wire::feature;
 
-/// A picture that a phone uploaded: all of it, and what it was said to be.
+/// A picture or another file that a phone uploaded: all of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Upload {
     /// The name of the phone.
     pub from: String,
-    /// What the phone calls the picture, on one line of at most 64 characters.
-    /// **It is only to be shown**: it can have anything in it that a path has.
+    /// What the phone calls it, on one line. **It is only to be shown**: that of a
+    /// picture can have anything in it that a path has. A file always has one.
     pub name: Option<String>,
-    /// What its first bytes say that it is.
-    pub mime: Mime,
-    pub size: Size,
+    pub is: UploadIs,
     pub data: Vec<u8>,
+}
+
+/// What came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UploadIs {
+    /// A picture, by what its first bytes say.
+    Picture { mime: Mime, size: Size },
+    /// Anything. Nobody looked into it.
+    File,
 }
 
 /// What a phone says of an upload before it begins.
 pub(crate) struct Plan {
     pub kind: UploadKind,
     pub name: Option<String>,
-    pub mime: Mime,
+    pub mime: String,
     pub size: u64,
     pub sha256: String,
 }
 
 pub(crate) const NO_UPLOAD: &str = "this NyX takes no pictures from a phone";
-const OVER: &str = "there is no such upload any more: send the picture again";
+const NO_FILES: &str = "this NyX takes no files from a phone, only pictures";
+const OVER: &str = "there is no such upload any more: send it again";
 
 #[derive(Default)]
 pub(crate) struct Uploads(Mutex<State>);
@@ -64,7 +73,8 @@ struct Open {
     id: String,
     from: String,
     name: Option<String>,
-    mime: Mime,
+    /// What a picture was said to be. `None` for any other file.
+    mime: Option<Mime>,
     size: usize,
     sha256: [u8; 32],
     sum: Sum,
@@ -74,15 +84,20 @@ struct Open {
 }
 
 impl Open {
+    fn kind(&self) -> UploadKind {
+        if self.mime.is_some() { UploadKind::Image } else { UploadKind::File }
+    }
+
     fn take(&mut self, seq: u32, data: &[u8]) -> Result<(), String> {
+        let what = self.kind().noun();
         if seq != self.next {
-            return Err(format!("part {seq} of the picture came where part {} was to come", self.next));
+            return Err(format!("part {seq} of the {what} came where part {} was to come", self.next));
         }
         if data.is_empty() || data.len() > MAX_UPLOAD_CHUNK {
-            return Err(format!("a part of a picture has from 1 to {MAX_UPLOAD_CHUNK} bytes, not {}", data.len()));
+            return Err(format!("a part of a {what} has from 1 to {MAX_UPLOAD_CHUNK} bytes, not {}", data.len()));
         }
         if data.len() > self.size - self.data.len() {
-            return Err(format!("more of the picture came than the {} bytes it was said to have", self.size));
+            return Err(format!("more of the {what} came than the {} bytes it was said to have", self.size));
         }
         // Only what is here takes room, not what was said to come.
         self.data.extend_from_slice(data);
@@ -93,26 +108,34 @@ impl Open {
     }
 
     fn whole(self) -> Result<Upload, String> {
+        let what = self.kind().noun();
         if self.data.len() != self.size {
-            return Err(format!("only {} of the {} bytes of the picture came", self.data.len(), self.size));
+            return Err(format!("only {} of the {} bytes of the {what} came", self.data.len(), self.size));
         }
         if !self.sum.is(&self.sha256) {
-            return Err("the picture did not come as it was sent: its SHA-256 is another".into());
+            return Err(format!("the {what} did not come as it was sent: its SHA-256 is another"));
         }
-        let (mime, size) = measure::read(&self.data).ok_or("this is no PNG, JPEG, WebP or GIF picture")?;
-        if mime != self.mime {
-            return Err("the picture is of another kind than was said".into());
-        }
-        Ok(Upload { from: self.from, name: self.name, mime, size, data: self.data })
+        let is = match self.mime {
+            None => UploadIs::File,
+            Some(said) => {
+                let (mime, size) = measure::read(&self.data).ok_or("this is no PNG, JPEG, WebP or GIF picture")?;
+                if mime != said {
+                    return Err("the picture is of another kind than was said".into());
+                }
+                UploadIs::Picture { mime, size }
+            }
+        };
+        Ok(Upload { from: self.from, name: self.name, is, data: self.data })
     }
 }
 
 impl Uploads {
     /// Take one in for `peer`, which is `device`, if there is room.
-    fn open(&self, peer: PeerId, device: DeviceId, with: impl FnOnce(String) -> Open) -> Result<String, String> {
+    fn open(&self, peer: PeerId, device: DeviceId, kind: UploadKind, with: impl FnOnce(String) -> Open) -> Result<String, String> {
+        let what = kind.noun();
         let mut state = lock(&self.0);
         if state.open.iter().filter(|open| open.peer == peer).count() >= MAX_UPLOADS {
-            return Err(format!("only {MAX_UPLOADS} pictures can be sent at once"));
+            return Err(format!("only {MAX_UPLOADS} {what}s can be sent at once"));
         }
         // A phone that lost its connection comes back before that is noticed: what
         // it began there does not keep it waiting.
@@ -122,7 +145,7 @@ impl Uploads {
             state.open.remove(old);
         }
         if state.open.len() >= MAX_UPLOADS_IN_ALL {
-            return Err("other phones are sending pictures: try again shortly".into());
+            return Err(format!("other phones are sending {what}s: try again shortly"));
         }
         state.last += 1;
         let id = format!("u{}", state.last);
@@ -189,14 +212,23 @@ fn supported(shared: &Shared) -> Result<(), String> {
 pub(crate) fn begin(visit: &Visit, device: &DeviceId, plan: Plan) -> Outcome {
     let shared = &visit.shared;
     supported(shared)?;
-    let Plan { kind: UploadKind::Image, name, mime, size, sha256 } = plan;
-    let size = usize::try_from(size).ok().filter(|size| (1..=MAX_UPLOAD).contains(size)).ok_or_else(|| format!("a picture has from 1 to {MAX_UPLOAD} bytes, not {size}"))?;
-    let sha256 = read_sum(&sha256).ok_or("the SHA-256 of a picture is 64 hexadecimal digits")?;
+    let Plan { kind, name, mime, size, sha256 } = plan;
+    let (what, most) = (kind.noun(), kind.most());
+    let (name, mime) = match kind {
+        UploadKind::Image => (name.map(|name| limits::name(&name, "")).filter(|name| !name.is_empty()), Some(picture::mime(&mime)?)),
+        UploadKind::File if !shared.host.features().contains(&feature::UPLOAD_FILES) => return Err(NO_FILES.into()),
+        // What it is said to be says nothing: nobody goes by it.
+        UploadKind::File => (Some(name.and_then(|name| file_name::shown(&name)).ok_or("a file has to have a name")?), None),
+    };
+    if size == 0 && kind == UploadKind::File {
+        return Err("the file is empty: there is nothing to send".into());
+    }
+    let size = usize::try_from(size).ok().filter(|size| (1..=most).contains(size)).ok_or_else(|| format!("a {what} has from 1 to {most} bytes, not {size}"))?;
+    let sha256 = read_sum(&sha256).ok_or_else(|| format!("the SHA-256 of a {what} is 64 hexadecimal digits"))?;
     shared.host.upload_begins()?;
     let from = shared.devices.name(device).unwrap_or_else(|| "A phone".into());
-    let name = name.map(|name| limits::name(&name, "")).filter(|name| !name.is_empty());
     let new = |id| Open { peer: visit.id, device: *device, id, from, name, mime, size, sha256, sum: Sum::default(), data: Vec::new(), next: 0, heard: Instant::now() };
-    let upload = shared.uploads.open(visit.id, *device, new)?;
+    let upload = shared.uploads.open(visit.id, *device, kind, new)?;
     // The keeper sees to it when nothing more comes.
     shared.desk.poke();
     value(UploadBegun { upload })
@@ -205,9 +237,11 @@ pub(crate) fn begin(visit: &Visit, device: &DeviceId, plan: Plan) -> Outcome {
 /// Over it is in any case. The host gets it with no lock held.
 pub(crate) fn end(visit: &Visit, id: &str) -> Outcome {
     let upload = visit.shared.uploads.close(visit.id, id).ok_or(OVER)?.whole()?;
-    let Size { width, height } = upload.size;
-    let file = visit.shared.host.upload_store(upload)?;
-    value(Uploaded { file, width: Some(width), height: Some(height) })
+    let told = match upload.is {
+        UploadIs::Picture { size, .. } => Uploaded { width: Some(size.width), height: Some(size.height), ..Uploaded::default() },
+        UploadIs::File => Uploaded { name: upload.name.clone(), size: Some(upload.data.len() as u64), kind: Some(UploadKind::File), ..Uploaded::default() },
+    };
+    value(Uploaded { file: visit.shared.host.upload_store(upload)?, ..told })
 }
 
 /// Whether the words for files in a request can be such. Only the host knows
@@ -215,7 +249,7 @@ pub(crate) fn end(visit: &Visit, id: &str) -> Outcome {
 pub(crate) fn known(shared: &Shared, files: &[String]) -> Result<(), String> {
     supported(shared)?;
     if files.len() > MAX_REPLY_FILES {
-        return Err(format!("only {MAX_REPLY_FILES} pictures can go with one text, not {}", files.len()));
+        return Err(format!("only {MAX_REPLY_FILES} pictures or files can go with one text, not {}", files.len()));
     }
     files.iter().try_for_each(|file| check("word for a file", file, MAX_ID))
 }

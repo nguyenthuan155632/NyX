@@ -104,7 +104,7 @@ pub struct Talk {
     pub kept: bool,
 }
 
-/// What phones may look at, and whether they send pictures. A refusal names the switch with the same words.
+/// What phones may look at, and whether they send pictures and files. A refusal names the switch with the same words.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sights {
     pub pages: bool,
@@ -118,7 +118,7 @@ pub const SEE_PAGES: &str = "Let phones see NyX's pages and windows";
 pub const SEE_SCREEN: &str = "Let phones see the whole screen";
 /// It needs the one before it.
 pub const CONTROL: &str = "Let phones control the whole screen";
-pub const SEND_PICTURES: &str = "Let phones send pictures";
+pub const SEND_PICTURES: &str = "Let phones send pictures and files";
 
 /// What the panel shows besides its own state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

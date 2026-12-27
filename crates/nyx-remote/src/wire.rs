@@ -22,6 +22,7 @@ use crate::model::Workspace;
 use crate::note::PhoneNote;
 use crate::request::Request;
 use crate::term::TermStatus;
+use crate::upload_limits::UploadLimits;
 
 /// What came of a request: `result` when it is `ok`, if there is anything to
 /// say, and else `error`.
@@ -64,6 +65,10 @@ pub struct Welcome {
     /// phone does not know is passed over.
     #[serde(default)]
     pub features: Vec<String>,
+    /// How much of what a phone uploads this NyX takes. One without says nothing
+    /// of it, and takes pictures of at most 12 MiB if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<UploadLimits>,
 }
 
 impl Welcome {
@@ -87,9 +92,11 @@ pub mod feature {
     pub const FINDINGS: &str = "findings";
     /// Pictures of the Mac: every request that begins with `look_` or `note`.
     pub const LOOK: &str = "look";
-    /// Pictures from a phone: every request that begins with `upload_`,
+    /// Pictures from a phone, and what other files there are: every request that begins with `upload_`,
     /// `term_paste_file`, and the `files` of `agent_reply`.
     pub const UPLOAD: &str = "upload";
+    /// Any other file from a phone too: `upload_begin` with the kind `file`.
+    pub const UPLOAD_FILES: &str = "upload_files";
 }
 
 /// A request as it is sent.

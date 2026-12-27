@@ -1,9 +1,10 @@
-//! What a phone does with a picture that it sent (see `crate::remote::uploads`).
-//! An agent gets the path of it pasted, as it does of a file that is dropped on
+//! What a phone does with a picture or a file that it sent (see
+//! `crate::remote::uploads`). An agent gets the path of it pasted, as it does of a file that is dropped on
 //! a terminal, takes that for the picture and puts a label in its prompt. Each
 //! path is a paste of its own, as with text around it none is taken for one. Then
-//! comes what the person says of it, and Return: with the checks of a reply (see
-//! `requests`) before each of these. A terminal gets the path and no Return.
+//! comes what the person says of it, with the other files mentioned before that (see
+//! `uploads::prompt`), and Return: with the checks of a reply (see `requests`) before
+//! each of these. A terminal gets the path and no Return.
 
 use std::collections::VecDeque;
 
@@ -18,7 +19,7 @@ use crate::pilot::destination::Agent;
 use crate::pilot::payload::Payload;
 use crate::remote::host::{HANDING, Reply, too_late};
 use crate::remote::labels::Labels;
-use crate::remote::uploads::{PICTURES_OFF, Sent};
+use crate::remote::uploads::{PICTURES_OFF, Sent, prompt};
 use crate::setup::shell_word;
 
 /// How long an agent may take to show that it has a picture. One that never does
@@ -33,9 +34,11 @@ const NO_AGENT: &str = "there is no agent in this pane";
 const ASKS: &str = "the agent asks something now: answer that first";
 pub(super) const ON_ITS_WAY: &str = "something else is on its way to this agent: try again in a moment";
 
-/// Pictures on their way to an agent, with what is said of them.
+/// Pictures and files on their way to an agent, with what is said of them.
 pub(super) struct Handing {
     to: Agent,
+    /// What they are, for a refusal: "the picture".
+    what: &'static str,
     step: Step,
     /// What is pasted after that, the pictures first.
     rest: VecDeque<Part>,
@@ -77,7 +80,7 @@ impl App {
         }
     }
 
-    fn hand_pictures(&mut self, id: u64, pictures: &[Sent], text: &str, asked: Instant, reply: &Reply) -> Result<(), String> {
+    fn hand_pictures(&mut self, id: u64, sent: &[Sent], text: &str, asked: Instant, reply: &Reply) -> Result<(), String> {
         if too_late(asked, HANDING, Instant::now()) {
             return Err(instance::BUSY.into());
         }
@@ -94,15 +97,12 @@ impl App {
             return Err(ON_ITS_WAY.into());
         }
         self.end_words_to(id);
-        let mut rest: VecDeque<Part> = pictures.iter().map(|sent| Part::Picture(Payload::plain(&shell_word(&sent.path)))).collect();
-        let text = Payload::plain(text.trim());
-        if !text.is_empty() {
-            rest.push_back(Part::Text(text));
-        }
-        let news = news(pictures, to.job.kind.program());
+        let mut rest = parts(sent, text);
+        let news = news(sent, to.job.kind.program());
         let first = rest.pop_front().ok_or("there is no picture")?;
         let step = self.paste_part(to, first)?;
-        self.remote.handing.push(Handing { to, step, rest, news, asked, reply: reply.clone() });
+        let what = if sent.iter().all(|sent| sent.file) { "the file" } else { "the picture" };
+        self.remote.handing.push(Handing { to, what, step, rest, news, asked, reply: reply.clone() });
         if let Some(pane) = self.panes.get(&id) {
             self.redraw(pane.window);
         }
@@ -134,7 +134,7 @@ impl App {
                     if done.is_ok() {
                         self.picture_came(handing.news);
                     }
-                    let _ = handing.reply.try_send(done.map_err(|why| format!("the picture may be in the prompt of the agent, but was not sent: {why}")));
+                    let _ = handing.reply.try_send(done.map_err(|why| format!("{} may be in the prompt of the agent, but was not sent: {why}", handing.what)));
                 }
             }
         }
@@ -208,11 +208,34 @@ impl App {
     }
 }
 
+/// What is pasted for the agent: each picture by itself, then the other files with
+/// what is said of all of them.
+fn parts(sent: &[Sent], text: &str) -> VecDeque<Part> {
+    let (files, pictures): (Vec<&Sent>, Vec<&Sent>) = sent.iter().partition(|sent| sent.file);
+    let mut parts: VecDeque<Part> = pictures.iter().map(|sent| Part::Picture(Payload::plain(&shell_word(&sent.path)))).collect();
+    let mut text = prompt::with_files(files.iter().map(|sent| sent.path.as_path()), text.trim());
+    // A mention begins a line, not right after the label of a picture.
+    if !files.is_empty() && !pictures.is_empty() {
+        text.insert(0, '\n');
+    }
+    let text = Payload::plain(&text);
+    if !text.is_empty() {
+        parts.push_back(Part::Text(text));
+    }
+    parts
+}
+
 /// Such as "Pixel 9 sent a picture to claude · 2.0 MB".
-fn news(pictures: &[Sent], to: &str) -> String {
-    let from = pictures.first().map_or("A phone", |sent| sent.from.as_str());
-    let what = if pictures.len() == 1 { "a picture".into() } else { format!("{} pictures", pictures.len()) };
-    format!("{from} sent {what} to {to} · {}", crate::cli::file_size(pictures.iter().map(|sent| sent.bytes).sum()))
+fn news(sent: &[Sent], to: &str) -> String {
+    let from = sent.first().map_or("A phone", |sent| sent.from.as_str());
+    let files = sent.iter().filter(|sent| sent.file).count();
+    let some = |count: usize, one: &str| match count {
+        0 => None,
+        1 => Some(format!("a {one}")),
+        _ => Some(format!("{count} {one}s")),
+    };
+    let what: Vec<String> = [some(sent.len() - files, "picture"), some(files, "file")].into_iter().flatten().collect();
+    format!("{from} sent {} to {to} · {}", what.join(" and "), crate::cli::file_size(sent.iter().map(|sent| sent.bytes).sum()))
 }
 
 #[cfg(test)]
@@ -221,8 +244,30 @@ mod tests {
 
     #[test]
     fn what_came_is_said_with_who_sent_it_and_how_much() {
-        let sent = |bytes| Sent { path: "/x.png".into(), from: "Pixel 9".into(), bytes };
+        let sent = |bytes| Sent { path: "/x.png".into(), from: "Pixel 9".into(), bytes, file: false };
+        let file = |bytes| Sent { file: true, ..sent(bytes) };
         assert_eq!(news(&[sent(2_000_000)], "claude"), "Pixel 9 sent a picture to claude · 2.0 MB");
         assert_eq!(news(&[sent(400_000), sent(420_000)], "codex"), "Pixel 9 sent 2 pictures to codex · 820 KB");
+        assert_eq!(news(&[file(400_000)], "a terminal"), "Pixel 9 sent a file to a terminal · 400 KB");
+        assert_eq!(news(&[sent(1_000_000), file(500_000), file(500_000)], "claude"), "Pixel 9 sent a picture and 2 files to claude · 2.0 MB");
+    }
+
+    #[test]
+    fn pictures_come_by_themselves_and_files_with_the_text() {
+        let sent = |path: &str, file| Sent { path: path.into(), from: String::new(), bytes: 1, file };
+        let pasted = |sent: &[Sent], text: &str| -> Vec<String> {
+            let part = |part| match part {
+                Part::Picture(path) => format!("picture {}", path.text()),
+                Part::Text(text) => format!("text {}", text.text()),
+            };
+            parts(sent, text).into_iter().map(part).collect()
+        };
+        let (one, two, pdf, doc) = (sent("/a.png", false), sent("/b c.png", false), sent("/c.pdf", true), sent("/d.docx", true));
+        // As it was before there were files.
+        assert_eq!(pasted(&[one.clone(), two.clone()], " Both "), ["picture /a.png", "picture '/b c.png'", "text Both"]);
+        assert_eq!(pasted(std::slice::from_ref(&one), ""), ["picture /a.png"]);
+        assert_eq!(pasted(&[one, pdf.clone(), two], "Compare\nthem"), ["picture /a.png", "picture '/b c.png'", "text \n@/c.pdf\nCompare\nthem"]);
+        assert_eq!(pasted(&[pdf.clone(), doc], "Sum up"), ["text @/c.pdf\n@/d.docx\nSum up"]);
+        assert_eq!(pasted(&[pdf], ""), ["text @/c.pdf\n"], "the line ends, so that Return sends it");
     }
 }

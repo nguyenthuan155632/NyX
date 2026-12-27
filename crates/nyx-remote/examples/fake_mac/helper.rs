@@ -32,7 +32,7 @@ impl Helper {
             started: Some(now()),
             ..SubAgent::default()
         };
-        let prompt = AgentItem::Prompt { id: format!("{item}-0"), text: "Find every place where the end of a session is compared with the time, and say in which unit.".into(), pictures: Vec::new() };
+        let prompt = AgentItem::Prompt { id: format!("{item}-0"), text: "Find every place where the end of a session is compared with the time, and say in which unit.".into(), pictures: Vec::new(), files: Vec::new() };
         let info = AgentInfo { model: agent.model.clone(), effort: Some("low".into()), ..AgentInfo::default() };
         let view = AgentView { status: AgentStatus::Working { activity: None }, items: vec![prompt], info: Some(info), ..AgentView::default() };
         Self { item, view, agent }

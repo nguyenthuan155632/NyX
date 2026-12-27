@@ -6,7 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::base64;
-use crate::limits::{MAX_PICTURE, MAX_PICTURE_SIDE};
+use crate::clip;
+use crate::limits::{MAX_NAME, MAX_PICTURE, MAX_PICTURE_SIDE};
 
 /// What kind of file the bytes of a picture are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +21,18 @@ pub enum Mime {
     /// Only of a picture that was one before. A shot never is.
     #[serde(rename = "image/gif")]
     Gif,
+}
+
+impl Mime {
+    /// As it is written in a message.
+    pub fn text(self) -> &'static str {
+        match self {
+            Mime::Jpeg => "image/jpeg",
+            Mime::Png => "image/png",
+            Mime::Webp => "image/webp",
+            Mime::Gif => "image/gif",
+        }
+    }
 }
 
 /// A width and a height, in pixels.
@@ -38,6 +51,16 @@ pub struct Picture {
     pub data: Vec<u8>,
     pub width: u32,
     pub height: u32,
+}
+
+/// The kind of picture that a phone calls `text`.
+pub(crate) fn mime(text: &str) -> Result<Mime, String> {
+    let known = [Mime::Png, Mime::Jpeg, Mime::Webp, Mime::Gif].into_iter().find(|mime| mime.text() == text);
+    known.ok_or_else(|| {
+        let mut said = text.to_owned();
+        clip::text(&mut said, MAX_NAME);
+        format!("a picture is image/png, image/jpeg, image/webp or image/gif, not {said:?}")
+    })
 }
 
 /// Whether so many bytes may be sent, and else the words in which that is

@@ -309,13 +309,13 @@ pub trait Host: Send + Sync + 'static {
         Ok(Shot { mime, data: bytes.into(), width: of.width, height: of.height, taken: 0, of })
     }
 
-    /// A phone is about to upload a picture: whether it may, and else why not.
-    /// It is asked before anything of the picture comes, and only when
+    /// A phone is about to upload a picture or another file: whether it may, and
+    /// else why not. It is asked before anything of it comes, and only when
     /// [`features`](Self::features) has [`feature::UPLOAD`](crate::feature::UPLOAD).
     fn upload_begins(&self) -> Result<(), String> {
         Ok(())
     }
-    /// Keep the picture that a phone uploaded, and give the word by which it
+    /// Keep the picture or the file that a phone uploaded, and give the word by which it
     /// asks for it from then on. Nobody can be able to guess that, and it says
     /// nothing of where the file is.
     fn upload_store(&self, upload: Upload) -> Result<String, String> {

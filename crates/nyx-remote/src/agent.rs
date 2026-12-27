@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::upload::UploadKind;
+
 /// What the agent is doing.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -45,12 +47,16 @@ pub enum AgentStatus {
 // Most of them are steps.
 #[allow(clippy::large_enum_variant)]
 pub enum AgentItem {
-    /// What the person asked for. The text may be empty when there are pictures.
+    /// What the person asked for. The text may be empty when there are pictures
+    /// or files.
     Prompt {
         id: String,
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pictures: Vec<AgentPicture>,
+        /// The other files that a phone sent with it. They are not in the text.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<AgentFile>,
     },
     /// What the agent says.
     Message { id: String, markdown: String },
@@ -149,6 +155,17 @@ pub struct AgentPicture {
     pub width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+}
+
+/// A file that a phone sent with a prompt. It cannot be read from here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentFile {
+    /// As the phone called it, cleaned.
+    pub name: String,
+    /// In bytes, while the Mac has the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    pub kind: UploadKind,
 }
 
 /// How a picture came into a conversation.

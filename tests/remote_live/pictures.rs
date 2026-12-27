@@ -7,7 +7,7 @@ use nyx_sight::Image;
 use super::*;
 
 /// A reply with pictures takes longer than one without.
-const HANDS: Duration = Duration::from_secs(20);
+pub(super) const HANDS: Duration = Duration::from_secs(20);
 
 /// The letters of "MANGO", five by seven.
 const WORD: [[&str; 7]; 5] = [
@@ -19,7 +19,7 @@ const WORD: [[&str; 7]; 5] = [
 ];
 
 /// The word in black on white, `dot` pixels for each of its squares.
-fn drawn(dot: usize) -> Vec<u8> {
+pub(super) fn drawn(dot: usize) -> Vec<u8> {
     let (width, height) = ((5 * 6 + 3) * dot, 11 * dot);
     let mut rgb = vec![255; width * height * 3];
     for (n, letter) in WORD.iter().enumerate() {
@@ -35,7 +35,7 @@ fn drawn(dot: usize) -> Vec<u8> {
     Image { width: width as u32, height: height as u32, rgb }.to_png().unwrap()
 }
 
-fn why<T: std::fmt::Debug>(result: Result<T, RequestError>) -> String {
+pub(super) fn why<T: std::fmt::Debug>(result: Result<T, RequestError>) -> String {
     match result {
         Err(RequestError::Refused(why)) => why,
         other => panic!("not refused: {other:?}"),
@@ -44,14 +44,14 @@ fn why<T: std::fmt::Debug>(result: Result<T, RequestError>) -> String {
 
 /// The files that phones sent, the newest last. The test looks for them by itself:
 /// no phone is told where they are.
-fn kept() -> Vec<std::path::PathBuf> {
+pub(super) fn kept() -> Vec<std::path::PathBuf> {
     let folders = std::fs::read_dir(home("Library/Caches/Nyx/phone-uploads")).into_iter().flatten();
     let mut files: Vec<_> = folders.flat_map(|folder| std::fs::read_dir(folder.unwrap().path()).unwrap()).map(Result::unwrap).collect();
     files.sort_by_key(|file| file.metadata().unwrap().modified().unwrap());
     files.into_iter().map(|file| file.path()).collect()
 }
 
-fn takes_none() -> bool {
+pub(super) fn takes_none() -> bool {
     std::fs::read_to_string(home(".config/nyx/config.toml")).is_ok_and(|config| config.contains("take_pictures = false"))
 }
 
@@ -60,7 +60,7 @@ fn read(desk: &Desk) -> String {
     std::fs::read_to_string(home(&format!("log.{}", desk.pane))).unwrap()
 }
 
-fn has_read(desk: &Desk, all: &str) {
+pub(super) fn has_read(desk: &Desk, all: &str) {
     let end = Instant::now() + SECS(2);
     while read(desk) != all && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(50));
@@ -78,11 +78,11 @@ fn a_phone_sends_a_picture_to_an_agent_and_to_a_terminal() {
     if takes_none() {
         let refused = why(session.upload(&png, Mime::Png, None, WAIT));
         println!("{refused}");
-        assert!(refused.contains("turn on “Let phones send pictures”"));
+        assert!(refused.contains("turn on “Let phones send pictures and files”"));
         told(&["remote", "remove", &paired.device_id.to_string()]);
         return;
     }
-    let Uploaded { file, width, height } = session.upload(&png, Mime::Png, Some("../Login screen.png"), WAIT).unwrap();
+    let Uploaded { file, width, height, .. } = session.upload(&png, Mime::Png, Some("../Login screen.png"), WAIT).unwrap();
     assert_eq!((width, height), (Some(264), Some(88)));
     let path = kept().pop().expect("a file");
     println!("{file} is {}", path.display());

@@ -8,14 +8,16 @@ use super::pictures::PNG;
 use crate::limits::{MAX_ID, MAX_REPLY_FILES, MAX_UPLOAD, MAX_UPLOAD_CHUNK, MAX_UPLOADS_IN_ALL};
 use crate::timing::Timing;
 use crate::upload::sum;
-use crate::{Host, Mime, Notice, Request, RequestError, Session, Upload, UploadBegun, UploadKind, Uploaded, Workspace, feature};
+use crate::{Host, Mime, Notice, Request, RequestError, Session, Size, Upload, UploadBegun, UploadIs, UploadKind, Uploaded, Workspace, feature};
 
 /// Keeps what is uploaded.
-struct Album {
+pub(super) struct Album {
     usual: Arc<Fake>,
-    kept: Mutex<Vec<Upload>>,
+    pub kept: Mutex<Vec<Upload>>,
     /// Why nothing may be uploaded, if so.
-    closed: Mutex<Option<String>>,
+    pub closed: Mutex<Option<String>>,
+    /// Takes other files too.
+    files: bool,
 }
 
 impl Host for Album {
@@ -32,7 +34,7 @@ impl Host for Album {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::AGENT, feature::TERM, feature::UPLOAD]
+        if self.files { &[feature::AGENT, feature::TERM, feature::UPLOAD, feature::UPLOAD_FILES] } else { &[feature::AGENT, feature::TERM, feature::UPLOAD] }
     }
 
     fn upload_begins(&self) -> Result<(), String> {
@@ -63,11 +65,11 @@ impl Host for Album {
     }
 }
 
-fn album(timing: Timing) -> (Mac, Arc<Album>) {
+pub(super) fn album(timing: Timing, files: bool) -> (Mac, Arc<Album>) {
     let mut made = None;
     let clock = Arc::new(Hand::new());
     let mac = Mac::hosted(Folder::new(), Timing { clock: clock.clone(), ..timing }, clock, |usual| {
-        let album = Arc::new(Album { usual, kept: Mutex::default(), closed: Mutex::default() });
+        let album = Arc::new(Album { usual, kept: Mutex::default(), closed: Mutex::default(), files });
         made = Some(album.clone());
         album
     });
@@ -82,29 +84,29 @@ fn picture(size: usize) -> Vec<u8> {
 }
 
 fn begin(session: &Session, bytes: &[u8]) -> Result<String, RequestError> {
-    begin_as(session, Request::UploadBegin { kind: UploadKind::Image, name: None, mime: Mime::Png, size: bytes.len() as u64, sha256: sum(bytes) })
+    begin_as(session, Request::UploadBegin { kind: UploadKind::Image, name: None, mime: "image/png".into(), size: bytes.len() as u64, sha256: sum(bytes) })
 }
 
-fn begin_as(session: &Session, request: Request) -> Result<String, RequestError> {
+pub(super) fn begin_as(session: &Session, request: Request) -> Result<String, RequestError> {
     let result = session.request(request, LONG)?.outcome().map_err(RequestError::Refused)?;
     Ok(serde_json::from_value::<UploadBegun>(result).unwrap().upload)
 }
 
-fn chunk(session: &Session, upload: &str, seq: u32, data: &[u8]) -> Result<(), RequestError> {
+pub(super) fn chunk(session: &Session, upload: &str, seq: u32, data: &[u8]) -> Result<(), RequestError> {
     let request = Request::UploadChunk { upload: upload.into(), seq, data: data.into() };
     session.request(request, LONG)?.outcome().map(drop).map_err(RequestError::Refused)
 }
 
-fn end(session: &Session, upload: &str) -> Result<Uploaded, RequestError> {
+pub(super) fn end(session: &Session, upload: &str) -> Result<Uploaded, RequestError> {
     let result = session.request(Request::UploadEnd { upload: upload.into() }, LONG)?.outcome().map_err(RequestError::Refused)?;
     Ok(serde_json::from_value(result).unwrap())
 }
 
-const OVER: &str = "there is no such upload any more: send the picture again";
+const OVER: &str = "there is no such upload any more: send it again";
 
 #[test]
 fn a_picture_comes_whole_and_is_used_by_its_word() {
-    let (mac, album) = album(times());
+    let (mac, album) = album(times(), false);
     let session = mac.session(&mac.pair("Pixel 9"));
     assert!(session.welcome().has(feature::UPLOAD));
     let bytes = picture(MAX_UPLOAD);
@@ -113,12 +115,12 @@ fn a_picture_comes_whole_and_is_used_by_its_word() {
         seen.push(there);
         true
     });
-    assert_eq!(sent, Ok(Uploaded { file: "file-1".into(), width: Some(3), height: Some(2) }));
+    assert_eq!(sent, Ok(Uploaded { file: "file-1".into(), width: Some(3), height: Some(2), ..Uploaded::default() }));
     assert!(seen.is_sorted() && seen.len() > 10 && (seen[0], seen[seen.len() - 1]) == (0, MAX_UPLOAD), "{seen:?}");
     {
         let kept = album.kept.lock().unwrap();
         assert!(kept[0].data == bytes, "every byte in its place");
-        assert_eq!((kept[0].from.as_str(), kept[0].name.as_deref(), kept[0].mime), ("Pixel 9", Some("../../etc/ passwd"), Mime::Png), "the name is one line, and only a name");
+        assert_eq!((kept[0].from.as_str(), kept[0].name.as_deref(), kept[0].is), ("Pixel 9", Some("../../etc/ passwd"), UploadIs::Picture { mime: Mime::Png, size: Size { width: 3, height: 2 } }), "the name is one line, and only a name");
     }
     assert_eq!(mac.server.shared.uploads.held(), (0, 0));
 
@@ -130,7 +132,7 @@ fn a_picture_comes_whole_and_is_used_by_its_word() {
     let done = mac.host.done.lock().unwrap()[1..].to_vec();
     assert_eq!(done, [r#""Look" for 7 with ["file-1"]"#, r#""" for 7 with ["file-1"]"#, r#""plain" for 7"#, "file-1 into 8"]);
     // What cannot be the word of a file does not reach the app.
-    assert_eq!(refused(session.agent_reply_with(7, "", &vec!["x".into(); MAX_REPLY_FILES + 1], LONG)), "only 4 pictures can go with one text, not 5");
+    assert_eq!(refused(session.agent_reply_with(7, "", &vec!["x".into(); MAX_REPLY_FILES + 1], LONG)), "only 4 pictures or files can go with one text, not 5");
     assert!(refused(session.term_paste_file(8, &"x".repeat(MAX_ID + 1), LONG)).contains("too long"));
     *mac.host.refusal.lock().unwrap() = Some("the disk is full".into());
     assert_eq!(refused(session.upload(PNG, Mime::Png, None, LONG)), "the disk is full");
@@ -139,7 +141,7 @@ fn a_picture_comes_whole_and_is_used_by_its_word() {
 
 #[test]
 fn an_upload_that_breaks_a_rule_is_over() {
-    let (mac, album) = album(times());
+    let (mac, album) = album(times(), false);
     let session = mac.session(&mac.pair("Phone"));
     let bytes = picture(100);
     let held = || mac.server.shared.uploads.held();
@@ -161,7 +163,7 @@ fn an_upload_that_breaks_a_rule_is_over() {
     assert_eq!(broken(&[(0, &bytes), (1, b"x")]), "more of the picture came than the 100 bytes it was said to have");
 
     let ends = |mime: Mime, said: &[u8], sent: &[u8]| {
-        let upload = begin_as(&session, Request::UploadBegin { kind: UploadKind::Image, name: None, mime, size: said.len() as u64, sha256: sum(said) }).unwrap();
+        let upload = begin_as(&session, Request::UploadBegin { kind: UploadKind::Image, name: None, mime: mime.text().into(), size: said.len() as u64, sha256: sum(said) }).unwrap();
         chunk(&session, &upload, 0, sent).unwrap();
         let why = refused(end(&session, &upload));
         assert_eq!((held(), refused(end(&session, &upload)).as_str()), ((0, 0), OVER));
@@ -178,13 +180,15 @@ fn an_upload_that_breaks_a_rule_is_over() {
 
 #[test]
 fn what_cannot_be_taken_is_refused_before_it_comes() {
-    let (mac, album) = album(times());
+    let (mac, album) = album(times(), false);
     let session = mac.session(&mac.pair("Phone"));
-    let said = |size: u64, sha256: &str| begin_as(&session, Request::UploadBegin { kind: UploadKind::Image, name: None, mime: Mime::Png, size, sha256: sha256.into() });
+    let said = |size: u64, sha256: &str| begin_as(&session, Request::UploadBegin { kind: UploadKind::Image, name: None, mime: "image/png".into(), size, sha256: sha256.into() });
     let good = sum(b"");
     for size in [0, MAX_UPLOAD as u64 + 1, u64::MAX] {
         assert_eq!(refused(said(size, &good)), format!("a picture has from 1 to 12582912 bytes, not {size}"));
     }
+    let heic = Request::UploadBegin { kind: UploadKind::Image, name: None, mime: "image/heic".into(), size: 9, sha256: good.clone() };
+    assert_eq!(refused(begin_as(&session, heic)), "a picture is image/png, image/jpeg, image/webp or image/gif, not \"image/heic\"");
     assert_eq!(refused(said(9, "abc")), "the SHA-256 of a picture is 64 hexadecimal digits");
     let large = session.upload(&vec![0; MAX_UPLOAD + 1], Mime::Png, None, LONG);
     assert!(matches!(large, Err(RequestError::NotSent(why)) if why.contains("too large")));
@@ -195,7 +199,7 @@ fn what_cannot_be_taken_is_refused_before_it_comes() {
 
 #[test]
 fn only_so_many_are_under_way_and_each_is_of_its_connection() {
-    let (mac, _album) = album(times());
+    let (mac, _album) = album(times(), false);
     let phones = [mac.pair("One"), mac.pair("Two"), mac.pair("Three")];
     let [one, two, three] = [0, 1, 2].map(|i| mac.session(&phones[i]));
     let bytes = picture(100);
@@ -227,7 +231,7 @@ fn only_so_many_are_under_way_and_each_is_of_its_connection() {
 
 #[test]
 fn a_phone_that_comes_back_is_not_held_up_by_what_it_began() {
-    let (mac, _album) = album(times());
+    let (mac, _album) = album(times(), false);
     let (phone, other) = (mac.pair("Phone"), mac.pair("Other"));
     let bytes = picture(100);
     // Nobody has noticed yet that these two are dead.
@@ -245,7 +249,7 @@ fn a_phone_that_comes_back_is_not_held_up_by_what_it_began() {
 #[test]
 fn one_of_which_nothing_more_comes_is_let_go() {
     let idle = Duration::from_millis(150);
-    let (mac, album) = album(Timing { upload: idle, ..times() });
+    let (mac, album) = album(Timing { upload: idle, ..times() }, false);
     let session = mac.session(&mac.pair("Phone"));
     let bytes = picture(100);
     let upload = begin(&session, &bytes).unwrap();
@@ -258,7 +262,7 @@ fn one_of_which_nothing_more_comes_is_let_go() {
 
 #[test]
 fn an_upload_that_the_phone_gives_up_leaves_nothing() {
-    let (mac, album) = album(times());
+    let (mac, album) = album(times(), false);
     let session = mac.session(&mac.pair("Phone"));
     let bytes = picture(3 * 1024 * 1024);
     let given_up = session.upload_while(&bytes, Mime::Png, None, LONG, |there| there < 1024 * 1024);

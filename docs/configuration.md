@@ -54,7 +54,7 @@ watermark = true      # the NyX mark behind the text
 # port = 47600        # where they do
 # show_pages = true   # they may look at the web pages and windows of NyX
 # show_screen = false # and at the whole screen
-# take_pictures = true # they may send pictures; the Phone panel writes these three
+# take_pictures = true # they may send pictures and files; the Phone panel writes these three
 
 # [colors]
 # foreground = "#DDE3F0"
@@ -141,7 +141,7 @@ Without `enabled` nothing listens until you open the Phone panel, which writes `
 your phones again after you change it.
 `show_pages`, `show_screen` and `take_pictures` are the three switches at the bottom of the panel, for what a phone
 may [look at](remote.md#looking-at-the-mac) and whether it may
-[send pictures](remote.md#pictures-from-a-phone) to an agent or a terminal.
+[send pictures and files](remote.md#pictures-and-files-from-a-phone) to an agent or a terminal.
 
 `wrap` in `[editor]` says whether NyX's editor wraps long lines: `"auto"`
 wraps Markdown, plain text and other prose but not code, `"on"` and `"off"`

@@ -40,5 +40,6 @@ mod term_flow;
 mod term_wire;
 mod terminal;
 mod upload;
+mod upload_file;
 mod upload_wire;
 mod watching;

@@ -19,6 +19,7 @@ use crate::term::TermScreen;
 use crate::topic::{Shot, Topic};
 use crate::request::Request;
 use crate::whose::Whose;
+use crate::upload_limits::UploadLimits;
 use crate::wire::Welcome;
 
 /// What happens as the reply goes on its way, or once it is.
@@ -174,6 +175,8 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -
 
 /// Where the phone is, and what the host does there.
 pub(crate) fn welcome(visit: &Visit) -> Result<Value, String> {
-    let features = visit.shared.host.features().iter().map(|feature| feature.to_string()).collect();
-    serde_json::to_value(Welcome { features, ..visit.shared.welcome.clone() }).map_err(|error| error.to_string())
+    let has = visit.shared.host.features();
+    let limits = UploadLimits::of(has);
+    let features = has.iter().map(|feature| feature.to_string()).collect();
+    serde_json::to_value(Welcome { features, limits, ..visit.shared.welcome.clone() }).map_err(|error| error.to_string())
 }
