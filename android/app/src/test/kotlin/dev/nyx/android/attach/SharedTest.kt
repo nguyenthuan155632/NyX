@@ -12,8 +12,10 @@ import android.content.ClipDescription
 import androidx.core.net.toUri
 import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.link.fake.SampleWorkspace
+import dev.nyx.android.pair.incomingPairLink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +34,7 @@ class SharedTest {
     @Test
     fun `shared pictures are taken, and nothing else`() {
         assertEquals(listOf(one), incomingPictures(share(one)))
+        assertNull(incomingPairLink(share(one).putExtra(Intent.EXTRA_TEXT, "from the web")))
         val several = Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/*")
             .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(one, "content://gallery/2".toUri()))
         assertEquals(2, incomingPictures(several).size)
