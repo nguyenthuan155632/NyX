@@ -1,40 +1,31 @@
 package dev.nyx.android.agent
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.Segment
+import dev.nyx.android.design.Segments
 
 /** The two ways to look at the pane of an agent. */
 enum class AgentSide { Chat, Terminal }
@@ -82,22 +73,22 @@ private fun Status(line: StatusLine) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when (line.tone) {
-            Tone.Quiet -> Unit
-            Tone.Working -> WorkingDots(14.dp)
-            Tone.Waiting -> GlyphIcon(Glyphs.Waiting, 14.dp, colors.accent, onTop = colors.onAccent)
-            Tone.Finished -> GlyphIcon(Glyphs.Finished, 14.dp, colors.good)
-            Tone.Stopped -> GlyphIcon(Glyphs.Cross, 14.dp, colors.bad)
+            StatusTone.Quiet -> Unit
+            StatusTone.Working -> WorkingDots(14.dp)
+            StatusTone.Waiting -> GlyphIcon(Glyphs.Waiting, 14.dp, colors.accent, onTop = colors.onAccent)
+            StatusTone.Finished -> GlyphIcon(Glyphs.Finished, 14.dp, colors.good)
+            StatusTone.Stopped -> GlyphIcon(Glyphs.Cross, 14.dp, colors.bad)
         }
         Text(
             line.text,
             style = when (line.tone) {
-                Tone.Quiet -> AgentType.statusQuiet
-                Tone.Working, Tone.Finished -> AgentType.status
-                Tone.Waiting, Tone.Stopped -> AgentType.statusStrong
+                StatusTone.Quiet -> AgentType.statusQuiet
+                StatusTone.Working, StatusTone.Finished -> AgentType.status
+                StatusTone.Waiting, StatusTone.Stopped -> AgentType.statusStrong
             },
             color = when (line.tone) {
-                Tone.Waiting -> colors.onTint
-                Tone.Stopped -> colors.bad
+                StatusTone.Waiting -> colors.onTint
+                StatusTone.Stopped -> colors.bad
                 else -> colors.muted
             },
             maxLines = 1,
@@ -107,31 +98,16 @@ private fun Status(line: StatusLine) {
 }
 
 @Composable
-internal fun SideSwitch(side: AgentSide, onSwitch: (AgentSide) -> Unit) {
-    Row(
-        Modifier
-            .background(Nyx.colors.sunken, RoundedCornerShape(15.dp))
-            .padding(3.dp)
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Segment(Glyphs.Chat, "Chat", side == AgentSide.Chat) { onSwitch(AgentSide.Chat) }
-        Segment(Glyphs.Prompt, "Terminal", side == AgentSide.Terminal) { onSwitch(AgentSide.Terminal) }
+internal fun SideSwitch(side: AgentSide, onSwitch: (AgentSide) -> Unit) = Segments {
+    for ((each, glyph, name) in Sides) {
+        val chosen = side == each
+        Segment(chosen, { if (!chosen) onSwitch(each) }, Modifier.width(44.dp).semantics { contentDescription = name }) {
+            GlyphIcon(glyph, 21.dp, if (chosen) Nyx.colors.onTint else it)
+        }
     }
 }
 
-@Composable
-private fun Segment(glyph: Glyph, name: String, selected: Boolean, onSelect: () -> Unit) {
-    val colors = Nyx.colors
-    val shape = RoundedCornerShape(12.dp)
-    Box(
-        Modifier
-            .size(44.dp, 40.dp)
-            .clip(shape)
-            .background(if (selected) colors.card else Color.Transparent)
-            .border(1.dp, if (selected) colors.line else Color.Transparent, shape)
-            .selectable(selected, role = Role.Tab) { if (!selected) onSelect() }
-            .semantics { contentDescription = name },
-        contentAlignment = Alignment.Center,
-    ) { GlyphIcon(glyph, 21.dp, if (selected) colors.onTint else colors.muted) }
-}
+private val Sides = listOf(
+    Triple(AgentSide.Chat, Glyphs.Chat, "Chat"),
+    Triple(AgentSide.Terminal, Glyphs.Prompt, "Terminal"),
+)

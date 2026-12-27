@@ -23,7 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.nyx.android.agent.AgentType
+import dev.nyx.android.design.ChangeCount
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
@@ -32,11 +32,13 @@ import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.AgentItem.Step
 import dev.nyx.android.link.StepDetail
 
+private val StepShape = RoundedCornerShape(14.dp)
+
 /** One thing the agent did, on a line. Opened, it shows the lines of an edit or what a command printed. */
 @Composable
 fun StepCard(step: Step, open: Boolean, online: Boolean, onToggle: () -> Unit, onDetail: () -> Unit) {
     val colors = Nyx.colors
-    val shape = RoundedCornerShape(14.dp)
+    val shape = StepShape
     val detail = step.detail
 
     if (open && detail == null && online) LaunchedEffect(step.id) { onDetail() }
@@ -77,7 +79,7 @@ private fun Header(step: Step, open: Boolean, onToggle: () -> Unit) {
         Text(
             step.title,
             Modifier.weight(1f),
-            style = AgentType.stepTitle,
+            style = NyxType.step,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -92,10 +94,7 @@ private fun Header(step: Step, open: Boolean, onToggle: () -> Unit) {
             )
         }
         if (step.added != null || step.removed != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                step.added?.let { Text("+$it", style = AgentType.count, color = colors.good) }
-                step.removed?.let { Text("−$it", style = AgentType.count, color = colors.bad) }
-            }
+            ChangeCount(step.added, step.removed)
         }
         GlyphIcon(Glyphs.Forward, 15.dp, colors.muted, Modifier.graphicsLayer { rotationZ = turn })
     }

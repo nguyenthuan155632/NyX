@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** A text field. On a sheet, which has the colour of a card, [fill] it with the background instead. */
@@ -34,6 +35,10 @@ fun NyxField(
     modifier: Modifier = Modifier,
     style: TextStyle = NyxType.message,
     singleLine: Boolean = true,
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    height: Dp = 60.dp,
+    enabled: Boolean = true,
     options: KeyboardOptions = KeyboardOptions.Default,
     actions: KeyboardActions = KeyboardActions.Default,
     fill: Color = Nyx.colors.card,
@@ -47,6 +52,9 @@ fun NyxField(
         modifier = modifier.fillMaxWidth().semantics { contentDescription = label },
         textStyle = style.copy(color = colors.ink),
         singleLine = singleLine,
+        minLines = minLines,
+        maxLines = maxLines,
+        enabled = enabled,
         keyboardOptions = options,
         keyboardActions = actions,
         interactionSource = interactions,
@@ -54,7 +62,7 @@ fun NyxField(
         decorationBox = { field ->
             Box(
                 Modifier
-                    .heightIn(min = 60.dp)
+                    .heightIn(min = height)
                     .background(fill, FieldShape)
                     .border(
                         if (focused) 2.dp else 1.dp,
@@ -62,9 +70,9 @@ fun NyxField(
                         FieldShape,
                     )
                     .padding(horizontal = 18.dp, vertical = 14.dp),
-                contentAlignment = Alignment.CenterStart,
+                contentAlignment = if (minLines > 1) Alignment.TopStart else Alignment.CenterStart,
             ) {
-                if (value.isEmpty()) Text(placeholder, style = style, color = colors.muted)
+                if (value.isEmpty()) Text(placeholder, style = style, color = colors.muted, maxLines = maxLines)
                 field()
             }
         },

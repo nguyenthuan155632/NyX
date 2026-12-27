@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
@@ -68,40 +69,54 @@ fun NyxSwitch(
     }
 }
 
-/** One of a few: two to four short words side by side on a track. */
+/** One of a few: two to four short words side by side on a track, over the whole width unless it is [narrow]. */
 @Composable
 fun <T> SegmentedControl(
     options: List<T>,
     selected: T,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    narrow: Boolean = false,
     label: @Composable (T) -> String,
-) {
-    val colors = Nyx.colors
-    Row(
-        modifier.fillMaxWidth().background(colors.sunken, FieldShape).selectableGroup().padding(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        for (option in options) {
-            val chosen = option == selected
-            Box(
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = 44.dp)
-                    .clip(KeyShape)
-                    .background(if (chosen) colors.card else Color.Transparent)
-                    .border(1.dp, if (chosen) colors.line else Color.Transparent, KeyShape)
-                    .selectable(chosen, role = Role.RadioButton, onClick = { onSelect(option) })
-                    .padding(horizontal = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    label(option),
-                    style = NyxType.buttonSmall,
-                    color = if (chosen) colors.ink else colors.muted,
-                    textAlign = TextAlign.Center,
-                )
-            }
+) = Segments(if (narrow) modifier else modifier.fillMaxWidth()) {
+    for (option in options) {
+        Segment(option == selected, { onSelect(option) }, if (narrow) Modifier else Modifier.weight(1f)) { color ->
+            Text(
+                label(option),
+                Modifier.padding(horizontal = if (narrow) 12.dp else 0.dp),
+                style = NyxType.buttonSmall,
+                color = color,
+                textAlign = TextAlign.Center,
+            )
         }
     }
+}
+
+/** The track under [Segment]s. */
+@Composable
+fun Segments(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) = Row(
+    modifier.background(Nyx.colors.sunken, FieldShape).selectableGroup().padding(4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    content = content,
+)
+
+/** One of the choices on [Segments]. [content] is given the colour for its words or its icon. */
+@Composable
+fun Segment(
+    chosen: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable (Color) -> Unit,
+) {
+    val colors = Nyx.colors
+    Box(
+        modifier
+            .heightIn(min = 44.dp)
+            .clip(KeyShape)
+            .background(if (chosen) colors.card else Color.Transparent)
+            .border(1.dp, if (chosen) colors.line else Color.Transparent, KeyShape)
+            .selectable(chosen, role = Role.RadioButton, onClick = onSelect)
+            .padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) { content(if (chosen) colors.ink else colors.muted) }
 }

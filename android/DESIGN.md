@@ -37,30 +37,47 @@ Colour is never the only sign: a state has an icon or a word beside its colour.
 
 | Board | Composable | Tokens | When |
 | --- | --- | --- | --- |
-| Buttons | `NyxButton` with a `ButtonLook` and a `ButtonSize` | `accent`, `tint`, `sunken`, `bad` | One `Primary` per screen. `Tinted` or `Outlined` for the second choice, `Danger` for what cannot be undone, `OnAccent` only on a question card. |
+| Buttons | `NyxButton` with a `ButtonLook` and a `ButtonSize` | `accent`, `tint`, `sunken`, `bad` | One `Primary` per screen. `Tinted` or `Outlined` for the second choice, `Text` for the way out, `Danger` for what takes something away, `Grave` for the second and last tap on it, `OnAccent` only on a question card. |
 | Text button | `QuietButton` | `onTint` | An action inside a list or a line of text. |
 | Icon button | `GlyphButton`, `RoundButton` | `ink`, `sunken` | Always with a description. |
 | State | `StatusIcon`, `StatusChip` with a `Status` | one colour per `Status` | What a pane does. The chip has words too. |
-| Tag | `Tag` with a `Tone` | soft colours, `TagShape` | A short fact, such as a severity. |
+| Tag | `Tag` with a `Tone` | soft colours, `TagShape` | A short fact, such as a severity. `Tone.Grave` has the full colour. |
 | Badge | `CountBadge` | `accent` | A number on an icon. |
 | Question card | `QuestionCard` | `accent`, `QuestionShape` | An agent waits. Nothing else fills a card with the accent. |
-| Step card | `StepCard`, `ChangeCount` | `card`, `line` | One step of an agent, with what it changed. |
+| Step card | `StepCard` (package `agent.steps`), `ChangeCount` | `card`, `line` | One step of an agent, which opens to show what it changed or printed. |
 | Tab card | `NyxCard`, `Divider` | `card`, `CardShape` | Any other card. |
-| Split picture | `SplitPicture` with a `SplitSize` | `sunken`, `accent` | How a tab is split, in small. |
+| Split picture | `SplitPicture` with a `SplitSize`, `LayoutMiniature` for the panes of a tab | `sunken`, `accent` | How a tab is split, in small. |
 | Split | `SplitPanes` | | Real content in the places of a `Layout`. |
-| Pane strip | `PaneStrip`, `PaneTab` | `tint` | Switches between the panes of a tab. |
-| Keys | `KeyPad`, `KeyLine`, `KeyCap` | `sunken`, `card`, `KeyShape` | The keys a phone keyboard lacks. |
-| Reply field | `ReplyField` | `card`, `accent` | Writes to an agent: type, speak, send. |
-| Field | `NyxField` | `card`, `FieldShape` | One line of text. On a sheet pass `fill = Nyx.colors.background`. |
-| Switch, segments | `NyxSwitch`, `SegmentedControl` | `accent`, `sunken` | On or off; one of two to four. |
+| Pane strip | `PaneStrip` (package `terminal`) | `tint` | Switches between the panes of a tab. It scrolls when the names do not fit. |
+| Keys | `KeyPad`, `KeyLine`, `KeyCap`; `ExtraKeys` (package `terminal`) puts them together | `sunken`, `card`, `KeyShape` | The keys a phone keyboard lacks. |
+| Reply field | `ReplyField` | `card`, `accent` | Writes to an agent: type, speak, send. Also the note to an agent that repairs. |
+| Field | `NyxField` | `card`, `FieldShape` | One line of text, or more with `minLines`. On a sheet pass `fill = Nyx.colors.background`. |
+| Switch, segments | `NyxSwitch`, `SegmentedControl`, `Segments` with `Segment` for icons | `accent`, `sunken` | On or off; one of two to four. |
 | List | `SectionTitle`, `ListCard`, `ListRow`, `RowDivider` | `card`, `line` | Settings and files. |
 | Diff | `DiffView`, or `DiffLines` inside something that scrolls (package `diff`) | `addedLine`, `removedLine` | Changed code. It is the only one: the Git panel, the findings and the steps of an agent all use it. |
-| Banner | `Banner` with a `Tone` | soft colours | Something about the whole screen, with at most one action. |
-| Sheet | `NyxSheet`, `SheetBody` | `card`, `scrim`, `SheetShape` | A question or a short task over the screen. |
+| Banner | `Banner` with a `Tone`, at `UnderBar` | soft colours | Something about the whole screen, with at most one action. |
+| Sheet | `NyxSheet`, `SheetBody` | `card`, `scrim`, `SheetShape` | A question or a short task over the screen. Pass its `title`; `dims = false` keeps what is behind readable. |
 | Empty, error | `EmptyState` | `Tone` for the ground of the icon | A whole screen without content: say what is so, and what to do. |
 | Loading | `SkeletonBar` | `sunken` | In the shape of what is about to come. |
 | Mark | `Logo`, `Wordmark` | `ink`, `accent` | |
 | Icons | `GlyphIcon` with `Glyphs` | | Add a new one to `Glyphs`. |
+
+### Kept apart
+
+These look like something above and are not, so they stay where they are:
+
+- `TerminalButton` and `NoTerminalPage` (`terminal`) take their colours from the `TermPalette`. The terminal can be
+  dark in the light theme and the other way round, so the colours of `NyxButton` and `EmptyState` would not be
+  readable there. `OpeningPage` has bars of its own for the same reason.
+- `Options` (`agent.ask`) is an answer: one tap sends it. `OptionRow` (`diff`) only marks a choice, which a button then
+  sends. `ChoiceRow` (`settings`) is a row of a `ListCard`.
+- `FilterRow` (`diff`) scrolls sideways with any number of choices. `SegmentedControl` fits two to four.
+- `BubbleButton` (`terminal`) stands on the dark bubble over a selection, close to others like it.
+- `CodeBlock` (`agent.steps`) and the output on `RefusedCard` (`changes`) are always dark, as in a terminal: they use
+  `TerminalColors.Dark` in both themes.
+- `cardRow` (`diff`) draws a card in pieces, one for each row of a lazy list. `ListCard` holds all of its rows.
+- `AgentType`, `TerminalType` and `DiffType` have the sizes that only one feature uses. A size that two of them need
+  belongs in `NyxType`.
 
 ## Wide screens
 

@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.design.ChangeCount
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
@@ -41,7 +42,6 @@ import dev.nyx.android.design.QuietButton
 import dev.nyx.android.design.RoundButton
 import dev.nyx.android.design.SkeletonBar
 import dev.nyx.android.diff.DiffType
-import dev.nyx.android.diff.LineCounts
 import dev.nyx.android.diff.bones
 import dev.nyx.android.diff.cardRow
 import dev.nyx.android.link.ChangedFile
@@ -159,10 +159,10 @@ private fun FileRow(
                             overflow = TextOverflow.StartEllipsis,
                         )
                     }
-                    if (narrow) LineCounts(file.added, file.removed)
+                    if (narrow) ChangeCount(file.added, file.removed)
                 }
             }
-            if (!narrow) LineCounts(file.added, file.removed)
+            if (!narrow) ChangeCount(file.added, file.removed)
         }
         RoundButton(
             if (file.staged) Glyphs.Minus else Glyphs.Plus,

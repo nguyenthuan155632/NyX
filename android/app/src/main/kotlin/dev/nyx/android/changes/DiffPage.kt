@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
+import dev.nyx.android.design.ChangeCount
 import dev.nyx.android.design.Divider
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
@@ -30,7 +31,6 @@ import dev.nyx.android.design.RoundButton
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.DiffView
 import dev.nyx.android.diff.FileBar
-import dev.nyx.android.diff.LineCounts
 import dev.nyx.android.diff.Mark
 import dev.nyx.android.diff.PageLayout
 import dev.nyx.android.diff.WrapSwitch
@@ -72,7 +72,7 @@ fun DiffPage(
                         overflow = TextOverflow.StartEllipsis,
                     )
                 }
-                LineCounts(file.added, file.removed)
+                ChangeCount(file.added, file.removed)
             }
         }
         offline()

@@ -14,7 +14,6 @@ object DiffType {
     val code = NyxType.path.at(13f, 21f).copy(fontFeatureSettings = "'calt' 0")
     val codeLarge = code.at(14f, 23f)
     val lineNumber = NyxType.path.at(12f, 21f)
-    val counts = NyxType.path.copy(fontWeight = FontWeight.SemiBold)
     val folder = NyxType.path.at(12f, 18f)
     val branch = NyxType.path.at(13f, 20f)
     val letter = NyxType.path.at(13f, 20f, FontWeight.SemiBold)

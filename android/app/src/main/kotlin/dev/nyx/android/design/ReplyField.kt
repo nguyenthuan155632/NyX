@@ -16,6 +16,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -39,14 +41,16 @@ fun ReplyField(
     modifier: Modifier = Modifier,
     onSpeak: (() -> Unit)? = null,
     enabled: Boolean = true,
+    canSend: Boolean = value.isNotBlank(),
+    focus: FocusRequester? = null,
 ) {
     val colors = Nyx.colors
-    val ready = enabled && value.isNotBlank()
+    val ready = enabled && canSend
     Row(modifier, Arrangement.spacedBy(8.dp), Alignment.Bottom) {
         BasicTextField(
             value = value,
             onValueChange = onChange,
-            modifier = Modifier.weight(1f).semantics { contentDescription = labels.field },
+            modifier = Modifier.weight(1f).then(if (focus != null) Modifier.focusRequester(focus) else Modifier).semantics { contentDescription = labels.field },
             enabled = enabled,
             textStyle = NyxType.body.copy(color = colors.ink),
             maxLines = 5,
@@ -64,7 +68,7 @@ fun ReplyField(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.weight(1f).padding(vertical = 13.dp)) {
-                        if (value.isEmpty()) Text(placeholder, style = NyxType.body, color = colors.muted)
+                        if (value.isEmpty()) Text(placeholder, style = NyxType.body, color = colors.muted, maxLines = 1)
                         field()
                     }
                     if (onSpeak != null) {

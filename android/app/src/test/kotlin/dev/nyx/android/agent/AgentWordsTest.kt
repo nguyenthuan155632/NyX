@@ -2,21 +2,21 @@ package dev.nyx.android.agent
 
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentStatus
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import java.time.ZoneId
 
 class AgentWordsTest {
     private fun status(status: AgentStatus, place: String? = "api-server") = statusLine(status, place)
 
     @Test
     fun `every status has its words`() {
-        assertEquals(StatusLine("Opening", Tone.Quiet), status(AgentStatus.Loading))
-        assertEquals(StatusLine("Ready in api-server", Tone.Quiet), status(AgentStatus.Ready))
-        assertEquals(StatusLine("Working in api-server", Tone.Working), status(AgentStatus.Working("Editing a.ts")))
-        assertEquals(StatusLine("Waiting for you", Tone.Waiting), status(AgentStatus.Waiting))
-        assertEquals(StatusLine("Finished", Tone.Finished), status(AgentStatus.Finished))
-        assertEquals(StatusLine("Stopped", Tone.Stopped), status(AgentStatus.Stopped("It crashed.")))
+        assertEquals(StatusLine("Opening", StatusTone.Quiet), status(AgentStatus.Loading))
+        assertEquals(StatusLine("Ready in api-server", StatusTone.Quiet), status(AgentStatus.Ready))
+        assertEquals(StatusLine("Working in api-server", StatusTone.Working), status(AgentStatus.Working("Editing a.ts")))
+        assertEquals(StatusLine("Waiting for you", StatusTone.Waiting), status(AgentStatus.Waiting))
+        assertEquals(StatusLine("Finished", StatusTone.Finished), status(AgentStatus.Finished))
+        assertEquals(StatusLine("Stopped", StatusTone.Stopped), status(AgentStatus.Stopped("It crashed.")))
     }
 
     @Test
@@ -28,7 +28,7 @@ class AgentWordsTest {
     @Test
     fun `without the link it tells what was seen last`() {
         fun last(status: AgentStatus?) = status(AgentStatus.ReadOnly(status))
-        assertEquals(StatusLine("Last seen waiting for you", Tone.Quiet), last(AgentStatus.Waiting))
+        assertEquals(StatusLine("Last seen waiting for you", StatusTone.Quiet), last(AgentStatus.Waiting))
         assertEquals("Last seen working", last(AgentStatus.Working("x")).text)
         assertEquals("Not connected", last(AgentStatus.Loading).text)
         assertEquals("Not connected", last(null).text)

@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.agent.steps.StepCard
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.EmptyState
 import dev.nyx.android.design.Glyphs
@@ -32,8 +33,9 @@ import dev.nyx.android.design.SectionTitle
 import dev.nyx.android.design.SheetHandle
 import dev.nyx.android.design.SheetShape
 import dev.nyx.android.design.SkeletonBar
-import dev.nyx.android.design.StepCard
 import dev.nyx.android.design.Wordmark
+import dev.nyx.android.link.AgentItem
+import dev.nyx.android.link.AgentItem.Step.Kind
 
 /** The card of a tab, which stands between these two on the board, belongs to the home screen. */
 @Composable
@@ -44,7 +46,8 @@ internal fun CardGallery() = BoardPart {
             NyxButton("See terminal", {}, Modifier.weight(1f), ButtonLook.OnAccentOutlined)
         }
     }
-    StepCard(Glyphs.Pencil, "Edited timeout.ts", added = 12, removed = 4, onClick = {})
+    val step = AgentItem.Step("edit", Kind.Edit, "Edited timeout.ts", added = 12, removed = 4)
+    StepCard(step, open = false, online = true, onToggle = {}, onDetail = {})
 }
 
 @Composable

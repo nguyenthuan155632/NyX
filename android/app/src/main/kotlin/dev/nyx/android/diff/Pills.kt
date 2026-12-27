@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.SegmentedControl
 
 /** One of a few, in a row that scrolls when it is longer than the screen. */
 @Composable
@@ -50,24 +51,5 @@ fun <T> FilterRow(options: List<Pair<T, String>>, selected: T, modifier: Modifie
 
 /** Whether long lines wrap or scroll. */
 @Composable
-fun WrapSwitch(wrap: Boolean, onWrap: (Boolean) -> Unit, modifier: Modifier = Modifier) {
-    val colors = Nyx.colors
-    Row(
-        modifier.background(colors.sunken, RoundedCornerShape(16.dp)).padding(4.dp).selectableGroup(),
-    ) {
-        for ((value, label) in listOf(true to "Wrap", false to "Scroll")) {
-            val on = value == wrap
-            val shape = RoundedCornerShape(12.dp)
-            Box(
-                Modifier
-                    .heightIn(min = 40.dp)
-                    .clip(shape)
-                    .background(if (on) colors.card else Color.Transparent)
-                    .border(1.dp, if (on) colors.line else Color.Transparent, shape)
-                    .selectable(on, role = Role.RadioButton) { onWrap(value) }
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(label, style = NyxType.label, color = if (on) colors.ink else colors.muted) }
-        }
-    }
-}
+fun WrapSwitch(wrap: Boolean, onWrap: (Boolean) -> Unit, modifier: Modifier = Modifier) =
+    SegmentedControl(listOf(true, false), wrap, onWrap, modifier, narrow = true) { if (it) "Wrap" else "Scroll" }

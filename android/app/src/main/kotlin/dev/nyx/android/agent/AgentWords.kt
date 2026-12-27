@@ -10,21 +10,21 @@ import java.util.Locale
 
 // The words of the agent view. Pure functions.
 
-enum class Tone { Quiet, Working, Waiting, Finished, Stopped }
+enum class StatusTone { Quiet, Working, Waiting, Finished, Stopped }
 
 /** The line under the name of the agent. */
-data class StatusLine(val text: String, val tone: Tone)
+data class StatusLine(val text: String, val tone: StatusTone)
 
 /** [place] is the title of the tab the agent is in. */
 fun statusLine(status: AgentStatus, place: String?): StatusLine = when (status) {
-    AgentStatus.Loading -> StatusLine("Opening", Tone.Quiet)
-    AgentStatus.Ready -> StatusLine(within("Ready", place), Tone.Quiet)
-    is AgentStatus.Working -> StatusLine(within("Working", place), Tone.Working)
-    AgentStatus.Waiting -> StatusLine("Waiting for you", Tone.Waiting)
-    AgentStatus.Finished -> StatusLine("Finished", Tone.Finished)
-    is AgentStatus.Stopped -> StatusLine("Stopped", Tone.Stopped)
-    is AgentStatus.ReadOnly -> StatusLine(lastSeen(status.last), Tone.Quiet)
-    AgentStatus.Unavailable -> StatusLine("Only the terminal can be shown", Tone.Quiet)
+    AgentStatus.Loading -> StatusLine("Opening", StatusTone.Quiet)
+    AgentStatus.Ready -> StatusLine(within("Ready", place), StatusTone.Quiet)
+    is AgentStatus.Working -> StatusLine(within("Working", place), StatusTone.Working)
+    AgentStatus.Waiting -> StatusLine("Waiting for you", StatusTone.Waiting)
+    AgentStatus.Finished -> StatusLine("Finished", StatusTone.Finished)
+    is AgentStatus.Stopped -> StatusLine("Stopped", StatusTone.Stopped)
+    is AgentStatus.ReadOnly -> StatusLine(lastSeen(status.last), StatusTone.Quiet)
+    AgentStatus.Unavailable -> StatusLine("Only the terminal can be shown", StatusTone.Quiet)
 }
 
 /** The same line over the terminal of the agent in [pane], where only the state of the pane is known. */

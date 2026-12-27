@@ -12,8 +12,6 @@ object AgentType {
     val status = NyxType.small.copy(fontSize = 13.5.sp, lineHeight = 18.sp)
     val statusStrong = status.copy(fontWeight = FontWeight.SemiBold)
 
-    val stepTitle = NyxType.paneName.copy(fontSize = 14.5.sp)
-    val count = NyxType.path.copy(fontWeight = FontWeight.SemiBold)
     val activity = NyxType.small.copy(fontSize = 15.sp, lineHeight = 21.sp)
     val strip = NyxType.label.copy(fontSize = 15.5.sp, lineHeight = 21.sp)
     val riskNote = NyxType.paneName.copy(fontSize = 14.5.sp)

@@ -41,13 +41,3 @@ fun FileBar(title: String, position: String?, onBack: (() -> Unit)?, below: @Com
         if (position != null) Text(position, style = NyxType.smallMedium, color = Nyx.colors.muted)
     }
 }
-
-/** "+12 −4". */
-@Composable
-fun LineCounts(added: Int, removed: Int, modifier: Modifier = Modifier) {
-    Row(modifier) {
-        Text("+$added", style = DiffType.counts, color = Nyx.colors.good, maxLines = 1)
-        Spacer(Modifier.width(6.dp))
-        Text("−$removed", style = DiffType.counts, color = Nyx.colors.bad, maxLines = 1)
-    }
-}
