@@ -248,8 +248,12 @@ What holds:
   Claude Code puts around it for the agent.
 - **Files read one after another are one step**, `Read 3 files` with their names
   for its note, under the id of the first.
+- **A command of Claude Code is a prompt**, as it was typed: `/compact keep the names`. What
+  one of its own printed follows as a `Message`, without its colours and as a block of code
+  when it has several lines. So does `Unknown command: /zzz`. What the agent is told
+  because of a command, and the summary it goes on from after `/compact`, are left out.
 - **Left out**: what the agent thinks, lines Claude Code writes for itself
-  (commands, reminders), what a subagent does, which is [a conversation of its
+  (reminders), what a subagent does, which is [a conversation of its
   own](#subagents), and the whole of a file that was changed.
 - **A result is told only where it can be read honestly.** A command that failed
   says `exit 1`. A count (`25 passed`, `1 failed`) is told only from the summary

@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 use super::picture::{Picture, PictureSource, inline};
 use super::result::{counted, diff, excerpt, of_command, output};
 use super::subagent::{self, SubAgent, millis};
-use super::{Outcome, Row, StepDetail, StepKind, limits, pasted, refusal, step};
+use super::{Outcome, Row, StepDetail, StepKind, limits, local, pasted, refusal, step};
 use crate::Millis;
 use crate::info::{self, Info};
 use crate::text::{capped, file_name, one_line};
@@ -22,14 +22,15 @@ const NOT_TYPED: [&str; 8] = ["<command-name>", "<command-message>", "<local-com
 /// What `line` adds to the conversation. `side`: the transcript is of a subagent.
 pub(super) fn rows(line: &str, side: bool) -> Vec<Row> {
     // Before it is parsed: most lines are neither, and some are long.
-    if !line.contains("\"user\"") && !line.contains("\"assistant\"") && !line.contains("\"permission-mode\"") && !line.contains("<task-notification>") {
+    if !line.contains("\"user\"") && !line.contains("\"assistant\"") && !line.contains("\"permission-mode\"") && !line.contains("<task-notification>") && !local::may_be(line) {
         return Vec::new();
     }
     let Ok(Value::Object(top)) = serde_json::from_str::<Value>(line) else {
         return Vec::new();
     };
     let flag = |key: &str| top.get(key).and_then(Value::as_bool).unwrap_or(false);
-    if flag("isSidechain") && !side {
+    // What the agent is told of a conversation that was summed up is not the person's.
+    if (flag("isSidechain") && !side) || flag("isCompactSummary") {
         return Vec::new();
     }
     let id = top.get("uuid").and_then(Value::as_str).unwrap_or_default();
@@ -40,9 +41,13 @@ pub(super) fn rows(line: &str, side: bool) -> Vec<Row> {
     }
     let mut rows: Vec<Row> = Some(runs(&top)).filter(|info| !info.is_empty()).map(Row::Runs).into_iter().collect();
     rows.append(&mut match (top.get("type").and_then(Value::as_str), content) {
-        (Some("user"), Some(Value::String(text))) => prompt(id, text, Vec::new()).into_iter().collect(),
+        (Some("user"), Some(Value::String(text))) => match local::printed(text) {
+            Some(markdown) => vec![Row::Message { id: id.to_string(), markdown }],
+            None => prompt(id, text, Vec::new()).into_iter().collect(),
+        },
         (Some("user"), Some(Value::Array(blocks))) => of_user(id, blocks, &top, line),
         (Some("assistant"), Some(Value::Array(blocks))) => of_assistant(id, blocks, at(&top)),
+        (Some("system"), None) => local::of_system(id, &top).into_iter().collect(),
         _ => Vec::new(),
     });
     rows.extend(subagent::notice(&top).map(Row::Subagent));
@@ -62,7 +67,8 @@ fn runs(top: &Map<String, Value>) -> Info {
 }
 
 fn prompt(id: &str, text: &str, pictures: Vec<Picture>) -> Option<Row> {
-    let text = text.trim();
+    let command = local::typed(text);
+    let text = command.as_deref().unwrap_or(text).trim();
     let typed = !(text.is_empty() && pictures.is_empty()) && !NOT_TYPED.iter().any(|start| text.starts_with(start));
     typed.then(|| Row::Prompt { id: id.to_string(), text: pasted::unmarked(text), pictures })
 }

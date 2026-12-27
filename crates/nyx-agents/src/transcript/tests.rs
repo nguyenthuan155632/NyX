@@ -88,6 +88,7 @@ fn a_transcript_of_claude_is_read_as_a_conversation() {
             "Run toolu_b1: Ran pnpm test auth | note Run the auth tests | result 25 passed | detail",
             "Run toolu_b2: Ran pnpm lint --max-warnings 0 | note Lint the project | result exit 1 | failed | detail",
             "Other toolu_q1: Asked: The linter forbids 5_000. What should I do? | result Write 5000",
+            "prompt u22: /model",
             "Read toolu_i1: Read login.png",
             "Edit toolu_w1: Created timeouts.md | +3 -0 | detail",
             "Search toolu_g1: Searched for TIMEOUT_MS",

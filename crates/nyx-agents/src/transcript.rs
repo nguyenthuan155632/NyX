@@ -25,6 +25,7 @@ mod claude;
 mod codex;
 mod conversation;
 pub mod limits;
+mod local;
 mod pasted;
 mod picture;
 mod refusal;

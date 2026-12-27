@@ -16,6 +16,7 @@
 //! of it panic.
 
 pub mod answer;
+pub mod commands;
 pub mod hook;
 pub mod info;
 pub mod setup;
