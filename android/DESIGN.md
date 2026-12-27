@@ -100,6 +100,23 @@ switch to the terminal are theirs. The rest reads as a chat:
 - Holding a message offers to copy it or to select its text. What a held finger does is among the actions of a screen
   reader too.
 
+## Pictures of the Mac
+
+The picture is the page: it has all the room, on `sunken`, and what belongs to it stays at
+the edges (package `look`).
+
+- The line under the name says how old the picture is. A picture is sent only when it
+  changed, so after a while without one the line says that it is live and the same, not that
+  it is old.
+- A page has a bar for its keys. A window and a screen have the tag **View only** instead,
+  and nothing on them answers a tap.
+- Where NyX refuses, its own words are shown as they come, with what to do about it.
+- A low screen keeps its height for the picture: the controls stand at the side, and the
+  age lies over a corner.
+- After five minutes without a touch it stops, and says so over the picture.
+- A picture is enlarged with `Modifier.enlarging` and `Zoom`, here as in the viewer of a
+  conversation.
+
 ## The text of a terminal
 
 A pane that keeps the size it has on the Mac can be wider than the phone. `TextWidth.kt` decides how large its text is:

@@ -28,6 +28,7 @@ its place.
 | Conversation of an agent (`agent`) | live, with answers and replies | a line of text answers it, or its terminal opens |
 | Changes (`git`) | live | the page says so |
 | Findings (`findings`) | live | the page says so |
+| Pictures of the Mac (`look`) | a page, a window or a screen, followed while it is in view; a page takes taps and text; what the Mac sent, with a silent notification | the page says so |
 | Notifications | buttons for what an agent asks | the plain question, with a text field |
 
 When the connection is lost, all of them keep what they showed last and go on as soon as
@@ -59,7 +60,7 @@ is for arm64 alone, so an emulator has to be an arm64 one. The app is in
 `fake_mac` is a stand-in for the Mac: a small workspace with an agent that works and asks
 by itself, terminals that echo what is typed (`help` lists their commands), changed files
 and a review. A commit message with "refuse" in it is refused. With `--bare` it has only
-the workspace.
+the workspace. It sends no pictures of a screen: those are in the sample content.
 
 ```sh
 ./gradlew :app:buildFakeMac
@@ -96,6 +97,7 @@ parts together and `main/MainScreen` leads from page to page.
 | `terminal` | A pane as a terminal: drawing, keys, selection |
 | `voice` | Speech recognition, and spoken words as typed commands |
 | `changes`, `findings`, `diff` | The Git panel, the findings of a review, and the lines both show |
+| `look` | Pictures of a page, a window or a screen of the Mac, and what the Mac sent. `LookModel` decides when something is watched |
 | `notify` | Notifications and the service that keeps the link open |
 | `settings` | What the user can choose, and where it is stored |
 | `design` | Colours, type and controls. `design/gallery` shows them in the previews |
