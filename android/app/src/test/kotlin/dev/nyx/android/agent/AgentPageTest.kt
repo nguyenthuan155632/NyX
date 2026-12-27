@@ -99,6 +99,19 @@ class AgentPageTest {
     }
 
     @Test
+    fun `the pane of a conversation was closed`() {
+        open(view(AgentStatus.Stopped(), sample.tested).copy(closed = true))
+        sees("The pane of claude was closed. You can still read what was said.")
+        sees("Closed")
+        misses("claude stopped by itself")
+        misses("Start again")
+        misses("See terminal")
+        for (way in listOf("Look at what it works on", "Terminal")) compose.onNodeWithContentDescription(way).assertDoesNotExist()
+        change(permission.copy(closed = true))
+        misses("Approve once")
+    }
+
+    @Test
     fun `a panel that has just risen takes no tap`() {
         open(permission, millis = 100)
         compose.onNodeWithText("Approve once").performClick()

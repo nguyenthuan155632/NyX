@@ -1,8 +1,12 @@
 package dev.nyx.android.agent
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.ViewModel
@@ -14,6 +18,7 @@ import dev.nyx.android.agent.pictures.PictureStore
 import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.link.AgentLink
 import dev.nyx.android.link.AgentSession
+import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.main.currentTime
@@ -52,6 +57,10 @@ fun AgentScreen(
     val now = currentTime(workspace)
     val tab = workspace?.windows.orEmpty().flatMap { it.tabs }.find { tab -> tab.panes.any { it.id == pane } }
     val shown = tab?.panes?.find { it.id == pane }
+    val unnamed = stringResource(R.string.agent_unnamed)
+    // Its name stays when the pane is closed while the conversation is open.
+    var name by rememberSaveable(pane) { mutableStateOf<String?>(null) }
+    LaunchedEffect(shown?.name) { shown?.let { name = it.name } }
 
     val actions = remember(session, onBack, onTerminal, onRetry, onLook, onLookBeside) {
         AgentActions(
@@ -74,7 +83,7 @@ fun AgentScreen(
     AgentDebugMenu(session) { gesture ->
         AgentPage(
             view = AgentView(
-                name = shown?.name ?: stringResource(R.string.agent_unnamed),
+                name = shown?.name ?: name ?: unnamed,
                 place = tab?.title,
                 folder = tab?.folder,
                 status = status,
@@ -84,6 +93,8 @@ fun AgentScreen(
                 since = shown?.takeIf { it.state == Pane.State.Working }?.since,
                 now = now,
                 readingOlder = readingOlder,
+                // Without the Mac nobody knows, and the page says already that it is away.
+                closed = workspace != null && shown == null && status !is AgentStatus.ReadOnly,
             ),
             voice = voice,
             bottom = bottom,

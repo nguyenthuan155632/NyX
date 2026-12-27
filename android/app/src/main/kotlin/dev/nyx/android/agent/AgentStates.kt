@@ -77,6 +77,19 @@ fun NoConversation(agent: String, onTerminal: () -> Unit, modifier: Modifier = M
     NyxButton(stringResource(R.string.home_see_terminal), onTerminal, Modifier.padding(top = 6.dp))
 }
 
+/** The end of a conversation whose pane was closed, here or on the Mac. */
+@Composable
+fun ClosedCard(agent: String) = Text(
+    stringResource(R.string.agent_closed_text, agent),
+    Modifier
+        .fillMaxWidth()
+        .background(Nyx.colors.card, CardShape)
+        .border(1.dp, Nyx.colors.line, CardShape)
+        .padding(horizontal = 19.dp, vertical = 17.dp),
+    style = AgentType.activity,
+    color = Nyx.colors.muted,
+)
+
 /** At the end of the conversation of an agent whose process ended. */
 @Composable
 fun StoppedCard(agent: String, stopped: AgentStatus.Stopped, onTerminal: () -> Unit, onRestart: () -> Unit) {

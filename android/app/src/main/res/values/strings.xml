@@ -342,6 +342,8 @@
     <string name="agent_unreadable">Can’t read this conversation</string>
     <string name="agent_unreadable_text">The terminal shows everything %1$s says, and takes your answers too.</string>
     <string name="agent_stopped_itself">%1$s stopped by itself</string>
+    <string name="agent_closed">Closed</string>
+    <string name="agent_closed_text">The pane of %1$s was closed. You can still read what was said.</string>
     <string name="agent_start_again">Start again</string>
     <string name="agent_opening">Opening</string>
     <string name="agent_ready">Ready</string>

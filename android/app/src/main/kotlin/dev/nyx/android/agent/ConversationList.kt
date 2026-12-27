@@ -76,6 +76,8 @@ data class ConversationEnd(
     val question: String? = null,
     val onQuestion: () -> Unit = {},
     val stopped: AgentStatus.Stopped? = null,
+    /** The pane is no longer there, so there is nothing to start again or to look at. */
+    val closed: Boolean = false,
     val onTerminal: () -> Unit = {},
     val onRestart: () -> Unit = {},
 )
@@ -167,6 +169,7 @@ fun ConversationList(
             }
             end.question?.let { question -> extra("question", space) { QuestionStrip(question, end.onQuestion) } }
             end.stopped?.let { extra("stopped", space) { StoppedCard(agent, it, end.onTerminal, end.onRestart) } }
+            if (end.closed) extra("closed", space) { ClosedCard(agent) }
         }
         AnimatedVisibility(readingOlder, Modifier.align(Alignment.TopCenter).padding(top = Space.s8), enter = fadeIn(), exit = fadeOut()) {
             ReadingOlder()

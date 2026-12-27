@@ -93,6 +93,17 @@ class PaneFlowTest {
     }
 
     @Test
+    fun `a conversation whose pane is closed stays to be read, under its name`() {
+        open(OpenRequest.Agent(1, 1, 11))
+        seesNo("Closed")
+        show(Scene.NoTabs)
+        sees("Closed")
+        sees("The pane of claude was closed. You can still read what was said.")
+        seesNoWay()
+        picture("agent-pane-closed")
+    }
+
+    @Test
     @Config(qualifiers = FOLDABLE)
     fun `beside the tabs a kept pane has no way to its terminal`() {
         show(Scene.AgentKept)

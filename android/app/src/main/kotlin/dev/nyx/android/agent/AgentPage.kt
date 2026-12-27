@@ -47,6 +47,7 @@ import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.agent.voice.VoiceState
 import dev.nyx.android.design.LowBelow
 import dev.nyx.android.design.NyxSheet
+import dev.nyx.android.design.Space
 import dev.nyx.android.design.WideFrom
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentItem
@@ -71,6 +72,8 @@ data class AgentView(
     val now: Long = System.currentTimeMillis() / 1000,
     /** What is before the first item is on its way. */
     val readingOlder: Boolean = false,
+    /** Its pane is no longer there. What was said can still be read. */
+    val closed: Boolean = false,
 )
 
 class AgentActions(
@@ -146,7 +149,7 @@ private fun Chat(
     modifier: Modifier,
     titleModifier: Modifier,
 ) {
-    val ask = view.ask
+    val ask = view.ask.takeUnless { view.closed }
     val online = view.status !is AgentStatus.ReadOnly
     var draft by rememberSaveable { mutableStateOf("") }
     var speaking by remember { mutableStateOf(false) }
@@ -194,12 +197,16 @@ private fun Chat(
     val top: @Composable () -> Unit = {
         AgentTopBar(
             name = view.name,
-            status = statusLine(view.status, view.place, rememberWords(), view.since, view.now),
+            status = if (view.closed) {
+                StatusLine(stringResource(R.string.agent_closed), StatusTone.Quiet)
+            } else {
+                statusLine(view.status, view.place, rememberWords(), view.since, view.now)
+            },
             side = AgentSide.Chat,
             onBack = actions.back.takeIf { switch },
-            onSwitch = if (switch) ({ actions.openTerminal() }) else null,
+            onSwitch = if (switch && !view.closed) ({ actions.openTerminal() }) else null,
             titleModifier = titleModifier,
-            onLook = if (switch) actions.look else actions.lookBeside,
+            onLook = (if (switch) actions.look else actions.lookBeside).takeUnless { view.closed },
         )
     }
     val opened = rememberOpened()
@@ -241,7 +248,7 @@ private fun Chat(
                 text = draft,
                 onChange = { draft = it },
                 hint = if (view.status == AgentStatus.Ready) stringResource(R.string.agent_ask, view.name) else stringResource(R.string.agent_reply_to, view.name),
-                enabled = view.status.takesReplies(),
+                enabled = !view.closed && view.status.takesReplies(),
                 focus = writing,
                 bottom = bottom,
                 onSpeak = {
@@ -323,14 +330,15 @@ private fun Middle(
         return ConversationList(
             agent = view.name,
             items = view.items,
-            working = status as? AgentStatus.Working,
+            working = (status as? AgentStatus.Working).takeUnless { view.closed },
             online = online,
             pictures = pictures,
             bottom = covered,
             end = ConversationEnd(
-                question = view.ask?.question?.takeIf { dock !is Dock.Answers },
+                question = view.ask?.question?.takeIf { dock !is Dock.Answers && !view.closed },
                 onQuestion = onQuestion,
-                stopped = status as? AgentStatus.Stopped,
+                stopped = (status as? AgentStatus.Stopped).takeUnless { view.closed },
+                closed = view.closed,
                 onTerminal = actions.openTerminal,
                 onRestart = actions.restart,
             ),
@@ -341,6 +349,7 @@ private fun Middle(
         )
     }
     val aside = modifier.padding(bottom = covered())
+    if (view.closed) return Column(aside.padding(Space.s20)) { ClosedCard(view.name) }
     when (last) {
         null, AgentStatus.Loading -> ReadingSkeleton(aside)
         AgentStatus.Unavailable -> NoConversation(view.name, actions.openTerminal, aside)
