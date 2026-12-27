@@ -30,6 +30,7 @@
 //! the GitHub CLI (`gh`) the user is signed in with.
 
 mod branch;
+mod commit;
 mod compare;
 mod diff;
 mod error;
@@ -43,6 +44,7 @@ mod sync;
 mod words;
 
 pub use branch::{Branch, Branches, PushTarget, Remote, RemoteBranch, RemoteUrl, UniqueCommits};
+pub use commit::{CommitRefusal, Committed, NotCommitted};
 pub use diff::{Diff, DiffLimits, DiffLine, FileDiff, Hunk, LineKind, SplitRow, parse_diff, split_rows};
 pub use error::{Error, Result};
 pub use graph::{Edge, Graph, GraphRow};

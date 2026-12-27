@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use apart::is_apart;
 use nyx_git::{
-    DiffLimits, Error, FileStatus, Graph, Group, Head, LineKind, LogQuery, LogScope, Operation, PushMode, PushTarget, RefKind, Repo, Upstream,
+    CommitRefusal, Committed, DiffLimits, Error, FileStatus, Graph, Group, Head, LineKind, LogQuery, LogScope, NotCommitted, Operation, PushMode, PushTarget, RefKind, Repo, Upstream,
 };
 
 /// A fixed time for commits made through the crate (2023-11-14).
@@ -796,6 +796,44 @@ fn kill_left_behind(file: &Path) {
     for pid in std::fs::read_to_string(file).unwrap_or_default().lines() {
         let _ = Command::new("kill").arg(pid.trim()).status();
     }
+}
+
+#[test]
+fn a_commit_that_is_refused_says_why_and_in_which_words() {
+    if apart() {
+        return;
+    }
+    let t = Temp::new("refused");
+    let (dir, repo) = repo_with_commit(&t, "r");
+    let refused = |message: &str| match repo.try_commit(message).unwrap() {
+        Committed::Refused(CommitRefusal { why, words }) => (why, words),
+        done => panic!("{done:?}"),
+    };
+    assert!(repo.try_commit(" \n").is_err(), "it is not even tried");
+    let (why, words) = refused("Nothing");
+    assert_eq!(why, NotCommitted::NothingStaged);
+    assert!(words.contains("nothing to commit"), "{words}");
+    write(&dir, "a.txt", "one\n");
+    assert_eq!(refused("Not staged").0, NotCommitted::NothingStaged);
+
+    // All that the hook prints is there, however long.
+    repo.stage(&[Path::new("a.txt")]).unwrap();
+    let hooks = dir.join(".git/hooks");
+    hook(&hooks, "pre-commit", "i=0; while [ $i -lt 100 ]; do echo \"lint: line $i\"; i=$((i + 1)); done; echo 'error: 100 problems' >&2; exit 1");
+    let (why, words) = refused("Hooked");
+    assert_eq!(why, NotCommitted::Hook);
+    assert!(words.starts_with("lint: line 0\n") && words.ends_with("lint: line 99\nerror: 100 problems"), "{words}");
+    assert_eq!(repo.status().unwrap().staged.len(), 1, "it is staged still");
+
+    std::fs::remove_file(hooks.join("pre-commit")).unwrap();
+    let Committed::Done(sha) = repo.try_commit("Second\n\nWith a body").unwrap() else { panic!("not done") };
+    assert_eq!(sha, git(&dir, &["rev-parse", "HEAD"]));
+    assert_eq!(repo.find_commit(&sha).unwrap().subject, "Second");
+
+    git(&dir, &["switch", "-q", "-c", "other", "HEAD~1"]);
+    commit_file(&dir, "a.txt", "OTHER\n", "other side", T0 + 1);
+    assert!(!Command::new("git").current_dir(&dir).args(["merge", "-q", "main"]).output().unwrap().status.success());
+    assert_eq!(refused("Merge").0, NotCommitted::Conflicts);
 }
 
 #[test]
