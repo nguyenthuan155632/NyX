@@ -138,7 +138,7 @@ impl App {
             // Held down, ⌘W would close editor after editor and ⌘/ toggle
             // back and forth: only moves, deletes and undo repeat.
             if !event.repeat || input::editor_key_repeats(&event.logical_key, shortcut.as_deref()) {
-                self.send_to_editor(wid, bytes);
+                self.send_key(wid, bytes);
             }
             return;
         }
@@ -173,27 +173,28 @@ impl App {
         }
 
         if let Some(bytes) = input::encode_key(&event, mods, mode, self.config.option_as_alt) {
-            {
-                let mut guard = pane.term.lock();
-                guard.term.scroll_display(Scroll::Bottom);
-                guard.term.clear_selection();
-            }
-            pane.write(bytes);
-            self.redraw(wid);
+            self.send_key(wid, bytes);
         }
     }
 
-    /// Send `bytes` from `editor_key` to the focused pane of `wid`.
-    pub(super) fn send_to_editor(&mut self, wid: WindowId, bytes: Vec<u8>) {
+    /// Send the `bytes` of a key to the focused pane of `wid`. What the
+    /// program makes of them is drawn when it answers: a frame before that
+    /// is for what the key changed by itself, and most change nothing.
+    fn send_key(&self, wid: WindowId, bytes: Vec<u8>) {
         if let Some(pane) = self.focused(wid) {
-            {
-                let mut guard = pane.term.lock();
-                guard.term.scroll_display(Scroll::Bottom);
-                guard.term.clear_selection();
-            }
+            let shows = to_typing(&mut pane.term.lock().term);
             pane.write(bytes);
-            self.redraw(wid);
+            if shows {
+                self.redraw(wid);
+            }
         }
+    }
+
+    /// Send `bytes` from `editor_key` to the focused pane of `wid`, from a
+    /// field or a panel that lets go of the keys, which shows too.
+    pub(super) fn send_to_editor(&mut self, wid: WindowId, bytes: Vec<u8>) {
+        self.send_key(wid, bytes);
+        self.redraw(wid);
     }
 
     /// What a ⌘ key typed while a field over the panes (the finder, the
@@ -475,5 +476,33 @@ impl App {
         if let Some(id) = typed {
             self.web_typed(id);
         }
+    }
+}
+
+/// Put the view of `term` where typing goes: at the bottom of its screen, with
+/// nothing selected. Whether that shows.
+fn to_typing(term: &mut nyx_vt::Terminal) -> bool {
+    let shows = term.display_offset() != 0 || term.has_selection();
+    term.scroll_display(Scroll::Bottom);
+    term.clear_selection();
+    shows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_shows_by_itself_only_when_the_view_moves_or_a_selection_goes() {
+        let mut term = nyx_vt::Terminal::new(20, 4, nyx_vt::Config::default());
+        term.advance(b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n$ ");
+        assert!(!to_typing(&mut term), "at the prompt");
+        term.scroll_display(Scroll::PageUp);
+        assert!(to_typing(&mut term), "scrolled back");
+        assert_eq!(term.display_offset(), 0);
+        term.start_selection(SelectionKind::Lines, Point::new(0, 0), Side::Left);
+        assert!(to_typing(&mut term), "with text selected");
+        assert!(!term.has_selection());
+        assert!(!to_typing(&mut term), "the next key");
     }
 }

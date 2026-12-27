@@ -308,12 +308,12 @@ impl App {
                 _ => return,
             },
         };
-        let running = pane.commands.running();
+        let (wid, running) = (pane.window, pane.commands.running());
         let name = format!("{}{}", status::PREFIX, segment.key);
-        if pane.segments.set_var(&name, &segment.text, running)
-            && let Some(win) = self.windows.get(&pane.window)
-        {
-            win.window.request_redraw();
+        // The status bar has the focused pane's. Another pane's shows once
+        // that pane has the focus, which is drawn anyway.
+        if pane.segments.set_var(&name, &segment.text, running) && self.focused_pane(wid) == Some(id) {
+            self.redraw(wid);
         }
     }
 
