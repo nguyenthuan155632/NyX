@@ -33,8 +33,10 @@ fun CountBadge(count: Int, modifier: Modifier = Modifier) {
             .background(Nyx.colors.accent, CircleShape)
             .padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center,
-    ) { CappedFontScale { Text("$count", style = NyxType.badge, color = Nyx.colors.onAccent) } }
+    ) { CappedFontScale { Text(countLabel(count), style = NyxType.badge, color = Nyx.colors.onAccent) } }
 }
+
+internal fun countLabel(count: Int): String = if (count > 99) "99+" else "$count"
 
 /** For text with a fixed place, which grows with the font size of the phone only as far as it fits. */
 @Composable

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -140,7 +141,11 @@ private fun DestinationItem(
             contentAlignment = Alignment.Center,
         ) {
             GlyphIcon(destination.glyph, 23.dp, if (selected) colors.onTint else colors.muted)
-            if (badge > 0) CountBadge(badge, Modifier.align(Alignment.TopEnd).offset(x = (-10).dp, y = 2.dp))
+            if (badge > 0) CountBadge(
+                badge,
+                // A long number grows away from the icon.
+                Modifier.align(Alignment.TopEnd).offset(x = (-10).dp, y = 2.dp).width(18.dp).wrapContentWidth(Alignment.Start, unbounded = true),
+            )
         }
         CappedFontScale {
             Text(
