@@ -1,5 +1,6 @@
 package dev.nyx.android.screens
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -71,6 +72,18 @@ class ChangesScreenshots(private val theme: String) {
     fun files() {
         show()
         take("files")
+    }
+
+    /** The last row of a card under a finger, before it counts. */
+    @Test
+    fun rowDrawnAside() {
+        show()
+        compose.onNodeWithText("legacy.ts").performTouchInput {
+            down(center)
+            repeat(6) { moveBy(Offset(-12f, 0f)) }
+        }
+        compose.settle()
+        take("row-drawn-aside")
     }
 
     @Test

@@ -47,6 +47,7 @@ import dev.nyx.android.design.described
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.bones
 import dev.nyx.android.diff.cardRow
+import dev.nyx.android.diff.insideCard
 import dev.nyx.android.link.ChangedFile
 import dev.nyx.android.link.ChangedFile.Kind
 import dev.nyx.android.words.rememberWords
@@ -113,7 +114,8 @@ private fun LazyListScope.group(
             Modifier
                 .animateItem()
                 .cardRow(first, last)
-                .padding(start = 1.dp, end = 1.dp, top = if (first) 5.dp else 0.dp, bottom = if (last) 5.dp else 0.dp),
+                .insideCard(first, last)
+                .padding(top = if (first) 4.dp else 0.dp, bottom = if (last) 4.dp else 0.dp),
         ) {
             SwipeRow(action, online, { onMove(listOf(file)) }) {
                 FileRow(file, action, online, narrow, file.key == selected, { onOpen(file.key) }) { onMove(listOf(file)) }

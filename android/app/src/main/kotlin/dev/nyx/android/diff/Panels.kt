@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -51,6 +52,14 @@ fun Modifier.cardRow(first: Boolean, last: Boolean): Modifier {
             )
         }
     }
+}
+
+/** Cuts what lies in a [cardRow] to the card, inside its line: a row that is drawn aside does not stick out. */
+fun Modifier.insideCard(first: Boolean, last: Boolean): Modifier {
+    val top = if (first) 19.dp else 0.dp
+    val bottom = if (last) 19.dp else 0.dp
+    return padding(start = 1.dp, end = 1.dp, top = if (first) 1.dp else 0.dp, bottom = if (last) 1.dp else 0.dp)
+        .clip(RoundedCornerShape(top, top, bottom, bottom))
 }
 
 /** Says [what] is under way to a screen reader instead of the bones. */
