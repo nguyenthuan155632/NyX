@@ -318,7 +318,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     launchSingleTop = true
                 }
                 is OpenRequest.Changes -> nav.select(Destination.Changes)
-                is OpenRequest.Note -> nav.navigate(NotesRoute(request.id))
+                is OpenRequest.Note -> nav.navigate(NotesRoute(request.id)) { launchSingleTop = true }
             }
         }
     }
@@ -370,7 +370,7 @@ private fun ToConversation(open: OpenPane, nav: NavHostController) {
     if (open.pane.kind != Pane.Kind.Agent) return
     NyxButton(
         stringResource(R.string.home_conversation),
-        { nav.navigate(AgentRoute(open.window, open.tab.id, open.pane.id)) },
+        { nav.navigate(AgentRoute(open.window, open.tab.id, open.pane.id)) { launchSingleTop = true } },
         look = ButtonLook.Neutral,
         size = ButtonSize.Small,
     )
@@ -380,7 +380,7 @@ private fun ToConversation(open: OpenPane, nav: NavHostController) {
 @Composable
 private fun ToTerminal(open: OpenPane, nav: NavHostController) = NyxButton(
     stringResource(R.string.home_full_screen),
-    { nav.navigate(TerminalRoute(open.window, open.tab.id, open.pane.id)) },
+    { nav.navigate(TerminalRoute(open.window, open.tab.id, open.pane.id)) { launchSingleTop = true } },
     look = ButtonLook.Neutral,
     size = ButtonSize.Small,
 )
