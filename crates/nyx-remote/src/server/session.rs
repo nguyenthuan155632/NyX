@@ -9,6 +9,7 @@ use std::thread;
 use super::connection::Visit;
 use super::dispatch::{self, Then};
 use super::pairing::failed;
+use super::terminal;
 use crate::frame;
 use crate::id::DeviceId;
 use crate::incoming::Incoming;
@@ -45,7 +46,7 @@ pub(crate) fn serve(visit: &Visit, mut io: Timed, device: DeviceId) -> io::Resul
     if !shared.meet(visit.id, device, &outbox) {
         return Ok(());
     }
-    outbox.send(reply(id, serde_json::to_value(&shared.welcome).map_err(|error| error.to_string())));
+    outbox.send(reply(id, dispatch::welcome(visit)));
 
     let mut incoming = Incoming::new(visit.stream.clone(), opener, shared.timing.silence);
     thread::scope(|scope| {
@@ -81,19 +82,25 @@ impl Drop for Ending<'_> {
 
 /// Do what the phone asks until the connection ends. Whether that is because
 /// the phone was told goodbye, which still has to be sent.
-fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Outbox) -> bool {
+fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Arc<Outbox>) -> bool {
     while let Ok(message) = incoming.next() {
         let Some((id, request)) = wire::read_call(&message) else { return false };
         let (outcome, then) = match request {
-            Ok(request) => dispatch::answer(visit, device, request),
+            Ok(request) => dispatch::answer(visit, outbox, device, request),
             Err(error) => (Err(error), Then::Nothing),
         };
+        let reply = reply(id, outcome);
+        let sent = match &then {
+            Then::View { pane, screen } => outbox.open_term(reply, *pane, screen.clone()),
+            _ => outbox.send(reply),
+        };
         // A phone that leaves this many replies unread has stopped listening.
-        if !outbox.send(reply(id, outcome)) {
+        if !sent {
             return false;
         }
         match then {
             Then::Nothing => {}
+            Then::View { pane, screen } => terminal::begin(visit, outbox, pane, screen.revision),
             Then::Watch => {
                 outbox.show_again();
                 let first = visit.shared.peers.watch(visit.id);

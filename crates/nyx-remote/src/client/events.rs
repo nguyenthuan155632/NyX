@@ -8,16 +8,33 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Workspace;
 use crate::sync::{lock, wait};
+use crate::term::{TermScreen, TermStatus};
 
 /// Something that happened in a session. As JSON,
-/// `{"t":"workspace","workspace":{…}}` or `{"t":"closed","reason":"…"}`.
+/// `{"t":"workspace","workspace":{…}}`, `{"t":"term","pane":7,"screen":{…}}`,
+/// `{"t":"term_status","pane":7,"status":{"type":"closed"}}` or
+/// `{"t":"closed","reason":"…"}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Event {
     /// What there is on the Mac now.
     Workspace { workspace: Workspace },
+    /// What a pane that is open shows now, all of it.
+    Term { pane: u64, screen: TermScreen },
+    /// The pane is not open any more, and why.
+    TermStatus { pane: u64, status: TermStatus },
     /// The session is over.
     Closed { reason: String },
+}
+
+impl Event {
+    /// The pane it is about, if it is about the terminal of one.
+    fn pane(&self) -> Option<u64> {
+        match self {
+            Event::Term { pane, .. } | Event::TermStatus { pane, .. } => Some(*pane),
+            Event::Workspace { .. } | Event::Closed { .. } => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -40,6 +57,33 @@ impl Events {
         state.waiting.retain(|event| !matches!(event, Event::Workspace { .. }));
         state.waiting.push_back(Event::Workspace { workspace });
         self.ready.notify_all();
+    }
+
+    /// Add the newest screen of `pane`, in place of one that was not taken yet.
+    /// It keeps the place of that one, so a pane that changes all the time does
+    /// not keep another waiting. But it stays after what was said of the pane
+    /// since.
+    pub(crate) fn show_term(&self, pane: u64, screen: TermScreen) {
+        let mut state = lock(&self.state);
+        let last = state.waiting.iter_mut().rev().find(|event| event.pane() == Some(pane));
+        match last {
+            Some(Event::Term { screen: old, .. }) => *old = screen,
+            _ => state.waiting.push_back(Event::Term { pane, screen }),
+        }
+        self.ready.notify_all();
+    }
+
+    /// `pane` is over. What it showed last is still given first.
+    pub(crate) fn end_term(&self, pane: u64, status: TermStatus) {
+        let mut state = lock(&self.state);
+        state.waiting.retain(|event| !matches!(event, Event::TermStatus { pane: other, .. } if *other == pane));
+        state.waiting.push_back(Event::TermStatus { pane, status });
+        self.ready.notify_all();
+    }
+
+    /// The app wants to hear no more of `pane`.
+    pub(crate) fn forget_term(&self, pane: u64) {
+        lock(&self.state).waiting.retain(|event| event.pane() != Some(pane));
     }
 
     /// Nothing comes any more. The first reason counts.

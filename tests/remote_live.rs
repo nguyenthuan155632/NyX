@@ -41,7 +41,7 @@ fn until<T>(session: &Session, what: &str, is: impl Fn(&Workspace) -> Option<T>)
                 last = Some(workspace);
             }
             Some(Event::Closed { reason }) => panic!("{what}: closed, {reason}"),
-            None => {}
+            Some(_) | None => {}
         }
     }
     panic!("{what} never came: {last:#?}");

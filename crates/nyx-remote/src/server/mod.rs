@@ -10,9 +10,12 @@ mod keeper;
 mod listen;
 mod pairing;
 mod peers;
+mod pump;
 mod session;
 mod shared;
 mod store;
+mod terminal;
+mod terms;
 mod threads;
 
 use std::io;
@@ -23,6 +26,7 @@ use std::time::SystemTime;
 #[cfg(test)]
 pub(crate) use book::Book;
 pub use book::Pairing;
+pub use terminal::{TermGone, TermInput};
 #[cfg(test)]
 pub(crate) use listen::welcome;
 #[cfg(test)]
@@ -30,14 +34,18 @@ pub(crate) use store::{read as read_store, write as write_store};
 
 use crate::id::DeviceId;
 use crate::model::Workspace;
+use crate::term::{CloseAnswer, TermHistory, TermScreen, TermStatus};
 use crate::timing::Timing;
 use shared::Shared;
+use terminal::UNSUPPORTED;
 
 /// NyX, as the server needs it. Everything here is called on a thread of the
 /// server, never on the one that calls a method of [`Server`], so a host may
 /// hold a lock while it calls one. It may block for a moment: that holds up
 /// the phone that asked, and for [`workspace`](Host::workspace) and
-/// [`notice`](Host::notice) what the phones are shown, but nothing else.
+/// [`notice`](Host::notice) what the phones are shown of it, and for
+/// [`term_screen`](Host::term_screen) what they are shown of the terminals, but
+/// nothing else.
 pub trait Host: Send + Sync + 'static {
     /// What there is now. After an error it is asked for again a second later.
     fn workspace(&self) -> Result<Workspace, String>;
@@ -46,6 +54,48 @@ pub trait Host: Send + Sync + 'static {
     /// Type `text` into the pane of an agent that waits, and press Return.
     /// `text` is as the phone sent it.
     fn answer(&self, pane: u64, text: &str) -> Result<(), String>;
+    /// What this host does of what not every one does: names out of
+    /// [`feature`](crate::feature). A phone is told as it connects.
+    fn features(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// The screen of `pane`, all of it. Asked for when a phone opens the pane,
+    /// and then after [`Server::term_changed`]; what of it is new to a phone
+    /// is for the server to find out. After an error the pane is not open any
+    /// more.
+    fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
+        let _ = pane;
+        Err(TermGone::Unsupported)
+    }
+    /// The up to `count` lines just above line number `before`, as far as they
+    /// are kept: [`TermHistory::range`] has their numbers.
+    fn term_history(&self, pane: u64, before: u64, count: u32) -> Result<TermHistory, String> {
+        let _ = (pane, before, count);
+        Err(UNSUPPORTED.into())
+    }
+    /// Type, press a key or paste. What one phone puts in comes in its order.
+    fn term_input(&self, pane: u64, input: TermInput) -> Result<(), String> {
+        let _ = (pane, input);
+        Err(UNSUPPORTED.into())
+    }
+    /// Give the terminal another size, each from 1 to
+    /// [`MAX_SIDE`](crate::limits::MAX_SIDE).
+    fn term_resize(&self, pane: u64, cols: u32, rows: u32) -> Result<(), String> {
+        let _ = (pane, cols, rows);
+        Err(UNSUPPORTED.into())
+    }
+    /// Open a pane to the right of `pane`, or below it.
+    fn pane_split(&self, pane: u64, right: bool) -> Result<(), String> {
+        let _ = (pane, right);
+        Err(UNSUPPORTED.into())
+    }
+    /// Close `pane`. Without `force`, not when something runs in it.
+    fn pane_close(&self, pane: u64, force: bool) -> Result<CloseAnswer, String> {
+        let _ = (pane, force);
+        Err(UNSUPPORTED.into())
+    }
+
     /// Something changed that the app shows. Notices come one at a time, in
     /// their order.
     fn notice(&self, what: Notice);
@@ -126,6 +176,7 @@ impl Server {
         // Dropped on an error below, this ends the thread that runs already.
         let server = Self { shared: shared.clone(), port };
         shared.spawn("remote keeper", |shared| keeper::run(&shared))?;
+        shared.spawn("remote terminals", |shared| pump::run(&shared))?;
         shared.spawn("remote listener", move |shared| listen::run(&shared, &listener))?;
         Ok(server)
     }
@@ -139,6 +190,23 @@ impl Server {
     /// and what a phone has already is not sent to it again.
     pub fn changed(&self) {
         self.shared.desk.changed();
+    }
+
+    /// The screen of `pane` may have changed. Right to call from any thread and
+    /// as often as something is read for it: that costs next to nothing, and
+    /// nothing at all while no phone has a pane open. The host is asked for the
+    /// screen some 30 times a second at most, and always once after the last
+    /// change.
+    pub fn term_changed(&self, pane: u64) {
+        self.shared.terms.changed(pane);
+    }
+
+    /// `pane` is over. Who has it open sees its last screen, if the host still
+    /// has one, then is told why, and has it open no more. When the pane does
+    /// not exist any more, [`Host::term_screen`] has to say so by now: a phone
+    /// may be opening it at this moment.
+    pub fn term_gone(&self, pane: u64, status: TermStatus) {
+        self.shared.terms.gone(pane, status);
     }
 
     /// Let phones pair, with the code that is returned. When they can already,
@@ -179,6 +247,7 @@ impl Server {
     pub fn stop(&self) {
         if self.shared.peers.stop() {
             self.shared.desk.stop();
+            self.shared.terms.stop();
             // Only once: later the port may be somebody else's.
             listen::wake(self.port);
         }

@@ -40,7 +40,7 @@ pub enum ConnectError {
     Other(String),
 }
 
-/// Why a request got no reply.
+/// Why a request came to nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "text", rename_all = "snake_case")]
 pub enum RequestError {
@@ -50,6 +50,9 @@ pub enum RequestError {
     TimedOut,
     /// It was not sent: it is too long, or too much waits to be sent already.
     NotSent(String),
+    /// The Mac did not do it, and why. [`Session::request`](crate::Session::request)
+    /// has the [`Reply`](crate::Reply) instead.
+    Refused(String),
 }
 
 impl fmt::Display for PairError {
@@ -80,7 +83,7 @@ impl fmt::Display for ConnectError {
 impl fmt::Display for RequestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            RequestError::Closed(why) | RequestError::NotSent(why) => why,
+            RequestError::Closed(why) | RequestError::NotSent(why) | RequestError::Refused(why) => why,
             RequestError::TimedOut => "the Mac did not reply in time",
         })
     }

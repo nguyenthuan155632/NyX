@@ -24,7 +24,7 @@ fn a_paired_phone_connects_and_is_told_where_it_is() {
     }
     mac.clock.forward(60);
     let session = mac.session(&phone);
-    assert_eq!(*session.welcome(), Welcome { mac: "Studio".into(), nyx: "1.2.3".into(), proto: 1 });
+    assert_eq!(*session.welcome(), Welcome { mac: "Studio".into(), nyx: "1.2.3".into(), proto: 1, features: vec![] });
     assert_eq!(mac.notice(), Notice::PeersChanged);
     let device = mac.server.devices().remove(0);
     assert!(device.connected);

@@ -7,12 +7,18 @@
 mod dial;
 mod error;
 mod events;
+mod held;
 mod pairing;
 mod session;
+mod terminal;
 
 pub use error::{ConnectError, PairError, RequestError};
 pub use events::Event;
 pub use pairing::{Paired, pair};
+#[cfg(test)]
+pub(crate) use events::Events;
+#[cfg(test)]
+pub(crate) use held::{Held, Outcome};
 #[cfg(test)]
 pub(crate) use session::connect_with;
 pub use session::{Credentials, Session};

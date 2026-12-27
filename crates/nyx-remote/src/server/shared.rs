@@ -12,6 +12,7 @@ use super::book::Book;
 use super::desk::Desk;
 use super::devices::Devices;
 use super::peers::{PeerId, Peers};
+use super::terms::Terms;
 use super::threads::Threads;
 use super::{Host, Notice, Options};
 use crate::id::DeviceId;
@@ -24,10 +25,12 @@ use crate::wire::Welcome;
 pub(crate) struct Shared {
     pub host: Arc<dyn Host>,
     pub timing: Timing,
+    /// Without what the host does, which is asked as a phone comes.
     pub welcome: Welcome,
     pub devices: Devices,
     pub peers: Peers,
     pub desk: Desk,
+    pub terms: Terms,
     pub threads: Threads,
     book: Mutex<Book>,
 }
@@ -36,10 +39,11 @@ impl Shared {
     pub(crate) fn new(options: Options, host: Arc<dyn Host>, timing: Timing) -> io::Result<Self> {
         Ok(Self {
             host,
-            welcome: Welcome { mac: limits::name(&options.mac_name, "Mac"), nyx: options.nyx_version, proto: PROTOCOL },
+            welcome: Welcome { mac: limits::name(&options.mac_name, "Mac"), nyx: options.nyx_version, proto: PROTOCOL, features: Vec::new() },
             devices: Devices::load(options.store)?,
             peers: Peers::default(),
             desk: Desk::default(),
+            terms: Terms::default(),
             threads: Threads::default(),
             book: Mutex::new(Book::new(timing.code)),
             timing,
@@ -76,6 +80,7 @@ impl Shared {
 
     /// The connection `id` ended.
     pub(crate) fn leave(&self, id: PeerId) {
+        self.terms.leave(id);
         if let Some(device) = self.peers.leave(id) {
             self.devices.seen(&device, self.timing.clock.now());
             self.desk.tell(Notice::PeersChanged);

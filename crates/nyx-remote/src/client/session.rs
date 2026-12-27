@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::dial::dial;
 use super::error::{ConnectError, RequestError, lost};
 use super::events::{Event, Events};
+use super::held::{Held, Outcome};
 use crate::frame;
 use crate::id::{DeviceId, Key};
 use crate::incoming::Incoming;
@@ -24,9 +25,10 @@ use crate::outbox::Outbox;
 use crate::preamble::{Purpose, Status};
 use crate::seal::{Opener, Sealer};
 use crate::sync::lock;
+use crate::term::TermStatus;
 use crate::timed::Timed;
 use crate::timing::Timing;
-use crate::wire::{self, Call, FromMac, Reply, Request, Welcome};
+use crate::wire::{self, Call, FromMac, Numbered, Reply, Request, Welcome};
 
 /// How a paired phone proves which one it is. `key` is a secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +50,9 @@ struct Inner {
     outbox: Outbox,
     events: Events,
     waiting: Mutex<Waiting>,
+    /// The panes that are open. Locked while an event of one is added, so that
+    /// none comes after the pane was closed.
+    held: Mutex<Held>,
     /// The id of the last request.
     last: AtomicU64,
 }
@@ -88,7 +93,16 @@ impl Session {
             }
             waiting.calls.insert(id, reply);
         }
+        // Before it is sent: the reply may be here before `send` returns.
+        match request {
+            Request::TermOpen { pane } => lock(&self.inner.held).open(id, pane),
+            Request::TermClose { pane } => self.inner.close_term(pane),
+            _ => {}
+        }
         let sent = self.inner.outbox.send(message);
+        if !sent {
+            lock(&self.inner.held).unsent(id);
+        }
         let error = match sent.then(|| wait.recv_timeout(timeout)) {
             Some(Ok(reply)) => return Ok(reply),
             Some(Err(RecvTimeoutError::Timeout)) => RequestError::TimedOut,
@@ -100,8 +114,9 @@ impl Session {
     }
 
     /// Wait for the next event, for `timeout` at most; `None` when there was
-    /// none. Of the workspace only the newest is given. After
-    /// [`Event::Closed`] every call gives that again.
+    /// none. Only the newest workspace is given, and of each pane that is open
+    /// only its newest screen. After [`Event::Closed`] every call gives that
+    /// again.
     pub fn next_event(&self, timeout: Duration) -> Option<Event> {
         self.inner.events.next(timeout)
     }
@@ -142,7 +157,7 @@ pub(crate) fn connect_with(addr: &str, credentials: &Credentials, app_version: &
     let welcome = greet(&mut io, &mut sealer, &mut opener, &hello)?;
 
     let stream = Arc::new(answer.stream);
-    let inner = Arc::new(Inner { stream: stream.clone(), outbox: Outbox::default(), events: Events::default(), waiting: Mutex::default(), last: AtomicU64::new(HELLO) });
+    let inner = Arc::new(Inner { stream: stream.clone(), outbox: Outbox::default(), events: Events::default(), waiting: Mutex::default(), held: Mutex::default(), last: AtomicU64::new(HELLO) });
     let session = Session { inner: inner.clone(), welcome, threads: Mutex::default() };
     let incoming = Incoming::new(stream, opener, timing.silence);
     let (reader, writer) = (inner.clone(), inner);
@@ -191,17 +206,58 @@ impl Inner {
             };
             match serde_json::from_slice(&message) {
                 Ok(FromMac::Reply(numbered)) => {
+                    self.take_screen(&numbered);
                     // Nobody waits for the one to a ping, or for one too late.
                     if let Some(call) = lock(&self.waiting).calls.remove(&numbered.id) {
                         let _ = call.send(numbered.reply);
                     }
                 }
                 Ok(FromMac::Workspace { workspace }) => self.events.show(workspace),
+                Ok(FromMac::Term { pane, news }) => {
+                    let mut held = lock(&self.held);
+                    let outcome = held.news(pane, news);
+                    self.settle(&mut held, pane, outcome);
+                }
+                Ok(FromMac::TermStatus { pane, status }) => {
+                    let mut held = lock(&self.held);
+                    if held.over(pane) {
+                        self.events.end_term(pane, status);
+                    }
+                }
                 // A newer Mac may have more to say than this knows.
                 Ok(FromMac::Unknown) => {}
                 Err(error) => return self.end(&format!("the Mac sent something this app does not understand: {error}")),
             }
         }
+    }
+
+    /// The reply may be to a request for a screen. What the Mac sends next
+    /// follows it, so it has to be here before anything else is read.
+    fn take_screen(&self, numbered: &Numbered) {
+        let mut held = lock(&self.held);
+        if let Some((pane, outcome)) = held.reply(numbered.id, &numbered.reply) {
+            self.settle(&mut held, pane, outcome);
+        }
+    }
+
+    fn settle(&self, held: &mut Held, pane: u64, outcome: Outcome) {
+        match outcome {
+            Outcome::Shows(screen) => self.events.show_term(pane, screen),
+            Outcome::Failed(message) => self.events.end_term(pane, TermStatus::Failed { message }),
+            Outcome::Lost => {
+                let id = self.fresh();
+                // When it is not taken, the next delta asks again.
+                if self.outbox.send(wire::bytes(&Call { id, request: &Request::TermOpen { pane } })) {
+                    held.ask(id, pane);
+                }
+            }
+            Outcome::Nothing => {}
+        }
+    }
+
+    fn close_term(&self, pane: u64) {
+        lock(&self.held).close(pane);
+        self.events.forget_term(pane);
     }
 
     fn write(&self, mut sealer: Sealer, silence: Duration, ping: Duration) {

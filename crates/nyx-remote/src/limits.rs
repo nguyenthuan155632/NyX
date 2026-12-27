@@ -26,6 +26,17 @@ pub const MAX_FAILURES: u32 = 3;
 /// among them: only the newest of it ever waits.
 pub(crate) const MAX_WAITING: usize = 64;
 
+/// Most panes that one connection has open at once.
+pub const MAX_TERMS: usize = 8;
+/// Most lines of history in one reply.
+pub const MAX_HISTORY: u32 = 500;
+/// Most bytes of text that is typed at once.
+pub const MAX_TYPED: usize = 4 * 1024;
+/// Most bytes of text that is pasted at once.
+pub const MAX_PASTED: usize = 256 * 1024;
+/// Most columns, and most rows, that a phone may give a terminal.
+pub const MAX_SIDE: u32 = 1000;
+
 /// Longest name of a phone or of a Mac, in characters.
 pub(crate) const MAX_NAME: usize = 64;
 

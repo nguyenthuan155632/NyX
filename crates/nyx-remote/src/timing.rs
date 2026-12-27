@@ -33,6 +33,8 @@ pub(crate) struct Timing {
     pub gap: Duration,
     /// How long after a look at the workspace that failed the next one is.
     pub retry: Duration,
+    /// The least time between two looks at the screen of one pane.
+    pub frame: Duration,
     /// How long a peer that is turned away has to take the answer.
     pub refusal: Duration,
     /// How long `stop` waits for calls to the host that are under way.
@@ -49,6 +51,7 @@ impl Default for Timing {
             ping: Duration::from_secs(15),
             gap: Duration::from_millis(200),
             retry: Duration::from_secs(1),
+            frame: Duration::from_millis(33),
             refusal: Duration::from_millis(250),
             stop: Duration::from_secs(1),
         }

@@ -47,6 +47,10 @@ impl Drop for Folder {
 pub(super) struct Hand(AtomicU64);
 
 impl Hand {
+    pub(super) fn new() -> Self {
+        Self(AtomicU64::new(1_800_000_000))
+    }
+
     pub(super) fn forward(&self, seconds: u64) {
         self.0.fetch_add(seconds, Ordering::Relaxed);
     }
@@ -128,7 +132,7 @@ pub(super) struct Mac {
 /// may have to wait for. Nothing writes to the folder once a server stopped:
 /// it is waited for.
 pub(super) fn times() -> Timing {
-    Timing { handshake: LONG, silence: LONG, ping: LONG, stop: LONG, gap: Duration::from_millis(20), retry: Duration::from_millis(20), ..Timing::default() }
+    Timing { handshake: LONG, silence: LONG, ping: LONG, stop: LONG, gap: Duration::from_millis(20), retry: Duration::from_millis(20), frame: Duration::from_millis(10), ..Timing::default() }
 }
 
 impl Mac {
@@ -142,13 +146,18 @@ impl Mac {
 
     /// One whose clock is set by hand, with its devices in `folder`.
     pub(super) fn at(folder: Folder, timing: Timing) -> Self {
-        let clock = Arc::new(Hand(AtomicU64::new(1_800_000_000)));
+        let clock = Arc::new(Hand::new());
         let timing = Timing { clock: clock.clone(), ..timing };
         Self::ticking(folder, timing, clock)
     }
 
     /// One that goes by the clock in `timing`.
     pub(super) fn ticking(folder: Folder, timing: Timing, clock: Arc<Hand>) -> Self {
+        Self::hosted(folder, timing, clock, |host| host)
+    }
+
+    /// One whose server asks what `with` makes of the usual host.
+    pub(super) fn hosted(folder: Folder, timing: Timing, clock: Arc<Hand>, with: impl FnOnce(Arc<Fake>) -> Arc<dyn Host>) -> Self {
         let (sender, notices) = mpsc::channel();
         let host = Arc::new(Fake {
             workspace: Mutex::new(Ok(workspace("one"))),
@@ -159,7 +168,7 @@ impl Mac {
             notices: Mutex::new(sender),
         });
         let options = Options { port: 0, store: folder.path().join("remote/devices.json"), mac_name: "Studio".into(), nyx_version: "1.2.3".into() };
-        let server = Server::start_with(options, host.clone(), Setup { timing: timing.clone(), loopback: true }).unwrap();
+        let server = Server::start_with(options, with(host.clone()), Setup { timing: timing.clone(), loopback: true }).unwrap();
         Self { server, host, clock, timing, folder, notices }
     }
 
@@ -222,7 +231,7 @@ pub(super) fn closed(session: &Session) -> String {
     loop {
         match session.next_event(until.saturating_duration_since(Instant::now())) {
             Some(Event::Closed { reason }) => return reason,
-            Some(Event::Workspace { .. }) => {}
+            Some(_) => {}
             None => panic!("the session is still open"),
         }
     }

@@ -2,8 +2,9 @@
 //!
 //! Whoever puts something in never waits for the network. Messages are sent in
 //! order, and there are only so many of them: a peer that does not take its
-//! replies loses the connection. Of the workspace only the newest waits, so a
-//! slow phone skips what it had no time for.
+//! replies loses the connection. Of the workspace only the newest waits, and of
+//! each pane only its newest screen, so a slow phone skips what it had no time
+//! for.
 
 use std::collections::VecDeque;
 use std::io;
@@ -11,9 +12,12 @@ use std::net::TcpStream;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use crate::limits::MAX_WAITING;
+use crate::limits::{MAX_TERMS, MAX_WAITING};
 use crate::seal::Sealer;
 use crate::sync::{lock, wait};
+use crate::term::{TermScreen, TermStatus};
+use crate::views::{Due, Views};
+use crate::wire;
 
 #[derive(Default)]
 pub(crate) struct Outbox {
@@ -28,6 +32,8 @@ struct State {
     newest: Option<Arc<[u8]>>,
     /// The one that was sent last.
     shown: Option<Arc<[u8]>>,
+    /// The panes that are open.
+    views: Views,
     /// Nothing more is taken.
     closed: bool,
 }
@@ -36,6 +42,7 @@ struct State {
 enum Next {
     Message(Vec<u8>),
     Workspace(Arc<[u8]>),
+    Term(Due),
     /// Nothing came for as long as was asked.
     Idle,
     End,
@@ -69,6 +76,44 @@ impl Outbox {
         lock(&self.state).shown = None;
     }
 
+    /// Whether one more pane may be open, or `pane` is already.
+    pub(crate) fn has_room(&self, pane: u64) -> bool {
+        let state = lock(&self.state);
+        state.views.has(pane) || state.views.len() < MAX_TERMS
+    }
+
+    /// Send `reply`, which has `screen` in it, and from then on what is shown
+    /// of `pane` after it. As with [`send`](Self::send), `false` when it is
+    /// not taken.
+    pub(crate) fn open_term(&self, reply: Vec<u8>, pane: u64, screen: Arc<TermScreen>) -> bool {
+        let mut state = lock(&self.state);
+        if state.closed || state.messages.len() >= MAX_WAITING {
+            return false;
+        }
+        state.messages.push_back(reply);
+        state.views.begin(pane, screen);
+        self.ready.notify_all();
+        true
+    }
+
+    /// Send nothing more of `pane`.
+    pub(crate) fn close_term(&self, pane: u64) {
+        lock(&self.state).views.close(pane);
+    }
+
+    /// Show `screen` in the view `number`, which is the revision of the screen
+    /// it was opened with. One that is closed takes nothing.
+    pub(crate) fn show_term(&self, number: u64, screen: &Arc<TermScreen>) {
+        lock(&self.state).views.show(number, screen);
+        self.ready.notify_all();
+    }
+
+    /// Say why the view `number` ends, after its last screen.
+    pub(crate) fn end_term(&self, number: u64, status: TermStatus) {
+        lock(&self.state).views.end(number, status);
+        self.ready.notify_all();
+    }
+
     /// Take nothing more, and end once the messages that wait are sent.
     pub(crate) fn finish(&self) {
         self.close(false);
@@ -83,6 +128,7 @@ impl Outbox {
         let mut state = lock(&self.state);
         state.closed = true;
         state.newest = None;
+        state.views.clear();
         if drop {
             state.messages.clear();
         }
@@ -99,6 +145,9 @@ impl Outbox {
             if let Some(workspace) = state.newest.take() {
                 state.shown = Some(workspace.clone());
                 return Next::Workspace(workspace);
+            }
+            if let Some(due) = state.views.next() {
+                return Next::Term(due);
             }
             if state.closed {
                 return Next::End;
@@ -121,6 +170,8 @@ impl Outbox {
             match self.next(idle.map(|(time, _)| time)) {
                 Next::Message(message) => sealer.send(&mut to, &message)?,
                 Next::Workspace(workspace) => sealer.send(&mut to, &workspace)?,
+                // What changed is found out here, with no lock held.
+                Next::Term(due) => sealer.send(&mut to, &wire::bytes(&due.message()))?,
                 Next::Idle => sealer.send(&mut to, &idle.map(|(_, message)| message()).unwrap_or_default())?,
                 Next::End => return Ok(()),
             }

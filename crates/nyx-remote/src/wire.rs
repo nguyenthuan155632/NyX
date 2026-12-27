@@ -9,8 +9,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::delta::News;
 use crate::id::{DeviceId, Key};
+use crate::key::TermKey;
 use crate::model::Workspace;
+use crate::term::TermStatus;
 
 /// What a phone asks. A new one is a variant here and an arm in `answer` of
 /// `server/dispatch.rs`.
@@ -31,6 +34,37 @@ pub enum Request {
     Answer { pane: u64, text: String },
     /// Unpair this phone. The Mac replies and closes the connection.
     Forget,
+    /// Send the screen of this pane now and whenever it changes. The reply has
+    /// a [`TermScreen`](crate::TermScreen).
+    TermOpen { pane: u64 },
+    /// Send it no more.
+    TermClose { pane: u64 },
+    /// The up to `count` lines just above line number `before`. The reply has
+    /// a [`TermHistory`](crate::TermHistory).
+    TermHistory { pane: u64, before: u64, count: u32 },
+    /// Text as it was typed.
+    TermType { pane: u64, text: String },
+    /// Press a key.
+    TermKey {
+        pane: u64,
+        key: TermKey,
+        #[serde(default)]
+        ctrl: bool,
+        #[serde(default)]
+        alt: bool,
+        #[serde(default)]
+        shift: bool,
+    },
+    /// Text from elsewhere, which the program in the pane may take as one
+    /// piece.
+    TermPaste { pane: u64, text: String },
+    /// Give the terminal of this pane another size.
+    TermResize { pane: u64, cols: u32, rows: u32 },
+    /// Open a pane to the right of this one, or below it.
+    PaneSplit { pane: u64, right: bool },
+    /// Close this pane. Without `force`, not when something runs in it. The
+    /// reply has a [`CloseAnswer`](crate::CloseAnswer).
+    PaneClose { pane: u64, force: bool },
     /// Any request that this version does not have.
     #[serde(other)]
     Unknown,
@@ -72,6 +106,25 @@ pub struct Welcome {
     pub nyx: String,
     /// The version of the protocol.
     pub proto: u8,
+    /// What this NyX does beyond the first of its kind, such as
+    /// [`feature::TERM`]. One that says nothing of it has none, and one that a
+    /// phone does not know is passed over.
+    #[serde(default)]
+    pub features: Vec<String>,
+}
+
+impl Welcome {
+    /// Whether this NyX has `feature`, one of those in [`feature`].
+    pub fn has(&self, feature: &str) -> bool {
+        self.features.iter().any(|has| has == feature)
+    }
+}
+
+/// The names of what a NyX may have or not. A family of requests that comes
+/// later gets one here, and the version of the protocol stays.
+pub mod feature {
+    /// The terminals: every request that begins with `term_` or `pane_`.
+    pub const TERM: &str = "term";
 }
 
 /// A request as it is sent.
@@ -88,6 +141,14 @@ pub(crate) struct Call<'a> {
 pub(crate) enum FromMac {
     Reply(Numbered),
     Workspace { workspace: Workspace },
+    /// The newest screen of a pane that is open, or what changed on it.
+    Term {
+        pane: u64,
+        #[serde(flatten)]
+        news: News,
+    },
+    /// A pane that was open is not any more.
+    TermStatus { pane: u64, status: TermStatus },
     #[serde(other)]
     Unknown,
 }
