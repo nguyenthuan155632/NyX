@@ -413,6 +413,18 @@ class InsideTest {
     }
 
     @Test
+    fun `what the Mac tells once more is not there twice`() = with { link ->
+        val (a, b, c) = listOf("a", "b", "c").map { AgentItem.Message(it, it) }
+        mac.replies = { if (it is Request.AgentOpen) ok("""{"status":{"type":"finished"},"ask":null,"items":[]}""") else ok("null") }
+        val session = conversation(link)
+        for (items in listOf(arrayOf(a, b), arrayOf(b, c), arrayOf(a, b, b))) {
+            mac.send(Event.Agent(7, talk(*items)))
+            pass()
+        }
+        assertEquals(listOf("a", "b"), session.items.value.map { it.id })
+    }
+
+    @Test
     fun `a step that could not be read is not taken for what it printed, and is read when it is opened again`() = with { link ->
         val opened = ok("""{"status":{"type":"finished"},"ask":null,"items":[{"type":"step","id":"s1","kind":"Run","title":"Ran it"}]}""")
         mac.replies = { if (it is Request.AgentOpen) opened else Answer.Failed(CoreError(CoreError.CLOSED)) }

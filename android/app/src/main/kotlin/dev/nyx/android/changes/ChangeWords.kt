@@ -23,7 +23,8 @@ data class FileGroups(val staged: List<ChangedFile>, val unstaged: List<ChangedF
 
 /** Keeps the order of git, but a conflict comes first: nothing can be committed before it is gone. */
 fun fileGroups(status: GitStatus): FileGroups {
-    val (staged, unstaged) = status.files.sortedBy { it.kind != Kind.Conflicted }.partition { it.staged }
+    // Told twice it would be in the list twice, which cannot be shown.
+    val (staged, unstaged) = status.files.distinctBy { it.key }.sortedBy { it.kind != Kind.Conflicted }.partition { it.staged }
     return FileGroups(staged, unstaged)
 }
 

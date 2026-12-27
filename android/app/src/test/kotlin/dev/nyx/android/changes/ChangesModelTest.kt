@@ -182,6 +182,12 @@ class ChangesModelTest {
     }
 
     @Test
+    fun `a file that is told twice is there once`() {
+        val file = SampleChanges.apiServer.files.first()
+        assertEquals(1, fileGroups(SampleChanges.apiServer.copy(files = listOf(file, file))).all.size)
+    }
+
+    @Test
     fun `the way back goes with the next change and with another repository`() = test { model ->
         fun discardOne() {
             model.discarding.ask(model.groups.unstaged.first())

@@ -204,7 +204,10 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
         private val AgentItem.works get() = (this as? AgentItem.Step)?.agent?.state == SubAgent.State.Running
 
         private fun draw() {
-            _items.value = (older + view.items).map { item ->
+            // What the Mac tells again is only there once, as the newest says it.
+            val newest = view.items.distinctBy { it.id }
+            val told = newest.mapTo(HashSet()) { it.id }
+            _items.value = (older.filter { it.id !in told } + newest).map { item ->
                 val detail = details[item.id]
                 if (item is AgentItem.Step && detail != null) item.copy(detail = detail) else item
             }
