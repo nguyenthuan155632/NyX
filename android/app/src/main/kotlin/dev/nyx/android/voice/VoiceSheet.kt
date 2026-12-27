@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.R
 import dev.nyx.android.design.NyxSheet
@@ -36,6 +37,15 @@ fun VoiceSheet(
         }
     }
     DisposableEffect(speech) { onDispose { speech.stop() } }
+    // The microphone never stays open behind another app. What was heard to the end waits for the person.
+    LifecycleStartEffect(speech) {
+        onStopOrDispose {
+            if (speech.state.value.phase in Open && microphone.access == Microphone.Access.Granted) {
+                speech.stop()
+                onDismiss()
+            }
+        }
+    }
 
     val state by speech.state.collectAsStateWithLifecycle()
     NyxSheet(onDismiss, dims = false) { close ->
@@ -55,6 +65,8 @@ fun VoiceSheet(
         }
     }
 }
+
+private val Open = setOf(SpeechState.Phase.Starting, SpeechState.Phase.Listening)
 
 @Composable
 fun rememberSpeech(language: Locale): SpeechInput {
