@@ -49,12 +49,17 @@ class LookPlacesTest {
         assertEquals("Checkout", lookName(page, null, workspace, words))
         assertEquals("Window 2", lookName(LookTarget(Kind.Window, 2), null, workspace, words))
         assertEquals("Screen", lookName(LookTarget(Kind.Screen, 2), null, workspace, words))
-        assertEquals("Cart", lookName(page, LookOffer(page, "Cart", isWeb = true), workspace, words))
+        assertEquals("Cart", lookName(page, LookOffer(page, "Cart", isWeb = true), null, words))
         assertTrue(isPage(page, null, workspace))
         assertFalse(isPage(LookTarget(Kind.Pane, 22), null, workspace))
         assertFalse(isPage(LookTarget(Kind.Window, 1), null, workspace))
         assertEquals("web", lookNote(LookOffer(page, "Cart", isWeb = true), workspace, words))
         assertNull(lookNote(LookOffer(LookTarget(Kind.Screen, 1), "Built-in"), workspace, words))
+    }
+
+    @Test
+    fun `a page has the name of where it is now, not of where it was when the list was read`() {
+        assertEquals("Checkout", lookName(page, LookOffer(page, "Cart", isWeb = true), workspace, words))
     }
 
     @Test

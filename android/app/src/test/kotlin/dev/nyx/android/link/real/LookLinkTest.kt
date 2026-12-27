@@ -160,7 +160,7 @@ class LookLinkTest {
         pass()
         mac.replies = {
             ok("""[{"type":"pane","id":7,"title":"Shop","kind":"web"},{"type":"pane","id":8,"title":"sh","kind":"terminal"},
-                {"type":"window","id":1,"title":"shop"},{"type":"hologram","id":3},
+                {"type":"window","id":1,"title":"✳ shop"},{"type":"hologram","id":3},
                 {"type":"screen","id":2,"name":"Built-in","width":3024,"height":1964}]""")
         }
         val offers = look.targets().getOrThrow()

@@ -29,8 +29,8 @@ internal class WireOffer(
     val height: Int? = null,
 ) {
     fun offer(): LookOffer? = when (type) {
-        "pane" -> LookOffer(LookTarget(LookTarget.Kind.Pane, id), title, isWeb = kind == "web")
-        "window" -> LookOffer(LookTarget(LookTarget.Kind.Window, id), title)
+        "pane" -> LookOffer(LookTarget(LookTarget.Kind.Pane, id), title.plainName(), isWeb = kind == "web")
+        "window" -> LookOffer(LookTarget(LookTarget.Kind.Window, id), title.plainName())
         "screen" -> LookOffer(LookTarget(LookTarget.Kind.Screen, id), name, width = width, height = height)
         else -> null
     }

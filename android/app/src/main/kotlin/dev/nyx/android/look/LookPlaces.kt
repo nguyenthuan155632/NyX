@@ -30,11 +30,12 @@ fun lookGroups(offers: List<LookOffer>): List<LookGroup> = listOf(
     LookGroup(R.string.look_panes, offers.filter { it.target.kind == LookTarget.Kind.Pane && !it.isWeb }),
 ).filter { it.offers.isNotEmpty() }
 
-/** What it is called. The Mac's own word counts; before it came the workspace knows most of it too. */
+/** What it is called. A page changes its name with every link, and only the workspace hears of that by itself. */
 fun lookName(target: LookTarget, offer: LookOffer?, workspace: Workspace?, words: Words): String {
-    offer?.name?.takeIf { it.isNotBlank() }?.let { return it }
+    val now = if (target.kind == LookTarget.Kind.Pane) workspace.pane(target.id)?.name else null
+    listOf(now, offer?.name).firstOrNull { !it.isNullOrBlank() }?.let { return it }
     return when (target.kind) {
-        LookTarget.Kind.Pane -> workspace.pane(target.id)?.name?.takeIf { it.isNotBlank() } ?: words.text(R.string.look_a_page)
+        LookTarget.Kind.Pane -> words.text(R.string.look_a_page)
         LookTarget.Kind.Window -> workspace?.windows?.find { it.id == target.id }?.let { words.text(R.string.home_window, it.number) }
             ?: words.text(R.string.look_a_window)
         LookTarget.Kind.Screen -> words.text(R.string.look_a_screen)
