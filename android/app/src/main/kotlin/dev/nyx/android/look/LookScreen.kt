@@ -75,8 +75,10 @@ fun LookScreen(looks: Looks, first: LookTarget, bottom: Dp, onBack: (() -> Unit)
         // In the background nothing is watched. It begins anew with the return.
         owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.look(settings.lookRefresh.everyMs) }
     }
-    LaunchedEffect(state.notDone, state.check) {
-        if (state.notDone != null || state.check is Check.Failed) {
+    // Without the Mac the page says only that. What was lost with it is told once it is back: a text may be there twice else.
+    val untold = state.notDone != null && (!online || state.lost)
+    LaunchedEffect(state.notDone, state.check, untold) {
+        if (!untold && (state.notDone != null || state.check is Check.Failed)) {
             delay(NOT_DONE_MS)
             model.forgetNotDone()
         }

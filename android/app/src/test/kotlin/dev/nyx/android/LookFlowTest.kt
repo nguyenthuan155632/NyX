@@ -95,6 +95,27 @@ class LookFlowTest {
     }
 
     @Test
+    fun `a text that was lost with the connection is told as that once the Mac is back`() {
+        toPage()
+        compose.onNodeWithContentDescription("Type into the page").performTextInput("PAPER10")
+        settle()
+        compose.onNodeWithContentDescription("Type it").performClick()
+        compose.runOnUiThread { container.sampleLink().show(Scene.Reconnecting) }
+        settle()
+        compose.mainClock.advanceTimeBy(8_000)
+        settle()
+        sees("Mac offline. This is the last picture.")
+        compose.runOnUiThread { container.sampleLink().show(Scene.NothingWaiting) }
+        // The next picture is asked for after a while, and then drawn.
+        repeat(3) { settle(3_000) }
+        compose.onNodeWithText("PAPER10").assertExists()
+        sees("The connection was lost.")
+        compose.mainClock.advanceTimeBy(8_000)
+        settle()
+        compose.onNodeWithText("The connection was lost.").assertDoesNotExist()
+    }
+
+    @Test
     fun `everything there is can be looked at, and the Mac says why not`() {
         tap("Look at the Mac")
         listOf("Pages", "Windows", "Screens").forEach(::sees)
