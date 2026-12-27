@@ -127,7 +127,7 @@ internal fun RowLine(indented: Boolean = false) =
 @Composable
 internal fun SettingsRow(
     title: String,
-    note: String? = null,
+    note: String?,
     modifier: Modifier = Modifier,
     glyph: Glyph? = null,
     onClick: (() -> Unit)? = null,

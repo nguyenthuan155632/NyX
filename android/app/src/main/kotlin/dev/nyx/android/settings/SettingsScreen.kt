@@ -97,7 +97,7 @@ private fun ColumnScope.MacRows(mac: MacStatus, now: Long, actions: SettingsActi
         is MacStatus.Connected -> {
             SettingsRow(mac.name, line, glyph = Glyphs.Laptop, onClick = actions.openMac)
             RowLine(indented = true)
-            SettingsRow("Pair another Mac", glyph = Glyphs.Plus, onClick = actions.pair)
+            SettingsRow("Pair another Mac", null, glyph = Glyphs.Plus, onClick = actions.pair)
         }
         is MacStatus.Offline -> {
             SettingsRow(mac.name, line, glyph = Glyphs.Laptop, onClick = actions.openMac)
@@ -115,7 +115,7 @@ private fun ColumnScope.MacRows(mac: MacStatus, now: Long, actions: SettingsActi
                 )
             }
             RowLine(indented = true)
-            SettingsRow("Try again", glyph = SettingsGlyphs.Again, onClick = actions.retry)
+            SettingsRow("Try again", null, glyph = SettingsGlyphs.Again, onClick = actions.retry)
         }
     }
 }

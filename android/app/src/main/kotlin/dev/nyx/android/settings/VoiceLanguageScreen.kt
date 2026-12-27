@@ -50,7 +50,7 @@ fun VoiceLanguageScreen(
             missing.forEachIndexed { index, tag ->
                 if (index > 0) RowLine()
                 val coming = tag in offer?.downloading.orEmpty()
-                SettingsRow(languageName(tag), onClick = if (coming) null else ({ onDownload(tag) })) {
+                SettingsRow(languageName(tag), null, onClick = if (coming) null else ({ onDownload(tag) })) {
                     Text(
                         if (coming) "Downloading" else "Download",
                         style = NyxType.label,

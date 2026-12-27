@@ -3,9 +3,10 @@ package dev.nyx.android.settings
 /**
  * A key of the row above the keyboard. The terminal decides what it sends; this is what it is called and shows.
  *
- * [face] is what stands on the key. [Paste] and [Mic] show an icon instead, see `KeyFace`.
+ * [face] is its name in full and [short] what fits on the key in the row. [Paste] and [Mic] show an icon instead,
+ * see `KeyFace`.
  */
-enum class Key(val face: String, val spoken: String, val isWord: Boolean = false) {
+enum class Key(val face: String, val spoken: String, val isWord: Boolean = false, val short: String = face) {
     Esc("Esc", "Escape", isWord = true),
     Tab("Tab", "Tab", isWord = true),
     Ctrl("Ctrl", "Control", isWord = true),
@@ -21,14 +22,14 @@ enum class Key(val face: String, val spoken: String, val isWord: Boolean = false
     Right("→", "Right"),
     Dash("-", "Dash"),
 
-    CtrlC("Ctrl C", "Control C", isWord = true),
-    CtrlD("Ctrl D", "Control D", isWord = true),
-    CtrlR("Ctrl R", "Control R", isWord = true),
-    ShiftTab("Shift Tab", "Shift Tab", isWord = true),
+    CtrlC("Ctrl C", "Control C", isWord = true, short = "^C"),
+    CtrlD("Ctrl D", "Control D", isWord = true, short = "^D"),
+    CtrlR("Ctrl R", "Control R", isWord = true, short = "^R"),
+    ShiftTab("Shift Tab", "Shift Tab", isWord = true, short = "S-Tab"),
     Home("Home", "Home", isWord = true),
     End("End", "End", isWord = true),
-    PageUp("Page up", "Page up", isWord = true),
-    PageDown("Page down", "Page down", isWord = true),
+    PageUp("Page up", "Page up", isWord = true, short = "PgUp"),
+    PageDown("Page down", "Page down", isWord = true, short = "PgDn"),
     Backtick("`", "Backtick"),
     Underscore("_", "Underscore"),
     Ampersand("&", "Ampersand"),

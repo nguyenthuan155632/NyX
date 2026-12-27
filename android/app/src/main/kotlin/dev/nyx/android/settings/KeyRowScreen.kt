@@ -78,7 +78,6 @@ fun KeyRowScreen(row: KeyRow, bottom: Dp, onBack: () -> Unit, onChange: ((KeyRow
                     { edit { Key.Standard } },
                     Modifier.fillMaxWidth(),
                     ButtonLook.Outlined,
-                    enabled = row.keys != Key.Standard,
                 )
             }
         }

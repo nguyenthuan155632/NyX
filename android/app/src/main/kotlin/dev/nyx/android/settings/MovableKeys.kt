@@ -15,7 +15,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -37,7 +38,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -125,29 +125,31 @@ internal fun MovableKeys(keys: List<Key>, onMove: (Key, Int) -> Unit, onTap: (Ke
                             .clickable(role = Role.Button, onClickLabel = "Move or take out") { onTap(item) }
                             .semantics { contentDescription = item.spoken },
                         contentAlignment = Alignment.Center,
-                    ) { KeyFace(item, 14.5.sp, if (held != null) colors.onTint else colors.ink) }
+                    ) { KeyFace(item, 14.5.sp, if (held != null) colors.onTint else colors.ink, inRow = true) }
                 }
             }
         }
     }
 }
 
-/** What stands on a key, for the row here and the one above the keyboard. */
+/** What stands on a key. [inRow] is for the narrow keys of the row: a short name, made smaller where it has to be. */
 @Composable
-fun KeyFace(key: Key, size: TextUnit, color: Color) {
+fun KeyFace(key: Key, size: TextUnit, color: Color, inRow: Boolean = false) {
     when (key) {
         Key.Paste -> GlyphIcon(SettingsGlyphs.Paste, 20.dp, color)
         Key.Mic -> GlyphIcon(SettingsGlyphs.Mic, 20.dp, color)
-        else -> Text(
-            key.face,
+        else -> BasicText(
+            if (inRow) key.short else key.face,
+            Modifier.padding(horizontal = if (inRow) 2.dp else 0.dp),
             style = NyxType.paneName.copy(
                 fontSize = size,
                 fontWeight = FontWeight.Medium,
                 fontFamily = if (key.isWord) NyxType.paneName.fontFamily else NyxType.path.fontFamily,
+                color = color,
             ),
-            color = color,
             maxLines = 1,
-            overflow = TextOverflow.Clip,
+            softWrap = false,
+            autoSize = if (inRow) TextAutoSize.StepBased(8.sp, size, 0.5.sp) else null,
         )
     }
 }

@@ -52,5 +52,8 @@ class LinkServiceControl(private val app: Application, private val link: NyxLink
  * starts, finds the pairing, and [LinkServiceControl] starts the service.
  */
 class StartReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = Unit
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        Log.i("NyX", "Started by the phone: ${intent.action}")
+    }
 }

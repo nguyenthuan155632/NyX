@@ -1,0 +1,240 @@
+package dev.nyx.android.notify
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.service.notification.StatusBarNotification
+import androidx.core.app.RemoteInput
+import androidx.test.core.app.ApplicationProvider
+import dev.nyx.android.MainActivity
+import dev.nyx.android.NyxApplication
+import dev.nyx.android.link.Pane
+import dev.nyx.android.link.fake.FakeLink
+import dev.nyx.android.link.fake.FakeLink.Scene
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ServiceController
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.TimeUnit
+
+/** The service with the fake Mac behind it: what goes up in the shade, and what the buttons there do. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LinkServiceTest {
+    private val app = ApplicationProvider.getApplicationContext<NyxApplication>()
+    private val container = app.container
+    private val link = container.link as FakeLink
+    private val manager = app.getSystemService(NotificationManager::class.java)
+    private lateinit var service: ServiceController<LinkService>
+
+    @Before
+    fun allow() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun pass(millis: Long = 300) = ShadowLooper.idleMainLooper(millis, TimeUnit.MILLISECONDS)
+
+    private fun start(scene: Scene) {
+        link.show(scene)
+        pass()
+        service = Robolectric.buildService(LinkService::class.java).create().startCommand(0, 1)
+        pass()
+    }
+
+    private fun up(pane: Long = CLAUDE): StatusBarNotification? = manager.activeNotifications.find { it.tag == "pane:$pane" }
+
+    private val StatusBarNotification.title get() = notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+
+    private fun press(label: String, typed: String? = null) {
+        val action = checkNotNull(up()).notification.actions.first { it.title.toString() == label }
+        val intent = shadowOf(action.actionIntent).savedIntent
+        if (typed != null) {
+            val inputs = arrayOf(RemoteInput.Builder(NoticeLinks.ReplyKey).build())
+            RemoteInput.addResultsToIntent(inputs, intent, android.os.Bundle().apply { putString(NoticeLinks.ReplyKey, typed) })
+        }
+        deliver(intent)
+        pass(50)
+    }
+
+    /** Robolectric only delivers what an intent filter asks for, and this receiver has none: nobody else may call it. */
+    private fun deliver(intent: Intent) = NoticeReceiver().onReceive(app, intent)
+
+    private fun claude(): Pane = checkNotNull(link.workspace.value).windows.flatMap { it.tabs }.flatMap { it.panes }.first { it.id == CLAUDE }
+
+    @Test
+    fun `pairing starts the service, and it is of the type for a connected device`() {
+        assertNull(shadowOf(app).nextStartedService)
+        link.show(Scene.Paired)
+        pass()
+        assertEquals(LinkService::class.java.name, shadowOf(app).nextStartedService.component?.className)
+
+        start(Scene.NothingWaiting)
+        val shadow = shadowOf(service.get())
+        assertEquals("Connected to MacBook Pro", shadow.lastForegroundNotification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE, service.get().foregroundServiceType)
+    }
+
+    @Test
+    fun `a waiting agent goes up with its details, in the group of the Mac`() {
+        start(Scene.AgentWaiting)
+        val shown = checkNotNull(up())
+        assertEquals("claude needs an answer", shown.title)
+        assertEquals(listOf("Approve", "Deny", "Open"), shown.notification.actions.map { it.title.toString() })
+        assertTrue(manager.activeNotifications.any { it.tag == "mac" && it.notification.group == shown.notification.group })
+    }
+
+    @Test
+    fun `approving sends the answer, says so, and clears`() {
+        start(Scene.AgentWaiting)
+        press("Approve")
+        assertEquals("Sending “Approve”", up()?.title)
+        assertNotNull(container.notices.card.value)
+        pass(FakeLink.CHANGE_MS + 200)
+        assertEquals(Pane.State.Working, claude().state)
+        assertNull(up())
+        assertNull(container.notices.card.value)
+        assertTrue(manager.activeNotifications.none { it.tag == "mac" })
+    }
+
+    @Test
+    fun `an answer without a link did not arrive, and can be sent again`() {
+        start(Scene.AgentWaiting)
+        link.show(Scene.Reconnecting)
+        pass()
+        press("Approve")
+        assertEquals("Your answer didn’t arrive", up()?.title)
+        assertEquals(Pane.State.Waiting, claude().state)
+
+        // Pressing the button also tried the link again.
+        pass(FakeLink.RECONNECT_MS)
+        press("Send again")
+        assertEquals("Sending “Approve”", up()?.title)
+        pass(FakeLink.CHANGE_MS + 200)
+        assertNull(up())
+        assertEquals(Pane.State.Working, claude().state)
+    }
+
+    @Test
+    fun `a link that drops under an answer is told`() {
+        start(Scene.AgentWaiting)
+        val approve = shadowOf(checkNotNull(up()).notification.actions[0].actionIntent).savedIntent
+        // The fake answers after a moment. The link is gone before that, and the pane never changes.
+        deliver(approve)
+        link.show(Scene.Reconnecting)
+        pass(100)
+        assertEquals("Your answer didn’t arrive", up()?.title)
+    }
+
+    @Test
+    fun `an old button does not answer a newer question`() {
+        start(Scene.AgentWaiting)
+        val old = shadowOf(checkNotNull(up()).notification.actions[0].actionIntent).savedIntent
+        link.answer(CLAUDE, "No")
+        pass(FakeLink.CHANGE_MS + 200)
+        link.show(Scene.NothingWaiting)
+        pass()
+        deliver(old)
+        pass(FakeLink.CHANGE_MS + 200)
+        assertNull(up())
+        assertNull(container.notices.card.value)
+    }
+
+    @Test
+    fun `a dropped link is told after a while, and forgotten when it is back`() {
+        start(Scene.AgentWaiting)
+        link.show(Scene.Reconnecting)
+        pass(LinkService.OFFLINE_AFTER_MS - 1_000)
+        assertEquals("claude needs an answer", up()?.title)
+        val connection = shadowOf(service.get()).lastForegroundNotification
+        assertEquals("Reconnecting to MacBook Pro", connection.extras.getString(Notification.EXTRA_TITLE))
+        pass(2_000)
+        assertEquals("Mac offline while claude waits", up()?.title)
+
+        press("Check now")
+        pass(FakeLink.RECONNECT_MS + 300)
+        assertEquals("claude needs an answer", up()?.title)
+    }
+
+    @Test
+    fun `the open pane is not told, but its question stays up when it was there before`() {
+        container.notices.openPane.value = CLAUDE
+        start(Scene.AgentWaiting)
+        assertNull(up())
+
+        container.notices.openPane.value = null
+        link.show(Scene.NothingWaiting)
+        pass()
+        link.show(Scene.AgentWaiting)
+        pass()
+        container.notices.openPane.value = CLAUDE
+        pass()
+        assertNotNull(up())
+    }
+
+    @Test
+    fun `turning answers off takes them down, and a choice changes the buttons at once`() {
+        start(Scene.AgentWaiting)
+        container.settings.changeNotifications { it.copy(answerFromNotification = false) }
+        pass()
+        assertEquals(listOf("Open"), up()?.notification?.actions?.map { it.title.toString() })
+        container.settings.changeNotifications { it.copy(needsAnswer = false) }
+        pass()
+        assertNull(up())
+    }
+
+    @Test
+    fun `a locked phone keeps the question to itself`() {
+        start(Scene.AgentWaiting)
+        container.notices.locked = true
+        assertEquals("An agent needs an answer", up()?.title)
+        container.notices.locked = false
+        assertEquals("claude needs an answer", up()?.title)
+    }
+
+    @Test
+    fun `what was swept away does not come back`() {
+        start(Scene.AgentWaiting)
+        val swept = shadowOf(checkNotNull(up()).notification.deleteIntent).savedIntent
+        manager.cancel("pane:$CLAUDE", NoticeBoard.NOTICE)
+        deliver(swept)
+        pass()
+        container.notices.locked = true
+        assertTrue(manager.activeNotifications.none { it.id == NoticeBoard.NOTICE || it.id == NoticeBoard.SUMMARY })
+    }
+
+    @Test
+    fun `unpairing takes everything down and stops the service`() {
+        start(Scene.AgentWaiting)
+        link.unpair()
+        pass()
+        assertTrue(manager.activeNotifications.none { it.id != NoticeBoard.CONNECTION })
+        assertTrue(shadowOf(service.get()).isStoppedBySelf)
+        assertTrue(shadowOf(service.get()).isForegroundStopped)
+    }
+
+    @Test
+    fun `a notification leads to its pane, once`() {
+        val pane = OpenRequest.Pane(1, 2, 3)
+        val intent = NoticeLinks.openIntent(app, pane)
+        assertEquals(MainActivity::class.java.name, intent.component?.className)
+        assertEquals(pane, NoticeLinks.openRequest(intent))
+        assertEquals(OpenRequest.Changes(3), NoticeLinks.openRequest(NoticeLinks.openIntent(app, OpenRequest.Changes(3))))
+        assertNull(NoticeLinks.openRequest(Intent(Intent.ACTION_MAIN)))
+        assertNull(NoticeLinks.openRequest(intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)))
+    }
+
+    private companion object {
+        const val CLAUDE = 11L
+    }
+}

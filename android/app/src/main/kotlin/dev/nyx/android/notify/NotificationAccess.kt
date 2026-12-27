@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,7 +30,7 @@ class NotificationAccess(val allowed: Boolean, val ask: () -> Unit)
 fun rememberNotificationAccess(onAnswer: (Boolean) -> Unit = {}): NotificationAccess {
     val context = LocalContext.current
     var allowed by remember { mutableStateOf(context.mayNotify()) }
-    var askedAt by remember { mutableStateOf(0L) }
+    var askedAt by remember { mutableLongStateOf(0L) }
     val dialog = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         allowed = granted
         // After a second refusal the system says no at once, without its dialog. Only its settings help then.
