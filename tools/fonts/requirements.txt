@@ -1,0 +1,4 @@
+fonttools
+shapely
+pillow
+uharfbuzz

@@ -17,7 +17,9 @@ import androidx.core.content.res.ResourcesCompat
 import dev.nyx.android.R
 import dev.nyx.android.link.TermRun
 import dev.nyx.android.settings.TerminalFont
+import dev.nyx.android.settings.boldFile
 import dev.nyx.android.settings.file
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -33,6 +35,22 @@ class TermFont(context: Context, font: TerminalFont, size: Float, density: Densi
         ResourcesCompat.getFont(context, R.font.symbols_nerd_font_mono),
     )
 
+    /** The place of JetBrains Mono among the [faces]. */
+    private val signs = if (font.file == TerminalFont.JetBrainsMono.file) 0 else 1
+
+    /** The [faces] for bold text: a file of its own, or the same one with more weight. */
+    private val boldFaces = faces.mapIndexed { face, typeface ->
+        val file = font.boldFile
+        when {
+            face == 0 && file != null -> ResourcesCompat.getFont(context, file) ?: typeface
+            face <= signs -> Paint().apply {
+                this.typeface = typeface
+                fontVariationSettings = BOLD
+            }.typeface
+            else -> typeface
+        }
+    }
+
     /** The face whose signs are fitted into their cells, whatever the size of the text. */
     private val icons = faces.lastIndex
     private val plain = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -46,16 +64,7 @@ class TermFont(context: Context, font: TerminalFont, size: Float, density: Densi
         fontFeatureSettings = "'calt' 0, 'liga' 0"
         fontVariationSettings = "'wght' 400"
     }
-    private val bold = Paint(plain).apply { fontVariationSettings = "'wght' 700" }
-
-    private val asked = Paint()
-    private val fallback = Fallback(faces.size, signs = if (font.file == TerminalFont.JetBrainsMono.file) 0 else 1, icons) { face, text ->
-        asked.typeface = faces[face]
-        asked.hasGlyph(text)
-    }
-
-    /** What to draw for one character, with a font that has it. */
-    fun drawn(text: String): Drawn = fallback.of(text)
+    private val bold = Paint(plain).apply { fontVariationSettings = BOLD }
 
     /** How wide a cell is for each pixel of the size of the text. */
     val advance: Float get() = grid.cellWidth / plain.textSize
@@ -68,6 +77,30 @@ class TermFont(context: Context, font: TerminalFont, size: Float, density: Densi
             topPadding = 12.dp.toPx(),
         )
     }
+
+    /** This font has few letters beside those of English and Vietnamese. */
+    private val sparse = font == TerminalFont.NoMarkLeftBehind
+    private val asked = Paint(plain)
+    private val own = exactWidth(plain, "0")
+    private val fallback = Fallback(faces.size, signs, icons, own = { sparse && has(0, it) }, has = ::has)
+
+    /** A phone says that a font has what only its own fonts have. Those are not as wide as a cell. */
+    private fun has(face: Int, text: String): Boolean {
+        asked.typeface = faces[face]
+        if (!asked.hasGlyph(text)) return false
+        return !sparse || face > 0 || abs(exactWidth(asked, text) - own) < own * 0.00005f
+    }
+
+    /** Not rounded up to a whole pixel, as that of measureText is. */
+    private fun exactWidth(paint: Paint, text: String): Float =
+        paint.getRunAdvance(text, 0, text.length, 0, text.length, false, text.length)
+
+    /** What to draw for one character, with a font that has it. */
+    fun drawn(text: String): Drawn = fallback.of(text)
+
+    /** Whether the font itself has all of this Latin text, so that it can be drawn at once. */
+    fun hasAll(text: String): Boolean =
+        !sparse || text.all { it !in '\u00A1'..'\u024F' || drawn(it.toString()).face == 0 }
 
     /** The width of the lines the terminal draws itself. */
     val thin: Float = with(density) { 1.dp.toPx() }.roundToInt().coerceAtLeast(1).toFloat()
@@ -85,10 +118,15 @@ class TermFont(context: Context, font: TerminalFont, size: Float, density: Densi
     /** [face] is that of [drawn]. */
     fun paint(run: TermRun, color: Color, face: Int = 0): Paint {
         val paint = if (run.bold) bold else plain
-        if (paint.typeface != faces[face]) paint.typeface = faces[face]
+        val typeface = if (run.bold) boldFaces[face] else faces[face]
+        if (paint.typeface != typeface) paint.typeface = typeface
         paint.color = color.toArgb()
         paint.textSkewX = if (run.italic) -0.2f else 0f
         return paint
+    }
+
+    private companion object {
+        const val BOLD = "'wght' 700"
     }
 }
 

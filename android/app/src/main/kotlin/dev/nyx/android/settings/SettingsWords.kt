@@ -94,7 +94,7 @@ fun notificationsLine(choices: NotificationChoices, allowed: Boolean, words: Wor
     }
 }
 
-/** What fits beside each other on a terminal [width] dp wide. Both fonts are 0.6 em wide. */
+/** What fits beside each other on a terminal [width] dp wide. All the fonts are 0.6 em wide. */
 fun columns(width: Float, size: Float, fontScale: Float = 1f): Int =
     ((width - 2 * TerminalSideDp) / (size * fontScale * 0.6f)).toInt().coerceAtLeast(1)
 

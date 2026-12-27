@@ -71,6 +71,14 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `every font is kept by its name`() = runTest {
+        for (font in TerminalFont.entries) {
+            file.writeText("""{"terminal":{"font":"${font.name}"}}""")
+            assertEquals(font, store().settings.value.terminal.font)
+        }
+    }
+
+    @Test
     fun `the text of many panes is remembered, but not for ever`() = runTest {
         val store = store()
         for (pane in 1L..150L) store.choosePaneText(pane, PaneText(PaneText.Mode.Fit))

@@ -293,6 +293,7 @@
     </plurals>
     <string name="settings_font_jetbrains" translatable="false">JetBrains Mono</string>
     <string name="settings_font_roboto" translatable="false">Roboto Mono</string>
+    <string name="settings_font_no_mark" translatable="false">No Mark Left Behind</string>
 
     <!-- The keys of the key row, read aloud -->
     <string name="key_esc">Escape</string>

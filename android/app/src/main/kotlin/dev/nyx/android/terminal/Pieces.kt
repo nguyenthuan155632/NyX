@@ -55,7 +55,7 @@ private fun TermRun.clusters(): List<String> {
     }
 }
 
-/** Latin, with the letters of Vietnamese. The bundled font has them all. */
+/** Latin, with the letters of Vietnamese. What a font lacks of them is drawn one by one, see [TermFont.hasAll]. */
 private fun Char.isSimple() = this in ' '..'~' || this in '\u00A0'..'\u024F' || this in '\u1EA0'..'\u1EF9'
 
 /** The text in the cells from [from] up to [to]. */

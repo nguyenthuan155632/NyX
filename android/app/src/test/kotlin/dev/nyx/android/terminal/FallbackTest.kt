@@ -9,6 +9,7 @@ import dev.nyx.android.link.TermRun
 import dev.nyx.android.settings.TerminalFont
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,6 +38,13 @@ class FallbackTest {
         assertEquals(Drawn("▶", 1), fonts.of("⏵"))
         assertEquals(Drawn("▶", 1), fonts.of("⏵\uFE0E"))
         assertEquals(Drawn("⏵\uFE0F", 0), fonts.of("⏵\uFE0F"))
+    }
+
+    @Test
+    fun `a font that has the keys of a player itself draws them`() {
+        val faces = listOf("⏺", "●")
+        val fonts = Fallback(2, signs = 1, own = { it in faces[0] }) { face, text -> text in faces[face] }
+        assertEquals(Drawn("⏺", 0), fonts.of("⏺"))
     }
 
     @Test
@@ -69,6 +77,27 @@ class FallbackTest {
         }
         assertFalse(term.isIcon(term.drawn("a")))
         assertFalse("nobody has it", term.isIcon(term.drawn("\uF8FE")))
+    }
+
+    @Test
+    fun `No Mark Left Behind draws what it has, and JetBrains Mono the other letters`() {
+        val term = TermFont(ApplicationProvider.getApplicationContext(), TerminalFont.NoMarkLeftBehind, 12f, Density(2f))
+        for (own in listOf("a", "ế", "Ữ", "đ", "⏺", "⎿", "✻", "❯")) assertEquals(Drawn(own, 0), term.drawn(own))
+        for (other in listOf("ą", "č", "Ж", "λ")) assertEquals(Drawn(other, 1), term.drawn(other))
+        assertTrue(term.hasAll("Đã sửa xong, cà phê"))
+        assertFalse(term.hasAll("Łódź"))
+    }
+
+    @Test
+    fun `bold has a typeface of its own and the same cells`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        for (font in TerminalFont.entries) {
+            val term = TermFont(context, font, 12f, Density(2f))
+            val plain = Paint(term.paint(TermRun("a"), Color.White))
+            val bold = Paint(term.paint(TermRun("a", bold = true), Color.White))
+            assertNotEquals("$font", plain.typeface, bold.typeface)
+            assertEquals("$font", plain.measureText("aế0"), bold.measureText("aế0"), 0.01f)
+        }
     }
 
     @Test

@@ -90,6 +90,7 @@ enum class TerminalFont(@StringRes val label: Int) {
     /** The font set in NyX on the Mac, when the phone has it. JetBrains Mono when it has not. */
     SameAsMac(R.string.settings_font_mac),
     RobotoMono(R.string.settings_font_roboto),
+    NoMarkLeftBehind(R.string.settings_font_no_mark),
 }
 
 /** The keys above the keyboard. */

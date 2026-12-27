@@ -20,6 +20,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -31,14 +32,27 @@ import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.TerminalColors
 
 private val RobotoMono = FontFamily(Font(R.font.roboto_mono))
+private val NoMarkLeftBehind = FontFamily(
+    Font(R.font.no_mark_left_behind, FontWeight.Normal),
+    Font(R.font.no_mark_left_behind_bold, FontWeight.Bold),
+)
 
 /** The file of the font, for what draws its letters itself. */
 val TerminalFont.file: Int
-    @FontRes get() = if (this == TerminalFont.RobotoMono) R.font.roboto_mono else R.font.jetbrains_mono
+    @FontRes get() = when (this) {
+        TerminalFont.RobotoMono -> R.font.roboto_mono
+        TerminalFont.NoMarkLeftBehind -> R.font.no_mark_left_behind
+        TerminalFont.JetBrainsMono, TerminalFont.SameAsMac -> R.font.jetbrains_mono
+    }
+
+/** The file of the bold letters. Null when [file] has all weights. */
+val TerminalFont.boldFile: Int?
+    @FontRes get() = if (this == TerminalFont.NoMarkLeftBehind) R.font.no_mark_left_behind_bold else null
 
 /** The family to draw a terminal with. The Mac's own font is not known to the phone yet, so it is JetBrains Mono. */
 fun TerminalFont.family(): FontFamily = when (this) {
     TerminalFont.RobotoMono -> RobotoMono
+    TerminalFont.NoMarkLeftBehind -> NoMarkLeftBehind
     TerminalFont.JetBrainsMono, TerminalFont.SameAsMac -> checkNotNull(NyxType.path.fontFamily)
 }
 

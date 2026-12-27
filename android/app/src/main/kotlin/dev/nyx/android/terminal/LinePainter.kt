@@ -67,15 +67,24 @@ class LinePainter(private val font: TermFont, private val palette: TermPalette) 
             shapes.draw(canvas, shape, x, y, color.toArgb())
         } else if (piece.text.isNotBlank()) {
             if (piece.single) {
-                val drawn = font.drawn(piece.text)
-                if (font.isIcon(drawn)) font.drawIcon(canvas, drawn.text, piece.cells, x, y, color)
-                else drawFitted(canvas, drawn.text, piece.cells, x, y, font.paint(piece.run, color, drawn.face))
-            } else {
+                drawSingle(canvas, piece.text, piece.cells, piece.run, x, y, color)
+            } else if (font.hasAll(piece.text)) {
                 canvas.drawText(piece.text, x, y + font.baseline, font.paint(piece.run, color))
+            } else {
+                piece.text.forEachIndexed { index, char ->
+                    if (!char.isWhitespace()) drawSingle(canvas, char.toString(), 1, piece.run, grid.x(piece.col + index), y, color)
+                }
             }
         }
         if (piece.run.underline) line(canvas, piece, y + font.baseline + 2 * font.thin, color)
         if (piece.run.strike) line(canvas, piece, y + grid.cellHeight / 2, color)
+    }
+
+    /** One character, with the font that has it. */
+    private fun drawSingle(canvas: Canvas, text: String, cells: Int, run: TermRun, x: Float, y: Float, color: Color) {
+        val drawn = font.drawn(text)
+        if (font.isIcon(drawn)) font.drawIcon(canvas, drawn.text, cells, x, y, color)
+        else drawFitted(canvas, drawn.text, cells, x, y, font.paint(run, color, drawn.face))
     }
 
     /** In the middle of its cells, and made narrower when another font draws it wider than they are. */

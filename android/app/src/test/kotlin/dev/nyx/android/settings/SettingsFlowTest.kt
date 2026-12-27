@@ -119,6 +119,11 @@ class SettingsFlowTest {
         assertEquals(TerminalText(12.5f, TerminalColours.FollowTheme, TerminalFont.RobotoMono), stored.terminal)
         back()
         sees("Roboto Mono, 12.5 pt, follows the theme")
+        tap("Terminal text")
+        tap("No Mark Left Behind")
+        assertEquals(TerminalFont.NoMarkLeftBehind, stored.terminal.font)
+        back()
+        sees("No Mark Left Behind, 12.5 pt, follows the theme")
     }
 
     @Test

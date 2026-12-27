@@ -23,6 +23,8 @@ of your own. Every component has a preview in `design/gallery/`, and
 | Corners | `Corners`, `TagShape`, `KeyShape`, `FieldShape`, `CardShape`, `QuestionShape`, `SheetShape` | 8, 12, 16, 20, 24 and 28 dp. |
 | Window | `windowShape()` | Which arrangement to use: `Phone`, `Low`, `Medium`, `TwoPane` or `Large`. Do not compare widths yourself. |
 
+Figtree (`res/font/figtree.ttf`) has Vietnamese letters added to this copy; the original has no ơ, ư or letters with two marks.
+
 Names that differ from the boards:
 
 | Board | Code |
@@ -171,6 +173,8 @@ The keyboard comes up with a tap on the terminal or on its key, and never by its
 
 No cell shows an empty box: `Fallback` tries the font, the fonts of the phone and a sign that looks alike, in this order.
 The keys of a player (`⏵`, `⏺`) take the sign that looks alike first, as phones have only coloured pictures of them.
+No Mark Left Behind has these keys itself, and a file of its own for bold. What it lacks, such as the letters of Polish
+or Russian, comes from JetBrains Mono.
 
 ## Wide screens
 
