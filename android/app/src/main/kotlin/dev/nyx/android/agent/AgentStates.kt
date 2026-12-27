@@ -41,7 +41,7 @@ fun OfflineBanner(onRetry: () -> Unit) = Row(
     Modifier
         .fillMaxWidth()
         .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp)
-        .background(softBad, RoundedCornerShape(16.dp))
+        .background(Nyx.colors.badSoft, RoundedCornerShape(16.dp))
         .padding(start = 14.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
     horizontalArrangement = Arrangement.spacedBy(12.dp),
     verticalAlignment = Alignment.CenterVertically,

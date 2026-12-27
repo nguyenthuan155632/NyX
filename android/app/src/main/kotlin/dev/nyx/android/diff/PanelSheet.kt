@@ -53,7 +53,7 @@ fun PanelSheet(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = Nyx.colors.card,
         contentColor = Nyx.colors.ink,
-        scrimColor = diffColors.scrim,
+        scrimColor = Nyx.colors.scrim,
         dragHandle = if (handle) ({ Handle() }) else null,
     ) {
         Column(

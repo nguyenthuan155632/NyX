@@ -19,7 +19,6 @@ import dev.nyx.android.diff.DiffGlyphs
 import dev.nyx.android.diff.DiffRow
 import dev.nyx.android.diff.DiffView
 import dev.nyx.android.diff.FileBar
-import dev.nyx.android.diff.diffColors
 import dev.nyx.android.diff.diffRows
 import dev.nyx.android.diff.mark
 import dev.nyx.android.diff.rememberDiffRows
@@ -60,7 +59,7 @@ fun FindingPage(
             Banner(
                 DiffGlyphs.Asking,
                 "These lines changed after the review. The finding may no longer apply.",
-                diffColors.softBusy,
+                Nyx.colors.busySoft,
                 Nyx.colors.busy,
             )
         }

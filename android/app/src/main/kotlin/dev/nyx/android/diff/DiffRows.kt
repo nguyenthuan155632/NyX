@@ -23,6 +23,9 @@ sealed interface DiffRow {
     /** Room after a hunk. */
     data object Gap : DiffRow
 
+    /** Lines that are left out, where nothing says which. */
+    data object Skipped : DiffRow
+
     /** Room for what is said of the lines above. */
     data class Inset(val id: String) : DiffRow
 

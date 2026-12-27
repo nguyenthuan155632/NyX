@@ -45,7 +45,7 @@ fun StepCard(step: Step, open: Boolean, online: Boolean, onToggle: () -> Unit, o
         Header(step, open, onToggle)
         val inside = Modifier.padding(start = 15.dp, end = 13.dp, bottom = 13.dp)
         when {
-            open && detail is StepDetail.Diff -> DiffBlock(detail.lines, inside)
+            open && detail is StepDetail.Diff -> DiffBlock(detail.lines, step.title, inside)
             open && detail is StepDetail.Output -> CodeBlock(detail.text, inside)
             step.excerpt != null -> CodeBlock(step.excerpt, inside)
             open -> Text(

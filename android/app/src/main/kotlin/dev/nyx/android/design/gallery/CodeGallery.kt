@@ -11,22 +11,30 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import dev.nyx.android.design.DiffCard
-import dev.nyx.android.design.DiffKind
-import dev.nyx.android.design.DiffLine
+import dev.nyx.android.design.FieldShape
 import dev.nyx.android.design.KeyShape
+import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuestionShape
-import dev.nyx.android.design.SyntaxColors
 import dev.nyx.android.design.TerminalColors
+import dev.nyx.android.diff.DiffLines
+import dev.nyx.android.diff.Mark
+import dev.nyx.android.diff.diffRows
+import dev.nyx.android.link.DiffLine
+import dev.nyx.android.link.DiffLine.Kind
+import dev.nyx.android.link.FileDiff
+import dev.nyx.android.link.Finding
+import dev.nyx.android.link.Hunk
 
 /** Pieces of code with their colours; a piece without one has the colour of text. */
 private fun code(vararg pieces: Pair<String, Color?>): AnnotatedString = buildAnnotatedString {
@@ -35,43 +43,34 @@ private fun code(vararg pieces: Pair<String, Color?>): AnnotatedString = buildAn
     }
 }
 
+/** As a diff comes from the Mac. */
+private val Sample = FileDiff(
+    "refresh.ts",
+    listOf(
+        Hunk(
+            28,
+            28,
+            "export function startRefresh(token) {",
+            listOf(
+                DiffLine(Kind.Context, 28, 28, "export function startRefresh(token) {"),
+                DiffLine(Kind.Removed, 29, null, "  const ttl = 15 * 60_000"),
+                DiffLine(Kind.Removed, 30, null, "  setTimeout(refresh, ttl)"),
+                DiffLine(Kind.Added, null, 29, "  // count from when the token was issued"),
+                DiffLine(Kind.Added, null, 30, "  const age = clock.now() - token.issuedAt"),
+                DiffLine(Kind.Added, null, 31, "  const left = token.lifetime - age - SAFETY_MARGIN"),
+                DiffLine(Kind.Added, null, 32, "  setTimeout(refresh, Math.max(left, 0))"),
+            ),
+        ),
+    ),
+)
+
 @Composable
 internal fun DiffGallery() = BoardPart {
-    val syntax = SyntaxColors.current
-    val keyword = syntax.keyword
-    val function = syntax.function
-    val number = syntax.number
-    DiffCard("Line 28, startRefresh") {
-        DiffLine(
-            DiffKind.Same,
-            28,
-            code("export" to keyword, " " to null, "function" to keyword, " " to null, "startRefresh" to function, "(token) {" to null),
-        )
-        DiffLine(
-            DiffKind.Removed,
-            29,
-            code("  " to null, "const" to keyword, " ttl = " to null, "15" to number, " * " to null, "60_000" to number),
-        )
-        DiffLine(DiffKind.Removed, 30, code("  " to null, "setTimeout" to function, "(refresh, ttl)" to null))
-        DiffLine(DiffKind.Added, 29, code("  " to null, "// count from when the token was issued" to syntax.comment))
-        DiffLine(
-            DiffKind.Added,
-            30,
-            code("  " to null, "const" to keyword, " age = clock." to null, "now" to function, "() - token.issuedAt" to null),
-        )
-        DiffLine(
-            DiffKind.Added,
-            31,
-            code("  " to null, "const" to keyword, " left = token.lifetime - age - SAFETY_MARGIN" to null),
-            marked = true,
-        )
-        DiffLine(
-            DiffKind.Added,
-            32,
-            code("  " to null, "setTimeout" to function, "(refresh, Math." to null, "max" to function, "(left, " to null, "0" to number, "))" to null),
-            marked = true,
-        )
-    }
+    val colors = Nyx.colors
+    DiffLines(
+        remember { diffRows(Sample, listOf(Mark("finding", Finding.Side.New, 31, 32))) },
+        Modifier.fillMaxWidth().clip(FieldShape).background(colors.card).border(1.dp, colors.line, FieldShape),
+    )
 }
 
 private val AnsiNames = listOf("Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White")

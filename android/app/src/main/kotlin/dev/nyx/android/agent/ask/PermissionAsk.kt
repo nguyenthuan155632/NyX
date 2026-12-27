@@ -23,15 +23,14 @@ import dev.nyx.android.agent.AgentButton
 import dev.nyx.android.agent.AgentGlyphs
 import dev.nyx.android.agent.AgentType
 import dev.nyx.android.agent.AnswerLook
-import dev.nyx.android.agent.CodeColors
 import dev.nyx.android.agent.QuietAnswer
 import dev.nyx.android.agent.askTitle
-import dev.nyx.android.agent.softBad
 import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.link.AgentAsk.Permission
 
 /** Asks whether the agent may do something. What can't be undone is asked twice. */
@@ -143,10 +142,10 @@ private fun Command(text: String, shape: DockShape) = Text(
     text,
     Modifier
         .fillMaxWidth()
-        .background(CodeColors.background, RoundedCornerShape(14.dp))
+        .background(TerminalColors.Dark.background, RoundedCornerShape(14.dp))
         .padding(horizontal = 16.dp, vertical = if (shape is DockShape.Beside) 12.dp else 14.dp),
     style = AgentType.command,
-    color = CodeColors.ink,
+    color = TerminalColors.Dark.foreground,
 )
 
 @Composable
@@ -178,7 +177,7 @@ private fun PlaceName(glyph: Glyph, size: Dp, kind: String, name: String) = Row(
 private fun RiskNote(text: String) = Row(
     Modifier
         .fillMaxWidth()
-        .background(softBad, RoundedCornerShape(16.dp))
+        .background(Nyx.colors.badSoft, RoundedCornerShape(16.dp))
         .padding(horizontal = 14.dp, vertical = 12.dp),
     horizontalArrangement = Arrangement.spacedBy(12.dp),
     verticalAlignment = Alignment.CenterVertically,

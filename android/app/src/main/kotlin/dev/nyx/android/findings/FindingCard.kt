@@ -26,32 +26,29 @@ import dev.nyx.android.design.NyxType
 import dev.nyx.android.diff.Chip
 import dev.nyx.android.diff.DiffGlyphs
 import dev.nyx.android.diff.DiffType
-import dev.nyx.android.diff.diffColors
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Finding.Severity
 
 @Composable
 fun SeverityChip(severity: Severity) {
     val colors = Nyx.colors
-    val soft = diffColors
     when (severity) {
         Severity.Critical -> Chip(severity.name, colors.bad, colors.background)
-        Severity.High -> Chip(severity.name, soft.softBad, colors.bad)
-        Severity.Medium -> Chip(severity.name, soft.softBusy, colors.busy)
-        Severity.Low -> Chip(severity.name, soft.softRunning, colors.running)
+        Severity.High -> Chip(severity.name, Nyx.colors.badSoft, colors.bad)
+        Severity.Medium -> Chip(severity.name, Nyx.colors.busySoft, colors.busy)
+        Severity.Low -> Chip(severity.name, Nyx.colors.runningSoft, colors.running)
     }
 }
 
 @Composable
 fun StandingChip(finding: Finding) {
     val colors = Nyx.colors
-    val soft = diffColors
     when (val standing = finding.standing) {
         Standing.Open, Standing.Acknowledged -> Chip(standing.label, colors.sunken, colors.ink)
         Standing.Assigned ->
-            Chip(finding.assignee?.let { "$it has it" } ?: standing.label, soft.softBusy, colors.busy)
-        Standing.Failed -> Chip(standing.label, soft.softBad, colors.bad)
-        Standing.Repaired -> Chip(standing.label, soft.softGood, colors.good)
+            Chip(finding.assignee?.let { "$it has it" } ?: standing.label, Nyx.colors.busySoft, colors.busy)
+        Standing.Failed -> Chip(standing.label, Nyx.colors.badSoft, colors.bad)
+        Standing.Repaired -> Chip(standing.label, Nyx.colors.goodSoft, colors.good)
         Standing.Stale, Standing.Dismissed -> Chip(standing.label, colors.sunken, colors.muted)
     }
 }

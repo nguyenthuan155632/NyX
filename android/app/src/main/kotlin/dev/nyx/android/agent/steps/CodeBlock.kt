@@ -18,8 +18,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import dev.nyx.android.agent.CodeColors
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.words.plural
 
 /** The most lines shown here. The terminal has the rest. */
@@ -33,7 +33,7 @@ fun CodeBlock(text: String, modifier: Modifier = Modifier) {
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(CodeColors.background)
+            .background(TerminalColors.Dark.background)
             .padding(vertical = 10.dp),
     ) {
         if (hidden > 0) {
@@ -41,14 +41,14 @@ fun CodeBlock(text: String, modifier: Modifier = Modifier) {
                 "$hidden earlier ${plural(hidden, "line is", "lines are")} in the terminal",
                 Modifier.padding(horizontal = 12.dp),
                 style = NyxType.path,
-                color = CodeColors.quiet,
+                color = TerminalColors.Dark.brightBlack,
             )
         }
         Text(
             shown,
             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             style = NyxType.path,
-            color = CodeColors.ink,
+            color = TerminalColors.Dark.foreground,
             softWrap = false,
         )
     }
@@ -56,7 +56,7 @@ fun CodeBlock(text: String, modifier: Modifier = Modifier) {
 
 private fun colored(text: String): AnnotatedString = buildAnnotatedString {
     for (run in parseAnsi(text)) {
-        val color = run.colour?.let { CodeColors.terminal[it] } ?: if (run.dim) CodeColors.quiet else CodeColors.ink
+        val color = run.colour?.let { TerminalColors.Dark.ansi[it] } ?: if (run.dim) TerminalColors.Dark.brightBlack else TerminalColors.Dark.foreground
         withStyle(SpanStyle(color, fontWeight = if (run.bold) FontWeight.SemiBold else null)) { append(run.text) }
     }
 }

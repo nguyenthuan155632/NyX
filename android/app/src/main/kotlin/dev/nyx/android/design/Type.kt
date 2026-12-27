@@ -112,8 +112,6 @@ object NyxType {
     val path = text(12.5f, 19f, family = JetBrainsMono)
     val code = text(24f, 32f, FontWeight.SemiBold, JetBrainsMono)
     val count = text(12.5f, 19f, FontWeight.SemiBold, JetBrainsMono)
-    val diffNumber = text(12f, 21f, family = JetBrainsMono)
-    val diffSign = text(13f, 21f, FontWeight.SemiBold, JetBrainsMono)
 
     // The names on the board.
     val screenTitle = headline

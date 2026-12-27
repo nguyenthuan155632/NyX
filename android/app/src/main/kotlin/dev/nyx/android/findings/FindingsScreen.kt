@@ -37,7 +37,6 @@ import dev.nyx.android.diff.PageLayout
 import dev.nyx.android.diff.PassingNote
 import dev.nyx.android.diff.Pill
 import dev.nyx.android.diff.PillLook
-import dev.nyx.android.diff.diffColors
 import dev.nyx.android.diff.pageLayout
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Loaded
@@ -144,7 +143,7 @@ private fun Detail(
 private fun OfflineBanner(onRetry: () -> Unit) = Banner(
     DiffGlyphs.Offline,
     "Mac offline. You can read, but not repair.",
-    diffColors.softBad,
+    Nyx.colors.badSoft,
     Nyx.colors.bad,
     action = "Retry",
     onAction = onRetry,
@@ -178,17 +177,16 @@ private fun Title(layout: PageLayout, onLeave: () -> Unit) {
 @Composable
 private fun WithoutList(model: FindingsModel, stopped: Review?, online: Boolean) {
     val colors = Nyx.colors
-    val soft = diffColors
     when (val read = model.reviews) {
         Loaded.Loading -> FindingBones(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         is Loaded.Failed ->
-            MiddleMessage(DiffGlyphs.Again, soft.softBad, colors.bad, "Can’t read the findings", read.message) {
+            MiddleMessage(DiffGlyphs.Again, Nyx.colors.badSoft, colors.bad, "Can’t read the findings", read.message) {
                 Pill("Try again", model::refresh, Modifier.fillMaxWidth(), enabled = online)
             }
         is Loaded.Ready -> if (stopped != null) {
             MiddleMessage(
                 DiffGlyphs.Again,
-                soft.softBad,
+                Nyx.colors.badSoft,
                 colors.bad,
                 "The review stopped early",
                 stoppedNote(stopped),
@@ -199,7 +197,7 @@ private fun WithoutList(model: FindingsModel, stopped: Review?, online: Boolean)
         } else {
             MiddleMessage(
                 Glyphs.Findings,
-                soft.softGood,
+                Nyx.colors.goodSoft,
                 colors.good,
                 "No findings",
                 "When an agent reviews your changes, what it finds shows up here.",

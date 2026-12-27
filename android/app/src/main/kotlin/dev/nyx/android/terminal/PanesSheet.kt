@@ -35,8 +35,8 @@ import dev.nyx.android.design.NyxType
 import dev.nyx.android.home.StateIcon
 import dev.nyx.android.link.Pane
 import dev.nyx.android.voice.CardSheet
-import dev.nyx.android.words.paneStatus
 import dev.nyx.android.words.Words
+import dev.nyx.android.words.paneStatus
 import dev.nyx.android.words.rememberWords
 
 class PaneActions(
@@ -125,7 +125,7 @@ private fun Action(
             .heightIn(min = 76.dp)
             .alpha(if (enabled) 1f else 0.5f)
             .clip(RoundedCornerShape(16.dp))
-            .background(if (bad) softBad else Nyx.colors.sunken)
+            .background(if (bad) Nyx.colors.badSoft else Nyx.colors.sunken)
             .clickable(enabled, role = Role.Button, onClick = onClick)
             .padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),

@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -113,22 +114,40 @@ fun DiffView(
             contentPadding = PaddingValues(bottom = bottom),
         ) {
             itemsIndexed(rows, contentType = { _, row -> row::class }) { _, row ->
-                when (row) {
-                    is DiffRow.Head -> HunkHead(row.title)
-                    is DiffRow.Line -> CodeLine(row, metrics, columns, sideways)
-                    is DiffRow.Inset -> inset(row.id)
-                    is DiffRow.Notice -> Text(
-                        row.text,
-                        Modifier.padding(16.dp),
-                        style = NyxType.small,
-                        color = Nyx.colors.muted,
-                    )
-                    DiffRow.Gap -> Spacer(Modifier.height(10.dp))
-                }
+                RowOf(row, metrics, columns, sideways, inset)
             }
         }
         if (reach > 0f) SidewaysBar(sideways, room, reach)
     }
+}
+
+/** A few rows inside something that scrolls itself. Long lines wrap. */
+@Composable
+fun DiffLines(rows: List<DiffRow>, modifier: Modifier = Modifier, code: TextStyle = DiffType.code) {
+    val metrics = rememberCodeMetrics(rows, code)
+    val still = remember { SidewaysState() }
+    BoxWithConstraints(modifier) {
+        val room = with(LocalDensity.current) { (maxWidth - metrics.gutter - CodeEnd).toPx() }
+        val columns = (room / metrics.cell).toInt().coerceAtLeast(1)
+        Column { for (row in rows) RowOf(row, metrics, columns, still) {} }
+    }
+}
+
+@Composable
+private fun RowOf(
+    row: DiffRow,
+    metrics: CodeMetrics,
+    columns: Int,
+    sideways: SidewaysState,
+    inset: @Composable (id: String) -> Unit,
+) = when (row) {
+    is DiffRow.Head -> HunkHead(row.title)
+    is DiffRow.Line -> CodeLine(row, metrics, columns, sideways)
+    is DiffRow.Inset -> inset(row.id)
+    is DiffRow.Notice -> Text(row.text, Modifier.padding(16.dp), style = NyxType.small, color = Nyx.colors.muted)
+    DiffRow.Gap -> Spacer(Modifier.height(10.dp))
+    DiffRow.Skipped ->
+        Text("⋯", Modifier.padding(start = metrics.gutter), style = NyxType.path, color = Nyx.colors.muted)
 }
 
 /** What a letter and a line number take. */

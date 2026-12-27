@@ -44,7 +44,6 @@ import dev.nyx.android.diff.LineCounts
 import dev.nyx.android.diff.RoundButton
 import dev.nyx.android.diff.bones
 import dev.nyx.android.diff.cardRow
-import dev.nyx.android.diff.diffColors
 import dev.nyx.android.link.ChangedFile
 import dev.nyx.android.link.ChangedFile.Kind
 
@@ -179,12 +178,11 @@ private fun FileRow(
 @Composable
 private fun KindLetter(kind: Kind) {
     val colors = Nyx.colors
-    val soft = diffColors
     val (ground, color) = when (kind) {
-        Kind.Modified -> soft.softBusy to colors.busy
-        Kind.Added, Kind.Untracked -> soft.softGood to colors.good
-        Kind.Renamed -> soft.softRunning to colors.running
-        Kind.Deleted, Kind.Conflicted -> soft.softBad to colors.bad
+        Kind.Modified -> Nyx.colors.busySoft to colors.busy
+        Kind.Added, Kind.Untracked -> Nyx.colors.goodSoft to colors.good
+        Kind.Renamed -> Nyx.colors.runningSoft to colors.running
+        Kind.Deleted, Kind.Conflicted -> Nyx.colors.badSoft to colors.bad
     }
     Box(
         Modifier.size(26.dp).background(ground, RoundedCornerShape(8.dp)),

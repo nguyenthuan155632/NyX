@@ -17,7 +17,7 @@ of your own. Every component has a preview in `design/gallery/`, and
 | --- | --- | --- |
 | Colours | `Nyx.colors` (`NyxColors`) | The colours of the theme in use. |
 | Terminal | `TerminalColors.of(dark)` | Background, text, cursor, selection and the 16 ANSI colours. Only inside a terminal. |
-| Code | `SyntaxColors` | Words in a diff. |
+| Code | `TerminalColors.of(dark)`, by `diff/CodeLine.kt` | Words in a diff have the colours of the terminal that goes with the theme. |
 | Text | `NyxType` | One style per role. Do not change the size of a style in place. |
 | Space | `Space.s4` to `Space.s48` | Also by role: `side`, `betweenCards`, `insideCard`, `touch` (48 dp, the least a finger needs). |
 | Corners | `Corners`, `TagShape`, `KeyShape`, `FieldShape`, `CardShape`, `QuestionShape`, `SheetShape` | 8, 12, 16, 20, 24 and 28 dp. |
@@ -54,7 +54,7 @@ Colour is never the only sign: a state has an icon or a word beside its colour.
 | Field | `NyxField` | `card`, `FieldShape` | One line of text. On a sheet pass `fill = Nyx.colors.background`. |
 | Switch, segments | `NyxSwitch`, `SegmentedControl` | `accent`, `sunken` | On or off; one of two to four. |
 | List | `SectionTitle`, `ListCard`, `ListRow`, `RowDivider` | `card`, `line` | Settings and files. |
-| Diff | `DiffCard`, `DiffPlace`, `DiffLine` | `addedLine`, `removedLine` | Changed code. |
+| Diff | `DiffView`, or `DiffLines` inside something that scrolls (package `diff`) | `addedLine`, `removedLine` | Changed code. It is the only one: the Git panel, the findings and the steps of an agent all use it. |
 | Banner | `Banner` with a `Tone` | soft colours | Something about the whole screen, with at most one action. |
 | Sheet | `NyxSheet`, `SheetBody` | `card`, `scrim`, `SheetShape` | A question or a short task over the screen. |
 | Empty, error | `EmptyState` | `Tone` for the ground of the icon | A whole screen without content: say what is so, and what to do. |

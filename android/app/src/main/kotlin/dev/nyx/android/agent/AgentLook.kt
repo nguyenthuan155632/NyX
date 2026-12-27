@@ -1,37 +1,12 @@
 package dev.nyx.android.agent
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.nyx.android.design.Glyph
-import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 
-// What the agent view adds to the design package: colours, text sizes and icons from its pages.
-
-/** Commands and what they print stand on the dark of the terminal in both themes. */
-object CodeColors {
-    val background = Color(0xFF171411)
-    val ink = Color(0xFFE9E0D3)
-    val quiet = Color(0xFFA2978A)
-
-    /** The 16 colours of the terminal, in its own order. */
-    val terminal = listOf(
-        0xFF4A433B, 0xFFE27D6C, 0xFFA3BC82, 0xFFDDB56A, 0xFF8FB0D2, 0xFFC79BC0, 0xFF86BDB4, 0xFFD8CFC2,
-        0xFFA2978A, 0xFFF09C8C, 0xFFBBD29B, 0xFFEDCB88, 0xFFABC8E6, 0xFFDBB5D4, 0xFFA3D4CB, 0xFFFAF4EA,
-    ).map { Color(it) }
-}
-
-/** The soft form of "bad", under a problem. */
-val softBad: Color
-    @Composable @ReadOnlyComposable get() = Color(if (Nyx.colors.isDark) 0xFF472824 else 0xFFF6DEDA)
-val addedLine: Color
-    @Composable @ReadOnlyComposable get() = Color(if (Nyx.colors.isDark) 0xFF28311F else 0xFFE3EBD5)
-val removedLine: Color
-    @Composable @ReadOnlyComposable get() = Color(if (Nyx.colors.isDark) 0xFF3C2622 else 0xFFF7DFD9)
+// What the agent view adds to the design package: text sizes and icons from its pages.
 
 object AgentType {
     val statusQuiet = NyxType.small.copy(fontSize = 13.sp, lineHeight = 18.sp)
@@ -46,8 +21,6 @@ object AgentType {
     val riskNote = NyxType.paneName.copy(fontSize = 14.5.sp)
 
     val command = NyxType.path.copy(fontSize = 14.sp, lineHeight = 22.sp)
-    val diff = NyxType.path.copy(fontSize = 13.sp, lineHeight = 21.sp)
-    val diffNumber = diff.copy(fontSize = 12.sp)
     val inlineCode = NyxType.path.copy(fontSize = 14.5.sp)
 
     val bigButton = NyxType.button.copy(fontSize = 17.sp)

@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.link.DiffLine.Kind
 
 internal val SignWidth = 14.dp
@@ -34,10 +35,10 @@ internal val CodeEnd = 12.dp
 @Composable
 internal fun CodeLine(line: DiffRow.Line, metrics: CodeMetrics, columns: Int, sideways: SidewaysState) {
     val colors = Nyx.colors
-    val code = diffColors
+    val code = TerminalColors.of(colors.isDark)
     val ground = when (line.kind) {
-        Kind.Added -> code.added
-        Kind.Removed -> code.removed
+        Kind.Added -> colors.addedLine
+        Kind.Removed -> colors.removedLine
         Kind.Context -> Color.Transparent
     }
     val shown = remember(line, columns, code) { codeText(line, columns, code) }
@@ -47,6 +48,7 @@ internal fun CodeLine(line: DiffRow.Line, metrics: CodeMetrics, columns: Int, si
             .drawBehind {
                 drawRect(ground)
                 if (line.marked) drawRect(colors.tint, size = Size(metrics.numbers.toPx(), size.height))
+                if (line.marked) drawRect(colors.accent, size = Size(3.dp.toPx(), size.height))
             }
             .semantics(mergeDescendants = true) {},
     ) {
@@ -92,7 +94,7 @@ private fun Sign(kind: Kind, metrics: CodeMetrics) {
 }
 
 /** The text of the line with its colours, broken into rows of [columns] cells. */
-private fun codeText(line: DiffRow.Line, columns: Int, colors: DiffColors): AnnotatedString {
+private fun codeText(line: DiffRow.Line, columns: Int, colors: TerminalColors): AnnotatedString {
     val spans = line.spans.map { AnnotatedString.Range(SpanStyle(colors.of(it.token)), it.start, it.end) }
     val whole = AnnotatedString(line.text, spans)
     val breaks = if (columns > 0) breaksOf(line.text, columns) else emptyList()
@@ -103,4 +105,13 @@ private fun codeText(line: DiffRow.Line, columns: Int, colors: DiffColors): Anno
             append(whole.subSequence(from, to))
         }
     }.toAnnotatedString()
+}
+
+/** The colours of code are those of the terminal that goes with the theme. */
+private fun TerminalColors.of(token: Token): Color = when (token) {
+    Token.Keyword -> magenta
+    Token.Call -> blue
+    Token.Text -> green
+    Token.Number -> yellow
+    Token.Comment -> brightBlack
 }

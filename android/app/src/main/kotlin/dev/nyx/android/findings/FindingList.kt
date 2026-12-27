@@ -38,7 +38,6 @@ import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.FilterRow
 import dev.nyx.android.diff.bones
 import dev.nyx.android.diff.cardRow
-import dev.nyx.android.diff.diffColors
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.Review
 
@@ -155,7 +154,7 @@ private fun RunningCard(review: Review, modifier: Modifier) {
     Row(
         modifier
             .fillMaxWidth()
-            .background(diffColors.softBusy, RoundedCornerShape(18.dp))
+            .background(Nyx.colors.busySoft, RoundedCornerShape(18.dp))
             .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -22,12 +22,12 @@ import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxCard
+import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.diff.DiffGlyphs
 import dev.nyx.android.diff.DiffType
 import dev.nyx.android.diff.Pill
 import dev.nyx.android.diff.PillLook
 import dev.nyx.android.diff.PillSize
-import dev.nyx.android.diff.PrintedColors
 import dev.nyx.android.link.GitRefusal
 
 /** Git or a hook did not take the commit: what it printed, and what can be done. */
@@ -55,12 +55,12 @@ fun RefusedCard(
                         .fillMaxWidth()
                         .heightIn(max = 220.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(PrintedColors.ground)
+                        .background(TerminalColors.Dark.background)
                         .verticalScroll(rememberScrollState())
                         .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     style = DiffType.printed,
-                    color = PrintedColors.ink,
+                    color = TerminalColors.Dark.foreground,
                     softWrap = false,
                 )
             }

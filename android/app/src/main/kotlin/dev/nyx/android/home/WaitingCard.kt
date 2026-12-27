@@ -18,12 +18,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
-import dev.nyx.android.agent.CodeColors
 import dev.nyx.android.agent.ask.rememberTapGate
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuestionCard
+import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AskAnswers
 import dev.nyx.android.words.WaitingPane
@@ -91,10 +91,10 @@ private fun ShortAnswers(ask: AgentAsk, answers: AskAnswers, online: Boolean) {
                     it,
                     Modifier
                         .fillMaxWidth()
-                        .background(CodeColors.background, RoundedCornerShape(14.dp))
+                        .background(TerminalColors.Dark.background, RoundedCornerShape(14.dp))
                         .padding(horizontal = 14.dp, vertical = 11.dp),
                     style = NyxType.path,
-                    color = CodeColors.ink,
+                    color = TerminalColors.Dark.foreground,
                 )
             }
             Beside { fill ->

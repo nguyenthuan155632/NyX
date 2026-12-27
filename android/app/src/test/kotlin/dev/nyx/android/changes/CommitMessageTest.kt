@@ -1,6 +1,6 @@
 package dev.nyx.android.changes
 
-import dev.nyx.android.diff.PrintedColors
+import dev.nyx.android.design.TerminalColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -37,6 +37,6 @@ class CommitMessageTest {
         val text = printed("error src/a.ts\n  31:9 'left' is never used\n")
         assertEquals("error src/a.ts\n  31:9 'left' is never used", text.text)
         val painted = text.spanStyles.map { text.text.substring(it.start, it.end) to it.item.color }
-        assertEquals(listOf("error" to PrintedColors.error, "'left' is never used" to PrintedColors.muted), painted)
+        assertEquals(listOf("error" to TerminalColors.Dark.red, "'left' is never used" to TerminalColors.Dark.brightBlack), painted)
     }
 }

@@ -32,7 +32,6 @@ import dev.nyx.android.diff.Banner
 import dev.nyx.android.diff.DiffGlyphs
 import dev.nyx.android.diff.PageLayout
 import dev.nyx.android.diff.PassingNote
-import dev.nyx.android.diff.diffColors
 import dev.nyx.android.diff.mark
 import dev.nyx.android.diff.pageLayout
 import dev.nyx.android.findings.ActionFlow
@@ -76,7 +75,7 @@ fun ChangesScreen(
                 Banner(
                     DiffGlyphs.Offline,
                     offlineText(status?.readAt),
-                    diffColors.softBad,
+                    Nyx.colors.badSoft,
                     Nyx.colors.bad,
                     action = "Retry",
                     onAction = actions.retry,

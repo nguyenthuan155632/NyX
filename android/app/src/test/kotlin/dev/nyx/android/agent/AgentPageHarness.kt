@@ -9,6 +9,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.agent.voice.VoiceSource
+import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
@@ -70,6 +72,6 @@ fun Page(
 
 /** Stands where the terminal goes, which is not built here. */
 @Composable
-fun TerminalStandIn() = Box(Modifier.fillMaxSize().background(CodeColors.background).padding(14.dp, 12.dp)) {
-    Text("> the terminal", style = AgentType.diff, color = CodeColors.ink)
+fun TerminalStandIn() = Box(Modifier.fillMaxSize().background(TerminalColors.Dark.background).padding(14.dp, 12.dp)) {
+    Text("> the terminal", style = NyxType.diff, color = TerminalColors.Dark.foreground)
 }

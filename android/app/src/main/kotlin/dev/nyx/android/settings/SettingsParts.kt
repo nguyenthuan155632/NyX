@@ -199,7 +199,7 @@ internal fun DangerButton(text: String, modifier: Modifier = Modifier, onClick: 
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(26.dp))
-            .background(if (colors.isDark) Color(0xFF472824) else Color(0xFFF6DEDA))
+            .background(colors.badSoft)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,

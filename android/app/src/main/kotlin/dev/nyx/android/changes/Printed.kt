@@ -4,7 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import dev.nyx.android.diff.PrintedColors
+import dev.nyx.android.design.TerminalColors
 
 private val Bad = Regex("""\b(error|fatal|failed|rejected)\b""", RegexOption.IGNORE_CASE)
 private val Placed = Regex("""^\s*\d+:\d+\s+(.+)$""")
@@ -19,7 +19,7 @@ fun printed(words: String): AnnotatedString = buildAnnotatedString {
         val from = length
         append(line)
         val remark = Placed.find(line)?.groups?.get(1)
-        if (remark != null) paint(remark.range, PrintedColors.muted, from)
-        Bad.find(line)?.let { if (remark == null) paint(it.range, PrintedColors.error, from) }
+        if (remark != null) paint(remark.range, TerminalColors.Dark.brightBlack, from)
+        Bad.find(line)?.let { if (remark == null) paint(it.range, TerminalColors.Dark.red, from) }
     }
 }

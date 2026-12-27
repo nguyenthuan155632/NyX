@@ -31,7 +31,6 @@ import dev.nyx.android.diff.MiddleMessage
 import dev.nyx.android.diff.PageLayout
 import dev.nyx.android.diff.Pill
 import dev.nyx.android.diff.PillSize
-import dev.nyx.android.diff.diffColors
 import dev.nyx.android.link.Loaded
 
 /** The repository, its changed files, and the way to commit them. */
@@ -161,7 +160,6 @@ private fun CommitBar(model: ChangesModel, layout: PageLayout, online: Boolean, 
 @Composable
 private fun WithoutFiles(model: ChangesModel, online: Boolean) {
     val colors = Nyx.colors
-    val soft = diffColors
     val repo = model.repo
     if (repo == null) {
         MiddleMessage(
@@ -176,13 +174,13 @@ private fun WithoutFiles(model: ChangesModel, online: Boolean) {
     when (val status = model.status) {
         Loaded.Loading -> FileBones(Modifier.padding(top = 10.dp))
         is Loaded.Failed ->
-            MiddleMessage(DiffGlyphs.Again, soft.softBad, colors.bad, "Can’t read the changes", status.message) {
+            MiddleMessage(DiffGlyphs.Again, Nyx.colors.badSoft, colors.bad, "Can’t read the changes", status.message) {
                 Pill("Try again", model::refresh, Modifier.fillMaxWidth(), enabled = online && !model.refreshing)
             }
         is Loaded.Ready -> Box {
             MiddleMessage(
                 DiffGlyphs.Done,
-                soft.softGood,
+                Nyx.colors.goodSoft,
                 colors.good,
                 "Nothing to commit",
                 "Everything on ${repo.branch ?: "this commit"} is committed.",
