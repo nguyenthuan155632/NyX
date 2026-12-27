@@ -39,6 +39,10 @@ import dev.nyx.android.main.currentTime
 import dev.nyx.android.settings.PaneSize
 import dev.nyx.android.settings.PaneText
 import dev.nyx.android.settings.SettingsStore
+import dev.nyx.android.terminal.pictures.OpenedShots
+import dev.nyx.android.terminal.pictures.PaneShots
+import dev.nyx.android.terminal.pictures.ShotMemory
+import dev.nyx.android.terminal.pictures.ShotViewer
 import dev.nyx.android.voice.VoiceSheet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -68,6 +72,8 @@ class Terminals(
     val settings: SettingsStore,
     /** For the pictures that go into them. */
     val outbox: Outbox? = null,
+    /** The pictures in them that were read. */
+    val shots: ShotMemory = ShotMemory(),
 ) {
     /** A text on its way to the agent of a pane, which has to open first. */
     internal var handover by mutableStateOf<Handover?>(null)
@@ -152,6 +158,7 @@ fun TerminalScreen(
             link = link,
             store = terminals.settings,
             outbox = terminals.outbox,
+            shots = terminals.shots,
             around = around,
             startTyping = keepTyping,
             onBack = onBack,
@@ -175,6 +182,7 @@ private fun PaneTerminal(
     link: NyxLink,
     store: SettingsStore,
     outbox: Outbox?,
+    shots: ShotMemory,
     around: Around,
     startTyping: Boolean,
     onBack: () -> Unit,
@@ -191,7 +199,8 @@ private fun PaneTerminal(
     val scope = rememberCoroutineScope()
     val settings by store.settings.collectAsStateWithLifecycle()
     val status by session.status.collectAsStateWithLifecycle()
-    val terminal = remember { TerminalState(session, session.screen.value) }
+    val terminal = remember { TerminalState(session, session.screen.value, PaneShots(shots, read = session::picture)) }
+    var opened by remember { mutableStateOf<OpenedShots?>(null) }
     val pasting = rememberTerminalPictures(outbox, link, place.pane)
     val pasteCopied by rememberUpdatedState(pasting?.pasteCopied)
     val keys = remember {
@@ -244,7 +253,7 @@ private fun PaneTerminal(
     }
 
     TerminalFrame(
-        FrameState(place, status, terminal, settings, keys.held, pinching, keys, startTyping, around, width, pasting?.state),
+        FrameState(place, status, terminal, settings, keys.held, pinching, keys, startTyping, around, width, pasting?.state, opened != null),
         FrameActions(
             back = onBack,
             conversation = onConversation,
@@ -279,6 +288,7 @@ private fun PaneTerminal(
                 },
                 selectAll = terminal::selectAll,
             ),
+            openPicture = { opened = OpenedShots(terminal.pictures.toOpen(), it.id) },
         ),
     )
 
@@ -298,6 +308,7 @@ private fun PaneTerminal(
             onDismiss = { sheet = null },
         )
     }
+    opened?.let { ShotViewer(it, session, shots, online = status !is TermStatus.ReadOnly) { opened = null } }
     if (speaking) VoiceSheet({ keys.type(it) }, { speaking = false }, hint = R.string.voice_say, command = true)
 }
 

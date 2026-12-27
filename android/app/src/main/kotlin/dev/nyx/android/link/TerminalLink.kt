@@ -22,7 +22,10 @@ interface TerminalSession {
      * [TermScreen.top], so an answer stays right when the pane prints meanwhile. Fewer lines, or none, come back
      * where the history ends or the Mac does not answer.
      */
-    suspend fun history(before: Long, count: Int): List<TermLine>
+    suspend fun history(before: Long, count: Int): TermHistory
+
+    /** Reads a picture of the screen or of the history, with at most [maxSide] pixels on its longest side. */
+    suspend fun picture(id: String, maxSide: Int): TermShot = TermShot.Failed("")
 
     /** Text as it was typed. It holds no line break: Return is [TermKey.Enter]. */
     fun type(text: String)

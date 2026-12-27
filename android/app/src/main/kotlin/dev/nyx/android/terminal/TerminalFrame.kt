@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,6 +51,7 @@ import dev.nyx.android.settings.Key
 import dev.nyx.android.settings.PaneText
 import dev.nyx.android.settings.Settings
 import dev.nyx.android.settings.TerminalText
+import dev.nyx.android.terminal.pictures.Placed
 import dev.nyx.android.words.rememberWords
 import kotlin.math.roundToInt
 
@@ -72,6 +74,8 @@ class FrameActions(
     val key: (Key, again: Boolean) -> Unit = { _, _ -> },
     val surface: SurfaceActions = SurfaceActions(),
     val selection: SelectionActions = SelectionActions({}, {}, {}),
+    /** Shows a picture of the terminal with the screen for itself. */
+    val openPicture: ((Placed) -> Unit)? = null,
 )
 
 /** What the frame shows. [pinching] is the text size while two fingers change it. */
@@ -90,6 +94,8 @@ class FrameState(
     val width: PaneText? = null,
     /** A picture on its way into it. */
     val pasting: PastingState? = null,
+    /** A picture of the terminal covers it. */
+    val pictureOpen: Boolean = false,
 )
 
 /** The terminal with its bar above and the panes and keys below, or with the bar and the panes at its side. */
@@ -212,6 +218,9 @@ private fun ColumnScope.Fill(content: @Composable () -> Unit) {
 private fun Surface(state: FrameState, palette: TermPalette, actions: FrameActions, keyboard: TerminalKeyboard, live: Boolean) {
     val terminal = state.terminal
     val textSize = state.pinching ?: state.textSize()
+    // While they are seen larger, the Mac has enough to do with those.
+    val reads = state.status !is TermStatus.ReadOnly && !state.pictureOpen
+    LaunchedEffect(terminal, reads) { if (reads) terminal.shots?.follow(terminal.pictures) }
     Box(Modifier.fillMaxSize()) {
         TerminalSurface(
             state = terminal,
@@ -224,6 +233,7 @@ private fun Surface(state: FrameState, palette: TermPalette, actions: FrameActio
             actions = actions.surface,
             modifier = Modifier.fillMaxSize(),
             smallest = if (state.width == null) TerminalText.Smallest else FLOOR_SIZE,
+            onPicture = actions.openPicture,
         )
         SelectionOverlay(terminal, actions.selection)
         if (terminal.scrolledUp && terminal.selection == null) {

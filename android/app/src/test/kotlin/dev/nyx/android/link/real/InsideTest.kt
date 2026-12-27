@@ -21,6 +21,7 @@ import dev.nyx.android.link.TermKey
 import dev.nyx.android.link.TermLine
 import dev.nyx.android.link.TermRun
 import dev.nyx.android.link.TermScreen
+import dev.nyx.android.link.TermShot
 import dev.nyx.android.link.TermStatus
 import dev.nyx.android.link.TerminalSession
 import dev.nyx.android.link.Unsent
@@ -259,13 +260,53 @@ class InsideTest {
         }
         val pane = RustTerminalLink(link.wire).open(7)
         pass()
-        val lines = pane.history(before = 1_000, count = 800)
+        val lines = pane.history(before = 1_000, count = 800).lines
         assertEquals("200", lines.first().runs.single().text)
         assertEquals("999", lines.last().runs.single().text)
         assertEquals(800, lines.size)
-        assertEquals(100, pane.history(before = 200, count = 800).size)
+        assertEquals(100, pane.history(before = 200, count = 800).lines.size)
         mac.replies = { ok("""{"first":5,"lines":[]}""") }
-        assertTrue(pane.history(before = 1_000, count = 10).isEmpty())
+        assertTrue(pane.history(before = 1_000, count = 10).lines.isEmpty())
+    }
+
+    @Test
+    fun `pictures of the history keep their lines, and those that were too many are asked for`() = with { link ->
+        fun told(row: Int) = """{"id":"at $row","row":$row,"col":2,"rows":3,"cols":4,"width":30,"height":20}"""
+        mac.replies = {
+            when (it) {
+                is Request.TermOpen -> ok(screenJson("$"))
+                is Request.TermHistory -> {
+                    val first = it.before - it.count
+                    // One in every tenth line, and only three are told of.
+                    val all = (first until it.before).filter { line -> line % 10 == 0L }.map { line -> (line - first).toInt() }
+                    val left = all.getOrNull(3)?.let { row -> ""","picturesLeftOut":{"count":${all.size - 3},"row":$row,"col":2}""" }.orEmpty()
+                    val lines = List(it.count) { """{"runs":[]}""" }.joinToString(",")
+                    ok("""{"first":$first,"lines":[$lines],"pictures":[${all.take(3).joinToString(",", transform = ::told)}]$left}""")
+                }
+                else -> ok("null")
+            }
+        }
+        val pane = RustTerminalLink(link.wire).open(7)
+        pass()
+        val history = pane.history(before = 1_000, count = 100)
+        assertEquals((900L..990L step 10).toList(), history.pictures.map { history.first + it.row })
+        assertEquals(null, history.picturesLeftOut)
+        assertEquals(4, asked<Request.TermHistory>().size)
+    }
+
+    @Test
+    fun `a picture that is gone is told apart from one that could not be read now`() = with { link ->
+        terminals()
+        val pane = RustTerminalLink(link.wire).open(7)
+        pass()
+        mac.replies = { ok("""{"mime":"image/png","data":"AQID","width":3,"height":1}""") }
+        assertEquals(listOf<Byte>(1, 2, 3), (pane.picture("a", 640) as TermShot.Ready).picture.bytes.toList())
+        assertEquals(Request.TermPicture(7, "a", 640), mac.requests.last())
+        mac.replies = { no("this picture is not in the terminal any more") }
+        assertTrue((pane.picture("a", 640) as TermShot.Failed).gone)
+        mac.replies = { no("NyX is still busy with what phones asked for before: try again shortly") }
+        assertFalse((pane.picture("a", 640) as TermShot.Failed).gone)
+        assertTrue("nothing is said of it", problems.isEmpty())
     }
 
     @Test

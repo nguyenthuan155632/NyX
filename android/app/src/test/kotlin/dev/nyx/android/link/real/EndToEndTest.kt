@@ -16,6 +16,7 @@ import dev.nyx.android.link.NotTaken
 import dev.nyx.android.link.SentFile
 import dev.nyx.android.link.TermKey
 import dev.nyx.android.link.TermScreen
+import dev.nyx.android.link.TermShot
 import dev.nyx.android.link.TermStatus
 import dev.nyx.android.link.Upload
 import dev.nyx.android.link.pane
@@ -111,7 +112,25 @@ class EndToEndTest {
             shell.key(TermKey.Enter)
             val screen = checkNotNull(shell.screen.until { it.has("700") })
             val lines = shell.history(screen.top, 650)
-            assertEquals(650, lines.size)
+            assertEquals(650, lines.lines.size)
+
+            // The pictures in a terminal, on the screen and after they went up.
+            val gallery = terminals.open(11)
+            val (wide, tall) = checkNotNull(gallery.screen.until { it?.pictures?.size == 2 }).pictures
+            assertTrue(wide.col < tall.col)
+            val shot = gallery.picture(wide.id, 480) as TermShot.Ready
+            assertEquals("image/png", shot.picture.mime)
+            assertTrue((gallery.picture("another", 480) as TermShot.Failed).gone)
+            val line = gallery.screen.value!!.top + wide.row
+            gallery.type("thumbs 150")
+            gallery.key(TermKey.Enter)
+            gallery.type("seq 100")
+            gallery.key(TermKey.Enter)
+            val after = checkNotNull(gallery.screen.until { it.has("100") && it?.pictures?.isEmpty() == true })
+            val above = gallery.history(after.top, 500)
+            assertEquals(line, above.first + above.pictures.first { it.id == wide.id }.row)
+            assertEquals("all are told of, in several parts", 152, above.pictures.size)
+            assertEquals(null, above.picturesLeftOut)
             shell.type("colours")
             shell.key(TermKey.Enter)
             shell.screen.until { it.has("inverse") }

@@ -3,6 +3,7 @@ package dev.nyx.android.link.fake
 import dev.nyx.android.link.TermColor
 import dev.nyx.android.link.TermCursor
 import dev.nyx.android.link.TermLine
+import dev.nyx.android.link.TermPicture
 import dev.nyx.android.link.TermRun
 import dev.nyx.android.link.TermScreen
 
@@ -58,6 +59,19 @@ object SampleTerminal {
         "{k:14:31:23 }{g:200} GET  /me              9ms",
     ) + (0..5).map { serverLine("14:31:4$it", it) }
 
+    /** The top of the frames around the [pictures] that an agent read. */
+    val frame: TermLine = term("  {k:╭────────────────────╮}  {k:╭───────╮}")
+
+    /** Two in those frames. Their rows are counted from the [frame]. */
+    val pictures: List<TermPicture> = listOf(
+        TermPicture("login", row = 1, col = 3, rows = 7, cols = 20, width = 1600, height = 1000),
+        TermPicture("phone", row = 1, col = 27, rows = 7, cols = 7, width = 1080, height = 2200),
+    )
+
+    private val read: List<TermLine> =
+        listOf(term("{g:●} Read {B:2 images}"), frame) + List(7) { term("  {k:│}                    {k:│}  {k:│}       {k:│}") } +
+            listOf(term("  {k:╰────────────────────╯}  {k:╰───────╯}"), term(""))
+
     private val agent = listOf(
         "{y:●} Reading {b:src/auth/timeout.ts}",
         "  The refresh starts at the moment of expiry, so a slow",
@@ -76,7 +90,8 @@ object SampleTerminal {
     val shellLong: List<TermLine> = (tests + search + listing).map(::term)
     val shellShort: List<TermLine> = tests.map(::term)
     val devServer: List<TermLine> = server.map(::term)
-    val agentPane: List<TermLine> = agent.map(::term)
+    val agentWork: List<TermLine> = agent.map(::term)
+    val agentPane: List<TermLine> = read + agentWork
     val failed: List<TermLine> = listOf(
         "{k:Last output}",
         "{r:zsh: /opt/homebrew/bin/zsh: not found}",

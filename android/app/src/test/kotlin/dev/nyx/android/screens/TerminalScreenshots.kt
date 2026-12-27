@@ -11,8 +11,12 @@ import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.R
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.link.CloseAnswer
+import dev.nyx.android.link.PictureRef
+import dev.nyx.android.link.TermClip
+import dev.nyx.android.link.TermLeftOut
 import dev.nyx.android.link.TermScreen
 import dev.nyx.android.link.TermStatus
+import dev.nyx.android.link.fake.FakePictures
 import dev.nyx.android.link.fake.SampleTerminal
 import dev.nyx.android.link.fake.SampleWorkspace
 import dev.nyx.android.main.Destination
@@ -33,6 +37,8 @@ import dev.nyx.android.terminal.Spot
 import dev.nyx.android.terminal.TerminalFrame
 import dev.nyx.android.terminal.TerminalPlace
 import dev.nyx.android.terminal.TerminalState
+import dev.nyx.android.terminal.pictures.PaneShots
+import dev.nyx.android.terminal.pictures.ShotMemory
 import dev.nyx.android.terminal.place
 import dev.nyx.android.voice.MicrophoneDenied
 import dev.nyx.android.voice.SpeechState
@@ -40,6 +46,7 @@ import dev.nyx.android.voice.VoiceActions
 import dev.nyx.android.voice.VoiceContent
 import dev.nyx.android.voice.spokenToTyped
 import java.util.Calendar
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -137,6 +144,58 @@ class TerminalScreenshots(private val theme: String) {
         repeat(3) { compose.mainClock.advanceTimeByFrame() }
         compose.waitForIdle()
         capture("terminal-scrolled-up-$theme")
+    }
+
+    @Test
+    fun pictures() = inlaid("terminal-pictures")
+
+    /** Before they were read. */
+    @Test
+    fun picturesComing() = inlaid("terminal-pictures-coming", read = false)
+
+    @Test
+    fun picturesInTheAppColours() = inlaid("terminal-pictures-in-the-app-colours", settings = likeTheApp)
+
+    @Test
+    fun picturesLarge() = inlaid("terminal-pictures-large", settings = Chosen(terminal = TerminalText(18f)), width = PaneText(PaneText.Mode.Free, 18f))
+
+    @Test
+    fun picturesFit() = inlaid("terminal-pictures-fit", width = PaneText(PaneText.Mode.Fit), cols = 120)
+
+    /** One behind the text, one over it that is cut, and more than were told of. */
+    @Test
+    fun picturesLayered() = inlaid("terminal-pictures-layered") { screen ->
+        val (page, phone) = screen.pictures
+        screen.copy(
+            pictures = listOf(
+                page.copy(row = 11, col = 0, rows = 8, cols = 46, z = -1, fill = true),
+                page,
+                phone.copy(clip = TermClip(phone.row, phone.col, 4, phone.cols)),
+            ),
+            picturesLeftOut = TermLeftOut(104, 19, 3),
+        )
+    }
+
+    private fun inlaid(
+        name: String,
+        settings: Chosen = Chosen(),
+        width: PaneText? = null,
+        cols: Int = 51,
+        read: Boolean = true,
+        change: (TermScreen) -> TermScreen = { it },
+    ) {
+        val memory = ShotMemory()
+        if (read) for (one in SampleTerminal.pictures) {
+            memory.put(one.id, ShotMemory.Kept(FakePictures.draw(PictureRef(one.id, width = one.width, height = one.height), 640), 2048))
+        }
+        val lines = SampleTerminal.agentPane
+        val row = lines.indexOf(SampleTerminal.frame)
+        val screen = SampleTerminal.screen(lines, prompt = null, cols = cols).copy(pictures = SampleTerminal.pictures.map { it.copy(row = it.row + row) })
+        val terminal = TerminalState(null, change(screen), PaneShots(memory) { _, _ -> awaitCancellation() }).also { it.keepsSize = width != null }
+        val state = FrameState(workspace.place(1, 1, SHELL), TermStatus.Live, terminal, settings, width = width)
+        compose.show(theme == "dark") { MainFrame(null, 0, {}) { TerminalFrame(state, actions) } }
+        repeat(4) { compose.mainClock.advanceTimeByFrame() }
+        capture("$name-$theme")
     }
 
     @Test

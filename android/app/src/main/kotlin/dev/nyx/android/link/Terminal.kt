@@ -19,6 +19,9 @@ data class TermScreen(
      */
     val top: Long = historySize.toLong(),
     val revision: Long = 0,
+    /** In the order in which they are drawn. */
+    val pictures: List<TermPicture> = emptyList(),
+    val picturesLeftOut: TermLeftOut? = null,
 )
 
 /** [wrapped] means the line goes on in the next one, without a line break between them. */

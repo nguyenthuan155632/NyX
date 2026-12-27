@@ -86,6 +86,7 @@ sealed interface LinkReading {
 /** What not every NyX on a Mac sends to a phone. [id] is how the Mac says that it does. */
 enum class Feature(val id: String) {
     Terminals("term"),
+    TerminalPictures("term_pictures"),
     Agents("agent"),
     Git("git"),
     Findings("findings"),

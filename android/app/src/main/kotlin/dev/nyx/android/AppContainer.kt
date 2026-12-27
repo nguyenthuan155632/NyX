@@ -30,6 +30,7 @@ import dev.nyx.android.notify.LinkServiceControl
 import dev.nyx.android.notify.NoticeBoard
 import dev.nyx.android.settings.PhoneVoiceLanguages
 import dev.nyx.android.settings.SettingsStore
+import dev.nyx.android.terminal.pictures.ShotMemory
 import dev.nyx.android.settings.VoiceLanguages
 import dev.nyx.android.voice.AndroidRecognisers
 import dev.nyx.android.voice.Dictation
@@ -100,6 +101,9 @@ class AppContainer(app: Application) {
 
     /** The pictures and files on their way to its panes. */
     val outbox: Outbox get() = if (sampling) samples.outbox else macOutbox
+
+    /** The pictures in the terminals that were read. */
+    val shots = ShotMemory()
 
     /** Shared by another app, until the user has said to which pane they go. */
     val shared = MutableStateFlow<List<Incoming>>(emptyList())

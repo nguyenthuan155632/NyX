@@ -105,7 +105,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
     fun has(feature: Feature) = features?.contains(feature) != false
     val sample by link.sample.collectAsStateWithLifecycle()
     val sampling = sample != null
-    val terminals = remember(container, sampling) { Terminals(link, container.terminals, container.settings, container.outbox) }
+    val terminals = remember(container, sampling) { Terminals(link, container.terminals, container.settings, container.outbox, container.shots) }
     val context = LocalContext.current
     val reviews by remember(sampling) { container.findings.reviews }.collectAsStateWithLifecycle()
     val looks = remember(container, sampling) { Looks(link, container.look, container.settings) }

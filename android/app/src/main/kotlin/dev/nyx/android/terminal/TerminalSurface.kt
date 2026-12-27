@@ -21,15 +21,19 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
@@ -38,6 +42,9 @@ import dev.nyx.android.R
 import dev.nyx.android.link.TermKey
 import dev.nyx.android.settings.TerminalFont
 import dev.nyx.android.settings.TerminalText
+import dev.nyx.android.terminal.pictures.PicturePainter
+import dev.nyx.android.terminal.pictures.Placed
+import dev.nyx.android.terminal.pictures.anyBehind
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -67,9 +74,15 @@ fun TerminalSurface(
     modifier: Modifier = Modifier,
     /** Where a pinch ends, in sp. */
     smallest: Float = TerminalText.Smallest,
+    /** A picture among the text was tapped. */
+    onPicture: ((Placed) -> Unit)? = null,
 ) {
     val font = rememberTermFont(textFont, textSize)
     val painter = remember(font, palette) { LinePainter(font, palette) }
+    val resources = LocalContext.current.resources
+    val picturePainter = remember(font, palette, resources) {
+        PicturePainter(palette, font) { resources.getQuantityString(R.plurals.terminal_pictures_more, it, it) }
+    }
     SideEffect { state.grid = font.grid }
     LaunchedEffect(state) { state.readHistory() }
 
@@ -86,10 +99,18 @@ fun TerminalSurface(
     val canType = sink != null
     val attached = hasAttachedKeyboard()
     LaunchedEffect(keyboard, canType, attached) { if (canType) keyboard.start(attached) }
-    val onTap by rememberUpdatedState { if (state.selection != null) state.selection = null else type() }
+    val onTap by rememberUpdatedState { at: Offset ->
+        val picture = if (onPicture == null) null else state.pictures.at(at)
+        when {
+            state.selection != null -> state.selection = null
+            picture != null -> onPicture?.invoke(picture)
+            else -> type()
+        }
+    }
 
     val name = stringResource(R.string.agent_terminal)
     val typing = stringResource(R.string.terminal_type)
+    val openPicture = stringResource(R.string.terminal_picture_open)
     Box(
         modifier
             .background(palette.background)
@@ -99,12 +120,17 @@ fun TerminalSurface(
                 contentDescription = name
                 text = AnnotatedString(state.visibleText())
                 onClick(if (sink == null) null else typing) { type(); true }
+                if (onPicture != null) {
+                    customActions = state.pictures.inView.mapIndexed { index, picture ->
+                        CustomAccessibilityAction(openPicture.format(index + 1)) { onPicture(picture); true }
+                    }
+                }
             }
             .focusRequester(keyboard.focus)
             .terminalInput(sink ?: NoSink, enabled = sink != null, keyboard)
             .focusable()
             .scrollable(rememberScrollableState(state::scrollBy), Orientation.Vertical)
-            .pointerInput(state) { detectTapGestures { onTap() } }
+            .pointerInput(state) { detectTapGestures { onTap(it) } }
             .pointerInput(state) { detectPaneSwipe(state::panBy) { currentActions.swipe(it) } }
             .pointerInput(state) {
                 detectSelection(state) { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
@@ -126,12 +152,24 @@ fun TerminalSurface(
             val selection = state.selection
             // On whole pixels, so that colours and frames meet without a seam wherever the text has been moved to.
             fun top(line: Long) = view.y(line).roundToInt().toFloat()
+            val pictures = state.pictures.near
+            val cols = state.screen?.cols ?: 0
+            val width = size.width.toInt()
             translate(left = -view.pan.roundToInt().toFloat()) { drawIntoCanvas { canvas ->
+                val behind = pictures.anyBehind()
                 for (number in view.visible) {
                     val pieces = state.pieces(number)
                     val selected = selection?.columns(number, pieces.usedCells())
-                    painter.drawLine(canvas.nativeCanvas, pieces, top(number), selected)
+                    if (behind) painter.drawBehind(canvas.nativeCanvas, pieces, top(number), selected)
+                    else painter.drawLine(canvas.nativeCanvas, pieces, top(number), selected)
                 }
+                if (behind) {
+                    picturePainter.draw(canvas.nativeCanvas, pictures, state.shots, view, width, cols, behind = true)
+                    for (number in view.visible) painter.drawText(canvas.nativeCanvas, state.pieces(number), top(number))
+                }
+                if (pictures.isNotEmpty()) picturePainter.draw(canvas.nativeCanvas, pictures, state.shots, view, width, cols, behind = false)
+                val leftOut = state.pictures.leftOut
+                for (index in leftOut.indices) picturePainter.drawHint(canvas.nativeCanvas, leftOut[index], view, width)
                 val cursor = state.screen?.cursor ?: return@drawIntoCanvas
                 if (showCursor && cursor.visible && lit) {
                     val line = view.top + cursor.row

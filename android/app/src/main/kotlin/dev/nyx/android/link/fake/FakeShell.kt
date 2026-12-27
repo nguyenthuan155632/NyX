@@ -3,7 +3,9 @@ package dev.nyx.android.link.fake
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.TermCursor
 import dev.nyx.android.link.TermKey
+import dev.nyx.android.link.TermHistory
 import dev.nyx.android.link.TermLine
+import dev.nyx.android.link.TermPicture
 import dev.nyx.android.link.TermRun
 import dev.nyx.android.link.TermScreen
 
@@ -127,18 +129,27 @@ class FakeShell(pane: Pane?) {
             historySize = above,
             top = dropped + above,
             revision = revision,
+            pictures = picturesIn(visible),
         )
     }
 
-    fun history(before: Long, count: Int): List<TermLine> {
+    fun history(before: Long, count: Int): TermHistory {
         val all = allRows()
         val above = (all.size - rows).coerceAtLeast(0)
         val end = (before - dropped).coerceIn(0, above.toLong()).toInt()
-        return all.subList((end - count).coerceAtLeast(0), end)
+        val first = (end - count).coerceAtLeast(0)
+        val lines = all.subList(first, end)
+        return TermHistory(dropped + first, lines, picturesIn(lines))
+    }
+
+    /** They hang on the line of their frame, wherever that is by now. */
+    private fun picturesIn(lines: List<TermLine>): List<TermPicture> {
+        val row = lines.indexOfFirst { it === SampleTerminal.frame }
+        return if (row < 0) emptyList() else SampleTerminal.pictures.map { it.copy(row = it.row + row) }
     }
 
     /** Far above: colours, signs and wide letters, as much as a long day leaves behind. */
-    private fun earlierWork() = List(15) { SampleTerminal.styles + SampleTerminal.agentPane }.flatten()
+    private fun earlierWork() = List(15) { SampleTerminal.styles + SampleTerminal.agentWork }.flatten()
 
     private fun earlierRequests() = (0 until 180).map { minute ->
         term(SampleTerminal.serverLine("%02d:%02d:07".format(11 + minute / 60, minute % 60), minute % 60))

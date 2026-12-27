@@ -1,7 +1,12 @@
 package dev.nyx.android.terminal
 
+import dev.nyx.android.link.TermHistory
 import dev.nyx.android.link.TermLine
 import dev.nyx.android.link.TermScreen
+import dev.nyx.android.terminal.pictures.LeftOut
+import dev.nyx.android.terminal.pictures.Slice
+import dev.nyx.android.terminal.pictures.at
+import dev.nyx.android.terminal.pictures.slices
 
 /** The lines above the screen that have been read so far, by their numbers. */
 class Scrollback {
@@ -10,10 +15,26 @@ class Scrollback {
     /** Lines as they last were on the screen, shown until the history has them. */
     private val leaving = HashMap<Long, TermLine>()
 
+    /** What pictures show in the [lines] and in those [leaving], where there are any. */
+    private val pictures = HashMap<Long, List<Slice>>()
+    private val leavingPictures = HashMap<Long, List<Slice>>()
+
     /** No line below this number could be had. */
     private var end = Long.MIN_VALUE
 
     operator fun get(line: Long): TermLine? = lines[line] ?: leaving[line]
+
+    fun pictures(line: Long): List<Slice> = (if (line in lines) pictures[line] else leavingPictures[line]).orEmpty()
+
+    /** Where the Mac did not tell of all pictures, by the lines that each is in. */
+    private val leftOut = HashMap<Long, LeftOut>()
+
+    fun leftOut(line: Long): LeftOut? = leftOut[line]
+
+    val hasPictures: Boolean get() = pictures.isNotEmpty() || leavingPictures.isNotEmpty()
+
+    val pictureIds: Set<String>
+        get() = buildSet { for (known in listOf(pictures, leavingPictures)) known.values.forEach { all -> all.forEach { add(it.placed.id) } } }
 
     /** The screen went from [old] to [new]. True when the numbers of the lines mean something else now. */
     fun moved(old: TermScreen, new: TermScreen): Boolean {
@@ -23,18 +44,36 @@ class Scrollback {
         }
         val gone = (new.top - old.top).coerceAtMost(old.lines.size.toLong()).toInt()
         for (row in 0 until gone) leaving[old.top + row] = old.lines[row]
-        if (leaving.size > MOST_LEAVING) leaving.keys.retainAll { it >= new.top - MOST_LEAVING / 2 }
-        if (lines.size > MOST_LINES) lines.keys.retainAll { it >= new.top - MOST_LINES / 2 }
+        // Below the last line of a screen there can still be pictures.
+        leavingPictures += slices(old.pictures, old.top, (new.top - old.top).coerceAtMost(old.rows.toLong()).toInt())
+        if (leaving.size > MOST_LEAVING) {
+            leaving.keys.retainAll { it >= new.top - MOST_LEAVING / 2 }
+            leavingPictures.keys.retainAll { it >= new.top - MOST_LEAVING / 2 }
+        }
+        if (lines.size > MOST_LINES) {
+            lines.keys.retainAll { it >= new.top - MOST_LINES / 2 }
+            pictures.keys.retainAll { it >= new.top - MOST_LINES / 2 }
+        }
+        // What the Mac does not keep any more, it does not send either.
+        val oldest = new.top - new.historySize
+        if (hasPictures) for (known in listOf(pictures, leavingPictures, leftOut)) known.keys.retainAll { it >= oldest }
         return false
     }
 
-    fun add(before: Long, count: Int, read: List<TermLine>) {
-        val first = before - read.size
-        read.forEachIndexed { index, line ->
-            lines[first + index] = line
-            leaving.remove(first + index)
+    fun add(before: Long, count: Int, read: TermHistory) {
+        val first = before - read.lines.size
+        val shown = slices(read.pictures, first, read.lines.size)
+        read.lines.forEachIndexed { index, line ->
+            val number = first + index
+            lines[number] = line
+            leaving.remove(number)
+            leavingPictures.remove(number)
+            val here = shown[number]
+            if (here == null) pictures.remove(number) else pictures[number] = here
+            leftOut.remove(number)
         }
-        if (read.size < count) end = maxOf(end, first)
+        read.picturesLeftOut?.at(first)?.let { leftOut[it.line] = it }
+        if (read.lines.size < count) end = maxOf(end, first)
     }
 
     /** The number just above which lines have to be read next, to show those of [range]. Null when all are there. */
@@ -46,6 +85,9 @@ class Scrollback {
     fun forget() {
         lines.clear()
         leaving.clear()
+        pictures.clear()
+        leavingPictures.clear()
+        leftOut.clear()
         end = Long.MIN_VALUE
     }
 

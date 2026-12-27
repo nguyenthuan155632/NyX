@@ -47,6 +47,11 @@ internal sealed interface Request {
     @SerialName("term_history")
     data class TermHistory(val pane: Long, val before: Long, val count: Int) : Request
 
+    /** [max] is the most pixels the longest side may have. */
+    @Serializable
+    @SerialName("term_picture")
+    data class TermPicture(val pane: Long, val picture: String, val max: Int) : Request
+
     @Serializable
     @SerialName("term_type")
     data class TermType(val pane: Long, val text: String) : Request

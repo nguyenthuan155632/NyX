@@ -24,7 +24,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
-import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -86,9 +85,7 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
     }
 
     override suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int, sub: String?): Loaded<PictureData> =
-        wire.read<Picture>(wire.words.text(R.string.do_read_the_picture), Request.AgentPicture(pane, item, picture, maxSide, sub), PICTURE_TIMEOUT_MS).mapCatching {
-            PictureData(Base64.getDecoder().decode(it.data), it.mime)
-        }.fold({ Loaded.Ready(it) }, { Loaded.Failed(if (it is NotDone) it.message.orEmpty() else wire.words.text(R.string.link_no_picture)) })
+        wire.picture(Request.AgentPicture(pane, item, picture, maxSide, sub))
 
     /** One of those who read a conversation. */
     private class View(private val talk: Talk) : AgentSession by talk {
@@ -342,9 +339,6 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
     }
 
     @Serializable
-    private class Picture(val mime: String, val data: String)
-
-    @Serializable
     private class Commands(val commands: List<AgentCommand>)
 
     @Serializable
@@ -356,8 +350,5 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
 
         /** Between two looks at subagents that are far above. */
         const val LOOKS_EVERY_MS = 300L
-
-        /** The Mac makes it smaller first, and it is large for a slow network. */
-        const val PICTURE_TIMEOUT_MS = 30_000L
     }
 }

@@ -16,8 +16,17 @@ class LinePainter(private val font: TermFont, private val palette: TermPalette) 
 
     /** One line with its top edge at [y]. [selected] are the columns of it that are selected. */
     fun drawLine(canvas: Canvas, pieces: List<Piece>, y: Float, selected: IntRange?) {
+        drawBehind(canvas, pieces, y, selected)
+        drawText(canvas, pieces, y)
+    }
+
+    /** What is behind the text of a line. */
+    fun drawBehind(canvas: Canvas, pieces: List<Piece>, y: Float, selected: IntRange?) {
         drawGrounds(canvas, pieces, y)
         if (selected != null) fillCells(canvas, selected.first, selected.last + 1, y, palette.selection)
+    }
+
+    fun drawText(canvas: Canvas, pieces: List<Piece>, y: Float) {
         for (piece in pieces) drawPiece(canvas, piece, y, piece.run.textColor())
     }
 

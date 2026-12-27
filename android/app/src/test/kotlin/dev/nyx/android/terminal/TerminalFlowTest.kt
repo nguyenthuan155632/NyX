@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
@@ -124,6 +125,24 @@ class TerminalFlowTest {
         key("Pipe")
         key("Tilde")
         assertTrue(shown, shown.endsWith("❯ |~"))
+    }
+
+    @Test
+    fun `a tap on a picture opens it, and one beside it brings the keyboard`() {
+        openAgent("claude")
+        settle(1_500)
+        // In the frame below "Read 2 images", which is six lines of 19 dp down.
+        fun at(x: Int) = with(compose.density) { Offset(x.dp.toPx(), 126.dp.toPx()) }
+        terminal.performTouchInput { click(at(80)) }
+        settle()
+        compose.onNodeWithText("Picture in the terminal").assertExists()
+        compose.onNodeWithText("1 of 2").assertExists()
+        assertNull(connect())
+        key("Close")
+        compose.onNodeWithText("Picture in the terminal").assertDoesNotExist()
+        terminal.performTouchInput { click(at(330)) }
+        settle()
+        checkNotNull(connect())
     }
 
     @Test

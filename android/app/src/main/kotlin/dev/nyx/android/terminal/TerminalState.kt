@@ -13,12 +13,19 @@ import androidx.compose.ui.unit.IntSize
 import dev.nyx.android.link.TermLine
 import dev.nyx.android.link.TermScreen
 import dev.nyx.android.link.TerminalSession
+import dev.nyx.android.terminal.pictures.InlaidPictures
+import dev.nyx.android.terminal.pictures.PaneShots
 import kotlin.math.ceil
 import kotlinx.coroutines.flow.filterNotNull
 
 /** What the surface of one pane shows: its screen, how far it is scrolled, and what is selected. */
 @Stable
-class TerminalState(private val session: TerminalSession?, screen: TermScreen? = null) {
+class TerminalState(
+    private val session: TerminalSession?,
+    screen: TermScreen? = null,
+    /** Null when it shows no pictures. */
+    val shots: PaneShots? = null,
+) {
     var screen by mutableStateOf(screen)
         private set
     private var _size by mutableStateOf(IntSize.Zero)
@@ -171,6 +178,8 @@ class TerminalState(private val session: TerminalSession?, screen: TermScreen? =
         }
     }
 
+    val pictures = InlaidPictures(this, scrollback) { read }
+
     fun spotAt(position: Offset): Spot? {
         val view = viewport ?: return null
         val last = maxOf(view.top + view.used - 1, view.oldest)
@@ -199,7 +208,7 @@ class TerminalState(private val session: TerminalSession?, screen: TermScreen? =
                 before--
                 continue
             }
-            val read = session.history(before, Scrollback.PAGE)
+            val read = session.history(before, Scrollback.PAGE).lines
             if (read.isEmpty()) break
             read.forEachIndexed { index, line -> lines[before - read.size + index] = line }
             before -= read.size
@@ -213,8 +222,9 @@ class TerminalState(private val session: TerminalSession?, screen: TermScreen? =
     }
 }
 
-/** The rows down to the last one with text on it, or to the cursor. */
+/** The rows down to the last one with text or a picture on it, or to the cursor. */
 internal fun usedRows(screen: TermScreen): Int {
     val text = screen.lines.indexOfLast { line -> line.runs.any { it.text.isNotBlank() || it.inverse } } + 1
-    return maxOf(text, if (screen.cursor.visible) screen.cursor.row + 1 else 0).coerceAtLeast(1)
+    val pictures = screen.pictures.maxOfOrNull { picture -> picture.clip?.let { it.row + it.rows } ?: (picture.row + picture.rows) } ?: 0
+    return maxOf(text, pictures.coerceAtMost(screen.rows), if (screen.cursor.visible) screen.cursor.row + 1 else 0).coerceAtLeast(1)
 }

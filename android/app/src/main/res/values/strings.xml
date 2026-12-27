@@ -335,6 +335,12 @@
     <string name="terminal_key_held">Held for the next key</string>
     <string name="terminal_show_keyboard">Show the keyboard</string>
     <string name="terminal_hide_keyboard">Hide the keyboard</string>
+    <string name="terminal_picture">Picture in the terminal</string>
+    <string name="terminal_picture_open">Open picture %1$d</string>
+    <plurals name="terminal_pictures_more">
+        <item quantity="one">+%1$d picture</item>
+        <item quantity="other">+%1$d pictures</item>
+    </plurals>
     <plurals name="terminal_columns">
         <item quantity="one">%1$d column</item>
         <item quantity="other">%1$d columns</item>

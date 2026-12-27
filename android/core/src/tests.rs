@@ -8,7 +8,7 @@ use std::{fs, thread};
 
 use nyx_remote::{
     AgentAnswer, AgentChange, AgentGone, AgentItem, AgentStatus, AgentStep, AgentView, CloseAnswer, Host, Kind, Layout, LookAct, LookOffer, LookTarget, Mime, Notice, Options, Pane, Picture, Server, Shot, Size, State,
-    StepDetail, Tab, TermGone, TermHistory, TermInput, TermLine, TermRun, TermScreen, TermStatus, Upload, Window, Workspace, feature, pairing_link,
+    StepDetail, Tab, TermGone, TermHistory, TermInput, TermLine, TermRun, TermPicture, TermScreen, TermStatus, Upload, Window, Workspace, feature, pairing_link,
 };
 use serde_json::{Value, json};
 
@@ -43,6 +43,11 @@ fn line(text: &str) -> TermLine {
     TermLine { runs: vec![TermRun { text: text.into(), ..TermRun::default() }], wrapped: false }
 }
 
+/// A picture that begins above the lines it comes with.
+fn inlaid() -> TermPicture {
+    TermPicture { id: "9f3c".into(), row: -1, col: 3, rows: 4, cols: 9, width: 320, height: 200, ..TermPicture::default() }
+}
+
 impl Host for Fake {
     fn workspace(&self) -> Result<Workspace, String> {
         let pane = Pane { id: 7, name: "agent".into(), kind: Kind::Agent, state: State::Waiting, detail: None, since: Some(1_800_000_000), question: Some("Go on? 🚀".into()), ask: None, info: None };
@@ -69,12 +74,16 @@ impl Host for Fake {
         if pane != 7 {
             return Err(TermGone::Closed);
         }
-        Ok(TermScreen { cols: 80, rows: 24, lines: lines.iter().map(|text| line(text)).collect(), revision: lines.len() as u64 + 1, ..TermScreen::default() })
+        Ok(TermScreen { cols: 80, rows: 24, lines: lines.iter().map(|text| line(text)).collect(), revision: lines.len() as u64 + 1, pictures: vec![inlaid()], ..TermScreen::default() })
+    }
+
+    fn term_picture(&self, _: u64, picture: &str, max: u32) -> Result<Picture, String> {
+        if picture == "9f3c" { Ok(Picture { mime: Mime::Png, data: vec![1, 2, 3], width: max, height: 1 }) } else { Err("this picture is not in the terminal any more".into()) }
     }
 
     fn term_history(&self, _: u64, before: u64, count: u32) -> Result<TermHistory, String> {
         let range = TermHistory::range(before, count, 0..100);
-        Ok(TermHistory { first: range.start, lines: range.map(|n| line(&n.to_string())).collect() })
+        Ok(TermHistory { first: range.start, lines: range.map(|n| line(&n.to_string())).collect(), pictures: vec![inlaid()], ..TermHistory::default() })
     }
 
     fn term_input(&self, _: u64, input: TermInput) -> Result<(), String> {
@@ -362,7 +371,13 @@ fn a_terminal_is_opened_typed_into_and_ends() {
     assert_eq!(changed["pane"], 7);
 
     let history = result(session, json!({ "t": "term_history", "pane": 7, "before": 50, "count": 2 }));
-    assert_eq!(history, json!({ "first": 48, "lines": [{ "runs": [{ "text": "48" }] }, { "runs": [{ "text": "49" }] }] }));
+    assert_eq!(history["first"], 48);
+    assert_eq!(history["lines"], json!([{ "runs": [{ "text": "48" }] }, { "runs": [{ "text": "49" }] }]));
+
+    let picture = json!([{ "id": "9f3c", "row": -1, "col": 3, "rows": 4, "cols": 9, "width": 320, "height": 200 }]);
+    assert_eq!((&screen["pictures"], &changed["screen"]["pictures"], &history["pictures"]), (&picture, &picture, &picture));
+    let shot = result(session, json!({ "t": "term_picture", "pane": 7, "picture": "9f3c", "max": 128 }));
+    assert_eq!(shot, json!({ "mime": "image/png", "data": "AQID", "width": 128, "height": 1 }));
     assert_eq!(result(session, json!({ "t": "pane_close", "pane": 7, "force": false })), json!({ "type": "running", "command": "pnpm dev" }));
     assert_eq!(result(session, json!({ "t": "pane_close", "pane": 7, "force": true })), json!({ "type": "closed" }));
     assert_eq!(kind(&read(&calls::request(session, r#"{"t":"term_open","pane":9}"#, LONG))), "refused");

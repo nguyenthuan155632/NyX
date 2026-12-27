@@ -4,8 +4,10 @@ import dev.nyx.android.link.CloseAnswer
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.TermKey
-import dev.nyx.android.link.TermLine
+import dev.nyx.android.link.PictureRef
+import dev.nyx.android.link.TermHistory
 import dev.nyx.android.link.TermScreen
+import dev.nyx.android.link.TermShot
 import dev.nyx.android.link.TermStatus
 import dev.nyx.android.link.TerminalSession
 import dev.nyx.android.link.Workspace
@@ -73,9 +75,15 @@ internal class FakeSession(
         job = null
     }
 
-    override suspend fun history(before: Long, count: Int): List<TermLine> {
+    override suspend fun history(before: Long, count: Int): TermHistory {
         delay(HISTORY_MS)
         return shell.history(before, count)
+    }
+
+    override suspend fun picture(id: String, maxSide: Int): TermShot {
+        delay(PICTURE_MS)
+        val picture = SampleTerminal.pictures.find { it.id == id } ?: return TermShot.Failed("", gone = true)
+        return TermShot.Ready(FakePictures.read(PictureRef(id, width = picture.width, height = picture.height), maxSide))
     }
 
     override fun type(text: String) = act { shell.type(text) }
@@ -135,6 +143,7 @@ internal class FakeSession(
         const val OPEN_MS = 500L
         const val TICK_MS = 900L
         const val HISTORY_MS = 60L
+        const val PICTURE_MS = 400L
         const val ANSWER_MS = 200L
     }
 }

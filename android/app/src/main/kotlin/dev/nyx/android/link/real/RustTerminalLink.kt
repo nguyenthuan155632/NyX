@@ -2,9 +2,11 @@ package dev.nyx.android.link.real
 
 import dev.nyx.android.R
 import dev.nyx.android.link.CloseAnswer
+import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.TermKey
-import dev.nyx.android.link.TermLine
+import dev.nyx.android.link.TermHistory
 import dev.nyx.android.link.TermScreen
+import dev.nyx.android.link.TermShot
 import dev.nyx.android.link.TermStatus
 import dev.nyx.android.link.TerminalLink
 import dev.nyx.android.link.TerminalSession
@@ -12,7 +14,6 @@ import dev.nyx.android.link.pane
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -100,21 +101,44 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
             _status.value = TermStatus.Live
         }
 
-        override suspend fun history(before: Long, count: Int): List<TermLine> {
-            val pages = ArrayDeque<List<TermLine>>()
+        override suspend fun history(before: Long, count: Int): TermHistory {
+            val pages = ArrayDeque<TermHistory>()
             var above = before
             var left = count
             while (left > 0) {
                 val most = minOf(left, MOST_LINES)
-                val page = wire.read<History>(wire.words.text(R.string.do_read_the_history), Request.TermHistory(pane, above, most)).getOrNull()
-                // Lines that end somewhere else have no place here.
-                if (page == null || page.first + page.lines.size != above) break
-                pages.addFirst(page.lines)
+                val page = page(above, most) ?: break
+                pages.addFirst(page)
                 above = page.first
                 left -= page.lines.size
                 if (page.lines.size < most) break
             }
-            return pages.flatten()
+            return pages.joined(above)
+        }
+
+        /** Null when the Mac does not answer. Lines that end somewhere else have no place here either. */
+        private suspend fun page(before: Long, count: Int): TermHistory? {
+            val page = lines(before, count) ?: return null
+            if (page.picturesLeftOut == null) return page
+            // The pictures that were too many are told with the lines that they are in, when those are asked for alone.
+            val parts = mutableListOf(page)
+            while (parts.size < MOST_PARTS) {
+                val last = parts.last()
+                val row = last.picturesLeftOut?.row?.takeIf { it in 1 until last.lines.size } ?: break
+                parts += lines(before, last.lines.size - row) ?: break
+            }
+            val all = parts.joined(page.first)
+            return TermHistory(page.first, page.lines, all.pictures.distinct(), all.picturesLeftOut)
+        }
+
+        private suspend fun lines(before: Long, count: Int): TermHistory? =
+            wire.read<TermHistory>(wire.words.text(R.string.do_read_the_history), Request.TermHistory(pane, before, count)).getOrNull()
+                ?.takeIf { it.first + it.lines.size == before }
+
+        override suspend fun picture(id: String, maxSide: Int): TermShot = when (val answer = wire.picture(Request.TermPicture(pane, id, maxSide))) {
+            is Loaded.Ready -> TermShot.Ready(answer.value)
+            is Loaded.Failed -> TermShot.Failed(answer.message, gone = NO_PICTURE in answer.message)
+            Loaded.Loading -> TermShot.Failed("")
         }
 
         override fun type(text: String) = typed(text)
@@ -142,15 +166,33 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
         override fun close() = leave()
     }
 
-    @Serializable
-    private class History(val first: Long, val lines: List<TermLine>)
-
     private companion object {
         /** As the Mac says it. */
         const val NO_PANE = "there is no such pane"
+        const val NO_PICTURE = "not in the terminal any more"
 
         /** In one reply. */
         const val MOST_LINES = 500
+
+        /** How often the same lines are asked for because of their pictures. */
+        const val MOST_PARTS = 12
         const val MOST_PASTED = 256 * 1024
     }
+}
+
+/**
+ * These pages as one that begins with line number [first]. The rows of their pictures are counted from there. What
+ * the last one leaves out is left out by all.
+ */
+private fun List<TermHistory>.joined(first: Long): TermHistory {
+    fun TermHistory.down() = (this.first - first).toInt()
+    return TermHistory(
+        first,
+        flatMap { it.lines },
+        flatMap { page ->
+            val down = page.down()
+            page.pictures.map { it.copy(row = it.row + down, clip = it.clip?.let { clip -> clip.copy(row = clip.row + down) }) }
+        },
+        lastOrNull()?.let { page -> page.picturesLeftOut?.let { it.copy(row = it.row + page.down()) } },
+    )
 }
