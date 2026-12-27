@@ -13,21 +13,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -74,10 +67,7 @@ fun ReplyField(
         at.putAway()
         onSend()
     }
-    var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
-    // Behind a text that did not come from the keyboard one can go on typing.
-    val shown = if (field.text == value) field else TextFieldValue(value, TextRange(value.length))
-    SideEffect { field = shown }
+    val written = rememberWritten(value, onChange)
     Column(
         modifier
             .then(if (own != null) Modifier.restsHere(own) else Modifier)
@@ -94,12 +84,8 @@ fun ReplyField(
                 Row { start(inside) }
             }
             BasicTextField(
-                value = shown,
-                onValueChange = {
-                    val changed = it.text != field.text
-                    field = it
-                    if (changed) onChange(it.text)
-                },
+                value = written.shown,
+                onValueChange = written.onChange,
                 modifier = Modifier
                     .weight(1f)
                     .align(Alignment.CenterVertically)

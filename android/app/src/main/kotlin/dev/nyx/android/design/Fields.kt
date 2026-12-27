@@ -46,9 +46,10 @@ fun NyxField(
     val colors = Nyx.colors
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
+    val written = rememberWritten(value, onChange)
     BasicTextField(
-        value = value,
-        onValueChange = onChange,
+        value = written.shown,
+        onValueChange = written.onChange,
         modifier = modifier.fillMaxWidth().semantics { contentDescription = label },
         textStyle = style.copy(color = colors.ink),
         singleLine = singleLine,
