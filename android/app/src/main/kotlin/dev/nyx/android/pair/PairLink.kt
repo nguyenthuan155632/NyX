@@ -64,12 +64,16 @@ fun PairLinkHost(link: NyxLink, incoming: MutableStateFlow<String?>, paired: Str
     )
 }
 
+/** Without what cannot be seen, some of which turns the text around it. */
+internal fun shownName(name: String): String =
+    name.filterNot { it.isISOControl() || it.category == CharCategory.FORMAT }.trim().take(40)
+
 @Composable
 fun PairLinkSheet(reading: LinkReading, paired: String?, onPair: () -> Unit, onDismiss: () -> Unit) =
     NyxSheet(onDismiss) { close ->
         val offer = reading as? LinkReading.Offer
         // The name is whatever the link says, so it gets little room, and the address stands beside it.
-        val name = offer?.macName?.filterNot(Char::isISOControl)?.trim()?.take(40)?.ifEmpty { null }
+        val name = offer?.macName?.let(::shownName)?.ifEmpty { null }
         Text(
             when {
                 offer == null -> stringResource(R.string.pair_link_wrong)
