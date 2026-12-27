@@ -415,6 +415,21 @@ fn notifications() {
 }
 
 #[test]
+fn a_program_says_what_it_does() {
+    let mut t = term(10, 2);
+    feed(&mut t, "\x1b]7501;state=working:app=codex\x07");
+    assert_eq!(events(&mut t), [Event::ProgramStatus("state=working:app=codex".into())]);
+    // The newest is the one that counts.
+    feed(&mut t, "\x1b]7501;state=blocked:kind=permission:app=codex\x1b\\\x1b]7501;state=done:app=codex\x1b\\");
+    assert_eq!(events(&mut t), [Event::ProgramStatus("state=done:app=codex".into())]);
+    feed(&mut t, "\x1b]7501\x07\x1b]7501;\x07");
+    feed(&mut t, &format!("\x1b]7501;{}\x07", "x".repeat(nyx_vt::PROGRAM_STATUS_MAX + 1)));
+    assert_eq!(events(&mut t), []);
+    feed(&mut t, &format!("\x1b]7501;{}\x07", "x".repeat(nyx_vt::PROGRAM_STATUS_MAX)));
+    assert_eq!(events(&mut t).len(), 1);
+}
+
+#[test]
 fn osc_cancelled_and_unknown() {
     let mut t = term(20, 3);
     feed(&mut t, "\x1b]2;foo\x18bar");

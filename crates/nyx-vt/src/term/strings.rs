@@ -3,7 +3,7 @@
 use crate::cell::Hyperlink;
 use crate::color::{DynamicColor, format_color_spec, parse_color_spec};
 use crate::event::{
-    ClipboardKind, EDITOR_VIEW_VAR, Event, Terminator, USER_VAR_NAME_MAX, USER_VAR_PENDING_MAX, USER_VAR_VALUE_MAX,
+    ClipboardKind, EDITOR_VIEW_VAR, Event, PROGRAM_STATUS_MAX, Terminator, USER_VAR_NAME_MAX, USER_VAR_PENDING_MAX, USER_VAR_VALUE_MAX,
 };
 use crate::graphics::{GraphicsCommand, GraphicsContext, GraphicsProtocol, Placement};
 use crate::grid::SemanticMark;
@@ -442,8 +442,17 @@ impl Terminal {
                     self.events.push(Event::Notification { title, body });
                 }
             }
+            (7501, Some(r)) => self.osc_program_status(r),
             _ => {}
         }
+    }
+
+    /// Only the newest counts, so a flood of them cannot grow the queue.
+    fn osc_program_status(&mut self, text: &[u8]) {
+        let text = std::str::from_utf8(text).ok().filter(|text| !text.is_empty() && text.len() <= PROGRAM_STATUS_MAX && !text.contains(char::is_control));
+        let Some(text) = text else { return };
+        self.events.retain(|event| !matches!(event, Event::ProgramStatus(_)));
+        self.events.push(Event::ProgramStatus(text.into()));
     }
 
     fn colors_changed(&mut self) {

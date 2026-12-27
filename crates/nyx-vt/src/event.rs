@@ -36,6 +36,8 @@ pub const USER_VAR_VALUE_MAX: usize = 4096;
 /// Most user variable events waiting to be drained; more are dropped.
 /// A newer value replaces a pending one of the same name.
 pub const USER_VAR_PENDING_MAX: usize = 64;
+/// Longest status of a program (OSC 7501) kept, in bytes. A longer one is dropped.
+pub const PROGRAM_STATUS_MAX: usize = 512;
 /// The user variable in which NyX's editor tells which lines the screen it
 /// draws shows. It belongs to the screen, so it is no event: it is read with
 /// the rows it is about (see [`crate::Terminal::editor_view`]).
@@ -105,6 +107,11 @@ pub enum Event {
     /// over [`crate::USER_VAR_VALUE_MAX`] are dropped, as is a value that is
     /// not base64 of UTF-8.
     UserVar { name: String, value: String },
+    /// `OSC 7501 ; <text>`: a program says what it is doing, as Codex does with
+    /// `state=working:app=codex`. The text is as it was written. Only the newest
+    /// waits to be drained; one over [`crate::PROGRAM_STATUS_MAX`] bytes, or
+    /// with a control character in it, is dropped.
+    ProgramStatus(String),
     /// Synchronized output (?2026) ended or timed out: redraw now.
     SyncEnded,
 }
