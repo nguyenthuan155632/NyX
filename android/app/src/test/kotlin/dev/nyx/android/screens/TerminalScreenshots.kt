@@ -92,7 +92,7 @@ class TerminalScreenshots(private val theme: String) {
             it.selection = selection
             it.keepsSize = width != null
         }
-        val state = FrameState(place ?: workspace.place(1, 1, pane), status, terminal, settings, held, pinching, width = width)
+        val state = FrameState(place ?: workspace.place(1, pane), status, terminal, settings, held, pinching, width = width)
         compose.show(theme == "dark", fontScale, keyboard = keyboard) {
             MainFrame(null, 0, {}) { TerminalFrame(state, actions) }
         }
@@ -136,7 +136,7 @@ class TerminalScreenshots(private val theme: String) {
     @Test
     fun scrolledUp() {
         val terminal = TerminalState(null, shell.copy(historySize = 40))
-        val state = FrameState(workspace.place(1, 1, SHELL), TermStatus.Live, terminal, likeTheApp)
+        val state = FrameState(workspace.place(1, SHELL), TermStatus.Live, terminal, likeTheApp)
         compose.show(theme == "dark") { MainFrame(null, 0, {}) { TerminalFrame(state, actions) } }
         compose.mainClock.advanceTimeByFrame()
         compose.runOnIdle { terminal.scrollBy(200f) }
@@ -192,7 +192,7 @@ class TerminalScreenshots(private val theme: String) {
         val row = lines.indexOf(SampleTerminal.frame)
         val screen = SampleTerminal.screen(lines, prompt = null, cols = cols).copy(pictures = SampleTerminal.pictures.map { it.copy(row = it.row + row) })
         val terminal = TerminalState(null, change(screen), PaneShots(memory) { _, _ -> awaitCancellation() }).also { it.keepsSize = width != null }
-        val state = FrameState(workspace.place(1, 1, SHELL), TermStatus.Live, terminal, settings, width = width)
+        val state = FrameState(workspace.place(1, SHELL), TermStatus.Live, terminal, settings, width = width)
         compose.show(theme == "dark") { MainFrame(null, 0, {}) { TerminalFrame(state, actions) } }
         repeat(4) { compose.mainClock.advanceTimeByFrame() }
         capture("$name-$theme")
@@ -215,7 +215,7 @@ class TerminalScreenshots(private val theme: String) {
     /** A pane of 180 columns, just moved back to its left edge, so that the bar shows. */
     private fun wide(name: String, mode: PaneText.Mode) {
         val terminal = TerminalState(null, SampleTerminal.wide()).also { it.keepsSize = true }
-        val state = FrameState(workspace.place(1, 1, SHELL), TermStatus.Live, terminal, Chosen(), width = PaneText(mode))
+        val state = FrameState(workspace.place(1, SHELL), TermStatus.Live, terminal, Chosen(), width = PaneText(mode))
         compose.show(theme == "dark") { MainFrame(null, 0, {}) { TerminalFrame(state, actions) } }
         repeat(4) { compose.mainClock.advanceTimeByFrame() }
         compose.runOnIdle { terminal.panBy(20_000f) }
@@ -259,7 +259,7 @@ class TerminalScreenshots(private val theme: String) {
 
     @Test
     fun aWebPageLeadsToTheEye() {
-        val page = workspace.place(1, 2, SampleWorkspace.WEB_PAGE)
+        val page = workspace.place(2, SampleWorkspace.WEB_PAGE)
         actions = FrameActions(conversation = {}, look = {})
         frame("terminal-is-web", screen = null, place = page)
         compose.onNodeWithText("Tap the eye above to look at it here.").assertExists()
@@ -267,7 +267,7 @@ class TerminalScreenshots(private val theme: String) {
 
     @Test
     fun aWebPageThatCannotBeLookedAt() {
-        frame("terminal-is-web-only-there", screen = null, place = workspace.place(1, 2, SampleWorkspace.WEB_PAGE))
+        frame("terminal-is-web-only-there", screen = null, place = workspace.place(2, SampleWorkspace.WEB_PAGE))
         compose.onNodeWithText("You can see it in NyX on your Mac.").assertExists()
     }
 
@@ -297,7 +297,7 @@ class TerminalScreenshots(private val theme: String) {
     /** The keys end where the destinations begin, and the keyboard covers no more than it has to. */
     @Test
     fun aboveTheDestinations() {
-        val state = FrameState(workspace.place(1, 1, SHELL), TermStatus.Live, TerminalState(null, shell), Chosen(), around = Around.Beside)
+        val state = FrameState(workspace.place(1, SHELL), TermStatus.Live, TerminalState(null, shell), Chosen(), around = Around.Beside)
         compose.show(theme == "dark", keyboard = KEYBOARD) {
             MainFrame(Destination.Workspace, 0, {}) { TerminalFrame(state, actions) }
         }
@@ -310,7 +310,7 @@ class TerminalScreenshots(private val theme: String) {
 
     @Test
     fun panes() = sheet("pane-switcher-and-actions") {
-        PanesSheet(workspace.place(1, 1, SHELL), NOW, true, PaneActions({}, {}, {}, {})) {}
+        PanesSheet(workspace.place(1, SHELL), NOW, true, PaneActions({}, {}, {}, {})) {}
     }
 
     @Test
@@ -349,7 +349,7 @@ class TerminalScreenshots(private val theme: String) {
     /** The clock runs by itself here: a sheet needs its window laid out before it slides in. */
     private fun sheet(name: String, content: @Composable () -> Unit) {
         val state = FrameState(
-            workspace.place(1, 1, SHELL),
+            workspace.place(1, SHELL),
             TermStatus.Live,
             TerminalState(null, shell),
             Chosen(),

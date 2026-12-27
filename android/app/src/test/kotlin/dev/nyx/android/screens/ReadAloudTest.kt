@@ -408,7 +408,7 @@ class ReadAloudTest {
         val layout = ids.drop(1).fold<Long, Layout>(Layout.Leaf(ids.first())) { all, id -> Layout.Split(id % 2 == 0L, 0.5f, all, Layout.Leaf(id)) }
         val full = tab.copy(layout = layout, panes = ids.map { tab.panes.first().copy(id = it) })
         val window = SampleWorkspace.waiting(SINCE).windows.first().copy(tabs = listOf(full))
-        show { PanesSheet(Workspace(listOf(window)).place(window.id, full.id, ids.last()), SINCE, true, PaneActions({}, {}, {}, {})) {} }
+        show { PanesSheet(Workspace(listOf(window)).place(full.id, ids.last()), SINCE, true, PaneActions({}, {}, {}, {})) {} }
         reads(35, compose.readAloud())
     }
 

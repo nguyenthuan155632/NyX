@@ -74,7 +74,7 @@ internal fun PaneGallery() = BoardPart {
             Pane(3, "shell", Pane.Kind.Shell, Pane.State.Idle),
         )
         val tab = Tab(1, "api-server", folder = null, branch = null, ThreePanes, panes)
-        PaneStrip(TerminalPlace(1, tab, 1), onPane = {}, onAll = {})
+        PaneStrip(TerminalPlace(tab, 1), onPane = {}, onAll = {})
     }
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         SplitPicture(ThreePanes, Statuses::get, size = SplitSize.Large, selected = 1)

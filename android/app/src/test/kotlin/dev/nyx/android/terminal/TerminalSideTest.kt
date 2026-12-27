@@ -21,7 +21,7 @@ class TerminalSideTest {
 
     @Test
     fun `every button beside the picture of the panes has its full width`() {
-        val place = SampleWorkspace.quiet(1_798_000_000).place(1, 1, 11)
+        val place = SampleWorkspace.quiet(1_798_000_000).place(1, 11)
         compose.setContent {
             NyxTheme { TerminalSide(place, FrameActions(conversation = {}, look = {})) { WidthButton(PaneText(PaneText.Mode.Fit), {}) } }
         }

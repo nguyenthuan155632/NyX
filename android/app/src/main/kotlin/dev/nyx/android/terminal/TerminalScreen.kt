@@ -112,7 +112,7 @@ fun TerminalScreen(
 ) {
     val link = terminals.link
     val workspace by link.workspace.collectAsStateWithLifecycle()
-    val place = remember(workspace, at) { workspace.place(at.window, at.tab, at.pane) }
+    val place = remember(workspace, at) { workspace.place(at.tab, at.pane) }
     val scope = rememberCoroutineScope()
 
     val keyboard = WindowInsets.ime

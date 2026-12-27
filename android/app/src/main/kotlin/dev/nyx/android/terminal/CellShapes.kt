@@ -75,7 +75,6 @@ private val Shapes: Map<Char, CellShape> = buildMap {
     val lowerLeft = CellShape.Part(0f, 0.5f, 0.5f, 1f)
     val lowerRight = CellShape.Part(0.5f, 0.5f, 1f, 1f)
     val upper = CellShape.Part(0f, 0f, 1f, 0.5f)
-    val lower = CellShape.Part(0f, 0.5f, 1f, 1f)
     val left = CellShape.Part(0f, 0f, 0.5f, 1f)
     val right = CellShape.Part(0.5f, 0f, 1f, 1f)
     val all = CellShape.Part(0f, 0f, 1f, 1f)

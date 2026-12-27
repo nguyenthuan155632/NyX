@@ -8,7 +8,7 @@ import dev.nyx.android.link.Workspace
 import dev.nyx.android.words.Words
 
 /** Where the terminal is: a pane of a tab. The [tab] is null when it is not known, or gone. */
-data class TerminalPlace(val window: Long, val tab: Tab?, val pane: Long) {
+data class TerminalPlace(val tab: Tab?, val pane: Long) {
     /** In the order they stand on the Mac, from the left and from the top. */
     val panes: List<Pane> = tab?.let { tab ->
         val order = tab.layout.panes()
@@ -32,8 +32,7 @@ data class TerminalPlace(val window: Long, val tab: Tab?, val pane: Long) {
         get() = current?.takeIf { it.kind == Pane.Kind.Agent } ?: panes.find { it.kind == Pane.Kind.Agent }
 }
 
-fun Workspace?.place(window: Long, tab: Long, pane: Long) = TerminalPlace(
-    window = window,
+fun Workspace?.place(tab: Long, pane: Long) = TerminalPlace(
     tab = this?.windows.orEmpty().flatMap { it.tabs }.find { it.id == tab },
     pane = pane,
 )

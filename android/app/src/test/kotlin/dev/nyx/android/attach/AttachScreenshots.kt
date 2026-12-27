@@ -214,7 +214,7 @@ class AttachScreenshots(private val theme: String) {
 
     private fun terminal(name: String, pasting: PastingState?) {
         val state = FrameState(
-            SampleWorkspace.quiet(SINCE).place(1, 1, 12).let { SampleWorkspace.quiet(SINCE).place(1, 2, 21).takeIf { p -> p.current != null } ?: it },
+            SampleWorkspace.quiet(SINCE).place(1, 12).let { SampleWorkspace.quiet(SINCE).place(2, 21).takeIf { p -> p.current != null } ?: it },
             TermStatus.Live,
             TerminalState(null, SampleTerminal.screen(SampleTerminal.shell)),
             Settings(),
