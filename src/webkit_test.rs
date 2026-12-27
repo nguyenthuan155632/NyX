@@ -7,6 +7,7 @@
 
 mod actions;
 mod adblock;
+mod agents;
 mod backdrop;
 mod blot;
 mod bookmarks;
@@ -31,11 +32,13 @@ mod instance;
 mod pagescript;
 mod panes;
 mod paths;
+mod picture;
 mod pilot;
 mod popup;
 mod preview;
 mod previewing;
 mod recent;
+mod remote;
 mod render;
 mod review;
 mod scene;
@@ -79,11 +82,15 @@ mod workspace;
 #[path = "webkit_test/beside.rs"]
 mod beside;
 
-/// What the pictures of the renderer ask of the app, which is not in this
+/// What the pictures of the renderer and the list of repositories ask of the app, which is not in this
 /// program. None are made here.
 mod app {
     pub fn marked_in(_: &crate::gitpanel::Panel, _: (f32, f32), _: f32) -> Option<crate::ui::pilotbar::Found> {
         None
+    }
+
+    pub fn tilde(path: &std::path::Path) -> String {
+        path.display().to_string()
     }
 }
 
@@ -117,6 +124,7 @@ mod real {
     use crate::webview::browser::{self, Browser, Dialog, Event};
     use crate::webview::compare::{self, Both};
     use crate::webview::framecosts::{self, Costs};
+    use crate::webview::phoneshown;
     use crate::webview::pilotshown;
     use crate::webview::pointshown;
     use crate::webview::testsite::{self, Drives, Folder, Server};
@@ -653,6 +661,9 @@ mod real {
                 rig.asks = true;
                 test(rig);
             });
+        }
+        for (name, test) in phoneshown::SCENARIOS {
+            run(name, &|rig| test(rig));
         }
         for (name, test) in pilotshown::SCENARIOS {
             run(name, &|rig| {

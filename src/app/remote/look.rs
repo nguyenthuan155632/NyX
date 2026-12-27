@@ -1,0 +1,313 @@
+//! What a phone looks at (see `crate::remote::look`): what there is, what a
+//! picture is made of, and what the person does to a page from the phone. That is
+//! the person: an agent that has the page keeps it, as when they click in it on
+//! the Mac.
+
+use std::sync::mpsc::{SyncSender, sync_channel};
+
+use nyx_remote::{LookAct, LookKind, LookNav, LookOffer, LookTarget};
+use winit::monitor::MonitorHandle;
+use winit::platform::macos::MonitorHandleExtMacOS;
+
+use super::*;
+use crate::pagescript::phone;
+use crate::remote::host::{Reply, TYPING, too_late};
+use crate::remote::look::{Coming, NOT_THERE, PAGES_OFF, PRIVATE, PRIVATE_IN, PRIVATE_ON, SCREEN_OFF, Sight, VIEW_ONLY};
+use crate::webview::browser::Taken;
+
+/// The tags of what is asked of a page for a phone start here, under those of
+/// Pilot.
+const TAG: u64 = 1 << 61;
+/// Whoever asked has given up long ago.
+const FORGOTTEN: Duration = Duration::from_secs(20);
+
+/// What pages were asked for.
+#[derive(Default)]
+pub(super) struct Asks {
+    last: u64,
+    open: Vec<Ask>,
+}
+
+struct Ask {
+    tag: u64,
+    pane: u64,
+    at: Instant,
+    what: What,
+}
+
+enum What {
+    Shot(SyncSender<Option<Taken>>),
+    Act(Reply),
+}
+
+impl Asks {
+    fn add(&mut self, pane: u64, what: What) -> u64 {
+        let at = Instant::now();
+        self.open.retain(|ask| at.saturating_duration_since(ask.at) < FORGOTTEN);
+        self.last += 1;
+        let tag = TAG + self.last;
+        self.open.push(Ask { tag, pane, at, what });
+        tag
+    }
+
+    fn take(&mut self, pane: u64, tag: u64) -> Option<What> {
+        let at = self.open.iter().position(|ask| (ask.pane, ask.tag) == (pane, tag))?;
+        Some(self.open.swap_remove(at).what)
+    }
+}
+
+/// Whether a page answers for a phone with this tag.
+pub(in crate::app) fn is_ours(tag: u64) -> bool {
+    (TAG..pilot::pages::TAG).contains(&tag)
+}
+
+/// What macOS calls a screen, such as "Built-in Retina Display".
+fn screen_name(screen: &MonitorHandle) -> Option<String> {
+    use objc2::{msg_send_id, rc::Retained, runtime::AnyObject};
+    let screen = screen.ns_screen()?.cast::<AnyObject>();
+    // SAFETY: an NSScreen of now, on the main thread; its name is an NSString.
+    let name: Retained<AnyObject> = unsafe { msg_send_id![screen, localizedName] };
+    webview::ns_text(&name).filter(|name| !name.trim().is_empty())
+}
+
+impl App {
+    /// The pages, the windows and the screens. A private page is none of them.
+    pub(super) fn look_offers(&self, event_loop: &ActiveEventLoop) -> Vec<LookOffer> {
+        let mut windows: Vec<(i64, &Win)> = self.windows.values().filter_map(|win| Some((listed_number(&win.window)?, win))).collect();
+        windows.sort_by_key(|(id, _)| *id);
+        let panes = windows.iter().flat_map(|(_, win)| &win.tabs).flat_map(|tab| tab.tree.ids());
+        let page = |id| Some((id, self.web(id).filter(|web| !web.private())?));
+        let mut offers: Vec<LookOffer> = panes.filter_map(page).map(|(id, web)| LookOffer::Pane { id, title: web.title(), kind: "web".into() }).collect();
+        offers.extend(windows.iter().map(|(id, win)| {
+            let title = win.tabs.get(win.active).map(|tab| self.listed_title(tab)).unwrap_or_default();
+            LookOffer::Window { id: *id as u64, title }
+        }));
+        offers.extend(event_loop.available_monitors().enumerate().map(|(at, screen)| {
+            let name = screen_name(&screen).unwrap_or_else(|| format!("Screen {}", at + 1));
+            LookOffer::Screen { id: screen.native_id().into(), name, width: screen.size().width, height: screen.size().height }
+        }));
+        offers
+    }
+
+    /// What a picture of `target` is made of, or why there is none. The rest is
+    /// done on another thread.
+    pub(super) fn look_for_phone(&mut self, event_loop: &ActiveEventLoop, target: LookTarget, asked: Instant) -> Result<Sight, String> {
+        if instance::too_late(asked, Instant::now()) {
+            return Err(instance::BUSY.into());
+        }
+        match target.kind {
+            LookKind::Pane => {
+                self.page_for_phone(target.id)?;
+                let size = self.browsers.get(&target.id).ok_or(NOT_THERE)?.size();
+                Ok(Sight::Page { size, picture: self.picture_coming(target.id) })
+            }
+            LookKind::Window => self.window_for_phone(target.id),
+            LookKind::Screen => {
+                if !self.config.remote.show_screen {
+                    return Err(SCREEN_OFF.into());
+                }
+                let screen = event_loop.available_monitors().find(|screen| u64::from(screen.native_id()) == target.id).ok_or("This screen is not connected any more")?;
+                if self.panes.values().any(|pane| pane.web.as_ref().is_some_and(Web::private)) {
+                    return Err(PRIVATE_ON.into());
+                }
+                Ok(Sight::Screen { id: screen.native_id(), width: screen.size().width, height: screen.size().height })
+            }
+        }
+    }
+
+    /// Sees that phones may see page `id`, and that it is there to be seen.
+    fn page_for_phone(&mut self, id: u64) -> Result<(), String> {
+        if !self.config.remote.show_pages {
+            return Err(PAGES_OFF.into());
+        }
+        let pane = self.panes.get(&id).ok_or(NOT_THERE)?;
+        let web = pane.web.as_ref().ok_or("This pane shows no web page")?;
+        if web.private() {
+            return Err(PRIVATE.into());
+        }
+        let wid = pane.window;
+        if !self.browsers.contains_key(&id) {
+            self.wake_page(wid, id);
+        }
+        match self.web(id).map(|web| web.page.view().shown.clone()) {
+            Some(browsing::Shown::Page) if self.browsers.contains_key(&id) => Ok(()),
+            Some(browsing::Shown::Failed { .. }) => Err("This page could not be loaded: reload it".into()),
+            _ => Err("Nothing is open in this pane yet".into()),
+        }
+    }
+
+    /// Page `id` was not in sight since NyX started, so it was not loaded.
+    fn wake_page(&mut self, wid: WindowId, id: u64) {
+        if let Some(web) = self.web_mut(id) {
+            web.later = false;
+        }
+        self.send_waiting(id);
+        // It gets the size that it has in its tab, and is out of sight again.
+        let content = self.windows.get(&wid).and_then(|win| content_view(&win.window));
+        if let (Some(frame), Some(content)) = (self.web_frame(id), content)
+            && let Some(browser) = self.browsers.get(&id)
+            && !browser.visible()
+        {
+            browser.place(&content, Some(frame));
+            browser.place(&content, None);
+        }
+        self.redraw(wid);
+    }
+
+    fn picture_coming(&mut self, id: u64) -> Coming {
+        let (send, coming) = sync_channel(1);
+        if let Some(browser) = self.browsers.get(&id) {
+            browser.shot(self.remote.asks.add(id, What::Shot(send)));
+        }
+        coming
+    }
+
+    fn window_for_phone(&mut self, number: u64) -> Result<Sight, String> {
+        if !self.config.remote.show_pages {
+            return Err(PAGES_OFF.into());
+        }
+        let is = |win: &&Win| listed_number(&win.window).is_some_and(|of| of as u64 == number);
+        let win = self.windows.values().find(is).ok_or(NOT_THERE)?;
+        let wid = win.window.id();
+        // Its title is in the tabs too, also while another tab shows.
+        if self.panes.values().any(|pane| pane.window == wid && pane.web.as_ref().is_some_and(Web::private)) {
+            return Err(PRIVATE_IN.into());
+        }
+        let shown: Vec<u64> = win.rects.iter().map(|(id, _)| *id).collect();
+        self.update_chrome(wid);
+        let clear = self.theme.bg.map(|v| f32::from(v) / 255.0);
+        let drawn = self.with_scene(wid, |surface, gpu, scene| {
+            // What is behind the glass is not of NyX.
+            scene.clear = [clear[0], clear[1], clear[2], 1.0];
+            surface.read_back(gpu, scene)
+        });
+        let drawn = drawn.ok_or("NyX could not draw this window")?;
+        let mut pages = Vec::new();
+        for id in shown {
+            if self.browsers.get(&id).is_some_and(|page| page.visible()) {
+                if let Some((place, _)) = self.web_area(id) {
+                    pages.push((place, self.picture_coming(id)));
+                }
+            } else if let Some(place) = self.preview_area(wid, id)
+                && let Some(preview) = self.views.get(&id)
+            {
+                let (send, coming) = sync_channel(1);
+                preview.web.picture(move |taken| drop(send.try_send(taken)));
+                pages.push((place, coming));
+            }
+        }
+        Ok(Sight::Window { drawn, pages })
+    }
+
+    /// Does `act` in what the phone looks at. Whoever waits for `reply` hears when
+    /// the page is done with it.
+    pub(super) fn act_for_phone(&mut self, target: LookTarget, act: &LookAct, asked: Instant, reply: Reply) {
+        let begun = if too_late(asked, TYPING, Instant::now()) { Err(instance::BUSY.into()) } else { self.act_in_page(target, act, &reply) };
+        if let Err(why) = begun {
+            let _ = reply.try_send(Err(why));
+        }
+    }
+
+    fn act_in_page(&mut self, target: LookTarget, act: &LookAct, reply: &Reply) -> Result<(), String> {
+        let id = target.id;
+        if target.kind != LookKind::Pane {
+            return Err(VIEW_ONLY.into());
+        }
+        let there = self.page_for_phone(id);
+        if let LookAct::Nav(nav) = act {
+            // One that did not load can be loaded again.
+            let failed = self.config.remote.show_pages && self.web(id).is_some_and(|web| !web.private() && matches!(web.page.view().shown, browsing::Shown::Failed { .. }));
+            if !failed {
+                there?;
+            }
+            self.on_page(id, |page, _| match nav {
+                LookNav::Back => page.back(),
+                LookNav::Forward => page.forward(),
+                LookNav::Reload => page.reload(),
+            });
+            let _ = reply.try_send(Ok(()));
+            self.page_looks_different(id);
+            return Ok(());
+        }
+        there?;
+        let script = phone::act(act).ok_or("a page does not do that")?;
+        if !matches!(act, LookAct::Scroll { .. })
+            && let Some(web) = self.web_mut(id)
+        {
+            web.page.touched(Instant::now());
+        }
+        let tag = self.remote.asks.add(id, What::Act(reply.clone()));
+        self.browsers.get(&id).ok_or(NOT_THERE)?.eval(tag, &script, true);
+        Ok(())
+    }
+
+    /// The page of pane `id` did what it was asked to, or did not.
+    pub(in crate::app) fn page_did(&mut self, id: u64, tag: u64, answer: Result<String, String>) {
+        if let Some(What::Act(reply)) = self.remote.asks.take(id, tag) {
+            let _ = reply.try_send(phone::done(answer));
+            self.page_looks_different(id);
+        }
+    }
+
+    /// The picture of the page of pane `id` that a phone waits for.
+    pub(in crate::app) fn page_drawn(&mut self, id: u64, tag: u64, taken: Option<Taken>) {
+        // Dropped without a word it is one that is not to be seen.
+        if let Some(What::Shot(send)) = self.remote.asks.take(id, tag)
+            && self.web(id).is_some_and(|web| !web.private())
+        {
+            let _ = send.try_send(taken);
+        }
+    }
+
+    /// The page of pane `id` shows something else: a phone that looks at it, or at
+    /// its window, need not wait.
+    pub(in crate::app) fn page_looks_different(&self, id: u64) {
+        let Some(running) = &self.remote.running else { return };
+        running.server.look_changed(LookTarget::pane(id));
+        let window = self.panes.get(&id).and_then(|pane| self.windows.get(&pane.window)).and_then(|win| listed_number(&win.window));
+        if let Some(number) = window {
+            running.server.look_changed(LookTarget::window(number as u64));
+        }
+    }
+
+    /// What each phone looks at now, as the panel says it.
+    pub(super) fn looked_at_by(&self, looks: &[(nyx_remote::DeviceId, LookTarget)], phone: nyx_remote::DeviceId) -> Option<String> {
+        let named = |target: &LookTarget| match target.kind {
+            LookKind::Pane => self.web(target.id).filter(|web| !web.private()).map_or("a page".into(), |web| format!("the page “{}”", web.title())),
+            LookKind::Window => "a window of NyX".into(),
+            LookKind::Screen => {
+                let screens = self.windows.values().next().map(|win| win.window.available_monitors().collect::<Vec<_>>()).unwrap_or_default();
+                let screen = screens.iter().find(|screen| u64::from(screen.native_id()) == target.id);
+                screen.and_then(screen_name).map_or("a screen".into(), |name| format!("the whole screen {name}"))
+            }
+        };
+        let seen: Vec<String> = looks.iter().filter(|(who, _)| *who == phone).map(|(_, target)| named(target)).collect();
+        (!seen.is_empty()).then(|| format!("Is looking at {}", seen.join(" and ")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_answers_once_and_only_for_its_own() {
+        let mut asks = Asks::default();
+        let (send, coming) = sync_channel(1);
+        let tag = asks.add(7, What::Shot(send));
+        assert!(is_ours(tag) && !is_ours(3) && !is_ours(pilot::pages::TAG));
+        assert!(asks.take(8, tag).is_none() && asks.take(7, tag + 1).is_none());
+        assert!(asks.take(7, tag).is_some() && asks.take(7, tag).is_none());
+        assert!(coming.recv().is_err(), "dropped, nothing comes");
+    }
+
+    #[test]
+    fn what_no_page_answered_is_forgotten() {
+        let mut asks = Asks::default();
+        let (reply, _keep) = sync_channel(1);
+        asks.add(7, What::Act(reply.clone()));
+        asks.open[0].at -= FORGOTTEN;
+        asks.add(7, What::Act(reply));
+        assert_eq!(asks.open.len(), 1);
+    }
+}

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::remote::panel::{Code, Deed, Panel, Phone, Shown, Status, Talk};
+use crate::remote::panel::{Code, Deed, Panel, Phone, Shown, Sights, Status, Talk};
 use crate::remote::qr::Qr;
 use crate::remote::tests::phone as device;
 
@@ -15,7 +15,7 @@ fn phones(n: usize) -> Vec<Phone> {
 fn on(n: usize) -> Shown {
     let qr = Qr::of("nyx://pair?h=studio.tail1234.ts.net,100.101.102.103&p=47600&c=ABC234&n=Studio").map(Arc::new);
     let code = Some(Code { text: "ABC 234".into(), left: 102, qr });
-    Shown { status: Status::On, code, place: "studio.tail1234.ts.net".into(), phones: phones(n), talk: Some(Talk { pane: 7, name: "Claude", kept: false }), said: None }
+    Shown { status: Status::On, code, place: "studio.tail1234.ts.net".into(), phones: phones(n), talk: Some(Talk { pane: 7, name: "Claude", kept: false }), sights: Sights { pages: true, screen: false }, said: None }
 }
 
 fn drawn(panel: Panel, shown: Shown, (w, h, s): (f32, f32, f32)) -> Layout {
@@ -77,6 +77,19 @@ fn the_conversation_of_the_pane_can_be_kept_on_the_mac() {
     assert!(has(&kept, Deed::Show(7)) && !has(&kept, Deed::Hide(7)));
     assert!(texts(&kept).iter().any(|t| t == "Its conversation stays on the Mac"));
     assert!(!has(&with(None), Deed::Hide(7)));
+}
+
+#[test]
+fn what_phones_may_look_at_is_switched_there() {
+    let with = |sights| drawn(Panel::open(), Shown { sights, ..on(1) }, (1200.0, 900.0, 2.0));
+    let l = with(Sights { pages: true, screen: false });
+    assert!(has(&l, Deed::Pages(false)) && has(&l, Deed::Screen(true)));
+    assert!(texts(&l).iter().any(|t| t == "Let phones see the whole screen"));
+    let l = with(Sights { pages: false, screen: true });
+    assert!(has(&l, Deed::Pages(true)) && has(&l, Deed::Screen(false)));
+    // Nothing to say of it while no phone can come.
+    let off = drawn(Panel::open(), Shown::default(), (1200.0, 900.0, 2.0));
+    assert!(!has(&off, Deed::Screen(true)));
 }
 
 #[test]

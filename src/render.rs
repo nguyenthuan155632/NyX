@@ -35,6 +35,7 @@ mod images;
 mod pipeline;
 mod shapes;
 mod snapshot;
+mod readback;
 mod surface;
 mod text;
 #[cfg(test)]
@@ -45,6 +46,7 @@ use images::*;
 use pipeline::*;
 use shapes::*;
 use snapshot::*;
+pub use readback::{Pixels, Readback};
 pub use surface::*;
 use text::*;
 

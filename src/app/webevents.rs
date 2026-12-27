@@ -188,6 +188,7 @@ impl App {
                     self.may_ask_again(id);
                     self.on_page(id, browsing::Page::committed);
                     self.page_came(id);
+                    self.page_looks_different(id);
                     // What Pilot pointed at in the one before is gone.
                     self.pilot_page(id);
                 }
@@ -199,6 +200,7 @@ impl App {
                 Event::Finished(id) => {
                     self.look_at_page(id);
                     self.on_page(id, browsing::Page::finished);
+                    self.page_looks_different(id);
                 }
                 Event::Kept { pane, why } => {
                     self.look_at_page(pane);
@@ -218,6 +220,8 @@ impl App {
                 Event::Blocked { pane, url } => self.on_page(pane, |page, now| page.blocked(url, now)),
                 Event::Evaluated { pane, tag: SOURCE_TAG, result } => self.show_source(pane, result),
                 Event::Evaluated { pane, tag, result } if tag >= pilot::pages::TAG => self.page_answers(pane, tag, result),
+                Event::Evaluated { pane, tag, result } if remote::look::is_ours(tag) => self.page_did(pane, tag, result),
+                Event::Shot { pane, tag, taken } if remote::look::is_ours(tag) => self.page_drawn(pane, tag, taken),
                 Event::PilotMoved { pane, at } => self.pilot_moved(pane, at),
                 Event::PilotPressed { pane, at } => self.pilot_pressed(pane, at),
                 Event::PilotSees { pane, seen } => self.page_sees(pane, seen),

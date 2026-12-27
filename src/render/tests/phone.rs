@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::remote::panel::{Code, Panel, Phone, Shown, Status, Talk};
+use crate::remote::panel::{Code, Panel, Phone, Shown, Sights, Status, Talk};
 use crate::remote::{qr::Qr, tests::phone as device};
 use crate::ui::{self, Hit};
 
@@ -22,6 +22,7 @@ fn on(names: &[&str]) -> Shown {
         place: "studio.tail1234.ts.net".into(),
         phones: phones.collect(),
         talk: Some(Talk { pane: 7, name: "Claude", kept: false }),
+        sights: Sights { pages: true, screen: false },
         said: None,
     }
 }

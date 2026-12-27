@@ -15,6 +15,7 @@ use serde_json::Value;
 use crate::webfit::{self, Seen, Sought};
 
 pub mod mouse;
+pub mod phone;
 pub mod pilot;
 mod pointing;
 
@@ -25,6 +26,7 @@ pub const SOURCE: &str = concat!(
     include_str!("../assets/mouse.js"),
     include_str!("../assets/follow.js"),
     include_str!("../assets/pilot.js"),
+    include_str!("../assets/phone.js"),
     include_str!("../assets/page.js")
 );
 

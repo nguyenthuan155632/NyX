@@ -8,6 +8,7 @@ pub mod facts;
 pub mod front;
 pub mod host;
 pub mod keys;
+pub mod look;
 pub mod panel;
 pub mod qr;
 pub mod repos;
@@ -28,6 +29,8 @@ pub use panel::spaced;
 pub const STORE: &str = "paired.json";
 /// The port that has a route in Tailscale, beside it.
 pub const ROUTE: &str = "remote-route";
+/// Is there once macOS was asked to let NyX record the screen.
+pub const ASKED: &str = "screen-asked";
 
 /// What a pane keeps for the phones.
 #[derive(Debug, Default)]

@@ -4,7 +4,7 @@ use super::*;
 unsafe extern "C" {
     static kCGColorSpaceSRGB: *const c_void;
     fn CGColorSpaceCreateWithName(name: *const c_void) -> *mut c_void;
-    fn CGDataProviderCreateWithCFData(data: *const c_void) -> *mut AnyObject;
+    fn CGDataProviderCreateWithCFData(data: *const c_void) -> *const c_void;
     #[allow(clippy::too_many_arguments)]
     fn CGImageCreate(
         width: usize,
@@ -34,7 +34,7 @@ fn drawn(dots: &[[u8; 3]], width: usize) -> Retained<AnyObject> {
     unsafe {
         let space = Retained::from_raw(CGColorSpaceCreateWithName(kCGColorSpaceSRGB).cast()).unwrap();
         let data: Retained<AnyObject> = msg_send_id![class!(NSData), dataWithBytes: bytes.as_ptr().cast::<c_void>(), length: bytes.len()];
-        let provider = Retained::from_raw(CGDataProviderCreateWithCFData(at(&data))).unwrap();
+        let provider = Retained::from_raw(CGDataProviderCreateWithCFData(at(&data)).cast_mut().cast()).unwrap();
         // Little endian, alpha first and multiplied by.
         let info = 2 << 12 | 2;
         let image = Retained::from_raw(CGImageCreate(width, height, 8, 32, across, at(&space), info, at(&provider), std::ptr::null(), false, 0).cast()).unwrap();

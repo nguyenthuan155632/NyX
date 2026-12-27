@@ -2,7 +2,7 @@
 //! and the phones that are paired, each with a button that removes it.
 
 use super::*;
-use crate::remote::panel::{Code, Deed, Panel, Phone, Shown, Status, Talk};
+use crate::remote::panel::{Code, Deed, Panel, Phone, SEE_PAGES, SEE_SCREEN, Shown, Sights, Status, Talk};
 use crate::remote::qr::{QUIET, Qr};
 
 // Design sizes, CSS px.
@@ -20,6 +20,8 @@ const LABEL_H: f32 = 32.0;
 const CODE_H: f32 = 118.0;
 /// The agent of the pane, and who reads its conversation.
 const TALK_H: f32 = 56.0;
+/// What phones may look at: two switches.
+const SIGHTS_H: f32 = 76.0;
 /// How much of the width is left to the code beside a QR code.
 const CODE_W: f32 = 150.0;
 const PANEL: Rgba = rgb(0x121726, 0.96);
@@ -56,7 +58,9 @@ pub(super) fn panel(ui: &mut Ui, st: &UiState, panel: Panel, shown: &Shown) -> R
     let least = said_h + (HEAD_H + 12.0 + ROW_H + 8.0 + 8.0 + BUTTON_H + 10.0 + LABEL_H + CODE_H) * s;
     let talk = shown.talk.as_ref().filter(|_| why.is_none() && least + TALK_H * s <= area);
     let talk_h = if talk.is_some() { TALK_H * s } else { 0.0 };
-    let around = said_h + talk_h + (HEAD_H + 12.0 + ROW_H + 8.0) * s;
+    let sights = why.is_none() && least + talk_h + SIGHTS_H * s <= area;
+    let sights_h = if sights { SIGHTS_H * s } else { 0.0 };
+    let around = said_h + talk_h + sights_h + (HEAD_H + 12.0 + ROW_H + 8.0) * s;
     let lines_h = (8.0 + BUTTON_H + 10.0 + LABEL_H) * s;
     let scans = inner.w >= (QR_W + 16.0 + CODE_W) * s && around + lines_h + QR_W * s <= area;
     let explains = around + lines_h + CODE_H * s <= area;
@@ -66,14 +70,14 @@ pub(super) fn panel(ui: &mut Ui, st: &UiState, panel: Panel, shown: &Shown) -> R
     let above = if why.is_some() { (lines.len() as f32 * LINE_H + 24.0) * s } else { 12.0 * s + code_h + lines_h } + HEAD_H * s + said_h;
     let turns_on = matches!(shown.status, Status::Off | Status::Failed(_));
     let n = shown.phones.len();
-    let room = (((area - above - talk_h - 8.0 * s) / (ROW_H * s)).floor().max(1.0) as usize).min(n);
+    let room = (((area - above - talk_h - sights_h - 8.0 * s) / (ROW_H * s)).floor().max(1.0) as usize).min(n);
     let below = match (why, n) {
         (Some(_), _) if turns_on => (BUTTON_H + 14.0) * s,
         (Some(_), _) => 0.0,
         (None, 0) => 34.0 * s,
         (None, _) => (room as f32 * ROW_H + 8.0) * s,
     };
-    let frame = Rect::new(x, y, w, above + below + talk_h);
+    let frame = Rect::new(x, y, w, above + below + talk_h + sights_h);
     framed(&mut ui.over, frame, 14.0 * s, PANEL, white(0.16), hair);
     ui.hits.push((frame, Hit::Phone));
 
@@ -139,11 +143,30 @@ pub(super) fn panel(ui: &mut Ui, st: &UiState, panel: Panel, shown: &Shown) -> R
         y += r.h;
     }
     if let Some(talk) = talk {
-        let r = Rect::new(inner.x, frame.y + frame.h - talk_h, inner.w, talk_h);
+        let r = Rect::new(inner.x, frame.y + frame.h - sights_h - talk_h, inner.w, talk_h);
         quad(&mut ui.over, Rect::new(x, r.y, w, hair), 0.0, white(0.09));
         draw_talk(ui, talk, r);
     }
+    if sights {
+        let r = Rect::new(inner.x, frame.y + frame.h - sights_h, inner.w, sights_h);
+        quad(&mut ui.over, Rect::new(x, r.y, w, hair), 0.0, white(0.09));
+        draw_sights(ui, shown.sights, r);
+    }
     frame
+}
+
+/// What phones may look at, each with a dot that says whether they may now.
+fn draw_sights(ui: &mut Ui, sights: Sights, r: Rect) {
+    let s = ui.s;
+    let rows = [(SEE_PAGES, sights.pages, Deed::Pages(!sights.pages)), (SEE_SCREEN, sights.screen, Deed::Screen(!sights.screen))];
+    for (i, (what, on, deed)) in rows.into_iter().enumerate() {
+        let cy = r.y + (22.0 + 32.0 * i as f32) * s;
+        let x = r.x + 15.0 * s;
+        let room = (button(ui, deed, "", r.x + r.w, cy, TEXT) - 12.0 * s - x).max(0.0);
+        quad(&mut ui.over, Rect::new(r.x, cy - 3.5 * s, 7.0 * s, 7.0 * s), 3.5 * s, if on { MINT } else { white(0.22) });
+        let what = ellipsize(ui, what, Font::Ui, 12.5 * s, room);
+        label(&mut ui.over, x, cy, what, (Font::Ui, 12.5 * s, if on { TEXT } else { STATUS }), Some(room));
+    }
 }
 
 /// Whether the phones read what is said with the agent of the pane.

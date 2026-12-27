@@ -8,11 +8,13 @@ use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
 use nyx_remote::{
-    AgentAnswer, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines, FindingMark, GitRefusal, GitStatus, Host, Notice, Picture, Repo, Review, StepDetail, TermGone,
+    AgentAnswer, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines, FindingMark, GitRefusal, GitStatus, Host, LookAct, LookKind, LookOffer, LookTarget, Mime, Notice,
+    Picture, Repo, Review, Shot, Size, StepDetail, TermGone,
     TermHistory, TermInput, TermScreen, Workspace, feature,
 };
 
 use super::front::Look;
+use super::look::{self, Sight};
 use super::repos::{self, Repos};
 use super::reviews::{Checks, Known};
 use super::route::Way;
@@ -42,6 +44,12 @@ pub enum Event {
     Targets(SyncSender<Vec<AgentTarget>>),
     /// A request for the agent in a pane.
     Request { pane: u64, text: String, asked: Instant, reply: Reply },
+    /// What there is to look at.
+    Offers(SyncSender<Vec<LookOffer>>),
+    /// What a picture is made of.
+    Look { target: LookTarget, asked: Instant, reply: SyncSender<Result<Sight, String>> },
+    /// The person does this in a page that they look at.
+    Act { target: LookTarget, act: LookAct, asked: Instant, reply: Reply },
     Notice(Notice),
     /// Who has the terminals of the panes.
     Looked(Vec<Look>),
@@ -129,6 +137,11 @@ impl Link {
         done
     }
 
+    fn sight(&self, target: LookTarget) -> Result<Sight, String> {
+        let asked = Instant::now();
+        self.ask(instance::ANSWER_WAIT, |reply| Event::Look { target, asked, reply })?
+    }
+
     fn reviews(&self) -> Result<Known, String> {
         self.ask(instance::ANSWER_WAIT, Event::Reviews)
     }
@@ -153,7 +166,7 @@ impl Host for Link {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS]
+        &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS, feature::LOOK]
     }
 
     fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
@@ -306,6 +319,32 @@ impl Host for Link {
 
     fn findings_continue_review(&self, _review: &str) -> Result<(), String> {
         Err(NO_REVIEWER.into())
+    }
+
+    fn look_targets(&self) -> Result<Vec<LookOffer>, String> {
+        self.ask(instance::ANSWER_WAIT, Event::Offers)
+    }
+
+    fn look_shot(&self, target: LookTarget, max: u32) -> Result<Shot, String> {
+        let sight = self.sight(target)?;
+        if target.kind != LookKind::Screen {
+            return look::shot(sight, max);
+        }
+        look::screen::allowed(instance::state_dir().map(|dir| dir.join(super::ASKED)).as_deref())?;
+        let shot = look::shot(sight, max)?;
+        // A private page may have come into it meanwhile.
+        self.sight(target).map(|_| shot)
+    }
+
+    fn look_act(&self, target: LookTarget, act: LookAct) -> Result<(), String> {
+        let asked = Instant::now();
+        self.ask(TYPING, |reply| Event::Act { target, act, asked, reply })?
+    }
+
+    fn scale(&self, picture: &[u8], _mime: Mime, max: u32) -> Result<Shot, String> {
+        let Picture { mime, data, width, height } = crate::picture::scaled(picture, max)?;
+        // The server knows these two.
+        Ok(Shot { mime, data, width, height, taken: 0, of: Size { width, height } })
     }
 
     fn notice(&self, what: Notice) {

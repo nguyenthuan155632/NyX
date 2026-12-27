@@ -4,11 +4,13 @@
 //! out what runs in the panes, `requests` does what a phone asks for and
 //! `terminals` what it does in a terminal, `agents` what it does with an agent,
 //! `repos` what it does with the repositories and `findings` with the reviews,
+//! `look` what it looks at,
 //! `shown` is the panel and `command` is `nyx remote`.
 
 mod agents;
 mod command;
 mod findings;
+pub(super) mod look;
 mod repos;
 mod requests;
 mod shown;
@@ -34,6 +36,8 @@ pub(crate) struct Remote {
     watch: watch::Watch,
     /// Answers on their way to an agent.
     typing: Vec<requests::Typing>,
+    /// What pages were asked for a phone.
+    asks: look::Asks,
     /// Answers that are typed as keys, in a moment.
     keys: Vec<agents::Keys>,
     /// When something came into the reviews.
@@ -293,6 +297,9 @@ impl App {
             Event::Mark { finding, mark, asked, reply } => drop(reply.try_send(self.mark_for_phone(&finding, mark, asked))),
             Event::Targets(reply) => drop(reply.try_send(self.agent_targets())),
             Event::Request { pane, text, asked, reply } => self.request_from_phone(pane, &text, asked, reply),
+            Event::Offers(reply) => drop(reply.try_send(self.look_offers(event_loop))),
+            Event::Look { target, asked, reply } => drop(reply.try_send(self.look_for_phone(event_loop, target, asked))),
+            Event::Act { target, act, asked, reply } => self.act_for_phone(target, &act, asked, reply),
             Event::Notice(what) => self.remote_notice(what),
             Event::Looked(looks) => self.fronts_seen(looks),
             Event::Went => self.typed(),

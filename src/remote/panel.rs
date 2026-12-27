@@ -27,14 +27,18 @@ pub enum Deed {
     Hide(u64),
     /// Lets the phones read it again.
     Show(u64),
+    /// Whether phones get pictures of NyX's pages and windows from now on.
+    Pages(bool),
+    /// And of a whole screen.
+    Screen(bool),
 }
 
 impl Deed {
     /// The words on its button.
     pub fn says(self) -> &'static str {
         match self {
-            Deed::TurnOn => "Turn on",
-            Deed::TurnOff => "Turn off",
+            Deed::TurnOn | Deed::Pages(true) | Deed::Screen(true) => "Turn on",
+            Deed::TurnOff | Deed::Pages(false) | Deed::Screen(false) => "Turn off",
             Deed::Remove(_) | Deed::Confirm(_) => "Remove",
             Deed::Keep => "Keep",
             Deed::CopyLink => "Copy link",
@@ -87,6 +91,16 @@ pub struct Talk {
     pub kept: bool,
 }
 
+/// What phones may look at. A refusal names the switch with the same words.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sights {
+    pub pages: bool,
+    pub screen: bool,
+}
+
+pub const SEE_PAGES: &str = "Let phones see NyX's pages and windows";
+pub const SEE_SCREEN: &str = "Let phones see the whole screen";
+
 /// What the panel shows besides its own state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shown {
@@ -97,6 +111,7 @@ pub struct Shown {
     pub phones: Vec<Phone>,
     /// Of each window its own.
     pub talk: Option<Talk>,
+    pub sights: Sights,
     /// What just happened, such as "Paired with Pixel 9".
     pub said: Option<String>,
 }

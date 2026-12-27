@@ -29,6 +29,15 @@ impl Taken {
         Ok(image)
     }
 
+    /// It for `crate::picture`, which makes a smaller one of it.
+    pub fn drawn(&self) -> Option<crate::picture::Image> {
+        match self {
+            // SAFETY: a CGImage, held meanwhile.
+            Taken::Snapshot(snapshot) => unsafe { crate::picture::Image::hold(snapshot.cg()) },
+            Taken::Png(png) => crate::picture::Image::read(png),
+        }
+    }
+
     /// The whole of it as a PNG file.
     pub fn file(&self) -> Option<Arc<Vec<u8>>> {
         match self {
@@ -200,6 +209,12 @@ pub(super) unsafe fn snapshot(view: &AnyObject, by: u32, done: impl Fn(Option<Sn
         let small = small.as_ref().map_or(std::ptr::null(), Retained::as_ptr);
         let _: () = msg_send![view, takeSnapshotWithConfiguration: small, completionHandler: &*done];
     }
+}
+
+/// Hands `done` a picture of what the preview `view` shows.
+pub(in crate::webview) unsafe fn of_preview(view: &AnyObject, done: impl Fn(Option<Taken>) + 'static) {
+    // SAFETY: as the caller says: a web view, on the main thread.
+    unsafe { snapshot(view, 1, move |taken| done(taken.map(Taken::Snapshot))) }
 }
 
 /// Takes one look at the web view at this address for the wait `tag`, which

@@ -61,6 +61,8 @@ pub mod pilotover;
 #[cfg(test)]
 pub mod pointshown;
 #[cfg(test)]
+pub mod phoneshown;
+#[cfg(test)]
 pub mod pilotshown;
 #[cfg(test)]
 pub mod testsite;
@@ -613,6 +615,12 @@ impl WebView {
                 }
             }
         }
+    }
+
+    /// Hands `done` a picture of what it shows, on this thread.
+    pub fn picture(&self, done: impl Fn(Option<browser::Taken>) + 'static) {
+        // SAFETY: on the main thread; `view` is a live WKWebView.
+        unsafe { browser::of_preview(&self.view, done) }
     }
 
     /// Shown now (placed and not hidden).

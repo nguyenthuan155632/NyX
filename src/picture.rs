@@ -1,11 +1,15 @@
 //! A picture made as small as a phone wants it. macOS reads and writes the
 //! files, so whatever it knows can be sent, also what a phone could not show.
 
+mod canvas;
+
 use std::ffi::{c_char, c_void};
 use std::ptr;
 
 use nyx_remote::limits::MAX_PICTURE;
 use nyx_remote::{Mime, Picture};
+
+pub use canvas::{jpeg, small, together};
 
 /// A file up to this size is sent as it is when its picture is small enough, and
 /// one with holes in it stays a PNG.
@@ -115,15 +119,19 @@ impl Source {
     }
 }
 
-struct Image(Held);
+/// A CGImage.
+pub struct Image(Held);
+
+// SAFETY: a CGImage never changes, and any thread may read it or let go of it.
+unsafe impl Send for Image {}
 
 impl Image {
-    fn width(&self) -> u32 {
+    pub fn width(&self) -> u32 {
         // SAFETY: it is an image, as with the two after it.
         unsafe { CGImageGetWidth(self.0.0.cast_mut()) as u32 }
     }
 
-    fn height(&self) -> u32 {
+    pub fn height(&self) -> u32 {
         unsafe { CGImageGetHeight(self.0.0.cast_mut()) as u32 }
     }
 

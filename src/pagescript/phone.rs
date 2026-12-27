@@ -1,0 +1,63 @@
+//! What the person does in a page from a phone: the calls to the script for it
+//! (see `assets/phone.js`).
+
+use nyx_remote::{LookAct, LookKey, LookNav};
+
+use super::*;
+
+/// The call that does `act`; `None` for what the browser does and not the page.
+pub fn act(act: &LookAct) -> Option<String> {
+    Some(match act {
+        LookAct::Tap { x, y } => call("phoneTap", &[quote(x), quote(y)]),
+        LookAct::Scroll { dx, dy } => call("phoneScroll", &[quote(dx), quote(dy)]),
+        LookAct::Text(text) => call("phoneType", &[quote(text)]),
+        LookAct::Key(key) => call("phonePress", &[quote(key_of(*key).name())]),
+        LookAct::Nav(LookNav::Back | LookNav::Forward | LookNav::Reload) => return None,
+    })
+}
+
+fn key_of(key: LookKey) -> Key {
+    match key {
+        LookKey::Enter => Key::Return,
+        LookKey::Backspace => Key::Backspace,
+        LookKey::Tab => Key::Tab,
+        LookKey::Esc => Key::Escape,
+        LookKey::Up => Key::Up,
+        LookKey::Down => Key::Down,
+        LookKey::Left => Key::Left,
+        LookKey::Right => Key::Right,
+    }
+}
+
+/// Whether it was done, or why it was not, in words for a person: no element has
+/// a number for them.
+pub fn done(answer: Result<String, String>) -> Result<(), String> {
+    match answer.and_then(|json| parse_done(&json)) {
+        Ok(Found::Yes(())) => Ok(()),
+        Ok(Found::Stale) => Err("the page changed just then, so nothing was done: look again".into()),
+        Err(why) => Err(why.replace("e-1", "it")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_phone_does_is_a_call_with_its_words_quoted() {
+        let tap = act(&LookAct::Tap { x: 0.5, y: 1.0 }).unwrap();
+        assert!(tap.contains("__nyx.phoneTap(0.5, 1.0)"), "{tap}");
+        let text = act(&LookAct::Text("a\"</script>".into())).unwrap();
+        assert!(text.contains(r#"phoneType("a\"\u003c/script>")"#), "{text}");
+        assert!(act(&LookAct::Key(LookKey::Enter)).unwrap().contains(r#"phonePress("Return")"#));
+        assert!(act(&LookAct::Key(LookKey::Esc)).unwrap().contains(r#"phonePress("Escape")"#));
+        assert_eq!(act(&LookAct::Nav(LookNav::Back)), None);
+    }
+
+    #[test]
+    fn why_nothing_was_done_names_no_number() {
+        assert_eq!(done(Ok(r#"{"done":true,"note":null}"#.into())), Ok(()));
+        assert_eq!(done(Ok(r#"{"error":"e-1 is disabled"}"#.into())), Err("it is disabled".into()));
+        assert!(done(Ok(r#"{"stale":true}"#.into())).is_err() && done(Err("gone".into())) == Err("gone".into()));
+    }
+}

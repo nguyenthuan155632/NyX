@@ -5,7 +5,7 @@
 use nyx_remote::{DeviceId, pairing_link};
 
 use super::*;
-use crate::remote::panel::{self, Code, Deed, Panel};
+use crate::remote::panel::{self, Code, Deed, Panel, Sights};
 use crate::remote::qr::Qr;
 use crate::sidebar_menu::Mods;
 use crate::swarmlist::Press;
@@ -106,8 +106,16 @@ impl App {
             Code { text: panel::spaced(&pairing.code), left: panel::left(pairing.expires, now), qr }
         });
         let offset = history::local_offset(crate::remote::unix(now));
-        let phones = running.server.devices().iter().map(|phone| panel::phone(phone, now, offset)).collect();
-        Shown { status, code, place: panel::place(hosts, port), phones, talk: None, said: self.remote.said.clone() }
+        let looks = running.server.looks();
+        let row = |phone: &nyx_remote::Device| {
+            let row = panel::phone(phone, now, offset);
+            // While it looks at something the person at the Mac is to know.
+            let seen = self.looked_at_by(&looks, phone.id).filter(|_| phone.connected);
+            panel::Phone { seen: seen.unwrap_or(row.seen), ..row }
+        };
+        let phones = running.server.devices().iter().map(row).collect();
+        let sights = Sights { pages: self.config.remote.show_pages, screen: self.config.remote.show_screen };
+        Shown { status, code, place: panel::place(hosts, port), phones, talk: None, sights, said: self.remote.said.clone() }
     }
 
     pub(super) fn panel_due(&mut self, now: Instant) -> Option<Instant> {
@@ -124,6 +132,15 @@ impl App {
             Ok(true) => Ok(()),
             Ok(false) => Err("this phone is not paired any more".into()),
             Err(error) => Err(format!("the phone is cut off, but is paired again after the next start of NyX: {error}")),
+        }
+    }
+
+    /// It holds from the next picture on, and after the next start.
+    fn let_phones_see(&mut self, sights: Sights) {
+        self.config.remote.show_pages = sights.pages;
+        self.config.remote.show_screen = sights.screen;
+        if let Err(why) = config::save_shown(sights.pages, sights.screen) {
+            self.remote.said = Some(format!("This is so until NyX starts again: {why}"));
         }
     }
 
@@ -158,6 +175,8 @@ impl App {
             }
             Deed::Hide(pane) => self.keep_agent(pane, true),
             Deed::Show(pane) => self.keep_agent(pane, false),
+            Deed::Pages(on) => self.let_phones_see(Sights { pages: on, screen: self.config.remote.show_screen }),
+            Deed::Screen(on) => self.let_phones_see(Sights { pages: self.config.remote.show_pages, screen: on }),
             Deed::Remove(_) | Deed::Keep => {}
         }
         self.sync_pairing(Instant::now());

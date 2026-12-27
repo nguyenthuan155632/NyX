@@ -7,6 +7,7 @@ use crate::browsing::{Command, Effect, Engine as Kind, Page, Profile, Shared, Wi
 use crate::webview::browser::Dialog;
 use crate::webview::compare::{self, Both};
 use crate::webview::framecosts::{self, Costs};
+use crate::webview::phoneshown;
 use crate::webview::pointshown;
 use crate::webview::pilotshown;
 use crate::webview::testsite::{self, Drives, Folder, Request, Server, html};
@@ -1254,6 +1255,24 @@ points!(
     agent_point_pictures "agent-point-pictures", agent_point_waits "agent-point-waits", agent_point_looks "agent-point-looks",
     agent_point_beside "agent-point-beside"
 );
+
+/// What the person does from a phone, the same way.
+fn by_phone(name: &str) {
+    let (_, test) = phoneshown::SCENARIOS.into_iter().find(|(n, _)| *n == name).unwrap();
+    test(&mut Rig::new());
+}
+
+macro_rules! by_phone {
+    ($($test:ident $name:literal),*) => {$(
+        #[test]
+        #[ignore = "needs a browser"]
+        fn $test() {
+            by_phone($name);
+        }
+    )*};
+}
+
+by_phone!(phone_page_taps "phone-taps", phone_page_types "phone-types", phone_page_scrolls "phone-scrolls");
 
 impl pointshown::Person for Rig {
     fn presses(&mut self, x: f64, y: f64) {

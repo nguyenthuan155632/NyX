@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use crate::browsing::Engine;
 use remote::Remote;
-pub use remote::{PORT as REMOTE_PORT, save_remote};
+pub use remote::{PORT as REMOTE_PORT, save_remote, save_shown};
 use voice::Voice;
 pub use voice::save_voice_language;
 

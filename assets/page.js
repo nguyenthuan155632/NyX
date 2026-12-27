@@ -6,7 +6,8 @@
 // has left the page, or `{"became": "..."}` when it is not what NyX told of it
 // any more. `src/pagescript.rs` builds the calls and reads
 // the answers. What the mouse does beside a click is in `mouse.js`, what Pilot
-// finds in a page in `pilot.js`, and when it looks again in `follow.js`.
+// finds in a page in `pilot.js`, when it looks again in `follow.js`, and what the
+// person does from a phone in `phone.js`.
 (() => {
   'use strict';
   const mouseWith = globalThis.__nyxMouse;
@@ -15,6 +16,8 @@
   delete globalThis.__nyxPilot;
   const followWith = globalThis.__nyxFollow;
   delete globalThis.__nyxFollow;
+  const phoneWith = globalThis.__nyxPhone;
+  delete globalThis.__nyxPhone;
   if (typeof globalThis.__nyx?.snapshot === 'function') return;
 
   const MOST_ELEMENTS = 400; // Listed: the text numbers all of them.
@@ -1742,6 +1745,27 @@
     left?.undo?.();
     return { hand, n: parts };
   };
+  // Does `step`, and `end` once all its parts are done, or are not to be.
+  const atEnd = (step, end) => {
+    let answer;
+    try {
+      answer = step();
+    } catch (e) {
+      end();
+      throw e;
+    }
+    if (!answer.hand || later?.n !== answer.n) {
+      end();
+      return answer;
+    }
+    const { then, undo } = later;
+    later.then = () => atEnd(then, end);
+    later.undo = () => {
+      undo?.();
+      end();
+    };
+    return answer;
+  };
   // A part is done once, and by nobody else than who was told its number.
   // `did`: what was asked is done, and the rest only looks what became of it.
   const nextPart = (n, did) => {
@@ -2570,8 +2594,9 @@
   };
 
   // Presses a key on element `id`, or on the page itself when that is null.
-  // `password`: the person allowed it for a password field.
-  const pressKey = (id, key, password) => {
+  // `password`: the person allowed it for a password field. `quiet`: nobody is
+  // to hear of what has the keys then, which gets no number.
+  const pressKey = (id, key, password, quiet = false) => {
     const el = id === null ? focused() : usable(id);
     if (id === null && !isPage(el)) throw new Error('something on the page has the keys now, so nothing was pressed; press again');
     const known = id === null ? null : toldOf(el);
@@ -2603,7 +2628,7 @@
     same();
     stir.begin();
     const sent = sentBy(el, key);
-    if (real && typedReal(el, key)) return keyReal(el, key, told, sent, before, same);
+    if (real && typedReal(el, key)) return keyReal(el, key, told, sent, before, same, quiet);
     const event = (type) => madeKey(type, { ...KEYS[key], ...(hasPanel(el) ? { name: '' } : {}) });
     // A page that moved the focus or took the element away gets no more of it.
     const stays = () => isConnected(el) && focused() === before;
@@ -2627,12 +2652,12 @@
     } finally {
       note = ends();
     }
-    return pressedKey(before, note, el);
+    return pressedKey(before, note, el, quiet);
   };
-  const pressedKey = (before, note, el) => {
+  const pressedKey = (before, note, el, quiet) => {
     const now = focused();
     if (takesText(now)) keepCaret(now);
-    const moved = now !== before && !isPage(now) && !isFrame(now);
+    const moved = !quiet && now !== before && !isPage(now) && !isFrame(now);
     if (moved) tellOne(now);
     return {
       done: true,
@@ -2652,7 +2677,7 @@
       || ['Return', 'Escape', 'Backspace', 'Delete'].includes(key);
   };
   // `before`: what has the keys, and is to get this one.
-  const keyReal = (el, key, told, sent, before, same) => {
+  const keyReal = (el, key, told, sent, before, same, quiet) => {
     let [came, wrong] = [false, false];
     const heard = hearing([], ['keydown', 'keypress', 'keyup'], (event) => {
       if (!event.isTrusted) return;
@@ -2673,7 +2698,7 @@
       const note = ends();
       if (wrong instanceof Other) throw wrong;
       if (wrong || !came) throw new Error('something else on the page took the keys just then, so nothing was pressed; press again');
-      return pressedKey(before, note, el);
+      return pressedKey(before, note, el, quiet);
     }, () => {
       heard();
       ends();
@@ -4054,6 +4079,11 @@
     tellingOf, inRow: (el, told) => rowNow(el, told).inRow, summaryOf, following: followWith({ boxHere, roomOf, cross, parentOf, frameAround, rootOf, nodeType, ownerDocument, windowOf }),
   });
 
+  const phone = phoneWith({
+    real, handed, atEnd, send, command, numbers, byNumber, tellings, described, tellOne, landing, click, describeKey, pressKey, hit, kindOf, parentOf,
+    shownPart, styleOf, focused, isPage, isFrame, isEditor, takesText, isConnected, carets, putCaret, keepCaret, keyFor, madeKey, root,
+  });
+
   const answer = (f) => (...args) => {
     try {
       return json(f(...args));
@@ -4102,6 +4132,10 @@
       pilotPick: answer(pilot.pick),
       pilotKeep: answer(pilot.keep),
       pilotRest: answer(pilot.rest),
+      phoneTap: answer(phone.tap),
+      phoneScroll: answer(phone.scroll),
+      phoneType: answer(phone.type),
+      phonePress: answer(phone.press),
     }),
   });
 })();

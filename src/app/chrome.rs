@@ -476,19 +476,27 @@ impl App {
         let Some(win) = self.windows.get(&wid) else {
             return Vec::new();
         };
-        let (s, rects) = (win.scale(), win.rects.clone());
+        let ids: Vec<u64> = win.rects.iter().map(|(id, _)| *id).collect();
         let mut views = Vec::new();
-        for (id, outer) in rects {
+        for id in ids {
             if self.browsers.get(&id).is_some_and(|b| b.visible()) {
                 views.extend(self.web_bands(id).map(|(bands, _)| bands.page));
-            } else if self.views.get(&id).is_some_and(|v| v.web.visible())
-                && let Some(f) = self.panes.get(&id).and_then(|p| previewing::view_frame(outer, p.rect, s))
-            {
-                let px = |v: f64| v as f32 * s;
-                views.push(Rect::new(px(f.x), px(f.y), px(f.w), px(f.h)));
+            } else {
+                views.extend(self.preview_area(wid, id));
             }
         }
         views
+    }
+
+    /// Where the preview of pane `id` lies in window `wid`, if it shows.
+    pub(super) fn preview_area(&self, wid: WindowId, id: u64) -> Option<Rect> {
+        let win = self.windows.get(&wid)?;
+        let (_, outer) = win.rects.iter().find(|(of, _)| *of == id)?;
+        let (s, pane) = (win.scale(), self.panes.get(&id)?);
+        self.views.get(&id).filter(|view| view.web.visible())?;
+        let f = previewing::view_frame(*outer, pane.rect, s)?;
+        let px = |v: f64| v as f32 * s;
+        Some(Rect::new(px(f.x), px(f.y), px(f.w), px(f.h)))
     }
 
     /// Rebuild the window's chrome layout if any of its inputs changed.
@@ -606,15 +614,11 @@ impl App {
         }
     }
 
-    pub(super) fn draw(&mut self, wid: WindowId) {
-        let start = Instant::now();
-        self.refresh_find(wid);
-        self.sync_sidebar(wid);
-        self.update_chrome(wid);
-        let chrome = start.elapsed();
+    /// Gives `draw` what window `wid` shows. `None` when nothing is laid out yet.
+    pub(super) fn with_scene<T>(&mut self, wid: WindowId, draw: impl FnOnce(&mut Surface, &mut Gpu, &mut Scene) -> T) -> Option<T> {
         let focus = self.focused_pane(wid);
         let (Some(gpu), Some(win)) = (self.gpu.as_mut(), self.windows.get_mut(&wid)) else {
-            return;
+            return None;
         };
         // The chrome can move under a still mouse (a tab closed, the finder
         // scrolled, the Git panel's list read again); keep the hover
@@ -622,7 +626,7 @@ impl App {
         // pointer is outside the window.
         win.refresh_hover();
         let Some((_, layout)) = &win.chrome else {
-            return;
+            return None;
         };
         // The page of a preview is drawn over its pane by WebKit, and the
         // generated ones are see-through: the text under it is not drawn.
@@ -644,7 +648,7 @@ impl App {
             })
             .collect();
         let [r, g, b] = self.theme.bg.map(|v| v as f32 / 255.0);
-        let scene = Scene {
+        let mut scene = Scene {
             clear: [r, g, b, self.glass.fill],
             watermark: layout.watermark,
             under: &layout.under,
@@ -655,7 +659,21 @@ impl App {
             ligatures: self.config.ligatures,
             metrics: win.metrics,
         };
-        let stats = win.surface.draw(gpu, &scene);
+        Some(draw(&mut win.surface, gpu, &mut scene))
+    }
+
+    pub(super) fn draw(&mut self, wid: WindowId) {
+        let start = Instant::now();
+        self.refresh_find(wid);
+        self.sync_sidebar(wid);
+        self.update_chrome(wid);
+        let chrome = start.elapsed();
+        let Some(stats) = self.with_scene(wid, |surface, gpu, scene| surface.draw(gpu, scene)) else {
+            return;
+        };
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
         win.sync_redraw = stats.sync_deadline;
         win.frames.0 += 1;
         // A frame not shown is tried again soon (sooner the first times),

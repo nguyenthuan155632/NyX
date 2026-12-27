@@ -311,7 +311,7 @@ impl App {
     }
 
     /// Give pane `id`'s view what waits for it, making the view first.
-    fn send_waiting(&mut self, id: u64) {
+    pub(super) fn send_waiting(&mut self, id: u64) {
         use browsing::Effect;
         if self.web(id).is_none_or(|w| w.waiting.is_empty() || w.later) {
             return;
