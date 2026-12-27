@@ -1,0 +1,230 @@
+package dev.nyx.android.link.real
+
+import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentItem
+import dev.nyx.android.link.AgentLink
+import dev.nyx.android.link.AgentSession
+import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.AskAnswers
+import dev.nyx.android.link.StepDetail
+import dev.nyx.android.link.pane
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** The conversations of the agents of a real Mac. */
+internal class RustAgentLink(private val wire: Wire) : AgentLink {
+    private val talks = ConcurrentHashMap<Long, Talk>()
+
+    init {
+        wire.add(object : Wire.Taker {
+            override fun take(event: Event) {
+                when (event) {
+                    is Event.Agent -> talks[event.pane]?.show(event.view, event.reset)
+                    // An agent may have begun where none was.
+                    is Event.Changed -> talks.values.forEach { it.look() }
+                    else -> Unit
+                }
+            }
+
+            override fun up() = talks.values.forEach { it.up() }
+            override fun down() = talks.values.forEach { it.down() }
+            override fun forget() = talks.values.forEach { it.forget() }
+        })
+    }
+
+    override fun open(pane: Long): AgentSession {
+        val talk = talks.computeIfAbsent(pane) { Talk(wire, pane) }
+        talk.enter()
+        return View(talk)
+    }
+
+    /** Without reading the conversation. A Mac that has none to give takes a line of text. */
+    override fun answers(pane: Long): AskAnswers = object : AskAnswers {
+        override fun approve(ask: String) = send(Request.AgentApprove(pane, ask), "Yes")
+
+        override fun deny(ask: String) = send(Request.AgentDeny(pane, ask), "No")
+
+        override fun choose(ask: String, index: Int) {
+            val asked = wire.workspace.value.pane(pane)?.ask as? AgentAsk.Choice
+            send(Request.AgentChoose(pane, ask, index), asked?.takeIf { it.id == ask }?.options?.getOrNull(index)?.label)
+        }
+
+        private fun send(request: Request, text: String?) {
+            wire.scope.launch {
+                val structured = wire.session.value?.features.orEmpty().contains(AGENT)
+                val plain = text?.let { Request.Answer(pane, it) }
+                wire.act("send the answer", if (structured || plain == null) request else plain)
+                    .onFailure { wire.tell(it.message.orEmpty()) }
+            }
+        }
+    }
+
+    /** One of those who read a conversation. */
+    private class View(private val talk: Talk) : AgentSession by talk {
+        private val left = AtomicBoolean()
+
+        override fun close() {
+            if (!left.getAndSet(true)) talk.leave()
+        }
+    }
+
+    private class Talk(wire: Wire, private val pane: Long) : Followed(wire), AgentSession {
+        private val _status = MutableStateFlow<AgentStatus>(AgentStatus.Loading)
+        override val status: StateFlow<AgentStatus> = _status.asStateFlow()
+
+        private val _items = MutableStateFlow<List<AgentItem>>(emptyList())
+        override val items: StateFlow<List<AgentItem>> = _items.asStateFlow()
+
+        private val _ask = MutableStateFlow<AgentAsk?>(null)
+        override val ask: StateFlow<AgentAsk?> = _ask.asStateFlow()
+
+        private val _unsent = MutableStateFlow<String?>(null)
+        override val unsent: StateFlow<String?> = _unsent.asStateFlow()
+
+        /** As the Mac said it last. */
+        private var view = Conversation(AgentStatus.Loading)
+
+        /** Read by scrolling back, or no longer among what the Mac sends. The oldest first. */
+        private var older = emptyList<AgentItem>()
+        private var allRead = false
+        private var readingOlder = false
+        private val details = mutableMapOf<String, StepDetail>()
+
+        /** The ask that was answered here, until the Mac says what came of it. */
+        private var answered: String? = null
+        private var none = false
+
+        override val opening get() = Request.AgentOpen(pane)
+        override val closing get() = Request.AgentClose(pane)
+
+        override fun opened(result: JsonElement) = put(CoreJson.read<Conversation>(result), reset = true)
+
+        override fun refused(why: String) {
+            none = true
+            put(Conversation(AgentStatus.Unavailable), reset = true)
+        }
+
+        override fun lost() = draw()
+
+        fun forget() {
+            view = Conversation(AgentStatus.Loading)
+            older = emptyList()
+            details.clear()
+            answered = null
+            _unsent.value = null
+            draw()
+        }
+
+        fun show(new: Conversation, reset: Boolean) {
+            if (hears()) put(new, reset)
+        }
+
+        fun look() {
+            if (none && !isOpen) up()
+        }
+
+        private fun put(new: Conversation, reset: Boolean) {
+            if (reset) {
+                // The details stay for steps that are the same: a new session begins with all of it once more.
+                val same = new.items.toSet()
+                val known = view.items.filter { it in same }.map { it.id }.toSet()
+                details.keys.retainAll(known)
+                older = emptyList()
+                allRead = false
+            } else {
+                val first = new.items.firstOrNull()?.id
+                val gone = view.items.takeWhile { it.id != first }
+                if (first != null && gone.size < view.items.size) older = older + gone
+                val before = view.items.associateBy { it.id }
+                new.items.filter { it.id in details && before[it.id] != it }.forEach { detail(it.id) }
+            }
+            none = new.status == AgentStatus.Unavailable && none
+            view = new
+            if (new.ask?.id != answered) answered = null
+            draw()
+        }
+
+        private fun draw() {
+            _items.value = (older + view.items).map { item ->
+                val detail = details[item.id]
+                if (item is AgentItem.Step && detail != null) item.copy(detail = detail) else item
+            }
+            val pending = view.ask != null && view.ask?.id == answered
+            _ask.value = view.ask.takeUnless { pending }
+            _status.value = when {
+                wire.session.value == null -> AgentStatus.ReadOnly(view.status)
+                pending && view.status == AgentStatus.Waiting -> AgentStatus.Working()
+                else -> view.status
+            }
+        }
+
+        override fun reply(text: String) = act("send the reply", Request.AgentReply(pane, text)) { _unsent.value = text }
+
+        override fun takeUnsent() {
+            _unsent.value = null
+        }
+
+        override fun approve(ask: String) = answer(ask, Request.AgentApprove(pane, ask))
+
+        override fun deny(ask: String) = answer(ask, Request.AgentDeny(pane, ask))
+
+        override fun choose(ask: String, index: Int) = answer(ask, Request.AgentChoose(pane, ask, index))
+
+        /** An answer the Mac does not take was given to something that is no longer asked, so it is asked for anew. */
+        private fun answer(ask: String, request: Request) {
+            wire.scope.launch {
+                answered = ask
+                draw()
+            }
+            act("send the answer", request) {
+                answered = null
+                draw()
+                again()
+            }
+        }
+
+        override fun detail(id: String) {
+            wire.scope.launch {
+                wire.read<StepDetail>("read this step", Request.AgentDetail(pane, id))
+                    .onSuccess { details[id] = it }
+                    // It is said where it would have been.
+                    .onFailure { if (id !in details) details[id] = StepDetail.Output(it.message.orEmpty()) }
+                draw()
+            }
+        }
+
+        override fun older() {
+            wire.scope.launch {
+                val first = (older + view.items).firstOrNull()?.id ?: return@launch
+                if (allRead || readingOlder || !isOpen) return@launch
+                readingOlder = true
+                val page = wire.read<Page>("read on", Request.AgentOlder(pane, first, OLDER)).getOrNull()
+                readingOlder = false
+                // Another conversation may have begun meanwhile.
+                if (page == null || (older + view.items).firstOrNull()?.id != first) return@launch
+                val known = (older + view.items).map { it.id }.toSet()
+                older = page.items.filter { it.id !in known } + older
+                allRead = !page.more || page.items.isEmpty()
+                draw()
+            }
+        }
+
+        override fun restart() = act("start the agent again", Request.AgentRestart(pane))
+
+        override fun close() = leave()
+    }
+
+    @Serializable
+    private class Page(val items: List<AgentItem>, val more: Boolean = false)
+
+    private companion object {
+        const val AGENT = "agent"
+        const val OLDER = 50
+    }
+}

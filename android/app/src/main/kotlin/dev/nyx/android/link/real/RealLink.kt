@@ -2,18 +2,33 @@ package dev.nyx.android.link.real
 
 import android.app.Application
 import dev.nyx.android.BuildConfig
+import dev.nyx.android.link.AgentLink
+import dev.nyx.android.link.FindingsLink
+import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.NyxLink
+import dev.nyx.android.link.TerminalLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
-/** The link to the NyX on the user's Mac. [phoneName] is what the Mac lists this phone as. */
-fun realLink(app: Application, phoneName: String, appVersion: String): NyxLink = RustLink(
-    core = NativeCore(),
-    store = StoredPairing(app),
-    network = SystemNetwork(app),
-    wakes = wakes(app),
-    phone = Phone(phoneName, appVersion),
-    rules = DialRules(local = BuildConfig.DEBUG),
-    scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1)),
+/** The NyX on the user's Mac, and the ways to what is in it. */
+class RealMac internal constructor(rust: RustLink) {
+    val link: NyxLink = rust
+    val terminals: TerminalLink = RustTerminalLink(rust.wire)
+    val agents: AgentLink = RustAgentLink(rust.wire)
+    val git: GitLink = RustGitLink(rust.wire)
+    val findings: FindingsLink = RustFindingsLink(rust.wire)
+}
+
+/** [phoneName] is what the Mac lists this phone as. */
+fun realMac(app: Application, phoneName: String, appVersion: String) = RealMac(
+    RustLink(
+        core = NativeCore(),
+        store = StoredPairing(app),
+        network = SystemNetwork(app),
+        wakes = wakes(app),
+        phone = Phone(phoneName, appVersion),
+        rules = DialRules(local = BuildConfig.DEBUG),
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1)),
+    ),
 )

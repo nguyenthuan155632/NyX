@@ -22,11 +22,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +44,7 @@ import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** What stands at the end of the conversation, below the last item. */
@@ -64,11 +68,20 @@ fun ConversationList(
     bottom: Dp,
     end: ConversationEnd,
     onDetail: (id: String) -> Unit,
+    onOlder: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var open by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val (list, follow) = rememberFollow(items, working?.activity, end.question to end.stopped)
     val scope = rememberCoroutineScope()
+
+    // Each time what was the first item comes near the top, whatever is before it is read.
+    val readOlder by rememberUpdatedState(onOlder)
+    LaunchedEffect(list, items.firstOrNull()?.id, online) {
+        if (!online) return@LaunchedEffect
+        snapshotFlow { list.layoutInfo.totalItemsCount > 0 && list.firstVisibleItemIndex <= 2 }.first { it }
+        readOlder()
+    }
 
     fun toggle(id: String) {
         if (id in open) {

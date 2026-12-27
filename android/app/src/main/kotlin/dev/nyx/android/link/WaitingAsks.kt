@@ -10,24 +10,28 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * What the waiting agents ask, for whoever shows it outside their conversations. It reads along with the
- * conversation of every agent while that waits, and answers there.
+ * What the waiting agents ask, for whoever shows it outside their conversations, and the way to answer it there.
+ * A Mac says it with its workspace, in [Pane.ask]. A [sample] does not: this reads along with the conversation of
+ * every agent of it while that waits.
  */
-class WaitingAsks(private val agents: AgentLink, workspace: Flow<Workspace?>, private val scope: CoroutineScope) {
+class WaitingAsks(
+    private val agents: () -> AgentLink,
+    sample: Flow<Workspace?>,
+    private val scope: CoroutineScope,
+) {
     private class Reading(val session: AgentSession, val job: Job)
 
     private val reading = mutableMapOf<Long, Reading>()
     private val _asks = MutableStateFlow<Map<Long, AgentAsk>>(emptyMap())
 
-    /** By the id of the pane. A pane that waits without an entry here has only its plain question. */
+    /** Of the sample, by the id of the pane. */
     val asks: StateFlow<Map<Long, AgentAsk>> = _asks.asStateFlow()
 
     init {
-        scope.launch { workspace.collect { follow(it.waitingAgents()) } }
+        scope.launch { sample.collect { follow(it.waitingAgents()) } }
     }
 
-    /** The conversation the ask of [pane] came from, while the agent waits. */
-    fun session(pane: Long): AgentSession? = reading[pane]?.session
+    fun answers(pane: Long): AskAnswers = reading[pane]?.session ?: agents().answers(pane)
 
     private fun follow(waiting: Set<Long>) {
         for (pane in reading.keys - waiting) {
@@ -38,7 +42,7 @@ class WaitingAsks(private val agents: AgentLink, workspace: Flow<Workspace?>, pr
             _asks.update { it - pane }
         }
         for (pane in waiting - reading.keys) {
-            val session = agents.open(pane)
+            val session = agents().open(pane)
             val job = scope.launch {
                 session.ask.collect { ask -> _asks.update { if (ask == null) it - pane else it + (pane to ask) } }
             }

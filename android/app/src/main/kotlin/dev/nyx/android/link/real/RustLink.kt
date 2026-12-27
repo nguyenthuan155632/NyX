@@ -1,6 +1,7 @@
 package dev.nyx.android.link.real
 
 import android.util.Log
+import dev.nyx.android.link.Feature
 import dev.nyx.android.link.LinkReading
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.LinkState.Reason
@@ -67,6 +68,12 @@ internal class RustLink(
 
     override val lastAddress: String?
         get() = rules.among(store.lastAddresses()).firstOrNull()?.let(::shortAddress)
+
+    private val _features = MutableStateFlow<Set<Feature>?>(null)
+    override val features: StateFlow<Set<Feature>?> = _features.asStateFlow()
+
+    /** The session, for what is in the panes. */
+    val wire = Wire(core, scope, workspace, now, ::tell)
 
     private var job: Job? = null
     private var keeper: Keeper? = null
@@ -170,7 +177,7 @@ internal class RustLink(
             store.forget()
             saved = null
             lastSeen = null
-            _workspace.value = null
+            another()
             _mac.value = null
             move(Move.Forget)
             if (pairing != null) sayGoodbye(pairing)
@@ -202,8 +209,16 @@ internal class RustLink(
         phase = phase.after(move)
     }
 
+    /** What is known of a Mac is not true of the next. */
+    private fun another() {
+        _workspace.value = null
+        _features.value = null
+        wire.forget()
+    }
+
     /** Ends what is under way. */
     private fun rest() {
+        wire.down()
         keeper = null
         job?.cancel()
         job = null
@@ -244,7 +259,7 @@ internal class RustLink(
                     throw CancellationException("the attempt was stopped")
                 }
                 val old = saved
-                _workspace.value = null
+                another()
                 lastSeen = null
                 save(pairing)
                 move(Move.Pair(pairing.mac))
@@ -276,19 +291,23 @@ internal class RustLink(
     }
 
     private inner class Listener : Keeper.Listener {
-        override fun up(pairing: Pairing) {
+        override fun up(pairing: Pairing, session: Session) {
             save(pairing)
             lastSeen = now()
+            _features.value = Feature.entries.filter { it.id in session.features }.toSet()
             move(Move.Up(pairing.mac))
             describe()
+            wire.up(session)
         }
 
-        override fun workspace(workspace: Workspace) {
+        override fun event(event: Event) {
             lastSeen = now()
-            _workspace.value = workspace
+            if (event is Event.Changed) _workspace.value = event.workspace
+            wire.take(event)
         }
 
         override fun down() {
+            wire.down()
             val off = saved?.addresses.orEmpty().none(::isLocalAddr) && network.online() && !network.tailscale()
             move(Move.Down(lastSeen, tailscaleOff = off))
             describe()

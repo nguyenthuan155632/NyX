@@ -2,6 +2,7 @@ package dev.nyx.android.link.fake
 
 import dev.nyx.android.link.AgentLink
 import dev.nyx.android.link.AgentSession
+import dev.nyx.android.link.AskAnswers
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Workspace
@@ -26,6 +27,12 @@ class FakeAgentLink(
             now = now,
         )
     }.also { it.readers++ }
+
+    override fun answers(pane: Long): AskAnswers = playing[pane] ?: object : AskAnswers {
+        override fun approve(ask: String) = Unit
+        override fun deny(ask: String) = Unit
+        override fun choose(ask: String, index: Int) = Unit
+    }
 }
 
 /** The scene that agrees with what the workspace says of the pane. */

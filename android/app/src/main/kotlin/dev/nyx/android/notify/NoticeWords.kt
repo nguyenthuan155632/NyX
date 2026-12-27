@@ -68,13 +68,13 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words
     val question = says.question ?: "It needs an answer from you"
     return when (val ask = says.ask) {
         is AgentAsk.Permission -> {
-            val title = if (ask.risky) askTitle(name, ask) else "$name needs an answer"
+            val title = if (ask.isGrave) askTitle(name, ask) else "$name needs an answer"
             when {
-                ask.risky -> NoticeText(
+                ask.isGrave -> NoticeText(
                     title,
-                    ask.command ?: question,
+                    ask.command?.take(MOST_COMMAND) ?: question,
                     listOf(NoticeAction.Open("Open to answer")),
-                    remark = "This can’t be undone, so it can’t be approved from here.",
+                    remark = if (ask.isCut) CUT else "This can’t be undone, so it can’t be approved from here.",
                 )
                 !answers -> NoticeText(title, question, listOf(open), ask.command)
                 else -> NoticeText(
@@ -102,6 +102,10 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words
         )
     }
 }
+
+/** What a notification has room for, many times over. */
+private const val MOST_COMMAND = 1_000
+private const val CUT = "The command is too long to be shown, so it can’t be approved from here."
 
 private fun moreAnswers(more: Int, words: Words): String? = when {
     more <= 0 -> null

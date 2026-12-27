@@ -1,0 +1,200 @@
+package dev.nyx.android.link.real
+
+import dev.nyx.android.link.GitRefusal
+import dev.nyx.android.link.TermKey
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonClassDiscriminator
+
+/** What the app asks of the Mac, as the protocol writes it. `docs/remote.md` says what each of them does. */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+@JsonClassDiscriminator("t")
+internal sealed interface Request {
+    @Serializable
+    @SerialName("watch")
+    data object Watch : Request
+
+    @Serializable
+    @SerialName("ping")
+    data object Ping : Request
+
+    @Serializable
+    @SerialName("forget")
+    data object Forget : Request
+
+    @Serializable
+    @SerialName("new_tab")
+    data class NewTab(val window: Long) : Request
+
+    @Serializable
+    @SerialName("answer")
+    data class Answer(val pane: Long, val text: String) : Request
+
+    @Serializable
+    @SerialName("term_open")
+    data class TermOpen(val pane: Long) : Request
+
+    @Serializable
+    @SerialName("term_close")
+    data class TermClose(val pane: Long) : Request
+
+    @Serializable
+    @SerialName("term_history")
+    data class TermHistory(val pane: Long, val before: Long, val count: Int) : Request
+
+    @Serializable
+    @SerialName("term_type")
+    data class TermType(val pane: Long, val text: String) : Request
+
+    @Serializable
+    @SerialName("term_key")
+    data class TermKeyPress(
+        val pane: Long,
+        val key: TermKey,
+        val ctrl: Boolean,
+        val alt: Boolean,
+        val shift: Boolean,
+    ) : Request
+
+    @Serializable
+    @SerialName("term_paste")
+    data class TermPaste(val pane: Long, val text: String) : Request
+
+    @Serializable
+    @SerialName("pane_split")
+    data class PaneSplit(val pane: Long, val right: Boolean) : Request
+
+    @Serializable
+    @SerialName("pane_close")
+    data class PaneClose(val pane: Long, val force: Boolean) : Request
+
+    @Serializable
+    @SerialName("agent_open")
+    data class AgentOpen(val pane: Long) : Request
+
+    @Serializable
+    @SerialName("agent_close")
+    data class AgentClose(val pane: Long) : Request
+
+    @Serializable
+    @SerialName("agent_older")
+    data class AgentOlder(val pane: Long, val before: String, val count: Int) : Request
+
+    @Serializable
+    @SerialName("agent_detail")
+    data class AgentDetail(val pane: Long, val item: String) : Request
+
+    @Serializable
+    @SerialName("agent_reply")
+    data class AgentReply(val pane: Long, val text: String) : Request
+
+    @Serializable
+    @SerialName("agent_approve")
+    data class AgentApprove(val pane: Long, val ask: String) : Request
+
+    @Serializable
+    @SerialName("agent_deny")
+    data class AgentDeny(val pane: Long, val ask: String) : Request
+
+    @Serializable
+    @SerialName("agent_choose")
+    data class AgentChoose(val pane: Long, val ask: String, val index: Int) : Request
+
+    @Serializable
+    @SerialName("agent_restart")
+    data class AgentRestart(val pane: Long) : Request
+
+    @Serializable
+    @SerialName("git_watch")
+    data class GitWatch(val repo: String? = null) : Request
+
+    @Serializable
+    @SerialName("git_unwatch")
+    data class GitUnwatch(val repo: String? = null) : Request
+
+    @Serializable
+    @SerialName("git_refresh")
+    data class GitRefresh(val repo: String) : Request
+
+    @Serializable
+    @SerialName("git_diff")
+    data class GitDiff(val repo: String, val path: String, val staged: Boolean) : Request
+
+    @Serializable
+    @SerialName("git_stage")
+    data class GitStage(val repo: String, val paths: List<String>) : Request
+
+    @Serializable
+    @SerialName("git_unstage")
+    data class GitUnstage(val repo: String, val paths: List<String>) : Request
+
+    @Serializable
+    @SerialName("git_commit")
+    data class GitCommit(val repo: String, val message: String) : Request
+
+    @Serializable
+    @SerialName("git_write_message")
+    data class GitWriteMessage(val repo: String) : Request
+
+    @Serializable
+    @SerialName("git_ask_to_mend")
+    data class GitAskToMend(val repo: String, val refusal: GitRefusal) : Request
+
+    @Serializable
+    @SerialName("findings_watch")
+    data object FindingsWatch : Request
+
+    @Serializable
+    @SerialName("findings_unwatch")
+    data object FindingsUnwatch : Request
+
+    @Serializable
+    @SerialName("findings_refresh")
+    data object FindingsRefresh : Request
+
+    @Serializable
+    @SerialName("findings_lines")
+    data class FindingsLines(val finding: String) : Request
+
+    @Serializable
+    @SerialName("findings_lines_now")
+    data class FindingsLinesNow(val finding: String) : Request
+
+    @Serializable
+    @SerialName("findings_repair_diff")
+    data class FindingsRepairDiff(val finding: String) : Request
+
+    @Serializable
+    @SerialName("findings_acknowledge")
+    data class FindingsAcknowledge(val finding: String) : Request
+
+    @Serializable
+    @SerialName("findings_dismiss")
+    data class FindingsDismiss(val finding: String) : Request
+
+    @Serializable
+    @SerialName("findings_reopen")
+    data class FindingsReopen(val finding: String) : Request
+
+    @Serializable
+    @SerialName("findings_repair_text")
+    data class FindingsRepairText(val findings: List<String>) : Request
+
+    @Serializable
+    @SerialName("findings_ask_repair")
+    data class FindingsAskRepair(val findings: List<String>, val pane: Long?, val note: String?) : Request
+
+    @Serializable
+    @SerialName("findings_ask_review")
+    data class FindingsAskReview(val pane: Long?, val note: String?) : Request
+
+    @Serializable
+    @SerialName("findings_review_again")
+    data class FindingsReviewAgain(val finding: String) : Request
+
+    @Serializable
+    @SerialName("findings_continue_review")
+    data class FindingsContinueReview(val review: String) : Request
+}

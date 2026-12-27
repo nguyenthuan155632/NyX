@@ -145,7 +145,7 @@ private fun ending(was: Pane, now: Pane, choices: NotificationChoices): Says? {
 /** Details that belong to another question than the pane asks are older or newer than it, and are left out. */
 private fun Snapshot.asks(pane: Pane): Says.Asks {
     val question = pane.question?.takeIf { it.isNotBlank() }
-    val ask = asks[pane.id]?.takeIf { question == null || it.question == question }
+    val ask = (asks[pane.id] ?: pane.ask)?.takeIf { question == null || it.question == question }
     return Says.Asks(question ?: ask?.question, ask)
 }
 
@@ -174,5 +174,5 @@ fun Notice.asksTheSameAs(other: Notice): Boolean {
  * notification must never land on a newer question, nor one tap approve what is risky.
  */
 fun Snapshot.answerable(pane: Long, questionKey: String): Notice? = waitingNotices().find {
-    it.pane == pane && it.questionKey == questionKey && ((it.says as Says.Asks).ask as? AgentAsk.Permission)?.risky != true
+    it.pane == pane && it.questionKey == questionKey && ((it.says as Says.Asks).ask as? AgentAsk.Permission)?.isGrave != true
 }

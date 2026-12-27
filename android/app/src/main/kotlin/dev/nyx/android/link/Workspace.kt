@@ -54,6 +54,8 @@ data class Pane(
     val since: Long? = null,
     /** What a waiting agent asks, when known. */
     val question: String? = null,
+    /** The same in detail, when the Mac knows more than the words. */
+    val ask: AgentAsk? = null,
 ) {
     @Serializable
     enum class Kind { Shell, Command, Agent, Web, Editor }
@@ -67,3 +69,7 @@ val WorkspaceJson = Json {
     ignoreUnknownKeys = true
     classDiscriminator = "type"
 }
+
+fun Workspace?.panes(): List<Pane> = this?.windows.orEmpty().flatMap { it.tabs }.flatMap { it.panes }
+
+fun Workspace?.pane(id: Long): Pane? = panes().find { it.id == id }

@@ -62,9 +62,10 @@ import dev.nyx.android.home.WorkspaceScreen
 import dev.nyx.android.home.wide.DetailSlots
 import dev.nyx.android.home.wide.OpenPane
 import dev.nyx.android.home.wide.PaneStateCard
+import dev.nyx.android.link.Feature
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.Pane
-import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.pane
 import dev.nyx.android.link.valueOrNull
 import dev.nyx.android.notify.FollowNotices
 import dev.nyx.android.notify.OpenRequest
@@ -86,12 +87,14 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
     val workspace by link.workspace.collectAsStateWithLifecycle()
     val current = nav.currentBackStackEntryAsState().value?.destination
 
-    // Only the samples have more than the tabs for now.
+    // A Mac that was not asked yet may have everything: the pages say themselves that they wait for it.
+    val features by link.features.collectAsStateWithLifecycle()
+    fun has(feature: Feature) = features?.contains(feature) != false
     val sample by link.sample.collectAsStateWithLifecycle()
     val sampling = sample != null
-    val terminals = remember(container) { Terminals(link, container.terminals, container.settings) }
+    val terminals = remember(container, sampling) { Terminals(link, container.terminals, container.settings) }
     val context = LocalContext.current
-    val reviews by container.findings.reviews.collectAsStateWithLifecycle()
+    val reviews by remember(sampling) { container.findings.reviews }.collectAsStateWithLifecycle()
     // The destinations whose page has the screen for itself just now.
     val filled = remember { mutableStateMapOf<Destination, Boolean>() }
     fun actions(destination: Destination) = PageActions(
@@ -105,7 +108,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
         selected = Destination.entries.find { current.isAt(it) && filled[it] != true },
         waiting = workspace?.waitingPanes().orEmpty().size,
         onSelect = nav::select,
-        findings = if (sampling) findingsLeft(reviews.valueOrNull().orEmpty()) else 0,
+        findings = if (has(Feature.Findings)) findingsLeft(reviews.valueOrNull().orEmpty()) else 0,
     ) { bottom ->
         NavHost(
             nav,
@@ -125,9 +128,10 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                         newTab = link::newTab,
                         retry = link::retry,
                         openSettings = { nav.select(Destination.Settings) },
-                        openAgent = { window, tab, pane -> nav.navigate(AgentRoute(window, tab, pane)) },
+                        openAgent = { window, tab, pane -> nav.toAgent(window, tab, pane, ::has) },
                         pairAgain = link::pairAgain,
                         openTailscale = context::openTailscale,
+                        answers = container.asks::answers,
                     ),
                     lastSeen = (state as? LinkState.Reconnecting)?.lastSeen,
                     mismatch = state as? LinkState.VersionMismatch,
@@ -135,32 +139,32 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     notKnown = state is LinkState.NotKnown,
                     slots = DetailSlots(
                         single = { open ->
-                            if (sampling) HomeTerminal(open, terminals, Around.Beside) else NoTerminalYet(bottom)
+                            if (has(Feature.Terminals)) HomeTerminal(open, terminals, Around.Beside) else NoTerminalYet(bottom)
                         },
                         inSplit = { open ->
-                            if (sampling && open.active) {
+                            if (has(Feature.Terminals) && open.active) {
                                 HomeTerminal(open, terminals, Around.Card)
                             } else {
                                 PaneStateCard(open.pane)
                             }
                         },
                         menu = { open ->
-                            if (sampling) ToTerminal(open, nav)
+                            if (has(Feature.Terminals)) ToTerminal(open, nav)
                             ToConversation(open, nav)
                         },
                     ),
                 )
             }
             composable<ChangesRoute> {
-                if (!sampling) return@composable NotYet(Glyphs.Changes, R.string.main_changes_not_yet, bottom)
-                val changes = viewModel { ChangesModel(container.git) }
-                val found = viewModel { FindingsModel(container.findings) }
+                if (!has(Feature.Git)) return@composable NotYet(Glyphs.Changes, R.string.main_changes_not_yet, bottom)
+                val changes = viewModel(key = "changes $sampling") { ChangesModel(container.git) }
+                val found = viewModel(key = "findings $sampling") { FindingsModel(container.findings) }
                 val now = currentTime(reviews)
                 ChangesScreen(changes, found, container.wraps, now, online, bottom, actions(Destination.Changes))
             }
             composable<FindingsRoute> {
-                if (!sampling) return@composable NotYet(Glyphs.Findings, R.string.main_findings_not_yet, bottom)
-                val found = viewModel { FindingsModel(container.findings) }
+                if (!has(Feature.Findings)) return@composable NotYet(Glyphs.Findings, R.string.main_findings_not_yet, bottom)
+                val found = viewModel(key = "findings $sampling") { FindingsModel(container.findings) }
                 FindingsScreen(found, currentTime(reviews), online, bottom, actions(Destination.Findings))
             }
             composable<TerminalRoute> { entry ->
@@ -170,19 +174,20 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                 }
                 TellOpenPane(container.notices, at.pane)
                 val back: () -> Unit = { nav.popBackStack() }
-                if (!sampling) return@composable NoTerminalYet(workspace.pane(at.pane), bottom, back)
+                if (!has(Feature.Terminals)) return@composable NoTerminalYet(workspace.pane(at.pane), bottom, back)
                 TerminalScreen(
                     at = at,
                     terminals = terminals,
                     onGo = { at = it },
                     onBack = back,
-                    onConversation = { nav.otherSide(AgentRoute(at.window, at.tab, at.pane)) },
+                    onConversation = { nav.otherSide(AgentRoute(at.window, at.tab, at.pane)) }
+                        .takeIf { has(Feature.Agents) },
                 )
             }
             composable<AgentRoute> { entry ->
                 val route = entry.toRoute<AgentRoute>()
                 TellOpenPane(container.notices, route.pane)
-                if (!sampling) {
+                if (!has(Feature.Agents)) {
                     return@composable PlainAgentScreen(
                         workspace.pane(route.pane),
                         online,
@@ -216,9 +221,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
         // After the graph is set: a notification can lead here before the first frame.
         FollowNotices(container.notices) { request ->
             when (request) {
-                is OpenRequest.Agent -> nav.navigate(AgentRoute(request.window, request.tab, request.pane)) {
-                    launchSingleTop = true
-                }
+                is OpenRequest.Agent -> nav.toAgent(request.window, request.tab, request.pane, ::has)
                 is OpenRequest.Terminal -> nav.navigate(TerminalRoute(request.window, request.tab, request.pane)) {
                     launchSingleTop = true
                 }
@@ -256,6 +259,12 @@ fun MainFrame(
             }
         }
     }
+}
+
+/** To its conversation. When the Mac sends only terminals, that is where the agent is. */
+private fun NavHostController.toAgent(window: Long, tab: Long, pane: Long, has: (Feature) -> Boolean) {
+    val terminal = !has(Feature.Agents) && has(Feature.Terminals)
+    navigate(if (terminal) TerminalRoute(window, tab, pane) else AgentRoute(window, tab, pane)) { launchSingleTop = true }
 }
 
 /** Beside the tabs stands the terminal of an agent. This leads to its conversation. */
@@ -306,8 +315,3 @@ private inline fun <reified T : Any> NavHostController.otherSide(route: T) {
     val before = previousBackStackEntry
     if (before?.destination?.hasRoute<T>() == true && before.toRoute<T>() == route) popBackStack() else navigate(route)
 }
-
-private fun Workspace?.pane(id: Long): Pane? = this?.windows.orEmpty()
-    .flatMap { it.tabs }
-    .flatMap { it.panes }
-    .find { it.id == id }

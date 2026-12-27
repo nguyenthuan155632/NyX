@@ -134,6 +134,9 @@
     <string name="home_question_unknown">It needs an answer from you</string>
     <string name="home_just_now">just now</string>
     <string name="home_answer">Answer</string>
+    <string name="home_approve">Approve</string>
+    <string name="home_deny">Deny</string>
+    <string name="home_open_conversation">Open conversation</string>
     <string name="home_conversation">Conversation</string>
     <string name="home_full_screen">Full screen</string>
     <string name="home_see_terminal">See terminal</string>
@@ -169,8 +172,8 @@
     <string name="main_not_yet">Not available from this Mac yet</string>
     <string name="main_changes_not_yet">NyX on your Mac doesn’t send the changed files to a phone yet.</string>
     <string name="main_findings_not_yet">NyX on your Mac doesn’t send the findings of a review to a phone yet.</string>
-    <string name="main_agent_not_yet">This app doesn’t show the conversation of an agent on your Mac yet.</string>
+    <string name="main_agent_not_yet">NyX on your Mac doesn’t send the conversation of an agent to a phone yet.</string>
     <string name="main_answer_field">Type your answer</string>
     <string name="main_answer_send">Send</string>
-    <string name="main_terminal_not_yet">This app doesn’t show the terminals of your Mac yet.</string>
+    <string name="main_terminal_not_yet">NyX on your Mac doesn’t send its terminals to a phone yet.</string>
 </resources>

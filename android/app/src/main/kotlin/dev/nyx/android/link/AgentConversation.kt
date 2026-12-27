@@ -127,7 +127,13 @@ sealed interface AgentAsk {
         /** What it does can't be undone. */
         val risky: Boolean = false,
         override val since: Long? = null,
-    ) : AgentAsk
+    ) : AgentAsk {
+        /** The Mac sent only the beginning of the [command], as it is very long. */
+        val isCut: Boolean get() = command != null && command.length > CUT_FROM && command.endsWith("…")
+
+        /** Not to be approved with one tap. */
+        val isGrave: Boolean get() = risky || isCut
+    }
 
     @Serializable
     @SerialName("choice")
@@ -147,3 +153,6 @@ val AgentJson = Json {
     ignoreUnknownKeys = true
     classDiscriminator = "type"
 }
+
+/** The Mac cuts at 32 KiB, and a character has 3 bytes at most here. */
+private const val CUT_FROM = 10_000

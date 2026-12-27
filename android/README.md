@@ -15,17 +15,23 @@ talk is in [the remote](../docs/remote.md); how the app looks is in
 
 ## What works with a real Mac
 
-| | With a Mac | With sample content |
-| --- | --- | --- |
-| Pairing, the workspace, new tabs | yes | yes |
-| Notifications, answering from them | what a pane says of itself | yes |
-| Answering an agent | with a line of text | in its conversation |
-| Conversation of an agent, changes, findings | not yet | yes |
-| Terminal | not yet | yes |
+The app has everything a Mac can send: the workspace, the terminals, the conversations
+of the agents, the changes and the findings of reviews. A NyX says as the phone connects
+which of these it has (`features` in [the remote](../docs/remote.md)), and where one is
+missing the app shows **Not available from this Mac yet**. Sample content never shows in
+its place.
 
-Where there is nothing of the Mac to show yet, the app says so. Sample content never
-shows in its place. NyX does send its terminals and conversations: what is missing for
-those is the way through `core` and an implementation of `TerminalLink` and `AgentLink`.
+| | When the Mac has it | Without it |
+| --- | --- | --- |
+| Pairing, the workspace, new tabs | always there | |
+| Terminal (`term`) | live, with its history; it keeps the size of the window on the Mac, so a wide one scrolls sideways | the page says so |
+| Conversation of an agent (`agent`) | live, with answers and replies | a line of text answers it, or its terminal opens |
+| Changes (`git`) | live | the page says so |
+| Findings (`findings`) | live | the page says so |
+| Notifications | buttons for what an agent asks | the plain question, with a text field |
+
+When the connection is lost, all of them keep what they showed last and go on as soon as
+it is back. What was typed meanwhile is not sent later.
 
 ## Building
 
@@ -50,8 +56,10 @@ is for arm64 alone, so an emulator has to be an arm64 one. The app is in
 
 ## Trying it without NyX
 
-`fake_mac` is a stand-in for the Mac: a small workspace that changes by itself,
-with an agent that asks something now and then.
+`fake_mac` is a stand-in for the Mac: a small workspace with an agent that works and asks
+by itself, terminals that echo what is typed (`help` lists their commands), changed files
+and a review. A commit message with "refuse" in it is refused. With `--bare` it has only
+the workspace.
 
 ```sh
 ./gradlew :app:buildFakeMac
@@ -81,7 +89,7 @@ parts together and `main/MainScreen` leads from page to page.
 
 | Folder | What is in it |
 | --- | --- |
-| `link` | What the app knows of a Mac, as interfaces and data. `link/real` reaches a real one through the Rust library, `link/fake` is the sample |
+| `link` | What the app knows of a Mac, as interfaces and data. `link/real` reaches a real one through the Rust library: `Keeper` holds the session, `Wire` shares it, and each `Rust…Link` is on it. `link/fake` is the sample |
 | `pair` | The first screen, the scanner, links that are pasted, shared or opened |
 | `home` | The workspace. `home/wide` is for foldables and tablets |
 | `agent` | The conversation of an agent and its questions |
@@ -109,4 +117,5 @@ draw the pages, but write pictures only when asked to:
 ./gradlew :app:recordRoborazziDebug --tests '*Screenshots*'
 ```
 
-They go to `app/build/outputs/roborazzi`.
+They go to `app/build/outputs/roborazzi`. The library has tests of its own against a real
+server: `cargo test` in `core`.

@@ -155,12 +155,12 @@ class NoticeBoard(
     /** Through the conversation, by the id of the ask. A question that is only known by its words gets a line of text. */
     private fun send(notice: Notice, gives: Gives) {
         val ask = (notice.says as? Says.Asks)?.ask
-        val session = asks.session(notice.pane)
+        val answers = asks.answers(notice.pane)
         when (gives) {
             is Gives.Text -> link.answer(notice.pane, gives.text)
-            Gives.Approval -> if (ask != null) session?.approve(ask.id)
-            Gives.Denial -> if (ask != null) session?.deny(ask.id)
-            is Gives.Choice -> if (ask != null) session?.choose(ask.id, gives.index)
+            Gives.Approval -> if (ask != null) answers.approve(ask.id)
+            Gives.Denial -> if (ask != null) answers.deny(ask.id)
+            is Gives.Choice -> if (ask != null) answers.choose(ask.id, gives.index)
         }
     }
 

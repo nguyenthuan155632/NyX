@@ -38,7 +38,8 @@ fun PairedMacScreen(
     macName: String,
     info: MacInfo?,
     status: MacStatus,
-    paneSize: PaneSize,
+    /** Null when the panes keep the size they have on the Mac anyway. */
+    paneSize: PaneSize?,
     now: Long,
     bottom: Dp,
     onBack: () -> Unit,
@@ -61,7 +62,7 @@ fun PairedMacScreen(
                 }
             }
         }
-        SettingsGroup("When I open a pane", Modifier.selectableGroup()) {
+        if (paneSize != null) SettingsGroup("When I open a pane", Modifier.selectableGroup()) {
             for (size in PaneSize.entries) {
                 if (size.ordinal > 0) RowLine()
                 ChoiceRow(size.label, size.note, size == paneSize) { onPaneSize(size) }

@@ -4,6 +4,8 @@ import dev.nyx.android.link.Workspace
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 
 /** A Mac behind the calls of the library: what it knows, and everything that was asked of it. */
 internal class ScriptedMac : Core {
@@ -17,6 +19,11 @@ internal class ScriptedMac : Core {
     var otherVersion = false
     var refusal: CoreError? = null
     var pairMs = 100L
+    var requestMs = 0L
+    var features = listOf("term", "agent", "git", "findings")
+
+    /** What it says to a request. */
+    var replies: (Request) -> Answer<JsonElement> = { Answer.Ok(JsonNull) }
 
     /** The network swallows everything, without a word. */
     var dead = false
@@ -60,10 +67,10 @@ internal class ScriptedMac : Core {
         if (credentials.deviceId !in devices) return failed(CoreError.UNPAIRED)
         open[++last] = Channel(Channel.UNLIMITED)
         owners[last] = credentials.deviceId
-        return Answer.Ok(Session(last, name))
+        return Answer.Ok(Session(last, name, features))
     }
 
-    override suspend fun request(handle: Long, request: Request, timeoutMs: Long): Answer<Unit> {
+    override suspend fun request(handle: Long, request: Request, timeoutMs: Long): Answer<JsonElement> {
         if (dead) {
             delay(timeoutMs)
             return failed(CoreError.TIMED_OUT)
@@ -76,7 +83,8 @@ internal class ScriptedMac : Core {
             Request.Forget -> devices.remove(owners[handle])
             else -> Unit
         }
-        return Answer.Ok(Unit)
+        delay(requestMs)
+        return replies(request)
     }
 
     override suspend fun nextEvent(handle: Long, timeoutMs: Long): Event? {

@@ -2,6 +2,7 @@ package dev.nyx.android.home
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.unit.Dp
+import dev.nyx.android.link.AskAnswers
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Tab
@@ -23,6 +24,8 @@ class HomeActions(
     /** After the Mac said that it does not know this phone. */
     val pairAgain: () -> Unit = {},
     val openTailscale: () -> Unit = {},
+    /** To answer the agent in a pane from here. */
+    val answers: ((pane: Long) -> AskAnswers)? = null,
 ) {
     /** An agent opens as a conversation, everything else as a terminal. */
     fun open(window: Long, tab: Tab, pane: Long) {

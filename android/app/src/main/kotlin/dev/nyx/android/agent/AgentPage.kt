@@ -55,6 +55,8 @@ data class AgentView(
     val status: AgentStatus,
     val items: List<AgentItem>,
     val ask: AgentAsk?,
+    /** A reply that did not get through. */
+    val unsent: String? = null,
 )
 
 class AgentActions(
@@ -67,6 +69,9 @@ class AgentActions(
     val detail: (id: String) -> Unit,
     val restart: () -> Unit,
     val retry: () -> Unit,
+    val takeUnsent: () -> Unit = {},
+    /** Reads what is before the first item. */
+    val older: () -> Unit = {},
 )
 
 /** What is below the conversation, or beside it. */
@@ -129,6 +134,11 @@ private fun Chat(
     fun speak() {
         voice.start()
         speaking = true
+    }
+    LaunchedEffect(view.unsent) {
+        val unsent = view.unsent ?: return@LaunchedEffect
+        if (draft.isBlank()) draft = unsent
+        actions.takeUnsent()
     }
     val microphone = rememberMicrophone()
     // Pressed, and the user has not allowed the microphone yet.
@@ -290,6 +300,7 @@ private fun Middle(
                 onRestart = actions.restart,
             ),
             onDetail = actions.detail,
+            onOlder = actions.older,
             modifier = modifier.alpha(if (online) 1f else 0.6f),
         )
         last == null || last == AgentStatus.Loading -> ReadingSkeleton(modifier)

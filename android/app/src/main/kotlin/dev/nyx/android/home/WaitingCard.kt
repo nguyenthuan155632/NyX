@@ -1,25 +1,39 @@
 package dev.nyx.android.home
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
+import dev.nyx.android.agent.CodeColors
+import dev.nyx.android.agent.ask.rememberTapGate
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.NyxButton
+import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuestionCard
+import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AskAnswers
 import dev.nyx.android.words.WaitingPane
 import dev.nyx.android.words.elapsed
 import dev.nyx.android.words.rememberWords
 
-/** What an agent asks, with the two ways to deal with it. [online] is false while the link is down. */
+/**
+ * What an agent asks, with the ways to deal with it. With [answers] a simple question is answered right here.
+ * [online] is false while the link is down.
+ */
 @Composable
 fun WaitingCard(
     waiting: WaitingPane,
@@ -28,6 +42,7 @@ fun WaitingCard(
     onAnswer: () -> Unit,
     onSeeTerminal: () -> Unit,
     modifier: Modifier = Modifier,
+    answers: AskAnswers? = null,
 ) {
     val words = rememberWords()
     QuestionCard(
@@ -36,25 +51,76 @@ fun WaitingCard(
         question = waiting.question(words),
         modifier = modifier,
     ) {
-        Row(
-            // With a large font one text may need two lines: both buttons grow with it.
-            Modifier.widthIn(max = 480.dp).height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        val ask = waiting.pane.ask
+        if (answers != null && ask != null && ask.isShort) {
+            ShortAnswers(ask, answers, online)
             NyxButton(
-                stringResource(R.string.home_answer),
+                stringResource(R.string.home_open_conversation),
                 onAnswer,
-                Modifier.weight(1f).fillMaxHeight(),
-                ButtonLook.OnAccent,
-                enabled = online,
-            )
-            NyxButton(
-                stringResource(R.string.home_see_terminal),
-                onSeeTerminal,
-                Modifier.weight(1f).fillMaxHeight(),
+                Modifier.widthIn(max = 480.dp).fillMaxWidth(),
                 ButtonLook.OnAccentOutlined,
+            )
+        } else {
+            Beside { fill ->
+                NyxButton(stringResource(R.string.home_answer), onAnswer, fill, ButtonLook.OnAccent, enabled = online)
+                NyxButton(stringResource(R.string.home_see_terminal), onSeeTerminal, fill, ButtonLook.OnAccentOutlined)
+            }
+        }
+    }
+}
+
+/** What can be decided here: not what cannot be undone, and not one of many. */
+private val AgentAsk.isShort: Boolean
+    get() = when (this) {
+        is AgentAsk.Permission -> !isGrave && (command?.length ?: 0) <= MOST_COMMAND
+        is AgentAsk.Choice -> options.size in 1..MOST_OPTIONS
+    }
+
+private const val MOST_COMMAND = 200
+private const val MOST_OPTIONS = 3
+
+@Composable
+private fun ShortAnswers(ask: AgentAsk, answers: AskAnswers, online: Boolean) {
+    // The card may turn into the next question under the finger.
+    val gate = rememberTapGate(ask.id)
+    val enabled = online && !gate.answered
+    when (ask) {
+        is AgentAsk.Permission -> {
+            ask.command?.let {
+                Text(
+                    it,
+                    Modifier
+                        .fillMaxWidth()
+                        .background(CodeColors.background, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    style = NyxType.path,
+                    color = CodeColors.ink,
+                )
+            }
+            Beside { fill ->
+                val approve = { gate.answer { answers.approve(ask.id) } }
+                val deny = { gate.answer { answers.deny(ask.id) } }
+                NyxButton(stringResource(R.string.home_approve), approve, fill, ButtonLook.OnAccent, enabled = enabled)
+                NyxButton(stringResource(R.string.home_deny), deny, fill, ButtonLook.OnAccentOutlined, enabled = enabled)
+            }
+        }
+        is AgentAsk.Choice -> ask.options.forEachIndexed { index, option ->
+            NyxButton(
+                option.label,
+                { gate.answer { answers.choose(ask.id, index) } },
+                Modifier.widthIn(max = 480.dp).fillMaxWidth(),
+                ButtonLook.OnAccent,
+                enabled = enabled,
             )
         }
     }
 }
+
+/** Two buttons beside each other. */
+@Composable
+private fun Beside(buttons: @Composable RowScope.(Modifier) -> Unit) = Row(
+    // With a large font one text may need two lines: both buttons grow with it.
+    Modifier.widthIn(max = 480.dp).height(IntrinsicSize.Min),
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) { buttons(Modifier.weight(1f).fillMaxHeight()) }

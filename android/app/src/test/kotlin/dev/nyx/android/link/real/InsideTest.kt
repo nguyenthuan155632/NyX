@@ -1,0 +1,415 @@
+package dev.nyx.android.link.real
+
+import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentItem
+import dev.nyx.android.link.AgentSession
+import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.AgentTarget
+import dev.nyx.android.link.CloseAnswer
+import dev.nyx.android.link.Feature
+import dev.nyx.android.link.GitRefused
+import dev.nyx.android.link.GitStatus
+import dev.nyx.android.link.Loaded
+import dev.nyx.android.link.Repo
+import dev.nyx.android.link.StepDetail
+import dev.nyx.android.link.TermKey
+import dev.nyx.android.link.TermLine
+import dev.nyx.android.link.TermRun
+import dev.nyx.android.link.TermScreen
+import dev.nyx.android.link.TermStatus
+import dev.nyx.android.link.TerminalSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonElement
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The terminals, conversations, repositories and reviews of a real Mac, on one session after the other. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class InsideTest {
+    private val mac = ScriptedMac().apply { devices += "device 1" }
+    private val problems = mutableListOf<String>()
+
+    private fun with(test: suspend TestScope.(RustLink) -> Unit) = runTest {
+        val store = MemoryStore(Pairing(Credentials("device 1", "key"), "Studio", listOf(ScriptedMac.NAME)))
+        val link = RustLink(
+            mac, store, ScriptedNetwork(), emptyFlow(), Phone("Pixel", "0.1.0"), DialRules(local = false),
+            backgroundScope, now = { NOW },
+        )
+        backgroundScope.launch { link.problems.collect { problems += it } }
+        test(link)
+    }
+
+    private fun TestScope.pass(ms: Long = 100) {
+        advanceTimeBy(ms)
+        runCurrent()
+    }
+
+    private fun ok(json: String): Answer<JsonElement> = CoreJson.reply("""{"ok":true,"result":$json}""")
+
+    private fun no(why: String) = Answer.Failed(CoreError(CoreError.REFUSED, why))
+
+    private fun screen(text: String, top: Long = 0) =
+        TermScreen(80, 24, listOf(TermLine(listOf(TermRun(text)))), top = top, historySize = top.toInt())
+
+    private fun screenJson(text: String) =
+        """{"cols":80,"rows":24,"top":0,"lines":[{"runs":[{"text":"$text"}]}],"historySize":0,"revision":1,
+            "cursor":{"row":0,"col":2,"shape":"Block","blinking":true,"visible":true}}"""
+
+    private val TerminalSession.text get() = screen.value?.lines?.firstOrNull()?.runs?.firstOrNull()?.text
+
+    private fun terminals(open: String = "one") {
+        mac.replies = {
+            when (it) {
+                is Request.TermOpen -> ok(screenJson(open))
+                else -> ok("null")
+            }
+        }
+    }
+
+    private inline fun <reified T : Request> asked() = mac.requests.filterIsInstance<T>()
+
+    @Test
+    fun `a terminal is live, and lives through a lost connection`() = with { link ->
+        terminals("one")
+        val pane = RustTerminalLink(link.wire).open(7)
+        pass()
+        assertEquals(Feature.entries.toSet(), link.features.value)
+        assertEquals(TermStatus.Live, pane.status.value)
+        assertEquals("one", pane.text)
+        mac.send(Event.Term(7, screen("two")))
+        mac.send(Event.Term(8, screen("of another pane")))
+        pass()
+        assertEquals("two", pane.text)
+
+        mac.vanish()
+        pass()
+        assertEquals(TermStatus.ReadOnly(NOW), pane.status.value)
+        assertEquals("two", pane.text)
+        pane.type("lost")
+        pass()
+        assertTrue(asked<Request.TermType>().isEmpty())
+
+        terminals("three")
+        mac.addrs = setOf(ScriptedMac.NAME)
+        pass(10_000)
+        assertEquals(TermStatus.Live, pane.status.value)
+        assertEquals("three", pane.text)
+        assertTrue("typed for the old session", asked<Request.TermType>().isEmpty())
+    }
+
+    @Test
+    fun `two who look at a pane open it once, and the last one closes it`() = with { link ->
+        terminals()
+        val terminals = RustTerminalLink(link.wire)
+        val (one, two) = List(2) { terminals.open(7) }
+        pass()
+        assertEquals(1, asked<Request.TermOpen>().size)
+        one.close()
+        one.close()
+        pass()
+        assertTrue(asked<Request.TermClose>().isEmpty())
+        assertEquals(TermStatus.Live, two.status.value)
+        two.close()
+        pass()
+        assertEquals(1, asked<Request.TermClose>().size)
+        // Left and entered again at once, as when the phone is turned.
+        val three = terminals.open(7)
+        pass()
+        three.close()
+        val four = terminals.open(7)
+        pass()
+        mac.send(Event.Term(7, screen("news")))
+        pass()
+        assertEquals("news", four.text)
+    }
+
+    @Test
+    fun `what is typed while a request is on its way goes in one, in order`() = with { link ->
+        terminals()
+        val pane = RustTerminalLink(link.wire).open(7)
+        pass()
+        mac.requestMs = 50
+        pane.type("l")
+        runCurrent()
+        pane.type("s")
+        pane.type(" -")
+        pane.type("l")
+        pane.key(TermKey.Enter)
+        pane.type("x")
+        pass(1_000)
+        val sent = mac.requests.filter { it is Request.TermType || it is Request.TermKeyPress }
+        assertEquals(
+            listOf(
+                Request.TermType(7, "l"),
+                Request.TermType(7, "s -l"),
+                Request.TermKeyPress(7, TermKey.Enter, ctrl = false, alt = false, shift = false),
+                Request.TermType(7, "x"),
+            ),
+            sent,
+        )
+    }
+
+    @Test
+    fun `after a piece that was lost the rest is not typed`() = with { link ->
+        mac.replies = { if (it is Request.TermOpen) ok(screenJson("$")) else if (it is Request.TermType) no("no") else ok("null") }
+        val pane = RustTerminalLink(link.wire).open(7)
+        pass()
+        mac.requestMs = 50
+        pane.type("rm -r build")
+        runCurrent()
+        pane.type("/cache")
+        pane.key(TermKey.Enter)
+        pass(1_000)
+        assertEquals(1, asked<Request.TermType>().size)
+        assertTrue(asked<Request.TermKeyPress>().isEmpty())
+        assertEquals(listOf("Couldn’t type: no."), problems)
+    }
+
+    @Test
+    fun `long text goes in pieces that keep every character whole`() {
+        val text = "a".repeat(999) + "🎉" + "b".repeat(1_500)
+        val pieces = text.pieces(1_000)
+        assertEquals(text, pieces.joinToString(""))
+        assertEquals(listOf(999, 1_000, 502), pieces.map { it.length })
+    }
+
+    @Test
+    fun `the history is read in pages, and lines of another place are not taken`() = with { link ->
+        mac.replies = {
+            when (it) {
+                is Request.TermOpen -> ok(screenJson("$"))
+                is Request.TermHistory -> {
+                    val first = maxOf(100, it.before - it.count)
+                    val lines = (first until it.before).joinToString(",") { n -> """{"runs":[{"text":"$n"}]}""" }
+                    ok("""{"first":$first,"lines":[$lines]}""")
+                }
+                else -> ok("null")
+            }
+        }
+        val pane = RustTerminalLink(link.wire).open(7)
+        pass()
+        val lines = pane.history(before = 1_000, count = 800)
+        assertEquals("200", lines.first().runs.single().text)
+        assertEquals("999", lines.last().runs.single().text)
+        assertEquals(800, lines.size)
+        assertEquals(100, pane.history(before = 200, count = 800).size)
+        mac.replies = { ok("""{"first":5,"lines":[]}""") }
+        assertTrue(pane.history(before = 1_000, count = 10).isEmpty())
+    }
+
+    @Test
+    fun `a pane that ends or never was says so`() = with { link ->
+        terminals()
+        val links = RustTerminalLink(link.wire)
+        val pane = links.open(7)
+        pass()
+        mac.send(Event.TermEnded(7, TermStatus.Failed("The shell stopped.")))
+        pass()
+        assertEquals(TermStatus.Failed("The shell stopped."), pane.status.value)
+        mac.replies = { no("there is no such pane") }
+        val none = links.open(9)
+        pass()
+        assertEquals(TermStatus.Closed, none.status.value)
+    }
+
+    @Test
+    fun `a pane is closed only when nothing runs in it, or by force`() = with { link ->
+        mac.replies = {
+            when (it) {
+                is Request.TermOpen -> ok(screenJson("$"))
+                is Request.PaneClose -> ok(if (it.force) """{"type":"closed"}""" else """{"type":"running","command":"pnpm dev"}""")
+                else -> ok("null")
+            }
+        }
+        val pane = RustTerminalLink(link.wire).open(7)
+        pass()
+        assertEquals(CloseAnswer.Running("pnpm dev"), pane.closePane(force = false))
+        assertEquals(CloseAnswer.Closed, pane.closePane(force = true))
+        pane.split(right = true)
+        pane.resize(10, 10)
+        pass()
+        assertEquals(Request.PaneSplit(7, right = true), mac.requests.last())
+    }
+
+    private val ask = AgentAsk.Permission("ask 1", "Run it?", "Bash", "pnpm test")
+    private val step = AgentItem.Step("s1", AgentItem.Step.Kind.Edit, "Edited a.ts")
+
+    private fun talk(vararg items: AgentItem, ask: AgentAsk? = null) =
+        Conversation(if (ask == null) AgentStatus.Working("Thinking") else AgentStatus.Waiting, items.toList(), ask)
+
+    private fun TestScope.conversation(link: RustLink): AgentSession {
+        val session = RustAgentLink(link.wire).open(7)
+        pass()
+        return session
+    }
+
+    @Test
+    fun `a conversation follows the agent and keeps what was read of it`() = with { link ->
+        mac.replies = {
+            when (it) {
+                is Request.AgentOpen -> ok(
+                    """{"status":{"type":"working","activity":"Editing"},"ask":null,"items":[
+                        {"type":"prompt","id":"p1","text":"Fix it"},
+                        {"type":"step","id":"s1","kind":"Edit","title":"Edited a.ts","added":2}]}""",
+                )
+                is Request.AgentDetail -> ok("""{"type":"diff","lines":[{"kind":"Added","text":"x","number":3}]}""")
+                is Request.AgentOlder -> ok("""{"items":[{"type":"prompt","id":"p0","text":"Before"}],"more":false}""")
+                else -> ok("null")
+            }
+        }
+        val session = conversation(link)
+        assertEquals(AgentStatus.Working("Editing"), session.status.value)
+        assertEquals(listOf("p1", "s1"), session.items.value.map { it.id })
+        session.detail("s1")
+        pass()
+        assertTrue((session.items.value.last() as AgentItem.Step).detail is StepDetail.Diff)
+        repeat(2) {
+            session.older()
+            pass()
+        }
+        assertEquals(listOf("p0", "p1", "s1"), session.items.value.map { it.id })
+        assertEquals("nothing is before the first", 1, asked<Request.AgentOlder>().size)
+
+        // The first one made room, the step is another now, and its detail is read once more.
+        mac.send(Event.Agent(7, talk(step.copy(result = "done"), AgentItem.Message("m1", "Done"))))
+        pass()
+        assertEquals(listOf("p0", "p1", "s1", "m1"), session.items.value.map { it.id })
+        assertTrue((session.items.value[2] as AgentItem.Step).detail is StepDetail.Diff)
+        assertEquals(2, asked<Request.AgentDetail>().size)
+
+        mac.send(Event.Agent(7, talk(AgentItem.Prompt("q1", "New")), reset = true))
+        pass()
+        assertEquals(listOf("q1"), session.items.value.map { it.id })
+        mac.vanish()
+        pass()
+        assertEquals(AgentStatus.ReadOnly(AgentStatus.Working("Thinking")), session.status.value)
+        assertEquals(listOf("q1"), session.items.value.map { it.id })
+    }
+
+    @Test
+    fun `an answer the Mac does not take is told, and the conversation read again`() = with { link ->
+        mac.replies = {
+            when (it) {
+                is Request.AgentOpen -> ok("""{"status":{"type":"waiting"},"items":[],"ask":{"type":"permission","id":"ask 1","question":"Run it?","tool":"Bash"}}""")
+                is Request.AgentApprove -> no("it asks something else now")
+                is Request.AgentReply -> no("the agent is gone")
+                else -> ok("null")
+            }
+        }
+        val session = conversation(link)
+        assertEquals("ask 1", session.ask.value?.id)
+        mac.requestMs = 50
+        session.approve("ask 1")
+        runCurrent()
+        assertNull("the answer is on its way", session.ask.value)
+        pass(1_000)
+        assertEquals("ask 1", session.ask.value?.id)
+        assertEquals(2, asked<Request.AgentOpen>().size)
+        assertEquals(listOf("Couldn’t send the answer: it asks something else now."), problems)
+
+        session.reply("Do it later")
+        pass(1_000)
+        assertEquals("Do it later", session.unsent.value)
+        session.takeUnsent()
+        assertNull(session.unsent.value)
+    }
+
+    @Test
+    fun `an answer from outside goes as the Mac takes it`() = with { link ->
+        pass()
+        val agents = RustAgentLink(link.wire)
+        agents.answers(7).approve("ask 1")
+        pass()
+        assertEquals(Request.AgentApprove(7, "ask 1"), mac.requests.last())
+        mac.features = emptyList()
+        mac.vanish()
+        mac.addrs = setOf(ScriptedMac.NAME)
+        pass(10_000)
+        assertEquals(emptySet<Feature>(), link.features.value)
+        agents.answers(7).deny("ask 1")
+        pass()
+        assertEquals(Request.Answer(7, "No"), mac.requests.last())
+    }
+
+    @Test
+    fun `where no agent is, it is looked for when the workspace changes`() = with { link ->
+        mac.replies = { if (it is Request.AgentOpen) no("there is no agent in this pane") else ok("null") }
+        val session = conversation(link)
+        assertEquals(AgentStatus.Unavailable, session.status.value)
+        mac.replies = { if (it is Request.AgentOpen) ok("""{"status":{"type":"ready"},"items":[],"ask":null}""") else ok("null") }
+        mac.send(Event.Changed(dev.nyx.android.link.Workspace(emptyList())))
+        pass()
+        assertEquals(AgentStatus.Ready, session.status.value)
+    }
+
+    @Test
+    fun `repositories are watched while somebody looks`() = with { link ->
+        val git = RustGitLink(link.wire)
+        pass()
+        assertTrue(asked<Request.GitWatch>().isEmpty())
+        val screen = CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job(backgroundScope.coroutineContext.job))
+        screen.launch { git.repos.collect {} }
+        screen.launch { git.status("api").collect {} }
+        pass()
+        assertEquals(listOf(Request.GitWatch(), Request.GitWatch("api")), asked<Request.GitWatch>())
+        mac.send(Event.GitRepos(listOf(Repo("api", "api", "~/api", "main"))))
+        mac.send(Event.GitChanged("api", Loaded.Ready(GitStatus(emptyList()), readAt = 1)))
+        pass()
+        assertEquals("api", git.repos.value.single().id)
+        assertEquals(Loaded.Ready(GitStatus(emptyList()), readAt = 1), git.status("api").value)
+        assertTrue(git.refresh("api").isSuccess)
+        assertEquals(Loaded.Ready(GitStatus(emptyList()), readAt = NOW), git.status("api").value)
+
+        mac.replies = { ok("""{"type":"refused","what":"The hook failed.","words":"boom"}""") }
+        assertEquals("boom", (git.commit("api", "x").exceptionOrNull() as GitRefused).refusal.words)
+        mac.replies = { ok("""{"type":"done","id":"4f2a","summary":"x","files":2}""") }
+        assertEquals("4f2a", git.commit("api", "x").getOrThrow().id)
+
+        mac.vanish()
+        pass()
+        assertEquals(Loaded.Ready(GitStatus(emptyList()), stale = true, readAt = NOW), git.status("api").value)
+        screen.cancel()
+        mac.addrs = setOf(ScriptedMac.NAME)
+        pass(10_000)
+        assertEquals("nobody looks any more", 2, asked<Request.GitWatch>().size)
+    }
+
+    @Test
+    fun `the reviews come with who can take a request`() = with { link ->
+        val findings = RustFindingsLink(link.wire)
+        backgroundScope.launch { findings.reviews.collect {} }
+        pass()
+        val target = AgentTarget(11, "claude", "In shop")
+        mac.send(Event.Findings(Loaded.Ready(emptyList(), readAt = 1), listOf(target)))
+        pass()
+        assertEquals(listOf(target), findings.agents())
+        findings.askRepair(listOf("f1"), null, null)
+        assertEquals("""{"t":"findings_ask_repair","findings":["f1"],"pane":null,"note":null}""", CoreJson.write(mac.requests.last()))
+    }
+
+    @Test
+    fun `unpairing leaves nothing of the Mac behind`() = with { link ->
+        terminals()
+        val pane = RustTerminalLink(link.wire).open(7)
+        pass()
+        link.unpair()
+        pass()
+        assertNull(pane.screen.value)
+        assertNull(link.features.value)
+    }
+
+    private companion object {
+        const val NOW = 1_800_000_000L
+    }
+}

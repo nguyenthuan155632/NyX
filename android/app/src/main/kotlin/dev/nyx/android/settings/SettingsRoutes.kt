@@ -63,12 +63,14 @@ fun NavGraphBuilder.settingsPages(nav: NavHostController, container: AppContaine
         val settings by store.settings.collectAsStateWithLifecycle()
         val link by container.link.state.collectAsStateWithLifecycle()
         val info by container.link.mac.collectAsStateWithLifecycle()
+        val sample by container.link.sample.collectAsStateWithLifecycle()
         val now = currentTime(link)
         PairedMacScreen(
             macName,
             info,
             macStatus(link, info, now),
-            settings.paneSize,
+            // NyX on a Mac leaves the size of a pane to its windows.
+            settings.paneSize.takeIf { sample != null },
             now,
             bottom,
             back,

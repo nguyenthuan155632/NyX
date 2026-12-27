@@ -6,6 +6,7 @@ import dev.nyx.android.link.Pane
 import dev.nyx.android.link.TerminalLink
 import dev.nyx.android.link.TerminalSession
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.pane
 import kotlinx.coroutines.CoroutineScope
 
 /**

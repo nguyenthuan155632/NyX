@@ -5,7 +5,6 @@ import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Tab
 import dev.nyx.android.link.Workspace
 
-fun Workspace.pane(id: Long): Pane? = windows.flatMap { it.tabs }.flatMap { it.panes }.find { it.id == id }
 
 /** Puts [added] to the right of [pane], or below it. */
 fun Workspace.split(pane: Long, right: Boolean, added: Pane): Workspace = changeTabOf(pane) { tab ->

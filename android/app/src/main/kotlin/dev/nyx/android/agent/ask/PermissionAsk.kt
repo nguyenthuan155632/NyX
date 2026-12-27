@@ -60,8 +60,8 @@ internal fun PermissionAsk(agent: String, ask: Permission, gate: TapGate, shape:
                 Answers(
                     shape,
                     first = {
-                        val onApprove = { if (ask.risky) gate.pass { confirming = true } else approve() }
-                        val look = if (ask.risky) AnswerLook.Outlined else AnswerLook.Main
+                        val onApprove = { if (ask.isGrave) gate.pass { confirming = true } else approve() }
+                        val look = if (ask.isGrave) AnswerLook.Outlined else AnswerLook.Main
                         AnswerButton("Approve once", onApprove, it, look, shape, AgentGlyphs.Yes, !gate.answered)
                     },
                     second = {
@@ -78,10 +78,18 @@ internal fun PermissionAsk(agent: String, ask: Permission, gate: TapGate, shape:
         },
     ) {
         AskHeader(askTitle(agent, ask))
-        AskQuestion(if (confirming) "Approve it, although it can’t be undone?" else ask.question, shape)
-        ask.command?.let { Command(it, shape) }
+        AskQuestion(when {
+                !confirming -> ask.question
+                ask.isCut -> "Approve it without having seen all of it?"
+                else -> "Approve it, although it can’t be undone?"
+            }, shape)
+        ask.command?.let { Command(if (ask.isCut) it.take(MOST_SHOWN) + "…" else it, shape) }
         Place(ask, shape)
-        if (ask.risky && !confirming) RiskNote()
+        if (!confirming && ask.isCut) {
+            RiskNote("This is only the beginning of the command. Read the rest in the terminal.")
+        } else if (!confirming && ask.risky) {
+            RiskNote("This can’t be undone.")
+        }
     }
 }
 
@@ -126,7 +134,10 @@ private fun AnswerButton(
     )
 }
 
-/** The whole command, never cut: it is what is being approved. */
+/** Of a command that did not come whole. */
+private const val MOST_SHOWN = 2_000
+
+/** The whole command, unless the Mac cut it, which is said: it is what is being approved. */
 @Composable
 private fun Command(text: String, shape: DockShape) = Text(
     text,
@@ -164,7 +175,7 @@ private fun PlaceName(glyph: Glyph, size: Dp, kind: String, name: String) = Row(
 }
 
 @Composable
-private fun RiskNote() = Row(
+private fun RiskNote(text: String) = Row(
     Modifier
         .fillMaxWidth()
         .background(softBad, RoundedCornerShape(16.dp))
@@ -173,5 +184,5 @@ private fun RiskNote() = Row(
     verticalAlignment = Alignment.CenterVertically,
 ) {
     GlyphIcon(AgentGlyphs.Risk, 21.dp, Nyx.colors.bad)
-    Text("This can’t be undone.", style = AgentType.riskNote)
+    Text(text, style = AgentType.riskNote)
 }

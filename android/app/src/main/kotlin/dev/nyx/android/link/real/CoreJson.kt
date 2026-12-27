@@ -2,6 +2,8 @@ package dev.nyx.android.link.real
 
 import dev.nyx.android.link.WorkspaceJson
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -21,11 +23,20 @@ internal object CoreJson {
     /** What a call gave back: `{"ok":true,…}` or `{"ok":false,"error":{…}}`. */
     inline fun <reified T> answer(text: String?): Answer<T> = answerOf(text) { json.decodeFromJsonElement<T>(it) }
 
-    fun done(text: String?): Answer<Unit> = answerOf(text) {}
+    /** The reply to a request. */
+    fun reply(text: String?): Answer<JsonElement> = answerOf(text) { it["result"] ?: JsonNull }
 
+    inline fun <reified T> read(result: JsonElement): T = json.decodeFromJsonElement(result)
+
+    /** An event that cannot be read is passed over, like one this app does not know, unless it is no JSON at all. */
     fun event(text: String): Event = try {
-        json.decodeFromString<Event>(text)
-    } catch (e: IllegalArgumentException) {
+        val event = json.parseToJsonElement(text)
+        try {
+            json.decodeFromJsonElement<Event>(event)
+        } catch (e: IllegalArgumentException) {
+            Event.Unknown
+        }
+    } catch (e: SerializationException) {
         // Not the message of the exception: it quotes what is on the screen of the Mac.
         Event.Closed("the Mac sent something this app does not understand")
     }

@@ -34,6 +34,7 @@ fun AgentScreen(
     val status by session.status.collectAsStateWithLifecycle()
     val items by session.items.collectAsStateWithLifecycle()
     val ask by session.ask.collectAsStateWithLifecycle()
+    val unsent by session.unsent.collectAsStateWithLifecycle()
     val tab = workspace?.windows.orEmpty().flatMap { it.tabs }.find { tab -> tab.panes.any { it.id == pane } }
 
     AgentDebugMenu(session) { gesture ->
@@ -45,6 +46,7 @@ fun AgentScreen(
                 status = status,
                 items = items,
                 ask = ask,
+                unsent = unsent,
             ),
             voice = voice,
             bottom = bottom,
@@ -58,6 +60,8 @@ fun AgentScreen(
                 detail = session::detail,
                 restart = session::restart,
                 retry = onRetry,
+                takeUnsent = session::takeUnsent,
+                older = session::older,
             ),
             titleModifier = gesture,
             terminal = terminal,

@@ -27,6 +27,9 @@ class SwitchLink(private val real: NyxLink, scope: CoroutineScope) : NyxLink {
     override val mac: StateFlow<MacInfo?> =
         sample.flatMapLatest { (it ?: real).mac }.stateIn(scope, SharingStarted.Eagerly, real.mac.value)
 
+    override val features: StateFlow<Set<Feature>?> =
+        sample.flatMapLatest { (it ?: real).features }.stateIn(scope, SharingStarted.Eagerly, real.features.value)
+
     /** Null unless a sample is shown. */
     val sampleWorkspace: Flow<Workspace?> = sample.flatMapLatest { it?.workspace ?: flowOf(null) }
 

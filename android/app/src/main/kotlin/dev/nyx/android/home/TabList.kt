@@ -41,6 +41,7 @@ internal fun LazyListScope.waitingCards(home: HomeView, modifier: Modifier = Mod
             onAnswer = { home.actions.open(it.window, it.tab, it.pane.id) },
             onSeeTerminal = { home.onTerminal(it.window, it.tab.id, it.pane.id) },
             modifier = modifier,
+            answers = home.actions.answers?.invoke(it.pane.id),
         )
     }
 }

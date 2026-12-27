@@ -10,7 +10,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -23,7 +22,7 @@ class WaitingAsksTest {
     private fun play(test: TestScope.(FakeLink, AgentLink, WaitingAsks) -> Unit) = runTest {
         val link = FakeLink(backgroundScope) { 1_800_000_000L }
         val agents = FakeAgentLink(backgroundScope, link) { 1_800_000_000L }
-        test(link, agents, WaitingAsks(agents, link.workspace, backgroundScope))
+        test(link, agents, WaitingAsks({ agents }, link.workspace, backgroundScope))
     }
 
     private fun TestScope.wait(millis: Long) {
@@ -35,11 +34,10 @@ class WaitingAsksTest {
     fun `only the agents that wait are read`() = play { link, _, asks ->
         link.show(Scene.NothingWaiting)
         wait(FakeAgentSession.READ_MS)
-        assertNull(asks.session(CLAUDE))
+        assertNull(asks.asks.value[CLAUDE])
 
         link.show(Scene.AgentWaiting)
         wait(0)
-        assertNotNull(asks.session(CLAUDE))
         assertTrue(asks.asks.value.isEmpty())
         wait(FakeAgentSession.READ_MS)
         assertEquals(setOf(CLAUDE), asks.asks.value.keys)
@@ -51,12 +49,12 @@ class WaitingAsksTest {
         link.show(Scene.AgentWaiting)
         wait(FakeAgentSession.READ_MS)
         val screen = agents.open(CLAUDE)
-        assertSame(asks.session(CLAUDE), screen)
+        assertSame(asks.answers(CLAUDE), screen)
 
-        asks.session(CLAUDE)!!.approve(asks.asks.value.getValue(CLAUDE).id)
+        asks.answers(CLAUDE).approve(asks.asks.value.getValue(CLAUDE).id)
         wait(FakeLink.CHANGE_MS)
         assertTrue(asks.asks.value.isEmpty())
-        assertNull(asks.session(CLAUDE))
+        assertNull(asks.asks.value[CLAUDE])
         wait(FakeAgentSession.STEP_MS)
         assertEquals(AgentStatus.Finished, screen.status.value)
     }
@@ -68,6 +66,6 @@ class WaitingAsksTest {
         link.unpair()
         wait(0)
         assertTrue(asks.asks.value.isEmpty())
-        assertNull(asks.session(CLAUDE))
+        assertNull(asks.asks.value[CLAUDE])
     }
 }

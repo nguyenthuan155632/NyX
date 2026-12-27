@@ -1,0 +1,99 @@
+package dev.nyx.android.link.real
+
+import dev.nyx.android.link.Workspace
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonElement
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * The session of [RustLink] for everything that goes on beside it: the terminals, the conversations, the
+ * repositories and the reviews. There is one session at a time, and every one is another.
+ *
+ * [scope] has to run one thing at a time. Whoever is told of something here is told there.
+ */
+internal class Wire(
+    private val core: Core,
+    val scope: CoroutineScope,
+    val workspace: StateFlow<Workspace?>,
+    val now: () -> Long,
+    /** Shows the user a sentence. */
+    val tell: (String) -> Unit,
+) {
+    interface Taker {
+        fun take(event: Event)
+
+        /** Another session is open. The Mac sends nothing on it before it is asked to. */
+        fun up()
+
+        fun down()
+
+        /** There is another Mac now, or none. */
+        fun forget()
+    }
+
+    private val takers = CopyOnWriteArrayList<Taker>()
+    private val _session = MutableStateFlow<Session?>(null)
+    val session: StateFlow<Session?> = _session.asStateFlow()
+
+    /** When the last session ended, in Unix seconds. */
+    var lostAt: Long? = null
+        private set
+
+    fun add(taker: Taker) {
+        takers += taker
+    }
+
+    fun up(session: Session) {
+        _session.value = session
+        takers.forEach { it.up() }
+    }
+
+    fun down() {
+        if (_session.value == null) return
+        _session.value = null
+        lostAt = now()
+        takers.forEach { it.down() }
+    }
+
+    fun forget() {
+        down()
+        lostAt = null
+        takers.forEach { it.forget() }
+    }
+
+    fun take(event: Event) = takers.forEach { it.take(event) }
+
+    /** On the session [on] and no other, as what is asked for may make no sense on a later one. */
+    suspend fun ask(
+        request: Request,
+        timeoutMs: Long = REQUEST_MS,
+        on: Session? = session.value,
+    ): Answer<JsonElement> {
+        if (on == null || on != session.value) return Answer.Failed(CoreError(CoreError.CLOSED))
+        return core.request(on.handle, request, timeoutMs)
+    }
+
+    /** The same for a caller that only wants to have it. [what] is what the user wanted, as in "read the diff". */
+    suspend inline fun <reified T> read(what: String, request: Request, timeoutMs: Long = REQUEST_MS): Result<T> =
+        when (val answer = ask(request, timeoutMs)) {
+            is Answer.Failed -> Result.failure(NotDone(couldNot(what, answer.error)))
+            is Answer.Ok -> try {
+                Result.success(CoreJson.read<T>(answer.value))
+            } catch (e: IllegalArgumentException) {
+                Result.failure(NotDone("Couldn’t $what: this app does not understand the answer."))
+            }
+        }
+
+    /** For what has no answer but that it was done. */
+    suspend fun act(what: String, request: Request, timeoutMs: Long = REQUEST_MS): Result<Unit> =
+        when (val answer = ask(request, timeoutMs)) {
+            is Answer.Failed -> Result.failure(NotDone(couldNot(what, answer.error)))
+            is Answer.Ok -> Result.success(Unit)
+        }
+}
+
+/** The Mac did not do it. The message is a sentence for the user. */
+internal class NotDone(message: String) : Exception(message)

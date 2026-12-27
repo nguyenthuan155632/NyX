@@ -1,6 +1,7 @@
 package dev.nyx.android.link.real
 
 import dev.nyx.android.link.Layout
+import kotlinx.serialization.json.JsonNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,10 +29,10 @@ class CoreJsonTest {
             Answer.Ok(Session(3, "Studio")),
             CoreJson.answer<Session>("""{"handle":3,"mac":"Studio","nyx":"0.1.0","proto":1,"ok":true}"""),
         )
-        assertEquals(Answer.Ok(Unit), CoreJson.done("""{"ok":true,"result":null}"""))
+        assertEquals(Answer.Ok(JsonNull), CoreJson.reply("""{"ok":true,"result":null}"""))
         assertEquals(
             Answer.Failed(CoreError("refused", "there is no pane 9")),
-            CoreJson.done("""{"ok":false,"error":{"kind":"refused","text":"there is no pane 9"}}"""),
+            CoreJson.reply("""{"ok":false,"error":{"kind":"refused","text":"there is no pane 9"}}"""),
         )
         assertEquals(Answer.Failed(CoreError("busy")), CoreJson.answer<Session>("""{"ok":false,"error":{"kind":"busy"}}"""))
     }
@@ -42,7 +43,13 @@ class CoreJsonTest {
             val answer = CoreJson.answer<Session>(text)
             assertEquals(text, CoreError.OTHER, (answer as Answer.Failed).error.kind)
         }
-        assertTrue(CoreJson.event("""{"t":"dance"}""") is Event.Closed)
+        assertTrue(CoreJson.event("no JSON") is Event.Closed)
+    }
+
+    @Test
+    fun `an event that a newer Mac sends is passed over`() {
+        assertEquals(Event.Unknown, CoreJson.event("""{"t":"dance"}"""))
+        assertEquals(Event.Unknown, CoreJson.event("""{"t":"term","pane":7,"screen":"another shape"}"""))
     }
 
     @Test

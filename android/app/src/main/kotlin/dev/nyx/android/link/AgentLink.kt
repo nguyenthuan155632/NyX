@@ -1,20 +1,32 @@
 package dev.nyx.android.link
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /** The way to the conversations of the agents, beside [NyxLink]. */
 interface AgentLink {
     /** Begins to read the conversation of the agent in [pane]. Whoever opens it closes it. */
     fun open(pane: Long): AgentSession
+
+    /** To answer the agent in [pane] without reading its conversation. */
+    fun answers(pane: Long): AskAnswers
 }
 
 /**
- * The conversation of one agent. Every call returns at once; the flows tell what came of it.
- *
- * An answer names the ask it is for. One that arrives after the agent has moved on, or after somebody answered
- * at the Mac, must do nothing: it was given to another question.
+ * The ways to answer what an agent asks. An answer names the ask it is for. One that arrives after the agent has
+ * moved on, or after somebody answered at the Mac, must do nothing: it was given to another question.
  */
-interface AgentSession {
+interface AskAnswers {
+    fun approve(ask: String)
+
+    fun deny(ask: String)
+
+    /** Takes the option at [index], from 0, of a choice. */
+    fun choose(ask: String, index: Int)
+}
+
+/** The conversation of one agent. Every call returns at once; the flows tell what came of it. */
+interface AgentSession : AskAnswers {
     val status: StateFlow<AgentStatus>
 
     /** Oldest first. An item keeps its id when it changes. */
@@ -26,18 +38,21 @@ interface AgentSession {
     /** Free text, sent with Return. */
     fun reply(text: String)
 
-    fun approve(ask: String)
+    /** A reply that did not reach the agent, for the user to have back. */
+    val unsent: StateFlow<String?> get() = NothingUnsent
 
-    fun deny(ask: String)
-
-    /** Takes the option at [index], from 0, of a choice. */
-    fun choose(ask: String, index: Int)
+    fun takeUnsent() = Unit
 
     /** Asks for the detail of a step. It arrives in [items]. */
     fun detail(id: String)
+
+    /** Reads on before the first of [items], if there is more. */
+    fun older() = Unit
 
     /** Starts an agent that has stopped again, in the same pane. */
     fun restart()
 
     fun close()
 }
+
+private val NothingUnsent: StateFlow<String?> = MutableStateFlow(null)

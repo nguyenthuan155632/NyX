@@ -83,7 +83,7 @@ class TapGate {
 }
 
 @Composable
-private fun rememberTapGate(ask: String): TapGate {
+internal fun rememberTapGate(ask: String): TapGate {
     val gate = remember(ask) { TapGate() }
     LaunchedEffect(gate) {
         delay(TapGate.RISE_MS)

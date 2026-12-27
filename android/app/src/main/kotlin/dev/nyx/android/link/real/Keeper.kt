@@ -1,6 +1,5 @@
 package dev.nyx.android.link.real
 
-import dev.nyx.android.link.Workspace
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -8,6 +7,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonElement
 
 /**
  * Keeps a session with the paired Mac open: connects, takes what the Mac sends, and connects again when the
@@ -21,8 +21,8 @@ internal class Keeper(
     private val on: Listener,
 ) {
     interface Listener {
-        fun up(pairing: Pairing)
-        fun workspace(workspace: Workspace)
+        fun up(pairing: Pairing, session: Session)
+        fun event(event: Event)
         fun down()
 
         /** The Mac speaks another version. */
@@ -50,7 +50,7 @@ internal class Keeper(
                 is Outcome.Up -> {
                     failures = 0
                     pairing = pairing.reachedAt(outcome.addr, outcome.session.mac)
-                    on.up(pairing)
+                    on.up(pairing, outcome.session)
                     converse(outcome.session.handle)
                     on.down()
                 }
@@ -74,7 +74,7 @@ internal class Keeper(
         wakes.trySend(Unit)
     }
 
-    suspend fun request(request: Request): Answer<Unit>? = handle?.let { core.request(it, request, REQUEST_MS) }
+    suspend fun request(request: Request): Answer<JsonElement>? = handle?.let { core.request(it, request, REQUEST_MS) }
 
     private sealed interface Outcome {
         class Up(val addr: String, val session: Session) : Outcome
@@ -116,9 +116,9 @@ internal class Keeper(
             core.request(handle, Request.Watch, REQUEST_MS)
             while (true) {
                 when (val event = core.nextEvent(handle, EVENT_MS)) {
-                    is Event.Changed -> on.workspace(event.workspace)
                     is Event.Closed -> return
                     null -> Unit
+                    else -> on.event(event)
                 }
             }
         } finally {

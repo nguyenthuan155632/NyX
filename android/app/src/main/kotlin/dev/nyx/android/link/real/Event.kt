@@ -1,0 +1,70 @@
+package dev.nyx.android.link.real
+
+import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentItem
+import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.AgentTarget
+import dev.nyx.android.link.GitStatus
+import dev.nyx.android.link.Loaded
+import dev.nyx.android.link.Repo
+import dev.nyx.android.link.Review
+import dev.nyx.android.link.TermScreen
+import dev.nyx.android.link.TermStatus
+import dev.nyx.android.link.Workspace
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonClassDiscriminator
+
+/** What the Mac sends on its own. The library puts changes together, so each has all there is of its thing. */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+@JsonClassDiscriminator("t")
+internal sealed interface Event {
+    @Serializable
+    @SerialName("workspace")
+    data class Changed(val workspace: Workspace) : Event
+
+    @Serializable
+    @SerialName("term")
+    data class Term(val pane: Long, val screen: TermScreen) : Event
+
+    /** The pane is not open any more, and why. */
+    @Serializable
+    @SerialName("term_status")
+    data class TermEnded(val pane: Long, val status: TermStatus) : Event
+
+    /** With [reset] nothing that was read before belongs to the conversation. */
+    @Serializable
+    @SerialName("agent")
+    data class Agent(val pane: Long, val view: Conversation, val reset: Boolean = false) : Event
+
+    @Serializable
+    @SerialName("git_repos")
+    data class GitRepos(val repos: List<Repo>) : Event
+
+    @Serializable
+    @SerialName("git_status")
+    data class GitChanged(val repo: String, val status: Loaded<GitStatus>) : Event
+
+    @Serializable
+    @SerialName("findings")
+    data class Findings(val reviews: Loaded<List<Review>>, val agents: List<AgentTarget> = emptyList()) : Event
+
+    @Serializable
+    @SerialName("closed")
+    data class Closed(val reason: String) : Event
+
+    /** Something a newer Mac sends. It is passed over. */
+    @Serializable
+    @SerialName("unknown")
+    data object Unknown : Event
+}
+
+/** The newest part of the conversation of an agent. */
+@Serializable
+internal data class Conversation(
+    val status: AgentStatus,
+    val items: List<AgentItem> = emptyList(),
+    val ask: AgentAsk? = null,
+)

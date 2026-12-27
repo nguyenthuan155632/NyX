@@ -76,6 +76,14 @@ sealed interface LinkReading {
     data object NotTailscale : LinkReading
 }
 
+/** What not every NyX on a Mac sends to a phone. [id] is how the Mac says that it does. */
+enum class Feature(val id: String) {
+    Terminals("term"),
+    Agents("agent"),
+    Git("git"),
+    Findings("findings"),
+}
+
 /** The app's only way to the NyX on the Mac. Every call returns at once; the flows tell what came of it. */
 interface NyxLink {
     val state: StateFlow<LinkState>
@@ -85,6 +93,9 @@ interface NyxLink {
 
     /** The paired Mac in detail, or null while there is none. */
     val mac: StateFlow<MacInfo?>
+
+    /** What else the Mac has for this app. Null until it was asked the first time. */
+    val features: StateFlow<Set<Feature>?>
 
     /** Where a Mac was paired last, as the user would type it. */
     val lastAddress: String? get() = null

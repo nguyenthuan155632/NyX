@@ -9,6 +9,7 @@ import dev.nyx.android.link.TermScreen
 import dev.nyx.android.link.TermStatus
 import dev.nyx.android.link.TerminalSession
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.pane
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay

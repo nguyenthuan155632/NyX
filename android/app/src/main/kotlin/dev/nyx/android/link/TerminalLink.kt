@@ -32,6 +32,9 @@ interface TerminalSession {
     /** Text from elsewhere, which the program in the pane may treat as one piece. */
     fun paste(text: String)
 
+    /** Whether [resize] does something. Otherwise the pane keeps the size it has on the Mac. */
+    val canResize: Boolean get() = true
+
     fun resize(cols: Int, rows: Int)
 
     /** Opens a new pane to the right, or below. */

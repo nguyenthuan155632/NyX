@@ -185,7 +185,7 @@ private fun PaneTerminal(
     val currentPlace by rememberUpdatedState(place)
 
     LaunchedEffect(Unit) { session.screen.collect { if (it != null) terminal.show(it) } }
-    val keepsSize = settings.paneSize == PaneSize.KeepMac
+    val keepsSize = !session.canResize || settings.paneSize == PaneSize.KeepMac
     SideEffect { terminal.keepsSize = keepsSize }
     if (!keepsSize) ReportSize(terminal, session, live = status == TermStatus.Live, pinching = pinching != null)
     BackHandler(terminal.selection != null) { terminal.selection = null }

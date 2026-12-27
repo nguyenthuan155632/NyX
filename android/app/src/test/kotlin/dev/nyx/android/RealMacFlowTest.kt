@@ -20,7 +20,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** What the pages show while a real Mac is behind them, which sends the tabs and nothing else yet. */
+/** What the pages show while a real Mac is behind them, before it sent anything or when it has not all there is. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xhdpi")
 class RealMacFlowTest {
@@ -33,7 +33,8 @@ class RealMacFlowTest {
         compose.setContent { NyxTheme(false) { MainScreen(container, "Studio", online = true) } }
         for (page in listOf("Changes", "Findings")) {
             compose.onNodeWithText(page).performClick()
-            compose.onNodeWithText("Not available from this Mac yet").assertExists()
+            compose.onNodeWithText("api-server", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("login", substring = true).assertDoesNotExist()
         }
         assertEquals(emptyMap<Long, Any>(), container.asks.asks.value)
     }
