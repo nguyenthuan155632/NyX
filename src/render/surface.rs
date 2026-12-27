@@ -399,9 +399,9 @@ impl Surface {
         view: &wgpu::TextureView,
         l: Layers,
     ) -> wgpu::CommandEncoder {
-        // Only now that the frame will be submitted: every write is staged
-        // in a new GPU buffer that lives until the next submit, and while
-        // the window is occluded (a locked screen) there is none.
+        // Only now that the frame will be submitted: every write takes a new
+        // GPU buffer, which only a submit lets go of, and while the window is
+        // occluded (a locked screen) there is none.
         upload(gpu, &mut self.quad_buf, &self.quads, "quads");
         upload(gpu, &mut self.glyph_buf, &self.glyphs, "glyphs");
         upload(gpu, &mut self.image_buf, &self.images, "images");
@@ -755,12 +755,33 @@ fn draw_layer(
     }
 }
 
-/// Writes `data` to the instance buffer in `slot`, growing it geometrically.
+/// Puts `data` in the instance buffer in `slot`.
+///
+/// In place where it can be (`IN_PLACE`), in a new buffer, as the GPU may still
+/// read the last one. `write_buffer` makes a new one each time as well, and has the
+/// GPU copy it. For a program that has it copy, Apple's driver holds 72 MB more until
+/// a second after the last copy, beside the 107 MB for drawing (on an M4 Pro).
 fn upload(gpu: &Gpu, slot: &mut Option<wgpu::Buffer>, data: &[u8], label: &str) {
     if data.is_empty() {
         return;
     }
     let needed = data.len() as u64;
+    if gpu.device.features().contains(IN_PLACE) {
+        let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: needed,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::MAP_WRITE,
+            mapped_at_creation: true,
+        });
+        // A GPU that is lost has no memory to give: this part is not drawn then.
+        let written = buf.get_mapped_range_mut(..).map(|mut memory| memory.copy_from_slice(data)).is_ok();
+        *slot = written.then(|| {
+            buf.unmap();
+            buf
+        });
+        return;
+    }
+    // Else it is copied there, and the buffer grows geometrically.
     if slot.as_ref().is_none_or(|b| b.size() < needed) {
         *slot = Some(gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),

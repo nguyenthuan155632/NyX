@@ -50,6 +50,9 @@ use text::*;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
+/// What a device has when buffers that it draws from can be written in place.
+const IN_PLACE: wgpu::Features = wgpu::Features::MAPPABLE_PRIMARY_BUFFERS;
+
 /// Instance sizes in bytes: four vec4 for a quad, three for a glyph.
 const QUAD_BYTES: usize = 64;
 const GLYPH_BYTES: usize = 48;
@@ -107,9 +110,15 @@ impl GpuCore {
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
                 .expect("nyx: no GPU adapter");
         crate::startup::mark("gpu adapter");
+        // Where the processor and the GPU share their memory, as in every Apple
+        // chip, a frame's instances are written where the GPU reads them (`upload`).
+        let shared = adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu;
+        let desc = wgpu::DeviceDescriptor {
+            required_features: if shared { adapter.features() & IN_PLACE } else { wgpu::Features::empty() },
+            ..Default::default()
+        };
         let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-                .expect("nyx: cannot open GPU device");
+            pollster::block_on(adapter.request_device(&desc)).expect("nyx: cannot open GPU device");
         crate::startup::mark("gpu device");
 
         let screen_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
