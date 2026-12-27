@@ -14,10 +14,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -31,10 +27,11 @@ import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
 import dev.nyx.android.design.RailWidth
 import dev.nyx.android.design.WideFrom
+import dev.nyx.android.link.Pane
+import dev.nyx.android.link.Tab
 import dev.nyx.android.link.Window
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.words.Headline
-import dev.nyx.android.words.WaitingPane
 import dev.nyx.android.words.headline
 import dev.nyx.android.words.tabCount
 import dev.nyx.android.words.waitingPanes
@@ -42,11 +39,17 @@ import dev.nyx.android.words.waitingPanes
 /** What can be done on the workspace screen. */
 class HomeActions(
     val openTerminal: (window: Long, tab: Long, pane: Long) -> Unit,
-    val answer: (pane: Long, text: String) -> Unit,
     val newTab: (window: Long) -> Unit,
     val retry: () -> Unit,
     val openSettings: () -> Unit,
+    val openAgent: (window: Long, tab: Long, pane: Long) -> Unit,
 )
+
+/** An agent opens as a conversation, everything else as a terminal. */
+private fun HomeActions.open(window: Long, tab: Tab, pane: Long) {
+    val agent = tab.panes.any { it.id == pane && it.kind == Pane.Kind.Agent }
+    if (agent) openAgent(window, tab.id, pane) else openTerminal(window, tab.id, pane)
+}
 
 /** The whole workspace of the Mac. [workspace] is null until the first snapshot; [now] is in Unix seconds. */
 @Composable
@@ -58,7 +61,6 @@ fun WorkspaceScreen(
     bottom: Dp,
     actions: HomeActions,
 ) {
-    var answering by rememberSaveable { mutableStateOf<Long?>(null) }
     val waiting = workspace?.waitingPanes().orEmpty()
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -78,18 +80,13 @@ fun WorkspaceScreen(
                         waiting = it,
                         now = now,
                         online = online,
-                        onAnswer = { answering = it.pane.id },
+                        onAnswer = { actions.open(it.window, it.tab, it.pane.id) },
                         onSeeTerminal = { actions.openTerminal(it.window, it.tab.id, it.pane.id) },
                     )
                 }
                 for (window in workspace?.windows.orEmpty()) window(window, columns, online, now, actions)
             }
         }
-    }
-
-    // Closes by itself when the agent no longer waits, for example after an answer on the Mac.
-    waiting.find { it.pane.id == answering }?.let { asked: WaitingPane ->
-        AnswerSheet(asked, onSend = { actions.answer(asked.pane.id, it) }, onDismiss = { answering = null })
     }
 }
 
@@ -111,7 +108,7 @@ private fun LazyListScope.window(window: Window, columns: Int, online: Boolean, 
     items(window.tabs.chunked(columns), key = { "tab ${it.first().id}" }) { row ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             for (tab in row) {
-                TabCard(tab, now, onOpen = { actions.openTerminal(window.id, tab.id, it) }, Modifier.weight(1f))
+                TabCard(tab, now, onOpen = { actions.open(window.id, tab, it) }, Modifier.weight(1f))
             }
             repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
         }

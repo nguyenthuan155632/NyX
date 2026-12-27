@@ -34,7 +34,14 @@ fun NyxApp(container: AppContainer) {
             if (macName == null) {
                 PairFlow(container.link, shown)
             } else {
-                MainScreen(container.link, container.themes, macName, online = shown is LinkState.Connected)
+                MainScreen(
+                    container.link,
+                    container.themes,
+                    macName,
+                    online = shown is LinkState.Connected,
+                    agents = container.agents,
+                    replyVoice = container.replyVoice,
+                )
             }
         }
     }

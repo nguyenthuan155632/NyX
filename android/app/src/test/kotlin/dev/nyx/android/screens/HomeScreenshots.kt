@@ -76,14 +76,6 @@ class HomeScreenshots(private val theme: String) {
     fun landscape() = home("home-nothing-waiting-landscape", quiet)
 
     @Test
-    fun answer() {
-        show { Home(waiting, online = true) }
-        compose.openSheet("Answer")
-        compose.onNodeWithText("Send").assertExists()
-        capture("home-answer-$theme")
-    }
-
-    @Test
     fun unpair() {
         val themes = ThemeStore(ApplicationProvider.getApplicationContext())
         show { MainFrame(Destination.Settings, 0, {}) { SettingsScreen("MacBook Pro", true, themes, it) {} } }
@@ -129,7 +121,7 @@ private fun Home(workspace: Workspace?, online: Boolean) {
             workspace = workspace,
             now = NOW,
             bottom = bottom,
-            actions = HomeActions({ _, _, _ -> }, { _, _ -> }, {}, {}, {}),
+            actions = HomeActions({ _, _, _ -> }, {}, {}, {}, { _, _, _ -> }),
         )
     }
 }

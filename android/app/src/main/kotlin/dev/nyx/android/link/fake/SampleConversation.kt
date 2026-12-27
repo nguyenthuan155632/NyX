@@ -1,0 +1,129 @@
+package dev.nyx.android.link.fake
+
+import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentAsk.Option
+import dev.nyx.android.link.AgentItem
+import dev.nyx.android.link.AgentItem.Message
+import dev.nyx.android.link.AgentItem.Prompt
+import dev.nyx.android.link.AgentItem.Step
+import dev.nyx.android.link.DiffLine
+import dev.nyx.android.link.DiffLine.Kind.Added
+import dev.nyx.android.link.DiffLine.Kind.Gap
+import dev.nyx.android.link.DiffLine.Kind.Removed
+import dev.nyx.android.link.DiffLine.Kind.Same
+import dev.nyx.android.link.StepDetail
+
+/** The conversation of the agent designs. */
+object SampleConversation {
+    private const val RED = "\u001b[31m"
+    private const val GREEN = "\u001b[32m"
+    private const val DIM = "\u001b[90m"
+    private const val PLAIN = "\u001b[0m"
+
+    const val STOPPED = "Its process ended with code 1. The edits it made are still there."
+
+    val edits: List<AgentItem> = listOf(
+        Prompt("p1", "The login keeps timing out before the token refreshes. Find out why and fix it."),
+        Message(
+            "m1",
+            "The refresh timer starts from when the page loads, not from when the token was issued. " +
+                "I’ll move it and add a test.",
+        ),
+        Step("s1", Step.Kind.Read, "Read 3 files", note = "src/auth"),
+        Step("s2", Step.Kind.Edit, "Edited timeout.ts", added = 12, removed = 4),
+        Step("s3", Step.Kind.Edit, "Edited session.ts", added = 4, removed = 3),
+    )
+
+    val working: List<AgentItem> = edits + listOf(
+        Step(
+            "s4",
+            Step.Kind.Run,
+            "Ran pnpm test auth",
+            result = "1 failed",
+            failed = true,
+            excerpt = "$RED✗ refreshes before expiry$PLAIN\n" +
+                "  expected ${GREEN}200$PLAIN, got ${RED}401$PLAIN",
+        ),
+        Message("m2", "One test still fails: the clock is mocked after the timer starts. Fixing the order."),
+    )
+
+    val tested: List<AgentItem> = edits + Message(
+        "m3",
+        "All 25 tests pass. The fix needs a new column, so staging has to be migrated before I can check it there.",
+    )
+
+    val finished: List<AgentItem> = tested + listOf(
+        Step("s5", Step.Kind.Run, "Ran pnpm test auth", result = "25 passed"),
+        Message(
+            "m4",
+            "The login holds now. What changed:\n\n" +
+                "- the timer starts at `issuedAt`, **not** at page load\n" +
+                "- `session.ts` asks for a new token *once*, then gives up\n\n" +
+                "To try it yourself:\n\n```sh\npnpm test auth --watch\n```",
+        ),
+    )
+
+    fun permission(since: Long) = AgentAsk.Permission(
+        id = "a1",
+        question = "Run the database migration on staging?",
+        tool = "Bash",
+        command = "pnpm db:migrate --env staging",
+        folder = "~/code/api-server",
+        branch = "fix/login-timeout",
+        since = since,
+    )
+
+    fun risky(since: Long) = AgentAsk.Permission(
+        id = "a2",
+        question = "Push over the main branch?",
+        tool = "Bash",
+        command = "git push --force origin main",
+        folder = "~/code/web",
+        branch = "main",
+        risky = true,
+        since = since,
+    )
+
+    fun choice(since: Long) = AgentAsk.Choice(
+        id = "a3",
+        question = "How should expired sessions behave?",
+        options = listOf(
+            Option("Refresh quietly", "The person never notices"),
+            Option("Ask them to sign in", "Safer, but interrupts"),
+            Option("Refresh once, then ask", "What the web app does today"),
+        ),
+        since = since,
+    )
+
+    /** What the Mac would send for a step that is opened. */
+    fun detail(step: Step): StepDetail = when (step.kind) {
+        Step.Kind.Edit -> StepDetail.Diff(edit)
+        Step.Kind.Run -> StepDetail.Output(if (step.failed) failedRun else passedRun)
+        else -> StepDetail.Output("src/auth/timeout.ts\nsrc/auth/session.ts\nsrc/auth/token.ts")
+    }
+
+    private val edit = listOf(
+        DiffLine(Same, "export function startRefresh(token) {", 28),
+        DiffLine(Removed, "  const ttl = 15 * 60_000", 29),
+        DiffLine(Removed, "  setTimeout(refresh, ttl - EARLY)", 30),
+        DiffLine(Added, "  const age = Date.now() - token.issuedAt", 29),
+        DiffLine(Added, "  const left = token.ttl - age - EARLY", 30),
+        DiffLine(Added, "  setTimeout(refresh, Math.max(0, left))", 31),
+        DiffLine(Same, "}", 32),
+        DiffLine(Gap, ""),
+        DiffLine(Same, "export function stopRefresh() {", 41),
+        DiffLine(Added, "  clearTimeout(timer)", 42),
+    )
+
+    private const val failedRun = "$DIM> vitest run auth$PLAIN\n\n" +
+        "$GREEN✓$PLAIN session.test.ts $DIM(18)$PLAIN\n" +
+        "$RED✗ timeout.test.ts$PLAIN $DIM(7)$PLAIN\n" +
+        "  $RED✗ refreshes before expiry$PLAIN\n" +
+        "    expected ${GREEN}200$PLAIN, got ${RED}401$PLAIN\n\n" +
+        "Tests  ${RED}1 failed$PLAIN | ${GREEN}24 passed$PLAIN"
+
+    private const val passedRun = "$DIM> vitest run auth$PLAIN\n\n" +
+        "$GREEN✓$PLAIN session.test.ts $DIM(18)$PLAIN\n" +
+        "$GREEN✓$PLAIN timeout.test.ts $DIM(7)$PLAIN\n\n" +
+        "Tests  ${GREEN}25 passed$PLAIN $DIM in 1.7s$PLAIN"
+}

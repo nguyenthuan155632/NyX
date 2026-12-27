@@ -26,3 +26,7 @@ enum class Destination(val label: String, val glyph: Glyph, val route: Any) {
     Findings("Findings", Glyphs.Findings, FindingsRoute),
     Settings("Settings", Glyphs.Settings, SettingsRoute),
 }
+
+/** The conversation of the agent in one pane, with the same ids. */
+@Serializable
+data class AgentRoute(val window: Long, val tab: Long, val pane: Long)

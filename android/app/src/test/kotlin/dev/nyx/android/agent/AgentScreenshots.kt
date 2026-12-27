@@ -1,0 +1,160 @@
+package dev.nyx.android.agent
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import dev.nyx.android.agent.ask.TapGate
+import dev.nyx.android.agent.voice.FakeVoiceSource
+import dev.nyx.android.link.AgentItem.Step
+import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.fake.SampleConversation
+import dev.nyx.android.main.MainFrame
+import dev.nyx.android.screens.PHONE
+import dev.nyx.android.screens.PHONE_LANDSCAPE
+import dev.nyx.android.screens.TABLET
+import dev.nyx.android.screens.capture
+import dev.nyx.android.screens.show
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.ParameterizedRobolectricTestRunner.Parameters
+import org.robolectric.annotation.Config
+
+private const val FOLDABLE = "w904dp-h840dp-xhdpi"
+
+/** The pictures carry the names of the files in design/android. */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = PHONE)
+class AgentScreenshots(private val theme: String) {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val sample = SampleConversation
+    private val permission = view(AgentStatus.Waiting, sample.tested, sample.permission(SINCE))
+    private val risky = view(AgentStatus.Waiting, sample.tested, sample.risky(SINCE), name = "codex")
+    private val choice = view(AgentStatus.Waiting, sample.edits, sample.choice(SINCE))
+
+    private fun picture(
+        name: String,
+        fontScale: Float = 1f,
+        taps: List<String> = emptyList(),
+        content: @Composable () -> Unit,
+    ) {
+        compose.show(dark = theme == "dark", fontScale, content)
+        pause(TapGate.RISE_MS + 100)
+        for (tap in taps) {
+            if (tap == "Speak") compose.onNodeWithContentDescription(tap).performClick()
+            else compose.onNodeWithText(tap).performClick()
+            pause(600)
+        }
+        capture("$name-$theme")
+    }
+
+    private fun pause(millis: Long) = compose.mainClock.advanceTimeBy(millis)
+
+    @Test
+    fun working() = picture("agent-working") {
+        Page(view(AgentStatus.Working("Editing timeout.test.ts"), sample.working))
+    }
+
+    @Test
+    fun asksPermission() = picture("agent-asks-permission") { Page(permission) }
+
+    @Test
+    fun asksToChoose() = picture("agent-asks-you-to-choose") { Page(choice) }
+
+    @Test
+    fun asksForSomethingRisky() = picture("agent-asks-risky") { Page(risky) }
+
+    @Test
+    fun confirmsSomethingRisky() =
+        picture("agent-asks-risky-again", taps = listOf("Approve once")) { Page(risky) }
+
+    @Test
+    fun replyByVoice() = picture(
+        "agent-reply-by-voice",
+        taps = listOf("Reply with something else", "Speak"),
+    ) { Page(permission, ScriptedVoice(FakeVoiceSource.SENTENCE)) }
+
+    @Test
+    fun replyInWords() = picture("agent-reply-in-words", taps = listOf("Reply with something else")) { Page(permission) }
+
+    @Test
+    fun finished() = picture("agent-finished") { Page(view(AgentStatus.Finished, sample.finished)) }
+
+    @Test
+    fun stepsOpened() {
+        val opened = sample.working.map { if (it is Step) it.copy(detail = sample.detail(it)) else it }
+        picture("agent-steps-opened", taps = listOf("Edited timeout.ts", "Ran pnpm test auth")) {
+            Page(view(AgentStatus.Finished, opened.drop(3)))
+        }
+    }
+
+    @Test
+    fun nothingAsked() = picture("agent-empty") { Page(view(AgentStatus.Ready, emptyList())) }
+
+    @Test
+    fun reading() = picture("agent-loading") { Page(view(AgentStatus.Loading, emptyList())) }
+
+    @Test
+    fun stopped() = picture("agent-stopped") { Page(view(AgentStatus.Stopped(sample.STOPPED))) }
+
+    @Test
+    fun disconnected() = picture("agent-disconnected") {
+        Page(permission.copy(status = AgentStatus.ReadOnly(AgentStatus.Waiting)))
+    }
+
+    @Test
+    fun disconnectedChoice() = picture("agent-disconnected-choice") {
+        Page(choice.copy(status = AgentStatus.ReadOnly(AgentStatus.Waiting)))
+    }
+
+    @Test
+    fun noConversation() = picture("agent-unavailable") { Page(view(AgentStatus.Unavailable, emptyList())) }
+
+    /** Only the bar: the terminal under it belongs to another screen. */
+    @Test
+    fun rawTerminal() = picture("agent-raw-terminal") {
+        MainFrame(null, 0, {}) {
+            Column {
+                AgentTopBar("claude", statusLine(AgentStatus.Waiting, null), AgentSide.Terminal, {}, {})
+                TerminalStandIn()
+            }
+        }
+    }
+
+    @Test
+    fun largeFont() = picture("agent-asks-permission-large-font", fontScale = 2f) { Page(permission) }
+
+    @Test
+    @Config(qualifiers = PHONE_LANDSCAPE)
+    fun landscape() = picture("landscape-agent-asks") { Page(permission) }
+
+    @Test
+    @Config(qualifiers = PHONE_LANDSCAPE)
+    fun landscapeChoice() = picture("landscape-agent-asks-to-choose") { Page(choice) }
+
+    @Test
+    @Config(qualifiers = PHONE_LANDSCAPE)
+    fun landscapeWorking() = picture("landscape-agent-working") {
+        Page(view(AgentStatus.Working("Editing timeout.test.ts"), sample.working))
+    }
+
+    @Test
+    @Config(qualifiers = FOLDABLE)
+    fun foldable() = picture("foldable-chat-and-raw-terminal") { Page(permission) { TerminalStandIn() } }
+
+    @Test
+    @Config(qualifiers = TABLET)
+    fun tablet() = picture("agent-asks-permission-tablet") { Page(permission) }
+
+    companion object {
+        @JvmStatic
+        @Parameters(name = "{0}")
+        fun themes() = listOf("light", "dark")
+    }
+}

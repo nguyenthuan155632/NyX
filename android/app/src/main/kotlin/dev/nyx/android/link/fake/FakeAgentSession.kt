@@ -1,0 +1,187 @@
+package dev.nyx.android.link.fake
+
+import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentItem
+import dev.nyx.android.link.AgentItem.Message
+import dev.nyx.android.link.AgentItem.Prompt
+import dev.nyx.android.link.AgentItem.Step
+import dev.nyx.android.link.AgentSession
+import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.LinkState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
+
+/** Plays the conversation of the designs. [show] jumps to any part of it, for the debug menu. */
+class FakeAgentSession(
+    scope: CoroutineScope,
+    private val first: Scene,
+    private val linkState: StateFlow<LinkState>,
+    private val onAnswer: (String) -> Unit = {},
+    private val now: () -> Long,
+) : AgentSession {
+    private val scope = scope + SupervisorJob(scope.coroutineContext[Job])
+
+    private val doing = MutableStateFlow<AgentStatus>(AgentStatus.Loading)
+    override val status: StateFlow<AgentStatus> = combine(doing, linkState, ::seenThrough)
+        .stateIn(this.scope, SharingStarted.Eagerly, seenThrough(doing.value, linkState.value))
+
+    private val _items = MutableStateFlow<List<AgentItem>>(emptyList())
+    override val items: StateFlow<List<AgentItem>> = _items.asStateFlow()
+
+    private val _ask = MutableStateFlow<AgentAsk?>(null)
+    override val ask: StateFlow<AgentAsk?> = _ask.asStateFlow()
+
+    /** What the agent does next. A new answer replaces it. */
+    private var play: Job? = null
+    private var nextId = 1
+
+    private val online get() = linkState.value is LinkState.Connected
+
+    enum class Scene(val label: String) {
+        Working("Working"),
+        AsksPermission("Asks permission"),
+        AsksRisky("Asks for something risky"),
+        AsksToChoose("Asks to choose"),
+        Finished("Finished"),
+        Stopped("Stopped"),
+        NothingAsked("Nothing asked yet"),
+        Loading("Reading the conversation"),
+        Unavailable("No conversation to read"),
+        WorkingThenAsks("Working, then asks"),
+    }
+
+    init {
+        play = this.scope.launch {
+            delay(READ_MS)
+            show(first)
+        }
+    }
+
+    fun show(scene: Scene) {
+        play?.cancel()
+        val sample = SampleConversation
+        when (scene) {
+            Scene.Working -> set(AgentStatus.Working("Editing timeout.test.ts"), sample.working)
+            Scene.AsksPermission -> set(AgentStatus.Waiting, sample.tested, sample.permission(now()))
+            Scene.AsksRisky -> set(AgentStatus.Waiting, sample.tested, sample.risky(now()))
+            Scene.AsksToChoose -> set(AgentStatus.Waiting, sample.edits, sample.choice(now()))
+            Scene.Finished -> set(AgentStatus.Finished, sample.finished)
+            Scene.Stopped -> set(AgentStatus.Stopped(sample.STOPPED), sample.edits)
+            Scene.NothingAsked -> set(AgentStatus.Ready, emptyList())
+            Scene.Loading -> set(AgentStatus.Loading, emptyList())
+            Scene.Unavailable -> set(AgentStatus.Unavailable, emptyList())
+            Scene.WorkingThenAsks -> {
+                set(AgentStatus.Working("Editing timeout.test.ts"), sample.working)
+                thenPlay {
+                    delay(STEP_MS)
+                    add(Step(id(), Step.Kind.Edit, "Edited timeout.test.ts", added = 3, removed = 3))
+                    doing.value = AgentStatus.Working("Running pnpm test auth")
+                    delay(STEP_MS)
+                    add(Step(id(), Step.Kind.Run, "Ran pnpm test auth", result = "25 passed"))
+                    add(sample.tested.last())
+                    delay(STEP_MS)
+                    _ask.value = sample.permission(now())
+                    doing.value = AgentStatus.Waiting
+                }
+            }
+        }
+    }
+
+    override fun reply(text: String) {
+        if (!online) return
+        add(Prompt(id(), text))
+        goOn(text, "Thinking") { add(Message(id(), "Understood. I’ll do that first and tell you when it is done.")) }
+    }
+
+    override fun approve(ask: String) {
+        val asked = _ask.value as? AgentAsk.Permission ?: return
+        if (!online || asked.id != ask) return
+        goOn("Yes", "Running ${asked.command}") {
+            add(Step(id(), Step.Kind.Run, "Ran ${asked.command}", result = "done"))
+            add(Message(id(), "That went through. The fix can be checked on staging now."))
+        }
+    }
+
+    override fun deny(ask: String) {
+        if (!online || _ask.value?.id != ask) return
+        goOn("No", "Thinking") { add(Message(id(), "All right, I won’t run it. The fix stays on this branch.")) }
+    }
+
+    override fun choose(ask: String, index: Int) {
+        val asked = _ask.value as? AgentAsk.Choice ?: return
+        if (!online || asked.id != ask) return
+        val option = asked.options.getOrNull(index) ?: return
+        goOn(option.label, "Editing session.ts") {
+            add(Step(id(), Step.Kind.Edit, "Edited session.ts", added = 9, removed = 2))
+            add(Message(id(), "Expired sessions now follow **${option.label.lowercase()}**."))
+        }
+    }
+
+    override fun detail(id: String) {
+        scope.launch {
+            delay(DETAIL_MS)
+            _items.update { old ->
+                old.map { if (it is Step && it.id == id) it.copy(detail = SampleConversation.detail(it)) else it }
+            }
+        }
+    }
+
+    override fun restart() {
+        if (!online || doing.value !is AgentStatus.Stopped) return
+        doing.value = AgentStatus.Loading
+        thenPlay {
+            delay(STEP_MS)
+            doing.value = AgentStatus.Finished
+        }
+    }
+
+    override fun close() = scope.cancel()
+
+    private fun goOn(answer: String, activity: String, end: () -> Unit) {
+        onAnswer(answer)
+        _ask.value = null
+        doing.value = AgentStatus.Working(activity)
+        thenPlay {
+            delay(STEP_MS)
+            end()
+            doing.value = AgentStatus.Finished
+        }
+    }
+
+    private fun thenPlay(block: suspend () -> Unit) {
+        play?.cancel()
+        play = scope.launch { block() }
+    }
+
+    private fun set(status: AgentStatus, items: List<AgentItem>, ask: AgentAsk? = null) {
+        _items.value = items
+        _ask.value = ask
+        doing.value = status
+    }
+
+    private fun add(item: AgentItem) = _items.update { it + item }
+
+    private fun id() = "new ${nextId++}"
+
+    companion object {
+        const val READ_MS = 600L
+        const val DETAIL_MS = 300L
+        const val STEP_MS = 2_500L
+    }
+}
+
+/** Without the link, all that is known of the agent is what it was doing before. */
+private fun seenThrough(doing: AgentStatus, link: LinkState): AgentStatus =
+    if (link is LinkState.Connected) doing else AgentStatus.ReadOnly(doing)

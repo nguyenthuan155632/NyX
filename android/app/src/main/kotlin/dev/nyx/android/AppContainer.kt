@@ -1,7 +1,11 @@
 package dev.nyx.android
 
 import android.content.Context
+import dev.nyx.android.agent.voice.FakeVoiceSource
+import dev.nyx.android.agent.voice.VoiceSource
+import dev.nyx.android.link.AgentLink
 import dev.nyx.android.link.NyxLink
+import dev.nyx.android.link.fake.FakeAgentLink
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.settings.ThemeStore
 import kotlinx.coroutines.CoroutineScope
@@ -16,4 +20,10 @@ class AppContainer(context: Context) {
     val link: NyxLink = FakeLink(scope)
 
     val themes = ThemeStore(context)
+
+    /** The same for the conversations of its agents. */
+    val agents: AgentLink = FakeAgentLink(scope, link)
+
+    /** Hears the replies that are spoken. */
+    val replyVoice: VoiceSource = FakeVoiceSource(scope)
 }

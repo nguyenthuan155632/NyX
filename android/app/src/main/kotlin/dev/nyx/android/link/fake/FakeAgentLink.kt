@@ -1,0 +1,36 @@
+package dev.nyx.android.link.fake
+
+import dev.nyx.android.link.AgentLink
+import dev.nyx.android.link.AgentSession
+import dev.nyx.android.link.NyxLink
+import dev.nyx.android.link.Pane
+import dev.nyx.android.link.Workspace
+import kotlinx.coroutines.CoroutineScope
+
+/** The agents of the Mac behind [link], which are not there either: each plays the conversation of the designs. */
+class FakeAgentLink(
+    private val scope: CoroutineScope,
+    private val link: NyxLink,
+    private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+) : AgentLink {
+    override fun open(pane: Long): AgentSession = FakeAgentSession(
+        scope = scope,
+        first = link.workspace.value.scene(pane),
+        linkState = link.state,
+        onAnswer = { link.answer(pane, it) },
+        now = now,
+    )
+}
+
+/** The scene that agrees with what the workspace says of the pane. */
+private fun Workspace?.scene(pane: Long): FakeAgentSession.Scene {
+    val found = this?.windows.orEmpty().flatMap { it.tabs }.flatMap { it.panes }.find { it.id == pane }
+    return when (found?.state) {
+        null -> FakeAgentSession.Scene.Unavailable
+        Pane.State.Waiting -> FakeAgentSession.Scene.AsksPermission
+        Pane.State.Working, Pane.State.Running -> FakeAgentSession.Scene.Working
+        Pane.State.Finished -> FakeAgentSession.Scene.Finished
+        Pane.State.Failed -> FakeAgentSession.Scene.Stopped
+        Pane.State.Idle -> FakeAgentSession.Scene.NothingAsked
+    }
+}

@@ -1,0 +1,206 @@
+package dev.nyx.android.agent
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import dev.nyx.android.agent.ask.TapGate
+import dev.nyx.android.link.AgentItem.Message
+import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.fake.SampleConversation
+import dev.nyx.android.screens.PHONE
+import dev.nyx.android.screens.show
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = PHONE)
+class AgentPageTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val sample = SampleConversation
+    private val calls = Calls()
+    private val voice = ScriptedVoice("Not yet.")
+    private var shown by mutableStateOf(view(AgentStatus.Loading, emptyList()))
+
+    private fun open(view: AgentView, millis: Long = 1_000) {
+        shown = view
+        compose.show(dark = false) { Page(shown, voice, calls) }
+        pause(millis)
+    }
+
+    private fun change(view: AgentView) {
+        compose.runOnUiThread { shown = view }
+        compose.waitForIdle()
+        pause(1_000)
+    }
+
+    private fun pause(millis: Long = 600) = compose.mainClock.advanceTimeBy(millis)
+
+    private fun tap(text: String) {
+        compose.onNodeWithText(text).performClick()
+        pause()
+    }
+
+    private fun tapOn(description: String) {
+        compose.onNodeWithContentDescription(description).performClick()
+        pause()
+    }
+
+    private fun sees(text: String) = compose.onNodeWithText(text).assertIsDisplayed()
+
+    private fun misses(text: String) = compose.onNodeWithText(text).assertDoesNotExist()
+
+    private val permission = view(AgentStatus.Waiting, sample.tested, sample.permission(SINCE))
+    private val risky = view(AgentStatus.Waiting, sample.tested, sample.risky(SINCE))
+    private val long = (1..40).map { Message("$it", "Message number $it") }
+
+    @Test
+    fun `an approval names its ask and is given once`() {
+        open(permission)
+        tap("Approve once")
+        compose.onNodeWithText("Approve once").assertIsNotEnabled()
+        compose.onNodeWithText("Deny").assertIsNotEnabled()
+        assertEquals(listOf("approve a1"), calls.made)
+        pause(TapGate.AGAIN_MS)
+        tap("Deny")
+        assertEquals(listOf("approve a1", "deny a1"), calls.made)
+    }
+
+    @Test
+    fun `a panel that has just risen takes no tap`() {
+        open(permission, millis = 100)
+        compose.onNodeWithText("Approve once").performClick()
+        pause()
+        assertEquals(emptyList<String>(), calls.made)
+    }
+
+    @Test
+    fun `something risky is asked twice, and a double tap approves nothing`() {
+        open(risky)
+        sees("This can’t be undone.")
+        val approve = compose.onNodeWithText("Approve once").fetchSemanticsNode().boundsInRoot.center
+        tap("Approve once")
+        assertEquals(emptyList<String>(), calls.made)
+        compose.onAllNodes(isRoot()).onLast().performTouchInput { down(approve); up() }
+        pause()
+        sees("This can’t be undone.")
+        assertEquals(emptyList<String>(), calls.made)
+        tap("Approve once")
+        tap("Yes, approve once")
+        assertEquals(listOf("approve a2"), calls.made)
+    }
+
+    @Test
+    fun `a new ask starts from its own question`() {
+        open(risky)
+        tap("Approve once")
+        change(permission)
+        misses("Yes, approve once")
+        sees("Run the database migration on staging?")
+    }
+
+    @Test
+    fun `an option is chosen by its place`() {
+        open(view(AgentStatus.Waiting, ask = sample.choice(SINCE)))
+        tap("Ask them to sign in")
+        assertEquals(listOf("choose a3 1"), calls.made)
+    }
+
+    @Test
+    fun `a reply can be written in place of an answer`() {
+        open(permission)
+        tap("Reply with something else")
+        misses("Approve once")
+        compose.onNodeWithContentDescription("Reply").performTextInput(" Back up first ")
+        pause()
+        tapOn("Send")
+        assertEquals(listOf("reply Back up first"), calls.made)
+        tap("Back to the answers")
+        sees("Approve once")
+    }
+
+    @Test
+    fun `a spoken reply is sent only when asked to`() {
+        open(view(AgentStatus.Finished))
+        tapOn("Speak")
+        sees("Not yet.")
+        tap("Cancel")
+        assertEquals(false, voice.listening.value)
+        assertEquals(emptyList<String>(), calls.made)
+        tapOn("Speak")
+        tap("Send reply")
+        assertEquals(listOf("reply Not yet."), calls.made)
+        assertEquals(false, voice.listening.value)
+    }
+
+    @Test
+    fun `without the link nothing can be answered`() {
+        open(permission.copy(status = AgentStatus.ReadOnly(AgentStatus.Waiting)))
+        sees("Mac offline. Answers can’t be sent now.")
+        compose.onNodeWithText("Approve once").assertIsNotEnabled()
+        sees("It is still waiting. Nothing was approved.")
+        tap("Retry")
+        assertEquals(listOf("retry"), calls.made)
+    }
+
+    @Test
+    fun `a stopped agent can be started again`() {
+        open(view(AgentStatus.Stopped(sample.STOPPED)))
+        tap("Start again")
+        tap("See terminal")
+        assertEquals(listOf("restart", "terminal"), calls.made)
+    }
+
+    @Test
+    fun `opening a step asks for its detail`() {
+        open(view(AgentStatus.Finished))
+        tap("Edited session.ts")
+        sees("Reading…")
+        assertEquals(listOf("detail s3"), calls.made)
+        tap("Edited session.ts")
+        misses("Reading…")
+    }
+
+    @Test
+    fun `the end is followed until the person scrolls away`() {
+        open(view(AgentStatus.Finished, long))
+        sees("Message number 40")
+        change(shown.copy(items = long + Message("41", "Message number 41")))
+        sees("Message number 41")
+        misses("New messages")
+
+        compose.onAllNodes(isRoot()).onLast().performTouchInput { swipeDown(startY = centerY, endY = bottom * 0.8f) }
+        pause(2_000)
+        misses("Message number 41")
+        misses("New messages")
+        change(shown.copy(items = shown.items + Message("42", "Message number 42")))
+        misses("Message number 42")
+        tap("New messages")
+        pause(2_000)
+        sees("Message number 42")
+        misses("New messages")
+    }
+
+    @Test
+    fun `the panel with the answers does not hide the end`() {
+        open(view(AgentStatus.Working("Thinking"), long))
+        change(view(AgentStatus.Waiting, long, sample.permission(SINCE)))
+        sees("Message number 40")
+    }
+}

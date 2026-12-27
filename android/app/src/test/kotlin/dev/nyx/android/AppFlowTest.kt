@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import dev.nyx.android.link.fake.FakeAgentSession
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeLink.Scene
 import org.junit.Assert.assertEquals
@@ -141,9 +142,49 @@ class AppFlowTest {
     fun `an answer quiets the workspace`() {
         show(Scene.AgentWaiting)
         tap("Answer")
-        tap("Yes")
+        settle()
+        settle(FakeAgentSession.READ_MS)
+        sees("claude wants to run a command")
+        tap("Approve once")
         settle(FakeLink.CHANGE_MS)
+        back()
         sees("All quiet")
+    }
+
+    @Test
+    fun `an agent opens as a conversation, with its terminal one tap away`() {
+        show(Scene.NothingWaiting)
+        compose.onNodeWithText("codex", useUnmergedTree = true).performClick()
+        settle()
+        settle(FakeAgentSession.READ_MS)
+        sees("Working in web")
+        sees("Editing timeout.test.ts")
+        compose.onNodeWithContentDescription("Terminal").performClick()
+        settle()
+        sees("The terminal arrives in the next version.")
+        back()
+        sees("Working in web")
+        show(Scene.Reconnecting)
+        sees("Last seen working")
+        tap("Retry")
+        settle(FakeLink.RECONNECT_MS)
+        sees("Working in web")
+        back()
+        sees("All quiet")
+    }
+
+    @Test
+    fun `turning the phone keeps the conversation and the draft`() {
+        show(Scene.NothingWaiting)
+        compose.onNodeWithText("claude", useUnmergedTree = true).performClick()
+        settle()
+        settle(FakeAgentSession.READ_MS)
+        compose.onNodeWithContentDescription("Reply").performTextInput("Try again")
+        settle()
+        compose.activityRule.scenario.recreate()
+        settle()
+        sees("Editing timeout.test.ts")
+        sees("Try again")
     }
 
     @Test

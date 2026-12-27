@@ -32,10 +32,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import dev.nyx.android.agent.AgentScreen
+import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.WideFrom
 import dev.nyx.android.home.HomeActions
 import dev.nyx.android.home.WorkspaceScreen
+import dev.nyx.android.link.AgentLink
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.settings.SettingsScreen
@@ -45,7 +48,14 @@ import dev.nyx.android.words.waitingPanes
 
 /** Everything after pairing. [online] is false while the link is down and the last workspace is still shown. */
 @Composable
-fun MainScreen(link: NyxLink, themes: ThemeStore, macName: String, online: Boolean) {
+fun MainScreen(
+    link: NyxLink,
+    themes: ThemeStore,
+    macName: String,
+    online: Boolean,
+    agents: AgentLink,
+    replyVoice: VoiceSource,
+) {
     val nav = rememberNavController()
     val workspace by link.workspace.collectAsStateWithLifecycle()
     val current = nav.currentBackStackEntryAsState().value?.destination
@@ -71,10 +81,10 @@ fun MainScreen(link: NyxLink, themes: ThemeStore, macName: String, online: Boole
                     bottom = bottom,
                     actions = HomeActions(
                         openTerminal = { window, tab, pane -> nav.navigate(TerminalRoute(window, tab, pane)) },
-                        answer = link::answer,
                         newTab = link::newTab,
                         retry = link::retry,
                         openSettings = { nav.select(Destination.Settings) },
+                        openAgent = { window, tab, pane -> nav.navigate(AgentRoute(window, tab, pane)) },
                     ),
                 )
             }
@@ -84,6 +94,19 @@ fun MainScreen(link: NyxLink, themes: ThemeStore, macName: String, online: Boole
             composable<TerminalRoute> { entry ->
                 val route = entry.toRoute<TerminalRoute>()
                 TerminalScreen(workspace.paneName(route), bottom, onBack = { nav.popBackStack() })
+            }
+            composable<AgentRoute> { entry ->
+                val route = entry.toRoute<AgentRoute>()
+                AgentScreen(
+                    agents = agents,
+                    voice = replyVoice,
+                    workspace = workspace,
+                    pane = route.pane,
+                    bottom = bottom,
+                    onBack = { nav.popBackStack() },
+                    onTerminal = { nav.otherSide(TerminalRoute(route.window, route.tab, route.pane)) },
+                    onRetry = link::retry,
+                )
             }
         }
     }
@@ -122,6 +145,15 @@ private fun NavHostController.select(destination: Destination) = navigate(destin
     popUpTo(graph.findStartDestination().id) { saveState = true }
     launchSingleTop = true
     restoreState = true
+}
+
+/**
+ * From the conversation of an agent to its terminal, or the other way. Going there and back does not pile up:
+ * the side that was open before is the one that is shown again.
+ */
+private inline fun <reified T : Any> NavHostController.otherSide(route: T) {
+    val before = previousBackStackEntry
+    if (before?.destination?.hasRoute<T>() == true && before.toRoute<T>() == route) popBackStack() else navigate(route)
 }
 
 private fun Workspace?.paneName(route: TerminalRoute): String = this?.windows.orEmpty()

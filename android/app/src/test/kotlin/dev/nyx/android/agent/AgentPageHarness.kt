@@ -1,0 +1,73 @@
+package dev.nyx.android.agent
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.nyx.android.agent.voice.VoiceSource
+import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentItem
+import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.fake.SampleConversation
+import dev.nyx.android.main.MainFrame
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** 14:32 in the time zone the tests run in is not known, so the pictures only show some time. */
+const val SINCE = 1_800_000_000L
+
+fun view(
+    status: AgentStatus,
+    items: List<AgentItem> = SampleConversation.edits,
+    ask: AgentAsk? = null,
+    name: String = "claude",
+) = AgentView(name, "api-server", "~/code/api-server", status, items, ask)
+
+/** Hears what a test says. */
+class ScriptedVoice(heard: String = "") : VoiceSource {
+    override val language = "English (US)"
+    override val listening = MutableStateFlow(false)
+    override val transcript = MutableStateFlow(heard)
+    override val level = MutableStateFlow(1f)
+
+    override fun start() {
+        listening.value = true
+    }
+
+    override fun stop() {
+        listening.value = false
+    }
+}
+
+/** Notes every call, in words. */
+class Calls {
+    val made = mutableListOf<String>()
+    val actions = AgentActions(
+        back = { made += "back" },
+        openTerminal = { made += "terminal" },
+        reply = { made += "reply $it" },
+        approve = { made += "approve $it" },
+        deny = { made += "deny $it" },
+        choose = { ask, index -> made += "choose $ask $index" },
+        detail = { made += "detail $it" },
+        restart = { made += "restart" },
+        retry = { made += "retry" },
+    )
+}
+
+@Composable
+fun Page(
+    view: AgentView,
+    voice: VoiceSource = ScriptedVoice(),
+    calls: Calls = Calls(),
+    terminal: (@Composable () -> Unit)? = null,
+) = MainFrame(null, 0, {}) { bottom -> AgentPage(view, voice, bottom, calls.actions, terminal = terminal) }
+
+/** Stands where the terminal goes, which is not built here. */
+@Composable
+fun TerminalStandIn() = Box(Modifier.fillMaxSize().background(CodeColors.background).padding(14.dp, 12.dp)) {
+    Text("> the terminal", style = AgentType.diff, color = CodeColors.ink)
+}

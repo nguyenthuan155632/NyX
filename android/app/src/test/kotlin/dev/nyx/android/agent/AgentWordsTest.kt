@@ -1,0 +1,66 @@
+package dev.nyx.android.agent
+
+import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentStatus
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import java.time.ZoneId
+
+class AgentWordsTest {
+    private fun status(status: AgentStatus, place: String? = "api-server") = statusLine(status, place)
+
+    @Test
+    fun `every status has its words`() {
+        assertEquals(StatusLine("Opening", Tone.Quiet), status(AgentStatus.Loading))
+        assertEquals(StatusLine("Ready in api-server", Tone.Quiet), status(AgentStatus.Ready))
+        assertEquals(StatusLine("Working in api-server", Tone.Working), status(AgentStatus.Working("Editing a.ts")))
+        assertEquals(StatusLine("Waiting for you", Tone.Waiting), status(AgentStatus.Waiting))
+        assertEquals(StatusLine("Finished", Tone.Finished), status(AgentStatus.Finished))
+        assertEquals(StatusLine("Stopped", Tone.Stopped), status(AgentStatus.Stopped("It crashed.")))
+    }
+
+    @Test
+    fun `without a place the status stands alone`() {
+        assertEquals("Working", status(AgentStatus.Working(), null).text)
+        assertEquals("Ready", status(AgentStatus.Ready, " ").text)
+    }
+
+    @Test
+    fun `without the link it tells what was seen last`() {
+        fun last(status: AgentStatus?) = status(AgentStatus.ReadOnly(status))
+        assertEquals(StatusLine("Last seen waiting for you", Tone.Quiet), last(AgentStatus.Waiting))
+        assertEquals("Last seen working", last(AgentStatus.Working("x")).text)
+        assertEquals("Not connected", last(AgentStatus.Loading).text)
+        assertEquals("Not connected", last(null).text)
+    }
+
+    private fun permission(tool: String, command: String? = null) =
+        askTitle("claude", AgentAsk.Permission("1", "Go on?", tool, command))
+
+    @Test
+    fun `an ask says what it is about`() {
+        assertEquals("claude wants to run a command", permission("Bash", "pnpm test"))
+        assertEquals("claude wants to push", permission("Bash", "git push --force origin main"))
+        assertEquals("claude wants to change a file", permission("Edit"))
+        assertEquals("claude wants to use the web", permission("WebFetch"))
+        assertEquals("claude wants to use mcp__db__query", permission("mcp__db__query"))
+        assertEquals("claude wants to do something", permission(""))
+        assertEquals("codex asks you to choose", askTitle("codex", AgentAsk.Choice("1", "Which?", emptyList())))
+    }
+
+    @Test
+    fun `a missed ask says since when`() {
+        assertEquals("claude was waiting at 14:32", missedAskTitle("claude", "14:32"))
+        assertEquals("claude was waiting", missedAskTitle("claude", null))
+        val time = 1_800_000_000L
+        assertEquals("17:00", clockTime(time, ZoneId.of("Asia/Tokyo"), hours24 = true))
+        assertEquals("5:00 PM", clockTime(time, ZoneId.of("Asia/Tokyo"), hours24 = false))
+    }
+
+    @Test
+    fun `only an agent that listens takes replies`() {
+        val yes = listOf(AgentStatus.Ready, AgentStatus.Working(), AgentStatus.Waiting, AgentStatus.Finished)
+        val no = listOf(AgentStatus.Loading, AgentStatus.Stopped(), AgentStatus.ReadOnly(), AgentStatus.Unavailable)
+        assertEquals(yes, (yes + no).filter { it.takesReplies() })
+    }
+}

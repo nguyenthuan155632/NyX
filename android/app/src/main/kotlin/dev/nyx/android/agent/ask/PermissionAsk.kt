@@ -1,0 +1,179 @@
+package dev.nyx.android.agent.ask
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.nyx.android.agent.AgentButton
+import dev.nyx.android.agent.AgentGlyphs
+import dev.nyx.android.agent.AgentType
+import dev.nyx.android.agent.AnswerLook
+import dev.nyx.android.agent.CodeColors
+import dev.nyx.android.agent.QuietAnswer
+import dev.nyx.android.agent.askTitle
+import dev.nyx.android.agent.softBad
+import dev.nyx.android.design.Glyph
+import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxType
+import dev.nyx.android.link.AgentAsk.Permission
+
+/** Asks whether the agent may do something. What can't be undone is asked twice. */
+@Composable
+internal fun PermissionAsk(agent: String, ask: Permission, gate: TapGate, shape: DockShape, actions: AskActions) {
+    var confirming by rememberSaveable(ask.id) { mutableStateOf(false) }
+    val approve = { gate.answer { actions.approve(ask.id) } }
+    val deny = { gate.answer { actions.deny(ask.id) } }
+
+    BackHandler(enabled = confirming) { confirming = false }
+    Panel(
+        shape,
+        answers = {
+            if (confirming) {
+                // "Go back" is where "Approve once" was, so that a double tap approves nothing.
+                Answers(
+                    shape,
+                    first = { AnswerButton("Go back", { confirming = false }, it, AnswerLook.Outlined, shape) },
+                    second = {
+                        val yes = "Yes, approve once"
+                        AnswerButton(yes, approve, it, AnswerLook.Risky, shape, enabled = !gate.answered)
+                    },
+                )
+                QuietAnswer("Deny", deny, Modifier.fillMaxWidth(), enabled = !gate.answered)
+            } else {
+                Answers(
+                    shape,
+                    first = {
+                        val onApprove = { if (ask.risky) gate.pass { confirming = true } else approve() }
+                        val look = if (ask.risky) AnswerLook.Outlined else AnswerLook.Main
+                        AnswerButton("Approve once", onApprove, it, look, shape, AgentGlyphs.Yes, !gate.answered)
+                    },
+                    second = {
+                        AnswerButton("Deny", deny, it, AnswerLook.Outlined, shape, AgentGlyphs.No, !gate.answered)
+                    },
+                )
+                QuietAnswer(
+                    "Reply with something else",
+                    { gate.pass(actions.replyInstead) },
+                    Modifier.fillMaxWidth(),
+                    enabled = !gate.answered,
+                )
+            }
+        },
+    ) {
+        AskHeader(askTitle(agent, ask))
+        AskQuestion(if (confirming) "Approve it, although it can’t be undone?" else ask.question, shape)
+        ask.command?.let { Command(it, shape) }
+        Place(ask, shape)
+        if (ask.risky && !confirming) RiskNote()
+    }
+}
+
+/** The two answers: below each other, or side by side where there is little height, the approving one last. */
+@Composable
+private fun ColumnScope.Answers(
+    shape: DockShape,
+    first: @Composable (Modifier) -> Unit,
+    second: @Composable (Modifier) -> Unit,
+) {
+    if (shape is DockShape.Beside) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            second(Modifier.weight(1f))
+            first(Modifier.weight(1.3f))
+        }
+    } else {
+        first(Modifier.fillMaxWidth())
+        second(Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun AnswerButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    look: AnswerLook,
+    shape: DockShape,
+    glyph: Glyph? = null,
+    enabled: Boolean = true,
+) {
+    val low = shape is DockShape.Beside
+    AgentButton(
+        text,
+        onClick,
+        modifier,
+        look,
+        if (low) 56.dp else 60.dp,
+        if (low) NyxType.button else AgentType.bigButton,
+        glyph,
+        enabled,
+    )
+}
+
+/** The whole command, never cut: it is what is being approved. */
+@Composable
+private fun Command(text: String, shape: DockShape) = Text(
+    text,
+    Modifier
+        .fillMaxWidth()
+        .background(CodeColors.background, RoundedCornerShape(14.dp))
+        .padding(horizontal = 16.dp, vertical = if (shape is DockShape.Beside) 12.dp else 14.dp),
+    style = AgentType.command,
+    color = CodeColors.ink,
+)
+
+@Composable
+private fun Place(ask: Permission, shape: DockShape) {
+    // Lying on its side, the phone has room for the folder only. For a risky command the branch matters.
+    val branch = ask.branch?.takeIf { shape is DockShape.Below || ask.risky }
+    if (ask.folder == null && branch == null) return
+    val muted = Nyx.colors.muted
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        ask.folder?.let {
+            GlyphIcon(AgentGlyphs.Folder, 16.dp, muted, description = "Folder")
+            PlaceName(it, Modifier.weight(1f, fill = false))
+        }
+        branch?.let {
+            GlyphIcon(Glyphs.Branch, 15.dp, muted, description = "Branch")
+            PlaceName(it, Modifier.weight(1f, fill = false))
+        }
+    }
+}
+
+@Composable
+private fun PlaceName(text: String, modifier: Modifier) = Text(
+    text,
+    modifier,
+    style = NyxType.path,
+    color = Nyx.colors.muted,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+)
+
+@Composable
+private fun RiskNote() = Row(
+    Modifier
+        .fillMaxWidth()
+        .background(softBad, RoundedCornerShape(16.dp))
+        .padding(horizontal = 14.dp, vertical = 12.dp),
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    GlyphIcon(AgentGlyphs.Risk, 21.dp, Nyx.colors.bad)
+    Text("This can’t be undone.", style = AgentType.riskNote)
+}

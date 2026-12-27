@@ -1,0 +1,147 @@
+package dev.nyx.android.agent.ask
+
+import android.text.format.DateFormat
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import dev.nyx.android.agent.AgentButton
+import dev.nyx.android.agent.AgentType
+import dev.nyx.android.agent.AnswerLook
+import dev.nyx.android.agent.askTitle
+import dev.nyx.android.agent.clockTime
+import dev.nyx.android.agent.missedAskNote
+import dev.nyx.android.agent.missedAskTitle
+import dev.nyx.android.design.GlyphIcon
+import dev.nyx.android.design.Glyphs
+import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.NyxType
+import dev.nyx.android.link.AgentAsk
+import kotlinx.coroutines.delay
+import java.time.ZoneId
+
+/** The ways to answer. Each gets the id of the ask it is for. */
+class AskActions(
+    val approve: (ask: String) -> Unit,
+    val deny: (ask: String) -> Unit,
+    val choose: (ask: String, index: Int) -> Unit,
+    val replyInstead: () -> Unit,
+)
+
+/** What the agent wants, with the answers as large buttons. */
+@Composable
+fun AskPanel(agent: String, ask: AgentAsk, online: Boolean, shape: DockShape, actions: AskActions) {
+    if (!online) return MissedAsk(agent, ask, shape)
+
+    val gate = rememberTapGate(ask.id)
+    when (ask) {
+        is AgentAsk.Permission -> PermissionAsk(agent, ask, gate, shape, actions)
+        is AgentAsk.Choice -> ChoiceAsk(agent, ask, gate, shape, actions)
+    }
+}
+
+/**
+ * Lets one answer through for each ask. Not at once: the panel may rise under a finger that was about to touch
+ * something else. And again after a while, in case the answer was lost on the way.
+ */
+class TapGate {
+    var ready by mutableStateOf(false)
+        internal set
+    var answered by mutableStateOf(false)
+        internal set
+
+    fun answer(send: () -> Unit) {
+        if (!ready || answered) return
+        answered = true
+        send()
+    }
+
+    /** For a tap that leads on without answering. */
+    fun pass(go: () -> Unit) {
+        if (ready) go()
+    }
+
+    companion object {
+        const val RISE_MS = 400L
+        const val AGAIN_MS = 8_000L
+    }
+}
+
+@Composable
+private fun rememberTapGate(ask: String): TapGate {
+    val gate = remember(ask) { TapGate() }
+    LaunchedEffect(gate) {
+        delay(TapGate.RISE_MS)
+        gate.ready = true
+    }
+    LaunchedEffect(gate, gate.answered) {
+        if (!gate.answered) return@LaunchedEffect
+        delay(TapGate.AGAIN_MS)
+        gate.answered = false
+    }
+    return gate
+}
+
+@Composable
+internal fun AskHeader(title: String) = Row(
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    GlyphIcon(Glyphs.Waiting, 20.dp, Nyx.colors.accent, onTop = Nyx.colors.onAccent)
+    Text(
+        title,
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        style = NyxType.label,
+        color = Nyx.colors.onTint,
+    )
+}
+
+@Composable
+internal fun AskQuestion(text: String, shape: DockShape) = Text(
+    text,
+    Modifier.semantics { heading() },
+    style = if (shape is DockShape.Beside) AgentType.lowQuestion else NyxType.question,
+)
+
+/** While the link is down the question can be read, but not answered. */
+@Composable
+private fun MissedAsk(agent: String, ask: AgentAsk, shape: DockShape) {
+    val hours24 = DateFormat.is24HourFormat(LocalContext.current)
+    val time = ask.since?.let { clockTime(it, ZoneId.systemDefault(), hours24) }
+    Panel(
+        shape,
+        answers = {
+            if (ask is AgentAsk.Permission) {
+                for (answer in listOf("Approve once", "Deny")) {
+                    AgentButton(answer, {}, Modifier.fillMaxWidth(), AnswerLook.Outlined, enabled = false)
+                }
+            }
+            Text(
+                missedAskNote(ask),
+                Modifier.fillMaxWidth(),
+                style = NyxType.rowText,
+                color = Nyx.colors.muted,
+                textAlign = TextAlign.Center,
+            )
+        },
+    ) {
+        AskHeader(missedAskTitle(agent, time))
+        AskQuestion(ask.question, shape)
+        if (ask is AgentAsk.Choice) Options(ask.options, enabled = false) {}
+    }
+}

@@ -1,0 +1,274 @@
+package dev.nyx.android.agent
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.nyx.android.agent.ask.AskActions
+import dev.nyx.android.agent.ask.AskPanel
+import dev.nyx.android.agent.ask.DockShape
+import dev.nyx.android.agent.voice.VoicePanel
+import dev.nyx.android.agent.voice.VoiceSource
+import dev.nyx.android.agent.voice.VoiceState
+import dev.nyx.android.design.LowBelow
+import dev.nyx.android.design.Nyx
+import dev.nyx.android.design.WideFrom
+import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.AgentItem
+import dev.nyx.android.link.AgentStatus
+
+/** One agent as the page shows it. [place] is the title of its tab. */
+data class AgentView(
+    val name: String,
+    val place: String?,
+    val folder: String?,
+    val status: AgentStatus,
+    val items: List<AgentItem>,
+    val ask: AgentAsk?,
+)
+
+class AgentActions(
+    val back: () -> Unit,
+    val openTerminal: () -> Unit,
+    val reply: (String) -> Unit,
+    val approve: (ask: String) -> Unit,
+    val deny: (ask: String) -> Unit,
+    val choose: (ask: String, index: Int) -> Unit,
+    val detail: (id: String) -> Unit,
+    val restart: () -> Unit,
+    val retry: () -> Unit,
+)
+
+/** What is below the conversation, or beside it. */
+internal sealed interface Dock {
+    data class Answers(val ask: AgentAsk) : Dock
+    data object Field : Dock
+    data object Voice : Dock
+}
+
+/** From this width on, the conversation and the terminal stand beside each other. */
+internal val BothFrom = 840.dp
+
+/**
+ * The conversation with an agent. [terminal] is the terminal of the same pane, shown beside it on a screen that
+ * is wide enough; without one, such a screen shows only the conversation.
+ */
+@Composable
+fun AgentPage(
+    view: AgentView,
+    voice: VoiceSource,
+    bottom: Dp,
+    actions: AgentActions,
+    modifier: Modifier = Modifier,
+    titleModifier: Modifier = Modifier,
+    terminal: (@Composable () -> Unit)? = null,
+) {
+    BoxWithConstraints(modifier.fillMaxSize().background(Nyx.colors.background)) {
+        val low = maxHeight < LowBelow && maxWidth >= WideFrom
+        val both = terminal != null && maxWidth >= BothFrom && !low
+        val shape = if (low) DockShape.Beside(bottom) else DockShape.Below(bottom, maxHeight * 0.75f)
+        if (both) {
+            Row {
+                Chat(view, voice, shape, bottom, actions, titleModifier, switch = false, Modifier.weight(1f))
+                TerminalBeside(terminal)
+            }
+        } else {
+            Chat(view, voice, shape, bottom, actions, titleModifier, switch = true, Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun Chat(
+    view: AgentView,
+    voice: VoiceSource,
+    shape: DockShape,
+    bottom: Dp,
+    actions: AgentActions,
+    titleModifier: Modifier,
+    switch: Boolean,
+    modifier: Modifier,
+) {
+    val ask = view.ask
+    val online = view.status !is AgentStatus.ReadOnly
+    var draft by rememberSaveable { mutableStateOf("") }
+    var speaking by rememberSaveable { mutableStateOf(false) }
+    // Holds until the agent asks something else, so that the answers do not come back while a reply is on its way.
+    var writing by rememberSaveable(ask?.id) { mutableStateOf(false) }
+
+    // The microphone never stays open behind another app.
+    LifecycleStartEffect(voice) {
+        onStopOrDispose {
+            if (speaking) voice.stop()
+            speaking = false
+        }
+    }
+    fun stopSpeaking() {
+        voice.stop()
+        speaking = false
+    }
+    BackHandler(enabled = writing) { writing = false }
+    BackHandler(enabled = speaking) { stopSpeaking() }
+
+    val dock = when {
+        speaking -> Dock.Voice
+        ask != null && !writing -> Dock.Answers(ask)
+        else -> Dock.Field
+    }
+    val top: @Composable () -> Unit = {
+        AgentTopBar(
+            name = view.name,
+            status = statusLine(view.status, view.place),
+            side = AgentSide.Chat,
+            onBack = actions.back.takeIf { switch },
+            onSwitch = if (switch) ({ actions.openTerminal() }) else null,
+            titleModifier = titleModifier,
+        )
+    }
+    val conversation: @Composable (Modifier) -> Unit = { place ->
+        Middle(view, online, shape, dock, bottom, actions, onQuestion = { stopSpeaking(); writing = false }, place)
+    }
+    val below: @Composable (Dock) -> Unit = { shown ->
+        when (shown) {
+            is Dock.Answers -> AskPanel(
+                view.name,
+                shown.ask,
+                online,
+                shape,
+                AskActions(actions.approve, actions.deny, actions.choose, replyInstead = { writing = true }),
+            )
+            Dock.Voice -> {
+                val listening by voice.listening.collectAsStateWithLifecycle()
+                val transcript by voice.transcript.collectAsStateWithLifecycle()
+                val level by voice.level.collectAsStateWithLifecycle()
+                VoicePanel(
+                    VoiceState(listening, transcript, level, voice.language),
+                    canSend = online,
+                    shape = shape,
+                    onCancel = ::stopSpeaking,
+                    onSend = {
+                        actions.reply(transcript.trim())
+                        stopSpeaking()
+                    },
+                )
+            }
+            Dock.Field -> ReplyBar(
+                text = draft,
+                onChange = { draft = it },
+                hint = if (view.status == AgentStatus.Ready) "Ask ${view.name}" else "Reply to ${view.name}",
+                enabled = view.status.takesReplies(),
+                line = view.status.takesReplies() && view.items.isNotEmpty(),
+                focus = writing,
+                bottom = bottom,
+                onSpeak = {
+                    voice.start()
+                    speaking = true
+                },
+                onSend = {
+                    actions.reply(draft.trim())
+                    draft = ""
+                },
+                onAnswers = if (ask != null) ({ writing = false }) else null,
+            )
+        }
+    }
+
+    if (shape is DockShape.Beside && dock != Dock.Field) {
+        Row(modifier) {
+            Column(Modifier.weight(1f)) {
+                top()
+                if (!online) OfflineBanner(actions.retry)
+                conversation(Modifier.weight(1f))
+            }
+            Box(Modifier.width(420.dp).fillMaxHeight()) { DockContent(dock, below) }
+        }
+    } else {
+        Column(modifier) {
+            top()
+            if (!online) OfflineBanner(actions.retry)
+            conversation(Modifier.weight(1f))
+            DockContent(dock, below)
+        }
+    }
+}
+
+/** A new panel rises from below; the conversation makes room for it at once. */
+@Composable
+private fun DockContent(dock: Dock, content: @Composable (Dock) -> Unit) = AnimatedContent(
+    targetState = dock,
+    transitionSpec = {
+        val enter = slideInVertically(tween(260)) { it / 2 } + fadeIn(tween(160))
+        (enter togetherWith fadeOut(tween(90))) using SizeTransform(clip = false) { _, _ -> snap() }
+    },
+    contentKey = { if (it is Dock.Answers) it.ask.id else it },
+    label = "dock",
+) { content(it) }
+
+@Composable
+private fun Middle(
+    view: AgentView,
+    online: Boolean,
+    shape: DockShape,
+    dock: Dock,
+    bottom: Dp,
+    actions: AgentActions,
+    onQuestion: () -> Unit,
+    modifier: Modifier,
+) {
+    val status = view.status
+    val last = if (status is AgentStatus.ReadOnly) status.last else status
+    val beside = shape is DockShape.Beside
+    when {
+        view.items.isNotEmpty() -> ConversationList(
+            agent = view.name,
+            items = view.items,
+            working = status as? AgentStatus.Working,
+            online = online,
+            gap = if (beside) 12.dp else 16.dp,
+            // Only beside a panel does the conversation itself reach down to the system bar.
+            bottom = if (beside && dock != Dock.Field) bottom else 0.dp,
+            end = ConversationEnd(
+                question = view.ask?.question?.takeIf { dock !is Dock.Answers },
+                onQuestion = onQuestion,
+                stopped = status as? AgentStatus.Stopped,
+                onTerminal = actions.openTerminal,
+                onRestart = actions.restart,
+            ),
+            onDetail = actions.detail,
+            modifier = modifier.alpha(if (online) 1f else 0.6f),
+        )
+        last == null || last == AgentStatus.Loading -> ReadingSkeleton(modifier)
+        last == AgentStatus.Unavailable -> NoConversation(view.name, actions.openTerminal, modifier)
+        else -> NothingAsked(view.name, view.folder, modifier)
+    }
+}
+
+/** Whether what is typed now would reach the agent. */
+internal fun AgentStatus.takesReplies(): Boolean = when (this) {
+    AgentStatus.Ready, AgentStatus.Waiting, AgentStatus.Finished, is AgentStatus.Working -> true
+    AgentStatus.Loading, AgentStatus.Unavailable, is AgentStatus.Stopped, is AgentStatus.ReadOnly -> false
+}
