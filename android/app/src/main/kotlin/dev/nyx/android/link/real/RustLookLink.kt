@@ -97,10 +97,10 @@ internal class RustLookLink(private val wire: Wire) : LookLink {
             val answer = wire.ask(request)
             if (answer !is Answer.Failed) continue
             val why = wire.words.said(wire.words.text(R.string.do_do_that), answer.error)
-            if (act !is LookAct.Text) return Result.failure(NotDone(why))
+            val unsure = begun && answer.error.leavesOpen
+            if (act !is LookAct.Text) return Result.failure(NotDone(if (unsure) wire.words.mayBeDone(why) else why, unsure))
             // What came before it is in the page.
             val rest = requests.drop(at).joinToString("") { (it as Request.LookText).text }
-            val unsure = begun && answer.error.leavesOpen
             return Result.failure(Untyped(if (unsure) "$why ${wire.words.text(R.string.look_may_be_there)}" else why, rest))
         }
         return Result.success(Unit)

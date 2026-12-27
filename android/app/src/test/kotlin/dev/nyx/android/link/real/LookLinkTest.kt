@@ -209,6 +209,10 @@ class LookLinkTest {
         assertEquals("b".repeat(1_000) + "c", refused.rest)
         assertEquals("The page is gone.", refused.message)
         mac.replies = { Answer.Failed(CoreError(CoreError.TIMED_OUT)) }
+        assertEquals(
+            "Couldn’t do that: the Mac didn’t reply in time. It may have been done all the same. Look before you try again.",
+            look.act(page, LookAct.Tap(0f, 0f)).exceptionOrNull()?.message,
+        )
         val unsure = look.act(page, LookAct.Text("sam")).exceptionOrNull() as Untyped
         assertEquals("sam", unsure.rest)
         assertTrue(unsure.message, "may have it already" in unsure.message.orEmpty())
