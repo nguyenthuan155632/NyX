@@ -10,10 +10,12 @@ import dev.nyx.android.link.Repo
 import dev.nyx.android.link.fake.FakeGitLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -48,6 +50,10 @@ class ChangesFollowTest {
             object : GitLink by FakeGitLink(backgroundScope) {
                 override val repos = this@ChangesFollowTest.repos
                 override fun status(repo: String): StateFlow<Loaded<GitStatus>> = statuses.getValue(repo)
+                override suspend fun writeMessage(repo: String): Result<String> {
+                    delay(1_000)
+                    return Result.failure(Exception("The agent stopped without a message."))
+                }
                 override suspend fun commit(repo: String, message: String) =
                     Result.failure<Nothing>(GitRefused(GitRefusal("pre-commit", "No.")))
             },
@@ -80,6 +86,22 @@ class ChangesFollowTest {
         statuses.getValue(one.id).value = files(staged = false)
         runCurrent()
         assertNull(model.refusal)
+    }
+
+    @Test
+    fun `an agent that writes the message is named until it is done, and then why there is none`() = test { model ->
+        repos.value = listOf(one.copy(agent = "claude"), two)
+        runCurrent()
+        model.writeMessage()
+        // It has something to do now, so the Mac does not offer it.
+        repos.value = listOf(one, two)
+        runCurrent()
+        assertEquals("claude", model.writer)
+        advanceTimeBy(1_100)
+        assertNull(model.writer)
+        assertNotNull(model.note)
+        model.type("M")
+        assertNull("it is written by hand now", model.note)
     }
 
     @Test

@@ -57,7 +57,8 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
     /** How many commits git has answered, whether it took them or not. */
     var answers by mutableIntStateOf(0)
         private set
-    var writing by mutableStateOf(false)
+    /** Who is writing the message. The Mac offers no agent that has something to do, so its name is kept here. */
+    var writer by mutableStateOf<String?>(null)
         private set
     var refreshing by mutableStateOf(false)
         private set
@@ -113,6 +114,7 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
     }
 
     fun type(message: String) {
+        note = null
         repo?.let { messages[it.id] = message }
     }
 
@@ -181,16 +183,17 @@ class ChangesModel(private val link: GitLink) : ViewModel() {
     }
 
     fun writeMessage() {
-        val id = repo?.id ?: return
-        if (writing) return
-        writing = true
+        val (id, agent) = repo?.let { it.id to it.agent.orEmpty() } ?: return
+        if (writer != null) return
+        writer = agent
+        note = null
         val before = messages[id]
         viewModelScope.launch {
             link.writeMessage(id)
                 // What the person typed meanwhile is not taken from them.
                 .onSuccess { if (messages[id] == before) messages[id] = it }
                 .onFailure { note = notDone(it) }
-            writing = false
+            writer = null
         }
     }
 

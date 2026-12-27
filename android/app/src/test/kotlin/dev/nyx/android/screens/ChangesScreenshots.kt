@@ -11,6 +11,7 @@ import dev.nyx.android.changes.ChangesScreen
 import dev.nyx.android.changes.FileKey
 import dev.nyx.android.changes.WrapStore
 import dev.nyx.android.findings.FindingsModel
+import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeGitLink
 import dev.nyx.android.link.fake.SampleChanges
@@ -30,7 +31,12 @@ class ChangesScreenshots(private val theme: String) {
     @get:Rule
     val compose = createComposeRule()
 
-    private val model by lazy { ChangesModel(FakeGitLink(mainScope()) { PANEL_NOW }) }
+    private var writes: suspend () -> Result<String> = { Result.success(SampleChanges.message) }
+    private val model by lazy {
+        ChangesModel(object : GitLink by FakeGitLink(mainScope(), { PANEL_NOW }) {
+            override suspend fun writeMessage(repo: String) = writes()
+        })
+    }
     private val findings by lazy { FindingsModel(FakeFindingsLink(mainScope()) { PANEL_NOW }) }
     private val wraps by lazy { WrapStore(ApplicationProvider.getApplicationContext()) }
     private val timeout = FileKey("src/auth/timeout.ts", staged = true)
@@ -94,6 +100,19 @@ class ChangesScreenshots(private val theme: String) {
         compose.onNodeWithText("Commit 2 files").performClick()
         compose.waitForIdle()
         take("commit")
+    }
+
+    @Test
+    fun nothingWritten() {
+        writes = { Result.failure(Exception("The agent stopped without a message: look at its conversation.")) }
+        show()
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Commit 2 files").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Ask claude to write it").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("The agent stopped", substring = true).assertExists()
+        take("commit-nothing-written")
     }
 
     @Test

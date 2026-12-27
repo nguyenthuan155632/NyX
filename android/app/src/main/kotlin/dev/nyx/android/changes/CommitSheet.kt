@@ -15,6 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -49,17 +52,21 @@ fun CommitSheet(model: ChangesModel, repo: Repo, online: Boolean, onDismiss: () 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.changes_message), style = NyxType.label)
             MessageField(model.message, model::type, Modifier.focusRequester(focus), rows = 4)
+            // The page and what it says are behind this sheet.
+            model.note?.let { Text(it.text(rememberWords()), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = NyxType.small, color = Nyx.colors.bad) }
             message?.tooLong?.let { Text(stringResource(R.string.changes_long_summary, it, SUMMARY_LENGTH), style = NyxType.small, color = Nyx.colors.busy) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (repo.agent != null) {
+            val writer = model.writer
+            val agent = writer ?: repo.agent
+            if (agent != null) {
                 NyxButton(
-                    if (model.writing) stringResource(R.string.changes_writing, repo.agent) else stringResource(R.string.changes_ask_write, repo.agent),
+                    stringResource(if (writer != null) R.string.changes_writing else R.string.changes_ask_write, agent),
                     model::writeMessage,
                     Modifier.weight(1f),
                     ButtonLook.Neutral,
                     ButtonSize.Small,
-                    enabled = online && !model.writing,
+                    enabled = online && writer == null,
                 )
             }
             RoundButton(

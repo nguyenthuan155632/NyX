@@ -134,7 +134,7 @@ fun ChangesScreen(
         }
         val note = (model.note ?: findings.note)?.text(words)
         PassingNote(
-            note,
+            note.takeIf { !committing },
             {
                 model.note = null
                 findings.note = null
