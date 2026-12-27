@@ -25,12 +25,21 @@ its place.
 | --- | --- | --- |
 | Pairing, the workspace, new tabs | always there | |
 | Terminal (`term`) | live, with its history; it keeps the size of the window on the Mac, so a wide one scrolls sideways | the page says so |
-| Conversation of an agent (`agent`) | live, with answers and replies | a line of text answers it, or its terminal opens |
+| Conversation of an agent (`agent`) | live, with answers and replies; under the name the model, the effort, the context and the cost, and a tap shows the rest. Each subagent has a card, which leads to its own conversation, to read; a question of one says who asks | a line of text answers it, or its terminal opens |
 | Changes (`git`) | live | the page says so |
 | Findings (`findings`) | live | the page says so |
 | Pictures of the Mac (`look`) | a page, a window or a screen, followed while it is in view; a page takes taps and text; what the Mac sent, with a silent notification | the page says so |
 | Pictures for the Mac (`upload`) | **+** beside the reply takes up to 4 from the library, the camera or the clipboard; other apps, the keyboard and a drag bring them too. In a terminal the picture key pastes the path of one | nothing offers it |
+| Any other file (`upload_files`) | **File** in the same sheet, and **Share** of any app; it goes as it is, up to the size in the `limits` of the Mac, 32 MB. Pictures and files together are at most 4 | only pictures are offered, up to 12 MB |
 | Notifications | buttons for what an agent asks | the plain question, with a text field |
+
+Some of it also needs a switch in the Phone panel of NyX. While one is off, the page says so in the words of the Mac:
+
+| To | turn on |
+| --- | --- |
+| look at pages and windows | **Let phones see NyX's pages and windows** |
+| look at a screen | **Let phones see the whole screen** |
+| send pictures and files | **Let phones send pictures and files** |
 
 While the app is in front it asks the Mac for a sign of life every ten seconds and says "Mac not
 answering" when none comes; the connection is given up only much later. A Mac that dropped the
@@ -39,6 +48,10 @@ pair again.
 
 When the connection is lost, all of them keep what they showed last and go on as soon as
 it is back. What was typed meanwhile is not sent later.
+
+NyX counts its panes anew each time it starts. When the Mac says that it was started again (`run`), a draft for
+an agent is put aside and offered, and pictures and files that waited are dropped. A Mac that does not say so is
+judged by what its panes were doing.
 
 ## Building
 
@@ -122,8 +135,8 @@ parts together and `main/MainScreen` leads from page to page.
 | `link` | What the app knows of a Mac, as interfaces and data. `link/real` reaches a real one through the Rust library: `Keeper` holds the session, `Wire` shares it, and each `Rust…Link` is on it. `link/fake` is the sample |
 | `pair` | The first screen, the scanner, links that are pasted, shared or opened |
 | `home` | The workspace. `home/wide` is for foldables and tablets |
-| `agent` | The conversation of an agent and its questions |
-| `attach` | Pictures on their way to the Mac. `Preparer` makes a file of what was picked: upright, smaller, without where it was taken. `Attachments` sends it, `Outgoing` hands it to an agent with the text, `Pasting` to a terminal, and `Outbox` keeps both for every pane |
+| `agent` | The conversation of an agent and its questions. `agent/sub` is that of a subagent |
+| `attach` | Pictures and files on their way to the Mac. `Preparer` makes a file of what was picked: upright, smaller, without where it was taken; any other file is copied as it is (`Documents`). `Attachments` sends it, `Outgoing` hands it to an agent with the text, `Pasting` to a terminal, and `Outbox` keeps both for every pane |
 | `terminal` | A pane as a terminal: drawing, keys, selection |
 | `voice` | Speech recognition, and spoken words as typed commands |
 | `changes`, `findings`, `diff` | The Git panel, the findings of a review, and the lines both show |

@@ -51,7 +51,7 @@ Colour is never the only sign: a state has an icon or a word beside its colour.
 | Pane strip | `PaneStrip` (package `terminal`) | `tint` | Switches between the panes of a tab. It scrolls when the names do not fit. |
 | Keys | `KeyPad`, `KeyLine`, `KeyCap`; `ExtraKeys` (package `terminal`) puts them together | `sunken`, `card`, `KeyShape` | The keys a phone keyboard lacks. `KeyboardKey` stands after them, as high as all their lines, and puts the keyboard away or brings it back. While the Mac takes pictures, the key for one stands over it, or before it where there is only one line. |
 | Reply field | `ReplyField` | `card`, `line`, `accent` | Writes to an agent: type, speak, send, all in one pill. With `floats` it lies over what scrolls below it. Also the note to an agent that repairs. `start` is a button before the text, `above` what goes with it. |
-| Attached pictures | `AttachedRow`, `AttachedThumb`, `AttachNote` (package `attach`) | `PictureColors`, `sunken`, `bad` | What goes with a text: small pictures in the pill, over the text. A ring fills while one is sent. The note over the pill says what is wrong and what helps; one at a time. |
+| Attached pictures and files | `AttachedRow`, `AttachedThumb`, `FileTile`, `AttachNote` (package `attach`) | `PictureColors`, `sunken`, `bad` | What goes with a text: small pictures in the pill, over the text, and files with an icon, the name and the size. A ring fills while one is sent. The note over the pill says what is wrong and what helps; one at a time. |
 | Field | `NyxField` | `card`, `FieldShape` | One line of text, or more with `minLines`. On a sheet pass `fill = Nyx.colors.background`. |
 | Switch, segments | `NyxSwitch`, `SegmentedControl`, `Segments` with `Segment` for icons | `accent`, `sunken` | On or off; one of two to four. |
 | List | `SectionTitle`, `ListCard`, `ListRow`, `RowDivider` | `card`, `line` | Settings and files. |
@@ -95,6 +95,9 @@ switch to the terminal are theirs. The rest reads as a chat:
   table and code scroll sideways in their own box and never widen the page.
 - Steps between two messages are one line in words. Those that were denied, and those that are not done yet, are counted apart. Pictures stand below that line, never inside it. What the agent does
   now is the last line, with `WorkingDots`.
+- A subagent is a card of its own between the lines of steps: its state, what it is for, its type, model, steps and time.
+  It opens its conversation, which looks the same and has no field, as nobody writes to a subagent.
+- Under the name stands in one quiet line what the agent runs with. Only a mode that is not the usual one gets a tag.
 - The reply field floats over the end of the conversation, which fades out below it. From the field down to the keyboard
   there is only the ground. Under the bar at the top the text fades out too. When the agent asks, the sheet with the
   answers takes the place of the field, and its last row leads to the field.
@@ -104,7 +107,7 @@ switch to the terminal are theirs. The rest reads as a chat:
 - Holding a message offers to copy it or to select its text. What a held finger does is among the actions of a screen
   reader too.
 
-## Pictures for the Mac
+## Pictures and files for the Mac
 
 - A picture is sent as soon as it is picked, so that sending the text takes no time. The ring on it says how far it is.
 - Nothing that was written or picked is lost: whatever goes wrong, both stay in the field until the agent has them, also
@@ -112,6 +115,9 @@ switch to the terminal are theirs. The rest reads as a chat:
 - What the Mac says about it is shown in its own words. A button stands beside it only when there is something to do.
 - When a picture may be in the prompt already, nothing is sent again by itself: the way to the terminal is offered.
 - `[Image #1]` in a prompt stands for the picture above the bubble, so the bubble leaves it out.
+- A file is an icon by its kind, its name with both ends, and its size. Under a bubble it is a chip. It cannot be opened
+  from the phone, which a tap says.
+- After a restart of NyX the text stands in the note over the field, and only a tap puts it back.
 - The path in a terminal is pasted without Return: what becomes of it is up to the person.
 
 ## Pictures of the Mac
@@ -163,6 +169,9 @@ comes in through `DetailSlots` (`home/wide/DetailArea.kt`):
 
 Each slot is given the `OpenPane` it draws. Until it is filled, a slot shows the
 state of the pane.
+
+When the open pane is closed on the Mac its place stays empty until the user opens another: keys must not reach a pane
+that nobody chose.
 
 ## Words
 
