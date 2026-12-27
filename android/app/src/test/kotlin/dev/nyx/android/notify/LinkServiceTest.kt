@@ -382,6 +382,32 @@ class LinkServiceTest {
     }
 
     @Test
+    fun `an answer that waits for the Mac after a new start is kept when the app is ended once more`() {
+        link.show(Scene.AgentWaiting)
+        service = Robolectric.buildService(LinkService::class.java).create().startCommand(0, 1)
+        pass(LinkService.SETTLE_MS + 50)
+        val reply = checkNotNull(up()).notification.actions.first { it.title.toString() == "Reply" }
+        val first = startedAgain(Scene.Loading)
+        first.press(reply, typed = "Only on my branch")
+        // It is on its way, and not left behind.
+        container.scope.launch { first.endLeftSending() }
+        pass(50)
+        val sending = checkNotNull(up()).notification
+        assertEquals("Sending “Only on my branch”", up()?.title)
+
+        link.show(Scene.NotKnown)
+        pass()
+        val kept = mutableListOf<String>()
+        val second = NoticeBoard(app, container.link, container.asks, container.settings) { _, text, _, _ -> kept += text }
+        manager.notify("pane:$CLAUDE", NoticeBoard.NOTICE, sending)
+        container.scope.launch { second.endLeftSending() }
+        pass(NoticeBoard.ARRIVE_MS)
+        assertEquals("Your answer may have been sent", up()?.title)
+        assertEquals("The Mac did not confirm it. Look at claude before you answer again.", up()?.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+        assertEquals(listOf("Only on my branch"), kept)
+    }
+
+    @Test
     fun `unlocking shows the question again, also while Android still calls the phone locked`() {
         start(Scene.AgentWaiting)
         val keyguard = shadowOf(app.getSystemService(KeyguardManager::class.java))

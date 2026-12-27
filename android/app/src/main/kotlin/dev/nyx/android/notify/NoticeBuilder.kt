@@ -91,6 +91,7 @@ class NoticeBuilder(private val context: Context) {
         if (!hidden && phase is Phase.Sending) shown.setProgress(0, 0, true)
         if (phase is Phase.Sending) shown.addExtras(LeftSending(notice.name, notice.questionKey, phase.typed).asExtras())
         if (run != null) shown.addExtras(bundleOf(RUN to run))
+        shown.addExtras(bundleOf(WHO to notice.name))
         val lockScreen =
             if (choices.questionsOnLockScreen) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE
         return shown
@@ -108,10 +109,12 @@ class NoticeBuilder(private val context: Context) {
     fun runOf(shown: Notification): String? = shown.extras.getString(RUN)
 
     /** The same as [shown], from before the app was started again, while the Mac is waited for to send [answer]. [shown] stays as it is. */
-    fun sending(shown: Notification, answer: NoticeAction.Answer): Notification = Notification.Builder.recoverBuilder(context, shown.clone())
+    fun sending(shown: Notification, questionKey: String, answer: NoticeAction.Answer): Notification = Notification.Builder.recoverBuilder(context, shown.clone())
         .setContentTitle(words.text(R.string.notice_sending, answer.label))
         .setProgress(0, 0, true)
         .setOnlyAlertOnce(true)
+        // The system may end this app too before the Mac is there.
+        .addExtras(LeftSending(shown.extras.getString(WHO) ?: words.text(R.string.agent_unnamed), questionKey, (answer.gives as? Gives.Text)?.text).asExtras())
         .build()
         // The builder leaves those that were there.
         .apply { actions = null }
@@ -219,6 +222,7 @@ class NoticeBuilder(private val context: Context) {
 
     private companion object {
         const val RUN = "dev.nyx.android.run"
+        const val WHO = "dev.nyx.android.who"
     }
 }
 

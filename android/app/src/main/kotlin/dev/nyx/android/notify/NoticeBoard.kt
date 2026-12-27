@@ -184,7 +184,7 @@ class NoticeBoard(
     private suspend fun give(pane: Long, questionKey: String, answer: NoticeAction.Answer, run: String?) {
         if (!knowsPanes()) {
             val shown = shown(pane)
-            if (shown != null) post(tag(pane), builder.sending(shown, answer))
+            if (shown != null) post(tag(pane), builder.sending(shown, questionKey, answer))
             if (!learnsPanes()) return notReached(pane, answer, shown, run)
         }
         val notice = snapshot().answerable(pane, questionKey)
@@ -256,6 +256,8 @@ class NoticeBoard(
     suspend fun endLeftSending() {
         val left = manager.activeNotifications.filter { it.id == NOTICE && posted.keys.none { pane -> tag(pane) == it.tag } }
             .mapNotNull { up -> LeftSending.of(up.notification)?.let { up to it } }
+            // One that was given since the app is back is on its way now.
+            .filter { (up, sending) -> going.keys.none { (pane, question) -> tag(pane) == up.tag && question == sending.questionKey } }
         if (left.isEmpty()) return
         val known = knowsPanes() || learnsPanes()
         for ((up, sending) in left) {
