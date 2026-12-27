@@ -13,6 +13,8 @@ import kotlin.math.sin
 /** Hears the sentence of the design, word by word, whatever is said. */
 class FakeVoiceSource(private val scope: CoroutineScope) : VoiceSource {
     override val language = "English (US)"
+    override val needsMicrophone = false
+    override val problem: StateFlow<String?> = MutableStateFlow(null)
 
     private val _listening = MutableStateFlow(false)
     override val listening: StateFlow<Boolean> = _listening.asStateFlow()

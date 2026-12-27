@@ -26,6 +26,13 @@ class TerminalState(private val session: TerminalSession?, screen: TermScreen? =
         private set
     var selection by mutableStateOf<Selection?>(null)
 
+    /** The pane keeps the size it has on the Mac, so its lines may be longer than the view is wide. */
+    var keepsSize by mutableStateOf(false)
+    private var pan by mutableFloatStateOf(0f)
+
+    /** The view goes sideways with the cursor, until a finger moves it. */
+    private var withCursor = true
+
     private val scrollback = Scrollback()
 
     /** Changes when lines were read, for those who draw them. */
@@ -40,7 +47,7 @@ class TerminalState(private val session: TerminalSession?, screen: TermScreen? =
         val screen = this.screen ?: return@derivedStateOf null
         val grid = this.grid ?: return@derivedStateOf null
         if (size.height == 0) return@derivedStateOf null
-        Viewport(grid, size.height, screen.top, screen.historySize, usedRows(screen), scroll)
+        Viewport(grid, size.height, screen.top, screen.historySize, usedRows(screen), scroll, pan)
     }
 
     val scrolledUp: Boolean by derivedStateOf { scroll > (grid?.cellHeight ?: 0f) / 2 }
@@ -58,6 +65,8 @@ class TerminalState(private val session: TerminalSession?, screen: TermScreen? =
         }
         screen = new
         scroll = scroll.coerceAtMost(viewport?.maxScroll ?: 0f)
+        pan = pan.coerceAtMost(maxPan())
+        if (withCursor) showCursor()
         // Lines the history has dropped cannot stay selected.
         selection?.let { if (it.start.line < new.top - new.historySize) selection = null }
     }
@@ -71,6 +80,30 @@ class TerminalState(private val session: TerminalSession?, screen: TermScreen? =
 
     fun toBottom() {
         scroll = 0f
+        withCursor = true
+        showCursor()
+    }
+
+    private fun maxPan(): Float {
+        val cols = screen?.cols ?: return 0f
+        val grid = this.grid ?: return 0f
+        return if (keepsSize) (cols * grid.cellWidth + 2 * grid.sidePadding - size.width).coerceAtLeast(0f) else 0f
+    }
+
+    /** Moves the text to the right by [delta] pixels and returns how much of it was possible. */
+    fun panBy(delta: Float): Float {
+        val before = pan
+        pan = (pan - delta).coerceIn(0f, maxPan())
+        if (pan != before) withCursor = false
+        return before - pan
+    }
+
+    private fun showCursor() {
+        val cursor = screen?.cursor ?: return
+        val grid = this.grid ?: return
+        val left = cursor.col * grid.cellWidth
+        val right = left + grid.cellWidth + 2 * grid.sidePadding - size.width
+        if (cursor.visible) pan = pan.coerceIn(right.coerceAtMost(left), left).coerceIn(0f, maxPan())
     }
 
     fun line(number: Long): TermLine? {
@@ -104,7 +137,7 @@ class TerminalState(private val session: TerminalSession?, screen: TermScreen? =
         val view = viewport ?: return null
         val last = maxOf(view.top + view.used - 1, view.oldest)
         val line = view.lineAt(position.y).coerceIn(view.oldest, last)
-        val col = ((position.x - view.grid.sidePadding) / view.grid.cellWidth).toInt()
+        val col = ((position.x + view.pan - view.grid.sidePadding) / view.grid.cellWidth).toInt()
         return Spot(line, col.coerceIn(0, (screen?.cols ?: 1) - 1))
     }
 

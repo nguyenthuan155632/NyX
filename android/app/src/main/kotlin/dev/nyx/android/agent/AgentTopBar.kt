@@ -107,7 +107,7 @@ private fun Status(line: StatusLine) {
 }
 
 @Composable
-private fun SideSwitch(side: AgentSide, onSwitch: (AgentSide) -> Unit) {
+internal fun SideSwitch(side: AgentSide, onSwitch: (AgentSide) -> Unit) {
     Row(
         Modifier
             .background(Nyx.colors.sunken, RoundedCornerShape(15.dp))

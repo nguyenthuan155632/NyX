@@ -13,8 +13,13 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -28,6 +33,11 @@ import dev.nyx.android.MainActivity
 import dev.nyx.android.NyxApplication
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeLink.Scene
+import dev.nyx.android.sampleLink
+import dev.nyx.android.screens.capture
+import dev.nyx.android.settings.Key
+import dev.nyx.android.settings.TerminalText
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -40,7 +50,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
-import java.util.concurrent.TimeUnit
 
 /** Uses the terminal in the real activity, with the fake Mac behind it. */
 @RunWith(RobolectricTestRunner::class)
@@ -50,8 +59,8 @@ class TerminalFlowTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     private val app get() = compose.activity.application as NyxApplication
-    private val link get() = app.container.link as FakeLink
-    private val terminal get() = compose.onNodeWithContentDescription("Terminal")
+    private val link get() = app.container.sampleLink()
+    private val terminal get() = compose.onNode(hasContentDescription("Terminal") and !isSelectable())
 
     private val shown: String
         get() = terminal.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString("\n") { it.text }
@@ -74,6 +83,13 @@ class TerminalFlowTest {
 
     private fun open(pane: String) {
         compose.onNodeWithText(pane, useUnmergedTree = true).performClick()
+        settle(1_500)
+    }
+
+    /** An agent opens as its conversation. */
+    private fun openAgent(pane: String) {
+        open(pane)
+        compose.onNodeWithContentDescription("Terminal").performClick()
         settle(1_500)
     }
 
@@ -156,7 +172,7 @@ class TerminalFlowTest {
 
     @Test
     fun `a swipe goes to the next pane`() {
-        open("claude")
+        openAgent("claude")
         terminal.performTouchInput { swipeLeft() }
         settle(1_500)
         compose.onNodeWithText("dev server").assertIsSelected()
@@ -169,9 +185,54 @@ class TerminalFlowTest {
             pinch(center - Offset(60f, 0f), center - Offset(160f, 0f), center + Offset(60f, 0f), center + Offset(160f, 0f))
         }
         settle(200)
-        assertTrue(app.container.terminalSettings.settings.value.textSize > TextSizes.DEFAULT)
+        assertTrue(app.container.settings.settings.value.terminal.size > TerminalText().size)
         settle(1_500)
         compose.onNodeWithText("columns", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `the keys above the keyboard are those of the settings`() {
+        compose.runOnUiThread { app.container.settings.changeKeyRow { it.copy(keys = listOf(Key.Tilde, Key.CtrlC)) } }
+        open("dev server")
+        compose.onNodeWithContentDescription("Pipe").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Control C").assertExists()
+        tap("shell")
+        settle(1_000)
+        key("Tilde")
+        assertTrue(shown, shown.endsWith("❯ ~"))
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h900dp-xhdpi")
+    fun `beside the tabs of a wide screen the terminal can be typed into`() {
+        compose.onAllNodesWithText("shell", useUnmergedTree = true).onFirst().performClick()
+        settle(2_000)
+        key("Pipe")
+        assertTrue(shown, shown.endsWith("❯ |"))
+        capture("terminal-beside-the-tabs")
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h900dp-xhdpi")
+    fun `the terminal of an agent stands beside its conversation`() {
+        compose.onAllNodesWithText("codex", useUnmergedTree = true).onFirst().performClick()
+        settle(1_500)
+        tap("Conversation")
+        settle(2_000)
+        terminal.assertExists()
+        compose.onNodeWithText("Editing timeout.test.ts").assertExists()
+        capture("terminal-beside-the-conversation")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun `on a large tablet the active pane is the live one`() {
+        compose.onAllNodesWithText("dev server", useUnmergedTree = true).onFirst().performClick()
+        settle(2_000)
+        assertTrue(shown, shown.contains("GET "))
+        key("Control")
+        compose.onNodeWithText("Ctrl is held for the next key. Tap C to stop the server.").assertExists()
+        capture("terminal-in-the-split")
     }
 
     @Test
@@ -230,7 +291,7 @@ class TerminalFlowTest {
         settle()
         tap("Send to agent")
         settle(1_500)
-        compose.onNodeWithText("claude").assertIsSelected()
+        compose.onNode(hasText("claude") and isSelectable()).assertIsSelected()
         assertTrue(shown, shown.endsWith("pnpm"))
     }
 
@@ -255,11 +316,11 @@ class TerminalFlowTest {
 
     @Test
     fun `a split leads to the new pane`() {
-        open("claude")
-        key("More")
+        openAgent("claude")
+        key("All panes")
         tap("Split right")
         settle(2_000)
-        compose.onNodeWithText("claude").assertExists()
+        compose.onNode(hasText("claude") and isSelectable()).assertExists()
         assertTrue(shown, shown.trim() == "❯")
         assertEquals(4, link.workspace.value!!.windows.first().tabs.first().panes.size)
     }

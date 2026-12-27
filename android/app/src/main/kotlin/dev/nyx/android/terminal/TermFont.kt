@@ -11,14 +11,15 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
-import dev.nyx.android.R
 import dev.nyx.android.link.TermRun
+import dev.nyx.android.settings.TerminalFont
+import dev.nyx.android.settings.file
 import kotlin.math.roundToInt
 
 /** The font of the cells at one size, and the [grid] that comes of it. */
-class TermFont(context: Context, size: Float, density: Density) {
+class TermFont(context: Context, font: TerminalFont, size: Float, density: Density) {
     private val plain = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = ResourcesCompat.getFont(context, R.font.jetbrains_mono)
+        typeface = ResourcesCompat.getFont(context, font.file)
         textSize = with(density) { size.sp.toPx() }
         // Without these two the letters would be moved to whole pixels, away from their cells.
         isSubpixelText = true
@@ -54,8 +55,8 @@ class TermFont(context: Context, size: Float, density: Density) {
 }
 
 @Composable
-fun rememberTermFont(size: Float): TermFont {
+fun rememberTermFont(font: TerminalFont, size: Float): TermFont {
     val context = LocalContext.current
     val density = LocalDensity.current
-    return remember(context, size, density) { TermFont(context, size, density) }
+    return remember(context, font, size, density) { TermFont(context, font, size, density) }
 }

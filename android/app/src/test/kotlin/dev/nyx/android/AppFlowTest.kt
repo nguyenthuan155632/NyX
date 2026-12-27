@@ -5,7 +5,9 @@ import android.app.NotificationManager
 import android.provider.Settings
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.performTextReplacement
 import dev.nyx.android.link.fake.FakeAgentSession
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeLink.Scene
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -26,7 +29,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
-import java.util.concurrent.TimeUnit
 
 /** Walks through the real activity with the fake Mac behind it. */
 @RunWith(RobolectricTestRunner::class)
@@ -266,8 +268,11 @@ class AppFlowTest {
         sees("Editing timeout.test.ts")
         compose.onNodeWithContentDescription("Terminal").performClick()
         settle()
-        sees("The terminal arrives in the next version.")
-        back()
+        compose.onNodeWithContentDescription("Opening the terminal").assertExists()
+        sees("Working in web")
+        compose.onNodeWithContentDescription("Chat").performClick()
+        settle()
+        sees("Editing timeout.test.ts")
         sees("Working in web")
         show(Scene.Reconnecting)
         sees("Last seen working")
@@ -304,7 +309,7 @@ class AppFlowTest {
         back()
         sees("One agent is waiting")
         tap("See terminal")
-        compose.onNodeWithText("claude").assertIsSelected()
+        compose.onNode(hasText("claude") and isSelectable()).assertIsSelected()
     }
 
     @Test

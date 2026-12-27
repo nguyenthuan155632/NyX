@@ -20,17 +20,7 @@ import dev.nyx.android.design.NyxType
 
 /** The text styles of the terminal screens that the rest of the app does not have. */
 object TerminalType {
-    @OptIn(ExperimentalTextApi::class)
-    private val MediumMono = FontFamily(
-        Font(
-            R.font.jetbrains_mono,
-            FontWeight.Medium,
-            variationSettings = FontVariation.Settings(FontVariation.weight(500)),
-        ),
-    )
-
-    val key = NyxType.smallMedium.copy(fontSize = 14.5.sp)
-    val symbolKey = key.copy(fontFamily = MediumMono)
+    val chip = NyxType.smallMedium.copy(fontSize = 14.5.sp)
     val heldNote = NyxType.smallMedium
     val note = NyxType.small.copy(fontSize = 14.5.sp)
     val banner = NyxType.smallMedium.copy(lineHeight = 19.sp)

@@ -136,7 +136,7 @@ fun SidePane(pane: Pane, here: Boolean, onClick: () -> Unit) {
         StateIcon(pane.state, 16.dp)
         Text(
             pane.name,
-            style = if (here) NyxType.label else TerminalType.key,
+            style = if (here) NyxType.label else TerminalType.chip,
             color = if (here) colors.onTint else colors.muted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

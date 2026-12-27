@@ -30,8 +30,15 @@ import dev.nyx.android.agent.ask.DockShape
 import dev.nyx.android.agent.ask.Panel
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.QuietButton
 
-data class VoiceState(val listening: Boolean, val transcript: String, val level: Float, val language: String)
+data class VoiceState(
+    val listening: Boolean,
+    val transcript: String,
+    val level: Float,
+    val language: String,
+    val problem: String? = null,
+)
 
 /** Shows what is heard while the person speaks a reply. Nothing is sent before [onSend]. */
 @Composable
@@ -39,6 +46,7 @@ fun VoicePanel(
     state: VoiceState,
     canSend: Boolean,
     shape: DockShape,
+    onAgain: () -> Unit,
     onCancel: () -> Unit,
     onSend: () -> Unit,
 ) {
@@ -68,11 +76,15 @@ fun VoicePanel(
                 style = AgentType.optionNumber,
                 color = if (state.listening) colors.onTint else colors.muted,
             )
-            Text(state.language, style = NyxType.rowText, color = colors.muted)
+            if (state.listening) {
+                Text(state.language, style = NyxType.rowText, color = colors.muted)
+            } else {
+                QuietButton("Speak again", onAgain)
+            }
         }
         val silent = state.transcript.isBlank()
         Text(
-            if (silent) "Say your reply" else state.transcript,
+            if (silent) state.problem ?: "Say your reply" else state.transcript,
             Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
             style = AgentType.spoken,
             color = if (silent) colors.muted else colors.ink,

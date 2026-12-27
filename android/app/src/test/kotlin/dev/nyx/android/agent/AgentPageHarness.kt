@@ -29,6 +29,8 @@ fun view(
 /** Hears what a test says. */
 class ScriptedVoice(heard: String = "") : VoiceSource {
     override val language = "English (US)"
+    override val needsMicrophone = false
+    override val problem = MutableStateFlow<String?>(null)
     override val listening = MutableStateFlow(false)
     override val transcript = MutableStateFlow(heard)
     override val level = MutableStateFlow(1f)

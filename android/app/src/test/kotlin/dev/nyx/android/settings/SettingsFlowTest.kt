@@ -221,7 +221,7 @@ class SettingsFlowTest {
         // Its terminal is still the same pane.
         compose.onNodeWithContentDescription("Terminal").performClick()
         settle()
-        sees("The terminal arrives in the next version.")
+        compose.onNodeWithContentDescription("Opening the terminal").assertExists()
         assertEquals(11L, app.container.notices.openPane.value)
         back()
         assertEquals(11L, app.container.notices.openPane.value)

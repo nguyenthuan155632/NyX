@@ -15,18 +15,16 @@ import kotlinx.coroutines.CoroutineScope
 class FakeTerminalLink(
     private val scope: CoroutineScope,
     private val link: NyxLink,
+    /** Changes the workspace of the stand-in Mac when a pane is opened or closed here. */
+    private val edit: ((Workspace) -> Workspace) -> Unit,
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) : TerminalLink {
     private val panes = mutableMapOf<Long, FakeSession>()
     private var nextPane = 5000L
 
     override fun open(pane: Long): TerminalSession = panes.getOrPut(pane) {
-        FakeSession(pane, scope, link, FakeShell(link.workspace.value?.pane(pane)), now, this::edit) { nextPane++ }
+        FakeSession(pane, scope, link, FakeShell(link.workspace.value?.pane(pane)), now, edit) { nextPane++ }
     }.also { it.look() }
-
-    private fun edit(change: (Workspace) -> Workspace) {
-        (link as? FakeLink)?.change(change)
-    }
 }
 
 internal val LinkState.isUp: Boolean get() = this is LinkState.Connected

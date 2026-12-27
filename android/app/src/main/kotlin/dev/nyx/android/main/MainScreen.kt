@@ -19,7 +19,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -58,6 +61,7 @@ import dev.nyx.android.home.HomeActions
 import dev.nyx.android.home.WorkspaceScreen
 import dev.nyx.android.home.wide.DetailSlots
 import dev.nyx.android.home.wide.OpenPane
+import dev.nyx.android.home.wide.PaneStateCard
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Workspace
@@ -67,7 +71,10 @@ import dev.nyx.android.notify.OpenRequest
 import dev.nyx.android.notify.TellOpenPane
 import dev.nyx.android.pair.openTailscale
 import dev.nyx.android.settings.settingsPages
+import dev.nyx.android.terminal.Around
+import dev.nyx.android.terminal.TerminalAt
 import dev.nyx.android.terminal.TerminalScreen
+import dev.nyx.android.terminal.Terminals
 import dev.nyx.android.words.waitingPanes
 
 /** Everything after pairing. [online] is false while the link is down and the last workspace is still shown. */
@@ -82,6 +89,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
     // Only the samples have more than the tabs for now.
     val sample by link.sample.collectAsStateWithLifecycle()
     val sampling = sample != null
+    val terminals = remember(container) { Terminals(link, container.terminals, container.settings) }
     val context = LocalContext.current
     val reviews by container.findings.reviews.collectAsStateWithLifecycle()
     // The destinations whose page has the screen for itself just now.
@@ -126,8 +134,20 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     tailscaleOff = (state as? LinkState.Reconnecting)?.tailscaleOff == true,
                     notKnown = state is LinkState.NotKnown,
                     slots = DetailSlots(
-                        single = { TerminalPlace(bottom) },
-                        menu = { ToConversation(it, nav) },
+                        single = { open ->
+                            if (sampling) HomeTerminal(open, terminals, Around.Beside) else NoTerminalYet(bottom)
+                        },
+                        inSplit = { open ->
+                            if (sampling && open.active) {
+                                HomeTerminal(open, terminals, Around.Card)
+                            } else {
+                                PaneStateCard(open.pane)
+                            }
+                        },
+                        menu = { open ->
+                            if (sampling) ToTerminal(open, nav)
+                            ToConversation(open, nav)
+                        },
                     ),
                 )
             }
@@ -145,15 +165,18 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
             }
             composable<TerminalRoute> { entry ->
                 val route = entry.toRoute<TerminalRoute>()
-                TellOpenPane(container.notices, route.pane)
+                var at by rememberSaveable(stateSaver = TerminalAt.Saver) {
+                    mutableStateOf(TerminalAt(route.window, route.tab, route.pane))
+                }
+                TellOpenPane(container.notices, at.pane)
+                val back: () -> Unit = { nav.popBackStack() }
+                if (!sampling) return@composable NoTerminalYet(workspace.pane(at.pane), bottom, back)
                 TerminalScreen(
-                    window = route.window,
-                    tab = route.tab,
-                    pane = route.pane,
-                    link = link,
-                    terminals = container.terminals,
-                    store = container.terminalSettings,
-                    onBack = { nav.popBackStack() },
+                    at = at,
+                    terminals = terminals,
+                    onGo = { at = it },
+                    onBack = back,
+                    onConversation = { nav.otherSide(AgentRoute(at.window, at.tab, at.pane)) },
                 )
             }
             composable<AgentRoute> { entry ->
@@ -177,6 +200,15 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     onBack = { nav.popBackStack() },
                     onTerminal = { nav.otherSide(TerminalRoute(route.window, route.tab, route.pane)) },
                     onRetry = link::retry,
+                    terminal = {
+                        TerminalScreen(
+                            at = TerminalAt(route.window, route.tab, route.pane),
+                            terminals = terminals,
+                            onGo = {},
+                            onBack = { nav.popBackStack() },
+                            around = Around.Card,
+                        )
+                    },
                 )
             }
             settingsPages(nav, container, macName, bottom)
@@ -238,10 +270,24 @@ private fun ToConversation(open: OpenPane, nav: NavHostController) {
     )
 }
 
-/** Holds the place of the terminal beside the tabs of a wide screen. */
+/** The terminal beside the tabs may be small. This gives it the screen. */
 @Composable
-private fun TerminalPlace(bottom: Dp) =
-    LaterScreen(Glyphs.Workspace, null, stringResource(R.string.main_terminal_later), bottom)
+private fun ToTerminal(open: OpenPane, nav: NavHostController) = NyxButton(
+    stringResource(R.string.home_full_screen),
+    { nav.navigate(TerminalRoute(open.window, open.tab.id, open.pane.id)) },
+    look = ButtonLook.Neutral,
+    size = ButtonSize.Small,
+)
+
+/** The terminal of the pane that is open beside the tabs. */
+@Composable
+private fun HomeTerminal(open: OpenPane, terminals: Terminals, around: Around) = TerminalScreen(
+    at = TerminalAt(open.window, open.tab.id, open.pane.id),
+    terminals = terminals,
+    onGo = { open.choose(it.tab, it.pane) },
+    onBack = {},
+    around = around,
+)
 
 private fun NavDestination?.isAt(destination: Destination): Boolean =
     this?.hasRoute(destination.route::class) == true

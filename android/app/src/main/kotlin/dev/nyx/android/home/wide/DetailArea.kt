@@ -28,8 +28,17 @@ import dev.nyx.android.link.Tab
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.words.waitingPanes
 
-/** The pane that is shown beside the tabs, in the tab it belongs to. */
-data class OpenPane(val window: Long, val tab: Tab, val pane: Pane)
+/**
+ * A pane that is shown beside the tabs, in the tab it belongs to. On a large tablet only one of them is [active].
+ * [choose] shows another in its place.
+ */
+data class OpenPane(
+    val window: Long,
+    val tab: Tab,
+    val pane: Pane,
+    val active: Boolean = true,
+    val choose: (tab: Long, pane: Long) -> Unit = { _, _ -> },
+)
 
 /**
  * What other features draw beside the tabs. Each gets the pane it is for.
@@ -70,7 +79,8 @@ internal fun Workspace.openPane(chosen: Chosen?): OpenPane? {
 @Composable
 internal fun rememberOpenPane(workspace: Workspace?): Pair<OpenPane?, (tab: Long, pane: Long) -> Unit> {
     var chosen by rememberSaveable(stateSaver = Chosen.Saver) { mutableStateOf(null) }
-    return workspace?.openPane(chosen) to { tab, pane -> chosen = Chosen(tab, pane) }
+    val choose = { tab: Long, pane: Long -> chosen = Chosen(tab, pane) }
+    return workspace?.openPane(chosen)?.copy(choose = choose) to choose
 }
 
 /** The name of a tab and its branch, at the start of the bar over its panes. */

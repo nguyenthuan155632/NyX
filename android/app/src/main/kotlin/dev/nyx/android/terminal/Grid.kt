@@ -1,21 +1,19 @@
 package dev.nyx.android.terminal
 
+import dev.nyx.android.settings.TerminalLineHeight
+import dev.nyx.android.settings.TerminalText
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-/** The sizes the text can have, in the unit the design calls pt. */
+/** The sizes two fingers can give the text: those of the settings. */
 object TextSizes {
-    const val DEFAULT = 12.5f
-    private const val SMALLEST = 7f
-    private const val LARGEST = 24f
-
     /** To half steps, within what can be read. */
-    fun snap(size: Float): Float = ((size * 2).roundToInt() / 2f).coerceIn(SMALLEST, LARGEST)
+    fun snap(size: Float): Float = ((size * 2).roundToInt() / 2f).coerceIn(TerminalText.Smallest, TerminalText.Largest)
 
     fun pinched(start: Float, zoom: Float): Float = snap(start * zoom)
 
     /** 12.5 has lines of 19 and 13.5 has lines of 21. */
-    fun lineHeight(size: Float): Int = (size * 1.54f).roundToInt()
+    fun lineHeight(size: Float): Int = (size * TerminalLineHeight).roundToInt()
 
     fun label(size: Float): String = (if (size % 1f == 0f) "${size.toInt()}" else "$size") + " pt"
 }
@@ -46,9 +44,14 @@ data class Viewport(
     val historySize: Int,
     val used: Int,
     val scroll: Float,
+    /** How far the lines are moved to the left, when they are longer than the view is wide. */
+    val pan: Float = 0f,
 ) {
     private val rest: Float
         get() = minOf(grid.topPadding, height - used * grid.cellHeight)
+
+    /** The left edge of a column. */
+    fun x(col: Int): Float = grid.x(col) - pan
 
     /** The top edge of a line. */
     fun y(line: Long): Float = rest + (line - top) * grid.cellHeight + scroll

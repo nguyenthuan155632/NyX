@@ -37,6 +37,10 @@ enum class Key(val face: String, val spoken: String, val isWord: Boolean = false
     OpenBrace("{", "Opening brace"),
     CloseBrace("}", "Closing brace"),
     Backslash("\\", "Backslash"),
+    Star("*", "Star"),
+    Greater(">", "Greater than"),
+    Enter("↵", "Return"),
+    Delete("Delete", "Delete", isWord = true, short = "Del"),
     ;
 
     companion object {

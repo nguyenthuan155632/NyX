@@ -52,18 +52,27 @@ suspend fun PointerInputScope.detectSelection(state: TerminalState, onStart: () 
     )
 }
 
-/** A swipe to the side goes to the next pane, or back to the one before. */
-suspend fun PointerInputScope.detectPaneSwipe(onSwipe: (Int) -> Unit) {
+/**
+ * A swipe to the side goes to the next pane, or back to the one before. Where [onPan] can move long lines, which it
+ * says with how far it did, the finger does that instead.
+ */
+suspend fun PointerInputScope.detectPaneSwipe(onPan: (Float) -> Float, onSwipe: (Int) -> Unit) {
     var moved = 0f
+    var panned = false
     var speed = VelocityTracker()
     detectHorizontalDragGestures(
         onDragStart = {
             moved = 0f
+            panned = false
             speed = VelocityTracker()
         },
-        onDragEnd = { swipeTo(moved, speed.calculateVelocity().x, 72.dp.toPx(), 600.dp.toPx())?.let(onSwipe) },
+        onDragEnd = {
+            val step = swipeTo(moved, speed.calculateVelocity().x, 72.dp.toPx(), 600.dp.toPx())
+            if (step != null && !panned) onSwipe(step)
+        },
     ) { change, amount ->
         moved += amount
+        if (onPan(amount) != 0f) panned = true
         speed.addPosition(change.uptimeMillis, change.position)
     }
 }

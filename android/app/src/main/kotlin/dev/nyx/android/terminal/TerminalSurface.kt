@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -34,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import dev.nyx.android.link.TermKey
+import dev.nyx.android.settings.TerminalFont
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
@@ -51,6 +53,7 @@ class SurfaceActions(
 fun TerminalSurface(
     state: TerminalState,
     palette: TermPalette,
+    textFont: TerminalFont,
     textSize: Float,
     showCursor: Boolean,
     sink: KeySink?,
@@ -58,7 +61,7 @@ fun TerminalSurface(
     actions: SurfaceActions,
     modifier: Modifier = Modifier,
 ) {
-    val font = rememberTermFont(textSize)
+    val font = rememberTermFont(textFont, textSize)
     val painter = remember(font, palette) { LinePainter(font, palette) }
     SideEffect { state.grid = font.grid }
     LaunchedEffect(state) { state.readHistory() }
@@ -93,7 +96,7 @@ fun TerminalSurface(
             .focusable()
             .scrollable(rememberScrollableState(state::scrollBy), Orientation.Vertical)
             .pointerInput(state) { detectTapGestures { onTap() } }
-            .pointerInput(state) { detectPaneSwipe { currentActions.swipe(it) } }
+            .pointerInput(state) { detectPaneSwipe(state::panBy) { currentActions.swipe(it) } }
             .pointerInput(state) {
                 detectSelection(state) { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
             }
@@ -110,7 +113,7 @@ fun TerminalSurface(
             val view = state.viewport ?: return@Canvas
             if (view.grid != font.grid) return@Canvas
             val selection = state.selection
-            drawIntoCanvas { canvas ->
+            translate(left = -view.pan) { drawIntoCanvas { canvas ->
                 for (number in view.visible) {
                     val pieces = state.pieces(number)
                     val selected = selection?.columns(number, pieces.usedCells())
@@ -121,7 +124,7 @@ fun TerminalSurface(
                     val line = view.top + cursor.row
                     painter.drawCursor(canvas.nativeCanvas, cursor, state.pieces(line), view.y(line))
                 }
-            }
+            } }
         }
     }
 }

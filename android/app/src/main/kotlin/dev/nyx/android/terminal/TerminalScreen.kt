@@ -8,14 +8,14 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -29,7 +29,10 @@ import dev.nyx.android.link.TerminalLink
 import dev.nyx.android.link.TerminalSession
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.main.currentTime
+import dev.nyx.android.settings.PaneSize
+import dev.nyx.android.settings.SettingsStore
 import dev.nyx.android.voice.VoiceSheet
+import dev.nyx.android.voice.spokenLanguage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -41,70 +44,100 @@ private const val SETTLED_MS = 150L
 /** What a new pane or tab may take to show up before the screen stays where it is. */
 private const val NEW_PANE_MS = 5_000L
 
-/** One pane of the Mac, to read and to type into. It starts at [pane] and can go on to others from there. */
+/** The pane a terminal shows, and the tab it is in. */
+data class TerminalAt(val window: Long, val tab: Long, val pane: Long) {
+    companion object {
+        val Saver = listSaver<TerminalAt, Long>(
+            save = { listOf(it.window, it.tab, it.pane) },
+            restore = { TerminalAt(it[0], it[1], it[2]) },
+        )
+    }
+}
+
+/** What every terminal of the app shares. */
+class Terminals(val link: NyxLink, val inside: TerminalLink, val settings: SettingsStore) {
+    /** A text on its way to the agent of a pane, which has to open first. */
+    internal var handover by mutableStateOf<Pair<Long, String>?>(null)
+}
+
+/** What stands around a terminal, and so what it has to bring itself. */
+enum class Around {
+    /** Nothing: it has the screen for itself, with a bar, the panes and the keys. */
+    Screen,
+
+    /** The name of the tab is above it. It brings the panes to switch to and the keys. */
+    Beside,
+
+    /** It is one of several, or beside the conversation of its agent. It brings the keys. */
+    Card,
+}
+
+/**
+ * One pane of the Mac, to read and to type into. [onGo] leads to another one. [onConversation] is for the pane of
+ * an agent: it leads to the other side of it.
+ */
 @Composable
 fun TerminalScreen(
-    window: Long,
-    tab: Long,
-    pane: Long,
-    link: NyxLink,
-    terminals: TerminalLink,
-    store: TerminalStore,
+    at: TerminalAt,
+    terminals: Terminals,
+    onGo: (TerminalAt) -> Unit,
     onBack: () -> Unit,
+    around: Around = Around.Screen,
+    onConversation: (() -> Unit)? = null,
 ) {
-    var tabId by rememberSaveable { mutableLongStateOf(tab) }
-    var paneId by rememberSaveable { mutableLongStateOf(pane) }
+    val link = terminals.link
     val workspace by link.workspace.collectAsStateWithLifecycle()
-    val place = remember(workspace, window, tabId, paneId) { workspace.place(window, tabId, paneId) }
+    val place = remember(workspace, at) { workspace.place(at.window, at.tab, at.pane) }
     val scope = rememberCoroutineScope()
 
     val keyboard = WindowInsets.ime
     val density = LocalDensity.current
     var keepTyping by remember { mutableStateOf(false) }
-    fun goTo(pane: Long) {
+    val go by rememberUpdatedState(onGo)
+    val here by rememberUpdatedState(at)
+    fun goTo(pane: Long, tab: Long = here.tab) {
         keepTyping = keyboard.getBottom(density) > 0
-        paneId = pane
+        go(here.copy(tab = tab, pane = pane))
     }
-
-    /** A text on its way to the agent of another pane, which has to open first. */
-    var forAgent by remember { mutableStateOf<String?>(null) }
 
     /** Waits for a pane that is not there yet, and goes to it. */
     fun follow(change: () -> Unit) {
-        val known = link.workspace.value.allPanes(window).map { it.second }.toSet()
+        val known = link.workspace.value.allPanes(at.window).map { it.second }.toSet()
         change()
         scope.launch {
             val added = withTimeoutOrNull(NEW_PANE_MS) {
-                link.workspace.first { now -> now.allPanes(window).any { it.second !in known } }
-                    .allPanes(window).first { it.second !in known }
+                link.workspace.first { now -> now.allPanes(at.window).any { it.second !in known } }
+                    .allPanes(at.window).first { it.second !in known }
             } ?: return@launch
-            tabId = added.first
-            goTo(added.second)
+            goTo(added.second, added.first)
         }
     }
 
-    key(paneId) {
-        val session = remember { terminals.open(paneId) }
+    key(at.pane) {
+        val session = remember { terminals.inside.open(at.pane) }
         DisposableEffect(session) { onDispose { session.close() } }
-        LaunchedEffect(forAgent) {
-            val text = forAgent ?: return@LaunchedEffect
+        val text = terminals.handover?.takeIf { it.first == at.pane }?.second
+        LaunchedEffect(text) {
+            if (text == null) return@LaunchedEffect
             session.status.first { it == TermStatus.Live }
             session.paste(text)
-            forAgent = null
+            terminals.handover = null
         }
         PaneTerminal(
             place = place,
             session = session,
             link = link,
-            store = store,
-            onBack = onBack,
+            store = terminals.settings,
+            around = around,
             startTyping = keepTyping,
-            onPane = ::goTo,
-            onNewTab = { follow { link.newTab(window) } },
+            onBack = onBack,
+            onConversation = onConversation,
+            onPane = { goTo(it) },
+            onNewTab = { follow { link.newTab(at.window) } },
             onSplit = { right -> follow { session.split(right) } },
-            onSendToAgent = { agent, text ->
-                goTo(agent)
-                forAgent = text
+            onSendToAgent = { agent, selected ->
+                terminals.handover = agent to selected
+                if (agent != at.pane) goTo(agent)
             },
         )
     }
@@ -115,9 +148,11 @@ private fun PaneTerminal(
     place: TerminalPlace,
     session: TerminalSession,
     link: NyxLink,
-    store: TerminalStore,
+    store: SettingsStore,
+    around: Around,
     startTyping: Boolean,
     onBack: () -> Unit,
+    onConversation: (() -> Unit)?,
     onPane: (Long) -> Unit,
     onNewTab: () -> Unit,
     onSplit: (right: Boolean) -> Unit,
@@ -150,7 +185,9 @@ private fun PaneTerminal(
     val currentPlace by rememberUpdatedState(place)
 
     LaunchedEffect(Unit) { session.screen.collect { if (it != null) terminal.show(it) } }
-    ReportSize(terminal, session, live = status == TermStatus.Live, pinching = pinching != null)
+    val keepsSize = settings.paneSize == PaneSize.KeepMac
+    SideEffect { terminal.keepsSize = keepsSize }
+    if (!keepsSize) ReportSize(terminal, session, live = status == TermStatus.Live, pinching = pinching != null)
     BackHandler(terminal.selection != null) { terminal.selection = null }
 
     fun closePane(force: Boolean) {
@@ -173,9 +210,10 @@ private fun PaneTerminal(
     }
 
     TerminalFrame(
-        FrameState(place, status, terminal, settings, keys.held, pinching, keys, startTyping),
+        FrameState(place, status, terminal, settings, keys.held, pinching, keys, startTyping, around),
         FrameActions(
             back = onBack,
+            conversation = onConversation,
             more = { sheet = Sheet.Panes },
             pane = onPane,
             retry = link::retry,
@@ -186,13 +224,13 @@ private fun PaneTerminal(
                 pinch = { pinching = it },
                 pinched = {
                     val size = pinching
-                    if (size != null) store.change { it.copy(textSize = size) }
+                    if (size != null) store.changeTerminal { it.copy(size = size) }
                     scope.launch {
                         delay(700)
                         if (pinching == size) pinching = null
                     }
                 },
-                swipe = { step -> currentPlace.neighbour(step)?.let(onPane) },
+                swipe = { step -> if (around != Around.Card) currentPlace.neighbour(step)?.let(onPane) },
             ),
             selection = SelectionActions(
                 copy = { withSelection { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Terminal", it))) } },
@@ -219,7 +257,11 @@ private fun PaneTerminal(
             onClose = { closePane(force = true) },
             onDismiss = { sheet = null },
         )
-        Sheet.Voice -> VoiceSheet(onResult = { keys.type(it) }, onDismiss = { sheet = null })
+        Sheet.Voice -> VoiceSheet(
+            onResult = { keys.type(it) },
+            onDismiss = { sheet = null },
+            language = spokenLanguage(settings.voiceLanguage),
+        )
     }
 }
 

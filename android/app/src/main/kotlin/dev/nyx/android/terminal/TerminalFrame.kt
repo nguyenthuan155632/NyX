@@ -8,39 +8,48 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.WideFrom
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.TermStatus
+import dev.nyx.android.settings.Key
+import dev.nyx.android.settings.Settings
+import kotlin.math.roundToInt
 
 /** Everything the frame around the terminal can ask for. */
 class FrameActions(
     val back: () -> Unit = {},
+    /** To the conversation of the agent in this pane. Null when it has none to show. */
+    val conversation: (() -> Unit)? = null,
     val more: () -> Unit = {},
     val pane: (Long) -> Unit = {},
     val retry: () -> Unit = {},
     val newTab: () -> Unit = {},
     val closePane: () -> Unit = {},
-    val key: (ExtraKey) -> Unit = {},
+    val key: (Key) -> Unit = {},
     val surface: SurfaceActions = SurfaceActions(),
     val selection: SelectionActions = SelectionActions({}, {}, {}),
 )
@@ -50,33 +59,47 @@ class FrameState(
     val place: TerminalPlace,
     val status: TermStatus,
     val terminal: TerminalState,
-    val settings: TerminalSettings,
+    val settings: Settings,
     val held: HeldKeys = HeldKeys(),
     val pinching: Float? = null,
     val sink: KeySink? = null,
     /** The keyboard was up when the pane was switched, and comes back for this one. */
     val startTyping: Boolean = false,
+    val around: Around = Around.Screen,
 )
 
 /** The terminal with its bar above and the panes and keys below, or with the bar and the panes at its side. */
 @Composable
 fun TerminalFrame(state: FrameState, actions: FrameActions) {
-    val palette = palette(state.settings.colors)
-    BoxWithConstraints(Modifier.fillMaxSize().background(Nyx.colors.background)) {
+    val palette = palette(state.settings.terminal.colours)
+    // What is under the terminal, such as the destinations or another pane, in pixels.
+    var below by remember { mutableIntStateOf(0) }
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Nyx.colors.background).onGloballyPositioned {
+            below = (it.findRootCoordinates().size.height - it.boundsInRoot().bottom).roundToInt()
+        },
+    ) {
         val wide = maxWidth >= WideFrom
+        val alone = state.around == Around.Screen
         Row {
-            if (wide) TerminalSide(state.place, actions.back, actions.pane, actions.more)
+            if (alone && wide) TerminalSide(state.place, actions)
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                if (!wide) TerminalBar(state.place, actions.back, actions.more)
+                if (alone && !wide) TerminalBar(state.place, state.status, actions)
                 Middle(state, palette, actions)
-                if (!wide) FittingText { PaneStrip(state.place, actions.pane, actions.more) }
+                if (state.around == Around.Beside || alone && !wide) FittingText { PaneStrip(state.place, actions.pane, actions.more) }
                 val running = state.place.current?.let { it.kind == Pane.Kind.Command && it.state == Pane.State.Running }
                 state.held.note(serverRuns = running == true)?.let { HeldNote(it) }
                 val typing = state.status == TermStatus.Live && state.hasTerminal
-                FittingText { ExtraKeys(state.settings.keys, state.held, typing, wide, actions.key) }
-                // The keyboard, or the system bar when it is away.
-                val below = WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
-                Spacer(Modifier.fillMaxWidth().background(Nyx.colors.sunken).windowInsetsBottomHeight(below))
+                FittingText { ExtraKeys(state.settings.keyRow, state.held, typing, wide, actions.key) }
+                // The keyboard, or the system bar when it is away, as far as they cover the terminal.
+                val density = LocalDensity.current
+                val covered = WindowInsets.ime.union(WindowInsets.navigationBars).getBottom(density) - below
+                Spacer(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Nyx.colors.sunken)
+                        .height(with(density) { covered.coerceAtLeast(0).toDp() }),
+                )
             }
         }
     }
@@ -88,7 +111,7 @@ val FrameState.hasTerminal: Boolean
 
 @Composable
 private fun ColumnScope.Middle(state: FrameState, palette: TermPalette, actions: FrameActions) {
-    val otherPane = state.place.nextBest?.let { { actions.pane(it) } }
+    val otherPane = state.place.nextBest?.takeIf { state.around != Around.Card }?.let { { actions.pane(it) } }
     if (!state.hasTerminal) {
         val what = if (state.place.current?.kind == Pane.Kind.Web) "a web page" else "an editor"
         return Fill { NoTerminalPage(palette, "This pane is $what", "You can see it in NyX on your Mac.", otherPane, null) }
@@ -127,11 +150,12 @@ private fun ColumnScope.Fill(content: @Composable () -> Unit) {
 @Composable
 private fun Surface(state: FrameState, palette: TermPalette, actions: FrameActions, live: Boolean) {
     val terminal = state.terminal
-    val textSize = state.pinching ?: state.settings.textSize
+    val textSize = state.pinching ?: state.settings.terminal.size
     Box(Modifier.fillMaxSize()) {
         TerminalSurface(
             state = terminal,
             palette = palette,
+            textFont = state.settings.terminal.font,
             textSize = textSize,
             showCursor = live,
             sink = state.sink.takeIf { live },

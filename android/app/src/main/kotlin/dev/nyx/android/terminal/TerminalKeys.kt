@@ -35,14 +35,14 @@ class TerminalKeys(
 
     override fun paste() = onPaste()
 
-    fun extra(action: ExtraKey.Action, onSpeak: () -> Unit) {
+    fun extra(action: KeyAction, onSpeak: () -> Unit) {
         when (action) {
-            is ExtraKey.Action.Press -> press(action.key)
-            is ExtraKey.Action.Type -> type(action.text)
-            ExtraKey.Action.HoldCtrl -> held = held.tapCtrl(SystemClock.uptimeMillis())
-            ExtraKey.Action.HoldAlt -> held = held.tapAlt(SystemClock.uptimeMillis())
-            ExtraKey.Action.Paste -> paste()
-            ExtraKey.Action.Speak -> onSpeak()
+            is KeyAction.Press -> press(action.key, action.ctrl, shift = action.shift)
+            is KeyAction.Type -> type(action.text)
+            KeyAction.HoldCtrl -> held = held.tapCtrl(SystemClock.uptimeMillis())
+            KeyAction.HoldAlt -> held = held.tapAlt(SystemClock.uptimeMillis())
+            KeyAction.Paste -> paste()
+            KeyAction.Speak -> onSpeak()
         }
     }
 

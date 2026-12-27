@@ -36,6 +36,8 @@ import dev.nyx.android.home.StateIcon
 import dev.nyx.android.link.Pane
 import dev.nyx.android.voice.CardSheet
 import dev.nyx.android.words.paneStatus
+import dev.nyx.android.words.Words
+import dev.nyx.android.words.rememberWords
 
 class PaneActions(
     val open: (Long) -> Unit,
@@ -77,6 +79,7 @@ fun PanesSheet(place: TerminalPlace, now: Long, enabled: Boolean, actions: PaneA
 
 @Composable
 private fun PaneCard(pane: Pane, here: Boolean, now: Long, onOpen: () -> Unit) {
+    val words = rememberWords()
     val colors = Nyx.colors
     val shape = RoundedCornerShape(14.dp)
     Column(
@@ -94,7 +97,7 @@ private fun PaneCard(pane: Pane, here: Boolean, now: Long, onOpen: () -> Unit) {
             Text(pane.name, style = NyxType.rowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(
-            if (here) "You are here" else cardStatus(pane, now),
+            if (here) "You are here" else cardStatus(pane, now, words),
             style = TerminalType.cardStatus,
             color = if (here) colors.ink else colors.muted,
             maxLines = 1,
@@ -104,8 +107,8 @@ private fun PaneCard(pane: Pane, here: Boolean, now: Long, onOpen: () -> Unit) {
 }
 
 /** A card has less room than a row of the workspace: of a running command only its name is said. */
-private fun cardStatus(pane: Pane, now: Long): String =
-    pane.detail?.takeIf { pane.state == Pane.State.Running && it.isNotBlank() } ?: paneStatus(pane, now)
+private fun cardStatus(pane: Pane, now: Long, words: Words): String =
+    pane.detail?.takeIf { pane.state == Pane.State.Running && it.isNotBlank() } ?: paneStatus(pane, now, words)
 
 @Composable
 private fun Action(

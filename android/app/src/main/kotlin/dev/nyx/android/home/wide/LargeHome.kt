@@ -4,12 +4,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,7 +51,7 @@ internal fun LargeHome(home: HomeView, slots: DetailSlots) {
     Row(Modifier.fillMaxSize()) {
         TabColumn(home.choosingWith(choose))
         UprightLine()
-        Column(Modifier.weight(1f).fadedUnless(home.online)) {
+        Column(Modifier.weight(1f).fadedUnless(home.online).windowInsetsPadding(WindowInsets.ime.only(WindowInsetsSides.Bottom))) {
             if (open != null) {
                 TabBar(open, home, slots)
                 CompositionLocalProvider(LocalNow provides home.now) {
@@ -59,7 +64,7 @@ internal fun LargeHome(home: HomeView, slots: DetailSlots) {
                         val pane = open.tab.panes.find { it.id == id } ?: return@SplitPanes
                         key(id) {
                             PaneCard(pane, active = id == open.pane.id, onChoose = { choose(open.tab.id, id) }) {
-                                slots.inSplit(open.copy(pane = pane))
+                                slots.inSplit(open.copy(pane = pane, active = id == open.pane.id))
                             }
                         }
                     }

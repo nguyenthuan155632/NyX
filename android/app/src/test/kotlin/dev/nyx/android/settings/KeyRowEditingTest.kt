@@ -56,7 +56,7 @@ class KeyRowEditingTest {
     @Test
     fun `the design offers these keys to add`() {
         val offered = keysToAdd(Key.Standard).joinToString(" ") { it.face }
-        assertEquals("Ctrl C Ctrl D Ctrl R Shift Tab Home End Page up Page down ` _ & $ { } \\", offered)
+        assertEquals("Ctrl C Ctrl D Ctrl R Shift Tab Home End Page up Page down ` _ & $ { } \\ * > ↵ Delete", offered)
     }
 
     @Test

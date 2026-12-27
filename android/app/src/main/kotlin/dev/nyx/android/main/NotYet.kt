@@ -36,6 +36,19 @@ import dev.nyx.android.link.Pane
 fun NotYet(glyph: Glyph, @StringRes text: Int, bottom: Dp, modifier: Modifier = Modifier) =
     EmptyState(glyph, stringResource(R.string.main_not_yet), stringResource(text), modifier, bottom = bottom)
 
+/** Beside the tabs, in the place of a terminal. */
+@Composable
+fun NoTerminalYet(bottom: Dp) = NotYet(Glyphs.Workspace, R.string.main_terminal_not_yet, bottom)
+
+/** The same with the screen for itself. */
+@Composable
+fun NoTerminalYet(pane: Pane?, bottom: Dp, onBack: () -> Unit) = Column(Modifier.fillMaxSize()) {
+    BackBar(onBack) {
+        Text(pane?.name.orEmpty(), style = NyxType.rowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    Box(Modifier.weight(1f)) { NoTerminalYet(bottom) }
+}
+
 /**
  * An agent of a Mac that does not send its conversation: what it asks is known all the same, and can be answered
  * with a line of text. [pane] is null once it is closed.

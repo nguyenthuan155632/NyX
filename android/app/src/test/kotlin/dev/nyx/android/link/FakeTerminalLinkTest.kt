@@ -17,7 +17,7 @@ import org.junit.Test
 class FakeTerminalLinkTest {
     private class Setup(scope: TestScope) {
         val link = FakeLink(scope.backgroundScope, now = { 1_800_000_000 }).also { it.show(FakeLink.Scene.NothingWaiting) }
-        val terminals = FakeTerminalLink(scope.backgroundScope, link, now = { 1_800_000_000 })
+        val terminals = FakeTerminalLink(scope.backgroundScope, link, link::change, now = { 1_800_000_000 })
     }
 
     private fun TestScope.open(pane: Long, setup: Setup = Setup(this)): Pair<TerminalSession, FakeLink> {

@@ -22,7 +22,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -31,20 +33,25 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.settings.Key
+import dev.nyx.android.settings.KeyFace
+import dev.nyx.android.settings.KeyRow
+import dev.nyx.android.settings.keyLines
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** How many keys stand in a row on a phone, and how many when it lies on its side. */
-private const val NARROW_ROW = 7
+/** How many keys stand in a row where there is room for them. A phone has the lines of the settings. */
 private const val WIDE_ROW = 16
 
-/** The keys a phone keyboard does not have. */
+/** The keys a phone keyboard does not have, as the user put them together. */
 @Composable
-fun ExtraKeys(keys: List<ExtraKey>, held: HeldKeys, enabled: Boolean, wide: Boolean, onKey: (ExtraKey) -> Unit) {
-    if (keys.isEmpty()) return
-    val inRow = if (wide) WIDE_ROW else NARROW_ROW
+fun ExtraKeys(row: KeyRow, held: HeldKeys, enabled: Boolean, wide: Boolean, onKey: (Key) -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    val lines = if (wide) row.keys.chunked(WIDE_ROW) else keyLines(row.keys)
+    val inLine = lines.firstOrNull()?.size ?: return
     Column(
         Modifier
             .fillMaxWidth()
@@ -53,37 +60,48 @@ fun ExtraKeys(keys: List<ExtraKey>, held: HeldKeys, enabled: Boolean, wide: Bool
             .padding(horizontal = if (wide) 12.dp else 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        for (row in keys.chunked(inRow)) {
+        for (line in lines) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (key in row) {
-                    val hold = when (key.action) {
-                        ExtraKey.Action.HoldCtrl -> held.ctrl
-                        ExtraKey.Action.HoldAlt -> held.alt
+                for (key in line) {
+                    val action = key.action
+                    val hold = when (action) {
+                        KeyAction.HoldCtrl -> held.ctrl
+                        KeyAction.HoldAlt -> held.alt
                         else -> Hold.Off
                     }
-                    Key(key, hold, enabled, Modifier.weight(1f)) { onKey(key) }
+                    val repeats = (action as? KeyAction.Press)?.repeats == true && (row.repeatArrows || !key.isArrow)
+                    ExtraKey(key, hold, enabled, repeats, Modifier.weight(1f)) {
+                        if (row.buzz) haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                        onKey(key)
+                    }
                 }
-                // The keys of a row that is not full are as wide as those above them.
-                if (keys.size > inRow) repeat(inRow - row.size) { Spacer(Modifier.weight(1f)) }
+                // The keys of a line that is not full are as wide as those above them.
+                repeat(inLine - line.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
 }
 
-private val KeyShape = RoundedCornerShape(12.dp)
+private val Shape = RoundedCornerShape(12.dp)
 
 @Composable
-private fun Key(key: ExtraKey, hold: Hold, enabled: Boolean, modifier: Modifier, onPress: () -> Unit) {
+private fun ExtraKey(
+    key: Key,
+    hold: Hold,
+    enabled: Boolean,
+    repeats: Boolean,
+    modifier: Modifier,
+    onPress: () -> Unit,
+) {
     val colors = Nyx.colors
     val on = hold != Hold.Off
     val ink = if (on) colors.onAccent else colors.ink
-    val repeats = (key.action as? ExtraKey.Action.Press)?.repeats == true
     Box(
         modifier
             .height(46.dp)
-            .clip(KeyShape)
+            .clip(Shape)
             .background(if (on) colors.accent else colors.card)
-            .border(1.dp, if (on) colors.accent else colors.line, KeyShape)
+            .border(1.dp, if (on) colors.accent else colors.line, Shape)
             .then(if (repeats) Modifier.repeating(enabled, onPress) else Modifier.clickable(enabled, onClick = onPress))
             .semantics {
                 role = Role.Button
@@ -92,19 +110,7 @@ private fun Key(key: ExtraKey, hold: Hold, enabled: Boolean, modifier: Modifier,
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (key.glyph != null) {
-            GlyphIcon(key.glyph, 20.dp, ink)
-        } else {
-            val symbol = key.label.length == 1
-            Text(
-                key.label,
-                style = if (symbol) TerminalType.symbolKey else TerminalType.key,
-                color = ink,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
+        KeyFace(key, 14.5.sp, ink, inRow = true)
         if (hold == Hold.Locked) {
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).lockMark(ink))
         }

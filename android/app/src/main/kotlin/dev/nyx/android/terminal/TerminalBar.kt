@@ -1,6 +1,7 @@
 package dev.nyx.android.terminal
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,21 +29,36 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.agent.AgentSide
+import dev.nyx.android.agent.AgentTopBar
+import dev.nyx.android.agent.SideSwitch
+import dev.nyx.android.agent.statusLine
 import dev.nyx.android.design.GlyphButton
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.link.Pane
+import dev.nyx.android.link.TermStatus
 
-/** The tab and its branch, with everything that can be done to the pane behind the three dots. */
+/**
+ * The tab and its branch, with everything that can be done to the pane behind the three dots. An agent has the bar
+ * of its conversation; what can be done is behind the picture of the panes there.
+ */
 @Composable
-fun TerminalBar(place: TerminalPlace, onBack: () -> Unit, onMore: () -> Unit) {
+fun TerminalBar(place: TerminalPlace, status: TermStatus, actions: FrameActions) {
+    val agent = place.current?.takeIf { it.kind == Pane.Kind.Agent }
+    if (agent != null && actions.conversation != null) {
+        val line = statusLine(agent, place.tab?.title, online = status !is TermStatus.ReadOnly)
+        AgentTopBar(agent.name, line, AgentSide.Terminal, actions.back, { actions.conversation.invoke() })
+        return
+    }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlyphButton(Glyphs.Back, "Back", onBack)
+        GlyphButton(Glyphs.Back, "Back", actions.back)
         Column(Modifier.weight(1f)) {
             Text(
                 place.title,
@@ -68,13 +83,13 @@ fun TerminalBar(place: TerminalPlace, onBack: () -> Unit, onMore: () -> Unit) {
                 }
             }
         }
-        GlyphButton(TerminalGlyphs.More, "More", onMore)
+        GlyphButton(TerminalGlyphs.More, "More", actions.more)
     }
 }
 
 /** What the bar and the strip hold, in a column beside the terminal of a wide screen. */
 @Composable
-fun TerminalSide(place: TerminalPlace, onBack: () -> Unit, onPane: (Long) -> Unit, onMore: () -> Unit) {
+fun TerminalSide(place: TerminalPlace, actions: FrameActions) {
     val colors = Nyx.colors
     Row(Modifier.fillMaxHeight().background(colors.background)) {
         Column(
@@ -85,7 +100,7 @@ fun TerminalSide(place: TerminalPlace, onBack: () -> Unit, onPane: (Long) -> Uni
                 Modifier.heightIn(min = 48.dp).padding(end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlyphButton(Glyphs.Back, "Back", onBack)
+                GlyphButton(Glyphs.Back, "Back", actions.back)
                 Column(Modifier.weight(1f)) {
                     Text(
                         place.title,
@@ -103,14 +118,17 @@ fun TerminalSide(place: TerminalPlace, onBack: () -> Unit, onPane: (Long) -> Uni
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                for (pane in place.panes) SidePane(pane, pane.id == place.pane) { onPane(pane.id) }
+                for (pane in place.panes) SidePane(pane, pane.id == place.pane) { actions.pane(pane.id) }
+            }
+            if (place.current?.kind == Pane.Kind.Agent && actions.conversation != null) {
+                Box(Modifier.padding(start = 16.dp)) { SideSwitch(AgentSide.Terminal) { actions.conversation.invoke() } }
             }
             place.tab?.layout?.let { layout ->
                 Box(
                     Modifier
                         .padding(start = 16.dp, bottom = 14.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable(role = Role.Button, onClick = onMore)
+                        .clickable(role = Role.Button, onClick = actions.more)
                         .semantics { contentDescription = "All panes" },
                 ) { PaneMap(layout, place.panes, place.pane, 5.dp, 10.dp, 20.dp, Modifier.size(110.dp, 64.dp)) }
             } ?: Spacer(Modifier.height(14.dp))

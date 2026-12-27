@@ -68,7 +68,7 @@ internal fun PaneCard(pane: Pane, active: Boolean, onChoose: () -> Unit, content
 
 /** What a pane is doing, in words, in the place of its live content. */
 @Composable
-internal fun PaneStateCard(pane: Pane) = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+fun PaneStateCard(pane: Pane) = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

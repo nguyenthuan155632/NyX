@@ -2,12 +2,18 @@ package dev.nyx.android.agent.voice
 
 import kotlinx.coroutines.flow.StateFlow
 
-/** Hears a reply. Asking for the microphone and everything about recognition stays behind this. */
+/** Hears a reply. Everything about recognition stays behind this. */
 interface VoiceSource {
     /** The language it listens in, as the person reads it: "English (US)". */
     val language: String
 
+    /** The user has to allow the microphone before [start]. */
+    val needsMicrophone: Boolean
+
     val listening: StateFlow<Boolean>
+
+    /** Why it does not listen although nobody stopped it, such as that nothing was heard. */
+    val problem: StateFlow<String?>
 
     /** Everything heard since [start], growing and corrected as it goes. */
     val transcript: StateFlow<String>

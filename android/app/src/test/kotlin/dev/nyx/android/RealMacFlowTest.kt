@@ -6,12 +6,13 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.design.NyxTheme
 import dev.nyx.android.link.Pane
 import dev.nyx.android.main.MainScreen
+import dev.nyx.android.main.NoTerminalYet
 import dev.nyx.android.main.PlainAgentScreen
-import androidx.compose.ui.unit.dp
-import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -35,6 +36,15 @@ class RealMacFlowTest {
             compose.onNodeWithText("Not available from this Mac yet").assertExists()
         }
         assertEquals(emptyMap<Long, Any>(), container.asks.asks.value)
+    }
+
+    @Test
+    fun `a pane has no terminal yet`() {
+        compose.setContent {
+            NyxTheme(false) { NoTerminalYet(Pane(7, "zsh", Pane.Kind.Shell, Pane.State.Idle), 0.dp, onBack = {}) }
+        }
+        compose.onNodeWithText("zsh").assertExists()
+        compose.onNodeWithText("Not available from this Mac yet").assertExists()
     }
 
     @Test

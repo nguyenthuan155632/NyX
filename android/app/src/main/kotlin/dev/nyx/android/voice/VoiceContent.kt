@@ -90,7 +90,8 @@ private fun Phase.title() = when (this) {
     Phase.NothingHeard, Phase.Failed, Phase.Missing -> "Not listening"
 }
 
-private fun Phase.hint() = when (this) {
+/** What stands in place of the words while there are none. */
+fun Phase.hint() = when (this) {
     Phase.Starting, Phase.Listening -> "Say a command"
     Phase.Heard, Phase.NothingHeard -> "Nothing was heard"
     Phase.Failed -> "Speech recognition stopped"

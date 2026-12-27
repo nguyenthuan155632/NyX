@@ -66,7 +66,9 @@ private fun TerminalState.tip(handle: Handle): Offset? {
     val view = viewport ?: return null
     val spot = selection?.let { if (handle == Handle.Start) it.start else it.end } ?: return null
     if (spot.line !in view.visible) return null
-    return Offset(view.grid.x(spot.col), view.y(spot.line) + view.grid.cellHeight)
+    val x = view.x(spot.col)
+    if (x < 0f || x > size.width) return null
+    return Offset(x, view.y(spot.line) + view.grid.cellHeight)
 }
 
 private val Knob = 22.dp
@@ -157,8 +159,8 @@ private fun TerminalState.bubblePlace(width: Int, height: Int, density: Density)
     val gap = 13.dp.toPx()
     val shown = maxOf(selected.start.line, view.visible.first)..minOf(selected.end.line, view.visible.last)
     val columns = shown.mapNotNull { selected.columns(it, pieces(it).usedCells()) }
-    val left = view.grid.x(columns.minOfOrNull { it.first } ?: 0)
-    val right = view.grid.x((columns.maxOfOrNull { it.last } ?: 0) + 1)
+    val left = view.x(columns.minOfOrNull { it.first } ?: 0)
+    val right = view.x((columns.maxOfOrNull { it.last } ?: 0) + 1)
     val margin = minOf(24.dp.toPx(), (size.width - width) / 2f).coerceAtLeast(0f)
     val x = ((left + right - width) / 2).coerceIn(margin, maxOf(margin, size.width - width - margin))
 

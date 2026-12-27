@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -40,8 +39,7 @@ internal fun TwoPaneHome(home: HomeView, slots: DetailSlots) {
                     slots.menu(open)
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    // Another pane is another terminal: nothing of the one before may stay.
-                    CompositionLocalProvider(LocalNow provides home.now) { key(open.pane.id) { slots.single(open) } }
+                    CompositionLocalProvider(LocalNow provides home.now) { slots.single(open) }
                 }
                 slots.below(open)
             }

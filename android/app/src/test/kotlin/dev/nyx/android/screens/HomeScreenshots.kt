@@ -36,7 +36,7 @@ class HomeScreenshots(private val theme: String) {
     private val quiet = SampleWorkspace.quiet(NOW)
 
     private fun show(fontScale: Float = 1f, status: Int = 36, content: @Composable () -> Unit) =
-        compose.show(dark = theme == "dark", fontScale, status, content)
+        compose.show(dark = theme == "dark", fontScale, status, content = content)
 
     private fun home(name: String, workspace: Workspace?, online: Boolean = true, fontScale: Float = 1f) {
         show(fontScale) { Home(workspace, online) }

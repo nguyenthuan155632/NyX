@@ -3,14 +3,21 @@ package dev.nyx.android.screens
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.link.CloseAnswer
 import dev.nyx.android.link.TermScreen
 import dev.nyx.android.link.TermStatus
 import dev.nyx.android.link.fake.SampleTerminal
 import dev.nyx.android.link.fake.SampleWorkspace
+import dev.nyx.android.main.Destination
 import dev.nyx.android.main.MainFrame
+import dev.nyx.android.settings.Settings as Chosen
+import dev.nyx.android.settings.TerminalColours
+import dev.nyx.android.settings.TerminalText
+import dev.nyx.android.terminal.Around
 import dev.nyx.android.terminal.ClosePaneSheet
 import dev.nyx.android.terminal.FrameActions
 import dev.nyx.android.terminal.FrameState
@@ -19,9 +26,7 @@ import dev.nyx.android.terminal.PaneActions
 import dev.nyx.android.terminal.PanesSheet
 import dev.nyx.android.terminal.Selection
 import dev.nyx.android.terminal.Spot
-import dev.nyx.android.terminal.TerminalColors
 import dev.nyx.android.terminal.TerminalFrame
-import dev.nyx.android.terminal.TerminalSettings
 import dev.nyx.android.terminal.TerminalState
 import dev.nyx.android.terminal.place
 import dev.nyx.android.voice.CardSheet
@@ -29,13 +34,14 @@ import dev.nyx.android.voice.MicrophoneDenied
 import dev.nyx.android.voice.SpeechState
 import dev.nyx.android.voice.VoiceContent
 import dev.nyx.android.voice.spokenToTyped
+import java.util.Calendar
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.ParameterizedRobolectricTestRunner.Parameters
 import org.robolectric.annotation.Config
-import java.util.Calendar
 
 private const val NOW = 1_800_000_000L
 private const val SHELL = 13L
@@ -51,6 +57,8 @@ class TerminalScreenshots(private val theme: String) {
     @get:Rule
     val compose = createComposeRule()
 
+    private val likeTheApp = Chosen(terminal = TerminalText(colours = TerminalColours.FollowTheme))
+    private val actions = FrameActions(conversation = {})
     private val workspace = SampleWorkspace.quiet(NOW)
     private val shell = SampleTerminal.screen(SampleTerminal.shell)
 
@@ -59,7 +67,7 @@ class TerminalScreenshots(private val theme: String) {
         screen: TermScreen? = shell,
         pane: Long = SHELL,
         status: TermStatus = TermStatus.Live,
-        settings: TerminalSettings = TerminalSettings(colors = TerminalColors.AlwaysDark),
+        settings: Chosen = Chosen(),
         held: HeldKeys = HeldKeys(),
         pinching: Float? = null,
         selection: Selection? = null,
@@ -68,8 +76,8 @@ class TerminalScreenshots(private val theme: String) {
     ) {
         val terminal = TerminalState(null, screen).also { it.selection = selection }
         val state = FrameState(workspace.place(1, 1, pane), status, terminal, settings, held, pinching)
-        compose.show(theme == "dark", fontScale, keyboard) {
-            MainFrame(null, 0, {}) { TerminalFrame(state, FrameActions()) }
+        compose.show(theme == "dark", fontScale, keyboard = keyboard) {
+            MainFrame(null, 0, {}) { TerminalFrame(state, actions) }
         }
         repeat(3) { compose.mainClock.advanceTimeByFrame() }
         capture("$name-$theme")
@@ -79,14 +87,14 @@ class TerminalScreenshots(private val theme: String) {
     fun withKeyboard() = frame("terminal-with-keyboard", keyboard = KEYBOARD)
 
     @Test
-    fun likeTheApp() = frame("terminal-in-the-app-colours", settings = TerminalSettings(), keyboard = KEYBOARD)
+    fun likeTheApp() = frame("terminal-in-the-app-colours", settings = likeTheApp, keyboard = KEYBOARD)
 
     @Test
     fun ctrlHeld() = frame(
         "terminal-ctrl-held",
         screen = SampleTerminal.screen(SampleTerminal.devServer, prompt = ""),
         pane = SERVER,
-        settings = TerminalSettings(textSize = 13.5f, colors = TerminalColors.AlwaysDark),
+        settings = Chosen(terminal = TerminalText(13.5f)),
         held = HeldKeys().tapCtrl(0),
         keyboard = KEYBOARD,
     )
@@ -107,8 +115,8 @@ class TerminalScreenshots(private val theme: String) {
     @Test
     fun scrolledUp() {
         val terminal = TerminalState(null, shell.copy(historySize = 40))
-        val state = FrameState(workspace.place(1, 1, SHELL), TermStatus.Live, terminal, TerminalSettings())
-        compose.show(theme == "dark") { MainFrame(null, 0, {}) { TerminalFrame(state, FrameActions()) } }
+        val state = FrameState(workspace.place(1, 1, SHELL), TermStatus.Live, terminal, likeTheApp)
+        compose.show(theme == "dark") { MainFrame(null, 0, {}) { TerminalFrame(state, actions) } }
         compose.mainClock.advanceTimeByFrame()
         compose.runOnIdle { terminal.scrollBy(200f) }
         compose.waitForIdle()
@@ -128,7 +136,7 @@ class TerminalScreenshots(private val theme: String) {
         "terminal-error-shell-didn-t-start",
         screen = SampleTerminal.screen(SampleTerminal.failed, prompt = null),
         status = TermStatus.Failed("The shell stopped with code 127."),
-        settings = TerminalSettings(textSize = 13.5f, colors = TerminalColors.AlwaysDark),
+        settings = Chosen(terminal = TerminalText(13.5f)),
     )
 
     @Test
@@ -140,10 +148,10 @@ class TerminalScreenshots(private val theme: String) {
     }
 
     @Test
-    fun styles() = frame("terminal-styles", screen = SampleTerminal.screen(SampleTerminal.styles), settings = TerminalSettings(textSize = 14f))
+    fun styles() = frame("terminal-styles", screen = SampleTerminal.screen(SampleTerminal.styles), settings = Chosen(terminal = TerminalText(14f, TerminalColours.FollowTheme)))
 
     @Test
-    fun agent() = frame("terminal-agent", screen = SampleTerminal.screen(SampleTerminal.agentPane, null), settings = TerminalSettings(), pane = 11)
+    fun agent() = frame("terminal-agent", screen = SampleTerminal.screen(SampleTerminal.agentPane, null), settings = likeTheApp, pane = 11)
 
     @Test
     fun largeFont() = frame("terminal-large-font", fontScale = 2f)
@@ -155,6 +163,20 @@ class TerminalScreenshots(private val theme: String) {
     @Test
     @Config(qualifiers = TABLET)
     fun tablet() = frame("terminal-tablet")
+
+    /** The keys end where the destinations begin, and the keyboard covers no more than it has to. */
+    @Test
+    fun aboveTheDestinations() {
+        val state = FrameState(workspace.place(1, 1, SHELL), TermStatus.Live, TerminalState(null, shell), Chosen(), around = Around.Beside)
+        compose.show(theme == "dark", keyboard = KEYBOARD) {
+            MainFrame(Destination.Workspace, 0, {}) { TerminalFrame(state, actions) }
+        }
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        val height = compose.onAllNodes(isRoot())[0].fetchSemanticsNode().size.height
+        val keys = compose.onNodeWithContentDescription("Dash").fetchSemanticsNode().boundsInRoot.bottom
+        assertEquals("the padding of the keys and then the keyboard", (height - (KEYBOARD + 8) * 2).toFloat(), keys, 2f)
+        capture("terminal-above-the-destinations-$theme")
+    }
 
     @Test
     fun panes() = sheet("pane-switcher-and-actions") {
@@ -185,10 +207,10 @@ class TerminalScreenshots(private val theme: String) {
             workspace.place(1, 1, SHELL),
             TermStatus.Live,
             TerminalState(null, shell),
-            TerminalSettings(colors = TerminalColors.AlwaysDark),
+            Chosen(),
         )
         compose.show(theme == "dark") {
-            MainFrame(null, 0, {}) { TerminalFrame(state, FrameActions()) }
+            MainFrame(null, 0, {}) { TerminalFrame(state, actions) }
             content()
         }
         compose.mainClock.autoAdvance = true

@@ -9,14 +9,6 @@ object TerminalGlyphs {
         circle(12f, 12f, 0.9f)
         circle(12f, 18.5f, 0.9f)
     }
-    val Paste = Glyph(24f, 1.7f) {
-        box(5f, 5f, 14f, 15.5f, 2.5f)
-        line("M9 3.5 h6 v3 H9 z")
-    }
-    val Speak = Glyph(24f, 1.7f) {
-        box(9f, 3.5f, 6f, 11f, 3f)
-        line("M5.5 11.5 a6.5 6.5 0 0 0 13 0 M12 18 v3")
-    }
     val Copy = Glyph(24f, 1.7f) {
         box(8.5f, 8.5f, 11f, 11f, 2.5f)
         line("M15.5 5.5 H6 A1.5 1.5 0 0 0 4.5 7 v9")

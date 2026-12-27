@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,10 @@ import dev.nyx.android.design.WideFrom
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.voice.CardSheet
+import dev.nyx.android.voice.Microphone
+import dev.nyx.android.voice.MicrophoneDenied
+import dev.nyx.android.voice.rememberMicrophone
 
 /** One agent as the page shows it. [place] is the title of its tab. */
 data class AgentView(
@@ -121,6 +126,19 @@ private fun Chat(
     // Holds until the agent asks something else, so that the answers do not come back while a reply is on its way.
     var writing by rememberSaveable(ask?.id) { mutableStateOf(false) }
 
+    fun speak() {
+        voice.start()
+        speaking = true
+    }
+    val microphone = rememberMicrophone()
+    // Pressed, and the user has not allowed the microphone yet.
+    var wantsToSpeak by remember { mutableStateOf(false) }
+    LaunchedEffect(wantsToSpeak, microphone.access) {
+        if (!wantsToSpeak || microphone.access != Microphone.Access.Granted) return@LaunchedEffect
+        wantsToSpeak = false
+        speak()
+    }
+
     // The microphone never stays open behind another app.
     LifecycleStartEffect(voice) {
         onStopOrDispose {
@@ -166,10 +184,12 @@ private fun Chat(
                 val listening by voice.listening.collectAsStateWithLifecycle()
                 val transcript by voice.transcript.collectAsStateWithLifecycle()
                 val level by voice.level.collectAsStateWithLifecycle()
+                val problem by voice.problem.collectAsStateWithLifecycle()
                 VoicePanel(
-                    VoiceState(listening, transcript, level, voice.language),
+                    VoiceState(listening, transcript, level, voice.language, problem),
                     canSend = online,
                     shape = shape,
+                    onAgain = voice::start,
                     onCancel = ::stopSpeaking,
                     onSend = {
                         actions.reply(transcript.trim())
@@ -186,8 +206,12 @@ private fun Chat(
                 focus = writing,
                 bottom = bottom,
                 onSpeak = {
-                    voice.start()
-                    speaking = true
+                    if (voice.needsMicrophone && microphone.access != Microphone.Access.Granted) {
+                        wantsToSpeak = true
+                        if (microphone.access == Microphone.Access.Unknown) microphone.ask()
+                    } else {
+                        speak()
+                    }
                 },
                 onSend = {
                     actions.reply(draft.trim())
@@ -195,6 +219,12 @@ private fun Chat(
                 },
                 onAnswers = if (ask != null) ({ writing = false }) else null,
             )
+        }
+    }
+
+    if (wantsToSpeak && microphone.access == Microphone.Access.Denied) {
+        CardSheet(onDismiss = { wantsToSpeak = false }, dims = false) { close ->
+            MicrophoneDenied(onCancel = { close {} }, onAllow = microphone::askAgain)
         }
     }
 

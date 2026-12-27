@@ -2,6 +2,7 @@ package dev.nyx.android.agent
 
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentStatus
+import dev.nyx.android.link.Pane
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -24,6 +25,18 @@ fun statusLine(status: AgentStatus, place: String?): StatusLine = when (status) 
     is AgentStatus.Stopped -> StatusLine("Stopped", Tone.Stopped)
     is AgentStatus.ReadOnly -> StatusLine(lastSeen(status.last), Tone.Quiet)
     AgentStatus.Unavailable -> StatusLine("Only the terminal can be shown", Tone.Quiet)
+}
+
+/** The same line over the terminal of the agent in [pane], where only the state of the pane is known. */
+fun statusLine(pane: Pane, place: String?, online: Boolean): StatusLine {
+    val status = when (pane.state) {
+        Pane.State.Waiting -> AgentStatus.Waiting
+        Pane.State.Working, Pane.State.Running -> AgentStatus.Working()
+        Pane.State.Finished -> AgentStatus.Finished
+        Pane.State.Failed -> AgentStatus.Stopped()
+        Pane.State.Idle -> AgentStatus.Ready
+    }
+    return statusLine(if (online) status else AgentStatus.ReadOnly(status), place)
 }
 
 private fun within(word: String, place: String?): String = if (place.isNullOrBlank()) word else "$word in $place"
