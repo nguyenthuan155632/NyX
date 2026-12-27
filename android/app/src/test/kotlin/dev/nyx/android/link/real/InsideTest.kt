@@ -419,6 +419,31 @@ class InsideTest {
     }
 
     @Test
+    fun `hundreds of subagents that end far above are read by the page`() = with { link ->
+        val ended = mutableSetOf<Int>()
+        fun team(n: Int) = """{"type":"step","id":"t$n","kind":"Other","title":"Agent","agent":{"name":"$n","state":"${if (n in ended) "done" else "running"}"}}"""
+        mac.replies = {
+            when (it) {
+                is Request.AgentOpen -> ok("""{"status":{"type":"working"},"ask":null,"agents_running":450,"items":[${(0 until 450).joinToString { n -> team(n) }},{"type":"message","id":"m1","markdown":"A"}]}""")
+                is Request.AgentOlder -> {
+                    val end = if (it.before == "m1") 450 else it.before.drop(1).toInt()
+                    ok("""{"items":[${(maxOf(0, end - it.count) until end).joinToString { n -> team(n) }}],"more":false}""")
+                }
+                else -> ok("null")
+            }
+        }
+        val session = conversation(link)
+        fun working() = session.items.value.count { (it as? AgentItem.Step)?.agent?.state == SubAgent.State.Running }
+        for (n in 0 until 450) {
+            ended += n
+            mac.send(Event.Agent(7, talk(AgentItem.Message("m1", "A"), AgentItem.Message("m2", "B")).copy(agentsRunning = 449 - n)))
+        }
+        repeat(5) { pass() }
+        assertEquals(0, working())
+        assertTrue("${asked<Request.AgentOlder>().size}", asked<Request.AgentOlder>().size < 30)
+    }
+
+    @Test
     fun `what the Mac tells once more is not there twice`() = with { link ->
         val (a, b, c) = listOf("a", "b", "c").map { AgentItem.Message(it, it) }
         mac.replies = { if (it is Request.AgentOpen) ok("""{"status":{"type":"finished"},"ask":null,"items":[]}""") else ok("null") }

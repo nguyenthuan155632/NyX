@@ -16,6 +16,7 @@ import dev.nyx.android.link.SubAgent
 import dev.nyx.android.link.Unsent
 import dev.nyx.android.link.pane
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -198,21 +199,43 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
          * those that are thought to work are read again: else they would work here forever.
          */
         private fun lookAtOlderAgents() {
-            looking?.cancel()
-            // One after the other: there may be hundreds.
+            // Hundreds may end one after the other: they are read by the page, and never twice at once.
+            if (looking?.isActive == true) {
+                lookAgain = true
+                return
+            }
             looking = wire.scope.launch {
-                for (step in older.filter { it.works }) {
-                    val after = (older + view.items).let { all -> all.getOrNull(all.indexOfFirst { it.id == step.id } + 1) } ?: continue
-                    val page = wire.read<Page>(wire.words.text(R.string.do_read_on), Request.AgentOlder(pane, after.id, 1, sub)).getOrNull() ?: continue
-                    val now = page.items.find { it.id == step.id } ?: continue
-                    if (now == step) continue
-                    older = older.map { if (it.id == now.id) now else it }
+                do {
+                    lookAgain = false
+                    readOlderAgents()
+                    delay(LOOKS_EVERY_MS)
+                } while (lookAgain)
+            }
+        }
+
+        private suspend fun readOlderAgents() {
+            // Where those begin that were read already.
+            var from = Int.MAX_VALUE
+            while (true) {
+                val left = older.take(from)
+                val (first, last) = left.indexOfFirst { it.works } to left.indexOfLast { it.works }
+                val after = (older + view.items.take(1)).getOrNull(last + 1)
+                if (last < 0 || after == null) return
+                val count = minOf(last - first + 1, OLDER)
+                val page = wire.read<Page>(wire.words.text(R.string.do_read_on), Request.AgentOlder(pane, after.id, count, sub)).getOrNull()?.items ?: return
+                val now = page.associateBy { it.id }
+                val news = older.map { if (it.works) now[it.id] ?: it else it }
+                if (news != older) {
+                    older = news
                     draw()
                 }
+                // The Mac gives fewer when they are long. Those that it does not know are left as they are.
+                from = older.indexOfFirst { it.id in now }.takeIf { it in 0..last } ?: last
             }
         }
 
         private var looking: Job? = null
+        private var lookAgain = false
         private val AgentItem.works get() = (this as? AgentItem.Step)?.agent?.state == SubAgent.State.Running
 
         private fun draw() {
@@ -330,6 +353,9 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
     private companion object {
         const val AGENT = "agent"
         const val OLDER = 50
+
+        /** Between two looks at subagents that are far above. */
+        const val LOOKS_EVERY_MS = 300L
 
         /** The Mac makes it smaller first, and it is large for a slow network. */
         const val PICTURE_TIMEOUT_MS = 30_000L
