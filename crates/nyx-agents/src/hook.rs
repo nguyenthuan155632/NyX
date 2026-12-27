@@ -6,11 +6,13 @@
 //! ([`Kind::Other`]), and a field of another type than expected counts as
 //! absent: only an input that is no JSON object, or names no event, is refused.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::info::Info;
+use crate::text::one_line;
+use crate::transcript::{SubMeta, subagent_meta, subagents_folder};
 
 /// The agents whose hooks are read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -43,9 +45,22 @@ pub struct HookEvent {
     pub cwd: Option<PathBuf>,
     pub kind: Kind,
     /// It is of a subagent, not of the conversation the person has.
-    pub subagent: bool,
+    pub subagent: Option<Subagent>,
     /// What it runs with, as far as this event says it. Of a subagent it is its own.
     pub info: Info,
+}
+
+/// The subagent that an event is of.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Subagent {
+    pub id: String,
+    /// `None` for one that the agent runs for itself, of which the person knows
+    /// nothing.
+    pub agent_type: Option<String>,
+    /// What it was started for, when [`slim`] could find that out.
+    pub name: Option<String>,
+    /// The call that started it, which is the id of its step: the same.
+    pub item: Option<String>,
 }
 
 /// What happened.
@@ -60,12 +75,14 @@ pub enum Kind {
     /// tool that asks questions, what they answer.
     PermissionAsked { tool: String, input: Value, suggestions: Vec<Value> },
     ToolDone { tool: String, failed: bool, tool_use_id: Option<String> },
-    TurnEnded { last_message: Option<String> },
+    /// `background` has the subagents that go on, where the agent says that.
+    TurnEnded { last_message: Option<String>, background: Option<Vec<Subagent>> },
     /// The turn ended with an error of the service.
     TurnFailed,
     /// `reason` is `stop`, `permission_denied`, `rewind` or `other`, where the
     /// agent says.
     Interrupted { reason: Option<String> },
+    SubagentStarted,
     SubagentStopped,
     SessionEnded { reason: Option<String> },
     /// `kind` is `permission_prompt`, `idle_prompt` and the like.
@@ -112,9 +129,23 @@ pub fn of_value(agent: Agent, value: &Value) -> Result<HookEvent, ParseError> {
         transcript_path: path("transcript_path"),
         cwd: path("cwd"),
         kind: kind(&name, input),
-        subagent: text(input, "agent_id").is_some(),
+        subagent: subagent(input),
         info: Info::of_hook(input),
     })
+}
+
+fn subagent(input: &Map<String, Value>) -> Option<Subagent> {
+    let told = input.get(TOLD).and_then(Value::as_object);
+    let of = |key| told.and_then(|told| text(told, key));
+    Some(Subagent { id: text(input, "agent_id")?, agent_type: text(input, "agent_type"), name: of("name"), item: of("item") })
+}
+
+/// The subagents that still work when a turn ends.
+fn background(input: &Map<String, Value>) -> Option<Vec<Subagent>> {
+    let tasks = input.get("background_tasks")?.as_array()?.iter().filter_map(Value::as_object);
+    let runs = |task: &&Map<String, Value>| text(task, "type").as_deref() == Some("subagent") && text(task, "status").is_none_or(|status| matches!(&*status, "running" | "pending"));
+    let of = |task: &Map<String, Value>| Some(Subagent { id: text(task, "id")?, agent_type: text(task, "agent_type"), name: text(task, "description").map(|name| one_line(&name, NAME)), item: None });
+    Some(tasks.filter(runs).filter_map(of).collect())
 }
 
 fn kind(name: &str, input: &Map<String, Value>) -> Kind {
@@ -130,9 +161,10 @@ fn kind(name: &str, input: &Map<String, Value>) -> Kind {
             Kind::PermissionAsked { tool: tool(), input: tool_input(), suggestions }
         }
         "PostToolUse" | "PostToolUseFailure" => Kind::ToolDone { tool: tool(), failed: name == "PostToolUseFailure", tool_use_id: tool_use_id() },
-        "Stop" => Kind::TurnEnded { last_message: text(input, "last_assistant_message") },
+        "Stop" => Kind::TurnEnded { last_message: text(input, "last_assistant_message"), background: background(input) },
         "StopFailure" => Kind::TurnFailed,
         "Interrupt" => Kind::Interrupted { reason: text(input, "reason") },
+        "SubagentStart" => Kind::SubagentStarted,
         "SubagentStop" => Kind::SubagentStopped,
         "SessionEnd" => Kind::SessionEnded { reason: text(input, "reason") },
         "Notification" => Kind::Notification { kind: text(input, "notification_type").unwrap_or_default(), message: text(input, "message").unwrap_or_default() },
@@ -145,6 +177,11 @@ fn text(input: &Map<String, Value>, key: &str) -> Option<String> {
     input.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(String::from)
 }
 
+/// What [`slim`] adds to the input: what a subagent was started for.
+const TOLD: &str = "nyx_subagent";
+/// Longest name of a subagent, in characters.
+const NAME: usize = 80;
+
 /// Most bytes of a text in the input of a tool that [`slim`] keeps.
 pub const SLIM_TEXT: usize = 2 * 1024;
 
@@ -152,10 +189,19 @@ pub const SLIM_TEXT: usize = 2 * 1024;
 /// what the tool gave back, and with the long texts of what the tool was given
 /// cut ([`SLIM_TEXT`]), as the contents of a file that is written. A question to
 /// the person and a plan are kept whole: the answer has to repeat them.
-pub fn slim(json: &str) -> Result<String, ParseError> {
+///
+/// An event of a subagent names it by an id only. `read` gives the text of a small
+/// file that says what it was started for ([`SubMeta`]), which goes along.
+pub fn slim(json: &str, read: impl FnOnce(&Path) -> Option<String>) -> Result<String, ParseError> {
     let mut value: Value = serde_json::from_str(json).map_err(|_| ParseError::NotJson)?;
     let input = value.as_object_mut().ok_or(ParseError::NotAnObject)?;
     input.remove("tool_response");
+    input.remove(TOLD);
+    let id = text(input, "agent_id");
+    let beside = id.zip(text(input, "transcript_path")).and_then(|(id, path)| subagent_meta(&subagents_folder(Path::new(&path)), &id));
+    if let Some(meta) = beside.and_then(|path| read(&path)).and_then(|meta| SubMeta::parse(&meta)) {
+        input.insert(TOLD.into(), json!({ "name": meta.name, "item": meta.item }));
+    }
     let whole = matches!(text(input, "tool_name").as_deref(), Some("AskUserQuestion" | "ExitPlanMode"));
     if let (false, Some(given)) = (whole, input.get_mut("tool_input")) {
         cut(given);

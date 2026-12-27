@@ -11,9 +11,10 @@ use super::shared::Shared;
 use super::terminal::{Outcome, value};
 use super::uploads;
 use crate::clip::check;
-use crate::limits::{MAX_AGENT_ITEMS, MAX_AGENTS, MAX_ID, MAX_REPLY};
+use crate::limits::{MAX_AGENT_ITEMS, MAX_AGENT_SUBS, MAX_AGENTS, MAX_ID, MAX_REPLY};
 use crate::outbox::Outbox;
 use crate::picture;
+use crate::whose::Whose;
 
 /// Why there is no conversation of a pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,59 +55,87 @@ impl std::fmt::Display for AgentGone {
 
 impl std::error::Error for AgentGone {}
 
-/// Read the conversation of `pane`. Once the reply with it is on its way, the
+/// The same for the subagent that the step `item` started.
+pub(crate) fn open_sub(visit: &Visit, outbox: &Arc<Outbox>, pane: u64, item: String) -> (Outcome, Then) {
+    match check("id", &item, MAX_ID) {
+        Ok(()) => open(visit, outbox, Whose::sub(pane, item)),
+        Err(error) => (Err(error), Then::Nothing),
+    }
+}
+
+/// Read the conversation of `whose`. Once the reply with it is on its way, the
 /// phone is sent what changes: see [`Agents::begin`](super::agents::Agents::begin).
-pub(crate) fn open(visit: &Visit, outbox: &Arc<Outbox>, pane: u64) -> (Outcome, Then) {
-    if !outbox.has_agent_room(pane) {
-        return (Err(format!("only {MAX_AGENTS} conversations can be open at once")), Then::Nothing);
+pub(crate) fn open(visit: &Visit, outbox: &Arc<Outbox>, whose: Whose) -> (Outcome, Then) {
+    if !outbox.has_agent_room(&whose) {
+        let most = match whose.sub {
+            Some(_) => format!("only {MAX_AGENT_SUBS} subagents can be open at once"),
+            None => format!("only {MAX_AGENTS} conversations can be open at once"),
+        };
+        return (Err(most), Then::Nothing);
     }
     let agents = &visit.shared.agents;
     let mut error = "the conversation changes faster than it can be read".to_owned();
     for _ in 0..TRIES {
-        agents.prepare(pane, visit.id);
-        match visit.shared.host.agent_view(pane) {
+        agents.prepare(&whose, visit.id);
+        let host = &visit.shared.host;
+        match whose.sub.as_deref().map_or_else(|| host.agent_view(whose.pane), |item| host.agent_sub(whose.pane, item)) {
             Ok(view) => {
-                if let Some(moment) = agents.open(pane, visit.id, outbox, view) {
-                    return (value(moment.view()), Then::Follow { pane, moment });
+                if let Some(moment) = agents.open(&whose, visit.id, outbox, view) {
+                    return (value(moment.view()), Then::Follow { whose, moment });
                 }
             }
             Err(gone) => {
-                error = gone.to_string();
+                error = match (&gone, &whose.sub) {
+                    (AgentGone::Closed, Some(_)) => "nothing is known of what this subagent does".into(),
+                    _ => gone.to_string(),
+                };
                 break;
             }
         }
     }
     // Also when it was open: after an error it is not.
-    let _ = close(visit, outbox, pane);
+    let _ = close(visit, outbox, &whose);
     (Err(error), Then::Nothing)
 }
 
-pub(crate) fn close(visit: &Visit, outbox: &Outbox, pane: u64) -> Outcome {
-    visit.shared.agents.close(pane, visit.id);
-    outbox.close_agent(pane);
+pub(crate) fn close(visit: &Visit, outbox: &Outbox, whose: &Whose) -> Outcome {
+    visit.shared.agents.close(whose, visit.id);
+    outbox.close_agent(whose);
     Ok(Value::Null)
+}
+
+/// Whether `sub` can be the step that started a subagent.
+fn of(sub: Option<&str>) -> Result<(), String> {
+    sub.map_or(Ok(()), |sub| check("id", sub, MAX_ID))
 }
 
 /// Never more than was asked for, and of items so long that they do not fit
 /// into a reply only the last ones.
-pub(crate) fn older(shared: &Shared, pane: u64, before: &str, count: u32) -> Outcome {
+pub(crate) fn older(shared: &Shared, pane: u64, sub: Option<&str>, before: &str, count: u32) -> Outcome {
     check("id", before, MAX_ID)?;
     let count = count.min(MAX_AGENT_ITEMS as u32);
-    value(shared.host.agent_older(pane, before, count)?.tidy(count as usize))
+    of(sub)?;
+    let host = &shared.host;
+    let page = sub.map_or_else(|| host.agent_older(pane, before, count), |sub| host.agent_sub_older(pane, sub, before, count))?;
+    value(page.tidy(count as usize))
 }
 
-pub(crate) fn detail(shared: &Shared, pane: u64, item: &str) -> Outcome {
+pub(crate) fn detail(shared: &Shared, pane: u64, sub: Option<&str>, item: &str) -> Outcome {
     check("id", item, MAX_ID)?;
-    value(shared.host.agent_detail(pane, item)?.tidy())
+    of(sub)?;
+    let host = &shared.host;
+    value(sub.map_or_else(|| host.agent_detail(pane, item), |sub| host.agent_sub_detail(pane, sub, item))?.tidy())
 }
 
 /// The host makes it as small as was asked for. What is still too large is not
 /// sent.
-pub(crate) fn picture(shared: &Shared, pane: u64, item: &str, id: &str, max: u32) -> Outcome {
+pub(crate) fn picture(shared: &Shared, pane: u64, sub: Option<&str>, item: &str, id: &str, max: u32) -> Outcome {
     check("id", item, MAX_ID)?;
     check("id", id, MAX_ID)?;
     picture::side(max)?;
-    let read = shared.host.agent_picture(pane, item, id, max)?;
+    of(sub)?;
+    let host = &shared.host;
+    let read = sub.map_or_else(|| host.agent_picture(pane, item, id, max), |sub| host.agent_sub_picture(pane, sub, item, id, max))?;
     picture::fits(read.data.len())?;
     value(read)
 }

@@ -528,6 +528,8 @@ has it but part by part, and takes answers for it. The names are those of
 | `{"t":"agent_older","id":4,"pane":7,"before":"i9","count":50}` | Reads the up to `count` items just before the one with the id `before` | `{"items":[…],"more":true}`: the oldest first, and whether there are others before them |
 | `{"t":"agent_detail","id":5,"pane":7,"item":"i9"}` | Reads what a step did | `{"type":"diff","lines":[…]}` or `{"type":"output","text":"…"}` |
 | `{"t":"agent_picture","id":11,"pane":7,"item":"i9","picture":"i9:0","max":1200}` | Reads a [picture](#pictures-in-it) of an item, with at most `max` pixels on its longest side, from 1 to 8,192 | `{"mime":"image/jpeg","data":"<base64>","width":1200,"height":800}` |
+| `{"t":"agent_sub","id":12,"pane":7,"item":"t1"}` | Sends the conversation of the [subagent](#subagents) that the step `item` started, now and whenever it changes | As `agent_open` |
+| `{"t":"agent_sub_close","id":13,"pane":7,"item":"t1"}` | Sends it no more | |
 | `{"t":"agent_reply","id":6,"pane":7,"text":"Go on"}` | Gives the agent the text, with Return. With the feature `upload` there may be `files` beside it: [pictures that the phone sent](#pictures-from-a-phone) | |
 | `{"t":"agent_approve","id":7,"pane":7,"ask":"a1"}` | Lets it do what it asks for | |
 | `{"t":"agent_deny","id":8,"pane":7,"ask":"a1"}` | Does not let it | |
@@ -544,10 +546,11 @@ app on the Mac that knows and has to see to this; the crate only passes it on.
 | --- | --- |
 | Status | `{"type":"loading"}`, `ready`, `waiting`, `finished`, `unavailable`, `working` with an `activity`, or `stopped` with a `reason`; both may be left out. `read-only` is what the app says to itself without a connection |
 | Item | `{"type":"prompt","id":…,"text":…}`, `{"type":"message","id":…,"markdown":…}` or a step |
-| Step | `{"type":"step","id":…,"kind":…,"title":…}`, where `kind` is `Read`, `Edit`, `Run`, `Search` or `Other`, and what there is of `note`, `added`, `removed`, `result`, `failed`, `excerpt` |
+| Step | `{"type":"step","id":…,"kind":…,"title":…}`, where `kind` is `Read`, `Edit`, `Run`, `Search` or `Other`, and what there is of `note`, `added`, `removed`, `result`, `failed`, `excerpt`, `pictures`, [`agent`](#subagents) |
 | Info | What the agent runs with: what is known of `model`, `effort`, `context_pct`, `cost`, `mode`, `cwd`, `branch`. See [below](#what-it-runs-with) |
+| Agents running | `agents_running`: how many [subagents](#subagents) work now. Left out when none does |
 | Line of a diff | `kind` (`Same`, `Added`, `Removed` or `Gap`), `text`, and `number` if it has one |
-| Ask | `{"type":"permission","id":…,"question":…,"tool":…}` and what there is of `command`, `folder`, `branch`, `risky`, `since`; or `{"type":"choice","id":…,"question":…,"options":[{"label":…,"note":…}],"since":…}` |
+| Ask | `{"type":"permission","id":…,"question":…,"tool":…}` and what there is of `command`, `folder`, `branch`, `risky`, `since`, [`agent`](#subagents); or `{"type":"choice","id":…,"question":…,"options":[{"label":…,"note":…}],"since":…,"agent":…}` |
 
 - `items` are the newest, the oldest of them first: at most 200, and fewer when they are
   long. An item keeps its id when it changes.
@@ -577,6 +580,46 @@ app on the Mac that knows and has to see to this; the crate only passes it on.
 - When something in it changes, all of it is sent again, at most once a second. `null` means
   that nothing of it is known any more, or may be seen: the pane is kept on the Mac.
 - The pane in the workspace has only `model` and `context_pct`.
+
+### Subagents
+
+An agent can start others that work for it. The step that started one says how it is:
+
+```
+{"type":"step","id":"t1","kind":"Other","title":"Agent: Read the cart",
+  "agent":{"id":"a11","name":"Read the cart","type":"Explore","model":"Sonnet 5.6",
+    "state":"done","steps":12,"started":1790000000,"ended":1790000120,"report":true}}
+```
+
+- `kind` stays `Other`, as an app from before knows no other: it is `agent` that makes it one.
+- `state` is `running`, `done` or `failed`. `name` and `state` are always there. `steps` is how
+  many tools it used, and `started` and `ended` are in seconds since 1970.
+- With `"report":true` it said in the end what it found: `agent_detail` of the step reads that.
+- One that works in the background goes on after the turn of its agent. One that is asked to go
+  on later is `running` again, in the same step and without `ended`.
+- An ask of a subagent has `"agent":{"name":"Read the cart","type":"Explore","item":"t1"}`, with
+  the step as `item` when that is known. It is answered as every other, with the pane.
+- `agents_running` stands beside `items`, and counts also those that another subagent started,
+  and those whose step lies before the items. In a change it is `0` when the last is done.
+
+`agent_sub` opens what one of them says and does. That is a conversation as any other, with
+`status`, `items`, `info`, `agents_running` and, when it is this one that asks, `ask`. Its first
+prompt is what it was started with. What is new comes with the step beside the pane, by [the same
+rules](#what-changed-in-it):
+
+```
+{"t":"agent_sub","pane":7,"item":"t1","status":{"type":"finished"},
+  "items":[{"type":"message","id":"m9","markdown":"The cart has **three** lines."}]}
+```
+
+- `agent_older`, `agent_detail` and `agent_picture` take `"sub":"t1"` beside the `item` or
+  `before`, which is then one of that conversation.
+- One that a subagent started itself is a step there, and is opened by that step in the same way.
+- It can be open without the conversation of its agent, and is closed on its own.
+- `agent_sub` is refused with "nothing is known of what this subagent does" when it left no
+  transcript, as one that did not start, and with "only 8 subagents can be open at once".
+- Nothing can be said to a subagent: `agent_reply` is for the agent of the pane.
+- Codex has none.
 
 ### Pictures in it
 
@@ -620,7 +663,8 @@ newest. A phone that falls behind misses nothing of what is there in the end.
 The client in `crates/nyx-remote` gives the app the whole each time, and only the newest that
 it has not taken: `{"t":"agent","pane":7,"view":{"status":…,"items":[…],"ask":…},"reset":true}`.
 `reset` is there after `agent_open` too, and says that older items the app has read do not
-belong before these. Without it they do, and so do those that went by `drop`.
+belong before these. Without it they do, and so do those that went by `drop`. Of a subagent it is
+`{"t":"agent_sub","pane":7,"item":"t1","view":{…},"reset":true}`.
 
 ## Pictures from a phone
 
@@ -953,6 +997,7 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Replies that wait to be sent | 64, and 32 MiB together, or a single longer one |
 | Panes that one connection has open | 8 |
 | Conversations that one connection has open | 32 |
+| Conversations of subagents that one connection has open | 8, beside those |
 | Items of a conversation, open or in one reply | 200, and 1 MiB together |
 | What was said at once, a command, an excerpt | 32 KiB, then it is cut |
 | A title, a note, an option, a line of a diff | 4 KiB, then it is cut |
@@ -1129,6 +1174,7 @@ In the crate:
 | --- | --- | --- | --- |
 | Add a request | A variant of `Request` in [`src/request.rs`](../crates/nyx-remote/src/request.rs), and an arm in `answer` of [`src/server/dispatch.rs`](../crates/nyx-remote/src/server/dispatch.rs). What only the app can do is a method of `Host` | Exactly one reply, and an error is a reply too. An older Mac says that it does not know it, so the version stays | `requests_and_replies_are_written_as_the_document_says`, and one in `tests/session.rs` |
 | Send something else on the Mac's own account | A variant of `FromMac` in `src/wire.rs`, an `Event` in [`src/client/events.rs`](../crates/nyx-remote/src/client/events.rs), and a place in [`src/outbox.rs`](../crates/nyx-remote/src/outbox.rs) | Whoever puts it in never waits. Say what happens when it comes faster than the phone takes it | `tests/watching.rs` |
+| Change how the conversations of subagents are sent | [`src/whose.rs`](../crates/nyx-remote/src/whose.rs) names them, and all that follows a conversation goes by that name | They take no place of the agents, and `kind` gets no new value | `tests/agent_subs.rs` |
 | Change the workspace | [`src/model.rs`](../crates/nyx-remote/src/model.rs) | A field may be added, and none renamed or taken away: apps that are installed read them. A new `kind`, `state` or form of layout is not understood by them, and needs a new version | `the_workspace_is_written_as_the_phone_reads_it` |
 | Add a family of requests | A name in `feature` of `src/wire.rs`, which `Host::features` gives. The methods of `Host` have a body that refuses | A host without it still compiles, and a phone asks only a Mac that has the name | `an_app_without_terminals_says_that_it_has_none` |
 | Change what a screen has | [`src/term.rs`](../crates/nyx-remote/src/term.rs), and `Delta` in [`src/delta.rs`](../crates/nyx-remote/src/delta.rs) when it is not in the lines | As for the workspace. `news` and `apply` take the same steps, and `looks_like` has every field that shows | `tests/term_wire.rs`, `the_phone_always_shows_what_the_mac_does` |

@@ -9,9 +9,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use nyx_agents::Agent;
-use nyx_remote::{AgentAsk, AgentChange, AgentGone, AgentInfo, AgentPage, AgentStatus, AgentView, Picture, StepDetail};
+use nyx_agents::state::Sub;
+use nyx_remote::{AgentAsk, AgentChange, AgentGone, AgentInfo, AgentPage, AgentStatus, AgentView, Picture, StepDetail, SubState};
 
 use super::convo::Convo;
+use super::subs::Heard;
 use super::told;
 use crate::picture;
 
@@ -33,6 +35,9 @@ pub struct Posted {
     pub ask: Option<AgentAsk>,
     /// What it runs with, but for what only its transcript says.
     pub info: AgentInfo,
+    /// What its hooks said of its subagents, and since when it runs.
+    pub subs: Vec<Sub>,
+    pub began: Option<u64>,
     /// The pane is kept on the Mac.
     pub kept: bool,
 }
@@ -49,9 +54,13 @@ impl Posted {
         if self.kept { None } else { told::info_with(self.info.clone(), convo.map(Convo::info)) }
     }
 
+    fn heard(&self) -> Heard {
+        Heard { subs: self.subs.clone(), began: self.began, over: matches!(self.status, AgentStatus::Stopped { .. }) }
+    }
+
     fn open(&self) -> Option<Convo> {
         let path = self.transcript.as_ref().filter(|_| !self.kept)?;
-        Some(Convo::open(self.agent, path))
+        Some(Convo::open(self.agent, path, &self.heard()))
     }
 
     /// Whether `convo` is what a phone sees of it.
@@ -61,10 +70,15 @@ impl Posted {
     }
 }
 
+/// The conversation of a pane, or with an item that of the subagent which that
+/// step started.
+type Whose = (u64, Option<String>);
+
 /// Who is told what is new.
 pub trait Viewers {
-    fn is_open(&self, pane: u64) -> bool;
-    fn changed(&self, pane: u64, change: AgentChange);
+    /// `sub`: the step that started the subagent, when it is of one.
+    fn is_open(&self, pane: u64, sub: Option<&str>) -> bool;
+    fn changed(&self, pane: u64, sub: Option<&str>, change: AgentChange);
 }
 
 /// One open conversation, and what the phones were told of it.
@@ -76,15 +90,26 @@ struct Talk {
     info: Option<AgentInfo>,
     /// When that was told last.
     info_told: Option<Instant>,
+    /// How many subagents work.
+    running: u32,
     asked: Instant,
+}
+
+/// What is to be told of a subagent, as its agent has it.
+struct SubNow {
+    /// `None` when that is not its subagent any more.
+    paths: Option<(PathBuf, PathBuf)>,
+    told: (AgentStatus, Option<AgentAsk>),
+    agent: Agent,
+    heard: Heard,
 }
 
 #[derive(Default)]
 pub struct Talks {
     posted: Mutex<Board>,
     wake: Condvar,
-    /// Whoever holds one of these may be reading its file.
-    open: Mutex<HashMap<u64, Arc<Mutex<Talk>>>>,
+    /// Whoever holds one of these may be reading its file. Nobody holds two.
+    open: Mutex<HashMap<Whose, Arc<Mutex<Talk>>>>,
 }
 
 #[derive(Default)]
@@ -98,6 +123,9 @@ struct Board {
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+const GONE: &str = "this pane has no conversation to read";
+const NO_SUB: &str = "nothing is known of what this subagent does";
 
 impl Talks {
     /// What `pane` has now: `None` when there is no agent in it. Has it read at
@@ -126,11 +154,15 @@ impl Talks {
     pub fn view(&self, pane: u64) -> Result<AgentView, AgentGone> {
         let posted = self.posted(pane).ok_or(AgentGone::Closed)?;
         // What the thread is about to tell is told by it.
-        let view = self.with_talk(pane, &posted, |talk| {
-            let items = talk.convo.as_ref().map(Convo::view).unwrap_or_default();
-            let (status, ask) = talk.told.clone();
-            AgentView { status, items, ask, info: talk.info.clone() }
-        });
+        let view = self.with_talk(pane, &posted, Talk::view);
+        self.wake.notify_all();
+        Ok(view)
+    }
+
+    /// The same for the subagent that the step `item` started.
+    pub fn sub(&self, pane: u64, item: &str) -> Result<AgentView, AgentGone> {
+        let posted = self.posted(pane).ok_or(AgentGone::Closed)?;
+        let view = self.with_sub(pane, item, &posted, Talk::view).ok_or(AgentGone::Closed)?;
         self.wake.notify_all();
         Ok(view)
     }
@@ -138,45 +170,67 @@ impl Talks {
     /// Does something with the conversation of `pane`, which is read when it was
     /// not. That holds up only who wants the same one.
     fn with_talk<T>(&self, pane: u64, posted: &Posted, does: impl FnOnce(&mut Talk) -> T) -> T {
+        let read = |talk: &mut Talk| {
+            talk.convo = posted.open();
+            talk.told = posted.told();
+            talk.info = posted.info(talk.convo.as_ref());
+        };
+        self.hold((pane, None), read, does)
+    }
+
+    /// The same for the subagent that the step `item` started. `None` when there is
+    /// nothing of it.
+    fn with_sub<T>(&self, pane: u64, item: &str, posted: &Posted, does: impl FnOnce(&mut Talk) -> T) -> Option<T> {
+        // Its agent knows which it is, and stays open for as long as this is.
+        let now = self.with_talk(pane, posted, |talk| talk.of_sub(item, posted));
+        let (path, folder) = now.paths.as_ref()?;
+        let read = |talk: &mut Talk| {
+            talk.convo = Some(Convo::open_sub(now.agent, path, folder, &now.heard));
+            talk.told = now.told.clone();
+            talk.info = talk.sub_info();
+        };
+        Some(self.hold((pane, Some(item.into())), read, does))
+    }
+
+    fn hold<T>(&self, whose: Whose, read: impl FnOnce(&mut Talk), does: impl FnOnce(&mut Talk) -> T) -> T {
         loop {
-            let new = || Arc::new(Mutex::new(Talk { read: false, convo: None, told: posted.told(), info: None, info_told: None, asked: Instant::now() }));
-            let talk = lock(&self.open).entry(pane).or_insert_with(new).clone();
+            let new = || Arc::new(Mutex::new(Talk { read: false, convo: None, told: Default::default(), info: None, info_told: None, running: 0, asked: Instant::now() }));
+            let talk = lock(&self.open).entry(whose.clone()).or_insert_with(new).clone();
             let mut held = lock(&talk);
             // The thread closed it while this waited.
-            if !lock(&self.open).get(&pane).is_some_and(|open| Arc::ptr_eq(open, &talk)) {
+            if !lock(&self.open).get(&whose).is_some_and(|open| Arc::ptr_eq(open, &talk)) {
                 continue;
             }
             held.asked = Instant::now();
             if !std::mem::replace(&mut held.read, true) {
-                held.convo = posted.open();
-                held.info = posted.info(held.convo.as_ref());
+                read(&mut held);
+                held.running = held.convo.as_ref().map_or(0, Convo::running);
             }
             return does(&mut held);
         }
     }
 
-    fn with<T>(&self, pane: u64, does: impl FnOnce(&mut Convo) -> Result<T, String>) -> Result<T, String> {
-        let gone = "this pane has no conversation to read";
-        let posted = self.posted(pane).ok_or(gone)?;
-        self.with_talk(pane, &posted, |talk| {
-            // It may be another one by now, which the thread is about to tell.
-            let convo = talk.convo.as_mut().filter(|convo| posted.is(Some(convo))).ok_or(gone)?;
-            does(convo)
-        })
+    fn with<T>(&self, pane: u64, sub: Option<&str>, does: impl FnOnce(&mut Convo) -> Result<T, String>) -> Result<T, String> {
+        let posted = self.posted(pane).ok_or(GONE)?;
+        // It may be another one by now, which the thread is about to tell.
+        match sub {
+            None => self.with_talk(pane, &posted, |talk| does(talk.convo.as_mut().filter(|convo| posted.is(Some(convo))).ok_or(GONE)?)),
+            Some(item) => self.with_sub(pane, item, &posted, |talk| does(talk.convo.as_mut().ok_or(NO_SUB)?)).ok_or(NO_SUB)?,
+        }
     }
 
-    pub fn older(&self, pane: u64, before: &str, count: u32) -> Result<AgentPage, String> {
-        let (items, more) = self.with(pane, |convo| convo.older(before, count as usize))?;
+    pub fn older(&self, pane: u64, sub: Option<&str>, before: &str, count: u32) -> Result<AgentPage, String> {
+        let (items, more) = self.with(pane, sub, |convo| convo.older(before, count as usize))?;
         Ok(AgentPage { items, more })
     }
 
-    pub fn detail(&self, pane: u64, item: &str) -> Result<StepDetail, String> {
-        self.with(pane, |convo| convo.detail(item)).map(told::detail)
+    pub fn detail(&self, pane: u64, sub: Option<&str>, item: &str) -> Result<StepDetail, String> {
+        self.with(pane, sub, |convo| convo.detail(item)).map(told::detail)
     }
 
     /// It is made smaller once nobody waits for the conversation any more.
-    pub fn picture(&self, pane: u64, item: &str, picture: &str, max: u32) -> Result<Picture, String> {
-        let bytes = self.with(pane, |convo| convo.picture(item, picture))?;
+    pub fn picture(&self, pane: u64, sub: Option<&str>, item: &str, picture: &str, max: u32) -> Result<Picture, String> {
+        let bytes = self.with(pane, sub, |convo| convo.picture(item, picture))?;
         picture::scaled(&bytes, max)
     }
 
@@ -211,42 +265,82 @@ impl Talks {
     }
 
     fn look(&self, viewers: &impl Viewers) {
-        let talks: Vec<(u64, Arc<Mutex<Talk>>)> = lock(&self.open).iter().map(|(pane, talk)| (*pane, talk.clone())).collect();
-        for (pane, talk) in talks {
-            let mut talk = lock(&talk);
-            if talk.asked.elapsed() > OPENS && !viewers.is_open(pane) {
-                lock(&self.open).remove(&pane);
+        let mut talks: Vec<(Whose, Arc<Mutex<Talk>>)> = lock(&self.open).iter().map(|(whose, talk)| (whose.clone(), talk.clone())).collect();
+        // An agent right before its subagents.
+        talks.sort_by(|(one, _), (other, _)| one.cmp(other));
+        let mut subs: HashMap<Whose, SubNow> = HashMap::new();
+        for (whose, talk) in &talks {
+            let (pane, sub) = (whose.0, whose.1.as_deref());
+            let mut talk = lock(talk);
+            let needed = sub.is_none() && talks.iter().any(|((other, sub), _)| *other == pane && sub.is_some());
+            if talk.asked.elapsed() > OPENS && !needed && !viewers.is_open(pane, sub) {
+                lock(&self.open).remove(whose);
                 continue;
             }
             if !talk.read {
                 continue;
             }
-            let change = talk.news(self.posted(pane));
+            let change = match sub {
+                None => {
+                    let posted = self.posted(pane);
+                    let change = talk.news(posted.as_ref());
+                    for ((_, item), _) in talks.iter().filter(|((other, _), _)| *other == pane) {
+                        if let Some(item) = item {
+                            let now = match &posted {
+                                Some(posted) => talk.of_sub(item, posted),
+                                None => talk.of_sub_left(item),
+                            };
+                            subs.insert((pane, Some(item.clone())), now);
+                        }
+                    }
+                    change
+                }
+                Some(_) => subs.remove(whose).map(|now| talk.sub_news(now)).unwrap_or_default(),
+            };
             // With the lock held: whoever opens it now is told this first.
             if change != AgentChange::default() {
-                viewers.changed(pane, change);
+                viewers.changed(pane, sub, change);
             }
         }
     }
 }
 
 impl Talk {
-    fn news(&mut self, posted: Option<Posted>) -> AgentChange {
+    fn view(&mut self) -> AgentView {
+        let items = self.convo.as_mut().map(Convo::view).unwrap_or_default();
+        let (status, ask) = self.told.clone();
+        AgentView { status, items, ask, info: self.info.clone(), agents_running: self.running }
+    }
+
+    fn news(&mut self, posted: Option<&Posted>) -> AgentChange {
         let mut change = AgentChange::default();
         // An agent that is gone leaves what was said, and what it ran with.
-        let runs = posted.clone();
-        let told = posted.as_ref().map_or((AgentStatus::Stopped { reason: None }, None), Posted::told);
+        let told = posted.map_or((AgentStatus::Stopped { reason: None }, None), Posted::told);
+        if let Some(convo) = &mut self.convo {
+            convo.hear(&posted.map_or(Heard { over: true, ..Heard::default() }, Posted::heard));
+        }
         if let Some(posted) = posted.filter(|posted| !posted.is(self.convo.as_ref())) {
             self.convo = posted.open();
             change.reset = true;
-            change.upserts = self.convo.as_ref().map(Convo::view).unwrap_or_default();
-        } else if let Some(news) = self.convo.as_mut().and_then(|convo| convo.look().ok()) {
+            change.upserts = self.convo.as_mut().map(Convo::view).unwrap_or_default();
+        } else {
+            self.read_on(&mut change);
+        }
+        let info = posted.map_or_else(|| self.info.clone(), |posted| posted.info(self.convo.as_ref()));
+        self.tell(&mut change, told, info);
+        change
+    }
+
+    fn read_on(&mut self, change: &mut AgentChange) {
+        if let Some(news) = self.convo.as_mut().and_then(|convo| convo.look().ok()) {
             (change.reset, change.upserts) = (news.reset, news.items);
         }
-        if let Some(info) = runs.map(|posted| posted.info(self.convo.as_ref())).filter(|info| *info != self.info)
-            // What may not be seen any more is taken back at once.
-            && (info.is_none() || self.info_told.is_none_or(|told| told.elapsed() >= INFO_EVERY))
-        {
+    }
+
+    /// Adds what stands beside the items, where it is different.
+    fn tell(&mut self, change: &mut AgentChange, told: (AgentStatus, Option<AgentAsk>), info: Option<AgentInfo>) {
+        // What may not be seen any more is taken back at once.
+        if info != self.info && (info.is_none() || self.info_told.is_none_or(|told| told.elapsed() >= INFO_EVERY)) {
             (self.info, self.info_told) = (info.clone(), Some(Instant::now()));
             change.info = Some(info);
         }
@@ -257,6 +351,66 @@ impl Talk {
             change.ask = Some(told.1.clone());
         }
         self.told = told;
+        let running = self.convo.as_ref().map_or(0, Convo::running);
+        if std::mem::replace(&mut self.running, running) != running {
+            change.agents_running = Some(running);
+        }
+    }
+
+    /// What this agent knows of its subagent that the step `item` started.
+    fn of_sub(&mut self, item: &str, posted: &Posted) -> SubNow {
+        let asks = |ask: &AgentAsk| {
+            let by = match ask {
+                AgentAsk::Permission(ask) => &ask.agent,
+                AgentAsk::Choice(ask) => &ask.agent,
+            };
+            by.as_ref().is_some_and(|by| by.item.as_deref() == Some(item))
+        };
+        let ask = posted.told().1.filter(asks);
+        self.sub_now(item, posted.agent, posted.heard(), ask)
+    }
+
+    /// The same once the agent is gone.
+    fn of_sub_left(&mut self, item: &str) -> SubNow {
+        let agent = self.convo.as_ref().map_or(Agent::Claude, Convo::agent);
+        self.sub_now(item, agent, Heard { over: true, ..Heard::default() }, None)
+    }
+
+    fn sub_now(&mut self, item: &str, agent: Agent, heard: Heard, ask: Option<AgentAsk>) -> SubNow {
+        let paths = self.convo.as_mut().and_then(|convo| convo.sub(item));
+        let status = match self.convo.as_ref().filter(|_| paths.is_some()).map(|convo| convo.sub_state(item)) {
+            None => AgentStatus::Unavailable,
+            Some(SubState::Running) if ask.is_some() => AgentStatus::Waiting,
+            Some(SubState::Running) => AgentStatus::Working { activity: None },
+            Some(SubState::Done) => AgentStatus::Finished,
+            Some(SubState::Failed) => AgentStatus::Stopped { reason: None },
+        };
+        SubNow { paths, told: (status, ask), agent, heard }
+    }
+
+    /// What a subagent runs with is only in its transcript.
+    fn sub_info(&self) -> Option<AgentInfo> {
+        told::info_with(AgentInfo::default(), self.convo.as_ref().map(Convo::info))
+    }
+
+    fn sub_news(&mut self, now: SubNow) -> AgentChange {
+        let mut change = AgentChange::default();
+        match (&now.paths, &mut self.convo) {
+            (Some(_), Some(convo)) => {
+                convo.hear(&now.heard);
+                self.read_on(&mut change);
+            }
+            // The pane is kept on the Mac, or has another conversation.
+            (None, Some(_)) => (self.convo, change.reset) = (None, true),
+            // It is there again.
+            (Some((path, folder)), None) => {
+                let convo = self.convo.insert(Convo::open_sub(now.agent, path, folder, &now.heard));
+                (change.reset, change.upserts) = (true, convo.view());
+            }
+            (None, None) => {}
+        }
+        let info = self.sub_info();
+        self.tell(&mut change, now.told, info);
         change
     }
 }

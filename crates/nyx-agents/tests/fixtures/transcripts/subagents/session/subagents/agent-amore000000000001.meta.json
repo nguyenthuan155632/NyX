@@ -1,0 +1,1 @@
+{"agentType": "general-purpose", "isBuiltIn": true, "description": "Measure the queries", "toolUseId": "toolu_01MORE", "spawnDepth": 1, "requestShape": "standard", "model": "claude-sonnet-5-6", "revivedAt": 1797761100300}

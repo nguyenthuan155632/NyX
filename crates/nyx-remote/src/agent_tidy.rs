@@ -2,7 +2,7 @@
 //!
 //! What has an id that is too long is left out, as an id cannot be cut.
 
-use crate::agent::{AgentAsk, AgentInfo, AgentItem, AgentPage, AgentPicture, AgentStatus, EditKind, EditLine, StepDetail};
+use crate::agent::{AgentAsk, AgentInfo, AgentItem, AgentPage, AgentPicture, AgentStatus, AskedBy, EditKind, EditLine, StepDetail, SubAgent};
 use crate::clip;
 use crate::limits::{MAX_AGENT_BYTES, MAX_AGENT_ITEMS, MAX_DIFF_BYTES, MAX_DIFF_LINES, MAX_ID, MAX_ITEM_PICTURES, MAX_LINE, MAX_OPTIONS, MAX_OUTPUT, MAX_SAID};
 
@@ -49,6 +49,7 @@ impl AgentItem {
                 clip::maybe(&mut step.result, MAX_LINE);
                 clip::maybe(&mut step.excerpt, MAX_SAID);
                 tidy_pictures(&mut step.pictures);
+                step.agent = step.agent.take().map(SubAgent::tidy);
             }
         }
         (self.id().len() <= MAX_ID).then_some(self)
@@ -60,6 +61,25 @@ fn tidy_pictures(pictures: &mut Vec<AgentPicture>) {
     pictures.truncate(MAX_ITEM_PICTURES);
     for picture in pictures {
         clip::maybe(&mut picture.title, MAX_LINE);
+    }
+}
+
+impl SubAgent {
+    fn tidy(mut self) -> Self {
+        clip::text(&mut self.name, MAX_LINE);
+        clip::maybe(&mut self.agent_type, MAX_LINE);
+        clip::maybe(&mut self.model, MAX_LINE);
+        self.id = self.id.filter(|id| id.len() <= MAX_ID);
+        self
+    }
+}
+
+impl AskedBy {
+    fn tidy(mut self) -> Self {
+        clip::text(&mut self.name, MAX_LINE);
+        clip::maybe(&mut self.agent_type, MAX_LINE);
+        self.item = self.item.filter(|item| item.len() <= MAX_ID);
+        self
     }
 }
 
@@ -79,10 +99,12 @@ impl AgentAsk {
                 clip::maybe(&mut ask.command, MAX_SAID);
                 clip::maybe(&mut ask.folder, MAX_LINE);
                 clip::maybe(&mut ask.branch, MAX_LINE);
+                ask.agent = ask.agent.take().map(AskedBy::tidy);
             }
             AgentAsk::Choice(ask) => {
                 clip::text(&mut ask.question, MAX_SAID);
                 ask.options.truncate(MAX_OPTIONS);
+                ask.agent = ask.agent.take().map(AskedBy::tidy);
                 for option in &mut ask.options {
                     clip::text(&mut option.label, MAX_LINE);
                     clip::maybe(&mut option.note, MAX_LINE);

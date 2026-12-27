@@ -22,6 +22,7 @@ pub(crate) struct Window {
     status: AgentStatus,
     ask: Option<AgentAsk>,
     info: Option<AgentInfo>,
+    agents_running: u32,
     /// Each with how many bytes it is written as.
     items: VecDeque<(Arc<AgentItem>, usize)>,
     bytes: usize,
@@ -39,6 +40,7 @@ pub(crate) struct Moment {
     status: AgentStatus,
     ask: Option<AgentAsk>,
     info: Option<AgentInfo>,
+    agents_running: u32,
     items: Vec<Arc<AgentItem>>,
 }
 
@@ -57,6 +59,8 @@ pub(crate) struct AgentNews {
     /// All of it, or `null` when nothing is known any more.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "given")]
     pub info: Option<Option<AgentInfo>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents_running: Option<u32>,
     /// How many of the oldest items are not in the window any more.
     #[serde(skip_serializing_if = "is_zero")]
     pub drop: usize,
@@ -78,7 +82,7 @@ fn is_zero(value: &usize) -> bool {
 impl Window {
     pub(crate) fn new(view: AgentView) -> Self {
         let mut window = Self::default();
-        window.apply(AgentChange { status: Some(view.status), ask: Some(view.ask), info: Some(view.info), upserts: view.items, reset: true });
+        window.apply(AgentChange { status: Some(view.status), ask: Some(view.ask), info: Some(view.info), agents_running: Some(view.agents_running), upserts: view.items, reset: true });
         window
     }
 
@@ -97,6 +101,7 @@ impl Window {
         if let Some(info) = change.info {
             self.info = info.map(AgentInfo::tidy);
         }
+        self.agents_running = change.agents_running.unwrap_or(self.agents_running);
         change.upserts.into_iter().filter_map(AgentItem::tidy).for_each(|item| self.put(item));
     }
 
@@ -122,14 +127,14 @@ impl Window {
 
     pub(crate) fn moment(&self, revision: u64, conversation: u64) -> Moment {
         let items = self.items.iter().map(|(item, _)| item.clone()).collect();
-        Moment { revision, conversation, status: self.status.clone(), ask: self.ask.clone(), info: self.info.clone(), items }
+        Moment { revision, conversation, status: self.status.clone(), ask: self.ask.clone(), info: self.info.clone(), agents_running: self.agents_running, items }
     }
 }
 
 impl Moment {
     /// All of it, as the reply to a phone that opens the conversation.
     pub(crate) fn view(&self) -> AgentView {
-        AgentView { status: self.status.clone(), items: self.items.iter().map(|item| (**item).clone()).collect(), ask: self.ask.clone(), info: self.info.clone() }
+        AgentView { status: self.status.clone(), items: self.items.iter().map(|item| (**item).clone()).collect(), ask: self.ask.clone(), info: self.info.clone(), agents_running: self.agents_running }
     }
 }
 
@@ -139,7 +144,7 @@ impl Snapshot for Moment {
     }
 
     fn looks_like(&self, other: &Self) -> bool {
-        (self.conversation, &self.status, &self.ask, &self.info) == (other.conversation, &other.status, &other.ask, &other.info) && self.items == other.items
+        (self.conversation, &self.status, &self.ask, &self.info, self.agents_running) == (other.conversation, &other.status, &other.ask, &other.info, other.agents_running) && self.items == other.items
     }
 }
 
@@ -168,6 +173,7 @@ pub(crate) fn news(old: &Moment, new: &Moment) -> AgentNews {
         status: (old.status != new.status).then(|| new.status.clone()),
         ask: (old.ask != new.ask).then(|| new.ask.clone()),
         info: (old.info != new.info).then(|| new.info.clone()),
+        agents_running: (old.agents_running != new.agents_running).then_some(new.agents_running),
         drop: drop.unwrap_or_default(),
         items: new.items.iter().enumerate().filter(differs).map(|(_, item)| (**item).clone()).collect(),
     }
@@ -188,6 +194,7 @@ impl AgentNews {
         if let Some(info) = self.info {
             view.info = info;
         }
+        view.agents_running = self.agents_running.unwrap_or(view.agents_running);
         view.items.drain(..self.drop.min(view.items.len()));
         for item in self.items {
             match view.items.iter().rposition(|old| old.id() == item.id()) {

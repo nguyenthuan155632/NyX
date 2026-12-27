@@ -38,14 +38,16 @@ is under [In NyX](#in-nyx).
 
 A hook is a command the agent runs with a JSON object on its standard input.
 `hook::parse` reads the object of either agent into one `HookEvent`: the agent, the
-session, the transcript, the directory, whether a subagent did it, and what
+session, the transcript, the directory, which subagent did it if one did, and what
 happened (`Kind`). Fields it does not know are ignored, an event it does not know
 is kept as `Other` with its name, and nothing in it can make the parser fail other
 than not being a JSON object with an event name.
 
 `hook::slim` makes the object small enough for a [request](#the-nyx-agent-command):
 it drops what a tool answered and cuts long texts in what a tool was given, except
-in a question, whose words are needed whole for the answer.
+in a question, whose words are needed whole for the answer. To an event of a subagent
+it adds what that was started for and by which tool call, which the hook does not say:
+it stands in a small file beside [the transcript of the subagent](#subagents).
 
 ## The state
 
@@ -59,10 +61,12 @@ in a question, whose words are needed whole for the answer.
 | `session` | The session and its transcript |
 | `last_message` | What the agent said last, when a turn ended |
 | `info` | [What it runs with](#what-it-runs-with), as its hooks and its status line said it |
+| `subs()` | The [subagents](#subagents) that were heard of: who they are, whether they work, and since when |
+| `began` | When the session began, as nothing that ran before works any more |
 | `waiting_for` | Why it waits, where no hook told the question: `permission prompt`, `permission` |
 
 `apply(event, now)` takes a hook event in, and says what changed (`Changed`: the
-status, the question, the session, what it runs with), so only that is sent on.
+status, the question, the session, what it runs with, its subagents), so only that is sent on.
 
 | Event | Becomes |
 |---|---|
@@ -73,15 +77,16 @@ status, the question, the session, what it runs with), so only that is sent on.
 | `PostToolUse`, `PostToolUseFailure` | The question of that tool call is gone. `Working`, unless another still waits |
 | `Notification` that the agent needs the person | `Waiting` with `waiting_for`, when no question is there |
 | `Stop` | `Finished`, with the last message |
+| `SubagentStart`, `SubagentStop` | Only the subagent works, or is done |
 | `StopFailure`, `Interrupt` | `Idle`, questions forgotten. Claude Code sends `Interrupt` and no `Stop` when a permission is denied at the Mac |
 | `SessionEnd` | `Stopped` |
 | Anything else | Nothing |
 
 - An event of a session other than the bound one binds that one. So hooks that
   were set up while the agent ran start to count with its next step.
-- **A subagent changes nothing**, with one exception: its question is a question to
+- **A subagent changes nothing** but `subs()`, with one exception: its question is a question to
   the person, so it is asked and the pane waits, and the end of that tool call
-  takes it away again. Its prompts, tools and its end are not those of the pane.
+  takes it away again. The question says which subagent asks. Its prompts, tools and its end are not those of the pane.
 - `ended(now)` is for the app, when the program in the pane is gone and no
   `SessionEnd` came: `Stopped`.
 
@@ -222,11 +227,12 @@ file is its own bookkeeping, and one session can be tens of megabytes.
 - `Prompt { id, text, pictures }`: what the person asked;
 - `Message { id, markdown }`: what the agent said;
 - `Step`: something it did, with a `kind` (`Read`, `Edit`, `Run`, `Search`,
-  `Other`), a `title` (`Read 3 files`, `Edited timeout.ts`, `Ran pnpm test auth`;
+  `Agent`, `Other`), a `title` (`Read 3 files`, `Edited timeout.ts`, `Ran pnpm test auth`;
   `Run pnpm test auth` while it is pending, and `Denied pnpm test auth` where it was
   not let run),
   a `note`, the lines `added` and `removed`, a `result`, `failed`, `pending`, an
-  `excerpt` of its output, a `detail_ref` and its `pictures`.
+  `excerpt` of its output, a `detail_ref` and its `pictures`. One of the kind `Agent` has
+  also the [subagent](#subagents) that it started, as `agent`.
 
 What holds:
 
@@ -243,7 +249,8 @@ What holds:
 - **Files read one after another are one step**, `Read 3 files` with their names
   for its note, under the id of the first.
 - **Left out**: what the agent thinks, lines Claude Code writes for itself
-  (commands, reminders, its side chains), and the whole of a file that was changed.
+  (commands, reminders), what a subagent does, which is [a conversation of its
+  own](#subagents), and the whole of a file that was changed.
 - **A result is told only where it can be read honestly.** A command that failed
   says `exit 1`. A count (`25 passed`, `1 failed`) is told only from the summary
   line of cargo, pytest, Jest, Vitest or Mocha at the end of the output. Anything
@@ -285,6 +292,41 @@ name of its file for a `title` if it has one, a `media_type` and its `place`.
 
 A hook says where the transcript is. Where none spoke, `claude_transcript` gives
 the path Claude Code uses for a directory and a session.
+
+### Subagents
+
+Claude Code gives each subagent files of its own beside the transcript of the session:
+
+```
+<session>.jsonl
+<session>/subagents/agent-<id>.jsonl       what it said and did, line by line as in any transcript
+<session>/subagents/agent-<id>.meta.json   the tool call that started it, its description, type and model
+```
+
+Those that a subagent starts are in the same folder. The step that started one says of it
+(`SubAgent`): its `id`, `name` (the description), `agent_type`, `model`, `state` (`Running`,
+`Done`, `Failed`), how many `steps` it took, and when it `started` and `ended`. The
+`detail_ref` of the step is its report.
+
+- **One that is waited for** is done with the result of the tool call. **One in the
+  background** has that result at once, which says only its id; that it is done, failed or
+  was stopped is a later line of the transcript, a notice, which changes the same step.
+- **One that goes on later**, as the agent sends it a message, keeps its step: that is
+  `Running` again, and the message is no step of its own subagent.
+- **The hooks say it first.** `SubagentStart` and `SubagentStop` count when they are newer
+  than what the transcript says. `Stop` lists what still works in the background.
+- **They go with the agent.** What still worked when the process ended, or before the
+  session was started anew, is `Failed` with the result `stopped`.
+- **What it does is read only when somebody asks**, by `Conversation::of_subagent` from its
+  own file. For the step nothing but the transcript of the agent is needed. The steps of one
+  that works, or whose end does not say how many there were, are counted in its file, once a second,
+  at most 8 MiB in one look, and only while a phone has the conversation open. So a session
+  that had hundreds of them reads the files of those few that work.
+- **Which step one belongs to** is in its `meta.json`. All of those are looked through only
+  when a step does not say its id, as one that is waited for does not until it is done.
+- **Lines of subagents in the same file** (`isSidechain` in the transcript of the session)
+  are passed over. No session looked at had any, so what form they have is not known.
+- **Codex has none here**: no rollout file looked at has a line about one.
 
 ## Setting it up
 
@@ -335,7 +377,8 @@ for what is sent).
    answer within 200 ms: exit.
 2. Send one request, as the [other commands](command-line.md) do:
    `nyx 1 agent <pane> <claude|codex> sent=<ms>` and a newline, then
-   `hook::slim` of the input. When that is still longer than a request may be
+   `hook::slim` of the input, for which it reads the small file about a subagent when one
+   did it. When that is still longer than a request may be
    (64 KiB): send nothing and exit.
 3. The app checks that the sender runs in that pane, as it does for `nyx pilot`,
    reads the body with `hook::parse`, and applies it to the state of the pane. An
@@ -390,6 +433,10 @@ On the app's side, an answer from a phone for `<ask id>` is: `is_current`, then
   every 400 ms and after each hook, and only while a phone has it open. It begins with the
   end of the transcript; older pages, the detail of a step and pictures are read when they are
   asked for. After 4,000 new items it keeps only the end again.
+- **A subagent** is followed the same way once a phone opens it, from its own file, and its
+  agent is read for as long, as that says whether it is done
+  ([`src/agents/subs.rs`](../src/agents/subs.rs) joins the transcript and the hooks). Of a
+  pane that is kept, nothing of its subagents is told either.
 - **A picture** is made as small as the phone wants it, by macOS
   ([`src/picture.rs`](../src/picture.rs)). It becomes a JPEG, or stays a PNG where one can see
   through it. A file of up to 512 KiB that is small enough is sent as it is.
@@ -450,7 +497,8 @@ not covered: a web page that it opened beside it, a review that it publishes, an
 changes.
 
 The crate itself opens the transcript it is given and, when a picture is asked for that
-Codex looked at, the file that the transcript names. It opens nothing else.
+Codex looked at, the file that the transcript names. It opens nothing else: the files of
+subagents are opened by NyX, and only in the folder beside the transcript.
 What the state is made of is handed to it.
 
 ## What is not verified
@@ -462,8 +510,6 @@ These were built from the documentation or from memory, not from a run:
   in for it, not with Codex.
 - Codex: Escape for *No*, and a text typed after it. Only `y` was tried.
 - Codex's own question tools. They are marked `needs_terminal`.
-- A subagent's question: that its hook events name the subagent, and that its
-  hook can answer as the main agent's can.
 - Whether a Claude Code older than the one tried (2.1.358) accepts settings that
   name `Interrupt` and `StopFailure`.
 - What Codex calls a command it read or searched with (`parsed_cmd`). A command it
@@ -486,7 +532,8 @@ conversation with a diff and an output, and a pane that is kept.
 | What `nyx agent` sends and prints | [`src/cli/agent.rs`](../src/cli/agent.rs) | It ends with 0, and prints nothing but a decision | `cargo test -p nyx --bin nyx agent` |
 | What a hook event means | `crates/nyx-agents/src/hook.rs` | Unknown input never fails: it is `Other`, or ignored | `cargo test -p nyx-agents hook::` |
 | What is known of the model, the context, the mode | `src/info.rs` in the crate, and `runs` in `src/transcript/claude.rs` and `src/transcript/codex.rs` | What nobody says is left out, never counted or guessed | `cargo test -p nyx-agents info`, `runs_with` |
-| How the status follows events | `src/state.rs` in the crate | A subagent changes nothing but questions. `since` changes with the kind of status only | `cargo test -p nyx-agents state::` |
+| What is known of subagents | `src/transcript/subagent.rs` and `src/state/subs.rs` in the crate, joined in [`src/agents/subs.rs`](../src/agents/subs.rs) | Whoever said something last is right. No file of a subagent is read that nobody needs | `cargo test -p nyx-agents subagent`, `cargo test -p nyx --bin nyx agents::subs` |
+| How the status follows events | `src/state.rs` in the crate | A subagent changes nothing but questions and `subs()`. `since` changes with the kind of status only | `cargo test -p nyx-agents state::` |
 | What counts as risky | `src/state/risky.rs` | Explicit, and no when unsure | `cargo test -p nyx-agents risky` |
 | Who wins, a hook or what was seen | `src/state/fallback.rs` | A hook goes first, for `HOOK_LEAD` and within one kind of status | `cargo test -p nyx-agents state::` |
 | What is printed or typed for an answer | `src/answer.rs` | Only for the question that waits. The JSON is exactly what the agent documents | `cargo test -p nyx-agents answer::` |

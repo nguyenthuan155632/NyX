@@ -36,7 +36,7 @@ const BUSY: Status = Status::Working { activity: None };
 fn a_turn_of_claude_goes_through_its_statuses() {
     let mut state = claude();
     let changed = say(&mut state, hook!("claude", "session_start"), 10);
-    assert_eq!((changed, &state.status), (Changed { status: false, ask: false, session: true, info: true }, &Status::Idle));
+    assert_eq!((changed, &state.status), (Changed { status: false, ask: false, session: true, info: true, subs: false }, &Status::Idle));
     let session = state.session.clone().expect("bound");
     assert_eq!(session.session_id, "85e208aa-1068-4fbc-8129-01d6d2d117d4");
     assert!(session.transcript_path.is_some());
@@ -46,19 +46,19 @@ fn a_turn_of_claude_goes_through_its_statuses() {
     say(&mut state, hook!("claude", "pre_tool_use_bash"), 30);
     assert_eq!((&state.status, state.since), (&working("Running touch hello.txt"), 20), "since when it works, not since this tool");
 
-    assert_eq!(say(&mut state, hook!("claude", "permission_request_bash"), 40), Changed { status: true, ask: true, session: false, info: false });
+    assert_eq!(say(&mut state, hook!("claude", "permission_request_bash"), 40), Changed { status: true, ask: true, session: false, info: false, subs: false });
     let ask = state.ask.clone().expect("asked");
     assert_eq!((state.status.clone(), state.since, ask.id.as_str(), ask.question.as_str(), ask.needs_terminal), (Status::Waiting, 40, "toolu_01ABC", "Run this command?", false));
     assert_eq!(ask.kind, AskKind::Permission { tool: "Bash".into(), command: Some("touch hello.txt".into()), folder: Some("/Users/sam/work/shop".into()), risky: false, note: Some("Create empty hello.txt in working directory".into()) });
     // After six seconds Claude Code also notifies: nothing new.
     assert!(!say(&mut state, hook!("claude", "notification_permission"), 46).any());
 
-    assert_eq!(say(&mut state, hook!("claude", "post_tool_use_bash"), 50), Changed { status: true, ask: true, session: false, info: false });
+    assert_eq!(say(&mut state, hook!("claude", "post_tool_use_bash"), 50), Changed { status: true, ask: true, session: false, info: false, subs: false });
     assert_eq!((&state.status, &state.ask), (&BUSY, &None));
     say(&mut state, hook!("claude", "stop"), 60);
     assert_eq!((&state.status, state.last_message.as_deref(), state.since), (&Status::Finished, Some("done"), 60));
-    // One that Claude Code runs for itself stops after the turn.
-    assert!(!say(&mut state, hook!("claude", "subagent_stop"), 61).any());
+    // One that Claude Code runs for itself stops after the turn, and has no type.
+    assert!(!say(&mut state, &hook!("claude", "subagent_stop").replace("\"Explore\"", "\"\""), 61).any());
     say(&mut state, hook!("claude", "session_end"), 70);
     assert_eq!(state.status, Status::Stopped);
 }
@@ -68,7 +68,7 @@ fn a_no_at_the_mac_ends_the_wait() {
     let mut state = claude();
     say(&mut state, hook!("claude", "pre_tool_use_bash"), 1);
     say(&mut state, hook!("claude", "permission_request_bash"), 2);
-    assert_eq!(say(&mut state, hook!("claude", "interrupt"), 3), Changed { status: true, ask: true, session: false, info: false });
+    assert_eq!(say(&mut state, hook!("claude", "interrupt"), 3), Changed { status: true, ask: true, session: false, info: false, subs: false });
     assert_eq!((&state.status, &state.ask), (&Status::Idle, &None));
     say(&mut state, &event("StopFailure", json!({})), 4);
     assert_eq!(state.status, Status::Idle);
@@ -138,7 +138,7 @@ fn asks_wait_in_line_and_each_is_cleared_by_its_own_call() {
     assert_eq!(say(&mut state, &call("PostToolUse", "a", "Bash", "ls"), 4), Changed::default(), "the first ask is the same");
     assert_eq!((ids(&state), &state.status), (vec!["b".to_string(), "c".to_string()], &Status::Waiting));
     assert_eq!(say(&mut state, &call("PostToolUse", "b", "Bash", "ls"), 5), Changed { ask: true, ..Changed::default() });
-    assert_eq!(state.withdraw("c", 6), Changed { status: true, ask: true, session: false, info: false });
+    assert_eq!(state.withdraw("c", 6), Changed { status: true, ask: true, session: false, info: false, subs: false });
     assert!(!state.withdraw("c", 7).any());
     assert_eq!(state.status, BUSY);
 }
@@ -154,13 +154,14 @@ fn a_subagent_changes_nothing_but_what_is_asked() {
     };
     let read = json!({ "tool_name": "Read", "tool_use_id": "r", "tool_input": { "file_path": "/work/a.rs" } });
     for name in ["PreToolUse", "PostToolUse", "Stop", "SessionEnd", "UserPromptSubmit", "Interrupt", "SessionStart"] {
-        assert!(!say(&mut state, &of_subagent(name, read.clone()), 2).any(), "{name}");
+        let changed = say(&mut state, &of_subagent(name, read.clone()), 2);
+        assert_eq!(changed, Changed { subs: name == "PreToolUse", ..Changed::default() }, "{name}");
     }
     assert_eq!(state.status, BUSY);
     // It asks the person all the same.
     let bash = json!({ "tool_name": "Bash", "tool_use_id": "b", "tool_input": { "command": "make" } });
     say(&mut state, &of_subagent("PreToolUse", bash.clone()), 3);
-    assert_eq!(say(&mut state, &of_subagent("PermissionRequest", bash.clone()), 4), Changed { status: true, ask: true, session: false, info: false });
+    assert_eq!(say(&mut state, &of_subagent("PermissionRequest", bash.clone()), 4), Changed { status: true, ask: true, session: false, info: false, subs: false });
     assert_eq!(state.ask.as_ref().map(|ask| ask.id.as_str()), Some("b"));
     say(&mut state, &of_subagent("PostToolUse", bash), 5);
     assert_eq!((&state.status, &state.ask), (&BUSY, &None));
@@ -174,7 +175,7 @@ fn a_session_is_bound_anew_when_it_changes() {
     // Its context is made shorter in the middle of a turn: it works on.
     assert!(!say(&mut state, &event("SessionStart", json!({ "source": "compact" })), 3).any());
     let other = json!({ "hook_event_name": "SessionStart", "source": "clear", "session_id": "t", "transcript_path": "/t/t.jsonl" }).to_string();
-    assert_eq!(say(&mut state, &other, 4), Changed { status: true, ask: false, session: true, info: true });
+    assert_eq!(say(&mut state, &other, 4), Changed { status: true, ask: false, session: true, info: true, subs: false });
     assert_eq!(state.session, Some(SessionRef { session_id: "t".into(), transcript_path: Some("/t/t.jsonl".into()) }));
     // Hooks that were set up while it ran: the first event binds.
     let mut late = claude();
@@ -259,7 +260,7 @@ fn what_is_done_with_a_file_is_put_in_words() {
 fn the_program_ending_stops_it() {
     let mut state = claude();
     say(&mut state, hook!("claude", "permission_request_bash"), 1);
-    assert_eq!(state.ended(2), Changed { status: true, ask: true, session: false, info: false });
+    assert_eq!(state.ended(2), Changed { status: true, ask: true, session: false, info: false, subs: false });
     assert_eq!((&state.status, &state.ask, state.since), (&Status::Stopped, &None, 2));
 }
 
@@ -292,4 +293,72 @@ fn codex_says_its_model_and_its_mode() {
     let mut state = AgentState::new(Agent::Codex, 0);
     say(&mut state, hook!("codex", "session_start"), 1);
     assert_eq!((state.info.model.as_deref(), state.info.mode.as_deref(), state.info.effort), (Some("gpt-6.2-sol"), Some("default"), None));
+}
+
+/// Each of them: who, whether it works, and since when.
+fn subs(state: &AgentState) -> Vec<(&str, bool, Millis)> {
+    state.subs().iter().map(|sub| (&*sub.id, sub.running, sub.since)).collect()
+}
+
+#[test]
+fn who_works_beside_it_is_known_from_the_hooks() {
+    let mut state = claude();
+    let of = |name: &str, id: &str, more: Value| {
+        let mut all = json!({ "agent_id": id, "agent_type": "Explore" });
+        all.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap());
+        event(name, all)
+    };
+    say(&mut state, &event("SessionStart", json!({ "source": "startup" })), 1);
+    assert!(say(&mut state, &of("SubagentStart", "a", json!({})), 10).subs);
+    let tool = json!({ "tool_name": "Read", "tool_input": {}, "tool_use_id": "t", "model": "claude-haiku-5-5", "nyx_subagent": { "name": "Read the cart", "item": "toolu_1" } });
+    assert!(say(&mut state, &of("PreToolUse", "a", tool.clone()), 20).subs);
+    let sub = state.subs()[0].clone();
+    assert_eq!((sub.name.as_deref(), sub.item.as_deref(), sub.model.as_deref(), sub.since), (Some("Read the cart"), Some("toolu_1"), Some("Haiku 5.5"), 10));
+    assert!(!say(&mut state, &of("PostToolUse", "a", tool.clone()), 21).any(), "nothing new");
+    assert_eq!(state.status, Status::Idle, "that is not what the agent itself does");
+    assert!(say(&mut state, &of("SubagentStop", "a", json!({})), 30).subs);
+    // The hook of its last tool came late.
+    say(&mut state, &of("PostToolUse", "a", tool.clone()), 31);
+    assert_eq!(subs(&state), [("a", false, 30)]);
+    // It is told more, and is the same.
+    say(&mut state, &of("PreToolUse", "a", tool), 40);
+    assert_eq!(subs(&state), [("a", true, 40)]);
+    // One that Claude Code runs for itself is nobody.
+    say(&mut state, &event("SubagentStop", json!({ "agent_id": "x", "agent_type": "" })), 41);
+    assert_eq!(state.subs().len(), 1);
+}
+
+#[test]
+fn the_end_of_a_turn_puts_right_who_still_works() {
+    let mut state = claude();
+    for id in ["a", "b"] {
+        say(&mut state, &event("SubagentStart", json!({ "agent_id": id, "agent_type": "Explore" })), 10);
+    }
+    let tasks = json!([
+        { "id": "b", "type": "subagent", "status": "running", "agent_type": "Explore", "description": "Count" },
+        { "id": "c", "type": "subagent", "status": "running", "agent_type": "Plan" },
+    ]);
+    say(&mut state, &event("Stop", json!({ "background_tasks": tasks })), 20);
+    assert_eq!(subs(&state), [("a", false, 20), ("b", true, 10), ("c", true, 20)]);
+    say(&mut state, &event("Stop", json!({})), 30);
+    assert_eq!(state.subs().iter().filter(|sub| sub.running).count(), 2, "a version that says nothing of them");
+    for id in 0..1000 {
+        say(&mut state, &event("SubagentStart", json!({ "agent_id": format!("n{id}"), "agent_type": "Explore" })), 40);
+        say(&mut state, &event("SubagentStop", json!({ "agent_id": format!("n{id}"), "agent_type": "Explore" })), 41);
+    }
+    assert!(state.subs().len() <= 256 && state.subs().iter().filter(|sub| sub.running).count() == 2);
+    assert_eq!(state.began, None);
+    say(&mut state, &event("SessionStart", json!({ "source": "resume" })), 50);
+    assert_eq!((state.subs().len(), state.began), (0, Some(50)), "its process is another one");
+}
+
+#[test]
+fn what_a_subagent_asks_says_which_it_is() {
+    let mut state = claude();
+    let asks = json!({ "agent_id": "a", "agent_type": "Explore", "tool_name": "Bash", "tool_input": { "command": "make" }, "nyx_subagent": { "name": "Read the cart", "item": "toolu_1" } });
+    say(&mut state, &event("PermissionRequest", asks), 1);
+    let of = state.ask.as_ref().unwrap().subagent.clone().unwrap();
+    assert_eq!((of.id.as_str(), of.name.as_deref(), of.item.as_deref()), ("a", Some("Read the cart"), Some("toolu_1")));
+    say(&mut state, &event("PermissionRequest", json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } })), 2);
+    assert_eq!(state.asks().last().unwrap().subagent, None);
 }

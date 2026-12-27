@@ -6,10 +6,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use nyx_agents::{Agent, Info};
-use nyx_agents::transcript::{Backward, Conversation, StepDetail, Tail, Update, read_picture};
-use nyx_remote::AgentItem;
+use nyx_agents::transcript::{Backward, Conversation, StepDetail, Tail, Update, read_picture, subagents_folder};
+use nyx_remote::{AgentItem, SubState};
 use nyx_remote::limits::MAX_AGENT_ITEMS;
 
+use super::subs::{Heard, Subs};
 use super::told;
 
 /// How much of a transcript is read at once. A line that is longer is passed over,
@@ -35,6 +36,9 @@ pub struct Convo {
     came: usize,
     /// Items that became a part of the one before them, and which that is.
     joined: HashMap<String, String>,
+    subs: Subs,
+    /// It is of a subagent.
+    side: bool,
 }
 
 /// What is new since the last look.
@@ -47,9 +51,21 @@ pub struct News {
 
 impl Convo {
     /// The end of the transcript at `path`, which need not be there yet.
-    pub fn open(agent: Agent, path: &Path) -> Self {
+    pub fn open(agent: Agent, path: &Path, heard: &Heard) -> Self {
+        Self::of(agent, path, heard, Conversation::new(agent), subagents_folder(path), false)
+    }
+
+    /// The same for the transcript of a subagent. All of a session have their files in
+    /// one `folder`.
+    pub fn open_sub(agent: Agent, path: &Path, folder: &Path, heard: &Heard) -> Self {
+        Self::of(agent, path, heard, Conversation::of_subagent(agent), folder.into(), true)
+    }
+
+    fn of(agent: Agent, path: &Path, heard: &Heard, items: Conversation, folder: PathBuf, side: bool) -> Self {
+        let mut subs = Subs::new(folder);
+        subs.hear(heard);
         let tail = Tail::from_end(path).unwrap_or_else(|_| Tail::from_start(path));
-        let mut convo = Self { agent, path: path.into(), before: tail.backward(), tail, items: Conversation::new(agent), first: 0, came: 0, joined: HashMap::new() };
+        let mut convo = Self { agent, path: path.into(), before: tail.backward(), tail, items, first: 0, came: 0, joined: HashMap::new(), subs, side };
         convo.fill();
         convo
     }
@@ -65,8 +81,30 @@ impl Convo {
     }
 
     /// The newest items.
-    pub fn view(&self) -> Vec<AgentItem> {
-        self.items.items()[self.first..].iter().map(told::item).collect()
+    pub fn view(&mut self) -> Vec<AgentItem> {
+        let items = &self.items.items()[self.first..];
+        self.subs.show(items);
+        items.iter().map(|item| told::item(item, &self.subs)).collect()
+    }
+
+    /// What is known of its subagents beside what the transcript says.
+    pub fn hear(&mut self, heard: &Heard) {
+        self.subs.hear(heard);
+    }
+
+    /// How many subagents work now. Of a subagent only its own are known.
+    pub fn running(&self) -> u32 {
+        self.subs.running(self.items.items(), !self.side)
+    }
+
+    /// Where the subagent writes that the step `item` started, and all others do.
+    pub fn sub(&mut self, item: &str) -> Option<(PathBuf, PathBuf)> {
+        let path = self.subs.transcript(self.items.items(), item)?;
+        Some((path, self.subs.folder().into()))
+    }
+
+    pub fn sub_state(&self, item: &str) -> SubState {
+        self.subs.state_of(self.items.items(), item)
     }
 
     /// What the agent runs with, as far as its transcript says it.
@@ -97,12 +135,15 @@ impl Convo {
                 break;
             }
         }
-        places.sort_unstable();
         if news.reset {
             self.first = self.items.items().len().saturating_sub(MAX_AGENT_ITEMS);
             places.retain(|at| *at >= self.first);
         }
-        news.items = places.iter().map(|&at| told::item(&self.items.items()[at])).collect();
+        let shown = &self.items.items()[self.first..];
+        places.extend(self.subs.look(shown).into_iter().map(|at| at + self.first));
+        places.sort_unstable();
+        places.dedup();
+        news.items = places.iter().map(|&at| told::item(&self.items.items()[at], &self.subs)).collect();
         if self.came > MOST {
             self.forget();
         }
@@ -162,7 +203,7 @@ impl Convo {
         // One that became a part of another is shown with that.
         let end = if self.joined.contains_key(before) { at + 1 } else { at };
         let start = end.saturating_sub(count);
-        let items = self.items.items()[start..end].iter().map(told::item).collect();
+        let items = self.items.items()[start..end].iter().map(|item| told::item(item, &self.subs)).collect();
         Ok((items, start > 0 || !self.before.done()))
     }
 
@@ -223,7 +264,7 @@ mod tests {
         }
 
         fn open(&self) -> Convo {
-            Convo::open(Agent::Claude, &self.0)
+            Convo::open(Agent::Claude, &self.0, &Heard::default())
         }
     }
 
@@ -316,7 +357,7 @@ mod tests {
     fn a_picture_is_read_when_it_is_asked_for_and_only_of_its_item() {
         let recorded = concat!(env!("CARGO_MANIFEST_DIR"), "/crates/nyx-agents/tests/fixtures/transcripts/pictures.jsonl");
         let file = File::new("pictures", &(many(0..3) + &std::fs::read_to_string(recorded).unwrap()));
-        let convo = file.open();
+        let mut convo = file.open();
         let mut seen = Vec::new();
         for item in convo.view() {
             let (AgentItem::Prompt { id, pictures, .. } | AgentItem::Step(AgentStep { id, pictures, .. })) = item else { continue };

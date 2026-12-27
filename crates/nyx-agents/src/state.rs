@@ -15,9 +15,12 @@ use crate::info::Info;
 pub(crate) mod ask;
 pub mod fallback;
 mod risky;
+mod subs;
 
 pub use ask::{Ask, AskKind, Choice};
 pub use risky::risky;
+pub use subs::Sub;
+use subs::Subs;
 
 /// What the agent is doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,11 +55,13 @@ pub struct Changed {
     pub session: bool,
     /// What it runs with.
     pub info: bool,
+    /// Which subagents work, or what is known of one.
+    pub subs: bool,
 }
 
 impl Changed {
     pub fn any(self) -> bool {
-        self.status || self.ask || self.session || self.info
+        self.status || self.ask || self.session || self.info || self.subs
     }
 }
 
@@ -81,6 +86,9 @@ pub struct AgentState {
     pub waiting_for: Option<String>,
     /// What it runs with, as its hooks said it last.
     pub info: Info,
+    /// When it began: its session did, or was gone on with by another process.
+    pub began: Option<Millis>,
+    subs: Subs,
     /// What is asked after `ask`.
     queued: Vec<Ask>,
     started: Vec<Started>,
@@ -99,7 +107,7 @@ struct Started {
 impl AgentState {
     /// An agent that was just seen at `now`, of which nothing is known yet.
     pub fn new(agent: Agent, now: Millis) -> Self {
-        Self { agent, status: Status::Idle, ask: None, since: now, session: None, last_message: None, waiting_for: None, info: Info::default(), queued: Vec::new(), started: Vec::new(), asked: 0, hook_at: None }
+        Self { agent, status: Status::Idle, ask: None, since: now, session: None, last_message: None, waiting_for: None, info: Info::default(), began: None, subs: Subs::default(), queued: Vec::new(), started: Vec::new(), asked: 0, hook_at: None }
     }
 
     /// Everything that is asked and not answered, the first one first.
@@ -107,11 +115,27 @@ impl AgentState {
         self.ask.iter().chain(&self.queued)
     }
 
+    /// The subagents that its hooks told of in this session, those that ended too.
+    pub fn subs(&self) -> &[Sub] {
+        self.subs.all()
+    }
+
+    fn subs_of(&mut self, event: &HookEvent, now: Millis) {
+        if let (None, Kind::SessionStart { source }) = (&event.subagent, &event.kind)
+            && source != "compact"
+        {
+            self.subs.clear();
+            self.began = Some(now);
+        }
+        self.subs.hear(event, now);
+    }
+
     /// Takes in what a hook said at `now`.
     pub fn apply(&mut self, event: &HookEvent, now: Millis) -> Changed {
         let before = self.clone();
         self.hook_at = Some(now);
-        if event.subagent {
+        self.subs_of(event, now);
+        if event.subagent.is_some() {
             self.apply_of_subagent(event);
         } else {
             self.runs_with(event);
@@ -135,6 +159,7 @@ impl AgentState {
     pub fn ended(&mut self, now: Millis) -> Changed {
         let before = self.clone();
         self.clear_asks();
+        self.subs.clear();
         self.status = Status::Stopped;
         self.settle(&before, now)
     }
@@ -158,7 +183,7 @@ impl AgentState {
                     self.status = Status::Working { activity: None };
                 }
             }
-            Kind::TurnEnded { last_message } => {
+            Kind::TurnEnded { last_message, .. } => {
                 self.rest(Status::Finished);
                 self.last_message = last_message.clone();
             }
@@ -169,7 +194,7 @@ impl AgentState {
                 self.status = Status::Waiting;
                 self.waiting_for = Some(message.clone()).filter(|message| !message.is_empty());
             }
-            Kind::Notification { .. } | Kind::SubagentStopped | Kind::Other(_) => {}
+            Kind::Notification { .. } | Kind::SubagentStarted | Kind::SubagentStopped | Kind::Other(_) => {}
         }
     }
 
@@ -243,7 +268,7 @@ impl AgentState {
             self.asked += 1;
             format!("{}#{}", event.session_id, self.asked)
         });
-        let ask = ask::of(id, tool, input, event.cwd.as_deref());
+        let ask = Ask { subagent: event.subagent.clone(), ..ask::of(id, tool, input, event.cwd.as_deref()) };
         match self.ask {
             Some(_) => self.queued.push(ask),
             None => self.ask = Some(ask),
@@ -282,7 +307,7 @@ impl AgentState {
             self.waiting_for = None;
         }
         let id = |state: &Self| state.ask.as_ref().map(|ask| ask.id.clone());
-        let changed = Changed { status: self.status != before.status, ask: id(self) != id(before), session: self.session != before.session, info: self.info != before.info };
+        let changed = Changed { status: self.status != before.status, ask: id(self) != id(before), session: self.session != before.session, info: self.info != before.info, subs: self.subs != before.subs };
         if std::mem::discriminant(&self.status) != std::mem::discriminant(&before.status) {
             self.since = now;
         }

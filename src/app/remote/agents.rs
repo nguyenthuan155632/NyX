@@ -37,12 +37,15 @@ enum What {
 struct Phones(Arc<Server>);
 
 impl Viewers for Phones {
-    fn is_open(&self, pane: u64) -> bool {
-        self.0.agent_is_open(pane)
+    fn is_open(&self, pane: u64, sub: Option<&str>) -> bool {
+        sub.map_or_else(|| self.0.agent_is_open(pane), |item| self.0.agent_sub_is_open(pane, item))
     }
 
-    fn changed(&self, pane: u64, change: AgentChange) {
-        self.0.agent_changed(pane, change);
+    fn changed(&self, pane: u64, sub: Option<&str>, change: AgentChange) {
+        match sub {
+            None => self.0.agent_changed(pane, change),
+            Some(item) => self.0.agent_sub_changed(pane, item, change),
+        }
     }
 }
 

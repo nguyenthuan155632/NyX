@@ -17,7 +17,7 @@ impl Desk {
         std::fs::write(work.join("notes.txt"), NOTES).unwrap();
         assert!(Command::new("git").arg("-C").arg(&work).args(["init", "-q"]).status().unwrap().success());
         let mut desk =
-            Self { session, pane, agent: "claude", transcript: work, hooks: 0, seen: None, view: AgentView::default(), resets: 0, asked: None, patience: SECS(90) };
+            Self { session, pane, agent: "claude", transcript: work, hooks: 0, seen: None, view: AgentView::default(), subs: Default::default(), resets: 0, asked: None, patience: SECS(90) };
         answer(&desk.session, pane, &format!("cd {}", desk.transcript.display())).unwrap();
         std::thread::sleep(SECS(1));
         answer(&desk.session, pane, start).unwrap();
@@ -46,7 +46,7 @@ impl Desk {
         screen.lines.iter().map(|line| text(line) + "\n").collect()
     }
 
-    fn says(&self, text: &str) {
+    pub(super) fn says(&self, text: &str) {
         println!("> {text}");
         self.session.agent_reply(self.pane, text, WAIT).unwrap();
     }

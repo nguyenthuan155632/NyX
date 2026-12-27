@@ -38,7 +38,7 @@ fn file(status: &str, waiting_for: Option<&str>, at: Millis) -> String {
 #[test]
 fn without_hooks_the_session_file_is_the_state() {
     let mut state = claude();
-    assert_eq!(state.apply_session_file(&file("busy", None, 100), 150), Changed { status: true, ask: false, session: true, info: false });
+    assert_eq!(state.apply_session_file(&file("busy", None, 100), 150), Changed { status: true, ask: false, session: true, info: false, subs: false });
     assert_eq!((&state.status, state.since), (&BUSY, 150));
     assert_eq!(state.session, Some(SessionRef { session_id: "s".into(), transcript_path: None }));
     state.apply_session_file(&file("waiting", Some("permission prompt"), 200), 250);
@@ -66,7 +66,7 @@ fn a_hook_goes_before_what_is_seen() {
     assert!(!state.apply_session_file(&file("waiting", Some("permission prompt"), 1_300), 5_000).any());
     assert_eq!(state.ask.as_ref().map(|ask| ask.id.as_str()), Some("b"));
     // Later than the hook: the person answered at the Mac, and a long command runs.
-    assert_eq!(state.apply_session_file(&file("busy", None, 1_000 + HOOK_LEAD + 1), 5_000), Changed { status: true, ask: true, session: false, info: false });
+    assert_eq!(state.apply_session_file(&file("busy", None, 1_000 + HOOK_LEAD + 1), 5_000), Changed { status: true, ask: true, session: false, info: false, subs: false });
     assert_eq!((&state.status, &state.ask), (&BUSY, &None));
     // The next hook is believed again, whatever was seen.
     say(&mut state, &event("Stop", json!({ "last_assistant_message": "made" })), 6_000);
@@ -105,7 +105,7 @@ fn codex_says_its_status_in_its_terminal() {
     assert!(!state.apply_osc7501("state=working:app=codex", 1_100).any());
     assert!(!state.apply_osc7501("state=blocked:app=codex:kind=permission", 1_200).any());
     assert!(state.ask.is_some());
-    assert_eq!(state.apply_osc7501("state=working:app=codex", 2_000), Changed { status: true, ask: true, session: false, info: false });
+    assert_eq!(state.apply_osc7501("state=working:app=codex", 2_000), Changed { status: true, ask: true, session: false, info: false, subs: false });
     // A program that ended and is seen again is there.
     state.ended(3_000);
     assert!(state.apply_osc7501("state=idle:app=codex", 4_000).status);

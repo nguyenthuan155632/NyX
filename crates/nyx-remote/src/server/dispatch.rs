@@ -18,6 +18,7 @@ use crate::outbox::Outbox;
 use crate::term::TermScreen;
 use crate::topic::{Shot, Topic};
 use crate::request::Request;
+use crate::whose::Whose;
 use crate::wire::Welcome;
 
 /// What happens as the reply goes on its way, or once it is.
@@ -27,9 +28,9 @@ pub(crate) enum Then {
     Watch,
     /// The reply has this screen of `pane`. Send what comes after it.
     View { pane: u64, screen: Arc<TermScreen> },
-    /// The reply has this moment of the conversation of `pane`. Send what
+    /// The reply has this moment of the conversation of `whose`. Send what
     /// changes after it.
-    Follow { pane: u64, moment: Arc<Moment> },
+    Follow { whose: Whose, moment: Arc<Moment> },
     /// Send `shot`, which is what there was of `topic` at `mark`, and what comes
     /// after it.
     Show { topic: Topic, shot: Arc<Shot>, mark: Mark },
@@ -55,8 +56,10 @@ pub(crate) fn answer(visit: &Visit, outbox: &Arc<Outbox>, device: DeviceId, requ
         }
         Request::TermOpen { pane } => return terminal::open(visit, outbox, pane),
         Request::TermClose { pane } => terminal::close(visit, outbox, pane),
-        Request::AgentOpen { pane } => return agent::open(visit, outbox, pane),
-        Request::AgentClose { pane } => agent::close(visit, outbox, pane),
+        Request::AgentOpen { pane } => return agent::open(visit, outbox, pane.into()),
+        Request::AgentClose { pane } => agent::close(visit, outbox, &pane.into()),
+        Request::AgentSub { pane, item } => return agent::open_sub(visit, outbox, pane, item),
+        Request::AgentSubClose { pane, item } => agent::close(visit, outbox, &Whose::sub(pane, item)),
         Request::GitWatch { repo } => match repo.as_deref().map_or(Ok(()), git::known) {
             Ok(()) => return looks::watch(visit, outbox, Topic::git(repo)),
             Err(error) => Err(error),
@@ -101,9 +104,9 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -
         Request::TermResize { pane, cols, rows } => terminal::resize(shared, pane, cols, rows),
         Request::PaneSplit { pane, right } => host.pane_split(pane, right).map(Value::from),
         Request::PaneClose { pane, force } => terminal::close_pane(shared, pane, force),
-        Request::AgentOlder { pane, before, count } => agent::older(shared, pane, &before, count),
-        Request::AgentDetail { pane, item } => agent::detail(shared, pane, &item),
-        Request::AgentPicture { pane, item, picture, max } => agent::picture(shared, pane, &item, &picture, max),
+        Request::AgentOlder { pane, before, count, sub } => agent::older(shared, pane, sub.as_deref(), &before, count),
+        Request::AgentDetail { pane, item, sub } => agent::detail(shared, pane, sub.as_deref(), &item),
+        Request::AgentPicture { pane, item, picture, max, sub } => agent::picture(shared, pane, sub.as_deref(), &item, &picture, max),
         Request::AgentReply { pane, text, files } => agent::reply(shared, pane, &text, &files),
         Request::AgentApprove { pane, ask } => agent::answer(shared, pane, &ask, AgentAnswer::Approve),
         Request::AgentDeny { pane, ask } => agent::answer(shared, pane, &ask, AgentAnswer::Deny),
@@ -143,6 +146,8 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -
         | Request::TermClose { .. }
         | Request::AgentOpen { .. }
         | Request::AgentClose { .. }
+        | Request::AgentSub { .. }
+        | Request::AgentSubClose { .. }
         | Request::GitWatch { .. }
         | Request::GitUnwatch { .. }
         | Request::FindingsWatch

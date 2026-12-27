@@ -89,13 +89,13 @@ fn claude_hooks_in_a_file_that_is_not_there() {
 fn claude_hooks_of_another_version_are_replaced() {
     let old = json!({ "hooks": {
         "Stop": [{ "hooks": [{ "type": "command", "command": "say done" }, { "type": "command", "command": "\"$NYX_BIN\" agent claude Stop" }] }],
-        "SubagentStop": [{ "matcher": "", "hooks": [{ "type": "command", "command": "\"$NYX_BIN\" agent claude SubagentStop" }] }],
+        "PreCompact": [{ "matcher": "", "hooks": [{ "type": "command", "command": "\"$NYX_BIN\" agent claude PreCompact" }] }],
     } });
     let (text, what) = changed(claude_install(Some(&old.to_string())));
     assert_eq!(what, "replace the agent hooks");
     let new: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(new["hooks"]["Stop"], json!([{ "hooks": [{ "type": "command", "command": "say done" }] }, { "hooks": [{ "type": "command", "command": command(Agent::Claude, "Stop"), "timeout": 5 }] }]));
-    assert_eq!(new["hooks"].get("SubagentStop"), None, "an event NyX hears no more of");
+    assert_eq!(new["hooks"].get("PreCompact"), None, "an event NyX hears no more of");
     assert_eq!(claude_install(Some(&text)), Edit::Unchanged);
     // One of them taken out by hand: all are written again, once.
     let mut less = new.clone();

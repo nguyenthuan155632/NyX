@@ -4,24 +4,25 @@ use std::sync::mpsc;
 use nyx_remote::{AgentItem, AgentPermission};
 
 use super::*;
+use crate::agents::subs::tests::{Session, add, heard, uses};
 
 /// Phones that have every conversation open, and what they were told.
 #[derive(Clone)]
-struct Phones(mpsc::Sender<(u64, AgentChange)>);
+struct Phones(mpsc::Sender<(u64, Option<String>, AgentChange)>);
 
 impl Viewers for Phones {
-    fn is_open(&self, _: u64) -> bool {
+    fn is_open(&self, _: u64, _: Option<&str>) -> bool {
         true
     }
 
-    fn changed(&self, pane: u64, change: AgentChange) {
-        let _ = self.0.send((pane, change));
+    fn changed(&self, pane: u64, sub: Option<&str>, change: AgentChange) {
+        let _ = self.0.send((pane, sub.map(String::from), change));
     }
 }
 
 struct Desk {
     talks: Arc<Talks>,
-    told: mpsc::Receiver<(u64, AgentChange)>,
+    told: mpsc::Receiver<(u64, Option<String>, AgentChange)>,
     path: PathBuf,
 }
 
@@ -37,7 +38,7 @@ impl Desk {
     }
 
     fn posted(&self) -> Posted {
-        Posted { agent: Agent::Claude, transcript: Some(self.path.clone()), status: AgentStatus::Ready, ask: None, info: AgentInfo::default(), kept: false }
+        Posted { agent: Agent::Claude, transcript: Some(self.path.clone()), status: AgentStatus::Ready, ask: None, info: AgentInfo::default(), subs: Vec::new(), began: None, kept: false }
     }
 
     fn add(&self, text: &str) {
@@ -45,8 +46,8 @@ impl Desk {
     }
 
     fn next(&self) -> AgentChange {
-        let (pane, change) = self.told.recv_timeout(Duration::from_secs(5)).expect("a change");
-        assert_eq!(pane, 7);
+        let (pane, sub, change) = self.told.recv_timeout(Duration::from_secs(5)).expect("a change");
+        assert_eq!((pane, sub), (7, None));
         change
     }
 
@@ -117,11 +118,11 @@ fn one_that_is_kept_on_the_mac_goes_from_the_phone() {
     desk.talks.post(7, Some(desk.posted()));
     let view = desk.talks.view(7).unwrap();
     let AgentItem::Prompt { id, pictures, .. } = &view.items[1] else { panic!("{view:?}") };
-    let sent = desk.talks.picture(7, id, &pictures[0].id, 100).unwrap();
+    let sent = desk.talks.picture(7, None, id, &pictures[0].id, 100).unwrap();
     assert_eq!((sent.width, sent.height), (1, 1));
     desk.talks.post(7, Some(Posted { ask: Some(ask()), kept: true, ..desk.posted() }));
     assert_eq!(desk.next(), AgentChange { status: Some(AgentStatus::Unavailable), reset: true, ..AgentChange::default() });
-    assert!(desk.talks.older(7, "one", 5).is_err() && desk.talks.detail(7, "one").is_err() && desk.talks.picture(7, id, &pictures[0].id, 100).is_err());
+    assert!(desk.talks.older(7, None, "one", 5).is_err() && desk.talks.detail(7, None, "one").is_err() && desk.talks.picture(7, None, id, &pictures[0].id, 100).is_err());
     assert_eq!(desk.talks.view(7).unwrap(), AgentView { status: AgentStatus::Unavailable, ..AgentView::default() });
     desk.add(&said("secret"));
     desk.nothing_comes();
@@ -172,4 +173,93 @@ fn what_an_agent_runs_with_is_told_once_a_second_at_most() {
     desk.talks.post(7, Some(Posted { kept: true, ..used(19) }));
     let change = desk.next();
     assert_eq!((change.info, change.reset), (Some(None), true));
+}
+
+/// The subagents of the session in the fixtures, and who has what open.
+fn with_subs(name: &str) -> (Desk, Session) {
+    let session = Session::new(name);
+    let mut desk = Desk::new(name);
+    let _ = std::fs::remove_file(std::mem::replace(&mut desk.path, session.path()));
+    desk.talks.post(7, Some(desk.posted()));
+    (desk, session)
+}
+
+impl Desk {
+    /// The next that is told of the subagent of the step `item`.
+    fn next_of(&self, item: &str) -> AgentChange {
+        loop {
+            let (pane, sub, change) = self.told.recv_timeout(Duration::from_secs(5)).expect("a change");
+            if (pane, sub.as_deref()) == (7, Some(item)) {
+                return change;
+            }
+        }
+    }
+}
+
+fn told(items: &[AgentItem]) -> Vec<String> {
+    let one = |item: &AgentItem| match item {
+        AgentItem::Prompt { text, .. } => text.clone(),
+        AgentItem::Message { markdown, .. } => markdown.clone(),
+        AgentItem::Step(step) => step.title.clone(),
+    };
+    items.iter().map(one).collect()
+}
+
+#[test]
+fn a_subagent_that_is_open_is_told_as_it_goes_on() {
+    let (desk, session) = with_subs("sub");
+    assert_eq!(desk.talks.sub(7, "toolu_nobody"), Err(AgentGone::Closed));
+    let view = desk.talks.sub(7, "toolu_01MORE").unwrap();
+    assert_eq!(told(&view.items), ["Look at it.", "Ran pnpm count", "41 queries.", "And with the index?", "Ran pnpm count --index", "Agent: Check the count"]);
+    assert_eq!((view.status, view.agents_running), (AgentStatus::Working { activity: None }, 1));
+    let info = view.info.unwrap();
+    assert_eq!((info.model.as_deref(), info.effort.as_deref(), info.cwd), (Some("Sonnet 5.6"), Some("medium"), None));
+    add(&session.file("amore000000000001"), &uses(9));
+    while !told(&desk.next_of("toolu_01MORE").upserts).contains(&"Run ls 9".into()) {}
+    // One that it started itself is opened the same way.
+    let nested = desk.talks.sub(7, "toolu_02N").unwrap();
+    assert_eq!(told(&nested.items), ["Look at it.", "I count 3 too."]);
+    assert_eq!(desk.talks.detail(7, Some("toolu_01MORE"), "toolu_02B").unwrap(), StepDetail::Output { text: "3 queries".into() });
+    let page = desk.talks.older(7, Some("toolu_01MORE"), "toolu_02B", 2).unwrap();
+    assert_eq!((told(&page.items), page.more), (vec!["41 queries.".to_string(), "And with the index?".into()], true));
+    assert!(desk.talks.detail(7, None, "toolu_02B").is_err(), "that is not of the agent");
+    // Its hook says that it is done, and that it asks something before.
+    let by = nyx_remote::AskedBy { name: "Measure the queries".into(), item: Some("toolu_01MORE".into()), ..Default::default() };
+    let ask = AgentAsk::Permission(AgentPermission { id: "a".into(), agent: Some(by), ..AgentPermission::default() });
+    desk.talks.post(7, Some(Posted { status: AgentStatus::Waiting, ask: Some(ask.clone()), ..desk.posted() }));
+    let change = desk.next_of("toolu_01MORE");
+    assert_eq!((change.status, change.ask), (Some(AgentStatus::Waiting), Some(Some(ask))));
+    desk.talks.post(7, Some(Posted { subs: vec![heard("amore000000000001", None, false, 900)], ..desk.posted() }));
+    let change = desk.next_of("toolu_01MORE");
+    assert_eq!((change.status, change.ask), (Some(AgentStatus::Finished), Some(None)));
+}
+
+#[test]
+fn what_subagents_do_stays_on_the_mac_with_their_pane() {
+    let (desk, session) = with_subs("sub-kept");
+    desk.talks.sub(7, "toolu_01MORE").unwrap();
+    desk.talks.post(7, Some(Posted { kept: true, ..desk.posted() }));
+    let change = desk.next_of("toolu_01MORE");
+    assert_eq!((change.reset, change.upserts.len(), change.status, change.info), (true, 0, Some(AgentStatus::Unavailable), Some(None)));
+    add(&session.file("amore000000000001"), &uses(9));
+    assert_eq!(desk.talks.sub(7, "toolu_01BACK"), Err(AgentGone::Closed));
+    assert!(desk.talks.detail(7, Some("toolu_01MORE"), "toolu_02B").is_err());
+    desk.talks.post(7, Some(desk.posted()));
+    let change = desk.next_of("toolu_01MORE");
+    assert_eq!((change.reset, change.upserts.len(), change.status), (true, 7, Some(AgentStatus::Working { activity: None })));
+}
+
+#[test]
+fn how_many_subagents_work_is_told_with_the_agent() {
+    let (desk, _session) = with_subs("sub-count");
+    assert_eq!(desk.talks.view(7).unwrap().agents_running, 2);
+    let subs = vec![heard("aruns000000000001", None, false, 900), heard("amore000000000001", None, false, 900)];
+    desk.talks.post(7, Some(Posted { subs, ..desk.posted() }));
+    let mut running = None;
+    while running.is_none() {
+        running = desk.next().agents_running;
+    }
+    assert_eq!(running, Some(0));
+    let end = desk.talks.view(7).unwrap();
+    assert!(end.items.iter().all(|item| !matches!(item, AgentItem::Step(step) if step.agent.as_ref().is_some_and(|agent| agent.state == SubState::Running))));
 }

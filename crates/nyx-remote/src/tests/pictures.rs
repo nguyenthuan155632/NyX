@@ -39,7 +39,7 @@ fn the_pictures_of_a_conversation_are_written_as_the_document_says() {
     );
     let step = AgentStep { id: "2".into(), kind: StepKind::Other, title: "Used computer".into(), pictures: vec![picture("2:0")], ..AgentStep::default() };
     both(AgentItem::Step(step), r#"{"type":"step","id":"2","kind":"Other","title":"Used computer","pictures":[{"id":"2:0","source":"Tool"}]}"#);
-    requests(vec![(Request::AgentPicture { pane: 7, item: "i9".into(), picture: "i9:0".into(), max: 1200 }, r#"{"id":4,"t":"agent_picture","pane":7,"item":"i9","picture":"i9:0","max":1200}"#)]);
+    requests(vec![(Request::AgentPicture { pane: 7, item: "i9".into(), picture: "i9:0".into(), max: 1200, sub: None }, r#"{"id":4,"t":"agent_picture","pane":7,"item":"i9","picture":"i9:0","max":1200}"#)]);
     both(Picture { mime: Mime::Jpeg, data: b"foob".into(), width: 4, height: 3 }, r#"{"mime":"image/jpeg","data":"Zm9vYg==","width":4,"height":3}"#);
     both(vec![Mime::Jpeg, Mime::Png, Mime::Webp, Mime::Gif], r#"["image/jpeg","image/png","image/webp","image/gif"]"#);
     assert!(serde_json::from_str::<Picture>(r#"{"mime":"image/png","data":"no base64","width":4,"height":3}"#).is_err());

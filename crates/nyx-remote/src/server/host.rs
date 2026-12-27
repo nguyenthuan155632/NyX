@@ -105,6 +105,27 @@ pub trait Host: Send + Sync + 'static {
         let _ = (pane, item, picture, max);
         Err(NO_AGENTS.into())
     }
+    /// The conversation of the subagent that the step `item` started, as
+    /// [`agent_view`](Self::agent_view). From then on
+    /// [`Server::agent_sub_changed`] says what is different.
+    fn agent_sub(&self, pane: u64, item: &str) -> Result<AgentView, AgentGone> {
+        let _ = (pane, item);
+        Err(AgentGone::Unsupported)
+    }
+    /// The same as [`agent_older`](Self::agent_older), and the two after it, in the
+    /// conversation of the subagent that the step `sub` started.
+    fn agent_sub_older(&self, pane: u64, sub: &str, before: &str, count: u32) -> Result<AgentPage, String> {
+        let _ = (pane, sub, before, count);
+        Err(NO_AGENTS.into())
+    }
+    fn agent_sub_detail(&self, pane: u64, sub: &str, item: &str) -> Result<StepDetail, String> {
+        let _ = (pane, sub, item);
+        Err(NO_AGENTS.into())
+    }
+    fn agent_sub_picture(&self, pane: u64, sub: &str, item: &str, picture: &str, max: u32) -> Result<Picture, String> {
+        let _ = (pane, sub, item, picture, max);
+        Err(NO_AGENTS.into())
+    }
     /// Give the agent `text`, and press Return.
     fn agent_reply(&self, pane: u64, text: &str) -> Result<(), String> {
         let _ = (pane, text);

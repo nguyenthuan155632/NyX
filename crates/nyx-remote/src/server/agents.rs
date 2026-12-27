@@ -11,20 +11,21 @@ use crate::agent::{AgentChange, AgentView};
 use crate::agent_news::{Moment, Window};
 use crate::outbox::Outbox;
 use crate::sync::lock;
+use crate::whose::Whose;
 
 /// Most changes that are kept while the host reads a conversation.
 const MAX_CHANGES: usize = 256;
 
 #[derive(Default)]
 pub(crate) struct Agents {
-    panes: Mutex<BTreeMap<u64, Pane>>,
+    panes: Mutex<BTreeMap<Whose, Pane>>,
     /// How many there are, to know without the lock that there is none.
     open: AtomicUsize,
     /// How many moments there were.
     revisions: AtomicU64,
 }
 
-/// A pane whose conversation at least one phone has open, or is about to.
+/// A conversation that at least one phone has open, or is about to.
 #[derive(Default)]
 struct Pane {
     window: Window,
@@ -45,7 +46,7 @@ struct Opening {
 }
 
 impl Agents {
-    fn change<T>(&self, with: impl FnOnce(&mut BTreeMap<u64, Pane>) -> T) -> T {
+    fn change<T>(&self, with: impl FnOnce(&mut BTreeMap<Whose, Pane>) -> T) -> T {
         let mut panes = lock(&self.panes);
         let result = with(&mut panes);
         panes.retain(|_, pane| !pane.viewers.is_empty() || !pane.opening.is_empty());
@@ -57,20 +58,20 @@ impl Agents {
         self.revisions.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    /// The host is about to be asked for `pane`.
-    pub(crate) fn prepare(&self, pane: u64, peer: PeerId) {
+    /// The host is about to be asked for `whose`.
+    pub(crate) fn prepare(&self, whose: &Whose, peer: PeerId) {
         self.change(|panes| {
-            let opening = &mut panes.entry(pane).or_default().opening;
+            let opening = &mut panes.entry(whose.clone()).or_default().opening;
             opening.retain(|opening| opening.peer != peer);
             opening.push(Opening { peer, changes: Vec::new(), lost: false });
         });
     }
 
-    /// The host said that `pane` has `view`. `None` when it has to be asked
+    /// The host said that `whose` has `view`. `None` when it has to be asked
     /// again. Until [`begin`](Self::begin) nothing reaches the phone.
-    pub(crate) fn open(&self, pane: u64, peer: PeerId, outbox: &Arc<Outbox>, view: AgentView) -> Option<Arc<Moment>> {
+    pub(crate) fn open(&self, whose: &Whose, peer: PeerId, outbox: &Arc<Outbox>, view: AgentView) -> Option<Arc<Moment>> {
         let (moment, others) = self.change(|panes| {
-            let pane = panes.get_mut(&pane)?;
+            let pane = panes.get_mut(whose)?;
             let place = pane.opening.iter().position(|opening| opening.peer == peer)?;
             let opening = pane.opening.remove(place);
             if opening.lost {
@@ -84,24 +85,24 @@ impl Agents {
             pane.viewers.push((peer, outbox.clone()));
             Some((pane.moment(self.revision()), others))
         })?;
-        others.iter().for_each(|outbox| outbox.show_agent(pane, &moment));
+        others.iter().for_each(|outbox| outbox.show_agent(whose, &moment));
         Some(moment)
     }
 
     /// The reply with the conversation is on its way to `peer`. Show it what
     /// changed since, and from now on.
-    pub(crate) fn begin(&self, pane: u64, peer: PeerId) {
-        let newest = lock(&self.panes).get(&pane).and_then(|pane| {
+    pub(crate) fn begin(&self, whose: &Whose, peer: PeerId) {
+        let newest = lock(&self.panes).get(whose).and_then(|pane| {
             let (_, outbox) = pane.viewers.iter().find(|(other, _)| *other == peer)?;
             Some((outbox.clone(), pane.newest.clone()?))
         });
         if let Some((outbox, moment)) = newest {
-            outbox.show_agent(pane, &moment);
+            outbox.show_agent(whose, &moment);
         }
     }
 
-    pub(crate) fn close(&self, pane: u64, peer: PeerId) {
-        self.change(|panes| panes.get_mut(&pane).into_iter().for_each(|pane| pane.leave(peer)));
+    pub(crate) fn close(&self, whose: &Whose, peer: PeerId) {
+        self.change(|panes| panes.get_mut(whose).into_iter().for_each(|pane| pane.leave(peer)));
     }
 
     /// The connection `peer` ended.
@@ -109,15 +110,15 @@ impl Agents {
         self.change(|panes| panes.values_mut().for_each(|pane| pane.leave(peer)));
     }
 
-    pub(crate) fn is_open(&self, pane: u64) -> bool {
-        lock(&self.panes).contains_key(&pane)
+    pub(crate) fn is_open(&self, whose: &Whose) -> bool {
+        lock(&self.panes).contains_key(whose)
     }
 
-    pub(crate) fn changed(&self, id: u64, change: AgentChange) {
+    pub(crate) fn changed(&self, whose: &Whose, change: AgentChange) {
         if self.open.load(Ordering::SeqCst) == 0 {
             return;
         }
-        let shown = lock(&self.panes).get_mut(&id).map(|pane| {
+        let shown = lock(&self.panes).get_mut(whose).map(|pane| {
             pane.conversation += u64::from(change.reset);
             for opening in &mut pane.opening {
                 opening.lost |= opening.changes.len() >= MAX_CHANGES;
@@ -136,7 +137,7 @@ impl Agents {
         // Two at once may come here in the wrong order. Whoever is late is
         // passed over, by its revision.
         if let Some((moment, viewers)) = shown.flatten() {
-            viewers.iter().for_each(|(_, outbox)| outbox.show_agent(id, &moment));
+            viewers.iter().for_each(|(_, outbox)| outbox.show_agent(whose, &moment));
         }
     }
 }

@@ -47,6 +47,11 @@ impl<K: Clone + PartialEq, S: Snapshot> Latest<K, S> {
         self.open.len() < most || self.open.iter().any(|entry| entry.key == *key)
     }
 
+    /// The same, when only those that are `such` count.
+    pub(crate) fn has_room_among(&self, key: &K, most: usize, such: impl Fn(&K) -> bool) -> bool {
+        self.open.iter().filter(|entry| such(&entry.key)).count() < most || self.open.iter().any(|entry| entry.key == *key)
+    }
+
     /// The phone is sent `sent` in a reply now, in place of what it had.
     pub(crate) fn begin(&mut self, key: K, sent: Arc<S>) {
         self.close(&key);

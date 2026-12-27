@@ -19,6 +19,7 @@
 mod album;
 mod changes;
 mod desk;
+mod helper;
 mod shell;
 mod sights;
 mod talk;
@@ -62,6 +63,8 @@ enum Wake {
     Term(u64),
     Gone(u64),
     Agent(AgentChange),
+    /// The subagent of this step.
+    Sub(String, AgentChange),
     Git(String),
     Findings,
     Look,
@@ -92,6 +95,11 @@ impl FakeMac {
         let mut workspace = self.workspace.lock().unwrap();
         let mut panes = workspace.windows.iter_mut().flat_map(|w| &mut w.tabs).flat_map(|t| &mut t.panes);
         panes.find(|pane| pane.id == id).map(change)
+    }
+
+    /// Its subagent of the step `item` did something.
+    fn sub(&self, item: &str, change: AgentChange) {
+        self.wake(Wake::Sub(item.into(), change));
     }
 
     /// Change the agent, in its conversation and in the workspace.
@@ -272,6 +280,21 @@ impl Host for FakeMac {
 
     fn agent_detail(&self, _: u64, item: &str) -> Result<StepDetail, String> {
         self.talk.lock().unwrap().detail(item)
+    }
+
+    fn agent_sub(&self, _: u64, item: &str) -> Result<AgentView, AgentGone> {
+        println!("request: the subagent of {item}");
+        self.talk.lock().unwrap().helper(item).map(|helper| helper.view.clone()).ok_or(AgentGone::Closed)
+    }
+
+    /// All there is of one is in its view.
+    fn agent_sub_older(&self, _: u64, _: &str, _: &str, _: u32) -> Result<AgentPage, String> {
+        Ok(AgentPage::default())
+    }
+
+    fn agent_sub_detail(&self, _: u64, sub: &str, item: &str) -> Result<StepDetail, String> {
+        println!("request: {item} of the subagent of {sub}");
+        Ok(StepDetail::Output { text: "src/auth/session.ts:41\nsrc/auth/timeout.test.ts:12".into() })
     }
 
     fn agent_reply(&self, _: u64, text: &str) -> Result<(), String> {
@@ -493,6 +516,7 @@ fn main() -> io::Result<()> {
             Wake::Term(pane) => server.term_changed(pane),
             Wake::Gone(pane) => server.term_gone(pane, TermStatus::Closed),
             Wake::Agent(change) => server.agent_changed(AGENT, change),
+            Wake::Sub(item, change) => server.agent_sub_changed(AGENT, &item, change),
             Wake::Git(repo) => server.git_changed(&repo),
             Wake::Findings => server.findings_changed(),
             Wake::Look => {

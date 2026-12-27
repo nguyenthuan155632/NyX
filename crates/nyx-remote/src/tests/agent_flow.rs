@@ -37,6 +37,7 @@ impl Dice {
         if self.below(3) == 0 {
             change.info = Some((self.below(4) > 0).then(|| AgentInfo { context_pct: Some(self.below(100) as u8), ..AgentInfo::default() }));
         }
+        change.agents_running = (self.below(3) == 0).then(|| self.below(3) as u32);
         for _ in 0..self.below(6) {
             // Also one from long ago, which has made room already.
             let old = (!said.items.is_empty() && !change.reset && self.below(2) == 0).then(|| said.items[self.below(said.items.len() as u64) as usize].id().to_owned());
@@ -158,7 +159,7 @@ fn nothing_is_lost_while_a_conversation_is_opened() {
             id += 1;
             let change = AgentChange { upserts: vec![message(id, "meanwhile")], ..AgentChange::default() };
             talk.panes.lock().unwrap().get_mut(&7).unwrap().apply(change.clone());
-            server.agents.changed(7, change);
+            server.agents.changed(&7.into(), change);
         }
     };
     meanwhile(1);
@@ -177,7 +178,7 @@ fn nothing_is_lost_while_a_conversation_is_opened() {
     *mac.talk.meanwhile.lock().unwrap() = Some(Box::new(move || {
         for _ in 0..300 {
             id += 1;
-            server.agents.changed(8, AgentChange { upserts: vec![message(id, "x")], ..AgentChange::default() });
+            server.agents.changed(&8.into(), AgentChange { upserts: vec![message(id, "x")], ..AgentChange::default() });
         }
     }));
     assert!(refused(session.agent_open(8, LONG)).contains("faster"));

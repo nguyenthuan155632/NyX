@@ -20,13 +20,14 @@ pub(super) struct Said {
     pub items: Vec<AgentItem>,
     pub ask: Option<AgentAsk>,
     pub info: Option<AgentInfo>,
+    pub agents_running: u32,
 }
 
 impl Said {
     /// What a phone that has it open has of it.
     pub(super) fn view(&self) -> AgentView {
         let first = self.items.len().saturating_sub(MAX_AGENT_ITEMS);
-        AgentView { status: self.status.clone(), items: self.items[first..].to_vec(), ask: self.ask.clone(), info: self.info.clone() }
+        AgentView { status: self.status.clone(), items: self.items[first..].to_vec(), ask: self.ask.clone(), info: self.info.clone(), agents_running: self.agents_running }
     }
 
     /// Do to this what `change` says.
@@ -37,6 +38,7 @@ impl Said {
         self.status = change.status.unwrap_or(std::mem::take(&mut self.status));
         self.ask = change.ask.unwrap_or(self.ask.take());
         self.info = change.info.unwrap_or(self.info.take());
+        self.agents_running = change.agents_running.unwrap_or(self.agents_running);
         for item in change.upserts {
             match self.items.iter_mut().find(|old| old.id() == item.id()) {
                 Some(old) => *old = item,
@@ -57,6 +59,8 @@ pub(super) fn permission(id: &str) -> AgentAsk {
 pub(super) struct Talk {
     usual: Arc<Fake>,
     pub panes: Mutex<BTreeMap<u64, Said>>,
+    /// Of subagents, by their pane and the step that started them.
+    pub subs: Mutex<BTreeMap<(u64, String), Said>>,
     /// How often a conversation was read.
     pub read: AtomicUsize,
     /// What happens while one is read, after the host looked and before the
@@ -89,7 +93,7 @@ impl Host for Talk {
         if let Some(meanwhile) = &mut *self.meanwhile.lock().unwrap() {
             meanwhile();
         }
-        Ok(AgentView { status: said.status, items: said.items, ask: said.ask, info: said.info })
+        Ok(AgentView { status: said.status, items: said.items, ask: said.ask, info: said.info, agents_running: said.agents_running })
     }
 
     fn agent_older(&self, pane: u64, before: &str, count: u32) -> Result<AgentPage, String> {
@@ -109,6 +113,22 @@ impl Host for Talk {
     fn agent_picture(&self, pane: u64, item: &str, picture: &str, max: u32) -> Result<Picture, String> {
         self.usual.act(format!("{picture} of {item} in {pane} at {max}"))?;
         Ok(self.picture.lock().unwrap().clone())
+    }
+
+    fn agent_sub(&self, pane: u64, item: &str) -> Result<AgentView, AgentGone> {
+        self.subs.lock().unwrap().get(&(pane, item.into())).map(Said::view).ok_or(AgentGone::Closed)
+    }
+
+    fn agent_sub_older(&self, pane: u64, sub: &str, before: &str, count: u32) -> Result<AgentPage, String> {
+        self.agent_older(pane, before, count).map_err(|error| format!("{error} in {sub}"))
+    }
+
+    fn agent_sub_detail(&self, pane: u64, sub: &str, item: &str) -> Result<StepDetail, String> {
+        self.agent_detail(pane, &format!("{item} of {sub}"))
+    }
+
+    fn agent_sub_picture(&self, pane: u64, sub: &str, item: &str, picture: &str, max: u32) -> Result<Picture, String> {
+        self.agent_picture(pane, &format!("{item} of {sub}"), picture, max)
     }
 
     fn agent_reply(&self, pane: u64, text: &str) -> Result<(), String> {
@@ -160,7 +180,7 @@ impl Office {
             let panes = (1..=40).map(|pane| (pane, Said::default())).collect();
             let detail = Mutex::new(StepDetail::Diff { lines: vec![line] });
             let picture = Picture { mime: Mime::Png, data: super::pictures::PNG.into(), width: 3, height: 2 };
-            let talk = Arc::new(Talk { usual, panes: Mutex::new(panes), read: AtomicUsize::new(0), meanwhile: Mutex::default(), detail, picture: Mutex::new(picture) });
+            let talk = Arc::new(Talk { usual, panes: Mutex::new(panes), subs: Mutex::default(), read: AtomicUsize::new(0), meanwhile: Mutex::default(), detail, picture: Mutex::new(picture) });
             made = Some(talk.clone());
             talk
         });

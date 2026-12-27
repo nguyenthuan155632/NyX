@@ -6,7 +6,7 @@ use super::{Edit, command, is_ours};
 use crate::hook::Agent;
 
 /// The events NyX hears of, in the order they are written.
-pub const CLAUDE_EVENTS: [&str; 11] = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "Notification", "Stop", "StopFailure", "Interrupt", "SessionEnd"];
+pub const CLAUDE_EVENTS: [&str; 13] = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "Notification", "SubagentStart", "SubagentStop", "Stop", "StopFailure", "Interrupt", "SessionEnd"];
 /// Seconds a hook may take that only tells.
 pub const CLAUDE_TIMEOUT: u64 = 5;
 /// Seconds the hook of a permission may take: it waits for the answer of a

@@ -17,11 +17,13 @@ use crate::note::PhoneNote;
 use crate::sync::{lock, wait};
 use crate::term::{TermScreen, TermStatus};
 use crate::topic::Topic;
+use crate::whose::Whose;
 
 /// Something that happened in a session. As JSON,
 /// `{"t":"workspace","workspace":{…}}`, `{"t":"term","pane":7,"screen":{…}}`,
 /// `{"t":"term_status","pane":7,"status":{"type":"closed"}}`,
 /// `{"t":"agent","pane":7,"view":{…},"reset":true}`,
+/// `{"t":"agent_sub","pane":7,"item":"…","view":{…}}`,
 /// `{"t":"git_repos","repos":[…]}`,
 /// `{"t":"git_status","repo":"…","status":{"type":"ready","value":{…}}}`,
 /// `{"t":"findings","reviews":{"type":"ready","value":[…]},"agents":[…]}`,
@@ -51,6 +53,15 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "is_false")]
         reset: bool,
     },
+    /// The same of the conversation of a subagent that is open, which the step `item`
+    /// started.
+    AgentSub {
+        pane: u64,
+        item: String,
+        view: AgentView,
+        #[serde(default, skip_serializing_if = "is_false")]
+        reset: bool,
+    },
     /// The repositories there are, while they are watched.
     GitRepos { repos: Vec<Repo> },
     /// What changed in a repository, while that is watched. It is never
@@ -73,6 +84,15 @@ pub enum Event {
 }
 
 impl Event {
+    /// Whether it has the conversation of `whose`.
+    fn is_of(&self, whose: &Whose) -> bool {
+        match self {
+            Event::Agent { pane, .. } => *pane == whose.pane && whose.sub.is_none(),
+            Event::AgentSub { pane, item, .. } => *pane == whose.pane && whose.sub.as_ref() == Some(item),
+            _ => false,
+        }
+    }
+
     /// The pane it is about, if it is about the terminal of one.
     fn pane(&self) -> Option<u64> {
         match self {
@@ -131,25 +151,28 @@ impl Events {
         lock(&self.state).waiting.retain(|event| event.pane() != Some(pane));
     }
 
-    /// Add the newest of the conversation of `pane`, in the place of one that
+    /// Add the newest of the conversation of `whose`, in the place of one that
     /// was not taken yet. That the one before has nothing to do with it still
     /// counts then.
-    pub(crate) fn show_agent(&self, pane: u64, view: AgentView, reset: bool) {
+    pub(crate) fn show_agent(&self, whose: Whose, view: AgentView, reset: bool) {
         let mut state = lock(&self.state);
-        let old = state.waiting.iter_mut().find_map(|event| match event {
-            Event::Agent { pane: other, view, reset } if *other == pane => Some((view, reset)),
+        let old = state.waiting.iter_mut().find(|event| event.is_of(&whose)).and_then(|event| match event {
+            Event::Agent { view, reset, .. } | Event::AgentSub { view, reset, .. } => Some((view, reset)),
             _ => None,
         });
         match old {
             Some((old, before)) => (*old, *before) = (view, *before || reset),
-            None => state.waiting.push_back(Event::Agent { pane, view, reset }),
+            None => state.waiting.push_back(match whose {
+                Whose { pane, sub: None } => Event::Agent { pane, view, reset },
+                Whose { pane, sub: Some(item) } => Event::AgentSub { pane, item, view, reset },
+            }),
         }
         self.ready.notify_all();
     }
 
-    /// The app wants to hear no more of the conversation of `pane`.
-    pub(crate) fn forget_agent(&self, pane: u64) {
-        lock(&self.state).waiting.retain(|event| !matches!(event, Event::Agent { pane: other, .. } if *other == pane));
+    /// The app wants to hear no more of the conversation of `whose`.
+    pub(crate) fn forget_agent(&self, whose: &Whose) {
+        lock(&self.state).waiting.retain(|event| !event.is_of(whose));
     }
 
     /// Add `event`, all there is of `topic`, in the place of one that was not

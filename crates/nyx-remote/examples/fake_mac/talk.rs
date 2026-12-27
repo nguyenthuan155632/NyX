@@ -6,10 +6,11 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use nyx_remote::{
-    AgentAnswer, AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, EditKind,
+    AgentAnswer, AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, AskedBy, EditKind,
     EditLine, StepDetail, StepKind,
 };
 
+use crate::helper::{Helper, REPORT};
 use crate::{FakeMac, now};
 
 /// How long each step takes.
@@ -27,6 +28,8 @@ pub enum Said {
 
 pub struct Talk {
     view: AgentView,
+    /// The subagents, also those that are done.
+    pub helpers: Vec<Helper>,
     /// The last id that was given.
     last: usize,
 }
@@ -37,7 +40,7 @@ impl Talk {
             let id = format!("i{n}");
             if n % 2 == 1 { AgentItem::Prompt { id, text: format!("Earlier request {n}"), pictures: Vec::new() } } else { message(id, &format!("Earlier answer **{n}**, long done.")) }
         });
-        Self { view: AgentView { status: AgentStatus::Ready, items: items.collect(), ask: None, info: Some(info(14)) }, last: OLD }
+        Self { view: AgentView { status: AgentStatus::Ready, items: items.collect(), ask: None, info: Some(info(14)), agents_running: 0 }, helpers: Vec::new(), last: OLD }
     }
 
     /// Only the newest: a phone asks for the rest.
@@ -47,7 +50,7 @@ impl Talk {
     }
 
     pub fn older(&self, before: &str, count: u32) -> AgentPage {
-        let end = self.view.items.iter().position(|item| id(item) == before).unwrap_or(0);
+        let end = self.view.items.iter().position(|item| item.id() == before).unwrap_or(0);
         let start = end.saturating_sub(count as usize);
         AgentPage { items: self.view.items[start..end].to_vec(), more: start > 0 }
     }
@@ -58,6 +61,9 @@ impl Talk {
             _ => None,
         });
         let step = step.ok_or("there is no such step any more")?;
+        if let Some(agent) = &step.agent {
+            return if agent.report { Ok(StepDetail::Output { text: REPORT.into() }) } else { Err("nothing more is known of this step".into()) };
+        }
         let line = |kind, text: &str, number| EditLine { kind, text: text.into(), number: Some(number) };
         Ok(match step.kind {
             StepKind::Edit => StepDetail::Diff {
@@ -102,19 +108,23 @@ impl Talk {
         if let Some(info) = &change.info {
             self.view.info = info.clone();
         }
-        self.view.items.extend(change.upserts.iter().cloned());
+        self.view.agents_running = change.agents_running.unwrap_or(self.view.agents_running);
+        for item in &change.upserts {
+            match self.view.items.iter_mut().find(|old| old.id() == item.id()) {
+                Some(old) => *old = item.clone(),
+                None => self.view.items.push(item.clone()),
+            }
+        }
+    }
+
+    /// What the subagent of the step `item` says and does.
+    pub fn helper(&self, item: &str) -> Option<&Helper> {
+        self.helpers.iter().find(|helper| helper.item == item)
     }
 
     fn fresh(&mut self) -> String {
         self.last += 1;
         format!("i{}", self.last)
-    }
-}
-
-fn id(item: &AgentItem) -> &str {
-    match item {
-        AgentItem::Prompt { id, .. } | AgentItem::Message { id, .. } => id,
-        AgentItem::Step(step) => &step.id,
     }
 }
 
@@ -158,12 +168,15 @@ struct Player<'a> {
 impl Player<'_> {
     fn piece(&self) {
         self.work("Reading session.ts");
+        self.start_helper();
         self.step(StepKind::Read, "Read 3 files", |step| step.note = Some("src/auth".into()));
         self.work("Editing timeout.test.ts");
         self.step(StepKind::Edit, "Edited timeout.test.ts", |step| (step.added, step.removed) = (Some(3), Some(3)));
         let command = "pnpm db:migrate --env staging";
-        let ask = AgentPermission { question: "Run the database migration on staging?".into(), tool: "Bash".into(), command: Some(command.into()), ..place() };
-        match self.wait(AgentAsk::Permission(ask)) {
+        let ask = AgentPermission { question: "Run the database migration on staging?".into(), tool: "Bash".into(), command: Some(command.into()), agent: self.helper_asks(), ..place() };
+        let said = self.wait(AgentAsk::Permission(ask));
+        self.helper(|helper| helper.ask(None));
+        match said {
             Said::Answer(AgentAnswer::Approve) => {
                 self.work(&format!("Running {command}"));
                 self.step(StepKind::Run, &format!("Ran {command}"), |step| step.result = Some("done".into()));
@@ -195,7 +208,45 @@ impl Player<'_> {
         self.say("The login no longer times out:\n\n- `isExpired` compares **milliseconds**\n- 25 tests pass 🎉");
     }
 
+    fn start_helper(&self) {
+        let step = {
+            let mut talk = self.mac.talk.lock().unwrap();
+            let helper = Helper::new(talk.fresh());
+            let step = helper.step();
+            talk.helpers.push(helper);
+            step
+        };
+        self.mac.agent(AgentChange { upserts: vec![step], agents_running: Some(1), ..AgentChange::default() });
+    }
+
+    /// Who asks, when that is the subagent.
+    fn helper_asks(&self) -> Option<AskedBy> {
+        self.mac.talk.lock().unwrap().helpers.last().map(Helper::asked_by)
+    }
+
+    /// Something of the subagent changes.
+    fn helper(&self, does: impl FnOnce(&mut Helper) -> AgentChange) {
+        let news = self.mac.talk.lock().unwrap().helpers.last_mut().map(|helper| (helper.item.clone(), does(helper)));
+        if let Some((item, change)) = news {
+            self.mac.sub(&item, change);
+        }
+    }
+
+    /// The subagent does one thing more, when there is one at work.
+    fn help(&self) {
+        let news = {
+            let mut talk = self.mac.talk.lock().unwrap();
+            let helper = talk.helpers.last_mut().filter(|helper| helper.runs());
+            helper.map(|helper| (helper.item.clone(), helper.go_on(), helper.step(), u32::from(helper.runs())))
+        };
+        if let Some((item, change, step, running)) = news {
+            self.mac.sub(&item, change);
+            self.mac.agent(AgentChange { upserts: vec![step], agents_running: Some(running), ..AgentChange::default() });
+        }
+    }
+
     fn work(&self, activity: &str) {
+        self.help();
         self.tell(AgentStatus::Working { activity: Some(activity.into()) }, None);
         // Something the person says meanwhile.
         if let Ok(Said::Text(text, pictures)) = self.said.recv_timeout(STEP) {
@@ -240,6 +291,9 @@ impl Player<'_> {
         };
         *question.0 = name;
         println!("the agent asks: {}", question.1);
+        if matches!(&ask, AgentAsk::Permission(ask) if ask.agent.is_some()) {
+            self.helper(|helper| helper.ask(Some(ask.clone())));
+        }
         self.tell(AgentStatus::Waiting, Some(ask));
         self.said.recv().unwrap_or(Said::Answer(AgentAnswer::Deny))
     }

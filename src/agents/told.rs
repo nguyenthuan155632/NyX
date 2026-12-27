@@ -2,12 +2,14 @@
 
 use std::path::Path;
 
+use nyx_agents::hook::Subagent;
 use nyx_agents::state::{Ask, AskKind};
 use nyx_agents::transcript::{self, Item, Step};
 use nyx_agents::{AgentState, Decision, Info, Status};
-use nyx_remote::{AgentAsk, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPermission, AgentPicture, AgentStatus, AgentStep, EditKind, EditLine, PictureSource, State, StepDetail, StepKind};
+use nyx_remote::{AgentAsk, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPermission, AgentPicture, AgentStatus, AgentStep, AskedBy, EditKind, EditLine, PictureSource, State, StepDetail, StepKind, SubState};
 
 use super::Known;
+use super::subs::Subs;
 use crate::remote::AgentNote;
 
 /// The tool that shows a plan, which says nothing without it.
@@ -77,6 +79,7 @@ pub fn info_short(info: AgentInfo) -> Option<AgentInfo> {
 pub fn ask(state: &AgentState, branch: Option<&str>, tilde: impl Fn(&Path) -> String) -> Option<AgentAsk> {
     let ask = state.ask.as_ref().filter(|ask| state.status == Status::Waiting && !ask.needs_terminal)?;
     let (id, since) = (ask.id.clone(), Some(state.since / 1000));
+    let agent = ask.subagent.as_ref().map(asked_by);
     Some(match &ask.kind {
         AskKind::Permission { tool, command, folder, risky, note } => AgentAsk::Permission(AgentPermission {
             id,
@@ -90,14 +93,22 @@ pub fn ask(state: &AgentState, branch: Option<&str>, tilde: impl Fn(&Path) -> St
             branch: branch.map(String::from),
             risky: *risky,
             since,
+            agent,
         }),
         AskKind::Choice { options } => AgentAsk::Choice(AgentChoice {
             id,
             question: ask.question.clone(),
             options: options.iter().map(|option| AgentOption { label: option.label.clone(), note: option.note.clone() }).collect(),
             since,
+            agent,
         }),
     })
+}
+
+/// Which subagent asks, by what it was started for if that is known.
+fn asked_by(sub: &Subagent) -> AskedBy {
+    let name = sub.name.clone().or_else(|| sub.agent_type.clone()).unwrap_or_else(|| "a subagent".into());
+    AskedBy { name, agent_type: sub.agent_type.clone(), item: sub.item.clone() }
 }
 
 /// What a line typed for the agent means, from a phone that only knows its
@@ -117,15 +128,19 @@ pub fn typed(ask: &Ask, text: &str) -> Decision {
     }
 }
 
-pub fn item(item: &Item) -> AgentItem {
+/// `subs` knows more of the subagents.
+pub fn item(item: &Item, subs: &Subs) -> AgentItem {
     match item {
         Item::Prompt { id, text, pictures } => AgentItem::Prompt { id: id.clone(), text: text.clone(), pictures: self::pictures(pictures) },
         Item::Message { id, markdown } => AgentItem::Message { id: id.clone(), markdown: markdown.clone() },
-        Item::Step(step) => AgentItem::Step(self::step(step)),
+        Item::Step(step) => AgentItem::Step(self::step(step, subs)),
     }
 }
 
-fn step(step: &Step) -> AgentStep {
+fn step(step: &Step, subs: &Subs) -> AgentStep {
+    let agent = subs.told_of(step);
+    // It went with the agent, which says nothing of that.
+    let gone = !step.failed && agent.as_ref().is_some_and(|agent| agent.state == SubState::Failed);
     AgentStep {
         id: step.id.clone(),
         kind: match step.kind {
@@ -133,17 +148,19 @@ fn step(step: &Step) -> AgentStep {
             transcript::StepKind::Edit => StepKind::Edit,
             transcript::StepKind::Run => StepKind::Run,
             transcript::StepKind::Search => StepKind::Search,
-            transcript::StepKind::Other => StepKind::Other,
+            // A phone from before there were subagents knows no other kind.
+            transcript::StepKind::Agent | transcript::StepKind::Other => StepKind::Other,
         },
         title: step.title.clone(),
         note: step.note.clone(),
         added: step.added,
         removed: step.removed,
-        result: step.result.clone(),
-        failed: step.failed,
+        result: if gone { Some("stopped".into()) } else { step.result.clone() },
+        failed: step.failed || gone,
         excerpt: step.excerpt.clone(),
         detail: None,
         pictures: pictures(&step.pictures),
+        agent,
     }
 }
 

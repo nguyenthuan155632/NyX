@@ -6,6 +6,7 @@
 
 pub mod convo;
 pub mod sight;
+pub mod subs;
 pub mod talks;
 pub mod told;
 

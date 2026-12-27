@@ -9,14 +9,16 @@
 //! ([`Conversation::detail`]).
 //!
 //! What is not conversation is left out: what the agent thinks, the lines it
-//! writes for itself, what a subagent does in a file of its own, and the whole
-//! of a file that was changed. Of a picture only its place is kept too, and its
+//! writes for itself, what a subagent does (it has a transcript of its own, which
+//! [`Conversation::of_subagent`] reads), and the whole of a file that was changed. Of a picture only its place is kept too, and its
 //! bytes are read when they are asked for ([`Conversation::picture`]). Every
 //! text is cut to a length ([`limits`]) and says so where it was.
 
 use std::path::{Path, PathBuf};
 
+use crate::Millis;
 use crate::info::Info;
+use subagent::{SubNews, SubOutcome};
 
 mod base64;
 mod claude;
@@ -27,10 +29,12 @@ mod pasted;
 mod picture;
 mod refusal;
 mod result;
+mod subagent;
 mod tail;
 
 pub use conversation::{Conversation, Update};
 pub use picture::{Picture, PictureBytes, PicturePlace, PictureSource, read_picture};
+pub use subagent::{SubAgent, SubMeta, SubState, of_meta_name, steps_in, subagent_meta, subagent_transcript, subagents_folder};
 pub use tail::{Backward, Batch, Line, Tail, read_at};
 
 /// One piece of a conversation.
@@ -87,6 +91,8 @@ pub struct Step {
     pub detail_ref: Option<DetailRef>,
     /// The pictures it read, or that its tool gave back.
     pub pictures: Vec<Picture>,
+    /// The subagent it started, for one of kind [`StepKind::Agent`].
+    pub agent: Option<Box<SubAgent>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +101,8 @@ pub enum StepKind {
     Edit,
     Run,
     Search,
+    /// It started a subagent.
+    Agent,
     Other,
 }
 
@@ -141,6 +149,8 @@ pub(crate) enum Row {
     Call { step: Step, file: Option<String>, screen: bool },
     /// How the call with this id came out.
     Outcome { id: String, outcome: Outcome },
+    /// What became of a subagent that was started before.
+    Subagent(SubNews),
     /// A step that is whole in one line.
     Done { step: Step, file: Option<String>, detail: bool },
 }
@@ -160,11 +170,15 @@ pub(crate) struct Outcome {
     /// Its line has a diff or an output to show.
     pub detail: bool,
     pub pictures: Vec<Picture>,
+    /// When it came.
+    pub at: Option<Millis>,
+    /// What it says of the subagent that the call started.
+    pub agent: Option<SubOutcome>,
 }
 
 /// A step of `kind` that is pending.
 pub(crate) fn step(id: &str, kind: StepKind, title: String) -> Step {
-    Step { id: id.to_string(), kind, title: crate::text::one_line(&title, limits::TITLE), note: None, added: None, removed: None, result: None, failed: false, pending: true, excerpt: None, detail_ref: None, pictures: Vec::new() }
+    Step { id: id.to_string(), kind, title: crate::text::one_line(&title, limits::TITLE), note: None, added: None, removed: None, result: None, failed: false, pending: true, excerpt: None, detail_ref: None, pictures: Vec::new(), agent: None }
 }
 
 #[cfg(test)]

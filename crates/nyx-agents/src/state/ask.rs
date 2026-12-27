@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::risky;
+use crate::hook::Subagent;
 use crate::text::{capped, file_name, one_line};
 
 /// Longest question, note and label, in bytes.
@@ -26,6 +27,8 @@ pub struct Ask {
     /// several answers be chosen. Only the first question is told.
     pub needs_terminal: bool,
     pub kind: AskKind,
+    /// The subagent that asks, when it is not the agent itself.
+    pub subagent: Option<Subagent>,
     /// What the tool was given, for the answer to repeat.
     pub(crate) input: Value,
 }
@@ -102,6 +105,7 @@ pub(super) fn of(id: String, tool: &str, input: &Value, folder: Option<&Path>) -
         // A question that could not be read, and what Codex asks in its own way.
         needs_terminal: tool == QUESTIONS || tool.starts_with("request_user_input"),
         kind: AskKind::Permission { tool: tool.into(), command, folder: folder.map(Path::to_path_buf), risky, note },
+        subagent: None,
         input: input.clone(),
     }
 }
@@ -119,6 +123,7 @@ fn choice(id: &str, input: &Value) -> Option<Ask> {
         question: capped(question, TEXT),
         needs_terminal: questions.len() > 1 || several || options.len() != given.len(),
         kind: AskKind::Choice { options },
+        subagent: None,
         input: input.clone(),
     })
 }

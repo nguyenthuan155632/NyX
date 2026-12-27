@@ -31,13 +31,13 @@ impl Session {
     /// first. There are never more than
     /// [`MAX_AGENT_ITEMS`](crate::limits::MAX_AGENT_ITEMS) at once.
     pub fn agent_older(&self, pane: u64, before: &str, count: u32, timeout: Duration) -> Result<AgentPage, RequestError> {
-        self.ask(Request::AgentOlder { pane, before: before.into(), count }, timeout)
+        self.ask(Request::AgentOlder { pane, before: before.into(), count, sub: None }, timeout)
     }
 
     /// What the step with the id `item` did. It is only in this reply, never in
     /// an event.
     pub fn agent_detail(&self, pane: u64, item: &str, timeout: Duration) -> Result<StepDetail, RequestError> {
-        self.ask(Request::AgentDetail { pane, item: item.into() }, timeout)
+        self.ask(Request::AgentDetail { pane, item: item.into(), sub: None }, timeout)
     }
 
     /// The picture with the id `picture` of the item with the id `item`, with
@@ -45,7 +45,35 @@ impl Session {
     /// [`MAX_ERRANDS`](crate::limits::MAX_ERRANDS) of these and of what else
     /// takes long under way at once.
     pub fn agent_picture(&self, pane: u64, item: &str, picture: &str, max: u32, timeout: Duration) -> Result<Picture, RequestError> {
-        self.ask(Request::AgentPicture { pane, item: item.into(), picture: picture.into(), max }, timeout)
+        self.ask(Request::AgentPicture { pane, item: item.into(), picture: picture.into(), max, sub: None }, timeout)
+    }
+
+    /// Open the conversation of the subagent that the step `item` started: one with
+    /// an [`AgentStep::agent`](crate::AgentStep::agent), in the conversation of the
+    /// agent or in that of another subagent. As with
+    /// [`agent_open`](Self::agent_open), what comes of it are
+    /// [`Event::AgentSub`](crate::Event::AgentSub)s. Up to
+    /// [`MAX_AGENT_SUBS`](crate::limits::MAX_AGENT_SUBS) can be open at once.
+    pub fn agent_sub(&self, pane: u64, item: &str, timeout: Duration) -> Result<AgentView, RequestError> {
+        self.ask(Request::AgentSub { pane, item: item.into() }, timeout)
+    }
+
+    pub fn agent_sub_close(&self, pane: u64, item: &str, timeout: Duration) -> Result<(), RequestError> {
+        self.tell(Request::AgentSubClose { pane, item: item.into() }, timeout)
+    }
+
+    /// The same as [`agent_older`](Self::agent_older), and the two after it, in the
+    /// conversation of the subagent that the step `sub` started.
+    pub fn agent_sub_older(&self, pane: u64, sub: &str, before: &str, count: u32, timeout: Duration) -> Result<AgentPage, RequestError> {
+        self.ask(Request::AgentOlder { pane, before: before.into(), count, sub: Some(sub.into()) }, timeout)
+    }
+
+    pub fn agent_sub_detail(&self, pane: u64, sub: &str, item: &str, timeout: Duration) -> Result<StepDetail, RequestError> {
+        self.ask(Request::AgentDetail { pane, item: item.into(), sub: Some(sub.into()) }, timeout)
+    }
+
+    pub fn agent_sub_picture(&self, pane: u64, sub: &str, item: &str, picture: &str, max: u32, timeout: Duration) -> Result<Picture, RequestError> {
+        self.ask(Request::AgentPicture { pane, item: item.into(), picture: picture.into(), max, sub: Some(sub.into()) }, timeout)
     }
 
     pub fn agent_reply(&self, pane: u64, text: &str, timeout: Duration) -> Result<(), RequestError> {

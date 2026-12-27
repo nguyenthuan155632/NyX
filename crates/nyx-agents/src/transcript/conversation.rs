@@ -9,6 +9,7 @@ use std::io;
 use std::path::Path;
 
 use super::picture::{Picture, PictureBytes, PictureSource, read_picture};
+use super::subagent::{SubNews, SubWhat};
 use super::tail::{Line, read_at};
 use super::{DetailRef, Item, Outcome, Row, Step, StepDetail, StepKind, claude, codex, limits, refusal};
 use crate::hook::Agent;
@@ -49,12 +50,22 @@ pub struct Conversation {
     orphans: HashMap<String, (Outcome, DetailRef)>,
     /// The calls that give back a picture of a screen.
     screens: HashSet<String>,
+    /// What was said of subagents whose step lies before what was read.
+    waiting: Vec<(SubNews, DetailRef)>,
+    /// It is of a subagent.
+    side: bool,
     info: Info,
 }
 
 impl Conversation {
     pub fn new(agent: Agent) -> Self {
-        Self { agent, items: Vec::new(), calls: HashMap::new(), places: HashMap::new(), reads: HashMap::new(), orphans: HashMap::new(), screens: HashSet::new(), info: Info::default() }
+        Self { agent, items: Vec::new(), calls: HashMap::new(), places: HashMap::new(), reads: HashMap::new(), orphans: HashMap::new(), screens: HashSet::new(), waiting: Vec::new(), side: false, info: Info::default() }
+    }
+
+    /// The conversation that a subagent has with the agent that started it, from the
+    /// transcript of its own.
+    pub fn of_subagent(agent: Agent) -> Self {
+        Self { side: true, ..Self::new(agent) }
     }
 
     pub fn items(&self) -> &[Item] {
@@ -70,7 +81,7 @@ impl Conversation {
     /// conversation and change nothing.
     pub fn feed(&mut self, line: &Line) -> Vec<Update> {
         let rows = match self.agent {
-            Agent::Claude => claude::rows(&line.text),
+            Agent::Claude => claude::rows(&line.text, self.side),
             Agent::Codex => codex::rows(&line.text),
         };
         let mut updates = Vec::new();
@@ -95,6 +106,7 @@ impl Conversation {
                     outcome.pictures.iter_mut().for_each(|picture| picture.shift(line.offset));
                     self.outcome(&id, outcome, line.place())
                 }
+                Row::Subagent(news) => self.hear(news, line.place()),
                 Row::Done { mut step, file, detail } => {
                     if detail {
                         step.detail_ref = Some(line.place());
@@ -114,7 +126,7 @@ impl Conversation {
     /// of [`Backward`](super::Backward) has them. A call among them whose
     /// result was fed already gets it.
     pub fn prepend(&mut self, older: &[Line]) {
-        let mut before = Conversation::new(self.agent);
+        let mut before = Conversation { side: self.side, ..Conversation::new(self.agent) };
         for line in older {
             before.feed(line);
         }
@@ -122,6 +134,9 @@ impl Conversation {
             if before.outcome(&id, outcome.clone(), place).is_none() {
                 before.orphans.insert(id, (outcome, place));
             }
+        }
+        for (news, place) in std::mem::take(&mut self.waiting) {
+            before.hear(news, place);
         }
         // Files read on both sides of where the two meet are one step.
         let shift = before.items.len();
@@ -160,7 +175,7 @@ impl Conversation {
 
     /// Everything is forgotten: the transcript starts again.
     pub fn clear(&mut self) {
-        *self = Conversation::new(self.agent);
+        *self = Conversation { side: self.side, ..Conversation::new(self.agent) };
     }
 
     /// Where the diff or the output of the step with this id is.
@@ -282,6 +297,32 @@ impl Conversation {
         Some(Update::Changed(at))
     }
 
+    /// What became of a subagent, in the line at `place`. It is told by its step.
+    fn hear(&mut self, news: SubNews, place: DetailRef) -> Option<Update> {
+        let is = |item: &Item| matches!(item, Item::Step(Step { agent: Some(agent), .. }) if agent.id.as_deref() == Some(&news.agent));
+        let Some(at) = self.items.iter().rposition(is) else {
+            if self.waiting.len() == limits::ORPHANS {
+                self.waiting.remove(0);
+            }
+            self.waiting.push((news, place));
+            return None;
+        };
+        let Some(Item::Step(step)) = self.items.get_mut(at) else { return None };
+        if !step.agent.as_mut().is_some_and(|agent| agent.hear(&news)) {
+            return None;
+        }
+        let (failed, result, report) = match news.what {
+            SubWhat::Resumed => (false, None, false),
+            SubWhat::Ended { failed, result, report, .. } => (failed, result, report),
+        };
+        (step.pending, step.failed, step.result, step.detail_ref) = (false, failed, result, report.then_some(place));
+        match step.detail_ref {
+            Some(place) => drop(self.places.insert(step.id.clone(), place)),
+            None => drop(self.places.remove(&step.id)),
+        }
+        Some(Update::Changed(at))
+    }
+
     /// Says anew what the step at `at` read.
     fn read_again(&mut self, at: usize) {
         let (Some(Item::Step(step)), Some(members)) = (self.items.get_mut(at), self.reads.get(&at)) else {
@@ -306,6 +347,9 @@ impl Conversation {
 /// `step` came out as `outcome`, in the line at `place`.
 fn settle(step: &mut Step, outcome: Outcome, place: DetailRef) {
     step.pending = false;
+    if let Some(agent) = &mut step.agent {
+        agent.came_out(&outcome);
+    }
     step.failed = outcome.failed;
     step.result = if outcome.refused { Some(refusal::result(step.kind)) } else { outcome.result.map(|result| capped(&result, limits::NOTE)) };
     step.excerpt = outcome.excerpt;

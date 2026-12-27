@@ -5,6 +5,7 @@
 
 mod agent;
 mod agent_flow;
+mod agent_subs;
 mod agent_wire;
 mod bench;
 mod caps;

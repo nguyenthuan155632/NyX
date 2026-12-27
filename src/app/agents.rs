@@ -52,6 +52,8 @@ impl App {
             status: told::status(&known.state),
             ask: told::ask(&known.state, branch, palettes::tilde),
             info: self.agent_info(id)?,
+            subs: known.state.subs().to_vec(),
+            began: known.state.began,
             kept: self.agents.is_kept(id),
         })
     }

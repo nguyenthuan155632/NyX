@@ -61,14 +61,15 @@ mod timing;
 mod topic;
 mod upload;
 mod views;
+mod whose;
 mod wire;
 
 #[cfg(test)]
 mod tests;
 
 pub use agent::{
-    AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, EditKind, EditLine,
-    PictureSource, StepDetail, StepKind,
+    AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, AskedBy, EditKind, EditLine,
+    PictureSource, StepDetail, StepKind, SubAgent, SubState,
 };
 pub use client::{ConnectError, Credentials, Event, PairError, Paired, Pending, RequestError, Session, pair};
 pub use findings::{AgentTarget, Finding, FindingCheck, FindingLines, FindingRepair, FindingSide, FindingStatus, Review, ReviewState, Severity};

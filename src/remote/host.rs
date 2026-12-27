@@ -285,15 +285,31 @@ impl Host for Link {
     }
 
     fn agent_older(&self, pane: u64, before: &str, count: u32) -> Result<AgentPage, String> {
-        self.talks.older(pane, before, count)
+        self.talks.older(pane, None, before, count)
     }
 
     fn agent_detail(&self, pane: u64, item: &str) -> Result<StepDetail, String> {
-        self.talks.detail(pane, item)
+        self.talks.detail(pane, None, item)
     }
 
     fn agent_picture(&self, pane: u64, item: &str, picture: &str, max: u32) -> Result<Picture, String> {
-        self.talks.picture(pane, item, picture, max)
+        self.talks.picture(pane, None, item, picture, max)
+    }
+
+    fn agent_sub(&self, pane: u64, item: &str) -> Result<AgentView, AgentGone> {
+        self.talks.sub(pane, item)
+    }
+
+    fn agent_sub_older(&self, pane: u64, sub: &str, before: &str, count: u32) -> Result<AgentPage, String> {
+        self.talks.older(pane, Some(sub), before, count)
+    }
+
+    fn agent_sub_detail(&self, pane: u64, sub: &str, item: &str) -> Result<StepDetail, String> {
+        self.talks.detail(pane, Some(sub), item)
+    }
+
+    fn agent_sub_picture(&self, pane: u64, sub: &str, item: &str, picture: &str, max: u32) -> Result<Picture, String> {
+        self.talks.picture(pane, Some(sub), item, picture, max)
     }
 
     fn agent_reply(&self, pane: u64, text: &str) -> Result<(), String> {

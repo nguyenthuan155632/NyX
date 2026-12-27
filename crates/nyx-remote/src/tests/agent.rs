@@ -5,7 +5,7 @@ use super::shell::MOMENT;
 use super::talk::{Office, message, permission};
 use crate::limits::{MAX_AGENT_ITEMS, MAX_AGENTS, MAX_DIFF_LINES, MAX_ID, MAX_LINE, MAX_OPTIONS, MAX_OUTPUT, MAX_REPLY, MAX_SAID};
 use crate::{
-    AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPermission, AgentStatus, AgentStep, EditKind, EditLine, Event, Request, StepDetail,
+    AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPermission, AgentStatus, AgentStep, EditKind, AskedBy, EditLine, Event, Request, StepDetail,
     feature,
 };
 
@@ -162,7 +162,7 @@ fn what_is_too_much_for_a_phone_is_cut() {
     mac.say(7, AgentItem::Step(AgentStep { id: "s".into(), title: long.clone(), excerpt: Some(long.clone()), detail, ..AgentStep::default() }));
     mac.say(7, message("x".repeat(MAX_ID + 1), "nobody could ask for this one"));
     let options = vec![AgentOption { label: long.clone(), note: Some(long.clone()) }; MAX_OPTIONS + 1];
-    let choice = AgentAsk::Choice(AgentChoice { id: "a".into(), question: long.clone(), options, since: None });
+    let choice = AgentAsk::Choice(AgentChoice { id: "a".into(), question: long.clone(), options, since: None, agent: Some(AskedBy { name: long.clone(), agent_type: None, item: Some(long.clone()) }) });
     let info = AgentInfo { model: Some(long.clone()), branch: Some(long.clone()), context_pct: Some(255), ..AgentInfo::default() };
     mac.happen(7, AgentChange { ask: Some(Some(choice)), info: Some(Some(info)), ..change() });
     let view = session.agent_open(7, LONG).unwrap();
@@ -172,6 +172,8 @@ fn what_is_too_much_for_a_phone_is_cut() {
     let info = view.info.unwrap();
     assert!(cut(&info.model.unwrap(), MAX_LINE) && cut(&info.branch.unwrap(), MAX_LINE) && info.context_pct == Some(100));
     let Some(AgentAsk::Choice(ask)) = view.ask else { panic!("no choice") };
+    let by = ask.agent.unwrap();
+    assert!(cut(&by.name, MAX_LINE) && by.item.is_none());
     assert!(cut(&ask.question, MAX_SAID) && ask.options.len() == MAX_OPTIONS && cut(&ask.options[0].label, MAX_LINE));
     let command = AgentAsk::Permission(AgentPermission { id: "b".into(), command: Some(long), ..AgentPermission::default() });
     mac.happen(7, AgentChange { ask: Some(Some(command)), ..change() });

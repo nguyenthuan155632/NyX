@@ -136,12 +136,19 @@ fn is_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_ID && !id.contains(char::is_control)
 }
 
+/// The text of a file that says what a subagent was started for.
+fn small(path: &std::path::Path) -> Option<String> {
+    const MOST: u64 = 64 * 1024;
+    std::fs::metadata(path).ok().filter(|file| file.is_file() && file.len() <= MOST)?;
+    std::fs::read_to_string(path).ok()
+}
+
 /// The request that hands `input`, what a hook of `agent` was given, to the
 /// pane (a `NYX_PANE` value). `None` when it is no such input, or too long also
 /// without what is not needed.
 pub fn encode(pane: &str, agent: Agent, input: &str, sent: Duration) -> Option<Vec<u8>> {
     parse_pane_ref(pane)?;
-    let body = hook::slim(input).ok()?;
+    let body = hook::slim(input, small).ok()?;
     let request = format!("{HEADER}{pane} {} sent={}\n{body}", agent.program(), sent.as_millis()).into_bytes();
     (request.len() <= MAX_REQUEST).then_some(request)
 }

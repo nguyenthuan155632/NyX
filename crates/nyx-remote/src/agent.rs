@@ -42,6 +42,8 @@ pub enum AgentStatus {
 /// the same conversation has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
+// Most of them are steps.
+#[allow(clippy::large_enum_variant)]
 pub enum AgentItem {
     /// What the person asked for. The text may be empty when there are pictures.
     Prompt {
@@ -84,6 +86,52 @@ pub struct AgentStep {
     /// What it read, or what its tool gave back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pictures: Vec<AgentPicture>,
+    /// The subagent it started. A phone that knows of none shows the step as any
+    /// other, so its kind is [`StepKind::Other`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<SubAgent>,
+}
+
+/// A subagent, which works for the agent. What it says and does is a conversation
+/// of its own, which a phone opens with
+/// [`Request::AgentSub`](crate::Request::AgentSub).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubAgent {
+    /// As the agent calls it. It stays the same when it is told more later, and so
+    /// does its step. One that the agent waits for may have none until it is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// What it was started for, in a few words: "Read the cart".
+    pub name: String,
+    /// Such as "Explore".
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub agent_type: Option<String>,
+    /// As a person calls it: "Sonnet 5.6".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub state: SubState,
+    /// How many tools it used so far, when that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<u32>,
+    /// In seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<u64>,
+    /// What it said in the end can be read with
+    /// [`Request::AgentDetail`](crate::Request::AgentDetail) of its step.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub report: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SubState {
+    #[default]
+    Running,
+    Done,
+    /// It failed, could not start or was stopped.
+    Failed,
 }
 
 /// That there is a picture. A phone asks for it with
@@ -183,6 +231,9 @@ pub struct AgentPermission {
     /// When it began to wait, in seconds since 1970.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
+    /// The subagent that asks, when it is not the agent itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AskedBy>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,6 +244,21 @@ pub struct AgentChoice {
     /// When it began to wait, in seconds since 1970.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
+    /// The subagent that asks, when it is not the agent itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AskedBy>,
+}
+
+/// Which subagent asks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedBy {
+    /// What it was started for, or else what it is: "Read the cart", "Explore".
+    pub name: String,
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub agent_type: Option<String>,
+    /// The step that started it, when that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -237,6 +303,9 @@ pub struct AgentView {
     pub ask: Option<AgentAsk>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub info: Option<AgentInfo>,
+    /// How many subagents work now, also those that others of them started.
+    #[serde(default, skip_serializing_if = "is_none_of_them")]
+    pub agents_running: u32,
 }
 
 /// Items from before those of a view, the oldest first. `more` when there are
@@ -256,6 +325,7 @@ pub struct AgentChange {
     pub ask: Option<Option<AgentAsk>>,
     /// All of what it runs with, or `Some(None)` when nothing is known any more.
     pub info: Option<Option<AgentInfo>>,
+    pub agents_running: Option<u32>,
     /// Items that are new, in their order after all there are, and items that
     /// are different now, all of each. One with an id that is there takes the
     /// place of that one.
@@ -263,6 +333,10 @@ pub struct AgentChange {
     /// The pane has another conversation now. None of the items from before
     /// are in it, and `upserts` are all there are.
     pub reset: bool,
+}
+
+fn is_none_of_them(count: &u32) -> bool {
+    *count == 0
 }
 
 pub(crate) fn is_false(value: &bool) -> bool {

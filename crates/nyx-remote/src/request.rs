@@ -68,13 +68,37 @@ pub enum Request {
     /// Send it no more.
     AgentClose { pane: u64 },
     /// The up to `count` items just before the one with the id `before`. The
-    /// reply has an [`AgentPage`](crate::AgentPage).
-    AgentOlder { pane: u64, before: String, count: u32 },
+    /// reply has an [`AgentPage`](crate::AgentPage). This and the two after it are
+    /// of the conversation of a subagent with `sub`, the step that started it.
+    AgentOlder {
+        pane: u64,
+        before: String,
+        count: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+    },
     /// What a step did. The reply has a [`StepDetail`](crate::StepDetail).
-    AgentDetail { pane: u64, item: String },
+    AgentDetail {
+        pane: u64,
+        item: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+    },
     /// A picture of an item, with a longest side of `max` pixels. The reply has
     /// a [`Picture`](crate::Picture).
-    AgentPicture { pane: u64, item: String, picture: String, max: u32 },
+    AgentPicture {
+        pane: u64,
+        item: String,
+        picture: String,
+        max: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+    },
+    /// Send the conversation of the subagent that the step `item` started, now and
+    /// whenever it changes. The reply has an [`AgentView`](crate::AgentView).
+    AgentSub { pane: u64, item: String },
+    /// Send it no more.
+    AgentSubClose { pane: u64, item: String },
     /// Text for the agent, sent with Return, with the `files` that this phone
     /// uploaded before it. With one of those the text may be empty.
     AgentReply {

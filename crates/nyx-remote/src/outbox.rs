@@ -14,13 +14,14 @@ use std::time::Duration;
 
 use crate::agent_news::{Moment, news};
 use crate::latest::{Due as Later, Latest};
-use crate::limits::{MAX_AGENTS, MAX_TERMS, MAX_WAITING, MAX_WAITING_BYTES, MAX_WATCHED};
+use crate::limits::{MAX_AGENT_SUBS, MAX_AGENTS, MAX_TERMS, MAX_WAITING, MAX_WAITING_BYTES, MAX_WATCHED};
 use crate::note::{Board, PhoneNote, Reading};
 use crate::seal::Sealer;
 use crate::sync::{lock, wait};
 use crate::term::{TermScreen, TermStatus};
 use crate::topic::{Shot, Topic};
 use crate::views::{Due, Views};
+use crate::whose::Whose;
 use crate::wire::{self, FromMac};
 
 #[derive(Default)]
@@ -41,7 +42,7 @@ struct State {
     /// The panes that are open.
     views: Views,
     /// The conversations that are open.
-    agents: Latest<u64, Moment>,
+    agents: Latest<Whose, Moment>,
     /// What else is watched.
     topics: Latest<Topic, Shot>,
     /// The notes, when they are watched.
@@ -57,7 +58,7 @@ enum Next {
     Message(Vec<u8>),
     Workspace(Arc<[u8]>),
     Term(Due),
-    Agent(Later<u64, Moment>),
+    Agent(Later<Whose, Moment>),
     Topic(Arc<Shot>),
     Note(PhoneNote),
     /// Nothing came for as long as was asked.
@@ -152,26 +153,26 @@ impl Outbox {
         self.ready.notify_all();
     }
 
-    /// Whether the conversation of one more pane may be open, or that of `pane`
-    /// is already.
-    pub(crate) fn has_agent_room(&self, pane: u64) -> bool {
-        lock(&self.state).agents.has_room(&pane, MAX_AGENTS)
+    /// Whether one more conversation may be open, or that of `whose` is already.
+    pub(crate) fn has_agent_room(&self, whose: &Whose) -> bool {
+        let most = if whose.sub.is_some() { MAX_AGENT_SUBS } else { MAX_AGENTS };
+        lock(&self.state).agents.has_room_among(whose, most, |other| other.sub.is_some() == whose.sub.is_some())
     }
 
     /// The same as [`open_term`](Self::open_term) for the conversation of
-    /// `pane`.
-    pub(crate) fn open_agent(&self, reply: Vec<u8>, pane: u64, moment: Arc<Moment>) -> bool {
-        self.reply_and(reply, |state| state.agents.begin(pane, moment))
+    /// `whose`.
+    pub(crate) fn open_agent(&self, reply: Vec<u8>, whose: Whose, moment: Arc<Moment>) -> bool {
+        self.reply_and(reply, |state| state.agents.begin(whose, moment))
     }
 
-    pub(crate) fn close_agent(&self, pane: u64) {
-        lock(&self.state).agents.close(&pane);
+    pub(crate) fn close_agent(&self, whose: &Whose) {
+        lock(&self.state).agents.close(whose);
     }
 
-    /// Show the conversation of `pane`, unless it is not open or this is not
+    /// Show the conversation of `whose`, unless it is not open or this is not
     /// the newest of it.
-    pub(crate) fn show_agent(&self, pane: u64, moment: &Arc<Moment>) {
-        lock(&self.state).agents.show(&pane, moment);
+    pub(crate) fn show_agent(&self, whose: &Whose, moment: &Arc<Moment>) {
+        lock(&self.state).agents.show(whose, moment);
         self.ready.notify_all();
     }
 
@@ -282,9 +283,14 @@ impl Outbox {
                 Next::Workspace(workspace) => sealer.send(&mut to, &workspace)?,
                 // What changed is found out here, with no lock held.
                 Next::Term(due) => sealer.send(&mut to, &wire::bytes(&due.message()))?,
-                Next::Agent(Later { key: pane, from, to: moment }) => {
+                Next::Agent(Later { key: Whose { pane, sub }, from, to: moment }) => {
                     if let Some(from) = from {
-                        sealer.send(&mut to, &wire::bytes(&FromMac::Agent { pane, news: news(&from, &moment) }))?;
+                        let news = news(&from, &moment);
+                        let message = match sub {
+                            None => FromMac::Agent { pane, news },
+                            Some(item) => FromMac::AgentSub { pane, item, news },
+                        };
+                        sealer.send(&mut to, &wire::bytes(&message))?;
                     }
                 }
                 Next::Topic(shot) => sealer.send(&mut to, &wire::bytes(&shot.message))?,

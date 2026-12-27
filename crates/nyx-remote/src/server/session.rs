@@ -105,7 +105,7 @@ fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Arc
             Then::Show { topic, shot, .. } => outbox.open_topic(reply, topic.clone(), shot.clone()),
             Then::Look { target, revision } => outbox.expect_topic(reply, Topic::Look(*target), *revision),
             Then::Notes => outbox.open_notes(reply, visit.shared.notes.board()),
-            Then::Follow { pane, moment } => outbox.open_agent(reply, *pane, moment.clone()),
+            Then::Follow { whose, moment } => outbox.open_agent(reply, whose.clone(), moment.clone()),
             _ => outbox.send(reply),
         };
         // A phone that leaves this many replies unread has stopped listening.
@@ -115,7 +115,7 @@ fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Arc
         match then {
             Then::Nothing => {}
             Then::View { pane, screen } => terminal::begin(visit, outbox, pane, screen.revision),
-            Then::Follow { pane, .. } => visit.shared.agents.begin(pane, visit.id),
+            Then::Follow { whose, .. } => visit.shared.agents.begin(&whose, visit.id),
             Then::Show { topic, mark, .. } => {
                 if let Some(watches) = visit.shared.watches(&topic) {
                     watches.begin(topic, visit.id, outbox, mark);

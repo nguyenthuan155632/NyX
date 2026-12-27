@@ -122,6 +122,13 @@ pub(crate) enum FromMac {
         #[serde(flatten)]
         news: AgentNews,
     },
+    /// The same for a subagent, which the step `item` started.
+    AgentSub {
+        pane: u64,
+        item: String,
+        #[serde(flatten)]
+        news: AgentNews,
+    },
     /// The repositories, for who watches them.
     GitRepos { repos: Vec<Repo> },
     /// The status of a repository that is watched.

@@ -10,36 +10,48 @@ use serde_json::{Map, Value};
 
 use super::picture::{Picture, PictureSource, inline};
 use super::result::{counted, diff, excerpt, of_command, output};
+use super::subagent::{self, SubAgent, millis};
 use super::{Outcome, Row, StepDetail, StepKind, limits, pasted, refusal, step};
+use crate::Millis;
 use crate::info::{self, Info};
 use crate::text::{capped, file_name, one_line};
 
 /// What a `user` line starts with when Claude Code wrote it, not the person.
 const NOT_TYPED: [&str; 8] = ["<command-name>", "<command-message>", "<local-command-", "<system-reminder>", "<task-notification>", "<bash-", "[Request interrupted", "Caveat: "];
 
-/// What `line` adds to the conversation.
-pub(super) fn rows(line: &str) -> Vec<Row> {
+/// What `line` adds to the conversation. `side`: the transcript is of a subagent.
+pub(super) fn rows(line: &str, side: bool) -> Vec<Row> {
     // Before it is parsed: most lines are neither, and some are long.
-    if !line.contains("\"user\"") && !line.contains("\"assistant\"") && !line.contains("\"permission-mode\"") {
+    if !line.contains("\"user\"") && !line.contains("\"assistant\"") && !line.contains("\"permission-mode\"") && !line.contains("<task-notification>") {
         return Vec::new();
     }
     let Ok(Value::Object(top)) = serde_json::from_str::<Value>(line) else {
         return Vec::new();
     };
     let flag = |key: &str| top.get(key).and_then(Value::as_bool).unwrap_or(false);
-    if flag("isSidechain") || flag("isMeta") {
+    if flag("isSidechain") && !side {
         return Vec::new();
     }
     let id = top.get("uuid").and_then(Value::as_str).unwrap_or_default();
     let content = top.get("message").and_then(|message| message.get("content"));
+    if flag("isMeta") {
+        let said = content.and_then(Value::as_str).filter(|_| side).and_then(|text| subagent::told_more(&top, text));
+        return said.and_then(|text| prompt(id, text, Vec::new())).into_iter().collect();
+    }
     let mut rows: Vec<Row> = Some(runs(&top)).filter(|info| !info.is_empty()).map(Row::Runs).into_iter().collect();
     rows.append(&mut match (top.get("type").and_then(Value::as_str), content) {
         (Some("user"), Some(Value::String(text))) => prompt(id, text, Vec::new()).into_iter().collect(),
         (Some("user"), Some(Value::Array(blocks))) => of_user(id, blocks, &top, line),
-        (Some("assistant"), Some(Value::Array(blocks))) => of_assistant(id, blocks),
+        (Some("assistant"), Some(Value::Array(blocks))) => of_assistant(id, blocks, at(&top)),
         _ => Vec::new(),
     });
+    rows.extend(subagent::notice(&top).map(Row::Subagent));
     rows
+}
+
+/// When a line was written.
+fn at(top: &Map<String, Value>) -> Option<Millis> {
+    top.get("timestamp").and_then(Value::as_str).and_then(millis)
 }
 
 /// What the agent runs with, as each of its answers and each prompt says it.
@@ -94,7 +106,7 @@ fn of_user(id: &str, blocks: &[Value], top: &Map<String, Value>, line: &str) -> 
     let row = |block: &&Value| {
         let id = text_of(block, "tool_use_id")?;
         let said = said(block);
-        let mut outcome = Outcome { pictures: given(id, block, beside, line), ..outcome(block, beside) };
+        let mut outcome = Outcome { pictures: given(id, block, beside, line), at: at(top), ..outcome(block, beside) };
         outcome.refused = outcome.failed && refusal::is_refused(top, &said);
         if outcome.refused && refusal::is_a_no(&said) {
             (outcome.excerpt, outcome.detail) = (None, false);
@@ -104,25 +116,26 @@ fn of_user(id: &str, blocks: &[Value], top: &Map<String, Value>, line: &str) -> 
         let words = refusal::instead(&said).and_then(|words| prompt(&format!("{id}:said"), words, Vec::new()));
         Some(std::iter::once(row).chain(words))
     };
-    results.iter().filter_map(row).flatten().collect()
+    let again = subagent::resumed(beside, at(top)).map(Row::Subagent);
+    results.iter().filter_map(row).flatten().chain(again).collect()
 }
 
-fn of_assistant(id: &str, blocks: &[Value]) -> Vec<Row> {
+fn of_assistant(id: &str, blocks: &[Value], at: Option<Millis>) -> Vec<Row> {
     let row = |(i, block): (usize, &Value)| match kind_of(block)? {
         "text" => {
             let markdown = text_of(block, "text")?.trim();
             let id = if i == 0 { id.to_string() } else { format!("{id}#{i}") };
             (!markdown.is_empty()).then(|| Row::Message { id, markdown: markdown.to_string() })
         }
-        "tool_use" => call(text_of(block, "id")?, text_of(block, "name").unwrap_or_default(), block.get("input").unwrap_or(&Value::Null)),
+        "tool_use" => call(text_of(block, "id")?, text_of(block, "name").unwrap_or_default(), block.get("input").unwrap_or(&Value::Null), at),
         // What it thinks is not said to the person.
         _ => None,
     };
     blocks.iter().enumerate().filter_map(row).collect()
 }
 
-/// The step that a call of `tool` with `input` starts.
-fn call(id: &str, tool: &str, input: &Value) -> Option<Row> {
+/// The step that a call of `tool` with `input` starts, at `at`.
+fn call(id: &str, tool: &str, input: &Value, at: Option<Millis>) -> Option<Row> {
     let field = |key: &str| text_of(input, key);
     let file = field("file_path").or(field("notebook_path"));
     let named = |verb: &str| format!("{verb} {}", file.map_or("a file", file_name));
@@ -136,13 +149,16 @@ fn call(id: &str, tool: &str, input: &Value) -> Option<Row> {
             let question = input.get("questions").and_then(|q| q.get(0)).and_then(|q| text_of(q, "question"));
             (StepKind::Other, format!("Ask: {}", question.unwrap_or("a question")))
         }
-        "Agent" | "Task" => (StepKind::Other, format!("Agent: {}", field("description").unwrap_or("a task"))),
+        "Agent" | "Task" => (StepKind::Agent, format!("Agent: {}", field("description").unwrap_or("a task"))),
         "" => (StepKind::Other, "Use a tool".to_string()),
         _ => (StepKind::Other, format!("Use {tool}")),
     };
     let mut step = step(id, kind, title);
-    let said = !matches!(tool, "Agent" | "Task");
-    step.note = field("description").filter(|_| said).map(|note| capped(note, limits::NOTE));
+    if kind == StepKind::Agent {
+        let name = field("description").or(field("name")).unwrap_or("a task");
+        step.agent = Some(Box::new(SubAgent::new(name, field("subagent_type"), field("model"), at)));
+    }
+    step.note = field("description").filter(|_| kind != StepKind::Agent).map(|note| capped(note, limits::NOTE));
     Some(Row::Call { step, file: file.filter(|_| kind == StepKind::Read).map(String::from), screen: shows_screen(tool, field("action")) })
 }
 
@@ -191,6 +207,12 @@ fn created(beside: &Value) -> Option<impl Iterator<Item = String> + '_> {
     beside.get("content").and_then(Value::as_str).filter(|_| new).map(|content| content.lines().map(|line| format!("+{line}")))
 }
 
+/// What a subagent said in the end, from the result of its call.
+fn reported(beside: &Value) -> String {
+    let parts = beside.get("content").and_then(Value::as_array).into_iter().flatten();
+    parts.filter(|part| kind_of(part) == Some("text")).filter_map(|part| text_of(part, "text")).collect::<Vec<_>>().join("\n").trim().to_string()
+}
+
 /// The status a failed command says it ended with.
 fn exit_of(said: &str) -> Option<i64> {
     said.strip_prefix("Exit code ")?.split_whitespace().next()?.parse().ok()
@@ -201,7 +223,12 @@ fn outcome(block: &Value, beside: Option<&Value>) -> Outcome {
     let said = said(block);
     let mut outcome = Outcome { failed, ..Outcome::default() };
     let beside = beside.filter(|beside| beside.is_object());
-    if let Some(text) = beside.and_then(printed) {
+    if let Some(agent) = beside.and_then(subagent::of_result) {
+        // One that was only started says nothing yet, and what the agent is told
+        // of that is not for the person.
+        outcome.detail = !agent.running && !beside.map(reported).unwrap_or_default().is_empty();
+        outcome.agent = Some(agent);
+    } else if let Some(text) = beside.and_then(printed) {
         let stopped = beside.and_then(|b| b.get("interrupted")).and_then(Value::as_bool).unwrap_or(false);
         outcome.result = if stopped { Some("interrupted".into()) } else { of_command(&text, exit_of(&said).filter(|_| failed)) };
         outcome.excerpt = excerpt(&text);
@@ -230,10 +257,16 @@ fn outcome(block: &Value, beside: Option<&Value>) -> Outcome {
 /// The diff or the output in `line`, which has the result of call `id`.
 pub(super) fn detail(line: &str, id: &str) -> Option<StepDetail> {
     let top: Value = serde_json::from_str(line).ok()?;
+    if let Some(report) = top.as_object().and_then(subagent::report_in) {
+        return Some(StepDetail::Output(output(report)));
+    }
     let blocks = top.get("message")?.get("content")?.as_array()?;
     let results: Vec<&Value> = blocks.iter().filter(|block| kind_of(block) == Some("tool_result")).collect();
     let block = results.iter().find(|block| text_of(block, "tool_use_id") == Some(id))?;
     let beside = top.get("toolUseResult").filter(|beside| results.len() == 1 && beside.is_object());
+    if beside.is_some_and(|beside| subagent::of_result(beside).is_some()) {
+        return beside.map(reported).filter(|report| !report.is_empty()).map(|report| StepDetail::Output(output(&report)));
+    }
     if let Some(text) = beside.and_then(printed) {
         return (!text.trim().is_empty()).then(|| StepDetail::Output(output(&text)));
     }

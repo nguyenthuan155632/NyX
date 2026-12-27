@@ -53,6 +53,7 @@ pub(crate) use listen::welcome;
 pub(crate) use store::{read as read_store, write as write_store};
 
 use crate::agent::AgentChange;
+use crate::whose::Whose;
 use crate::id::DeviceId;
 #[cfg(doc)]
 use crate::limits;
@@ -186,13 +187,23 @@ impl Server {
     /// older than those of [`Host::agent_view`] is not one of the upserts: it
     /// would be taken for a new one.
     pub fn agent_changed(&self, pane: u64, change: AgentChange) {
-        self.shared.agents.changed(pane, change);
+        self.shared.agents.changed(&pane.into(), change);
     }
 
     /// Whether a phone has the conversation of `pane` open, or is about to: a
     /// host that reads it only for that can stop when none has.
     pub fn agent_is_open(&self, pane: u64) -> bool {
-        self.shared.agents.is_open(pane)
+        self.shared.agents.is_open(&pane.into())
+    }
+
+    /// The same as [`agent_changed`](Self::agent_changed) for the subagent that the
+    /// step `item` started.
+    pub fn agent_sub_changed(&self, pane: u64, item: &str, change: AgentChange) {
+        self.shared.agents.changed(&Whose::sub(pane, item), change);
+    }
+
+    pub fn agent_sub_is_open(&self, pane: u64, item: &str) -> bool {
+        self.shared.agents.is_open(&Whose::sub(pane, item))
     }
 
     /// The repository with the id `repo` may have changed: its files, its branch

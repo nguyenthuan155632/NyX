@@ -24,7 +24,7 @@ fn a_session_of_claude_starts_and_ends() {
     assert_eq!(start.kind, Kind::SessionStart { source: "startup".into() });
     assert_eq!(start.session_id, "85e208aa-1068-4fbc-8129-01d6d2d117d4");
     assert_eq!(start.transcript_path.as_deref(), Some(Path::new("/Users/sam/.claude/projects/-Users-sam-work-shop/85e208aa-1068-4fbc-8129-01d6d2d117d4.jsonl")));
-    assert_eq!((start.cwd.as_deref(), start.subagent, start.agent), (Some(Path::new("/Users/sam/work/shop")), false, Agent::Claude));
+    assert_eq!((start.cwd.as_deref(), start.subagent.is_some(), start.agent), (Some(Path::new("/Users/sam/work/shop")), false, Agent::Claude));
     assert_eq!(claude(fixture!("claude", "session_end")).kind, Kind::SessionEnded { reason: Some("prompt_input_exit".into()) });
 }
 
@@ -40,7 +40,7 @@ fn a_turn_of_claude_is_read_event_by_event() {
     assert_eq!((tool.as_str(), &asked, suggestions.len()), ("Bash", &input, 1));
     assert_eq!(suggestions[0]["type"], "addRules");
     assert_eq!(claude(fixture!("claude", "post_tool_use_bash")).kind, Kind::ToolDone { tool: "Bash".into(), failed: false, tool_use_id: Some("toolu_01ABC".into()) });
-    assert_eq!(claude(fixture!("claude", "stop")).kind, Kind::TurnEnded { last_message: Some("done".into()) });
+    assert_eq!(claude(fixture!("claude", "stop")).kind, Kind::TurnEnded { last_message: Some("done".into()), background: Some(Vec::new()) });
     assert_eq!(claude(fixture!("claude", "interrupt")).kind, Kind::Interrupted { reason: Some("permission_denied".into()) });
     assert_eq!(claude(fixture!("claude", "notification_permission")).kind, Kind::Notification { kind: "permission_prompt".into(), message: "Claude needs your permission".into() });
 }
@@ -57,10 +57,43 @@ fn a_question_of_claude_comes_as_a_permission_request() {
 
 #[test]
 fn what_a_subagent_does_is_marked() {
-    assert!(claude(fixture!("claude", "pre_tool_use_subagent")).subagent);
+    let of = |id: &str, agent_type: Option<&str>| Some(Subagent { id: id.into(), agent_type: agent_type.map(String::from), ..Subagent::default() });
+    assert_eq!(claude(fixture!("claude", "pre_tool_use_subagent")).subagent, of("aa783371df11517fd", Some("Explore")));
+    let start = claude(fixture!("claude", "subagent_start"));
+    assert_eq!((start.kind, start.subagent), (Kind::SubagentStarted, of("aa783371df11517fd", Some("Explore"))));
     let stop = claude(fixture!("claude", "subagent_stop"));
-    // One that Claude Code runs for itself names no agent.
-    assert_eq!((stop.kind, stop.subagent), (Kind::SubagentStopped, false));
+    assert_eq!((stop.kind, stop.subagent), (Kind::SubagentStopped, of("aa783371df11517fd", Some("Explore"))));
+    // One that Claude Code runs for itself has no type.
+    let own = fixture!("claude", "subagent_stop").replace("\"Explore\"", "\"\"");
+    assert_eq!(claude(&own).subagent, of("aa783371df11517fd", None));
+}
+
+/// A hook names a subagent by its id. What it was started for is in a file.
+#[test]
+fn what_a_subagent_was_started_for_goes_along() {
+    let asks = fixture!("claude", "pre_tool_use_subagent");
+    let meta = r#"{"agentType":"Explore","description":"Read the cart","toolUseId":"toolu_01BACK"}"#;
+    let beside = "/Users/sam/.claude/projects/-Users-sam-work-shop/85e208aa-1068-4fbc-8129-01d6d2d117d4/subagents/agent-aa783371df11517fd.meta.json";
+    let named = slim(asks, |path| (path == Path::new(beside)).then(|| meta.into())).unwrap();
+    let of = claude(&named).subagent.unwrap();
+    assert_eq!((of.name.as_deref(), of.item.as_deref(), of.agent_type.as_deref()), (Some("Read the cart"), Some("toolu_01BACK"), Some("Explore")));
+    assert_eq!(claude(&slim(asks, |_| None).unwrap()), claude(asks));
+    // Of the agent itself nothing is read.
+    slim(fixture!("claude", "stop"), |path| panic!("{}", path.display())).unwrap();
+    let odd = asks.replace("aa783371df11517fd", "../../x");
+    slim(&odd, |path| panic!("{}", path.display())).unwrap();
+}
+
+#[test]
+fn the_end_of_a_turn_says_who_goes_on() {
+    let mut stop: Value = serde_json::from_str(fixture!("claude", "stop")).unwrap();
+    stop["background_tasks"] = json!([
+        { "id": "a1", "type": "subagent", "status": "running", "description": "Read the cart", "agent_type": "Explore" },
+        { "id": "a2", "type": "subagent", "status": "completed", "description": "Count", "agent_type": "Explore" },
+        { "id": "b1", "type": "shell", "status": "running", "description": "make" },
+    ]);
+    let Kind::TurnEnded { background: Some(background), .. } = claude(&stop.to_string()).kind else { panic!("not the end") };
+    assert_eq!(background, [Subagent { id: "a1".into(), agent_type: Some("Explore".into()), name: Some("Read the cart".into()), item: None }]);
 }
 
 #[test]
@@ -82,7 +115,7 @@ fn the_events_of_codex_are_the_same() {
     assert_eq!((tool.as_str(), suggestions.len()), ("Bash", 0));
     assert_eq!((&input["command"], &input["sandbox_permissions"]), (&json!("touch /Users/sam/work/shop/notes.txt"), &json!("require_escalated")));
     assert_eq!(codex(fixture!("codex", "post_tool_use")).kind, Kind::ToolDone { tool: "Bash".into(), failed: false, tool_use_id: Some("call_Zk3".into()) });
-    assert_eq!(codex(fixture!("codex", "stop")).kind, Kind::TurnEnded { last_message: Some("done".into()) });
+    assert_eq!(codex(fixture!("codex", "stop")).kind, Kind::TurnEnded { last_message: Some("done".into()), background: None });
     assert_eq!(codex(fixture!("codex", "interrupt")).kind, Kind::Interrupted { reason: None });
 }
 
@@ -93,7 +126,7 @@ fn odd_input_is_refused_or_read_as_far_as_it_goes() {
     }
     // Fields of another type than expected count as absent.
     let odd = claude(r#"{"hook_event_name":"PreToolUse","session_id":7,"cwd":[],"transcript_path":null,"tool_name":{},"tool_use_id":1,"agent_id":""}"#);
-    assert_eq!(odd, HookEvent { agent: Agent::Claude, session_id: String::new(), transcript_path: None, cwd: None, kind: Kind::ToolStarting { tool: String::new(), input: Value::Null, tool_use_id: None }, subagent: false, info: Info::default() });
+    assert_eq!(odd, HookEvent { agent: Agent::Claude, session_id: String::new(), transcript_path: None, cwd: None, kind: Kind::ToolStarting { tool: String::new(), input: Value::Null, tool_use_id: None }, subagent: None, info: Info::default() });
     assert_eq!(claude(r#"{"hook_event_name":"PermissionRequest","permission_suggestions":"x"}"#).kind, Kind::PermissionAsked { tool: String::new(), input: Value::Null, suggestions: vec![] });
     assert_eq!(claude(r#"{"hook_event_name":"PostToolUseFailure","tool_name":"Bash"}"#).kind, Kind::ToolDone { tool: "Bash".into(), failed: true, tool_use_id: None });
     assert_eq!(claude(r#"{"hook_event_name":"StopFailure"}"#).kind, Kind::TurnFailed);
@@ -108,7 +141,7 @@ fn an_agent_is_known_by_its_program() {
 fn an_input_is_made_short_for_the_socket() {
     let long = "x".repeat(SLIM_TEXT * 3);
     let write = json!({ "hook_event_name": "PostToolUse", "tool_name": "Write", "tool_input": { "file_path": "/a/b.txt", "content": long, "parts": [long] }, "tool_response": { "content": long } });
-    let slim: Value = serde_json::from_str(&slim(&write.to_string()).unwrap()).unwrap();
+    let slim: Value = serde_json::from_str(&slim(&write.to_string(), |_| None).unwrap()).unwrap();
     assert!(slim.get("tool_response").is_none());
     assert_eq!(slim["tool_input"]["file_path"], "/a/b.txt");
     for cut in [&slim["tool_input"]["content"], &slim["tool_input"]["parts"][0]] {
@@ -116,7 +149,7 @@ fn an_input_is_made_short_for_the_socket() {
     }
     // What the answer has to repeat stays whole.
     let question = json!({ "hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": { "questions": [{ "question": long }] } });
-    let kept: Value = serde_json::from_str(&super::slim(&question.to_string()).unwrap()).unwrap();
+    let kept: Value = serde_json::from_str(&super::slim(&question.to_string(), |_| None).unwrap()).unwrap();
     assert_eq!(kept["tool_input"]["questions"][0]["question"].as_str().map(str::len), Some(SLIM_TEXT * 3));
-    assert_eq!(super::slim("[]"), Err(ParseError::NotAnObject));
+    assert_eq!(super::slim("[]", |_| None), Err(ParseError::NotAnObject));
 }

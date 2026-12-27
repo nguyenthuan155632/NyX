@@ -48,6 +48,8 @@ pub const MAX_SIDE: u32 = 1000;
 /// Most conversations that one connection has open at once. There are more than
 /// of terminals, as a phone reads along with every agent that waits.
 pub const MAX_AGENTS: usize = 32;
+/// Most conversations of subagents one phone has open at once, beside those.
+pub const MAX_AGENT_SUBS: usize = 8;
 /// Most items of a conversation that are sent at once: those of an open one,
 /// and those in one reply.
 pub const MAX_AGENT_ITEMS: usize = 200;

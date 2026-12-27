@@ -45,6 +45,7 @@ fn ask() -> AgentAsk {
         branch: some("main"),
         risky: true,
         since: Some(1_790_000_000),
+        agent: None,
     })
 }
 
@@ -81,6 +82,7 @@ fn the_items_are_written_as_the_phone_reads_them() {
         excerpt: some("\u{1b}[31mFAIL"),
         detail: Some(StepDetail::Output { text: "FAIL".into() }),
         pictures: vec![],
+        agent: None,
     };
     both(
         AgentItem::Step(full),
@@ -102,7 +104,7 @@ fn an_ask_is_written_as_the_phone_reads_it() {
     both(AgentAsk::Permission(short), r#"{"type":"permission","id":"a","question":"Run?","tool":"Bash"}"#);
     let options = vec![AgentOption { label: "Keep".into(), note: None }, AgentOption { label: "Drop".into(), note: some("For good") }];
     both(
-        AgentAsk::Choice(AgentChoice { id: "a".into(), question: "Which?".into(), options, since: Some(5) }),
+        AgentAsk::Choice(AgentChoice { id: "a".into(), question: "Which?".into(), options, since: Some(5), agent: None }),
         r#"{"type":"choice","id":"a","question":"Which?","options":[{"label":"Keep"},{"label":"Drop","note":"For good"}],"since":5}"#,
     );
     // Also with what is as usual written out, and what a later version adds.
@@ -123,7 +125,7 @@ fn a_pane_may_have_what_can_be_answered() {
 
 #[test]
 fn a_conversation_is_written_as_the_document_says() {
-    let view = AgentView { status: AgentStatus::Waiting, items: vec![message(1, "Hi")], ask: Some(ask()), info: None };
+    let view = AgentView { status: AgentStatus::Waiting, items: vec![message(1, "Hi")], ask: Some(ask()), info: None, agents_running: 0 };
     let text = format!(r#"{{"status":{{"type":"waiting"}},"items":[{{"type":"message","id":"1","markdown":"Hi"}}],"ask":{ASK}}}"#);
     both(view.clone(), &text);
     both(Event::Agent { pane: 7, view: view.clone(), reset: true }, &format!(r#"{{"t":"agent","pane":7,"view":{text},"reset":true}}"#));
@@ -161,8 +163,8 @@ fn requests_about_conversations_are_written_as_the_document_says() {
     requests(vec![
         (Request::AgentOpen { pane: 7 }, r#"{"id":4,"t":"agent_open","pane":7}"#),
         (Request::AgentClose { pane: 7 }, r#"{"id":4,"t":"agent_close","pane":7}"#),
-        (Request::AgentOlder { pane: 7, before: "i9".into(), count: 50 }, r#"{"id":4,"t":"agent_older","pane":7,"before":"i9","count":50}"#),
-        (Request::AgentDetail { pane: 7, item: "i9".into() }, r#"{"id":4,"t":"agent_detail","pane":7,"item":"i9"}"#),
+        (Request::AgentOlder { pane: 7, before: "i9".into(), count: 50, sub: None }, r#"{"id":4,"t":"agent_older","pane":7,"before":"i9","count":50}"#),
+        (Request::AgentDetail { pane: 7, item: "i9".into(), sub: None }, r#"{"id":4,"t":"agent_detail","pane":7,"item":"i9"}"#),
         (Request::AgentReply { pane: 7, text: "Go on".into(), files: Vec::new() }, r#"{"id":4,"t":"agent_reply","pane":7,"text":"Go on"}"#),
         (Request::AgentApprove { pane: 7, ask: "a".into() }, r#"{"id":4,"t":"agent_approve","pane":7,"ask":"a"}"#),
         (Request::AgentDeny { pane: 7, ask: "a".into() }, r#"{"id":4,"t":"agent_deny","pane":7,"ask":"a"}"#),

@@ -11,6 +11,7 @@ mod asks;
 mod at_once;
 mod pictures;
 mod real;
+mod subs;
 
 /// Stands in for an agent, by the name it is compiled to. It writes what it reads
 /// to `log.<pane>`, and runs each script that is put at `run.<pane>`.
@@ -75,6 +76,8 @@ struct Desk {
     hooks: usize,
     seen: Option<Pane>,
     view: AgentView,
+    /// The subagents that are open, by their steps.
+    subs: std::collections::BTreeMap<String, AgentView>,
     /// The conversation came anew so often.
     resets: usize,
     /// What was asked last, which may still be what was seen last.
@@ -117,7 +120,7 @@ impl Desk {
         let _ = std::fs::remove_file(home(&format!("log.{pane}")));
         let transcript = home(&format!("{agent}-{pane}.jsonl"));
         let _ = std::fs::remove_file(&transcript);
-        let mut desk = Self { session, pane, agent, transcript, hooks: 0, seen: None, view: AgentView::default(), resets: 0, asked: None, patience: WAIT };
+        let mut desk = Self { session, pane, agent, transcript, hooks: 0, seen: None, view: AgentView::default(), subs: Default::default(), resets: 0, asked: None, patience: WAIT };
         desk.hands(&format!("~/bin/{agent}\r"));
         desk.pane_is("the agent", |pane| pane.kind == Kind::Agent && pane.name == agent);
         desk
@@ -197,6 +200,7 @@ impl Desk {
                 self.view = view;
                 self.resets += usize::from(reset);
             }
+            Some(Event::AgentSub { pane, item, view, .. }) if pane == self.pane => drop(self.subs.insert(item, view)),
             Some(Event::Closed { reason }) => panic!("{what}: closed, {reason}"),
             _ => {}
         }

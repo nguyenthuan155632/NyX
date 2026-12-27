@@ -9,12 +9,14 @@ use super::error::lost;
 use super::events::Event;
 use super::held::{Held, Outcome};
 use super::session::Inner;
+use crate::agent_news::AgentNews;
 use crate::incoming::Incoming;
 use crate::request::Request;
 use crate::seal::Sealer;
 use crate::sync::lock;
 use crate::term::TermStatus;
 use crate::topic::Topic;
+use crate::whose::Whose;
 use crate::wire::{self, Call, FromMac, Numbered};
 
 impl Inner {
@@ -28,11 +30,10 @@ impl Inner {
         match request {
             Request::TermOpen { pane } => lock(&self.held).open(id, *pane),
             Request::TermClose { pane } => self.close_term(*pane),
-            Request::AgentOpen { pane } => lock(&self.agents).open(id, *pane),
-            Request::AgentClose { pane } => {
-                lock(&self.agents).close(*pane);
-                self.events.forget_agent(*pane);
-            }
+            Request::AgentOpen { pane } => lock(&self.agents).open(id, (*pane).into()),
+            Request::AgentSub { pane, item } => lock(&self.agents).open(id, Whose::sub(*pane, item)),
+            Request::AgentClose { pane } => self.close_agent(&(*pane).into()),
+            Request::AgentSubClose { pane, item } => self.close_agent(&Whose::sub(*pane, item)),
             Request::GitWatch { repo } => self.watch(Topic::git(repo.clone())),
             Request::GitUnwatch { repo } => self.unwatch(&Topic::git(repo.clone())),
             Request::FindingsWatch => self.watch(Topic::Findings),
@@ -41,6 +42,11 @@ impl Inner {
             Request::LookUnwatch { target } => self.unwatch(&Topic::Look(*target)),
             _ => {}
         }
+    }
+
+    fn close_agent(&self, whose: &Whose) {
+        lock(&self.agents).close(whose);
+        self.events.forget_agent(whose);
     }
 
     fn watch(&self, topic: Topic) {
@@ -97,12 +103,8 @@ impl Inner {
                         self.events.end_term(pane, status);
                     }
                 }
-                Ok(FromMac::Agent { pane, news }) => {
-                    let mut agents = lock(&self.agents);
-                    if let Some((view, reset)) = agents.news(pane, news) {
-                        self.events.show_agent(pane, view, reset);
-                    }
-                }
+                Ok(FromMac::Agent { pane, news }) => self.agent_news(pane.into(), news),
+                Ok(FromMac::AgentSub { pane, item, news }) => self.agent_news(Whose::sub(pane, item), news),
                 Ok(FromMac::GitRepos { repos }) => self.see(Event::GitRepos { repos }),
                 Ok(FromMac::GitStatus { repo, status }) => self.see(Event::GitStatus { repo, status }),
                 Ok(FromMac::Findings { reviews, agents }) => self.see(Event::Findings { reviews, agents }),
@@ -113,6 +115,13 @@ impl Inner {
                 Ok(FromMac::Unknown) => {}
                 Err(error) => return self.end(&format!("the Mac sent something this app does not understand: {error}")),
             }
+        }
+    }
+
+    fn agent_news(&self, whose: Whose, news: AgentNews) {
+        let mut agents = lock(&self.agents);
+        if let Some((view, reset)) = agents.news(&whose, news) {
+            self.events.show_agent(whose, view, reset);
         }
     }
 
@@ -128,8 +137,8 @@ impl Inner {
     /// The same for a conversation.
     fn take_agent(&self, numbered: &Numbered) {
         let mut agents = lock(&self.agents);
-        if let Some((pane, view)) = agents.reply(numbered.id, &numbered.reply) {
-            self.events.show_agent(pane, view, true);
+        if let Some((whose, view)) = agents.reply(numbered.id, &numbered.reply) {
+            self.events.show_agent(whose, view, true);
         }
     }
 

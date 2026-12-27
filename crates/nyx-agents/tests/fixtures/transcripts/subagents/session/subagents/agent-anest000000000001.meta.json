@@ -1,0 +1,1 @@
+{"agentType": "Explore", "isBuiltIn": true, "description": "Check the count", "toolUseId": "toolu_02N", "spawnDepth": 2, "requestShape": "standard", "model": "claude-sonnet-5-6", "parentAgentId": "amore000000000001"}
