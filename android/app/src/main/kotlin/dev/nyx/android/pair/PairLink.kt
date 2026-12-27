@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -55,13 +56,16 @@ internal fun Context.copiedPairLink(): String =
 @Composable
 fun PairLinkHost(link: NyxLink, incoming: MutableStateFlow<String?>, paired: String?) {
     val payload = incoming.collectAsStateWithLifecycle().value ?: return
-    val reading by produceState<LinkReading?>(null, payload) { value = link.readLink(payload) }
-    PairLinkSheet(
-        reading ?: return,
-        paired,
-        onPair = { link.pairScanned(payload) },
-        onDismiss = { incoming.compareAndSet(payload, null) },
-    )
+    // One that comes while the sheet of the last slides away has a sheet of its own: that one would stay, and not be seen.
+    key(payload) {
+        val reading by produceState<LinkReading?>(null) { value = link.readLink(payload) }
+        PairLinkSheet(
+            reading ?: return,
+            paired,
+            onPair = { link.pairScanned(payload) },
+            onDismiss = { incoming.compareAndSet(payload, null) },
+        )
+    }
 }
 
 /** Without what cannot be seen, some of which turns the text around it. */

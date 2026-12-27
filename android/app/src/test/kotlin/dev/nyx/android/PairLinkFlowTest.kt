@@ -120,6 +120,16 @@ class PairLinkFlowTest {
     }
 
     @Test
+    fun `a link that comes while the sheet of the last slides away is asked about too`() {
+        receive(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "nothing in here"))
+        settle()
+        compose.onNodeWithText("Done").performClick()
+        compose.mainClock.advanceTimeBy(60)
+        receive(Intent(Intent.ACTION_VIEW, LINK.toUri()))
+        asksThenPairs()
+    }
+
+    @Test
     fun `other intents are no links`() {
         assertNull(incomingPairLink(null))
         assertNull(incomingPairLink(Intent(Intent.ACTION_MAIN)))
