@@ -5,6 +5,8 @@ mod canvas;
 
 use std::ffi::{c_char, c_void};
 use std::ptr;
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 use nyx_remote::limits::MAX_PICTURE;
 use nyx_remote::{Mime, Picture};
@@ -14,8 +16,48 @@ pub use canvas::{jpeg, small, together};
 /// A file up to this size is sent as it is when its picture is small enough, and
 /// one with holes in it stays a PNG.
 const LIGHT: usize = 512 * 1024;
-/// More pixels than this are not read: a small file can have any number.
+/// More pixels than this are not read: a small file can have any number. Nor are more
+/// of them at the same time, for however many phones, as each takes four bytes of memory.
 const MOST_PIXELS: u64 = 200_000_000;
+/// How long one waits for others that are read.
+const WAITS: Duration = Duration::from_secs(20);
+
+/// The pixels of the pictures that are read now.
+static READ_NOW: Room = Room::new(MOST_PIXELS);
+
+struct Room {
+    most: u64,
+    used: Mutex<u64>,
+    freed: Condvar,
+}
+
+/// A place for one picture, until this is dropped.
+struct Inside<'a>(&'a Room, u64);
+
+impl Room {
+    const fn new(most: u64) -> Self {
+        Self { most, used: Mutex::new(0), freed: Condvar::new() }
+    }
+
+    /// Waits until there is room for `pixels` more. One that is larger than all of it
+    /// goes in alone. `None` when that takes longer than `limit`.
+    fn enter(&self, pixels: u64, limit: Duration) -> Option<Inside<'_>> {
+        let used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
+        let full = |used: &mut u64| *used > 0 && *used + pixels > self.most;
+        let (mut used, waited) = self.freed.wait_timeout_while(used, limit, full).unwrap_or_else(PoisonError::into_inner);
+        (!waited.timed_out()).then(|| {
+            *used += pixels;
+            Inside(self, pixels)
+        })
+    }
+}
+
+impl Drop for Inside<'_> {
+    fn drop(&mut self) {
+        *self.0.used.lock().unwrap_or_else(PoisonError::into_inner) -= self.1;
+        self.0.freed.notify_all();
+    }
+}
 
 /// The picture in the file `bytes`, with at most `max` pixels on its longest side.
 /// It is never made larger.
@@ -26,6 +68,8 @@ pub fn scaled(bytes: &[u8], max: u32) -> Result<Picture, String> {
     if u64::from(width) * u64::from(height) > MOST_PIXELS {
         return Err(format!("this picture is too large to send: {width} × {height} pixels"));
     }
+    // Until it is written again: what is read of it may be as large.
+    let _inside = READ_NOW.enter(u64::from(width) * u64::from(height), WAITS).ok_or("NyX has several large pictures to read just now: try again")?;
     let image = source.image(max.clamp(1, width.max(height))).ok_or_else(cannot)?;
     let sent = |mime, data| Picture { mime, data, width: image.width(), height: image.height() };
     if width.max(height) <= max && bytes.len() <= LIGHT && let Some(mime) = shown(bytes) {
@@ -231,6 +275,24 @@ mod tests {
             .collect();
         file.write_header().unwrap().write_image_data(&noise).unwrap();
         bytes
+    }
+
+    #[test]
+    fn only_so_many_pixels_are_read_at_once() {
+        let (room, short) = (Room::new(100), Duration::from_millis(20));
+        let (one, two) = (room.enter(60, short).unwrap(), room.enter(40, short).unwrap());
+        assert!(room.enter(1, short).is_none());
+        std::thread::scope(|scope| {
+            let waits = scope.spawn(|| room.enter(50, Duration::from_secs(10)).is_some());
+            std::thread::sleep(short);
+            drop(one);
+            assert!(waits.join().unwrap());
+        });
+        drop(two);
+        let all = room.enter(500, short).unwrap();
+        assert!(room.enter(1, short).is_none(), "it has all of the room for itself");
+        drop(all);
+        assert_eq!(*room.used.lock().unwrap(), 0);
     }
 
     #[test]
